@@ -1,18 +1,28 @@
 require "../minitest_helper"
 require "file_utils"
 
-# Security regression specs: data returned by managed hosts (module
+# Security regression tests: data returned by managed hosts (module
 # results, gathered facts, set_fact values computed from them, loop items
-# taken from them) is "unsafe" exactly like ansible-core's
-# AnsibleUnsafe marking - it must be passed through VERBATIM on every
-# evaluation path, never re-rendered as Jinja. Before this was fixed, a
-# hostile target returning stdout shaped like `{{ lookup('pipe', ...) }}`
-# got that lookup EXECUTED on the controller through `when:`, `debug:
-# var=`, `set_fact` + later use, loop items, `assert:`, and gathered
-# facts - controller code execution from module output.
+# taken from them) is "unsafe" like ansible-core's AnsibleUnsafe marking:
+# passed through VERBATIM on every evaluation path, never re-rendered as
+# Jinja. A hostile target returning stdout shaped like
+# `{{ lookup('pipe', ...) }}` must never execute that lookup on the
+# controller via `when:`, `debug: var=`, `set_fact` + later use, loop
+# items, `assert:`, or gathered facts.
 private PROJECT_ROOT = File.expand_path("../..", __DIR__)
 private BINARY       = File.join(PROJECT_ROOT, "bin", "krikri-playbook")
 private INVENTORY    = File.join(PROJECT_ROOT, "test", "fixtures", "inventory-two-local-hosts.ini")
+
+private def run_playbook(playbook : String, *, args : Array(String) = [] of String,
+                         inventory : Bool = true) : {Process::Status, String}
+  cmd = [] of String
+  cmd.concat(["-i", INVENTORY]) if inventory
+  cmd.concat(args)
+  cmd << playbook
+  output = IO::Memory.new
+  status = Process.run(BINARY, cmd, output: output, error: output)
+  {status, output.to_s}
+end
 
 # The hostile text a producer task's registered result carries - exactly
 # the string whose re-render would touch *canary*.
@@ -45,16 +55,14 @@ private def hostile_run(consume_tasks : String, *, canary : String)
     end
   end
 
-  output = IO::Memory.new
-  status = Process.run(BINARY, ["-i", INVENTORY, playbook], output: output, error: output)
+  status, output = run_playbook(playbook)
   {status, output.to_s}
 ensure
   File.delete(playbook) if playbook && File.exists?(playbook)
 end
 
-# crystal spec registered these `it`s from a runtime helper method;
-# minitest registers tests at compile time, so this is a macro that
-# stamps out one named test per call site (same bodies, same labels).
+# minitest registers tests at compile time, so this macro stamps out one
+# named test per call site (same bodies, same labels).
 macro assert_not_executed(playbook_body, label)
   {% name = "never re-renders a hostile module result via " + label.id.stringify %}
   it {{ name.stringify }} do
@@ -70,12 +78,11 @@ macro assert_not_executed(playbook_body, label)
 end
 
 # Runs *tasks* under a `gather_facts: true` play in a temp playbook dir
-# that ships vars/Debian.yml and vars/RedHat.yml (whichever matches the
-# spec host's Ansible_os_family is the one include_vars loads).
-# Returns {status, output}. This is the shape the 2026-09 loop-alias
-# over-taint regression broke: a loop LIST of author template strings that
-# REFERENCE facts must still be rendered - the author's template text is
-# trusted, only the fact VALUES it pulls in are data.
+# that ships vars/Debian.yml, vars/RedHat.yml and vars/default.yml
+# (include_vars loads whichever matches the test host). Returns
+# {status, output}. A loop LIST of author template strings that REFERENCE
+# facts must still be rendered: the author's template text is trusted,
+# only the fact VALUES it pulls in are data.
 private def fact_loop_run(tasks : String) : {Process::Status, String}
   dir = File.tempname("unsafe-loop-facts")
   Dir.mkdir(dir)
@@ -94,21 +101,16 @@ private def fact_loop_run(tasks : String) : {Process::Status, String}
     end
   end
 
-  output = IO::Memory.new
-  status = Process.run(BINARY, ["-i", INVENTORY, playbook], output: output, error: output)
+  status, output = run_playbook(playbook)
   {status, output.to_s}
 ensure
   FileUtils.rm_rf(dir) if dir && Dir.exists?(dir)
 end
 
 describe "loop items that are author template strings referencing facts still render" do
-  # Regression shape 1 (PowerDNS.pdns): a literal loop list whose elements
-  # are templates over gathered facts, guarded by a fileglob `when:` that
-  # itself references `item`. The over-taint left every item verbatim
-  # unrendered (`skipping: ... (item={{ ansible_os_family }}.yml)`), so
-  # the vars file was never loaded and the role failed with
-  # "'default_pdns_package_name' is undefined". Ansible renders the
-  # items (item=Debian.yml) and loads the file.
+  # Regression shape 1 (PowerDNS.pdns): a literal loop list of templates
+  # over gathered facts, guarded by a fileglob `when:` that references
+  # `item`. Items must render (item=Debian.yml) and load the vars file.
   it "renders a literal loop list of fact templates and loads the matching vars file (pdns shape)" do
     status, output = fact_loop_run(<<-YAML)
       - name: load os vars
@@ -128,9 +130,8 @@ describe "loop items that are author template strings referencing facts still re
     output.wont_include("(item={{", output)
   end
 
-  # Regression shape 2 (linux-system-roles.metrics/.logging): the whole
-  # list was tainted, so even the plain `default.yml` item stayed
-  # unrendered.
+  # Regression shape 2 (linux-system-roles.metrics/.logging): every item
+  # of the list renders, including the plain `default.yml` entry.
   it "renders every item of a fact-template loop list, plain entries included (lsr shape)" do
     status, output = fact_loop_run(<<-YAML)
       - name: load os vars
@@ -149,8 +150,8 @@ describe "loop items that are author template strings referencing facts still re
   end
 
   # Regression shape 3 (willshersystems.sshd): with_first_found whose
-  # files/paths are author templates over facts found nothing (templates
-  # unrendered) where Ansible loads the first existing candidate.
+  # files/paths are author templates over facts loads the first existing
+  # candidate.
   it "renders with_first_found files/paths over facts and loads the found vars file (sshd shape)" do
     status, output = fact_loop_run(<<-YAML)
       - name: load os vars
@@ -194,17 +195,12 @@ describe "loop items that are author template strings referencing facts still re
 end
 
 describe "loop items from author template sources over set_fact/register data always render" do
-  # The 2026-09 with_items-taint regression (geerlingguy.php's
-  # "Ensure configuration directories exist."): each ELEMENT of a literal
-  # loop list that is a single-span direct reference to a resolved name
-  # (`"{{ paths | flatten }}"`, `"{{ r.stdout }}"`) was treated as a taint
-  # source, the `item` alias got tainted, and the taint then SKIPPED THE
-  # FIRST RENDER of the item - every element printed verbatim
-  # (`item={{ paths | flatten }}`), no directories were ever created, and
-  # buluma.phpmyadmin broke downstream. Taint must only ever prevent
-  # RE-rendering of values that came from unsafe data; the author-written
-  # template text is always rendered exactly once, and only the VALUES
-  # the render produces are marked (value-level, via the UnsafeValues
+  # with_items-taint regression (geerlingguy.php's "Ensure configuration
+  # directories exist."): each element of a literal loop list that is a
+  # direct reference to a resolved name (`"{{ paths | flatten }}"`,
+  # `"{{ r.stdout }}"`) must still render. The author-written template
+  # text is always rendered exactly once; only the VALUES the render
+  # produces are marked unsafe (value-level, via the UnsafeValues
   # registry) so they are never re-rendered.
   it "renders with_items elements that are direct references to set_fact/register data (geerlingguy.php shape)" do
     canary = File.tempname("unsafe-items-render-canary")
@@ -256,11 +252,9 @@ describe "loop items from author template sources over set_fact/register data al
     File.delete(canary) if canary && File.exists?(canary)
   end
 
-  # Hostile variants of every shape above: the item VALUES derive from
-  # unsafe data, so they print verbatim and never execute - the value is
-  # marked in the UnsafeValues registry exactly where the retired `item`
-  # name taint used to protect it, but never at the cost of the first
-  # render.
+  # Hostile variants of every shape above: item VALUES derived from
+  # unsafe data print verbatim and never execute - marked in the
+  # UnsafeValues registry without blocking the first render.
   it "prints hostile with_dict items verbatim without executing them" do
     canary = File.tempname("unsafe-dict-item-canary")
     File.delete(canary) if File.exists?(canary)
@@ -360,11 +354,6 @@ describe "unsafe module results are never re-templated" do
       when: r.stdout | length > 0
     YAML
 
-  assert_not_executed(<<-YAML, label: "debug: var=r.stdout")
-    - name: consume
-      ansible.builtin.debug: var=r.stdout
-    YAML
-
   assert_not_executed(<<-YAML, label: "set_fact then debug var=")
     - name: stage
       ansible.builtin.set_fact:
@@ -400,7 +389,7 @@ describe "unsafe module results are never re-templated" do
       when: r.stdout is defined
     YAML
 
-  it "prints a hostile module result verbatim via debug var= (real-Ansible parity)" do
+  it "prints a hostile module result verbatim via debug var= (Ansible parity)" do
     canary = File.tempname("unsafe-canary")
     File.delete(canary) if File.exists?(canary)
     status, output = hostile_run(<<-YAML, canary: canary)
@@ -455,8 +444,7 @@ describe "unsafe module results are never re-templated" do
             when: ansible_local.evil.v | length > 0
       YAML
 
-    output = IO::Memory.new
-    status = Process.run(BINARY, ["-i", INVENTORY, playbook], output: output, error: output)
+    status, output = run_playbook(playbook)
     status.success?.must_equal(true, output.to_s)
     File.exists?(canary).must_equal(false, "hostile lookup EXECUTED on the controller via gathered facts:\n#{output}")
     output.to_s.must_include("{{ lookup('pipe', 'touch #{canary}') }}")
@@ -485,8 +473,7 @@ describe "!unsafe-tagged YAML values are never templated" do
             ansible.builtin.debug: var=secret
       YAML
 
-    output = IO::Memory.new
-    status = Process.run(BINARY, ["-i", INVENTORY, playbook], output: output, error: output)
+    status, output = run_playbook(playbook)
     status.success?.must_equal(true, output.to_s)
     File.exists?(canary).must_equal(false, "an !unsafe value was templated (lookup executed):\n#{output}")
     output.to_s.must_include("{{ lookup('pipe', 'touch #{canary}') }}")
@@ -518,8 +505,7 @@ describe "!unsafe-tagged YAML values are never templated" do
               msg: !unsafe "{{ lookup('pipe', 'touch #{canary}') }}"
       YAML
 
-    output = IO::Memory.new
-    status = Process.run(BINARY, ["-i", INVENTORY, playbook], output: output, error: output)
+    status, output = run_playbook(playbook)
     status.success?.must_equal(true, output.to_s)
     File.exists?(canary).must_equal(false, "a task argument's !unsafe value was templated:\n#{output}")
     output.to_s.must_include(%("msg": "{{ quote_var }}"))
@@ -551,8 +537,7 @@ describe "!unsafe-tagged YAML values are never templated" do
         extra_lines.each { |line| file.puts "      #{line}" }
       end
 
-      output = IO::Memory.new
-      status = Process.run(BINARY, ["-i", INVENTORY, playbook], output: output, error: output)
+      status, output = run_playbook(playbook)
       text = output.to_s
       status.success?.must_equal(false, "#{clause}: #{text}")
       text.must_include("Encountered untrusted template or expression.", "#{clause}: #{text}")
@@ -578,8 +563,7 @@ describe "!unsafe-tagged YAML values are never templated" do
             when: "{{ qv }}"
       YAML
 
-    output = IO::Memory.new
-    status = Process.run(BINARY, ["-i", INVENTORY, playbook], output: output, error: output)
+    status, output = run_playbook(playbook)
     status.success?.must_equal(true, output.to_s)
     output.to_s.must_include(%("msg": "ran"))
   ensure
@@ -604,8 +588,7 @@ describe "!unsafe-tagged YAML values are never templated" do
             ansible.builtin.debug: msg="{{ b | int }}|{{ b | string }}|{{ b | to_json }}"
       YAML
 
-    output = IO::Memory.new
-    status = Process.run(BINARY, ["-i", INVENTORY, playbook], output: output, error: output)
+    status, output = run_playbook(playbook)
     status.success?.must_equal(true, output.to_s)
     output.to_s.must_include(%("msg": "bool int"))
     output.to_s.must_include(%("msg": "False/True"))
@@ -634,8 +617,7 @@ describe "author-defined template vars still render recursively (legitimate beha
             ansible.builtin.debug: var=y
       YAML
 
-    output = IO::Memory.new
-    status = Process.run(BINARY, ["-i", INVENTORY, playbook], output: output, error: output)
+    status, output = run_playbook(playbook)
     status.success?.must_equal(true, output.to_s)
     output.to_s.must_include("hello-world-suffix")
   ensure
@@ -657,8 +639,7 @@ describe "author-defined template vars still render recursively (legitimate beha
             loop: "{{ names }}"
       YAML
 
-    output = IO::Memory.new
-    status = Process.run(BINARY, ["-i", INVENTORY, playbook], output: output, error: output)
+    status, output = run_playbook(playbook)
     status.success?.must_equal(true, output.to_s)
     output.to_s.must_include("item=world")
     output.to_s.must_include("item=plain")
@@ -692,8 +673,7 @@ describe "author-defined template vars still render recursively (legitimate beha
               dest: #{dest}
       YAML
 
-    output = IO::Memory.new
-    status = Process.run(BINARY, ["-i", INVENTORY, "-e", "motd=EXTRA", playbook], output: output, error: output)
+    status, output = run_playbook(playbook, args: ["-e", "motd=EXTRA"])
     status.success?.must_equal(true, output.to_s)
     File.read(dest).strip.must_equal("hello-world|EXTRA")
   ensure
@@ -728,8 +708,7 @@ private def template_repro(template_body : String)
     file.puts %(        dest: #{dest})
   end
 
-  output = IO::Memory.new
-  status = Process.run(BINARY, ["-i", INVENTORY, playbook], output: output, error: output)
+  status, output = run_playbook(playbook)
   {status, output.to_s, dest, canary}
 ensure
   File.delete(playbook) if playbook && File.exists?(playbook)
@@ -834,8 +813,7 @@ describe "an async module's params are gated in its detached plugin process" do
             register: a
       YAML
 
-    output = IO::Memory.new
-    status = Process.run(BINARY, ["-i", INVENTORY, "-v", playbook], output: output, error: output)
+    status, output = run_playbook(playbook, args: ["-v"])
     status.success?.must_equal(true, output.to_s)
     File.exists?(canary).must_equal(false, "hostile lookup EXECUTED in the detached async plugin process:\n#{output}")
     output.to_s.must_include(canary_text(canary))
@@ -861,8 +839,7 @@ describe "an async module's params are gated in its detached plugin process" do
             register: a
       YAML
 
-    output = IO::Memory.new
-    status = Process.run(BINARY, ["-i", INVENTORY, "-v", playbook], output: output, error: output)
+    status, output = run_playbook(playbook, args: ["-v"])
     status.success?.must_equal(true, output.to_s)
     output.to_s.must_include("hello-suffix")
   ensure
@@ -904,8 +881,7 @@ describe "a handler's register: result is execution data too" do
             when: copy is defined
       YAML
 
-    output = IO::Memory.new
-    status = Process.run(BINARY, ["-i", INVENTORY, playbook], output: output, error: output)
+    status, output = run_playbook(playbook)
     status.success?.must_equal(true, output.to_s)
     File.exists?(canary).must_equal(false, "hostile lookup EXECUTED on the controller via a handler register:\n#{output}")
     output.to_s.must_include(canary_text(canary))
@@ -924,7 +900,7 @@ end
 # and through a set_fact copy. Every case gets its own canary file the
 # hostile lookup would create if the controller ever rendered the data as
 # template text; every expectation below was verified live against
-# ansible-playbook (2.19) so the assertions pin parity, not just safety.
+# ansible-playbook so the assertions pin parity, not just safety.
 # ---------------------------------------------------------------------------
 private MATRIX_SHAPES    = %w(scalar list dict list_of_dict dict_of_list)
 private MATRIX_CONSUMERS = %w(direct var f_list f_first f_join f_to_json
@@ -1075,9 +1051,8 @@ private def matrix_expectation(shape : String, consumer : String, canary : Strin
   when "f_list"
     case shape
     when "scalar"
-      # ansible-core 2.19.11 (live-captured) pretty-prints a native
-      # list msg across lines, one element per line at 8-space indent -
-      # never the old JSON-string dump this expectation used to match.
+      # ansible-core pretty-prints a native list msg across lines, one
+      # element per line at 8-space indent.
       {"\"t\",\n        \"o\",\n        \"u\",\n        \"c\",\n        \"h\"", ""}
     when "dict", "dict_of_list" then {"\"a\"", hostile}
     else                             {hostile, ""}
@@ -1093,10 +1068,12 @@ private def matrix_expectation(shape : String, consumer : String, canary : Strin
 end
 
 private def matrix_section(run : MatrixRun, name : String) : String?
-  return run.sections[name]? if run.sections.has_key?(name)
+  if found = run.sections[name]?
+    return found
+  end
   # role tasks are reported with the role-name prefix ("mvar : c0_direct")
-  run.sections.each_key do |key|
-    return run.sections[key] if key.ends_with?(name)
+  run.sections.each do |key, value|
+    return value if key.ends_with?(name)
   end
   nil
 end
@@ -1120,7 +1097,7 @@ private def matrix_sections(output : String) : Hash(String, String)
   sections
 end
 
-# Per-scope lock: Process.run below yields, and without it a second fiber
+# Per-scope lock: the playbook run yields, and without it a second fiber
 # reaching an unset memo would start its own copy of the same playbook.
 private def matrix_run(scope : String) : MatrixRun
   MATRIX_RUN_LOCKS[scope].synchronize { matrix_run_unlocked(scope) }
@@ -1209,20 +1186,18 @@ private def matrix_run_unlocked(scope : String) : MatrixRun
     playbook = File.join(dir, "site.yml")
     File.write(playbook, playbook_lines.join("\n") + "\n")
 
-    output = IO::Memory.new
-    status = Process.run(BINARY, ["-i", INVENTORY, playbook], output: output, error: output)
+    status, output = run_playbook(playbook)
     MatrixRun.new(dir, status, output.to_s, matrix_sections(output.to_s))
   end
 end
 
-# crystal spec built these describes/tests with runtime `.each` loops;
-# minitest registers tests at compile time, so the same (index, shape,
-# kind, consumer) matrix - with the same matrix_allowed? filter and
-# index order as matrix_cases - is unrolled with macro loops instead.
+# minitest registers tests at compile time, so the (index, shape, kind,
+# consumer) matrix - with the same matrix_allowed? filter and index order
+# as matrix_cases - is unrolled with macro loops instead of runtime loops.
 {% for scope_pair in [{"task", "task-level vars"}, {"block", "block vars"}, {"role", "role vars"}, {"include_role", "include_role vars"}] %}
   {% scope = scope_pair[0] %}
   {% label = scope_pair[1] %}
-  describe "hostile containers in {{ label.id }} are never re-rendered (full matrix vs real-Ansible-verified output)" do
+  describe "hostile containers in {{ label.id }} are never re-rendered (full matrix vs ansible-verified output)" do
     # Every test below reads the one memoized matrix_run playbook; keep them
     # on one shard so the suite runs it once, not once per shard.
     shard_together!
@@ -1257,7 +1232,7 @@ end
 
             must_contain, must_not_contain = matrix_expectation({{ shape }}, {{ consumer }}, canary)
             section.not_nil!.must_include(must_contain,
-              "expected real-Ansible output for {{ shape.id }}/{{ consumer.id }} missing:\n#{section}")
+              "expected ansible output for {{ shape.id }}/{{ consumer.id }} missing:\n#{section}")
             unless must_not_contain.empty?
               section.not_nil!.wont_include(must_not_contain,
                 "hostile value surfaced in a keys-only {{ consumer.id }} result:\n#{section}")
@@ -1304,8 +1279,7 @@ describe "cross-host hostvars reads never re-render another host's execution dat
       file.puts %(      ansible.builtin.debug: msg="fact={{ hostvars['hosttwo'].hostile_fact }}")
     end
 
-    output = IO::Memory.new
-    status = Process.run(BINARY, ["-i", INVENTORY, playbook], output: output, error: output)
+    status, output = run_playbook(playbook)
     status.success?.must_equal(true, output.to_s)
     File.exists?(canary).must_equal(false, "hostile lookup EXECUTED on the controller via a cross-host hostvars read:\n#{output}")
     output.to_s.must_include(canary_text(canary))
@@ -1315,16 +1289,11 @@ describe "cross-host hostvars reads never re-render another host's execution dat
   end
 end
 
-# ansible-core's taint is a TYPE: `r.stdout | trim` of padded
-# hostile stdout is still AnsibleUnsafeText, so it is never re-rendered
-# even after it is flattened into a loop item under a name no gate
-# knows. The exact-text registry alone could not see such a derived
-# string (the transform dropped the registered whitespace), and
-# `loop: ["look-{{ relay }}-ma"]` consumed by `"x-{{ item }}-y"`
-# executed the controller `lookup('pipe', ...)`. Live-verified against
-# ansible-playbook 2.19, which prints the item verbatim. Runs the
-# relay shape with *filter* applied to registered (optionally padded)
-# hostile stdout and returns {status, output}.
+# ansible-core's taint is a TYPE: `r.stdout | trim` of padded hostile
+# stdout is still AnsibleUnsafeText, so it is never re-rendered even when
+# flattened into a loop item under a name no gate knows. Runs the relay
+# shape with *filter* applied to registered (optionally padded) hostile
+# stdout and returns {status, output}.
 private def derived_relay_run(filter : String, *, canary : String, padded : Bool)
   playbook = File.tempname("unsafe-derived", ".yml")
   File.open(playbook, "w") do |file|
@@ -1343,8 +1312,7 @@ private def derived_relay_run(filter : String, *, canary : String, padded : Bool
     file.puts "      loop: [\"look-{{ relay }}-ma\"]"
     file.puts "      changed_when: false"
   end
-  output = IO::Memory.new
-  status = Process.run(BINARY, ["-i", INVENTORY, playbook], output: output, error: output)
+  status, output = run_playbook(playbook)
   {status, output.to_s}
 ensure
   File.delete(playbook) if playbook && File.exists?(playbook)
@@ -1362,7 +1330,7 @@ describe "derived TRANSFORMED hostile strings stay unsafe (registry closed under
   end
 
   it "never re-renders a | lower derivative whose text no longer matches any registered leaf" do
-    dir = File.dirname(File.tempname("unsafe-derived-lower-probe"))
+    dir = Dir.tempdir
     canary = File.join(dir, "unsafe-derived-lower-canary")
     hostile = File.join(dir, "UNSAFE-DERIVED-LOWER-CANARY")
     File.delete(canary) if File.exists?(canary)
@@ -1383,8 +1351,7 @@ describe "derived TRANSFORMED hostile strings stay unsafe (registry closed under
       file.puts "      loop: [\"look-{{ relay }}-ma\"]"
       file.puts "      changed_when: false"
     end
-    output = IO::Memory.new
-    status = Process.run(BINARY, ["-i", INVENTORY, playbook], output: output, error: output)
+    status, output = run_playbook(playbook)
     status.success?.must_equal(true, output.to_s)
     File.exists?(canary).must_equal(false, "lowercased hostile loop item EXECUTED on the controller:\n#{output}")
   ensure
@@ -1413,8 +1380,7 @@ describe "derived TRANSFORMED hostile strings stay unsafe (registry closed under
       file.puts "      ansible.builtin.debug:"
       file.puts "        msg: \"{{ o.results | map(attribute='stdout') | list }}\""
     end
-    output = IO::Memory.new
-    status = Process.run(BINARY, ["-i", INVENTORY, playbook], output: output, error: output)
+    status, output = run_playbook(playbook)
     status.success?.must_equal(true, output.to_s)
     output.to_s.must_include("look-hello world-ma",
       "legit author-chain loop item lost its re-render (over-taint):\n#{output}")
@@ -1430,12 +1396,12 @@ describe "an !unsafe conditional inside a statically imported file (issue #2949)
     File.write(File.join(dir, "imported.yml"), "- debug: msg=ran\n  when: !unsafe \"imported_qv_2949\"\n")
     playbook = File.join(dir, "pb.yml")
     File.write(playbook, "- hosts: localhost\n  connection: local\n  gather_facts: false\n  vars:\n    imported_qv_2949: true\n  tasks:\n    - import_tasks: imported.yml\n")
-    captured = IO::Memory.new
-    status = Process.run(File.expand_path("../../bin/krikri-playbook", __DIR__), [playbook], output: captured, error: captured)
+    status, captured = run_playbook(playbook, inventory: false)
 
+    # ansible-playbook exits 2 on a playbook error.
     status.exit_code.must_equal(2, captured.to_s)
     captured.to_s.must_include("Encountered untrusted template or expression.")
   ensure
-    FileUtils.rm_r(dir) if dir && Dir.exists?(dir)
+    FileUtils.rm_rf(dir) if dir && Dir.exists?(dir)
   end
 end
