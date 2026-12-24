@@ -425,11 +425,11 @@ module Krikri
 
       # Handlers whose templated name fails to render against the
       # PLAY-LEVEL variables are unusable (see
-      # #render_handler_name_play_level): real never runs them (the
-      # notification search skipped them at notify time), so the flush
-      # must not even RESOLVE their display name - that render would
-      # print the task-name template-error warning block on stderr,
-      # which real never emits for a handler name.
+      # #render_handler_name_play_level). Real's name search skips them,
+      # so only a listen: match runs one (#3523) - HandlerRunner resolves
+      # the display name of an attached one alone, and the flush must not
+      # resolve it for any other, since that render prints the task-name
+      # template-error warning block on stderr.
       unusable_handlers = Set(Task).new
       if (first_host = @hosts.first?) && @handler_runner.handlers.any? { |candidate| candidate.name.includes?("{{") }
         @handler_runner.handlers.each do |handler|

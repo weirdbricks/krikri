@@ -1,0 +1,34 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [Notify by topic] *********************************************************
+changed: [localhost]
+
+TASK [command] *****************************************************************
+[ERROR]: Task failed: Module failed: The command exited with a non-zero return code.
+Origin: <WORK>/playbook.yml:9:7
+
+7       changed_when: true
+8       notify: restart stack
+9     - command: "false"
+        ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "changed_when_result": false, "cmd": ["false"], "delta": "<TIME>", "end": "<TIME>", "msg": "The command exited with a non-zero return code.", "rc": 1, "start": "<TIME>", "stderr": "", "stderr_lines": [], "stdout": "", "stdout_lines": []}
+
+RUNNING HANDLER [restart << error 1 - 'undef_v' is undefined >>] ***************
+ok: [localhost] => {
+    "msg": "handler ran"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=2    changed=1    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+
+[WARNING]: Encountered 1 template error.
+error 1 - 'undef_v' is undefined
+Origin: <WORK>/playbook.yml:13:13
+
+11     - debug: msg=AFTER
+12   handlers:
+13     - name: "restart {{ undef_v }}"
+               ^ column 13
+

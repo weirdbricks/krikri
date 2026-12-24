@@ -1,0 +1,26 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [Notify by topic] *********************************************************
+changed: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "AFTER"
+}
+
+RUNNING HANDLER [myrole : restart << error 1 - 'undef_v' is undefined >>] ******
+ok: [localhost] => {
+    "msg": "role handler ran"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=3    changed=1    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+
+[WARNING]: Encountered 1 template error.
+error 1 - 'undef_v' is undefined
+Origin: <WORK>/roles/myrole/handlers/main.yml:1:9
+
+1 - name: "restart {{ undef_v }}"
+          ^ column 9
+

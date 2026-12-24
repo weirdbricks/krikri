@@ -1,0 +1,28 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [Notify by topic] *********************************************************
+changed: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "AFTER"
+}
+
+RUNNING HANDLER [restart << error 1 - 'undef_v' is undefined >>] ***************
+ok: [localhost] => {
+    "msg": "handler ran"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=3    changed=1    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+
+[WARNING]: Encountered 1 template error.
+error 1 - 'undef_v' is undefined
+Origin: <WORK>/playbook.yml:11:13
+
+ 9     - debug: msg=AFTER
+10   handlers:
+11     - name: "restart {{ undef_v }}"
+               ^ column 13
+
