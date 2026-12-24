@@ -2,7 +2,7 @@
 # containers.podman.podman_container - full port of containers.podman
 # 1.17.0's podman_container.py + module_utils/podman/podman_container_lib.py.
 #
-# Modelled surfaces: the AnsibleModule argument spec (all 143 options,
+# Modelled surfaces: the AnsibleModule argument spec (all 164 options,
 # aliases, defaults, type conversion, suboption dict pass, choices and
 # unsupported-parameter wording), main()'s present/created-without-image
 # check, PodmanManager's image existence/pull and get_bin_path probe, the
@@ -593,6 +593,7 @@ module Krikri
           end
         end
       end
+      @secret_values.sort_by! { |secret| -secret.size }
 
       validate_unsupported(raw)
     end
@@ -746,7 +747,7 @@ module Krikri
           if hash = parsed.as_h?
             return hash
           end
-        rescue
+        rescue JSON::ParseException
         end
         # Python falls back to ast.literal_eval for a dict literal that is
         # not strict JSON (single-quoted keys/values).
@@ -919,7 +920,6 @@ module Krikri
     # PodmanManager / PodmanContainer / podman CLI
     # ------------------------------------------------------------------
     private def run_manager : PluginResult # ameba:disable Metrics/CyclomaticComplexity
-      executable = PC.python_str(@values["executable"]?)
       bin_ok = remote_exec("command -v #{Shell.quote_arg(executable)}", force_shell: true)
       if bin_ok[:exit_code] != 0
         return fail_result(missing_executable_message(executable))
@@ -993,7 +993,7 @@ module Krikri
 
     # json.loads(out) as the module body calls it: a malformed body is an
     # uncaught Python exception, so its JSONDecodeError text is the crash
-    # detail. An empty or non-array result crashes on `[0]`/indexing too.
+    # detail. A non-array crashes on indexing; callers check for empty.
     private def parse_json_array(text : String) : Array(JSON::Any)
       parsed = begin
         JSON.parse(text)
@@ -1203,11 +1203,6 @@ module Krikri
         @actions << "recreated #{container_name}"
         return update_container_result(true)
       elsif running? && !different?
-        if @restart
-          restart_container
-          @actions << "restarted #{container_name}"
-          return update_container_result(true)
-        end
         return update_container_result(false)
       elsif !exists?
         run_container
@@ -1274,6 +1269,15 @@ module Krikri
       update_container_result(false)
     end
 
+    private def new_result(changed : Bool, container : Hash(String, JSON::Any)) : PluginResult
+      result = PluginResult.new(changed: changed, failed: false, failed_flag: false)
+      result.key_order = KEY_ORDER
+      result.extra["actions"] = json_strings(@actions)
+      result.extra["container"] = JSON::Any.new(container)
+      result.extra["podman_actions"] = json_strings(@container_actions)
+      result
+    end
+
     private def make_absent : PluginResult
       changed = false
       if exists?
@@ -1282,20 +1286,12 @@ module Krikri
         @actions << "deleted #{container_name}"
         changed = true
       end
-      result = PluginResult.new(changed: changed, failed: false, failed_flag: false)
-      result.key_order = KEY_ORDER
-      result.extra["actions"] = json_strings(@actions)
-      result.extra["container"] = JSON::Any.new({} of String => JSON::Any)
-      result.extra["podman_actions"] = json_strings(@container_actions)
-      result
+      new_result(changed, {} of String => JSON::Any)
     end
 
     private def make_quadlet : PluginResult
       changed, diff = create_quadlet_state
-      result = PluginResult.new(changed: changed, failed: false, failed_flag: false)
-      result.key_order = KEY_ORDER
-      result.extra["actions"] = json_strings(@actions)
-      result.extra["container"] = JSON::Any.new({} of String => JSON::Any)
+      result = new_result(changed, {} of String => JSON::Any)
       result.diff = diff if diff
       result
     end
@@ -1304,11 +1300,7 @@ module Krikri
       facts = changed ? get_info : @info
       stdout_text = @stdout
       stderr_text = @stderr
-      result = PluginResult.new(changed: changed, failed: false, failed_flag: false)
-      result.key_order = KEY_ORDER
-      result.extra["actions"] = json_strings(@actions)
-      result.extra["container"] = JSON::Any.new(facts)
-      result.extra["podman_actions"] = json_strings(@container_actions)
+      result = new_result(changed, facts)
       result.extra["stdout"] = JSON::Any.new(stdout_text)
       result.extra["stderr"] = JSON::Any.new(stderr_text)
       result.diff = @container_diff if @container_diff
@@ -1410,6 +1402,13 @@ module Krikri
       run_podman(command)
     end
 
+    private def systemd_diff_lines(entries : Hash(String, JSON::Any)) : String
+      entries.compact_map do |key, value|
+        text = PC.python_str(value)
+        text.includes?("PIDFile") ? nil : "#{key} - #{text}"
+      end.join("\n").strip
+    end
+
     private def format_systemd_diff_side(value : JSON::Any?) : String
       return "" if value.nil?
       if arr = value.as_a?
@@ -1426,7 +1425,7 @@ module Krikri
       diff_value = JSON::Any.new({} of String => JSON::Any)
       res = run_generate_systemd_command
       if res[:exit_code] != 0
-        if PC.py_truthy?(JSON::Any.new(conf))
+        if !conf.empty?
           raise ModuleFailure.new(fail_result("Error generating systemd: #{res[:stderr]}"))
         end
         return {changed: false, systemd: systemd_value, diff: diff_value}
@@ -1471,14 +1470,8 @@ module Krikri
               end
               File.write(full_file, content_text)
             end
-            before_lines = before_h.compact_map do |key, value|
-              text = PC.python_str(value)
-              text.includes?("PIDFile") ? nil : "#{key} - #{text}"
-            end.join("\n").strip
-            after_lines = after_h.compact_map do |key, value|
-              text = PC.python_str(value)
-              text.includes?("PIDFile") ? nil : "#{key} - #{text}"
-            end.join("\n").strip
+            before_lines = systemd_diff_lines(before_h)
+            after_lines = systemd_diff_lines(after_h)
             if !before_lines.empty? || !after_lines.empty?
               diff_value = JSON::Any.new({"before" => JSON::Any.new(before_lines + "\n"),
                                           "after"  => JSON::Any.new(after_lines + "\n")})
@@ -1491,7 +1484,7 @@ module Krikri
       rescue ex : ModuleFailure
         raise ex
       rescue ex : Exception
-        if PC.py_truthy?(JSON::Any.new(conf))
+        if !conf.empty?
           raise ModuleFailure.new(fail_result("Error writing systemd: #{ex.message}"))
         end
         {changed: false, systemd: systemd_value, diff: diff_value}
@@ -1515,7 +1508,7 @@ module Krikri
           File.delete(path) if File.exists?(path)
         end
       rescue
-        # delete_systemd logs and returns on any error; it never fails the task.
+        # delete_systemd returns on any error; it never fails the task.
         return
       end
     end
@@ -1656,9 +1649,9 @@ module Krikri
 
     private def censor_string(text : String, stars : String) : String
       return "VALUE_SPECIFIED_IN_NO_LOG_PARAMETER" if @secret_values.includes?(text)
-      # remove_values sorts no_log strings longest-first so a secret that
-      # is a substring of another cannot mask only part of the longer one.
-      @secret_values.sort_by { |secret| -secret.size }.each do |secret|
+      # @secret_values is sorted longest-first so a secret that is a
+      # substring of another cannot mask only part of the longer one.
+      @secret_values.each do |secret|
         text = text.gsub(secret, stars)
       end
       text
