@@ -1,0 +1,43 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [Gather local facts] ******************************************************
+ok: [localhost]
+
+TASK [Show the local facts] ****************************************************
+ok: [localhost] => {
+    "msg": {
+        "bin": {},
+        "empty": {},
+        "esc": {
+            "sec": {
+                "a": "100%",
+                "b": "2"
+            }
+        },
+        "json": {
+            "a": 2,
+            "nested": {
+                "b": 4,
+                "y": 3
+            },
+            "z": 1
+        },
+        "pct": "error loading facts as ini - please check content: <WORK>/facts.d/pct.fact ('%' must be followed by '%' or '(', found: '%')",
+        "ref": "error loading facts as ini - please check content: <WORK>/facts.d/ref.fact (Bad value substitution: option 'ref' in section 'sec' contains an interpolation key 'x' which is not a valid option name. Raw value: '%(x)s')",
+        "stderr": "Failure executing fact script (<WORK>/facts.d/stderr.fact), rc: 3, err: oops\n",
+        "upper": {
+            "s": {
+                "bar": "1",
+                "foo": "1"
+            }
+        }
+    }
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=2    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+
+[WARNING]: error loading facts as ini - please check content: <WORK>/facts.d/pct.fact ('%' must be followed by '%' or '(', found: '%')
+[WARNING]: error loading facts as ini - please check content: <WORK>/facts.d/ref.fact (Bad value substitution: option 'ref' in section 'sec' contains an interpolation key 'x' which is not a valid option name. Raw value: '%(x)s')
+[WARNING]: Failure executing fact script (<WORK>/facts.d/stderr.fact), rc: 3, err: oops

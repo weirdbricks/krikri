@@ -1,0 +1,43 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [Gather local facts] ******************************************************
+ok: [localhost]
+
+TASK [Show the local facts] ****************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': object of type 'dict' has no attribute 'ansible_local'
+
+Task failed.
+Origin: <WORK>/playbook.yml:9:7
+
+7         fact_path: "{{ playbook_dir }}/facts.d"
+8       register: gathered
+9     - name: Show the local facts
+        ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:10:7
+
+ 8       register: gathered
+ 9     - name: Show the local facts
+10       ansible.builtin.debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': object of type 'dict' has no attribute 'ansible_local'
+Origin: <WORK>/playbook.yml:11:14
+
+ 9     - name: Show the local facts
+10       ansible.builtin.debug:
+11         msg: "{{ gathered.ansible_facts.ansible_local }}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': object of type 'dict' has no attribute 'ansible_local'"}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=1    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+
+[WARNING]: error loading facts as ini - please check content: <WORK>/facts.d/pctmid.fact ('%' must be followed by '%' or '(', found: '%')

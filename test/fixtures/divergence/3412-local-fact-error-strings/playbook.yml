@@ -1,0 +1,11 @@
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: Gather local facts
+      ansible.builtin.setup:
+        fact_path: "{{ playbook_dir }}/facts.d"
+      register: gathered
+    - name: Show the local facts
+      ansible.builtin.debug:
+        msg: "{{ gathered.ansible_facts.ansible_local }}"
