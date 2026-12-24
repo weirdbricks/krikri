@@ -59,9 +59,9 @@ describe Krikri::CollectionIndex do
     Krikri::CollectionIndex.reference_resolves?("k8s")[:resolves].must_be_nil
   end
 
-  # amazon.aws is in module_scope with an empty captured tree, which cannot
-  # prove a module absent (it ships ec2_ami_info, issue #2014), so only the
-  # probed names the pinned release really dropped (`ec2`) stay a miss.
+  # amazon.aws is in module_scope with a captured tree (it ships
+  # ec2_ami_info, issue #2014), so only the names the pinned release really
+  # dropped (`ec2`) stay a miss.
   # google.cloud kept routing data only, so its chain is undecidable and
   # must never read as a definitive miss (issue #1744: a controller with
   # google.cloud installed resolves gcp_compute_disk).
@@ -73,26 +73,24 @@ describe Krikri::CollectionIndex do
   # plugin_routing redirect to `amazon.aws.s3_object`, so both spellings
   # resolve on a controller with amazon.aws installed and real runs the
   # play instead of refusing it at load (issue #3087). The baked amazon.aws
-  # tree is empty, so both stay undecidable.
-  it "keeps aws_s3 undecidable because amazon.aws redirects it to s3_object" do
+  # tree resolves the redirect target.
+  it "resolves aws_s3 because amazon.aws redirects it to s3_object" do
     Krikri::CollectionIndex.builtin_module_redirect("aws_s3").must_equal("amazon.aws.aws_s3")
-    Krikri::CollectionIndex.reference_resolves?("aws_s3")[:resolves].must_be_nil
-    Krikri::CollectionIndex.reference_resolves?("amazon.aws.aws_s3")[:resolves].must_be_nil
+    Krikri::CollectionIndex.reference_resolves?("aws_s3")[:resolves].must_equal(true)
+    Krikri::CollectionIndex.reference_resolves?("amazon.aws.aws_s3")[:resolves].must_equal(true)
   end
 
-  # An empty captured tree is not evidence either: real's loader resolves
-  # amazon.aws's ec2_*/iam_* modules, so a definitive miss here made
-  # krikri-lint refuse the whole playbook and drop the name[play] match
-  # ansible-lint reports (issue #2014).
-  it "keeps a module of a collection with an empty captured tree undecidable" do
-    Krikri::CollectionIndex.reference_resolves?("amazon.aws.ec2_ami_info")[:resolves].must_be_nil
-    Krikri::CollectionIndex.reference_resolves?("amazon.aws.iam_user_info")[:resolves].must_be_nil
+  # Real's loader resolves amazon.aws's ec2_*/iam_* modules, so a
+  # definitive miss here made krikri-lint refuse the whole playbook and
+  # drop the name[play] match ansible-lint reports (issue #2014).
+  it "resolves a module of the captured amazon.aws tree" do
+    Krikri::CollectionIndex.reference_resolves?("amazon.aws.ec2_ami_info")[:resolves].must_equal(true)
+    Krikri::CollectionIndex.reference_resolves?("amazon.aws.iam_user_info")[:resolves].must_equal(true)
   end
 
-  # The probed miss survives the empty tree: amazon.aws 10.1.1/11.5.1 ship
+  # The probed miss survives the captured tree: amazon.aws 10.1.1/11.5.1 ship
   # no `ec2` module and no redirect for it, so real follows the bare name's
-  # redirect into nothing and refuses the playbook at load (aws_s3 is
-  # undecidable now, issue #3087).
+  # redirect into nothing and refuses the playbook at load.
   it "still reports the amazon.aws names the pinned release dropped" do
     Krikri::CollectionIndex.reference_resolves?("ec2")[:resolves].must_equal(false)
     Krikri::CollectionIndex.reference_resolves?("amazon.aws.ec2")[:resolves].must_equal(false)

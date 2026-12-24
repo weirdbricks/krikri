@@ -317,7 +317,9 @@ module Krikri
       return [] of String unless name
       return [] of String unless deprecated_text_imports?(name, collection_version)
       if events = captured_payload_events(name)
-        return events.map { |kind, symbol| kind == "compat" ? COLLECTIONS_COMPAT_SYMBOL : symbol }
+        if !events.empty? || collection_version.nil?
+          return events.map { |kind, symbol| kind == "compat" ? COLLECTIONS_COMPAT_SYMBOL : symbol }
+        end
       end
       leaf = name.split(".").last?
       symbols = TEXT_IMPORT_DEPRECATIONS[leaf]? || [] of String
