@@ -14,19 +14,10 @@ require "../base_plugin"
 module Krikri
   module PluginHelpers
     # Shared implementation for the RPM-family package-manager plugins
-    # (`plugins/yum.cr`, `plugins/dnf.cr`): every method here was a
-    # byte-identical (modulo the binary name / comment verbosity) copy
-    # in both files, and the copies had already drifted once (yum's
-    # install path gained the classify/batch refactor dnf never got).
-    # Included as INSTANCE methods into both plugin classes, so they
-    # dispatch through the includer's own remote_exec/@params/true? -
-    # the only per-plugin input is #pkg_manager_binary, which each
-    # plugin defines as a one-liner.
-    #
-    # NOTE: the two plugins' `execute` and install/absent handling are
-    # still per-plugin (yum's install path has the newer classify/batch
-    # shape; dnf's is the older monolith) - unify those only as part of
-    # a deliberate behavioral alignment, not by wholesale deletion.
+    # (`plugins/dnf.cr`, `plugins/yum.cr`, `plugins/dnf5.cr`), included
+    # as INSTANCE methods so they dispatch through the includer's own
+    # remote_exec/@params/true?. Per-plugin inputs are overridable hooks
+    # such as #pkg_manager_binary.
     module RpmPackage
       # The dnf-module failure wording/key order for a failed install
       # batch comes from the shared DnfInstallFailures parser
@@ -39,12 +30,9 @@ module Krikri
       include RemoteRpmStaging
       include RepoCacheRefresh
       include RpmSpecProbe
-      # ----- shared execution path (moved verbatim from yum.cr, whose
-      # install path was the more-refactored of the two; dnf.cr now
-      # delegates to the same methods instead of carrying an older,
-      # drifted copy) -----
+      # ----- shared execution path -----
 
-      private alias BatchOutcome = NamedTuple(changed: Bool, message: String?, output: String, failure: PluginResult?)
+      private alias BatchOutcome = NamedTuple(changed: Bool, output: String, failure: PluginResult?)
 
       # ------------------------------------------------------------------
       # ansible-core 2.19.11 registered-result shapes for the
@@ -89,14 +77,6 @@ module Krikri
       DNF4_LIST_ORDER   = %w[msg results]
       DNF5_LIST_ORDER   = %w[msg results rc]
       DNF_FAILURE_ORDER = %w[msg failures results rc failed]
-
-      # The 2.21 dnf module's blanket-handler failure order (see
-      # unknown_error_failure and DnfInstallFailures::
-      # DNF_UNKNOWN_ERROR_ORDER, where it is defined for every
-      # blanket-shape emitter): msg, results and rc from the embedded
-      # script's own dict, `changed` from the module wrapper and `failed`
-      # from the controller - with no `failures` key, which the wrapper
-      # only forwards when the list is non-empty (issue #932).
 
       # The transaction success key order an includer emits - dnf4/yum
       # (the response-dict order) by default, dnf5's kwargs order where
@@ -162,7 +142,7 @@ module Krikri
         result[:stdout].each_line.map(&.strip).reject(&.empty?).to_a
       end
 
-      # The transaction success shape: results, changed, msg, rc, failed.
+      # The transaction success shape (key order from transaction_key_order).
       # Real leaves msg EMPTY on a transaction it performed and says
       # "Nothing to do" when the transaction resolved to nothing, so an
       # empty msg must actually be emitted (include_empty_msg).
@@ -361,7 +341,6 @@ module Krikri
           result.key_order = ["ansible_facts"] + order
         end
         attach_yumdnf_alias_warnings(result)
-        result
       end
 
       # Real's dnf ACTION plugin skips its `result['ansible_facts'] =
@@ -516,9 +495,7 @@ module Krikri
       # it WOULD have done - `results` naming the RPMs involved and msg
       # "Check mode: No changes made, but would have if not in check
       # mode" (dnf.py) - with the same key order as the real
-      # transaction. This engine used to run the transaction for real
-      # under --check (installing/removing packages on the target!), and
-      # reported the ordinary transaction msg on top of that.
+      # transaction.
       private def check_mode? : Bool
         true?(@params["_ansible_check_mode"]?)
       end
@@ -618,6 +595,19 @@ module Krikri
           results: results,
           rc: rc,
           key_order: DNF_FAILURE_ORDER
+        )
+      end
+
+      # A fail_json shape with no `failures` key (the module wrapper forwards
+      # only non-empty lists), results [] and a caller-chosen key order.
+      private def empty_failures_result(msg : String, rc : Int32, key_order : Array(String) = PluginHelpers::DnfInstallFailures::DNF_METADATA_FAILURE_ORDER) : PluginResult
+        PluginResult.new(
+          changed: false,
+          failed: true,
+          msg: msg,
+          results: [] of String,
+          rc: rc,
+          key_order: key_order
         )
       end
 
@@ -878,41 +868,22 @@ module Krikri
         fill_sack_metadata_failure
       end
 
-      # The download-time cache verification failure under cacheonly - the
-      # one plain dnf.exceptions.Error in practice. dnf 2.21's dnf module
-      # is a thin wrapper over an embedded script (module_utils/_embed/
-      # dnf.py) whose body catches only DownloadError around
-      # base.download_packages(); the verification (dnf/base.py
-      # _select_remote_pkgs) raises a PLAIN dnf.exceptions.Error, so it
-      # escapes that catch AND the resolve()-only dnf.exceptions.Error
-      # handler below it, landing in the script's blanket
-      # `except Exception`, which reports msg = str(e) verbatim - NO
-      # "Unknown Error occurred: " prefix, results [] and rc 1. That
-      # script's dict also carries `failures: []`, but the module wrapper
-      # only forwards `failures` to fail_json when the list is non-empty,
-      # so the fatal has NO failures key at all: changed/msg/rc/results
-      # only (issue #932, live-verified against ansible-core 2.21.6 on
-      # rockylinux:10). The prefixed msg with an empty failures list was
-      # the pre-2.21 module's shape (issue #769), whose transaction tail
-      # wrapped the download in the same prefixed handler. The CLI prints
-      # the same error as log lines - the "Package ... has incorrect
-      # checksum" criticals and a final "Error: ..." - which are never
-      # module JSON, so shelling the CLI must repack the failure into the
-      # module's shape instead of dumping the raw lines.
+      # The download-time cache verification failure under cacheonly: dnf
+      # raises a plain dnf.exceptions.Error that reaches the embedded
+      # script's blanket `except Exception`, which reports msg = str(e)
+      # verbatim with results [] and rc 1 and no `failures` key (the
+      # wrapper forwards only non-empty lists) - issue #932, live-verified
+      # vs 2.21.6 on rockylinux:10; the prefixed empty-failures shape was
+      # issue #769. The CLI prints the same error as log lines, which are
+      # never module JSON, so shelling the CLI repacks the failure into
+      # the module's shape instead of dumping the raw lines.
       private CACHEONLY_INVALID_CACHE_TEXT = "Some packages have invalid cache, but cannot be downloaded due to \"--cacheonly\" option"
 
       private def unknown_error_failure(result : NamedTuple(exit_code: Int32, stdout: String, stderr: String)) : PluginResult?
         combined = result[:stdout] + "\n" + result[:stderr]
         idx = combined.index(CACHEONLY_INVALID_CACHE_TEXT) || return nil
         line = combined[idx..].lines.first.strip
-        PluginResult.new(
-          changed: false,
-          failed: true,
-          msg: line,
-          results: [] of String,
-          rc: result[:exit_code],
-          key_order: DNF_UNKNOWN_ERROR_ORDER
-        )
+        empty_failures_result(line, result[:exit_code], DNF_UNKNOWN_ERROR_ORDER)
       end
 
       private def early_result_for_empty_names(names : Array(String)) : PluginResult?
@@ -1100,17 +1071,6 @@ module Krikri
         )
       end
 
-      # yumdnf.py's YumDnf.__init__ sanity check, which runs after the whole
-      # argument-spec validation (choices included) and before any module
-      # body (the dnf5 backend's libdnf5 import probe included): an omitted
-      # state defaults to "absent" when autoremove is set, and an explicit
-      # state other than the literal "absent" fails - the "removed" alias
-      # does NOT satisfy it because the check compares the raw parameter.
-      # The fail_json carries an empty `results` list (yumdnf.py), so a
-      # registered result has it between the fail_json kwargs and the
-      # controller's changed: `results, failed, msg, changed`
-      # (live-verified vs ansible-core 2.14.18 in a Rocky 9 container; the
-      # check lives in the shared module_utils, so dnf and dnf5 fail alike).
       # Ansible's argspec choices failure for ONE value, the way real
       # renders it: a plain string as-is, any other typed value by
       # Python str() (99 -> "99", True -> "True", a list -> "['present']",
@@ -1283,6 +1243,17 @@ module Krikri
         )
       end
 
+      # yumdnf.py's YumDnf.__init__ sanity check, which runs after the whole
+      # argument-spec validation (choices included) and before any module
+      # body (the dnf5 backend's libdnf5 import probe included): an omitted
+      # state defaults to "absent" when autoremove is set, and an explicit
+      # state other than the literal "absent" fails - the "removed" alias
+      # does NOT satisfy it because the check compares the raw parameter.
+      # The fail_json carries an empty `results` list (yumdnf.py), so a
+      # registered result has it between the fail_json kwargs and the
+      # controller's changed: `results, failed, msg, changed`
+      # (live-verified vs ansible-core 2.14.18 in a Rocky 9 container; the
+      # check lives in the shared module_utils, so dnf and dnf5 fail alike).
       private def yumdnf_autoremove_rejection : PluginResult?
         return nil unless true?(@params["autoremove"]?)
         state = @params["state"]?
@@ -1315,7 +1286,7 @@ module Krikri
           begin
             list_names = JSON.parse(list_param).as_a.map(&.as_s)
             names.concat(list_names)
-          rescue
+          rescue JSON::ParseException | TypeCastError
             # Not a JSON array: leave names alone (scalar list query).
           end
         end
@@ -1368,22 +1339,16 @@ module Krikri
       # QUERY, never as packages to act on: `dnf: {list: updates}`
       # lists available updates and returns {"changed": false,
       # "results": [...]} where each result carries name/arch/epoch/
-      # version/release/repo (+ nevra/envra). This plugin family
-      # previously concatenated a scalar `list:` into the package
-      # names (parse_package_names' rescue), so `dnf: {list: updates}`
-      # ran `dnf install updates` and failed with "Error: Unable to
-      # find a match: updates" where Ansible succeeded - found
-      # via oatakan.rhel_upgrade's own "check for missing updates
-      # (dnf)" task (round 310183). A JSON-array `list:` keeps the
-      # old package-list behavior below, so this only intercepts the
-      # scalar form.
+      # version/release/repo (+ nevra/envra). A JSON-array `list:` keeps
+      # the package-list behavior below, so this only intercepts the
+      # scalar form (round 310183, oatakan.rhel_upgrade).
       private def list_query_result : PluginResult?
         list_value = @params["list"]?
         return nil unless list_value
 
         begin
           return nil if JSON.parse(list_value).as_a
-        rescue
+        rescue JSON::ParseException | TypeCastError
           # Not a JSON array - this is the scalar query spec.
         end
 
@@ -1477,14 +1442,7 @@ module Krikri
       end
 
       private def list_failure_result(msg : String) : PluginResult
-        PluginResult.new(
-          changed: false,
-          failed: true,
-          msg: msg,
-          results: [] of String,
-          rc: 1,
-          key_order: PluginHelpers::DnfInstallFailures::DNF_METADATA_FAILURE_ORDER
-        )
+        empty_failures_result(msg, 1)
       end
 
       # The flag spelling of dnf's magic list words, or nil for a plain
@@ -1544,7 +1502,7 @@ module Krikri
           next unless dot_index
           name = name_arch[0...dot_index]
           arch = name_arch[(dot_index + 1)..]
-          next unless !name.empty? && !arch.empty? && arch.matches?(/\A[A-Za-z0-9_]+\z/)
+          next if name.empty? || arch.empty? || !arch.matches?(/\A[A-Za-z0-9_]+\z/)
 
           # Some listings put the epoch in the name column
           # (`1:openssl-libs.x86_64`) - strip it; the version column is
@@ -1623,6 +1581,18 @@ module Krikri
         file_entries = names.select { |pkg| local_rpm_file?(pkg) }.map { |pkg| "Installed #{pkg.strip}" }
         return results if file_entries.empty?
         results.reject { |entry| file_entries.includes?(entry) }
+      end
+
+      # The results a completed install/update batch reports: the probe's
+      # resolved transactions when it produced any, otherwise the NEVRAs the
+      # batch itself resolved.
+      private def final_probe_results(probe_results : Array(String)?, installed : Array(String), changed : Bool, names : Array(String)) : Array(String)
+        if pr = probe_results
+          stripped = strip_probe_filename_entries(pr, names)
+          changed && stripped.empty? ? installed : stripped
+        else
+          installed
+        end
       end
 
       # An empty spec the yumdnf listify does not collapse (name: ",") fails
@@ -1785,13 +1755,10 @@ module Krikri
         end
         changed = false
         installed = [] of String
-        all_output = [] of String
 
         # Install new packages
         unless to_install.empty?
           outcome = run_install_batch(to_install, options, names)
-          all_output << outcome[:output]
-
           failure = outcome[:failure]
           return failure if failure
 
@@ -1809,8 +1776,6 @@ module Krikri
         # Update packages (if update_only mode)
         unless to_update.empty?
           outcome = run_update_batch(to_update, options)
-          all_output << outcome[:output]
-
           failure = outcome[:failure]
           return failure if failure
 
@@ -1831,12 +1796,7 @@ module Krikri
         # krikri-only shape, dropped to match. Real's results come from the
         # resolved transaction's own package sets (dependency closure and
         # CPython set order included), which the marking replay answers.
-        final_results = if pr = install_probe_results
-                          stripped = strip_probe_filename_entries(pr, names)
-                          changed && stripped.empty? ? installed : stripped
-                        else
-                          installed
-                        end
+        final_results = final_probe_results(install_probe_results, installed, changed, names)
         transaction_result(changed, final_results)
       end
 
@@ -1858,17 +1818,13 @@ module Krikri
         # Ansible's dnf module reports a partially-unresolvable install
         # batch with its own canned msg ("Failed to install some of the
         # specified packages") and one "No package X available." entry
-        # per requested spec (duplicates kept - dnf itself prints each
-        # missing spec once) parsed out of dnf's output - NOT the
-        # raw dnf stderr/stdout dump the fallback keeps for
-        # outputs nothing in parses (repo metadata/404-class errors).
-        # Ansible's dnf fails the GPG check with no per-spec failures
-        # list (the check raises before any is recorded) but still
-        # with results [] and rc 1 - 2.21's backend re-reports an
-        # empty-failures failure through fail_json(msg=, results=,
-        # rc=), giving its alphabetical key order (issue #980).
-        if gpg_msg = gpg_validation_failure_msg(result[:stdout] + "\n" + result[:stderr], all_names)
-          return PluginResult.new(changed: false, failed: true, msg: gpg_msg, results: [] of String, rc: 1, key_order: PluginHelpers::DnfInstallFailures::DNF_METADATA_FAILURE_ORDER)
+        # per requested spec (duplicates kept), parsed out of dnf's
+        # output - NOT the raw dump the fallback keeps for output none of
+        # the parsers claim (repo metadata/404-class errors). A failed GPG
+        # check carries no per-spec failures list, results [] and rc 1
+        # with the alphabetical key order (issue #980).
+        if gpg_msg = gpg_validation_failure_msg(combined, all_names)
+          return empty_failures_result(gpg_msg, 1)
         end
         # A bare depsolve error records no per-spec failure at all, so
         # it goes through that same empty-failures fail_json wrapper:
@@ -1880,7 +1836,7 @@ module Krikri
         # `@Development Tools` batch whose depsolve failed (issue #2216,
         # markosamuli.linuxbrew) - so it comes from the same marking
         # replay as every other entry of this shape.
-        if depsolve_msg = depsolve_failure_msg(result[:stdout] + "\n" + result[:stderr])
+        if depsolve_msg = depsolve_failure_msg(combined)
           return PluginResult.new(changed: false, failed: true, msg: depsolve_msg, results: dnf_depsolve_failure_results(all_names), rc: result[:exit_code], key_order: PluginHelpers::DnfInstallFailures::DNF_DEPSOLVE_EMPTY_FAILURE_ORDER)
         end
         # A repo-metadata download failure (the repo's repomd.xml
@@ -1888,15 +1844,15 @@ module Krikri
         # error-lines dump below; ansible's module reports just
         # libdnf's "Failed to download metadata for repo ..." text
         # with neither a stderr nor a failures key (issue #267).
-        if metadata_msg = repo_metadata_failure_msg(result[:stdout] + "\n" + result[:stderr])
-          return PluginResult.new(changed: false, failed: true, msg: metadata_msg, results: [] of String, rc: result[:exit_code], key_order: PluginHelpers::DnfInstallFailures::DNF_METADATA_FAILURE_ORDER)
+        if metadata_msg = repo_metadata_failure_msg(combined)
+          return empty_failures_result(metadata_msg, result[:exit_code])
         end
         # An unknown group spec fails here the way ansible's module's own
         # comps lookup does - "No group <spec> available.", msg/results/rc
         # only (the module drops the empty failures list) - instead of the
         # generic raw-dump fallback below (issue #958).
-        if group_msg = group_not_available_msg(result[:stdout] + "\n" + result[:stderr])
-          return PluginResult.new(changed: false, failed: true, msg: group_msg, results: [] of String, rc: result[:exit_code], key_order: PluginHelpers::DnfInstallFailures::DNF_METADATA_FAILURE_ORDER)
+        if group_msg = group_not_available_msg(combined)
+          return empty_failures_result(group_msg, result[:exit_code])
         end
         # A local rpm FILE that exists but cannot be parsed as an RPM reaches
         # the CLI as "Can not load RPM file: <path>." + "Could not open:
@@ -1905,15 +1861,14 @@ module Krikri
         # operation: <e>" (robertdebock.atom, issue #3030). The missing-file
         # pre-check above never sees this case.
         local_files = all_names.select { |name| local_rpm_file?(name) }
-        if failure = local_rpm_load_failure_result(result[:stdout] + "\n" + result[:stderr], local_files)
+        if failure = local_rpm_load_failure_result(combined, local_files)
           return failure
         end
         # A failed transaction test (the resolved packages' files conflict
         # with what is already installed) matches none of the parsers above
         # and used to reach the raw-dump fallback: real reports libdnf's own
         # error text once, without the CLI's "Error: " prefix (issue #1729).
-        if transaction_failure = transaction_test_failure_result(
-             result[:stdout] + "\n" + result[:stderr], result[:exit_code])
+        if transaction_failure = transaction_test_failure_result(combined, result[:exit_code])
           return transaction_failure
         end
         # A transaction that resolved and then FAILED while rpm ran it (a
@@ -1952,7 +1907,7 @@ module Krikri
         # alike, never a raw CLI dump (issue #3028). Only output none of
         # those classes claims keeps the caller's raw-dump fallback.
         unknown_error_failure(result) ||
-          last_resort_failure_result(result[:stdout] + "\n" + result[:stderr], result[:exit_code], -> { dnf_transaction_probe_results(all_names) })
+          last_resort_failure_result(combined, result[:exit_code], -> { dnf_transaction_probe_results(all_names) })
       end
 
       # Issue #1050 (kurron.resilio-sync, Rocky 9 --check): ansible's dnf
@@ -2098,6 +2053,17 @@ module Krikri
         {to_install: to_install, to_update: to_update, already_installed: already_installed, states: states}
       end
 
+      # The remove path's `results` list: the probe's resolved transaction when
+      # it produced entries, else the no-match markers plus the replay or
+      # the NEVRAs resolved from the database.
+      private def removal_results(probe_results : Array(String)?, no_match : Array(String), plan : Array(String)?, removals : Array(String)) : Array(String)
+        if pr = probe_results
+          pr.empty? ? no_match + (plan || removals) : pr
+        else
+          no_match + (plan || removals)
+        end
+      end
+
       private def handle_remove(names : Array(String), options : String) : PluginResult
         # ansible's fill_sack() fails a removal request on an unloadable
         # repo before its own remove logic runs - in --check too - while
@@ -2209,11 +2175,7 @@ module Krikri
         plan = strands_dependents ? dnf_removal_transaction(to_remove) : nil
 
         if check_mode?
-          results = if pr = probe_results
-                      pr.empty? ? no_match + (plan || removals) : pr
-                    else
-                      no_match + (plan || removals)
-                    end
+          results = removal_results(probe_results, no_match, plan, removals)
           return check_mode_transaction_result(true, results)
         end
 
@@ -2244,20 +2206,7 @@ module Krikri
         success = result[:exit_code] == 0
 
         if success
-          results = if pr = probe_results
-                      pr.empty? ? no_match + (plan || removals) : pr
-                    else
-                      no_match + (plan || removals)
-                    end
-          PluginResult.new(
-            changed: true,
-            failed: false,
-            msg: "",
-            include_empty_msg: true,
-            results: results,
-            rc: 0,
-            key_order: transaction_key_order
-          )
+          transaction_result(true, removal_results(probe_results, no_match, plan, removals))
         else
           if lock_failure = malformed_lock_failure_result(result[:stdout] + "\n" + result[:stderr], result[:exit_code])
             return lock_failure
@@ -2265,7 +2214,7 @@ module Krikri
           failure_result(
             "Failed to remove packages",
             error_lines(result),
-            result[:exit_code] == 0 ? 1 : result[:exit_code]
+            result[:exit_code]
           )
         end
       end
@@ -2376,12 +2325,9 @@ module Krikri
         end
         changed = false
         installed = [] of String
-        all_output = [] of String
 
         unless to_install.empty?
           outcome = run_install_batch(to_install, options, names)
-          all_output << outcome[:output]
-
           failure = outcome[:failure]
           return failure if failure
 
@@ -2394,8 +2340,6 @@ module Krikri
 
         unless to_update.empty?
           outcome = run_update_batch(to_update, options)
-          all_output << outcome[:output]
-
           failure = outcome[:failure]
           return failure if failure
 
@@ -2407,14 +2351,8 @@ module Krikri
         end
 
         # `state: latest` on an already-latest host is Ansible's ordinary
-        # no-op (results [], msg "Nothing to do") - not a "Packages
-        # already at latest version" summary of this engine's own making.
-        final_results = if pr = probe_results
-                          stripped = strip_probe_filename_entries(pr, names)
-                          changed && stripped.empty? ? installed : stripped
-                        else
-                          installed
-                        end
+        # no-op (results [], msg "Nothing to do").
+        final_results = final_probe_results(probe_results, installed, changed, names)
         with_installed_filename_results(transaction_result(changed, final_results), names)
       end
 
@@ -2427,35 +2365,22 @@ module Krikri
         if result[:exit_code] != 0
           failure = install_batch_failure(result, to_install, options, all_names)
           if failure
-            return {changed: false, message: nil, output: result[:stdout], failure: failure}
+            return {changed: false, output: result[:stdout], failure: failure}
           end
           if no_enabled_repositories_output?(result[:stdout] + "\n" + result[:stderr])
-            return {changed: false, message: nil, output: result[:stdout], failure: nil}
+            return {changed: false, output: result[:stdout], failure: nil}
           end
-          return {changed: false, message: nil, output: result[:stdout],
+          return {changed: false, output: result[:stdout],
                   failure: failure_result("Failed to install packages", error_lines(result), result[:exit_code])}
         end
 
-        # A requested name can be a virtual package already satisfied
-        # by something else installed - `package_installed?`'s own
-        # `dnf list installed <name>` pre-check only ever looks up the
-        # literal requested name, which a purely virtual/Provides:-
-        # satisfied name never has its own `dnf list installed` entry
-        # for, so it always fell through to "needs install" here. dnf
-        # itself prints a literal "Nothing to do." and still exits 0
-        # for that case (a genuine no-op), so trusting exit_code alone
-        # always reported changed: true even when nothing happened -
-        # same bug class already fixed in apt.cr/package.cr's own
-        # apt-get install handling (apt_summary_had_no_effect?), which
-        # this handler never got ported to since it's a separate
-        # RPM-based code path.
-        if result[:stdout].includes?("Nothing to do")
-          {changed: false, message: "Package#{to_install.size > 1 ? "s" : ""} #{to_install.join(", ")} already satisfied", output: result[:stdout], failure: nil}
-        elsif to_install.any? { |pkg| package_group?(pkg) } && empty_transaction_summary?(result[:stdout])
-          {changed: false, message: "Package#{to_install.size > 1 ? "s" : ""} #{to_install.join(", ")} already satisfied", output: result[:stdout], failure: nil}
-        else
-          {changed: true, message: "Installed: #{to_install.join(", ")}", output: result[:stdout], failure: nil}
-        end
+        # A requested name can be a virtual package already satisfied by
+        # something else installed: dnf prints a literal "Nothing to do."
+        # and exits 0 for that genuine no-op, so trusting exit_code alone
+        # would report changed: true.
+        no_op = result[:stdout].includes?("Nothing to do") ||
+                (to_install.any? { |pkg| package_group?(pkg) } && empty_transaction_summary?(result[:stdout]))
+        {changed: !no_op, output: result[:stdout], failure: nil}
       end
 
       # Issue #321 (Rocky 9): ansible's dnf module never stops at the
@@ -2543,6 +2468,7 @@ module Krikri
         result = remote_exec_tolerating_unknown_repo(cmd)
 
         if result[:exit_code] != 0
+          combined = result[:stdout] + "\n" + result[:stderr]
           # A repo-metadata download failure reaches the update batch the
           # same way it reaches the install one (issue #857:
           # tvandeveire.ekstack_metricbeat_packetbeat's `state: latest` on
@@ -2551,40 +2477,39 @@ module Krikri
           # so its fatal carries just libdnf's "Failed to download
           # metadata for repo ..." text with no failures key - the same
           # shape run_install_batch already reports for this (issue #267).
-          if metadata_msg = repo_metadata_failure_msg(result[:stdout] + "\n" + result[:stderr])
-            return {changed: false, message: nil, output: result[:stdout], failure: PluginResult.new(changed: false, failed: true, msg: metadata_msg, results: [] of String, rc: result[:exit_code], key_order: PluginHelpers::DnfInstallFailures::DNF_METADATA_FAILURE_ORDER)}
+          if metadata_msg = repo_metadata_failure_msg(combined)
+            return {changed: false, output: result[:stdout], failure: empty_failures_result(metadata_msg, result[:exit_code])}
           end
           # An update transaction can fail its test the same way an install
           # can (issue #1729): same libdnf exception text as the msg.
-          if transaction_failure = transaction_test_failure_result(
-               result[:stdout] + "\n" + result[:stderr], result[:exit_code])
-            return {changed: false, message: nil, output: result[:stdout], failure: transaction_failure}
+          if transaction_failure = transaction_test_failure_result(combined, result[:exit_code])
+            return {changed: false, output: result[:stdout], failure: transaction_failure}
           end
           # The update can also fail INSIDE the transaction - a package's
           # scriptlet exiting nonzero - which ansible reports through the
           # identical shape (issue #2425).
           if scriptlet_failure = failed_transaction_result(result[:stdout], result[:stderr], result[:exit_code])
-            return {changed: false, message: nil, output: result[:stdout], failure: scriptlet_failure}
+            return {changed: false, output: result[:stdout], failure: scriptlet_failure}
           end
           if failure = unknown_error_failure(result)
-            return {changed: false, message: nil, output: result[:stdout], failure: failure}
+            return {changed: false, output: result[:stdout], failure: failure}
           end
           # The same last-resort classes an install batch reports (issue
           # #3028): an update transaction's download failure and blanket
           # libdnf errors reach ansible's module exactly like an
           # install's, so only output none of them claims keeps the raw
           # "Failed to update packages" dump below.
-          if failure = last_resort_failure_result(result[:stdout] + "\n" + result[:stderr], result[:exit_code], -> { dnf_transaction_probe_results(to_update) })
-            return {changed: false, message: nil, output: result[:stdout], failure: failure}
+          if failure = last_resort_failure_result(combined, result[:exit_code], -> { dnf_transaction_probe_results(to_update) })
+            return {changed: false, output: result[:stdout], failure: failure}
           end
-          return {changed: false, message: nil, output: result[:stdout], failure: failure_result("Failed to update packages", error_lines(result), result[:exit_code])}
+          return {changed: false, output: result[:stdout], failure: failure_result("Failed to update packages", error_lines(result), result[:exit_code])}
         end
 
         # Check if anything was actually updated
         if result[:stdout].includes?("Upgraded:") || result[:stdout].includes?("Installed:")
-          {changed: true, message: "Updated: #{to_update.join(", ")}", output: result[:stdout], failure: nil}
+          {changed: true, output: result[:stdout], failure: nil}
         else
-          {changed: false, message: nil, output: result[:stdout], failure: nil}
+          {changed: false, output: result[:stdout], failure: nil}
         end
       end
 
@@ -2639,14 +2564,7 @@ module Krikri
       # package role uses it). Shared by plugins/dnf5.cr and by dnf/yum
       # under a dnf5 dispatch (issue #3119).
       private def dnf5_list_args(query : String) : String
-        flag = case query
-               when "installed" then "--installed"
-               when "available" then "--available"
-               when "extras"    then "--extras"
-               when "obsoletes" then "--obsoletes"
-               when "updates", "upgrades"
-                 "--upgrades"
-               end
+        flag = list_flag(query)
         flag ? "list #{flag}" : "list #{query}"
       end
 
@@ -2736,8 +2654,8 @@ module Krikri
           states[name] = if probe.nil?
                            package_installed_individually?(name)
                          elsif probe[:installed]
-                           # Try a plain `rpm -q <name>` first (correctly
-                           # matches both a bare name and a NEVRA-style
+                           # The batch probe's exact-name `rpm -q` lookup
+                           # matched (covers a bare name and a NEVRA-style
                            # "name-version" specifier).
                            true
                          elsif carried.includes?(base_name)
@@ -3146,10 +3064,9 @@ module Krikri
         # security/bugfix update path, so a package with no applicable
         # advisory is skipped (ok/changed:false) rather than hard-failing
         # "No match for argument ... in selected advisories"; the dnf5 CLI
-        # needs an explicit --skip-unavailable to reproduce that. Appended
-        # LAST, exactly where plugins/dnf5.cr's dispatch_state used to add
-        # it per-call (moved here so dnf/yum's own dnf5 dispatch, issue
-        # #3119, builds the identical command line).
+        # needs an explicit --skip-unavailable to reproduce that (issue
+        # #3119). Appended LAST so dnf/yum's dnf5 dispatch builds the
+        # identical command line.
         if @dnf5_backend && goal_filters && (true?(@params["security"]?) || true?(@params["bugfix"]?))
           options << "--skip-unavailable"
         end
