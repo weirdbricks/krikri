@@ -34,6 +34,6 @@ The minimal defaults-vs-play-vars overlap, captured from real
 ansible-core 2.21.6 with `bin/krikri-capture-case` (never from
 krikri). All origin scans now merge through one shared helper
 (`merge_author_var_layers`) in real's order: play-wide defaults,
-own defaults, play vars, own role vars, play-wide role vars, task
+own defaults, play vars, play-wide role vars, own role vars, task
 vars, -e. Host-scoped layers (vars_files, include_vars) still merge
 around that core at their own tiers.
