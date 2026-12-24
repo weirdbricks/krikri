@@ -133,7 +133,8 @@ module Krikri
           io = IO::Memory.new
           ok = Process.run("uname", ["-m"], output: io, error: Process::Redirect::Close).success?
           ok ? io.to_s : ""
-        rescue
+        rescue IO::Error
+          # no uname to spawn: the empty arch falls back to the same-arch lookup
           ""
         end
         normalize_arch(raw)
@@ -278,9 +279,10 @@ module Krikri
         else
           Hash(String, Hash(String, String)).new
         end
-      rescue
+      rescue IO::Error | JSON::ParseException
         # A corrupt or unreadable cache is never fatal - it only ever
-        # means "verify the slow way this time".
+        # means "verify the slow way this time": a wrong-typed cache is a
+        # parse failure, a missing/unreadable one a file error.
         Hash(String, Hash(String, String)).new
       end
 
@@ -356,8 +358,9 @@ module Krikri
       Dir.mkdir_p(File.dirname(path))
       File.write(path, state.to_json)
       @@host_state_dirty = false
-    rescue
-      # Never let a cache write failure affect the run.
+    rescue IO::Error
+      # Never let a cache write failure affect the run: only an IO failure
+      # writing the cache can happen here, so a programming error stays loud.
     end
 
     # Plugins already staged to the staging dir for a *local*-connection
@@ -1709,6 +1712,28 @@ module Krikri
       !controller_only?(plugin_name) && !local_connection?(host, vars, context_first: context_first)
     end
 
+    # The one answer to "does a task deadline apply at all?": real
+    # ansible's alarm_timeout treats a missing timeout and 0 alike (both
+    # disable it, ansible/_internal/_errors/_alarm_timeout.py) and
+    # rejects a negative one before dispatch (its ValueError, mirrored by
+    # the executor's validation), so only a positive budget bounds a
+    # dispatch. Every path below asks this predicate instead of testing
+    # nil?/> 0/being-truthy itself - a raw 0 or negative reaching here
+    # from a caller that bypassed the executor's validation must behave
+    # as "no deadline", never as a 1-second transport cap or a daemon
+    # bypass (issue #3489).
+    def self.task_timeout_applies?(task_timeout : Int64?) : Bool
+      !task_timeout.nil? && task_timeout > 0
+    end
+
+    # The budget every dispatch path below works from: nil when no
+    # deadline applies (see #task_timeout_applies?), so a raw 0/negative
+    # from a caller bypassing the executor's validation cannot leak
+    # into a marker or an exec cap.
+    def self.normalize_task_timeout(task_timeout : Int64?) : Int64?
+      task_timeout_applies?(task_timeout) ? task_timeout : nil
+    end
+
     # String-config entry point - the one the hot paths use.
     #
     # *config* must already be the exact JSON the plugin will receive on
@@ -1736,6 +1761,7 @@ module Krikri
       context_first : Bool = false,
       become_method : String? = nil,
     ) : JSON::Any
+      task_timeout = normalize_task_timeout(task_timeout)
       if remote_execution?(plugin_name, host, vars, context_first)
         apply_task_end_remote_cleanup(
           execute_remote_plugin(plugin_name, config, host, vars, become, become_user, task_timeout, become_flags, daemon_scope, become_method),
@@ -1811,6 +1837,7 @@ module Krikri
 
     # Execute plugin locally
     private def self.execute_local_plugin(plugin_name : String, config : String, host : Host, become : Bool, become_user : String?, become_password : String? = nil, task_timeout : Int64? = nil, become_flags : String? = nil, daemon_scope : String? = nil, admin_users : Array(String) = AdminUsers::DEFAULT, *, stderr_capture : IO? = nil, become_method : String? = nil) : JSON::Any
+      task_timeout = normalize_task_timeout(task_timeout)
       # ansible fails the task inside its action plugin, before the module
       # payload is even copied, when the escalation it would need cannot be
       # set up (see become_chown_failure_local); nothing may be dispatched
@@ -1867,6 +1894,7 @@ module Krikri
     # breaker and never fall back transparently, so it is skipped up front
     # instead.
     private def self.try_local_daemon(plugin_name : String, config : String, host : Host, become : Bool, become_user : String?, become_password : String?, task_timeout : Int64? = nil, become_flags : String? = nil, daemon_scope : String? = nil, become_method : String? = nil) : JSON::Any?
+      task_timeout = normalize_task_timeout(task_timeout)
       return nil unless @@daemon_enabled
       # A `timeout:` task's deadline kill needs a process it owns - a
       # plugin running INSIDE the resident daemon process cannot be
@@ -1876,7 +1904,7 @@ module Krikri
       # SIGKILLs a process group of exactly one plugin run. Same
       # treatment as the ssh daemon's gate in
       # #execute_remote_plugin_transport.
-      return nil if task_timeout && task_timeout > 0
+      return nil if task_timeout_applies?(task_timeout)
       return nil unless daemon_eligible?(plugin_name, become, become_flags, become_method)
 
       plugin_path = get_local_plugin_path(plugin_name)
@@ -1916,11 +1944,22 @@ module Krikri
         # the task instead. Same result shape the ssh daemon path returns
         # (see daemon_dispatch_unknown_result).
         return daemon_dispatch_unknown_result(ex)
-      rescue
-        # Spawn/write/read failure - the request never went out in full
-        # (or the daemon never came up). Fall through to the one-shot
-        # local path below, unchanged, for this one task.
+      rescue IO::Error | JSON::ParseException
+        # Spawn/write/read failure (or an unparseable config, before
+        # anything was sent) - the request never went out in full (or the
+        # daemon never came up). Fall through to the one-shot local path
+        # below, unchanged, for this one task.
         return nil
+      rescue ex
+        # run_io_with_timeout raises a bare Exception for its own deadline
+        # (local_plugin_daemon.cr), and its timeout leg gives the fiber no
+        # chance to report whether the frame reached the daemon - but the
+        # send() write leg re-raises its timeout undispatched (only a
+        # response loss becomes DaemonDispatchUnknownError, rescued
+        # above), so this timeout takes the same fallback. Anything else
+        # (a programming error in the daemon client) stays loud.
+        return nil if ex.message.to_s.includes?("daemon request timed out")
+        raise ex
       end
 
       # Same failed/changed backfill + warnings/deprecations reordering
@@ -1943,8 +1982,8 @@ module Krikri
       fat_path = fat_plugin_path || return false
       begin
         File.same?(plugin_path, fat_path)
-      rescue
-        false
+      rescue File::Error
+        false # a missing path is "not the fat binary", never an error to raise
       end
     end
 
@@ -1998,8 +2037,8 @@ module Krikri
         output: Process::Redirect::Close,
         error: Process::Redirect::Close
       ).exit_code? == 0
-    rescue
-      false
+    rescue IO::Error
+      false # no sudo to spawn: "needs a password" is the conservative answer
     end
 
     BECOME_PREMATURE_END = BecomeMessages::PREMATURE_END
@@ -2144,7 +2183,17 @@ module Krikri
           r = SSHManager.exec_script(conn.conn_host, conn.user, chown_probe_script(become_user), conn.port,
             timeout: 60, identity_file: conn.identity_file, extra_args: conn.ssh_extra_options, ssh_executable: conn.ssh_executable, connection: conn)
           !become_chown_refused?(r[:exit_code])
-        rescue
+        rescue IO::Error | Socket::Error
+          # The probe's transport failed before asking anything: assume
+          # chown works, let the real dispatch book any failure itself.
+          true
+        rescue ex : Exception
+          # Bare-exception fallback, by design: exec_script's own deadline
+          # (run_with_timeout, ssh_manager.cr) raises a plain Exception
+          # and a transport spawn failure can surface as one, so the
+          # probe cannot tell "transport died" from a bug by type alone.
+          # Swallowing to `true` only defers to the real dispatch, which
+          # books the same failure loudly if the transport is truly down.
           true
         end
         @@chown_probe_mutex.synchronize { @@chown_probe_cache[key] = ok }
@@ -2201,8 +2250,8 @@ module Krikri
       else
         !System::User.find_by?(name: user).nil?
       end
-    rescue
-      false
+    rescue IO::Error
+      false # an unreadable passwd database answers "no such user" conservatively
     end
 
     private def self.execute_local_plugin_impl(plugin_name : String, config : String, become : Bool, become_user : String?, become_password : String? = nil, task_timeout : Int64? = nil, become_flags : String? = nil, become_method : String? = nil, *, stderr_capture : IO? = nil) : JSON::Any
@@ -2243,7 +2292,7 @@ module Krikri
 
       begin
         process = if sudo_user
-                    if task_timeout && task_timeout > 0
+                    if task_timeout_applies?(task_timeout)
                       # The deadline kill must take the plugin's WHOLE
                       # process tree down (the shell module runs its
                       # command as the plugin's own child - a bare SIGKILL
@@ -2275,7 +2324,7 @@ module Krikri
                         env: local_plugin_env
                       )
                     end
-                  elsif task_timeout && task_timeout > 0
+                  elsif task_timeout_applies?(task_timeout)
                     Process.new(
                       "setsid",
                       ["--", plugin_path],
@@ -2296,7 +2345,7 @@ module Krikri
 
         stdin_data = local_plugin_stdin(config, become_password, interactive)
 
-        if task_timeout && task_timeout > 0
+        if task_timeout_applies?(task_timeout)
           # Same "bound a blocking pipe op + #wait to a wall-clock deadline
           # on a separate fiber" shape as SSHManager#run_with_timeout (see
           # its comment for why the pipe write needs bounding too). On
@@ -2310,14 +2359,15 @@ module Krikri
               process.input.print(stdin_data)
               process.input.close
               process.wait
-            rescue
+            rescue IO::Error
+              # stdin pipe / wait on a process already gone (killed on timeout): the channel send below still settles the wait
             end
             completed.send(nil)
           end
           timed_out = false
           select
           when completed.receive
-          when timeout(task_timeout.seconds)
+          when timeout(task_timeout.not_nil!.seconds)
             timed_out = true
           end
           if timed_out
@@ -2450,7 +2500,7 @@ module Krikri
 
       # setsid only for the `timeout:` path, exactly like the sudo spawn:
       # its deadline kill must take the whole process group down.
-      process = if task_timeout && task_timeout > 0
+      process = if task_timeout_applies?(task_timeout)
                   Process.new("setsid", ["--", "su"] + argv,
                     input: Process::Redirect::Pipe,
                     output: Process::Redirect::Pipe,
@@ -2544,13 +2594,14 @@ module Krikri
       spawn do
         begin
           process.wait
-        rescue
+        rescue IO::Error
+          # wait on an already-reaped process: the deadline select below settles on the channel send regardless
         end
         wait_done.send(nil)
       end
       timed_out = false
-      if task_timeout && task_timeout > 0
-        remaining = started + task_timeout.seconds - Time.instant
+      if task_timeout_applies?(task_timeout)
+        remaining = started + task_timeout.not_nil!.seconds - Time.instant
         select
         when wait_done.receive
         when timeout(remaining > Time::Span.zero ? remaining : Time::Span.new(nanoseconds: 1))
@@ -2584,15 +2635,15 @@ module Krikri
       ensure
         begin
           process.input.close
-        rescue
+        rescue IO::Error
         end
       end
     end
 
     # The task's own `timeout:` budget, or nil when it set none.
     private def self.task_timeout_seconds(task_timeout : Int64?) : Time::Span?
-      return nil unless task_timeout && task_timeout > 0
-      task_timeout.seconds
+      return nil unless task_timeout_applies?(task_timeout)
+      task_timeout.not_nil!.seconds
     end
 
     # The password ansible's local connection writes when su prompts (it
@@ -2616,7 +2667,8 @@ module Krikri
       LibC.kill(-process.pid, Signal::KILL.value)
       begin
         process.signal(Signal::KILL) unless process.terminated?
-      rescue
+      rescue IO::Error
+        # already gone between the terminated? check and the signal: the kill above did its work
       end
     end
 
@@ -2648,6 +2700,7 @@ module Krikri
       daemon_scope : String? = nil,
       become_method : String? = nil,
     ) : JSON::Any
+      task_timeout = normalize_task_timeout(task_timeout)
       normalize_module_result(execute_remote_plugin_transport(plugin_name, config, host, vars, become, become_user, task_timeout, become_flags, daemon_scope, become_method))
     rescue ex : PluginUnavailableError
       # One clean failed task carrying the actionable message (see
@@ -2880,6 +2933,7 @@ module Krikri
       daemon_scope : String? = nil,
       become_method : String? = nil,
     ) : JSON::Any
+      task_timeout = normalize_task_timeout(task_timeout)
       # The task's EFFECTIVE connection settings: a task-level (or block/
       # play-level) connection var changes the actual ssh target/user/
       # port/key/password/args for this dispatch, exactly like real's
@@ -2903,7 +2957,7 @@ module Krikri
       # verified 2026-10-07: 200 KB/s link, `timeout: 2` on
       # `command: echo hi` - real 0.9 s ok, krikri "Timed out after 2
       # second(s)" after 37 s). The exec itself is still bounded.
-      started = task_timeout ? Time.instant : nil
+      started = task_timeout_applies?(task_timeout) ? Time.instant : nil
 
       # Perf items 1-3: the daemon leg first - see #try_daemon_dispatch
       # for the full reasoning (fallback contract, spawn path, keying).
@@ -2983,7 +3037,7 @@ module Krikri
         # The re-upload is krikri-only transfer time too (see above): the
         # retry exec gets a fresh `timeout:` budget, not the first one's
         # leftover.
-        started = task_timeout ? Time.instant : nil
+        started = task_timeout_applies?(task_timeout) ? Time.instant : nil
         retry_result = SSHManager.exec_script(
           connection_host,
           conn.user,
@@ -3070,7 +3124,8 @@ module Krikri
       daemon_scope : String? = nil,
       become_method : String? = nil,
     ) : JSON::Any?
-      return nil unless @@daemon_enabled && task_timeout.nil? && daemon_eligible?(plugin_name, become, become_flags, become_method)
+      return nil if task_timeout_applies?(task_timeout)
+      return nil unless @@daemon_enabled && daemon_eligible?(plugin_name, become, become_flags, become_method)
       # SSM has no resident SSH daemon: the transport is one Session per
       # host, never a per-task ssh process.
       return nil if conn.ssm?
@@ -3125,6 +3180,7 @@ module Krikri
     # the marker key out of the plugin result and converts it into
     # Ansible's own Timed-out task failure shape before display.
     def self.task_timeout_marker(task_timeout : Int64?) : JSON::Any
+      task_timeout = normalize_task_timeout(task_timeout)
       JSON.parse({
         "changed"       => false,
         "failed"        => true,
@@ -3139,8 +3195,8 @@ module Krikri
     # a zero/negative timeout. nil (no task timeout) keeps the transport's
     # own default. Public as a spec seam - see deadline_exhausted?.
     def self.remaining_exec_timeout(started : Time::Instant?, task_timeout : Int64?) : Int32
-      return SSHManager::DEFAULT_EXEC_TIMEOUT_SECONDS unless started && task_timeout
-      remaining = task_timeout - (Time.instant - started).total_seconds
+      return SSHManager::DEFAULT_EXEC_TIMEOUT_SECONDS unless started && task_timeout_applies?(task_timeout)
+      remaining = task_timeout.not_nil! - (Time.instant - started).total_seconds
       remaining < 1 ? 1 : remaining.to_i32
     end
 
@@ -3160,10 +3216,10 @@ module Krikri
     SSH_TRANSPORT_FAILURE_EXIT_CODE = 255
 
     private def self.task_timeout_kill?(started : Time::Instant?, task_timeout : Int64?, result : NamedTuple(exit_code: Int32, stdout: String, stderr: String)) : Bool
-      return false unless started && task_timeout
+      return false unless started && task_timeout_applies?(task_timeout)
       return false unless result[:exit_code] == DEADLINE_KILLED_EXIT_CODE ||
                           (result[:exit_code] == SSH_TRANSPORT_FAILURE_EXIT_CODE && result[:stderr].includes?("timed out after"))
-      (Time.instant - started).total_seconds >= task_timeout
+      (Time.instant - started).total_seconds >= task_timeout.not_nil!
     end
 
     # Does this failure look like "the plugin binary is not on the
@@ -3332,8 +3388,8 @@ module Krikri
 
     def self.local_username : String?
       logged_in_username || (@@local_username ||= passwd_username)
-    rescue
-      ENV["USER"]?
+    rescue IO::Error
+      ENV["USER"]? # an unreadable passwd database: the environment is the only answer left
     end
 
     # getpass.getuser()'s order: the first of these that is set and non-empty.
@@ -3646,7 +3702,7 @@ module Krikri
 
       begin
         normalize_module_result(BigJson.parse(stdout))
-      rescue
+      rescue JSON::ParseException
         JSON.parse({
           "changed"             => false,
           "failed"              => true,

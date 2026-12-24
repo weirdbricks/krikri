@@ -1,0 +1,42 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [Zero timeout does not expire a slow task] ********************************
+ok: [localhost]
+
+TASK [Templated zero also disables] ********************************************
+ok: [localhost]
+
+TASK [Templated positive that does not expire] *********************************
+ok: [localhost]
+
+TASK [Negative timeout is invalid] *********************************************
+[ERROR]: Task failed: Timeout -1 is invalid, it must be between 0 and 100000000.
+Origin: <WORK>/playbook.yml:25:7
+
+23       changed_when: false
+24
+25     - name: Negative timeout is invalid
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Timeout -1 is invalid, it must be between 0 and 100000000."}
+...ignoring
+
+TASK [Positive timeout that expires] *******************************************
+[ERROR]: Task failed: Timed out after 1 second(s).
+Origin: <WORK>/playbook.yml:30:7
+
+28       ignore_errors: true
+29
+30     - name: Positive timeout that expires
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Timed out after 1 second(s).", "timedout": {"frame": "Configure `DISPLAY_TRACEBACK` to see a traceback on timeout errors.", "period": 1}}
+...ignoring
+
+TASK [No timeout] **************************************************************
+ok: [localhost]
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=6    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=2   
+
