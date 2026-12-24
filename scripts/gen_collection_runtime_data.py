@@ -11,9 +11,11 @@ EXECUTED, which is plugin execution, not reference data).
 
 Captured here, from the pinned capture environment:
 
-* every collection visible to krikri's own collection search order (the same
-  order `CollectionIndex.roots` uses): its MANIFEST.json release version, its
-  meta/runtime.yml plugin_routing redirect tables, its action_groups, and -
+* every collection visible to the capture environment's search order
+  (configured collection paths, then Python's sys.path package directories,
+  keeping an already-baked release while a copy of it is installed): its
+  MANIFEST.json release version, its meta/runtime.yml plugin_routing redirect
+  tables, its action_groups, and -
   for the collections that provide one of the modules krikri implements
   natively - the relative file tree under plugins/{modules,action,lookup} so
   the name-resolution rules run against exactly what real's loader would see;
@@ -230,8 +232,8 @@ end
 
 
 # ---------------------------------------------------------------------------
-# The capture environment: krikri's own collection search order, minus the
-# ansible-playbook shebang hop that used to make it machine-dependent.
+# The capture environment: configured collection paths followed by Python's
+# own sys.path package directories.
 # ---------------------------------------------------------------------------
 
 def _glob_dirs(pattern):
@@ -240,15 +242,25 @@ def _glob_dirs(pattern):
 
 def package_bases(home):
     bases = []
+    # Follow Python's sys.path first, because that is the order ansible-core's
+    # collection finder appends after its configured paths (user
+    # site-packages before system dist-packages).
+    for entry in sys.path:
+        if not entry:
+            continue
+        candidate = os.path.abspath(entry)
+        if os.path.isdir(candidate) and candidate not in bases:
+            bases.append(candidate)
     for prefix in ("/usr/lib", "/usr/local/lib", "/opt"):
         for pydir in _glob_dirs("%s/python3*" % prefix):
             for leaf in ("dist-packages", "site-packages"):
                 candidate = os.path.join(pydir, leaf)
-                if os.path.isdir(candidate):
+                if os.path.isdir(candidate) and candidate not in bases:
                     bases.append(candidate)
     if home:
         for candidate in _glob_dirs(os.path.join(home, ".local", "lib", "python3*", "site-packages")):
-            bases.append(candidate)
+            if candidate not in bases:
+                bases.append(candidate)
     return bases
 
 
@@ -273,7 +285,16 @@ def search_roots():
     return roots
 
 
-def collection_dirs():
+def baked_collection_versions():
+    """The releases already pinned in the baked table, when it exists."""
+    if not os.path.isfile(OUT):
+        return {}
+    data = decode_blob(open(OUT).read())
+    return {fq: entry["version"] for fq, entry in data.get("collections", {}).items()
+            if entry.get("version")}
+
+
+def collection_dirs(preferred=None):
     """'ns.coll' => existing directories, FIRST copy first (real's loader
     reads only that one)."""
     dirs = {}
@@ -290,6 +311,17 @@ def collection_dirs():
                     if collection.startswith(".") or not os.path.isdir(coll_dir):
                         continue
                     dirs.setdefault("%s.%s" % (namespace, collection), []).append(coll_dir)
+    # A collection already pinned in the bake keeps that release while a copy
+    # of it is still installed, so refreshing routing, file trees and new
+    # collections does not silently re-pin release-gated behavior; if that
+    # release is gone, the search order above decides.
+    for fq, release in (preferred or {}).items():
+        copies = dirs.get(fq)
+        if not copies:
+            continue
+        matching = [copy for copy in copies if manifest_version(copy) == release]
+        if matching:
+            dirs[fq] = matching + [copy for copy in copies if copy not in matching]
     return dirs
 
 
@@ -680,8 +712,8 @@ def chain_provides_lookup(resolver, fqcn, seen):
     return False
 
 
-def collect(pkg, ansible_version):
-    dirs = collection_dirs()
+def collect(pkg, ansible_version, preferred=None):
+    dirs = collection_dirs(preferred)
     resolver = Resolver(pkg, dirs)
     module_names = krikri_modules()
 
@@ -894,7 +926,7 @@ def main():
         pkg = args[args.index("--ansible-pkg") + 1]
     pkg = pkg or discover_package()
     version = package_version(pkg)
-    data = collect(pkg, version)
+    data = collect(pkg, version, baked_collection_versions())
 
     if check:
         if not os.path.isfile(OUT):
