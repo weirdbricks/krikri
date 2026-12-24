@@ -361,5 +361,142 @@ module Krikri::Lint
         "quadlet_dir, quadlet_file_mode, quadlet_filename, quadlet_options, state, tag, " \
         "username, validate_certs (")
     end
+
+    it "accepts decimal strings Ansible's int conversion accepts" do
+      v = lint_yaml(rule, <<-YAML)
+        ---
+        - name: Large retry count
+          ansible.builtin.apt:
+            name: x
+            update_cache_retries: "99999999999"
+        - name: Padded retry count
+          ansible.builtin.apt:
+            name: x
+            update_cache_retries: " 1 "
+        YAML
+      v.must_be_empty
+    end
+
+    it "matches choices for hex ints and bools in raw/list choices" do
+      v = lint_yaml(rule, <<-YAML)
+        ---
+        - name: Hex mysql switch
+          community.mysql.mysql_db:
+            name:
+              - x
+            master_data: 0x0
+        - name: Bool pull choice
+          community.docker.docker_container:
+            name: c1
+            image: img
+            pull: true
+        - name: Bool list pull choice
+          community.docker.docker_container:
+            name: c2
+            image: img
+            pull:
+              - true
+        - name: Bool list value
+          community.mysql.mysql_db:
+            name: true
+        YAML
+      v.must_be_empty
+    end
+
+    it "validates parent option constraints on sub-spec elements" do
+      v = lint_yaml(rule, <<-YAML)
+        ---
+        - name: Empty distribution point
+          community.crypto.openssl_csr:
+            path: /tmp/x
+            privatekey_content: secret
+            crl_distribution_points:
+              - {}
+        YAML
+      v.size.must_equal(1)
+      v.first.message.must_equal(
+        "one of the following is required: full_name, relative_name, crl_issuer " \
+        "found in crl_distribution_points"
+      )
+    end
+
+    it "reports sub-spec required arguments with Ansible's found-in suffix" do
+      v = lint_yaml(rule, <<-YAML)
+        ---
+        - name: Network without a name
+          community.docker.docker_container:
+            name: c3
+            image: img
+            networks:
+              - {}
+        YAML
+      v.size.must_equal(1)
+      v.first.message.must_equal("missing required arguments: name found in networks")
+    end
+
+    it "honors an explicit !!str tag when reporting a bool conversion" do
+      v = lint_yaml(rule, <<-YAML)
+        ---
+        - name: String-tagged bool arg
+          ansible.builtin.apt:
+            name: x
+            update_cache: !!str 2
+        YAML
+      v.size.must_equal(1)
+      v.first.message.must_equal(
+        "argument 'update_cache' is of type str and we were unable to " \
+        "convert to bool: The value '2' is not a valid boolean. " \
+        "Valid booleans include: 0, 1, 'no', 'on', 'yes', '1', 'false', " \
+        "'n', '0', 'y', 'f', 't', 'off', 'true'"
+      )
+    end
+
+    it "matches a bool required_if trigger after string conversion" do
+      v = lint_yaml(rule, <<-YAML)
+        ---
+        - name: Non-unique without gid
+          ansible.builtin.group:
+            name: x
+            non_unique: "yes"
+        YAML
+      v.size.must_equal(1)
+      v.first.message.must_equal(
+        "non_unique is True but all of the following are missing: gid"
+      )
+    end
+  end
+
+  describe Arg do
+    private def arg(yaml : String) : Arg
+      Arg.new(YAML::Nodes.parse(yaml).nodes.first)
+    end
+
+    it "uses PyYAML's YAML 1.1 scalar resolution for edge spellings" do
+      arg("0o755").kind.must_equal(:str)
+      arg("0755").kind.must_equal(:int)
+      arg("0755").number.must_equal(493_i64)
+      arg("0:30.0").kind.must_equal(:float)
+      arg("0:30.0").number.must_equal(30.0)
+      arg("1:30").kind.must_equal(:int)
+      arg("1:30").number.must_equal(90_i64)
+      arg(".inf").number.must_equal(Float64::INFINITY)
+      arg(".nan").number.as(Float64).nan?.must_equal(true)
+    end
+
+    it "honors explicit YAML scalar tags" do
+      arg("!!str 5").kind.must_equal(:str)
+      arg("!!int \"5\"").kind.must_equal(:int)
+      arg("!!bool \"yes\"").kind.must_equal(:bool)
+      arg("!!float \"1.5\"").kind.must_equal(:float)
+      arg("!!null x").kind.must_equal(:none)
+    end
+
+    it "renders converted values the way Python str() and bool() do" do
+      arg("true").converted_text("bool").must_equal("True")
+      arg("0x1").converted_text("int").must_equal("1")
+      arg("true").boolean_value.must_equal(true)
+      arg("\"yes\"").boolean_value.must_equal(true)
+      arg("2").boolean_value.must_be_nil
+    end
   end
 end
