@@ -126,6 +126,33 @@ module Krikri
         end
       end
 
+      # combine/lists_mergeby's shared kwarg pre-parse: `recursive=` and
+      # `list_merge=` are read as raw TEXT (not #split_positional_and_kwargs)
+      # because `recursive` must arrive at the krikri-jinja registration as a
+      # real Bool - its text form would be truthy to the registration's
+      # `truthy?`. Returns {recursive, list_merge, positional args in order}.
+      private def parse_combine_kwargs(filter_args : String) : {Bool, String, Array(String)}
+        recursive = false
+        list_merge = "replace"
+        positional = [] of String
+        split_top_level_args(filter_args).each do |arg|
+          part = arg.strip
+          m = part.match(/^recursive\s*=\s*(.+)$/)
+          if m
+            v = m[1].strip.downcase
+            recursive = v == "true" || v == "1"
+          else
+            m = part.match(/^list_merge\s*=\s*(.+)$/)
+            if m
+              list_merge = m[1].strip.delete("'\"")
+            else
+              positional << part
+            end
+          end
+        end
+        {recursive, list_merge, positional}
+      end
+
       private def dispatch_filter(value : JSON::Any, filter_expr : String, chain_root : String? = nil) : JSON::Any
         @chain_root = chain_root if chain_root
         # `ansible.builtin.`-prefixed filter names (a real, if uncommon,
@@ -290,7 +317,9 @@ module Krikri
             raise Krikri::FilterPluginError.new(
               PluginFailure.message("filter", "ansible.builtin.replace", cause), cause)
           end
-          undefined_passthrough?(value) ? value : transform_string(value) { |text| args.size >= 2 ? text.gsub(args[0], args[1]) : text }
+          # The args.size < 2 raise above already covers this branch (it only
+          # runs for a non-undefined operand), so gsub is unconditional here.
+          undefined_passthrough?(value) ? value : transform_string(value) { |text| text.gsub(args[0], args[1]) }
         when "split"
           # Python's str.split(sep, maxsplit): an explicit separator is
           # literal (empty fields survive, an empty separator is a
@@ -351,13 +380,10 @@ module Krikri
           # flatten(levels=none, skip_nulls=true) - Ansible's own
           # filter (not standard Jinja2): flattens nested lists, by
           # default completely (levels=none), skipping null items by
-          # default. Only implemented in Crinja's own registry before
-          # (jinja_filters.cr's JinjaFilters.flatten_array), reached
-          # only via `{%`/`{#` block-tag escalation - a bare `{{ }}`
-          # filter-name `map('flatten')` chain (this codebase's own
-          # map() reuses #apply, not Crinja) fell through to the
-          # unknown-filter passthrough, returning each item completely
-          # unflattened. Real bug found live-verifying prometheus.
+          # default. Needed on this evaluator because a bare `{{ }}`
+          # filter-name `map('flatten')` chain goes through #apply
+          # here, not the krikri-jinja registration reached via
+          # `{%`/`{#` block-tag escalation. Found live-verifying prometheus.
           # prometheus.node_exporter: its own _common role's checksum-
           # file parsing (`... | map('regex_findall', ...) | map(
           # 'flatten') | map('reverse')`) needs this to collapse each
@@ -736,46 +762,20 @@ module Krikri
           # entirely unimplemented (fell through to the `else` passthrough
           # below), silently discarding every merge-in argument.
           #
-          # Phase-1 consolidation (after the dict2items pilot): the
-          # hand-rolled merge this dispatch used to run (#combine_hash,
-          # mirrored but independent of jinja_filters.cr's Crinja-side
-          # registration) is retired for this name - it routes through the
-          # ONE native `Crinja.filter(:combine)` registration via
-          # #delegate_to_jinja_filter, now with positional varargs (the
-          # multi-dict shape dict2items never needed). The kwarg parsing
-          # stays here verbatim (see below for why it can't use
-          # #parse_kwarg) and feeds pre-built Crinja values, because
-          # `recursive` must arrive as a real Bool - the text "false"
-          # would be truthy to the Crinja filter's `truthy?`. Behavior
-          # contract unchanged and still enforced by
-          # test/unit/lazy_dict_templating_test.cr (recursive deep-merge
-          # plus every list_merge mode against ansible-core 2.19).
-          # #combine_hash is deleted too now: lists_mergeby migrated
-          # onto its own Crinja registration (see the lists_mergeby
-          # case below), so nothing else called it.
-          recursive_arg = false
-          list_merge_arg = "replace"
-          positional_args = [] of String
-          split_top_level_args(filter_args).each do |arg|
-            part = arg.strip
-            m = part.match(/^recursive\s*=\s*(.+)$/)
-            if m
-              v = m[1].strip.downcase
-              recursive_arg = v == "true" || v == "1"
-            else
-              m = part.match(/^list_merge\s*=\s*(.+)$/)
-              if m
-                list_merge_arg = m[1].strip.delete("'\"")
-              else
-                positional_args << part
-              end
-            end
-          end
-          crinja_kwargs = Hash(String, JSON::Any).new
-          crinja_kwargs["recursive"] = JSON::Any.new(recursive_arg)
-          crinja_kwargs["list_merge"] = JSON::Any.new(list_merge_arg)
+          # Routes through the ONE native krikri-jinja `combine` registration
+          # via #delegate_to_jinja_filter, with the positional dicts as
+          # varargs. The kwarg parsing stays here (see #parse_combine_kwargs
+          # for why it can't use #split_positional_and_kwargs): `recursive`
+          # must arrive as a real Bool - the text "false" would be truthy to
+          # the registration's `truthy?`. Contract enforced by
+          # test/unit/lazy_dict_templating_test.cr (recursive deep-merge plus
+          # every list_merge mode against ansible-core 2.19).
+          recursive_arg, list_merge_arg, positional_args = parse_combine_kwargs(filter_args)
+          jinja_kwargs = Hash(String, JSON::Any).new
+          jinja_kwargs["recursive"] = JSON::Any.new(recursive_arg)
+          jinja_kwargs["list_merge"] = JSON::Any.new(list_merge_arg)
           delegate_to_jinja_filter(
-            "combine", value, crinja_kwargs,
+            "combine", value, jinja_kwargs,
             positional_args.map { |arg_expr| resolve_expression(arg_expr) },
           )
         when "lists_mergeby", "list_mergeby"
@@ -791,56 +791,25 @@ module Krikri
           # one list pass through untouched; result order is by merge-key
           # value (see FilterCore.lists_mergeby - upstream ends with
           # `sorted(d.values(), key=itemgetter(index))`).
-          # Entirely unimplemented before - found via a real-host
-          # benchmark round where a role's own vars assembly (lists of
-          # per-source dicts keyed by name) hit the unknown-filter
-          # error and the task failed before it could reach the
-          # (pre-existing, role-side) bug Ansible dies on further
-          # downstream.
-          #
-          # Phase-1 cleanup (after the combine migration): the
-          # hand-rolled merge (#lists_mergeby_lists + the shared
-          # #combine_hash) is retired - this dispatch routes through
-          # the ONE native `Crinja.filter(:lists_mergeby)` registration
-          # via #delegate_to_jinja_filter, same as combine/dict2items.
-          # The kwarg parsing stays here verbatim (same reason as
-          # combine's: `recursive` must arrive as a real Bool, not its
-          # truthy text form) and the merge key is resolved and passed
-          # as the LAST vararg, the position the registration's
-          # signature expects. The error contract (raise on a non-dict
-          # item or an item missing the merge key, rather than
-          # silently skipping - which would hide the role's own data
-          # bug) now lives in the registration, enforced by
-          # test/unit/lists_mergeby_test.cr through this delegated
-          # path.
-          recursive_arg = false
-          list_merge_arg = "replace"
-          positional_args = [] of String
-          split_top_level_args(filter_args).each do |arg|
-            part = arg.strip
-            m = part.match(/^recursive\s*=\s*(.+)$/)
-            if m
-              v = m[1].strip.downcase
-              recursive_arg = v == "true" || v == "1"
-            else
-              m = part.match(/^list_merge\s*=\s*(.+)$/)
-              if m
-                list_merge_arg = m[1].strip.delete("'\"")
-              else
-                positional_args << part
-              end
-            end
-          end
+          # Routes through the ONE native krikri-jinja `lists_mergeby`
+          # registration via #delegate_to_jinja_filter, same as
+          # combine/dict2items; the merge key is resolved and passed as the
+          # LAST vararg, the position the registration's signature expects.
+          # The error contract (raise on a non-dict item or an item missing
+          # the merge key, rather than silently skipping - which would hide
+          # the role's own data bug) lives in the registration, enforced by
+          # test/unit/lists_mergeby_test.cr through this delegated path.
+          recursive_arg, list_merge_arg, positional_args = parse_combine_kwargs(filter_args)
           # Ansible fails the task on a missing merge key
           # (TypeError/KeyError from the Python side) - not silently an
           # empty list, which would hide the role's own data bug.
           raise "lists_mergeby: missing merge key argument" if positional_args.empty?
           merge_key = as_string(resolve_expression(positional_args.pop))
-          crinja_kwargs = Hash(String, JSON::Any).new
-          crinja_kwargs["recursive"] = JSON::Any.new(recursive_arg)
-          crinja_kwargs["list_merge"] = JSON::Any.new(list_merge_arg)
+          jinja_kwargs = Hash(String, JSON::Any).new
+          jinja_kwargs["recursive"] = JSON::Any.new(recursive_arg)
+          jinja_kwargs["list_merge"] = JSON::Any.new(list_merge_arg)
           delegate_to_jinja_filter(
-            "lists_mergeby", value, crinja_kwargs,
+            "lists_mergeby", value, jinja_kwargs,
             positional_args.map { |arg_expr| resolve_expression(arg_expr) } + [JSON::Any.new(merge_key)],
           )
         when "strftime"
@@ -858,7 +827,7 @@ module Krikri
           # engines (nondeterministic by design; benchmark plays that
           # need byte-stable output always pass an epoch).
           # Formatting uses Crystal's Time#to_s directive subset - the
-          # same documented subset jinja_filters.cr's registration spells
+          # same documented subset krikri_jinja_filters.cr's registration spells
           # out (Python-only %-d/%-m/%f render literally, they don't
           # raise).
           positional, kwargs = split_positional_and_kwargs(filter_args, ["utc"])
@@ -872,9 +841,9 @@ module Krikri
           # error about the format. A non-string piped value with no
           # epoch argument only fails later inside time.strftime().
           unless epoch_arg.nil? || epoch_arg.raw == nil
-            second_str = as_string(epoch_arg)
-            seconds = second_str.to_i64? || second_str.to_f64?.try(&.to_i64)
-            raise "Invalid value for epoch value (#{second_str})" if seconds.nil?
+            epoch_txt = as_string(epoch_arg)
+            seconds = epoch_txt.to_i64? || epoch_txt.to_f64?.try(&.to_i64)
+            raise "Invalid value for epoch value (#{epoch_txt})" if seconds.nil?
           end
           unless value.raw.is_a?(String)
             raise "strftime: string_format must be a string (#{as_string(value).inspect})"
@@ -891,19 +860,11 @@ module Krikri
                        when String  then !raw.empty?
                        else              true
                        end
-          if epoch_arg.nil? || epoch_arg.raw == nil
-            time = utc_truthy ? Time.utc : Time.local
-          else
-            epoch_txt = as_string(epoch_arg)
-            seconds = epoch_txt.to_i64?
-            if seconds.nil?
-              if float_val = epoch_txt.to_f64?
-                seconds = float_val.to_i64
-              end
-            end
-            raise "Invalid value for epoch value (#{epoch_txt})" if seconds.nil?
-            time = utc_truthy ? Time.unix(seconds) : Time.unix(seconds).to_local
-          end
+          time = if seconds
+                   utc_truthy ? Time.unix(seconds) : Time.unix(seconds).to_local
+                 else
+                   utc_truthy ? Time.utc : Time.local
+                 end
           JSON::Any.new(time.to_s(fmt))
         when "random"
           # Jinja2's do_random: an int operand means "random int less
@@ -915,20 +876,11 @@ module Krikri
           # password must come out IDENTICAL on every idempotent rerun on
           # the same host, which is exactly what the seed pins down.
           #
-          # Phase-3 consolidation slice #5: the hand-rolled copy (and its
-          # #random_choice/#py_random_for_seed helpers) is retired for the
-          # ONE native Crinja.filter(:random) registration (jinja_filters.cr)
-          # via #delegate_to_jinja_filter, same seed= kwarg shape. Seeded
-          # runs use PyRandom on both engines, so krikri and
-          # ansible-playbook produce the SAME value for the same seed;
-          # unseeded runs stay NONdeterministic on both (the registration's
-          # unseeded path previously fell into a constant-seeded PyRandom,
-          # so every unseeded call returned the same value - fixed toward
-          # Jinja's nondeterminism alongside this migration).
-          # krikri-jinja's native random filter now matches Ansible's
-          # PyRandom semantics for both integer and string seeds, so the
-          # deterministic register:'d password value is identical to
-          # ansible-playbook's.
+          # Delegates to the ONE native krikri-jinja `random` registration
+          # (krikri_jinja_filters.cr) via #delegate_to_jinja_filter, same
+          # seed= kwarg shape. Seeded runs use PyRandom on both engines, so
+          # krikri and ansible-playbook produce the SAME value for the same
+          # seed; unseeded runs stay NONdeterministic on both.
           positional, kwargs = split_positional_and_kwargs(filter_args, ["seed", "start", "step"])
           args = positional.map(&.to_json)
           ["start", "step", "seed"].each do |name|
@@ -956,24 +908,18 @@ module Krikri
           pattern ? FilterCore.map_format(value, pattern) : value
         when "dict2items"
           # dict2items(key_name='key', value_name='value') - Ansible's
-          # own filter (NOT standard Jinja2; the Crinja corpus confirms
-          # Python/Jinja2 reject it as "No filter named 'dict2items'"),
+          # own filter (NOT standard Jinja2; upstream Python/Jinja2 reject it as
+          # "No filter named 'dict2items'"),
           # converts a dict to a list of {key: k, value: v} items so
           # `loop: "{{ my_dict | dict2items }}"` can iterate. dev-sec
           # os_hardening's own `os_hardening_set_os_variables.yml` uses
           # exactly this shape (`with_dict` semantics) to walk a flat
           # `{mount_point: {mode: ..., owner: ...}}` config.
           #
-          # Phase-1 consolidation pilot (SUGGESTED_CRINJA_NEXT_STEPS.md):
-          # the parallel hand-rolled JSON::Any copy this dispatch used to
-          # carry is deleted - the name now routes through the ONE native
-          # `Crinja.filter` registration (jinja_filters.cr, live-
-          # differentialed against ansible-core 2.19.4 on its own side)
-          # via #delegate_to_jinja_filter, the same single-table
-          # direction the already-delegated names (combine, lists_mergeby,
-          # dict2items, and since the Phase-3 slice below, items2dict)
-          # resolved. Behavior contract is
-          # unchanged and still enforced by test/unit/filter_engine_test.cr:
+          # Routes through the ONE native krikri-jinja `dict2items`
+          # registration (krikri_jinja_filters.cr) via
+          # #delegate_to_jinja_filter. Contract enforced by
+          # test/unit/filter_engine_test.cr:
           # insertion order, kwarg overrides, empty list for a non-dict
           # input, and undefined-input rejection handled upstream by
           # Krikri.undefined_filter_chain_source (the strict-undefined
@@ -992,23 +938,17 @@ module Krikri
           # mapping key_name -> value_name. Ansible's own filter,
           # same Python-ansible-only status.
           #
-          # Phase-3 consolidation slice #1: the hand-rolled JSON::Any
-          # copy this dispatch used to run (#items_to_dict) is deleted -
-          # the name now routes through the ONE native
-          # `Crinja.filter(:items2dict)` registration (jinja_filters.cr)
-          # via #delegate_to_jinja_filter, the same pilot shape as
-          # dict2items. A probe battery comparing the two copies
-          # found them identical on 17 of 19 cases and found
-          # BOTH divergences in the hand-rolled copy's disfavor when
-          # arbitrated against ansible-core 2.19.11: a non-string
+          # Routes through the ONE native krikri-jinja `items2dict`
+          # registration (krikri_jinja_filters.cr) via
+          # #delegate_to_jinja_filter, the same shape as dict2items.
+          # Arbitrated against ansible-core 2.19.11: a non-string
           # key (`{'key': 1}`) must stringify (Ansible renders
-          # `{"1": "x"}`; the hand-rolled copy silently skipped it) and
-          # a null input must raise (Ansible: "items2dict requires
-          # a list, got NoneType instead"; the hand-rolled copy
-          # silently returned `{}`). The silent skip of non-dict or
+          # `{"1": "x"}`) and a null input must raise (Ansible:
+          # "items2dict requires a list, got NoneType instead").
+          # The silent skip of non-dict or
           # missing-field elements (stricter in Ansible 2.19, which
           # raises) is the shared, spec-locked krikri contract on both
-          # sides and is preserved unchanged - both engines deliberately
+          # sides - both engines deliberately
           # tolerate a malformed element rather than fail the whole
           # filter (test/unit/filter_engine_test.cr). Undefined-input
           # rejection still happens upstream in
@@ -1038,14 +978,13 @@ module Krikri
           # `sshd_version.stderr_lines` *itself* unfiltered as "the
           # version", which downstream `is version(...)` comparisons then
           # read nonsense out of.
-          # Phase-3 slice 3: the semantics (group-ref grammar, the
+          # The semantics (group-ref grammar, the
           # always-a-list group_ref return, no-match -> null, the
-          # multiline/ignorecase kwargs) now live in the SHARED
-          # FilterCore.regex_search core that the Crinja-side
-          # registration (jinja_filters.cr) calls too - previously TWO
-          # independently-maintained copies that had each found and
-          # fixed the group_ref bugs separately (see FilterCore's
-          # comment for the full arbitrated contract). Every positional
+          # multiline/ignorecase kwargs) live in the SHARED
+          # FilterCore.regex_search core that the krikri-jinja-side
+          # registration (krikri_jinja_filters.cr) calls too (see
+          # FilterCore's comment for the full arbitrated contract). Every
+          # positional
           # arg after the pattern is a group ref and contributes one
           # element of the returned list (Ansible's `*args` shape -
           # datadog.dd's parse-version.yml passes six refs on one call
@@ -1089,22 +1028,19 @@ module Krikri
           # Python's own single-group return shape). Needed on the
           # hand-rolled side since a bare `{{ }}` filter-name
           # `map('regex_findall', ...)` chain goes through THIS plain
-          # evaluator, not Crinja (only `{%`/`{#` block-tag escalation
-          # reaches Crinja's filters). Real bug found live-verifying
+          # evaluator, not krikri-jinja (only `{%`/`{#` block-tag escalation
+          # reaches krikri-jinja's filters). Real bug found live-verifying
           # prometheus.prometheus.node_exporter: its own _common role's
           # checksum-file parsing (`raw.splitlines() | map('regex_
           # findall', '^([a-fA-F0-9]+)\\s+(.+)$') | ...`) silently no-
           # op'd (each line passed through unchanged instead of being
           # split into [checksum, filename]) - the whole checksum dict
           # ended up empty, failing every download's checksum check.
-          # Phase-3 slice 3: the match-shaping lives in the SHARED
-          # FilterCore.regex_findall core that the Crinja-side
-          # registration (jinja_filters.cr) calls too - the `mat.size`
-          # single-capture-group bug this fixes was historically fixed
-          # separately in each copy. Ansible accepts
+          # The match-shaping lives in the SHARED
+          # FilterCore.regex_findall core that the krikri-jinja-side
+          # registration (krikri_jinja_filters.cr) calls too. Ansible accepts
           # multiline/ignorecase both positionally (in that order) and
-          # as named kwargs; the named form previously only worked on
-          # the Crinja side.
+          # as named kwargs.
           args = split_top_level_args(filter_args)
           positional = args.reject { |arg| arg.strip.match(/^(multiline|ignorecase)\s*=/) }
           pattern = positional[0]?.try { |arg| as_string(resolve_expression(arg)) } || ""
@@ -1127,7 +1063,7 @@ module Krikri
           # *replacement* (Python re.sub, not just the first match),
           # backreferences (`\1`) in replacement substituted from the
           # matched capture groups. Entirely missing from this plain
-          # `{{ }}` evaluator (Crinja's own pipeline, used only for
+          # `{{ }}` evaluator (krikri-jinja's own pipeline, used only for
           # `{%`/`{#` block-tag escalation, already had one) - fell
           # through to the unknown-filter passthrough, returning value
           # completely unchanged. Found via geerlingguy.node_exporter's
@@ -1166,9 +1102,9 @@ module Krikri
           # hash(algorithm='sha1') - Ansible's own filter
           # (ansible.plugins.filter.core), wrapping Python's
           # `hashlib.new()`. Defaults to sha1 when no argument is given.
-          # Mirrors the Crinja-side copy added for the same gap found via
+          # Mirrors the krikri-jinja-side registration added for the same gap found via
           # geerlingguy.supervisor's own supervisord.conf.j2 (a `.j2`
-          # template file, reaching Crinja not this evaluator) - added
+          # template file, reaching krikri-jinja not this evaluator) - added
           # here too on the usual "check both evaluators" rule, since a
           # bare `{{ x | hash('sha256') }}` task param would only ever
           # reach this one.
@@ -1256,10 +1192,10 @@ module Krikri
           # to_json(**kwargs) - Ansible's own filter, wraps Python's
           # json.dumps() (default ", "/": " item/key separators, not
           # Crystal's own compact JSON::Any#to_json) - added here too on
-          # the usual "check both evaluators" rule, matching the Crinja-
+          # the usual "check both evaluators" rule, matching the krikri-jinja-
           # side copy added for the same gap found via geerlingguy.
           # logstash's own 30-elasticsearch-output.conf.j2 (a `.j2`
-          # template file, reaching Crinja not this evaluator).
+          # template file, reaching krikri-jinja not this evaluator).
           # to_json forwards its **kwargs to json.dumps, so indent,
           # sort_keys and ensure_ascii all reach the dump (issue #2732;
           # `{'a': [1, 2]} | to_json(indent=2)` is multi-line in 2.21.6).
@@ -1272,8 +1208,8 @@ module Krikri
           # b64encode(encoding='utf-8') - Ansible's own filter,
           # standard base64 (not urlsafe). Entirely unimplemented before
           # - a bare `{{ }}` task param using it (as opposed to the same
-          # filter reaching Crinja via a `.j2` file, already registered
-          # separately in jinja_filters.cr) fell through to the
+          # filter reaching krikri-jinja via a `.j2` file, already registered
+          # separately in krikri_jinja_filters.cr) fell through to the
           # unknown-filter passthrough, silently returning the plaintext
           # value unencoded.
           undefined_passthrough?(value) ? value : JSON::Any.new(FilterCore.b64encode(as_string(value)))
@@ -1307,20 +1243,18 @@ module Krikri
           # itigoag.packages' own `packages_var_lower |
           # json_query(packages_var_query)` task.
           #
-          # Phase-1 consolidation (filter #3) routed this through
-          # delegate_to_jinja_filter so both paths shared the ONE
-          # `Crinja.filter(:json_query)` registration - but the
-          # delegation's own inbound/outbound JSON::Any <-> Crinja::Value
+          # The {{ }} path dispatches DIRECTLY to
+          # Krikri::JMESPath.evaluate_json_query rather than through
+          # delegate_to_jinja_filter: the delegation's own inbound/outbound
+          # JSON::Any <-> KrikriJinja::Value
           # bridge, plus the registration body's internal round-trip back
-          # to JSON::Any for the JMESPath engine, made this path pay four
+          # to JSON::Any for the JMESPath engine, would make this path pay four
           # tree conversions per call for a filter whose engine
-          # (src/krikri/jmespath.cr) is already JSON::Any-native. The {{ }}
-          # path therefore dispatches DIRECTLY to
-          # Krikri::JMESPath.evaluate_json_query (zero conversions - the
+          # (src/krikri/jmespath.cr) is already JSON::Any-native. The
           # error wrapping lives in that shared wrapper, so the
-          # invalid-expression text still has exactly one source), while
-          # the Crinja-side registration remains for real .j2 templates,
-          # whose Crinja::Value target must be bridged regardless.
+          # invalid-expression text still has exactly one source; the
+          # krikri-jinja-side registration remains for real .j2 templates,
+          # whose KrikriJinja::Value target must be bridged regardless.
           #
           # A quoted literal is the expression in its own right, but a
           # bare argument is an EXPRESSION Jinja evaluates before the
@@ -1347,7 +1281,7 @@ module Krikri
           # (real PyYAML default: block style, keys sorted). Converts
           # via value.to_json -> YAML.parse -> to_yaml (JSON is a valid
           # YAML flow-syntax subset, round-trips cleanly through
-          # Crystal's own YAML formatter) - same approach the Crinja-
+          # Crystal's own YAML formatter) - same approach the krikri-jinja-
           # side to_nice_yaml filter already uses, mirrored here for the
           # plain `{{ }}` evaluator. Unlike to_nice_yaml, doesn't accept
           # indent=/sort_keys= overrides - matches Ansible, where
@@ -1429,16 +1363,12 @@ module Krikri
           # zip(*others)/zip_longest(*others, fillvalue=None) -
           # Ansible filters, Python's own zip()/itertools.zip_longest().
           #
-          # Phase-3 consolidation slice #5: the hand-rolled N-way zip this
-          # dispatch used to run is retired - the name routes through the
-          # ONE native Crinja.filter registration (jinja_filters.cr) via
-          # #delegate_to_jinja_filter. The lists go through as varargs and
+          # Delegates to the ONE native krikri-jinja registration
+          # (krikri_jinja_filters.cr) via #delegate_to_jinja_filter. The lists go through as varargs and
           # fillvalue= as a real kwarg, matching ansible-core 2.19
           # (live-verified: every positional argument is another LIST -
           # `zip_longest([3], '-')` zips three lists with null padding, it
-          # never sets the fill). The delegated registration also un-caps
-          # this at 3-way zip, which the Crinja template side's old
-          # declared-kwarg shape silently was.
+          # never sets the fill).
           positional, kwargs = split_positional_and_kwargs(filter_args, ["fillvalue"])
           delegate_to_jinja_filter(filter_name, value, kwargs, positional)
         when "product"
@@ -1446,9 +1376,8 @@ module Krikri
           # itertools.product(): Cartesian product of value and every
           # other list argument, each result row a list.
           #
-          # Phase-3 consolidation slice #5: hand-rolled copy retired for
-          # the ONE native Crinja.filter(:product) registration via
-          # #delegate_to_jinja_filter, same all-positional N-way shape
+          # Delegates to the ONE native krikri-jinja `product` registration
+          # via #delegate_to_jinja_filter, same all-positional N-way shape
           # as zip above.
           positional, kwargs = split_positional_and_kwargs(filter_args)
           delegate_to_jinja_filter("product", value, kwargs, positional)
@@ -1478,8 +1407,8 @@ module Krikri
         when "to_nice_yaml"
           # to_nice_yaml(indent=N, sort_keys=True) - Ansible filter.
           # NOT implemented natively here: the serializer itself is the
-          # Crinja-side registration (jinja_filters.cr's own
-          # `Crinja.filter(:to_nice_yaml)`), delegated to below so the one
+          # krikri-jinja-side registration (krikri_jinja_filters.cr's own
+          # `to_nice_yaml` filter), delegated to below so the one
           # YAML emitter keeps one owner - indent= is ignored either way
           # (Crystal's YAML::Builder has no configurable indent width,
           # see that registration's own comment).
@@ -1488,7 +1417,7 @@ module Krikri
           # deferral (see #strict_render_deferred_leaves): before, a
           # poisoned container (`my_config: {foo: {bar: "{{ undef_var }}"}}`
           # fed through `{{ my_config | to_nice_yaml }}`) died in the head
-          # render - either Crinja's context conversion or this engine's -
+          # render - in the engine's context conversion -
           # with "'x' is undefined", and the dispatch never being reached
           # didn't matter. With the head deferring, the chain falls through
           # to this dispatch, where an unknown-filter error would have
@@ -1558,13 +1487,10 @@ module Krikri
           # relpath(start='.') - Ansible filter, mirrors Python's
           # os.path.relpath: value expressed relative to *start*.
           #
-          # Phase-3 consolidation slice #5: hand-rolled copy retired for
-          # the ONE native Crinja.filter(:relpath) registration via
-          # #delegate_to_jinja_filter. start= is passed as a real kwarg
+          # Delegates to the ONE native krikri-jinja `relpath` registration
+          # via #delegate_to_jinja_filter. start= is passed as a real kwarg
           # (live-verified against ansible-core 2.19: the kwarg form
-          # is accepted there) - the old positional-only parse silently
-          # treated `relpath(start='/a')`'s whole `start='/a'` text as
-          # the start path.
+          # is accepted there).
           positional, kwargs = split_positional_and_kwargs(filter_args, ["start"])
           delegate_to_jinja_filter("relpath", value, kwargs, positional)
         when "commonpath"
@@ -1577,20 +1503,16 @@ module Krikri
           # log(base=math.e) - Ansible filter: natural log with no
           # argument, log base *base* otherwise.
           #
-          # Phase-3 consolidation slice #5: hand-rolled copy retired for
-          # the ONE native Crinja.filter(:log) registration via
-          # #delegate_to_jinja_filter. base= is a real kwarg in
-          # ansible (live-verified `8 | log(base=2)` -> 3.0); the old
-          # positional-only parse turned that exact form into a natural
-          # log by failing to resolve `base=2` as a number.
+          # Delegates to the ONE native krikri-jinja `log` registration
+          # via #delegate_to_jinja_filter. base= is a real kwarg in
+          # ansible (live-verified `8 | log(base=2)` -> 3.0).
           positional, kwargs = split_positional_and_kwargs(filter_args, ["base"])
           delegate_to_jinja_filter("log", value, kwargs, positional)
         when "pow"
           # pow(x) - Ansible filter: value raised to the power x.
           #
-          # Phase-3 consolidation slice #5: hand-rolled copy retired for
-          # the ONE native Crinja.filter(:pow) registration via
-          # #delegate_to_jinja_filter. Ansible's own parameter is
+          # Delegates to the ONE native krikri-jinja `pow` registration
+          # via #delegate_to_jinja_filter. Ansible's own parameter is
           # positional-only (`power(x, y)` - live-verified that
           # `pow(x=10)`/`pow(exponent=10)` both fail there), so only the
           # positional shape is fed through as a vararg.
@@ -1617,13 +1539,12 @@ module Krikri
           # itertools.combinations(value, n): every n-length combination
           # (order-independent, no repeats) of value's own elements.
           #
-          # Phase-3 consolidation slice #5: the hand-rolled copy (and its
-          # private #combinations helper) is retired for the ONE native
-          # Crinja.filter(:combinations) registration via
-          # #delegate_to_jinja_filter. n keeps its krikri default of 2
-          # on both engines (real itertools.combinations REQUIRES r -
-          # live-verified "missing required argument 'r' (pos 2)"; the
-          # shared default is a deliberate, spec-locked divergence).
+          # Delegates to the ONE native krikri-jinja `combinations`
+          # registration via #delegate_to_jinja_filter. n keeps its krikri
+          # default of 2 on both engines (real itertools.combinations
+          # REQUIRES r - live-verified "missing required argument 'r'
+          # (pos 2)"; the shared default is a deliberate, spec-locked
+          # divergence).
           positional, kwargs = split_positional_and_kwargs(filter_args, ["n"])
           delegate_to_jinja_filter("combinations", value, kwargs, positional)
         when "permutations"
@@ -1631,10 +1552,9 @@ module Krikri
           # itertools.permutations(value, n): every n-length ordered
           # arrangement (defaults to the full length of value).
           #
-          # Phase-3 consolidation slice #5: hand-rolled copy (and its
-          # private #permutations helper) retired for the ONE native
-          # Crinja.filter(:permutations) registration via
-          # #delegate_to_jinja_filter, same shape as combinations above.
+          # Delegates to the ONE native krikri-jinja `permutations`
+          # registration via #delegate_to_jinja_filter, same shape as
+          # combinations above.
           positional, kwargs = split_positional_and_kwargs(filter_args, ["n"])
           delegate_to_jinja_filter("permutations", value, kwargs, positional)
         when "rekey_on_member"
@@ -1642,16 +1562,13 @@ module Krikri
           # filter: converts a list of dicts into a dict keyed by each
           # element's own `member` field value.
           #
-          # Phase-3 consolidation slice #5: the hand-rolled copy is
-          # retired for the ONE native Crinja.filter(:rekey_on_member)
-          # registration via #delegate_to_jinja_filter. Two arbitrated
-          # fixes come with the bridge, both live-verified against
-          # ansible-core 2.19.11: a NON-STRING member value (e.g. a
+          # Delegates to the ONE native krikri-jinja `rekey_on_member`
+          # registration via #delegate_to_jinja_filter, live-verified
+          # against ansible-core 2.19.11: a NON-STRING member value (e.g. a
           # numeric id) is stringified into the key (`{"id":5}` rekeys
-          # to `"5"` there; the old copy silently skipped the item), and
-          # `duplicates=` is a real kwarg there (the old copy only read
-          # it positionally). `warn` still behaves as `overwrite` (no
-          # separate warning channel), on both engines.
+          # to `"5"` there), and `duplicates=` is a real kwarg there.
+          # `warn` still behaves as `overwrite` (no separate warning
+          # channel), on both engines.
           positional, kwargs = split_positional_and_kwargs(filter_args, ["member", "duplicates"])
           delegate_to_jinja_filter("rekey_on_member", value, kwargs, positional)
         when "extract"
@@ -1668,8 +1585,8 @@ module Krikri
           # here changes control flow by letting bad-inventory
           # playbooks run on. Found in dirless-infra's test-backend.yml
           # (commits 21077616/e7e1102d); the raise now lives in the
-          # SHARED FilterCore.extract core that the Crinja-side
-          # registration (jinja_filters.cr) calls too - previously TWO
+          # SHARED FilterCore.extract core that the krikri-jinja-side
+          # registration (krikri_jinja_filters.cr) calls too - previously TWO
           # independently-maintained copies that 21077616 had to fix in
           # the same commit, and whose miss wording had already
           # diverged (this copy said "extract: key 'x' not found" for a
@@ -1761,13 +1678,11 @@ module Krikri
           # document YAML string (`---`-separated) into a list of parsed
           # documents.
           #
-          # Phase-3 consolidation slice #5: the hand-rolled copy is
-          # retired for the ONE native Crinja.filter(:from_yaml_all)
+          # Delegates to the ONE native krikri-jinja `from_yaml_all`
           # registration via #delegate_to_jinja_filter. Invalid YAML
-          # fails the task on both engines either way (live-verified
+          # fails the task on both engines (live-verified
           # against ansible-core 2.19.11); the raised message is
-          # now the underlying YAML parse error rather than this
-          # dispatch's own generic label - same outcome, truer text.
+          # the underlying YAML parse error.
           delegate_to_jinja_filter("from_yaml_all", value, Hash(String, JSON::Any).new)
         when "vault"
           # vault(secret, vault_id=None, salt=None) - Ansible
@@ -1827,41 +1742,34 @@ module Krikri
           # ternary(true_val, false_val) - Ansible's own filter
           # (ansible.builtin, not standard Jinja2): `true_val` if value
           # is truthy, else `false_val`. Was entirely unimplemented in
-          # this plain `{{ }}` evaluator (only the separate Crinja
+          # this plain `{{ }}` evaluator (only the separate krikri-jinja
           # pipeline used for `{% %}` template files had one) - fell
           # through to the `else` passthrough, returning *value itself*
           # unfiltered instead of either branch. Found via linux-system-
           # roles' journald role: `(is_ostree | d(false)) | ternary(
           # 'ansible.posix.rhel_rpm_ostree', omit)` as a module param
           # value (not inside a template), which only ever reaches this
-          # evaluator, never Crinja's.
+          # evaluator, never krikri-jinja's.
           #
-          # Phase-3 consolidation slice #2: the hand-rolled JSON::Any
-          # pick-a-branch copy this dispatch used to run is deleted -
-          # the name now routes through the ONE native
-          # `Crinja.filter(:ternary)` registration (jinja_filters.cr)
+          # Routes through the ONE native krikri-jinja `ternary`
+          # registration (krikri_jinja_filters.cr)
           # via #delegate_to_jinja_filter. The bare-`omit` sentinel
-          # handling that was this branch's own load-bearing behavior
-          # (the survey's flagged risk for this slice) survives as the
-          # pre-resolution mapping below: a bare `omit` argument text
+          # handling is this branch's own load-bearing behavior:
+          # a bare `omit` argument text
           # becomes OMIT_SENTINEL *before* delegation (resolving it as a
           # variable would yield null - #resolve_base_expression has no
           # `omit` concept - and the registration passes its arguments
           # through untouched, so the sentinel string then flows out
           # exactly like Ansible's omit object and is stripped by
           # the same substitute_task_params contract as before).
-          # A probe battery comparing the two copies found them
-          # identical on 19 of 24 cases and three
-          # divergences, all arbitrated against ansible-core
-          # 2.19.11 and all fixed in the old copy's disfavor: the string
+          # Arbitrated against ansible-core 2.19.11: the string
           # conditions "0"/"false"/"False" are TRUTHY (Python bool() on
-          # a non-empty string - the old copy's truthy? treated them as
-          # falsy and picked the wrong branch), a missing true_val/
-          # false_val argument now raises like Ansible's Python
-          # signature check (the old copy silently returned null), and
+          # a non-empty string), a missing true_val/
+          # false_val argument raises like Ansible's Python
+          # signature check, and
           # the optional third (none_val) argument is honored for a null
-          # condition (both old copies silently ignored it). Both
-          # arguments are now resolved eagerly instead of only the
+          # condition. Both
+          # arguments are resolved eagerly instead of only the
           # chosen one - Jinja evaluates call arguments eagerly
           # too, and this engine's lenient resolution of an unchosen
           # undefined variable (null) keeps the picked branch identical.
@@ -1974,10 +1882,10 @@ module Krikri
           # filter. Modules already report "unavailable modules"
           # explicitly; filters now degrade the same clear way.
           #
-          # Only reached for a name NEITHER this engine NOR Crinja
-          # implements: ExpressionEvaluator tries Crinja first
+          # Only reached for a name NEITHER this engine NOR krikri-jinja
+          # implements: ExpressionEvaluator tries krikri-jinja first
           # (#render_via_jinja_value) and only falls back here when
-          # that raises, so every Crinja-native filter name is resolved
+          # that raises, so every krikri-jinja-native filter name is resolved
           # before this branch can see it.
           #
           # Before raising, one last chance: a role-local
