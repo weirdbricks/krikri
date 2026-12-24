@@ -2,8 +2,11 @@ require "yaml"
 # `scan_events` drives libyaml's C API directly; on the Crimson Knight fork
 # `require "yaml"` only binds LibYAML under -Duse_libyaml (Mica is the
 # fork's default parser), so pull the bindings in explicitly to compile
-# without that flag too.
-require "yaml/libyaml/lib_yaml"
+# without that flag too. Stock Crystal has no such file (its bindings are
+# yaml/lib_yaml.cr) and `require "yaml"` already loaded them.
+{% unless @top_level.has_constant?("LibYAML") %}
+  require "yaml/libyaml/lib_yaml"
+{% end %}
 
 module Krikri
   # Structural source positions for every node of a YAML document, keyed
