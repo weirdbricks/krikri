@@ -19,14 +19,25 @@ require "../../src/krikri/param_sentinels"
 # shared by every 304-expecting spec, and under -p N a concurrent warm
 # run against it would see the 2030 mtime and get a 200 instead.
 IMS_OLD  = File.join(Dir.tempdir, "uri-spec-ims-old-#{Random::Secure.hex(4)}.asc")
-IMS_NEW  = File.join(Dir.tempdir, "uri-spec-ims-new-#{Random::Secure.hex(4)}.asc")
 IMS_FLIP = File.join(Dir.tempdir, "uri-spec-ims-flip-#{Random::Secure.hex(4)}.asc")
 File.write(IMS_OLD, "ims-body")
-File.write(IMS_NEW, "ims-body-v2")
 File.write(IMS_FLIP, "ims-body")
 File.touch(IMS_OLD, time: Time.utc(2020, 1, 1, 0, 0, 0))
-File.touch(IMS_NEW, time: Time.utc(2030, 1, 1, 0, 0, 0))
 File.touch(IMS_FLIP, time: Time.utc(2020, 1, 1, 0, 0, 0))
+
+def uri_gzip(body : String) : String
+  io = IO::Memory.new
+  Compress::Gzip::Writer.open(io, &.print(body))
+  io.to_s
+end
+
+# Bind-and-release a loopback port for a deterministic ECONNREFUSED.
+def uri_closed_port : Int32
+  probe = TCPServer.new("127.0.0.1", 0)
+  port = probe.local_address.port
+  probe.close
+  port
+end
 
 URI_TEST_SERVER = HTTP::Server.new do |context|
   request = context.request
@@ -55,10 +66,7 @@ URI_TEST_SERVER = HTTP::Server.new do |context|
   elsif request.method == "GET" && request.path == "/gz-always"
     # Ignores Accept-Encoding: a server may compress unprompted, and real
     # decodes such a body while keeping the response's own headers.
-    body = "gzip-body-here"
-    io = IO::Memory.new
-    Compress::Gzip::Writer.open(io, &.print(body))
-    packed = io.to_s
+    packed = uri_gzip("gzip-body-here")
     response.status_code = 200
     response.headers["Content-Type"] = "text/plain"
     response.headers["Content-Encoding"] = "gzip"
@@ -66,19 +74,15 @@ URI_TEST_SERVER = HTTP::Server.new do |context|
     response.print(packed)
   elsif request.method == "GET" && request.path == "/gz"
     body = "gzip-body-here"
+    response.status_code = 200
+    response.headers["Content-Type"] = "text/plain"
     if request.headers["Accept-Encoding"]?.try(&.includes?("gzip"))
-      response.status_code = 200
-      response.headers["Content-Type"] = "text/plain"
       response.headers["Content-Encoding"] = "gzip"
-      io = IO::Memory.new
-      Compress::Gzip::Writer.open(io, &.print(body))
-      response.print(io.to_s)
+      response.print(uri_gzip(body))
     else
-      response.status_code = 200
-      response.headers["Content-Type"] = "text/plain"
       response.print(body)
     end
-  elsif {"GET", "/disp"} == {request.method, request.path}
+  elsif request.method == "GET" && request.path == "/disp"
     response.status_code = 200
     response.headers["Content-Type"] = "text/plain"
     response.headers["Content-Disposition"] = "attachment; filename=\"dl-1.2.3.tar.gz\""
@@ -100,12 +104,8 @@ URI_TEST_SERVER = HTTP::Server.new do |context|
     response.headers.add("Server-Timing", %(cfCacheStatus;desc="DYNAMIC"))
     response.headers.add("Server-Timing", "cfEdge;dur=6,cfOrigin;dur=0,cfWorker;dur=80")
     response.print("dup")
-  elsif request.method == "GET" && request.path.in?("/ims-old", "/ims-new", "/ims-flip")
-    file = case request.path
-           when "/ims-new"  then IMS_NEW
-           when "/ims-flip" then IMS_FLIP
-           else                  IMS_OLD
-           end
+  elsif request.method == "GET" && request.path.in?("/ims-old", "/ims-flip")
+    file = request.path == "/ims-flip" ? IMS_FLIP : IMS_OLD
     mtime = File.info(file).modification_time
     ims_header = request.headers["If-Modified-Since"]?
     sent = ims_header.try do |header|
@@ -125,8 +125,7 @@ URI_TEST_SERVER = HTTP::Server.new do |context|
     end
   elsif request.method == "GET" && request.path == "/bodyless-304-length"
     # A bodiless status whose server still sends Content-Length (issue
-    # #3277): urllib ignores the header on a 304, Crystal used to reject
-    # the response outright.
+    # #3277): urllib ignores the header on a 304.
     response.status_code = 304
     response.headers["Content-Length"] = "8"
   elsif request.method == "GET" && request.path == "/echo-ims"
@@ -269,18 +268,11 @@ describe "uri plugin" do
 
   it "carries an empty content on a connection failure, matching Ansible" do
     # Live-verified against ansible-core 2.19: a uri request that dies
-    # before any HTTP response (connection refused) still fails with
+    # before any HTTP response (connection refused) still carries
     # {"status": -1, "content": "", "msg": "Status code was -1 and not
     # [200]: Request failed: ..."} - fetch_url's body ('' when there was
-    # no response) is merged into resp before fail_json. Previously this
-    # result had no content key, so a role's failed_when reading the
-    # registered result's .content (geerlingguy.node_exporter's
-    # "'Metrics' not in metrics_output.content", round 970310) blew up
-    # with "object of type 'dict' has no attribute 'content'" instead of
-    # reporting the request failure the way Ansible does.
-    closed_server = TCPServer.new("127.0.0.1", 0)
-    closed_port = closed_server.local_address.port
-    closed_server.close
+    # no response) is merged into resp before fail_json.
+    closed_port = uri_closed_port
     result = PluginSpecHelper.run("uri", {"url" => "http://127.0.0.1:#{closed_port}/", "return_content" => "true"})
     result["failed"].as_bool.must_equal(true)
     result["status"].as_i.must_equal(-1)
@@ -290,14 +282,9 @@ describe "uri plugin" do
 
   it "names the refused connect with urllib's own errno text" do
     # Live-verified against ansible-core 2.19.11: a refused connect puts
-    # urllib's URLError str() in the msg. krikri used to report Crystal's
-    # connect wording here ("Error connecting to '127.0.0.1:<port>':
-    # Resource temporarily unavailable"), because Crystal 1.21.1's event
-    # loop raises the live libc errno (EAGAIN) instead of the ECONNREFUSED
-    # the kernel recorded - see PluginHelpers::SocketConnect.
-    closed_server = TCPServer.new("127.0.0.1", 0)
-    closed_port = closed_server.local_address.port
-    closed_server.close
+    # urllib's URLError str() in the msg rather than Crystal's own connect
+    # wording (see PluginHelpers::SocketConnect).
+    closed_port = uri_closed_port
     result = PluginSpecHelper.run("uri", {"url" => "http://127.0.0.1:#{closed_port}/"})
 
     result["failed"].as_bool.must_equal(true)
@@ -310,9 +297,8 @@ describe "uri plugin" do
     # Live-verified against ansible-core 2.21.6: a socket abort is urls.py's
     # OSError branch, whose whole info['msg'] ("Connection failure: <str(ex)>")
     # uri.py prefixes with its own status line - NOT urllib's URLError
-    # wording, so no "Request failed: " wrapper and no "<urlopen error ...>".
-    # krikri used to report Crystal's own "read (#<TCPSocket:0x...>):
-    # Connection reset by peer" here (issue #2319's shape).
+    # wording, so no "Request failed: " wrapper and no "<urlopen error ...>"
+    # (issue #2319).
     rst_server = TCPServer.new("127.0.0.1", 0)
     rst_port = rst_server.local_address.port
     spawn do
@@ -366,8 +352,7 @@ describe "uri plugin" do
     # Live-verified against ansible-core 2.19.11 (Actifio.appaware_mount,
     # issue #846): an http(s):// URL with no host ("https:///path") fails
     # with "<urlopen error no host given>" - http.client's InvalidURL
-    # wrapped by fetch_url. krikri used to leak Crystal's own
-    # "Request URI must have host (URI is: ...)" wording here.
+    # wrapped by fetch_url.
     result = PluginSpecHelper.run("uri", {"url" => "https:///actifio/api/login?name=admin&password=password"})
 
     result["failed"].as_bool.must_equal(true)
@@ -477,19 +462,10 @@ describe "uri plugin" do
   end
 
   it "reports the FINAL (post-redirect) URL as result.url, matching Ansible" do
-    # Real bug found via a live 100-role confirm round:
-    # tigattack.mergerfs's own idiom - `uri: {url: .../releases/
-    # latest}`, then `mergerfs_github_release_page['url'].split('/')
-    # [-1]` to extract the real version tag from the redirect target -
-    # relies on Ansible's own uri: module behavior: result.url is
-    # the FINAL URL after following redirects, not the originally-
-    # requested one (verified live against ansible-core 2.19.12: GitHub's
-    # own /releases/latest redirects to /releases/tag/<version>, and
-    # result.url comes back as that target). This engine previously
-    # always returned the ORIGINAL request url unchanged, so
-    # `.split('/')[-1]` on a "/releases/latest"-shaped URL produced the
-    # literal string "latest" instead of a real version, silently
-    # breaking any role using this idiom to resolve a "latest" download.
+    # tigattack.mergerfs reads result.url to extract the real version tag
+    # from a /releases/latest redirect target: result.url is the FINAL URL
+    # after following redirects, not the originally-requested one
+    # (live-verified against ansible-core 2.19.12).
     result = PluginSpecHelper.run("uri", {"url" => "#{URI_BASE}/redirect"})
     result["url"].as_s.must_equal("#{URI_BASE}/text")
   end
@@ -557,7 +533,7 @@ describe "uri plugin" do
   end
 
   it "is skipped under check_mode regardless of method" do
-    result = PluginSpecHelper.run("uri", {"url" => "#{URI_BASE}/text", "_ansible_check_mode" => "true"})
+    result = PluginSpecHelper.run("uri", {"url" => "#{URI_BASE}/text", "method" => "POST", "_ansible_check_mode" => "true"})
     falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
     result["changed"].as_bool.must_equal(false)
     result["skipped"].as_bool.must_equal(true)
@@ -593,15 +569,11 @@ describe "uri plugin" do
     result["msg"].as_s.must_equal("This action (ansible.builtin.uri) does not support check mode.")
   end
 
-  it "writes the response body to dest: and reports changed, real bug found live-verifying prometheus.prometheus.node_exporter" do
-    # `dest:` writing was entirely unimplemented (the plugin's own doc
-    # comment said so outright) - prometheus.prometheus._common's own
-    # "Download {{ __common_binary_basename }}" task uses `uri:` with
-    # `dest:` (not `get_url:`) to fetch the release tarball; the module
-    # reported "OK (N bytes)" and `changed: false` while silently never
-    # writing anything, so the very next task (`unarchive:`) failed with
-    # "Source ... failed to transfer" against a file that never existed.
-    path = File.tempname("uri_dest_spec")
+  it "writes the response body to dest: and reports changed" do
+    # prometheus.prometheus._common fetches its release tarball with
+    # `uri:` + `dest:` (not `get_url:`); uri.py writes the response body to
+    # dest: and reports changed: true.
+    path = PluginSpecHelper.tmp_path("uri_dest_spec")
     begin
       result = PluginSpecHelper.run("uri", {"url" => "#{URI_BASE}/text", "dest" => path})
       falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
@@ -613,13 +585,11 @@ describe "uri plugin" do
   end
 
   it "reports changed: true on a dest: rerun even when the content hasn't changed, live-verified against Ansible" do
-    # Live-verified against ansible-core 2.19.4 (the same identical-content
-    # fetch run twice in a row): real uri.py sets resp['changed'] = True
-    # unconditionally after write_file - the SHA1 check inside write_file
-    # only gates the physical move, NOT the reported status. The old
-    # changed-false-on-identical behavior here was a guessed fix that
-    # diverged from Ansible.
-    path = File.tempname("uri_dest_spec")
+    # Live-verified against ansible-core 2.19.4: real uri.py sets
+    # resp['changed'] = True unconditionally after write_file - the SHA1
+    # check inside write_file only gates the physical move, NOT the
+    # reported status.
+    path = PluginSpecHelper.tmp_path("uri_dest_spec")
     begin
       File.write(path, "plain text body")
       result = PluginSpecHelper.run("uri", {"url" => "#{URI_BASE}/text", "dest" => path})
@@ -633,7 +603,7 @@ describe "uri plugin" do
   end
 
   it "skips via creates: when the file exists, real-exit-shape (stdout, changed: false)" do
-    marker = File.tempname("uri_creates_spec")
+    marker = PluginSpecHelper.tmp_path("uri_creates_spec")
     File.write(marker, "x")
     begin
       result = PluginSpecHelper.run("uri", {"url" => "#{URI_BASE}/text", "creates" => marker})
@@ -772,7 +742,7 @@ describe "uri plugin" do
     # Live-verified against ansible-core 2.19.4: real uri.py's
     # get_response_filename prefers Content-Disposition's filename
     # param, then the URL basename, then index.html.
-    dir = File.tempname("uri_dest_dir_spec")
+    dir = PluginSpecHelper.tmp_path("uri_dest_dir_spec")
     Dir.mkdir(dir)
     begin
       result = PluginSpecHelper.run("uri", {"url" => "#{URI_BASE}/disp", "dest" => dir})
@@ -787,7 +757,7 @@ describe "uri plugin" do
   end
 
   it "applies dest file-common args (mode) and reports the file-common result keys" do
-    path = File.tempname("uri_dest_mode_spec")
+    path = PluginSpecHelper.tmp_path("uri_dest_mode_spec")
     begin
       result = PluginSpecHelper.run("uri", {"url" => "#{URI_BASE}/filecontent", "dest" => path, "mode" => "0600"})
       falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
@@ -805,7 +775,7 @@ describe "uri plugin" do
   end
 
   it "posts a src: file body and fails the body/src mutual exclusion like Ansible" do
-    body_file = File.tempname("uri_src_spec")
+    body_file = PluginSpecHelper.tmp_path("uri_src_spec")
     File.write(body_file, "file payload")
     begin
       result = PluginSpecHelper.run("uri", {"url" => "#{URI_BASE}/src", "method" => "POST", "src" => body_file, "return_content" => "true"})
@@ -833,18 +803,10 @@ describe "uri plugin" do
   end
 
   it "reports status: -1 when the request fails before any HTTP response, matching Ansible" do
-    # Real bug found via levonet.ci_registry_rm_container's 400-role
-    # differential round: the exception-rescue path returned its failure
-    # result WITHOUT a status key, so a role's `when: r.status == 200`
-    # after an `ignore_errors: yes` uri task died with "object of type
-    # 'dict' has no attribute 'status'" instead of evaluating false the
-    # way Ansible does (fetch_url initializes its info dict with
-    # status=-1 and keeps it there on connection failures).
-    # Bind-and-release a port to guarantee a fast, deterministic
-    # ECONNREFUSED instead of probing a port some other process might own.
-    probe = TCPServer.new("127.0.0.1", 0)
-    refused_port = probe.local_address.port
-    probe.close
+    # fetch_url initializes its info dict with status=-1 and keeps it there
+    # on connection failures, so a failed uri task always carries status:
+    # -1 (see also uri_closed_port).
+    refused_port = uri_closed_port
     result = PluginSpecHelper.run("uri", {"url" => "http://127.0.0.1:#{refused_port}/", "timeout" => "2"})
     result["failed"].as_bool.must_equal(true)
     result["status"].as_i.must_equal(-1)
@@ -855,10 +817,8 @@ describe "uri plugin" do
   it "sends If-Modified-Since derived from an existing dest file's mtime, as an HTTP-date in GMT" do
     # Real uri.py: dest already a regular FILE -> fetch_url gets
     # last_mod_time = the file's mtime, which urls.py renders with
-    # rfc2822_date_string(timetuple, 'GMT'). Round 981032
-    # (claranet.postgresql warm run): this header never went out, so a
-    # 304-able fetch re-downloaded every run and reported changed.
-    path = File.tempname("uri_ims_dest")
+    # rfc2822_date_string(timetuple, 'GMT').
+    path = PluginSpecHelper.tmp_path("uri_ims_dest")
     File.write(path, "stale")
     File.touch(path, time: Time.utc(2021, 6, 15, 12, 30, 45))
     begin
@@ -870,7 +830,7 @@ describe "uri plugin" do
     end
   end
 
-  it "cold/warm dest: rerun is changed/ok via 304, live-verified against Ansible (round 981032 claranet.postgresql)" do
+  it "cold/warm dest: rerun is changed/ok via 304, matching Ansible" do
     # Live-verified against ansible-core 2.19: cold run 200/changed=true,
     # warm run 304/changed=false with msg "HTTP Error 304: Not Modified"
     # (urllib raises HTTPError for a 304 - no handler exists for it - so
@@ -878,7 +838,7 @@ describe "uri plugin" do
     # file-common stat keys still present (AnsibleModule._return_formatted's
     # add_path_info runs for ANY result whose path: exists), and the dest
     # file left untouched.
-    dest = File.tempname("uri_ims_warm")
+    dest = PluginSpecHelper.tmp_path("uri_ims_warm")
     begin
       cold = PluginSpecHelper.run("uri", {"url" => "#{URI_BASE}/ims-old", "dest" => dest, "status_code" => "200,304"})
       falsey?(cold["failed"]?.try(&.as_bool)).must_equal(true)
@@ -911,7 +871,7 @@ describe "uri plugin" do
   end
 
   it "re-downloads (200, changed) once the server file is newer than the dest file" do
-    dest = File.tempname("uri_ims_touch")
+    dest = PluginSpecHelper.tmp_path("uri_ims_touch")
     begin
       cold = PluginSpecHelper.run("uri", {"url" => "#{URI_BASE}/ims-flip", "dest" => dest, "status_code" => "200,304"})
       cold["changed"].as_bool.must_equal(true)
@@ -927,7 +887,7 @@ describe "uri plugin" do
   end
 
   it "does not send If-Modified-Since when dest is a directory (real isfile gate)" do
-    dir = File.tempname("uri_ims_dir")
+    dir = PluginSpecHelper.tmp_path("uri_ims_dir")
     Dir.mkdir(dir)
     begin
       result = PluginSpecHelper.run("uri", {"url" => "#{URI_BASE}/echo-ims", "dest" => dir})
@@ -941,7 +901,7 @@ describe "uri plugin" do
   it "sends cache-control instead of If-Modified-Since under force: true" do
     # urls.py's if/elif: force: takes the cache-control branch, no
     # conditional-get header.
-    path = File.tempname("uri_ims_force")
+    path = PluginSpecHelper.tmp_path("uri_ims_force")
     File.write(path, "stale")
     begin
       result = PluginSpecHelper.run("uri", {"url" => "#{URI_BASE}/echo-ims", "dest" => path, "force" => "true"})
@@ -953,7 +913,7 @@ describe "uri plugin" do
   end
 
   it "lets a user-supplied If-Modified-Since header win over the derived one" do
-    path = File.tempname("uri_ims_user")
+    path = PluginSpecHelper.tmp_path("uri_ims_user")
     File.write(path, "stale")
     begin
       result = PluginSpecHelper.run("uri", {
@@ -967,7 +927,7 @@ describe "uri plugin" do
   end
 
   it "fails a 304 outside status_code with the urllib-shaped msg" do
-    path = File.tempname("uri_ims_fail")
+    path = PluginSpecHelper.tmp_path("uri_ims_fail")
     File.write(path, "ims-body")
     begin
       result = PluginSpecHelper.run("uri", {"url" => "#{URI_BASE}/ims-old", "dest" => path})
@@ -1005,17 +965,17 @@ describe "uri plugin" do
         "url" => "#{URI_BASE}/text", "ciphers" => %(["fdpfji"]), "return_content" => "true",
       })
 
+      result["failed"].as_bool.must_equal(true)
       result["content"].as_s.must_equal("")
       result["msg"].as_s.must_equal(
         "Status code was -1 and not [200]: Connection failure: ('No cipher can be selected.',)")
     end
 
     it "omits content on a plain connection failure without return_content" do
-      closed_server = TCPServer.new("127.0.0.1", 0)
-      closed_port = closed_server.local_address.port
-      closed_server.close
+      closed_port = uri_closed_port
       result = PluginSpecHelper.run("uri", {"url" => "http://127.0.0.1:#{closed_port}/"})
 
+      result["failed"].as_bool.must_equal(true)
       result["status"].as_i.must_equal(-1)
       result["content"]?.must_be_nil
     end
@@ -1024,6 +984,7 @@ describe "uri plugin" do
       missing = PluginSpecHelper.tmp_path("no-such-ca-#{Random::Secure.hex(4)}.pem")
       result = PluginSpecHelper.run("uri", {"url" => "#{URI_BASE}/text", "ca_path" => missing})
 
+      result["failed"].as_bool.must_equal(true)
       result["msg"].as_s.must_equal(
         "Status code was -1 and not [200]: Connection failure: [Errno 2] No such file or directory")
     end
@@ -1032,6 +993,7 @@ describe "uri plugin" do
       missing = PluginSpecHelper.tmp_path("no-such-client-cert-#{Random::Secure.hex(4)}.pem")
       result = PluginSpecHelper.run("uri", {"url" => "#{URI_BASE}/text", "client_cert" => missing})
 
+      result["failed"].as_bool.must_equal(true)
       result["msg"].as_s.must_equal(
         "Status code was -1 and not [200]: Connection failure: [Errno 2] No such file or directory")
     end
@@ -1041,6 +1003,7 @@ describe "uri plugin" do
         "url" => "#{URI_BASE}/text", "client_cert" => PluginSpecHelper.tmp_path("."),
       })
 
+      result["failed"].as_bool.must_equal(true)
       result["msg"].as_s.must_equal(
         "Status code was -1 and not [200]: Connection failure: [Errno 21] Is a directory")
     end
@@ -1056,6 +1019,7 @@ describe "uri plugin" do
         "client_cert" => missing,
       })
 
+      result["failed"].as_bool.must_equal(true)
       result["msg"].as_s.must_equal(
         "Status code was -1 and not [200]: Connection failure: ('No cipher can be selected.',)")
       result["status"].as_i.must_equal(-1)
@@ -1080,6 +1044,7 @@ describe "uri plugin" do
     it "reports the cipher failure ahead of a scheme-less URL's own error" do
       result = PluginSpecHelper.run("uri", {"url" => "wezwmn", "ciphers" => %(["fdpfji"])})
 
+      result["failed"].as_bool.must_equal(true)
       result["msg"].as_s.must_equal(
         "Status code was -1 and not [200]: Connection failure: ('No cipher can be selected.',)")
     end
@@ -1131,11 +1096,12 @@ describe "uri plugin" do
         "url" => "#{URI_BASE}/text", "body_format" => "form-multipart", "remote_src" => "true",
       })
 
+      result["failed"].as_bool.must_equal(true)
       result["msg"].as_s.must_equal(
         "failed to parse body as form-multipart: Mapping is required, cannot be type NoneType")
     end
 
-    it "reports the body failure ahead of a creates: skip" do
+    it "reports the body failure ahead of a removes: skip" do
       # uri.py validates the body BEFORE the creates:/removes:
       # short-circuits - live-verified with a removes: file that does not
       # exist (which would otherwise skip with ok).
@@ -1145,6 +1111,7 @@ describe "uri plugin" do
         "removes" => PluginSpecHelper.tmp_path("never-created-#{Random::Secure.hex(4)}.txt"),
       })
 
+      result["failed"].as_bool.must_equal(true)
       result["msg"].as_s.must_include("failed to parse body as form-multipart")
     end
   end
