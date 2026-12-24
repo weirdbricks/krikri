@@ -12,13 +12,13 @@ require "../../src/krikri/krikri_jinja_filters"
 # Tiny local HTTP server for lookup('url', ...) through the engine's
 # global function (real .j2 template files), not just
 # ExpressionEvaluator's plain `{{ }}` path.
-URL_LOOKUP_BODY = "line one\nline two\nline three\n"
+JINJA_RENDERER_URL_LOOKUP_BODY = "line one\nline two\nline three\n"
 
-URL_LOOKUP_TEST_SERVER = HTTP::Server.new do |context|
+JINJA_RENDERER_URL_LOOKUP_TEST_SERVER = HTTP::Server.new do |context|
   case context.request.path
   when "/lines.txt"
     context.response.status_code = 200
-    context.response.print(URL_LOOKUP_BODY)
+    context.response.print(JINJA_RENDERER_URL_LOOKUP_BODY)
   when "/redirect.txt"
     context.response.status_code = 302
     context.response.headers["Location"] = "/lines.txt"
@@ -26,11 +26,11 @@ URL_LOOKUP_TEST_SERVER = HTTP::Server.new do |context|
     context.response.status_code = 404
   end
 end
-URL_LOOKUP_TEST_ADDRESS = URL_LOOKUP_TEST_SERVER.bind_unused_port
-spawn { URL_LOOKUP_TEST_SERVER.listen }
+JINJA_RENDERER_URL_LOOKUP_TEST_ADDRESS = JINJA_RENDERER_URL_LOOKUP_TEST_SERVER.bind_unused_port
+spawn { JINJA_RENDERER_URL_LOOKUP_TEST_SERVER.listen }
 Fiber.yield
 
-URL_LOOKUP_BASE = "http://#{URL_LOOKUP_TEST_ADDRESS}"
+JINJA_RENDERER_URL_LOOKUP_BASE = "http://#{JINJA_RENDERER_URL_LOOKUP_TEST_ADDRESS}"
 
 describe Krikri::VariableSubstitutor::JinjaRenderer do
   serial! # mutates process-global state (ENV / engine settings)
@@ -797,17 +797,17 @@ describe Krikri::VariableSubstitutor::JinjaRenderer do
   it "renders lookup('url', ...) fetching lines from the controller, with and without wantlist" do
     renderer = empty_renderer
 
-    renderer.render(%({{ lookup('url', '#{URL_LOOKUP_BASE}/lines.txt') }}))
+    renderer.render(%({{ lookup('url', '#{JINJA_RENDERER_URL_LOOKUP_BASE}/lines.txt') }}))
       .must_equal("line one,line two,line three")
 
-    renderer.render(%({{ lookup('url', '#{URL_LOOKUP_BASE}/lines.txt', wantlist=True) | join(';') }}))
+    renderer.render(%({{ lookup('url', '#{JINJA_RENDERER_URL_LOOKUP_BASE}/lines.txt', wantlist=True) | join(';') }}))
       .must_equal("line one;line two;line three")
   end
 
   it "renders lookup('url', ...) following a redirect, matching how GitHub serves release assets" do
     renderer = empty_renderer
 
-    renderer.render(%({{ lookup('url', '#{URL_LOOKUP_BASE}/redirect.txt') }}))
+    renderer.render(%({{ lookup('url', '#{JINJA_RENDERER_URL_LOOKUP_BASE}/redirect.txt') }}))
       .must_equal("line one,line two,line three")
   end
 
