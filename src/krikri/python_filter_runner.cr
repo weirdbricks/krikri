@@ -15,55 +15,37 @@ require "./task_executor/result_display"
 require "krikri-jinja/krikri_jinja"
 
 # Runner for role-local custom FILTER plugins - a role's own
-# `filter_plugins/*.py` (and the playbook-adjacent `filter_plugins/`),
-# the filter-side twin of PythonModuleRunner's `library/*.py` support
-# (0.9.819). Ansible loads a role's own `filter_plugins/` directory
-# on the CONTROLLER the same way it loads role-private modules: a plugin
-# file exposing a `FilterModule` class whose `filters()` method returns
-# the `{filter_name: callable}` dict (e.g. stackhpc.luks's `luks_key`,
-# MichaelRigart.interfaces's `bond_check`). Before this, any task
-# templating through such a filter hard-failed with "No filter named
-# 'X'." where ansible-playbook resolved and ran it.
+# `filter_plugins/*.py` and the playbook-adjacent `filter_plugins/`, the
+# filter-side twin of PythonModuleRunner's `library/*.py` support. Ansible
+# loads a role's own `filter_plugins/` on the CONTROLLER: a plugin file
+# exposes a `FilterModule` class whose `filters()` method returns the
+# `{filter_name: callable}` dict.
 #
-# Unlike a module, a filter runs controller-side during Jinja2 template
-# rendering - there is nothing to upload to a target. The runner instead
-# delegates to the CONTROLLER's own python3 (the same interpreter
-# Ansible itself needs on the controller): a small wrapper script is fed
-# the plugin source paths plus the filter call as JSON on stdin, imports
-# the plugin files, instantiates `FilterModule`, calls `filters()`, and
-# either reports the exposed names ("list") or invokes the requested
-# filter with the given arguments and prints the JSON-encoded result
-# ("call"). No Python is embedded or reimplemented here; nothing runs
-# unless a `filter_plugins/*.py` source actually exists for the current
-# role/playbook, and every failure (no python3, plugin syntax error, an
-# exception inside the filter, a non-JSON-serializable result) degrades
-# to the caller - which falls back to the plain "No filter named 'X'."
-# UnknownFilterError exactly as before, so roles WITHOUT custom filter
-# plugins (the overwhelming majority) behave bit-for-bit identically.
+# A filter runs controller-side during Jinja2 template rendering, so there
+# is nothing to upload. The runner delegates to the controller's python3: a
+# wrapper script is fed the plugin source paths plus the filter call as JSON
+# on stdin, imports the plugin files, instantiates `FilterModule`, calls
+# `filters()`, and either reports the exposed names ("list") or invokes the
+# requested filter with the given arguments and prints the JSON-encoded
+# result ("call"). Every failure (no python3, plugin syntax error, an
+# exception inside the filter, a non-JSON-serializable result) degrades to
+# the caller, which falls back to the plain "No filter named 'X'."
+# UnknownFilterError.
 #
-# Deliberately scoped to role-private `filter_plugins/` directories and
-# the playbook-adjacent `filter_plugins/` (Ansible's two most
-# common search roots, mirroring PythonModuleRunner#find_source);
-# third-party COLLECTION filter plugins (bodsch.*, community.*) are
-# still the unchanged scope cut - those live inside installed
-# collections, not in the playbook tree this runner can see.
+# Scoped to role-private `filter_plugins/` directories, the playbook-adjacent
+# `filter_plugins/`, and Ansible's configured filter dirs; third-party
+# COLLECTION filter plugins are out of scope.
 #
-# `@pass_context`-decorated filters (stackhpc.luks's whole
-# `filter_plugins/general.py` - `luks_key` etc., round 952562) follow
-# Jinja2's calling convention: Jinja auto-injects a Context as the
-# FIRST positional argument, ahead of the piped value, so `{{ item |
-# luks_key }}` calls `luks_key(context, item)`. Calling the function
-# with just the piped value put `item` in the `context` slot and failed
-# with "missing 1 required positional argument". The wrapper detects
-# the decoration (`jinja_pass_arg` for jinja2 >= 3.0, the older
-# `contextfilter` marker for < 3.0) and prepends a minimal stub
-# Context built from the play vars the Crystal caller passes along.
-# The stub is NOT a real jinja2 Context: it supports the common
-# access patterns (`context.get(name)`/`context.resolve(name)`/
-# `context['name']`/`context.vars`/`context.get_all()`) over the
-# play's variable snapshot only - no hostvars resolution, no template
-# caching, no lazy evaluation - which covers filters that read play
-# variables but not ones relying on deeper Context machinery.
+# `@pass_context`-decorated filters follow Jinja2's calling convention: Jinja
+# injects a Context as the FIRST positional argument ahead of the piped value,
+# so `{{ item | luks_key }}` calls `luks_key(context, item)`. The wrapper
+# detects the decoration (`jinja_pass_arg` for jinja2 >= 3.0, the older
+# `contextfilter` marker for < 3.0) and prepends a minimal stub Context built
+# from the play vars the Crystal caller passes along. The stub is NOT a real
+# jinja2 Context: it supports `context.get(name)`/`context.resolve(name)`/
+# `context['name']`/`context.vars`/`context.get_all()` over the play's
+# variable snapshot only - no hostvars resolution, no template caching, no
+# lazy evaluation.
 module Krikri
   module PythonFilterRunner
     extend self
@@ -78,12 +60,9 @@ module Krikri
     # Every legacy role LOADED this run contributes its plugin directories
     # to the search path for the REST of the run, matching ansible-core's
     # `add_all_plugin_dirs(self._role_path)` at Role.load: a meta
-    # dependency's filters (nephelaiio.plugins' `sorted_get` serving
-    # nephelaiio.i3's own defaults, round 5250000) stay reachable from
-    # every later task, not only from the dependent role's own. Populated
+    # dependency's filters stay reachable from every later task. Populated
     # by RoleLoader.load_role for non-collection roles; load order kept
-    # (deduped) so the nearest role's plugin wins a name conflict, like
-    # the loader's own append order.
+    # (deduped) so the nearest role's plugin wins a name conflict.
     @@loaded_role_plugin_roots = {} of String => Array(String)
     @@plugin_roots_mutex = Mutex.new
 
@@ -92,18 +71,12 @@ module Krikri
       # not role-adjacent directories - Ansible's own gate at Role.load.
       return if collection_name
       @@plugin_roots_mutex.synchronize do
-        # Every role-plugin subdir Ansible's add_all_plugin_dirs itself
-        # registers, not just the templating ones: a meta dependency's
-        # lookup_plugins/ serves the depending role's lookup() calls
-        # (gzm55.local_id_plugin's `id` serving
-        # gzm55.local_ssh_known_hosts, issue #519) and its action_plugins/
-        # resolves the depending role's module names, so both ride the
-        # same registry the filter/test/library consumers already read.
-        # connection_plugins/ is one of those subdirs too - Role.load puts
-        # it on the connection loader for the whole run (issue #1457) -
-        # and so is callback_plugins/, which decides whether a callback
-        # named in ANSIBLE_CALLBACKS_ENABLED resolves to a role's own
-        # plugin (issue #1473).
+        # Every role-plugin subdir Ansible's add_all_plugin_dirs registers,
+        # not just the templating ones: lookup_plugins/ serves lookup()
+        # (issue #519), action_plugins/ resolves module names,
+        # connection_plugins/ joins the connection loader for the run
+        # (issue #1457), and callback_plugins/ decides whether a named
+        # callback resolves to the role's own plugin (issue #1473).
         {"filter_plugins", "test_plugins", "library", "lookup_plugins",
          "action_plugins", "connection_plugins", "callback_plugins"}.each do |subdir|
           dir = File.join(role_path, subdir)
@@ -127,23 +100,18 @@ module Krikri
 
     # The "Skipping plugin" warning for an unloadable filter_plugins/*.py
     # file fires when the Templar first compiles a template that USES A
-    # FILTER (live-verified against ansible-playbook 2.19.11 for issue
-    # #307): `{{ 1 + 1 }}`, a block-tag-only string, a test-only `x is
-    # defined` and a static template: file all print NOTHING, while the
-    # first `|`-filter-bearing templating (builtin or custom, task param
-    # or template-module .j2) imports every file of every loaded role's
-    # (and the playbook-adjacent) filter_plugins/ and warns inline at
-    # that point. Merely containing Jinja markers is NOT the trigger,
-    # and the eager scan-at-Role.load this replaces was even further
-    # off: it printed the warning before PLAY even started.
+    # FILTER (issue #307): a templating with no filter (`{{ 1 + 1 }}`, a
+    # block-tag-only string, a test-only `x is defined`) prints nothing,
+    # while the first filter-bearing templating (builtin or custom, task
+    # param or template-module .j2) imports every file of every loaded
+    # role's (and the playbook-adjacent) filter_plugins/ and warns inline
+    # at that point. Merely containing Jinja markers is NOT the trigger.
     def scan_unloadable_plugins(playbook_dir : String? = nil) : Nil
       @@scan_mutex.synchronize do
         # The playbook-adjacent directory warns FIRST, before the loaded
-        # roles' directories, matching the observed ansible-playbook
-        # warning order (live-verified vs 2.19.11) - find_sources' own
-        # resolution precedence (roles first) is untouched by this. The
-        # configured filter dirs warn after both, the same extra-dirs-first
-        # order the loader searches in (issue #793).
+        # roles' directories, matching ansible-playbook's warning order -
+        # find_sources' resolution precedence (roles first) is untouched.
+        # Configured filter dirs warn after both (issue #793).
         roots = [] of String
         roots << File.join(playbook_dir, "filter_plugins") if playbook_dir && !playbook_dir.empty?
         roots.concat(loaded_role_roots("filter_plugins"))
@@ -159,20 +127,15 @@ module Krikri
     end
 
     # Real imports a `filter_plugins/*.py` directory when its Templar first
-    # COMPILES a filter-bearing template, so the import's deprecation
-    # blocks belong at that compile - not wherever this engine happens to
-    # import the same files. A task-level `vars:` value renders EAGERLY at
+    # COMPILES a filter-bearing template, so the import's deprecation blocks
+    # belong at that compile. A task-level `vars:` value renders EAGERLY at
     # vars-context build (TaskExecutor#render_task_vars) where real
-    # templates it lazily at the render that consumes it, so an eager
-    # render can become the run's first filter-bearing compile and print
-    # the import's blocks ahead of the blocks an EARLIER render raised in
-    # real: issue #2262, bodsch.mariadb's task-name render pre-rendered its
-    # `params` value, printing the role's `_collections_compat` block before
-    # the name's own fact-read block. While an eager render is open, hold
-    # the import's texts here; the next real filter-bearing compile (the
-    # consuming render, or any later template) prints them where real
-    # does. An import no real compile ever follows prints nothing, exactly
-    # like real, which would never have imported the files at all.
+    # templates it lazily at the consuming render, so an eager render can
+    # become the run's first filter-bearing compile and print the import's
+    # blocks ahead of an EARLIER render's blocks (issue #2262). While an
+    # eager render is open, hold the import's texts here; the next real
+    # filter-bearing compile prints them where real does. An import no real
+    # compile ever follows prints nothing.
     @@eager_var_render_depths = {} of Fiber => Int32
     @@deferred_import_deprecations = [] of String
     @@deferred_import_deprecations_mutex = Mutex.new
@@ -235,22 +198,17 @@ module Krikri
     # directory only at a compile whose template NAMES one of its filters,
     # and every such compile re-derives the same texts here (see
     # emit_collection_filter_import_deprecations), so holding them for "the
-    # next filter-bearing compile" invents a compile real never made -
-    # issue #2336, where gwerlas.system's zero-item loop task named
-    # ansible.utils.remove_keys in its own `vars:` and the block surfaced at
-    # an unrelated later template compile that named no ansible.utils
-    # filter at all. The eager `vars:` capture still replays it at the
-    # render that consumes the value, which is where real's own compile of
-    # that value would print it.
+    # next filter-bearing compile" invents a compile real never made (issue
+    # #2336). The eager `vars:` capture still replays it at the render that
+    # consumes the value.
     private def self.emit_collection_import_deprecation(text : String) : Nil
       ResultDisplay.emit_core_deprecation(text)
     end
 
     # Every filter call in the AST as (name, line) pairs, in source order.
-    # The shared walk behind the filter_plugins scan gate AND the template
-    # action's compile-time filter-name validation: Ansible/Jinja2 compile
-    # the whole template, so a filter name is resolved even inside a branch
-    # that never executes (see TemplateActionPlugin#validate_template_filters).
+    # The render-side scan gate: Ansible/Jinja2 compile the whole template,
+    # so a filter name is resolved even inside a branch that never executes
+    # (see TemplateActionPlugin#validate_template_filters).
     def self.collect_filter_calls(node : KrikriJinja::Nodes::Node) : Array({String, Int32})
       collect_node_filters(node)
     end
@@ -278,15 +236,14 @@ module Krikri
     # "text contains |" would also fire on a pipe inside a string
     # literal, printing a warning where ansible stays silent.
     def self.scan_for_filter_use(template : KrikriJinja::Nodes::TemplateNode, playbook_dir : String?) : Nil
-      filter_calls = collect_filter_calls(template)
-      return if filter_calls.empty?
-      flush_deferred_import_deprecations
-      emit_collection_filter_import_deprecations(filter_calls.map(&.[0]))
-      scan_unloadable_plugins(playbook_dir)
+      scan_filter_calls(collect_filter_calls(template), playbook_dir)
     end
 
     def self.scan_for_filter_use(expr : KrikriJinja::Nodes::ExprNode, playbook_dir : String?) : Nil
-      filter_calls = collect_filter_calls(expr)
+      scan_filter_calls(collect_filter_calls(expr), playbook_dir)
+    end
+
+    private def self.scan_filter_calls(filter_calls : Array({String, Int32}), playbook_dir : String?) : Nil
       return if filter_calls.empty?
       flush_deferred_import_deprecations
       emit_collection_filter_import_deprecations(filter_calls.map(&.[0]))
@@ -634,30 +591,26 @@ module Krikri
       end
     end
 
-    # The callback_plugins twin (issue #596, ovirt.disaster-recovery
-    # 1.3.0's stdout.py: `from __future__ import` after other imports ->
-    # SyntaxError). Unlike the filter scan above, Ansible's callback
-    # loader imports a role's callback_plugins/*.py EAGERLY at role
-    # load, so the warning fires at playbook load time - before the
-    # first PLAY banner - and only for roles loaded STATICALLY (play
-    # roles:, import_role:, and their meta dependencies): a role reached
-    # only through include_role: prints nothing (live-verified vs
-    # 2.19.11). Directory-scoped so a role loaded twice (a play role also
-    # import_role:'d) costs one scan, and the per-file warning dedup
-    # below comes from filter_names' own once-per-file cache.
+    # The callback_plugins twin (issue #596: ovirt.disaster-recovery
+    # 1.3.0's stdout.py has `from __future__ import` after other imports ->
+    # SyntaxError). Ansible's callback loader imports a role's
+    # callback_plugins/*.py EAGERLY at role load, so the warning fires at
+    # playbook load time - before the first PLAY banner - and only for
+    # roles loaded STATICALLY (play roles:, import_role:, and their meta
+    # dependencies); a role reached only through include_role: prints
+    # nothing (live-verified vs 2.19.11). Directory-scoped so a role loaded
+    # twice costs one scan; per-file warning dedup comes from filter_names'
+    # once-per-file cache.
     @@scanned_callback_dirs = Set(String).new
 
-    # Ansible's "Skipping plugin" warning for a role's unloadable
-    # callback_plugins/*.py, emitted at the static role load itself
-    # (which for krikri's parser is playbook parse time, before any PLAY
-    # output). Reuses the filter wrapper's import check: a file that
-    # fails to import is reported skipped with str(exc) - for a
-    # SyntaxError exactly Ansible's tail ("from __future__ imports must
-    # occur at the beginning of the file (stdout.py, line 6)"). A VALID
-    # callback file just imports cleanly and contributes no filter names
-    # (find_sources never consults callback_plugins/ roots), so nothing
-    # is registered or executed beyond the import check Ansible itself
-    # performs at load.
+    # Emits Ansible's "Skipping plugin" warning for a role's unloadable
+    # callback_plugins/*.py at the static role load (for krikri's parser,
+    # playbook parse time, before any PLAY output). Reuses the filter
+    # wrapper's import check: a file that fails to import is reported
+    # skipped with str(exc); a VALID callback file imports cleanly and
+    # contributes no filter names (find_sources never consults
+    # callback_plugins/ roots), so nothing is registered or executed beyond
+    # Ansible's own load-time import check.
     def warn_unloadable_role_callback_plugins(role_path : String, collection_name : String? = nil) : Nil
       # Collection-hosted roles resolve plugins through their collection,
       # not role-adjacent directories - same gate as
@@ -791,17 +744,11 @@ module Krikri
     end
 
     # Finds every `.py` file under the role's own `filter_plugins/`, the
-    # `filter_plugins/` of every role LOADED so far this run (Ansible's
-    # add_all_plugin_dirs at Role.load - a meta dependency's filters stay
-    # reachable from every later task, which is how nephelaiio.plugins'
-    # `sorted_get` served nephelaiio.i3's own defaults, round 5250000),
-    # the playbook-adjacent `filter_plugins/`, plus Ansible's configured
-    # filter dirs (see configured_roots - issue #793; searched last there,
-    # which is why they lead this last-import-wins list). Ansible loads ALL
-    # files in a plugin directory, not name-matched ones, so there is no
-    # per-filter filename check here the way a module's `library/<name>.py`
-    # lookup has. Empty when no root exists - the overwhelmingly common
-    # case.
+    # `filter_plugins/` of every role LOADED so far this run, the
+    # playbook-adjacent `filter_plugins/`, plus Ansible's configured filter
+    # dirs (issue #793). Ansible loads ALL files in a plugin directory, not
+    # name-matched ones, so there is no per-filter filename check. Empty when
+    # no root exists.
     def find_sources(role_path : String?, playbook_dir : String?) : Array(String)
       roots = [] of String
       # The configured dirs come LAST in ansible's search order, and this
@@ -821,15 +768,14 @@ module Krikri
     end
 
     # Retries ONLY an environment-level spawn failure (Krikri::SpawnError,
-    # the class issue #675's flake came from) on the read-only "list"
-    # introspection: three attempts with a growing gap - the #695 window.
-    # A wrapper that RAN (ok:false, nonzero exit, unparseable output) or a
-    # controller with no python3 (deterministic) is returned as-is with NO
-    # retry; the result is never cached by filter_names either way, so a
-    # still-failing lookup is retried on the NEXT render (issue #675). The
-    # exhausted SpawnError propagates - filter_names turns it into the
-    # stderr introspection warning. The "call" action is never routed
-    # through here, since a filter may have side effects.
+    # issue #675) on the read-only "list" introspection: three attempts with
+    # a growing gap (issue #695). A wrapper that RAN (ok:false, nonzero exit,
+    # unparseable output) or a controller with no python3 is returned as-is
+    # with NO retry; the result is never cached by filter_names, so a
+    # still-failing lookup is retried on the next render. The exhausted
+    # SpawnError propagates - filter_names turns it into the stderr
+    # introspection warning. The "call" action is never routed through here,
+    # since a filter may have side effects.
     private def run_wrapper_retrying(payload) : WrapperAnswer
       run_wrapper(payload)
     rescue ex : SpawnError
@@ -852,33 +798,26 @@ module Krikri
       ControllerPython.executable
     end
 
-    # Whether *name* is exposed by any of *sources*' FilterModule
-    # classes. Results are cached per source file (keyed by path,
-    # invalidated by mtime) - a `when:` clause's compile-time filter
-    # pre-pass can ask this repeatedly for the same role.
+    # Whether *name* is exposed by any of *sources*' FilterModule classes.
+    # filter_names caches per source file (keyed by path, invalidated by
+    # mtime), so a `when:` clause's repeated pre-pass does not respawn
+    # python3.
     def defines_filter?(name : String, sources : Array(String)) : Bool
       filter_names(sources).includes?(name)
     end
 
-    # The set of filter names exposed across *sources*. A source file
-    # that fails to introspect (syntax error, no python3, a
-    # `filters()` that raises) contributes no names - never raises. A
-    # file whose import raises additionally gets Ansible's "Skipping
-    # plugin" warning (Ansible prints one stderr line per unloadable
-    # file and keeps loading the rest); it is emitted only on a cache
-    # miss, i.e. once per file per process, matching Ansible's
-    # once-per-load behaviour.
+    # The set of filter names exposed across *sources*. A source file that
+    # fails to introspect (syntax error, no python3, a `filters()` that
+    # raises) contributes no names - never raises. A file whose import raises
+    # gets Ansible's "Skipping plugin" warning (one stderr line per
+    # unloadable file, emitted on a cache miss, once per file per process).
     #
-    # Only a wrapper that actually ANSWERED ({"ok": true}) is cached:
-    # a wrapper-level failure (python3 unspawnable, an ok:false crash)
-    # used to be cached as this file's empty name set, permanently
-    # turning every later lookup of its filters into "No filter named"
-    # for the rest of the run - the compile-time filter validation and
-    # the render's one-chance role-local retry consult this same cache,
-    # so one transient spawn hiccup under a heavily loaded controller
-    # failed the whole run (issue #675). An UNLOADABLE file (import
-    # error) still caches as empty: that answer is final, and it keeps
-    # the "Skipping plugin" warning once-per-process like Ansible's.
+    # Only a wrapper that actually ANSWERED ({"ok": true}) is cached; a
+    # wrapper-level failure (python3 unspawnable, an ok:false crash) is not,
+    # so a transient spawn hiccup does not permanently turn later lookups
+    # into "No filter named" (issue #675). An UNLOADABLE file (import error)
+    # caches as empty: that answer is final and keeps the warning
+    # once-per-process.
     def filter_names(sources : Array(String)) : Set(String)
       names = Set(String).new
       deprecations = [] of String
@@ -1011,9 +950,10 @@ module Krikri
       (PluginLoadWarning.warning_sink || STDERR).puts "[WARNING]: Filter plugin introspection failed (#{File.expand_path(path)}): #{error}"
     end
 
-    # The `[WARNING]` prefix ControllerPython#stderr_deprecations keys on: those
-    # lines are replayed through Display, so in real they reach the controller
-    # over the worker's queue and never land in its own stderr buffer.
+    # The `[DEPRECATION WARNING]: ` prefix ControllerPython#stderr_deprecations
+    # keys on: those lines are replayed through Display, so in real they
+    # reach the controller over the worker's queue and never land in its own
+    # stderr buffer.
     DEPRECATION_LINE_MARKER = "[DEPRECATION WARNING]: "
 
     # WorkerProcess._run reports the first 256 characters of whatever a
@@ -1091,15 +1031,11 @@ module Krikri
       end
     end
 
-    # The wrapper replays a plugin file's IMPORT-time deprecations (the
-    # classic `from ansible.module_utils._text import to_bytes` - round
-    # 29908360, constrict0r.develmicro) through ansible's own Display and
-    # ships the text back as its "display" field, because a wrapper process
-    # is not ansible's controller: module_utils' deprecate() only reaches
-    # stderr via Display inside the ansible-playbook process, and in the
-    # bare wrapper they would pile up invisibly in
-    # module_utils.common.warnings._global_deprecations exactly where real
-    # ansible's output has them.
+    # The wrapper replays a plugin file's IMPORT-time deprecations (e.g.
+    # `from ansible.module_utils._text import to_bytes`) through ansible's own
+    # Display and ships the text back as its "display" field: a wrapper
+    # process is not ansible's controller, and module_utils' deprecate() only
+    # reaches stderr via Display inside the ansible-playbook process.
     private def emit_display_deprecations(result : JSON::Any) : Nil
       display_deprecation_lines(result).each do |line|
         ResultDisplay.emit_core_deprecation(line)
@@ -1116,8 +1052,8 @@ module Krikri
       text = result["display"]?.try(&.as_s?) || return [] of String
       lines = [] of String
       text.each_line do |line|
-        next unless line.starts_with?("[DEPRECATION WARNING]: ")
-        lines << line.lchop("[DEPRECATION WARNING]: ")
+        next unless line.starts_with?(DEPRECATION_LINE_MARKER)
+        lines << line.lchop(DEPRECATION_LINE_MARKER)
       end
       lines
     end
