@@ -325,7 +325,7 @@ module Krikri
           rescue
             nil
           end
-          scheme = parsed_url.try { |u| u.scheme.try(&.downcase) } || ""
+          scheme = parsed_url.try { |parsed| parsed.scheme.try(&.downcase) } || ""
           if TLSBackend.certificate_error?(ex) && parsed_url &&
              (reason = TLSBackend.certificate_verify_reason(parsed_url))
             return failed_request_result(
