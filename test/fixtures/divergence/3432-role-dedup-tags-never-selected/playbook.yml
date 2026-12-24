@@ -1,0 +1,15 @@
+---
+- name: meta dependencies with tags never after one with other tags
+  hosts: localhost
+  gather_facts: false
+  roles:
+    - alt_meta
+
+- name: roles list entries with tags never after one with other tags
+  hosts: localhost
+  gather_facts: false
+  roles:
+    - role: shared
+      tags: [alpha]
+    - role: shared
+      tags: [never]

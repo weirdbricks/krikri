@@ -1,0 +1,34 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [first : debug] ***********************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': 'missing_in_first' is undefined
+
+Task failed: Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/roles/first/tasks/main.yml:1:3
+
+1 - debug:
+    ^ column 3
+
+<<< caused by >>>
+
+Error while resolving value for 'msg'.
+Origin: <WORK>/roles/first/tasks/main.yml:2:10
+
+1 - debug:
+2     msg: "{{ shared_key }}"
+           ^ column 10
+
+<<< caused by >>>
+
+'missing_in_first' is undefined
+Origin: <WORK>/roles/first/vars/main.yml:1:13
+
+1 shared_key: "{{ missing_in_first }}"
+              ^ column 13
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': 'missing_in_first' is undefined"}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=0    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+

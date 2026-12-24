@@ -39,12 +39,11 @@ describe "apt plugin argument validation" do
     #
     # lock_timeout=1 is test-only tuning: as non-root here, apt-get
     # build-dep/latest fails with "Could not open lock file ... Permission
-    # denied", which apt_with_lock_retry classifies as lock contention
-    # and would retry at the production default (60s) - ~2 minutes of
-    # sleeping for nothing this spec cares about. The short budget still
-    # runs the real binary through the full argspec validation (which
-    # happens before the lock-retry path) and the real local apt-get
-    # attempt; it only bounds the retry window.
+    # denied", which apt_with_lock_retry does not retry (issue #3512: only
+    # contention wording is lock contention). The short budget still runs
+    # the real binary through the full argspec validation (which happens
+    # before the lock-retry path) and the real local apt-get attempt, and
+    # keeps the spec bounded if any other retry path ever applies.
     ["absent", "build-dep", "fixed", "latest", "present"].each do |state|
       result = PluginSpecHelper.run("apt", {"name" => "krikri-arg-validation-probe", "state" => state, "lock_timeout" => "1"})
       # `result["msg"]?`, not `result["msg"]`: an accepted `state` does not

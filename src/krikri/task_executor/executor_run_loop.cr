@@ -5998,10 +5998,19 @@ module Krikri
       end
 
       if PythonModuleRunner.missing_interpreter_line?(source_text, new_style)
+        # Ansible raises this from the base action plugin's _execute_module,
+        # a controller-side AnsibleError: the task fails with the "Task
+        # failed: " brief and the bare message as its action-level detail,
+        # not a module failure (live-verified vs ansible-core 2.21.6 with
+        # a shebangless old-style library module, issue #3420). Same shape
+        # as import_playbook_missing_interpreter_failure.
+        detail = "module (#{module_name}) is missing interpreter line"
         return JSON.parse({
-          "changed" => false,
-          "failed"  => true,
-          "msg"     => "module (#{module_name}) is missing interpreter line",
+          "changed"               => false,
+          "failed"                => true,
+          "msg"                   => "Task failed: #{detail}",
+          "_ansible_error_detail" => detail,
+          "_ansible_action_level" => true,
         }.to_json)
       end
 
@@ -6021,7 +6030,9 @@ module Krikri
         substituted_params.each do |key, value|
           typed_params[key] = bigint_typed_param_text(task, key, value, vars_context)
         end
-        py_params["module_args"] = PythonModuleRunner.build_module_args(typed_params, check_mode, module_name, @verbosity)
+        # The task's effective diff mode (diff: keyword over --diff), the
+        # same value every other dispatch hands its module as _ansible_diff.
+        py_params["module_args"] = PythonModuleRunner.build_module_args(typed_params, check_mode, module_name, @verbosity, resolve_task_diff_mode(task, vars_context))
       else
         py_params["kv_argv"] = PythonModuleRunner.build_kv_argv(substituted_params).to_json
       end

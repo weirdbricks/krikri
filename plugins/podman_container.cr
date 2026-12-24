@@ -1292,6 +1292,8 @@ module Krikri
     private def make_quadlet : PluginResult
       changed, diff = create_quadlet_state
       result = new_result(changed, {} of String => JSON::Any)
+      # make_quadlet returns without the podman_actions the other states add.
+      result.extra.delete("podman_actions")
       result.diff = diff if diff
       result
     end

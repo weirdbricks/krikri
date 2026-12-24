@@ -28,10 +28,25 @@ module Krikri
     # stderr is not contention and fails fast, so bogus lock messages
     # don't trigger a retry.
     def apt_lock_held?(stderr : String) : Bool
-      stderr.includes?("Could not get lock /var/lib/dpkg/lock-frontend") ||
-        stderr.includes?("Unable to acquire the dpkg frontend lock") ||
-        stderr.includes?("/var/lib/dpkg/lock") ||
-        apt_lists_lock_held?(stderr)
+      apt_dpkg_lock_held?(stderr) || apt_lists_lock_held?(stderr)
+    end
+
+    # dpkg lock contention, in the wordings apt-get prints for it: the
+    # holder line ("Could not get lock /var/lib/dpkg/lock-frontend. It is
+    # held by process N"), the root-only "is another process using it?"
+    # hint, and the EAGAIN form on the bare lock ("Unable to lock
+    # /var/lib/dpkg/lock - open (11: Resource temporarily unavailable)").
+    # A lock file the user cannot open is not contention: apt prints
+    # "Could not open lock file /var/lib/dpkg/lock-frontend - open (13:
+    # Permission denied)" then "Unable to acquire the dpkg frontend lock
+    # (...), are you root?", which matches none of these and fails at once.
+    # Ansible's apt module does not wait on that either: install/remove run
+    # `apt-get` once with `-o DPkg::Lock::Timeout=<lock_timeout>`, and apt
+    # only honours that timeout for contention (issue #3512).
+    private def apt_dpkg_lock_held?(stderr : String) : Bool
+      stderr.includes?("Could not get lock /var/lib/dpkg/lock") ||
+        stderr.includes?("is another process using it?") ||
+        (stderr.includes?("/var/lib/dpkg/lock") && stderr.includes?("Resource temporarily unavailable"))
     end
 
     # `apt-get update` takes the lists lock before fetching, so a collision
@@ -167,7 +182,7 @@ module Krikri
       combined.includes?("Err:") ||
         combined.includes?("W: Failed to fetch") ||
         combined.includes?("W: Some index files failed to download") ||
-        apt_fetch_signature_failure?(result)
+        apt_fetch_signature_failure_text?(combined)
     end
 
     # apt's own "The list of sources could not be read." line, printed by
@@ -195,6 +210,22 @@ module Krikri
     # across the boundary cannot read as one line.
     private def apt_combined_output(result : NamedTuple(exit_code: Int32, stdout: String, stderr: String)) : String
       "#{result[:stdout]}\n#{result[:stderr]}"
+    end
+
+    # stdout then stderr for the line-oriented import probes. They run with
+    # `2>&1`, so stderr is normally empty and the text is stdout unchanged
+    # (a blanket newline join would add a blank line that the probes' trailing
+    # traceback detail picks up). A line break goes between the streams only
+    # when stdout does not already end one, so a line cannot join across the
+    # boundary.
+    private def apt_joined_streams(result : NamedTuple(exit_code: Int32, stdout: String, stderr: String)) : String
+      stdout = result[:stdout]
+      stderr = result[:stderr]
+      if stdout.empty? || stderr.empty? || stdout.ends_with?("\n")
+        stdout + stderr
+      else
+        "#{stdout}\n#{stderr}"
+      end
     end
 
     # The msg an unreadable source list reports. Real's text is python-apt's
@@ -235,7 +266,12 @@ module Krikri
     # W:... , E:..." while krikri classified the case as a plain
     # nonzero-exit failure and failed fast).
     def apt_fetch_signature_failure?(result : NamedTuple(exit_code: Int32, stdout: String, stderr: String)) : Bool
-      combined = apt_combined_output(result)
+      apt_fetch_signature_failure_text?(apt_combined_output(result))
+    end
+
+    # The detector over already-joined output, so callers that hold the
+    # combined text do not join the two streams again.
+    private def apt_fetch_signature_failure_text?(combined : String) : Bool
       # A bare top-level "E: " diagnostic line is python-apt's
       # SystemError-wrapped shape - EXCEPT the lock-contention one
       # ("E: Could not get lock /var/lib/dpkg/lock-frontend ..."), which
@@ -284,8 +320,8 @@ module Krikri
     # apt_fetch_reason_refused_repo? counts it as not-refused, so it
     # gains no pair either.
     def apt_fetch_failure_reason(result : NamedTuple(exit_code: Int32, stdout: String, stderr: String)) : String
-      return "" unless apt_fetch_signature_failure?(result)
       combined = apt_combined_output(result)
+      return "" unless apt_fetch_signature_failure_text?(combined)
       entries = [] of String
       in_entry = false
       combined.split('\n').each do |line|
@@ -577,7 +613,7 @@ module Krikri
         # reports.
         result = exec_remote.call("#{Shell.quote_arg(python)} -c 'import apt' 2>&1")
         return {present: true, crash: nil} if result[:exit_code] == 0
-        if crash = apt_python_apt_import_crash(result[:stdout] + result[:stderr])
+        if crash = apt_python_apt_import_crash(apt_joined_streams(result))
           return {present: false, crash: crash}
         end
       end
@@ -627,7 +663,7 @@ module Krikri
       candidates.each do |interpreter|
         result = exec_remote.call("#{Shell.quote_arg(interpreter)} -c '#{APT_CACHE_OPEN_SCRIPT}' 2>&1")
         return nil if result[:exit_code] == 0
-        detail = apt_python_apt_import_crash(result[:stdout] + result[:stderr])
+        detail = apt_python_apt_import_crash(apt_joined_streams(result))
         # No detectable exception: this interpreter could not even import the
         # bindings, which is a different failure the import ladder owns.
         next unless detail
@@ -666,7 +702,7 @@ module Krikri
       candidates.each do |interpreter|
         result = exec_remote.call("#{Shell.quote_arg(interpreter)} -c '#{APT_DEFAULT_RELEASE_SCRIPT}' #{Shell.quote_arg(release)} 2>&1")
         return nil if result[:exit_code] == 0
-        detail = apt_python_apt_import_crash(result[:stdout] + result[:stderr])
+        detail = apt_python_apt_import_crash(apt_joined_streams(result))
         next unless detail
         # Any other cache-open failure is apt_cache_open_crash's verdict, which
         # already ran; this probe only owns the release-name one.

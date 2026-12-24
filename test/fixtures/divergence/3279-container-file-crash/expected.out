@@ -1,0 +1,64 @@
+[ERROR]: Unexpected Exception, this is probably a bug: '_AnsibleTaggedList' object has no attribute 'startswith'
+
+Traceback (most recent call last):
+  File "/usr/local/lib/python3.13/dist-packages/ansible/cli/__init__.py", line 663, in cli_executor
+    exit_code = cli.run()
+  File "/usr/local/lib/python3.13/dist-packages/ansible/cli/playbook.py", line 152, in run
+    results = pbex.run()
+  File "/usr/local/lib/python3.13/dist-packages/ansible/executor/playbook_executor.py", line 100, in run
+    pb = Playbook.load(playbook_path, variable_manager=self._variable_manager, loader=self._loader)
+  File "/usr/local/lib/python3.13/dist-packages/ansible/playbook/__init__.py", line 50, in load
+    pb._load_playbook_data(file_name=file_name, variable_manager=variable_manager)
+    ~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.13/dist-packages/ansible/playbook/__init__.py", line 105, in _load_playbook_data
+    entry_obj = Play.load(entry, variable_manager=variable_manager, loader=self._loader, vars=vars)
+  File "/usr/local/lib/python3.13/dist-packages/ansible/playbook/play.py", line 153, in load
+    return p.load_data(data, variable_manager=variable_manager, loader=loader)
+           ~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.13/dist-packages/ansible/playbook/base.py", line 178, in load_data
+    setattr(self, name, method(name, ds[name]))
+                        ~~~~~~^^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.13/dist-packages/ansible/playbook/play.py", line 189, in _load_tasks
+    return self._load(attr, ds)
+           ~~~~~~~~~~^^^^^^^^^^
+  File "/usr/local/lib/python3.13/dist-packages/ansible/playbook/play.py", line 184, in _load
+    return load_list_of_blocks(ds=ds, play=self, variable_manager=self._variable_manager, loader=self._loader)
+  File "/usr/local/lib/python3.13/dist-packages/ansible/playbook/helpers.py", line 67, in load_list_of_blocks
+    Block.load(
+    ~~~~~~~~~~^
+        b,
+        ^^
+    ...<6 lines>...
+        loader=loader,
+        ^^^^^^^^^^^^^^
+    )
+    ^
+  File "/usr/local/lib/python3.13/dist-packages/ansible/playbook/block.py", line 88, in load
+    return b.load_data(data, variable_manager=variable_manager, loader=loader)
+           ~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.13/dist-packages/ansible/playbook/base.py", line 178, in load_data
+    setattr(self, name, method(name, ds[name]))
+                        ~~~~~~^^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.13/dist-packages/ansible/playbook/block.py", line 130, in _load_block
+    return self._load(attr, ds)
+           ~~~~~~~~~~^^^^^^^^^^
+  File "/usr/local/lib/python3.13/dist-packages/ansible/playbook/block.py", line 116, in _load
+    return load_list_of_tasks(
+        ds,
+    ...<6 lines>...
+        use_handlers=self._use_handlers,
+    )
+  File "/usr/local/lib/python3.13/dist-packages/ansible/playbook/helpers.py", line 207, in load_list_of_tasks
+    include_file = loader.path_dwim(include_target)
+  File "/usr/local/lib/python3.13/dist-packages/ansible/parsing/dataloader.py", line 239, in path_dwim
+    if given.startswith(os.path.sep) or given.startswith('~'):
+       ^^^^^^^^^^^^^^^^
+AttributeError: '_AnsibleTaggedList' object has no attribute 'startswith'
+
+The above exception was the direct cause of the following exception:
+
+Traceback (most recent call last):
+  File "/usr/local/lib/python3.13/dist-packages/ansible/cli/__init__.py", line 672, in cli_executor
+    raise AnsibleError("Unexpected Exception, this is probably a bug.") from ex
+ansible.errors.AnsibleError: Unexpected Exception, this is probably a bug: '_AnsibleTaggedList' object has no attribute 'startswith'
+

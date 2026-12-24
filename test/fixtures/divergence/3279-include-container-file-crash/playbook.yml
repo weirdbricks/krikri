@@ -1,0 +1,13 @@
+# Issue #3279: a container (list) file: value on include_tasks: reaches
+# real's DataLoader.path_dwim at include-result processing and dies on
+# startswith with an uncaught AttributeError (rc=250, both tracebacks,
+# after the TASK banner). krikri's bare
+# `raise "include_tasks: missing a file path"` was swallowed by the
+# per-task rescue into a warning and exit 0.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - include_tasks:
+        file:
+          - x.yml

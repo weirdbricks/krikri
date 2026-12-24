@@ -1,0 +1,55 @@
+
+PLAY [local] *******************************************************************
+
+TASK [comment mentions module_utils in prose] **********************************
+[ERROR]: Task failed: module (mention_comment) is missing interpreter line
+Origin: <WORK>/playbook.yml:12:7
+
+10   gather_facts: false
+11   tasks:
+12     - name: comment mentions module_utils in prose
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: module (mention_comment) is missing interpreter line"}
+...ignoring
+
+TASK [string mentions module_utils] ********************************************
+[ERROR]: Task failed: module (mention_string) is missing interpreter line
+Origin: <WORK>/playbook.yml:16:7
+
+14       ignore_errors: true
+15       register: r_comment
+16     - name: string mentions module_utils
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: module (mention_string) is missing interpreter line"}
+...ignoring
+
+TASK [bare import without a dotted module] *************************************
+[ERROR]: Task failed: module (import_nodot) is missing interpreter line
+Origin: <WORK>/playbook.yml:20:7
+
+18       ignore_errors: true
+19       register: r_string
+20     - name: bare import without a dotted module
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: module (import_nodot) is missing interpreter line"}
+...ignoring
+
+TASK [genuine new-style module] ************************************************
+ok: [localhost]
+
+TASK [report the results] ******************************************************
+ok: [localhost] => {
+    "msg": [
+        true,
+        true,
+        true,
+        "real_new ran"
+    ]
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=5    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=3   
+

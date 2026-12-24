@@ -1,0 +1,3 @@
+- name: shared task
+  ansible.builtin.debug:
+    msg: "shared ran"

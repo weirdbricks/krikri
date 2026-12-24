@@ -1768,8 +1768,13 @@ module Krikri
     @@host_key_checkings = Hash({String, String, Int32?}, Bool?).new
 
     def self.register_host_key_checking(host : String, user : String, port : Int32?, value : Bool?) : Nil
-      return if value.nil?
-      @@host_key_checkings[{host, user, port}] = value
+      # An unset variable clears the entry: two inventory names can share
+      # one address, and one's `false` must not disable checking for the other.
+      if value.nil?
+        @@host_key_checkings.delete({host, user, port})
+      else
+        @@host_key_checkings[{host, user, port}] = value
+      end
     end
 
     # Spec seam - the registry is process-global, so tests clear it

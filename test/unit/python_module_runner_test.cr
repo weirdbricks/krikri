@@ -297,7 +297,44 @@ describe Krikri::PythonModuleRunner do
     result["ran_by"].as_s.must_equal("closed-stdin")
   end
 
+  it "classifies a bare module_utils mention as old-style, as ansible's regex does" do
+    # NEW_STYLE_PYTHON_MODULE_RE needs an import statement on the line: a
+    # comment or string that only names ansible.module_utils, an
+    # `import ansible.module_utils` with no dotted module after it, or a
+    # collection namespace outside an import stays old-style. Shebangless,
+    # real ansible-core 2.21.6 fails each of these with "module (x) is
+    # missing interpreter line" (issue #3420).
+    Krikri::PythonModuleRunner.new_style?("# see from ansible.module_utils for details\n").must_equal(false)
+    Krikri::PythonModuleRunner.new_style?(%(MOD = "ansible.module_utils.basic"\n)).must_equal(false)
+    Krikri::PythonModuleRunner.new_style?("# import ansible.module_utils\n").must_equal(false)
+    Krikri::PythonModuleRunner.new_style?("# from ansible_collections.ns.coll.plugins.module_utils.x\n")
+      .must_equal(false)
+  end
+
+  it "classifies every import form ansible's regex matches as new-style" do
+    # The regex is a search over the text, so an import-shaped line inside
+    # a comment counts too (ansible's own false positive, kept), the
+    # padded `from   ansible.module_utils  import basic` counts, and so
+    # does the two-dot relative form. A single dot does not.
+    Krikri::PythonModuleRunner.new_style?("# import ansible.module_utils.basic\n").must_equal(true)
+    Krikri::PythonModuleRunner.new_style?("from   ansible.module_utils  import basic\n").must_equal(true)
+    Krikri::PythonModuleRunner.new_style?("from ..module_utils import basic\n").must_equal(true)
+    Krikri::PythonModuleRunner.new_style?("from .module_utils import basic\n").must_equal(false)
+  end
+
   # ---- argument building ----
+
+  it "passes the task's effective diff mode to the module as _ansible_diff" do
+    # basic.py reads _ansible_diff into module._diff (issue #3421). The
+    # default stays off; diff_mode: true is what a --diff run (or a task's
+    # diff: keyword) hands the module.
+    on = JSON.parse(Krikri::PythonModuleRunner.build_module_args(
+      {"name" => "x"}, check_mode: false, module_name: "kk_touch", diff_mode: true))
+    on["_ansible_diff"].as_bool.must_equal(true)
+    off = JSON.parse(Krikri::PythonModuleRunner.build_module_args(
+      {"name" => "x"}, check_mode: false, module_name: "kk_touch"))
+    off["_ansible_diff"].as_bool.must_equal(false)
+  end
 
   it "re-types JSON-encoded params and adds the reserved _ansible keys" do
     args = JSON.parse(Krikri::PythonModuleRunner.build_module_args(

@@ -121,13 +121,14 @@ module Krikri
         set.call(@vars_files_origins_cache[cache_key]?.try(&.[name]?))
       end
 
-      # The role-var layers overwrite everything above, EXCEPT a key a
-      # registered result already holds (build_vars_context skips those).
-      if (rv = task.role_vars) && rv.has_key?(name) && !registered.has_key?(name)
-        set.call(task.role_var_origins[name]?)
-      end
+      # Role vars in real's order (2.21.6, #3294): exports (play-wide)
+      # merge before this role's own vars, so own vars win; both skip a
+      # registered result (build_vars_context does the same).
       if (@all_role_vars.has_key?(name) || @dyn_public_vars.has_key?(name)) && !registered.has_key?(name)
         set.call(@all_role_var_origins[name]? || @dyn_public_var_origins[name]?)
+      end
+      if (rv = task.role_vars) && rv.has_key?(name) && !registered.has_key?(name)
+        set.call(task.role_var_origins[name]?)
       end
 
       if task.vars.has_key?(name)
@@ -285,23 +286,26 @@ module Krikri
     private def play_level_vars_context(task : Task, host : Host) : Hash(String, JSON::Any)
       vars_context = {} of String => JSON::Any
 
-      @play_vars.each { |key, value| vars_context[key] = value }
-
+      # Real tiers (2.21.6, #3294): defaults < play vars < vars_files <
+      # exported role vars < own role vars < task vars < -e. No host,
+      # registered, fact or include layers here by design (see above).
       if (rd = task.role_defaults) && !rd.empty?
         rd.each { |key, value| vars_context[key] ||= value }
       end
       @all_role_defaults.each { |key, value| vars_context[key] ||= value }
       @dyn_public_defaults.each { |key, value| vars_context[key] ||= value }
 
+      @play_vars.each { |key, value| vars_context[key] = value }
+
       unless @vars_files.empty?
         load_vars_files(host).each { |key, value| vars_context[key] = value }
       end
 
+      @all_role_vars.each { |key, value| vars_context[key] = value }
+      @dyn_public_vars.each { |key, value| vars_context[key] = value }
       if (rv = task.role_vars) && !rv.empty?
         rv.each { |key, value| vars_context[key] = value }
       end
-      @all_role_vars.each { |key, value| vars_context[key] = value }
-      @dyn_public_vars.each { |key, value| vars_context[key] = value }
 
       task.vars.each { |key, value| vars_context[key] = value }
 
@@ -4555,6 +4559,35 @@ module Krikri
         stripped == "True" || stripped == "False"
     end
 
+    # Re-evaluating a whole-span expression to recover its structural
+    # type (None vs empty text, a list vs its text) must never run a
+    # side-effecting or changing call a second time: the caller already
+    # evaluated it once, and real templates a param exactly once
+    # (issue #3293). The guard covers lookups/queries and the changing
+    # filters/globals named below; an indirect call hidden behind a
+    # variable cannot be seen syntactically. Returns nil for a guarded
+    # expression and for any evaluation failure, like the old probes.
+    private def whole_span_probe_structured(substitutor : VarSubstitutor,
+                                            stripped_value : String) : JSON::Any?
+      expr = VarSubstitutor.whole_span_expression(stripped_value)
+      return nil if probe_re_evaluation_unsafe?(stripped_value, expr)
+      begin
+        VariableSubstitutor::ExpressionEvaluator.new(substitutor.vars)
+          .evaluate_structured(expr)
+      rescue
+        nil
+      end
+    end
+
+    private def probe_re_evaluation_unsafe?(value : String, expr : String) : Bool
+      return true if Krikri.probe_has_side_effecting_call?(value) ||
+                     Krikri.probe_has_side_effecting_call?(expr)
+      scan = value.gsub(/'[^']*'/, " ").gsub(/"[^"]*"/, " ")
+      !!(scan.includes?("password_hash") || scan.includes?("encrypt(") ||
+        scan.includes?("random") || scan =~ /\bshuffle\s*\(/ ||
+        scan =~ /\bnow\s*\(/ || scan =~ /\butcnow\s*\(/)
+    end
+
     # The plugin-wire form of a whole-span `{{ expr }}` param whose
     # expression yields something other than a string, or nil when the
     # ordinary substitution must own the value.
@@ -5561,12 +5594,7 @@ module Krikri
         # consults explicit_null_param? - same pattern as OMIT_SENTINEL
         # directly above.
         if whole_single_span && substituted_value.empty?
-          structured = begin
-            VariableSubstitutor::ExpressionEvaluator.new(substitutor.vars)
-              .evaluate_structured(VarSubstitutor.whole_span_expression(stripped_value))
-          rescue
-            nil
-          end
+          structured = whole_span_probe_structured(substitutor, stripped_value)
           substituted_value = Krikri::NONE_SENTINEL if structured && structured.raw.nil?
         end
 
@@ -5589,12 +5617,7 @@ module Krikri
         # (argspec validation, all plugins that never ask) sees the same
         # demoted plain "[]" text it always did.
         if whole_single_span && substituted_value == "[]"
-          structured = begin
-            VariableSubstitutor::ExpressionEvaluator.new(substitutor.vars)
-              .evaluate_structured(VarSubstitutor.whole_span_expression(stripped_value))
-          rescue
-            nil
-          end
+          structured = whole_span_probe_structured(substitutor, stripped_value)
           substituted_value = Krikri::NON_STRING_PARAM_PREFIX + "[]".to_json if structured && structured.raw.is_a?(String)
         end
 
@@ -6320,15 +6343,9 @@ module Krikri
 
       merged = {} of String => JSON::Any
       origins = {} of String => VarOrigin
-      merge_var_layer(merged, origins, @all_role_defaults, @all_role_default_origins)
-      merge_var_layer(merged, origins, @dyn_public_defaults, @dyn_public_default_origins)
-      merge_var_layer(merged, origins, task.role_defaults, task.role_default_origins)
-      merge_var_layer(merged, origins, @play_vars, @play_var_origins)
-      merge_var_layer(merged, origins, task.role_vars, task.role_var_origins)
-      merge_var_layer(merged, origins, @all_role_vars, @all_role_var_origins)
-      merge_var_layer(merged, origins, @dyn_public_vars, @dyn_public_var_origins)
-      merge_var_layer(merged, origins, task.vars, task.vars_origins)
-      merge_var_layer(merged, origins, @extra_vars, @extra_var_origins)
+      # Real tiers (2.21.6): play vars outrank every role default, and
+      # this role's vars outrank play-wide role vars (#3294).
+      merge_author_var_layers(task, merged, origins)
 
       name = first[1]
       10.times do
@@ -7567,16 +7584,11 @@ module Krikri
     # mentioning `jail_net_ip` kept the stanza hidden). nil (callers
     # without the param text) keeps the previous all-layers behaviour.
     private def value_failure_var_origin(task : Task, message : String, skip_key : String? = nil, required_text : String? = nil, reachable_from : String? = nil, first_leaf : Bool = false, host : Host? = nil) : FileVarOrigin?
+      # include_vars values sit below -e, so -e is left out here and
+      # applied after them.
       merged = {} of String => JSON::Any
       origins = {} of String => VarOrigin
-      merge_var_layer(merged, origins, @play_vars, @play_var_origins)
-      merge_var_layer(merged, origins, task.role_defaults, task.role_default_origins)
-      merge_var_layer(merged, origins, @all_role_defaults, @all_role_default_origins)
-      merge_var_layer(merged, origins, @dyn_public_defaults, @dyn_public_default_origins)
-      merge_var_layer(merged, origins, task.role_vars, task.role_var_origins)
-      merge_var_layer(merged, origins, @all_role_vars, @all_role_var_origins)
-      merge_var_layer(merged, origins, @dyn_public_vars, @dyn_public_var_origins)
-      merge_var_layer(merged, origins, task.vars, task.vars_origins)
+      merge_author_var_layers(task, merged, origins, include_extra: false)
       # include_vars: file values are baseB - final words below extra vars -
       # and their per-key origins point at the included file's own value
       # lines, so a chain stanza reached through an included var (issue
@@ -7786,8 +7798,10 @@ module Krikri
     # a literal only where a Jinja string could start: inside a span, or
     # outside one when the previous character is not part of a word (so
     # an apostrophe in template-file prose cannot swallow a span) - and
-    # never when it wraps the whole seed text around a template span
-    # (the keyword-value source line above). A literal opened OUTSIDE a
+    # never outside a span when the quoted region itself holds a template
+    # (the keyword-value source line above, or an inline-dict param's
+    # `"password": "{{ grid_pass }}"`): that is source quoting, and the
+    # template inside it is a real reference. A literal opened OUTSIDE a
     # span also ends at the newline, so prose quotes in a template file
     # cannot swallow the rest of the file either.
     private def scan_var_references(text : String, merged : Hash(String, JSON::Any), reachable : Set(String), frontier : Array(String)) : Nil
@@ -7799,7 +7813,6 @@ module Krikri
         quote : Char? = nil
         triple = false
         quote_in_template = false
-        at_start = true
         while i < size
           ch = text[i]
           if in_comment
@@ -7832,46 +7845,39 @@ module Krikri
             else
               i += 1
             end
-            at_start = false
             next
           end
           if !in_template && ch == '{' && (nxt = text[i + 1]?)
             case nxt
             when '{', '%'
               in_template = true
-              at_start = false
               i += 2
               next
             when '#'
               in_comment = true
-              at_start = false
               i += 2
               next
             end
           end
           if in_template && ch == '}' && text[i + 1]? == '}'
             in_template = false
-            at_start = false
             i += 2
             next
           end
           if in_template && ch == '%' && text[i + 1]? == '}'
             in_template = false
-            at_start = false
             i += 2
             next
           end
           if (ch == '\'' || ch == '"') && (in_template || !word_char?(i > 0 ? text[i - 1] : nil)) &&
-             !(at_start && quoted_region_has_template?(text, i))
+             (in_template || !quoted_region_has_template?(text, i))
             quote = ch
             quote_in_template = in_template
             triple = text[i + 1]? == ch && text[i + 2]? == ch
-            at_start = false
             i += triple ? 3 : 1
             next
           end
           io << ch
-          at_start = false unless ch.whitespace?
           i += 1
         end
       end
@@ -7994,20 +8000,10 @@ module Krikri
       return nil unless seed.is_a?(String)
       merged = {} of String => JSON::Any
       origins = {} of String => VarOrigin
-      merge_var_layer(merged, origins, @play_vars, @play_var_origins)
-      # Real 2.19.11 points the innermost Origin at the `!vault` token of
-      # a vars_files entry too (issue #196, live-captured): vars_files sit
-      # above the play-var layer, below the role/task ones, so they merge
-      # in the same order var_origin_for resolves a name's defining layer.
-      merge_var_layer(merged, origins, load_vars_files(host), @vars_files_origins_cache[vars_files_cache_key(host)]?)
-      merge_var_layer(merged, origins, task.role_defaults, task.role_default_origins)
-      merge_var_layer(merged, origins, @all_role_defaults, @all_role_default_origins)
-      merge_var_layer(merged, origins, @dyn_public_defaults, @dyn_public_default_origins)
-      merge_var_layer(merged, origins, task.role_vars, task.role_var_origins)
-      merge_var_layer(merged, origins, @all_role_vars, @all_role_var_origins)
-      merge_var_layer(merged, origins, @dyn_public_vars, @dyn_public_var_origins)
-      merge_var_layer(merged, origins, task.vars, task.vars_origins)
-      merge_var_layer(merged, origins, @extra_vars, @extra_var_origins)
+      # A vars_files entry can hold the failing `!vault` value too (issue #196).
+      merge_author_var_layers(task, merged, origins,
+        vars_files: load_vars_files(host),
+        vars_files_origins: @vars_files_origins_cache[vars_files_cache_key(host)]?)
 
       reachable = candidate_reachable_keys(merged, seed)
       matches = [] of FileVarOrigin
@@ -8082,15 +8078,7 @@ module Krikri
     private def merged_role_var_layers(task : Task) : {Hash(String, JSON::Any), Hash(String, VarOrigin)}
       merged = {} of String => JSON::Any
       origins = {} of String => VarOrigin
-      merge_var_layer(merged, origins, @play_vars, @play_var_origins)
-      merge_var_layer(merged, origins, task.role_defaults, task.role_default_origins)
-      merge_var_layer(merged, origins, @all_role_defaults, @all_role_default_origins)
-      merge_var_layer(merged, origins, @dyn_public_defaults, @dyn_public_default_origins)
-      merge_var_layer(merged, origins, task.role_vars, task.role_var_origins)
-      merge_var_layer(merged, origins, @all_role_vars, @all_role_var_origins)
-      merge_var_layer(merged, origins, @dyn_public_vars, @dyn_public_var_origins)
-      merge_var_layer(merged, origins, task.vars, task.vars_origins)
-      merge_var_layer(merged, origins, @extra_vars, @extra_var_origins)
+      merge_author_var_layers(task, merged, origins)
       {merged, origins}
     end
 
@@ -8237,6 +8225,24 @@ module Krikri
       origin = value_failure_var_origin(task, detail, reachable_from: seed, host: host, first_leaf: true)
       return nil unless origin
       ErrorBlock.origin_context(origin.path, origin.line, origin.column)
+    end
+
+    # The author-written layers every origin scan merges, lowest precedence
+    # first, in the order of real VariableManager.get_vars (2.21.6, #3294):
+    # play-wide role defaults, this role's defaults, play vars, vars_files,
+    # play-wide (exported) role vars, this role's own vars, task vars, -e.
+    # Host-scoped layers are the caller's to add.
+    private def merge_author_var_layers(task : Task, merged : Hash(String, JSON::Any), origins : Hash(String, VarOrigin), include_extra : Bool = true, vars_files : Hash(String, JSON::Any)? = nil, vars_files_origins : Hash(String, VarOrigin)? = nil) : Nil
+      merge_var_layer(merged, origins, @all_role_defaults, @all_role_default_origins)
+      merge_var_layer(merged, origins, @dyn_public_defaults, @dyn_public_default_origins)
+      merge_var_layer(merged, origins, task.role_defaults, task.role_default_origins)
+      merge_var_layer(merged, origins, @play_vars, @play_var_origins)
+      merge_var_layer(merged, origins, vars_files, vars_files_origins)
+      merge_var_layer(merged, origins, @all_role_vars, @all_role_var_origins)
+      merge_var_layer(merged, origins, @dyn_public_vars, @dyn_public_var_origins)
+      merge_var_layer(merged, origins, task.role_vars, task.role_var_origins)
+      merge_var_layer(merged, origins, task.vars, task.vars_origins)
+      merge_var_layer(merged, origins, @extra_vars, @extra_var_origins) if include_extra
     end
 
     private def merge_var_layer(merged : Hash(String, JSON::Any), origins : Hash(String, VarOrigin), values : Hash(String, JSON::Any)?, layer_origins : Hash(String, VarOrigin)?) : Nil

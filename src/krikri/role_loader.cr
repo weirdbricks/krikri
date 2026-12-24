@@ -796,7 +796,7 @@ module Krikri
       # decision (issue #320) - the seen-set bookkeeping and the
       # per-occurrence tagging that decision needs live in
       # #role_dedup_tags.
-      statically_deduped, run_dedup_key, run_occurrence, run_gated = role_dedup_tags(name, role_version, role_source, dedup_identity_vars(dedup_vars, invocation_vars), dedup_identity_params(dedup_params), role_when, role_dir, seen, play_scope, dependency_declaring_dir, role_allow_duplicates, play, dedup_via_play, tasks_from, vars_from, defaults_from, handlers_from)
+      statically_deduped, run_dedup_key, run_occurrence, run_gated = role_dedup_tags(name, role_version, role_source, dedup_identity_vars(dedup_vars, invocation_vars), dedup_identity_params(dedup_params), role_when, invocation_tags, role_dir, seen, play_scope, dependency_declaring_dir, role_allow_duplicates, play, dedup_via_play, tasks_from, vars_from, defaults_from, handlers_from)
       # A play-level `roles:` entry that is a straight duplicate of an
       # earlier identical load is the ONE place real still collapses at
       # load time: nothing in such a play would ever re-enter the role's
@@ -1531,7 +1531,7 @@ module Krikri
     # both run, no matter how many times the role is reachable in one
     # dependency graph - while a genuinely identical pair still collapses
     # to a single run.
-    private def self.role_dedup_key(name : String, version : String?, source : String?, vars : Hash(String, JSON::Any), params : Hash(String, JSON::Any), role_when : String?, from_files : Hash(String, String)? = nil) : String
+    private def self.role_dedup_key(name : String, version : String?, source : String?, vars : Hash(String, JSON::Any), params : Hash(String, JSON::Any), role_when : String?, tags : Array(String), from_files : Hash(String, String)? = nil) : String
       String.build do |io|
         io << name << "|version=" << (version || "")
         io << "|source=" << (source || "")
@@ -1541,6 +1541,13 @@ module Krikri
         io << "|vars=" << vars.keys.sort!.map { |k| "#{k}=#{vars[k]}" }.join(",")
         io << "|params=" << params.keys.sort!.map { |k| "#{k}=#{params[k]}" }.join(",")
         io << "|from=" << (from_files ? from_files.keys.sort!.map { |k| "#{k}=#{from_files[k]}" }.join(",") : "")
+        # The entry's own `tags:` list, in the order written: real hashes
+        # Role#tags into the identity and compares it as a list, so two
+        # entries of one role that differ only in tags are two invocations
+        # (both run under no --tags, and `tags: never` on one of them keeps
+        # it from collapsing into the other). Inherited tags from ancestor
+        # entries are NOT part of it (live-verified vs 2.21.6).
+        io << "|tags=" << tags.map(&.inspect).join(",")
         io << "|when=" << (role_when || "")
       end
     end
@@ -1583,6 +1590,7 @@ module Krikri
       invocation_vars : Hash(String, JSON::Any),
       invocation_params : Hash(String, JSON::Any),
       role_when : String?,
+      invocation_tags : Array(String),
       role_dir : String,
       seen : Set(String),
       play_scope : Bool,
@@ -1600,7 +1608,7 @@ module Krikri
       from_files_key["vars"] = vars_from if vars_from
       from_files_key["defaults"] = defaults_from if defaults_from
       from_files_key["handlers"] = handlers_from if handlers_from
-      dedup_key = role_dedup_key(name, role_version, role_source, invocation_vars, invocation_params, role_when, from_files_key.empty? ? nil : from_files_key)
+      dedup_key = role_dedup_key(name, role_version, role_source, invocation_vars, invocation_params, role_when, invocation_tags, from_files_key.empty? ? nil : from_files_key)
       gated = false
       allow_duplicates = meta_allows_duplicates?(role_dir)
       statically_deduped = !allow_duplicates && seen.includes?(dedup_key)

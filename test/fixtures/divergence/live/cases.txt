@@ -155,3 +155,4 @@
 3166	bsmeding.webmin	apt installs packages and the divergence only appears while another process on the host holds /var/lib/apt/lists/lock; reproducing it needs a real host where a concurrent apt run can hold that lock
 3170	arikkert.nrpe_check_podman	needs an SELinux-enforcing host with dnf-installed nrpe: the replace task rewrites the package-owned /etc/nagios/nrpe.cfg and only a real SELinux policy shows the lost nrpe_etc_t context that makes the later service task report changed instead of ok
 3234	vi7.docker	package changes host state (needs a real host)
+3512	apt install/remove as a non-root target user (any package task)	the timing is the divergence: real apt fails at once on the dpkg permission denied and krikri must too, which needs a real non-root user on a real dpkg database (the in-process suite stubs apt-get and cannot show the wall-clock wait)

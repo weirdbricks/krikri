@@ -1,0 +1,35 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [include_tasks] ***********************************************************
+[ERROR]: Unexpected Exception, this is probably a bug: '_AnsibleTaggedList' object has no attribute 'startswith'
+
+Traceback (most recent call last):
+  File "/usr/local/lib/python3.13/dist-packages/ansible/cli/__init__.py", line 663, in cli_executor
+    exit_code = cli.run()
+  File "/usr/local/lib/python3.13/dist-packages/ansible/cli/playbook.py", line 152, in run
+    results = pbex.run()
+  File "/usr/local/lib/python3.13/dist-packages/ansible/executor/playbook_executor.py", line 179, in run
+    result = self._tqm.run(play=play)
+  File "/usr/local/lib/python3.13/dist-packages/ansible/executor/task_queue_manager.py", line 403, in run
+    play_return = strategy.run(iterator, play_context)
+  File "/usr/local/lib/python3.13/dist-packages/ansible/plugins/strategy/linear.py", line 241, in run
+    included_files = IncludedFile.process_include_results(
+        results,
+    ...<2 lines>...
+        variable_manager=self._variable_manager
+    )
+  File "/usr/local/lib/python3.13/dist-packages/ansible/playbook/included_file.py", line 196, in process_include_results
+    include_file = loader.path_dwim(include_utr.include_file)
+  File "/usr/local/lib/python3.13/dist-packages/ansible/parsing/dataloader.py", line 239, in path_dwim
+    if given.startswith(os.path.sep) or given.startswith('~'):
+       ^^^^^^^^^^^^^^^^
+AttributeError: '_AnsibleTaggedList' object has no attribute 'startswith'
+
+The above exception was the direct cause of the following exception:
+
+Traceback (most recent call last):
+  File "/usr/local/lib/python3.13/dist-packages/ansible/cli/__init__.py", line 672, in cli_executor
+    raise AnsibleError("Unexpected Exception, this is probably a bug.") from ex
+ansible.errors.AnsibleError: Unexpected Exception, this is probably a bug: '_AnsibleTaggedList' object has no attribute 'startswith'
+
