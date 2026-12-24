@@ -200,6 +200,8 @@ describe "async_status plugin result shapes" do
   end
 
   it "answers an empty jid with the still-running shape at the dir path" do
+    # Without the directory the answer is "could not find job" instead.
+    Dir.mkdir_p(File.join(spec_home, ".ansible_async"))
     result = PluginSpecHelper.run("async_status", {"jid" => ""})
 
     result["failed"]?.must_be_nil
