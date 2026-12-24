@@ -1,11 +1,7 @@
 require "../minitest_helper"
 
-# All of these specs clone from a throwaway local git repository (created
-# fresh in spec/tmp for each example that needs a fixture), never touching
-# a network or a real remote - fully safe to run repeatedly.
-
-# The classic suite pre-created a shared spec/tmp in before_suite; the
-# minitest suite gives every test its own tmp_path subtree instead.
+# Every spec clones from a throwaway local git repository created fresh
+# under its own test tmp_path, never touching a network or a real remote.
 private def tmp_path(name : String) : String
   PluginSpecHelper.tmp_path(name)
 end
@@ -15,25 +11,27 @@ private def run!(command : String)
   stderr = IO::Memory.new
   status = Process.run("/bin/sh", ["-c", command], output: stdout, error: stderr)
   return if status.success?
-  # Keep the child's output: discarding it made a genuine breakage
-  # (issue #1190's PATH window, which surfaced here as "command failed"
-  # with no reason) undiagnosable from a suite log.
+  # Keep the child's output so a failure is diagnosable from the suite log (#1190).
   raise "command failed: #{command}\n--- stdout ---\n#{stdout}--- stderr ---\n#{stderr}"
+end
+
+# Initializes a throwaway repo on `branch`. Pin both signing knobs to the
+# fixture so a host's global commit.gpgsign/tag.gpgsign cannot make fixture
+# commits signed and give verify_commit: nothing to reject.
+private def init_git_repo(path : String, branch : String = "main", extra_config : String? = nil) : Nil
+  Dir.mkdir_p(path)
+  run!("cd #{path} && git init -q -b #{branch}")
+  config = "git config user.email test@example.com && git config user.name Test " \
+           "&& git config commit.gpgsign false && git config tag.gpgsign false"
+  config = "#{config} && #{extra_config}" if extra_config
+  run!("cd #{path} && #{config}")
 end
 
 # Builds a small local repo with two commits on `main`, a "v1" tag on the
 # first commit, and a "feature" branch with a third commit - enough to
 # exercise clone, update, and version: (branch/tag/sha) checkout.
 private def build_fixture_repo(path : String) : Hash(String, String)
-  `rm -rf #{path}`
-  Dir.mkdir_p(path)
-  run!("cd #{path} && git init -q -b main")
-  # A host whose global config sets commit.gpgsign would sign these fixture
-  # commits, so `git verify-commit` succeeds on them and verify_commit: has
-  # nothing to reject. Pin both signing knobs to the fixture itself so every
-  # commit here is unsigned no matter how the developer's git is configured.
-  run!("cd #{path} && git config user.email test@example.com && git config user.name Test " \
-       "&& git config commit.gpgsign false && git config tag.gpgsign false")
+  init_git_repo(path)
   run!("cd #{path} && echo one > file.txt && git add file.txt && git commit -q -m 'commit 1'")
   run!("cd #{path} && git tag v1")
   # An ANNOTATED tag (-a/-m) is a real, distinct git object from the
@@ -64,11 +62,7 @@ private FILE_PROTOCOL_ENV = %({"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "pro
 # (mirroring Ansible) resolves.
 private def build_submodule_fixture(main_path : String, sub_path : String) : Nil
   build_fixture_repo(main_path)
-  `rm -rf #{sub_path}`
-  Dir.mkdir_p(sub_path)
-  run!("cd #{sub_path} && git init -q -b master")
-  run!("cd #{sub_path} && git config user.email test@example.com && git config user.name Test " \
-       "&& git config commit.gpgsign false && git config tag.gpgsign false")
+  init_git_repo(sub_path, "master")
   run!("cd #{sub_path} && echo one > sub.txt && git add sub.txt && git commit -q -m 'sub commit 1'")
   run!("cd #{main_path} && git -c protocol.file.allow=always submodule add file://#{sub_path} sub")
   run!("cd #{main_path} && git commit -q -m 'add submodule'")
@@ -109,12 +103,7 @@ end
 # A repo whose tag and first commit are signed by `home`'s key and whose
 # tip commit is unsigned, so verify_commit: covers both directions.
 private def build_signed_fixture_repo(path : String, home : String, fingerprint : String) : Nil
-  `rm -rf #{path}`
-  Dir.mkdir_p(path)
-  run!("cd #{path} && git init -q -b main")
-  run!("cd #{path} && git config user.email test@example.com && git config user.name Test " \
-       "&& git config commit.gpgsign false && git config tag.gpgsign false " \
-       "&& git config user.signingkey #{fingerprint}")
+  init_git_repo(path, extra_config: "git config user.signingkey #{fingerprint}")
   run!("cd #{path} && echo signed > signed.txt && git add signed.txt && " \
        "GNUPGHOME=#{home} git commit -q -S -m 'signed commit'")
   run!("cd #{path} && GNUPGHOME=#{home} git tag -s -a signed-tag -m 'signed tag'")
@@ -129,7 +118,7 @@ describe "git plugin" do
     Dir.mkdir_p(locked)
     File.chmod(locked, 0o000)
     begin
-      if LibC.getuid != 0
+      unless PluginSpecHelper.running_as_root?
         result = PluginSpecHelper.run("git", {"repo" => repo, "dest" => File.join(locked, "sub", "dest")})
         result["failed"].as_bool.must_equal(true)
         result["msg"].as_s.includes?("could not create leading directories").must_equal(true)
@@ -144,7 +133,6 @@ describe "git plugin" do
     repo = tmp_path("git-fixture-clone")
     build_fixture_repo(repo)
     dest = tmp_path("git-clone-dest")
-    `rm -rf #{dest}`
 
     result = PluginSpecHelper.run("git", {"repo" => repo, "dest" => dest})
 
@@ -157,7 +145,6 @@ describe "git plugin" do
     repo = tmp_path("git-fixture-tag")
     build_fixture_repo(repo)
     dest = tmp_path("git-clone-tag-dest")
-    `rm -rf #{dest}`
 
     result = PluginSpecHelper.run("git", {"repo" => repo, "dest" => dest, "version" => "v1"})
 
@@ -166,18 +153,11 @@ describe "git plugin" do
   end
 
   it "is idempotent (changed: false on a second identical run) when version: is an ANNOTATED tag" do
-    # Real bug: resolve_ref's `git rev-parse <ref>` returned an
-    # ANNOTATED tag's own object SHA rather than the commit it points
-    # to, which never equaled #current_commit's `rev-parse HEAD` (always
-    # a real commit SHA) - #update_repo's `target == before` idempotency
-    # check never matched, so a second run always re-checked-out the
-    # same commit and reported changed: true, never converging. Found
-    # benchmarking robertdebock.earlyoom's own `version: v1.6` (an
-    # annotated tag upstream).
+    # resolve_ref must peel an annotated tag to its commit SHA so
+    # #update_repo's `target == before` idempotency check converges.
     repo = tmp_path("git-fixture-annotated-tag")
     build_fixture_repo(repo)
     dest = tmp_path("git-clone-annotated-tag-dest")
-    `rm -rf #{dest}`
 
     first = PluginSpecHelper.run("git", {"repo" => repo, "dest" => dest, "version" => "v1-annotated"})
     first["changed"].as_bool.must_equal(true)
@@ -190,7 +170,6 @@ describe "git plugin" do
     repo = tmp_path("git-fixture-check-mode")
     build_fixture_repo(repo)
     dest = tmp_path("git-clone-check-mode-dest")
-    `rm -rf #{dest}`
 
     result = PluginSpecHelper.run("git", {"repo" => repo, "dest" => dest, "_ansible_check_mode" => "true"})
 
@@ -206,7 +185,6 @@ describe "git plugin" do
     repo = tmp_path("git-fixture-clone-diff")
     shas = build_fixture_repo(repo)
     dest = tmp_path("git-clone-diff-dest")
-    `rm -rf #{dest}`
 
     result = PluginSpecHelper.run("git", {"repo" => repo, "dest" => dest,
                                           "_ansible_check_mode" => "true", "_ansible_diff" => "true"})
@@ -219,7 +197,6 @@ describe "git plugin" do
     repo = tmp_path("git-fixture-clone-nodiff")
     build_fixture_repo(repo)
     dest = tmp_path("git-clone-nodiff-dest")
-    `rm -rf #{dest}`
 
     result = PluginSpecHelper.run("git", {"repo" => repo, "dest" => dest, "_ansible_check_mode" => "true"})
 
@@ -232,7 +209,6 @@ describe "git plugin" do
     repo = tmp_path("git-fixture-update-diff")
     build_fixture_repo(repo)
     dest = tmp_path("git-update-diff-dest")
-    `rm -rf #{dest}`
     PluginSpecHelper.run("git", {"repo" => repo, "dest" => dest, "version" => "v1"})
 
     result = PluginSpecHelper.run("git", {"repo" => repo, "dest" => dest, "version" => "main",
@@ -245,15 +221,12 @@ describe "git plugin" do
     File.read(File.join(dest, "file.txt")).strip.must_equal("one")
   end
 
-  # git.py runs every get_remote_head ls-remote with check_rc=True, so an
-  # unreachable remote fails with git's own stderr as msg plus
-  # cmd/rc/stdout/stderr - never krikri's own "Could not determine remote
-  # revision" wording (#1431: a check-mode clone of an ssh repo whose host
-  # key was unknown reported only that).
+  # Every get_remote_head ls-remote runs with check_rc=True, so an
+  # unreachable remote fails with git's stderr as msg plus cmd/rc/stdout/stderr
+  # instead of krikri's own "Could not determine remote revision" (#1431).
   it "fails a check-mode clone of an unreachable repo with git's own output" do
     repo = tmp_path("git-missing-repo")
     dest = tmp_path("git-missing-repo-dest")
-    `rm -rf #{dest}`
 
     result = PluginSpecHelper.run("git", {"repo" => repo, "dest" => dest, "_ansible_check_mode" => "true"})
 
@@ -275,7 +248,6 @@ describe "git plugin" do
     Dir.mkdir_p(repo)
     run!("cd #{repo} && git init -q -b main")
     dest = tmp_path("git-empty-repo-dest")
-    `rm -rf #{dest}`
 
     result = PluginSpecHelper.run("git", {"repo" => repo, "dest" => dest, "_ansible_check_mode" => "true"})
 
@@ -290,7 +262,6 @@ describe "git plugin" do
     repo = tmp_path("git-fixture-uptodate")
     build_fixture_repo(repo)
     dest = tmp_path("git-uptodate-dest")
-    `rm -rf #{dest}`
     PluginSpecHelper.run("git", {"repo" => repo, "dest" => dest})
 
     result = PluginSpecHelper.run("git", {"repo" => repo, "dest" => dest})
@@ -306,7 +277,6 @@ describe "git plugin" do
     repo = tmp_path("git-fixture-update")
     shas = build_fixture_repo(repo)
     dest = tmp_path("git-update-dest")
-    `rm -rf #{dest}`
     PluginSpecHelper.run("git", {"repo" => repo, "dest" => dest, "version" => "v1"})
     File.read(File.join(dest, "file.txt")).strip.must_equal("one")
 
@@ -321,7 +291,6 @@ describe "git plugin" do
     repo = tmp_path("git-fixture-branch")
     build_fixture_repo(repo)
     dest = tmp_path("git-branch-dest")
-    `rm -rf #{dest}`
     PluginSpecHelper.run("git", {"repo" => repo, "dest" => dest, "version" => "main"})
 
     result = PluginSpecHelper.run("git", {"repo" => repo, "dest" => dest, "version" => "feature"})
@@ -334,7 +303,6 @@ describe "git plugin" do
     repo = tmp_path("git-fixture-update-check-mode")
     build_fixture_repo(repo)
     dest = tmp_path("git-update-check-mode-dest")
-    `rm -rf #{dest}`
     PluginSpecHelper.run("git", {"repo" => repo, "dest" => dest, "version" => "v1"})
 
     result = PluginSpecHelper.run("git", {"repo" => repo, "dest" => dest, "version" => "main", "_ansible_check_mode" => "true"})
@@ -347,7 +315,6 @@ describe "git plugin" do
     repo = tmp_path("git-fixture-noupdate")
     build_fixture_repo(repo)
     dest = tmp_path("git-noupdate-dest")
-    `rm -rf #{dest}`
     PluginSpecHelper.run("git", {"repo" => repo, "dest" => dest, "version" => "v1"})
 
     result = PluginSpecHelper.run("git", {"repo" => repo, "dest" => dest, "version" => "main", "update" => "no"})
@@ -357,30 +324,20 @@ describe "git plugin" do
   end
 
   it "checks out a tag correctly when depth: is also given (shallow clone)" do
-    # Real bug found benchmarking buluma.netdata (round 156): `clone`
-    # shallow-cloned only the default branch's tip (`git clone --depth
-    # N <repo>`) and then tried `git checkout <version>` against that
-    # limited history - a tag/branch other than the default branch's
-    # current tip was never fetched at all, failing with "pathspec
-    # '<version>' did not match any file(s) known to git", while
-    # ansible-playbook succeeded (its own git module fetches a targeted
-    # refspec for the requested ref at the given depth instead of just
-    # shallow-cloning the default branch). v1 here is NOT on main's
-    # current tip (main has since moved to "commit 2") - exactly the
-    # shape that reproduces the bug.
+    # A shallow clone must fetch the requested ref at depth, not just the
+    # default branch tip. v1 is not main's current tip (commit 2), so it
+    # reproduces the old pathspec failure.
     repo = tmp_path("git-fixture-tag-depth")
     build_fixture_repo(repo)
     dest = tmp_path("git-clone-tag-depth-dest")
-    `rm -rf #{dest}`
 
     result = PluginSpecHelper.run("git", {"repo" => repo, "dest" => dest, "version" => "v1", "depth" => "1"})
 
     result["changed"].as_bool.must_equal(true)
     falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
-    # git.py's clone() takes the --depth --branch path for a tag, so
-    # neither engine has got anything to warn about here - pinning that
-    # separately from the sha case guards against the warning ever being
-    # attached unconditionally.
+    # A tag takes clone()'s --depth --branch path, so there is no warning;
+    # pinning that separately from the sha case guards against attaching it
+    # unconditionally.
     result["warnings"]?.must_be_nil
     File.read(File.join(dest, "file.txt")).strip.must_equal("one")
   end
@@ -389,19 +346,14 @@ describe "git plugin" do
     repo = tmp_path("git-fixture-sha-depth")
     shas = build_fixture_repo(repo)
     dest = tmp_path("git-clone-sha-depth-dest")
-    `rm -rf #{dest}`
 
     result = PluginSpecHelper.run("git", {"repo" => repo, "dest" => dest, "version" => shas["first_sha"], "depth" => "1"})
 
     result["changed"].as_bool.must_equal(true)
     falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
-    # Issue #279 (baztian.git role): on this same input real ansible ends
-    # the task output with
-    # [WARNING]: Ignoring depth argument. Shallow clones are only available
-    # for HEAD, branches, tags or in combination with refspec.
-    # - the warning is collected on the module before its full clone, so
-    # the succeeding checkout's result still carries it; krikri used to
-    # print nothing at all.
+    # With depth: and a commit sha, real ansible warns and falls back to a
+    # full clone (issue #279); the warning is collected before the clone,
+    # so the succeeding checkout's result still carries it.
     result["warnings"].as_a.map(&.as_s).must_equal([
       "Ignoring depth argument. Shallow clones are only available for HEAD, branches, tags or in combination with refspec.",
     ])
@@ -418,14 +370,12 @@ describe "git plugin" do
   end
 
   it "fails the warm run over a shallow tag clone like ansible's unreadable head ref (issue #1828)" do
-    # A tag clone lands with a detached HEAD and no
-    # refs/remotes/origin/HEAD. Real's get_head_branch() reads that file
-    # and crashes on head_splitter()'s None, so the module dies before the
-    # fetch; krikri skipped the refspec and reported "Already up to date".
+    # A tag clone has detached HEAD and no refs/remotes/origin/HEAD, so
+    # real get_head_branch() dies on head_splitter()'s None before the
+    # fetch (issue #1828).
     repo = tmp_path("git-fixture-tag-depth-warm")
     build_fixture_repo(repo)
     dest = tmp_path("git-clone-tag-depth-warm-dest")
-    `rm -rf #{dest}`
 
     first = PluginSpecHelper.run("git", {"repo" => repo, "dest" => dest, "version" => "v1", "depth" => "1"})
     first["changed"].as_bool.must_equal(true)
@@ -440,15 +390,12 @@ describe "git plugin" do
   end
 
   it "fails the warm run over a bare clone with depth like ansible's unreadable head ref (issue #2084)" do
-    # git.py's fetch() is the one get_head_branch() caller that omits
-    # bare=, so over a bare checkout it reads <dest>/.git/HEAD - a path a
-    # bare clone never creates - and dies on head_splitter()'s None.
-    # krikri read the bare HEAD at <dest>/HEAD, fetched, and reported
-    # "Already up to date" where real ansible failed the task.
+    # fetch() omits bare=, so over a bare checkout get_head_branch() reads
+    # the missing <dest>/.git/HEAD and dies on head_splitter()'s None
+    # (issue #2084).
     repo = tmp_path("git-fixture-bare-depth-warm")
     build_fixture_repo(repo)
     dest = tmp_path("git-bare-depth-warm-dest")
-    `rm -rf #{dest}`
     params = {"repo" => repo, "dest" => dest, "bare" => "yes", "depth" => "28", "remote" => "wibhes"}
 
     first = PluginSpecHelper.run("git", params)
@@ -473,11 +420,10 @@ describe "git plugin" do
     second["diff"]?.must_be_nil
   end
 
-  it "fails with a clear message for an unresolvable version" do
+  it "fails for an unresolvable version" do
     repo = tmp_path("git-fixture-badversion")
     build_fixture_repo(repo)
     dest = tmp_path("git-badversion-dest")
-    `rm -rf #{dest}`
     PluginSpecHelper.run("git", {"repo" => repo, "dest" => dest})
 
     result = PluginSpecHelper.run("git", {"repo" => repo, "dest" => dest, "version" => "does-not-exist"})
@@ -516,7 +462,6 @@ describe "git plugin param coverage" do
     repo = tmp_path("git-fixture-cloneno")
     shas = build_fixture_repo(repo)
     dest = tmp_path("git-cloneno-dest")
-    `rm -rf #{dest}`
 
     result = PluginSpecHelper.run("git", {"repo" => repo, "dest" => dest, "clone" => "no", "update" => "no"})
 
@@ -529,7 +474,6 @@ describe "git plugin param coverage" do
     repo = tmp_path("git-fixture-remote")
     build_fixture_repo(repo)
     dest = tmp_path("git-remote-dest")
-    `rm -rf #{dest}`
 
     result = PluginSpecHelper.run("git", {"repo" => repo, "dest" => dest, "remote" => "upstream"})
 
@@ -547,7 +491,6 @@ describe "git plugin param coverage" do
     repo = tmp_path("git-fixture-singlebranch")
     build_fixture_repo(repo)
     dest = tmp_path("git-singlebranch-dest")
-    `rm -rf #{dest}`
 
     result = PluginSpecHelper.run("git", {"repo" => repo, "dest" => dest, "version" => "feature", "single_branch" => "yes"})
 
@@ -561,7 +504,6 @@ describe "git plugin param coverage" do
     repo = tmp_path("git-fixture-bare")
     build_fixture_repo(repo)
     dest = tmp_path("git-bare-dest")
-    `rm -rf #{dest}`
 
     result = PluginSpecHelper.run("git", {"repo" => repo, "dest" => dest, "bare" => "yes"})
 
@@ -575,7 +517,6 @@ describe "git plugin param coverage" do
     build_fixture_repo(repo)
     dest = tmp_path("git-sepdir-dest")
     sep = tmp_path("git-sepdir-gitdir")
-    `rm -rf #{dest} #{sep}`
 
     result = PluginSpecHelper.run("git", {"repo" => repo, "dest" => dest, "separate_git_dir" => sep})
 
@@ -589,7 +530,6 @@ describe "git plugin param coverage" do
     repo = tmp_path("git-fixture-umask")
     build_fixture_repo(repo)
     dest = tmp_path("git-umask-dest")
-    `rm -rf #{dest}`
 
     result = PluginSpecHelper.run("git", {"repo" => repo, "dest" => dest, "umask" => "077"})
 
@@ -612,7 +552,6 @@ describe "git plugin param coverage" do
     repo = tmp_path("git-fixture-verify")
     build_fixture_repo(repo)
     dest = tmp_path("git-verify-dest")
-    `rm -rf #{dest}`
 
     result = PluginSpecHelper.run("git", {"repo" => repo, "dest" => dest, "verify_commit" => "yes"})
 
@@ -632,10 +571,8 @@ describe "git plugin param coverage" do
     repo = tmp_path("git-fixture-executable")
     build_fixture_repo(repo)
     dest = tmp_path("git-executable-dest")
-    `rm -rf #{dest}`
     shim = tmp_path("git-shim")
     log = tmp_path("git-shim.log")
-    File.delete(log) if File.exists?(log)
     File.write(shim, "#!/bin/sh\necho \"$@\" >> #{log}\nexec git \"$@\"\n")
     File.chmod(shim, 0o755)
 
@@ -648,14 +585,10 @@ describe "git plugin param coverage" do
   end
 
   it "builds GIT_SSH_COMMAND from ssh_opts:, key_file: and accept_hostkey:" do
-    repo = tmp_path("git-fixture-ssh")
-    build_fixture_repo(repo)
     dest = tmp_path("git-ssh-dest")
-    `rm -rf #{dest}`
     shim_dir = tmp_path("ssh-shim-dir")
     Dir.mkdir_p(shim_dir)
     log = tmp_path("ssh-shim.log")
-    File.delete(log) if File.exists?(log)
     write_exec_shim(File.join(shim_dir, "ssh"), log)
     env = %({"PATH": "#{shim_dir}:#{ENV["PATH"]}"})
 
@@ -679,11 +612,9 @@ describe "git plugin param coverage" do
 
   it "passes BatchMode=yes to ssh even when no ssh option is given" do
     dest = tmp_path("git-ssh-default-dest")
-    `rm -rf #{dest}`
     shim_dir = tmp_path("ssh-shim-default-dir")
     Dir.mkdir_p(shim_dir)
     log = tmp_path("ssh-shim-default.log")
-    File.delete(log) if File.exists?(log)
     write_exec_shim(File.join(shim_dir, "ssh"), log)
     env = %({"PATH": "#{shim_dir}:#{ENV["PATH"]}"})
 
@@ -699,11 +630,9 @@ describe "git plugin param coverage" do
 
   it "builds the default GIT_SSH_COMMAND from GIT_SSH_COMMAND and GIT_SSH_OPTS" do
     dest = tmp_path("git-ssh-env-dest")
-    `rm -rf #{dest}`
     shim_dir = tmp_path("ssh-shim-env-dir")
     Dir.mkdir_p(shim_dir)
     log = tmp_path("ssh-shim-env.log")
-    File.delete(log) if File.exists?(log)
     write_exec_shim(File.join(shim_dir, "ssh"), log)
     env = %({"PATH": "#{shim_dir}:#{ENV["PATH"]}", "GIT_SSH_COMMAND": "ssh -o Port=2022", "GIT_SSH_OPTS": "-o User=git"})
 
@@ -721,14 +650,10 @@ describe "git plugin param coverage" do
   end
 
   it "adds StrictHostKeyChecking=accept-new for accept_newhostkey:" do
-    repo = tmp_path("git-fixture-ssh-newkey")
-    build_fixture_repo(repo)
     dest = tmp_path("git-ssh-newkey-dest")
-    `rm -rf #{dest}`
     shim_dir = tmp_path("ssh-shim-dir-newkey")
     Dir.mkdir_p(shim_dir)
     log = tmp_path("ssh-shim-newkey.log")
-    File.delete(log) if File.exists?(log)
     write_exec_shim(File.join(shim_dir, "ssh"), log, accept_version_probe: true)
     env = %({"PATH": "#{shim_dir}:#{ENV["PATH"]}"})
 
@@ -740,8 +665,9 @@ describe "git plugin param coverage" do
     })
 
     result["failed"].as_bool.must_equal(true)
-    File.read(log).must_include("-o StrictHostKeyChecking=accept-new")
-    File.read(log).wont_include("StrictHostKeyChecking=no")
+    logged = File.read(log)
+    logged.must_include("-o StrictHostKeyChecking=accept-new")
+    logged.wont_include("StrictHostKeyChecking=no")
   end
 
   it "rejects mutually exclusive separate_git_dir and bare" do
@@ -795,9 +721,7 @@ describe "git plugin param coverage" do
     repo = tmp_path("git-fixture-archive")
     build_fixture_repo(repo)
     dest = tmp_path("git-archive-dest")
-    `rm -rf #{dest}`
     tarball = tmp_path("git-archive.tar")
-    File.delete(tarball) if File.exists?(tarball)
 
     result = PluginSpecHelper.run("git", {"repo" => repo, "dest" => dest, "archive" => tarball})
 
@@ -813,9 +737,7 @@ describe "git plugin param coverage" do
     repo = tmp_path("git-fixture-archiveprefix")
     build_fixture_repo(repo)
     dest = tmp_path("git-archiveprefix-dest")
-    `rm -rf #{dest}`
     tarball = tmp_path("git-archiveprefix.tar")
-    File.delete(tarball) if File.exists?(tarball)
 
     result = PluginSpecHelper.run("git", {"repo" => repo, "dest" => dest,
                                           "archive" => tarball, "archive_prefix" => "root/"})
@@ -828,7 +750,6 @@ describe "git plugin param coverage" do
     repo = tmp_path("git-fixture-archiveext")
     build_fixture_repo(repo)
     dest = tmp_path("git-archiveext-dest")
-    `rm -rf #{dest}`
 
     result = PluginSpecHelper.run("git", {"repo" => repo, "dest" => dest,
                                           "archive" => tmp_path("git-archive.rar")})
@@ -841,10 +762,8 @@ describe "git plugin param coverage" do
     repo = tmp_path("git-fixture-reference")
     build_fixture_repo(repo)
     reference = tmp_path("git-reference-repo")
-    `rm -rf #{reference}`
     run!("git clone -q #{repo} #{reference}")
     dest = tmp_path("git-reference-dest")
-    `rm -rf #{dest}`
 
     result = PluginSpecHelper.run("git", {"repo" => repo, "dest" => dest, "reference" => reference})
 
@@ -857,7 +776,6 @@ describe "git plugin param coverage" do
     repo = tmp_path("git-fixture-refspec-clone")
     build_fixture_repo(repo)
     dest = tmp_path("git-refspec-clone-dest")
-    `rm -rf #{dest}`
 
     result = PluginSpecHelper.run("git", {"repo" => repo, "dest" => dest, "depth" => "1",
                                           "version" => "feature", "refspec" => "+refs/heads/feature:refs/remotes/origin/feature"})
@@ -870,7 +788,6 @@ describe "git plugin param coverage" do
     repo = tmp_path("git-fixture-refspec-update")
     build_fixture_repo(repo)
     dest = tmp_path("git-refspec-update-dest")
-    `rm -rf #{dest}`
     PluginSpecHelper.run("git", {"repo" => repo, "dest" => dest, "depth" => "1"})
 
     result = PluginSpecHelper.run("git", {"repo" => repo, "dest" => dest, "depth" => "1",
@@ -884,7 +801,6 @@ describe "git plugin param coverage" do
     repo = tmp_path("git-fixture-localmods")
     build_fixture_repo(repo)
     dest = tmp_path("git-localmods-dest")
-    `rm -rf #{dest}`
     PluginSpecHelper.run("git", {"repo" => repo, "dest" => dest})
     File.write(File.join(dest, "file.txt"), "local edit\n")
 
@@ -903,7 +819,6 @@ describe "git plugin param coverage" do
     sub = tmp_path("git-fixture-submodules-sub")
     build_submodule_fixture(main, sub)
     dest = tmp_path("git-submodules-dest")
-    `rm -rf #{dest}`
 
     result = PluginSpecHelper.run("git", {
       "repo"         => main,
@@ -920,7 +835,6 @@ describe "git plugin param coverage" do
     sub = tmp_path("git-fixture-submodules-no-sub")
     build_submodule_fixture(main, sub)
     dest = tmp_path("git-submodules-no-dest")
-    `rm -rf #{dest}`
 
     result = PluginSpecHelper.run("git", {
       "repo"         => main,
@@ -941,7 +855,6 @@ describe "git plugin param coverage" do
     # --remote tracking can pick up the new tip.
     run!("cd #{sub} && echo two > sub.txt && git commit -qam 'sub commit 2'")
     dest = tmp_path("git-tracksub-dest")
-    `rm -rf #{dest}`
 
     result = PluginSpecHelper.run("git", {
       "repo"             => main,
@@ -962,14 +875,12 @@ describe "git plugin param coverage" do
   # or through one of the module's own fail_json(msg=..., stdout=, stderr=,
   # rc=, cmd=) sites. It never appends the command output to a
   # "Failed to <action>: <output>" message. Every expectation below was
-  # read off ansible-playbook 2.19.11's own git.py and confirmed against
-  # a live 2.19.11 run.
+  # confirmed against a live ansible-playbook run.
 
   it "fails a checkout of a nonexistent ref with git.py's own message and fields" do
     repo = tmp_path("git-fixture-checkout-fail")
     build_fixture_repo(repo)
     dest = tmp_path("git-checkout-fail-dest")
-    `rm -rf #{dest}`
 
     result = PluginSpecHelper.run("git", {"repo" => repo, "dest" => dest, "version" => "no-such-ref"})
 
@@ -989,15 +900,11 @@ describe "git plugin param coverage" do
   end
 
   it "reports a failed checkout's cmd as the argv array git.py passes to fail_json" do
-    # Regression for #944: ansible-playbook reports
-    # `"cmd": ["/usr/bin/git", "checkout", "--force", dpvald]` for a
-    # switch_version() checkout failure. krikri reported the joined
-    # string "/usr/bin/git checkout --force dpvald" instead, so the task
-    # result's cmd key differed byte for byte.
+    # issue #944: switch_version()'s checkout failure reports cmd as the
+    # argv array, not a joined string.
     repo = tmp_path("git-fixture-checkout-cmd-array")
     build_fixture_repo(repo)
     dest = tmp_path("git-checkout-cmd-array-dest")
-    `rm -rf #{dest}`
 
     result = PluginSpecHelper.run("git", {"repo" => repo, "dest" => dest, "version" => "dpvald"})
 
@@ -1010,7 +917,6 @@ describe "git plugin param coverage" do
     repo = tmp_path("git-fixture-clone-fail")
     build_fixture_repo(repo)
     dest = tmp_path("git-clone-fail-dest")
-    `rm -rf #{dest}`
     # git happily clones into an existing EMPTY directory, so the
     # "already exists" failure needs something already in there.
     FileUtils.mkdir_p(dest)
@@ -1033,7 +939,6 @@ describe "git plugin param coverage" do
     repo = tmp_path("git-fixture-clone-cmd")
     build_fixture_repo(repo)
     dest = tmp_path("git-clone-cmd-dest")
-    `rm -rf #{dest}`
     FileUtils.mkdir_p(dest)
     File.write(File.join(dest, "occupied"), "")
 
@@ -1049,7 +954,6 @@ describe "git plugin param coverage" do
     repo = tmp_path("git-fixture-refspec-fail")
     build_fixture_repo(repo)
     dest = tmp_path("git-refspec-fail-dest")
-    `rm -rf #{dest}`
 
     result = PluginSpecHelper.run("git", {
       "repo"    => repo,
@@ -1141,12 +1045,9 @@ describe "git plugin param coverage" do
   end
 
   it "quotes the task environment's PATH when git is not on it" do
-    # get_bin_path reads the MODULE process's PATH, which the task's
-    # `environment:` keyword has already replaced (issue #1992), so a
-    # directory the keyword prepends belongs in the failure message - the
-    # plugin process's own ENV does not carry it (issue #2249,
-    # lfit.python-install's `PATH: '/opt/pyenv/bin:{{ ansible_env.PATH }}'`,
-    # which real ansible reports with the /opt/pyenv/bin prefix).
+    # get_bin_path reads the module process's PATH after the task
+    # environment: keyword replaced it (issue #1992), so its prepended
+    # directory belongs in the failure message (issue #2249).
     repo = tmp_path("git-fixture-task-env-path")
     build_fixture_repo(repo)
 
@@ -1207,7 +1108,6 @@ describe "git plugin param coverage" do
     repo = tmp_path("git-fixture-seturl-fail")
     build_fixture_repo(repo)
     dest = tmp_path("git-seturl-fail-dest")
-    `rm -rf #{dest}`
     run!("git clone -q #{repo} #{dest}")
     # Break the repo so `git remote set-url` fails while the module still
     # takes the update path: a .git/config that is a DIRECTORY satisfies
@@ -1236,7 +1136,6 @@ describe "git plugin 2595 result shapes" do
     repo = tmp_path("git-fixture-alias")
     build_fixture_repo(repo)
     dest = tmp_path("git-alias-dest")
-    `rm -rf #{dest}`
 
     result = PluginSpecHelper.run("git", {"name" => repo, "dest" => dest})
 
@@ -1251,7 +1150,6 @@ describe "git plugin 2595 result shapes" do
     repo = tmp_path("git-fixture-depth-zero")
     build_fixture_repo(repo)
     dest = tmp_path("git-depth-zero-dest")
-    `rm -rf #{dest}`
 
     result = PluginSpecHelper.run("git", {"repo" => repo, "dest" => dest, "depth" => "0"})
 
@@ -1279,7 +1177,6 @@ describe "git plugin 2595 result shapes" do
     repo = tmp_path("git-fixture-remote-url-key")
     build_fixture_repo(repo)
     dest = tmp_path("git-remote-url-key-dest")
-    `rm -rf #{dest}`
 
     clone = PluginSpecHelper.run("git", {"repo" => repo, "dest" => dest})
     clone.as_h.has_key?("remote_url_changed").must_equal(false)
@@ -1294,7 +1191,6 @@ describe "git plugin 2595 result shapes" do
     sub = tmp_path("git-fixture-subchanged-sub")
     build_submodule_fixture(main, sub)
     dest = tmp_path("git-subchanged-dest")
-    `rm -rf #{dest}`
 
     first = PluginSpecHelper.run("git", {
       "repo"         => main,
@@ -1316,7 +1212,6 @@ describe "git plugin 2595 result shapes" do
     build_fixture_repo(repo)
     dest = tmp_path("git-relocate-dest")
     sep = tmp_path("git-relocate-gitdir")
-    `rm -rf #{dest} #{sep}`
     PluginSpecHelper.run("git", {"repo" => repo, "dest" => dest})
 
     result = PluginSpecHelper.run("git", {"repo" => repo, "dest" => dest, "separate_git_dir" => sep})
@@ -1327,14 +1222,12 @@ describe "git plugin 2595 result shapes" do
   end
 
   it "does not relocate in check mode and reports the update it would make" do
-    # main() books changed=True on the relocation but its check-mode update
-    # branch then recomputes it, so real answers the ordinary check-mode
-    # update - krikri used to exit with a "Would relocate" result.
+    # main() books changed=True on relocation, but its check-mode update
+    # branch recomputes it to the ordinary check-mode update.
     repo = tmp_path("git-fixture-relocate-check")
     build_fixture_repo(repo)
     dest = tmp_path("git-relocate-check-dest")
     sep = tmp_path("git-relocate-check-gitdir")
-    `rm -rf #{dest} #{sep}`
     PluginSpecHelper.run("git", {"repo" => repo, "dest" => dest})
 
     result = PluginSpecHelper.run("git", {
@@ -1354,7 +1247,6 @@ describe "git plugin 2595 result shapes" do
     repo = tmp_path("git-fixture-broken-pointer")
     build_fixture_repo(repo)
     dest = tmp_path("git-broken-pointer-dest")
-    `rm -rf #{dest}`
     Dir.mkdir_p(dest)
     File.write(File.join(dest, ".git"), "gitdir: #{dest}/gone\n")
 
@@ -1373,7 +1265,6 @@ describe "git plugin 2595 result shapes" do
     repo = tmp_path("git-fixture-archive-fail")
     build_fixture_repo(repo)
     dest = tmp_path("git-archive-fail-dest")
-    `rm -rf #{dest}`
 
     result = PluginSpecHelper.run("git", {
       "repo"    => repo,
@@ -1391,7 +1282,6 @@ describe "git plugin 2595 result shapes" do
     repo = tmp_path("git-fixture-archive-ext")
     build_fixture_repo(repo)
     dest = tmp_path("git-archive-ext-dest")
-    `rm -rf #{dest}`
 
     result = PluginSpecHelper.run("git", {"repo" => repo, "dest" => dest, "archive" => "#{dest}/repo.rar"})
 
@@ -1407,7 +1297,6 @@ describe "git plugin 2595 result shapes" do
     repo = tmp_path("git-fixture-verify-fields")
     build_fixture_repo(repo)
     dest = tmp_path("git-verify-fields-dest")
-    `rm -rf #{dest}`
 
     result = PluginSpecHelper.run("git", {"repo" => repo, "dest" => dest, "verify_commit" => "yes"})
 
@@ -1429,7 +1318,6 @@ describe "git plugin 2595 result shapes" do
     build_fixture_repo(repo)
     dest = tmp_path("git-reset-fail-dest")
     empty = tmp_path("git-reset-fail-empty")
-    `rm -rf #{dest} #{empty}`
     run!("git clone -q #{repo} #{dest}")
     run!("git -C #{dest} update-ref -d refs/remotes/origin/main")
     run!("git init -q -b main #{empty} && git clone -q --bare #{empty} #{empty}.git")
@@ -1448,7 +1336,6 @@ describe "git plugin 2595 result shapes" do
     repo = tmp_path("git-fixture-empty-before")
     build_fixture_repo(repo)
     dest = tmp_path("git-empty-before-dest")
-    `rm -rf #{dest}`
     run!("git init -q -b main #{dest}")
 
     result = PluginSpecHelper.run("git", {"repo" => repo, "dest" => dest, "update" => "no"})
@@ -1466,7 +1353,6 @@ describe "git plugin 2595 result shapes" do
     repo = "#{base}-we ird'name"
     File.rename(base, repo)
     dest = tmp_path("git-quote-dest")
-    `rm -rf #{dest}`
     Dir.mkdir_p(dest)
     File.write(File.join(dest, "keep"), "")
 
@@ -1480,7 +1366,6 @@ describe "git plugin 2595 result shapes" do
     repo = tmp_path("git-fixture-bare-exec-cmd")
     build_fixture_repo(repo)
     dest = tmp_path("git-bare-exec-cmd-dest")
-    `rm -rf #{dest}`
     Dir.mkdir_p(dest)
     File.write(File.join(dest, "keep"), "")
 
@@ -1496,7 +1381,6 @@ describe "git plugin 2595 result shapes" do
     repo = tmp_path("git-fixture-relative-repo")
     build_fixture_repo(repo)
     dest = tmp_path("git-relative-repo-dest")
-    `rm -rf #{dest}`
 
     result = PluginSpecHelper.run("git", {"repo" => "fixture/does-not-exist.git", "dest" => dest})
 
@@ -1504,15 +1388,14 @@ describe "git plugin 2595 result shapes" do
     result["msg"].as_s.must_include("fixture/does-not-exist.git")
   end
 
-  it "warns when the ssh client cannot do accept-new (and skips the option)" do
+  it "warns when the ssh client cannot do accept-new" do
     # ssh_supports_acceptnewhostkey() runs `ssh -o StrictHostKeyChecking=
-    # accept-new -V`; a client that rejects it only collects a warning, and
-    # the option is left out.
+    # accept-new -V`; a client that rejects it warns and the option is
+    # left out.
     repo = tmp_path("git-fixture-acceptnew-old")
     build_fixture_repo(repo)
     dest = tmp_path("git-acceptnew-old-dest")
     fake_bin = tmp_path("git-acceptnew-old-bin")
-    `rm -rf #{dest} #{fake_bin}`
     Dir.mkdir_p(fake_bin)
     File.write(File.join(fake_bin, "ssh"), "#!/bin/sh\nexit 1\n")
     File.chmod(File.join(fake_bin, "ssh"), 0o755)
@@ -1535,7 +1418,6 @@ describe "git plugin 2595 result shapes" do
     build_fixture_repo(repo)
     dest = tmp_path("git-acceptnew-nossh-dest")
     bin_dir = tmp_path("git-acceptnew-nossh-bin")
-    `rm -rf #{dest} #{bin_dir}`
     Dir.mkdir_p(bin_dir)
     File.symlink("/usr/bin/git", File.join(bin_dir, "git"))
 
@@ -1551,13 +1433,11 @@ describe "git plugin 2595 result shapes" do
   end
 
   it "expands environment variables in path options like AnsibleModule" do
-    # type=path is os.path.expanduser(os.path.expandvars(value)); krikri
-    # only expanded ~, so `dest: $HOME/x` cloned into a literal `$HOME`
-    # directory of the module's own cwd.
+    # type=path is os.path.expanduser(os.path.expandvars(value)), so $HOME
+    # in dest: must expand instead of staying literal.
     repo = tmp_path("git-fixture-pathvar")
     build_fixture_repo(repo)
     home = tmp_path("git-pathvar-home")
-    `rm -rf #{home}`
     Dir.mkdir_p(home)
 
     result = PluginSpecHelper.run("git", {"repo" => repo, "dest" => "$HOME/fromenv"},
@@ -1573,7 +1453,6 @@ describe "git plugin 2595 result shapes" do
     repo = tmp_path("git-fixture-umask-order")
     build_fixture_repo(repo)
     dest = tmp_path("git-umask-order-dest")
-    `rm -rf #{dest}`
 
     result = PluginSpecHelper.run("git", {"repo" => repo, "dest" => dest, "umask" => "zz"},
       {} of String => String, "localhost", env: {"PATH" => "/nonexistent-git-path"})
@@ -1583,10 +1462,9 @@ describe "git plugin 2595 result shapes" do
   end
 end
 
-private def env_json_with_path(extra_path : String?, extra : Hash(String, String) = {} of String => String) : String
-  env = {} of String => String
-  extra.each { |k, v| env[k] = v }
-  env["PATH"] = extra_path ? "#{extra_path}:#{ENV["PATH"]?}" : (ENV["PATH"]? || "/usr/bin:/bin")
+private def env_json_with_path(extra_path : String, extra : Hash(String, String) = {} of String => String) : String
+  env = extra.dup
+  env["PATH"] = "#{extra_path}:#{ENV["PATH"]?}"
   env.to_json
 end
 
@@ -1992,8 +1870,9 @@ describe "git plugin full byte parity" do
     result = PluginSpecHelper.run("git", {"repo" => repo, "dest" => dest, "executable" => shim})
 
     falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
-    File.read(log).includes?("-C ").must_equal(false)
-    File.read(log).must_include("clone --origin origin file://#{repo} #{dest}")
+    logged = File.read(log)
+    logged.includes?("-C ").must_equal(false)
+    logged.must_include("clone --origin origin file://#{repo} #{dest}")
   end
 
   it "rewrites the remote URL during a check-mode --diff fetch like real fetch()" do
