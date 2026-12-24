@@ -97,6 +97,24 @@ module Krikri
     REGEX_ENV_LOOKUP_ORIGIN = /\Alookup\s*\(\s*['"]env['"]\s*,\s*'([^']*)'\s*\)\z|\Alookup\s*\(\s*['"]env['"]\s*,\s*"([^"]*)"\s*\)\z/
 
     # Process-wide compiled regex cache for dynamic `is match(...)` / `is search(...)` patterns.
+    #
+    # No Mutex, by evidence: krikri runs on one OS thread. build.sh and
+    # shard.yml pass no -Dpreview_mt (CRYSTAL_EXTRA_FLAGS defaults to the
+    # PCRE2/libyaml/iconv flags); nothing under src/, plugins/ or test/
+    # starts a Thread; and the test runner pins CRYSTAL_WORKERS=1
+    # (scripts/minitest.sh, .github/workflows/ci.yml), which is the only thing that
+    # would give lib/minitest's default-context resize more than one thread.
+    # On one thread a fiber switches only at IO, channel, mutex, sleep or an
+    # explicit yield. The lookup and the store below have none of those
+    # between them (Regex.new is pure computation), so the check-then-set
+    # cannot interleave. If preview_mt or more workers are ever enabled,
+    # this needs a Mutex: a Hash mutated from two threads is not safe.
+    #
+    # Bounded, because the pattern is data: `is match(item.regex)` in a loop
+    # presents a new key per distinct value. When the cache is full it is
+    # emptied (the policy krikri-jinja's template cache uses), so it never
+    # holds more than REGEX_CACHE_LIMIT compiled regexes.
+    REGEX_CACHE_LIMIT = 512
     @@compiled_regex_cache = Hash(String, Regex).new
 
     def self.cached_regex(pattern : String, anchored : Bool, options : Regex::Options = Regex::Options::None) : Regex
@@ -107,7 +125,21 @@ module Krikri
       # Ignorecase/multiline are part of the compiled artifact, so a
       # flagged search must not reuse the bare pattern's regex.
       key = options.value == 0 ? source : "#{options.value}:#{source}"
-      @@compiled_regex_cache[key] ||= Regex.new(source, options)
+      if (cached = @@compiled_regex_cache[key]?)
+        return cached
+      end
+      # Compile BEFORE storing: a pattern that fails to compile raises here
+      # and caches nothing, so the next call with the same pattern compiles
+      # again and raises the same error.
+      regex = Regex.new(source, options)
+      @@compiled_regex_cache.clear if @@compiled_regex_cache.size >= REGEX_CACHE_LIMIT
+      @@compiled_regex_cache[key] = regex
+      regex
+    end
+
+    # Test-only: how many compiled patterns the cache holds right now.
+    def self.compiled_regex_cache_size_for_test : Int32
+      @@compiled_regex_cache.size
     end
 
     # Translate a Crystal/PCRE2 pattern-compile failure into the Python
@@ -1185,13 +1217,41 @@ module Krikri
       end
     end
 
-    # KrikriJinja.render with the engine's filter/test argument-validation
-    # TypeError mapped to ansible's plugin-failure exception (see
-    # EnginePluginArgumentError); *source* is the expression text the
-    # template wraps, so alias names (default vs d) resolve correctly.
-    private def self.render_engine_template(template : String, converted_vars : Hash(String, KrikriJinja::AnyValue),
-                                            vars : Hash(String, JSON::Any), source : String) : String
-      KrikriJinja.render(template, converted_vars, host_context: JinjaHostContext.new(vars))
+    # Supplies a condition's vars scope to krikri-jinja one name at a time.
+    # Each name is converted with KrikriJinja.from_json_any on its first
+    # read in this render and memoized for the rest of it, so a condition
+    # pays for the variables it reads rather than for a converted copy of
+    # every variable in scope (see the three render_engine_template call
+    # sites). The conversion itself is the same one the old eager copy
+    # made: no re-templating of a value's own `{{ }}` text and no fact
+    # deprecations (JinjaVarResolver does both, which would change
+    # results here). The memo keeps object identity stable within one
+    # render, as the single eager copy did.
+    private class RawVarsResolver < KrikriJinja::VariableResolver
+      def initialize(@vars : Hash(String, JSON::Any))
+        @memo = {} of String => KrikriJinja::AnyValue
+      end
+
+      def resolve(name : String) : KrikriJinja::AnyValue?
+        if (memo = @memo[name]?)
+          return memo
+        end
+        raw = @vars[name]?
+        return nil unless raw
+        @memo[name] = KrikriJinja.from_json_any(raw)
+      end
+    end
+
+    # Renders *template* through the krikri-jinja default engine with the
+    # vars scope supplied lazily (RawVarsResolver), mirroring what
+    # KrikriJinja.render did with an eagerly converted hash. The
+    # filter/test argument-validation TypeError is mapped to ansible's
+    # plugin-failure exception (see EnginePluginArgumentError); *source* is
+    # the expression text the template wraps, so alias names (default vs d)
+    # resolve correctly.
+    private def self.render_engine_template(template : String, vars : Hash(String, JSON::Any), source : String) : String
+      engine = KrikriJinja.default_engine.with_host_context(JinjaHostContext.new(vars))
+      engine.render_parsed(engine.parsed_template(template), resolver: RawVarsResolver.new(vars))
     rescue e : KrikriJinja::TemplateError
       if wrapped = Krikri::EnginePluginArgumentError.from_template_error(e, source)
         raise wrapped
@@ -1414,9 +1474,8 @@ module Krikri
               strict_conditional_value_type(VariableSubstitutor::JinjaRenderer.new(vars, true), condition, vars, raise_undefined)
             end
             if !condition.includes?("|") && !condition.match(/\bis\s+/)
-              converted_vars = vars.transform_values { |value| KrikriJinja.from_json_any(value) }
               rendered = render_engine_template("{{ 'True' if (#{condition}) else 'False' }}",
-                converted_vars, vars, condition)
+                vars, condition)
               return rendered.strip == "True"
             end
             rendered = VariableSubstitutor::JinjaRenderer.new(vars, true).render("{{ 'True' if (#{condition}) else 'False' }}")
@@ -2120,8 +2179,7 @@ module Krikri
       # tests that are not part of the new engine's built-in test library.
       if (match = condition.match(/\bis\s+(?:not\s+)?(\w+)/)) &&
          KrikriJinja::BUILTIN_TESTS.has_key?(match[1])
-        converted_vars = vars.transform_values { |value| KrikriJinja.from_json_any(value) }
-        rendered = render_engine_template("{{ (#{condition}) }}", converted_vars, vars, condition)
+        rendered = render_engine_template("{{ (#{condition}) }}", vars, condition)
         return rendered.strip == "True"
       end
       if condition.match(REGEX_GENERIC_IS_TEST)
@@ -2867,9 +2925,8 @@ module Krikri
       expression = "#{left_expr} #{operator} #{right_expr}"
       if !expression.includes?("|") && !expression.includes?("hostvars") &&
          !expression.includes?("lookup(") && !expression.includes?("query(") && !expression.match(/\bis\s+/)
-        converted_vars = vars.transform_values { |value| KrikriJinja.from_json_any(value) }
         rendered = render_engine_template("{{ 'True' if (#{expression}) else 'False' }}",
-          converted_vars, vars, expression)
+          vars, expression)
         return rendered.strip == "True"
       end
       rendered = VariableSubstitutor::JinjaRenderer.new(vars, true)
@@ -4755,19 +4812,28 @@ module Krikri
     # set it on the real-Ansible side since round 20, so honouring it
     # here keeps both engines comparable under the same environment.
     @@broken_conditionals_warned = false
+    # Where the one-time warning goes. STDERR in production; a test swaps in
+    # a buffer to count how many times it prints.
+    class_property broken_conditionals_warning_io : IO = STDERR
     # Parsed once per process: this predicate runs on hot conditional
     # paths (every strict check), and ENV cannot change mid-process in
     # the engine. Tests that flip the variable must also reset this
     # cache (see ConditionalEvaluator.reset_broken_conditionals_cache_for_test).
     @@broken_conditionals_cached : Bool? = nil
 
+    # Race-free for the reason the regex cache is (see cached_regex): one OS
+    # thread, and no fiber switch between the `warned` test and its set. So
+    # the warning prints exactly once per process, and the flag is already
+    # set if the write below yields, so a fiber that interleaves there cannot
+    # print a second copy. Two fibers that both miss the parsed cache
+    # compute the same boolean from ENV, so the cache write is harmless too.
     def self.allow_broken_conditionals? : Bool
       @@broken_conditionals_cached ||= begin
         value = ENV["ANSIBLE_ALLOW_BROKEN_CONDITIONALS"]?
         enabled = !value.nil? && ["true", "yes", "1", "on"].includes?(value.strip.downcase)
         if enabled && !@@broken_conditionals_warned
           @@broken_conditionals_warned = true
-          STDERR.puts "[WARNING]: ANSIBLE_ALLOW_BROKEN_CONDITIONALS is set: conditional-evaluation errors are downgraded to warnings (non-boolean `when:` results pass through instead of failing the task)"
+          broken_conditionals_warning_io.puts "[WARNING]: ANSIBLE_ALLOW_BROKEN_CONDITIONALS is set: conditional-evaluation errors are downgraded to warnings (non-boolean `when:` results pass through instead of failing the task)"
         end
         enabled
       end
@@ -4776,6 +4842,12 @@ module Krikri
     # Test-only: drop the cached parse after flipping the env var.
     def self.reset_broken_conditionals_cache_for_test : Nil
       @@broken_conditionals_cached = nil
+    end
+
+    # Test-only: forget that the warning already printed, so a test can
+    # observe the first print again. Does not touch the parsed-value cache.
+    def self.reset_broken_conditionals_warning_for_test : Nil
+      @@broken_conditionals_warned = false
     end
 
     # Evaluate truthiness of a value. *python_truthiness* selects real
