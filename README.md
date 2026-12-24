@@ -33,11 +33,11 @@ equivalent) and `krikri-lint` (the `ansible-lint` equivalent).
 | By the numbers | |
 |---|---|
 | Compatibility target | ansible-core 2.21.6 (byte-for-byte console output) |
-| Real Galaxy roles tested on real hosts | 12,000+ ([status per role](ROLES_TESTED.md)) |
+| Real Galaxy roles tested on real hosts | 9,000+ ([status per role](ROLES_TESTED.md)) |
 | Open gaps | [GitHub issues](https://github.com/weirdbricks/krikri/issues) |
 | Deliberate scope cuts | [KNOWN_MISSING.md](KNOWN_MISSING.md) |
-| Third-party collection modules natively ported | 92 |
-| Automated tests | 10,800+ passing |
+| Third-party collection modules natively ported | 99 |
+| Automated tests | 15,500+ passing |
 | Cold run vs. `ansible-playbook` | 2.36x faster |
 | Warm run vs. `ansible-playbook` | 7.17x faster |
 | Fastest of the three benchmarked engines | 57 of 61 roles (93%) |
