@@ -275,6 +275,69 @@ describe "community.general.xml plugin" do
     end
   end
 
+  # Issue #3522: real insert_target_children reads getparent() of the loc
+  # match (insertafter: last, insertbefore: first) and of the first match,
+  # and getparent() is None for the document root, so those lookups raise
+  # and the task fails before any write.
+  describe "insertafter/insertbefore on a match without a parent element" do
+    it "fails insertafter when the xpath matches only the root element" do
+      result = run_xml(JSON.parse(%({"xmlstring": "<root><a/></root>", "xpath": "/root", "add_children": ["new"], "insertafter": true})))
+      result["failed"].must_equal(true)
+      result["changed"].must_equal(false)
+      result["msg"].as_s.must_equal("Task failed: Module failed: 'NoneType' object has no attribute 'index'")
+    end
+
+    it "fails insertbefore when the xpath matches only the root element" do
+      result = run_xml(JSON.parse(%({"xmlstring": "<root><a/></root>", "xpath": "/root", "add_children": ["new"], "insertbefore": true})))
+      result["failed"].must_equal(true)
+      result["changed"].must_equal(false)
+      result["msg"].as_s.must_equal("Task failed: Module failed: 'NoneType' object has no attribute 'index'")
+    end
+
+    it "fails insertafter when the last match is nested and the root is also a match" do
+      result = run_xml(JSON.parse(%({"xmlstring": "<a><b/><a/></a>", "xpath": "//a", "add_children": ["new"], "insertafter": true})))
+      result["failed"].must_equal(true)
+      result["changed"].must_equal(false)
+      result["msg"].as_s.must_equal("Task failed: Module failed: 'NoneType' object has no attribute 'insert'")
+    end
+
+    it "fails insertbefore when the first match is the root and the xpath also matches a nested element" do
+      result = run_xml(JSON.parse(%({"xmlstring": "<a><b/><a/></a>", "xpath": "//a", "add_children": ["new"], "insertbefore": true})))
+      result["failed"].must_equal(true)
+      result["changed"].must_equal(false)
+      result["msg"].as_s.must_equal("Task failed: Module failed: 'NoneType' object has no attribute 'index'")
+    end
+
+    it "fails in check mode too, since real runs the insert on the in-memory tree" do
+      result = run_xml(JSON.parse(%({"xmlstring": "<root><a/></root>", "xpath": "/root", "add_children": ["new"], "insertafter": true, "_ansible_check_mode": true})))
+      result["failed"].must_equal(true)
+      result["msg"].as_s.must_equal("Task failed: Module failed: 'NoneType' object has no attribute 'index'")
+    end
+
+    it "leaves the file and its backup untouched when the root insert fails" do
+      path = File.tempname("xmlspec", ".xml")
+      original = %(<root><a/></root>\n)
+      File.write(path, original)
+      result = run_xml(JSON.parse(%({"path": "#{path}", "xpath": "/root", "add_children": ["new"], "insertafter": true, "backup": true})))
+      result["failed"].must_equal(true)
+      result["msg"].as_s.must_equal("Task failed: Module failed: 'NoneType' object has no attribute 'index'")
+      File.read(path).must_equal(original)
+      Dir.glob("#{path}*").must_equal([path])
+      File.delete(path)
+    end
+
+    it "still inserts after the last match when both matches sit under parents" do
+      result = run_xml(JSON.parse(%({"xmlstring": "<root><p><b/></p><p><b/></p></root>", "xpath": "//b", "add_children": ["new"], "insertafter": true})))
+      result["changed"].must_equal(true)
+      result["xmlstring"].as_s.must_include("<p><b/><new/></p><p><b/></p>")
+    end
+
+    it "does nothing for an empty add_children list on the root match" do
+      result = run_xml(JSON.parse(%({"xmlstring": "<root><a/></root>", "xpath": "/root", "add_children": [], "insertafter": true})))
+      result["changed"].must_equal(false)
+    end
+  end
+
   describe "read-only operations" do
     it "count returns matches without changed" do
       path = File.tempname("xmlspec", ".xml")

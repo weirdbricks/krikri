@@ -1,0 +1,116 @@
+---
+# Issue #3522: insert_target_children reads getparent() of the loc match
+# (insertafter: last match, insertbefore: first match) and of the first
+# match. getparent() is None for the document root, so a root match makes
+# real's `.index()` (or `.insert()` on the first match) raise, and the task
+# fails before any write. krikri used to return silently there (ok, no
+# change). These tasks pin the real failure text, the untouched file and
+# backup, check mode, the nested-match variants, and the no-match and
+# empty-list cases that must stay quiet.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: insertafter on the root element
+      community.general.xml:
+        xmlstring: '<root><a/></root>'
+        xpath: /root
+        add_children:
+          - new
+        insertafter: true
+      register: after_root
+      ignore_errors: true
+
+    - name: insertbefore on the root element
+      community.general.xml:
+        xmlstring: '<root><a/></root>'
+        xpath: /root
+        add_children:
+          - new
+        insertbefore: true
+      register: before_root
+      ignore_errors: true
+
+    - name: insertafter on the root element in check mode
+      community.general.xml:
+        xmlstring: '<root><a/></root>'
+        xpath: /root
+        add_children:
+          - new
+        insertafter: true
+      check_mode: true
+      register: after_root_check
+      ignore_errors: true
+
+    - name: insertafter on the root of a file with backup
+      community.general.xml:
+        path: "{{ playbook_dir }}/target.xml"
+        xpath: /root
+        add_children:
+          - new
+        insertafter: true
+        backup: true
+      register: after_root_file
+      ignore_errors: true
+
+    - name: read the file back after the failed insert
+      ansible.builtin.slurp:
+        src: "{{ playbook_dir }}/target.xml"
+      register: target_after
+
+    - name: look for a backup file after the failed insert
+      ansible.builtin.find:
+        paths: "{{ playbook_dir }}"
+        patterns: "target.xml*"
+      register: found_after
+
+    - name: insertafter last match is nested (first match is the root)
+      community.general.xml:
+        xmlstring: '<a><b/><a/></a>'
+        xpath: //a
+        add_children:
+          - new
+        insertafter: true
+      register: after_nested
+      ignore_errors: true
+
+    - name: insertbefore first match is the root
+      community.general.xml:
+        xmlstring: '<a><b/><a/></a>'
+        xpath: //a
+        add_children:
+          - new
+        insertbefore: true
+      register: before_nested
+      ignore_errors: true
+
+    - name: insertafter with an xpath that matches nothing
+      community.general.xml:
+        xmlstring: '<root><a/></root>'
+        xpath: /nope
+        add_children:
+          - new
+        insertafter: true
+      register: after_none
+
+    - name: insertafter with an empty children list on the root
+      community.general.xml:
+        xmlstring: '<root><a/></root>'
+        xpath: /root
+        add_children: []
+        insertafter: true
+      register: after_empty
+
+    - name: show results
+      ansible.builtin.debug:
+        msg:
+          - "after_root: {{ after_root.msg | default('ok') }}"
+          - "before_root: {{ before_root.msg | default('ok') }}"
+          - "after_root_check: {{ after_root_check.msg | default('ok') }}"
+          - "after_root_file: {{ after_root_file.msg | default('ok') }}"
+          - "target: {{ target_after.content | b64decode }}"
+          - "backups: {{ found_after.matched }}"
+          - "after_nested: {{ after_nested.msg | default('ok') }}"
+          - "before_nested: {{ before_nested.msg | default('ok') }}"
+          - "after_none: {{ after_none.changed }}"
+          - "after_empty: {{ after_empty.changed }}"

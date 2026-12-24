@@ -818,17 +818,32 @@ module Krikri
     # ELEMENT children only and lands between the neighbours' tail texts
     # (live-verified vs 2.21.6: inserting after a tailed last child puts
     # the new node after its tail).
+    #
+    # The two lookups fail like the Python does (live-verified vs 2.21.6):
+    # `insert_target[loc].getparent().index(...)` raises when the loc
+    # match is the document root (its getparent() is None), and the
+    # `parent.insert(...)` loop raises when the FIRST match is the root
+    # while the loc match is a nested element - `//a` over `<a><b/><a/></a>`
+    # with insertafter. Both fail the task as a module crash, before any
+    # write, so the file and its backup are untouched.
     private def insert_target_children(doc : KXML::Document, xp : String?, new_kids : Array(KXML::Node),
                                        insertbefore : Bool) : Nil
       matches = match_nodes(doc, xp).compact_map(&.as?(KXML::Element))
       return if matches.empty?
       loc = insertbefore ? matches.first : matches.last
       loc_parent = loc.parent_node
-      return unless loc_parent.is_a?(KXML::Element)
-      parent = matches.first.parent_node
-      return unless parent.is_a?(KXML::Element)
+      unless loc_parent.is_a?(KXML::Element)
+        crash_result("'NoneType' object has no attribute 'index'")
+        return
+      end
       index_in_parent = element_index(loc_parent, loc)
       index_in_parent += 1 unless insertbefore
+      parent = matches.first.parent_node
+      unless parent.is_a?(KXML::Element)
+        # the insert loop only runs for a non-empty children list
+        crash_result("'NoneType' object has no attribute 'insert'") unless new_kids.empty?
+        return
+      end
       new_kids.each do |kid|
         insert_at_element_index(parent, index_in_parent, kid)
         index_in_parent += 1
