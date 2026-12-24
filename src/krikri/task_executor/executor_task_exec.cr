@@ -30,18 +30,9 @@ module Krikri
       "#{host.name}\u0000#{@hv_generation}"
     end
 
-    # Multi-host counterpart to execute_include_tasks (the no-loop case
-    # only - see task_has_loop?): resolves when:/the included file's path
-    # PER HOST first (cheap - local template substitution, no remote
-    # I/O), groups hosts that end up resolving the SAME file together,
-    # then runs each group's included tasks via run_task_batch instead of
-    # execute_include_tasks's single-host run_task_list. Real-world
-    # include_tasks: almost always resolves identically for every host in
-    # a homogeneous play (e.g. `include_tasks: setup-{{ ansible_os_family
-    # }}.yml` across an all-Debian inventory - exactly what geerlingguy.
-    # containerd/geerlingguy.kubernetes do), so this virtually always
-    # collapses to one group holding every host - the case that actually
-    # mattered for the ~1.8x cold-run slowdown this was written to fix.
+    # Loads and merges this host's vars_files into one hash (later files
+    # win), for the vars-context builders in executor_vars_context.cr.
+    # Cached per (host, hostvars generation) - see vars_files_cache_key.
     private def load_vars_files(host : Host) : Hash(String, JSON::Any)
       # Keyed on the hostvars generation, not just the host: this runs
       # for "Gathering Facts" too, BEFORE any fact exists, and a path
@@ -173,15 +164,6 @@ module Krikri
       nil
     end
 
-    # include_vars: reads a YAML file from the CONTROLLER and merges it
-    # into this host's variable context - nothing runs on the target, so
-    # it is a pseudo-module here rather than a plugin binary (same shape
-    # as meta:).
-    #
-    # With `name:`, the whole file is loaded as a single dict under that
-    # name (`os_vars`), which is how roles stage OS-specific values before
-    # applying them selectively; without it the file's keys are merged
-    # individually.
     # Carries the LEAF path (spec option name excluded) of the provided
     # argument whose own template failed, so the reported Origin can name the
     # exact nested default holding the undefined name.
@@ -211,8 +193,7 @@ module Krikri
     # args)`). Templating only the top level let an option that is a dict
     # ship its nested templates through validation untouched, so a role
     # default naming an undefined variable one level down passed validation
-    # here and only failed two tasks later (Rheinwerk.update_sshd_config's
-    # `_sshd_krl.s3_key: "cd.{{ CD_ENV.iaas.account }}..."`, issue #2202).
+    # here (issue #2202).
     private def render_spec_arg_value(substitutor : VarSubstitutor, value : JSON::Any, leaf : Array(String) = [] of String) : JSON::Any
       case raw = value.raw
       when String
@@ -242,8 +223,7 @@ module Krikri
 
     # One role spec option's whole subtree rendered the way real templates
     # the synthesized validate_argument_spec task's args during
-    # post_validate (dborisov.zookeeper's distro-file/URL defaults and its
-    # nested `zookeeper_java_env` dict, issue #2510): a `default:` leaf
+    # post_validate (issue #2510): a `default:` leaf
     # renders with the option's own `default:` value token registered as the
     # templating site so a fact read inside it deprecates at that
     # declaration (issue #1435), every other leaf like any nested stored
@@ -296,7 +276,7 @@ module Krikri
       begin
         unless when_passes?(task, vars_context, host)
           # A when:-false task still sets its register: (to the skipped
-          # shape, like every other task - live-verified vs 2.19.11), so a
+          # shape, like every other task), so a
           # later `when: <reg> is not skipped` sees the var, not an
           # undefined-name error.
           register_skip_result(task, host)
@@ -616,9 +596,8 @@ module Krikri
       ResultDisplay.update_stats(@results[host.name], result, ignore_errors)
       book_failure_halt(host) if !errors.empty? && !ignore_errors
       # A register: on a user-written validate_argument_spec task still gets
-      # set like any other task's - issue #1081's next-task
-      # `when: kpg_task_0 is not skipped` reads the var a bare ok just
-      # produced, and krikri used to leave it undefined there. The passing
+      # set like any other task's - a later task's `when:` reads the var
+      # a bare ok just produced (issue #1081). The passing
       # registered shape keeps the action's full result - the msg real
       # registers ("The arg spec validation passed") and validate_args_context
       # included, live-verified vs 2.19.11's registered debug-var shape - even
@@ -895,7 +874,7 @@ module Krikri
       nil
     end
 
-    # The failing argument's key line inside the dict (used to bound the
+    # The failing argument's key line inside the dict (bounds the
     # value-token search to that argument's own block).
     private def inline_failing_key_position(lines : Array(String), module_key_idx : Int32, arg_name : String, failed_key : String?) : Int32?
       return nil unless failed_key
@@ -1435,18 +1414,17 @@ module Krikri
       end
     end
 
-    # Resolve with_fileglob patterns (if any) against the control host's
-    # filesystem, after substituting any {{ vars }} in the pattern.
+    # A fresh ExpressionEvaluator over *vars_context* (used by the loop
+    # resolvers in executor_loops.cr; with_fileglob resolution itself is
+    # resolve_fileglob, also there).
     private def expression_evaluator_for(vars_context : Hash(String, JSON::Any)) : VariableSubstitutor::ExpressionEvaluator
       VariableSubstitutor::ExpressionEvaluator.new(vars_context)
     end
 
     # Python's own type name for a resolved loop-source value, matching
     # Ansible's own error wording exactly ("not 'NoneType'", "not
-    # 'str'"). Only 'NoneType' and 'str' were live-verified (round174
-    # matrix scenarios 11a/11c); 'int'/'float'/'bool'/'dict' are inferred
-    # from the same CPython type()/__name__ convention, not independently
-    # verified against a ansible-playbook run.
+    # 'str'"). 'int'/'float'/'bool'/'dict' follow the same CPython
+    # type()/__name__ convention.
     private def python_type_name(value : JSON::Any) : String
       case value.raw
       when Nil     then "NoneType"
@@ -1484,10 +1462,8 @@ module Krikri
       parsed.as_a?
     end
 
-    # with_subelements(list, key): resolve the *list* template (usually a
-    # registered `{{ var.results }}`) to a list of dicts, then yield
-    # [parent_dict, subelement] pairs for each element of each dict's `key`
-    # sub-list. Returns nil when the task has no with_subelements source.
+    # Registers a when:-false skipped result under the task's register:
+    # name (see the false_condition/deprecations notes inside).
     private def register_skip_result(task : Task, host : Host, false_condition_override : String? = nil, deprecations : Array(JSON::Any) = [] of JSON::Any) : Nil
       register_name = task.register
       return if register_name.nil? || register_name.empty?
@@ -1525,11 +1501,9 @@ module Krikri
       register_result(host, register_name, JSON::Any.new(skipped_result))
     end
 
-    # Reports a when:-skipped batch member: the print and skipped counter
-    # were deferred by execute_batch_group (defer_display/defer_stats) so
-    # the group's skips don't all appear during batch-build; this emits
-    # them here, as execute_task consumes each member in task order. Mirrors
-    # what when_passes? does for the solo path.
+    # Plans TaskBatcher groups for one flat task list on first sight and
+    # memoizes them in @task_group (see executor.cr); lists already
+    # planned are skipped, so replanning per visit costs nothing.
     private def ensure_grouped(tasks : Array(Task)) : Nil
       return unless @batching_enabled
 
@@ -1543,15 +1517,9 @@ module Krikri
       end
     end
 
-    # Entry point called from execute_task for the plain (non-looped,
-    # non-until:, non-async:) execution path. Returns {false, nil} if
-    # batching doesn't apply to this task/host at all (not part of a
-    # group, a delegate_to: divergence, or a local connection) - the
-    # caller falls through to the normal execute_task_once path in that
-    # case, completely unaffected. Returns {true, result} if it does -
-    # result is nil only when this specific task's own when: was false
-    # (already fully handled: printed, counted, cached), exactly matching
-    # what execute_task_once returns for a skipped task.
+    # group_by:'s controller-side implementation: creates/updates the
+    # inventory group named by the `key:` template and returns its
+    # result JSON (a failed result, not a raise, when `key:` is absent).
     private def execute_group_by(params : Hash(String, String), host : Host) : JSON::Any
       key = params["key"]?
       if key.nil?
@@ -1719,7 +1687,7 @@ module Krikri
     # ansible.cfg's [defaults] force_valid_group_names / the
     # ANSIBLE_TRANSFORM_INVALID_GROUP_CHARS override; documented values
     # are always|never|ignore|silently, default `never`.
-    private def transform_invalid_group_chars : String
+    private def invalid_group_chars_mode : String
       raw = ENV["ANSIBLE_TRANSFORM_INVALID_GROUP_CHARS"]? ||
             Krikri::AnsibleConfig.get("defaults", "force_valid_group_names") ||
             "never"
@@ -1734,7 +1702,7 @@ module Krikri
     private def safe_group_name(name : String) : String
       return name unless GROUP_NAME_INVALID_CHARS.matches?(name)
 
-      case transform_invalid_group_chars
+      case invalid_group_chars_mode
       when "always"
         ResultDisplay.emit_display_warning(GROUP_NAME_REPLACED_WARNING)
         name.gsub(GROUP_NAME_INVALID_CHARS, "_")
@@ -1761,11 +1729,19 @@ module Krikri
       end
     end
 
-    # set_stats: - same "no uploaded plugin binary" category as
-    # group_by:/reboot: above. Writes into CustomStats (a process-wide
-    # accumulator, not scoped to this TaskExecutor instance -
-    # Ansible's own custom-stats block covers the WHOLE run, and
-    # krikri-playbook.cr constructs a fresh TaskExecutor per play).
+    # reboot:'s controller-side implementation (no uploaded plugin
+    # binary): drives the reboot/wait cycle over the connection and
+    # returns its result JSON.
+    # reboot:'s defaults: Ansible's DEFAULT_REBOOT_TIMEOUT (600s) and
+    # ssh's own connect timeout (10s) when `connect_timeout:` is unset.
+    REBOOT_TIMEOUT_DEFAULT        = 600
+    SSH_CONNECT_TIMEOUT_DEFAULT   = 10
+    # Exit status of a probe SIGKILLed by the exec timeout (128 + SIGKILL).
+    SSH_KILLED_EXIT_CODE          = 137
+    # ssh's connection-failure exit status (distinct from a remote
+    # command's own non-zero status).
+    SSH_CONNECTION_FAILURE_CODE   = 255
+
     private def execute_reboot(params : Hash(String, String), exec_host : Host, vars_context : Hash(String, JSON::Any),
                                check_mode : Bool = @check_mode, task : Task? = nil, substitutor : VarSubstitutor? = nil,
                                origin_host : Host? = nil, context_first : Bool = false) : JSON::Any
@@ -1797,10 +1773,8 @@ module Krikri
       # Ansible's reboot module always returns an "elapsed" field (integer
       # seconds since the reboot command was issued) in its result, including in
       # check mode where it returns {'changed': True, 'elapsed': 0,
-      # 'rebooted': True} - round900541 derjd.reboot: the role's reboot:
-      # handler registers its result as rv and a follow-up debug: task reads
-      # rv.elapsed, which crashed this engine with "object of type 'dict' has
-      # no attribute 'elapsed'" where Ansible succeeded. The check-mode
+      # 'rebooted': True}, so a registered result always carries
+      # `elapsed`. The check-mode
       # dict carries NO msg key (2.21.6 action plugin run(): the bare
       # {'changed': True, 'elapsed': 0, 'rebooted': True}), so this engine's
       # old invented "Would have rebooted" msg diverged on every
@@ -1827,12 +1801,12 @@ module Krikri
       # mode returns before that validation; they are never a value
       # source, so do not read them here (live-verified vs 2.21.6, issue
       # #2556).
-      reboot_timeout = int_param.call("reboot_timeout") || 600
+      reboot_timeout = int_param.call("reboot_timeout") || REBOOT_TIMEOUT_DEFAULT
       # Real's DEFAULT_CONNECT_TIMEOUT is None: the connection plugin's
       # own timeout (ssh's 10s) applies unless connect_timeout overrides
       # it for the wait probes (action plugin check_boot_time). This
       # engine's old hard-coded 5 pre-empted that (issue #2556).
-      connect_timeout = int_param.call("connect_timeout") || 10
+      connect_timeout = int_param.call("connect_timeout") || SSH_CONNECT_TIMEOUT_DEFAULT
       # Real's _check_delay clamps negatives to 0; its
       # DEFAULT_PRE_REBOOT_DELAY is 0, not this engine's old 2.
       delay_param = ->(key : String) : Int32 do
@@ -1907,7 +1881,7 @@ module Krikri
       # where ansible-playbook reboots for ~65s and only then reports).
       boot_time_before = run_remote.call(boot_time_command, connect_timeout)
       if boot_time_before.nil? || boot_time_before[:exit_code] != 0
-        rc = boot_time_before ? boot_time_before[:exit_code] : 255
+        rc = boot_time_before ? boot_time_before[:exit_code] : SSH_CONNECTION_FAILURE_CODE
         stdout = boot_time_before ? boot_time_before[:stdout] : ""
         stderr = boot_time_before ? boot_time_before[:stderr] : ""
         action_name = task.try(&.action_name) || "ansible.builtin.reboot"
@@ -1948,7 +1922,7 @@ module Krikri
       # real's keys.
       reboot_started_at = Time.instant
       reboot_start_stamp = Time.utc.to_s("%Y-%m-%dT%H:%M:%S.%6N+00:00")
-      if issue_result && issue_result[:exit_code] != 0 && issue_result[:exit_code] != 255
+      if issue_result && issue_result[:exit_code] != 0 && issue_result[:exit_code] != SSH_CONNECTION_FAILURE_CODE
         return JSON.parse({
           "changed"  => false,
           "elapsed"  => (Time.instant - reboot_started_at).total_seconds.to_i,
@@ -2083,7 +2057,7 @@ module Krikri
       r = last_result
       # Only a probe SIGKILLed by the exec timeout (137) is a hung connection;
       # a slow probe that finished with its own status is a live host.
-      killed = timed_out && !r.nil? && r[:exit_code] == 137
+      killed = timed_out && !r.nil? && r[:exit_code] == SSH_KILLED_EXIT_CODE
       return nil unless r.nil? || killed || SSHManager.connection_level_failure?(r[:exit_code], r[:stderr], r[:stdout])
       connect_timeout_error = "ssh: connect to host #{host} port #{port || 22}: Connection timed out"
       # A killed probe's stderr is whatever ssh printed before the kill
@@ -2365,8 +2339,7 @@ module Krikri
         # conditional (task_executor.py's run(): _get_loop_items, then
         # _run_loop/_execute), so a top-level fact read reached from a loop
         # value prints its block ahead of the inherited block when:'s - the
-        # order geerlingguy.repo-dotdeb's `with_items: "{{ dotdeb_sources }}"`
-        # under `when: ansible_distribution_version | int < 9` shows. An
+        # order. An
         # EMPTY loop never evaluates the conditional at all, so it
         # prints none of it (issue #2243, live-verified vs 2.21.6). A
         # looped child emits it from inside its own loop resolution.
@@ -2420,8 +2393,7 @@ module Krikri
         # A skipped meta: task (e.g. a named meta: flush_handlers inside
         # a when:-false block) prints its "skipping:" line but is NOT
         # counted in the PLAY RECAP - ansible-core ignores meta
-        # tasks in stats entirely (0x0i.systemd: krikri skipped=9 vs
-        # ansible skipped=8, the extra one being exactly this shape).
+        # tasks in stats entirely.
         unless nested_task.module_name == "_meta"
           @results[host.name]["skipped"] += 1
           register_skip_result(nested_task, host) unless aggregate_registered
@@ -2842,11 +2814,6 @@ module Krikri
       end
     end
 
-    # Runs a block: task - the nested block_tasks, then rescue_tasks if the
-    # block failed (recovering it if rescue succeeds), then always_tasks
-    # unconditionally, re-applying the halt afterward if the block ultimately
-    # failed (unrescued, or rescue itself failed, or always: introduced a new
-    # failure) unless the block itself has ignore_errors:.
     # Loop-item safety by VALUE, not by name (see UnsafeValues' own
     # comment): when the task's own loop SOURCE is a DIRECT reference to an
     # execution-resolved (unsafe) root, the values the loop yields are
@@ -2861,10 +2828,7 @@ module Krikri
     # itself. Taint lives on the data, never on the `item` name: a name
     # taint cannot distinguish the values a hostile result produced from
     # the author-written template text that PRODUCED an item, and
-    # suppressing the first render of author text is what left
-    # geerlingguy.php's `with_items: ["{{ php_conf_paths | flatten }}",
-    # "{{ php_extension_conf_paths | flatten }}"]` items verbatim
-    # unrendered - no directories created at all.
+    # suppressing the first render of author text is wrong.
     #
     # "Direct reference" is deliberately narrow AND whole-source only: the
     # source must be template-expression ONLY (a single `{{ ... }}` span
@@ -2980,14 +2944,9 @@ module Krikri
         # input is a single expression, only falling back to string
         # concatenation for partial/mixed text. The general `substitute`
         # path below always stringifies (it has to - the general case
-        # can mix literal text with an expression), which previously
-        # silently turned every such role default into a string:
-        # geerlingguy.php's own `pool_pm_max_requests: "{{
-        # php_fpm_pm_max_requests }}"` (php_fpm_pm_max_requests: 0, a
-        # real int meant to disable the request-count limit) rendered as
-        # the STRING "0" - not falsy to Crinja's `default(500, true)`
-        # filter the way the real int 0 is, so pm.max_requests stayed 0
-        # instead of the role's own intended fallback of 500.
+        # can mix literal text with an expression): a whole-span native
+        # value must stay native (e.g. an int 0 reaching a
+        # `default(500, true)` filter), not collapse to its string form.
         stripped = raw.strip
         # The span must also be the WHOLE value: whitespace beside it is
         # literal text to real's templar, which then hands back the
@@ -3070,17 +3029,9 @@ module Krikri
           # it through the filter-chain evaluator instead and re-parse
           # the result as JSON when it looks like a list/dict - mirrors
           # resolve_loop_template's own filter-chain fallback
-          # (expression_evaluator_for + parse_list_result). Found via
-          # geerlingguy.php's own `with_items: ["{{ php_conf_paths |
-          # flatten }}", "{{ php_extension_conf_paths | flatten }}"]`
-          # (RHEL-family round 60100): each item stringified to its
-          # filtered list's JSON text instead of staying a real array,
-          # so with_items's own one-level flatten (which only unwraps an
-          # actual Array) never fired - `path: "{{ item }}"` on the
-          # `file:` module then received something as a whole, so
-          # crystal reported `changed` on already-correct directories
-          # where Ansible's actually-flattened, actually-scalar
-          # `item` reported `ok`.
+          # (expression_evaluator_for + parse_list_result): a filtered
+          # list must stay a real Array so `with_items:`'s one-level
+          # flatten (which only unwraps an actual Array) fires.
           begin
             # Same deferred filter_plugins trigger as the bridge entries -
             # this filter-chain eval hands the bare expression straight to
@@ -3150,13 +3101,10 @@ module Krikri
         # falling through to the generic #substitute path below,
         # which always stringifies - correct for exactly ONE
         # level of indirection (`role_var: "{{ inner_var }}"`,
-        # the common case), but a SECOND level (`role_var: "{{
-        # _lookup[some_key] }}"`, itself resolving to another
-        # unrendered "{{ }}" string, geerlingguy/buluma's own
-        # release -> version -> download-dict indirection chain)
-        # needs another #deep_render_item pass to preserve the
-        # final dict's native Hash type instead of collapsing it
-        # to a JSON-text STRING. Found live benchmarking buluma.
+        # the common case), but a SECOND level (a var resolving to another
+        # unrendered "{{ }}" string) needs another #deep_render_item pass
+        # to preserve the final dict's native Hash type instead of
+        # collapsing it to a JSON-text STRING.
         # confluence: `loop: ["{{ confluence_download }}", "{{
         # postgresql_jdbc_download }}"]` (a real 2+-element loop -
         # a SINGLE-element array of one bare `{{ }}` expression
@@ -3239,9 +3187,8 @@ module Krikri
       # The resolution (and the missing-src failure) applies on a LOCAL
       # connection too: the target IS the controller there, so Ansible's
       # action plugin still fails a src: that exists nowhere with its
-      # controller-side wording - previously the local early-return let
-      # the plugin binary run and report its own "Source file not found"
-      # msg instead (live-verified against 2.19.11 under -c local).
+      # controller-side wording (not the plugin binary's own
+      # "Source file not found" msg).
       local_connection = PluginManager.local_connection?(host, vars_context, context_first: context_first)
       # A leading `~` takes _find_needle's absolute branch: unfrackpath
       # expands it for the existence check, while a miss still reports the
@@ -3255,12 +3202,8 @@ module Krikri
         # the lookup never actually opened. The search used to run over a
         # hand-picked roots list (role files/, task dir, playbook dir, cwd)
         # while the error listed the full dwim stack - so a candidate the
-        # error itself advertised was never tried: a role without a files/
-        # dir whose copy: src: carries its subdir prefix (l3.dotfiles'
-        # `src: 'templates/vimrc'` living at <role>/templates/vimrc, round
-        # 5290001) failed here even though ansible-playbook's role-root
-        # fallback (path_dwim_relative_stack's <role_root>/<src> entry)
-        # finds the file.
+        # error itself advertised was never tried (path_dwim_relative_stack's
+        # <role_root>/<src> entry included).
         if found_src = lookup.resolved
           src = File.expand_path(found_src)
           params = params.dup
@@ -3501,22 +3444,17 @@ module Krikri
     # matching Ansible's own `copy:` behavior (it computes the
     # source checksum locally and stats the destination remotely before
     # ever transferring content, skipping the transfer entirely on a
-    # match). Previously #stage_large_copy_source unconditionally SCP'd
-    # *src* to a remote scratch path on every single run regardless of
-    # whether the destination already held identical content - fine for
-    # a one-time install, wasteful for a large binary (tens of MB) on
-    # every warm rerun of a role like prometheus.prometheus's own
-    # binary-propagation task (round 25/26/27's alertmanager/
-    # blackbox_exporter benchmark rounds all hit this).
+    # match). Skipping the transfer on a match avoids re-uploading a
+    # large binary on every warm rerun.
     #
     # One remote round trip (not two): resolves the real destination
     # path (appending the source's basename if `dest` is already an
     # existing directory - copy.cr's own `handle_file_copy` does the
     # same resolution once it actually runs, so this must match it
     # exactly or a mismatch would silently skip a needed copy) and
-    # sha1sums it in the same script, only if it exists (SHA1, not the
-    # MD5 this used to compare - the compared value doubles as the
-    # result's `checksum:` field, which Ansible reports as SHA1).
+    # sha1sums it in the same script, only if it exists (SHA1 - the
+    # compared value doubles as the result's `checksum:` field,
+    # which Ansible reports as SHA1).
     #
     # Returns the resolved params for the caller to use as-is (with
     # `src` left pointing at the untouched local file - the plugin body
@@ -3648,18 +3586,10 @@ module Krikri
     #
     # unarchive.cr itself always runs its tar/unzip commands against
     # whatever filesystem it's actually executing on (the remote target,
-    # once uploaded and run there like every other plugin) - previously
-    # had no notion at all that `src:` might still be sitting on the
-    # controller, so `remote_file_exists?(src)` always failed once a
-    # play used a genuinely remote host and a controller-side src: path.
-    # Found via prometheus.prometheus.node_exporter's own "Unpack binary
-    # archive" task: the binary was downloaded to a `delegate_to:
-    # localhost` cache dir (a real, common pattern for a role that
-    # downloads once and extracts per-target), and the following
-    # unarchive: task (no delegate_to, running on the real target) never
-    # had that file transferred to it at all - "Source ... failed to
-    # transfer" regardless of the file genuinely existing, just on the
-    # wrong host.
+    # once uploaded and run there like every other plugin), so a
+    # controller-side `src:` must be staged onto the target first -
+    # `remote_file_exists?(src)` would otherwise fail on a genuinely
+    # remote host whenever the file only exists on the controller.
     # Ansible's unarchive action plugin checks `src:` against the
     # CONTROLLER only, unconditionally, when remote_src is false (the
     # default) - there is no "maybe it's already on the remote" fallback,
@@ -3667,34 +3597,26 @@ module Krikri
     #   "Task failed: Could not find or access '<src>' on the Ansible
     #   Controller.\nIf you are using a module and expect the file to
     #   exist on the remote, see the remote_src option"
-    # (verified live against ansible-core 2.19). Previously a controller
-    # miss silently returned params unchanged, so the plugin ran anyway
-    # and its remote_file_exists? check found the file ON THE TARGET -
-    # exactly the shape get_url downloads into - and succeeded where
-    # Ansible fails. Found via andrewrothstein.func_e (round 810153):
-    # get_url pulls the tarball to the remote /tmp, then unarchive: with
-    # no remote_src: (and arguably a buggy role) must fail per
-    # Ansible, not paper over it.
+    # (verified live against ansible-core 2.19). A controller miss
+    # must fail here rather than fall through to the plugin, whose
+    # remote check could find a same-named file ON THE TARGET and
+    # succeed where Ansible fails.
     #
     # Returns either the (possibly rewritten) params hash on success, or
     # a JSON::Any failed-task result the caller must turn into a task
     # failure via apply_changed_failed_when (same shape the param-
     # substitution rescue blocks build).
-    private def stage_unarchive_remote_src(task : Task, params : Hash(String, String), host : Host, vars_context : Hash(String, JSON::Any), context_first : Bool = false) : Hash(String, String) | JSON::Any
+    private def stage_unarchive_controller_src(task : Task, params : Hash(String, String), host : Host, vars_context : Hash(String, JSON::Any), context_first : Bool = false) : Hash(String, String) | JSON::Any
       return params unless task.module_name == "ansible.builtin.unarchive"
       return params if ansible_boolean_param?(params["remote_src"]?)
       # copy: is unarchive's OLDER param spelling, mutually exclusive
       # with remote_src: per Ansible's own argument_spec, and
       # INVERTED - copy: false means the same thing as remote_src: true
       # ("the file is already on the target, don't copy it from the
-      # controller"). CVi.thanos (round 812047, confirming this staging
-      # fix's own 0.9.1048 controller-src work) uses `copy: no` on a
-      # task whose src: was downloaded straight to the remote by an
-      # earlier task - without this check that reads as remote_src:
-      # false (the default), so staging looked for src: on the
-      # CONTROLLER, found nothing, and failed the task where
-      # Ansible (which treats copy: no identically to remote_src: true)
-      # succeeds.
+      # controller"). Without this check `copy: no` reads as remote_src:
+      # false (the default), so staging would look for `src:` on the
+      # CONTROLLER and fail where Ansible (which treats `copy: no`
+      # identically to `remote_src: true`) succeeds.
       return params if params.has_key?("copy") && !ansible_boolean_param?(params["copy"]?)
 
       if creates = params["creates"]?
@@ -3810,14 +3732,14 @@ module Krikri
     # before its module runs, in one place: unarchive:, script:, patch:
     # and assemble: each transfer (or resolve) their file here first.
     # Three call sites - the single-task path, the batched path and a
-    # handler's own dispatch - used to spell this chain out themselves,
-    # so every new staging step had to be added to all three; missing one
-    # is exactly the "task silently skipped on one path" bug class these
-    # plugins were ported to fix. A JSON::Any return is an already
+    # handler's own dispatch - so every new staging step lands in all
+    # three at once; missing one is exactly the "task silently skipped
+    # on one path" bug class these plugins were ported to fix. A
+    # JSON::Any return is an already
     # complete task result (a controller-side failure or skip) the caller
     # must hand back instead of dispatching a module.
     private def stage_controller_side_src(task : Task, params : Hash(String, String), host : Host, vars_context : Hash(String, JSON::Any), context_first : Bool = false) : Hash(String, String) | JSON::Any
-      staged_unarchive = stage_unarchive_remote_src(task, params, host, vars_context, context_first: context_first)
+      staged_unarchive = stage_unarchive_controller_src(task, params, host, vars_context, context_first: context_first)
       return staged_unarchive if staged_unarchive.is_a?(JSON::Any)
       staged_script = stage_script_src(task, staged_unarchive, host, vars_context, context_first: context_first)
       return staged_script if staged_script.is_a?(JSON::Any)
@@ -3863,7 +3785,7 @@ module Krikri
       conn = ConnectionSettings.resolve(host, vars_context)
       remote_tmp = "/tmp/.krikri-playbook-patch-src-#{Random::Secure.hex(8)}-#{File.basename(resolved_local)}"
       begin
-        upload(conn, resolved_local, remote_tmp)
+        upload_via_connection(conn, resolved_local, remote_tmp)
       rescue
         return params
       end
@@ -3880,7 +3802,7 @@ module Krikri
     # `cmd` by RAW_COMMAND_MODULES parsing either way) is "<local path>
     # [args...]" - the path always names a file on the CONTROLLER, same
     # category of gap as unarchive:'s src: (see
-    # #stage_unarchive_remote_src). Resolves the path against the
+    # #stage_unarchive_controller_src). Resolves the path against the
     # currently-executing role's own files/ dir first (Ansible's own
     # script: action plugin searches there, same convention copy:/
     # template: use), then falls back to whatever's resolvable relative to
@@ -3984,7 +3906,7 @@ module Krikri
       if made = ssh_script_tmpdir(conn, PluginHelpers::ScriptRemoteStaging.mkdir_script(base, dir_name))
         begin
           staged_file = "#{made}/#{File.basename(resolved_local)}"
-          upload(
+          upload_via_connection(
             conn,
             resolved_local,
             staged_file
@@ -4027,7 +3949,7 @@ module Krikri
       remote_tmp = "/tmp/.krikri-playbook-script-#{Random::Secure.hex(8)}-#{File.basename(resolved_local)}"
 
       begin
-        upload(conn, resolved_local, remote_tmp)
+        upload_via_connection(conn, resolved_local, remote_tmp)
       rescue
         return params
       end
@@ -4145,7 +4067,7 @@ module Krikri
     # The staging scp call both new-dir and /tmp-fallback branches make,
     # extracted so each branch reads one line instead of re-spelling the
     # connection getters.
-    private def upload(conn : ConnectionSettings, local_path : String, remote_path : String) : Nil
+    private def upload_via_connection(conn : ConnectionSettings, local_path : String, remote_path : String) : Nil
       SSHManager.upload(
         conn.conn_host,
         conn.user,
@@ -4457,10 +4379,9 @@ module Krikri
       # serve: dispatch stores the RESOLVED name there, which is the
       # collection FQCN for both spellings.
       final_params["_ansible_action_name"] = task.action_name || task.module_name
-      # debug.cr's own verbosity: gate reads this back out - previously
-      # never set at all, so a role's `debug: ... verbosity: 2` always
-      # compared against a hardcoded 0 regardless of real -v/-vv/-vvv
-      # flags (see debug.cr's own comment on `_verbosity`).
+      # debug.cr's own verbosity: gate reads this back out, so a
+      # role's `debug: ... verbosity: 2` compares against the real
+      # -v/-vv/-vvv flags (see debug.cr's own comment on `_verbosity`).
       final_params["_verbosity"] = @verbosity.to_s
 
       # Spec seam (never set by real playbooks): specs that drive the
@@ -4491,8 +4412,7 @@ module Krikri
         # (the same rule stamp_interpreter_discovery applies to every other
         # module's discovery stamp, issue #2680) - live-verified vs 2.21.6:
         # a delegated setup's register and the origin's fact store both
-        # stay free of it where the fact gatherer used to stamp
-        # unconditionally (kpg 3115 campaign, 406f6d066ebe).
+        # stay free of it.
         final_params["_stamp_discovery_fact"] = (!task.delegate_to || task.delegate_facts?).to_s
         # Real runs setup under the host's pinned ansible_python_interpreter
         # and never discovers an interpreter then, so no first-gather
@@ -4991,6 +4911,9 @@ module Krikri
       literal_crash_result("argument of type '#{Krikri.python_scalar_type_name(native)}' is not iterable")
     end
 
+    # The shared shape every literal-crash builder above returns: a
+    # bare "Task failed: <bare>" action-level failure (see
+    # Krikri.add_host_inventory_failure in base_action_plugin.cr).
     private def literal_crash_result(bare : String) : JSON::Any
       Krikri.add_host_inventory_failure(bare)
     end
@@ -5324,20 +5247,19 @@ module Krikri
     # in step with SetFactActionPlugin#strict_boolean_error (mirrored rather
     # than shared because the two live in different binaries).
     private def strict_boolean_error(native : JSON::Any) : String?
+      # Valid exactly when strict_boolean_value can convert it (below):
+      # Bool always; Int64/Float64 only 1/0 (strict_boolean_value maps
+      # any other number to false via `raw == 1`, so reject those here
+      # by type); String only via the REAL_TRUE/REAL_FALSE sets.
       case raw = native.raw
       when Bool
         nil
       when Int64
-        return nil if raw == 1 || raw == 0
-        boolean_value_error(native)
+        (raw == 1 || raw == 0) ? nil : boolean_value_error(native)
       when Float64
-        return nil if raw == 1.0 || raw == 0.0
-        boolean_value_error(native)
+        (raw == 1.0 || raw == 0.0) ? nil : boolean_value_error(native)
       when String
-        normalized = raw.downcase.strip
-        return nil if ArgspecValidator::REAL_TRUE.includes?(normalized)
-        return nil if ArgspecValidator::REAL_FALSE.includes?(normalized)
-        boolean_value_error(native)
+        strict_boolean_string(raw).nil? ? boolean_value_error(native) : nil
       else
         boolean_value_error(native)
       end
@@ -5632,7 +5554,7 @@ module Krikri
          ((task.module_name == "ansible.builtin.template" && !remote_src_param?(params)) ||
          (task.module_name == "ansible.builtin.copy" &&
          (params.has_key?("content") || !remote_src_param?(params))))
-        if checksum = argspec_source_checksum(params)
+        if checksum = copy_source_checksum(params)
           result["checksum"] = JSON::Any.new(checksum)
         end
       end
@@ -5694,9 +5616,7 @@ module Krikri
     # runs. The vendored file's own imports then execute with the module,
     # and its deprecated `_text` imports deprecate exactly like the
     # module's own would, however deep the module sits from the import
-    # statement that pulled it in (live-verified vs 2.21.6 with
-    # lean_delivery.jenkins_slave 2.1.0's module_utils/urls.py: its
-    # `package:` task carries all three to_bytes/to_native/to_text lines,
+    # statement that pulled it in (live-verified vs 2.21.6,
     # issue #2217). A native plugin has no python payload to import the
     # file with, so the model lands on the result here, controller-side,
     # where the role tree is visible.
@@ -5895,7 +5815,7 @@ module Krikri
     # value Ansible's copy action plugin puts in its result (live-verified:
     # sha1 of the content string, or of the source FILE's bytes when src
     # is a controller file; nothing when src is remote or missing).
-    private def argspec_source_checksum(params : Hash(String, String)) : String?
+    private def copy_source_checksum(params : Hash(String, String)) : String?
       content = params["content"]?
       # Same predicate as copy_content_given? without re-walking Hash#[]'s
       # nilable union, so no not_nil! is needed to satisfy the linter.
@@ -5939,10 +5859,7 @@ module Krikri
     # apply_changed_failed_when (executor_run_loop.cr) building its own
     # eval_context for the SAME task's own changed_when:/failed_when: -
     # those must see the identical augmented shape, not the plugin's raw
-    # result, or a changed_when: like buluma.netdata's own `... not in
-    # netdata_requirements_install.stderr_lines` raises "object of type
-    # 'dict' has no attribute 'stderr_lines'" even though a LATER task
-    # referencing the same registered var would have seen it fine.
+    # result.
     private def with_command_lines_augmented(result : JSON::Any, omit_command_lines : Bool = false) : JSON::Any
       result_hash = result.as_h.dup
 
@@ -6019,9 +5936,8 @@ module Krikri
       # (strategy/__init__.py, "register final results" block) deletes a
       # top-level `invocation` key from the clean copy it registers, and
       # 2.21 relaxed that strip for solo results exactly when the setting
-      # is on (see the gated delete below for the live evidence). The
-      # 2.19-era split this code mirrored (round 813375,
-      # galaxyproject.pulsar): a NON-looped register never exposes
+      # is on (see the gated delete below for the live evidence). A
+      # NON-looped register never exposes
       # `invocation` (stripped here), while each per-item entry inside a
       # LOOPED+registered task's `results[]` keeps its own `invocation`
       # intact (the strategy strip only touches the top-level dict) - so

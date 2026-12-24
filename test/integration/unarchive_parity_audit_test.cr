@@ -108,7 +108,7 @@ end
 
 private class FrbUnarchiveStageProbe < Krikri::TaskExecutor
   def probe(task, params, host, vars_context)
-    stage_unarchive_remote_src(task, params, host, vars_context)
+    stage_unarchive_controller_src(task, params, host, vars_context)
   end
 end
 
