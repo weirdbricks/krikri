@@ -2936,12 +2936,15 @@ module Krikri
 
   # Parser for Ansible YAML playbooks
   class PlaybookParser
-    # Ansible's load_list_of_blocks displays "statically imported:
-    # <path>" (display.vv, so -vv and above) once per import_tasks: file
-    # it loads, in load order, before descending into the file's own
-    # nested imports. The parser records one notice per successful static
-    # import; the CLI drains and prints them at -vv alongside the rest of
-    # Ansible's startup banner output.
+    # The fiber the CLI itself runs on: it is the only fiber whose
+    # statically-imported notices are ever drained and printed (the CLI
+    # parses on this fiber and drains once, after the load, at -vv; a
+    # notice recorded by a run-time include_tasks/include_role parse on a
+    # worker fiber is never printed today), so an outermost scope ending
+    # on any other fiber discards its notices with its collector instead
+    # of leaking a fiber-keyed entry for the rest of the run.
+    @@main_fiber = Fiber.current
+
     # One parse run's load-time warning state (issue #3288): the buffered
     # reserved-name text stack, the statically-imported notices, and the
     # dedup sets. One collector lives per fiber while a parse/collecting
@@ -2960,21 +2963,20 @@ module Krikri
       property buffers = [] of String
       property notices = [] of String
 
-      def initialize
-        @buffers = [] of String
-        @notices = [] of String
-      end
-
       # Dedup insertion under the shared mutex: true when *text* was new.
       # The sets stay bounded by evicting the oldest entries (insertion
-      # order) past the limit; a re-printed warning long after eviction
-      # is the accepted trade against unbounded growth.
-      def self.dedup_add?(store : Array(String), mutex : Mutex, text : String) : Bool
+      # order, Set#first) past the limit; a re-printed warning long after
+      # eviction is the accepted trade against unbounded growth. An
+      # optional *guard* runs under the same lock, only for a text the
+      # store has never seen, so a caller can fold its own per-scope
+      # check (and marking) into the same atomic step.
+      def self.dedup_add?(store : Set(String), mutex : Mutex, text : String, guard : Proc(Bool)? = nil) : Bool
         mutex.synchronize do
           return false if store.includes?(text)
+          return false if guard && !guard.call
           store << text
           while store.size > RESERVED_DEDUP_LIMIT
-            store.shift
+            store.delete(store.first)
           end
           true
         end
@@ -2982,9 +2984,9 @@ module Krikri
     end
 
     @@warning_dedup_mutex = Mutex.new
-    @@warning_dedup_immediate = [] of String
-    @@warning_dedup_tags = [] of String
-    @@warning_dedup_toplevel = [] of String
+    @@warning_dedup_immediate = Set(String).new
+    @@warning_dedup_tags = Set(String).new
+    @@warning_dedup_toplevel = Set(String).new
     @@warning_collectors = {} of Fiber => WarningCollector
 
     # The current fiber's collector, created on first use. Callers that
@@ -2995,26 +2997,48 @@ module Krikri
       @@warning_collectors[Fiber.current] ||= WarningCollector.new
     end
 
-    # Drops the current fiber's collector once its parse stack and
-    # notices are empty, so a finished parse leaves nothing behind for
-    # the next parse on this fiber (and the fiber-keyed map does not
-    # itself grow one entry per fiber forever).
+    # The current fiber's collector if one exists, without creating one:
+    # reads outside any scope must not leave an entry behind.
+    def self.current_warning_collector : WarningCollector?
+      @@warning_collectors[Fiber.current]?
+    end
+
+    # Drops the current fiber's collector once its outermost scope has
+    # ended (buffers empty), discarding any notices it still holds -
+    # except on the CLI fiber, whose notices the CLI is still going to
+    # drain and print. So a finished worker-fiber parse leaves nothing
+    # behind for the next parse on that fiber, and the fiber-keyed map
+    # does not itself grow one entry per fiber forever.
     private def self.release_warning_collector_if_idle : Nil
       collector = @@warning_collectors[Fiber.current]?
       return unless collector
-      return unless collector.buffers.empty? && collector.notices.empty?
+      return unless collector.buffers.empty?
+      return if !collector.notices.empty? && Fiber.current == @@main_fiber
       @@warning_collectors.delete(Fiber.current)
     end
 
+    # Ansible's load_list_of_blocks displays "statically imported:
+    # <path>" (display.vv, so -vv and above) once per import_tasks: file
+    # it loads, in load order, before descending into the file's own
+    # nested imports. The parser records one notice per successful static
+    # import; the CLI drains and prints them at -vv alongside the rest of
+    # Ansible's startup banner output.
     def self.record_static_import(path : String) : Nil
       warning_collector.notices << "statically imported: #{path}"
     end
 
     def self.drain_static_import_notices : Array(String)
-      notices = warning_collector.notices.dup
-      warning_collector.notices.clear
+      collector = current_warning_collector
+      return [] of String unless collector
+      notices = collector.notices.dup
+      collector.notices.clear
       release_warning_collector_if_idle
       notices
+    end
+
+    # Bound check for the tests (issue #3288): live fiber-keyed collectors.
+    def self.warning_collector_count : Int32
+      @@warning_collectors.size
     end
 
     # Bound check for the tests (issue #3288): total dedup entries kept.
@@ -8251,13 +8275,6 @@ module Krikri
       STDERR.puts text
     end
 
-    # ansible-core emits the reserved-name warning from
-    # VariableManager.get_vars, i.e. only once a task actually executes -
-    # a load refused before the first task (e.g. a removed bare `include:`)
-    # shows no reserved-name warning (live-verified vs 2.19.11, issue
-    # #634). While a load is in flight its warnings are buffered per
-    # scope: a successful load flushes them (nested loads append into the
-    # enclosing scope), a refused load discards them.
     # The single output path for every reserved-name / reserved-tagname
     # warning printed at load or at a run-time vars-apply point: one
     # STDERR.print of the fully rendered block, outside every collector
@@ -8269,6 +8286,13 @@ module Krikri
       STDERR.print text
     end
 
+    # ansible-core emits the reserved-name warning from
+    # VariableManager.get_vars, i.e. only once a task actually executes -
+    # a load refused before the first task (e.g. a removed bare `include:`)
+    # shows no reserved-name warning (live-verified vs 2.19.11, issue
+    # #634). While a load is in flight its warnings are buffered per
+    # scope: a successful load flushes them (nested loads append into the
+    # enclosing scope), a refused load discards them.
     def self.collecting_reserved_warnings(&)
       collector = warning_collector
       collector.buffers.push("")
@@ -8338,8 +8362,8 @@ module Krikri
         print_reserved_warning(text)
         return
       end
-      buffers = warning_collector.buffers
-      if buffers.empty?
+      buffers = current_warning_collector.try(&.buffers)
+      if buffers.nil? || buffers.empty?
         print_reserved_warning(text)
       else
         buffers[-1] += text
@@ -8481,19 +8505,15 @@ module Krikri
         found = locate_reserved_toplevel_key(lines, key)
         next unless found
         dedup_key = File.expand_path(path) + ":" + key
-        added = @@warning_dedup_mutex.synchronize do
-          if role_warned.try(&.includes?(key)) || @@warning_dedup_toplevel.includes?(dedup_key)
+        guard = -> {
+          if role_warned.try(&.includes?(key))
             false
           else
-            @@warning_dedup_toplevel << dedup_key
-            while @@warning_dedup_toplevel.size > WarningCollector::RESERVED_DEDUP_LIMIT
-              @@warning_dedup_toplevel.shift
-            end
             role_warned.try(&.<< key)
             true
           end
-        end
-        next unless added
+        }
+        next unless WarningCollector.dedup_add?(@@warning_dedup_toplevel, @@warning_dedup_mutex, dedup_key, guard)
         print_reserved_warning("[WARNING]: Found variable using reserved name '#{key}'.\n" \
                                "#{reserved_origin_block(path, lines, found[0], found[1])}\n")
       end
@@ -8640,6 +8660,14 @@ module Krikri
       begin
         keys = YAML.parse(File.read(path)).as_h?.try(&.keys.map(&.to_s))
       rescue IO::Error | YAML::ParseException
+        # Silenced, as the old bare rescue silenced them all: File.read
+        # raises IO::Error for a directory (read: Is a directory) and its
+        # subclasses File::AccessDeniedError (a permission error) and
+        # File::NotFoundError (the file vanished between the File.file?
+        # check and the read); YAML.parse raises YAML::ParseException for
+        # bad YAML and for invalid UTF-8 bytes. A vault-encrypted file
+        # reaches neither: it parses as a plain scalar string, so as_h?
+        # above is nil and the file simply stays silent below.
         return nil
       end
       return unless keys
