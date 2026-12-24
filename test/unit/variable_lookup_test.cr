@@ -485,6 +485,14 @@ describe Krikri::VariableSubstitutor::VariableLookup do
     (result || raise "unexpected nil").as_s.must_equal("riscv64")
   end
 
+  it "dict.get() resolves a quoted literal key and default argument" do
+    v = Hash(String, JSON::Any).new
+    lookup = Krikri::VariableSubstitutor::VariableLookup.new(v)
+
+    (lookup.resolve(%({'x86_64': 'amd64'}.get('x86_64', 'fallback'))) || raise "unexpected nil").as_s.must_equal("amd64")
+    (lookup.resolve(%({'x86_64': 'amd64'}.get('arm64', 'fallback'))) || raise "unexpected nil").as_s.must_equal("fallback")
+  end
+
   it "resolves a FLOAT-keyed dict lookup by the float's string form, matching Python's by-value key match" do
     # Real bug found in round 2100118 (Oefenweb.percona_server): YAML parses
     # both the map keys (`5.7:`) and the role default

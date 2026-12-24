@@ -5,17 +5,9 @@ require "./jinja_renderer"
 
 module Krikri
   module VariableSubstitutor
-    # Python str() formatting of a float: ansible renders every float
-    # variable through Python's str(), whose non-finite output is
-    # "inf"/"-inf"/"nan" - Crystal's own Float64#to_s prints
-    # "Infinity"/"NaN" instead, which would leak into every rendered
-    # template and debug: msg. A role default like `x: .inf` (legal YAML,
-    # accepted by ansible) is exactly how such a float reaches us.
-    #
-    # The engine's format_float is Python's repr for finite values, which
-    # str() matches exactly: repr(1e15) is "1000000000000000.0" while
-    # Crystal's to_s says "1.0e+15", and repr(1e-5) is "1e-05" rather than
-    # "1.0e-5" (issue #2857).
+    # Python str() formatting of a float: non-finite values render as
+    # "inf"/"-inf"/"nan" (Crystal's Float64#to_s says "Infinity"/"NaN")
+    # and finite values use Python's repr spelling (issue #2857).
     def self.py_float_str(value : Float64) : String
       KrikriJinja.format_float(value)
     end
@@ -25,39 +17,48 @@ module Krikri
     # - Nested: {{ user.name.first }}
     # - Indexed: {{ array[0] }}, {{ dict['key'] }}
     class VariableLookup
-      REGEX_METHOD_SPLIT  = /^split\(\s*(['"])(.*)\1\s*\)$/
-      REGEX_METHOD_FIND   = /^find\(\s*(['"])(.*)\1\s*\)$/
-      REGEX_METHOD_LSTRIP = /^lstrip\(\s*(?:(['"])(.*)\1\s*)?\)$/
-      REGEX_METHOD_RSTRIP = /^rstrip\(\s*(?:(['"])(.*)\1\s*)?\)$/
-      REGEX_METHOD_STRIP  = /^strip\(\s*(?:(['"])(.*)\1\s*)?\)$/
+      REGEX_METHOD_SPLIT      = /^split\(\s*(['"])(.*)\1\s*\)$/
+      REGEX_METHOD_FIND       = /^find\(\s*(['"])(.*)\1\s*\)$/
+      REGEX_METHOD_LSTRIP     = /^lstrip\(\s*(?:(['"])(.*)\1\s*)?\)$/
+      REGEX_METHOD_RSTRIP     = /^rstrip\(\s*(?:(['"])(.*)\1\s*)?\)$/
+      REGEX_METHOD_STRIP      = /^strip\(\s*(?:(['"])(.*)\1\s*)?\)$/
+      REGEX_METHOD_LOWER      = /^lower\(\s*\)$/
+      REGEX_METHOD_UPPER      = /^upper\(\s*\)$/
+      REGEX_METHOD_STARTSWITH = /^startswith\(\s*(['"])(.*)\1\s*\)$/
+      REGEX_METHOD_ENDSWITH   = /^endswith\(\s*(['"])(.*)\1\s*\)$/
+      REGEX_METHOD_JOIN       = /^join\(\s*(.+?)\s*\)$/
+      REGEX_METHOD_GET        = /^get\(\s*(.+)\s*\)$/
 
-      # Chars whose presence in a bracket index means the index is a Jinja
-      # EXPRESSION ansible evaluates to the real key before subscripting
-      # (string concat `item ~ '.service'`, arithmetic `a + b`, call
-      # parens `f(x)`), not a literal/identifier key. A subscript like
-      # "services[item ~ '.service']" previously fell through this
-      # lookup's literal-key branch with the whole unevaluated text as the
-      # dict key and answered undefined even for an existing service
-      # (guidugli.firewall's "Disable conflicting firewall services when
-      # present" loop skipped its nftables item while real ansible ran
-      # it). A fully-quoted literal can never reach this check (returned
-      # earlier), and any engine failure or non-key-shaped result keeps
-      # the long-standing literal-key fall-through unchanged.
+      # Characters whose presence in a bracket index means the index is a
+      # Jinja expression ansible evaluates before subscripting (concat
+      # `~`, arithmetic, call parens), not a literal/identifier key. A
+      # quoted literal never reaches this check; an engine failure or a
+      # non-key-shaped result keeps the literal-key fall-through.
       COMPUTED_INDEX_CHARS = {'~', '+', '*', '/', '%', '(', ')'}
 
       @vars : Hash(String, JSON::Any)
 
       # The host whose hostvars entry the CURRENT resolve is walking
       # within, when it descended through `hostvars[<host>]` - values
-      # fetched inside that entry re-render in THAT host's scope (Ansible's HostVarsVars templar), not the reading host's. Scoped
-      # per public entry point (save/clear/restore), so one lookup
-      # object reused across expressions never leaks one expression's
-      # origin into the next; sub-expression resolutions (bracket keys,
-      # the resolve_simple/resolve_nested fallback in #resolve_index_key)
-      # clear it the same way, since those read the READING host's vars.
+      # fetched inside that entry re-render in THAT host's scope (Ansible's
+      # HostVarsVars templar), not the reading host's. Scoped per public
+      # entry point, so one lookup object reused across expressions never
+      # leaks one expression's origin into the next; the resolve_simple/
+      # resolve_nested fallback in #resolve_index_key clears it too, since
+      # an index key is the READING host's data.
       @origin : String? = nil
 
       def initialize(@vars : Hash(String, JSON::Any))
+      end
+
+      private def with_reading_origin(& : -> T) : T forall T
+        saved = @origin
+        @origin = nil
+        begin
+          yield
+        ensure
+          @origin = saved
+        end
       end
 
       # Unsafe gate (see VarSubstitutor.unsafe_root?): a value resolved
@@ -72,68 +73,49 @@ module Krikri
 
       # Simple variable lookup
       def simple(name : String) : String
-        saved = @origin
-        @origin = nil
-        begin
-          resolve_simple(name.strip).try { |v| format_value(v) } || "undefined"
-        ensure
-          @origin = saved
+        with_reading_origin do
+          resolve_simple(name).try { |v| format_value(v) } || "undefined"
         end
       end
 
       # Nested variable access
       # Example: user.name, config.database.host
       def nested(expr : String) : String
-        saved = @origin
-        @origin = nil
-        begin
+        with_reading_origin do
           resolve_nested(expr).try { |v| format_value(v) } || "undefined"
-        ensure
-          @origin = saved
         end
       end
 
       # Indexed access (array or hash)
       # Example: mylist[0], mydict['key']
       def indexed(expr : String) : String
-        saved = @origin
-        @origin = nil
-        begin
+        with_reading_origin do
           resolve_indexed(expr).try { |v| format_value(v) } || "undefined"
-        ensure
-          @origin = saved
         end
       end
 
-      # Resolves any of the three access forms above to its raw JSON::Any
-      # value (nil if undefined) rather than a pre-stringified String - used
-      # by FilterEngine so a filter chain (`{{ x | sort | join(',') }}`) can
-      # carry real array/hash structure from one filter to the next instead
-      # of collapsing to a string after every single filter.
       # Public re-render entry for consumers that fetch a value by NAME at
-      # runtime (the vars lookup plugin) rather than through a written
-      # `{{ }}` reference: Ansible's vars lookup runs the found value
-      # through the templar, so a lazily-templated role var renders at the
-      # lookup instead of surfacing as raw `{{ }}` text (round 5250000,
-      # sscheib.openwrt_extroot's assert loop validating
-      # `lookup('ansible.builtin.vars', '_ext_quiet_assert')`).
+      # runtime (the vars lookup plugin) rather than through a `{{ }}`
+      # reference: Ansible's vars lookup runs the found value through the
+      # templar, so a lazily-templated role var renders at the lookup
+      # instead of surfacing as raw `{{ }}` text (round 5250000).
       def rerender_var_value(value : JSON::Any) : JSON::Any
         rerender_if_templated(value)
       end
 
+      # Resolves any access form to its raw JSON::Any value (nil if
+      # undefined) rather than a pre-stringified String - used by
+      # FilterEngine so a filter chain (`{{ x | sort | join(',') }}`)
+      # keeps real array/hash structure between filters.
       def resolve(expr : String) : JSON::Any?
-        saved = @origin
-        @origin = nil
-        # The expression's own read paths, so a name reached through a
-        # dotted access narrows to the members it reads. The definedness
-        # probes outside JinjaRenderer's own scopes resolve a dotted loop
-        # item path here too, and an untagged sibling must not warn
-        # (issue #2183).
-        VariableSubstitutor::ExpressionReadPaths.with_scope(expr, @vars) do
-          resolve_scoped(expr)
+        with_reading_origin do
+          # The expression's own read paths, so a name reached through a
+          # dotted access narrows to the members it reads; an untagged
+          # sibling must not warn (issue #2183).
+          VariableSubstitutor::ExpressionReadPaths.with_scope(expr, @vars) do
+            resolve_scoped(expr)
+          end
         end
-      ensure
-        @origin = saved
       end
 
       private def resolve_scoped(expr : String) : JSON::Any?
@@ -142,25 +124,13 @@ module Krikri
         top_level_paren = top_level_char_index(expr, '(')
         top_level_dot = top_level_char_index(expr, '.')
 
-        # A `[` anywhere in the string (even deep inside a method call's
-        # own ARGUMENT, not a genuine top-level index on the base at
-        # all) previously always routed here - resolve_indexed's own
-        # `expr.index('[')` then found that same nested bracket and cut
-        # the "base" off mid-expression at a meaningless point. Real bug
-        # found via prometheus.prometheus.node_exporter's own
-        # `{'x86_64': 'amd64', ...}.get(ansible_facts['architecture'],
-        # ansible_facts['architecture'])` (a dict-literal `.get()` call
-        # whose ARGUMENT happens to contain `[...]` indexing, at DEPTH 1
-        # inside the call's own parens - top_level_char_index correctly
-        # finds no top-level `[` at all here).
-        #
-        # A genuine top-level `[` that comes BEFORE any top-level `(`
-        # (`ansible_facts.getent_passwd[item][4]`, `mylist[0]`) still
-        # must route to resolve_indexed - it already correctly delegates
-        # a dotted PREFIX to resolve_nested internally (`base_expr.
-        # includes?('.') ? resolve_nested(base_expr) : ...`) before
-        # walking the bracket suffix; resolve_nested's own parts loop has
-        # no notion of a trailing `[...]` suffix on a dotted part at all.
+        # Only a TOP-LEVEL `[` before any top-level `(` is an index
+        # access: a bracket inside a call argument (`d.get(a['k'])`,
+        # prometheus.prometheus.node_exporter) belongs to the call, not
+        # the outer expression. A genuine indexed expression with a
+        # dotted base (`ansible_facts.getent_passwd[item][4]`) still
+        # routes here; resolve_indexed delegates its dotted prefix to
+        # resolve_nested.
         if top_level_bracket && (!top_level_paren || top_level_bracket < top_level_paren)
           resolve_indexed(expr)
         elsif top_level_dot
@@ -171,10 +141,9 @@ module Krikri
       end
 
       # Depth-aware search for the first TOP-LEVEL occurrence of *char*
-      # (outside quotes and outside `(`/`[`/`{` nesting) - used to decide
-      # whether the whole expression is itself indexed/dotted at its own
-      # top level, as opposed to a nested occurrence buried inside a
-      # method call's own argument or a dict/list literal's own content.
+      # (outside quotes and bracketing). A char that is itself an opener
+      # is reported before the depth adjustment rather than swallowed into
+      # depth.
       private def top_level_char_index(expr : String, char : Char) : Int32?
         depth = 0
         quote : Char? = nil
@@ -185,13 +154,6 @@ module Krikri
           elsif itm == '\'' || itm == '"'
             quote = itm
           elsif depth == 0 && itm == char
-            # Checked BEFORE the generic bracket-depth adjustment below -
-            # when *char* is itself one of "([{"/")]}" (searching for a
-            # literal '[' or '(', not just using them for nesting), the
-            # depth-adjustment branch would otherwise always intercept it
-            # first, incrementing depth without ever reporting "found at
-            # top level" - a genuine top-level '[' or '(' would never be
-            # returned at all.
             return i
           elsif "([{".includes?(itm)
             depth += 1
@@ -203,14 +165,10 @@ module Krikri
         nil
       end
 
-      # Whether *keyword* (" or "/" and ") occurs outside any bracket/
-      # paren/quote nesting in *expr* - the same depth-aware scan
-      # #top_level_char_index does for a single char, generalized to a
-      # word (mirroring ExpressionEvaluator's own private
-      # #top_level_keyword_index). A naive `includes?` would fire on an
-      # operator nested inside a quoted literal or a bracketed operand,
-      # routing the whole key into boolean evaluation when only part of
-      # it is one.
+      # Same depth-aware scan as #top_level_char_index, generalized to a
+      # word (mirrors ExpressionEvaluator's private
+      # #top_level_keyword_index); a naive `includes?` would fire on an
+      # operator nested inside a quoted literal or bracketed operand.
       private def top_level_keyword_index(expr : String, keyword : String) : Int32?
         depth = 0
         quote : Char? = nil
@@ -233,13 +191,9 @@ module Krikri
       end
 
       # Finds the `]` matching the `[` at *open_pos*, respecting nested
-      # `([{`/`)]}` and quoted strings - a plain `suffix.index(']', pos)`
-      # (the previous implementation) stops at the FIRST `]`, which for a
-      # bracket key that is itself indexed (`k3s_service_handler[ansible_
-      # facts['service_mgr']]`, xanmanning.k3s's own service-manager
-      # lookup) is the INNER close bracket, truncating the extracted key
-      # to the malformed `ansible_facts['service_mgr'` (missing its own
-      # closing bracket) and silently missing the whole lookup.
+      # brackets and quoted strings (a plain `index(']')` stops at the
+      # inner close of an indexed key like
+      # `handler[ansible_facts['service_mgr']]`).
       private def matching_bracket_close(suffix : String, open_pos : Int32) : Int32?
         depth = 0
         quote : Char? = nil
@@ -262,27 +216,19 @@ module Krikri
       end
 
       # Walks a dotted/indexed suffix (`.stat.exists`, "[0].name",
-      # ".days") against an already-resolved value, for a caller that
-      # computed the base value itself (ExpressionEvaluator's
-      # parenthesized-sub-expression handling: `( a - b ).days` needs to
-      # look `.days` up on the *result* of `a - b`, not on some variable
-      # named "( a - b )") rather than looking it up from @vars the way
-      # resolve/resolve_indexed/resolve_nested always do. An empty suffix
-      # returns *start* unchanged.
+      # ".days") against an already-resolved value, for callers that
+      # computed the base themselves (`( a - b ).days` walks the result,
+      # not a variable literally named "( a - b )").
       #
       # *walk_root* is the original variable expression when the walk
-      # started from a @vars name (resolve_indexed): each step then
-      # re-renders the value it just fetched before indexing into it,
-      # matching ansible-core 2.21.6's lazy per-access templating (issue
-      # #2793). Callers walking a COMPUTED result (a parenthesized
-      # sub-expression, a lookup() return) leave it nil - that content is
-      # not variable template source and must stay verbatim.
+      # started from a @vars name; each step then re-renders the fetched
+      # value before the next step, matching ansible-core 2.21.6 lazy
+      # per-access templating (issue #2793). A computed result passes nil
+      # and stays verbatim.
       def walk(start : JSON::Any, suffix : String, walk_root : String? = nil) : JSON::Any?
-        saved = @origin
-        @origin = nil
-        walk_scoped(start, suffix, walk_root)
-      ensure
-        @origin = saved
+        with_reading_origin do
+          walk_scoped(start, suffix, walk_root)
+        end
       end
 
       private def walk_scoped(start : JSON::Any, suffix : String, walk_root : String? = nil) : JSON::Any?
@@ -294,8 +240,7 @@ module Krikri
           return nil unless current
           # A step's fetched value is where the NEXT step indexes in; if
           # it is still an unrendered play-var template (`cfg2['mm']
-          # ['large']['provider']`, issue #2793) render it first, the
-          # same way resolve_indexed already renders its base.
+          # ['large']['provider']`, issue #2793) render it first.
           current = rerender_if_templated(current) if render_steps
 
           case suffix[pos]
@@ -306,24 +251,10 @@ module Krikri
               pos += 1
             end
             part = suffix[dot_start...pos]
-            # Ansible/Jinja2 lets a dotted numeric index chain
-            # (`.0.0`) walk arbitrarily deep into nested lists/dicts.
-            # This fallback path's own hand-rolled branch below only
-            # handled Hash key lookup - unlike the already-correct
-            # `apply_dotted_parts` used elsewhere, it had no Array
-            # branch at all. Crinja itself handles a single dotted
-            # level on a paren-wrapped result, but raises on filters
-            # it doesn't implement (like this repo's `regex_findall`),
-            # forcing the multi-level chain into `walk` - where a
-            # second dotted level silently returned "undefined"
-            # instead of indexing into the array. Found in round
-            # 813338, role xolyu.mariadb: `( item | regex_findall(...)
-            # ).0.0`-style version-string parsing lost `major`/`minor`/
-            # `build` to "undefined" (Ansible: "10"/"6"/"12").
-            # Delegate to `apply_dotted_parts` so walk gets Hash key
-            # lookup, string methods, AND Array numeric-dot-indexing
-            # with no duplicated logic; its nil return propagates via
-            # the `return nil unless current` check above.
+            # Dotted numeric chains (`.0.0`) walk into nested lists/
+            # dicts; apply_dotted_parts shares Hash lookup, string
+            # methods and Array numeric-dot indexing with resolve_nested
+            # (round 813338, xolyu.mariadb).
             current = apply_dotted_parts(current, [part])
           when '['
             close = matching_bracket_close(suffix, pos)
@@ -339,28 +270,25 @@ module Krikri
       end
 
       private def resolve_simple(name : String) : JSON::Any?
-        value = @vars[name.strip]?
+        name = name.strip
+        value = @vars[name]?
         # ansible-core 2.19.11 emits the play_hosts read deprecation each
-        # time the magic variable resolves. The Origin comes from the
-        # fiber's current render/param context (play_hosts_read_origin);
-        # a read with no reproducible Origin (a vars file, a when:) stays
-        # silent rather than mis-attribute the warning, and a resolved
-        # name that is not exactly the deprecated alias never warns.
-        Krikri::ResultDisplay.emit_play_hosts_deprecation(VarSubstitutor.play_hosts_read_origin) if value && name.strip == "play_hosts"
+        # time the magic variable resolves; its Origin comes from the
+        # fiber's current render/param context (a read with no
+        # reproducible Origin stays silent).
+        Krikri::ResultDisplay.emit_play_hosts_deprecation(VarSubstitutor.play_hosts_read_origin) if value && name == "play_hosts"
         # ansible-core 2.21's internal-`vars`-dict deprecation (issue
-        # #1028): resolving the `vars` name IS the tagged dict read, so a
-        # param/when:/loop-source expression naming it prints the block -
-        # Origin'd like the two reads above.
-        VarSubstitutor.emit_vars_dict_deprecation(VarSubstitutor.vars_dict_read_origin) if value && name.strip == "vars"
-        emit_fact_deprecation(name.strip) if value
+        # #1028): resolving the `vars` name IS the tagged dict read;
+        # Origin'd like the play_hosts read above.
+        VarSubstitutor.emit_vars_dict_deprecation(VarSubstitutor.vars_dict_read_origin) if value && name == "vars"
+        emit_fact_deprecation(name) if value
         # A task `vars:` value that rendered eagerly at vars-context build
-        # recorded its fact readings for the render that CONSUMES it (see
-        # VarSubstitutor.capture_var_deprecations) - this resolution is
-        # that consuming render.
-        VarSubstitutor.flush_pending_var_deprecations(name.strip) if value
+        # recorded its fact readings for the consuming render
+        # (VarSubstitutor.capture_var_deprecations).
+        VarSubstitutor.flush_pending_var_deprecations(name) if value
         # The read's own provenance, for a filter that deprecates its INPUT
         # (see VarSubstitutor#opaque_value_origin).
-        VarSubstitutor.note_prepared_value(VarSubstitutor.host_from_vars(@vars), name.strip, value, value) if value
+        VarSubstitutor.note_prepared_value(VarSubstitutor.host_from_vars(@vars), name, value, value) if value
         typed(value)
       end
 
@@ -394,21 +322,18 @@ module Krikri
           VarSubstitutor.tagged_value_write(@vars, name))
       end
 
-      # A dotted/bracket access that lands on the deprecated leaf itself
-      # is a read of the tagged value, so real warns - while every other
-      # leaf of the same container stays silent (live-verified vs 2.21.6:
-      # `{{ r.skipped_reason }}` warns, `{{ r.skip_reason }}`,
-      # `{{ r.changed }}` and `{{ r.results }}` do not).
+      # A dotted/bracket access landing on the deprecated leaf itself is
+      # a read of the tagged value and warns, while every other leaf of
+      # the same container stays silent (live-verified vs 2.21.6).
       private def emit_skipped_reason_leaf_read(container : JSON::Any, part : String) : Nil
         return unless part == "skipped_reason"
         return unless Krikri::ResultDisplay.deprecated_skipped_reason_result?(container)
         Krikri::ResultDisplay.emit_skipped_reason_deprecation(VarSubstitutor.current_deprecation_origin("skipped_reason"))
       end
 
-      # What a dict subscript read owes ansible besides the value: a MISSING
-      # key trips the same strict-undefined signal the dotted form raises
-      # (real's identical "object of type 'dict' has no attribute ..."
-      # message), a fetched STRING key whose value is the deprecated
+      # What a dict subscript read owes ansible besides the value: a
+      # missing key trips the same strict-undefined signal the dotted
+      # form raises, a fetched STRING key whose value is the deprecated
       # skipped_reason leaf warns, and a fetched hostvars entry re-anchors
       # the Origin to that host.
       private def note_dict_read(current : JSON::Any, key : String | Int32 | Float64, fetched : JSON::Any?) : Nil
@@ -436,55 +361,38 @@ module Krikri
         @origin = key
       end
 
-      # Ansible's recursive re-templating, applied to a dotted-access
-      # BASE variable before walking `.method()`/`.attr` off of it - one
-      # more independent copy of the same bug class this engine has fixed
-      # repeatedly elsewhere (ExpressionEvaluator's bare-lookup fallback,
-      # ConditionalEvaluator's bare when:, FilterEngine's default()
-      # argument, ComparisonEvaluator's bare operand): a role var computed
-      # from another var/dict lookup (`bootstrap_facts_packages: "{{
-      # _bootstrap_packages[...] | default(...) }}"`, robertdebock.
-      # bootstrap's own vars/main.yml) is stored in @vars still as its OWN
-      # unrendered `{{ }}` text rather than eagerly resolved at role-load
-      # time. `resolve_nested` previously fetched that raw templated
-      # string as-is and called `.split()` directly on the LITERAL text
-      # "{{ _bootstrap_packages[...] }}" instead of its real rendered
-      # value (round 18) - only the bare-lookup and filter-chain-head call
-      # sites had this guard before, not the dotted-access base fetch.
       private def templated_value?(raw : String) : Bool
         raw.includes?("{{") || raw.includes?("{%") || raw.includes?("{#")
       end
 
-      private def parse_rendered_or_wrap(rendered : String) : JSON::Any
+      private def parse_rendered_value(rendered : String) : JSON::Any
         Krikri.parse_json_or_python_literal(rendered)
       end
 
+      # Ansible's recursive re-templating: a role var whose own value is a
+      # stored `{{ }}` string renders before a dotted/bracket step walks
+      # into it (robertdebock.bootstrap's `bootstrap_facts_packages`,
+      # round 18).
       private def rerender_if_templated(value : JSON::Any) : JSON::Any
         return value unless (raw = value.raw).is_a?(String) && templated_value?(raw)
         return value if UnsafeValues.verbatim?(raw)
 
         VarSubstitutor.note_bare_fact_template(raw, @vars)
 
-        # Inside a hostvars entry (see @origin) the value belongs to the
-        # OTHER host and re-renders in its scope, not the reading host's.
+        # Inside a hostvars entry (@origin) the value re-renders in that
+        # host's scope, not the reading host's.
         render_vars = if origin = @origin
                         HostvarsContext.merged_vars(origin, @vars) || @vars
                       else
                         @vars
                       end
 
-        # Depth guard shared with Rerender.if_templated - a cycle can
-        # re-enter through either entry point (this method and the
-        # Rerender module's), so the counter has to be the same one.
-        # Without it a mutually-templated var pair (`a: "{{ b }}"` /
-        # `b: "{{ a }}"`) blew the C stack and crashed the whole process;
-        # ansible-core fails the task with "Recursive loop detected
-        # in template" instead.
+        # Depth guard shared with Rerender.if_templated: a mutually-
+        # templated var pair must fail with ansible-core's recursive-loop
+        # error, not overflow the stack.
         Rerender.with_depth_guard do
-          # This render is the value real templates at the moment a fact
-          # inside it is read - registered so the INJECT_FACTS_AS_VARS
-          # deprecation points at the nested leaf's own declaration when
-          # the value was reached through a container's subscript chain
+          # Register the leaf being prepared so a fact read inside points
+          # the INJECT_FACTS_AS_VARS deprecation at the nested leaf
           # (issue #1030).
           VarSubstitutor.with_preparing_leaf(raw) do
             rendered = VarSubstitutor.with_stored_value_render { rerender_if_templated_inner(raw, render_vars) }
@@ -494,118 +402,56 @@ module Krikri
         end
       end
 
-      # The mixed/block-tag re-render path: block tags/comments, or a
-      # `{{ }}`-bearing value that is NOT one whole-string span (literal
-      # text around the span, or more than one span) needs the FULL
-      # template renderer, which understands arbitrary mixed literal-
-      # text-plus-`{{ }}` content the way a real `.j2` file does.
-      # Inside a strict templating operation (see
-      # VarSubstitutor.strict_span_active?) the re-render of a templated
-      # variable value is itself a strict templating operation in real
-      # ansible-core - a `vars:`/defaults value of `{{ d.missing }}` is
-      # rendered lazily AT ITS USE SITE, and the use site's strictness
-      # must reach this inner render (the vars cell of the strict-
-      # undefined matrix, live-verified vs 2.19.11). substitute(strict:
-      # true) is the full strict pipeline: span probes plus block-tag
-      # handling.
+      # Full-template re-render for block tags/comments or a value with
+      # literal text around/multiple `{{ }}` spans. Inside a strict
+      # templating operation the inner render is strict too
+      # (live-verified vs 2.19.11). A template producing zero output nodes
+      # is None, not "" (issue #388).
       private def rerender_full_template(render_vars : Hash(String, JSON::Any), raw : String) : JSON::Any
         rendered = strict_span_substitute(render_vars, raw) ||
-                   parse_rendered_or_wrap(JinjaRenderer.new(render_vars).render(raw))
+                   parse_rendered_value(JinjaRenderer.new(render_vars).render(raw))
         # Same observed ansible behaviour as JinjaRenderer#
-        # rerender_string_value (GitHub issue #388): a template that
-        # produces ZERO output nodes - block tags/comments only, no literal
-        # text, no `{{ }}` spans - is None in real ansible, not "".
+        # rerender_string_value: a template that produces ZERO output
+        # nodes - block tags/comments only - is None, not "".
         return JSON::Any.new(nil) if (text = rendered.as_s?) && Rerender.zero_output_blank?(raw, text)
         rendered
       end
 
       # The strict-span half of the re-render paths: when the OUTER
       # templating operation is strict, re-render *raw* through the full
-      # strict pipeline (span probes + block-tag handling) so a consumed
-      # missing attribute inside the value raises at the use site. nil
-      # when no strict span is active - the caller keeps its lenient path.
+      # strict pipeline so a consumed missing attribute raises at the use
+      # site. nil when no strict span is active.
       private def strict_span_substitute(render_vars : Hash(String, JSON::Any), raw : String) : JSON::Any?
         return nil unless VarSubstitutor.strict_span_active?
-        parse_rendered_or_wrap(VarSubstitutor.new(vars: render_vars).substitute(raw, strict: true))
+        parse_rendered_value(VarSubstitutor.new(vars: render_vars).substitute(raw, strict: true))
       end
 
       private def rerender_if_templated_inner(raw : String, render_vars : Hash(String, JSON::Any)) : JSON::Any
-        # A raw value containing `{%`/`{#` (block tags/comments, not just
-        # a plain `{{ }}` expression) needs the FULL Crinja renderer -
-        # ExpressionEvaluator has no concept of block tags at all. Real
-        # bug found benchmarking prometheus.prometheus._common's own
-        # vars/main.yml: `_common_dependencies: "{% if (...) %}{{ (...)
-        # -}}{% else %}{% endif %}"` (a role default, Ansible-
-        # written Jinja - block tags ARE valid anywhere a template
-        # string is processed, not just in .j2 template FILES) - handing
-        # this whole raw text to ExpressionEvaluator (which only knows
-        # `{{ }}` spans) returned it completely unrendered, and that
-        # literal block-tag text became a package name passed straight
-        # to apt-get, a bash syntax error. The OUTER VarSubstitutor#
-        # substitute already had this same "{{" vs "{%"/"{#"" branch for
-        # its own top-level re-templating pass; this INNER helper (the
-        # one plain variable/dotted lookups actually go through) never
-        # got the same fix.
-        inner = raw.strip
-        # Also require exactly one "{{"/"}}" pair total - a string
-        # starting with "{{" and ending with "}}" can still hold TWO (or
-        # more) separate spans with literal text between them
-        # (`"{{ enroot_version }}-{{ enroot_release }}"`, ome.ice's own
-        # enroot_version_string default) - the prefix/suffix check alone
-        # can't tell that apart from one genuine whole-string span, and
-        # slicing off just the first/last 2 characters on a multi-span
-        # string leaves the inner "-{{"/"}}-" text in place, producing a
-        # malformed expression ExpressionEvaluator can't parse.
-        # Surrounding whitespace is literal text too (see
-        # Rerender.whole_span_exact?), so it takes the renderer path.
+        # Block tags/comments need the full renderer - ExpressionEvaluator
+        # only knows `{{ }}` spans. A non-whole-span value
+        # (`"{{ path }}/nginx.conf"`, surrounding whitespace, or multiple
+        # spans like `"{{ v }}-{{ r }}"`) also needs it because
+        # ExpressionEvaluator expects a bare expression, not mixed text
+        # (Oefenweb.nginx, round 18).
         whole_span = Rerender.whole_span_exact?(raw)
-
-        # Block tags/comments, or a `{{ }}` span that does NOT span the
-        # ENTIRE raw value (`"{{ nginx_conf_path }}/nginx.conf"` - a
-        # literal suffix after the closing `}}`, or a literal prefix
-        # before the opening `{{`, or more than one span) need the full
-        # template renderer, which understands arbitrary mixed
-        # literal-text-plus-`{{ }}` content the way a real `.j2` file or
-        # a Ansible template string does. The single-span,
-        # whole-string case below is a narrower, faster path for the
-        # overwhelmingly common shape (`vars: x: "{{ y }}"` with nothing
-        # else in the string) and is kept as-is for it.
-        #
-        # Found via Oefenweb.nginx's own vars/main.yml: `nginx_conf_file:
-        # "{{ nginx_conf_path }}/nginx.conf"` - the trailing "/nginx.conf"
-        # after the span meant `inner.ends_with?("}}")` was false, so the
-        # OLD code below left `inner` as the full mixed string and handed
-        # it whole to ExpressionEvaluator#evaluate - which expects a bare
-        # Jinja EXPRESSION (the content of a SINGLE `{{ }}`), not text
-        # that still has literal `{`/`}` characters in it - collapsing a
-        # real "/etc/nginx/nginx.conf" (and everything derived from it,
-        # here `.lstrip('/')` chained onto it) to an empty string.
-        # The caller only gets here for values that DO carry Jinja markers
-        # (templated_value? gated), so a non-whole-span value is always
-        # the mixed/block-tag shape the full renderer owns.
         unless whole_span
           return rerender_full_template(render_vars, raw)
         end
 
-        inner = VarSubstitutor.whole_span_expression(inner) if whole_span
+        inner = VarSubstitutor.whole_span_expression(raw)
         # Whole-single-span values keep the expression's NATIVE type
-        # (ansible-core 2.19 native typing - see
+        # (ansible-core 2.19 native typing, see
         # Rerender.whole_span_structured): `{{ 42 }}` is the int 42,
-        # `{{ '42' }}` the str "42". The old render-then-
-        # parse_json_or_python_literal detour re-typed by TEXT shape
-        # instead, which got `{{ 42 }}` right by accident (JSON.parse)
-        # but turned `{{ '42' }}` into the int 42 too. nil (undefined,
-        # engine failure, or not actually whole-span) falls back to the
-        # pre-existing render path below, unchanged.
-        structured = Rerender.whole_span_structured(render_vars, raw) if whole_span
+        # `{{ '42' }}` the str "42". nil (undefined, engine failure) falls
+        # back to the render path below.
+        structured = Rerender.whole_span_structured(render_vars, raw)
         return structured if structured
-        # Same strict-span propagation as the mixed path above: when the
-        # OUTER templating operation is strict, re-render the whole-span
-        # value through the strict pipeline so a consumed missing
-        # attribute inside the value raises at the use site.
+        # Same strict-span propagation as the mixed path above: a
+        # consumed missing attribute inside the value raises at the use
+        # site.
         strict_span_substitute(render_vars, raw).try { |value| return value }
         rendered = ExpressionEvaluator.new(render_vars).evaluate(inner)
-        parse_rendered_or_wrap(rendered)
+        parse_rendered_value(rendered)
       end
 
       private def resolve_nested_base(part : String) : JSON::Any?
@@ -613,20 +459,11 @@ module Krikri
           JSON::Any.new(literal)
         elsif hash_literal_expr?(part)
           # A literal Jinja dict as the dotted-path base
-          # (`{'x86_64': 'amd64', ...}.get(key, default)`) -
-          # same reasoning as the quoted-literal case just
-          # above: the base is a LITERAL, not a variable name,
-          # so the plain @vars lookup below always missed.
-          # ExpressionEvaluator already has a full dict-literal
-          # parser (used for a bare `{{ {...} }}` span); reused
-          # here rather than duplicating it. Found via
-          # prometheus.prometheus.node_exporter's own
-          # `_node_exporter_go_ansible_arch` (an architecture-
-          # name lookup table for its GitHub release download
-          # URL) - resolved to nil/"undefined" before, silently
-          # corrupting the download URL into a 404.
+          # (`{'x86_64': 'amd64', ...}.get(key, default)`): the base is a
+          # literal, not a variable name, so reuse ExpressionEvaluator's
+          # dict-literal parser (prometheus.prometheus.node_exporter).
           rendered = ExpressionEvaluator.new(@vars).evaluate(part)
-          parse_rendered_or_wrap(rendered)
+          parse_rendered_value(rendered)
         else
           if @vars.has_key?(part)
             emit_fact_deprecation(part)
@@ -640,18 +477,10 @@ module Krikri
 
       private def resolve_nested(expr : String) : JSON::Any?
         parts = split_dotted_parts(expr)
-        # Python's `str.join(iterable)` method-call syntax (`' '.join(my_
-        # list)`) - the receiver is a QUOTED STRING LITERAL, not a
-        # variable name, unlike every other dotted-path base this method
-        # otherwise handles. split_dotted_parts already splits it
-        # correctly (parts[0] == "' '", parts[1] == "join(my_list)") -
-        # only the base-value resolution below was missing a literal
-        # case, so parts[0] always failed the @vars lookup and the whole
-        # expression resolved to nil/"undefined". Found via Oefenweb.
-        # fail2ban's own `' '.join(fail2ban_dependencies).split()`
-        # (building the apt package list) - the whole expression
-        # collapsed to the literal text "undefined", used directly as
-        # apt's own `name:` param.
+        # `' '.join(my_list)` - split_dotted_parts splits the quoted
+        # receiver correctly (parts[0] == "' '", parts[1] ==
+        # "join(my_list)"); resolve_nested_base handles the literal base
+        # (Oefenweb.fail2ban).
         current = resolve_nested_base(parts[0])
         return nil unless current
         current = rerender_if_templated(current) unless unsafe_root?(expr)
@@ -659,31 +488,21 @@ module Krikri
         apply_dotted_parts(current, parts[1..-1], expr)
       end
 
-      # The dotted-suffix walking loop `resolve_nested` runs after
-      # resolving its own base variable - split out so a caller that
-      # already has a resolved value in hand (not a variable NAME) can
-      # apply a dotted/method-call suffix to it directly. See
-      # #apply_method_suffix for that public entry point - added for
-      # ExpressionEvaluator's `lookup(...).method()` shape, where the
-      # "base" is a lookup() call's return value, not a `@vars` name.
-      # Jinja2 3.x groupby yields _GroupTuple namedtuples (a pair
-      # with fields grouper/list that ALSO tuple-indexes and
-      # JSON-serializes as an array) - the groupby filter emits a plain
-      # 2-element array, so these two field names resolve to the pair's
-      # elements the way the namedtuple would. A plain list has no such
-      # attribute in Jinja either (renders undefined), but no real
-      # template reads .grouper off a non-groupby list.
+      # Jinja2 3.x groupby yields _GroupTuple namedtuples (grouper/list
+      # fields that also tuple-index). The groupby filter emits a
+      # 2-element array, so these names resolve to the pair's elements.
       private def groupby_pair_attr(raw : Array(JSON::Any), part : String) : JSON::Any?
         return nil unless raw.size == 2 && (part == "grouper" || part == "list")
         raw[part == "grouper" ? 0 : 1]
       end
 
+      # The dotted-suffix walking loop `resolve_nested` runs after
+      # resolving its base; #apply_method_suffix also uses it for a
+      # computed base (`lookup(...).method()`).
+      #
       # *walk_root* is set only when *current* came from a @vars name
-      # (resolve_nested): a step's fetched value must then be rendered
-      # before the next step indexes into it, because ansible-core
-      # templates a play var's own `{{ }}` value lazily at each access -
-      # `cfg2.mm.large.provider` with `mm: "{{ c.mm }}"` must see the
-      # rendered dict, not the raw string (issue #2793). A computed base
+      # (resolve_nested): a fetched step value renders before the next
+      # step indexes into it (issue #2793). A computed base
       # (lookup()/paren result) passes nil and stays verbatim.
       private def apply_dotted_parts(current : JSON::Any, parts : Array(String), walk_root : String? = nil) : JSON::Any?
         render_steps = walk_root.try { |root| !unsafe_root?(root) } || false
@@ -696,19 +515,11 @@ module Krikri
         current
       end
 
-      # The Array branch of #apply_one_dotted_part: numeric dot-indexing
-      # into a list (`item.1` meaning `item[1]`) - Jinja2 attribute access
-      # falls back to item access, which for a list means an integer
-      # index. `with_indexed_items`/`with_together`/`zip()` all yield
-      # each item as a plain `[index_or_a, b]` pair, and the idiomatic
-      # way to pull the second element back out in a `when:`/`{{ }}` is
-      # exactly this dotted form (buluma.dotfiles' own "Remove existing
-      # dotfiles file" task gates on `when: "'@' not in item.1.stdout"`
-      # over `with_indexed_items: existing_dotfile_info.results`) -
-      # previously only Hash key lookup was implemented here, so any
-      # numeric part against an Array fell through to the generic `else
-      # return nil`, and the `when:` itself then raised "item.1.stdout is
-      # undefined" instead of resolving the pair's second element.
+      # Array branch of #apply_one_dotted_part: numeric dot-indexing
+      # into a list (`item.1` means `item[1]`), Jinja2's attribute-to-item
+      # fallback (buluma.dotfiles gates on `item.1.stdout`). A non-numeric
+      # part is a strict-undefined attribute miss; a numeric index is
+      # owned by the bracket-index wording.
       private def apply_list_dotted_part(raw : Array(JSON::Any), part : String) : JSON::Any?
         if (pair = groupby_pair_attr(raw, part))
           return pair
@@ -725,9 +536,8 @@ module Krikri
         typed(raw[index])
       end
 
-      # One dotted step of #apply_dotted_parts: the next value, or nil on
-      # a miss (split out to keep both methods under ameba's cyclomatic-
-      # complexity ceiling).
+      # One dotted step of #apply_dotted_parts (split out for ameba's
+      # cyclomatic-complexity ceiling).
       private def apply_one_dotted_part(current : JSON::Any, part : String) : JSON::Any?
         dict_method = hash_method_call(current, part)
         return dict_method if dict_method
@@ -757,32 +567,21 @@ module Krikri
         end
       end
 
-      # Applies a dotted/method-call SUFFIX (e.g. "splitlines()", the
-      # text after a `lookup(...)` call's own closing paren) to an
-      # already-resolved value - used by ExpressionEvaluator's
-      # `filter_chain_special_head` for `lookup(...).method()` chained
-      # directly with no `|` filter in between (round 199, bodsch.tomcat).
+      # Applies a dotted/method-call suffix (e.g. "splitlines()" after a
+      # `lookup(...)` call) to an already-resolved value (round 199,
+      # bodsch.tomcat).
       def apply_method_suffix(current : JSON::Any, suffix : String) : JSON::Any?
         return current if suffix.empty?
 
-        saved = @origin
-        @origin = nil
-        begin
+        with_reading_origin do
           suffix = suffix[1..] if suffix.starts_with?('.')
           apply_dotted_parts(current, split_dotted_parts(suffix))
-        ensure
-          @origin = saved
         end
       end
 
-      # Splits a dotted access path on top-level "." only - outside
-      # quotes and parens. A naive `expr.split(".")` breaks on a method
-      # call whose own argument contains a literal "." (`ansible_facts.
-      # distribution_version.split('.')[0]`, geerlingguy.postgresql's own
-      # OS-major-version idiom): the argument's dot got treated as a
-      # *path* separator too, splitting "split('.')" into two garbled
-      # parts ("split('" and "')") instead of leaving it whole for
-      # string_method_call below to parse.
+      # Splits a dotted path on top-level "." only - outside quotes and
+      # parens - so `distribution_version.split('.')[0]` keeps
+      # "split('.')" whole for string_method_call.
       private def split_dotted_parts(expr : String) : Array(String)
         parts = [] of String
         current = String::Builder.new
@@ -821,139 +620,89 @@ module Krikri
         parts
       end
 
-      # Jinja2/Python string method-call syntax (`.split(sep)`) - geerling
-      # guy.postgresql/mysql/php's own `ansible_facts.distribution_version
-      # .split('.')[0]` idiom for picking an OS-major-version vars file.
-      # Only the single-quoted-separator form is needed (the only one
-      # these roles use); returns an array of strings, matching Python's
-      # own str.split so a trailing `[0]` (handled by resolve_indexed,
-      # the caller one level up) picks the first component.
-      private def string_method_core_call(current : JSON::Any, part : String) : JSON::Any?
+      # Python string method-call syntax for split/find/strip/lower/upper
+      # on a String receiver (`distribution_version.split('.')[0]`).
+      private def string_method_core_call(text : String, part : String) : JSON::Any?
         if part == "split()"
-          # No-argument `.split()` - real Python's own `str.split()` (no
-          # separator) splits on any whitespace RUN, not individual
-          # characters, and drops leading/trailing whitespace/empty
-          # pieces - the same semantics the `| split` FILTER was already
-          # fixed for (found via geerlingguy.nfs). This is the METHOD-call
-          # syntax instead, a separate code path with its own copy of the
-          # same gap: only `split('sep')` (a quoted argument) matched the
-          # regex below, so the bare no-arg form fell through entirely,
-          # resolving to nil/"undefined". Found via robertdebock.bootstrap's
-          # own `bootstrap_facts_packages.split()` (round 18) - the whole
-          # `{{ }}` collapsed to the literal text "undefined", used
-          # directly as a `loop:` value, so `package:` tried (and failed)
-          # to install a package literally named "undefined".
-          return JSON::Any.new(current.as_s.split.map { |piece| JSON::Any.new(piece) })
+          # Python `str.split()` with no separator splits on whitespace
+          # runs and drops empty pieces (robertdebock.bootstrap, round 18).
+          return JSON::Any.new(text.split.map { |piece| JSON::Any.new(piece) })
         end
 
         if match = part.match(REGEX_METHOD_SPLIT)
           sep = match[2]
-          pieces = sep.empty? ? current.as_s.chars.map(&.to_s) : current.as_s.split(sep)
+          pieces = sep.empty? ? text.chars.map(&.to_s) : text.split(sep)
           return JSON::Any.new(pieces.map { |piece| JSON::Any.new(piece) })
         end
 
         if match = part.match(REGEX_METHOD_FIND)
-          index = current.as_s.index(match[2])
+          index = text.index(match[2])
           return JSON::Any.new((index ? index : -1).to_i64)
         end
 
         if match = part.match(REGEX_METHOD_LSTRIP)
-          # Python's str.lstrip(chars) strips any LEADING character that
-          # is a MEMBER of chars (a character set, not a prefix-string
-          # match) - repeated until a non-member is hit; no argument
-          # strips whitespace, matching Python's default. Ansible's
-          # Jinja2 environment calls this straight through as a native
-          # Python string method (not a `| filter`), so any string
-          # variable can use it directly in a plain `{{ }}` expression.
-          # Found benchmarking buluma.ssh_keys's own known-hosts.yml:
-          # `src: "{{ ssh_keys_known_hosts_path.lstrip('/') }}.j2"` -
-          # unimplemented here, the whole `{{ }}` collapsed to the
-          # literal text "undefined", and `template:`'s `src:` became
-          # the nonexistent path "undefined.j2".
+          # Python `str.lstrip(chars)` treats chars as a character SET
+          # (no arg strips whitespace); buluma.ssh_keys uses `.lstrip('/')`.
           chars = match[2]?
-          return JSON::Any.new(strip_chars(current.as_s, chars, left: true, right: false))
+          return JSON::Any.new(strip_chars(text, chars, left: true, right: false))
         end
 
         if match = part.match(REGEX_METHOD_RSTRIP)
           chars = match[2]?
-          return JSON::Any.new(strip_chars(current.as_s, chars, left: false, right: true))
+          return JSON::Any.new(strip_chars(text, chars, left: false, right: true))
         end
 
         if match = part.match(REGEX_METHOD_STRIP)
           chars = match[2]?
-          return JSON::Any.new(strip_chars(current.as_s, chars, left: true, right: true))
+          return JSON::Any.new(strip_chars(text, chars, left: true, right: true))
         end
 
-        if result = string_method_case_call(current, part)
+        if result = string_method_case_call(text, part)
           return result
         end
 
         nil
       end
 
-      # Python's str.lower()/str.upper() method-call syntax - logdna.
-      # logdna's own `include_tasks: ./package/install_{{ ansible_os_
-      # family.lower()}}.yml` (picking the OS-family install task file).
-      # Only the `| lower`/`| upper` FILTER spellings were implemented
-      # before; the bare Python method-call form fell through resolve_
-      # nested entirely, collapsing the whole `{{ }}` to the literal text
-      # "undefined" and the include to the nonexistent path
-      # "install_undefined.yml".
-      private def string_method_case_call(current : JSON::Any, part : String) : JSON::Any?
-        return JSON::Any.new(current.as_s.downcase) if part =~ /^lower\(\s*\)$/ && current.raw.is_a?(String)
-        return JSON::Any.new(current.as_s.upcase) if part =~ /^upper\(\s*\)$/ && current.raw.is_a?(String)
+      # Python `str.lower()`/`str.upper()` method-call syntax
+      # (logdna.logdna's `ansible_os_family.lower()` include path).
+      private def string_method_case_call(text : String, part : String) : JSON::Any?
+        return JSON::Any.new(text.downcase) if part =~ REGEX_METHOD_LOWER
+        return JSON::Any.new(text.upcase) if part =~ REGEX_METHOD_UPPER
         nil
       end
 
-      # Jinja2/Python string method-call syntax (`.split(sep)`) - geerling
-      # guy.postgresql/mysql/php's own `ansible_facts.distribution_version
-      # .split('.')[0]` idiom for picking an OS-major-version vars file.
-      # Only the single-quoted-separator form is needed (the only one
-      # these roles use); returns an array of strings, matching Python's
-      # own str.split so a trailing `[0]` (handled by resolve_indexed,
-      # the caller one level up) picks the first component.
+      # Dispatch for Python string method-call syntax on a String receiver.
       private def string_method_call(current : JSON::Any, part : String) : JSON::Any?
         return nil unless current.raw.is_a?(String)
+        text = current.as_s
 
-        if result = string_method_core_call(current, part)
+        if result = string_method_core_call(text, part)
           return result
         end
 
         if part == "splitlines()"
-          # Real bug found live-verifying prometheus.prometheus.
-          # node_exporter (round 22): its own _common role's checksum-
-          # file parsing (`raw.splitlines() | map(...) | ...`) is a
-          # PLAIN `{{ }}` expression (a set_fact value), not inside a
-          # `{% %}` block - only escalation to the full Crinja renderer
-          # (see python_string_methods.cr) ever reached `.splitlines()`
-          # before, so this bare-`{{ }}` code path (the one a set_fact's
-          # own value actually goes through) resolved the whole
-          # expression to "undefined" instead of raising or falling
-          # back - the checksum dict ended up empty, and every download
-          # failed its checksum verification. Same Python semantics as
-          # TaskExecutor#ansible_splitlines (empty input -> `[]`, one
-          # trailing newline doesn't produce a spurious final empty
-          # element) - not Crystal's plain `String#split("\n")`.
-          text = current.as_s
+          # Python `str.splitlines()` semantics: empty input -> [], one
+          # trailing newline adds no final empty element. This plain
+          # `{{ }}` path needs it explicitly; Crinja handles block-tag
+          # rendering (prometheus.prometheus.node_exporter, round 22).
           lines = text.empty? ? [] of String : text.split("\n")
           lines.pop if lines.last?.try(&.empty?)
           return JSON::Any.new(lines.map { |line| JSON::Any.new(line) })
         end
 
-        if match = part.match(/^startswith\(\s*(['"])(.*)\1\s*\)$/)
-          return JSON::Any.new(current.as_s.starts_with?(match[2]))
+        if match = part.match(REGEX_METHOD_STARTSWITH)
+          return JSON::Any.new(text.starts_with?(match[2]))
         end
 
-        if match = part.match(/^endswith\(\s*(['"])(.*)\1\s*\)$/)
-          return JSON::Any.new(current.as_s.ends_with?(match[2]))
+        if match = part.match(REGEX_METHOD_ENDSWITH)
+          return JSON::Any.new(text.ends_with?(match[2]))
         end
 
-        if match = part.match(/^join\(\s*(.+?)\s*\)$/)
-          # `SEP.join(iterable)` - `current` is the separator (already
-          # resolved above, since this is a method call ON the literal
-          # base); the argument is a variable reference to the list
-          # being joined, the reverse of the Jinja `list | join(sep)`
-          # filter's own argument order.
+        if match = part.match(REGEX_METHOD_JOIN)
+          # `SEP.join(iterable)` - current is the separator; the argument
+          # is a variable reference or quoted literal (reverse of
+          # `list | join(sep)`).
           arg = match[1]
           items = if literal = quoted_literal(arg)
                     [JSON::Any.new(literal)]
@@ -961,37 +710,27 @@ module Krikri
                     @vars[arg]?.try(&.as_a?)
                   end
           return nil unless items
-          # Each list element is re-rendered before joining -
-          # Ansible's recursive re-templating applies per-element too, not
-          # just to the list variable itself. Oefenweb.fail2ban's own
-          # fail2ban_dependencies has a templated 2nd element (a ternary
-          # choosing a package name or ''), stored raw/unrendered in
-          # @vars the same way every other lazily-evaluated default is.
+          # Ansible re-templates each list element too (Oefenweb.fail2ban's
+          # ternary second element).
           rendered = render_join_items(items, arg)
-          # Coerce non-string elements via format_value instead of a bare
-          # .as_s (which raised TypeCastError for ints/dicts) - real
-          # Jinja2's join str()s each element.
-          return JSON::Any.new(rendered.map { |item| item.as_s? ? item.as_s : format_value(item) }.join(current.as_s))
+          # Coerce non-string elements via format_value; real Jinja2's
+          # join str()s each element.
+          return JSON::Any.new(rendered.map { |item| item.as_s? ? item.as_s : format_value(item) }.join(text))
         end
 
         nil
       end
 
-      # The join()'s per-element re-render, split out of string_method_
-      # call to keep that method's cyclomatic complexity in check - and
-      # to carry the unsafe gate (see unsafe_root?): elements resolved
-      # through an execution-resolved root are verbatim content, never
-      # re-rendered.
+      # Per-element re-render for join(), split out for complexity; carries
+      # the unsafe gate - elements from an execution-resolved root stay
+      # verbatim.
       private def render_join_items(items : Array(JSON::Any), source_expr : String) : Array(JSON::Any)
         items.map { |item| unsafe_root?(source_expr) ? item : rerender_if_templated(item) }
       end
 
-      # Python's str.lstrip/rstrip/strip(chars) semantics: chars (nil ==
-      # whitespace) is a CHARACTER SET, not a prefix/suffix string - each
-      # leading/trailing character that's a member of the set is removed,
-      # repeated until a non-member character is hit (or the string is
-      # exhausted). Crystal's own String#lstrip/rstrip/strip(String) take
-      # a single string arg as a char set already, matching this exactly.
+      # Python `str.lstrip/rstrip/strip(chars)`: chars (nil == whitespace)
+      # is a character set, matching Crystal's
+      # String#lstrip/rstrip/strip(String).
       private def strip_chars(text : String, chars : String?, left : Bool, right : Bool) : String
         result = text
         result = chars ? result.lstrip(chars) : result.lstrip if left
@@ -1009,8 +748,7 @@ module Krikri
         stripped[1..-2]
       end
 
-      # A whole-string literal Jinja dict (`{'a': 1}`) - depth-aware only
-      # to the extent of checking the outer braces; the actual parsing is
+      # A whole-string literal Jinja dict (`{'a': 1}`); parsing is
       # delegated to ExpressionEvaluator's own dict-literal support.
       private def hash_literal_expr?(expr : String) : Bool
         stripped = expr.strip
@@ -1018,13 +756,8 @@ module Krikri
       end
 
       # Jinja2/Python dict method-call syntax (`.keys()`, `.values()`,
-      # `.items()`) on a Hash - dev-sec os_hardening's own
-      # `ansible_facts.getent_passwd.keys() | list` (building the
-      # system/regular/root account lists every user-management task in
-      # that role loops over) is written exactly this way. Previously
-      # unrecognized as anything other than a literal (nonexistent) hash
-      # key "keys()", silently resolving to undefined and turning that
-      # loop into a single bogus iteration.
+      # `.items()`) on a Hash (dev-sec os_hardening's
+      # `ansible_facts.getent_passwd.keys() | list`).
       private def hash_method_call(current : JSON::Any, part : String) : JSON::Any?
         return nil unless current.raw.is_a?(Hash)
         hash = current.as_h
@@ -1037,25 +770,16 @@ module Krikri
         when "items()"
           JSON::Any.new(hash.map { |key, value| JSON::Any.new([JSON::Any.new(key), value]) })
         else
-          if match = part.match(/^get\(\s*(.+)\s*\)$/)
+          if match = part.match(REGEX_METHOD_GET)
             dict_get(hash, match[1])
           end
         end
       end
 
-      # Python's `dict.get(key, default=None)` method-call syntax -
-      # dev-sec/prometheus-community-style role vars commonly build a
-      # lookup table this way: `{'x86_64': 'amd64', ...}.get(ansible_
-      # facts['architecture'], ansible_facts['architecture'])` (falling
-      # back to the raw architecture name when it's not in the map).
-      # Entirely unimplemented before - fell through to the generic
-      # dotted-access fallthrough below, which only understands a plain
-      # `dict[key]` literal hash lookup, not a method call - resolved to
-      # nil/"undefined" regardless of whether the key was actually
-      # present. Found via prometheus.prometheus.node_exporter's own
-      # `_node_exporter_go_ansible_arch` (architecture-name mapping for
-      # its GitHub release download URL) - the corrupted "undefined" arch
-      # segment made the whole binary download URL 404.
+      # Python `dict.get(key, default=None)` method-call syntax - a
+      # lookup table like `{'x86_64': 'amd64'}.get(ansible_facts[
+      # 'architecture'], ansible_facts['architecture'])`
+      # (prometheus.prometheus.node_exporter).
       private def dict_get(hash : Hash(String, JSON::Any), args : String) : JSON::Any?
         parts = split_top_level_comma(args)
         return nil if parts.empty?
@@ -1099,34 +823,18 @@ module Krikri
 
       private def resolve_get_arg(expr : String) : JSON::Any?
         stripped = expr.strip
-        if (stripped.starts_with?('\'') && stripped.ends_with?('\'')) ||
-           (stripped.starts_with?('"') && stripped.ends_with?('"'))
-          return JSON::Any.new(stripped[1..-2])
+        if literal = quoted_literal(stripped)
+          return JSON::Any.new(literal)
         end
 
         resolve(stripped)
       end
 
-      # Handles a base expression (a bare name or a dotted path) followed
-      # by one or more `[...]` index accessors AND/OR further `.attr`
-      # access after them, chained left to right - `mylist[0]`,
-      # `mydict['key']`, `ansible_facts.getent_passwd[item][4]` (a
-      # dotted base, indexed by a *variable's* value, itself further
-      # indexed into the resulting list - dev-sec os_hardening's own
-      # user-account tasks pull a getent_passwd entry's home-dir field
-      # this way), and also a registered LOOPED task's own aggregated
-      # results indexed then walked further - `aide_conf.results[0].
-      # stat.exists` (openstack.ansible-hardening's own AIDE-config
-      # guard). That last shape used to silently drop everything after
-      # the final `]` - the old bracket-only regex scan below had no
-      # notion of a trailing `.attr` suffix at all, so `results[0].stat.
-      # exists` resolved to the *whole* results[0] hash instead of its
-      # nested boolean. Piped through `| bool` in a `when:`, any non-
-      # empty rendered hash is truthy, so a should-have-been-skipped
-      # task ran for real. Delegates to `walk` (already handles both
-      # `.attr` and `[idx]` generically, used elsewhere for a computed
-      # base value) for everything after the base instead of duplicating
-      # that logic with a bracket-only regex.
+      # Handles a base expression (bare name or dotted path) followed by
+      # `[...]` index accessors and/or further `.attr` access, chained
+      # left to right - `mylist[0]`, `mydict['key']`,
+      # `ansible_facts.getent_passwd[item][4]`, `results[0].stat.exists`.
+      # Delegates to `walk` for everything after the base.
       private def resolve_indexed(expr : String) : JSON::Any?
         base_end = expr.index('[')
         return nil unless base_end
@@ -1137,27 +845,17 @@ module Krikri
         current = base_expr.includes?('.') ? resolve_nested(base_expr) : resolve_simple(base_expr)
         return nil unless current
 
-        # Same recursive re-templating guard resolve_nested's own base
-        # fetch already applies (see that method's own comment for the
-        # full story) - a bracket-indexed base can equally be a role var
-        # whose OWN value is itself unrendered `{{ }}` text
-        # (`docker_repo: "{{ docker_repo_ce_stable }}"`, atosatto.
-        # docker-swarm's own vars/main.yml). Without this, `walk`
-        # received the literal text "{{ docker_repo_ce_stable }}" as
-        # *current* and tried to index a STRING with `['apt_gpg_key']`,
-        # always nil/"undefined" instead of the real nested value.
+        # Re-render a bracket-indexed base that is itself unrendered
+        # `{{ }}` text (`docker_repo: "{{ docker_repo_ce_stable }}"`,
+        # atosatto.docker-swarm).
         current = rerender_if_templated(current) unless unsafe_root?(expr)
 
         result = walk(current, expr[base_end..], expr)
         return result if result
-        # An integer/float subscript on a hash whose only possible match was
-        # a plain numeric string key: the hand-rolled path can no longer tell
-        # a literal string key from an int key lost across a JSON round trip,
-        # so let the engine (which DOES keep a literal numeric string key
-        # distinct from the int key, TF-030) decide instead of guessing.
-        # A genuine host plain-key int match still resolves here through the
-        # engine's host-JSON fallback; a literal `{'1': 'x'}[1]` miss stays
-        # nil for the caller's own strict-error path.
+        # An integer/float subscript on a hash whose only match was a
+        # numeric string key: let the engine (which keeps literal numeric
+        # string keys distinct from int keys, TF-030) decide. A literal
+        # `{'1': 'x'}[1]` miss stays nil for the strict-error path.
         return engine_indexed_lookup(expr) if current.raw.is_a?(Hash)
         result
       end
@@ -1175,49 +873,42 @@ module Krikri
         nil
       end
 
-      # A `[...]` index's inner text: a quoted string literal, an integer
-      # literal, a bare identifier (resolved as a variable reference,
-      # `list[item]`), or a full sub-expression with its own filter chain
-      # (`rsyslog_weight_map[inner_item.type | d('rules')]` - linux-
-      # system-roles/logging's rsyslog subrole, computing a config
-      # filename's numeric weight prefix by dict-indexing on a defaulted
-      # type). That last case used to fall through resolve_simple/
-      # resolve_nested (neither of which understands `|`), silently
-      # returning the whole unindexed base value instead - delegates to a
-      # fresh ExpressionEvaluator the same way ComparisonEvaluator's own
-      # evaluate_simple_value already does for a comparison operand.
-      # Routes an INDEX KEY that is itself bracket-indexed
-      # (`ansible_facts['service_mgr']` as the key in
-      # `k3s_service_handler[ansible_facts['service_mgr']]`) through the
-      # full `resolve` entry point, which already dispatches indexed/
-      # nested/simple correctly based on what *index_expr* contains -
-      # `resolve_simple`/`resolve_nested` have no notion of `[...]` at all.
+      # Routes an index key that is itself bracket-indexed
+      # (`handler[ansible_facts['service_mgr']]`) through the full
+      # `resolve` entry point, which dispatches indexed/nested/simple
+      # correctly.
       private def resolve_bracket_index_key(index_expr : String) : String | Int32 | Float64 | Nil
         return nil unless top_level_char_index(index_expr, '[')
 
         resolved = resolve(index_expr).try { |value| unsafe_root?(index_expr) ? value : rerender_if_templated(value) }
-        return nil unless resolved
+        coerce_index_key(resolved)
+      end
 
-        case raw = resolved.raw
+      # Normalizes a resolved index key to the types a dict/array
+      # subscript accepts. A FLOAT index (YAML `percona_server_version:
+      # 5.7` subscripting a float-keyed map, Oefenweb.percona_server) is
+      # stored in the JSON engine under its string form ("5.7"), so it
+      # needs the same numeric coercion ints get.
+      private def coerce_index_key(value : JSON::Any?) : String | Int32 | Float64 | Nil
+        case raw = value.try(&.raw)
         when String       then raw
         when Int64, Int32 then raw.to_i
-          # A FLOAT index value (a YAML `percona_server_version: 5.7` default
-          # subscripting a float-keyed map, Oefenweb.percona_server's
-          # `percona_server_libmysqlclient_map[percona_server_version]`) - the
-          # JSON engine stores the YAML float key under its string form ("5.7"),
-          # so the lookup needs the same numeric-string coercion ints already
-          # get. Real Python matches float keys by value (d[5.7] hits key 5.7);
-          # krikri cannot represent a non-string YAML key, so the stringified
-          # float is the only way to answer the lookup at all.
-        when Float64 then raw
+        when Float64      then raw
         end
       end
 
+      # A `[...]` index's inner text: a quoted string literal, an integer
+      # literal, a bare identifier (`list[item]`), a bracket-indexed
+      # expression, or a full sub-expression with its own filter chain
+      # (`rsyslog_weight_map[inner_item.type | d('rules')]`, linux-
+      # system-roles/logging) or boolean value expression.
       private def resolve_index_key(index_expr : String) : String | Int32 | Float64
         if quoted = quoted_index_literal(index_expr)
           return quoted
         end
-        return index_expr.to_i if index_expr.to_i?
+        if integer = index_expr.to_i?
+          return integer
+        end
 
         if key = evaluate_computed_index(index_expr)
           return key
@@ -1227,85 +918,31 @@ module Krikri
           return key
         end
 
-        # The index itself can be bracket-indexed
-        # (`k3s_service_handler[ansible_facts['service_mgr']]`, xanmanning.
-        # k3s's own service-manager lookup table) - `resolve_simple`/
-        # `resolve_nested` below have no notion of `[...]`, so a nested
-        # index expression like this always missed both and fell through
-        # to the `else index_expr` branch, using the literal text
-        # "ansible_facts['service_mgr']" as the dict key instead of its
-        # resolved value ("systemd").
         if bracket_key = resolve_bracket_index_key(index_expr)
           return bracket_key
         end
 
-        # A bare-identifier index key (`dict[some_var]`) needs the same
-        # recursive re-templating guard as every other bare-lookup call
-        # site in this codebase (see `rerender_if_templated`'s own
-        # comment) - `resolve_simple` returns `@vars[name]` completely
-        # raw, and a role var computed from another template
-        # (prometheus.prometheus._common's own `__common_binary_
-        # basename: "{{ _common_binary_url | urlsplit('path') |
-        # basename }}"`) had NOT been eagerly resolved at role-load
-        # time. Without this, `checksums[__common_binary_basename]`
-        # looked up the literal unrendered text "{{ _common_binary_url
-        # | ... }}" as the dict key instead of the real filename it
-        # renders to - a key that obviously doesn't exist, so the
-        # lookup silently returned undefined even though the SAME
-        # variable substituted correctly everywhere else (a bare `{{
-        # __common_binary_basename }}` task-name/param does go through
-        # this guard already). Real bug found live-verifying
-        # prometheus.prometheus.node_exporter: every download's
-        # checksum verification failed this way.
-        resolved = begin
-          # The index key is the READING host's data even mid-entry-walk
-          # (`hostvars['h2'].list[item]`) - resolve it with the origin
-          # cleared so its own value never renders in the other host's
-          # scope.
-          saved = @origin
-          @origin = nil
+        # A bare-identifier index key (`dict[some_var]`) must re-render an
+        # unrendered `{{ }}` value before using it as the key
+        # (prometheus.prometheus.node_exporter's
+        # `checksums[__common_binary_basename]`, round 22). The index key
+        # is the READING host's data even mid-entry-walk
+        # (`hostvars['h2'].list[item]`), so resolve and re-render with the
+        # origin cleared.
+        resolved = with_reading_origin do
           (resolve_simple(index_expr) || resolve_nested(index_expr)).try { |value| unsafe_root?(index_expr) ? value : rerender_if_templated(value) }
-        ensure
-          @origin = saved
         end
-        case raw = resolved.try(&.raw)
-        when String       then raw
-        when Int64, Int32 then raw.to_i
-          # A FLOAT index value (a YAML `percona_server_version: 5.7` default
-          # subscripting a float-keyed map, Oefenweb.percona_server's
-          # `percona_server_libmysqlclient_map[percona_server_version]`) - the
-          # JSON engine stores the YAML float key under its string form ("5.7"),
-          # so the lookup needs the same numeric-string coercion ints already
-          # get. Real Python matches float keys by value (d[5.7] hits key 5.7);
-          # krikri cannot represent a non-string YAML key, so the stringified
-          # float is the only way to answer the lookup at all.
-        when Float64 then raw
-        else              index_expr
-        end
+        coerce_index_key(resolved) || index_expr
       end
 
-      # An index key that is itself a boolean VALUE expression
-      # (`haproxy_versions[ansible_distribution][ansible_distribution_
-      # release or ansible_distribution_major_version]`,
-      # martin-micimo.haproxy's own prepare.yml): Jinja2's `or`/`and`
-      # are value-selectors, not pure booleans - the result is the
-      # first truthy operand's own value ("noble"), falling through to
-      # the last operand when none are, never the literal text
-      # "True"/"False". Ansible evaluates the operator inside a
-      # subscript as a normal boolean expression, so routing the whole
-      # key through ExpressionEvaluator#evaluate (whose
-      # #evaluate_value_or_and already implements that selector
-      # semantics for `{{ }}` spans) is the same route the `|`-filter
-      # branch of this method takes. The detection is depth-aware so an
-      # `or` nested inside a quoted or bracketed operand does not
-      # trigger it.
+      # An index key that is itself a boolean/value expression (`a or b`,
+      # `a and b`) or filter chain (`x | d('rules')`): Jinja's `or`/`and`
+      # are value-selectors, so route through ExpressionEvaluator#evaluate.
+      # The keyword detection is depth-aware.
       private def resolve_expression_index_key(index_expr : String) : String | Int32 | Float64 | Nil
-        if top_level_keyword_index(index_expr, " or ") || top_level_keyword_index(index_expr, " and ")
-          rendered = ExpressionEvaluator.new(@vars).evaluate(index_expr)
-          return rendered.to_i? || rendered
-        end
-
-        if index_expr.includes?('|')
+        if top_level_keyword_index(index_expr, " or ") ||
+           top_level_keyword_index(index_expr, " and ") ||
+           index_expr.includes?('|')
           rendered = ExpressionEvaluator.new(@vars).evaluate(index_expr)
           return rendered.to_i? || rendered
         end
@@ -1313,15 +950,11 @@ module Krikri
         nil
       end
 
-      # A computed index expression resolves to the key ansible itself
-      # would subscript with - the same engine (krikri-jinja) the
-      # surrounding expression already evaluates through, so {{ }}
-      # values, filters and calls inside the index render exactly where
-      # ansible renders them. A non-string/int/float result (or an
-      # engine failure, or an undefined member) returns nil from here:
-      # the literal-key branches in resolve_index_key are what these
-      # shapes have always answered with, so no currently-working lookup
-      # changes behavior.
+      # A computed index expression resolves to the key ansible would
+      # subscript with through krikri-jinja (the same engine the
+      # surrounding expression evaluates through). A non-string/int/float
+      # result, engine failure or undefined member returns nil so
+      # resolve_index_key's literal-key branches keep answering as before.
       private def evaluate_computed_index(index_expr : String) : (String | Int32 | Float64)?
         return nil unless computed_index_expression?(index_expr)
 
@@ -1341,15 +974,9 @@ module Krikri
       end
 
       private def quoted_index_literal(index_expr : String) : String?
-        # First/last-char equality alone is not "one quoted literal":
-        # `'nftables' ~ '.service'` matches it too, and returning its
-        # interior ("nftables' ~ '.service") as a literal key made even
-        # the computed-expression branch below unreachable for the exact
-        # shape that needs it (guidugli.firewall's service-disable loop).
-        # The recognized literal must SPAN the whole index, its first
-        # unescaped matching quote closing at the last character - the
-        # same discipline ExpressionEvaluator's sole_quoted_literal?
-        # applies to `'a' + var + 'b'` chains.
+        # A quoted string literal spanning the WHOLE index. First/last-char
+        # equality alone would also match `'nftables' ~ '.service'` and hide
+        # it from the computed-expression branch (guidugli.firewall).
         return nil if index_expr.size < 2
         quote = index_expr[0]
         return nil unless quote == '\'' || quote == '"'
@@ -1377,11 +1004,10 @@ module Krikri
       # engine's key marker (issue #2801), so a subscript needs that same
       # encoding. Real Python matches dict keys by value: d[5] hits the int
       # key 5, while d["5"] does not.
-      private def marked_key_lookup(current : JSON::Any, key : String | Int32 | Float64) : JSON::Any?
+      private def marked_key_lookup(current : JSON::Any, key : Int32 | Float64) : JSON::Any?
         hash = current.as_h? || return nil
         scalar = key.is_a?(Int32) ? JSON::Any.new(key.to_i64) : JSON::Any.new(key)
-        marker = KrikriJinja.dict_key(KrikriJinja.from_json_any(scalar))
-        marker == key.to_s ? nil : hash[marker]?
+        hash[KrikriJinja.dict_key(KrikriJinja.from_json_any(scalar))]?
       end
 
       private def index_into(current : JSON::Any, key : String | Int32 | Float64) : JSON::Any?
@@ -1394,17 +1020,9 @@ module Krikri
           note_dict_read(current, key, fetched)
           typed(fetched)
         when String
-          # Jinja2/Python character indexing (`elasticsearch_version[0]`
-          # on a plain "7.x" string) - real bug found benchmarking
-          # geerlingguy.elasticsearch's own version-branch `when:`
-          # (`elasticsearch_version[0] | int < 7` / `>= 7`): this fell
-          # through to the `else -> nil` branch below, `| int` on `nil`/
-          # "undefined" defaulted to 0, and `0 < 7` picked the WRONG
-          # config-file layout (pre-7.x elasticsearch.yml/jvm.options
-          # instead of 7+'s elasticsearch.yml/jvm.options.d/heap.options)
-          # - Elasticsearch then failed to start outright against the
-          # mismatched config. Negative indices supported too, matching
-          # Python string indexing (and the Array branch just above).
+          # Jinja2/Python character indexing on a plain string
+          # (`elasticsearch_version[0]` in geerlingguy.elasticsearch's
+          # 7.x version branch); negative indices match Python.
           idx = key.is_a?(Int32) ? key : key.to_s.to_i?
           return nil unless idx
           char = current.as_s[idx]?
@@ -1412,20 +1030,11 @@ module Krikri
         end
       end
 
-      # Renders a variable's value the way Ansible/Jinja2 does when it's
-      # interpolated directly into template text - notably, Python's
-      # capitalized True/False for booleans, not Crystal's lowercase
-      # true/false (verified against ansible-playbook: a `{{ boolvar }}`
-      # in a copy/template content string renders "True"/"False"). Public
-      # (not just used internally) so FilterEngine's caller can render a
-      # filter chain's final JSON::Any result the same way a plain variable
-      # lookup would be.
       # The FINAL, user-facing rendering of a `{{ }}` span's value:
-      # identical to #format_value except that a container comes out in
-      # Python's `repr` form, which is what Ansible produces
-      # (`{{ ['a', 'b'] }}` renders `['a', 'b']` there, and rendered
-      # `["a","b"]` here). Only the outermost substitution may use this -
-      # anything internal needs #format_value's JSON, per its comment.
+      # identical to #format_value except a container comes out in Python's
+      # `repr` form (`{{ ['a', 'b'] }}` -> `['a', 'b']`). Only the outermost
+      # substitution may use this; internal callers need #format_value's
+      # JSON (see its Array case).
       def format_value_output(value : JSON::Any) : String
         case value.raw
         when Array, Hash
@@ -1480,70 +1089,39 @@ module Krikri
         Krikri::ResultDisplay.python_repr_string(value)
       end
 
+      # Renders a variable's value the way Ansible/Jinja2 interpolates it
+      # into template text - notably Python's capitalized True/False.
+      # Public so FilterEngine's caller renders a filter chain's final
+      # result the same way a plain variable lookup would.
       def format_value(value : JSON::Any) : String
         case value.raw
         when String
           # A BIGINT_SENTINEL_PREFIX-marked string is an integer too wide
-          # for Int64 (see Krikri::BIGINT_SENTINEL_PREFIX) - it renders
-          # as its bare digits, exactly what Ansible's str(int) produces.
-          # The internal "render to a String, parse it back" round trips
-          # read the digits back as a marked value through the
-          # bigint-aware parse (Krikri::BigJson), so the marker survives.
+          # for Int64 (see Krikri::BIGINT_SENTINEL_PREFIX); it renders as
+          # bare digits and the bigint-aware parse reads the marker back
+          # across round trips. Jinja2 never strips a rendered value's
+          # own whitespace; only block-tag whitespace control does, on
+          # the template text around a tag.
           if digits = Krikri.bigint_digits(value.as_s)
             digits
           else
-            # Jinja2 NEVER strips a rendered value's own whitespace -
-            # `{{ some_string }}` renders exactly what the variable holds,
-            # leading/trailing spaces included (only `{%- -%}` BLOCK-TAG
-            # whitespace control, an orthogonal template-syntax feature,
-            # strips anything, and it operates on the template text around
-            # a tag, never on a variable's own value). This unconditional
-            # strip corrupted any variable whose real value legitimately
-            # has meaningful leading/trailing whitespace - found via
-            # robertdebock.functions' own `functions_strings` test data
-            # (" Extra spaces. ", used as-is with no filter at all) commonly
-            # rendering as "Extra spaces." on every `{{ }}` reference.
             value.as_s
           end
         when Int64, Int32
-          # `JSON::Any#as_i` always narrows to Int32 regardless of the
-          # underlying raw type, raising `OverflowError` for any real
-          # Int64 value outside Int32's range (~2.1 billion) - a real
-          # crash for byte-scale numbers, not just a wrong result.
-          # `ansible_facts['mounts'][n].size_available` (Ansible's
-          # own field, gigabyte/terabyte-scale byte counts) hits this on
-          # any host with more than ~2GB free - found via robertdebock.
-          # diskspace's own `item.size_available | int >= kilobytes_
-          # available | int` comparison. `raw.to_s` reads the correctly-
-          # typed Int64/Int32 union member directly, no narrowing.
+          # `JSON::Any#as_i` narrows to Int32 and raises OverflowError for
+          # Int64 values outside its range (`mounts[n].size_available`);
+          # `raw.to_s` reads the union member directly.
           value.raw.to_s
         when Float64
           VariableSubstitutor.py_float_str(value.as_f)
         when Bool
           value.as_bool ? "True" : "False"
-        when Array
-          # JSON-compact on purpose, and NOT Python-repr: this method is
-          # the hinge of an internal "render a sub-expression to a
-          # String, `JSON.parse` it back into structured data" round
-          # trip used throughout expression_evaluator.cr /
-          # filter_engine.cr / comparison_evaluator.cr / this file, and
-          # Python-repr text is not valid JSON (see JinjaRenderer#
-          # evaluate_value!'s own comment - a naive rewrite here breaks
-          # that round trip outright, which is exactly what happened
-          # when this was first attempted). User-facing rendering of a
-          # container goes through #format_value_output instead.
-          #
-          # The native-wire form, not bare #to_json: a non-finite float
-          # (`{{ payload | from_json }}` over a `{"a": Infinity}` text,
-          # issue #3111) is not serializable by Crystal's JSON builder
-          # ("Infinity not allowed in JSON") and raised mid-template.
-          # encode_native_wire_json spells it as the E000 sentinel
-          # string - byte-identical output for every value without one -
-          # and the bigint-aware parse on the read-back side restores
-          # the sentinel to the same Float64 (see the String case above
-          # for why that parse owns the round trip).
-          Krikri.encode_native_wire_json(value)
-        when Hash
+        when Array, Hash
+          # JSON-compact for the internal render-to-String, parse-back
+          # round trip (Python repr is not valid JSON; user-facing
+          # container rendering goes through #format_value_output).
+          # Native wire JSON keeps non-finite floats (issue #3111) and
+          # bigint markers intact across the read-back parse.
           Krikri.encode_native_wire_json(value)
         when Nil
           ""
