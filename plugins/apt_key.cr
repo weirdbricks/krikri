@@ -40,18 +40,14 @@ module Krikri
   #
   # - keyring: the full path to a specific keyring file (Ansible
   #   passes this straight through as `apt-key --keyring <path> ...`,
-  #   applying to every apt-key subcommand - add/del/list). Previously
-  #   entirely unimplemented (every key always went into the legacy
-  #   default keyring regardless), which was silently WRONG rather than
-  #   just narrower whenever a role's own `apt_repository:`/deb822
-  #   `signed-by=` pointed at that same specific keyring path (a very
-  #   common modern idiom, since apt deprecated the shared default
-  #   keyring) - apt couldn't find the key where the repo config said
-  #   it should be, and every subsequent `apt-get update` failed with
+  #   applying to every apt-key subcommand - add/del/list). It applies
+  #   to every subcommand for the same reason Ansible's does: a role's
+  #   own `apt_repository:`/deb822 `signed-by=` very commonly points at
+  #   that same specific keyring (apt deprecated the shared default
+  #   one), so a key landed in the legacy default keyring instead
+  #   leaves every subsequent `apt-get update` failing with
   #   "NO_PUBKEY"/"is not signed" even though the key HAD been added
-  #   (just to the wrong file). Found benchmarking robertdebock.
-  #   tailscale's own `keyring: /usr/share/keyrings/tailscale-archive-
-  #   keyring.gpg`.
+  #   (just to the wrong file).
   #
   # - post-add verification: `apt-key add` can exit 0 WITHOUT the key
   #   actually landing in the listed keyring - the real acandid.jenkins
@@ -65,14 +61,11 @@ module Krikri
   #   key and it fails the task with "apt-key did not return an error,
   #   but failed to add the key (check that the id is correct and *not*
   #   a subkey)" (verified live against ansible-playbook on the
-  #   round-83166 host: before == after, task failed). Previously the
-  #   add path trusted apt-key's exit code alone and reported success -
-  #   diverging both in the task result and in what ran next (Ansible stops at the failed apt_key: task; krikri continued into
-  #   apt_repository: and failed later with a NO_PUBKEY apt-get update
-  #   error instead). Fixed by mirroring Ansible's whole add flow:
-  #   derive the key id from the staged material via `gpg --with-colons`
-  #   when id: isn't given (same as its get_key_id_from_file, first
-  #   parsed key wins), normalize it the way its parse_key_id does
+  #   round-83166 host: before == after, task failed). The add path
+  #   therefore mirrors Ansible's whole add flow: derive the key id
+  #   from the staged material via `gpg --with-colons` when id: isn't
+  #   given (same as its get_key_id_from_file, first parsed key wins),
+  #   normalize it the way its parse_key_id does
   #   (uppercase, optional 0x, last-16-chars fingerprint), list existing
   #   keys the way its all_keys does (`apt-key adv --list-public-keys
   #   --keyid-format=long`, expired lines filtered), and re-list +
@@ -272,10 +265,9 @@ module Krikri
       # and the parse_key_id(None) that follows fails "Invalid key_id"
       # with id: null (live-verified vs 2.21.6; the old "Missing
       # required parameter: url or data" wording never existed).
-      # File.tempfile, not Random.rand(100000..999999): the old name was
-      # guessable and every consumer of tmp_path (curl -o, the stdin
-      # redirect into apt-key/gpg) follows a symlink planted at it.
-      # O_EXCL creation makes a pre-planted path fail loudly instead.
+      # File.tempfile: the staged bytes feed curl -o and the stdin
+      # redirect into apt-key/gpg, so the path must not be guessable
+      # enough for a planted symlink to redirect those writes.
       # Ansible keeps url:/data: bytes in memory and file: on disk; the
       # bytes staged here only feed the same stdin reads, and the
       # observable command lines are composed per-source below.
@@ -298,7 +290,7 @@ module Krikri
       result_after : Array(String)? = nil
       begin
         if key_id.nil? && (file_path || data)
-          if failure = stage_key_material(url, data, file_path, tmp_path, already_downloaded: data == STAGED_URL_DATA)
+          if failure = stage_key_material(url, data, tmp_path, already_downloaded: data == STAGED_URL_DATA)
             return failure
           end
           derived = file_path ? get_key_id_from_file(file_path) : get_key_id_from_data(tmp_path)
@@ -331,10 +323,10 @@ module Krikri
               return failure
             end
           elsif data
-            if failure = stage_key_material(url, data, file_path, tmp_path, already_downloaded: data == STAGED_URL_DATA)
+            if failure = stage_key_material(url, data, tmp_path, already_downloaded: data == STAGED_URL_DATA)
               return failure
             end
-            if failure = add_key_from_data(keyring_path, tmp_path)
+            if failure = add_key_from_data(tmp_path)
               return failure
             end
           elsif url
@@ -344,7 +336,7 @@ module Krikri
             if failure = download_key_url(url, tmp_path)
               return failure
             end
-            if failure = add_key_from_data(keyring_path, tmp_path)
+            if failure = add_key_from_data(tmp_path)
               return failure
             end
           else
@@ -491,16 +483,16 @@ module Krikri
     # to re-stage it. A sentinel no playbook value can equal.
     STAGED_URL_DATA = "\0krikri-staged-url-body"
 
-    # Stages the key material (from url:/data:/file:) into tmp_path.
-    # Returns the failure result when fetching/reading fails, nil on
-    # success. file: is copied so the derivation's stdin staging stays
-    # uniform, but a file: nobody can read is NOT a staging failure:
-    # Ansible hands the path itself to gpg (the parse) or to apt-key
-    # (the add), and either child's own error is the task's failure
-    # wording - a cp error would replace both with local noise.
-    private def stage_key_material(
-      url : String?, data : String?, file_path : String?, tmp_path : String, already_downloaded : Bool = false,
-    ) : PluginResult?
+    # Stages the key material (from url:/data:) into tmp_path, where the
+    # gpg derivation reads it on stdin. Returns the failure result when
+    # fetching fails, nil on success. file: is deliberately NOT staged:
+    # Ansible hands the path itself to gpg (the derivation) or to
+    # apt-key (the add), and either child's own error is the task's
+    # failure wording - a cp error would replace both with local noise.
+    # already_downloaded marks the staged bytes as the url: body a
+    # derivation block downloaded earlier.
+    private def stage_key_material(url : String?, data : String?, tmp_path : String,
+                                   already_downloaded : Bool = false) : PluginResult?
       if url && !already_downloaded && !data
         if failure = download_key_url(url, tmp_path)
           return failure
@@ -509,14 +501,22 @@ module Krikri
         unless already_downloaded
           File.write(tmp_path, d)
         end
-      elsif fp = file_path
-        result = remote_exec("cp #{shell_single_quote(fp)} #{Shell.quote_arg(tmp_path)}")
-        unless result[:exit_code] == 0
-          File.write(tmp_path, "")
-        end
       end
 
       nil
+    end
+
+    # The run_command context keys apt_key.py's fail_json(**r) rides on
+    # every apt-key child failure: rc/stdout/stderr plus the *_lines
+    # splits _return_formatted derives from the raw output. *result* is
+    # the remote_exec tuple of that child.
+    private def attach_run_context(failure : PluginResult,
+                                   result : NamedTuple(exit_code: Int32, stdout: String, stderr: String)) : Nil
+      failure.extra["rc"] = JSON::Any.new(result[:exit_code].to_i64)
+      failure.extra["stdout"] = JSON::Any.new(result[:stdout])
+      failure.extra["stderr"] = JSON::Any.new(result[:stderr])
+      failure.extra["stdout_lines"] = JSON.parse(PluginHelpers::AnsibleSplitlines.split(result[:stdout]).to_json)
+      failure.extra["stderr_lines"] = JSON.parse(PluginHelpers::AnsibleSplitlines.split(result[:stderr]).to_json)
     end
 
     # Ansible's add_key for the file: branch: `apt-key [--keyring <path>]
@@ -532,12 +532,8 @@ module Krikri
         msg: "Unable to add a key from file #{file_path}",
         key_order: ["changed", "msg", "cmd", "rc", "keyfile", "stdout", "stderr", "stdout_lines", "stderr_lines"])
       failure.extra["cmd"] = JSON::Any.new("#{@apt_key_bin}#{keyring_display_flag} add #{file_path}")
-      failure.extra["rc"] = JSON::Any.new(result[:exit_code].to_i64)
       failure.extra["keyfile"] = JSON::Any.new(file_path)
-      failure.extra["stdout"] = JSON::Any.new(result[:stdout])
-      failure.extra["stderr"] = JSON::Any.new(result[:stderr])
-      failure.extra["stdout_lines"] = JSON.parse(PluginHelpers::AnsibleSplitlines.split(result[:stdout]).to_json)
-      failure.extra["stderr_lines"] = JSON.parse(PluginHelpers::AnsibleSplitlines.split(result[:stderr]).to_json)
+      attach_run_context(failure, result)
       failure
     end
 
@@ -545,7 +541,7 @@ module Krikri
     # fetched): `apt-key [--keyring <path>] add -` with the bytes on
     # stdin, and its failure is "Unable to add a key from binary data"
     # with the run_command context but no keyfile key.
-    private def add_key_from_data(keyring : String?, tmp_path : String) : PluginResult?
+    private def add_key_from_data(tmp_path : String) : PluginResult?
       display = "#{@apt_key_bin}#{keyring_display_flag} add -"
       exec_cmd = "#{@apt_key_bin} #{keyring_flag}add - < #{Shell.quote_arg(tmp_path)}"
       result = remote_exec(exec_cmd)
@@ -555,11 +551,7 @@ module Krikri
         msg: "Unable to add a key from binary data",
         key_order: ["changed", "msg", "cmd", "rc", "stdout", "stderr", "stdout_lines", "stderr_lines"])
       failure.extra["cmd"] = JSON::Any.new(display)
-      failure.extra["rc"] = JSON::Any.new(result[:exit_code].to_i64)
-      failure.extra["stdout"] = JSON::Any.new(result[:stdout])
-      failure.extra["stderr"] = JSON::Any.new(result[:stderr])
-      failure.extra["stdout_lines"] = JSON.parse(PluginHelpers::AnsibleSplitlines.split(result[:stdout]).to_json)
-      failure.extra["stderr_lines"] = JSON.parse(PluginHelpers::AnsibleSplitlines.split(result[:stderr]).to_json)
+      attach_run_context(failure, result)
       failure
     end
 
@@ -1064,23 +1056,35 @@ module Krikri
       file_raw = @params["file"]?
       file_path = file_raw ? expand_tilde(file_raw) : nil
 
-      unless key_id
-        tmp = File.tempfile(".krikri-playbook-apt-key-", nil)
-        tmp_path = tmp.path
-        tmp.close
-        begin
-          staged_result = stage_key_material(url, data, file_path, tmp_path)
-          return staged_result if staged_result
+      tmp = File.tempfile(".krikri-playbook-apt-key-", nil)
+      tmp_path = tmp.path
+      tmp.close
+      begin
+        if key_id.nil?
+          # The derivation block's url: download runs even for state:
+          # absent, and its body feeds the stdin derivation exactly like
+          # the add path's - data carries STAGED_URL_DATA so the staging
+          # below does not re-fetch (issue #3389: without this the id
+          # stayed unresolved and the task failed "Invalid key_id" where
+          # ansible removed the key the url points at).
+          if url
+            if failure = download_key_url(url, tmp_path)
+              return failure
+            end
+            data = STAGED_URL_DATA
+          end
           if file_path || data
+            staged_result = stage_key_material(url, data, tmp_path, already_downloaded: data == STAGED_URL_DATA)
+            return staged_result if staged_result
             derived = file_path ? get_key_id_from_file(file_path) : get_key_id_from_data(tmp_path)
             if derived[:exit_code] != 0
               return key_extraction_failure(file_path, derived)
             end
             key_id = derived[:key_id]
           end
-        ensure
-          File.delete(tmp_path) rescue nil
         end
+      ensure
+        File.delete(tmp_path) rescue nil
       end
 
       parsed = key_id ? parse_key_id(key_id) : nil
@@ -1089,11 +1093,9 @@ module Krikri
       # raw one does.
       key_id = key_id || raise "apt_key: parsed key id without a raw id"
 
-      # Real apt_key.py's state=absent path: before = all_keys (NOT the
-      # `apt-key list` fingerprint text #key_present? used to scan - that
-      # helper is only called on Ansible's add path... which never calls it
-      # either), membership check via key_id_in_keys?, del by SHORT id,
-      # then an after re-list only when a key was actually removed.
+      # Real apt_key.py's state=absent path: before = all_keys,
+      # membership check via key_id_in_keys?, del by SHORT id, then an
+      # after re-list only when a key was actually removed.
       lists = all_keys_list(parsed[:short_format])
       if failure = lists[:failure]
         return list_failure(failure)
@@ -1116,12 +1118,8 @@ module Krikri
           msg: "Unable to remove a key with id #{parsed[:short_key_id]}",
           key_order: ["changed", "msg", "cmd", "rc", "key_id", "stdout", "stderr", "stdout_lines", "stderr_lines"])
         failure.extra["cmd"] = JSON::Any.new("#{@apt_key_bin}#{keyring_display_flag} del #{parsed[:short_key_id]}")
-        failure.extra["rc"] = JSON::Any.new(result[:exit_code].to_i64)
         failure.extra["key_id"] = JSON::Any.new(parsed[:key_id])
-        failure.extra["stdout"] = JSON::Any.new(result[:stdout])
-        failure.extra["stderr"] = JSON::Any.new(result[:stderr])
-        failure.extra["stdout_lines"] = JSON.parse(PluginHelpers::AnsibleSplitlines.split(result[:stdout]).to_json)
-        failure.extra["stderr_lines"] = JSON.parse(PluginHelpers::AnsibleSplitlines.split(result[:stderr]).to_json)
+        attach_run_context(failure, result)
         return failure
       end
 

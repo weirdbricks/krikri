@@ -1,0 +1,48 @@
+
+PLAY [local] *******************************************************************
+
+TASK [serve the key on loopback] ***********************************************
+ok: [localhost]
+
+TASK [remove the key the url points at, without any id] ************************
+ok: [localhost]
+
+TASK [show the absent-url result] **********************************************
+ok: [localhost] => {
+    "r_absent_url": {
+        "before": [],
+        "changed": false,
+        "deprecations": [
+            {
+                "collection_name": "ansible.builtin",
+                "deprecator": {
+                    "resolved_name": "ansible.builtin",
+                    "type": null
+                },
+                "msg": "ansible.builtin.apt_key has been deprecated. Use deb822_repository instead.",
+                "version": "2.25"
+            }
+        ],
+        "failed": false,
+        "fp": "E07A3F141278AEBD",
+        "id": "E07A3F141278AEBD",
+        "key_id": "E07A3F141278AEBD",
+        "short_id": "1278AEBD"
+    }
+}
+
+TASK [stop the key server] *****************************************************
+ok: [localhost]
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=4    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+
+[WARNING]: Deprecation warnings can be disabled by setting `deprecation_warnings=False` in ansible.cfg.
+[DEPRECATION WARNING]: ansible.builtin.apt_key has been deprecated. Use deb822_repository instead. This feature will be removed from ansible-core version 2.25.
+Origin: <WORK>/playbook.yml:26:7
+
+24
+25     - name: remove the key the url points at, without any id
+26       ansible.builtin.apt_key:
+         ^ column 7
+
