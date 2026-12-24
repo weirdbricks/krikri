@@ -60,23 +60,14 @@ module Krikri
   # (`File.delete?`/`FileUtils.rm_rf`), symlink/hardlink creation
   # (`File.symlink`/`File.link`/`File.readlink`), timestamps
   # (`File.utime`), and numeric-mode chown/chmod (`File.chown`/
-  # `File.chmod`) replace what used to be 27 separate `remote_exec`
-  # calls - `mkdir -p`/`test -f`/`test -e`/`readlink`/`rm -f`/`rm -rf`/
-  # `ln -s`/`ln`/`touch` (all four variants)/`stat -c '%U'`/`'%G'`/`'%a'`/
-  # `chown`/`chgrp`/`chmod`. Current owner/group/mode are read via a raw
+  # `File.chmod`). Current owner/group/mode are read via a raw
   # `LibC.lstat` (matching what `stat -c` without `-L` does: it does NOT
   # follow symlinks, unlike `test -e`/`test -f`/`File.exists?` which do -
-  # this file replicates that same split rather than "fixing" it, since
-  # the goal is a mechanical shell->native conversion, not a behavior
-  # change).
+  # this file replicates that same split rather than "fixing" it).
   #
-  # One genuine, narrow gap remains: *symbolic* mode strings (`u+x`,
-  # `go-w`, etc.) still shell to the real `chmod` binary to apply, since
-  # correctly reimplementing chmod(1)'s symbolic-mode grammar (scopes,
-  # `+`/`-`/`=`, `X`, comma-clauses) natively is real, separate scope -
-  # numeric mode (the overwhelming majority of real playbooks) is fully
-  # native. This matches the *existing* (pre-conversion) limitation
-  # documented in `normalize_mode` below, not a new one introduced here.
+  # Symbolic mode strings (`u+x`, `go-w`, etc.) are applied in-process too
+  # (see apply_mode); only copy syntax (`g+u`) still shells to the real
+  # `chmod` binary.
   class FilePlugin < BasePlugin
     # The shared file-common attribute helpers: this plugin and every other
     # one applying owner:/group:/mode: read their failure wording from there,
@@ -280,24 +271,11 @@ module Krikri
         return result
       end
 
-      # A path that is PRESENT but resolves to '' must fail like
-      # Ansible, not silently "succeed" (round900912 rolehippie.storage:
-      # storage_path defaults to '', so its "Create required path" task
-      # has to fail the play - this engine used to create a directory at
-      # '' instead and carry on). The message is state-specific
-      # (live-verified against ansible-core 2.19.4): state=directory
-      # aborts out of ensure_directory's os.makedirs with the OSError str
-      # - "There was an issue creating  as requested: ..." (double space:
-      # the empty path interpolates to nothing; errno text via the same
-      # b'' bytes-repr convention as oserror_repr); state=file fails
-      # ensure_file's "file () is absent, cannot continue" with the
-      # result echoing state "absent"; state=touch fails "Error, could
-      # not touch target.". state=absent with an empty path is a genuine
-      # no-op ok in Ansible (changed: false), and state=link/hard
-      # fail later inside their own symlink/link syscall handling, so
-      # those three fall through untouched here. Checked AFTER state
-      # resolution for exactly that reason - a pre-state check would
-      # break the absent no-op that Ansible still performs.
+      # A path that resolves to '' must fail like Ansible rather than
+      # silently "succeed" (see empty_path_result for the per-state
+      # messages). Checked AFTER state resolution so state=absent keeps
+      # its genuine no-op and state=link/hard reach their own syscall
+      # handling.
       if empty_path_failure = empty_path_result(path, state)
         # Ansible warns about the unknown owner:/group: (its
         # check_owner_exists runs before ensure_* ever fails) - ride the
@@ -372,25 +350,23 @@ module Krikri
       result.failed? && !result.extra.has_key?("path") && !result.extra.has_key?("dest")
     end
 
-    # A path that is PRESENT but resolves to '' must fail like
-    # Ansible, not silently "succeed" (round900912 rolehippie.storage:
-    # storage_path defaults to '', so its "Create required path" task
-    # has to fail the play - this engine used to create a directory at
-    # '' instead and carry on). The message is state-specific
-    # (live-verified against ansible-core 2.19.4): state=directory
-    # aborts out of ensure_directory's os.makedirs with the OSError str
-    # - "There was an issue creating  as requested: ..." (double space:
-    # the empty path interpolates to nothing; errno text via the same
-    # b'' bytes-repr convention as oserror_repr); state=file fails
-    # ensure_file's "file () is absent, cannot continue" with the
-    # result echoing state "absent"; state=touch fails "Error, could
-    # not touch target.". state=absent with an empty path is a genuine
-    # no-op ok in Ansible (changed: false), and state=link/hard
-    # fail later inside their own symlink/link syscall handling, so
-    # those three fall through untouched here (return nil). In CHECK
-    # mode only state=file still fails this way: ensure_directory and
-    # execute_touch both answer an absent path with changed:true before
-    # any syscall.
+    # A path that resolves to '' must fail like Ansible rather than
+    # silently "succeed" (rolehippie.storage's storage_path defaults to
+    # '', so its "Create required path" task has to fail the play). The
+    # message is state-specific (live-verified against ansible-core
+    # 2.19.4): state=directory aborts out of ensure_directory's
+    # os.makedirs with the OSError str - "There was an issue creating  as
+    # requested: ..." (double space: the empty path interpolates to
+    # nothing; errno text via the same b'' bytes-repr convention as
+    # oserror_repr); state=file fails ensure_file's "file () is absent,
+    # cannot continue" with the result echoing state "absent";
+    # state=touch fails "Error, could not touch target.". state=absent
+    # with an empty path is a genuine no-op ok in Ansible (changed:
+    # false), and state=link/hard fail later inside their own symlink/
+    # link syscall handling, so those three fall through (return nil). In
+    # CHECK mode only state=file still fails this way: ensure_directory
+    # and execute_touch both answer an absent path with changed:true
+    # before any syscall.
     private def empty_path_result(path : String, state : String) : PluginResult?
       return nil unless path.empty?
 
@@ -415,7 +391,7 @@ module Krikri
         PluginResult.new(
           changed: false,
           failed: true,
-          msg: "There was an issue creating  as requested: #{oserror_text(2, "")}",
+          msg: "There was an issue creating  as requested: #{oserror_text(Errno::ENOENT.value, "")}",
           path: ""
         )
       when "file"
@@ -512,10 +488,8 @@ module Krikri
     # exists?/symlink? probes swallow every errno into `false`, which is
     # the right outcome everywhere except this EACCES-as-absent warning.
     private def lstat_errno(path : String) : Errno?
-      stat = LibC::Stat.new
-      return nil if LibC.lstat(path, pointerof(stat)) == 0
-      errno = Errno.value
-      errno == Errno::ENOENT ? nil : errno
+      errno = lstat_raw_errno(path)
+      errno.nil? || errno == Errno::ENOENT ? nil : errno
     end
 
     # file.py's get_state() wraps only its os.lstat call and catches
@@ -1122,7 +1096,7 @@ module Krikri
         unless force
           return link_conversion_failure_result(path, "refusing to convert from directory to symlink for #{path}")
         end
-        unless dir_entries(path).empty?
+        unless dir_empty?(path)
           return link_conversion_failure_result(path, "the directory #{path} is not empty, refusing to convert it")
         end
       when "file", "hard"
@@ -1137,10 +1111,13 @@ module Krikri
       PluginResult.new(changed: false, failed: true, msg: msg, path: path)
     end
 
-    private def dir_entries(path : String) : Array(String)
-      Dir.children(path)
+    private def dir_empty?(path : String) : Bool
+      Dir.each_child(path) do |_entry|
+        return false
+      end
+      true
     rescue File::Error
-      [] of String
+      true
     end
 
     # ensure_symlink's atomic replacement: the new link is created under a
@@ -1148,7 +1125,7 @@ module Krikri
     # dest never goes missing (an empty directory converts via rmdir first).
     # nil on success, the failure result otherwise.
     private def replace_link(path : String, src : String, prev_state : String) : PluginResult?
-      temporary = File.join(File.dirname(path), ".#{Process.pid}.#{Time.utc.to_unix_f}.tmp")
+      temporary = replacement_temp_path(path)
       begin
         Dir.delete(path) if prev_state == "directory"
         File.symlink(src, temporary)
@@ -1156,7 +1133,7 @@ module Krikri
         nil
       rescue ex : File::Error
         File.delete?(temporary)
-        link_replacement_failure(temporary, path, src, ex)
+        replacement_failure(temporary, path, src, ex)
       end
     end
 
@@ -1458,7 +1435,7 @@ module Krikri
     # os.unlink'd first, which fails (EISDIR on an empty directory real
     # still refuses to rmdir) with "Error while replacing: ...".
     private def replace_hard_link(path : String, src : String, prev_state : String) : PluginResult?
-      temporary = File.join(File.dirname(path), ".#{Process.pid}.#{Time.utc.to_unix_f}.tmp")
+      temporary = replacement_temp_path(path)
       begin
         if prev_state == "directory" && File.exists?(path)
           begin
@@ -1473,7 +1450,7 @@ module Krikri
         nil
       rescue ex : File::Error
         File.delete?(temporary)
-        hard_link_replacement_failure(temporary, path, src, ex)
+        replacement_failure(temporary, path, src, ex)
       end
     end
 
@@ -1483,19 +1460,6 @@ module Krikri
     private def hard_link_unlink_failure(path : String, ex : File::Error) : PluginResult
       errno = ex.os_error.try(&.value)
       detail = errno ? oserror_text(errno, path) : (ex.message || "OSError")
-      PluginResult.new(
-        changed: false,
-        failed: true,
-        msg: "Error while replacing: #{detail}",
-        path: path
-      )
-    end
-
-    # os.link/os.rename inside the replacement: the OSError repr carries the
-    # two names the call was handed.
-    private def hard_link_replacement_failure(temporary : String, path : String, src : String, ex : File::Error) : PluginResult
-      errno = ex.os_error.try(&.value)
-      detail = errno ? "#{oserror_text(errno, src)} -> b'#{temporary}'" : (ex.message || "OSError")
       PluginResult.new(
         changed: false,
         failed: true,
@@ -1675,9 +1639,9 @@ module Krikri
       PluginResult.module_crash(oserror_text(errno.value, attr_path), include_detail: false)
     end
 
-    # ...and the setters check mode skips (check_file_absent_if_check_mode
-    # answers True before their own stat) still report the change they would
-    # have made.
+    # The setters check mode skips (check_file_absent_if_check_mode answers
+    # True before their own stat) still report the change they would have
+    # made.
     private def touch_check_mode_setter_change?(attr_path : String) : Bool
       return false unless @check_mode && touch_attribute_requested?
       !stat_follow_errno(attr_path).nil?
@@ -1729,6 +1693,7 @@ module Krikri
       # open() failure, ENOENT parent or ENOTDIR component alike
       # (live-verified vs 2.19.11 for both cases; the path doesn't
       # exist at exit time, so add_path_info merges nothing).
+      error_detail : String? = nil
       created = begin
         File.open(path, "w", 0o666) { }
         true
@@ -1738,7 +1703,7 @@ module Krikri
         # `exception` key - Ansible 2.19's error block composes the header
         # as "<msg>: <exception>" while the dumped result keeps the
         # bare msg (live-verified vs 2.19.11).
-        @last_error = oserror_repr(path, ex)
+        error_detail = oserror_repr(path, ex)
         false
       end
       unless created
@@ -1748,7 +1713,7 @@ module Krikri
           msg: "Error, could not touch target.",
           path: path
         )
-        result.extra["exception"] = JSON::Any.new(@last_error || "")
+        result.extra["exception"] = JSON::Any.new(error_detail || "")
         return result
       end
 
@@ -1822,8 +1787,9 @@ module Krikri
 
     # The cleanup half of Ansible's execute_touch unwind: a state=touch that
     # created the target and then failed has to leave the path absent again
-    # (see handle_touch). Best-effort like Ansible's bare os.remove - a removal
-    # that itself fails must not replace the task's real failure.
+    # (see apply_created_touch_attributes and decorate_exit_result).
+    # Best-effort like Ansible's bare os.remove - a removal that itself fails
+    # must not replace the task's real failure.
     private def remove_created_touch_target(result : PluginResult) : Nil
       path = @created_touch_path
       return unless path && result.failed?
@@ -2014,26 +1980,6 @@ module Krikri
       true
     end
 
-    # Check if attributes need updating. Uses a raw `lstat` (not
-    # `File::Info`, whose `permissions.value` strips the setuid/setgid/
-    # sticky bits) so a requested numeric mode's special bits compare
-    # correctly - matches what `stat -c '%U'`/`'%G'`/`'%a'` (no `-L`,
-    # i.e. not following symlinks) did before.
-    #
-    # The follow: parameter (Ansible's file module defaults it to TRUE
-    # for every state, so reads follow dest symlinks unless follow:
-    # false is given explicitly) flips the read path between lstat and
-    # stat (see the stat_follow helper). When true, a `state: file` task
-    # with a symlink path compares the TARGET's metadata (owner,
-    # group, mode) against the requested values, not the symlink's
-    # own. Real bug found benchmarking devsec.hardening.mysql_hardening
-    # in round 24 role 2 (the `Protect my.cnf` task has follow: true;
-    # previously always used lstat regardless of the follow param, so
-    # warm reruns always reported changed because the symlink's
-    # permission bits are always 0777 and never match the target's
-    # intended 0640 - dev-sec os_hardening's PAM symlinks hit a
-    # similar but separate issue handled by the state: link branch
-    # below via skip_mode, not this one).
     # `recurse: true`'s own `changed` check - walks the whole tree
     # (mirroring `walk_apply_attributes`'s own walk exactly, so the
     # decision and the eventual apply agree on what "recursive" means),
@@ -2045,12 +1991,8 @@ module Krikri
     # chmod dance follows the link and then restores the target
     # (basic.py:899-912), and basic.py:928-933 only reports changed when the
     # link's own lstat bits moved after that attempt - they never do, so a
-    # real run says ok and only --check says changed on a symlink entry.
-    # Found benchmarking kurron.php-developer (issue #1152): the
-    # JDK tarballs leave ~200 symlinks inside /usr/lib/jvm, so ansible's
-    # check-mode "Create privileged folders" (mode: 0755, recurse: yes) says
-    # changed on the converged host while this engine, skipping the link's
-    # mode, said ok.
+    # real run says ok and only --check says changed on a symlink entry
+    # (issue #1152, kurron.php-developer's JDK tarballs).
     # Entries are checked with lstat semantics (follow: false) even when
     # the task's follow: default is true: Ansible's recursive_set_attributes
     # (file.py) swaps each walked entry's path into the top-level file_args
@@ -2058,13 +2000,8 @@ module Krikri
     # through load_file_common_arguments, and basic.py's
     # set_owner_if_different/set_group_if_different read with os.lstat and
     # change with os.lchown - so for a symlink ENTRY the compare and the
-    # chown both hit the LINK ITSELF, not its target. Found benchmarking
-    # bmeme.mule (issue #432): install.yml deletes and recreates the
-    # version symlink /opt/mule/mule on every run, so at recurse time the
-    # link's own owner is still root while its target already belongs to
-    # mule - Ansible reports changed (and lchowns the link), while
-    # stat-following the link saw the already-correct target and reported
-    # ok forever.
+    # chown both hit the LINK ITSELF, not its target (issue #432,
+    # bmeme.mule's version symlink).
     private def recursive_attributes_need_update?(dir : String) : Bool
       recursive_attributes_need_update?(dir, Set(String).new)
     end
@@ -2096,14 +2033,22 @@ module Krikri
     # guards against a symlinked cycle, which Ansible only escapes by
     # blowing Python's recursion limit and failing the whole task; the set
     # is shared with (and mutated for) the whole walk.
+    # The target's lstat, claiming its inode in the shared visited set so a
+    # symlinked cycle terminates; nil once that inode was already visited.
+    private def claim_symlink_target(target : String, seen_targets : Set(String)) : LibC::Stat?
+      target_stat = lstat(target)
+      return nil unless target_stat
+      target_key = "#{target_stat.st_dev}:#{target_stat.st_ino}"
+      return nil if seen_targets.includes?(target_key)
+      seen_targets << target_key
+      target_stat
+    end
+
     private def symlink_target_needs_update?(dir : String, child : String, seen_targets : Set(String)) : Bool
       target = link_target_path(dir, child)
       return false unless target
-      target_stat = lstat(target)
+      target_stat = claim_symlink_target(target, seen_targets)
       return false unless target_stat
-      target_key = "#{target_stat.st_dev}:#{target_stat.st_ino}"
-      return false if seen_targets.includes?(target_key)
-      seen_targets << target_key
       file_type = target_stat.st_mode & LibC::S_IFMT
       # The resolved target path goes through the same
       # set_fs_attributes_if_different as any walked entry, so a target that
@@ -2133,6 +2078,22 @@ module Krikri
       @params[key]?
     end
 
+    # Check if attributes need updating. Uses a raw `lstat` (not
+    # `File::Info`, whose `permissions.value` strips the setuid/setgid/
+    # sticky bits) so a requested numeric mode's special bits compare
+    # correctly - matches what `stat -c '%U'`/`'%G'`/`'%a'` (no `-L`,
+    # i.e. not following symlinks) does.
+    #
+    # The follow: parameter (Ansible's file module defaults it to TRUE
+    # for every state, so reads follow dest symlinks unless follow:
+    # false is given explicitly) flips the read path between lstat and
+    # stat (see the stat_follow helper). When true, a `state: file` task
+    # with a symlink path compares the TARGET's metadata (owner,
+    # group, mode) against the requested values, not the symlink's
+    # own (devsec.hardening.mysql_hardening's `Protect my.cnf` task has
+    # follow: true; dev-sec os_hardening's PAM symlinks hit a separate
+    # issue handled by the state: link branch via skip_mode, not this
+    # one).
     private def update_attributes_if_needed(path : String, is_directory : Bool, skip_mode : Bool = false, follow : Bool? = nil) : Bool
       # Recursion overrides this per entry (see
       # recursive_attributes_need_update?): Ansible's recursive walk never
@@ -2220,28 +2181,16 @@ module Krikri
 
     private def mode_changed?(current_mode_bits : Int32, mode : String) : Bool
       if mode =~ /^0?\d+$/
-        # Normalize mode for comparison - perm_octal returns a 3-digit octal
-        # for a 0 special digit ("750") but 4 digits otherwise; the task's
-        # mode may be written "0750", "750", "0644", etc. Strip a leading
-        # zero from BOTH sides so target "0750" vs current "750" compare
-        # equal, while setuid/sticky perms (a 4th digit) still match.
-        target_mode = normalize_mode(mode)
+        # perm_octal returns a 3-digit octal for a 0 special digit ("750")
+        # but 4 digits otherwise; the task's mode may be written "0750",
+        # "750", "0644", etc. Strip leading zeros from BOTH sides so target
+        # "0750" vs current "750" compare equal, while setuid/sticky perms
+        # (a 4th digit) still match.
         current_mode = PluginHelpers::StatFields.perm_octal(current_mode_bits)
-        current_mode.lstrip('0') != target_mode.lstrip('0')
+        current_mode.lstrip('0') != mode.lstrip('0')
       else
         resolve_symbolic_mode(current_mode_bits, mode) != (current_mode_bits & 0o7777)
       end
-    end
-
-    # Normalize mode to octal string
-    private def normalize_mode(mode : String) : String
-      # If already octal (e.g., "0755"), strip leading zero
-      if mode =~ /^0?\d+$/
-        return mode.lstrip('0')
-      end
-      # For symbolic modes, we'd need more complex parsing
-      # For now, return as-is
-      mode
     end
 
     # Ansible's file module defaults follow: to true for every state
@@ -2282,8 +2231,7 @@ module Krikri
       end
     rescue File::Error
       # Permission denied, etc. - skip this directory rather than
-      # failing the whole task (matches the previous shell implementation
-      # not checking chown -R/chmod -R's exit code either).
+      # failing the whole task.
     end
 
     # Apply-side twin of symlink_target_needs_update? - the follow: true half
@@ -2293,11 +2241,8 @@ module Krikri
     private def apply_symlink_target_attributes(dir : String, child : String, seen_targets : Set(String)) : Nil
       target = link_target_path(dir, child)
       return unless target
-      target_stat = lstat(target)
+      target_stat = claim_symlink_target(target, seen_targets)
       return unless target_stat
-      target_key = "#{target_stat.st_dev}:#{target_stat.st_ino}"
-      return if seen_targets.includes?(target_key)
-      seen_targets << target_key
       apply_single_file_attributes(target, follow: false)
       walk_apply_attributes(target, seen_targets) if (target_stat.st_mode & LibC::S_IFMT) == LibC::S_IFDIR
     end
@@ -2312,41 +2257,16 @@ module Krikri
       # walk_apply_attributes): basic.py's per-entry setters lstat/lchown the
       # entry itself, symlink or not.
       follow = follow_symlinks? if follow.nil?
-      # A requested owner:/group: that doesn't resolve to a real system
-      # user/group must FAIL the task - Ansible's own file module
-      # raises "chown failed: failed to look up user/group <name>"
-      # immediately (before ever attempting the chown syscall). Real bug
-      # found benchmarking robertdebock.openbao_agent on Rocky 9.6 (round
-      # 162): `owner: openbao` on a directory-creation task, before any
-      # earlier task in the role creates that system user -
-      # ansible-playbook correctly fails there; this previously left uid
-      # at its -1 sentinel (never set, never looked at again) and simply
-      # never called File.chown for the owner at all, silently leaving
-      # the directory root:root and reporting success.
-      # owner:/group: accept EITHER a name (the common case, looked up
-      # above) OR a Ansible-tolerated raw numeric uid/gid string
-      # (`group: "0"` - buluma.maven's own "Create Maven installation
-      # directory" task, Ansible resolves this directly to gid 0
-      # rather than treating it as a name lookup at all). Only falls
-      # back to the numeric form when the name lookup genuinely finds
-      # nothing AND the string is purely digits - a role using a real
-      # group NAME that happens to not exist still raises exactly as
-      # before. Found live benchmarking buluma.maven (round 165): the
-      # owner:/group: strict-lookup-failure fix from round162 (0.9.519)
-      # only tried a name lookup, so `group: "0"` (a real, common,
-      # numeric-ID idiom) always raised "failed to look up group 0"
-      # even though the id itself is perfectly valid.
-      # Owner chown runs BEFORE the group is ever resolved: basic.py's
-      # set_fs_attributes_if_different calls set_owner_if_different to
-      # completion (chown included) before set_group_if_different even
-      # looks the group name up, so a task with a resolvable owner and a
-      # group name the host can't resolve fails with the chown ALREADY
-      # applied on disk - fail_json's exit-time add_path_info then
-      # reports the new owner (issue #1166, basserselim.upstart
-      # "create pid directory", owner: nobody, group: nogroup on a host
-      # without nogroup: real reports owner nobody/uid 65534; resolving
-      # both names up front left the path root-owned and the failure
-      # reported the pre-chown root/uid 0).
+      # A requested owner:/group: must resolve to a real user/group, or
+      # fail the task ("chown failed: failed to look up user/group <name>")
+      # before any chown syscall, matching basic.py. A name is looked up
+      # first; a purely-numeric string is also accepted as a raw uid/gid
+      # when the name lookup finds nothing (e.g. `group: "0"`). A real
+      # non-numeric name that doesn't exist still raises.
+      # Owner chown runs BEFORE the group is resolved: basic.py applies
+      # set_owner_if_different to completion before set_group_if_different
+      # looks the group up, so a failed group lookup reports the already
+      # applied owner (issue #1166).
       if owner = requested_attr("owner")
         uid = resolve_uid(owner)
         # basic.py's set_owner_if_different only reaches os.lchown when
@@ -2381,39 +2301,21 @@ module Krikri
         end
       end
 
-      # Crystal's File.chown defaults `follow_symlinks: false`, which is
-      # lchown(2) - changes the symlink's own owner/group, not the
-      # target's. Ansible's follow: default is true for every state, so
-      # unless follow: false is given explicitly the chown must follow
-      # the symlink to change the target. File.chmod is unaffected - the
-      # Crystal stdlib's File.chmod always follows (matches the Linux
-      # chmod(2) default), so the mode apply was already correct on the
-      # target.
-      # Real bug found benchmarking devsec.hardening.mysql_hardening
-      # in round 24 role 2: the `Protect my.cnf` task (owner: root,
-      # group: mysql, follow: true, path: /etc/mysql/my.cnf symlink to
-      # .../mariadb.cnf) used lchown, leaving /etc/mysql/mariadb.cnf at
-      # root:root with the symlink itself group-changed to mysql -
-      # downstream comparisons via the unfixed lstat read path then
-      # always reported changed on warm rerun. With follow_symlinks
-      # passed through here, the chown now reaches the target.
-      # A chown SYSCALL failure (e.g. not running as root/owner) is
-      # re-raised as AttributeSyscallError: Ansible's file module fails
-      # the task with the bare "chown failed" msg plus the OSError in
-      # the display-only `exception` key (basic.py's
-      # set_owner_if_different/set_group_if_different), with the result's
-      # path/stat fields naming the RESOLVED TARGET when the dest is a
-      # symlink and follow: is true - Ansible follows the dest before the
-      # chown, so the error and the stat block both come from the target
-      # (issue #603). The owner:/group: LOOKUP failures above are
-      # Ansible-equivalent task failures too and must also propagate
-      # past this method; the swallowing rescues belong only to
-      # walk_apply_attributes and the recursive changed-check.
-      # set_mode_if_different compares the current bits BEFORE calling
-      # chmod, so an already-correct mode never reaches the syscall; and
-      # a chmod OSError is mostly RE-RAISED by basic.py, which kills the
-      # module with an uncaught exception rather than a "chmod failed"
-      # fail_json - the split is in #chmod_error_ignored? (issue #2237).
+      # Crystal's File.chown defaults `follow_symlinks: false` (lchown(2)),
+      # while Ansible's follow: default is true for every state - the chown
+      # must reach the symlink's target unless follow: false is given
+      # explicitly. File.chmod always follows, matching Linux chmod(2).
+      # A refused chown/chgrp syscall is re-raised as
+      # AttributeSyscallError so the task fails with basic.py's bare
+      # "<attr> failed" msg plus the OSError in the display-only
+      # `exception` key, naming the resolved target when follow: is true
+      # (issues #603, #2343). Owner:/group: lookup failures above are
+      # Ansible-equivalent task failures too and must propagate past this
+      # method; the swallowing rescues belong only to walk_apply_attributes
+      # and the recursive changed-check.
+      # set_mode_if_different compares current bits BEFORE calling chmod, so
+      # an already-correct mode never reaches the syscall; a chmod OSError
+      # is mostly re-raised by basic.py (see chmod_error_ignored?, #2237).
 
       if mode = @params["mode"]?
         if mode_apply_needed?(path, mode, follow)
@@ -2535,8 +2437,8 @@ module Krikri
     # "[Errno 2] No such file or directory: b'<path>'" - errno text from
     # strerror(3), path in Python bytes repr (Ansible hands the file
     # module's paths around as bytes, so every OSError it surfaces carries
-    # the b'' prefix). Used by the touch failure path and the chmod
-    # syscall-crash shape; the formatter itself is the one shared with
+    # the b'' prefix). Used by the touch and unlink failure paths and the
+    # chmod syscall-crash shape; the formatter itself is the one shared with
     # every other plugin applying file-common attributes.
     private def oserror_repr(path : String, ex : File::Error) : String
       FileAttrs.os_error_text(ex, path)
@@ -2567,10 +2469,15 @@ module Krikri
       )
     end
 
-    # ensure_symlink's atomic-replacement failure ("Error while replacing:
-    # <OSError>" - the temp link's own pair, unlike the create path's
-    # "Error while linking").
-    private def link_replacement_failure(temporary : String, path : String, src : String, ex : File::Error) : PluginResult
+    # ensure_symlink/ensure_hardlink's atomic replacement: a temporary name
+    # in the dest's own directory.
+    private def replacement_temp_path(path : String) : String
+      File.join(File.dirname(path), ".#{Process.pid}.#{Time.utc.to_unix_f}.tmp")
+    end
+
+    # "Error while replacing: <OSError>" - the temp link's own two-name
+    # pair, unlike the create path's "Error while linking".
+    private def replacement_failure(temporary : String, path : String, src : String, ex : File::Error) : PluginResult
       errno = ex.os_error.try(&.value)
       detail = errno ? "#{oserror_text(errno, src)} -> b'#{temporary}'" : (ex.message || "OSError")
       PluginResult.new(
@@ -2752,7 +2659,7 @@ module Krikri
       atime = timestamp_setting(@params["access_time"]?, access_time_format, default_now)
       return false if mtime.nil? && atime.nil?
 
-      current = stat(path)
+      current = stat_follow(path)
       return false unless current
       previous_mtime = Krikri.stat_mtime_f(current)
       previous_atime = Krikri.stat_atime_f(current)
@@ -2818,12 +2725,6 @@ module Krikri
     private def validate_timestamp(param : String?, format : String) : Nil
       return if param.nil? || param == "now" || param == "preserve"
       parse_touch_timestamp(param, format)
-    end
-
-    private def stat(path : String) : LibC::Stat?
-      s = uninitialized LibC::Stat
-      result = LibC.stat(path, pointerof(s))
-      result == 0 ? s : nil
     end
 
     # Ansible's access_time_format:/modification_time_format: defaults
@@ -2928,7 +2829,9 @@ module Krikri
     # Python strptime's own field defaults for anything the format
     # doesn't cover (year 1900, month/day 1, times 0).
     private def assemble_touch_timestamp(value : String, format : String, fields : Hash(String, String)) : Time
-      year = fields["year"]?.try(&.to_i) || (year_from_two_digit(fields["year2"]?.try(&.to_i) || 0))
+      year = fields["year"]?.try(&.to_i) ||
+             fields["year2"]?.try { |two_digit| year_from_two_digit(two_digit.to_i) } ||
+             1900
       day = fields["day"]?.try(&.to_i) || 1
       hour = fields["hour"]?.try(&.to_i) ||
              twelve_hour_value(fields["hour12"]?.try(&.to_i) || 0, fields["ampm"]?)
@@ -2980,20 +2883,9 @@ module Krikri
 
     # Companion to lstat: stat() (not lstat()) - follows symlinks and
     # returns the target's metadata instead of the symlink's own. Used
-    # by update_attributes_if_needed when the task has `follow: true`,
-    # so a "set owner: group: on /etc/mysql/my.cnf" task reads the
-    # target's actual owner/group (root:mysql) for the "is the file
-    # already correct?" check, instead of the symlink's owner/group
-    # (which is meaningless for ownership purposes - a symlink's
-    # owner is whoever its creator was, not who's allowed to traverse
-    # it). Real bug found benchmarking devsec.hardening.mysql_hardening
-    # in round 24 role 2 (the `Protect my.cnf` task has follow: true
-    # and path: /etc/mysql/my.cnf, a symlink to .../mariadb.cnf;
-    # lstat returned the symlink's own group=mysql, which was set
-    # by a previous run's lchown, while the actual target was still
-    # root:root - so warm reruns never converged even after the
-    # chown was fixed to follow symlinks, because the read path
-    # was still lstat).
+    # when the task has follow: true so a `state: file` task on a symlink
+    # reads/compares the target's owner/group/mode, not the link's own
+    # (devsec.hardening.mysql_hardening's `Protect my.cnf` symlink).
     private def stat_follow(path : String) : LibC::Stat?
       stat = uninitialized LibC::Stat
       result = LibC.stat(path, pointerof(stat))
@@ -3201,11 +3093,10 @@ module Krikri
       after["attributes"] = JSON::Any.new(mod == '=' ? flags : "#{mod}#{flags}")
     end
 
-    @last_error : String? = nil
     @file_warnings : Array(String)? = nil
-    # Set by handle_touch when it created the target and the attribute apply
-    # then failed; execute removes it after the failure result (and its stat
-    # block) has been built - see handle_touch.
+    # Set by apply_created_touch_attributes when the touch created the target
+    # and the attribute apply then failed; decorate_exit_result removes it
+    # after the failure result (and its stat block) has been built.
     @created_touch_path : String? = nil
   end
 end

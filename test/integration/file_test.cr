@@ -1849,6 +1849,24 @@ describe "file plugin" do
       # Python strptime's own %y mapping: 00-68 -> 20xx
       File.info(path).modification_time.must_equal(Time.local(2068, 1, 1, 23, 30, 0))
     end
+
+    it "uses Python strptime's 1900 year default when the format omits a year" do
+      path = tmp_path("fmt_default_year.txt")
+      File.write(path, "")
+      File.utime(Time.unix(0), Time.unix(0), path)
+      result = PluginSpecHelper.run("file", {
+        "path"                     => path,
+        "state"                    => "touch",
+        "modification_time"        => "0130",
+        "modification_time_format" => "%m%d",
+        "access_time"              => "preserve",
+        "_ansible_diff"            => "true",
+      })
+
+      falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
+      result["diff"]["before"]["mtime"].as_f.must_equal(0.0)
+      result["diff"]["after"]["mtime"].as_f.must_equal(Time.local(1900, 1, 30, 0, 0, 0).to_unix_f)
+    end
   end
 
   describe "seuser:/serole:/setype:/selevel: (SELinux context params)" do
