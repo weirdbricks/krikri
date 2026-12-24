@@ -25,6 +25,53 @@ module Krikri
       "_raw_params", "_templated_args",
     }
 
+    # Errors a render can raise and a caller may degrade on (#3301). One
+    # definition, used at every render-fallback site instead of repeating
+    # the union. NOTE: `rescue ex : RenderFailure` here compiles but, in
+    # this Crystal version, a union alias rescue catches every Exception -
+    # verified with a small probe (a KeyError lands in the alias clause) -
+    # so a site that must NOT swallow other errors rescues bare, checks
+    # render_failure?, and re-raises anything else. Sites that swallow any
+    # failure by design use a bare rescue with a comment saying why.
+    alias RenderFailure = KrikriJinja::TemplateError | UndefinedVariableError | VariableSubstitutor::FilterEngine::UnknownFilterError | VariableSubstitutor::UnknownTestError | VariableSubstitutor::TemplateSyntaxError | FilterPluginError | TestPluginError | VariableSubstitutor::TemplateRecursionError | RenderExpressionError | VarSubstitutor::UndecryptableVaultError | Krikri::PipeLookupError | Krikri::FirstFoundLookupError | Krikri::PythonLookupRunner::LookupError | Krikri::LookupPluginError | TypeCastError | ArgumentError | OverflowError | IndexError | JSON::ParseException | IO::Error
+    alias StructuredEvaluateFailure = KrikriJinja::TemplateError | VariableSubstitutor::FilterEngine::UnknownFilterError | VariableSubstitutor::UnknownTestError | VariableSubstitutor::TemplateSyntaxError | FilterPluginError | TestPluginError | TypeCastError | ArgumentError | OverflowError | IndexError | IO::Error
+    alias ConditionalFailure = ConditionalEvaluator::UndefinedVariableError | ConditionalEvaluator::ConditionalBooleanError | ConditionalEvaluator::OrderingTypeError | ConditionalEvaluator::TemplateDelimiterError | ConditionalEvaluator::UntrustedExpressionError | VariableSubstitutor::ComparisonTypeError | FilterPluginError | TestPluginError | RenderExpressionError | VariableSubstitutor::UnknownTestError | KrikriJinja::TemplateError | UndefinedVariableError | TypeCastError | ArgumentError | OverflowError | IndexError
+    alias LookupFailure = Krikri::PipeLookupError | Krikri::FirstFoundLookupError | Krikri::PythonLookupRunner::LookupError | Krikri::LookupPluginError
+
+    private def render_failure?(ex : Exception) : Bool
+      ex.is_a?(KrikriJinja::TemplateError) || ex.is_a?(UndefinedVariableError) ||
+        ex.is_a?(VariableSubstitutor::FilterEngine::UnknownFilterError) ||
+        ex.is_a?(VariableSubstitutor::UnknownTestError) || ex.is_a?(VariableSubstitutor::TemplateSyntaxError) ||
+        ex.is_a?(FilterPluginError) || ex.is_a?(TestPluginError) ||
+        ex.is_a?(VariableSubstitutor::TemplateRecursionError) || ex.is_a?(RenderExpressionError) ||
+        ex.is_a?(VarSubstitutor::UndecryptableVaultError) || ex.is_a?(Krikri::PipeLookupError) ||
+        ex.is_a?(Krikri::FirstFoundLookupError) || ex.is_a?(Krikri::PythonLookupRunner::LookupError) ||
+        ex.is_a?(Krikri::LookupPluginError) || ex.is_a?(TypeCastError) || ex.is_a?(ArgumentError) ||
+        ex.is_a?(OverflowError) || ex.is_a?(IndexError) || ex.is_a?(JSON::ParseException) || ex.is_a?(IO::Error)
+    end
+
+    private def structured_evaluate_failure?(ex : Exception) : Bool
+      ex.is_a?(KrikriJinja::TemplateError) || ex.is_a?(VariableSubstitutor::FilterEngine::UnknownFilterError) ||
+        ex.is_a?(VariableSubstitutor::UnknownTestError) || ex.is_a?(VariableSubstitutor::TemplateSyntaxError) ||
+        ex.is_a?(FilterPluginError) || ex.is_a?(TestPluginError) || ex.is_a?(TypeCastError) ||
+        ex.is_a?(ArgumentError) || ex.is_a?(OverflowError) || ex.is_a?(IndexError) || ex.is_a?(IO::Error)
+    end
+
+    private def conditional_failure?(ex : Exception) : Bool
+      ex.is_a?(ConditionalEvaluator::UndefinedVariableError) || ex.is_a?(ConditionalEvaluator::ConditionalBooleanError) ||
+        ex.is_a?(ConditionalEvaluator::OrderingTypeError) || ex.is_a?(ConditionalEvaluator::TemplateDelimiterError) ||
+        ex.is_a?(ConditionalEvaluator::UntrustedExpressionError) || ex.is_a?(VariableSubstitutor::ComparisonTypeError) ||
+        ex.is_a?(FilterPluginError) || ex.is_a?(TestPluginError) || ex.is_a?(RenderExpressionError) ||
+        ex.is_a?(VariableSubstitutor::UnknownTestError) || ex.is_a?(KrikriJinja::TemplateError) ||
+        ex.is_a?(UndefinedVariableError) || ex.is_a?(TypeCastError) || ex.is_a?(ArgumentError) ||
+        ex.is_a?(OverflowError) || ex.is_a?(IndexError)
+    end
+
+    private def lookup_failure?(ex : Exception) : Bool
+      ex.is_a?(Krikri::PipeLookupError) || ex.is_a?(Krikri::FirstFoundLookupError) ||
+        ex.is_a?(Krikri::PythonLookupRunner::LookupError) || ex.is_a?(Krikri::LookupPluginError)
+    end
+
     # ansible_config_file is one answer for the whole run (it depends only
     # on $ANSIBLE_CONFIG and the four well-known paths), so it is resolved
     # once instead of stat-ing the candidates on every task.
@@ -268,7 +315,7 @@ module Krikri
       end
       pos = map.at?(current) || return nil
       {base_origin.path, pos[0], pos[1]}
-    rescue File::Error | ArgumentError
+    rescue
       # An origin label must never turn a role-not-found failure into a
       # crash - any surprise (templating quirk, unexpected value shape)
       # just leaves the caller on its existing fallback.
@@ -620,7 +667,10 @@ module Krikri
           else
             vars_context[key] = JSON::Any.new(Krikri::VarSubstitutor.new(vars: vars_context).substitute(text))
           end
-        rescue KrikriJinja::TemplateError | UndefinedVariableError | VariableSubstitutor::FilterEngine::UnknownFilterError | VariableSubstitutor::UnknownTestError | VariableSubstitutor::TemplateSyntaxError | FilterPluginError | TestPluginError | VariableSubstitutor::TemplateRecursionError | RenderExpressionError | VarSubstitutor::UndecryptableVaultError | Krikri::PipeLookupError | Krikri::FirstFoundLookupError | Krikri::PythonLookupRunner::LookupError | Krikri::LookupPluginError | TypeCastError | ArgumentError | OverflowError | IndexError | JSON::ParseException | IO::Error | Exception
+        rescue
+          # Any render failure leaves the raw template: the connection then
+          # fails loudly on the garbage value instead of silently falling
+          # back to the inventory identity (see the comment above).
         end
       end
 
@@ -958,7 +1008,8 @@ module Krikri
       # because its own per-item re-resolution overwrites the value.
       delegate_name = begin
         VarSubstitutor.new(vars: vars_context, host_name: host.name).substitute(delegate_to)
-      rescue KrikriJinja::TemplateError | UndefinedVariableError | VariableSubstitutor::FilterEngine::UnknownFilterError | VariableSubstitutor::UnknownTestError | VariableSubstitutor::TemplateSyntaxError | FilterPluginError | TestPluginError | VariableSubstitutor::TemplateRecursionError | RenderExpressionError | VarSubstitutor::UndecryptableVaultError | Krikri::PipeLookupError | Krikri::FirstFoundLookupError | Krikri::PythonLookupRunner::LookupError | Krikri::LookupPluginError | TypeCastError | ArgumentError | OverflowError | IndexError | JSON::ParseException | IO::Error | Exception
+      rescue ex
+        raise ex unless render_failure?(ex)
         nil
       end
       return unless delegate_name && !delegate_name.empty? && delegate_name != "undefined"
@@ -2317,21 +2368,27 @@ module Krikri
           # at this definition (nephelaiio.pip's
           # `pip_packages | default(_pip_packages_default)` set_fact:).
           vars_context[key] = raw
-        rescue e : Krikri::PipeLookupError | Krikri::FirstFoundLookupError | Krikri::PythonLookupRunner::LookupError | Krikri::LookupPluginError
-          # ansible-core keeps even a failing lookup's vars: value LAZY
-          # (issue #354): the include itself succeeds, and the failure only
-          # surfaces when some task actually consumes the value, as
-          # "Error while resolving value for 'pname': The lookup plugin
-          # 'file' failed: ..." on that use site. Deleting the key here
-          # instead erased the real failure: the consuming task then saw
-          # a plain undefined name ("'cur_version' is undefined") and
-          # reported a bug that was never the one that happened.
-          vars_context[key] = raw
-        rescue KrikriJinja::TemplateError | UndefinedVariableError | VariableSubstitutor::FilterEngine::UnknownFilterError | VariableSubstitutor::UnknownTestError | VariableSubstitutor::TemplateSyntaxError | FilterPluginError | TestPluginError | VariableSubstitutor::TemplateRecursionError | RenderExpressionError | VarSubstitutor::UndecryptableVaultError | Krikri::PipeLookupError | Krikri::FirstFoundLookupError | Krikri::PythonLookupRunner::LookupError | Krikri::LookupPluginError | TypeCastError | ArgumentError | OverflowError | IndexError | JSON::ParseException | IO::Error | Exception
-          # Same raise-to-absent convention as before: a vars: expression
-          # that legitimately raises is dropped rather than crashing the
-          # whole task when when: would have skipped it.
-          vars_context.delete(key)
+        rescue ex
+          if lookup_failure?(ex) || ex.is_a?(VariableSubstitutor::UnknownTestError) ||
+             ex.is_a?(VariableSubstitutor::TemplateSyntaxError) || ex.is_a?(KrikriJinja::TemplateError) ||
+             ex.is_a?(PlusMinusOperandError)
+            # Keep raw so the consuming render re-raises the real failure
+            # (lookup #354; unknown test/template syntax and engine
+            # TemplateError, verified vs ansible-core 2.21.6, whose
+            # consumed form is the syntax/operator chain, not
+            # "'bad' is undefined"). Deleting the key erased the real
+            # failure into a plain undefined name at the use site.
+            vars_context[key] = raw
+          elsif render_failure?(ex)
+            # Same raise-to-absent convention as before: a vars: expression
+            # that legitimately raises is dropped rather than crashing the
+            # whole task when when: would have skipped it. (Undefined
+            # names never reach here: the lenient eager render records a
+            # miss, and the strict probe below restores the raw value.)
+            vars_context.delete(key)
+          else
+            raise ex
+          end
         end
         if KrikriJinja.miss_count > signal_before
           # The probe is krikri-only: real ansible never templates a
@@ -2495,7 +2552,8 @@ module Krikri
       VariableSubstitutor::JinjaRenderer.evaluate_structured(
         inner, vars_context, strict: true
       )
-    rescue KrikriJinja::TemplateError | VariableSubstitutor::FilterEngine::UnknownFilterError | VariableSubstitutor::UnknownTestError | VariableSubstitutor::TemplateSyntaxError | FilterPluginError | TestPluginError | TypeCastError | ArgumentError | OverflowError | IndexError | IO::Error | Exception
+    rescue ex
+      raise ex unless structured_evaluate_failure?(ex)
       nil
     end
 
@@ -3106,7 +3164,8 @@ module Krikri
           next unless renderer.render("{{ #{span} }}") == rendered
           typed = begin
             VariableSubstitutor::JinjaRenderer.evaluate_structured(span, vars_context)
-          rescue KrikriJinja::TemplateError | VariableSubstitutor::FilterEngine::UnknownFilterError | VariableSubstitutor::UnknownTestError | VariableSubstitutor::TemplateSyntaxError | FilterPluginError | TestPluginError | TypeCastError | ArgumentError | OverflowError | IndexError | IO::Error | Exception
+          rescue ex
+            raise ex unless structured_evaluate_failure?(ex)
             nil
           end
           if typed
@@ -3327,7 +3386,8 @@ module Krikri
       if (expr = task.check_mode_expr) && (vars = vars_context)
         rendered = begin
           VarSubstitutor.new(vars: vars).substitute(expr)
-        rescue KrikriJinja::TemplateError | UndefinedVariableError | VariableSubstitutor::FilterEngine::UnknownFilterError | VariableSubstitutor::UnknownTestError | VariableSubstitutor::TemplateSyntaxError | FilterPluginError | TestPluginError | VariableSubstitutor::TemplateRecursionError | RenderExpressionError | VarSubstitutor::UndecryptableVaultError | Krikri::PipeLookupError | Krikri::FirstFoundLookupError | Krikri::PythonLookupRunner::LookupError | Krikri::LookupPluginError | TypeCastError | ArgumentError | OverflowError | IndexError | JSON::ParseException | IO::Error | Exception
+        rescue ex
+          raise ex unless render_failure?(ex)
           return @check_mode
         end
         # Same strict boolean() conversion real applies to the rendered
@@ -3352,7 +3412,8 @@ module Krikri
       if expr = task.inherited_check_mode_expr
         rendered = begin
           VarSubstitutor.new(vars: vars).substitute(expr)
-        rescue KrikriJinja::TemplateError | UndefinedVariableError | VariableSubstitutor::FilterEngine::UnknownFilterError | VariableSubstitutor::UnknownTestError | VariableSubstitutor::TemplateSyntaxError | FilterPluginError | TestPluginError | VariableSubstitutor::TemplateRecursionError | RenderExpressionError | VarSubstitutor::UndecryptableVaultError | Krikri::PipeLookupError | Krikri::FirstFoundLookupError | Krikri::PythonLookupRunner::LookupError | Krikri::LookupPluginError | TypeCastError | ArgumentError | OverflowError | IndexError | JSON::ParseException | IO::Error | Exception
+        rescue ex
+          raise ex unless render_failure?(ex)
           nil
         end
         if rendered && rendered != Krikri::OMIT_SENTINEL
@@ -3382,7 +3443,8 @@ module Krikri
       if (expr = task.diff_mode_expr) && (vars = vars_context)
         rendered = begin
           VarSubstitutor.new(vars: vars).substitute(expr)
-        rescue KrikriJinja::TemplateError | UndefinedVariableError | VariableSubstitutor::FilterEngine::UnknownFilterError | VariableSubstitutor::UnknownTestError | VariableSubstitutor::TemplateSyntaxError | FilterPluginError | TestPluginError | VariableSubstitutor::TemplateRecursionError | RenderExpressionError | VarSubstitutor::UndecryptableVaultError | Krikri::PipeLookupError | Krikri::FirstFoundLookupError | Krikri::PythonLookupRunner::LookupError | Krikri::LookupPluginError | TypeCastError | ArgumentError | OverflowError | IndexError | JSON::ParseException | IO::Error | Exception
+        rescue ex
+          raise ex unless render_failure?(ex)
           return @diff_mode
         end
         # Same strict boolean() conversion resolve_task_check_mode now
@@ -3405,7 +3467,8 @@ module Krikri
       if expr = task.inherited_diff_mode_expr
         rendered = begin
           VarSubstitutor.new(vars: vars).substitute(expr)
-        rescue KrikriJinja::TemplateError | UndefinedVariableError | VariableSubstitutor::FilterEngine::UnknownFilterError | VariableSubstitutor::UnknownTestError | VariableSubstitutor::TemplateSyntaxError | FilterPluginError | TestPluginError | VariableSubstitutor::TemplateRecursionError | RenderExpressionError | VarSubstitutor::UndecryptableVaultError | Krikri::PipeLookupError | Krikri::FirstFoundLookupError | Krikri::PythonLookupRunner::LookupError | Krikri::LookupPluginError | TypeCastError | ArgumentError | OverflowError | IndexError | JSON::ParseException | IO::Error | Exception
+        rescue ex
+          raise ex unless render_failure?(ex)
           nil
         end
         if rendered && rendered != Krikri::OMIT_SENTINEL
@@ -3700,7 +3763,8 @@ module Krikri
         render_keyword_port_expr(expr, vars_context)
       rescue e : UndefinedVariableError
         return {nil, nil, TaskKeywordError.new("port", e.message)}
-      rescue KrikriJinja::TemplateError | VariableSubstitutor::FilterEngine::UnknownFilterError | VariableSubstitutor::UnknownTestError | VariableSubstitutor::TemplateSyntaxError | FilterPluginError | TestPluginError | TypeCastError | ArgumentError | OverflowError | IndexError | IO::Error | KrikriJinja::TemplateError | UndefinedVariableError | VariableSubstitutor::FilterEngine::UnknownFilterError | VariableSubstitutor::UnknownTestError | VariableSubstitutor::TemplateSyntaxError | FilterPluginError | TestPluginError | VariableSubstitutor::TemplateRecursionError | RenderExpressionError | VarSubstitutor::UndecryptableVaultError | Krikri::PipeLookupError | Krikri::FirstFoundLookupError | Krikri::PythonLookupRunner::LookupError | Krikri::LookupPluginError | TypeCastError | ArgumentError | OverflowError | IndexError | JSON::ParseException | IO::Error | Exception
+      rescue ex
+        raise ex unless render_failure?(ex)
         # An evaluator gap (unknown filter, syntax) degrades to "unset"
         # rather than inventing a conversion error real words differently.
         return {nil, nil, nil}
@@ -3716,7 +3780,8 @@ module Krikri
       if expr = task.inherited_port_expr
         typed = begin
           render_keyword_port_expr(expr, vars_context)
-        rescue KrikriJinja::TemplateError | VariableSubstitutor::FilterEngine::UnknownFilterError | VariableSubstitutor::UnknownTestError | VariableSubstitutor::TemplateSyntaxError | FilterPluginError | TestPluginError | TypeCastError | ArgumentError | OverflowError | IndexError | IO::Error | KrikriJinja::TemplateError | UndefinedVariableError | VariableSubstitutor::FilterEngine::UnknownFilterError | VariableSubstitutor::UnknownTestError | VariableSubstitutor::TemplateSyntaxError | FilterPluginError | TestPluginError | VariableSubstitutor::TemplateRecursionError | RenderExpressionError | VarSubstitutor::UndecryptableVaultError | Krikri::PipeLookupError | Krikri::FirstFoundLookupError | Krikri::PythonLookupRunner::LookupError | Krikri::LookupPluginError | TypeCastError | ArgumentError | OverflowError | IndexError | JSON::ParseException | IO::Error | Exception
+        rescue ex
+          raise ex unless render_failure?(ex)
           nil
         end
         if typed && typed.as_s? != Krikri::OMIT_SENTINEL
@@ -3743,7 +3808,8 @@ module Krikri
     private def templated_bool_keyword_error(keyword : String, expr : String, vars_context : Hash(String, JSON::Any)) : KeywordBooleanError?
       rendered = begin
         VarSubstitutor.new(vars: vars_context).substitute(expr, strict: true)
-      rescue KrikriJinja::TemplateError | UndefinedVariableError | VariableSubstitutor::FilterEngine::UnknownFilterError | VariableSubstitutor::UnknownTestError | VariableSubstitutor::TemplateSyntaxError | FilterPluginError | TestPluginError | VariableSubstitutor::TemplateRecursionError | RenderExpressionError | VarSubstitutor::UndecryptableVaultError | Krikri::PipeLookupError | Krikri::FirstFoundLookupError | Krikri::PythonLookupRunner::LookupError | Krikri::LookupPluginError | TypeCastError | ArgumentError | OverflowError | IndexError | JSON::ParseException | IO::Error | Exception
+      rescue ex
+        raise ex unless render_failure?(ex)
         return nil
       end
       # The lenient "undefined" sentinel (a non-bare reference to an
@@ -3810,7 +3876,8 @@ module Krikri
       return if late != remote_user_from_connection_var?(host)
       begin
         with_keyword_template_site(task, "remote_user", raw) { substitutor.substitute(raw) }
-      rescue KrikriJinja::TemplateError | UndefinedVariableError | VariableSubstitutor::FilterEngine::UnknownFilterError | VariableSubstitutor::UnknownTestError | VariableSubstitutor::TemplateSyntaxError | FilterPluginError | TestPluginError | VariableSubstitutor::TemplateRecursionError | RenderExpressionError | VarSubstitutor::UndecryptableVaultError | Krikri::PipeLookupError | Krikri::FirstFoundLookupError | Krikri::PythonLookupRunner::LookupError | Krikri::LookupPluginError | TypeCastError | ArgumentError | OverflowError | IndexError | JSON::ParseException | IO::Error | Exception
+      rescue ex
+        raise ex unless render_failure?(ex)
       end
     end
 
@@ -4006,7 +4073,8 @@ module Krikri
       if expr = task.inherited_become_expr
         rendered = begin
           become_keyword_substitutor(task, host, vars_context, substitutor).substitute(expr, strict: true)
-        rescue KrikriJinja::TemplateError | UndefinedVariableError | VariableSubstitutor::FilterEngine::UnknownFilterError | VariableSubstitutor::UnknownTestError | VariableSubstitutor::TemplateSyntaxError | FilterPluginError | TestPluginError | VariableSubstitutor::TemplateRecursionError | RenderExpressionError | VarSubstitutor::UndecryptableVaultError | Krikri::PipeLookupError | Krikri::FirstFoundLookupError | Krikri::PythonLookupRunner::LookupError | Krikri::LookupPluginError | TypeCastError | ArgumentError | OverflowError | IndexError | JSON::ParseException | IO::Error | Exception
+        rescue ex
+          raise ex unless render_failure?(ex)
           nil
         end
         if rendered && rendered != Krikri::OMIT_SENTINEL
@@ -4110,7 +4178,8 @@ module Krikri
       return nil unless fallback
       rendered = begin
         become_keyword_substitutor(task, host, vars_context, substitutor).substitute(fallback, strict: true)
-      rescue KrikriJinja::TemplateError | UndefinedVariableError | VariableSubstitutor::FilterEngine::UnknownFilterError | VariableSubstitutor::UnknownTestError | VariableSubstitutor::TemplateSyntaxError | FilterPluginError | TestPluginError | VariableSubstitutor::TemplateRecursionError | RenderExpressionError | VarSubstitutor::UndecryptableVaultError | Krikri::PipeLookupError | Krikri::FirstFoundLookupError | Krikri::PythonLookupRunner::LookupError | Krikri::LookupPluginError | TypeCastError | ArgumentError | OverflowError | IndexError | JSON::ParseException | IO::Error | Exception
+      rescue ex
+        raise ex unless render_failure?(ex)
         return fallback
       end
       rendered == Krikri::OMIT_SENTINEL ? nil : rendered
@@ -4198,7 +4267,8 @@ module Krikri
       return task.ignore_errors? if rendered == "undefined"
       begin
         ConditionalEvaluator.evaluate(rendered, vars)
-      rescue ConditionalEvaluator::UndefinedVariableError | ConditionalEvaluator::ConditionalBooleanError | ConditionalEvaluator::OrderingTypeError | ConditionalEvaluator::TemplateDelimiterError | ConditionalEvaluator::UntrustedExpressionError | VariableSubstitutor::ComparisonTypeError | FilterPluginError | TestPluginError | RenderExpressionError | VariableSubstitutor::UnknownTestError | KrikriJinja::TemplateError | UndefinedVariableError | TypeCastError | ArgumentError | OverflowError | IndexError | Exception
+      rescue ex
+        raise ex unless conditional_failure?(ex)
         task.ignore_errors?
       end
     end
@@ -4209,13 +4279,15 @@ module Krikri
       if expr = task.inherited_ignore_errors_expr
         rendered = begin
           VarSubstitutor.new(vars: vars).substitute(expr)
-        rescue KrikriJinja::TemplateError | UndefinedVariableError | VariableSubstitutor::FilterEngine::UnknownFilterError | VariableSubstitutor::UnknownTestError | VariableSubstitutor::TemplateSyntaxError | FilterPluginError | TestPluginError | VariableSubstitutor::TemplateRecursionError | RenderExpressionError | VarSubstitutor::UndecryptableVaultError | Krikri::PipeLookupError | Krikri::FirstFoundLookupError | Krikri::PythonLookupRunner::LookupError | Krikri::LookupPluginError | TypeCastError | ArgumentError | OverflowError | IndexError | JSON::ParseException | IO::Error | Exception
+        rescue ex
+          raise ex unless render_failure?(ex)
           nil
         end
         if rendered && rendered != Krikri::OMIT_SENTINEL && rendered != "undefined"
           begin
             return ConditionalEvaluator.evaluate(rendered, vars)
-          rescue ConditionalEvaluator::UndefinedVariableError | ConditionalEvaluator::ConditionalBooleanError | ConditionalEvaluator::OrderingTypeError | ConditionalEvaluator::TemplateDelimiterError | ConditionalEvaluator::UntrustedExpressionError | VariableSubstitutor::ComparisonTypeError | FilterPluginError | TestPluginError | RenderExpressionError | VariableSubstitutor::UnknownTestError | KrikriJinja::TemplateError | UndefinedVariableError | TypeCastError | ArgumentError | OverflowError | IndexError | Exception
+          rescue ex
+            raise ex unless conditional_failure?(ex)
             return task.inherited_ignore_errors?
           end
         end
@@ -4252,7 +4324,8 @@ module Krikri
       return task.no_log? if rendered == "undefined"
       begin
         ConditionalEvaluator.evaluate(rendered, vars)
-      rescue ConditionalEvaluator::UndefinedVariableError | ConditionalEvaluator::ConditionalBooleanError | ConditionalEvaluator::OrderingTypeError | ConditionalEvaluator::TemplateDelimiterError | ConditionalEvaluator::UntrustedExpressionError | VariableSubstitutor::ComparisonTypeError | FilterPluginError | TestPluginError | RenderExpressionError | VariableSubstitutor::UnknownTestError | KrikriJinja::TemplateError | UndefinedVariableError | TypeCastError | ArgumentError | OverflowError | IndexError | Exception
+      rescue ex
+        raise ex unless conditional_failure?(ex)
         task.no_log?
       end
     end
@@ -4266,13 +4339,15 @@ module Krikri
             with_keyword_template_site(task, "no_log", expr, scope.origin) do
               VarSubstitutor.new(vars: vars).substitute(expr)
             end
-          rescue KrikriJinja::TemplateError | UndefinedVariableError | VariableSubstitutor::FilterEngine::UnknownFilterError | VariableSubstitutor::UnknownTestError | VariableSubstitutor::TemplateSyntaxError | FilterPluginError | TestPluginError | VariableSubstitutor::TemplateRecursionError | RenderExpressionError | VarSubstitutor::UndecryptableVaultError | Krikri::PipeLookupError | Krikri::FirstFoundLookupError | Krikri::PythonLookupRunner::LookupError | Krikri::LookupPluginError | TypeCastError | ArgumentError | OverflowError | IndexError | JSON::ParseException | IO::Error | Exception
+          rescue ex
+            raise ex unless render_failure?(ex)
             nil
           end
           if rendered && rendered != Krikri::OMIT_SENTINEL && rendered != "undefined"
             begin
               return ConditionalEvaluator.evaluate(rendered, vars)
-            rescue ConditionalEvaluator::UndefinedVariableError | ConditionalEvaluator::ConditionalBooleanError | ConditionalEvaluator::OrderingTypeError | ConditionalEvaluator::TemplateDelimiterError | ConditionalEvaluator::UntrustedExpressionError | VariableSubstitutor::ComparisonTypeError | FilterPluginError | TestPluginError | RenderExpressionError | VariableSubstitutor::UnknownTestError | KrikriJinja::TemplateError | UndefinedVariableError | TypeCastError | ArgumentError | OverflowError | IndexError | Exception
+            rescue ex
+              raise ex unless conditional_failure?(ex)
               return scope.value?
             end
           end
@@ -4426,7 +4501,8 @@ module Krikri
       nil
     rescue e : UndefinedVariableError
       TaskKeywordError.new(keyword, e.message)
-    rescue KrikriJinja::TemplateError | UndefinedVariableError | VariableSubstitutor::FilterEngine::UnknownFilterError | VariableSubstitutor::UnknownTestError | VariableSubstitutor::TemplateSyntaxError | FilterPluginError | TestPluginError | VariableSubstitutor::TemplateRecursionError | RenderExpressionError | VarSubstitutor::UndecryptableVaultError | Krikri::PipeLookupError | Krikri::FirstFoundLookupError | Krikri::PythonLookupRunner::LookupError | Krikri::LookupPluginError | TypeCastError | ArgumentError | OverflowError | IndexError | JSON::ParseException | IO::Error | Exception
+    rescue ex
+      raise ex unless render_failure?(ex)
       nil
     end
 
@@ -4555,7 +4631,8 @@ module Krikri
           raise Krikri::FilterPluginError.new(detail, cause_text)
         end
         nil
-      rescue VariableSubstitutor::FilterEngine::UnknownFilterError | VariableSubstitutor::UnknownTestError | VariableSubstitutor::TemplateSyntaxError | VariableSubstitutor::TemplateRecursionError | RenderExpressionError | UndefinedVariableError | TypeCastError | ArgumentError | OverflowError | IndexError | IO::Error | Exception
+      rescue ex
+        raise ex unless render_failure?(ex)
         nil
       end
       return nil unless native_value
@@ -4608,7 +4685,8 @@ module Krikri
       begin
         VariableSubstitutor::ExpressionEvaluator.new(substitutor.vars)
           .evaluate_structured(expr)
-      rescue KrikriJinja::TemplateError | VariableSubstitutor::FilterEngine::UnknownFilterError | VariableSubstitutor::UnknownTestError | VariableSubstitutor::TemplateSyntaxError | FilterPluginError | TestPluginError | TypeCastError | ArgumentError | OverflowError | IndexError | IO::Error | KrikriJinja::TemplateError | UndefinedVariableError | VariableSubstitutor::FilterEngine::UnknownFilterError | VariableSubstitutor::UnknownTestError | VariableSubstitutor::TemplateSyntaxError | FilterPluginError | TestPluginError | VariableSubstitutor::TemplateRecursionError | RenderExpressionError | VarSubstitutor::UndecryptableVaultError | Krikri::PipeLookupError | Krikri::FirstFoundLookupError | Krikri::PythonLookupRunner::LookupError | Krikri::LookupPluginError | TypeCastError | ArgumentError | OverflowError | IndexError | JSON::ParseException | IO::Error | Exception
+      rescue ex
+        raise ex unless structured_evaluate_failure?(ex)
         nil
       end
     end
@@ -7230,7 +7308,8 @@ module Krikri
             name = name.strip
             suffix += " #{name}" unless name.empty?
           end
-        rescue KrikriJinja::TemplateError | UndefinedVariableError | VariableSubstitutor::FilterEngine::UnknownFilterError | VariableSubstitutor::UnknownTestError | VariableSubstitutor::TemplateSyntaxError | FilterPluginError | TestPluginError | VariableSubstitutor::TemplateRecursionError | RenderExpressionError | VarSubstitutor::UndecryptableVaultError | Krikri::PipeLookupError | Krikri::FirstFoundLookupError | Krikri::PythonLookupRunner::LookupError | Krikri::LookupPluginError | TypeCastError | ArgumentError | OverflowError | IndexError | JSON::ParseException | IO::Error | Exception | JSON::ParseException | Regex::Error
+        rescue ex
+          raise ex unless render_failure?(ex)
           next
         end
       end
@@ -7746,7 +7825,8 @@ module Krikri
           rescue e : VariableSubstitutor::UnknownTestError
             next unless TemplateSyntaxErrorText.wrap(e.message.to_s) == message
             matches << {key, origin, raw}
-          rescue KrikriJinja::TemplateError | UndefinedVariableError | VariableSubstitutor::FilterEngine::UnknownFilterError | VariableSubstitutor::UnknownTestError | VariableSubstitutor::TemplateSyntaxError | FilterPluginError | TestPluginError | VariableSubstitutor::TemplateRecursionError | RenderExpressionError | VarSubstitutor::UndecryptableVaultError | Krikri::PipeLookupError | Krikri::FirstFoundLookupError | Krikri::PythonLookupRunner::LookupError | Krikri::LookupPluginError | TypeCastError | ArgumentError | OverflowError | IndexError | JSON::ParseException | IO::Error | Exception
+          rescue ex
+            raise ex unless render_failure?(ex)
             # A `{%`-bearing value can fail to render in ways no
             # undefined-name report describes (a template syntax error);
             # the scan only runs on error-display paths, so such a
@@ -8010,7 +8090,8 @@ module Krikri
           VarSubstitutor.new(vars: vars).substitute(raw, strict: true)
         rescue e : UndefinedVariableError
           matches << path.join("/") if e.message == message
-        rescue KrikriJinja::TemplateError | UndefinedVariableError | VariableSubstitutor::FilterEngine::UnknownFilterError | VariableSubstitutor::UnknownTestError | VariableSubstitutor::TemplateSyntaxError | FilterPluginError | TestPluginError | VariableSubstitutor::TemplateRecursionError | RenderExpressionError | VarSubstitutor::UndecryptableVaultError | Krikri::PipeLookupError | Krikri::FirstFoundLookupError | Krikri::PythonLookupRunner::LookupError | Krikri::LookupPluginError | TypeCastError | ArgumentError | OverflowError | IndexError | JSON::ParseException | IO::Error | Exception
+        rescue ex
+          raise ex unless render_failure?(ex)
           nil
         end
       end
@@ -8061,7 +8142,8 @@ module Krikri
           VarSubstitutor.new(vars: merged).substitute(raw, strict: true)
         rescue VarSubstitutor::UndecryptableVaultError
           matches << origin
-        rescue KrikriJinja::TemplateError | UndefinedVariableError | VariableSubstitutor::FilterEngine::UnknownFilterError | VariableSubstitutor::UnknownTestError | VariableSubstitutor::TemplateSyntaxError | FilterPluginError | TestPluginError | VariableSubstitutor::TemplateRecursionError | RenderExpressionError | VarSubstitutor::UndecryptableVaultError | Krikri::PipeLookupError | Krikri::FirstFoundLookupError | Krikri::PythonLookupRunner::LookupError | Krikri::LookupPluginError | TypeCastError | ArgumentError | OverflowError | IndexError | JSON::ParseException | IO::Error | Exception
+        rescue ex
+          raise ex unless render_failure?(ex)
           next
         end
       end
@@ -9288,7 +9370,8 @@ module Krikri
       return if inner.includes?("lookup(") || inner.includes?("query(")
       value = begin
         VariableSubstitutor::JinjaRenderer.new(vars_context, decode: true).evaluate_value!(inner)
-      rescue KrikriJinja::TemplateError | VariableSubstitutor::FilterEngine::UnknownFilterError | VariableSubstitutor::UnknownTestError | VariableSubstitutor::TemplateSyntaxError | FilterPluginError | TestPluginError | TypeCastError | ArgumentError | OverflowError | IndexError | IO::Error | Exception
+      rescue ex
+        raise ex unless structured_evaluate_failure?(ex)
         return
       end
       return unless value
@@ -9513,14 +9596,15 @@ module Krikri
 
       vars_context = begin
         build_vars_context(task, host)
-      rescue KrikriJinja::TemplateError | UndefinedVariableError | VariableSubstitutor::FilterEngine::UnknownFilterError | VariableSubstitutor::UnknownTestError | VariableSubstitutor::TemplateSyntaxError | FilterPluginError | TestPluginError | VariableSubstitutor::TemplateRecursionError | RenderExpressionError | VarSubstitutor::UndecryptableVaultError | Krikri::PipeLookupError | Krikri::FirstFoundLookupError | Krikri::PythonLookupRunner::LookupError | Krikri::LookupPluginError | TypeCastError | ArgumentError | OverflowError | IndexError | JSON::ParseException | IO::Error | Exception | File::Error | Regex::Error
+      rescue
+        # Best-effort deprecation probe: any failure means no block to print.
         return
       end
       substitutor = VarSubstitutor.new(vars: vars_context, host_name: host.name)
       begin
         resolve_task_become_flag(task, host, vars_context, substitutor)
-      rescue KrikriJinja::TemplateError | UndefinedVariableError | VariableSubstitutor::FilterEngine::UnknownFilterError | VariableSubstitutor::UnknownTestError | VariableSubstitutor::TemplateSyntaxError | FilterPluginError | TestPluginError | VariableSubstitutor::TemplateRecursionError | RenderExpressionError | VarSubstitutor::UndecryptableVaultError | Krikri::PipeLookupError | Krikri::FirstFoundLookupError | Krikri::PythonLookupRunner::LookupError | Krikri::LookupPluginError | TypeCastError | ArgumentError | OverflowError | IndexError | JSON::ParseException | IO::Error | Exception | TaskKeywordError | KeywordBooleanError | KrikriJinja::TemplateError | UndefinedVariableError | VariableSubstitutor::FilterEngine::UnknownFilterError | VariableSubstitutor::UnknownTestError | VariableSubstitutor::TemplateSyntaxError | FilterPluginError | TestPluginError | VariableSubstitutor::TemplateRecursionError | RenderExpressionError | VarSubstitutor::UndecryptableVaultError | Krikri::PipeLookupError | Krikri::FirstFoundLookupError | Krikri::PythonLookupRunner::LookupError | Krikri::LookupPluginError | TypeCastError | ArgumentError | OverflowError | IndexError | JSON::ParseException | IO::Error | Exception
-        # see the comment above
+      rescue
+        # Best-effort deprecation probe: any failure means no block to print.
       end
       # PlayContext templates become_user: as its own operation right
       # after become:, so a skipped block's child prints that keyword's
@@ -9530,8 +9614,8 @@ module Krikri
       return unless become_user_templated
       begin
         resolve_task_become_user(task, host, vars_context, substitutor)
-      rescue KrikriJinja::TemplateError | UndefinedVariableError | VariableSubstitutor::FilterEngine::UnknownFilterError | VariableSubstitutor::UnknownTestError | VariableSubstitutor::TemplateSyntaxError | FilterPluginError | TestPluginError | VariableSubstitutor::TemplateRecursionError | RenderExpressionError | VarSubstitutor::UndecryptableVaultError | Krikri::PipeLookupError | Krikri::FirstFoundLookupError | Krikri::PythonLookupRunner::LookupError | Krikri::LookupPluginError | TypeCastError | ArgumentError | OverflowError | IndexError | JSON::ParseException | IO::Error | Exception | TaskKeywordError | KeywordBooleanError | KrikriJinja::TemplateError | UndefinedVariableError | VariableSubstitutor::FilterEngine::UnknownFilterError | VariableSubstitutor::UnknownTestError | VariableSubstitutor::TemplateSyntaxError | FilterPluginError | TestPluginError | VariableSubstitutor::TemplateRecursionError | RenderExpressionError | VarSubstitutor::UndecryptableVaultError | Krikri::PipeLookupError | Krikri::FirstFoundLookupError | Krikri::PythonLookupRunner::LookupError | Krikri::LookupPluginError | TypeCastError | ArgumentError | OverflowError | IndexError | JSON::ParseException | IO::Error | Exception
-        # see the comment above
+      rescue
+        # Best-effort deprecation probe: any failure means no block to print.
       end
     end
 
@@ -10268,7 +10352,8 @@ module Krikri
       return nil unless chain[1...-1].all? { |segment| segment.matches?(/\A[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)?\z/) }
       value = begin
         VariableSubstitutor::JinjaRenderer.new(build_vars_context(task, host), decode: true).evaluate_value!(chain[0...-1].join(" | "))
-      rescue KrikriJinja::TemplateError | VariableSubstitutor::FilterEngine::UnknownFilterError | VariableSubstitutor::UnknownTestError | VariableSubstitutor::TemplateSyntaxError | FilterPluginError | TestPluginError | TypeCastError | ArgumentError | OverflowError | IndexError | IO::Error | KrikriJinja::TemplateError | UndefinedVariableError | VariableSubstitutor::FilterEngine::UnknownFilterError | VariableSubstitutor::UnknownTestError | VariableSubstitutor::TemplateSyntaxError | FilterPluginError | TestPluginError | VariableSubstitutor::TemplateRecursionError | RenderExpressionError | VarSubstitutor::UndecryptableVaultError | Krikri::PipeLookupError | Krikri::FirstFoundLookupError | Krikri::PythonLookupRunner::LookupError | Krikri::LookupPluginError | TypeCastError | ArgumentError | OverflowError | IndexError | JSON::ParseException | IO::Error | Exception | File::Error | Regex::Error | Exception
+      rescue
+        # Best-effort probe: any failure means no recorded document text.
         return
       end
       value.try(&.as_s?)
@@ -10565,7 +10650,8 @@ module Krikri
     # than guessing which operand decided.
     private def chain_operand_truthy?(operand : String, vars : Hash(String, JSON::Any)) : Bool?
       ConditionalEvaluator.evaluate(operand, vars, python_truthiness: true)
-    rescue ConditionalEvaluator::UndefinedVariableError | ConditionalEvaluator::ConditionalBooleanError | ConditionalEvaluator::OrderingTypeError | ConditionalEvaluator::TemplateDelimiterError | ConditionalEvaluator::UntrustedExpressionError | VariableSubstitutor::ComparisonTypeError | FilterPluginError | TestPluginError | RenderExpressionError | VariableSubstitutor::UnknownTestError | KrikriJinja::TemplateError | UndefinedVariableError | TypeCastError | ArgumentError | OverflowError | IndexError | Exception
+    rescue ex
+      raise ex unless conditional_failure?(ex)
       nil
     end
 

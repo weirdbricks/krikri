@@ -114,4 +114,139 @@ describe "vars: typed error routing (#3301)" do
       FileUtils.rm_rf(dir)
     end
   end
+  it "keeps an unknown-test vars: value raw so the consumer reports the test, not undefined" do
+    dir = File.tempname("vars-unknown-test-routing")
+    begin
+      status, text = run_playbook(dir, <<-YAML)
+        - hosts: localhost
+          connection: local
+          gather_facts: false
+          tasks:
+            - name: consume unknown test
+              ansible.builtin.debug:
+                msg: "{{ bad }}"
+              vars:
+                bad: "{{ 'abc' is no_such_test_xyz }}"
+        YAML
+      status.exit_code.must_equal(2)
+      text.must_include("No test named 'no_such_test_xyz'")
+      text.wont_include("'bad' is undefined")
+      text.wont_include("Unhandled exception")
+    ensure
+      FileUtils.rm_rf(dir)
+    end
+  end
+
+  it "keeps an unterminated vars: value raw so the consumer reports the syntax error" do
+    dir = File.tempname("vars-template-syntax-routing")
+    begin
+      status, text = run_playbook(dir, <<-YAML)
+        - hosts: localhost
+          connection: local
+          gather_facts: false
+          tasks:
+            - name: consume unterminated
+              ansible.builtin.debug:
+                msg: "{{ bad }}"
+              vars:
+                bad: "{{ 'abc' }"
+        YAML
+      status.exit_code.must_equal(2)
+      text.must_include("Syntax error in template: unexpected '}'")
+      text.wont_include("'bad' is undefined")
+      text.wont_include("Unhandled exception")
+    ensure
+      FileUtils.rm_rf(dir)
+    end
+  end
+
+  it "runs past an indirect unknown-filter vars: value nothing consumes" do
+    dir = File.tempname("vars-unknown-filter-indirect-unused")
+    begin
+      status, text = run_playbook(dir, <<-YAML)
+        - hosts: localhost
+          connection: local
+          gather_facts: false
+          tasks:
+            - name: indirect unused
+              ansible.builtin.debug:
+                msg: ran fine
+              vars:
+                bad: "{{ 'abc' | no_such_filter_xyz }}"
+                wrapper: "{{ bad }}"
+        YAML
+      status.success?.must_equal(true, text)
+      text.must_include("ran fine")
+    ensure
+      FileUtils.rm_rf(dir)
+    end
+  end
+
+  it "fails a looped indirect unknown-filter vars: value at the consuming iteration" do
+    dir = File.tempname("vars-unknown-filter-loop-indirect")
+    begin
+      status, text = run_playbook(dir, <<-YAML)
+        - hosts: localhost
+          connection: local
+          gather_facts: false
+          tasks:
+            - name: loop indirect
+              ansible.builtin.debug:
+                msg: "{{ wrapper }}"
+              loop: ["a"]
+              vars:
+                bad: "{{ 'abc' | no_such_filter_xyz }}"
+                wrapper: "{{ bad }}"
+        YAML
+      status.exit_code.must_equal(2)
+      text.must_include("No filter named 'no_such_filter_xyz'")
+      text.wont_include("Unhandled exception")
+    ensure
+      FileUtils.rm_rf(dir)
+    end
+  end
+
+  it "runs a looped task that uses item but not its unknown-filter vars: value" do
+    dir = File.tempname("vars-unknown-filter-loop-unused")
+    begin
+      status, text = run_playbook(dir, <<-YAML)
+        - hosts: localhost
+          connection: local
+          gather_facts: false
+          tasks:
+            - name: loop item only
+              ansible.builtin.debug:
+                msg: "{{ item }}"
+              loop: ["a"]
+              vars:
+                bad: "{{ 'abc' | no_such_filter_xyz }}"
+        YAML
+      status.success?.must_equal(true, text)
+      text.must_include("ok=1")
+    ensure
+      FileUtils.rm_rf(dir)
+    end
+  end
+
+  it "fails a consumed operator-error vars: value with the real failure, not undefined" do
+    dir = File.tempname("vars-template-error-routing")
+    begin
+      status, text = run_playbook(dir, <<-YAML)
+        - hosts: localhost
+          connection: local
+          gather_facts: false
+          tasks:
+            - name: consume typecast
+              ansible.builtin.debug:
+                msg: "{{ bad }}"
+              vars:
+                bad: "{{ 'a' + 1 }}"
+        YAML
+      status.exit_code.must_equal(2)
+      text.wont_include("'bad' is undefined")
+      text.wont_include("Unhandled exception")
+    ensure
+      FileUtils.rm_rf(dir)
+    end
+  end
 end
