@@ -196,13 +196,13 @@ module Krikri
       end
       whole = begin
         BigDecimal.new(number)
-      rescue
+      rescue InvalidBigDecimalException
         return nil
       end
       return nil unless whole.round(0) == whole
       begin
         whole.to_i64
-      rescue
+      rescue OverflowError
         nil
       end
     end
