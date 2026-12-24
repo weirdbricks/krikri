@@ -985,6 +985,38 @@ describe Krikri::ArgspecValidator do
       "<class 'int'> cannot be converted to a dict")
   end
 
+  # Issue #3422: the merged python_class_name is parameters.py's
+  # native_type_name for every value shape (live-verified vs 2.21.6).
+  it "names a dict element of a dict-elements option as dict, not list" do
+    failure = Krikri::ArgspecValidator.validate(
+      "openssl_csr", "community.crypto.openssl_csr",
+      {"path" => "/tmp/x", "subject_ordered" => %([[1]])}, vars)
+    failure.as(Failure).msg.must_equal(
+      "Elements value for option 'subject_ordered' is of type list and we were unable to convert to dict: " \
+      "<class 'list'> cannot be converted to a dict")
+  end
+
+  # Issue #3424: a bigint-marked tcp_flags value is a Python int, so
+  # _validate_sub_spec's membership test crashes exactly like a small
+  # int (live-verified vs 2.21.6), and the typed crash flag rides along.
+  it "crashes a bigint-marked dict sub-spec value as not iterable" do
+    marked = Krikri.bigint_sentinel("9999999999999999999")
+    failure = Krikri::ArgspecValidator.validate(
+      "iptables", "ansible.builtin.iptables",
+      {"tcp_flags" => marked}, vars)
+    failure.as(Failure).module_crash?.must_equal(true)
+    failure.as(Failure).msg.must_equal(
+      "Task failed: Module failed: argument of type 'int' is not iterable")
+  end
+
+  it "reports a debug var dict via the merged class name helper" do
+    failure = Krikri::ArgspecValidator.validate(
+      "debug", "ansible.builtin.debug", {"var" => "{\"a\": 1}"}, vars)
+    failure.as(Failure).msg.must_equal(
+      "argument 'var' is of type dict and we were unable to convert to _check_type_str_no_conversion: " \
+      "'{'a': 1}' is not a string and conversion is not allowed")
+  end
+
   it "lets key=value string elements of a suboption-less dict-elements option through" do
     failure = Krikri::ArgspecValidator.validate(
       "openssl_csr", "community.crypto.openssl_csr",
