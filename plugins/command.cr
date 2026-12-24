@@ -77,6 +77,13 @@ module Krikri
       %w[expand_argument_vars stdin_add_newline strip_empty_ends]
     end
 
+    # command is an AnsibleModule too, so its run_command children get
+    # AnsibleModule#_check_locale's usable-locale fallback via the shared
+    # BasePlugin#task_environment.
+    protected def module_locale_fallback? : Bool
+      true
+    end
+
     property? check_mode : Bool
 
     def initialize(config : JSON::Any)
@@ -773,14 +780,6 @@ module Krikri
         end
         out_io << s[cursor..]
       end
-    end
-
-    private def task_environment : Process::Env
-      env_json = @params["_environment"]?
-      env = env_json ? Hash(String, String).from_json(env_json) : nil
-      env = nil if env && env.empty?
-      env = with_usable_locale(env)
-      env ? env.transform_values { |v| v.as(String?) } : nil
     end
 
     # Parses `argv:`'s JSON-array text into its literal argument list - no

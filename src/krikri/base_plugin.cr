@@ -15,6 +15,7 @@ require "./param_sentinels"
 require "./needle_lookup"
 require "./collection_index"
 require "./module_utils_deprecations"
+require "./plugin_helpers/bool_conversion"
 require "./plugin_helpers/strict_bool_params"
 require "./plugin_helpers/stat_fields"
 require "./plugin_helpers/file_attrs"
@@ -45,39 +46,12 @@ module Krikri
   # plugin binaries this stats normally run on the (Linux) target host,
   # but ansible_connection=local and the controller's own bookkeeping
   # exercise this on whatever host krikri-playbook itself runs on.
-  def self.stat_atime_sec(stat : LibC::Stat) : Int64
-    {% if flag?(:darwin) %}
-      stat.st_atimespec.tv_sec.to_i64
-    {% else %}
-      stat.st_atim.tv_sec.to_i64
-    {% end %}
-  end
-
-  def self.stat_mtime_sec(stat : LibC::Stat) : Int64
-    {% if flag?(:darwin) %}
-      stat.st_mtimespec.tv_sec.to_i64
-    {% else %}
-      stat.st_mtim.tv_sec.to_i64
-    {% end %}
-  end
-
-  def self.stat_ctime_sec(stat : LibC::Stat) : Int64
-    {% if flag?(:darwin) %}
-      stat.st_ctimespec.tv_sec.to_i64
-    {% else %}
-      stat.st_ctim.tv_sec.to_i64
-    {% end %}
-  end
-
   # Float-seconds variants matching Python's own os.stat_result
   # st_atime/st_mtime/st_ctime, which are tv_sec + tv_nsec / 1e9 computed
   # as float64 (CPython combines the two halves the same way) -
   # Ansible's stat and find results carry that float straight through
   # (e.g. "atime": 1789308974.764945), so truncating to whole seconds
   # broke sub-second timestamp comparisons against real-Ansible output.
-  # The *_sec Int64 variants above stay for Time.unix() call sites (file
-  # module touch-time change detection) that genuinely want whole
-  # seconds.
   def self.stat_atime_f(stat : LibC::Stat) : Float64
     {% if flag?(:darwin) %}
       stat.st_atimespec.tv_sec.to_f + stat.st_atimespec.tv_nsec / 1e9
@@ -406,7 +380,10 @@ module Krikri
   end
 
   lib LibLocale
-    LC_ALL = 6
+    # glibc uses LC_ALL=6; Darwin's locale.h assigns 0 to LC_ALL (6 is
+    # LC_MESSAGES there), so a local-connection plugin on macOS must not
+    # pass the Linux value.
+    LC_ALL = {% if flag?(:darwin) %}0{% else %}6{% end %}
     fun setlocale(category : Int32, locale : UInt8*) : UInt8*
   end
 
@@ -728,32 +705,81 @@ module Krikri
     # between requests (see #restore_task_environment_overlay) - a
     # one-shot process exits right after, so restoring there only
     # matters for the daemon.
-    protected def apply_task_environment_overlay : Nil
-      env_json = @params["_environment"]?
-      return unless env_json
+    ENVIRONMENT_KEY_PATTERN = /\A[A-Za-z_][A-Za-z0-9_]*\z/
 
-      overlay = Hash(String, String).from_json(env_json)
-      overlay.each_key do |key|
-        unless key.matches?(/\A[A-Za-z_][A-Za-z0-9_]*\z/)
+    # The task `environment:` dict from the `_environment` wire param,
+    # validated and nil when absent or empty. Shared by the process
+    # overlay (#apply_task_environment_overlay) and #task_environment so
+    # every consumer sees the same key validation.
+    protected def parsed_task_environment : Hash(String, String)?
+      env_json = @params["_environment"]?
+      return nil unless env_json
+      env = Hash(String, String).from_json(env_json)
+      return nil if env.empty?
+      validate_environment_keys!(env)
+      env
+    end
+
+    # The KEY must be a valid POSIX identifier before it can reach a
+    # shell: on the SSH path the key is interpolated into an `export`
+    # line (executed by a real bash reading the script from stdin), so a
+    # task-controlled key like `X; touch /tmp/pwned; #` would execute
+    # there. The VALUE side is safe (Shell.single_quote); Ansible hands
+    # the dict to subprocess's env and cannot execute through a key, so
+    # any key it would have honored as a real env name passes too.
+    protected def validate_environment_keys!(env : Hash(String, String)) : Nil
+      env.each_key do |key|
+        unless key.matches?(ENVIRONMENT_KEY_PATTERN)
           raise ArgumentError.new(
             "Invalid environment variable name #{key.inspect} in task " \
             "environment: keys must match [A-Za-z_][A-Za-z0-9_]*"
           )
         end
       end
+    end
+
+    protected def apply_task_environment_overlay : Nil
+      overlay = parsed_task_environment
+      return unless overlay
       overlay.each do |key, value|
         @task_env_saved[key] = ENV[key]?
         ENV[key] = value
       end
     end
 
+    # Runs *block* with the task's environment overlaid on this process,
+    # restoring it afterwards. An invalid key's ArgumentError becomes the
+    # standard failed-result JSON; ArgumentErrors raised by *block* itself
+    # propagate unchanged.
+    protected def with_task_environment_overlay(&block : -> String) : String
+      with_task_environment_overlay(
+        ->(ex : ArgumentError) { environment_overlay_failure_json(ex) }) { block.call }
+    end
+
+    protected def with_task_environment_overlay(failure_json : ArgumentError -> String, &block : -> String) : String
+      begin
+        apply_task_environment_overlay
+      rescue ex : ArgumentError
+        return failure_json.call(ex)
+      end
+      begin
+        block.call
+      ensure
+        restore_task_environment_overlay
+      end
+    end
+
+    protected def environment_overlay_failure_json(ex : ArgumentError) : String
+      PluginResult.new(changed: false, failed: true,
+        msg: ex.message || "Invalid environment variable name").to_json
+    end
+
     # Undoes #apply_task_environment_overlay: re-sets each overridden
     # key to its pre-task value, deleting a key the task set but the
-    # process environment never had. The daemon calls this after every
-    # request (see PluginDaemon.serve's dispatch) so one task's
-    # `environment:` cannot leak into the next task a long-lived daemon
-    # serves - real Ansible runs every module in a fresh process, so it
-    # never has to.
+    # process environment never had. #with_task_environment_overlay runs
+    # this after every request so one task's `environment:` cannot leak
+    # into the next task a long-lived daemon serves - real Ansible runs
+    # every module in a fresh process, so it never has to.
     def restore_task_environment_overlay : Nil
       @task_env_saved.each do |key, value|
         if value.nil?
@@ -1084,35 +1110,31 @@ module Krikri
 
     # Same as #run, but returns the JSON result as a String instead of
     # printing it - the piece #run itself needs, and also what the
-    # persistent daemon dispatch (SUGGESTED_PERFORMANCE_IMPROVEMENTS.md
-    # item #15 - see plugin_daemon.cr) needs: a daemon serves many
-    # requests over one long-lived process, so it can never rely on
-    # #run's "print to the real STDOUT" behavior - each response has to
-    # be framed and written by the daemon loop itself, not by the
+    # persistent daemon dispatch (see plugin_daemon.cr) needs: a daemon
+    # serves many requests over one long-lived process, so it can never
+    # rely on #run's "print to the real STDOUT" behavior - each response
+    # has to be framed and written by the daemon loop itself, not by the
     # plugin. Behavior-preserving split: #run is now a one-line wrapper
     # around this, so every existing one-shot call site (every plugin's
     # own driver trailer) is unaffected.
     def run_and_capture : String
-      begin
-        begin
-          apply_task_environment_overlay
-        rescue ex : ArgumentError
-          # The overlay's key validation (see #apply_task_environment_overlay):
-          # an invalid key must become the same failed result #task_environment
-          # raised into before this overlay existed, not crash the driver.
-          # finalize_result runs so module-utils import deprecations ride
-          # along exactly as they did on the old #task_environment path. The
-          # rescue wraps ONLY the overlay call: an ArgumentError raised by
-          # the plugin body itself keeps the pre-existing generic rescue
-          # shape in #run_and_capture_result.
-          remote_tmp_warning = module_init_cwd_fallback
-          return finalize_result(attach_remote_tmp_warning(PluginResult.new(changed: false, failed: true, msg: ex.message || "Invalid environment variable name"), remote_tmp_warning)).to_json
-        end
+      with_task_environment_overlay(
+        ->(ex : ArgumentError) { finalized_environment_overlay_failure_json(ex) }) do
         run_and_capture_inner
-      ensure
-        restore_task_environment_overlay
-        remove_module_tmpdir
       end
+    ensure
+      remove_module_tmpdir
+    end
+
+    # The overlay failure shape for ordinary plugins: finalize_result so
+    # module-utils import deprecations still ride along, plus the
+    # module-init warning/fallback the module would have emitted.
+    private def finalized_environment_overlay_failure_json(ex : ArgumentError) : String
+      remote_tmp_warning = module_init_cwd_fallback
+      finalize_result(attach_remote_tmp_warning(
+        PluginResult.new(changed: false, failed: true,
+          msg: ex.message || "Invalid environment variable name"),
+        remote_tmp_warning)).to_json
     end
 
     private def run_and_capture_inner : String
@@ -1387,28 +1409,7 @@ module Krikri
     # it over as that child's own environment - real ansible puts the dict on
     # the module process, so a validator sees the task's PATH/HOME.
     protected def task_environment : Hash(String, String)?
-      env_json = @params["_environment"]?
-      return (module_locale_fallback? ? with_usable_locale(nil, force_parsable_locale?) : nil) unless env_json
-
-      env = Hash(String, String).from_json(env_json)
-      return (module_locale_fallback? ? with_usable_locale(nil, force_parsable_locale?) : nil) if env.empty?
-
-      # The KEY must be a valid POSIX identifier before it can reach a
-      # shell: on the SSH path the key is interpolated into an
-      # `export` line (executed by a real bash reading the script from
-      # stdin), so a task-controlled key like `X; touch /tmp/pwned; #`
-      # would execute there. The VALUE side is safe (Shell.single_quote
-      # below); Ansible hands the dict to subprocess's env and cannot
-      # execute through a key, so any key it would have honored as a real
-      # env name passes this check too.
-      env.each_key do |key|
-        unless key.matches?(/\A[A-Za-z_][A-Za-z0-9_]*\z/)
-          raise ArgumentError.new(
-            "Invalid environment variable name #{key.inspect} in task " \
-            "environment: keys must match [A-Za-z_][A-Za-z0-9_]*"
-          )
-        end
-      end
+      env = parsed_task_environment
       module_locale_fallback? ? with_usable_locale(env, force_parsable_locale?) : env
     end
 
@@ -1987,22 +1988,19 @@ module Krikri
     end
 
     # Helper to check if a parameter is truthy - Ansible's own
-    # BOOLEANS_TRUE: y/yes/on/1/
-    # true/t.
+    # BOOLEANS_TRUE (BoolConversion::TRUE_STRINGS), case-insensitive.
     protected def true?(value : String?, default : Bool = false) : Bool
       return default unless value
-      ["true", "yes", "1", "on", "y", "t"].includes?(value.downcase)
+      PluginHelpers::BoolConversion::TRUE_STRINGS.includes?(value.downcase)
     end
 
     # Helper to check if a parameter is explicitly falsy - the mirror of
     # #true? for plugins that need to distinguish "not given" from "given
-    # as false" (a nil param is neither). Ansible's own
-    # BOOLEANS_FALSE: n/no/off/0/false/f. Kept next to #true? so the two
-    # lists can never drift apart (they used to live only in yum/dnf's
-    # private copies).
+    # as false" (a nil param is neither). Ansible's own BOOLEANS_FALSE
+    # (BoolConversion::FALSE_STRINGS), case-insensitive.
     protected def false?(value : String?) : Bool
       return false unless value
-      ["false", "no", "0", "off", "n", "f"].includes?(value.downcase)
+      PluginHelpers::BoolConversion::FALSE_STRINGS.includes?(value.downcase)
     end
 
     # --- strict `type: bool` param validation (real check_type_bool) ---
@@ -2023,15 +2021,9 @@ module Krikri
       validate_bool_params_in!(raw_params)
     end
 
-    # Owner/group name -> uid/gid for the file-common owner:/group: args,
-    # shared by every plugin that applies them. Ansible's basic.py
-    # treats only a None owner/group as "no change requested" - a present
-    # value, INCLUDING an explicit empty string, is always looked up and
-    # an unresolvable name fails the task (see OwnerLookupFailure). All-
-    # digit strings are raw uid/gids, matching Ansible's int(owner)
-    # fast path (and file.cr's own resolve_uid/resolve_gid).
-    # NSS fallback for the resolvers above, and for every other name/id
-    # mapping the plugin side does through System::User/System::Group.
+    # NSS fallback for the owner/group resolvers below, and for every
+    # other name/id mapping the plugin side does through
+    # System::User/System::Group.
     # Those go through libc getpwnam_r/getgrnam_r, which consult NSS only
     # when the binary is dynamically linked - a STATICALLY linked plugin
     # binary (the form krikri's Linux plugins ship in when the controller
@@ -2079,6 +2071,13 @@ module Krikri
       nil
     end
 
+    # Owner/group name -> uid/gid for the file-common owner:/group: args,
+    # shared by every plugin that applies them. Ansible's basic.py
+    # treats only a None owner/group as "no change requested" - a present
+    # value, INCLUDING an explicit empty string, is always looked up and
+    # an unresolvable name fails the task (see OwnerLookupFailure). All-
+    # digit strings are raw uid/gids, matching Ansible's int(owner)
+    # fast path (and file.cr's own resolve_uid/resolve_gid).
     protected def resolve_owner_uid(owner : String) : Int32
       if user = System::User.find_by?(name: owner)
         user.id.to_i
@@ -2902,7 +2901,7 @@ module Krikri
     private def add_owner_group_diff(before : Hash(String, JSON::Any), after : Hash(String, JSON::Any), info : File::Info) : Nil
       if owner = file_attr_param("owner")
         uid = resolve_owner_uid(owner)
-        unless info.owner_id.to_s == uid.to_s
+        unless info.owner_id.to_i == uid
           before["owner"] = JSON::Any.new(info.owner_id.to_i64)
           after["owner"] = JSON::Any.new(uid.to_i64)
         end
@@ -2910,7 +2909,7 @@ module Krikri
 
       return unless group = file_attr_param("group")
       gid = resolve_group_gid(group)
-      return if info.group_id.to_s == gid.to_s
+      return if info.group_id.to_i == gid
 
       before["group"] = JSON::Any.new(info.group_id.to_i64)
       after["group"] = JSON::Any.new(gid.to_i64)

@@ -74,6 +74,26 @@ describe "environment: key validation (command injection regression)" do
     result["ansible_facts"]["getent_passwd"].as_h.has_key?("root").must_equal(true)
   end
 
+  it "setup: rejects an invalid key through the shared overlay wrapper" do
+    result = PluginSpecHelper.run("setup", {
+      "_environment" => %({"X; touch #{marker}; #": "x"}),
+    })
+
+    result["failed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_include("Invalid environment variable name")
+    File.exists?(marker).must_equal(false)
+  end
+
+  it "gather_facts: rejects an invalid key through the shared overlay wrapper" do
+    result = PluginSpecHelper.run("gather_facts", {
+      "_environment" => %({"X; touch #{marker}; #": "x"}),
+    })
+
+    result["failed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_include("Invalid environment variable name")
+    File.exists?(marker).must_equal(false)
+  end
+
   # Issue #2677: the task `environment:` overlay now applies to the
   # native plugin process itself (BasePlugin#run_and_capture), not only to
   # children spawned through #remote_exec. The `make` plugin resolves
