@@ -84,10 +84,7 @@ module Krikri
     @apt_mark_bin : String? = nil
 
     private def apt_environment_prefix : String
-      prefix = @apt_env_prefix
-      prefix ||= apt_env_prefix { |cmd| remote_exec(cmd) }
-      @apt_env_prefix = prefix
-      prefix
+      @apt_env_prefix ||= apt_env_prefix { |cmd| remote_exec(cmd) }
     end
 
     # The rpm branch's install-failure shape (dnf's own module wording
@@ -160,10 +157,6 @@ module Krikri
           failed: true,
           msg: "Could not find a matching action for the \"#{use}\" package manager."
         )
-      end
-
-      if requested_package_manager == "zypper"
-        return execute_package_zypper
       end
 
       # A `package:` task dispatches to the dnf (or yum, which redirects to
@@ -243,17 +236,16 @@ module Krikri
       # required nor defaulted, so _validate_argument_types skips the
       # None (ansible/module_utils/common/parameters.py's "value is None
       # and not required and default is None" gate) and the module runs
-      # nameless (ok, changed: false - live-verified vs 2.19.11), while
+      # nameless (ok, changed: false), while
       # dnf/yum's `name` has default=[], so the None reaches
       # check_type_list and fails the task with the generic NoneType
-      # list-conversion message (live-verified vs 2.19.11 with
-      # use_backend forced on a Debian host to reach module argspec
-      # validation). The demoted @params text is "" for both the null and
+      # list-conversion message (live-verified with use_backend
+      # forced on a Debian host to reach module argspec validation).
+      # The demoted @params text is "" for both the null and
       # the genuinely-empty-string shape, so this must consult the null
       # bookkeeping, not the text.
       if name && (explicit_null_param?("name") || explicit_null_param?("pkg"))
-        backend = requested_package_manager || detect_package_manager()
-        if backend != "apt"
+        if package_backend != "apt"
           return PluginResult.new(
             changed: false,
             failed: true,
@@ -273,17 +265,17 @@ module Krikri
         # non-apt backend is an unknown-param failure there (dnf's own
         # argspec has no deb:).
         if deb_param = @params["deb"]?
-          if (requested_package_manager || detect_package_manager()) != "apt"
+          if package_backend != "apt"
             return PluginResult.new(
               changed: false,
               failed: true,
-              msg: "Unsupported parameters for (#{requested_package_manager || detect_package_manager()}) module: deb"
+              msg: "Unsupported parameters for (#{package_backend || "unknown"}) module: deb"
             )
           end
           if (@params["state"]? || "present") != "present"
             return PluginResult.new(changed: false, failed: true, msg: "deb only supports state=present")
           end
-          return handle_deb(deb_param, [] of String, false, @params["lock_timeout"]?.try(&.to_i) || 60)
+          return handle_deb(deb_param, [] of String, false, @params["lock_timeout"]?.try(&.to_i) || AptLockRetry::APT_LOCK_TIMEOUT_DEFAULT)
         end
         # ansible-core's dnf module Base fill_sack()s every enabled repo
         # before it resolves anything, so even a nameless `package:` on a
@@ -304,7 +296,7 @@ module Krikri
         # 29937512, issue #2250) is exactly that shape, and its cold run
         # diverged (ansible=changed, krikri=ok) because a freshly
         # provisioned host always has pending updates.
-        if (upgrade_mode = apt_upgrade_mode) && (requested_package_manager || detect_package_manager()) == "apt"
+        if (upgrade_mode = apt_upgrade_mode) && package_backend == "apt"
           # apt.py's get_cache(), ahead of the refresh and upgrade() alike
           # (issue #2365).
           if failure = apt_cache_open_failure
@@ -317,7 +309,7 @@ module Krikri
             refresh = update_cache_only
             return refresh if refresh.failed?
           end
-          return handle_apt_upgrade(upgrade_mode, expand_dpkg_options, @params["lock_timeout"]?.try(&.to_i) || 60)
+          return handle_apt_upgrade(upgrade_mode, expand_dpkg_options, @params["lock_timeout"]?.try(&.to_i) || AptLockRetry::APT_LOCK_TIMEOUT_DEFAULT)
         end
         return no_package_request_result(update_cache)
       end
@@ -538,8 +530,8 @@ module Krikri
     # default dpkg options (apt.py's DPKG_OPTIONS = "force-confdef,
     # force-confold", overridable via the dpkg_options: param the package
     # action plugin forwards verbatim). This module's own separate apt
-    # dispatch (not a shared one with apt.cr - see handle_latest's comment
-    # above) never threaded them in, so an install whose package ships a
+    # dispatch (not a shared one with apt.cr) never threaded them in, so
+    # an install whose package ships a
     # conffile that already exists on disk unowned made dpkg stop and
     # prompt on stdin for the conflict - and with this engine's /dev/null
     # stdin that prompt dies with "end of file on stdin at conffile
@@ -817,8 +809,8 @@ module Krikri
       # robertdebock.update_package_cache on a mirror that was already
       # current: Ansible reported `ok`, this module `changed`.
       if package_manager == "apt"
-        changed = apt_cache_refresh_changed?(pre_update_mtime, apt_cache_mtime(->remote_exec(String)), ->remote_exec(String), @vars)
-        return apt_cache_only_result(changed)
+        cache_updated = apt_cache_refresh_changed?(pre_update_mtime, apt_cache_mtime(->remote_exec(String)), ->remote_exec(String), @vars)
+        return apt_cache_only_result(cache_updated)
       end
       dnf_cache_updated_result
     end
@@ -1043,6 +1035,13 @@ module Krikri
     # string is unchanged) unless the task asks for it.
     private def dnf_allowerasing_option : String
       true?(@params["allowerasing"]?) ? " --allowerasing" : ""
+    end
+
+    # dnf.py forces `conf.localpkg_gpgcheck = not disable_gpg_check` for
+    # local/URL package installs, overriding dnf's own default; this is
+    # the CLI spelling every dnf/yum compound below uses.
+    private def dnf_gpg_option : String
+      true?(@params["disable_gpg_check"]?) ? "--nogpgcheck" : "--setopt=localpkg_gpgcheck=1"
     end
 
     private def package_dnf_exec(cmd : String) : NamedTuple(exit_code: Int32, stdout: String, stderr: String)
@@ -1330,7 +1329,7 @@ module Krikri
     end
 
     private def dnf_present_noop_probe_failure(name : String, shell_pkg : String, names : Array(String)) : PluginResult?
-      gpg_opt = true?(@params["disable_gpg_check"]?) ? "--nogpgcheck" : "--setopt=localpkg_gpgcheck=1"
+      gpg_opt = dnf_gpg_option
       probe = package_dnf_exec(
         "dnf install -y #{gpg_opt}#{dnf_allowerasing_option}#{dnf_cli_options(goal_filters: false)} --nobest --setopt=tsflags=test #{shell_pkg} || " \
         "yum install -y #{gpg_opt}#{dnf_allowerasing_option}#{dnf_cli_options(goal_filters: false)} --nobest --setopt=tsflags=test #{shell_pkg}"
@@ -2076,7 +2075,7 @@ module Krikri
           if changed
             upgrade_names = names.select { |pkg| installed_status[pkg]?.in?(DnfSpecResolution::Installed, DnfSpecResolution::Virtual) }
             unless upgrade_names.empty?
-              gpg_opt = true?(@params["disable_gpg_check"]?) ? "--nogpgcheck" : "--setopt=localpkg_gpgcheck=1"
+              gpg_opt = dnf_gpg_option
               tokens = upgrade_names.map { |pkg| shell_single_quote(pkg) }.join(" ")
               up = package_dnf_exec("dnf upgrade -y #{gpg_opt}#{dnf_allowerasing_option}#{dnf_cli_options} #{tokens} || yum upgrade -y #{gpg_opt}#{dnf_allowerasing_option}#{dnf_cli_options} #{tokens}")
               if up[:exit_code] != 0
@@ -2146,7 +2145,7 @@ module Krikri
           # its survivors through the retry chain, matching real's
           # mark-then-resolve order (issue #321).
           unless results.empty?
-            gpg_opt = true?(@params["disable_gpg_check"]?) ? "--nogpgcheck" : "--setopt=localpkg_gpgcheck=1"
+            gpg_opt = dnf_gpg_option
             probe = dnf_check_mode_resolve_probe(name,
               "dnf install -y #{gpg_opt}#{dnf_allowerasing_option}#{dnf_cli_options} --assumeno #{shell_pkg} || " \
               "yum install -y #{gpg_opt}#{dnf_allowerasing_option}#{dnf_cli_options} --assumeno #{shell_pkg}",
@@ -2193,14 +2192,6 @@ module Krikri
           # 'results'").
           dnf_check_mode_transaction_result(false, [] of String)
         else
-          if @check_mode
-            return PluginResult.new(
-              changed: true,
-              failed: false,
-              msg: "Would install #{name} (check mode)"
-            )
-          end
-
           # --setopt=localpkg_gpgcheck=1 unless disable_gpg_check: - see
           # yum.cr's identical fix for the full story (Ansible's
           # dnf module forces `conf.localpkg_gpgcheck = not
@@ -2208,7 +2199,7 @@ module Krikri
           # default for local/URL package installs). Applies here too:
           # `package:` with a URL/path `name:` shells straight to
           # dnf/yum with no gpgcheck override at all.
-          gpg_opt = true?(@params["disable_gpg_check"]?) ? "--nogpgcheck" : "--setopt=localpkg_gpgcheck=1"
+          gpg_opt = dnf_gpg_option
           outcome = async_mode? ? nil : dnf_transaction_probe_outcome_optional(names)
           probe_results = if async_mode?
                             nil
@@ -2424,7 +2415,7 @@ module Krikri
             probe = dnf_check_mode_resolve_probe(name,
               "dnf install -y#{dnf_allowerasing_option}#{dnf_cli_options} --assumeno #{shell_pkg} || " \
               "yum install -y#{dnf_allowerasing_option}#{dnf_cli_options} --assumeno #{shell_pkg}",
-              names, "")
+              names, dnf_gpg_option)
             failure = probe[:failure]
             return failure if failure
           end
@@ -2447,9 +2438,7 @@ module Krikri
         # Python path never sees - --nobest reproduces the API's own
         # resolution. Same root cause plugins/dnf.cr's handle_upgrade_all
         # already fixed (issue #299). The gpg_opt carries the same forcing
-        # dnf.py makes for this module (`conf.localpkg_gpgcheck = not
-        # disable_gpg_check` - the "present" branch above has the
-        # URL-package rationale).
+        # dnf.py makes for this module (see dnf_gpg_option).
         latest_outcome = async_mode? ? nil : dnf_transaction_probe_outcome_optional(names, "latest")
         latest_probe = if async_mode?
                          nil
@@ -2462,7 +2451,7 @@ module Krikri
           return dnf_real_transaction_result(false, latest_outcome[:results])
         end
         update_result = if wildcard_latest
-                          gpg_opt = true?(@params["disable_gpg_check"]?) ? "--nogpgcheck" : "--setopt=localpkg_gpgcheck=1"
+                          gpg_opt = dnf_gpg_option
                           package_dnf_exec(
                             "dnf upgrade -y #{gpg_opt}#{dnf_allowerasing_option}#{dnf_cli_options} --nobest || " \
                             "yum upgrade -y #{gpg_opt}#{dnf_allowerasing_option}#{dnf_cli_options} --nobest"
@@ -2533,12 +2522,12 @@ module Krikri
       )
     end
 
-    # AptDebInstall hook - the .deb dependency pre-install. apt.cr's own
-    # handle_install provides the full python-apt-fidelity path; this
-    # backend mirrors the essentials: a noninteractive apt-get install of
-    # the resolved dep names behind the same lock/implicit-cache retry,
-    # changed only when apt's own summary says something was installed.
-    private def handle_install(packages : Array(String), messages : Array(String), changed : Bool, lock_timeout : Int32, build_dep : Bool = false, fixed_state : Bool = false, deb_deps : Bool = false) : PluginResult
+    # AptDebInstall hook - the .deb dependency pre-install: a
+    # noninteractive apt-get install of the resolved dep names behind
+    # the lock/implicit-cache retry, changed only when apt's own summary
+    # says something was installed. apt.cr keeps its own full-fidelity
+    # handle_install; only this shape is needed here.
+    private def handle_install(packages : Array(String), _messages : Array(String), _changed : Bool, lock_timeout : Int32, build_dep : Bool = false, fixed_state : Bool = false, deb_deps : Bool = false) : PluginResult
       pkg_list = packages.map { |pkg| Process.quote(pkg) }.join(" ")
       # Ansible's apt module runs apt-get under its module-wide
       # run_command_environ_update (locale chosen by
@@ -3127,7 +3116,7 @@ module Krikri
           return PluginResult.new(changed: false, failed: true, msg: "deb only supports state=present")
         end
         messages = [] of String
-        lock_timeout = @params["lock_timeout"]?.try(&.to_i) || 60
+        lock_timeout = @params["lock_timeout"]?.try(&.to_i) || AptLockRetry::APT_LOCK_TIMEOUT_DEFAULT
         return handle_deb(deb_param, messages, false, lock_timeout)
       end
 
@@ -3265,7 +3254,7 @@ module Krikri
       # induced by this harness) failed fast here while Ansible's
       # package:/apt: module waited it out. Found via buluma.aide's
       # `package: {name: aide}` task, round170.
-      lock_timeout = @params["lock_timeout"]?.try(&.to_i) || 60
+      lock_timeout = @params["lock_timeout"]?.try(&.to_i) || AptLockRetry::APT_LOCK_TIMEOUT_DEFAULT
       # Ansible's own default dpkg options, expanded once for the
       # install/remove/upgrade commands below (see expand_dpkg_options).
       dpkg_opts = expand_dpkg_options
@@ -3597,9 +3586,7 @@ module Krikri
         # entirely (exit 0, "0 upgraded, 0 newly installed") -
         # Ansible's own state: latest installs a not-yet-present package
         # too (plain apt-get install already does both), so this was
-        # simply wrong - same bug independently duplicated in apt.cr's
-        # own handle_latest (this module has its own separate apt
-        # dispatch, not a shared one). Found via cloudalchemy.grafana's
+        # simply wrong. Found via cloudalchemy.grafana's
         # own "Install Grafana" task (package: name: "{{ grafana_package
         # }}", state: "{{ ... | ternary('latest', 'present') }}") -
         # reported "changed: Package grafana upgraded to latest" while
@@ -3625,7 +3612,7 @@ module Krikri
         # nothing was actually installed - this OS-agnostic module's own
         # separate apt dispatch reported `changed: true` regardless, the
         # exact "changed but never installed" bug apt.cr's own
-        # handle_latest already guards against (see there) but this
+        # (apt.cr's handle_latest guards against it) but this
         # independently-implemented duplicate never got. Found live via
         # evrardjp.keepalived's own "Install keepalived package(s)" task
         # on a fresh Atlantic Ubuntu 22.04 host: a 404 on libsnmp-base (a
@@ -3746,7 +3733,6 @@ module Krikri
       end
     end
 
-    # Helper to convert string/bool to boolean
   end
 end
 
