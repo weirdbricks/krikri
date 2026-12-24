@@ -1,0 +1,9 @@
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - command: "true"
+      changed_when: true
+      notify: "myrole : restart svc"
+  handlers:
+    - name: "myrole : restart svc"
+      debug: msg="LITERAL HANDLER RAN"

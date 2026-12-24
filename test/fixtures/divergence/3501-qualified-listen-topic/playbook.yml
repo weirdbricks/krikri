@@ -1,0 +1,10 @@
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - command: "true"
+      changed_when: true
+      notify: "qual : mytopic"
+  handlers:
+    - name: listen handler
+      listen: mytopic
+      debug: msg="LISTEN HANDLER RAN"

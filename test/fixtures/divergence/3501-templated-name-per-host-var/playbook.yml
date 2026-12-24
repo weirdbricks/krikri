@@ -1,0 +1,9 @@
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - command: "true"
+      changed_when: true
+      notify: "restart h1"
+  handlers:
+    - name: "restart {{ svc }}"
+      debug: msg="HANDLER RAN"

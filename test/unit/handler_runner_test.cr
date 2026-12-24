@@ -239,6 +239,39 @@ describe Krikri::HandlerRunner do
     counts["late"].must_equal(1)
   end
 
+  it "matches a notification exactly - bare name or the handler's own role label only (#3501)" do
+    # Ansible's search set is {name, get_name(False), get_name(True)}:
+    # a wrong qualifier matches nothing, and a bare notify never
+    # matches a handler literally named "role : name".
+    role_handler = make_handler("restart svc")
+    role_handler.role_name = "myrole"
+    Krikri::HandlerRunner.name_matches_notification?(role_handler, "restart svc", "restart svc").must_equal(true)
+    Krikri::HandlerRunner.name_matches_notification?(role_handler, "restart svc", "myrole : restart svc").must_equal(true)
+    Krikri::HandlerRunner.name_matches_notification?(role_handler, "restart svc", "wrong : restart svc").must_equal(false)
+    Krikri::HandlerRunner.name_matches_notification?(role_handler, "restart svc", "ns.col.myrole : restart svc").must_equal(false)
+
+    literal = make_handler("myrole : restart svc")
+    Krikri::HandlerRunner.name_matches_notification?(literal, "myrole : restart svc", "myrole : restart svc").must_equal(true)
+    Krikri::HandlerRunner.name_matches_notification?(literal, "myrole : restart svc", "restart svc").must_equal(false)
+
+    play_handler = make_handler("restart svc")
+    Krikri::HandlerRunner.name_matches_notification?(play_handler, "restart svc", "myrole : restart svc").must_equal(false)
+  end
+
+  it "does not run a handler on a wrong-qualifier or qualified-listen notification (#3501)" do
+    host = make_host
+    role_handler = make_handler("restart svc")
+    role_handler.role_name = "myrole"
+    role_handler.listen = ["mytopic"]
+    runner = Krikri::HandlerRunner.new([role_handler], [host])
+    runner.notify(host, "wrong : restart svc")
+    runner.notify(host, "qual : mytopic")
+
+    counter = [0]
+    runner.run(counting_callback(counter), fresh_results(host), false)
+    counter[0].must_equal(0)
+  end
+
   it "stands down recording for a handler_unreachable_counted result" do
     # The executor books an unreachable handler result itself (fatal
     # report, unreachable stat, host halted) before handing it back -
