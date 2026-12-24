@@ -356,20 +356,7 @@ module Krikri
       # keyed as the task wrote them.
       private def first_error(entry : JSON::Any, params : Hash(String, Arg)) : String?
         options = ArgSpecs.options(entry)
-        aliases = ArgSpecs.alias_map(options)
-
-        # _handle_aliases: an alias's value copies to its canonical
-        # name, with both keys left visible to the presence checks.
-        provided = params.dup
-        params.each do |key, value|
-          if canonical = aliases[key]?
-            provided[canonical] = value
-          end
-        end
-        parameters = provided.dup
-        ArgSpecs.defaults(options).each do |name, default|
-          parameters[name] = Arg.new(default) unless parameters.has_key?(name)
-        end
+        provided, parameters = resolve_params(params, ArgSpecs.alias_map(options), ArgSpecs.defaults(options))
 
         if message = no_log_walk_error(options, provided)
           return message
@@ -381,6 +368,25 @@ module Krikri
           return message
         end
         unsupported_message(options, params, provided)
+      end
+
+      # _handle_aliases + default injection: an alias's value copies to
+      # its canonical name (both keys stay visible to presence checks),
+      # then every declared default fills a parameter the task omitted.
+      private def resolve_params(raw : Hash(String, Arg),
+                                 aliases : Hash(String, String),
+                                 defaults : Hash(String, JSON::Any)) : {Hash(String, Arg), Hash(String, Arg)}
+        provided = raw.dup
+        raw.each do |key, value|
+          if canonical = aliases[key]?
+            provided[canonical] = value
+          end
+        end
+        parameters = provided.dup
+        defaults.each do |name, default|
+          parameters[name] = Arg.new(default) unless parameters.has_key?(name)
+        end
+        {provided, parameters}
       end
 
       # One argument-spec level's checks in parameters.py's order.
@@ -681,7 +687,7 @@ module Krikri
       # BOOLEANS_TRUE / BOOLEANS_FALSE membership as Python values: the
       # collapsed bool/int/float members and the lowercase spellings.
       private def bool_choice_rewrite(text : String, allowed : Array(String)) : String?
-        words = text == "True" ? %w[y yes on 1 true t] : %w[n no off 0 false f]
+        words = text == "True" ? BOOLEAN_TRUE_WORDS : BOOLEAN_FALSE_WORDS
         natives = text == "True" ? ["True", "1"] : ["False", "0"]
         overlap = allowed.select { |choice| words.includes?(choice) || natives.includes?(choice) }
         overlap.size == 1 ? overlap.first : nil
@@ -802,17 +808,9 @@ module Krikri
             unless element.map?
               return "value of '#{name}' must be of type dict or list of dicts"
             end
-            sub_provided = {} of String => Arg
-            element.entries.each { |key, sub_value| sub_provided[key] = sub_value }
-            element.entries.each do |key, sub_value|
-              if canonical = sub_aliases[key]?
-                sub_provided[canonical] = sub_value
-              end
-            end
-            sub_parameters = sub_provided.dup
-            sub_defaults.each do |sub_name, default|
-              sub_parameters[sub_name] = Arg.new(default) unless sub_parameters.has_key?(sub_name)
-            end
+            raw = {} of String => Arg
+            element.entries.each { |key, sub_value| raw[key] = sub_value }
+            sub_provided, sub_parameters = resolve_params(raw, sub_aliases, sub_defaults)
             # The group checks read the parent option spec, not the options
             # map: _validate_sub_spec calls them with value.get(attr).
             if message = validate_parameters(spec, sub_options, sub_provided, sub_parameters, name)
@@ -883,7 +881,7 @@ module Krikri
     # type, an explicit tag, or the node's sequence/mapping shape), or
     # the plain string a free-form action produced.
     struct Arg
-      getter source : YAML::Nodes::Node | String | JSON::Any
+      @source : YAML::Nodes::Node | String | JSON::Any
 
       def initialize(@source)
       end
