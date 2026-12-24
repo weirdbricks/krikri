@@ -1,0 +1,7 @@
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - ansible.builtin.iptables:
+        tcp_flags: 9999999999999999999
+      ignore_errors: true

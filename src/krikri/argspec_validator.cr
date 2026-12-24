@@ -99,6 +99,18 @@ module Krikri
     # Failure#module_crash?), spelled once in ModuleCrashWording.
     MODULE_CRASH_PREFIX = ModuleCrashWording::PREFIX
 
+    # JSON.parse narrowed to its parse failure only: a broad rescue would
+    # also swallow bugs in the parse path, and `(x rescue nil)` in Crystal
+    # does not narrow the type, so it always yields nil. A parsed JSON
+    # null stays a JSON::Any wrapping nil, distinct from this nil.
+    private def parse_json_or_nil(raw : String) : JSON::Any?
+      begin
+        JSON.parse(raw)
+      rescue JSON::ParseException
+        nil
+      end
+    end
+
     # Params the sweep environment's collections mark removed_in_version:
     # passing one deprecates at module bootstrap (the general
     # "Param 'x' is deprecated. ... removed from collection 'C' version N"
@@ -243,6 +255,14 @@ module Krikri
     # of its aliases (`file: dest:` for path:) resolves to its canonical
     # entry, since Ansible's own checker selection happens after aliasing.
     def option_type(module_name : String, option : String) : String?
+      option_type(module_name, option, Set(String).new)
+    end
+
+    # `visited` breaks a fact_delegate.map cycle (a backend delegating
+    # back) instead of recursing forever; a revisited module answers nil.
+    private def option_type(module_name : String, option : String, visited : Set(String)) : String?
+      return nil if visited.includes?(module_name)
+      visited << module_name
       entry = table[module_name]?
       return nil unless entry
       if (delegate = entry["fact_delegate"]?) && (mapping = delegate["map"]?.try(&.as_h?))
@@ -257,7 +277,7 @@ module Krikri
         # share, so the first answer wins.
         mapping.each_value do |target|
           next unless name = target.as_s?
-          if type = option_type(name, option)
+          if type = option_type(name, option, visited)
             return type
           end
         end
@@ -832,7 +852,7 @@ module Krikri
       # "no failure at all".
       parsed = begin
         JSON.parse(raw).raw
-      rescue
+      rescue JSON::ParseException
         nil
       end
       return "_AnsibleTaggedStr" if parsed.nil?
@@ -964,7 +984,7 @@ module Krikri
           end
           exists = begin
             File.exists?(expanded) || Dir.exists?(expanded)
-          rescue
+          rescue File::Error | IO::Error
             false
           end
           return true if exists
@@ -1040,11 +1060,12 @@ module Krikri
       action_level = entry["action_level"]?.try(&.as_bool?) || false
 
       defaults = default_values(options)
-      failure_msg = run_spec_checks(spec_owner, entry, options, provided, defaults, unsupported, non_string_natives, non_string_lists, task_environment)
+      failure_msg, module_crash = run_spec_checks(spec_owner, entry, options, provided, defaults, unsupported, non_string_natives, non_string_lists, task_environment)
       if failure_msg
         # A crash msg already carries the module API's wrapper and is never
         # handed to fail_json's remove_values, so it takes no censoring.
-        crash = failure_msg.starts_with?(MODULE_CRASH_PREFIX)
+        # run_spec_checks reports the crash kind typed, not sniffed here.
+        crash = module_crash
         msg = crash ? failure_msg : mask_no_log_values(failure_msg, options, provided, non_string_natives, action_level)
         return Failure.new(msg, action_level, omit_changed: result_keys_msg_only?(entry), module_crash: crash)
       end
@@ -1108,7 +1129,7 @@ module Krikri
     # with no native marker is a Python str, even when it spells "true" or a
     # number - only a list/dict's JSON text is a real container.
     private def collect_no_log_strings(raw : String, into : Array(String))
-      parsed = JSON.parse(raw) rescue nil
+      parsed = parse_json_or_nil(raw)
       if parsed && (parsed.as_a? || parsed.as_h?)
         collect_no_log_json(parsed, into)
       else
@@ -1209,7 +1230,7 @@ module Krikri
       when "list"
         convert_invocation_list(raw)
       when "dict"
-        (JSON.parse(raw) rescue JSON::Any.new(raw))
+        parse_json_or_nil(raw) || JSON::Any.new(raw)
       when "path"
         JSON::Any.new(raw.starts_with?("~") ? File.expand_path(raw) : raw)
       else
@@ -1231,7 +1252,7 @@ module Krikri
     # A list-typed wire value: the JSON form first, then the
     # comma-joined one the demoter produces for a YAML list.
     private def convert_invocation_list(raw : String) : JSON::Any
-      parsed = (JSON.parse(raw) rescue nil)
+      parsed = parse_json_or_nil(raw)
       return parsed if parsed && parsed.as_a?
       JSON::Any.new(raw.split(",").map { |part| JSON::Any.new(part.strip) })
     end
@@ -1295,7 +1316,7 @@ module Krikri
       non_string_natives : Hash(String, JSON::Any),
       non_string_lists : Hash(String, JSON::Any),
       task_environment : Hash(String, String)? = nil,
-    ) : String?
+    ) : {String?, Bool}
       # Ansible's ArgumentSpecValidator.validate runs its no_log value walk
       # (_list_no_log_values) immediately after alias resolution - before
       # mutually_exclusive, required, or any type conversion. A string
@@ -1308,34 +1329,34 @@ module Krikri
       # "options"/"elements" keys make this check data-driven.
       order = option_order(spec_owner)
       if msg = check_sub_spec_iterability(options, provided, non_string_natives, non_string_lists, order)
-        return msg
+        return {msg, true}
       end
       if msg = check_no_log_walk(options, provided, order)
-        return msg
+        return {msg, false}
       end
       if msg = check_mutually_exclusive(spec_owner, entry, provided, task_environment)
-        return msg
+        return {msg, false}
       end
       if msg = check_required(options, provided, defaults)
-        return msg
+        return {msg, false}
       end
       if msg = check_types(options, provided, non_string_natives, non_string_lists, order)
-        return msg
+        return {msg, false}
       end
       if msg = check_choices(options, provided, non_string_natives, non_string_lists, order)
-        return msg
+        return {msg, false}
       end
       if msg = check_required_together(entry, provided, defaults)
-        return msg
+        return {msg, false}
       end
       if msg = check_required_one_of(entry, provided, defaults)
-        return msg
+        return {msg, false}
       end
       if msg = check_required_if(entry, provided, defaults, options)
-        return msg
+        return {msg, false}
       end
       if msg = check_required_by(entry, provided, defaults)
-        return msg
+        return {msg, false}
       end
       # Ansible's _validate_sub_spec runs AFTER every top-level check and
       # its errors land BEFORE the trailing Unsupported-parameters one, so
@@ -1344,9 +1365,9 @@ module Krikri
       # bogus top-level keys reports "missing required arguments: path
       # found in build", issue #1338).
       if msg = check_sub_spec(options, provided, order)
-        return msg
+        return {msg, false}
       end
-      nil
+      {nil, false}
     end
 
     # The nested-spec validation Ansible runs over every provided option
@@ -1397,7 +1418,7 @@ module Krikri
     # empty list check_type_list makes of it. Anything else cannot be
     # iterated as dicts.
     private def sub_spec_elements(raw : String, wanted : String) : Array(JSON::Any)?
-      if json = (JSON.parse(raw) rescue nil)
+      if json = parse_json_or_nil(raw)
         case json.raw
         when Hash then return [json]
         when Array
@@ -1708,7 +1729,7 @@ module Krikri
 
     private def host_service_mgr_fact : String
       File.read("/proc/1/comm").strip == "systemd" ? "systemd" : "service"
-    rescue
+    rescue File::Error | IO::Error
       "service"
     end
 
@@ -1832,30 +1853,20 @@ module Krikri
       # TypeError, live-verified vs 2.21.6) and a marked scalar reports
       # its real type instead of passing as a str.
       typed = if raw.starts_with?(Krikri::NATIVE_TYPED_PREFIX)
-                (Krikri.decode_native_wire_json(raw[Krikri::NATIVE_TYPED_PREFIX.size..]) rescue nil)
+                begin
+                  Krikri.decode_native_wire_json(raw[Krikri::NATIVE_TYPED_PREFIX.size..])
+                rescue JSON::ParseException
+                  nil
+                end
               end
-      if list = (typed || (JSON.parse(raw) rescue nil)).try(&.as_a?)
+      if list = (typed || parse_json_or_nil(raw)).try(&.as_a?)
         return nil if list.all?(&.as_s?)
         return "argument '#{name}' is of type list and we were unable to convert to str_or_list_of_str: #{tail}"
       end
       # A marked bigint is a Python int, which this callable rejects too.
-      kind = Krikri.bigint_digits(raw) ? "int" : python_kind_name(native || typed)
+      kind = Krikri.bigint_digits(raw) ? "int" : python_class_name(native || typed)
       return nil if kind == "str"
       "argument '#{name}' is of type #{kind} and we were unable to convert to str_or_list_of_str: #{tail}"
-    end
-
-    # The Python class name parameters.py's wrapper reports for a decoded
-    # native value, in messages that embed one. Near-duplicate of
-    # python_class_name below (it also answers Int32 and Hash); kept
-    # separate pending the consolidation audit in issue #3328's sub-issue.
-    private def python_kind_name(native : JSON::Any?) : String
-      case native.try(&.raw)
-      when Int64, Int32 then "int"
-      when Float64      then "float"
-      when Bool         then "bool"
-      when Hash         then "dict"
-      else                   "str"
-      end
     end
 
     # Ansible's _validate_sub_spec descends a dict-shaped option's own
@@ -1900,7 +1911,7 @@ module Krikri
     private def sub_spec_walk_value(raw : String, native : JSON::Any?, native_list : JSON::Any?) : JSON::Any
       return native if native
       return native_list if native_list
-      (JSON.parse(raw) rescue nil) || parsed_dict_value(raw) || JSON::Any.new(raw)
+      parse_json_or_nil(raw) || parsed_dict_value(raw) || JSON::Any.new(raw)
     end
 
     # One value the walk iterates (a list element-wise, anything else as a
@@ -1951,12 +1962,15 @@ module Krikri
 
     # Python's class name for the native scalars `x in value` cannot
     # iterate. A str IS iterable (substring membership), and a None never
-    # reaches the walk - Ansible skips a None sub-parameter.
+    # reaches the walk - Ansible skips a None sub-parameter. A
+    # bigint-marked string is a Python int, so it is not iterable either
+    # (live-verified vs 2.21.6: iptables tcp_flags bigint crashes).
     private def non_iterable_kind(value : JSON::Any) : String?
-      case value.raw
+      case raw = value.raw
       when Bool         then "bool"
       when Int64, Int32 then "int"
       when Float64      then "float"
+      when String       then Krikri.bigint_digits(raw) ? "int" : nil
       end
     end
 
@@ -1977,7 +1991,7 @@ module Krikri
         raw = provided[name]?
         next unless raw
         next if raw == Krikri::NONE_SENTINEL
-        json = JSON.parse(raw) rescue nil
+        json = parse_json_or_nil(raw)
         error = no_log_walk_elements(sub_spec, json || JSON::Any.new(raw), name, wanted)
         return error if error
       end
@@ -2039,7 +2053,7 @@ module Krikri
     # when the string parses.
     private def check_type_dict_error(raw : String) : String?
       if raw.strip.starts_with?("{")
-        json = JSON.parse(raw) rescue nil
+        json = parse_json_or_nil(raw)
         return nil if json && json.as_h?
         # check_type_dict's literal_eval fallback: a single-quoted Python
         # dict literal like "{'a': 'b'}" is a real dict to Ansible, so the
@@ -2094,7 +2108,7 @@ module Krikri
     # finds no sub-values).
     private def parsed_dict_value(raw : String) : JSON::Any?
       if raw.strip.starts_with?("{")
-        json = JSON.parse(raw) rescue nil
+        json = parse_json_or_nil(raw)
         return json if json && json.as_h?
         literal = PythonLiteral.dict_json(raw)
         return literal if literal && literal.as_h?
@@ -2129,20 +2143,24 @@ module Krikri
       end
     end
 
-    # Python class name of a decoded/wire value. The `else` arm answers
-    # "str" for Hash values too: callers only reach this for a value's
-    # *scalar* class (containers are handled before the call, or named
-    # by the container branch), so a Hash here is the plain-string
-    # fallback, never a dict report - see issue #3328 sub-issue audit.
-    private def python_class_name(value : JSON::Any) : String
+    # The one Python class-name helper, matching parameters.py's
+    # native_type_name (type(value).__name__ over the base type):
+    # dict/list/NoneType spell themselves, a bigint-marked string is a
+    # Python int, and a nil JSON::Any? (no native at all) is a plain str
+    # on the wire. Live-verified vs ansible-core 2.21.6 (issue #3422).
+    # uri's _AnsibleTagged* names are deliberately different: ansible's
+    # uri action plugin spells type(value) there, tags included.
+    private def python_class_name(value : JSON::Any?) : String
+      return "str" unless value
       case raw = value.raw
-      when Nil              then "NoneType"
-      when Bool             then "bool"
-      when Int64            then "int"
-      when Float64          then "float"
-      when String           then Krikri.bigint_digits(raw) ? "int" : "str"
-      when Array(JSON::Any) then "list"
-      else                       "str"
+      when Nil                     then "NoneType"
+      when Bool                    then "bool"
+      when Int64, Int32            then "int"
+      when Float64                 then "float"
+      when String                  then Krikri.bigint_digits(raw) ? "int" : "str"
+      when Array(JSON::Any)        then "list"
+      when Hash(String, JSON::Any) then "dict"
+      else                              "str"
       end
     end
 
@@ -2165,7 +2183,7 @@ module Krikri
         return str_or_list_type_error(name, raw, native)
       end
 
-      json = (JSON.parse(raw) rescue nil)
+      json = parse_json_or_nil(raw)
       kind = value_kind(raw, json, native) # one of :str | :int | :bool | :list | :dict
       # A native YAML int/float that arrived demoted to text ("5", "1.5")
       # still carries its Python type on the module wire: value_kind reads
@@ -2472,18 +2490,17 @@ module Krikri
       when Hash(String, JSON::Any)
         nil
       when String
+        if Krikri.bigint_digits(raw)
+          kind = "int"
+          return "Elements value for option '#{name}' is of type #{kind} and we were unable to convert to dict: " \
+                 "<class '#{kind}'> cannot be converted to a dict"
+        end
         if msg = check_type_dict_error(raw)
           return "Elements value for option '#{name}' is of type str and we were unable to convert to dict: #{msg}"
         end
         nil
       else
-        kind = case raw
-               when Int64, Int32 then "int"
-               when Float64      then "float"
-               when Bool         then "bool"
-               when Nil          then "NoneType"
-               else                   "list"
-               end
+        kind = python_class_name(element)
         "Elements value for option '#{name}' is of type #{kind} and we were unable to convert to dict: " \
         "<class '#{kind}'> cannot be converted to a dict"
       end
@@ -2498,7 +2515,7 @@ module Krikri
         return native.as_a? || [native]
       end
       return native_list.as_a if native_list && native_list.as_a?
-      json = (JSON.parse(raw) rescue nil)
+      json = parse_json_or_nil(raw)
       return json.as_a if json && json.as_a?
       if raw.includes?(",")
         return raw.split(",").map { |part| JSON::Any.new(part) }
@@ -2586,7 +2603,8 @@ module Krikri
     # it; everything else goes through python_value_repr.
     private def python_repr(kind : Symbol, raw : String, strict_quoting : Bool = false) : String
       return raw unless kind == :list || kind == :dict
-      json = JSON.parse(raw) rescue return raw
+      json = parse_json_or_nil(raw)
+      return raw unless json
       String.build do |io|
         io << (kind == :list ? "[" : "{")
         first = true
@@ -2649,7 +2667,7 @@ module Krikri
       begin
         bd = BigDecimal.new(s)
         bd == BigDecimal.new(bd.to_big_i)
-      rescue
+      rescue ArgumentError | InvalidBigDecimalException
         false
       end
     end
@@ -2660,7 +2678,7 @@ module Krikri
       begin
         s.to_f64
         true
-      rescue
+      rescue ArgumentError
         false
       end
     end
@@ -2692,7 +2710,7 @@ module Krikri
         native = non_string_natives[name]?
         # A parser-marked plain string that happens to look like JSON is
         # still a str to check_type_str/check_type_list (issue #3138).
-        json = native.try(&.raw).is_a?(String) ? nil : (JSON.parse(raw) rescue nil)
+        json = native.try(&.raw).is_a?(String) ? nil : parse_json_or_nil(raw)
         members =
           if arr = json.try(&.as_a?)
             arr
