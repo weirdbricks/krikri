@@ -33,6 +33,26 @@ describe "rpm_key key resolution (issue #938)" do
     end
   end
 
+  it "does not strip leading whitespace before the key ID regex (only spaces are removed)" do
+    shim = PluginSpecHelper.tmp_path("rpm-key-invalid-shim4-#{Random::Secure.hex(4)}")
+    FileUtils.mkdir_p(shim)
+    rpm = File.join(shim, "rpm")
+    File.write(rpm, "#!/bin/sh\nexit 0\n")
+    File.chmod(rpm, 0o755)
+    rpmkeys = File.join(shim, "rpmkeys")
+    File.write(rpmkeys, "#!/bin/sh\nexit 0\n")
+    File.chmod(rpmkeys, 0o755)
+
+    begin
+      result = PluginSpecHelper.run("rpm_key", {"key" => "\tDEADB33F", "state" => "absent"},
+        env: {"PATH" => "#{shim}:#{ENV["PATH"]?}"})
+      result["failed"].as_bool.must_equal(true)
+      result["msg"].as_s.must_equal("Not a valid key \tDEADB33F")
+    ensure
+      FileUtils.rm_r(shim)
+    end
+  end
+
   # `key: 0xdeadbeefcafeb00d` is a YAML integer, so the real module's
   # `type: str` hands Python str(int) = "16045690984503095309" - whose
   # leading 8 characters are hex, i.e. Ansible's is_keyid matches and the

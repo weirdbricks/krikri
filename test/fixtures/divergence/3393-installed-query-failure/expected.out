@@ -1,0 +1,18 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [Remove a key whose installed-key query fails] ****************************
+[ERROR]: Task failed: Module failed: rpmdb query failed
+
+Origin: <WORK>/playbook.yml:6:7
+
+4   gather_facts: false
+5   tasks:
+6     - name: Remove a key whose installed-key query fails
+        ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "rpmdb query failed\n"}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=0    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+

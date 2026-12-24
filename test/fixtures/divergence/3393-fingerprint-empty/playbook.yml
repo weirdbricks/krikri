@@ -1,0 +1,10 @@
+---
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: Import a key with an empty fingerprint
+      ansible.builtin.rpm_key:
+        key: "{{ playbook_dir }}/key.asc"
+        fingerprint: ""
+        state: present

@@ -1,0 +1,17 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [Import a key with an empty fingerprint] **********************************
+[ERROR]: Task failed: Module failed: The specified fingerprint, '{''}', does not match any key fingerprints in 'frozenset({'41181A27E667271BB157DB0E3676DFDA9FA1A1AC'})'
+Origin: <WORK>/playbook.yml:6:7
+
+4   gather_facts: false
+5   tasks:
+6     - name: Import a key with an empty fingerprint
+        ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "The specified fingerprint, '{''}', does not match any key fingerprints in 'frozenset({'41181A27E667271BB157DB0E3676DFDA9FA1A1AC'})'"}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=0    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+
