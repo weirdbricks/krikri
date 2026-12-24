@@ -1,0 +1,10 @@
+- hosts: localhost
+  gather_facts: false
+  connection: local
+  tasks:
+    - name: "restart {% if nosuchvar %}YES{% endif %} end"
+      debug: msg=hi
+    - name: "restart {% if a b %}YES{% endif %} end"
+      debug: msg=hi
+    - name: "restart {% if true %}YES{% else %}NO{% endif %} end"
+      debug: msg=hi

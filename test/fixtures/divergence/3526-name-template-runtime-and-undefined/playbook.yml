@@ -1,0 +1,10 @@
+- hosts: localhost
+  gather_facts: false
+  connection: local
+  tasks:
+    - name: "restart {{ 'x' | from_json }} end"
+      debug: msg=hi
+    - name: "restart {{ nosuchvar }} end"
+      debug: msg=hi
+    - name: "restart {{ undef1 }} and {{ undef2 }} end"
+      debug: msg=hi

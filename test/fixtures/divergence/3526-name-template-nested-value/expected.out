@@ -1,0 +1,48 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [restart << error 1 - Syntax error in template: No filter named 'nosuchfilter'. >> end] ***
+ok: [localhost] => {
+    "msg": "hi"
+}
+
+TASK [restart << error 1 - The filter plugin 'ansible.builtin.from_json' failed: Expecting value: line 1 column 1 (char 0) >> end] ***
+ok: [localhost] => {
+    "msg": "hi"
+}
+
+TASK [restart << error 1 - Syntax error in template: expected token 'end of print statement', got 'b' >> end] ***
+ok: [localhost] => {
+    "msg": "hi"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=3    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+
+[WARNING]: Encountered 1 template error.
+error 1 - Syntax error in template: No filter named 'nosuchfilter'.
+Origin: <WORK>/playbook.yml:5:17
+
+3   connection: local
+4   vars:
+5     bad_filter: "{{ 'x' | nosuchfilter }}"
+                  ^ column 17
+
+[WARNING]: Encountered 1 template error.
+error 1 - The filter plugin 'ansible.builtin.from_json' failed: Expecting value: line 1 column 1 (char 0)
+Origin: <WORK>/playbook.yml:6:18
+
+4   vars:
+5     bad_filter: "{{ 'x' | nosuchfilter }}"
+6     bad_runtime: "{{ 'x' | from_json }}"
+                   ^ column 18
+
+[WARNING]: Encountered 1 template error.
+error 1 - Syntax error in template: expected token 'end of print statement', got 'b'
+Origin: <WORK>/playbook.yml:7:17
+
+5     bad_filter: "{{ 'x' | nosuchfilter }}"
+6     bad_runtime: "{{ 'x' | from_json }}"
+7     bad_syntax: "{{ a b }}"
+                  ^ column 17
+
