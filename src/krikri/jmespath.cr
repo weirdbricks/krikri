@@ -1001,22 +1001,16 @@ module Krikri
                   when String then JSON::Any.new(raw.size.to_i64)
                   when Array  then JSON::Any.new(raw.size.to_i64)
                   when Hash   then JSON::Any.new(raw.size.to_i64)
-                  else             raise Error.new("Invalid jmespath expression: length() requires a string, array or object")
+                  else             raise type_error("length", args[0]?, ["string", "array", "object"])
                   end
                 when "keys"
                   hash = args[0]?.try(&.as_h?)
-                  raise Error.new("Invalid jmespath expression: keys() requires an object") unless hash
+                  raise type_error("keys", args[0]?, ["object"]) unless hash
                   JSON::Any.new(hash.keys.map { |k| JSON::Any.new(k) })
                 when "values"
                   hash = args[0]?.try(&.as_h?)
-                  array = args[0]?.try(&.as_a?)
-                  if hash
-                    JSON::Any.new(hash.values)
-                  elsif array
-                    JSON::Any.new(array)
-                  else
-                    raise Error.new("Invalid jmespath expression: values() requires an object or array")
-                  end
+                  raise type_error("values", args[0]?, ["object"]) unless hash
+                  JSON::Any.new(hash.values)
                 when "type"
                   JSON::Any.new(describe(args[0]?.try(&.raw) || nil))
                 when "not_null"
@@ -1026,17 +1020,7 @@ module Krikri
                   raw = args[0]?.try(&.raw)
                   JSON::Any.new(raw.is_a?(String) ? raw : args[0].to_json)
                 when "to_number"
-                  raw = args[0]?.try(&.raw)
-                  case raw
-                  when Int64, Float64 then args[0]
-                  when String
-                    begin
-                      JSON.parse(raw)
-                    rescue JSON::ParseException
-                      NULL
-                    end
-                  else NULL
-                  end
+                  to_number_value(args[0]?)
                 when "to_array"
                   JSON::Any.new([args[0]? || NULL])
                 when "abs"
@@ -1087,9 +1071,14 @@ module Krikri
                   subject = args[0]?
                   needle = args[1]? || NULL
                   case raw = subject.try(&.raw)
-                  when String then JSON::Any.new(raw.includes?(needle.to_s))
-                  when Array  then JSON::Any.new(raw.any? { |item| json_equal?(item, needle) })
-                  else             raise Error.new("Invalid jmespath expression: contains() requires a string or array")
+                  when String
+                    # jmespath.py does `search in subject` unchecked, so a
+                    # non-string needle raises Python's TypeError, which
+                    # the plugin wraps; never coerce the needle.
+                    raise Error.new("Invalid jmespath expression: 'in <string>' requires string as left operand, not #{python_type_name(needle.raw)}") unless needle.raw.is_a?(String)
+                    JSON::Any.new(raw.includes?(needle.as_s))
+                  when Array then JSON::Any.new(raw.any? { |item| json_equal?(item, needle) })
+                  else            raise type_error("contains", subject, ["array", "string"])
                   end
                 when "starts_with"
                   JSON::Any.new(string_arg(args[0]?, "starts_with").starts_with?(string_arg(args[1]?, "starts_with")))
@@ -1167,6 +1156,89 @@ module Krikri
           raw
         else
           raise Error.new("Invalid jmespath expression: #{what}() requires a number")
+        end
+      end
+
+      # jmespath.py's JMESPathTypeError text, with the value spelled the
+      # way Python's str() spells it (the real exception interpolates the
+      # raw value, so strings print bare and None/True keep that case).
+      private def type_error(function_name : String, value : JSON::Any?, expected : Array(String)) : Error
+        expected_list = "[#{expected.map { |type| "'#{type}'" }.join(", ")}]"
+        Error.new("In function #{function_name}(), invalid type for value: #{python_str(value.try(&.raw))}, expected one of: #{expected_list}, received: \"#{describe(value.try(&.raw))}\"")
+      end
+
+      private def python_str(raw) : String
+        case raw
+        when Nil    then "None"
+        when Bool   then raw ? "True" : "False"
+        when String then raw
+        when Array  then "[#{raw.map { |item| python_repr(item.raw) }.join(", ")}]"
+        when Hash   then "{#{raw.map { |k, v| "#{python_repr(k)}: #{python_repr(v.raw)}" }.join(", ")}}"
+        when Int64  then raw.to_s
+        when Float64
+          return "nan" if raw.nan?
+          return "inf" if raw.infinite? && raw > 0
+          return "-inf" if raw.infinite?
+          raw.to_s
+        else raw.inspect
+        end
+      end
+
+      private def python_repr(raw) : String
+        case raw
+        when String then raw.inspect.gsub('"', "'")
+        when Array  then "[#{raw.map { |item| python_repr(item.raw) }.join(", ")}]"
+        when Hash   then "{#{raw.map { |k, v| "#{python_repr(k)}: #{python_repr(v.raw)}" }.join(", ")}}"
+        else             python_str(raw)
+        end
+      end
+
+      # Python type names as jmespath.py's TypeError spells them.
+      private def python_type_name(raw) : String
+        case raw
+        when String  then "str"
+        when Bool    then "bool"
+        when Array   then "list"
+        when Hash    then "dict"
+        when Nil     then "NoneType"
+        when Int64   then "int"
+        when Float64 then "float"
+        else              raw.class.to_s
+        end
+      end
+
+      # jmespath.py's _func_to_number: bool/list/dict/null become null,
+      # numbers pass through, and strings go through Python's int()
+      # then float() - so '012', ' 12 ', '1_000', '1e3' and 'nan' parse,
+      # while 'true', '[1,2]' and '0x10' do not (never JSON.parse).
+      private def to_number_value(value : JSON::Any?) : JSON::Any
+        return NULL unless value
+        case raw = value.raw
+        when Int64, Float64 then value
+        when String         then python_number(raw) || NULL
+        else                     NULL
+        end
+      end
+
+      private def python_number(text : String) : JSON::Any?
+        stripped = text.strip
+        digits = "\\d(?:_?\\d)*"
+        is_int = stripped =~ /\A[+-]?#{digits}\z/
+        is_float = stripped =~ /\A[+-]?(?:(?:#{digits})(?:\.(?:#{digits})?)?|\.#{digits})(?:[eE][+-]?#{digits})?\z/ ||
+                   stripped =~ /\A[+-]?(?:inf|infinity|nan)\z/i
+        return nil unless is_int || is_float
+        cleaned = stripped.gsub("_", "")
+        if is_int
+          begin
+            return JSON::Any.new(cleaned.to_i64)
+          rescue ArgumentError
+            return JSON::Any.new(cleaned.to_f64)
+          end
+        end
+        begin
+          JSON::Any.new(cleaned.to_f64)
+        rescue ArgumentError
+          nil
         end
       end
 
