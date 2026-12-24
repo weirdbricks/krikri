@@ -35,20 +35,7 @@ module Krikri
     # BasePlugin API shape (and the fat-binary generator keys on the
     # class).
     def run_and_capture : String
-      begin
-        begin
-          apply_task_environment_overlay
-        rescue ex : ArgumentError
-          # Same invalid-key failure shape as BasePlugin#run_and_capture
-          # (see there): the overlay validation must not crash the driver.
-          # The rescue wraps only the overlay call, so the gatherer's own
-          # ArgumentErrors keep their pre-existing shape.
-          return PluginResult.new(changed: false, failed: true, msg: ex.message || "Invalid environment variable name").to_json
-        end
-        Krikri::FactsGatherer.run(@config)
-      ensure
-        restore_task_environment_overlay
-      end
+      with_task_environment_overlay { Krikri::FactsGatherer.run(@config) }
     end
 
     def execute : PluginResult

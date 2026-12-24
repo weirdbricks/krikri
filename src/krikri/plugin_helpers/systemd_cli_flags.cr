@@ -1,3 +1,5 @@
+require "./bool_conversion"
+
 module Krikri
   # Pure decision logic for the systemd plugin's two boolean systemctl
   # CLI flags, factored into its own file (like SystemdEnabledState) so a
@@ -12,11 +14,6 @@ module Krikri
   #   calls (start/stop/restart/reload) so systemctl returns immediately
   #   instead of waiting for the unit to reach the target state.
   module SystemdCliFlags
-    # Mirrors BasePlugin#true?'s BOOLEANS_TRUE list (y/yes/on/1/true/t) -
-    # kept in sync by hand because a pure module-level helper can't reach
-    # that protected instance method.
-    private TRUTHY = ["true", "yes", "1", "on", "y", "t"]
-
     def self.force_flag(force : String?) : String
       given?(force) ? " --force" : ""
     end
@@ -26,7 +23,7 @@ module Krikri
     end
 
     private def self.given?(value : String?) : Bool
-      value.try { |v| TRUTHY.includes?(v.downcase) } == true
+      value.try { |v| PluginHelpers::BoolConversion::TRUE_STRINGS.includes?(v.downcase) } == true
     end
   end
 end

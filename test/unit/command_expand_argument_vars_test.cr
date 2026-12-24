@@ -62,6 +62,22 @@ describe "command: per-token tilde and variable expansion" do
     result["stdout"].as_s.must_equal("task-env-value task-env-value")
   end
 
+  it "resolves the executable and child environment from the task's PATH override" do
+    dir = PluginSpecHelper.tmp_path("command-env-path")
+    Dir.mkdir_p(dir)
+    exe = File.join(dir, "krikri-spec-env-tool")
+    File.write(exe, "#!/bin/sh\nprintf '%s:%s' \"$PATH\" \"$KRIKRI_SPEC_TOOL_FLAG\"\n")
+    File.chmod(exe, 0o755)
+
+    result = PluginSpecHelper.run("command", {
+      "cmd"          => "krikri-spec-env-tool",
+      "_environment" => {"PATH" => "#{dir}:/usr/bin:/bin", "KRIKRI_SPEC_TOOL_FLAG" => "on"}.to_json,
+    })
+
+    result["rc"].as_i.must_equal(0)
+    result["stdout"].as_s.must_equal("#{dir}:/usr/bin:/bin:on")
+  end
+
   it "expands ~user in argv: elements too" do
     result = PluginSpecHelper.run("command", {
       "argv" => %(["/bin/echo", "~root/bin"]),

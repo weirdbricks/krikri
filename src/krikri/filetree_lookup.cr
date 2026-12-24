@@ -228,7 +228,7 @@ module Krikri::FiletreeLookup
 
   # LibC::Stat's timestamp field names are libc-specific (st_mtim/st_ctim
   # on glibc/Linux, st_mtimespec/st_ctimespec on Darwin), same split
-  # Krikri.stat_atime_sec et al. in base_plugin.cr already handle.
+  # Krikri.stat_atime_f et al. in base_plugin.cr already handle.
   private def self.stat_mtime_ts(stat : LibC::Stat) : LibC::Timespec
     {% if flag?(:darwin) %}
       stat.st_mtimespec
