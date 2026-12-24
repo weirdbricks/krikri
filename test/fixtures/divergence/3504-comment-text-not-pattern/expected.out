@@ -1,0 +1,30 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [create the target file] **************************************************
+changed: [localhost]
+
+TASK [a '|' inside a comment does not split a look-behind's alternation] *******
+ok: [localhost]
+
+TASK [an escaped ')' does not end a comment] ***********************************
+changed: [localhost]
+
+TASK [a range-looking comment is not a class] **********************************
+changed: [localhost]
+
+TASK [a width mismatch outside any comment is still rejected] ******************
+[ERROR]: Task failed: Module failed: look-behind requires fixed-width pattern
+Origin: <WORK>/playbook.yml:30:7
+
+28         replace: 'Q'
+29
+30     - name: a width mismatch outside any comment is still rejected
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Module failed: look-behind requires fixed-width pattern"}
+...ignoring
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=5    changed=3    unreachable=0    failed=0    skipped=0    rescued=0    ignored=1   
+

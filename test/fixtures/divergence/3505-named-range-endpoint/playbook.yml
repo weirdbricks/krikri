@@ -1,0 +1,30 @@
+# Issue #3505: a \N{NAME} class-range endpoint is one literal codepoint
+# (re resolves the name through unicodedata.lookup), not an unknown escape.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: create the target file
+      ansible.builtin.copy:
+        dest: "{{ playbook_dir }}/target.txt"
+        content: "x\n"
+
+    - name: a \N{NAME} endpoint closing a range is accepted
+      ansible.builtin.replace:
+        path: "{{ playbook_dir }}/target.txt"
+        regexp: '[a-\N{EM DASH}]'
+        replace: 'Q'
+
+    - name: a reversed range starting at \N{NAME} is rejected
+      ansible.builtin.replace:
+        path: "{{ playbook_dir }}/target.txt"
+        regexp: '[\N{EM DASH}-a]x'
+        replace: 'R'
+      ignore_errors: true
+
+    - name: a reversed range between two \N{NAME} escapes is rejected
+      ansible.builtin.replace:
+        path: "{{ playbook_dir }}/target.txt"
+        regexp: '[\N{EM DASH}-\N{SPACE}]'
+        replace: 'S'
+      ignore_errors: true

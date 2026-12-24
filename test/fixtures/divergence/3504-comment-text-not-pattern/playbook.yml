@@ -1,0 +1,35 @@
+# Issue #3504: the look-behind width pass, the alternation split and the
+# class-range check must skip (?#...) comment text, as re's tokenizer does.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: create the target file
+      ansible.builtin.copy:
+        dest: "{{ playbook_dir }}/target.txt"
+        content: "x\ny\n"
+
+    - name: a '|' inside a comment does not split a look-behind's alternation
+      ansible.builtin.replace:
+        path: "{{ playbook_dir }}/target.txt"
+        regexp: '(?<=a(?#|x)|b)c'
+        replace: 'P'
+
+    - name: an escaped ')' does not end a comment
+      ansible.builtin.replace:
+        path: "{{ playbook_dir }}/target.txt"
+        regexp: '(?#\))x'
+        replace: 'R'
+
+    - name: a range-looking comment is not a class
+      ansible.builtin.replace:
+        path: "{{ playbook_dir }}/target.txt"
+        regexp: '(?#[z-a])y'
+        replace: 'Q'
+
+    - name: a width mismatch outside any comment is still rejected
+      ansible.builtin.replace:
+        path: "{{ playbook_dir }}/target.txt"
+        regexp: '(?<=a(?#x)|bb)c'
+        replace: 'S'
+      ignore_errors: true

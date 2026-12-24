@@ -1,0 +1,54 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [create the target file] **************************************************
+changed: [localhost]
+
+TASK [a conditional on a group defined after it is valid] **********************
+ok: [localhost]
+
+TASK [a conditional on a group still open is valid outside a look-behind] ******
+ok: [localhost]
+
+TASK [a conditional on a group that is never defined is rejected] **************
+[ERROR]: Task failed: Module failed: invalid group reference 1 at position 3
+Origin: <WORK>/playbook.yml:24:7
+
+22         replace: 'Q'
+23
+24     - name: a conditional on a group that is never defined is rejected
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Module failed: invalid group reference 1 at position 3"}
+...ignoring
+
+TASK [a conditional on a group inside a look-behind that is not closed is rejected] ***
+[ERROR]: Task failed: Module failed: cannot refer to an open group at position 9
+Origin: <WORK>/playbook.yml:31:7
+
+29       ignore_errors: true
+30
+31     - name: a conditional on a group inside a look-behind that is not closed is rejected
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Module failed: cannot refer to an open group at position 9"}
+...ignoring
+
+TASK [a non-identifier group name is rejected] *********************************
+[ERROR]: Task failed: Module failed: bad character in group name '€' at position 4
+Origin: <WORK>/playbook.yml:38:7
+
+36       ignore_errors: true
+37
+38     - name: a non-identifier group name is rejected
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Module failed: bad character in group name '€' at position 4"}
+...ignoring
+
+TASK [a Unicode identifier group name is accepted] *****************************
+changed: [localhost]
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=7    changed=2    unreachable=0    failed=0    skipped=0    rescued=0    ignored=3   
+

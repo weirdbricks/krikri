@@ -150,4 +150,116 @@ describe PythonPattern do
     PythonPattern.python_error("(?<=a|bc)d").must_equal("look-behind requires fixed-width pattern")
     PythonPattern.python_error("(?<=a(?:bc|d))e").must_equal("look-behind requires fixed-width pattern")
   end
+
+  describe "comment text is not pattern text (issue #3504)" do
+    it "ignores a comment inside a look-behind's alternation, as re does" do
+      PythonPattern.python_error("(?<=a(?#|x)|b)c").must_be_nil
+      PythonPattern.python_error("(?<=a(?#|x)b)c").must_be_nil
+      PythonPattern.python_error("(?<=a(?#\\))b)c").must_be_nil
+    end
+
+    it "still rejects a look-behind whose width differs around a comment" do
+      PythonPattern.python_error("(?<=a(?#x)|bb)c").must_equal("look-behind requires fixed-width pattern")
+      PythonPattern.python_error("(?#x)(?<=a|bb)c").must_equal("look-behind requires fixed-width pattern")
+    end
+
+    it "ignores a range-looking comment and still checks a range outside one" do
+      PythonPattern.python_error("(?#[z-a])x").must_be_nil
+      PythonPattern.python_error("(?#[z-a)x").must_be_nil
+      PythonPattern.python_error("(?#x)[z-a]").must_equal("bad character range z-a at position 6")
+    end
+
+    it "ends a comment at an unescaped ')' only, as re's tokenizer does" do
+      PythonPattern.python_error("(?#\\))x").must_be_nil
+      PythonPattern.python_error("(?#a\\)b)x").must_be_nil
+      PythonPattern.python_error("(?#a\\)").must_equal("missing ), unterminated comment at position 0")
+      PythonPattern.python_error("(?#abc").must_equal("missing ), unterminated comment at position 0")
+    end
+
+    it "blanks an escaped ')' out of the PCRE2 text, keeping the char count" do
+      scan = PythonPattern.scan("(?#\\))x")
+      scan.error.must_be_nil
+      scan.translated.must_equal("(?#  )x")
+    end
+  end
+
+  describe "\\N{NAME} class-range endpoints (issue #3505)" do
+    it "accepts a \\N{NAME} endpoint on either side of a range, as re does" do
+      PythonPattern.python_error("[a-\\N{EM DASH}]x").must_be_nil
+      PythonPattern.python_error("[a-\\N{EM DASH}z]").must_be_nil
+      PythonPattern.python_error("[\\N{EM DASH}-\\N{EM DASH}]").must_be_nil
+      PythonPattern.python_error("[\\N{SPACE}-\\N{EM DASH}]").must_be_nil
+    end
+
+    it "rejects a reversed range starting at \\N{NAME}, worded with the \\N token as re words it" do
+      PythonPattern.python_error("[\\N{EM DASH}-a]x").must_equal("bad character range \\N-a at position 10")
+      PythonPattern.python_error("x[\\N{EM DASH}-a]").must_equal("bad character range \\N-a at position 11")
+      PythonPattern.python_error("[\\N{EM DASH}-\\N{SPACE}]").must_equal("bad character range \\N-\\N at position 17")
+    end
+
+    it "rejects a category endpoint next to \\N{NAME}" do
+      PythonPattern.python_error("[\\N{EM DASH}-\\d]").must_equal("bad character range \\N-\\d at position 10")
+      PythonPattern.python_error("[\\d-\\N{EM DASH}]").must_equal("bad character range \\d-\\N at position 10")
+    end
+  end
+
+  describe "conditional groups and group names (issue #3506)" do
+    it "refers to a missing group the way re does" do
+      PythonPattern.python_error("(?(1)a|b)").must_equal("invalid group reference 1 at position 3")
+      PythonPattern.python_error("(x)(?(3)a|b)(y)").must_equal("invalid group reference 3 at position 6")
+      PythonPattern.python_error("(?(0)a|b)").must_equal("bad group number at position 3")
+      PythonPattern.python_error("(?(n)a|b)").must_equal("unknown group name 'n' at position 3")
+    end
+
+    it "accepts forward, open and named references outside a look-behind" do
+      PythonPattern.python_error("(a(?(1)x|y))").must_be_nil
+      PythonPattern.python_error("(?(2)a|b)(x)(y)").must_be_nil
+      PythonPattern.python_error("(x)(?(1)a|b)").must_be_nil
+      PythonPattern.python_error("(x)(?(01)a|b)").must_be_nil
+      PythonPattern.python_error("(?P<n>x)(?(n)a|b)").must_be_nil
+      PythonPattern.python_error("(?P<a>x(?(a)y|z))").must_be_nil
+      PythonPattern.python_error("(?P<é>x)(?(é)a|b)").must_be_nil
+    end
+
+    it "refers to a group inside a look-behind the way re does" do
+      PythonPattern.python_error("(?<=(?(1)a|b))(x)").must_equal("cannot refer to an open group at position 9")
+      PythonPattern.python_error("(a)(?<=(?(1)a|b)|c)x").must_be_nil
+      PythonPattern.python_error("(a)(?<=(?(1)a)|c)x").must_equal("look-behind requires fixed-width pattern")
+    end
+
+    it "words a malformed condition the way re does" do
+      PythonPattern.python_error("(?(1x)a|b)(x)").must_equal("bad character in group name '1x' at position 3")
+      PythonPattern.python_error("(?()a)").must_equal("missing group name at position 3")
+      PythonPattern.python_error("(?(1").must_equal("missing ), unterminated name at position 3")
+      PythonPattern.python_error("(x)(?( 1)a|b)").must_equal("bad character in group name ' 1' at position 6")
+      PythonPattern.python_error("(x)(?(+1)a|b)").must_equal("bad character in group name '+1' at position 6")
+    end
+
+    it "takes only ASCII digits as a numbered condition, as re does" do
+      PythonPattern.python_error("(x)(?(\u0661)a|b)").must_equal("bad character in group name '\u0661' at position 6")
+    end
+
+    it "rejects a group name that is not a Python identifier" do
+      PythonPattern.python_error("(?P<€>x)").must_equal("bad character in group name '€' at position 4")
+      PythonPattern.python_error("(?P<a€>x)").must_equal("bad character in group name 'a€' at position 4")
+      PythonPattern.python_error("(?P<1a>x)").must_equal("bad character in group name '1a' at position 4")
+      PythonPattern.python_error("(?P<·>x)").must_equal("bad character in group name '·' at position 4")
+      PythonPattern.python_error("(?P<\u0663>x)").must_equal("bad character in group name '\u0663' at position 4")
+    end
+
+    it "accepts a Unicode group name that is a Python identifier" do
+      PythonPattern.python_error("(?P<é>x)").must_be_nil
+      PythonPattern.python_error("(?P<_1>x)").must_be_nil
+      PythonPattern.python_error("(?P<ǅa>x)").must_be_nil
+      PythonPattern.python_error("(?P<中文>x)").must_be_nil
+      PythonPattern.python_error("(?P<a\u0663>x)").must_be_nil
+    end
+
+    it "checks a named backreference's name the way re does" do
+      PythonPattern.python_error("(?P=€)").must_equal("bad character in group name '€' at position 4")
+      PythonPattern.python_error("(?P=)").must_equal("missing group name at position 4")
+      PythonPattern.python_error("(?P=a").must_equal("missing ), unterminated name at position 4")
+      PythonPattern.python_error("(?P<é>x)(?P=é)").must_be_nil
+    end
+  end
 end

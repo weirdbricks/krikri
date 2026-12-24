@@ -1,0 +1,49 @@
+# Issue #3506: a conditional group must name a group the pattern defines
+# (re's own wording), and a group name must be a Python identifier.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: create the target file
+      ansible.builtin.copy:
+        dest: "{{ playbook_dir }}/target.txt"
+        content: "x\n"
+
+    - name: a conditional on a group defined after it is valid
+      ansible.builtin.replace:
+        path: "{{ playbook_dir }}/target.txt"
+        regexp: '(?(2)a|b)(x)(y)'
+        replace: 'P'
+
+    - name: a conditional on a group still open is valid outside a look-behind
+      ansible.builtin.replace:
+        path: "{{ playbook_dir }}/target.txt"
+        regexp: '(a(?(1)x|y))'
+        replace: 'Q'
+
+    - name: a conditional on a group that is never defined is rejected
+      ansible.builtin.replace:
+        path: "{{ playbook_dir }}/target.txt"
+        regexp: '(?(1)a|b)'
+        replace: 'R'
+      ignore_errors: true
+
+    - name: a conditional on a group inside a look-behind that is not closed is rejected
+      ansible.builtin.replace:
+        path: "{{ playbook_dir }}/target.txt"
+        regexp: '(?<=(?(1)a|b))(x)'
+        replace: 'S'
+      ignore_errors: true
+
+    - name: a non-identifier group name is rejected
+      ansible.builtin.replace:
+        path: "{{ playbook_dir }}/target.txt"
+        regexp: '(?P<€>x)'
+        replace: 'T'
+      ignore_errors: true
+
+    - name: a Unicode identifier group name is accepted
+      ansible.builtin.replace:
+        path: "{{ playbook_dir }}/target.txt"
+        regexp: '(?P<é>x)'
+        replace: 'U'
