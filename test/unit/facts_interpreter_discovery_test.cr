@@ -1,5 +1,6 @@
 require "../minitest_helper"
 require "../../src/krikri/plugin_helpers/facts_gatherer"
+require "../../src/krikri/ansible_config_definitions_data"
 
 # Ansible's interpreter discovery (interpreter_discovery.py) is a
 # `command -v` probe over the INTERPRETER_PYTHON_FALLBACK list through
@@ -119,6 +120,18 @@ describe "Krikri::FactsGatherer interpreter discovery (facts_interpreter_discove
       config = JSON.parse(%({"host":{"name":"localhost","user":"root","port":22},"params":{},"vars":{}}))
       result = JSON.parse(Krikri::FactsGatherer.run(config))
       result.as_h.keys.wont_include("_ansible_discovery_warning")
+    end
+  end
+
+  # The fallback list exists in two krikri places: the discovery constant
+  # every consumer shares (plugin_helpers/interpreter_fallback.cr) and the
+  # baked `config` lookup default for INTERPRETER_PYTHON_FALLBACK
+  # (ansible_config_definitions_data.cr). Real reads both from the same
+  # base.yml default, so they must agree (issue #3416, after #3410).
+  describe "INTERPRETER_PYTHON_FALLBACK copies" do
+    it "matches the baked config definition's default" do
+      baked = Krikri::AnsibleConfigDefinitions::TABLE["INTERPRETER_PYTHON_FALLBACK"]["default"].as_a.map(&.as_s)
+      baked.must_equal(Krikri::INTERPRETER_FALLBACK)
     end
   end
 end
