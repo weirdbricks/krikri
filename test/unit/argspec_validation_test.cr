@@ -6,15 +6,20 @@ require "../../src/krikri/playbook_parser"
 require "../../src/krikri/task_executor/result_display"
 
 # Data-driven module argument validation (ArgspecValidator + the generated
-# data/argspecs.json table). Every expected message below was captured from
-# a ansible-playbook 2.19.11 run of the same typo'd task on this
-# machine (non-tty, ANSIBLE_NOCOLOR=1) - see scripts/gen_print_names.py for
-# the probing harness and the sample differential run in the round notes.
+# data/argspecs.json table). Expected messages are ansible-core 2.21.6's
+# (krikri's parity target); per-test comments note the issue behind any
+# non-obvious rule.
 describe Krikri::ArgspecValidator do
   # Shorthand for the validator's failure record, unwrapped with `as`
   # rather than `not_nil!` so a wrong expectation (the validator
   # returned nil) fails naming the value it actually produced.
   alias Failure = Krikri::ArgspecValidator::Failure
+
+  # copy's spec, named verbatim in every (ansible.legacy.copy) message below.
+  COPY_SUPPORTED_PARAMS = "Supported parameters include: _original_basename, attributes, " \
+                          "backup, checksum, content, dest, directory_mode, follow, force, group, local_follow, " \
+                          "mode, owner, remote_src, selevel, serole, setype, seuser, src, unsafe_writes, " \
+                          "validate (attr)."
 
   # A "vars context" with the service/pkg facts the fact-delegating
   # modules (service/package) resolve their spec target from.
@@ -71,18 +76,14 @@ describe Krikri::ArgspecValidator do
       "template", "ansible.builtin.template",
       {"src" => "t.j2", "dest" => "/tmp/x", "mdoe" => "0644"}, vars)
     failure.as(Failure).msg.must_equal(
-      "Unsupported parameters for (ansible.legacy.copy) module: mdoe. " \
-      "Supported parameters include: _original_basename, attributes, backup, checksum, " \
-      "content, dest, directory_mode, follow, force, group, local_follow, mode, owner, " \
-      "remote_src, selevel, serole, setype, seuser, src, unsafe_writes, validate (attr).")
+      "Unsupported parameters for (ansible.legacy.copy) module: mdoe. #{COPY_SUPPORTED_PARAMS}")
   end
 
   it "does not flag template's Jinja-rendering knobs (the action consumes them)" do
-    failure = Krikri::ArgspecValidator.validate(
+    Krikri::ArgspecValidator.validate(
       "template", "ansible.builtin.template",
       {"src" => "t.j2", "dest" => "/tmp/x", "newline_sequence" => "\\n", "trim_blocks" => "true",
-       "output_encoding" => "utf-8"}, vars)
-    failure.must_be_nil
+       "output_encoding" => "utf-8"}, vars).must_be_nil
   end
 
   it "names every unsupported key, sorted, for multiple offenders (real wording)" do
@@ -90,25 +91,20 @@ describe Krikri::ArgspecValidator do
       "copy", "ansible.builtin.copy",
       {"content" => "hi", "dest" => "/tmp/x", "mdoe" => "0644", "vaildate" => "/bin/true %s"}, vars)
     failure.as(Failure).msg.must_equal(
-      "Unsupported parameters for (ansible.legacy.copy) module: mdoe, vaildate. " \
-      "Supported parameters include: _original_basename, attributes, backup, checksum, " \
-      "content, dest, directory_mode, follow, force, group, local_follow, mode, owner, " \
-      "remote_src, selevel, serole, setype, seuser, src, unsafe_writes, validate (attr).")
+      "Unsupported parameters for (ansible.legacy.copy) module: mdoe, vaildate. #{COPY_SUPPORTED_PARAMS}")
   end
 
   it "accepts every documented parameter including aliases" do
-    failure = Krikri::ArgspecValidator.validate(
+    Krikri::ArgspecValidator.validate(
       "file", "ansible.builtin.file",
-      {"path" => "/tmp/x", "state" => "touch", "attr" => "i", "name" => "/tmp/x"}, vars)
-    failure.must_be_nil
+      {"path" => "/tmp/x", "state" => "touch", "attr" => "i", "name" => "/tmp/x"}, vars).must_be_nil
   end
 
   it "ignores engine-internal markers on the remote-dispatch param wire" do
-    failure = Krikri::ArgspecValidator.validate(
+    Krikri::ArgspecValidator.validate(
       "file", "ansible.builtin.file",
       {"path" => "/tmp/x", "state" => "touch", "__krikri_remote_tty" => "1",
-       "__raw_pty_term" => "xterm", "_ansible_check_mode" => "false"}, vars)
-    failure.must_be_nil
+       "__raw_pty_term" => "xterm", "_ansible_check_mode" => "false"}, vars).must_be_nil
   end
 
   it "reports missing required arguments ahead of unsupported params (real priority)" do
@@ -177,12 +173,9 @@ describe Krikri::ArgspecValidator do
     failure.must_be_nil
   end
 
-  # The kpg-generated multi-task playbook (#1833) fills openssl_csr with a
-  # dozen unrelated options plus crl_distribution_points: [{}], so this pins
-  # that the parent option's required_one_of still wins over the module
-  # body's own state/privatekey_path check - krikri used to fall through to
-  # "state is present but all of the following are missing: privatekey_path"
-  # while ansible reported the crl_distribution_points group.
+  # With a dozen unrelated options present, the parent option's
+  # required_one_of still wins over the module body's own
+  # state/privatekey_path check (#1833).
   it "applies crl_distribution_points required_one_of with the issue's full option set" do
     failure = Krikri::ArgspecValidator.validate(
       "community.crypto.openssl_csr", "community.crypto.openssl_csr",
@@ -467,8 +460,8 @@ describe Krikri::ArgspecValidator do
     failure = Krikri::ArgspecValidator.validate(
       "containers.podman.podman_image", "containers.podman.podman_image",
       {"name" => "krikri/img", "arch" => "amd64", "platform" => "linux/amd64"}, vars)
-    expect(failure.as(Failure).msg.starts_with?(
-      "Unsupported parameters for (containers.podman.podman_image) module: platform. ")).must_equal(true)
+    failure.as(Failure).msg.starts_with?(
+      "Unsupported parameters for (containers.podman.podman_image) module: platform. ").must_equal(true)
   end
 
   it "enforces required_one_of with Ansible's wording" do
@@ -511,30 +504,23 @@ describe Krikri::ArgspecValidator do
   end
 
   it "treats an explicit null as present-but-skipped for optional options" do
-    failure = Krikri::ArgspecValidator.validate(
+    Krikri::ArgspecValidator.validate(
       "lineinfile", "ansible.builtin.lineinfile",
-      {"path" => "/tmp/x", "line" => Krikri::NONE_SENTINEL}, vars)
-    failure.must_be_nil
+      {"path" => "/tmp/x", "line" => Krikri::NONE_SENTINEL}, vars).must_be_nil
   end
 
   it "skips engine-internal wire keys entirely" do
-    failure = Krikri::ArgspecValidator.validate(
+    Krikri::ArgspecValidator.validate(
       "lineinfile", "ansible.builtin.lineinfile",
       {"path" => "/tmp/x", "_environment" => "{}", "__original_src_basename" => "x",
-       "_ansible_check_mode" => "false"}, vars)
-    failure.must_be_nil
+       "_ansible_check_mode" => "false"}, vars).must_be_nil
   end
 
   it "skips the copy scratch-cleanup markers the large-source staging injects" do
     # TaskExecutor#stage_large_copy_source / #stage_directory_copy_source
-    # point src: at a remote scratch path and mark the copy plugin to
-    # clean it up with these two wire keys; they are engine-internal
-    # bookkeeping Ansible's copy module never sees as task args, so they
-    # must not trip copy's Unsupported-parameters validation (found via
-    # KAMI911.java_open_jdk11 / cloudalchemy.memcached_exporter /
-    # ecgalaxy.aws_workspace_tweaks, round 1200xxx: every large
-    # controller->remote copy: failed with "Unsupported parameters for
-    # (ansible.legacy.copy) module: __cleanup_after_copy").
+    # mark the copy plugin to clean up its remote scratch src: with these
+    # engine-internal wire keys; the copy module never sees them as task
+    # args, so they must not trip Unsupported-parameters validation.
     failure = Krikri::ArgspecValidator.validate(
       "copy", "ansible.builtin.copy",
       {"src" => "/tmp/.krikri-playbook-copy-scratch", "dest" => "/tmp/x",
@@ -543,16 +529,10 @@ describe Krikri::ArgspecValidator do
   end
 
   it "skips the checksum-first precomputed-match markers the copy fast path injects" do
-    # TaskExecutor#precomputed_copy_match proves the destination already
-    # holds identical content and marks the copy plugin with these wire
-    # keys instead of staging src at all - engine-internal bookkeeping
-    # Ansible's copy module never sees as task args, so they must not
-    # trip copy's Unsupported-parameters validation (found via
-    # KAMI911.java_open_jdk11 / cloudalchemy.memcached_exporter /
-    # ecgalaxy.aws_workspace_tweaks, round 1300010+: every IDEMPOTENT
-    # re-run's already-identical copy failed with "Unsupported
-    # parameters for (ansible.legacy.copy) module:
-    # __precomputed_checksum, __precomputed_match").
+    # TaskExecutor#precomputed_copy_match marks the copy plugin with
+    # these wire keys when the destination already holds identical
+    # content; engine-internal bookkeeping the module never sees as
+    # task args, so they must not trip validation.
     failure = Krikri::ArgspecValidator.validate(
       "copy", "ansible.builtin.copy",
       {"src" => "/tmp/some-local-file", "dest" => "/tmp/x",
@@ -564,12 +544,8 @@ describe Krikri::ArgspecValidator do
 
   it "consumes package's use: instead of forwarding it to the backend module" do
     # Ansible's package action plugin deletes `use` from the args it
-    # forwards (package.py:89-91) - it names the backend module, it is
-    # not in apt's argument_spec, and brucellino.docker's
-    # `package: {state: present, name: ..., use: auto}` tasks must run
-    # through apt's spec cleanly (round 1200467: krikri failed
-    # "Unsupported parameters for (ansible.legacy.apt) module: use"
-    # while ansible-playbook ran on to its own later apt-cache failure).
+    # forwards (package.py:89-91): it names the backend, it is not in
+    # the backend's argument_spec.
     Krikri::ArgspecValidator.validate(
       "package", "ansible.builtin.package",
       {"name" => "curl", "state" => "present", "use" => "auto"},
@@ -693,10 +669,8 @@ describe Krikri::ArgspecValidator do
   end
 
   it "runs sysvinit's required_one_of [state, enabled] (issue #900: the task is a module failure, not a skip)" do
-    # sysvinit was an unavailable-module skip before its plugin existed,
-    # where real runs the module and its AnsibleModule init fails on the
-    # required_one_of check the moment a task passes only name: (the kpg
-    # sysvinit chaos shape, seeds 1793890551 et al).
+    # Real runs the module and its AnsibleModule init fails on the
+    # required_one_of check the moment a task passes only name:.
     failure = Krikri::ArgspecValidator.validate(
       "sysvinit", "ansible.builtin.sysvinit", {"name" => "cron"}, vars)
     failure.as(Failure).msg.must_equal("one of the following is required: state, enabled")
@@ -707,10 +681,9 @@ describe Krikri::ArgspecValidator do
   end
 
   it "fails a typo'd sysvinit task on its required name, ahead of the typo (issue #902)" do
-    # The exact #902 kpg shape (seed 1793890551): `naem: cron` plus
-    # `state: started` - unsupported-params is collected LAST in
-    # AnsibleModule's validation, so real reports the missing required
-    # name ("missing required arguments: name"), never the typo.
+    # `naem: cron` plus `state: started` (#902): unsupported-params is
+    # collected LAST in AnsibleModule's validation, so real reports the
+    # missing required name ("missing required arguments: name").
     failure = Krikri::ArgspecValidator.validate(
       "sysvinit", "ansible.builtin.sysvinit",
       {"state" => "started", "naem" => "cron"}, vars)
@@ -719,14 +692,10 @@ describe Krikri::ArgspecValidator do
   end
 
   it "fails an invalid sysvinit state with the BadChoice wording (issue #901: module failure, not a skip)" do
-    # The exact #901 kpg shape (seed 1793890551): `state: stopped_x` -
-    # real's AnsibleModule fails the choices check ("value of state must
-    # be one of: ..., got: stopped_x", live-probed vs 2.19.11 with a
-    # local-connection repro), which the chaos playbook's ignore_errors
-    # rescues (ok=1/ignored=1); the unavailable-module skip produced
-    # skipped=1 and diverged. choices sits between the type checks and
-    # required_one_of, so a present-but-invalid state still reports the
-    # BadChoice, not the required_one_of.
+    # `state: stopped_x` (#901): real's AnsibleModule fails the choices
+    # check. choices sits between the type checks and required_one_of,
+    # so a present-but-invalid state still reports the BadChoice, not
+    # the required_one_of.
     failure = Krikri::ArgspecValidator.validate(
       "sysvinit", "ansible.builtin.sysvinit",
       {"name" => "cron", "state" => "stopped_x"}, vars)
@@ -818,12 +787,9 @@ describe Krikri::ArgspecValidator do
   end
 
   # Ansible's check_mutually_exclusive collects every failing group into
-  # one message, in spec order, and errors.msg reports that first error
-  # only - verified live against 2.21.6 + community.docker 5.2.1, where
-  # AnsibleModuleDockerClient prepends the docker_host|cli_context group
-  # before the compose module_utils pairs. kpg's Ubuntu golden still runs
-  # the distro collection (3.7.0) instead, which has no groups at all, so
-  # its first error is required_together (#1319).
+  # one message, in spec order (AnsibleModuleDockerClient prepends the
+  # docker_host|cli_context group before the compose module_utils pairs),
+  # and errors.msg reports that first error only (#1319).
   it "reports all failing mutually-exclusive groups for docker_compose_v2 in spec order" do
     failure = Krikri::ArgspecValidator.validate(
       "docker_compose_v2", "community.docker.docker_compose_v2",
@@ -953,6 +919,7 @@ describe Krikri::ArgspecValidator do
     failure = Krikri::ArgspecValidator.validate(
       "docker_image", "community.docker.docker_image",
       {"name" => "grafana/grafana", "pull" => Krikri::NON_STRING_MEMBER_PREFIX + "1"}, vars)
+    failure.wont_be_nil
     failure.as(Failure).msg.must_equal("Task failed: Module failed: argument of type 'int' is not iterable")
   end
 
@@ -963,6 +930,7 @@ describe Krikri::ArgspecValidator do
     failure = Krikri::ArgspecValidator.validate(
       "docker_image", "community.docker.docker_image",
       {"name" => "grafana/grafana", "build" => %({"container_limits":true,"path":"/tmp"})}, vars)
+    failure.wont_be_nil
     failure.as(Failure).msg.must_equal("Task failed: Module failed: argument of type 'bool' is not iterable")
   end
 
@@ -1027,14 +995,11 @@ describe Krikri::ArgspecValidator do
 
   it "accepts a single-quoted Python dict literal like check_type_dict's literal_eval fallback" do
     # check_type_dict falls back to ast.literal_eval when the "{"-prefixed
-    # string isn't JSON; a literal like `headers: "{'X-Custom': 'v'}"` is a
-    # real dict to Ansible (2.19.11 live-verified: the task proceeds to the
-    # request), so validation must accept it too instead of failing with
-    # "unable to evaluate string as dictionary".
-    failure = Krikri::ArgspecValidator.validate(
+    # string isn't JSON, so validation must accept a Python dict literal
+    # instead of failing with "unable to evaluate string as dictionary".
+    Krikri::ArgspecValidator.validate(
       "get_url", "ansible.builtin.get_url",
-      {"url" => "http://x/", "dest" => "/tmp/x", "headers" => "{'X-Custom': 'v'}"}, vars)
-    failure.must_be_nil
+      {"url" => "http://x/", "dest" => "/tmp/x", "headers" => "{'X-Custom': 'v'}"}, vars).must_be_nil
   end
 
   it "fails a key=value dict string with a field missing '='" do
@@ -1075,10 +1040,7 @@ describe Krikri::ArgspecValidator do
       "template", "ansible.builtin.template",
       {"dest" => "/tmp/x", "content" => "rendered\n", "outupt_encoding" => "utf-8"}, vars)
     failure.as(Failure).msg.must_equal(
-      "Unsupported parameters for (ansible.legacy.copy) module: outupt_encoding. " \
-      "Supported parameters include: _original_basename, attributes, backup, checksum, " \
-      "content, dest, directory_mode, follow, force, group, local_follow, mode, owner, " \
-      "remote_src, selevel, serole, setype, seuser, src, unsafe_writes, validate (attr).")
+      "Unsupported parameters for (ansible.legacy.copy) module: outupt_encoding. #{COPY_SUPPORTED_PARAMS}")
     failure.as(Failure).action_level?.must_equal(false)
 
     failure = Krikri::ArgspecValidator.validate(
@@ -1175,9 +1137,7 @@ describe Krikri::ArgspecValidator do
   end
 
   # The split crash is a bare AttributeError with no result contribution, so
-  # real collapses the block to a single "Task failed: <msg>" segment at the
-  # task's Origin - unlike copy's src miss, which keeps the
-  # "Unexpected AnsibleActionFail error." middle segment.
+  # real collapses the block to a single "Task failed: <msg>" segment.
   it "renders uri's non-string src: crash as the collapsed action-level chain" do
     chain = Krikri::ResultDisplay.task_error_chain(
       "ansible.builtin.uri", "Task failed: '_AnsibleTaggedInt' object has no attribute 'split'", "Origin: /pb.yml:6")
@@ -1375,17 +1335,14 @@ describe Krikri::ArgspecValidator do
     failure = Krikri::ArgspecValidator.validate(
       "template", "ansible.builtin.template", template.merge({"gropu" => "root"}), vars)
     failure.as(Failure).msg.must_equal(
-      "Unsupported parameters for (ansible.legacy.copy) module: gropu. " \
-      "Supported parameters include: _original_basename, attributes, backup, checksum, content, " \
-      "dest, directory_mode, follow, force, group, local_follow, mode, owner, remote_src, " \
-      "selevel, serole, setype, seuser, src, unsafe_writes, validate (attr).")
+      "Unsupported parameters for (ansible.legacy.copy) module: gropu. #{COPY_SUPPORTED_PARAMS}")
     # ... and a wrong-typed option alongside it is reported instead.
     failure = Krikri::ArgspecValidator.validate(
       "template", "ansible.builtin.template", template.merge({"backup" => "notabool"}), vars)
     failure.as(Failure).msg.must_equal(
       "argument 'backup' is of type str and we were unable to convert to bool: " \
       "The value 'notabool' is not a valid boolean. Valid booleans include: " \
-      "#{Krikri::ArgspecValidator::BOOLEANS_REPR.join(", ")}")
+      "#{Krikri::PluginHelpers::BoolConversion.booleans_repr.join(", ")}")
     # copy: same on its controller-side path - which copy.py:422 picks with
     # the SAME boolean(strict=False), so 'no' and the string "false" are
     # falsy there too (live-verified vs 2.19.11).
@@ -1425,17 +1382,14 @@ describe Krikri::ArgspecValidator do
       "template", "ansible.builtin.template",
       {"src" => "/tmp/s.j2", "dest" => "/tmp/d", "decrypt" => "notabool", "gropu" => "root"}, vars)
     failure.as(Failure).msg.must_equal(
-      "Unsupported parameters for (ansible.legacy.copy) module: gropu. " \
-      "Supported parameters include: _original_basename, attributes, backup, checksum, content, " \
-      "dest, directory_mode, follow, force, group, local_follow, mode, owner, remote_src, " \
-      "selevel, serole, setype, seuser, src, unsafe_writes, validate (attr).")
+      "Unsupported parameters for (ansible.legacy.copy) module: gropu. #{COPY_SUPPORTED_PARAMS}")
   end
 
   # Declaration-order selection: with SEVERAL invalid arguments real
   # reports the first failing option in argument_spec DECLARATION order,
   # not hash/alpha order - and every type conversion precedes every
   # choices check, and every spec check precedes the unsupported-params
-  # report. (Live-verified vs 2.19.11, /tmp/kpg-x/probeK.)
+  # report.
   it "reports assert's first failing option in declaration order (success_msg before quiet)" do
     failure = Krikri::ArgspecValidator.validate(
       "assert", "ansible.builtin.assert",
@@ -1454,7 +1408,7 @@ describe Krikri::ArgspecValidator do
     failure.as(Failure).msg.must_equal(
       "argument 'quiet' is of type str and we were unable to convert to bool: " \
       "The value 'desbfi' is not a valid boolean. Valid booleans include: " \
-      "#{Krikri::ArgspecValidator::BOOLEANS_REPR.join(", ")}")
+      "#{Krikri::PluginHelpers::BoolConversion.booleans_repr.join(", ")}")
   end
 
   it "reports uri's status_code element conversion ahead of a later option's type error and choices" do
@@ -1626,8 +1580,7 @@ end
 
 # End-to-end display shape: a validation failure flowing through
 # ResultDisplay produces ansible-playbook's [ERROR] block (chain
-# shape included) and the single-line fatal dump. Expectations captured
-# from ansible-playbook 2.19.11 runs of the same tasks.
+# shape included) and the single-line fatal dump.
 describe "argspec validation display shapes" do
   private def capture_output(&)
     io = IO::Memory.new
