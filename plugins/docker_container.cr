@@ -40,34 +40,6 @@ module Krikri
       def [](key : String) : JSON::Any?
         raw[key]?
       end
-
-      def mac_address : String?
-        raw["mac_address"]?.try(&.as_s?)
-      end
-
-      def driver_opts : Hash(String, String)?
-        Opts.dict_param(raw["driver_opts"]?.try(&.to_json))
-      end
-
-      def gw_priority : Int64?
-        raw["gw_priority"]?.try(&.as_i64?)
-      end
-
-      def aliases : Array(String)?
-        raw["aliases"]?.try { |value_entry| value_entry.as_a?.try(&.map { |x| x.as_s? || x.raw.to_s }) }
-      end
-
-      def links_raw : Array(String)?
-        raw["links"]?.try { |value_entry| value_entry.as_a?.try(&.map { |x| x.as_s? || x.raw.to_s }) }
-      end
-
-      def ipv4 : String?
-        raw["ipv4_address"]?.try(&.as_s?)
-      end
-
-      def ipv6 : String?
-        raw["ipv6_address"]?.try(&.as_s?)
-      end
     end
 
     # Real seeds `{"changed": False, "actions": []}`, pops `actions`
@@ -119,6 +91,7 @@ module Krikri
     end
 
     @run : RunState = RunState.new
+    @pending_api : KrikriDocker::API? = nil
     @expected_cache : Hash(String, JSON::Any?) = Hash(String, JSON::Any?).new
     @container_image_json : JSON::Any? = nil
     @container_image_loaded : Bool = false
@@ -127,6 +100,14 @@ module Krikri
     @default_host_ip : String? = nil
     @home_dir : String = ""
     @cwd_dir : String = ""
+    @mounts_cache : Opts::MountsResult? = nil
+    @mounts_loaded : Bool = false
+    @ports_cache : Opts::PortResult? = nil
+    @ports_loaded : Bool = false
+    @networks_cache : Array(JSON::Any)? = nil
+    @networks_loaded : Bool = false
+    @daemon_info : JSON::Any? = nil
+    @current_api : KrikriDocker::API? = nil
 
     def execute : PluginResult # ameba:disable Metrics/CyclomaticComplexity
       @home_dir = ENV["HOME"]? || ""
@@ -142,9 +123,9 @@ module Krikri
       end
 
       state = @params["state"]? || "started"
-      healthy_timeout = parse_healthy_wait_timeout
-      return healthy_timeout if healthy_timeout.is_a?(PluginResult)
-      healthy_max_wait = healthy_timeout.as(Float64?)
+      if (healthy_timeout = parse_healthy_wait_timeout).is_a?(PluginResult)
+        return healthy_timeout
+      end
 
       if err = validate_nested_options
         return err
@@ -160,11 +141,11 @@ module Krikri
 
       begin
         # Preprocess (raises Opts::Fail with real's fail_json wording).
-        expected = expected_values(api)
+        expected_values(api)
         if state == "absent"
           run_absent(api, name, check_mode)
         else
-          run_present(api, name, state, expected, healthy_max_wait, check_mode)
+          run_present(api, name, state, check_mode)
         end
       rescue ex : Opts::Crash
         return PluginResult.module_crash(ex.message || "")
@@ -174,7 +155,7 @@ module Krikri
         return failure_result(ex.message || "")
       end
 
-      finish_result(api, name, check_mode, debug_mode, diff_mode_flag, state)
+      finish_result(check_mode, debug_mode, diff_mode_flag)
     rescue ex : Opts::Crash
       PluginResult.module_crash(ex.message || "")
     rescue ex : PluginHelpers::DockerSdkError::ImagePullError
@@ -197,7 +178,7 @@ module Krikri
       final
     end
 
-    private def finish_result(api : KrikriDocker::API, name : String, check_mode : Bool, debug_mode : Bool, diff_mode_flag : Bool, state : String) : PluginResult # ameba:disable Metrics/CyclomaticComplexity
+    private def finish_result(check_mode : Bool, debug_mode : Bool, diff_mode_flag : Bool) : PluginResult # ameba:disable Metrics/CyclomaticComplexity
       final = if @run.failed
                 PluginResult.new(changed: @run.changed, failed: true, msg: @run.failure_msg || "")
               else
@@ -234,6 +215,26 @@ module Krikri
 
     private def nested_int_error(param : String, context : String, raw : String) : PluginResult
       failure_result("argument '#{param}' is of type str found in '#{context}'. and we were unable to convert to int: \"'#{raw}'\" cannot be converted to an int")
+    end
+
+    private def coerced_int(value : JSON::Any, param : String, context : String) : JSON::Any | PluginResult
+      return value unless value.raw.is_a?(String)
+      text = value.as_s
+      return nested_int_error(param, context, text) unless int_convertible?(text)
+      JSON::Any.new(BigDecimal.new(text.strip).to_big_i.to_i64)
+    end
+
+    # Python type name for a JSON value, as in real's error messages.
+    private def python_type_name(value : JSON::Any) : String
+      case value.raw
+      when Int64   then "int"
+      when Float64 then "float"
+      when Bool    then "bool"
+      when Nil     then "NoneType"
+      when Array   then "list"
+      when Hash    then "dict"
+      else              "str"
+      end
     end
 
     private def scalar_to_str(value : JSON::Any) : JSON::Any
@@ -287,15 +288,9 @@ module Krikri
             when "interval", "timeout", "start_period", "start_interval"
               normalized[key] = scalar_to_str(value)
             when "retries"
-              if value.raw.is_a?(String)
-                text = value.as_s
-                unless int_convertible?(text)
-                  return nested_int_error("retries", "healthcheck", text)
-                end
-                normalized[key] = JSON::Any.new(BigDecimal.new(text.strip).to_big_i.to_i64)
-              else
-                normalized[key] = value
-              end
+              coerced = coerced_int(value, "retries", "healthcheck")
+              return coerced if coerced.is_a?(PluginResult)
+              normalized[key] = coerced
             else
               normalized[key] = value
             end
@@ -304,9 +299,10 @@ module Krikri
         end
       end
 
-      %w[device_read_bps device_write_bps].each do |field|
+      %w[device_read_bps device_write_bps device_read_iops device_write_iops].each do |field|
         next unless raw = @params[field]?
         next unless arr = parse_json_array(raw)
+        int_rate = field.ends_with?("iops")
         normalized_arr = [] of JSON::Any
         arr.each do |entry|
           h = entry.as_h? || return failure_result("value of '#{field}' must be of type dict or list of dicts")
@@ -316,37 +312,12 @@ module Krikri
           end
           nested = {} of String => JSON::Any
           h.each do |key, value|
-            nested[key] = key.in?("path", "rate") ? scalar_to_str(value) : value
-          end
-          normalized_arr << JSON::Any.new(nested)
-        end
-        @params[field] = JSON::Any.new(normalized_arr).to_json
-      end
-
-      %w[device_read_iops device_write_iops].each do |field|
-        next unless raw = @params[field]?
-        next unless arr = parse_json_array(raw)
-        normalized_arr = [] of JSON::Any
-        arr.each do |entry|
-          h = entry.as_h? || return failure_result("value of '#{field}' must be of type dict or list of dicts")
-          missing = %w[path rate].reject { |k| h.has_key?(k) && !h[k].raw.nil? }
-          unless missing.empty?
-            return failure_result("missing required arguments: #{missing.sort.join(", ")} found in #{field}")
-          end
-          nested = {} of String => JSON::Any
-          h.each do |key, value|
-            if key == "path"
+            if key == "path" || (key == "rate" && !int_rate)
               nested[key] = scalar_to_str(value)
             elsif key == "rate"
-              if value.raw.is_a?(String)
-                text = value.as_s
-                unless int_convertible?(text)
-                  return nested_int_error("rate", field, text)
-                end
-                nested[key] = JSON::Any.new(BigDecimal.new(text.strip).to_big_i.to_i64)
-              else
-                nested[key] = value
-              end
+              coerced = coerced_int(value, "rate", field)
+              return coerced if coerced.is_a?(PluginResult)
+              nested[key] = coerced
             else
               nested[key] = value
             end
@@ -398,8 +369,6 @@ module Krikri
                           arr
                         when text = value.as_s?
                           text.split(',').map { |item| JSON::Any.new(item) }
-                        when value.raw.is_a?(Number) || value.raw.is_a?(Bool)
-                          [value]
                         else
                           [value]
                         end
@@ -408,15 +377,9 @@ module Krikri
                   nested[key] = value
                 end
               when "count"
-                if value.raw.is_a?(String)
-                  text = value.as_s
-                  unless int_convertible?(text)
-                    return nested_int_error("count", "device_requests", text)
-                  end
-                  nested[key] = JSON::Any.new(BigDecimal.new(text.strip).to_big_i.to_i64)
-                else
-                  nested[key] = value
-                end
+                coerced = coerced_int(value, "count", "device_requests")
+                return coerced if coerced.is_a?(PluginResult)
+                nested[key] = coerced
               when "driver"
                 nested[key] = scalar_to_str(value)
               else
@@ -451,15 +414,9 @@ module Krikri
                   nested[key] = value
                 end
               when "gw_priority"
-                if value.raw.is_a?(String)
-                  text = value.as_s
-                  unless int_convertible?(text)
-                    return nested_int_error("gw_priority", "networks", text)
-                  end
-                  nested[key] = JSON::Any.new(BigDecimal.new(text.strip).to_big_i.to_i64)
-                else
-                  nested[key] = value
-                end
+                coerced = coerced_int(value, "gw_priority", "networks")
+                return coerced if coerced.is_a?(PluginResult)
+                nested[key] = coerced
               else
                 nested[key] = value
               end
@@ -484,9 +441,8 @@ module Krikri
             nested = {} of String => JSON::Any
             h.each do |key, value|
               case key
-              when "target", "source", "volume_driver", "tmpfs_size", "tmpfs_mode", "subpath"
-                nested[key] = scalar_to_str(value)
-              when "type", "consistency", "propagation"
+              when "target", "source", "volume_driver", "tmpfs_size", "tmpfs_mode", "subpath",
+                   "type", "consistency", "propagation"
                 nested[key] = scalar_to_str(value)
               when "read_only", "no_copy", "non_recursive", "create_mountpoint",
                    "read_only_non_recursive", "read_only_force_recursive"
@@ -522,14 +478,7 @@ module Krikri
                       end
                       converted << JSON::Any.new(parsed)
                     else
-                      type_name = case element.raw
-                                  when Int64   then "int"
-                                  when Float64 then "float"
-                                  when Bool    then "bool"
-                                  when Nil     then "NoneType"
-                                  when Array   then "list"
-                                  else              "str"
-                                  end
+                      type_name = python_type_name(element)
                       return failure_result("Elements value for option 'tmpfs_options' found in 'mounts' is of type #{type_name} and we were unable to convert to dict: <class '#{type_name}'> cannot be converted to a dict")
                     end
                   end
@@ -568,12 +517,18 @@ module Krikri
       version_compare(a, b) < 0
     end
 
+    # Fallback matches real's minimum-version gate default when the
+    # daemon does not report a version.
+    private def daemon_api_version(client : KrikriDocker::Client) : String?
+      client.api_version rescue "1.41"
+    end
+
     private def minimal_version_failure(version : String, required : String, option : String) : PluginResult
       failure_result("Docker API version is #{version}. Minimum version required is #{required} to set #{option} option.")
     end
 
     private def validate_minimal_versions(client : KrikriDocker::Client) : PluginResult? # ameba:disable Metrics/CyclomaticComplexity
-      version = client.api_version rescue "1.41"
+      version = daemon_api_version(client)
       return nil if version.nil? || version.empty?
       if has?("cgroupns_mode") && version_lt?(version, "1.41")
         return minimal_version_failure(version, "1.41", "cgroupns_mode")
@@ -648,11 +603,6 @@ module Krikri
       has?(field) ? @params[field] : nil
     end
 
-    private def bool_param(field : String) : Bool?
-      return nil unless has?(field)
-      true?(@params[field]?)
-    end
-
     private def int_param(field : String) : Int64?
       return nil unless has?(field)
       @params[field].to_i64?
@@ -688,10 +638,6 @@ module Krikri
 
     private def check_mode? : Bool
       true?(@params["_ansible_check_mode"]?)
-    end
-
-    private def debug? : Bool
-      true?(@params["debug"]?)
     end
 
     private def force_kill? : Bool
@@ -777,10 +723,6 @@ module Krikri
       end
     end
 
-    private def module_option?(key : String) : Bool
-      %w[cleanup comparisons container_default_behavior command_handling default_host_ip force_kill forcekill image_comparison image_label_mismatch image_name_mismatch keep_volumes kill_signal networks_cli_compatible output_logs paused pull pull_check_mode_behavior recreate removal_wait_timeout restart healthy_wait_timeout docker_host tls_hostname api_version timeout ca_path cacert_path client_cert cert_path client_key key_path tls use_ssh_client validate_certs tls_verify debug env_file].includes?(key)
-    end
-
     private def pull_mode : String
       raw = @params["pull"]?
       return "missing" unless raw
@@ -836,8 +778,6 @@ module Krikri
         value
       end
     end
-
-    @pending_api : KrikriDocker::API? = nil
 
     private def expected_values(api : KrikriDocker::API) : Hash(String, JSON::Any)
       @pending_api = api
@@ -1085,9 +1025,6 @@ module Krikri
       end
     end
 
-    @mounts_cache : Opts::MountsResult? = nil
-    @mounts_loaded : Bool = false
-
     private def mounts_result : Opts::MountsResult?
       return @mounts_cache if @mounts_loaded
       @mounts_loaded = true
@@ -1096,9 +1033,6 @@ module Krikri
       return nil if mount_items.empty? && volume_items.empty?
       @mounts_cache = Opts.preprocess_mounts(mount_items, volume_items, @home_dir, @cwd_dir)
     end
-
-    @ports_cache : Opts::PortResult? = nil
-    @ports_loaded : Bool = false
 
     private def ports_result(api : KrikriDocker::API) : Opts::PortResult? # ameba:disable Metrics/CyclomaticComplexity
       return @ports_cache if @ports_loaded
@@ -1183,9 +1117,6 @@ module Krikri
         raise ModuleFailure.new("Error getting network id for #{name} - #{PluginHelpers::DockerSdkError.api_error_text(api.client, @params, ex)}")
       end
     end
-
-    @networks_cache : Array(JSON::Any)? = nil
-    @networks_loaded : Bool = false
 
     private def preprocessed_networks(api : KrikriDocker::API) : Array(JSON::Any) # ameba:disable Metrics/CyclomaticComplexity
       if @networks_loaded
@@ -1449,22 +1380,7 @@ module Krikri
       result["interactive"] = JSON::Any.new(config["OpenStdin"]?.try(&.as_bool?) == true)
       result["detach"] = JSON::Any.new(!(config["AttachStderr"]?.try(&.as_bool?) == true && config["AttachStdout"]?.try(&.as_bool?) == true))
 
-      # Env expected folds in the image's env (real's
-      # _get_expected_env_value); labels likewise.
-      if (exp_env = expected_for_current_env) && (actual_env = result["env"]?)
-        result["_env_expected_override"] = exp_env
-        _ = actual_env
-      end
       result
-    end
-
-    @current_api : KrikriDocker::API? = nil
-    @current_container_raw : JSON::Any? = nil
-
-    private def expected_for_current_env : JSON::Any?
-      # Filled during has_different_configuration; unused placeholder
-      # kept out of the compare path below.
-      nil
     end
 
     private def env_expected(image_json : JSON::Any?) : JSON::Any
@@ -1558,17 +1474,6 @@ module Krikri
       }
     end
 
-    private def mounts_expected : Array(JSON::Any)
-      mr = mounts_result
-      return [] of JSON::Any unless mr
-      mr.expected.map do |exp|
-        h = exp.as_h.dup
-        # volume_binds folds into the mounts comparison in real as
-        # the expected binds list compared against Binds strings.
-        JSON::Any.new(h)
-      end
-    end
-
     private def mounts_actual(container_raw : JSON::Any) : JSON::Any # ameba:disable Metrics/CyclomaticComplexity
       hc = container_raw["HostConfig"]?.try(&.as_h?) || {} of String => JSON::Any
       mounts_any = hc["Mounts"]?
@@ -1647,11 +1552,6 @@ module Krikri
       v
     end
 
-    private def bind_target(bind : String) : String
-      parts = bind.split(':')
-      parts.size >= 2 ? parts[1] : parts[0]
-    end
-
     private def field_differs?(field : String, expected : JSON::Any, actual : JSON::Any, container_raw : JSON::Any, image_json : JSON::Any?) : Bool # ameba:disable Metrics/CyclomaticComplexity
       spec = Opts::FIELDS[field]
       mode = comparison_mode(field, spec.default_mode)
@@ -1680,7 +1580,6 @@ module Krikri
             return false
           end
         end
-        return false if field == "networks"
       when "networks"
         return false
       when "platform"
@@ -1692,8 +1591,6 @@ module Krikri
       end
       !Opts.compare_generic(exp, act, mode, dtype)
     end
-
-    @daemon_info : JSON::Any? = nil
 
     private def daemon_os_type : String?
       info = daemon_info
@@ -1734,7 +1631,6 @@ module Krikri
     # Returns {non_updatable_differences, updatable_differences}.
     private def collect_differences(api : KrikriDocker::API, container_raw : JSON::Any) : {Array(Difference), Array(Difference)} # ameba:disable Metrics/CyclomaticComplexity
       @current_api = api
-      @current_container_raw = container_raw
       comparison_image = comparison_image_for(api, container_raw)
       actuals = actual_values(container_raw, comparison_image)
       ports_exp = ports_expected(api, comparison_image)
@@ -1816,18 +1712,6 @@ module Krikri
       default_value(field) != nil
     end
 
-    private def sorted_differences(diffs : Array(Difference)) : Array(Difference)
-      diffs.sort_by do |diff_entry|
-        spec = Opts::FIELDS[diff_entry.name]?
-        case spec.try(&.comparison_type)
-        when "set"
-          d.parameter.as_a?.try(&.map(&.raw)) || [] of Nil
-        else
-          [] of Nil
-        end
-      end
-    end
-
     private def legacy_diffs_json(diffs : Array(Difference)) : Array(JSON::Any)
       diffs.map do |diff_entry|
         JSON::Any.new({diff_entry.name => JSON::Any.new({"parameter" => diff_entry.parameter, "container" => diff_entry.active})})
@@ -1899,10 +1783,6 @@ module Krikri
 
     private def container_removing?(raw : JSON::Any) : Bool
       raw["State"]?.try { |state_entry| state_entry["Status"]? }.try(&.as_s?) == "removing"
-    end
-
-    private def api_fail(api : KrikriDocker::API, ex : KrikriDocker::Errors::DockerAPIError) : Nil
-      PluginHelpers::DockerSdkError.api_error_text(api.client, @params, ex)
     end
 
     private def raw_request(api : KrikriDocker::API, method : String, url : String, body : String? = nil, headers : HTTP::Headers? = nil) : KrikriDocker::Response
@@ -2162,15 +2042,7 @@ module Krikri
           if h = value.as_h?
             h.each do |key, val|
               unless val.raw.is_a?(String)
-                type_name = case val.raw
-                            when Bool    then "bool"
-                            when Int64   then "int"
-                            when Float64 then "float"
-                            when Nil     then "NoneType"
-                            when Array   then "list"
-                            when Hash    then "dict"
-                            else              "str"
-                            end
+                type_name = python_type_name(val)
                 raise ModuleFailure.new("Error creating container: driver_opts values must be strings, got #{type_name} for key '#{key}'")
               end
             end
@@ -2210,7 +2082,7 @@ module Krikri
       return result unless has?("networks")
       nets = preprocessed_networks(api)
       return result if nets.empty?
-      version = api.client.api_version rescue "1.41"
+      version = daemon_api_version(api.client)
       list = nets
       list = list.first(1) unless version_compare(version, "1.44") >= 0
       list.each do |net|
@@ -2314,7 +2186,7 @@ module Krikri
         when "domainname"
           params["Domainname"] = value
         when "user"
-          params["User"] = JSON::Any.new(daemon_user_string(value.as_s? || value.raw.to_s))
+          params["User"] = value
         when "working_dir"
           params["WorkingDir"] = value
         when "mac_address"
@@ -2367,10 +2239,6 @@ module Krikri
       params["Image"] = JSON::Any.new(image)
       networks_map = compose_networks_for_create(api)
       {params, networks_map}
-    end
-
-    private def daemon_user_string(value : String) : String
-      value
     end
 
     # field -> {Config key, HostConfig key}
@@ -2486,7 +2354,7 @@ module Krikri
 
     # ---- present/absent flows ----
 
-    private def run_present(api : KrikriDocker::API, name : String, state : String, expected : Hash(String, JSON::Any), healthy_max_wait : Float64?, check_mode : Bool) : Nil # ameba:disable Metrics/CyclomaticComplexity
+    private def run_present(api : KrikriDocker::API, name : String, state : String, check_mode : Bool) : Nil # ameba:disable Metrics/CyclomaticComplexity
       unless state.in?("started", "present", "healthy", "stopped")
         raise ModuleFailure.new("value of state must be one of: absent, present, healthy, started, stopped, got: #{state}")
       end
@@ -2524,7 +2392,6 @@ module Krikri
           pull_image_step(api)
         end
         @current_api = api
-        @current_container_raw = raw
         non_updatable, updatable = collect_differences(api, raw)
         image_diff = false
         image_diff_entry : Difference? = nil
@@ -2578,14 +2445,13 @@ module Krikri
         current = container_raw.not_nil! # ameba:disable Lint/NotNil
         updated = update_limits_op(api, current)
         current = updated || current
-        if has?("restart_retries") && !has?("restart_policy")
-          # nothing: real's update needs restart_policy present
-        end
+        # restart_retries without restart_policy: real's update needs
+        # restart_policy present, so nothing to do here.
         current = update_networks_op(api, current, container_created) || current
 
         if state.in?("started", "healthy") && !container_running?(current)
           @run.add_diff("running", JSON::Any.new(true), JSON::Any.new(was_running))
-          started = start_existing_or_created(api, current, check_mode)
+          started = start_container_op(api, current["Id"]?.try(&.as_s?) || "")
           current = started || current
         elsif state.in?("started", "healthy") && true?(str_param("restart"))
           @run.add_diff("running", JSON::Any.new(true), JSON::Any.new(was_running))
@@ -2617,12 +2483,6 @@ module Krikri
         wait_result = wait_for_healthy(api, @run.facts.not_nil!) # ameba:disable Lint/NotNil
         @run.facts = wait_result if wait_result
       end
-    end
-
-    private def start_existing_or_created(api : KrikriDocker::API, current : JSON::Any, check_mode : Bool) : JSON::Any?
-      container_id = current["Id"]?.try(&.as_s?) || ""
-      result = start_container_op(api, container_id)
-      result
     end
 
     private def wait_for_removal(api : KrikriDocker::API, container_id : String) : Nil
@@ -2662,14 +2522,9 @@ module Krikri
         result
       rescue ex : PluginHelpers::DockerHealthWait::Failure
         @run.facts = ex.container_json if ex.container_json
-        msg_result = PluginResult.new(changed: false, failed: true, msg: ex.message || "")
-        msg_result.extra["container"] = ex.container_json.not_nil! if ex.container_json # ameba:disable Lint/NotNil
-        @healthy_failure = msg_result
         raise ModuleFailure.new(ex.message || "")
       end
     end
-
-    @healthy_failure : PluginResult? = nil
 
     private def update_networks_op(api : KrikriDocker::API, container_raw : JSON::Any, container_created : Bool) : JSON::Any? # ameba:disable Metrics/CyclomaticComplexity
       nets_mode = comparison_mode("networks", "allow_more_present")
