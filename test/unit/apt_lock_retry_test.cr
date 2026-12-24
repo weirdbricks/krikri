@@ -17,12 +17,16 @@ require "../../src/krikri/plugin_helpers/apt_lock_retry"
 DPKG_LOCK_HELD_STDERR        = "E: Could not get lock /var/lib/dpkg/lock-frontend. It is held by process 1738 (unattended-upgr)\n"
 APT_LISTS_LOCK_HELD_STDERR   = "E: Could not get lock /var/lib/apt/lists/lock. It is held by process 4182 (apt-get)\nE: Unable to lock directory /var/lib/apt/lists/\n"
 APT_LISTS_LOCK_DENIED_STDERR = "E: Could not open lock file /var/lib/apt/lists/lock - open (13: Permission denied)\nE: Unable to lock directory /var/lib/apt/lists/\n"
-DPKG_LOCK_SUCCESS            = {exit_code: 0, stdout: "Setting up nginx.\n", stderr: ""}
-DPKG_LOCK_STILL_HELD         = {exit_code: 100, stdout: "", stderr: DPKG_LOCK_HELD_STDERR}
-DPKG_BROKEN_REPO             = {exit_code: 100, stdout: "", stderr: "E: The repository 'http://example.com/debian broken Release' does not have a Release file.\n"}
-APT_LOCATE_MISS              = {exit_code: 100, stdout: "", stderr: "E: Unable to locate package w3m\n"}
-APT_CORRUPT_LISTS            = {exit_code: 100, stdout: "", stderr: "E: LZ4F: /var/lib/apt/lists/deb.debian.org_debian_dists_bookworm_main_binary-amd64_Packages.lz4 Read error (18446744073709551603: ERROR_frameType_unknown)\nE: The package lists or status file could not be parsed or opened.\n"}
-APT_UPDATE_SUCCESS           = {exit_code: 0, stdout: "Hit:1 http://us.archive.ubuntu.com/ubuntu jammy InRelease\n", stderr: ""}
+# Root's view of a held dpkg frontend lock, and a non-root user's view of the
+# same lock file (apt-get prints both lines in each case).
+DPKG_FRONTEND_CONTENTION_STDERR = "E: Could not get lock /var/lib/dpkg/lock-frontend. It is held by process 1738 (unattended-upgr)\nE: Unable to acquire the dpkg frontend lock (/var/lib/dpkg/lock-frontend), is another process using it?\n"
+DPKG_FRONTEND_DENIED_STDERR     = "E: Could not open lock file /var/lib/dpkg/lock-frontend - open (13: Permission denied)\nE: Unable to acquire the dpkg frontend lock (/var/lib/dpkg/lock-frontend), are you root?\n"
+DPKG_LOCK_SUCCESS               = {exit_code: 0, stdout: "Setting up nginx.\n", stderr: ""}
+DPKG_LOCK_STILL_HELD            = {exit_code: 100, stdout: "", stderr: DPKG_LOCK_HELD_STDERR}
+DPKG_BROKEN_REPO                = {exit_code: 100, stdout: "", stderr: "E: The repository 'http://example.com/debian broken Release' does not have a Release file.\n"}
+APT_LOCATE_MISS                 = {exit_code: 100, stdout: "", stderr: "E: Unable to locate package w3m\n"}
+APT_CORRUPT_LISTS               = {exit_code: 100, stdout: "", stderr: "E: LZ4F: /var/lib/apt/lists/deb.debian.org_debian_dists_bookworm_main_binary-amd64_Packages.lz4 Read error (18446744073709551603: ERROR_frameType_unknown)\nE: The package lists or status file could not be parsed or opened.\n"}
+APT_UPDATE_SUCCESS              = {exit_code: 0, stdout: "Hit:1 http://us.archive.ubuntu.com/ubuntu jammy InRelease\n", stderr: ""}
 
 # Returns canned responses in order; if the list is exhausted, the
 # last response is returned repeatedly. Tracks how many times it was
@@ -57,8 +61,27 @@ describe "apt lock-contention retry helpers (round 153 follow-up, 0.9.502)" do
       HostClass.new.apt_lock_held?(DPKG_LOCK_HELD_STDERR).must_equal(true)
     end
 
-    it "returns true for any stderr mentioning /var/lib/dpkg/lock" do
+    # Was "returns true for any stderr mentioning /var/lib/dpkg/lock": that
+    # made a permission-denied diagnostic naming the same path retry for the
+    # whole lock_timeout. Contention wording is what counts (issue #3512).
+    it "returns true for the EAGAIN contention wording on /var/lib/dpkg/lock" do
       HostClass.new.apt_lock_held?("E: Unable to lock /var/lib/dpkg/lock - open (11: Resource temporarily unavailable)").must_equal(true)
+    end
+
+    it "returns true for the root-only 'is another process using it?' dpkg hint" do
+      HostClass.new.apt_lock_held?(DPKG_FRONTEND_CONTENTION_STDERR).must_equal(true)
+    end
+
+    it "returns false for permission denied on the dpkg frontend lock (non-root)" do
+      HostClass.new.apt_lock_held?(DPKG_FRONTEND_DENIED_STDERR).must_equal(false)
+    end
+
+    it "returns false for permission denied on the bare /var/lib/dpkg/lock path" do
+      HostClass.new.apt_lock_held?("E: Could not open lock file /var/lib/dpkg/lock - open (13: Permission denied)\n").must_equal(false)
+    end
+
+    it "returns false for the 'are you root?' dpkg hint alone" do
+      HostClass.new.apt_lock_held?("E: Unable to acquire the dpkg frontend lock (/var/lib/dpkg/lock-frontend), are you root?\n").must_equal(false)
     end
 
     it "returns true for the apt lists lock contention pattern" do
@@ -131,6 +154,16 @@ describe "apt lock-contention retry helpers (round 153 follow-up, 0.9.502)" do
       stub.exec_count.must_equal(2)
     end
 
+    it "fails at once on a dpkg permission denied (non-root), without waiting out lock_timeout" do
+      stub = StubExec.new([{exit_code: 100, stdout: "", stderr: DPKG_FRONTEND_DENIED_STDERR}])
+      sleeps = 0
+      r = HostClass.new.apt_with_lock_retry("apt-get -y install nginx", 60, ->(c : String) { stub.call(c) }, ->(_s : Time::Span) { sleeps += 1 })
+      r[:exit_code].must_equal(100)
+      r[:stderr].must_equal(DPKG_FRONTEND_DENIED_STDERR)
+      stub.exec_count.must_equal(1)
+      sleeps.must_equal(0)
+    end
+
     it "does NOT retry on non-lock failures - matches Ansible's selective retry" do
       stub = StubExec.new([DPKG_BROKEN_REPO])
       r = HostClass.new.apt_with_lock_retry("apt-get -y install nginx", 30, ->(c : String) { stub.call(c) })
@@ -192,6 +225,13 @@ describe "apt lock-contention retry helpers (round 153 follow-up, 0.9.502)" do
     it "does NOT retry on non-lock failures (broken repo) - matches Ansible" do
       stub = StubExec.new([DPKG_BROKEN_REPO])
       r = HostClass.new.apt_get_update_with_retry("apt-get update", 5, 1, ->(c : String) { stub.call(c) })
+      r[:exit_code].must_equal(100)
+      stub.exec_count.must_equal(1)
+    end
+
+    it "fails at once on a dpkg permission denied instead of retrying the update (issue #3512)" do
+      stub = StubExec.new([{exit_code: 100, stdout: "", stderr: DPKG_FRONTEND_DENIED_STDERR}] * 5)
+      r = HostClass.new.apt_get_update_with_retry("apt-get update", 5, 12, ->(c : String) { stub.call(c) })
       r[:exit_code].must_equal(100)
       stub.exec_count.must_equal(1)
     end
