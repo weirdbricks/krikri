@@ -1,0 +1,11 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [probe3333] ***************************************************************
+ok: [localhost]
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=1    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+
+[WARNING]: Deprecation warnings can be disabled by setting `deprecation_warnings=False` in ansible.cfg.
+[DEPRECATION WARNING]: widget is old. This feature will be removed from module 'probe3333' in collection 'ansible.legacy' version 2.30. Use widget2.
