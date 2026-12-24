@@ -58,48 +58,17 @@ module Krikri
   # A module result's "failed" flag read the way Ansible's Python
   # truthiness reads it: the wire protocol normally carries a JSON bool,
   # but ansible-core's TaskExecutor puts INTEGER 0 in the async
-  # fire-and-forget launch result ("failed: 0" - confirmed via the
-  # podman-diff async_status cases), and a hard as_bool cast crashes the
-  # executor on it. 0 is falsy, 1 truthy, matching Python.
+  # fire-and-forget launch result ("failed: 0"), and a hard as_bool cast
+  # crashes the executor on it.
   def self.result_failed_flag(result : JSON::Any) : Bool
-    # Python truthiness of the wire value: the controller converts
-    # `failed` through bool(), so "0"/"yes"/[]-vs-[1] read exactly as
-    # Python reads them (live-verified vs 2.21.6 on async_status job
-    # files; the async launch's integer 0 is the falsy case that
-    # first needed this).
-    value = result["failed"]?
-    return false unless value
-    case raw = value.raw
-    when Nil                     then false
-    when Bool                    then raw
-    when Int64                   then raw != 0
-    when Float64                 then raw != 0.0
-    when String                  then !raw.empty?
-    when Array(JSON::Any)        then !raw.empty?
-    when Hash(String, JSON::Any) then !raw.empty?
-    else                              false
-    end
+    result["failed"]?.try { |value| AsyncJobs.python_truthy?(value) } || false
   end
 
-  # A result's "changed" verdict read the way Ansible's task-result
-  # `changed` property reads it - Python truthiness of whatever the
-  # wire carried, so an async_status job file's native "yes"/1/"" (or
-  # a module's own non-bool changed) displays and stats exactly as
-  # real does instead of dying on a bool cast (live-verified vs
-  # 2.21.6: changed: "yes" prints `changed:`, "" prints `ok:`).
+  # A result's "changed" verdict read with the same Python truthiness
+  # (an async_status job file's native "yes"/1/"" displays and stats
+  # exactly as real does instead of dying on a bool cast).
   def self.result_changed_flag(result : JSON::Any) : Bool
-    value = result["changed"]?
-    return false unless value
-    case raw = value.raw
-    when Nil                     then false
-    when Bool                    then raw
-    when Int64                   then raw != 0
-    when Float64                 then raw != 0.0
-    when String                  then !raw.empty?
-    when Array(JSON::Any)        then !raw.empty?
-    when Hash(String, JSON::Any) then !raw.empty?
-    else                              false
-    end
+    result["changed"]?.try { |value| AsyncJobs.python_truthy?(value) } || false
   end
 
   # Whether *result* is a failure raised before the task's keywords were
@@ -135,6 +104,16 @@ module Krikri
   module ResultDisplay
     NO_LOG_CENSORED_MESSAGE = "the output has been hidden due to the fact that 'no_log: true' was specified for this result"
 
+    # A literal YAML `false`/`true` condition stays a JSON bool; any other
+    # written text keeps its string form.
+    private def self.when_value_json(text : String) : JSON::Any
+      case text
+      when "false" then JSON::Any.new(false)
+      when "true"  then JSON::Any.new(true)
+      else              JSON::Any.new(text)
+      end
+    end
+
     # Ansible's callback censors a no_log result to this fixed payload
     # before dumping it at -v and above. `changed` is preserved only when
     # the source result carried one (debug's action result does not, so
@@ -160,13 +139,7 @@ module Krikri
                {"changed" => JSON::Any.new(false), "msg" => JSON::Any.new("All items skipped")} of String => JSON::Any
              else
                d = {} of String => JSON::Any
-               if when_text
-                 d["false_condition"] = case when_text
-                                        when "false" then JSON::Any.new(false)
-                                        when "true"  then JSON::Any.new(true)
-                                        else              JSON::Any.new(when_text)
-                                        end
-               end
+               d["false_condition"] = when_value_json(when_text) if when_text
                d["item"] = item if item
                d
              end
@@ -339,13 +312,7 @@ module Krikri
       return ResultDisplay.no_log_censored_suffix(nil) if no_log
       return "" unless RunOptions.verbosity >= 1
       dump = {} of String => JSON::Any
-      if when_text
-        dump["false_condition"] = case when_text
-                                  when "false" then JSON::Any.new(false)
-                                  when "true"  then JSON::Any.new(true)
-                                  else              JSON::Any.new(when_text)
-                                  end
-      end
+      dump["false_condition"] = when_value_json(when_text) if when_text
       # A null item is dropped by real's result export like every other
       # None-valued binding (see merge_loop_item_bindings), so this dump
       # can legitimately shrink to false_condition alone.
@@ -364,13 +331,7 @@ module Krikri
               "skip_reason" => JSON::Any.new("Conditional result was False")} of String => JSON::Any
       # Same raw-text convention as skip_line_suffix: a literal `false`
       # stays a bool, anything else keeps its string form.
-      if false_condition
-        dump["false_condition"] = case false_condition
-                                  when "false" then JSON::Any.new(false)
-                                  when "true"  then JSON::Any.new(true)
-                                  else              JSON::Any.new(false_condition)
-                                  end
-      end
+      dump["false_condition"] = when_value_json(false_condition) if false_condition
       JSON::Any.new(dump)
     end
 
@@ -455,8 +416,7 @@ module Krikri
     # One Sub-Event per failed fact module, in failed_modules' own order -
     # real's captured-errors list is exactly that order, so two failing
     # modules print "Sub-Event 1 of 2"/"2 of 2" with each one's message
-    # (live-verified vs 2.21.6; the old one-event chain showed only the
-    # first module's).
+    # (live-verified vs 2.21.6).
     def self.failed_modules_events(failed_modules : Hash(String, JSON::Any)) : Array(ErrorBlock::Node)
       failed_modules.values.compact_map do |payload|
         detail = payload.as_h?.try(&.["msg"]?.try(&.as_s?))
@@ -1665,11 +1625,21 @@ module Krikri
       ModuleCrashWording.crash_msg?(result["msg"]?.try(&.as_s?) || "")
     end
 
+    private def self.status_label(failed : Bool, changed : Bool) : String
+      if failed
+        "failed".colorize(:red).bold.to_s
+      elsif changed
+        "changed".colorize(:yellow).to_s
+      else
+        "ok".colorize(:green).to_s
+      end
+    end
+
     # Display task result with appropriate formatting.
     # item_label is set for looped tasks, rendering `ok: [host] => (item=x)`
     # to match how Ansible annotates per-iteration output.
     # source_task carries the task's parsed source position and module
-    # identity so a failed result can render ansible-core 2.19's
+    # identity so a failed result can render ansible-core's
     # `[ERROR]: Task failed:` block (see ErrorBlock) before the fatal/
     # failed line; nil (or a task without a parsed position) suppresses
     # the block.
@@ -1885,24 +1855,18 @@ module Krikri
             # Every result but debug:'s keeps a "changed" key here
             # (live-verified vs 2.21.6, issues #2922 and #2970).
             changed_field = keyword_failure_changed_field(source_task)
-            puts "fatal: [#{host_label}]: FAILED! => {\"censored\": \"the output has been hidden due to the fact that 'no_log: true' was specified for this result\"#{changed_field}}".colorize(:red)
+            puts "fatal: [#{host_label}]: FAILED! => {\"censored\": \"#{NO_LOG_CENSORED_MESSAGE}\"#{changed_field}}".colorize(:red)
             puts "...ignoring".colorize(:red) if ignore_errors
             return
           end
           emit_task_error_block(source_task, result, msg, loop_item)
           # A censored result has no msg, so debug:'s clean drops "changed".
           changed_field = (module_name || source_task.try(&.module_name)).try(&.ends_with?("debug")) ? "" : ", \"changed\": #{changed}"
-          puts "fatal: [#{host_label}]: FAILED! => {\"censored\": \"the output has been hidden due to the fact that 'no_log: true' was specified for this result\"#{changed_field}}".colorize(:red)
+          puts "fatal: [#{host_label}]: FAILED! => {\"censored\": \"#{NO_LOG_CENSORED_MESSAGE}\"#{changed_field}}".colorize(:red)
           puts "...ignoring".colorize(:red) if ignore_errors
           return
         end
-        status_only = if failed
-                        "failed".colorize(:red).bold
-                      elsif changed
-                        "changed".colorize(:yellow)
-                      else
-                        "ok".colorize(:green)
-                      end
+        status_only = status_label(failed, changed)
         # Ansible censors the loop item too under no_log - the item
         # value can itself be a secret (e.g. `loop: "{{ keepass_attrs }}"`
         # on a credential-reading task), so `(item=<value>)` must never
@@ -1924,7 +1888,7 @@ module Krikri
           changed_field = keyword_failure ? keyword_failure_changed_field(source_task) : ", \"changed\": #{changed}"
           # A censored result has no msg, so debug:'s clean drops "changed".
           changed_field = "" if module_name.try(&.ends_with?("debug"))
-          puts "failed: [#{host_label}] (item=(censored due to no_log)) => {\"censored\": \"the output has been hidden due to the fact that 'no_log: true' was specified for this result\"#{changed_field}}".colorize(:red)
+          puts "failed: [#{host_label}] (item=(censored due to no_log)) => {\"censored\": \"#{NO_LOG_CENSORED_MESSAGE}\"#{changed_field}}".colorize(:red)
           return
         end
         suffix_only = item_label ? " => (item=(censored due to no_log))" : ""
@@ -1934,32 +1898,13 @@ module Krikri
       end
 
       # Status indicator
-      status = if failed
-                 "failed".colorize(:red).bold
-               elsif changed
-                 "changed".colorize(:yellow)
-               else
-                 "ok".colorize(:green)
-               end
+      status = status_label(failed, changed)
 
       suffix = item_label ? " => (item=#{item_label})" : ""
 
-      # A failed (non-loop) task's ansible-core 2.19 display is ONE
-      # line: `fatal: [host]: FAILED! => {json}` with the whole result
-      # JSON dumped sorted (live-verified: a command: failure shows
-      # `fatal: [target]: FAILED! => {"changed": true, "cmd": [...],
-      # "msg": "non-zero return code", "rc": 1, ...}`). The engine's old
-      # display printed `failed: [host]` plus a separate `  Message:`
-      # line - a different word AND a different shape than anything real
-      # produces (found live via modules_systems.yml's wrong-checksum
-      # rescue probe, where the recap-parity task-status diff flagged
-      # fatal-vs-failed on the one failing task in the whole play).
-      # Loop-item failures keep the loop display below unchanged - Ansible's
-      # loop-failure line uses a different shape again
-      # (`failed: [host] (item=X) => {json}`), and the engine's own
-      # loop display (`failed: [host] => (item=X)` plus detail lines) is
-      # a documented, deliberately-not-yet-matched cosmetic gap - so only
-      # the NON-loop (no item_label) case takes the single-line dump.
+      # A failed (non-loop) task's display is ONE line:
+      # `fatal: [host]: FAILED! => {json}` with the whole result JSON
+      # dumped sorted. Loop-item failures use the per-item shape below.
       if failed && item_label.nil?
         # A failure raised before the task's keywords were post-validated
         # (a `when:`/loop-source raise) whose `no_log:` templated to omit
@@ -2014,22 +1959,15 @@ module Krikri
           puts "fatal: [#{host_label}]: FAILED! => #{ResultDisplay.dump_suffix(cleaned)}".colorize(:red)
         end
         # ansible-playbook prints a bare "...ignoring" line right
-        # after a failed task's output when ignore_errors: caught it
-        # (live-verified against a real run) - the single-line dump above
-        # replaced the old multi-line failure display, which carried this
-        # suffix in its now-unreachable tail, so it has to be re-emitted
-        # here or ignored non-loop failures silently lose it.
+        # after a failed task's output when ignore_errors: caught it.
         puts "...ignoring".colorize(:red) if ignore_errors
         return
       end
 
-      # Loop-item failures: Ansible's shape is a single line per failed item,
-      # `failed: [host] (item=X) => {json}` (item BEFORE the `=>`, the whole
-      # result dumped inline sorted), with `...ignoring` printed ONCE after
+      # Loop-item failures: one line per failed item,
+      # `failed: [host] (item=X) => {json}` (item before the `=>`, the whole
+      # result dumped inline sorted), with `...ignoring` printed once after
       # the whole loop rather than per item (finish_looped_task owns that).
-      # The old path printed `failed: [host] => (item=X)` plus a `  Message:`
-      # /`  Exit code:` detail block and a per-item `...ignoring` - a
-      # different word-order, extra lines, and repeated suffix vs real.
       if failed && !item_label.nil?
         # Ansible's default callback runs its exception handling (the error
         # block) once per failed ITEM result, before that item's line;
@@ -2079,9 +2017,7 @@ module Krikri
       # sorted keys) to the status line when the run is verbose OR the
       # result carries _ansible_verbose_always (the debug and assert
       # action plugins tag their results that way). At default verbosity
-      # without the tag, Ansible prints ONLY the status line - never a msg
-      # body - so the engine's old `  msg` display for successful tasks
-      # is gone: a non-verbose success shows just `ok: [host]`.
+      # without the tag, Ansible prints only the status line.
       verbose_always = !failed &&
                        result["_ansible_verbose_always"]?.try(&.as_bool) == true &&
                        result["_ansible_verbose_override"]?.try(&.as_bool) != true
@@ -2136,78 +2072,22 @@ module Krikri
       else
         puts "#{status}: [#{host_label}]#{suffix}"
       end
-
-      # If failed, show additional error details
-      if failed
-        # Show error message
-        if msg && !msg.empty?
-          puts "  Message: #{msg}".colorize(:red)
-        end
-
-        # Show stderr if available
-        if stderr = result["stderr"]?.try(&.as_s)
-          if !stderr.empty?
-            puts "  Error output:".colorize(:red)
-            stderr.lines.each do |line|
-              puts "    #{line}".colorize(:red)
-            end
-          end
-        end
-
-        # Show stdout if available (might have partial output)
-        if stdout = result["stdout"]?.try(&.as_s)
-          if !stdout.empty?
-            puts "  Output:".colorize(:yellow)
-            stdout.lines.each do |line|
-              puts "    #{line}".colorize(:yellow)
-            end
-          end
-        end
-
-        # Show exit code if available. rc can legitimately be NULL (not
-        # just absent) - Ansible's chdir-before-execution failure
-        # fails the module with rc: null (its run_command never spawned
-        # anything, live-verified against 2.19.4), and `.as_i` on a
-        # JSON null hard-crashed the whole engine here where
-        # ansible-playbook simply omits the Exit code line.
-        if rc_value = result["rc"]?
-          unless rc_value.raw == nil
-            puts "  Exit code: #{rc_value.as_i}".colorize(:red)
-          end
-        end
-
-        # ansible-playbook always prints a bare "...ignoring" line
-        # right after a failed task's own output when ignore_errors:
-        # caught it - verified directly against a ansible-playbook
-        # run. This was previously never printed at all for a normal
-        # ignored failure (only added, narrowly, for the when:-raises-
-        # an-exception case - see WhenEvaluationError's own history);
-        # fixed here so every ignored failure gets it, matching
-        # Ansible regardless of why the task failed.
-        puts "...ignoring".colorize(:red) if ignore_errors
-      end
     end
 
-    # Builds and prints ansible-core 2.19's `[ERROR]: Task failed:`
-    # block for a failed task result, labeled with the task's parsed
-    # playbook origin. No-op when the task has no parsed position, or the
-    # failure is a conditional-evaluation failure (whose two-level chain
-    # is emitted by TaskExecutor's own emit_when_error_chain, including
-    # the `when:` value's own Origin).
+    # Builds and prints ansible-core's `[ERROR]: Task failed:` block for a
+    # failed task result, labeled with the task's parsed playbook origin.
+    # No-op when the task has no parsed position, or the failure is a
+    # conditional-evaluation failure (whose two-level chain is emitted by
+    # TaskExecutor's own emit_when_error_chain, including the `when:`
+    # value's own Origin).
     #
     # no_log does NOT gate this block: ansible's no_log censors only the
     # RESULT dump, while this summary is built from the raw message and
     # printed for every failed task, no_log or not (live-verified vs
     # 2.21.6 on a no_log `fail: msg: "secret is <rendered secret>"`,
-    # whose block prints that rendered value in full). krikri used to
-    # keep a per-message whitelist of "messages that cannot carry a
-    # secret" (added by issues #271, #578, #597, #623, #644, #645, #1024,
-    # #1131, #1575, #1678, #1863, #1992, #2080 and #2369, one entry per
-    # round that hit it): every other no_log failure printed no block at
-    # all, so each new module wording that echoed task data became its
-    # own parity bug - issue #2414's podman_image pull failure is the one
-    # that ended the list. One rule for every message instead: print what
-    # real prints, and let the censored result dump carry the secrecy.
+    # whose block prints that rendered value in full). One rule for every
+    # message: print what real prints, and let the censored result dump
+    # carry the secrecy (issue #2414).
     private def self.emit_task_error_block(source_task : Task?, result : JSON::Any, msg : String, loop_item : JSON::Any? = nil) : Nil
       return unless source_task
       # A loop-source typing/lookup failure ("The `loop` value must
@@ -2215,7 +2095,7 @@ module Krikri
       # gets its own block from the executor's
       # emit_loop_source_error_block - a bare one-line [ERROR] with the
       # loop keyword's own Origin, not this "Task failed."/"Module
-      # failed." chain shape (live-verified vs 2.19.11, round 5410000).
+      # failed." chain shape (live-verified vs 2.19.11).
       return if result["_ansible_loop_source_error"]?.try(&.as_bool?) == true
       # An until:/retries: loop that ran out on a module which SUCCEEDED
       # projects no controller exception in 2.21, so real prints no [ERROR]
@@ -2652,7 +2532,7 @@ module Krikri
       # file the crash happened in (Ansible's event source context comes
       # from the offending value's own origin tag): template:'s
       # `#jinja2:` directive TypeError reports against the TEMPLATE file,
-      # with no line/column (round 1500121, apolloclark.packetbeat).
+      # with no line/column (live-verified vs 2.19.11).
       if result["_ansible_action_level"]?.try(&.as_bool?) == true && !result["_ansible_varname_key"]?
         root = ErrorBlock::Node.new("Task failed.", source_context: origin)
         cause = ErrorBlock::Node.new(msg)
@@ -2835,7 +2715,7 @@ module Krikri
         next unless (text = value.as_s?) && (m = text.match(/\A<< error (\d+) - (.*) >>\z/))
         next unless origin = debug_var_warning_origin(task, preferred_origin, loop_item)
         warning = "[WARNING]: Encountered #{m[1]} template error.\nerror #{m[1]} - #{m[2]}\n#{origin}\n\n"
-        STDERR.puts warning if @@warned_texts.add?(warning)
+        claim_dedupe(@@warned_texts, warning) { STDERR.puts warning }
       end
     end
 
@@ -2852,7 +2732,7 @@ module Krikri
                debug_var_warning_origin(task, nil, nil)
       return unless origin
       warning = "[WARNING]: The result of the `var` expression could not be omitted; a placeholder was used instead.\n#{origin}\n\n"
-      STDERR.puts warning if @@warned_texts.add?(warning)
+      claim_dedupe(@@warned_texts, warning) { STDERR.puts warning }
     end
 
     # The Origin block one debug `var:` marker is blamed on: the executor's
@@ -2917,7 +2797,7 @@ module Krikri
           end
           io << "\n"
         end
-        STDERR.puts block if @@warned_texts.add?(block)
+        claim_dedupe(@@warned_texts, block) { STDERR.puts block }
         group_start = group_end + 1
       end
     end
@@ -3042,7 +2922,7 @@ module Krikri
         io << cause_msg << "\n"
         io << value_origin << "\n" if value_origin
       end
-      if @@warned_texts.add?(warning)
+      claim_dedupe(@@warned_texts, warning) do
         STDERR.puts warning.colorize(:light_magenta)
       end
       cause_msg
@@ -3076,7 +2956,7 @@ module Krikri
         io << conversion << "\n"
         io << value_origin << "\n" if value_origin
       end
-      if @@warned_texts.add?(warning)
+      claim_dedupe(@@warned_texts, warning) do
         STDERR.puts warning.colorize(:light_magenta)
       end
     end
@@ -3505,9 +3385,8 @@ module Krikri
     # *text* is the raw value being rendered when the caller knows it: a
     # task's own `name:` and a module's own `name:` param are both
     # "name:" keys near the task's line, and only the rendered text picks
-    # the right one (round 29903261's marauderxtreme.local_system: the
-    # user module's name: read points at the param's own value token
-    # 8:11 in ansible-core, never at the task name's token above it).
+    # the right one (e.g. the user module's name: read points at the
+    # param's own value token, never at the task name's token above it).
     def self.param_value_origin(path : String?, source_line : Int32, key : String, text : String? = nil) : String?
       return nil unless path && source_line > 0 && File.file?(path)
 
@@ -3950,8 +3829,7 @@ module Krikri
         # issue #1021), so a dotted namespace before the key matches too.
         stripped = prefix.strip
         # A QUOTED key's own opening quote is the only thing before it
-        # (`"{{ item }}":` - see #mapping_key_positions; the old
-        # Char-vs-String set test never matched it, issue #1825).
+        # (`"{{ item }}":` - see #mapping_key_positions; issue #1825).
         # A FLOW-mapping argument (`- debug: {var: 1/0}`) puts the key
         # inside the brace, so its prefix ends with `{` (first entry) or a
         # comma separating entries; real still tags the value token there.
@@ -4537,7 +4415,7 @@ module Krikri
         elsif NeedleLookup.task_failed_not_found_prefix?(msg)
           # uri's action still spells the remote_src sentence inside msg
           # (the pre-2.21 shape); adding the help text there would repeat
-          # it, so that spelling keeps its old collapsed chain.
+          # it, so that spelling keeps the collapsed chain.
           root.with_chain(ErrorBlock::DIRECT_CAUSE, true, ErrorBlock::Node.new("Unexpected AnsibleActionFail error.").with_chain(ErrorBlock::DIRECT_CAUSE, true, ErrorBlock::Node.new(msg["Task failed: ".size..])))
         elsif module_name.try(&.ends_with?(".copy")) &&
               {"src and content are mutually exclusive", "src (or content) is required", "dest is required",
@@ -4834,8 +4712,7 @@ module Krikri
         # prints them on a fatal line - flatpak's "Could not match any
         # installed flatpaks" fail_json carries only the last flatpak
         # command's stdout/stderr (issue #2653). The registered copy gets
-        # the same derivation in TaskExecutor#with_command_lines_augmented;
-        # this is the display copy, which had been missing it.
+        # the same derivation in TaskExecutor#with_command_lines_augmented.
         derive_command_lines(cleaned) if top_level && !omit_command_lines
         JSON::Any.new(cleaned)
       when Array
@@ -5208,10 +5085,8 @@ module Krikri
         # A task that failed but was caught by ignore_errors: still
         # increments "ok" (and "changed") above - Ansible's own
         # strategy/__init__.py does the exact same `increment('ok', ...)`
-        # + `increment('ignored', ...)` pair for this case (verified
-        # against its source, not assumed) - but it ALSO increments a
-        # separate "ignored" counter alongside, which this recap had no
-        # key for at all until now.
+        # + `increment('ignored', ...)` pair - and increments the separate
+        # "ignored" counter alongside.
         stats["ignored"] += 1 if failed && ignore_errors
       end
     end
@@ -5223,17 +5098,12 @@ module Krikri
     # each shaped `lead=%-4s` and joined with single spaces - so every
     # counter carries trailing padding, including the last one.
     def self.show_recap(hosts : Array(Host), results : Hash(String, Hash(String, Int32))) : Nil
-      # Sorted by host name, matching ansible-playbook - this used
-      # to print in inventory order, so a recap for db1/web1/web2 came
-      # out web1, web2, db1 and could not be diffed against a real run.
+      # Sorted by host name, matching ansible-playbook.
       hosts.sort_by(&.name).each do |host|
-        # A host can reach the recap with no results at all: krikri-playbook.cr
-        # adds every play's hosts to the recap list *before* deciding
-        # whether the play has any tasks to run, so a playbook whose plays
-        # are all skipped (no tasks, or none matching --tags) used to crash
-        # here with `Missing hash key`. Zeroes are the honest recap for a
-        # host nothing ran on - but such a host is then left out of the printout
-        # (see the all-zero check below), like ansible-playbook.
+        # A host can reach the recap before any task ran on it (a play with
+        # no tasks, or none matching --tags); zeroes are the honest recap,
+        # and the all-zero check below leaves such a host off the printout
+        # like ansible-playbook.
         stats = results[host.name]? || {
           "ok" => 0, "changed" => 0, "unreachable" => 0, "failed" => 0, "skipped" => 0, "rescued" => 0, "ignored" => 0,
         }
@@ -5475,9 +5345,7 @@ module Krikri
         # result, so like the default callback its oneline dump carries
         # only the censored payload - no "changed" key behind it.
         if Krikri.result_failed_flag(result) && result["_ansible_no_log_keyword_failure"]?.try(&.as_h?)
-          censored = JSON.parse({
-            "censored" => "the output has been hidden due to the fact that 'no_log: true' was specified for this result",
-          }.to_json)
+          censored = JSON::Any.new({"censored" => JSON::Any.new(ResultDisplay::NO_LOG_CENSORED_MESSAGE)})
           puts "#{host.name} | FAILED! => #{ResultDisplay.dump_oneline_json(censored)}".colorize(:red)
           return
         end
