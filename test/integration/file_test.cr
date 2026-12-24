@@ -1205,6 +1205,73 @@ describe "file plugin" do
       falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
     end
 
+    # file.py's ensure_absent never calls get_timestamp_for_time, so a
+    # malformed modification_time:/access_time: or *_time_format: never
+    # fails a removal (live-verified vs ansible-core 2.21.6, issue #3418):
+    # the path is removed for real, and --check reports changed with the
+    # path left in place. Every other state fails these before it touches
+    # anything, so this one spec stands for the whole absent handler.
+    describe "with malformed timestamps" do
+      it "removes a file whose modification_time and access_time do not parse" do
+        path = tmp_path("absent-bad-ts.txt")
+        File.write(path, "bye")
+
+        result = PluginSpecHelper.run("file", {
+          "path"              => path,
+          "state"             => "absent",
+          "modification_time" => "banana",
+          "access_time"       => "banana",
+        })
+
+        falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
+        result["changed"].as_bool.must_equal(true)
+        File.exists?(path).must_equal(false)
+      end
+
+      it "removes a directory whose time format cannot be parsed" do
+        path = tmp_path("absent-bad-fmt-dir")
+        Dir.mkdir_p(File.join(path, "nested"))
+
+        result = PluginSpecHelper.run("file", {
+          "path"                     => path,
+          "state"                    => "absent",
+          "modification_time"        => "202001011200.00",
+          "modification_time_format" => "%Q",
+        })
+
+        falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
+        result["changed"].as_bool.must_equal(true)
+        Dir.exists?(path).must_equal(false)
+      end
+
+      it "reports changed in check mode without removing, and without failing" do
+        path = tmp_path("absent-bad-ts-check.txt")
+        File.write(path, "bye")
+
+        result = PluginSpecHelper.run("file", {
+          "path"                => path,
+          "state"               => "absent",
+          "access_time"         => "banana",
+          "_ansible_check_mode" => "true",
+        })
+
+        falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
+        result["changed"].as_bool.must_equal(true)
+        File.exists?(path).must_equal(true)
+      end
+
+      it "stays changed: false for a missing path with malformed timestamps" do
+        result = PluginSpecHelper.run("file", {
+          "path"              => tmp_path("absent-bad-ts-missing"),
+          "state"             => "absent",
+          "modification_time" => "banana",
+        })
+
+        falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
+        result["changed"].as_bool.must_equal(false)
+      end
+    end
+
     # Ansible's additional_parameter_handling and ensure_absent both call
     # get_state(), which treats EACCES as absent-with-warning, so a
     # state=absent task whose path sits behind an unreadable ancestor is
