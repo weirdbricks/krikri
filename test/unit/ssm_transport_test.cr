@@ -295,12 +295,10 @@ describe Krikri::SsmTransport do
       File.open(source_path, "wb") do |file|
         3.times { file.write(Random::Secure.random_bytes(1_048_576)) }
       end
-      # The target's probe reports xz first, but the pinned xz shard
-      # truncates multi-megabyte streams (its close can stop before the
-      # footer, and the target's `xz -dc` then exits 1), so the uploader
-      # must pick gzip. Reading the whole stream back proves the footer
-      # and every block are there.
-      capabilities = Krikri::SsmTransport::TransferCapabilities.new("xz", true)
+      # xz is never picked locally (#3384): a target offering only xz still
+      # falls back through gzip/raw. Reading the whole stream back proves
+      # the footer and every block are there.
+      capabilities = Krikri::SsmTransport::TransferCapabilities.new(true)
 
       source = Krikri::SsmTransport.compress_for_upload(source_path, capabilities)
       begin
@@ -325,7 +323,7 @@ describe Krikri::SsmTransport do
       File.write(source_path, "hello")
 
       source = Krikri::SsmTransport.compress_for_upload(
-        source_path, Krikri::SsmTransport::TransferCapabilities.new("raw", false))
+        source_path, Krikri::SsmTransport::TransferCapabilities.new(false))
 
       source.decoder.must_equal("raw")
       source.path.must_equal(source_path)
@@ -400,17 +398,17 @@ describe "Krikri::SsmTransport frames, batching and compression" do
 
   it "parses the probe with and without zstd" do
     ok = ->(out : String) { {exit_code: 0, stdout: out, stderr: ""} }
+    caps = Krikri::SsmTransport.parse_capabilities(ok.call("gzip zstd\n"))
+    {caps.gzip, caps.zstd}.must_equal({true, true})
+    caps = Krikri::SsmTransport.parse_capabilities(ok.call("gzip no\n"))
+    {caps.gzip, caps.zstd}.must_equal({true, false})
+    caps = Krikri::SsmTransport.parse_capabilities(ok.call("no zstd\n"))
+    {caps.gzip, caps.zstd}.must_equal({false, true})
+    # a legacy three-field "<decoder> <gzip|no> <zstd|no>" answer stays valid
     caps = Krikri::SsmTransport.parse_capabilities(ok.call("xz gzip zstd\n"))
-    {caps.decoder, caps.gzip, caps.zstd}.must_equal({"xz", true, true})
-    caps = Krikri::SsmTransport.parse_capabilities(ok.call("gzip gzip no\n"))
-    {caps.decoder, caps.gzip, caps.zstd}.must_equal({"gzip", true, false})
-    # an older two-field probe answer stays valid
-    caps = Krikri::SsmTransport.parse_capabilities(ok.call("gzip gzip\n"))
-    {caps.decoder, caps.gzip, caps.zstd}.must_equal({"gzip", true, false})
-    caps = Krikri::SsmTransport.parse_capabilities(ok.call("raw no zstd\n"))
-    {caps.decoder, caps.gzip, caps.zstd}.must_equal({"raw", false, true})
+    {caps.gzip, caps.zstd}.must_equal({true, true})
     caps = Krikri::SsmTransport.parse_capabilities({exit_code: 1, stdout: "", stderr: ""})
-    {caps.decoder, caps.gzip, caps.zstd}.must_equal({"raw", false, false})
+    {caps.gzip, caps.zstd}.must_equal({false, false})
     assert Krikri::SsmTransport::PROBE_COMMAND.includes?("command -v zstd")
   end
 
@@ -421,7 +419,7 @@ describe "Krikri::SsmTransport frames, batching and compression" do
     [true, false].each do |target_zstd|
       [true, false].each do |target_gzip|
         [local_zstd, nil].each do |local|
-          caps = Krikri::SsmTransport::TransferCapabilities.new("raw", target_gzip, target_zstd)
+          caps = Krikri::SsmTransport::TransferCapabilities.new(target_gzip, target_zstd)
           source = Krikri::SsmTransport.compress_for_upload(source_path, caps, local)
           begin
             expected = if target_zstd && local
@@ -443,7 +441,7 @@ describe "Krikri::SsmTransport frames, batching and compression" do
   it "round-trips a zstd upload and falls back to gzip when local zstd fails" do
     source_path = PluginSpecHelper.tmp_path("ssm-upload-zstd.bin")
     File.write(source_path, "payload " * 20000)
-    caps = Krikri::SsmTransport::TransferCapabilities.new("gzip", true, true)
+    caps = Krikri::SsmTransport::TransferCapabilities.new(true, true)
     if local_zstd = Process.find_executable("zstd")
       source = Krikri::SsmTransport.compress_for_upload(source_path, caps, local_zstd)
       begin
@@ -487,7 +485,7 @@ describe "Krikri::SsmTransport frames, batching and compression" do
   end
 
   it "selects the download mode" do
-    caps = ->(gzip : Bool, zstd : Bool) { Krikri::SsmTransport::TransferCapabilities.new("raw", gzip, zstd) }
+    caps = ->(gzip : Bool, zstd : Bool) { Krikri::SsmTransport::TransferCapabilities.new(gzip, zstd) }
     mode = ->(explicit : Bool, c : Krikri::SsmTransport::TransferCapabilities, local : String?) {
       Krikri::SsmTransport.download_mode(explicit, c, local)
     }
