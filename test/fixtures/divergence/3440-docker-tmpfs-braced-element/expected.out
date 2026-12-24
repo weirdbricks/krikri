@@ -1,0 +1,17 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [a tmpfs mount whose options element is a broken dict literal] ************
+[ERROR]: Task failed: Module failed: Elements value for option 'tmpfs_options' found in 'mounts' is of type str and we were unable to convert to dict: unable to evaluate string as dictionary
+Origin: <WORK>/playbook.yml:6:7
+
+4   gather_facts: false
+5   tasks:
+6     - name: a tmpfs mount whose options element is a broken dict literal
+        ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Elements value for option 'tmpfs_options' found in 'mounts' is of type str and we were unable to convert to dict: unable to evaluate string as dictionary"}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=0    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+
