@@ -9,12 +9,9 @@ require "./plugin_helpers/bool_conversion"
 require "./plugin_helpers/internal_params"
 require "./python_literal"
 # The systemd unused-params warning below goes through
-# Krikri::ResultDisplay.emit_action_warning; without this require the
-# reference only resolves in compiles that pull result_display in through
-# some other path (the main binary, most suite shards), while a shard (or
-# single-file compile) whose file slice never requires it dies on
-# "undefined constant" - and which shard that is shifts with the measured
-# test timings that drive the shard assignment (issue #891's driver run).
+# Krikri::ResultDisplay.emit_action_warning, so require result_display
+# here: without it the reference only resolves in compiles that pull it
+# in through some other path (issue #891).
 require "./task_executor/result_display"
 
 # Data-driven module argument validation, matching ansible-core's
@@ -33,15 +30,13 @@ require "./task_executor/result_display"
 # Check order mirrors ansible-core's ArgumentSpecValidator.validate() +
 # AnsibleModule.__init__ error selection: only the FIRST error in that
 # order is ever surfaced (errors[0]):
-#   mutually_exclusive -> required -> types -> choices -> required_together
-#   -> required_one_of -> required_if -> required_by -> sub-specs
-#   -> unsupported params
+#   sub-spec iterability -> no_log walk -> mutually_exclusive -> required
+#   -> types -> choices -> required_together -> required_one_of
+#   -> required_if -> required_by -> sub-specs -> unsupported params
 # (unsupported-params is collected during the walk but appended to the
 # error list LAST, so a missing-required error beats a typo'd parameter -
-# live-verified: docker_container with a typo and no name reports
-# "missing required arguments: name", not the typo. Sub-spec validation
-# (_validate_sub_spec) also runs before unsupported-params: docker_image's
-# `build: {}` reports "missing required arguments: path found in build").
+# issue #3328 file-header note; docker_container with a typo and no name
+# reports "missing required arguments: name", not the typo).
 module Krikri
   module ArgspecValidator
     extend self
@@ -73,6 +68,7 @@ module Krikri
     # convert_bool.py's boolean literals and BOOLEANS repr - owned by
     # PluginHelpers::BoolConversion, the same owner every module-side
     # plugin routes its bool wording through.
+    # Re-exported for the argspec unit tests' boolean-wording assertions.
     BOOLEANS_REPR = PluginHelpers::BoolConversion::BOOLEANS_REPR
     REAL_TRUE     = PluginHelpers::BoolConversion::TRUE_STRINGS
     REAL_FALSE    = PluginHelpers::BoolConversion::FALSE_STRINGS
@@ -123,16 +119,12 @@ module Krikri
 
     # The spec table, parsed one module at a time on first use: every
     # krikri-playbook process that runs a task consults it, and decoding
-    # all ~200KB of it (twice, with the declaration-order pass) was most of
+    # all ~243KB of it (twice, with the declaration-order pass) was most of
     # a short run's startup in a debug build. Only the modules a run
     # actually touches are ever JSON-parsed.
     private struct LazyTable
       def []?(module_name : String) : JSON::Any?
         ArgspecValidator.entry(module_name)
-      end
-
-      def [](module_name : String) : JSON::Any
-        self[module_name]? || raise KeyError.new("Missing argspec entry: #{module_name}")
       end
     end
 
@@ -463,19 +455,11 @@ module Krikri
       # a dest that is not a directory here defers to the plugin's own failure.
       return SpecOutcome.new(nil, false) if defers_to_unarchive_action?(module_name, params)
 
-      # The backend spec is resolved from these params, so `use:` must
-      # still be here: package's action plugin consumes it itself (it names
-      # the backend module to delegate to, defaulting to the ansible_pkg_mgr
-      # fact) and deletes it from the args it forwards (package.py:89-91),
-      # so only the END of this method may drop it - `use` is not in
-      # apt/dnf/yum's argument_spec and a `package: {use: auto}` task must
-      # not fail the backend's Unsupported-parameters check (live-verified
-      # vs 2.19.11: brucellino.docker's `package: {use: auto}` tasks run
-      # through apt fine). Resolving after the drop made every explicit
-      # `use:` validate against the host fact instead - issue #1642's
-      # `package: {use: dnf, install_recommends: false}` passed on a
-      # Debian controller because the fallback probe found apt-get. The
-      # use: backend-name check above already ran on the unstripped params.
+      # `use:` must still be here when the backend spec is resolved
+      # (package's action plugin consumes and deletes it from the args
+      # it forwards), so only the END of this method may drop it -
+      # dropping earlier resolved every explicit `use:` against the host
+      # fact instead (issue #1642).
       print_name, entry, spec_owner = resolve_entry(action_name, module_name, entry, params, vars_context)
       return SpecOutcome.new(nil, false) unless entry
 
@@ -695,6 +679,9 @@ module Krikri
       vars_context : Hash(String, JSON::Any),
       user_supplied_keys : Set(String)? = nil,
     ) : ActionOutcome
+      # Only the assemble branch still rides here; the template/package/
+      # unarchive/uri option failures moved to `action_plugin_option_failures`,
+      # which the caller runs once right after this preflight.
       if module_name == "ansible.builtin.assemble" && assemble_action_local_path?(params)
         return ActionOutcome.new(nil, true) unless (src = params["src"]?) && Dir.exists?(src)
         if copy_entry = table["ansible.builtin.copy"]?
@@ -703,11 +690,6 @@ module Krikri
             copy_entry, non_string_natives, non_string_lists, vars_context, nil, user_supplied_keys), true)
         end
       end
-
-      if failure = action_plugin_option_failures(module_name, params, non_string_natives, non_string_lists)
-        return ActionOutcome.new(failure)
-      end
-
       ActionOutcome.new(nil)
     end
 
@@ -999,22 +981,12 @@ module Krikri
       end
       dest = params["dest"]?
       return false if dest.nil?
-      # A controller-side stand-in for real's `_execute_remote_stat(dest)`
-      # (unarchive's action plugin stats the TARGET, then fails the task
-      # before the module ever validates its arguments - so "dest is not
-      # a dir here" must skip the spec check rather than precede it). The
-      # probe must NEVER RAISE: Crystal's Dir.exists? reports an
-      # unreadable controller path (a dest like /root/... read by a
-      # non-root controller user, or any EACCES up the path) as an
-      # exception instead of `false`, and an exception here escaped as a
-      # controller-side crash - the whole included task file died with
-      # "Failed to load included tasks: Unable to get file info:
-      # '/root/awscli': Permission denied" instead of the unarchive task
-      # running on the target, where root CAN see that dir (found via
-      # geometrylabs.polkadot_library's own "unarchive awscli" task, round
-      # 1500139). An unreadable dest defers just like an absent one: the
-      # target-side check (plugins/unarchive.cr's "dest '...' must be an
-      # existing dir") is the real decider either way.
+      # Controller-side stand-in for real's target-side `stat(dest)`:
+      # "dest is not a dir here" skips the spec check. The probe must
+      # NEVER RAISE - Dir.exists? raises File::Error on an unreadable
+      # controller path instead of returning false - so an unreadable
+      # dest defers like an absent one and the target-side check in
+      # plugins/unarchive.cr decides (issue #3328).
       exists = begin
         Dir.exists?(dest)
       rescue File::Error
@@ -1056,7 +1028,7 @@ module Krikri
       user_supplied_keys : Set(String)? = nil,
     ) : Failure?
       if supported = entry["supported"]?.try(&.as_a?)
-        return virtual_supported_failure(action_name, print_name, entry, params, supported, user_supplied_keys)
+        return virtual_supported_failure(print_name, entry, params, supported, user_supplied_keys)
       end
       if entry["unsupported_kind"]?.try(&.as_s?) == "invalid_options"
         valid = entry["valid"]?.try(&.as_a?.try(&.map(&.as_s))) || [] of String
@@ -1171,7 +1143,7 @@ module Krikri
 
     # The JSON array a comma-joined list wire really is, when at least one
     # of its members carried the parser's non-string-scalar member marker;
-    # the value unchanged otherwise. See the debug branch in #validate.
+    # the value unchanged otherwise. See the debug branch in #prepare_module_params.
     private def marked_list_as_json(value : String) : String
       return value unless value.includes?(Krikri::NON_STRING_MEMBER_PREFIX)
       members = [] of JSON::Any
@@ -1544,14 +1516,11 @@ module Krikri
     end
 
     # Resolves fact-delegated specs (service -> systemd, package -> apt)
-    # and computes the module name Ansible would print for this invocation.
-    # Returns {print_name, effective_entry} - effective_entry nil means
-    # the spec target cannot be determined (no host fact), so validation
-    # is skipped rather than guessed.
-    # Computes the module name Ansible would print for this invocation, the
-    # effective entry, and the FQCN whose declaration-ordered options the
+    # and computes the module name Ansible would print for this invocation,
+    # the effective entry, and the FQCN whose declaration-ordered options the
     # spec checks walk (a fact-delegated target owns the order, not the
-    # action spelling).
+    # action spelling). A nil effective entry means the spec target cannot
+    # be determined (no host fact), so validation is skipped, not guessed.
     private def resolve_entry(action_name : String, module_name : String, entry : JSON::Any, params : Hash(String, String), vars_context : Hash(String, JSON::Any)) : {String, JSON::Any?, String}
       if delegated = resolve_fact_delegate(action_name, module_name, entry, params, vars_context)
         return delegated
@@ -1660,15 +1629,10 @@ module Krikri
     end
 
     # A fact-delegate swap (service -> systemd) replaces the delegating
-    # entry with the backend's own spec, which lacks the delegating
-    # entry's `consumed_by_action` list - Ansible's action plugin strips
-    # those params from the args it forwards (service.py deletes `use`
-    # before running the manager module), so the backend spec must still
-    # see them consumed or a `service: {use: systemd, ...}` task fails
-    # the backend's Unsupported-parameters check (round 2100129,
-    # haxorof.docker_ce's `service: {use: ..., name: docker, enabled:
-    # true}`). Shallow-copies the target entry; the table is cached and
-    # shared.
+    # entry with the backend's spec, which lacks the delegating entry's
+    # `consumed_by_action` list: Ansible's action plugin strips those
+    # params before forwarding, so the backend spec must still see them
+    # consumed. Shallow-copies; the table is cached and shared.
     private def merge_consumed_keys(original : JSON::Any, target : JSON::Any) : JSON::Any
       original_consumed = consumed_keys(original)
       return target if original_consumed.empty?
@@ -1696,12 +1660,9 @@ module Krikri
     # pattern, runlevel, sleep, arguments, args (service.py) - warning
     # `Ignoring "X" as it is not used in "systemd"` per distinct param.
     # Those params are in the generic service module's own spec but not
-    # systemd's, so a `service: {pattern: ...}` task on a systemd host
-    # must not fail systemd's Unsupported-parameters check (round
-    # 2100313, stackhpc.ntp's `service: {pattern: ..., state: ...}`).
-    # An explicit `use:` names the manager regardless of the gathered
-    # fact (the plugin reads `use` before the fact); without it the
-    # fact-delegate's target does.
+    # systemd's, so they must not fail systemd's Unsupported-parameters
+    # check. An explicit `use:` names the manager regardless of the
+    # gathered fact; without it the fact-delegate's target does.
     private def strip_service_unused_params(module_name : String, spec_owner : String, params : Hash(String, String)) : Hash(String, String)
       return params unless module_name.split(".").last == "service"
       effective = params["use"]?.try(&.downcase) || spec_owner.split(".").last
@@ -1719,7 +1680,7 @@ module Krikri
     # systemd, any other manager runs the service module ITSELF against
     # its own spec. package: the host's package manager (apt on Debian).
     # An unknown fact stays empty, which no map entry resolves.
-    private def delegating_fact(fact : String, vars_context : Hash(String, JSON::Any)) : String # ameba:disable Metrics/CyclomaticComplexity
+    private def delegating_fact(fact : String, vars_context : Hash(String, JSON::Any)) : String
       if fact == "ansible_service_mgr"
         if facts = vars_context["ansible_facts"]?.try(&.as_h?)
           if facts.has_key?("service_mgr")
@@ -1738,15 +1699,11 @@ module Krikri
       end
       fact_value = vars_context[fact]?.try(&.as_s?) || ""
       return fact_value unless fact_value.empty?
-      case fact
-      when "ansible_service_mgr"
-        host_service_mgr_fact
-      when "ansible_pkg_mgr"
-        detected = PluginHelpers::PkgMgrFact.detect_host
-        detected == "unknown" ? "" : detected
-      else
-        ""
-      end
+      # The service_mgr arm above already returned, so only the
+      # pkg_mgr host probe reaches here.
+      return "" unless fact == "ansible_pkg_mgr"
+      detected = PluginHelpers::PkgMgrFact.detect_host
+      detected == "unknown" ? "" : detected
     end
 
     private def host_service_mgr_fact : String
@@ -1887,8 +1844,10 @@ module Krikri
       "argument '#{name}' is of type #{kind} and we were unable to convert to str_or_list_of_str: #{tail}"
     end
 
-    # The Python class name parameters.py's wrapper reports for a wire
-    # value's decoded native type, in the messages that embed one.
+    # The Python class name parameters.py's wrapper reports for a decoded
+    # native value, in messages that embed one. Near-duplicate of
+    # python_class_name below (it also answers Int32 and Hash); kept
+    # separate pending the consolidation audit in issue #3328's sub-issue.
     private def python_kind_name(native : JSON::Any?) : String
       case native.try(&.raw)
       when Int64, Int32 then "int"
@@ -2170,6 +2129,11 @@ module Krikri
       end
     end
 
+    # Python class name of a decoded/wire value. The `else` arm answers
+    # "str" for Hash values too: callers only reach this for a value's
+    # *scalar* class (containers are handled before the call, or named
+    # by the container branch), so a Hash here is the plain-string
+    # fallback, never a dict report - see issue #3328 sub-issue audit.
     private def python_class_name(value : JSON::Any) : String
       case raw = value.raw
       when Nil              then "NoneType"
@@ -2202,7 +2166,7 @@ module Krikri
       end
 
       json = (JSON.parse(raw) rescue nil)
-      kind = value_kind(raw, json, native) # Observed behavior: str | :int | :bool | :list | :dict
+      kind = value_kind(raw, json, native) # one of :str | :int | :bool | :list | :dict
       # A native YAML int/float that arrived demoted to text ("5", "1.5")
       # still carries its Python type on the module wire: value_kind reads
       # the text as str, which made a dict-typed option report
@@ -2305,7 +2269,7 @@ module Krikri
       if kind == :list || kind == :dict
         return conversion.error(name, kind.to_s, "<class '#{kind}'> cannot be converted to a bool")
       end
-      # Observed behavior: bool - already a boolean, nothing to convert.
+      # bool kind: already a boolean, nothing to convert.
       nil
     end
 
@@ -2665,20 +2629,9 @@ module Krikri
       Krikri.bigint_digits(raw) || raw
     end
 
-    private def python_word(wanted : String) : String
-      case wanted
-      when "jsonarg" then "a json string"
-      when "str"     then "str"
-      else                "a #{wanted}"
-      end
-    end
-
+    # Article for the type name in "...cannot be converted to a <wanted>".
     private def a_word(wanted : String) : String
-      case wanted
-      when "int", "bool", "float", "dict", "list", "str" then "a #{wanted}"
-      when "jsonarg"                                     then "a json string"
-      else                                                    "a #{wanted}"
-      end
+      wanted == "jsonarg" ? "a json string" : "a #{wanted}"
     end
 
     # decimal.Decimal-compatible integer shape: the value must equal its
@@ -2989,21 +2942,21 @@ module Krikri
     # Action-only directives with a fixed supported set (debug/pause/
     # script): same message shape, but the list is the hand-probed one.
     private def virtual_supported_failure(
-      action_name : String,
       print_name : String,
       entry : JSON::Any,
       params : Hash(String, String),
       supported : Array(JSON::Any),
       user_supplied_keys : Set(String)? = nil,
     ) : Failure?
+      supported_names = supported.map(&.as_s)
       unsupported = params.keys.reject do |key|
         (PluginHelpers::InternalParams.ansible_namespace?(key) && !(user_supplied_keys && user_supplied_keys.includes?(key))) || PluginHelpers::InternalParams.engine_key?(key) ||
-          supported.map(&.as_s).includes?(key)
+          supported_names.includes?(key)
       end.sort!
       return nil if unsupported.empty?
       Failure.new(
         "Unsupported parameters for (#{print_name}) module: #{unsupported.join(", ")}. " \
-        "Supported parameters include: #{supported.map(&.as_s).join(", ")}.",
+        "Supported parameters include: #{supported_names.join(", ")}.",
         action_level: entry["action_level"]?.try(&.as_bool?) || false,
         omit_changed: entry["result_keys"]?.try(&.as_a?) == ["msg"],
       )
