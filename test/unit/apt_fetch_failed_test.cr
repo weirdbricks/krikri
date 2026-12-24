@@ -321,3 +321,57 @@ private def with_path_prefixed(shim_dir : String, &) : Nil
     end
   end
 end
+
+# apt_repository's lists-lock permission-denied result (issue #3512).
+LISTS_LOCK_DENIED_FETCH_RESULT = {
+  exit_code: 100,
+  stdout:    "",
+  stderr:    "E: Could not open lock file /var/lib/apt/lists/lock - open (13: Permission denied)\nE: Unable to lock directory /var/lib/apt/lists/\n",
+}
+
+# Issue #3513: stdout and stderr are two streams, so the detectors must see
+# them joined on a line break - a marker split across the boundary must not
+# read as one line - and a line that starts right after an unterminated
+# stdout line is still a line of its own. The lists-lock permission-denied
+# result is what apt_repository's update loop sees: it is not a fetch
+# failure and carries no fetch reason (issue #3512).
+describe "apt fetch detectors across the stdout/stderr boundary (issues #3512, #3513)" do
+  describe "boundary joins" do
+    it "does not read a W: Failed to fetch marker split across the streams as one marker" do
+      split = {exit_code: 0, stdout: "Get:1 http://x jammy InRelease\nW: Failed to fet", stderr: "ch http://x/InRelease  Could not resolve\n"}
+      FetchFailedHostClass.new.apt_fetch_failed?(split).must_equal(false)
+    end
+
+    it "does not read an Err: marker split across the streams as one marker" do
+      split = {exit_code: 0, stdout: "Get:1 http://x jammy InRelease\nErr", stderr: ":1 http://x jammy InRelease\n"}
+      FetchFailedHostClass.new.apt_fetch_failed?(split).must_equal(false)
+    end
+
+    it "still reads a whole marker in stderr after an unterminated stdout line" do
+      joined = {exit_code: 0, stdout: "Reading package lists...", stderr: "W: Failed to fetch http://x/InRelease  Could not resolve\n"}
+      FetchFailedHostClass.new.apt_fetch_failed?(joined).must_equal(true)
+    end
+
+    it "treats an E: line in stderr as a line start after an unterminated stdout line" do
+      joined = {exit_code: 100, stdout: "Reading package lists...", stderr: "E: The repository 'http://bad jammy Release' does not have a Release file.\n"}
+      FetchFailedHostClass.new.apt_fetch_signature_failure?(joined).must_equal(true)
+      FetchFailedHostClass.new.apt_fetch_failure_reason(joined).must_equal("E:The repository 'http://bad jammy Release' does not have a Release file.")
+    end
+
+    it "does not join an E: marker split across the streams" do
+      split = {exit_code: 100, stdout: "Reading package lists...\nE", stderr: ": The repository 'http://bad' does not have a Release file.\n"}
+      FetchFailedHostClass.new.apt_fetch_signature_failure?(split).must_equal(false)
+      FetchFailedHostClass.new.apt_fetch_failure_reason(split).must_equal("")
+    end
+  end
+
+  describe "lists-lock permission denied (apt_repository's view)" do
+    it "is not a fetch failure" do
+      FetchFailedHostClass.new.apt_fetch_failed?(LISTS_LOCK_DENIED_FETCH_RESULT).must_equal(false)
+    end
+
+    it "carries no fetch failure reason" do
+      FetchFailedHostClass.new.apt_fetch_failure_reason(LISTS_LOCK_DENIED_FETCH_RESULT).must_equal("")
+    end
+  end
+end
