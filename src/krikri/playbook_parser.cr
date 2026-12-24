@@ -601,6 +601,11 @@ module Krikri
     # the role-tester runs) and its template tasks printed no diff
     # block where ansible prints one.
     property diff_mode_expr : String?
+    # Parent-chain fallback when this task's own templated diff: resolves
+    # to omit (real resets the attribute to its inherited value/default,
+    # the same set_to_context path check_mode takes - issue #3292).
+    property inherited_diff_mode : Bool? = nil
+    property inherited_diff_mode_expr : String? = nil
     # Raw text of a task-level `check_mode:`/`diff:` literal that ansible's
     # boolean() post-validation refuses (issue #735: `diff: banana`,
     # `diff: 2`). Real fails the TASK with "Error processing keyword
@@ -1665,6 +1670,13 @@ module Krikri
     # shape as Task#check_mode_expr).
     property? check_mode : Bool?
     property check_mode_expr : String?
+    # `diff:` at play scope - ansible's Base declares diff as an inherited
+    # FieldAttribute alongside check_mode, so a play-level diff: true seeds
+    # every task that writes none of its own (live-verified vs 2.21.6,
+    # issue #3292). diff_mode_expr carries a templated play-level value for
+    # runtime resolution, same as check_mode_expr.
+    property? diff_mode : Bool?
+    property diff_mode_expr : String?
     # `serial:` - raw batch tokens, each either a count ("2") or a
     # percentage ("50%"). Empty means the play runs against every host at
     # once, which is what this engine always did.
@@ -4727,6 +4739,8 @@ module Krikri
       play.keyword_failure = PlayKeywords.failure(yaml.as_h, source_map, index.to_s)
       play.check_mode = parse_optional_bool_or_template(yaml["check_mode"]?)
       play.check_mode_expr = template_expression(yaml["check_mode"]?)
+      play.diff_mode = parse_optional_bool_or_template(yaml["diff"]?)
+      play.diff_mode_expr = template_expression(yaml["diff"]?)
 
       play.order = yaml["order"]?.try { |value| safe_yaml_to_string(value).strip }
       play.remote_user = yaml["remote_user"]?.try { |entry| safe_yaml_to_string(entry).strip }
@@ -7883,8 +7897,16 @@ module Krikri
         task.check_mode = own_check_mode
         task.check_mode_expr = own_check_mode_expr
       end
-      task.diff_mode = parse_optional_bool_or_template(task_hash["diff"]?)
-      task.diff_mode_expr = template_expression(task_hash["diff"]?)
+      if (own_diff_mode = parse_optional_bool_or_template(task_hash["diff"]?)).nil? &&
+         (own_diff_mode_expr = template_expression(task_hash["diff"]?)).nil?
+        task.diff_mode = play.diff_mode?
+        task.diff_mode_expr = play.diff_mode_expr
+      else
+        task.inherited_diff_mode = play.diff_mode?
+        task.inherited_diff_mode_expr = play.diff_mode_expr
+        task.diff_mode = own_diff_mode
+        task.diff_mode_expr = own_diff_mode_expr
+      end
       task.check_mode_invalid = invalid_bool_keyword_text(task_hash["check_mode"]?)
       task.diff_mode_invalid = invalid_bool_keyword_text(task_hash["diff"]?)
       apply_become_keywords(task, task_hash, play)
@@ -9283,8 +9305,16 @@ module Krikri
           task.check_mode = own_check_mode
           task.check_mode_expr = own_check_mode_expr
         end
-        task.diff_mode = parse_optional_bool_or_template(task_hash["diff"]?)
-        task.diff_mode_expr = template_expression(task_hash["diff"]?)
+        if (own_diff_mode = parse_optional_bool_or_template(task_hash["diff"]?)).nil? &&
+           (own_diff_mode_expr = template_expression(task_hash["diff"]?)).nil?
+          task.diff_mode = play.try(&.diff_mode?)
+          task.diff_mode_expr = play.try(&.diff_mode_expr)
+        else
+          task.inherited_diff_mode = play.try(&.diff_mode?)
+          task.inherited_diff_mode_expr = play.try(&.diff_mode_expr)
+          task.diff_mode = own_diff_mode
+          task.diff_mode_expr = own_diff_mode_expr
+        end
         task.check_mode_invalid = invalid_bool_keyword_text(task_hash["check_mode"]?)
         task.diff_mode_invalid = invalid_bool_keyword_text(task_hash["diff"]?)
         task.run_once = parse_become_value(task_hash["run_once"]?) || false
@@ -11452,6 +11482,21 @@ module Krikri
       play.check_mode = parse_optional_bool_or_template(task_hash["check_mode"]?)
       play.check_mode_expr = template_expression(task_hash["check_mode"]?)
 
+      # Same ambient-inheritance pattern for the block's own `diff:`
+      # (task > block > play, ansible's inherited FieldAttribute chain).
+      # A block that does not write diff: leaves the play's ambient value
+      # underneath so its children still inherit it.
+      saved_diff_mode = play.diff_mode?
+      saved_diff_mode_expr = play.diff_mode_expr
+      if task_hash.has_key?("diff")
+        block_diff_mode = parse_optional_bool_or_template(task_hash["diff"]?)
+        block_diff_mode_expr = template_expression(task_hash["diff"]?)
+        unless block_diff_mode.nil? && block_diff_mode_expr.nil?
+          play.diff_mode = block_diff_mode
+          play.diff_mode_expr = block_diff_mode_expr
+        end
+      end
+
       # Same ambient-inheritance pattern for the block's own
       # `ignore_unreachable:` (task > block > play, ansible's inherited
       # FieldAttribute chain). A block that does not write one leaves the
@@ -11552,6 +11597,8 @@ module Krikri
         play.inherited_become_origins = saved_become_origins
         play.check_mode = saved_check_mode
         play.check_mode_expr = saved_check_mode_expr
+        play.diff_mode = saved_diff_mode
+        play.diff_mode_expr = saved_diff_mode_expr
         play.ignore_unreachable = saved_ignore_unreachable
         play.task_timeout = saved_task_timeout
         play.task_timeout_expr = saved_task_timeout_expr

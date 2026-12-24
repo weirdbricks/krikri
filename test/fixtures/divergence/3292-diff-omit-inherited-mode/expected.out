@@ -1,0 +1,37 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [Play-level diff inherited across an omitted task keyword] ****************
+--- before
++++ after: <WORK>/play-diff.txt
+@@ -0,0 +1 @@
++from play
+
+changed: [localhost]
+
+PLAY [localhost] ***************************************************************
+
+TASK [Copy under block diff with task omit] ************************************
+--- before
++++ after: <WORK>/block-diff.txt
+@@ -0,0 +1 @@
++from block
+
+changed: [localhost]
+
+PLAY [localhost] ***************************************************************
+
+TASK [Play-level check_mode inherited across an omitted task keyword] **********
+changed: [localhost]
+
+TASK [Stat the check-mode destination] *****************************************
+ok: [localhost]
+
+TASK [Report whether the check-mode file exists] *******************************
+ok: [localhost] => {
+    "msg": "exists=False"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=5    changed=3    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+
