@@ -3729,7 +3729,9 @@ module Krikri
       # Same notify post-validation render as execute_task_once: the
       # batched member's own execution raises the deprecation whether or
       # not it ends up notifying (see #render_notify_post_validate).
-      render_notify_post_validate(task, host, vars_context, substitutor)
+      if notify_failure = notify_post_validate_failure(task, host, vars_context, substitutor)
+        return notify_failure
+      end
 
       emit_directive_module_deprecation(task)
 
@@ -4610,7 +4612,9 @@ module Krikri
       # conditional and before the module runs (see
       # #render_notify_post_validate), so its fact deprecation is raised
       # even when the result ends up unchanged or failed.
-      render_notify_post_validate(task, host, vars_context, substitutor, cache: loop_item.nil? && loop_index.nil?)
+      if notify_failure = notify_post_validate_failure(task, host, vars_context, substitutor, cache: loop_item.nil? && loop_index.nil?)
+        return notify_failure
+      end
 
       emit_directive_module_deprecation(task)
 
