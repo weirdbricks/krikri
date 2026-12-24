@@ -179,6 +179,40 @@ describe "Krikri::VariableSubstitutor::JinjaRenderer engine lookup('url', ...)" 
     renderer.render(%({{ lookup('url', '#{URL_LOOKUP_BASE}/raw.txt') }})).must_equal("line one,line two,line three")
   end
 
+  it "fails the lookup on a 404 with real's wording instead of returning nil (issue #3399)" do
+    # fetch_url_lines' whole-body rescue swallowed the HTTP-error
+    # raise, so the engine arm answered nil where ansible-core fails
+    # the task ("Received HTTP error for <url>: HTTP Error 404: ...",
+    # live-verified against 2.21.6 passing through the same wording
+    # the hand-rolled arm raises).
+    renderer = Krikri::VariableSubstitutor::JinjaRenderer.new({} of String => JSON::Any)
+    assert_raises_message(Exception, "Received HTTP error for #{URL_LOOKUP_BASE}/missing.txt") do
+      renderer.evaluate_value!(%(lookup('url', '#{URL_LOOKUP_BASE}/missing.txt')))
+    end
+  end
+
+  it "fails the lookup on a connection failure with urllib's wording (issue #3399)" do
+    # A port with nothing listening: real fails with
+    # "Failed lookup url for <url>: <urlopen error [Errno 111] Connection refused>"
+    # (live-verified against 2.21.6), this arm used to answer nil.
+    renderer = Krikri::VariableSubstitutor::JinjaRenderer.new({} of String => JSON::Any)
+    assert_raises_message(Exception, /Failed lookup url for http:\/\/127\.0\.0\.1:\d+\/x\.txt: <urlopen error \[Errno 111\] Connection refused>/) do
+      renderer.evaluate_value!("lookup('url', 'http://127.0.0.1:1/x.txt')")
+    end
+  end
+
+  it "fails the lookup on a missing file:// target with the chained error (issue #3399)" do
+    # The file: branch already raised this LookupError before the
+    # bare rescue swallowed it; real's wording carries urllib's
+    # ENOENT after the "Failed lookup url for" prefix.
+    renderer = Krikri::VariableSubstitutor::JinjaRenderer.new({} of String => JSON::Any)
+    ex = assert_raises(Exception) do
+      renderer.evaluate_value!("lookup('url', 'file:///nonexistent/krikri-3399-missing.txt')")
+    end
+    ex.message.to_s.must_include("Failed lookup url for file:///nonexistent/krikri-3399-missing.txt:")
+    ex.message.to_s.must_include("No such file or directory")
+  end
+
   it "wraps the raw body as a one-element list with query(..., split_lines=False, wantlist=True)" do
     renderer = Krikri::VariableSubstitutor::JinjaRenderer.new({} of String => JSON::Any)
     renderer.evaluate_value!(%(query('url', '#{URL_LOOKUP_BASE}/raw.txt', split_lines=False, wantlist=True))).not_nil!.as_a.map(&.as_s).must_equal([URL_LOOKUP_RAW_BODY]) # ameba:disable Lint/NotNil

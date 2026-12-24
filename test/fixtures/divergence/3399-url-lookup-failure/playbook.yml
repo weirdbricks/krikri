@@ -1,0 +1,6 @@
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: file-url lookup of a missing file
+      ansible.builtin.debug:
+        msg: "{{ lookup('url', 'file:///nonexistent/krikri-3399-missing.txt') }}"
