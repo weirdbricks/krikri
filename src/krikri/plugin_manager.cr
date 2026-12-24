@@ -402,37 +402,14 @@ module Krikri
       @@daemon_enabled
     end
 
-    # Empty, and deliberately kept rather than deleted: it is the one
-    # place a module can be pulled back off the daemon path if one ever
-    # needs to be.
-    #
-    # `facts` (gather_facts) used to be the sole entry, because it was
-    # the one real remote module missing from the fat plugin binary's
-    # dispatch table - a daemon request for it would only have hit the
-    # generated dispatcher's "unknown plugin" fallback. That exclusion
-    # cost a fresh ssh fork and remote process spawn for the one task
-    # that runs on every host in every play, so
-    # Perf item 2 put `facts` INTO the fat
-    # binary (`build.sh`'s FAT_EXTRA_MODULES) and removed it from here.
-    # `debug`/`assert`/`fail`/`set_fact`/`pause` need no entry here
-    # at all: `ActionPluginManager.skips_module_dispatch?` already keeps
-    # every one of them from ever reaching #execute_remote_plugin in the
-    # first place (verified directly - they're controller-side action
-    # plugins, no target-side module dispatch ever happens for them,
-    # remote or local).
-    #
-    # `become:` used to be excluded here unconditionally - the original
-    # landing's documented scope cut. Perf
-    # item 1 closed it: nearly every real Galaxy role runs `become:
-    # true`, so excluding it meant the single biggest measured
-    # optimization in the project was switched off for the
-    # overwhelming majority of tasks in the overwhelming majority of
-    # real playbooks. A daemon is still one resident process running as
-    # one fixed user - that part was never the problem - so a `become:`
-    # task simply gets its OWN daemon, spawned through the same `sudo
-    # -n -u <become_user> --` wrapper #remote_plugin_target already
-    # builds for the one-shot path, keyed on become_user in
-    # SSHManager's own daemon table.
+    # Modules pulled back off the daemon path; currently none. To
+    # exclude a module, add its simple name here — `daemon_eligible?`
+    # checks this set last, after the sudo-method, become_flags and
+    # external-runtime gates. A `become:` task is NOT excluded: it
+    # gets its own daemon, spawned as the become_user (keyed in
+    # SSHManager's daemon table). Controller-only action plugins
+    # (`ActionPluginManager.skips_module_dispatch?`) never reach
+    # module dispatch, so they need no entry here.
     DAEMON_INELIGIBLE_PLUGINS = Set(String).new
 
     def self.daemon_eligible?(plugin_name : String, become : Bool, become_flags : String? = nil, become_method : String? = nil) : Bool
@@ -534,15 +511,10 @@ module Krikri
 
     # ---- become methods -------------------------------------------------
     #
-    # Ansible resolves `become_method` to a become PLUGIN, and that plugin
-    # builds the ENTIRE escalation command line. krikri only ever built the
-    # sudo plugin's, so a task written for `su` had its su flags handed to
-    # sudo: aalaesar.backup_nextcloud's `become_flags: -s /bin/sh` became
-    # `sudo -s /bin/sh -u www-data -- <plugin>`, which sudo reads as "run
-    # the shell /bin/sh with the arguments -u www-data" - the task died in
-    # the transport with "/bin/sh: 0: cannot open www-data" where ansible
-    # ran the module as www-data and only that module's own `php` lookup
-    # failed (issue #2509).
+    # Ansible resolves `become_method` to a become plugin that builds the
+    # whole escalation command line, so `su` flags must never be handed
+    # to sudo (or vice versa) — the constructors below branch on the
+    # method first (issue #2509).
     DEFAULT_BECOME_METHOD = "sudo"
 
     def self.become_method_name(become_method : String?) : String
@@ -563,6 +535,11 @@ module Krikri
     # BECOME-SUCCESS marker before calling the escalation failed - the
     # `become_success_timeout` connection option, default 10s.
     SU_BECOME_SUCCESS_TIMEOUT_SECONDS = 10
+
+    # How long execute_local_su_plugin waits for both su streams to
+    # reach EOF after the plugin exits, before giving up on a
+    # grandchild that inherited the pipes (see the drain loop there).
+    SU_STREAM_DRAIN_TIMEOUT = 5.seconds
 
     # ansible's BecomeBase#_build_success_command: every become plugin's
     # command is a `/bin/sh -c` that echoes a per-run marker first, and the
@@ -628,12 +605,19 @@ module Krikri
       సంకేతపదము හස්පදය 密码 密碼 口令
     ] + ["Mật khẩu", "Mot de passe"]
 
-    # Whether *text* carries su's password prompt. The prompt is matched the
-    # way ansible's su plugin does it: the localized word, optional
-    # whitespace, then ':' or the fullwidth '：'.
+    # The su password-prompt pattern, built once from SU_BECOME_PROMPTS:
+    # execute_local_su_plugin polls it on the stderr buffer while su
+    # runs, so recompiling the alternation per poll would be wasted
+    # allocations on that hot loop.
+    SU_BECOME_PROMPT_REGEX = Regex.new(
+      "(?:#{SU_BECOME_PROMPTS.map { |prompt| Regex.escape(prompt) }.join('|')})\\s*[:：]",
+      Regex::Options::IGNORE_CASE)
+
+    # Whether *text* carries su's password prompt: the localized word,
+    # optional whitespace, then ':' or the fullwidth '：' — the way
+    # ansible's su plugin matches it (SU_BECOME_PROMPT_LOCALIZATIONS).
     def self.su_become_password_prompt?(text : String) : Bool
-      prompts = SU_BECOME_PROMPTS.map { |prompt| Regex.escape(prompt) }.join('|')
-      text.matches?(/(?:#{prompts})\s*[:：]/i)
+      text.matches?(SU_BECOME_PROMPT_REGEX)
     end
 
     # ansible's local connection words both ends of the become handshake
@@ -1086,23 +1070,7 @@ module Krikri
       unreachable
     end
 
-    # Walks *tasks*, adding every real plugin module name to *required*,
-    # recursing into block:/rescue:/always: nested lists so plugins used
-    # only inside a block still get pre-uploaded. block?/include_tasks?/
-    # include_role? tasks are pseudo-modules ("_block"/"_include_tasks"/
-    # "_include_role") with no corresponding plugin binary - previously
-    # added to the required set unconditionally, which crashed
-    # get_local_plugin_path outright for any playbook with a block: task
-    # targeting a real remote host (never caught before: every existing
-    # block: fixture in this repo happens to run against a local
-    # connection, which never reaches this code path at all).
-    # include_tasks:/include_role: are deliberately not recursed into -
-    # their contents are only known at runtime (the file/role may be
-    # templated), so plugins used exclusively inside one aren't
-    # pre-uploaded; a known, narrower limitation, not a regression from
-    # this fix.
-    # Does any task in this list (recursing through block/rescue/always,
-    # the same shape collect_required_plugins walks) carry its own SSH
+    # Walks *tasks* and reports whether any carries its own SSH
     # connection variables in task.vars? Block vars are merged into
     # member tasks' task.vars by the parser, so a block-level
     # `vars: {ansible_user: ...}` reads as a task-level one here too.
@@ -1277,28 +1245,12 @@ module Krikri
       module_name.sub(RuntimePluginRegistry::STRIPPED_NAMESPACE, "")
     end
 
-    # Plugins that actually read the "vars" field of their config JSON -
-    # everything else only ever reads the connection keys BasePlugin
-    # itself pulls out (WIRE_VAR_KEYS below: ansible_connection/
-    # ansible_host/ansible_ssh_private_key_file/ansible_private_key_file/
-    # ansible_ssh_*_args),
-    # confirmed by
-    # `grep -l '@vars\[' plugins/*.cr` -> debug.cr and assert.cr only
-    # (debug: `msg: "{{ var }}"` needs live lookup against the full vars
-    # context; assert: `that:` conditions evaluate against it the same
-    # way `when:` does) - plus the dnf-family wrappers, which get just the
-    # single pkg_mgr fact they need through build_plugin_config's own
-    # carve-out, not the full context (see RpmPackage's backend resolution).
-    # Everyone else gets a pruned config instead of
-    # the full vars_context - see build_plugin_config's use of this.
-    # Unreachable on the normal execution path, and kept only as the
-    # explicit statement of the rule: `debug`/`assert` are the only
-    # modules that read the vars context inside the plugin process, and
-    # both are controller-side action plugins
-    # (`ActionPluginManager::CONTROLLER_ONLY_MODULES`), so neither ever
-    # reaches a module dispatch. Removing this would make
-    # `build_plugin_config`'s pruning look unconditional and invite
-    # someone to "simplify" it into always sending the full context.
+    # Plugins that read the full `vars` context inside the plugin
+    # process (`debug`/`assert` only). Both are controller-side action
+    # plugins that never reach module dispatch, so this is unreachable
+    # on the normal path — it states the pruning rule explicitly so
+    # `build_plugin_config`'s pruning is not "simplified" into always
+    # sending the full context. Reachability is tracked in #3470.
     NEEDS_FULL_VARS = Set{"debug", "assert"}
 
     def self.needs_full_vars?(module_name : String) : Bool
@@ -1419,6 +1371,11 @@ module Krikri
       md5
     end
 
+    # Exit code the round-trip-1 script in upload_plugins_to_host
+    # uses for a foreign-owned or symlinked staging tree (75, distinct
+    # from ssh's 255 and from any `mkdir` failure).
+    STAGING_UNSAFE_EXIT_CODE = 75
+
     # Upload a set of plugins to a specific host.
     #
     # Collapsed to 3 SSH round trips total (was 2N+1): one to mkdir +
@@ -1466,20 +1423,20 @@ module Krikri
       # dir traversable for a `become_user:` exec but never listable or
       # writable by anyone but the connecting user.
       staging_base = File.dirname(staging_dir)
-      q_dir = shell_single_quote(staging_dir)
-      q_base = shell_single_quote(staging_base)
+      q_dir = Shell.single_quote(staging_dir)
+      q_base = Shell.single_quote(staging_base)
       list_script = <<-SCRIPT
         for D in #{q_base} #{q_dir}; do
           if [ -L "$D" ] || { [ -e "$D" ] && [ "$(stat -c %u "$D")" != "$(id -u)" ]; }; then
             echo "KRIKRI-STAGING-UNSAFE: #{q_base} is foreign-owned (owner uid $(stat -c %u "$D" 2>/dev/null), connecting user uid $(id -u)) or a symlink on this host" >&2
-            exit 75
+            exit #{STAGING_UNSAFE_EXIT_CODE}
           fi
         done
         mkdir -p #{q_dir}
         for D in #{q_base} #{q_dir}; do
           if [ "$(stat -c %u "$D")" != "$(id -u)" ]; then
             echo "KRIKRI-STAGING-UNSAFE: #{q_base} changed owner mid-setup (now owner uid $(stat -c %u "$D" 2>/dev/null), connecting user uid $(id -u))" >&2
-            exit 75
+            exit #{STAGING_UNSAFE_EXIT_CODE}
           fi
           chmod 711 "$D"
         done
@@ -1495,7 +1452,7 @@ module Krikri
         SCRIPT
       remote_md5s = Hash(String, String).new
       list_result = SSHManager.exec_script(connection_host, user, list_script, conn.port, identity_file: identity_file, extra_args: extra_args, ssh_executable: conn.ssh_executable, connection: conn)
-      if list_result[:exit_code] == 75
+      if list_result[:exit_code] == STAGING_UNSAFE_EXIT_CODE
         # Ownership alone cannot tell a planted tree from a benign
         # leftover: a krikri run under ANOTHER local user (a sudo'd
         # benchmark or test suite leaves its own root-tagged tree behind)
@@ -2019,7 +1976,6 @@ module Krikri
     # venv-installed command, rc 127 without it), and `-E` preserves the
     # environment (issue #1486: SSH_AUTH_SOCK for an agent-authenticated
     # `git clone` as root).
-    # Public as a spec seam: pinned directly in the unit tests.
     def self.local_sudo_argv(sudo_user : String, plugin_path : String, interactive : Bool, become_flags : String? = nil) : Array(String)
       sudo_become_flags(become_flags, interactive) + ["-u", sudo_user, "--", plugin_path]
     end
@@ -2366,40 +2322,16 @@ module Krikri
           end
           if timed_out
             kill_plugin_process_group(process)
-            return JSON.parse({
-              "changed"       => false,
-              "failed"        => true,
-              "_task_timeout" => task_timeout,
-            }.to_json)
+            return task_timeout_marker(task_timeout)
           end
           output = stdout.to_s
         else
-          # Write config to stdin (password line first when sudo -S will
-          # read it - see #local_plugin_stdin)
-          #
-          # sudo can be gone before the write lands: a local become with no
-          # password available ("sudo: a password is required") prints its
-          # error and exits immediately, closing its stdin, and whether the
-          # write has landed or hits EPIPE at that moment is pure
-          # scheduling. Ansible books the outcome as the become failure
-          # ("Task failed: Premature end of stream waiting for become
-          # success." with sudo's stderr appended), never as a write error,
-          # so the exception is swallowed here and #wait plus the parse
-          # below produce that via #become_premature_end_result; a non-sudo
-          # plugin that died before reading its config flows into the same
-          # parse and its pre-existing "Failed to parse plugin output"
-          # result. The close still runs after a failed write (leaving the
-          # fd open would leak it) and its own error is ignored: the read
-          # end is already gone, there is nothing left to signal.
-          begin
-            process.input.print(stdin_data)
-          rescue IO::Error
-          ensure
-            begin
-              process.input.close
-            rescue
-            end
-          end
+          # Config to stdin (password line first when sudo -S will read
+          # it — see #local_plugin_stdin). #write_plugin_stdin swallows
+          # the EPIPE a sudo that already exited leaves behind, so
+          # #wait + the parse below book the become failure, never a
+          # write error.
+          write_plugin_stdin(process, stdin_data)
 
           process.wait
           output = stdout.to_s
@@ -2591,11 +2523,7 @@ module Krikri
         # The task's own `timeout:` ran out before the escalation did: that
         # is ansible's Timed-out task failure, not a connection verdict.
         if expired
-          return JSON.parse({
-            "changed"       => false,
-            "failed"        => true,
-            "_task_timeout" => task_timeout,
-          }.to_json)
+          return task_timeout_marker(task_timeout)
         end
         stdout_text = stdout_buf.to_s
         stderr_text = stderr_buf.to_s
@@ -2610,15 +2538,7 @@ module Krikri
         return su_become_timeout_result(stdout_text, stderr_text, become_password)
       end
 
-      begin
-        process.input.print(config)
-      rescue IO::Error
-      ensure
-        begin
-          process.input.close
-        rescue
-        end
-      end
+      write_plugin_stdin(process, config)
 
       wait_done = Channel(Nil).new(1)
       spawn do
@@ -2641,19 +2561,32 @@ module Krikri
       end
       if timed_out
         kill_plugin_process_group(process)
-        return JSON.parse({
-          "changed"       => false,
-          "failed"        => true,
-          "_task_timeout" => task_timeout,
-        }.to_json)
+        return task_timeout_marker(task_timeout)
       end
       # Both readers reach EOF once the process is reaped; bound the wait in
       # case a grandchild inherited the pipes and outlives the plugin.
-      drain_deadline = Time.instant + 5.seconds
+      drain_deadline = Time.instant + SU_STREAM_DRAIN_TIMEOUT
       until (stdout_closed && stderr_closed) || Time.instant > drain_deadline
         sleep 1.millisecond
       end
       finish_local_plugin_output(strip_su_become_success(stdout_buf.to_s, marker), stderr_buf.to_s, become: false, stderr_capture: stderr_capture)
+    end
+
+    # Writes *config* to a plugin process's stdin and closes it. A
+    # plugin (or sudo) that exits before reading leaves the read end
+    # closed, so the write can hit EPIPE and the close can fail too —
+    # both are swallowed and the caller's parse of the (empty) output
+    # produces the real verdict (see #finish_local_plugin_output).
+    private def self.write_plugin_stdin(process : Process, config : String) : Nil
+      begin
+        process.input.print(config)
+      rescue IO::Error
+      ensure
+        begin
+          process.input.close
+        rescue
+        end
+      end
     end
 
     # The task's own `timeout:` budget, or nil when it set none.
@@ -2985,46 +2918,15 @@ module Krikri
 
       target = remote_plugin_target(plugin_name, become, become_user, conn.become_baseline_user, Passwords.become(vars, host), become_flags, remote_term_forwarding(vars, conn), conn.staging_user, become_method)
 
-      # Execute plugin remotely with config via stdin.
-      #
-      # HISTORICAL, and worth stating precisely because it misled a later
-      # performance plan: *config* USED to embed the task's whole
-      # vars_context - ansible_facts, every registered var accumulated so
-      # far in the play, gathered package facts - and could reach
-      # hundreds of KB deep into a long role. It no longer does.
-      # `TaskExecutor#build_plugin_config` prunes the wire vars to
-      # WIRE_VAR_KEYS for every module except `debug`/`assert`, and
-      # those two are in `ActionPluginManager::CONTROLLER_ONLY_MODULES`,
-      # so they never reach a module dispatch at all - which makes
-      # `PluginManager::NEEDS_FULL_VARS` unreachable on the normal path.
-      # Measured on a play including `package_facts:`, every task's
-      # config is 215-242 bytes and stays flat as the context grows
-      # (62 -> 65 vars, payload unchanged). Perf
-      # item 4 was written against this stale comment and closed
-      # as already-satisfied.
-      #
-      # The execve() reasoning below is still live and still the reason
-      # this path uses exec_script rather than exec - a task's PARAMS can
-      # legitimately be large (copy:/template: inline their content), and
-      # that has nothing to do with the vars context.
-      #
-      # `SSHManager.exec` builds a single `/bin/bash -c <string>` argv
-      # element, so embedding config directly in that string (as this used
-      # to) makes *that one argument* grow with it - and eventually blows
-      # the local `ssh` process's own execve() argument-length limit
-      # ("Argument list too long"), independent of anything on the remote
-      # side. Found running konstruktoid-hardening's handlers late in the
-      # play, after 80+ prior tasks had accumulated enough vars context to
-      # cross that limit.
-      #
-      # `SSHManager.exec_script` (already used by the batching path -
-      # BatchScript - for exactly this reason, see its own base64 + `|
-      # base64 -d |` pattern) sends the script over the *SSH process's own
-      # stdin* instead, which has no such limit - config size no longer
-      # matters. Base64-encoded (not just single-quoted) so a `'` or
-      # newline inside the JSON can't break the remote `echo` line either.
+      # Execute plugin remotely with config via stdin. The config must
+      # NOT be embedded in the ssh command string: SSHManager.exec
+      # builds one `/bin/bash -c <string>` argv element, so a large
+      # config (copy:/template: inline content) can blow the local
+      # ssh process's execve() argument-length limit. exec_script
+      # sends the script over ssh's own stdin instead; base64 keeps a
+      # `'` or newline in the JSON from breaking the remote echo line.
       encoded = Base64.strict_encode(config)
-      script = "echo #{shell_single_quote(encoded)} | base64 -d | #{target}\n"
+      script = "echo #{Shell.single_quote(encoded)} | base64 -d | #{target}\n"
       # The exec gets whatever of the budget the upload did not spend
       # (`started` was set after the upload above); the killed-exec
       # classification below then turns the SIGKILLed transport result
@@ -3252,10 +3154,15 @@ module Krikri
     # the task's budget - a module that genuinely died of its own SIGKILL
     # (an OOM on the target, say) before the deadline keeps its real
     # booking.
+    # 128 + SIGKILL: run_with_timeout's signal-killed mapping for the
+    # local ssh process. 255 is ssh's own transport-failure exit.
+    DEADLINE_KILLED_EXIT_CODE       = 137
+    SSH_TRANSPORT_FAILURE_EXIT_CODE = 255
+
     private def self.task_timeout_kill?(started : Time::Instant?, task_timeout : Int64?, result : NamedTuple(exit_code: Int32, stdout: String, stderr: String)) : Bool
       return false unless started && task_timeout
-      return false unless result[:exit_code] == 137 ||
-                          (result[:exit_code] == 255 && result[:stderr].includes?("timed out after"))
+      return false unless result[:exit_code] == DEADLINE_KILLED_EXIT_CODE ||
+                          (result[:exit_code] == SSH_TRANSPORT_FAILURE_EXIT_CODE && result[:stderr].includes?("timed out after"))
       (Time.instant - started).total_seconds >= task_timeout
     end
 
@@ -3369,17 +3276,6 @@ module Krikri
         SSHManager.connection_sig(conn.identity_file, conn.ssh_extra_options, conn.password))
     end
 
-    # Resolves a plugin's remote path (`remote_plugin_dir/<simple name>`)
-    # and, if `become`, wraps it in `sudo -H -n -u <become_user> --`.
-    # Shared by the normal one-task-at-a-time remote path above and by
-    # TaskExecutor's batch script generation (batching, on by default),
-    # so both ways of reaching a remote plugin resolve the exact same
-    # target string. `become_user` is expected to
-    # already have passed `valid_become_user?` - this only formats, it
-    # doesn't validate (the SSH path interpolates the result directly
-    # into a shell command, unlike the local/args-array path, so
-    # validation happens once, at the call site, before this is ever
-    # invoked with untrusted input).
     # Uploads *plugin_name* to *host* if this run hasn't already put it
     # there. Pre-upload (batch_upload_plugins_for_playbook) covers
     # everything statically reachable from the playbook, but it cannot
@@ -3477,13 +3373,6 @@ module Krikri
       ENV.to_h.merge({"PWD" => Dir.current, "PS1" => nil})
     end
 
-    # Single-quotes *str* for shell embedding - shared implementation in
-    # ./shell.cr (was its own copy, drift risk for a security-relevant
-    # primitive).
-    private def self.shell_single_quote(str : String) : String
-      Shell.single_quote(str)
-    end
-
     # The TERM value ansible's ssh connection hands a remote module
     # through its pty, or nil when krikri should leave the target's own
     # value alone. ansible wraps every module exec in `ssh -tt` (ssh's
@@ -3522,6 +3411,14 @@ module Krikri
       term && !term.empty? ? "TERM=#{Shell.quote_arg(term)} " : ""
     end
 
+    # Resolves a plugin's remote path (`remote_plugin_dir/<simple name>`)
+    # and, if `become`, wraps it in `sudo -H -n -u <become_user> --`.
+    # Shared by the one-task remote path above and TaskExecutor's batch
+    # script generation, so both resolve the exact same target string.
+    # `become_user` must already have passed `valid_become_user?` — this
+    # only formats, it doesn't validate, because the result is
+    # interpolated into a shell command on the SSH path.
+    #
     # *term* (see #remote_term_forwarding) rides as an assignment prefix:
     # on the plugin path itself when no escalation is needed, otherwise on
     # the sudo invocation launching it - sudo carries TERM into the become
@@ -4049,10 +3946,6 @@ module Krikri
     # from execve needing +x on every path component including /root
     # itself (mode 0700) - sudo's own error text doesn't distinguish
     # that from a real policy denial, so it read like one.
-    #
-    # Copies once per plugin per process (mirrors upload_plugins_to_
-    # host's own memoization for the SSH path) - the local binary can't
-    # change mid-run.
     # Owner uid of *path* via a raw stat, or nil when it doesn't exist.
     # File::Info exposes no uid, and the ownership check is the whole
     # point of the staging-dir hardening.
@@ -4079,6 +3972,8 @@ module Krikri
       "`sudo rm -rf #{staging_base}` and re-run."
     end
 
+    # Copies once per plugin per process — the local binary can't
+    # change mid-run (the memo check is first in the method below).
     private def self.staged_local_plugin_path(plugin_name : String, source_path : String) : String
       staging_base = "/var/tmp/.krikri-playbook-#{staging_dir_tag(local_username || "u#{LibC.getuid}")}"
       staging_dir = File.join(staging_base, "plugins")
@@ -4132,12 +4027,7 @@ module Krikri
     # live in connection_types.cr / connection_type_loader.cr, so
     # ConnectionSettings can consult the SSM predicate without requiring
     # Ansible's connection-plugin loader (and its role/playbook parser)
-    # into every plugin binary. These aliases keep the existing
-    # PluginManager spelling for callers and specs.
-    LOCAL_CONNECTION_TYPES       = ConnectionTypes::LOCAL_CONNECTION_TYPES
-    SSH_CONNECTION_TYPES         = ConnectionTypes::SSH_CONNECTION_TYPES
-    UNSUPPORTED_CONNECTION_TYPES = ConnectionTypes::UNSUPPORTED_CONNECTION_TYPES
-    SSM_CONNECTION_TYPES         = ConnectionTypes::SSM_CONNECTION_TYPES
+    # into every plugin binary. Use ConnectionTypes directly.
 
     # Whether *raw* (the effective connection type: an inventory/role/
     # task-level ansible_connection value, or a task's own `connection:`
@@ -4170,10 +4060,6 @@ module Krikri
     # of dialling over ssh (ConnectionTypes.unsupported_transport?).
     def self.connection_plugin_unsupported?(raw : String, playbook_dir : String? = nil) : Bool
       ConnectionTypes.unsupported?(raw, playbook_dir)
-    end
-
-    private def self.builtin_connection_type?(raw : String) : Bool
-      ConnectionTypes.builtin?(raw)
     end
 
     # The task failure a plugin Ansible would run gets here. The prefix is
@@ -4266,7 +4152,7 @@ module Krikri
     # which host to run the batch script against, same as the
     # non-batched remote path above.
     def self.get_connection_host(host : Host, vars : Hash(String, JSON::Any)) : String
-      # Check for ansible_host variable (overrides inventory hostname)
+      # ansible_host (the connection target) wins over the inventory name.
       if ansible_host = vars["ansible_host"]?
         return ansible_host.as_s
       end
