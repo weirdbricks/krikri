@@ -174,19 +174,6 @@ shards install
 The binaries are written to `./bin/` - add that directory to your `PATH` (or
 prefix the commands below with `./bin/`).
 
-krikri uses OpenSSL for HTTP TLS. That is the default on stock Crystal 1.22 and
-on the OpenSSL-built Crimson Knight fork (`v1.22.3-incremental-11`) used for
-local builds, and official releases pin it with `--openssl`. The Crimson Knight
-fork can also be built with its Beryl TLS backend, but krikri uses Beryl only
-if you pass `./build.sh --beryl` on a Beryl-enabled fork (that flag fails
-clearly on any other compiler) or compile a Beryl-default fork without
-`--openssl`. The fork
-also defaults to its own Mica regex engine, where a lookaround pattern does not
-compile, so `./build.sh` and `scripts/minitest.sh` detect the fork and pin the
-project's engine themselves (`-Duse_pcre2 -Duse_libyaml -Duse_iconv`); set
-`CRYSTAL_EXTRA_FLAGS` (or `CRYSTAL_OPTS` for the suite) to override them. Pass
-`./build.sh --openssl` to force OpenSSL (e.g. on a Beryl-default fork).
-
 ### Example playbook
 
 ```yaml
