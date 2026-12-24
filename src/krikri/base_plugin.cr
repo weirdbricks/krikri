@@ -1,5 +1,3 @@
-#!/usr/bin/env crystal
-
 require "json"
 require "file_utils"
 require "system/user"
@@ -45,39 +43,11 @@ module Krikri
   # plugin binaries this stats normally run on the (Linux) target host,
   # but ansible_connection=local and the controller's own bookkeeping
   # exercise this on whatever host krikri-playbook itself runs on.
-  def self.stat_atime_sec(stat : LibC::Stat) : Int64
-    {% if flag?(:darwin) %}
-      stat.st_atimespec.tv_sec.to_i64
-    {% else %}
-      stat.st_atim.tv_sec.to_i64
-    {% end %}
-  end
-
-  def self.stat_mtime_sec(stat : LibC::Stat) : Int64
-    {% if flag?(:darwin) %}
-      stat.st_mtimespec.tv_sec.to_i64
-    {% else %}
-      stat.st_mtim.tv_sec.to_i64
-    {% end %}
-  end
-
-  def self.stat_ctime_sec(stat : LibC::Stat) : Int64
-    {% if flag?(:darwin) %}
-      stat.st_ctimespec.tv_sec.to_i64
-    {% else %}
-      stat.st_ctim.tv_sec.to_i64
-    {% end %}
-  end
-
   # Float-seconds variants matching Python's own os.stat_result
   # st_atime/st_mtime/st_ctime, which are tv_sec + tv_nsec / 1e9 computed
   # as float64 (CPython combines the two halves the same way) -
   # Ansible's stat and find results carry that float straight through
-  # (e.g. "atime": 1789308974.764945), so truncating to whole seconds
-  # broke sub-second timestamp comparisons against real-Ansible output.
-  # The *_sec Int64 variants above stay for Time.unix() call sites (file
-  # module touch-time change detection) that genuinely want whole
-  # seconds.
+  # (e.g. "atime": 1789308974.764945).
   def self.stat_atime_f(stat : LibC::Stat) : Float64
     {% if flag?(:darwin) %}
       stat.st_atimespec.tv_sec.to_f + stat.st_atimespec.tv_nsec / 1e9
@@ -351,23 +321,15 @@ module Krikri
     end
   end
 
-  # Raised by the shared owner/group resolvers when a PRESENT owner:/
-  # group: value doesn't resolve to a real system user/group.
-  # Ansible's basic.py set_owner_if_different/set_group_if_different
-  # only skip the chown/chgrp when the param is None - an explicit empty
-  # string is still looked up and fails the task with exactly
-  # "chown failed: failed to look up user <name>" (basic.py:789) or
-  # "chgrp failed: failed to look up group <name>" (basic.py:830),
-  # trailing space included when <name> is empty. Found benchmarking
-  # kilip.chezmoi (round900811): owner: "" was silently treated as "no
-  # ownership change requested" instead of failing like this.
+  # Raises OwnerLookupFailure when a PRESENT owner:/group: value
+  # doesn't resolve to a real system user/group (an explicit empty
+  # string included - only a null/absent value skips the lookup).
   class OwnerLookupFailure < Exception; end
 
-  # A mode: string that is neither octal nor a well-formed symbolic mode -
-  # basic.py's "mode must be in octal or symbolic form" (see
-  # BasePlugin#validate_symbolic_mode). Lives here like OwnerLookupFailure
-  # because both the file module and the chmod-ing writers (copy,
-  # template) resolve symbolic modes.
+  # Raises InvalidModeError for a mode: string that is neither octal
+  # nor a well-formed symbolic mode (see #validate_symbolic_mode).
+  # Lives here like OwnerLookupFailure because several plugins
+  # resolve symbolic modes.
   class InvalidModeError < Exception; end
 
   # Raised by PluginHelpers::DockerClient's sdk_import_gate (the vendored
@@ -606,17 +568,11 @@ module Krikri
     end
 
     # The task's chdir: as Ansible sees it. Ansible gates EVERY chdir: use on
-    # Python truthiness (`if chdir:` in command.py, expect.py and script.py's
-    # action), so a chdir: whose template renders to the EMPTY string - a role
-    # default left blank, like redhat_sap.sap_s4hana_deployment's sapcar path -
-    # is treated as absent: no os.chdir, and the command runs in the module's
-    # own cwd. Every Crystal string is truthy, so "" has to be folded to nil
-    # here; left alone, this engine changes into the empty path and fails the
-    # task with "Unable to change directory before execution: [Errno 2] ...
-    # b''" where ansible ran the command and reported that command's own
-    # result (issue #2265). A whitespace-only chdir: is still truthy to
-    # Python, so it must keep reaching the chdir attempt and fail there -
-    # String#presence's blank? (which also drops "   ") is therefore too wide.
+    # Python truthiness (`if chdir:`), so an EMPTY chdir: is treated as
+    # absent (no os.chdir; the command runs in the module's own cwd) -
+    # fold "" to nil here (issue #2265). A whitespace-only chdir: is still
+    # truthy to Python, so it must keep reaching the chdir attempt and
+    # fail there - String#presence (blank?) is therefore too wide.
     protected def chdir_param : String?
       @params["chdir"]?.try { |itm| itm.empty? ? nil : itm }
     end
@@ -673,6 +629,20 @@ module Krikri
         Krikri.strip_non_string_markers_in_value(text)
       else
         value.to_s
+      end
+    end
+
+    # Validates that every key in *overlay* is a POSIX identifier;
+    # raises ArgumentError naming the first offender. Shared by
+    # #apply_task_environment_overlay and #task_environment so the two
+    # paths can never drift on what a legal env name is.
+    private def validate_environment_keys!(overlay : Hash(String, String)) : Nil
+      overlay.each_key do |key|
+        next if key.matches?(/\A[A-Za-z_][A-Za-z0-9_]*\z/)
+        raise ArgumentError.new(
+          "Invalid environment variable name #{key.inspect} in task " \
+          "environment: keys must match [A-Za-z_][A-Za-z0-9_]*"
+        )
       end
     end
 
@@ -733,14 +703,7 @@ module Krikri
       return unless env_json
 
       overlay = Hash(String, String).from_json(env_json)
-      overlay.each_key do |key|
-        unless key.matches?(/\A[A-Za-z_][A-Za-z0-9_]*\z/)
-          raise ArgumentError.new(
-            "Invalid environment variable name #{key.inspect} in task " \
-            "environment: keys must match [A-Za-z_][A-Za-z0-9_]*"
-          )
-        end
-      end
+      validate_environment_keys!(overlay)
       overlay.each do |key, value|
         @task_env_saved[key] = ENV[key]?
         ENV[key] = value
@@ -915,7 +878,7 @@ module Krikri
       cwd = @@inherited_cwd
       return false unless cwd
       File.exists?(cwd) && File::Info.readable?(cwd)
-    rescue
+    rescue IO::Error | File::Error
       false
     end
 
@@ -955,7 +918,7 @@ module Krikri
         begin
           Dir.cd(dir)
           return
-        rescue
+        rescue IO::Error | File::Error
           next
         end
       end
@@ -975,11 +938,11 @@ module Krikri
 
       begin
         Dir.cd(Dir.tempdir)
-      rescue
+      rescue IO::Error | File::Error
         nil
       end
       FileUtils.rm_rf(dir)
-    rescue
+    rescue IO::Error | File::Error
       nil
     end
 
@@ -1083,15 +1046,9 @@ module Krikri
     end
 
     # Same as #run, but returns the JSON result as a String instead of
-    # printing it - the piece #run itself needs, and also what the
-    # persistent daemon dispatch (SUGGESTED_PERFORMANCE_IMPROVEMENTS.md
-    # item #15 - see plugin_daemon.cr) needs: a daemon serves many
-    # requests over one long-lived process, so it can never rely on
-    # #run's "print to the real STDOUT" behavior - each response has to
-    # be framed and written by the daemon loop itself, not by the
-    # plugin. Behavior-preserving split: #run is now a one-line wrapper
-    # around this, so every existing one-shot call site (every plugin's
-    # own driver trailer) is unaffected.
+    # printing it - #run's one-line wrapper around this serves one-shot
+    # call sites, while the persistent daemon (plugin_daemon.cr) frames
+    # each response itself and so needs the captured string.
     def run_and_capture : String
       begin
         begin
@@ -1401,14 +1358,7 @@ module Krikri
       # below); Ansible hands the dict to subprocess's env and cannot
       # execute through a key, so any key it would have honored as a real
       # env name passes this check too.
-      env.each_key do |key|
-        unless key.matches?(/\A[A-Za-z_][A-Za-z0-9_]*\z/)
-          raise ArgumentError.new(
-            "Invalid environment variable name #{key.inspect} in task " \
-            "environment: keys must match [A-Za-z_][A-Za-z0-9_]*"
-          )
-        end
-      end
+      validate_environment_keys!(env)
       module_locale_fallback? ? with_usable_locale(env, force_parsable_locale?) : env
     end
 
@@ -1446,6 +1396,7 @@ module Krikri
         task_env.try(&.each { |k, v| ENV[k] = v if keys.includes?(k) })
         return task_env unless force || LibLocale.setlocale(LibLocale::LC_ALL, "").null?
       ensure
+        # A nil saved value deletes the key (Crystal's ENV[]= with nil).
         saved.each { |k, v| ENV[k] = v }
       end
 
@@ -1530,31 +1481,19 @@ module Krikri
       (s.st_mode & 0o7777).to_i32
     end
 
-    # The mode a staging temp should be settled at once its content lands:
-    # the task's own numeric `mode:` (the authoritative final
-    # mode - re-applying it post-write is a no-op, so final-state
-    # behavior is unchanged), or when no numeric mode is given, the
-    # existing dest's own mode when one is being overwritten (the
-    # rename carries the temp's mode across, and Ansible's
-    # atomic_move preserves an existing dest's mode), or *new_file_base*
-    # & ~umask for a not-yet-existing dest (copy's atomic_move gives a
-    # new dest 0666 & ~umask; the File.write-defaulted staging paths
-    # give 0644 & ~umask). A symbolic `mode:` can't be resolved to
-    # absolute bits here and is left to the post-write chmod - which is
-    # narrow-then-widen, never the reverse. *preserve_dest_mode* is
-    # false for staging paths where the temp never inherits the dest's
-    # mode today (the validate: staging under ~/.ansible/tmp that is mv'd in as a new
-    # inode, and temps that are deleted after use). *apply_task_mode*
-    # is false for the module whose real counterpart does NOT pre-apply
-    # the task's numeric mode: at creation time - Ansible's
-    # set_fs_attributes_if_different must see the 0666 & ~umask (or
-    # preserved) creation mode and report the drift itself
-    # (lineinfile's "line added and ownership, perms or SE linux
-    # context changed" msg suffix depends on that post-write drift
-    # being real; live-verified vs 2.19.11). *src_mode* is copy's
-    # remote_src staging, where the real module mkstemps a temp and
-    # shutil.copystat()s the SOURCE over it, so the overwrite takes the
-    # source file's mode instead of the dest's (issue #2051).
+    # The mode a staging temp settles at once its content lands: the
+    # task's numeric `mode:` when given (re-applying it post-write is a
+    # no-op), else the existing dest's mode when overwriting (Ansible's
+    # atomic_move preserves it across the rename), else *src_mode*
+    # (copy's remote_src: the source's mode, issue #2051), else
+    # *new_file_base* & ~umask for a new dest (0666 for copy's
+    # atomic_move, 0644 for the File.write staging paths). A symbolic
+    # `mode:` is left to the post-write chmod (narrow-then-widen).
+    # *preserve_dest_mode* is false where the temp never inherits the
+    # dest's mode (validate: staging, temps deleted after use).
+    # *apply_task_mode* is false where the real module must observe the
+    # creation mode itself and report the drift (lineinfile's msg
+    # suffix).
     private def staging_temp_mode(dest : String, new_file_base : Int32, preserve_dest_mode : Bool = true, apply_task_mode : Bool = true, src_mode : Int32? = nil) : Int32
       if apply_task_mode && (raw_mode = @params["mode"]?.presence) && raw_mode =~ /\A0?[0-7]{3,4}\z/
         return raw_mode.to_i(8)
@@ -1620,7 +1559,6 @@ module Krikri
 
     protected def remote_upload(local_path : String, remote_path : String) : Nil
       if local_connection?
-        # Just copy locally
         FileUtils.cp(local_path, remote_path)
       else
         SSHManager.upload(
@@ -1639,7 +1577,6 @@ module Krikri
 
     protected def remote_download(remote_path : String, local_path : String) : Nil
       if local_connection?
-        # Just copy locally
         FileUtils.cp(remote_path, local_path)
       else
         SSHManager.download(
@@ -1700,15 +1637,11 @@ module Krikri
       result = follow ? LibC.stat(path, pointerof(stat)) : LibC.lstat(path, pointerof(stat))
       return Errno.value if result != 0
 
-      # An orphaned uid/gid with no matching /etc/passwd or /etc/group
-      # entry (and no NSS entry either - see nss_entry) resolves to an
-      # EMPTY string in Ansible's own stat
-      # (and find's per-file) result, not the stringified numeric id -
-      # robertdebock.unowned_files' own `item.pw_name | length == 0`
-      # check (and community.general's wider "unowned files" idiom)
-      # depends on this exact empty-string convention to detect an
-      # orphaned owner/group at all. Falling back to the numeric id
-      # (non-empty) meant that check silently never matched anything.
+      # An orphaned uid/gid (no /etc/passwd|group or NSS entry, see
+      # nss_entry) resolves to an EMPTY string in Ansible's stat/find
+      # results - the "unowned files" idiom (`item.pw_name | length == 0`)
+      # depends on this exact convention. (add_path_info's owner/group
+      # echo uses the numeric fallback instead - see there.)
       pw_name = System::User.find_by?(id: stat.st_uid.to_s).try(&.username) || nss_user_name(stat.st_uid.to_s) || ""
       gr_name = System::Group.find_by?(id: stat.st_gid.to_s).try(&.name) || nss_group_name(stat.st_gid.to_s) || ""
 
@@ -1922,25 +1855,17 @@ module Krikri
 
     # The registered `src` echo for a copy/template whose source the action
     # plugin staged on the target, in Ansible's shape: the copy action
-    # plugin stages the rendered content as
-    # `<remote_tmp>/ansible-tmp-<epoch.micro>-<pid>-<random>/.source` with
-    # the dest's extension appended when it has one (action/copy.py:
-    # `tmp_src = join(shell.tmpdir, '.source')` + the dest extension), and
-    # the copy MODULE's result echoes that path - NOT the controller-side
-    # staged source the diff's after_header names (issue #3108, kpg batch
-    # 3108-a: a registered template result printed
-    # `~/.ansible/tmp/ansible-local-<rnd>/tmp<rnd>/rich.j2` where real
-    # printed `/root/.ansible/tmp/ansible-tmp-<...>/.source.txt`; live-
-    # verified vs 2.21.6 that the extension follows Python's
-    # `os.path.splitext(dest)[1]`: none for `destnoext`, `.conf` for
-    # `dest.conf`, `.hidden` for `kpg3108-.hidden`). remote_tmp defaults to
-    # ~/.ansible/tmp of the remote user - the user the plugin process runs
-    # as. Krikri's write flow stages wherever it needs to, but the ECHO is
-    # reported in Ansible's shape (round 995005
-    # deploy_helper_helper_block). The `~` MUST go through
-    # BasePlugin#expand_tilde ($HOME first, then the passwd entry - the
-    # same order Python's os.path.expanduser uses for it): Crystal's own
-    # File.expand_path does NOT expand a leading tilde at all.
+    # plugin stages rendered content as
+    # `<remote_tmp>/ansible-tmp-<epoch.micro>-<pid>-<random>/.source<ext>`
+    # (action/copy.py: `tmp_src = join(shell.tmpdir, '.source')` + the
+    # dest extension via `os.path.splitext(dest)[1]`), and the copy
+    # MODULE's result echoes that path - NOT the controller-side staged
+    # source the diff's after_header names (issue #3108). remote_tmp
+    # defaults to ~/.ansible/tmp of the user this process runs as.
+    # Krikri's write flow stages wherever it needs to, but the ECHO is
+    # reported in Ansible's shape. The `~` MUST go through #expand_tilde
+    # ($HOME first, then the passwd entry, as os.path.expanduser does):
+    # Crystal's File.expand_path does not expand a leading tilde.
     protected def staged_src_echo(dest : String) : String
       random = Random.rand(100_000_000_000_000..999_999_999_999_999)
       expand_tilde("~/.ansible/tmp/ansible-tmp-#{sprintf("%.7f", Time.local.to_unix_f)}-#{Process.pid}-#{random}/.source#{File.extname(dest)}")
@@ -1961,29 +1886,23 @@ module Krikri
       NeedleLookup.expand_remote_user(path)
     end
 
-    # command:/shell:'s own `creates:`/`removes:` idempotency check -
-    # Ansible's own module (Python's `glob.glob(path)`, then "any
-    # match") treats the path as a GLOB PATTERN, not a literal path -
-    # `File.exists?` alone never matches a path containing `*`/`?`/`[`
-    # (those are never literal filenames), always reporting "does not
-    # exist" and re-running the command on every single invocation.
-    # Found via appsilon.mount_efs's own "install | build amazon-efs-
-    # utils" (`creates: "{{ aws_efs_utils_dest_dir }}/build/amazon-efs-
-    # utils*deb"`) - a real idempotency bug: the build script re-ran on
-    # every warm rerun instead of correctly no-opping once the package
-    # was already built. `Dir.glob` degrades to a literal single-path
-    # existence check automatically when *path* has no glob
-    # metacharacters at all, so this is safe for the far more common
-    # literal-path case too - not just the glob one.
+    # command:/shell:'s own `creates:`/`removes:` idempotency check: Ansible
+    # treats the path as a GLOB PATTERN (Python's `glob.glob(path)`, then
+    # "any match"), so `File.exists?` alone never matches a `*`/`?`/`[`
+    # pattern and would re-run the command on every invocation. `Dir.glob`
+    # degrades to a literal existence check when *path* has no glob
+    # metacharacters, so this is safe for the literal case too.
     protected def path_or_glob_exists?(path : String) : Bool
       !Dir.glob(path).empty?
-    rescue
+    rescue File::BadPatternError
       # Python's glob treats an unmatched '[' as a literal character, where
       # Crystal's Dir.glob raises "unterminated character set" - a path that
       # carries one (a converted container, `creates: ['/tmp/x']`, issue
       # #2662) must reach Ansible's exists/does-not-exist verdict, not crash
       # the plugin process.
       File.exists?(path)
+    rescue IO::Error | File::Error
+      false
     end
 
     # Helper to check if a parameter is truthy - Ansible's own
@@ -2024,13 +1943,9 @@ module Krikri
     end
 
     # Owner/group name -> uid/gid for the file-common owner:/group: args,
-    # shared by every plugin that applies them. Ansible's basic.py
-    # treats only a None owner/group as "no change requested" - a present
-    # value, INCLUDING an explicit empty string, is always looked up and
-    # an unresolvable name fails the task (see OwnerLookupFailure). All-
-    # digit strings are raw uid/gids, matching Ansible's int(owner)
-    # fast path (and file.cr's own resolve_uid/resolve_gid).
-    # NSS fallback for the resolvers above, and for every other name/id
+    # shared by every plugin that applies them (see OwnerLookupFailure
+    # for the present-vs-null rule; all-digit strings are raw uid/gids).
+    # NSS fallback for the resolvers below, and for every other name/id
     # mapping the plugin side does through System::User/System::Group.
     # Those go through libc getpwnam_r/getgrnam_r, which consult NSS only
     # when the binary is dynamically linked - a STATICALLY linked plugin
@@ -2153,37 +2068,41 @@ module Krikri
     end
 
     protected def unknown_owner_warning(owner : String) : String?
-      return nil if owner.empty?
-      if owner.matches?(/\A\d+\z/)
-        uid = owner.to_i
-        return nil unless System::User.find_by?(id: uid.to_s).nil? && nss_user_name(uid.to_s).nil?
-        "failed to look up user with uid #{uid}. Create user up to this point in real play"
-      else
-        return nil unless System::User.find_by?(name: owner).nil? && nss_user_name(owner).nil?
-        "failed to look up user #{owner}. Create user up to this point in real play"
-      end
+      unknown_owner_group_warning(owner, user: true)
     end
 
     protected def unknown_group_warning(group : String) : String?
-      return nil if group.empty?
-      if group.matches?(/\A\d+\z/)
-        gid = group.to_i
-        return nil unless System::Group.find_by?(id: gid.to_s).nil? && nss_group_name(gid.to_s).nil?
-        "failed to look up group with gid #{gid}. Create group up to this point in real play"
-      else
-        return nil unless System::Group.find_by?(name: group).nil? && nss_group_name(group).nil?
-        "failed to look up group #{group}. Create group up to this point in real play"
-      end
+      unknown_owner_group_warning(group, user: false)
+    end
+
+    private def unknown_owner_group_warning(value : String, user : Bool) : String?
+      return nil if value.empty?
+      kind = user ? "user" : "group"
+      numeric = value.matches?(/\A\d+\z/)
+      id_or_name = numeric ? value.to_i.to_s : value
+      known = if user
+                if numeric
+                  System::User.find_by?(id: id_or_name)
+                else
+                  System::User.find_by?(name: value)
+                end || !nss_user_name(id_or_name).nil?
+              else
+                if numeric
+                  System::Group.find_by?(id: id_or_name)
+                else
+                  System::Group.find_by?(name: value)
+                end || !nss_group_name(id_or_name).nil?
+              end
+      return nil if known
+      subject = numeric ? "with #{user ? "uid" : "gid"} #{id_or_name}" : value
+      "failed to look up #{kind} #{subject}. Create #{kind} up to this point in real play"
     end
 
     # Applies owner/group/numeric mode to a single path natively
     # (`File.chown`/`File.chmod`) instead of shelling to
     # `chown`/`chgrp`/`chmod` - shared by plugins (`apt_repository`,
-    # `yum_repository`) that write a single config file and then apply
-    # ownership/permissions to it. A *symbolic* mode string (`u+x`) can't
-    # be resolved without reimplementing chmod(1)'s symbolic grammar, so
-    # it still shells to `chmod` for that one case - see `file.cr`'s own
-    # class doc comment for the same trade-off, made first there.
+    # `yum_repository`). A *symbolic* mode string (`u+x`) still shells
+    # to `chmod` for that one case (see file.cr's class doc).
     # EPERM and friends are swallowed (as in every prior shell-based
     # version of this logic, which never checked chown/chgrp/chmod's exit
     # code), but an unresolvable owner/group NAME fails the task like
@@ -2215,10 +2134,7 @@ module Krikri
     # adjust_recursive_directory_permissions applies the task's
     # owner:/group: (and `directory_mode:` when given) to every
     # directory that call created, not just the leaf. Shared by copy
-    # (content-inlined-src and src paths) and template, whose
-    # dest-signaled branches previously created the directory bare,
-    # leaving owner:/group: unapplied to it (round 5210220
-    # Azulinho.azulinho-yum-repo-epel, dest=/etc/yum.repos.d/).
+    # and template.
     protected def create_missing_dest_dir(dest_dir : String, owner : String?, group : String?, directory_mode : String?) : Nil
       created = [] of String
       dir = dest_dir
@@ -2360,11 +2276,11 @@ module Krikri
       Dir.exists?(selinux_fs_path)
     end
 
-    # is_selinux_mls_enabled(): only an MLS-enabled policy's context has
-    # the 4th (level) part that selevel: addresses.
     protected def selinux_mls_enabled? : Bool
+      # libselinux's is_selinux_mls_enabled(): only an MLS-enabled
+      # policy's context has the 4th (level) part that selevel: addresses.
       File.read(File.join(selinux_fs_path, "mls")).strip == "1"
-    rescue
+    rescue IO::Error | File::Error
       false
     end
 
@@ -2595,11 +2511,9 @@ module Krikri
       {before: before, after: after}
     end
 
-    # See update_attributes_if_needed above for why this exists. Supports
-    # the common u/g/o/a scopes, +/-/= ops, and r/w/x/X/s/t perm chars,
-    # comma-separated clauses applied left to right - not every POSIX
-    # corner case, but every shape real playbooks (and this project's own
-    # fixtures) actually write.
+    # Symbolic-mode support for plugins/file.cr's attribute handling:
+    # supports the common u/g/o/a scopes, +/-/= ops, and r/w/x/X/s/t
+    # perm chars, comma-separated clauses applied left to right.
     # Ansible (AnsibleModule._symbolic_mode_to_octal in
     # the Ansible module) validates each comma clause against
     # USERS_RE ^[ugo]+$ and PERMS_RE ^[rwxXstugo]*$ - note the perms
