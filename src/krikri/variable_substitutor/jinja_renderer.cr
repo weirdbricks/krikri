@@ -165,10 +165,17 @@ module Krikri
       # Literal TextNode output carries no chunk (it is already a plain str),
       # which is also why an otherwise single-chunk render may still be a
       # plain str - see #sole_output_chunk?.
-      def render_capturing_chunks!(text : String) : String
+      # Fresh capture arrays per render, so a previous render's chunks never
+      # leak into this one's verdict (render_measured! also clears them when
+      # a render! retry re-enters it).
+      private def start_chunk_capture : Nil
         @render_chunks = [] of KrikriJinja::AnyValue
         @render_chunk_texts = [] of String
         @render_node_output = nil
+      end
+
+      def render_capturing_chunks!(text : String) : String
+        start_chunk_capture
         render!(text)
       rescue e : KrikriJinja::TemplateError
         Rerender.re_raise_recursion(e)
@@ -189,9 +196,7 @@ module Krikri
       # its output nodes' native type (issue #2815) and must still fail
       # exactly like #render_strict! when the render raises.
       def render_strict_capturing_chunks!(text : String) : String
-        @render_chunks = [] of KrikriJinja::AnyValue
-        @render_chunk_texts = [] of String
-        @render_node_output = nil
+        start_chunk_capture
         render_strict!(text)
       end
 
@@ -538,23 +543,19 @@ module Krikri
         end
         raise_filter_plugin_type_error(e)
         text
-      rescue e : Krikri::FirstFoundLookupError | Krikri::PipeLookupError | Krikri::PythonLookupRunner::LookupError | Krikri::TemplateRenderUndefinedError
-        # Same reasoning as the unknown-filter case above: first_found's own
-        # no-match failure is a hard task failure in Ansible, never the
-        # lenient give-back-the-text fallback (which turned it into the
-        # "undefined" sentinel string at whatever consumer came next).
-        # PipeLookupError likewise - a non-zero pipe-command exit is
-        # Ansible's hard task failure, never silent text passthrough.
-        # PythonLookupRunner::LookupError likewise - a custom lookup plugin
-        # that RAN and raised is Ansible's own task failure (only an
+      rescue e : Krikri::FirstFoundLookupError | Krikri::PipeLookupError | Krikri::PythonLookupRunner::LookupError | Krikri::TemplateRenderUndefinedError | Krikri::FilterPluginError | Krikri::TestPluginError
+        # Same reasoning as the unknown-filter case above: each of these is
+        # a hard task failure in Ansible, never the lenient
+        # give-back-the-text fallback (which turned it into the
+        # "undefined" sentinel string at whatever consumer came next):
+        # first_found's own no-match failure; a non-zero pipe-command
+        # exit; a custom lookup plugin that RAN and raised (only an
         # unavailable mechanism degrades, and it degrades inside the
-        # dispatch, never as this exception).
-        # TemplateRenderUndefinedError likewise - a lookup('template') file
-        # reading an undefined variable is a hard failure in real, and the
-        # lenient fallback let its empty render through as if the variable
-        # had been defined (issue #1512).
-        raise e
-      rescue e : Krikri::FilterPluginError | Krikri::TestPluginError
+        # dispatch, never as this exception); a lookup('template') file
+        # reading an undefined variable, whose empty render the lenient
+        # fallback let through as if the variable had been defined
+        # (issue #1512); a filter/test plugin's own error. Re-raised
+        # unchanged.
         raise e
       rescue e
         # Same recursion carve-out as the TemplateError arm above: a raw
@@ -810,6 +811,14 @@ module Krikri
       # and verbatim literal modes, since that choice is made at parse time.
       @@jinja_expression_cache = Hash(String, KrikriJinja::Nodes::ExprNode).new
       @@jinja_decode_expression_cache = Hash(String, KrikriJinja::Nodes::ExprNode).new
+
+      private def cached_expression(source : String) : KrikriJinja::Nodes::ExprNode
+        cache = @decode ? @@jinja_decode_expression_cache : @@jinja_expression_cache
+        cache[source] ||= KrikriJinja.parse_expression(
+          TuplePlusRewrite.rewrite(source), KrikriJinja::LexerOptions.new(verbatim_expression_strings: !@decode)
+        )
+      end
+
       @jinja_resolver : JinjaVarResolver?
       @jinja_host_context : JinjaHostContext?
 
@@ -840,10 +849,8 @@ module Krikri
         VariableSubstitutor::ExpressionReadPaths.with_scope(expr, @vars) do
           value = evaluate_any!(expr)
           if value.raw.is_a?(KrikriJinja::Undefined)
-            if preserve_cond_undefined && value.raw.is_a?(KrikriJinja::CondExprUndefined)
-              next {value, JSON::Any.new(nil)}
-            end
-            next {value, JSON::Any.new(nil)} if include_undefined
+            next {value, JSON::Any.new(nil)} if include_undefined ||
+                                                (preserve_cond_undefined && value.raw.is_a?(KrikriJinja::CondExprUndefined))
             next nil
           end
           # A bound method crossing into variable storage is a hard task
@@ -1122,10 +1129,7 @@ module Krikri
       # (see #evaluate_value_once_parsed!, whose conversion half this
       # deliberately leaves to its callers).
       private def evaluate_any!(expr : String) : KrikriJinja::AnyValue
-        cache = @decode ? @@jinja_decode_expression_cache : @@jinja_expression_cache
-        node = cache[expr] ||= KrikriJinja.parse_expression(
-          TuplePlusRewrite.rewrite(expr), KrikriJinja::LexerOptions.new(verbatim_expression_strings: !@decode)
-        )
+        node = cached_expression(expr)
         # Real evaluates an expression inside ONE templating operation, and
         # using a variable as a whole value there finalizes every leaf of
         # the container it holds under that operation's audit context -
@@ -1257,50 +1261,13 @@ module Krikri
         !text.includes?("lookup(") && !text.includes?("query(")
       end
 
-      # Guards against a genuine infinite-recursion trap distinct from
-      # `VarSubstitutor`'s own `@@block_tag_escalation_depth`: that guard
-      # bounds the RECURSION DEPTH of `substitute`/`render` calls, but
-      # (back when variable preparation walked the whole of
-      # `@vars` eagerly) each recursion level re-walked ALL of `@vars`,
-      # not just the one variable that triggered it - so total work was
-      # exponential in (templated-var count) ^ (escalation depth), not
-      # linear. Real bug found benchmarking prometheus.prometheus.
-      # node_exporter (round 22): `_common_dependencies`'s own vars/
-      # main.yml default is `{% if ... %}{{ ... }}{% else %}{% endif
-      # %}` (block tags, no surrounding `{{ }}`) - rendering it re-
-      # entered the whole-hash walk, which found the SAME
-      # `_common_dependencies` still raw and recursed again - with
-      # `@@block_tag_escalation_depth`'s cap of 50 and ~20 templated
-      # vars in that role's vars/main.yml, this pegged a CPU core
-      # indefinitely (observed >30s with zero progress) well before ever
-      # reaching the depth-50 exit.
-      #
-      # Now that conversion happens per-KEY on first access
-      # (`JinjaVarResolver#resolve`) rather than per whole-hash
-      # walk, this guard brackets one key's conversion instead of all of
-      # them - strictly tighter than before (a recursion that used to
-      # burn through N variables' worth of work per depth level now
-      # burns through 1).
-      @@prepare_vars_depth = 0
-      MAX_PREPARE_VARS_DEPTH = 50
-
       # Names currently being prepared on this fiber. A lazy-var chain
       # whose levels are all DISTINCT names is legitimate recursive
       # resolution and must render to full depth the way Ansible's own
-      # templar does - the old flat depth cap of 3 cut such a chain at its
-      # 4th distinct level (znerol.ssh_kba round 5460170:
-      # names_and_keys -> nxk_names -> nxk -> host_keys -> hostname) and
-      # handed the engine the innermost var's still-templated raw text, so
-      # `hostvars[ssh_kba_server_hostname][...]` looked up the literal
-      # string "{{ inventory_hostname }}" as a host name, every
-      # `| default(False)` ternary guard went false, the cartesian product
-      # collapsed to [], and the role's `SSH host keys registered at
-      # client` loop silently resolved to zero items - skipped where
-      # ansible-playbook runs all six. Only a REPEATING name is a genuine
-      # runaway risk, so the guard fires when a name re-enters its own
-      # preparation (the same lenient bail the depth cap used - the raw
-      # value passes through unrendered), with the raised depth cap kept
-      # only as a backstop for pathological non-cyclic blowups.
+      # templar does (znerol.ssh_kba round 5460170). Only a REPEATING name
+      # is a genuine runaway risk, so the guard fires when a name re-enters
+      # its own preparation: the raw value passes through unrendered, the
+      # same lenient bail the old flat depth cap used.
       @@prepare_vars_active = {} of Fiber => Array(String)
 
       # A variable's value after recursive re-templating, or nil when it is
@@ -1376,7 +1343,6 @@ module Krikri
             return raw_value
           end
           active.push(base_name)
-          @@prepare_vars_depth += 1
           begin
             # The strict-span nested-leaf deferral (see
             # #prepare_rerender_walk).
@@ -1394,7 +1360,6 @@ module Krikri
             end
             rendered
           ensure
-            @@prepare_vars_depth -= 1
             active.pop
             @@prepare_vars_active.delete(Fiber.current) if active.empty?
           end
@@ -1518,8 +1483,8 @@ module Krikri
         end
       end
 
-      # The `hostvars` magic variable: every host's vars re-templated,
-      # under the same depth guard. Each entry is gated by THAT host's own
+      # The `hostvars` magic variable: every host's vars re-templated.
+      # Each entry is gated by THAT host's own
       # unsafe-name registry - another host's registered results/set_facts/
       # facts are unsafe exactly like the current host's (a hostile target
       # reachable through `hostvars['other']` gets no re-render either),
@@ -1528,17 +1493,12 @@ module Krikri
       # Ansible's HostVarsVars templar renders `hostvars['other'].x`
       # with the other host's vars, never the reading host's.
       def self.prepare_hostvars(raw_value : JSON::Any, substitutor : VarSubstitutor, defer_unresolved : Bool = false, deferred_leaves : Hash(String, String)? = nil) : JSON::Any
-        @@prepare_vars_depth += 1
-        begin
-          hosts = raw_value.as_h? || return raw_value
-          prepared_hosts = Hash(String, JSON::Any).new(initial_capacity: hosts.size)
-          hosts.each do |host_name, entry|
-            prepared_hosts[host_name] = prepare_hostvars_entry(host_name, entry, substitutor, defer_unresolved, deferred_leaves)
-          end
-          JSON::Any.new(prepared_hosts)
-        ensure
-          @@prepare_vars_depth -= 1
+        hosts = raw_value.as_h? || return raw_value
+        prepared_hosts = Hash(String, JSON::Any).new(initial_capacity: hosts.size)
+        hosts.each do |host_name, entry|
+          prepared_hosts[host_name] = prepare_hostvars_entry(host_name, entry, substitutor, defer_unresolved, deferred_leaves)
         end
+        JSON::Any.new(prepared_hosts)
       end
 
       private def self.prepare_hostvars_entry(host_name : String, entry : JSON::Any, substitutor : VarSubstitutor, defer_unresolved : Bool = false, deferred_leaves : Hash(String, String)? = nil) : JSON::Any
@@ -1611,46 +1571,23 @@ module Krikri
         raise e
       end
 
-      # Real bug found benchmarking geerlingguy.postgresql: its own
-      # pg_hba.conf.j2 iterates `postgresql_hba_entries` (a list of
-      # dicts) via `{% for client in ... %} ... {{ client.auth_method
-      # }} ...{% endfor %}`, where each entry's `auth_method:` field is
-      # itself `"{{ postgresql_auth_method }}"` - a role default
-      # computed from ANOTHER default, the same recursive-re-templating
-      # shape this codebase has already fixed a dozen-odd times over
-      # for plain scalar variable values. This is a distinct sub-case
-      # none of those fixes covered: only a *top-level* String value
-      # used to get re-rendered - `postgresql_hba_entries` itself is an
-      # Array, so it never even reached the `raw.is_a?(String)` check at
-      # all, and the literal unrendered `{{ postgresql_auth_method }}`
-      # text landed straight into the rendered config file (PostgreSQL
-      # then refused to start: "invalid authentication method '{{'").
-      # Ansible's own recursive re-templating applies at every
-      # level of a nested structure, not just the outermost value -
-      # walks Array/Hash values recursively, re-rendering every String
-      # leaf that still contains "{{".
-      #
-      # Exposed as a class method so FilterEngine and ExpressionEvaluator
-      # apply the identical recursive re-render.
-      # Narrow special case for one specific idiom (found round 755/753,
-      # `jtyr.nsswitch`/`jtyr.motd`): `some_var: "{{ some_dict.update(
-      # other_dict) }}{{ some_dict }}"` - call `.update()` purely for its
+      # The `{{ dict.update(other) }}{{ dict }}` mutate-for-side-effect-
+      # then-reread idiom (both operands bare names; found round 755/753,
+      # `jtyr.nsswitch`/`jtyr.motd`): call `.update()` purely for its
       # mutating side effect, discard its `None` return, then render the
-      # now-merged dict. Ansible's templar preserves the result as
-      # a genuine dict (`_AnsibleLazyTemplateDict`, private ansible-core
-      # internals - see KNOWN_MISSING.md's own writeup); replicating
-      # that faithfully (deferred evaluation + type preservation through
-      # the whole vars pipeline) is a major architectural undertaking,
-      # not attempted here. This instead special-cases exactly the
-      # documented shape - both operands bare variable names, no
-      # arbitrary Jinja expression inside `.update(...)` - by reading
-      # both from the vars store directly, merging (matching Python
-      # dict.update's own shallow-merge, top-level-key-overrides
-      # semantics), and persisting the merge back onto the target
-      # variable (matching Python's real in-place mutation, visible to
-      # any LATER reference of it too - not just this one). Falls
-      # through to the general string-rendering path below for anything
-      # that doesn't match this exact shape.
+      # now-merged dict. Ansible's templar preserves the result as a
+      # genuine dict (`_AnsibleLazyTemplateDict`, private ansible-core
+      # internals - see KNOWN_MISSING.md); replicating that faithfully
+      # (deferred evaluation + type preservation through the whole vars
+      # pipeline) is a major architectural undertaking, not attempted
+      # here. This instead special-cases exactly that shape - no
+      # arbitrary Jinja expression inside `.update(...)` - by reading both
+      # dicts from the vars store, merging (Python dict.update's own
+      # shallow-merge, top-level-key-overrides semantics), and persisting
+      # the merge back onto the target variable (Python's real in-place
+      # mutation, visible to any LATER reference of it too - not just this
+      # one). Anything else falls through to the general string-rendering
+      # path.
       UPDATE_THEN_REREAD_RE = /\A\{\{\s*([A-Za-z_]\w*)\.update\(\s*([A-Za-z_]\w*)\s*\)\s*\}\}\{\{\s*\1\s*\}\}\z/
 
       # defer_unresolved: when set, a nested leaf whose template bottoms out
@@ -1907,78 +1844,33 @@ module Krikri
         merged_json
       end
 
-      # A nested-template variable whose ENTIRE value (no other
-      # literal characters around it) is a `{{ }}` expression
-      # can itself render to a real array/dict
-      # (`docker_pip_packages: "{{
-      # _docker_pip_packages[ansible_facts['os_family']] |
-      # default(...) }}", robertdebock.docker's own vars/main.
-      # yml) - substitutor.substitute always returns a formatted
-      # STRING, so without re-parsing back to JSON here every
-      # such variable silently became a String-typed template
-      # value forever after (`docker_pip_packages | length`
-      # measured the STRING's character count instead of the
-      # list's element count, and the `| length > 0` when: guard
-      # on the role's own conditional "Install docker pip
-      # packages" task always passed even for the empty-list
-      # Debian case, then `ansible.builtin.pip: name: "[]"`
-      # tried to install a literal package named "[]"). Every
-      # other rerender call site in this codebase
-      # (VariableLookup#rerender_if_templated, ExpressionEvaluator's
-      # own bare-lookup/filter-chain-head fallback) already does
-      # this JSON.parse-back step; this one (feeding the engine's
-      # own vars context) was the one gap.
-      #
-      # Restricted to a PURE `{{ }}` value (nothing else around
-      # it) rather than any string containing "{{" anywhere -
-      # geerlingguy.nginx's own `nginx_worker_processes: '"{{
-      # ansible_processor_vcpus | default(...) }}"'` has literal
-      # double-quote characters OUTSIDE the `{{ }}` span,
-      # deliberately, so its rendered value stays the literal
-      # 3-character string `"1"` in the .conf file - reparsing
-      # THAT as JSON would strip the quotes Ansible keeps,
-      # a regression this same restriction (`raw.strip` must be
-      # entirely one `{{ }}` span) is what
-      # VariableLookup#rerender_if_templated already uses to
-      # draw the same line.
-      #
-      # Only attempt the parse-back when the rendered text is
-      # container-SHAPED (`[...]`/`{...}`) - Ansible's
-      # default (non-jinja2_native) templating renders a `{{ }}`
-      # expression to plain text and does NOT re-infer a scalar
-      # type from it: a role default like `bind_python_version:
-      # "{{ bind_default_python_version }}"` where the referenced
-      # var is the quoted YAML STRING "3" stays the string "3"
-      # through any number of indirections in Ansible - it
-      # never becomes the integer 3. Blindly JSON-parsing EVERY
-      # rendered scalar here silently reinterpreted any purely
-      # numeric-looking string ("3", "0700", a version string
-      # missing its middle segment...) as a real number, breaking
-      # `==`/`!=` string comparisons against a quoted literal
-      # elsewhere (`bind_python_version == '3'` went from True to
-      # False - the comparison operands ended up Int64(3) vs
-      # String("3"), which Jinja/Python correctly refuses to
-      # treat as equal). Found via buluma.bind's own vars/Debian.
-      # yml: `(bind_python_version == '3') | ternary(...)` always
-      # picked the FALSE branch, installing the removed python2-
-      # era `python-netaddr`/`python-dnspython` package names
-      # instead of `python3-*` on every real Debian/Ubuntu target.
-      # Exactly "True"/"False"/"None" however IS safe to re-type natively:
-      # those are Python's own repr of a boolean/None, and Ansible's
-      # templar preserves a whole-single-template value's native TYPE
-      # (`__postfix_debian: "{{ ansible_os_family == 'Debian' }}"` in
-      # galaxyproject.postfix's defaults/main.yml is a genuine False on a
-      # RedHat host, round 812025), so a variable referenced FROM another
-      # expression must come out as a real bool there. This converter
-      # (feeding the engine's vars scope) was the one rerender site that
-      # never did: the string "False" is non-empty and therefore always
-      # TRUTHY to Jinja, so a nested ternary conditioned on it
-      # (`__postfix_packages: "{{ debian_pkgs if __postfix_debian else
-      # (...) }}"`) picked the first (Debian) branch on every host -
-      # krikri tried to `dnf install` `bsd-mailx`/`amavisd-new` on Rocky
-      # where ansible-playbook cleanly installed the RedHat list.
-      # Exact-match only, so the quoted-string repro case above (and any
-      # string that merely begins with those letters) is untouched.
+      # A nested-template variable whose ENTIRE value (no other literal
+      # characters around it) is a `{{ }}` expression can itself render to
+      # a real array/dict - substitutor.substitute always returns a
+      # formatted STRING, so this re-parses the render back (the JSON
+      # parse-back every other rerender site already does;
+      # robertdebock.docker's `_docker_pip_packages[...]` default was the
+      # one gap). Rules:
+      # - Restricted to a PURE `{{ }}` value (the same line
+      #   VariableLookup#rerender_if_templated draws): literal characters
+      #   outside the span stay literal - geerlingguy.nginx's
+      #   `nginx_worker_processes: '"{{ ... }}"'` deliberately renders the
+      #   quoted string `"1"`, and reparsing that would strip the quotes
+      #   Ansible keeps.
+      # - Parse-back only when the rendered text is container-SHAPED
+      #   (`[...]`/`{...}`): Ansible's default (non-jinja2_native)
+      #   templating does NOT re-infer a scalar type from rendered text, so
+      #   a rendered "3" stays the string "3" through any number of
+      #   indirections (buluma.bind's `bind_python_version == '3'` broke
+      #   once numeric-looking strings were re-typed).
+      # - Exact "True"/"False"/"None" however IS re-typed natively: those
+      #   are Python's own repr of a boolean/None, and Ansible's templar
+      #   preserves a whole-single-template value's native TYPE
+      #   (galaxyproject.postfix's `__postfix_debian`, round 812025) - the
+      #   string "False" is non-empty and therefore always truthy to Jinja,
+      #   so a nested ternary conditioned on it picked the wrong branch.
+      #   Exact-match only, so a string that merely begins with those
+      #   letters is untouched.
       private def self.render_pure_mustache_value(rendered : String, stripped : String, substitutor : VarSubstitutor) : JSON::Any
         stripped_rendered = rendered.strip
         # A rendered output that STARTS WITH `{{` is always string TEXT
@@ -2021,6 +1913,14 @@ module Krikri
         end
       end
 
+      # Ansible's recursive re-templating applies at every level of a nested
+      # structure, not just a top-level scalar (geerlingguy.postgresql's
+      # `auth_method: "{{ postgresql_auth_method }}"` nested inside a list
+      # of dicts once landed unrendered in pg_hba.conf): this walks
+      # Array/Hash values recursively, re-rendering every String leaf that
+      # still contains "{{". Exposed as a class method so FilterEngine and
+      # ExpressionEvaluator apply the identical recursive re-render.
+      #
       # *owner* is the variable binding the value was read through, when the
       # caller knows it, and it narrows a `!unsafe` text's verdict to that
       # binding (UnsafeValues.unsafe_for?, issue #2918). It travels into the
