@@ -1,0 +1,36 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [proberole : debug] *******************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': 'missing_playvar_plain' is undefined
+
+Task failed: Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/roles/proberole/tasks/main.yml:1:3
+
+1 - debug:
+    ^ column 3
+
+<<< caused by >>>
+
+Error while resolving value for 'msg'.
+Origin: <WORK>/roles/proberole/tasks/main.yml:2:10
+
+1 - debug:
+2     msg: "{{ plain_key }}"
+           ^ column 10
+
+<<< caused by >>>
+
+'missing_playvar_plain' is undefined
+Origin: <WORK>/playbook.yml:4:16
+
+2   gather_facts: false
+3   vars:
+4     plain_key: "{{ missing_playvar_plain }}"
+                 ^ column 16
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': 'missing_playvar_plain' is undefined"}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=0    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+

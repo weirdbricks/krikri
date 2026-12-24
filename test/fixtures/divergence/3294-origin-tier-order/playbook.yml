@@ -1,0 +1,6 @@
+- hosts: localhost
+  gather_facts: false
+  vars:
+    plain_key: "{{ missing_playvar_plain }}"
+  roles:
+    - proberole

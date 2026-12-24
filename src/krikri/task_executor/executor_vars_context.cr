@@ -121,13 +121,14 @@ module Krikri
         set.call(@vars_files_origins_cache[cache_key]?.try(&.[name]?))
       end
 
-      # The role-var layers overwrite everything above, EXCEPT a key a
-      # registered result already holds (build_vars_context skips those).
-      if (rv = task.role_vars) && rv.has_key?(name) && !registered.has_key?(name)
-        set.call(task.role_var_origins[name]?)
-      end
+      # Role vars in real's order (2.21.6, #3294): exports (play-wide)
+      # merge before this role's own vars, so own vars win; both skip a
+      # registered result (build_vars_context does the same).
       if (@all_role_vars.has_key?(name) || @dyn_public_vars.has_key?(name)) && !registered.has_key?(name)
         set.call(@all_role_var_origins[name]? || @dyn_public_var_origins[name]?)
+      end
+      if (rv = task.role_vars) && rv.has_key?(name) && !registered.has_key?(name)
+        set.call(task.role_var_origins[name]?)
       end
 
       if task.vars.has_key?(name)
@@ -285,23 +286,26 @@ module Krikri
     private def play_level_vars_context(task : Task, host : Host) : Hash(String, JSON::Any)
       vars_context = {} of String => JSON::Any
 
-      @play_vars.each { |key, value| vars_context[key] = value }
-
+      # Real tiers (2.21.6, #3294): defaults < play vars < vars_files <
+      # exported role vars < own role vars < task vars < -e. No host,
+      # registered, fact or include layers here by design (see above).
       if (rd = task.role_defaults) && !rd.empty?
         rd.each { |key, value| vars_context[key] ||= value }
       end
       @all_role_defaults.each { |key, value| vars_context[key] ||= value }
       @dyn_public_defaults.each { |key, value| vars_context[key] ||= value }
 
+      @play_vars.each { |key, value| vars_context[key] = value }
+
       unless @vars_files.empty?
         load_vars_files(host).each { |key, value| vars_context[key] = value }
       end
 
+      @all_role_vars.each { |key, value| vars_context[key] = value }
+      @dyn_public_vars.each { |key, value| vars_context[key] = value }
       if (rv = task.role_vars) && !rv.empty?
         rv.each { |key, value| vars_context[key] = value }
       end
-      @all_role_vars.each { |key, value| vars_context[key] = value }
-      @dyn_public_vars.each { |key, value| vars_context[key] = value }
 
       task.vars.each { |key, value| vars_context[key] = value }
 
@@ -6320,15 +6324,9 @@ module Krikri
 
       merged = {} of String => JSON::Any
       origins = {} of String => VarOrigin
-      merge_var_layer(merged, origins, @all_role_defaults, @all_role_default_origins)
-      merge_var_layer(merged, origins, @dyn_public_defaults, @dyn_public_default_origins)
-      merge_var_layer(merged, origins, task.role_defaults, task.role_default_origins)
-      merge_var_layer(merged, origins, @play_vars, @play_var_origins)
-      merge_var_layer(merged, origins, task.role_vars, task.role_var_origins)
-      merge_var_layer(merged, origins, @all_role_vars, @all_role_var_origins)
-      merge_var_layer(merged, origins, @dyn_public_vars, @dyn_public_var_origins)
-      merge_var_layer(merged, origins, task.vars, task.vars_origins)
-      merge_var_layer(merged, origins, @extra_vars, @extra_var_origins)
+      # Real tiers (2.21.6): play vars outrank every role default, and
+      # this role's vars outrank play-wide role vars (#3294).
+      merge_author_var_layers(task, merged, origins)
 
       name = first[1]
       10.times do
@@ -7567,16 +7565,13 @@ module Krikri
     # mentioning `jail_net_ip` kept the stanza hidden). nil (callers
     # without the param text) keeps the previous all-layers behaviour.
     private def value_failure_var_origin(task : Task, message : String, skip_key : String? = nil, required_text : String? = nil, reachable_from : String? = nil, first_leaf : Bool = false, host : Host? = nil) : FileVarOrigin?
+      # Real tiers (2.21.6): defaults < play vars < own role vars <
+      # play-wide role vars < task vars (#3294). The shared core ends
+      # with -e, so include_vars must merge BEFORE it (baseB below -e):
+      # strip -e back out and re-apply after include_vars.
       merged = {} of String => JSON::Any
       origins = {} of String => VarOrigin
-      merge_var_layer(merged, origins, @play_vars, @play_var_origins)
-      merge_var_layer(merged, origins, task.role_defaults, task.role_default_origins)
-      merge_var_layer(merged, origins, @all_role_defaults, @all_role_default_origins)
-      merge_var_layer(merged, origins, @dyn_public_defaults, @dyn_public_default_origins)
-      merge_var_layer(merged, origins, task.role_vars, task.role_var_origins)
-      merge_var_layer(merged, origins, @all_role_vars, @all_role_var_origins)
-      merge_var_layer(merged, origins, @dyn_public_vars, @dyn_public_var_origins)
-      merge_var_layer(merged, origins, task.vars, task.vars_origins)
+      merge_author_var_layers(task, merged, origins, include_extra: false)
       # include_vars: file values are baseB - final words below extra vars -
       # and their per-key origins point at the included file's own value
       # lines, so a chain stanza reached through an included var (issue
@@ -7994,15 +7989,18 @@ module Krikri
       return nil unless seed.is_a?(String)
       merged = {} of String => JSON::Any
       origins = {} of String => VarOrigin
-      merge_var_layer(merged, origins, @play_vars, @play_var_origins)
-      # Real 2.19.11 points the innermost Origin at the `!vault` token of
-      # a vars_files entry too (issue #196, live-captured): vars_files sit
-      # above the play-var layer, below the role/task ones, so they merge
-      # in the same order var_origin_for resolves a name's defining layer.
+      # vars_files sit above play vars and below role/task vars in
+      # real's order (defaults < play vars < vars_files < role/all-role
+      # vars < task vars < -e, #3294): merge the core without -e, then
+      # vars_files, then re-apply the upper tiers - the shared helper
+      # cannot interleave, so replay it over a scratch is wasteful;
+      # instead merge defaults/play first via the helper with a
+      # truncated task is wrong too. Simplest correct sequence here:
+      merge_author_var_layers(task, merged, origins, include_extra: false)
+      # Re-merge vars_files ABOVE play vars but BELOW role vars: the
+      # core already put role vars above play vars, so vars_files must
+      # be inserted between them - replay the upper role/task tiers.
       merge_var_layer(merged, origins, load_vars_files(host), @vars_files_origins_cache[vars_files_cache_key(host)]?)
-      merge_var_layer(merged, origins, task.role_defaults, task.role_default_origins)
-      merge_var_layer(merged, origins, @all_role_defaults, @all_role_default_origins)
-      merge_var_layer(merged, origins, @dyn_public_defaults, @dyn_public_default_origins)
       merge_var_layer(merged, origins, task.role_vars, task.role_var_origins)
       merge_var_layer(merged, origins, @all_role_vars, @all_role_var_origins)
       merge_var_layer(merged, origins, @dyn_public_vars, @dyn_public_var_origins)
@@ -8082,15 +8080,7 @@ module Krikri
     private def merged_role_var_layers(task : Task) : {Hash(String, JSON::Any), Hash(String, VarOrigin)}
       merged = {} of String => JSON::Any
       origins = {} of String => VarOrigin
-      merge_var_layer(merged, origins, @play_vars, @play_var_origins)
-      merge_var_layer(merged, origins, task.role_defaults, task.role_default_origins)
-      merge_var_layer(merged, origins, @all_role_defaults, @all_role_default_origins)
-      merge_var_layer(merged, origins, @dyn_public_defaults, @dyn_public_default_origins)
-      merge_var_layer(merged, origins, task.role_vars, task.role_var_origins)
-      merge_var_layer(merged, origins, @all_role_vars, @all_role_var_origins)
-      merge_var_layer(merged, origins, @dyn_public_vars, @dyn_public_var_origins)
-      merge_var_layer(merged, origins, task.vars, task.vars_origins)
-      merge_var_layer(merged, origins, @extra_vars, @extra_var_origins)
+      merge_author_var_layers(task, merged, origins)
       {merged, origins}
     end
 
@@ -8237,6 +8227,26 @@ module Krikri
       origin = value_failure_var_origin(task, detail, reachable_from: seed, host: host, first_leaf: true)
       return nil unless origin
       ErrorBlock.origin_context(origin.path, origin.line, origin.column)
+    end
+
+    # The host-free author layers every origin scan merges, lowest
+    # precedence first, in real get_vars' order (verified 2.21.6, #3294):
+    # play-wide role defaults, this role's defaults (dep-chain semantics
+    # collapsed into the task's own layer), play vars, this role's vars,
+    # play-wide role vars, task vars, -e. vars_files/inventory/registered/
+    # facts/set_fact/include layers are host-scoped and callers merge
+    # those themselves around this core (vault: vars_files above play
+    # vars; value_failure: include_vars inside baseB below -e).
+    private def merge_author_var_layers(task : Task, merged : Hash(String, JSON::Any), origins : Hash(String, VarOrigin), include_extra : Bool = true) : Nil
+      merge_var_layer(merged, origins, @all_role_defaults, @all_role_default_origins)
+      merge_var_layer(merged, origins, @dyn_public_defaults, @dyn_public_default_origins)
+      merge_var_layer(merged, origins, task.role_defaults, task.role_default_origins)
+      merge_var_layer(merged, origins, @play_vars, @play_var_origins)
+      merge_var_layer(merged, origins, task.role_vars, task.role_var_origins)
+      merge_var_layer(merged, origins, @all_role_vars, @all_role_var_origins)
+      merge_var_layer(merged, origins, @dyn_public_vars, @dyn_public_var_origins)
+      merge_var_layer(merged, origins, task.vars, task.vars_origins)
+      merge_var_layer(merged, origins, @extra_vars, @extra_var_origins) if include_extra
     end
 
     private def merge_var_layer(merged : Hash(String, JSON::Any), origins : Hash(String, VarOrigin), values : Hash(String, JSON::Any)?, layer_origins : Hash(String, VarOrigin)?) : Nil
