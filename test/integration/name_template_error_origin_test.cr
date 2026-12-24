@@ -9,9 +9,7 @@ require "file_utils"
 #   for a direct `{{ undefined }}`, but a nested variable's own
 #   definition site (role vars/defaults, play vars, the inventory line,
 #   a `-e` extra var, a role param's playbook entry) once the render
-#   recurses into it. Previously the locator only ever scanned the
-#   PLAYBOOK file, so a role-file task printed no warning block at all
-#   (andrewrothstein.nats, round 2300765).
+#   recurses into it. (andrewrothstein.nats, round 2300765)
 # - the error counter is shared across the nested templating contexts of
 #   one name render and restarts per task; a nested MULTI-part value's
 #   context completes (and numbers its errors) before the enclosing
@@ -28,7 +26,7 @@ describe "task name template error warning blocks" do
   # Issue #210 - a name that splices a failing variable's value into a
   # complex expression (`{{ ', '.join(base_list) }}`). Ansible fails the
   # whole span and banners one `<< error 1 - ... >>` marker; the marker
-  # text used to be fed to join() as a string and banner per character.
+  # must not be re-templated as a string (banner-per-character).
   it "banners a span over a failing variable as one error marker" do
     src_dir = File.tempname("name-warn-span-join")
     Dir.mkdir_p(src_dir)
@@ -445,7 +443,7 @@ describe "task name template error warning blocks" do
     FileUtils.rm_rf(src_dir) if src_dir
   end
 
-  it "renders a k=v extra var containing spaces and reports the CLI origin" do
+  it "renders a k=v extra var and reports the CLI origin" do
     src_dir = File.tempname("name-warn-extra-kv")
     Dir.mkdir_p(src_dir)
     File.write(File.join(src_dir, "pb.yml"), <<-YAML)
@@ -459,9 +457,8 @@ describe "task name template error warning blocks" do
       YAML
 
     output = IO::Memory.new
-    # The whitespace split is split_args-aware: the value's jinja2 block
-    # survives the space (real renders the chain, erroring on
-    # undef_ev), rather than truncating the value at the first space.
+    # The k=v value's jinja2 block is parsed whole (real renders the
+    # chain, erroring on undef_ev) rather than treated as literal text.
     Process.run(BINARY, ["-i", INVENTORY, "-e", "ev={{ undef_ev }}", "pb.yml"], output: output, error: output, chdir: src_dir)
 
     output.to_s.must_include("error 1 - 'undef_ev' is undefined\nOrigin: <CLI option '-e'>\n\n{{ undef_ev }}\n\n")
@@ -493,7 +490,7 @@ describe "task name template error warning blocks" do
     text = output.to_s
     # The include itself succeeds; the CHILD task's name render carries
     # the marker, with the Origin at the playbook's vars: entry
-    # (site.yml line 8, value column 14).
+    # (pb.yml line 8, value column 14).
     text.must_include("error 1 - 'undef_icv' is undefined\nOrigin: #{File.expand_path(File.join(src_dir, "pb.yml"))}:8:14\n\n6         name: ic\n7       vars:\n8         icv: \"{{ undef_icv }}\"\n               ^ column 14\n\n")
     # An unnamed include_role's banner keeps the action AS WRITTEN
     # (real: "TASK [ansible.builtin.include_role : ic]").
@@ -508,10 +505,8 @@ describe "task name template error warning blocks" do
     # (live-verified vs 2.19.11: `include_role: name: "{{ rname }}"`
     # banners `TASK [ansible.builtin.include_role : {{ rname }}]`, even
     # when the include succeeds - and identically when it is when:-
-    # skipped). krikri used to feed the banner through the task-name
-    # templating path and printed the RESOLVED role name (issue #828,
-    # nabello.big_bang). An explicit task-level `name:` still renders,
-    # like real's own named-task banner.
+    # skipped; issue #828). An explicit task-level `name:` still
+    # renders, like real's own named-task banner.
     src_dir = File.tempname("name-raw-include-role-banner")
     Dir.mkdir_p(File.join(src_dir, "roles", "ic", "tasks"))
     File.write(File.join(src_dir, "roles", "ic", "tasks", "main.yml"), <<-YAML)
@@ -539,13 +534,13 @@ describe "task name template error warning blocks" do
     Process.run(BINARY, ["-i", INVENTORY, "pb.yml"], output: output, error: output, chdir: src_dir)
 
     text = output.to_s
-    text.must_include("TASK [ansible.builtin.include_role : {{ rname }}] ", text)
-    text.wont_include("TASK [ansible.builtin.include_role : ic]", text)
+    text.must_include("TASK [ansible.builtin.include_role : {{ rname }}] ")
+    text.wont_include("TASK [ansible.builtin.include_role : ic]")
     # The named include_role's own `name:` still renders like real.
-    text.must_include("TASK [named wrapper for ic] ", text)
+    text.must_include("TASK [named wrapper for ic] ")
     # A when:-skipped unnamed include_role keeps the raw banner too.
-    text.must_include("TASK [ansible.builtin.include_role : {{ nope_rname }}] ", text)
-    text.must_include("skipping: [localhost]", text)
+    text.must_include("TASK [ansible.builtin.include_role : {{ nope_rname }}] ")
+    text.must_include("skipping: [localhost]")
   ensure
     FileUtils.rm_rf(src_dir) if src_dir
   end
@@ -797,7 +792,7 @@ describe "task name template error warning blocks" do
     text = output.to_s
     text.must_include("[WARNING]: Encountered 1 template error.\nerror 1 - 'is_aws' is undefined\nOrigin: #{File.expand_path(File.join(src_dir, "pb.yml"))}:6:13")
     text.must_include("TASK [<< error 1 - 'is_aws' is undefined >>]")
-    text.includes?("template potentially truncated").must_equal false
+    text.wont_include("template potentially truncated")
   ensure
     FileUtils.rm_rf(src_dir) if src_dir
   end
@@ -826,7 +821,7 @@ describe "task name template error warning blocks" do
     text.must_include("[WARNING]: Encountered 1 template error.\nerror 1 - 'user_name' is undefined\nOrigin: #{File.expand_path(File.join(src_dir, "pb.yml"))}:6:13")
     text.must_include("TASK [<< error 1 - 'user_name' is undefined >>]")
     text.wont_include("'user_group' is undefined")
-    text.includes?("template potentially truncated").must_equal false
+    text.wont_include("template potentially truncated")
   ensure
     FileUtils.rm_rf(src_dir) if src_dir
   end
@@ -940,7 +935,7 @@ describe "task name template error warning blocks" do
     # survive, and there is NO truncation error.
     text.must_include("[WARNING]: Encountered 2 template errors.\nerror 1 - 'undef_a' is undefined\nerror 2 - 'undef_b' is undefined\nOrigin: #{File.expand_path(File.join(src_dir, "pb.yml"))}:6:13\n\n4   gather_facts: false\n5   vars:\n6     badvar: \"{{ undef_a }} {{ undef_b }}\"\n              ^ column 13\n\n")
     text.must_include("TASK [x-<< error 1 - 'undef_a' is undefined >> << error 2 - 'undef_b' is undefined >>-y]")
-    text.includes?("template potentially truncated").must_equal false
+    text.wont_include("template potentially truncated")
   ensure
     FileUtils.rm_rf(src_dir) if src_dir
   end
@@ -999,7 +994,7 @@ describe "task name template error warning blocks" do
     # whose value failed to render (midvar's), one error, no truncation.
     text.must_include("[WARNING]: Encountered 1 template error.\nerror 1 - 'undef_x' is undefined\nOrigin: #{File.expand_path(File.join(src_dir, "pb.yml"))}:7:13\n\n5   vars:\n6     badvar: \"{{ midvar }}\"\n7     midvar: \"{{ undef_x }}\"\n              ^ column 13\n\n")
     text.must_include("TASK [<< error 1 - 'undef_x' is undefined >>]")
-    text.includes?("template potentially truncated").must_equal false
+    text.wont_include("template potentially truncated")
   ensure
     FileUtils.rm_rf(src_dir) if src_dir
   end
@@ -1060,7 +1055,7 @@ describe "task name template error warning blocks" do
     # truncated" error.
     text.must_include("[WARNING]: Encountered 1 template error.\nerror 1 - 'y' is undefined\nOrigin: #{File.expand_path(File.join(src_dir, "pb.yml"))}:4:13\n\n2   gather_facts: false\n3   tasks:\n4     - name: \"T {{ x | default(y) }}\"\n              ^ column 13\n\n")
     text.must_include("TASK [T << error 1 - 'y' is undefined >>]")
-    text.includes?("template potentially truncated").must_equal false
+    text.wont_include("template potentially truncated")
   ensure
     FileUtils.rm_rf(src_dir) if src_dir
   end
@@ -1087,7 +1082,7 @@ describe "task name template error warning blocks" do
     # inline error at the name's own site - no truncation, later spans
     # still evaluate.
     text.must_include("[WARNING]: Encountered 1 template error.\nerror 1 - object of type 'dict' has no attribute 'missing'\nOrigin: #{File.expand_path(File.join(src_dir, "pb.yml"))}:6:13\n\n4     d: {}\n5   tasks:\n6     - name: \"T {{ d.missing }}\"\n              ^ column 13\n\n")
-    text.includes?("template potentially truncated").must_equal false
+    text.wont_include("template potentially truncated")
   ensure
     FileUtils.rm_rf(src_dir) if src_dir
   end
@@ -1115,7 +1110,7 @@ describe "task name template error warning blocks" do
     # LEAF's ('nosuch' at the a: value's own position), not the name's.
     text.must_include("[WARNING]: Encountered 1 template error.\nerror 1 - 'nosuch' is undefined\nOrigin: #{File.expand_path(File.join(src_dir, "pb.yml"))}:5:10\n\n3   vars:\n4     n:\n5       a: \"{{ nosuch }}\"\n           ^ column 10\n\n")
     text.must_include("TASK [T << error 1 - 'nosuch' is undefined >>]")
-    text.includes?("template potentially truncated").must_equal false
+    text.wont_include("template potentially truncated")
   ensure
     FileUtils.rm_rf(src_dir) if src_dir
   end
@@ -1212,7 +1207,8 @@ describe "single-operand name-span failures do not truncate" do
     text.must_include("TASK [A << error 1 - object of type 'dict' has no attribute 'json' >>]")
     text.must_include("TASK [D << error 1 - object of type 'dict' has no attribute 'json' >> extra]")
     text.wont_include("template potentially truncated")
-    FileUtils.rm_rf(src_dir)
+  ensure
+    FileUtils.rm_rf(src_dir) if src_dir
   end
 end
 
@@ -1268,7 +1264,8 @@ describe "block-tag variable values in the name marker render (issue #419)" do
     # the quote after `sub: `).
     text.must_include("[WARNING]: Encountered 2 template errors.")
     text.must_include("error 1 - 'app' is undefined\nerror 2 - template potentially truncated\nOrigin: #{vars_main}:3:6")
-    FileUtils.rm_rf(src_dir)
+  ensure
+    FileUtils.rm_rf(src_dir) if src_dir
   end
 
   it "keeps the collapsed single marker for a construct the segmented renderer cannot decide" do
@@ -1299,7 +1296,8 @@ describe "block-tag variable values in the name marker render (issue #419)" do
     text.must_include("TASK [bt2 : L << error 1 - ")
     text.must_include("[WARNING]: Encountered 1 template error.")
     text.wont_include("template potentially truncated")
-    FileUtils.rm_rf(src_dir)
+  ensure
+    FileUtils.rm_rf(src_dir) if src_dir
   end
 end
 
@@ -1355,7 +1353,8 @@ describe "whitespace-control tags in a nested template value (issue #2225)" do
     text.must_include("TASK [bt3 : B << error 2 - 'nm' is undefined >>-linux-<< error 1 - 'amap' is undefined >>]")
     text.must_include("error 1 - 'amap' is undefined\nOrigin: #{vars_main}:2:7")
     text.must_include("error 2 - 'nm' is undefined\nOrigin: #{vars_main}:3:6")
-    FileUtils.rm_rf(src_dir)
+  ensure
+    FileUtils.rm_rf(src_dir) if src_dir
   end
 end
 
@@ -1363,10 +1362,7 @@ end
 # across more than one physical line into a single space-joined value, and
 # real ansible Origins such a name's template-error warning at the name
 # VALUE's own line either way - the opening quote of a quoted scalar, the
-# first character of a plain one. The locator that finds the task's
-# `- name:` line compared only that one line's raw text, so a folded name
-# matched no line and the warning printed with NO Origin section at all
-# (29 of the role's 65 check-phase warning Origins went missing).
+# first character of a plain one (issue #2220).
 describe "folded multi-line task names keep their template-error Origin" do
   it "Origins a quoted folded name at its opening quote and a plain one at its first character" do
     src_dir = File.tempname("name-warn-folded")
@@ -1397,6 +1393,7 @@ describe "folded multi-line task names keep their template-error Origin" do
     text.scan("[WARNING]: Encountered 1 template error.").size.must_equal(2)
     text.must_include("Origin: #{playbook}:5:13")
     text.must_include("Origin: #{playbook}:9:13")
-    FileUtils.rm_rf(src_dir)
+  ensure
+    FileUtils.rm_rf(src_dir) if src_dir
   end
 end
