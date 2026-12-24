@@ -1527,7 +1527,7 @@ module Krikri
     def self.reset_connection(host_name : String) : Nil
       SsmRegistry.reset(host_name)
 
-      matching = @@daemon_processes.keys.select { |(h, _, _, _, _)| h == host_name }
+      matching = @@daemon_processes.keys.select { |(host, _, _, _, _)| host == host_name }
       matching.each do |key|
         kill_daemon(*key)
         host, user, port, _, sig = key
@@ -1539,7 +1539,7 @@ module Krikri
       # one-shot (non-daemon) sockets, which no daemon key tracks. A
       # master established under one option set must not survive a
       # meta: reset_connection for tasks that connect differently.
-      @@control_specs.select { |(h, _, _), _| h == host_name }.each do |(host, user, port), sigs|
+      @@control_specs.select { |(key_host, _, _), _| key_host == host_name }.each do |(host, user, port), sigs|
         sigs.each do |sig|
           control_path = get_control_path(host, user, port, sig)
           Process.run("ssh", ["-O", "exit", "-o", "ControlPath=#{control_path}", "#{user}@#{host}"],

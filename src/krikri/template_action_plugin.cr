@@ -546,7 +546,6 @@ module Krikri
       end
       @template_render_attempted = false
       @template_render_compile_checked = false
-      rendered : String? = nil
       begin
         # Ansible/Jinja2 compile the WHOLE template before any of it runs,
         # so every filter name in a non-soft frame is resolved at compile

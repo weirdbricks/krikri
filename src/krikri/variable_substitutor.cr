@@ -2279,7 +2279,7 @@ module Krikri
     operands = [] of String
     expr.scan(QUOTED_KEY_CHAIN_SHAPE).each do |match|
       start = match.begin(0)
-      next if spans.any? { |(from, to)| start >= from && start < to }
+      next if spans.any? { |(from, upto)| start >= from && start < upto }
       next if expr[(start + match[0].size)..].lstrip.starts_with?('(')
       operands << match[0]
     end
@@ -2343,7 +2343,7 @@ module Krikri
     stripped.scan(QUOTED_KEY_CHAIN_SHAPE).each do |match|
       cand = match[0]
       start = match.begin(0)
-      next if quoted.any? { |(from, to)| start >= from && start < to }
+      next if quoted.any? { |(from, upto)| start >= from && start < upto }
       next if start.zero? && cand.size == stripped.size
       next if start.positive? && stripped[start - 1] == '('
       step = cand.rindex('[')

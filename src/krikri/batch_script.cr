@@ -362,8 +362,8 @@ module Krikri
       end
 
       results = {} of Int32 => StepResult
-      outs.each do |step_index, (rc, stdout)|
-        results[step_index] = StepResult.new(rc, stdout, errs[step_index]? || "")
+      outs.each do |step_index, (exit_code, stdout)|
+        results[step_index] = StepResult.new(exit_code, stdout, errs[step_index]? || "")
       end
       results
     end

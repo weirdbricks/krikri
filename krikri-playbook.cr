@@ -972,10 +972,10 @@ module Krikri
       quiet_listing_mode = syntax_check_only || list_tasks_only || list_hosts_only || list_tags_only
 
       # Parse inventory
-      # Starts as an empty inventory rather than nil: an unreadable source is
-      # a warning, not a fatal error (see the rescue below), so every later
-      # reference is to a real Inventory either way.
-      inventory = Krikri::Inventory.new
+      # An unreadable source is a warning, not a fatal error (see the rescue
+      # below): the begin path assigns the merged inventory, the rescue path
+      # an empty one, so every later reference is to a real Inventory either
+      # way.
       # Every source real would merge into its one inventory: each -i (repeatable),
       # or ansible.cfg's whole pathlist. With neither, the default path is the
       # single implicit source it always was.
@@ -1660,7 +1660,7 @@ module Krikri
         puts "#{playbook.plays.size} plays in #{playbook_display_path}"
       end
 
-      playbook.plays.each_with_index do |play, _play_index|
+      playbook.plays.each do |play|
         warn_unmatched_play_patterns(inventory, play, pattern_warnings)
         # Real post-validates the play's always_post_validate keywords here,
         # before the banner and before the play's hosts are matched, and a

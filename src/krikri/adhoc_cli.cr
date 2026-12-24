@@ -318,7 +318,6 @@ module Krikri::AdhocCli
       exit 1
     end
 
-    inventory = nil
     begin
       inventory = Krikri::InventoryParser.parse(inventory_file)
     rescue ex

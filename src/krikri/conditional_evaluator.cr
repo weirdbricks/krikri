@@ -2954,7 +2954,7 @@ module Krikri
       return nil if left.nil? || right.nil?
 
       equal = left.size == right.size &&
-              left.zip(right).all? { |(l, r)| values_equal?(json_any_to_value(l), json_any_to_value(r)) }
+              left.zip(right).all? { |(lhs, rhs)| values_equal?(json_any_to_value(lhs), json_any_to_value(rhs)) }
       operator == "==" ? equal : !equal
     end
 

@@ -152,8 +152,8 @@ module Krikri
       # False until Process.new succeeds: everything that raises before it
       # (pipe creation, argv parsing, Process.new itself) is a spawn/setup
       # failure, while anything after means the child actually ran and must
-      # keep reporting its real fate. (Ameba can't see the rescue's read.)
-      spawned = false # ameba:disable Lint/UselessAssign
+      # keep reporting its real fate.
+      spawned = false
 
       begin
         child_stdin = stdin || eof_stdin
