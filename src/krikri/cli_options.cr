@@ -3,7 +3,7 @@ module Krikri
   # the playbook or inventory. ansible-playbook exposes most of
   # these as flags whose effect is exactly "set this connection variable
   # for every host", which is how they are applied here too (see
-  # #apply_host_overrides in krikri-playbook.cr) - the few that change how
+  # PlaybookCli.apply_host_var in krikri-playbook.cr) - the few that change how
   # ssh itself is invoked are read directly by SSHManager.
   #
   # A module-level singleton rather than threaded parameters because the

@@ -27,6 +27,7 @@ private ANSIBLE_ENV_KEYS = %w[
   ANSIBLE_POLL_INTERVAL
   ANSIBLE_DEPRECATION_WARNINGS
   ANSIBLE_ALLOW_EMBEDDED_TEMPLATES
+  ANSIBLE_SHOW_CUSTOM_STATS
   ANSIBLE_COLLECTIONS_PATH
   ANSIBLE_COLLECTIONS_PATHS
   ANSIBLE_HOME
@@ -351,6 +352,30 @@ describe "ansible.cfg reading" do
 
     with_ansible_cfg("") do
       Krikri::AnsibleConfig.embedded_templates_enabled?.must_equal(true)
+    end
+  end
+
+  # SHOW_CUSTOM_STATS (set_stats' CUSTOM STATS: block, issue #2604): the
+  # env form outranks [defaults] show_custom_stats. Both default to OFF,
+  # unlike the two settings above - this one is decoration a project
+  # turns on - and the same present-but-empty/non-strict rules apply.
+  it "reads [defaults] show_custom_stats below ANSIBLE_SHOW_CUSTOM_STATS" do
+    with_ansible_cfg("[defaults]\nshow_custom_stats = True\n") do
+      Krikri::AnsibleConfig.show_custom_stats.must_equal(true)
+
+      ENV["ANSIBLE_SHOW_CUSTOM_STATS"] = "False"
+      Krikri::AnsibleConfig.show_custom_stats.must_equal(false)
+
+      ENV["ANSIBLE_SHOW_CUSTOM_STATS"] = ""
+      Krikri::AnsibleConfig.show_custom_stats.must_equal(false)
+    end
+
+    with_ansible_cfg("[defaults]\nshow_custom_stats = nope\n") do
+      Krikri::AnsibleConfig.show_custom_stats.must_equal(false)
+    end
+
+    with_ansible_cfg("") do
+      Krikri::AnsibleConfig.show_custom_stats.must_equal(false)
     end
   end
 end
