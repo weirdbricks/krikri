@@ -1,0 +1,8 @@
+[ERROR]: 'ansible_os_family' is undefined
+Origin: <WORK>/playbook.yml:5:15
+
+3   tasks:
+4     - import_role:
+5         name: "{{ ansible_os_family }}"
+                ^ column 15
+

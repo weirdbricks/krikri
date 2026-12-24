@@ -134,6 +134,16 @@ module Krikri
       end
     end
 
+    # An unknown `strategy:` is refused after the PLAY banner: real
+    # printed the banner to stdout, then the [ERROR] + Origin block to
+    # stderr with rc 1 (live-verified vs 2.21.6, for a strategy: keyword
+    # and for ANSIBLE_STRATEGY alike; issue #3484).
+    def self.fail_invalid_strategy(play : Krikri::Play) : NoReturn
+      render = play.invalid_strategy_render || "[ERROR]: Invalid play strategy specified: #{play.strategy}\n"
+      STDERR.print render
+      exit 1
+    end
+
     # Print a whole-run load refusal the way ansible does: the [ERROR] block
     # the raise site rendered when it knew the source position, or a bare
     # [ERROR] line built from the message when it did not, then exit with the
@@ -1181,8 +1191,14 @@ module Krikri
       rescue ex : Krikri::InvalidStrategyError
         # Ansible reports an unknown strategy and exits 1. On STDERR, like
         # every other load refusal (verified against ansible-core 2.21.6:
-        # the PLAY banner goes to stdout, this line to stderr, rc 1).
-        STDERR.puts "[ERROR]: #{ex.message}".colorize(:red)
+        # the PLAY banner goes to stdout, the [ERROR] line plus the play's
+        # Origin block to stderr, rc 1); the render was built at the raise
+        # site, where the source map lives (issue #3484).
+        if render = ex.render
+          STDERR.print render
+        else
+          STDERR.puts "[ERROR]: #{ex.message}".colorize(:red)
+        end
         exit 1
       rescue ex : Krikri::UnexecutableStrategyPluginError
         # No ansible-playbook counterpart to match here: real loads and runs
@@ -1199,7 +1215,7 @@ module Krikri
         if render = ex.render
           STDERR.print render
         else
-          puts "[ERROR]: #{ex.message}".colorize(:red)
+          STDERR.puts "[ERROR]: #{ex.message}".colorize(:red)
         end
         exit 1
       rescue ex : Krikri::RoleTasksFromFileError
@@ -1340,12 +1356,13 @@ module Krikri
         exit_load_refusal(ex.render, ex.message, 4)
       rescue ex : Krikri::StaticImportUndefinedError
         # Static import path referencing an undefined variable: rc 4, the
-        # [ERROR] + Origin block on STDERR (issue on the class).
+        # [ERROR] + Origin block on STDERR (live-verified vs 2.21.6; the
+        # no-source-position fallback keeps that stream too, issue #3480).
         if render = ex.render
           STDERR.print render
         else
-          puts "Error parsing playbook:".colorize(:red).bold
-          puts "  #{ex.message}".colorize(:red)
+          STDERR.puts "Error parsing playbook:".colorize(:red).bold
+          STDERR.puts "  #{ex.message}".colorize(:red)
         end
         exit 4
       rescue ex : Krikri::RenderedError
@@ -1359,8 +1376,10 @@ module Krikri
         # and exit 4 through the one list the runtime include-load paths read
         # too (see Krikri::WholeRunLoadRefusal).
         Krikri::WholeRunLoadRefusal.exit_with(ex) if Krikri::WholeRunLoadRefusal.handles?(ex)
-        puts "Error parsing playbook:".colorize(:red).bold
-        puts "  #{ex.message}".colorize(:red)
+        # Real writes load refusals to stderr (every handled shape above
+        # already matches; issue #3480 fixes this fallback to do the same).
+        STDERR.puts "Error parsing playbook:".colorize(:red).bold
+        STDERR.puts "  #{ex.message}".colorize(:red)
         # rc=4 is Ansible's dedicated PARSER-ERROR exit code, distinct
         # from 1 (generic error), 2 (failed hosts) and 3 (unreachable).
         # Verified against ansible-core 2.19.4: both an unparseable playbook
@@ -1684,6 +1703,10 @@ module Krikri
         end
 
         Krikri::OutputBanner.banner("PLAY [#{play.name}]")
+
+        # An unresolvable `strategy:` refuses here, after the banner real
+        # already printed, not at load (issue #3484).
+        fail_invalid_strategy(play) if play.invalid_strategy_render
 
         if vault_error = hosts.compact_map(&.vault_error).first?
           # ansible loads a host's group_vars/host_vars when the play first

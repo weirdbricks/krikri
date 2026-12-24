@@ -1,0 +1,4 @@
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - import_tasks: "{{ ansible_os_family }}.yml"
