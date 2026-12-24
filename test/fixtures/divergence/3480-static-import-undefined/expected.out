@@ -1,0 +1,24 @@
+[ERROR]: Error when evaluating variable in import path '{{ ansible_os_family }}.yml': 'ansible_os_family' is undefined
+
+Error when evaluating variable in import path '{{ ansible_os_family }}.yml'.
+Origin: <WORK>/playbook.yml:4:7
+
+2   gather_facts: false
+3   tasks:
+4     - import_tasks: "{{ ansible_os_family }}.yml"
+        ^ column 7
+
+When using static imports, ensure that any variables used in their names are defined in vars/vars_files
+or extra-vars passed in from the command line. Static imports cannot use variables from facts or inventory
+sources like group or host vars.
+
+<<< caused by >>>
+
+'ansible_os_family' is undefined
+Origin: <WORK>/playbook.yml:4:21
+
+2   gather_facts: false
+3   tasks:
+4     - import_tasks: "{{ ansible_os_family }}.yml"
+                      ^ column 21
+

@@ -1,0 +1,6 @@
+- hosts: localhost
+  gather_facts: false
+  strategy: nosuchstrat3484
+  tasks:
+    - ansible.builtin.debug:
+        msg: hi

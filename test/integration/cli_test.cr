@@ -3001,6 +3001,60 @@ describe "krikri-playbook --help connection documentation" do
   end
 end
 
+describe "load-refusal streams" do
+  # Issues #3480/#3484: real ansible writes every load refusal to stderr
+  # with its parser-error/generic exit code, never to stdout (live-verified
+  # vs 2.21.6 with the streams captured separately). The corpus replays
+  # merge the streams, so each arm also gets a split-stream check here;
+  # the no-render fallbacks are unreachable through a playbook file (see
+  # the issue summary), so these pin the rendered arms' streams.
+  it "prints the static import undefined refusal to stderr with rc 4" do
+    dir = File.tempname("static-import-undef-stream")
+    Dir.mkdir_p(dir)
+    File.write(File.join(dir, "inv.ini"),
+      "[local]\nlocalhost ansible_connection=local ansible_python_interpreter=/usr/bin/python3\n")
+    File.write(File.join(dir, "pb.yml"), <<-YAML)
+      - hosts: localhost
+        gather_facts: false
+        tasks:
+          - import_tasks: "{{ ansible_os_family }}.yml"
+      YAML
+    out_io = IO::Memory.new
+    err_io = IO::Memory.new
+    status = Process.run(BINARY, ["-i", "inv.ini", "-c", "local", "pb.yml"],
+      output: out_io, error: err_io, chdir: dir)
+    status.exit_code.must_equal(4)
+    err_io.to_s.must_include("[ERROR]: Error when evaluating variable in import path")
+    out_io.to_s.wont_include("[ERROR]")
+    out_io.to_s.wont_include("Error parsing playbook")
+  ensure
+    FileUtils.rm_rf(dir) if dir && Dir.exists?(dir)
+  end
+
+  it "prints the static import_role undefined refusal to stderr with rc 1" do
+    dir = File.tempname("import-role-undef-stream")
+    Dir.mkdir_p(dir)
+    File.write(File.join(dir, "inv.ini"),
+      "[local]\nlocalhost ansible_connection=local ansible_python_interpreter=/usr/bin/python3\n")
+    File.write(File.join(dir, "pb.yml"), <<-YAML)
+      - hosts: localhost
+        gather_facts: false
+        tasks:
+          - import_role:
+              name: "{{ ansible_os_family }}"
+      YAML
+    out_io = IO::Memory.new
+    err_io = IO::Memory.new
+    status = Process.run(BINARY, ["-i", "inv.ini", "-c", "local", "pb.yml"],
+      output: out_io, error: err_io, chdir: dir)
+    status.exit_code.must_equal(1)
+    err_io.to_s.must_include("[ERROR]: 'ansible_os_family' is undefined")
+    out_io.to_s.wont_include("[ERROR]")
+  ensure
+    FileUtils.rm_rf(dir) if dir && Dir.exists?(dir)
+  end
+end
+
 describe "krikri-playbook --help scp/sftp argument documentation" do
   # Issue #2832: --scp-extra-args' help text claimed this engine does not
   # shell out to scp, while SSHManager#upload_file/#download_file and

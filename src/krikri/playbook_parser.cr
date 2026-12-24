@@ -1603,6 +1603,7 @@ module Krikri
     # line with the play's location, not a task's own.
     property source_file : String? = nil
     property source_line : Int32 = 0
+    property source_col : Int32 = 0
     property vars : Hash(String, JSON::Any)
     property? become : Bool
     # Raw `{{ ... }}` text when the CURRENT parse window's ambient become:
@@ -1797,6 +1798,10 @@ module Krikri
     # retry settings for a task that wrote neither `until:` nor
     # `retries:` (issue #1542).
     property? ignored_strategy_plugin : Bool = false
+    # The pre-built [ERROR]+Origin block for an unresolvable `strategy:`,
+    # refused by krikri-playbook.cr at the play's start (after its PLAY
+    # banner, like real) instead of at load (issue #3484).
+    property invalid_strategy_render : String? = nil
     # `gather_subset:` - which fact families the implicit fact gathering
     # collects (all, min, network, hardware, mounts, and !negations).
     property gather_subset : Array(String) = [] of String
@@ -2162,9 +2167,11 @@ module Krikri
   end
 
   # An unknown `strategy:`. Ansible reports it and exits 1, not the
-  # parser-error 4 it uses for a malformed playbook.
-  class InvalidStrategyError < Exception
-    include TypedRefusal
+  # parser-error 4 it uses for a malformed playbook. Real wraps it in an
+  # Origin block at the play mapping (live-verified vs 2.21.6), so it
+  # carries its pre-built render like its sibling OptionalRenderErrors
+  # (issue #3484).
+  class InvalidStrategyError < OptionalRenderError
   end
 
   # A third-party strategy plugin that Ansible's loader would find but
@@ -4463,6 +4470,7 @@ module Krikri
       play.source_file = source_file
       if pos = source_map.try(&.at?(index.to_s))
         play.source_line = pos[0]
+        play.source_col = pos[1]
       end
 
       # Parse play-level settings
@@ -4613,7 +4621,16 @@ module Krikri
               raise UnexecutableStrategyPluginError.new(strategy, source)
             end
           else
-            raise InvalidStrategyError.new("Invalid play strategy specified: #{strategy}")
+            # Real prints a PLAY banner to stdout first, then this
+            # [ERROR] line with the play's Origin block to stderr (see
+            # fail_invalid_strategy in krikri-playbook.cr), so the refusal
+            # is deferred to the play's start instead of raised here at
+            # load; the block is built here where the source map lives,
+            # at the play mapping real wraps (issue #3484).
+            message = "Invalid play strategy specified: #{strategy}"
+            render = origin_error_render_at(message, source_file, source_map,
+              source_map.try(&.at?(index.to_s)))
+            play.invalid_strategy_render = render
           end
         end
       end
