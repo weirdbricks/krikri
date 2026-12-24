@@ -1,0 +1,10 @@
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: list installed packages
+      become: true
+      become_user: "{{ ihs_user }}"
+      command: "{{ iim_path }}/tools/imcl listInstalledPackages"
+  vars:
+    ihs_user: "{{ ibm_user }}"
