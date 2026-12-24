@@ -12,8 +12,8 @@ private def write(path : String, content : String)
   File.write(path, content)
 end
 
-private def build_role(name : String, root : String = roles_root, & : RoleBuilder ->)
-  role_dir = File.join(root, "roles", name)
+private def build_role(name : String, & : RoleBuilder ->)
+  role_dir = File.join(roles_root, "roles", name)
   Dir.mkdir_p(role_dir)
   yield RoleBuilder.new(role_dir)
 end
@@ -47,10 +47,6 @@ private class RoleBuilder
   def file(name : String, content : String)
     write(File.join(@role_dir, "files", name), content)
   end
-
-  def template_dir
-    Dir.mkdir_p(File.join(@role_dir, "templates"))
-  end
 end
 
 private def roles_yaml(source : String) : Array(YAML::Any)
@@ -61,11 +57,19 @@ private def fresh_play : Krikri::Play
   Krikri::Play.new("test play", "all")
 end
 
+private def load_single_role(name : String, tasks_from : String? = nil,
+                             parent_names : Array(String) = [] of String,
+                             vars_from : String? = nil)
+  Krikri::RoleLoader.load_single_role(
+    name, Hash(String, JSON::Any).new, [] of String, fresh_play, roles_root,
+    tasks_from, parent_names, vars_from: vars_from
+  )
+end
+
 describe Krikri::RoleLoader do
   serial! # mutates process-global state (ENV / engine settings)
 
   before_each do
-    FileUtils.rm_rf(roles_root) if Dir.exists?(roles_root)
     Dir.mkdir_p(roles_root)
   end
 
@@ -104,16 +108,21 @@ describe Krikri::RoleLoader do
   it "sets role_defaults from defaults/main.yml on every task" do
     build_role("defaulted") do |role|
       role.tasks(<<-YAML)
-        - name: t
+        - name: first
+          ansible.builtin.debug:
+            msg: hi
+        - name: second
           ansible.builtin.debug:
             msg: hi
         YAML
-      role.defaults("port: 8080\n")
+      role.defaults("listen_port: 8080\n")
     end
 
     tasks, _ = Krikri::RoleLoader.load_roles(roles_yaml("- defaulted"), fresh_play, roles_root)
 
-    tasks[0].role_defaults.as(Hash(String, JSON::Any))["port"].as_i.must_equal(8080)
+    tasks.each do |task|
+      task.role_defaults.as(Hash(String, JSON::Any))["listen_port"].as_i.must_equal(8080)
+    end
   end
 
   it "loads a defaults/main.yml dict keyed by a bare YAML boolean without crashing (Ansible/Jinja2 idiom: dict[some_bool])" do
@@ -197,25 +206,10 @@ describe Krikri::RoleLoader do
   end
 
   it "sets role_path (and the derived role_files_dir/role_templates_dir/role_vars_dir) to an ABSOLUTE path even when playbook_dir is given as relative" do
-    # Real bug found benchmarking linux-system-roles.timesync (round
-    # 158): resolve_role_dir's own search dirs can be relative (a bare
-    # "roles" search root, or a relative ANSIBLE_ROLES_PATH entry), and
-    # that relative-ness leaked straight into task.role_path - but
-    # Ansible's own role_path magic var is documented as always
-    # absolute. The role's own `paths: ["{{ role_path }}/vars"]`
-    # first_found idiom (a Ansible convention, since role_path is
-    # supposed to always be absolute already) relies on
-    # resolve_first_found_root's `return path if path.starts_with?("/")`
-    # early return - with a relative role_path, that never fired, so it
-    # went on to prepend role_path a SECOND time on top of the already-
-    # role_path-prefixed string Jinja had just substituted, producing a
-    # doubled, nonexistent path - every first_found candidate "not
-    # found", silently resolving to "undefined" instead of the real
-    # vars file. Only reproduced against a genuinely relative
-    # playbook_dir (a real remote-host benchmark run's own working
-    # directory setup) - this spec's own roles_root fixture is already
-    # absolute, which is exactly why this class of bug survived
-    # undetected here until now.
+    # Ansible documents role_path as always absolute. resolve_role_dir can
+    # return a relative dir when playbook_dir or ANSIBLE_ROLES_PATH is
+    # relative, which breaks the `{{ role_path }}/vars` first_found idiom
+    # (resolve_first_found_root only treats an absolute path as a no-op).
     build_role("with_files") do |role|
       role.tasks(<<-YAML)
         - name: t
@@ -235,17 +229,9 @@ describe Krikri::RoleLoader do
   end
 
   it "resolves role_path inside an import_tasks: path (known at parse time, not just execution time)" do
-    # Real bug found benchmarking infOpen.openjdk-jre's own
-    # `import_tasks: "{{ role_path }}/tasks/manage_variables.yml"` - a
-    # real, if unusual, pattern for a role to make its own static-import
-    # target independent of wherever it's vendored under. known_vars
-    # (what a static import's own path template may reference, per
-    # try_parse_import_tasks in playbook_parser.cr) never included
-    # role_path at all, even though it's just this role's own directory
-    # and trivially known as soon as parsing begins - ansible-core
-    # resolves it immediately. Without it, this raised
-    # StaticImportUndefinedError ("'role_path' is undefined") and
-    # refused to even start the whole play.
+    # A static import_tasks path may reference role_path, which is known as
+    # soon as parsing begins; without it the play is refused with
+    # StaticImportUndefinedError ("'role_path' is undefined").
     build_role("with_role_path_import") do |role|
       role.tasks(<<-YAML)
         - import_tasks: "{{ role_path }}/tasks/other.yml"
@@ -263,16 +249,9 @@ describe Krikri::RoleLoader do
   end
 
   it "resolves a nested role include's `..` source from the top of the tasks tree, the path real prints" do
-    # Issue #2334 (ansible-lockdown.rhel9_stig): the role's own
-    # tasks/main.yml -> tasks/Cat2/main.yml -> tasks/Cat2/RHEL-09-411xxx.yml
-    # chain ends in an include_tasks: whose `file: ../parse_etc_passwd.yml`
-    # climbs out of Cat2/. Real prints the collapsed
-    # `included: <role>/tasks/parse_etc_passwd.yml` because its raw
-    # candidate is anchored at the top of the role's tasks/ tree, and only
-    # a candidate that does not exist falls through to an unfrackpath'd
-    # (abspath) one; joining the ascent onto the including file's own
-    # directory printed `<role>/tasks/Cat2/../parse_etc_passwd.yml`
-    # instead.
+    # Issue #2334: an include_tasks file: with `..` is resolved against the
+    # top of the role's tasks/ tree (the collapsed path real prints), not
+    # joined onto the including file's own directory.
     build_role("stig_tasks") do |role|
       role.tasks(<<-YAML)
         - name: PRELIM | Run Cat 2 tasks
@@ -325,14 +304,9 @@ describe Krikri::RoleLoader do
     tasks.map(&.name).must_equal(["base task", "dependent task"])
   end
 
-  # Real bug found benchmarking abims_sbr.sequenceserver (issue #391): its
-  # meta/main.yml writes every dependency as `- role: nginxinc.nginx, tags: never`
-  # - the scalar tag form. Only the list form (`tags: [never]`) was read, so
-  # the `never` was silently dropped and the dependency roles' whole task
-  # trees RAN on a plain no-`--tags` invocation, where real Ansible skips
-  # them entirely (tag-excluded tasks print nothing at all - no banners,
-  # no skipping lines - so the output diverged from the first dependency
-  # task header onward).
+  # Issue #391: a meta dependency's tags: may be a scalar (`tags: never`) as
+  # well as a list; the scalar form must reach the dependency's tasks or
+  # they run on a plain no-`--tags` invocation.
   it "applies a meta dependency's SCALAR tags: to the dependency's tasks" do
     build_role("base") { |role| role.tasks(<<-YAML) }
       - name: base task
@@ -355,16 +329,12 @@ describe Krikri::RoleLoader do
     base_task.name.must_equal("base task")
     base_task.tags.must_include("never")
 
-    # The tag is not decorative: on an ordinary no-`--tags` run the
-    # dependency's task tree is filtered out entirely (exactly what real
-    # Ansible does with a `tags: never` role dependency), while an
-    # explicit `--tags never` asks for it and runs it.
+    # On a plain run the dependency's tasks are filtered out; --tags never
+    # runs only the never-tagged dependency task.
     kept = Krikri::TagFilter.apply(tasks, [] of String, [] of String)
     kept.map(&.name).must_equal(["dependent task"])
 
     asked = Krikri::TagFilter.apply(tasks, ["never"], [] of String)
-    # The untagged parent task stays out under --tags never - real Ansible
-    # (live-verified) runs ONLY the never-tagged dependency task there.
     asked.map(&.name).must_equal(["base task"])
   end
 
@@ -384,10 +354,8 @@ describe Krikri::RoleLoader do
     kept.map(&.name).must_equal(["tagged role task"])
   end
 
-  # A bare `when:` on a roles: entry is YAML null, which ansible treats as
-  # the keyword being absent (verified against ansible-playbook 2.19) -
-  # the role's tasks must stay ungated rather than inherit an empty
-  # condition the evaluator fails on (issue #1204).
+  # A bare `when:` on a roles: entry is YAML null, equivalent to no when:
+  # (issue #1204).
   it "leaves a role's tasks ungated when the roles: entry has a bare when:" do
     build_role("null_gated") do |role|
       role.tasks(<<-YAML)
@@ -455,16 +423,8 @@ describe Krikri::RoleLoader do
     origins["dep_second"].must_equal({meta, 5, 9})
   end
 
-  # Real bug found benchmarking andrewrothstein.github-release (0.9.622):
-  # `src:` is Ansible's own `RoleRequirement` key, used both for a
-  # `requirements.yml` entry AND for a role's `meta/main.yml` dependency
-  # (`- src: some.role, version: v1.0.0` - the galaxy-requirements
-  # convention, copied verbatim into many real published roles' own meta
-  # dependencies). Only "role"/"name" were recognized as the dependency's
-  # name key - a `src:`-keyed dependency raised "Role entry missing
-  # 'role' or 'name'" and aborted parsing the WHOLE PLAYBOOK (not just
-  # that one dependency), even though Ansible resolves and installs
-  # it completely normally.
+  # `src:` is Ansible's RoleRequirement key and names a meta/main.yml
+  # dependency just like role:/name:.
   it "resolves a meta dependency written with 'src:' (Ansible's own RoleRequirement key), not just 'role:'/'name:'" do
     build_role("base") { |role| role.tasks(<<-YAML) }
       - name: base task
@@ -487,11 +447,8 @@ describe Krikri::RoleLoader do
   end
 
   it "keeps a meta dependency's defaults in scope for the role that declares it" do
-    # Ansible loads a dependency first and leaves its defaults
-    # visible to the dependent role - the shape buluma.phpmyadmin uses
-    # to read `mysql_root_password` out of its buluma.mysql dependency.
-    # Previously a dependency's defaults were used for that dependency's
-    # own tasks and then discarded.
+    # A dependency's defaults stay visible to the declaring role, matching
+    # Ansible's load order.
     build_role("dep_defaults_base") do |role|
       role.tasks("- name: base task\n  ansible.builtin.debug:\n    msg: base\n")
       role.defaults("mysql_root_password: s3Cur31t4.\n")
@@ -527,14 +484,10 @@ describe Krikri::RoleLoader do
     (user_task.role_defaults || raise "unexpected nil")["shared_name"].as_s.must_equal("from_self")
   end
 
-  # Real's dedup decision for a reached-again identical dependency is
-  # RUN-time and per host (issue #320) - the loader now loads every
-  # occurrence and tags it, leaving the skip to the executor's tally. So
-  # a role listed at play level AND pulled in as a dependency contributes
-  # its task stream twice at LOAD level (two distinct occurrences), each
-  # carrying the same dedup identity under a different occurrence id;
-  # the executor then silently skips whichever reach is a re-run after a
-  # non-skipped earlier one for that host.
+  # Issue #320: dedup is RUN-time and per host in the executor; the loader
+  # loads every occurrence and tags it. A role listed at play level and as a
+  # dependency therefore yields two occurrences with the same dedup key and
+  # different occurrence ids.
   it "loads a role listed directly and pulled in as a dependency as two tagged occurrences" do
     build_role("shared") { |role| role.tasks(<<-YAML) }
       - name: shared task
@@ -563,15 +516,9 @@ describe Krikri::RoleLoader do
     tasks[0].role_occurrence_id.wont_equal(tasks[1].role_occurrence_id)
   end
 
-  # Real divergence found via andrewrothstein.kafka-consumer's dependency
-  # graph: it reaches andrewrothstein.unarchive-deps TWICE (once via
-  # andrewrothstein.kafka, once via andrewrothstein.openjdk) with two
-  # different `version:` pins (v1.0.13 vs v1.0.12). Ansible
-  # (ansible-core 2.19.11, probe-verified) deduplicates a dependency only
-  # when the WHOLE invocation identity matches - name + version: pin +
-  # inline vars - so a shared dependency declared with different
-  # params/version runs once per distinct declaration, not once per name.
-  # Deduping by bare name silently dropped the second run.
+  # Ansible dedups a dependency only when the whole invocation identity
+  # matches (name + version: pin + inline vars), so a shared dependency
+  # declared with different params or version runs once per declaration.
   it "runs a shared dependency twice when the two declarations differ only in version: pin (kafka-consumer shape)" do
     build_role("shared_pin") { |role| role.tasks(<<-YAML) }
       - name: shared task
@@ -626,13 +573,10 @@ describe Krikri::RoleLoader do
     tasks.map(&.name).count("shared task").must_equal(2)
   end
 
-  # Issue #2944: a dependency's dedup identity is its OWN declared params
-  # only - ansible hashes Role#_get_hash_dict -> get_role_params() with no
-  # dep chain, which never folds in the declaring role's params. Two
-  # parents reached with different params therefore still share one
-  # identity for a dependency they declare identically, and real runs it
-  # once. The declaring role's params DO reach the dependency's variables
-  # (asserted below), they just do not split its identity.
+  # Issue #2944: dedup identity hashes the dependency's own declared params
+  # only (Role#_get_hash_dict -> get_role_params()), not its parents'.
+  # Parent params still reach the dependency's variables (asserted below)
+  # without splitting its identity.
   it "gives a shared dependency one dedup identity when only its parents' params differ" do
     build_role("shared_parentparams") { |role| role.tasks(<<-YAML) }
       - name: shared task
@@ -704,10 +648,9 @@ describe Krikri::RoleLoader do
     shared_streams[0].role_dedup_key.wont_equal(shared_streams[1].role_dedup_key)
   end
 
-  # Issue #2446 (naftulikay.vagrant-base): real turns every non-keyword key
-  # of a role entry into a role PARAM and dedupes on the params, so
-  # `- src: shared` and `- role: shared` - the same role, one entry
-  # spelling the galaxy key - are two distinct invocations that both run.
+  # Issue #2446: every non-keyword key of a role entry is a role param
+  # (including src: vs role:), and dedup is on the params, so `- src:
+  # shared` and `- role: shared` are two distinct invocations.
   it "runs a shared dependency twice when one declaration spells it src: and the other role:" do
     build_role("shared_src") { |role| role.tasks(<<-YAML) }
       - name: shared task
@@ -735,12 +678,9 @@ describe Krikri::RoleLoader do
     tasks.map(&.name).count("shared task").must_equal(2)
   end
 
-  # Issue #320: the loader no longer collapses an identical re-declared
-  # dependency - both occurrences load (tagged with the same dedup
-  # identity, distinct occurrence ids) and the "runs once" outcome is
-  # the EXECUTOR's per-host decision (a non-skipped earlier occurrence
-  # makes later ones silently skipped). See the integration spec in
-  # role_dependency_runtime_dedup_test.cr for the end-to-end behaviour.
+  # Issue #320: identical declarations still load as two tagged occurrences
+  # (same dedup key, different occurrence ids); the executor decides
+  # whether the later one runs. See role_dependency_runtime_dedup_test.cr.
   it "loads two identical declarations as two tagged occurrences; dedup is the executor's call" do
     build_role("shared_same") { |role| role.tasks(<<-YAML) }
       - name: shared task
@@ -771,9 +711,8 @@ describe Krikri::RoleLoader do
     shared_streams[0].role_occurrence_id.wont_equal(shared_streams[1].role_occurrence_id)
   end
 
-  # Ansible's escape hatch (probe-verified): allow_duplicates: true
-  # in the SHARED dependency's own meta/main.yml opts it out of
-  # deduplication entirely - even two identical invocations both run.
+  # allow_duplicates: true in the shared dependency's own meta/main.yml
+  # opts it out of deduplication entirely; two identical invocations both run.
   it "runs identical declarations twice when the shared dependency's own meta declares allow_duplicates: true" do
     build_role("shared_allow") do |role|
       role.tasks("- name: shared task\n  ansible.builtin.debug:\n    msg: shared\n")
@@ -800,12 +739,8 @@ describe Krikri::RoleLoader do
     tasks.map(&.name).count("shared task").must_equal(2)
   end
 
-  # ansible-core has no meta-dependency cycle check: Role.load loads
-  # dependencies eagerly and recursively, and the recursion error aborts
-  # the whole run whatever allow_duplicates says (live-verified vs
-  # 2.19.11, issue #235: ngotnghet.httpd's meta/main.yml listed itself).
-  # Krikri's seen-set dedup used to swallow the cycle as the ordinary
-  # already-loaded case and exit 0.
+  # ansible-core has no meta-dependency cycle check: eager recursive loading
+  # aborts the whole run whatever allow_duplicates says (issue #235).
   it "raises Ansible's recursion error for a role whose meta lists itself as a dependency" do
     build_role("self_cycle") do |role|
       role.tasks("- name: t\n  ansible.builtin.debug:\n    msg: hi\n")
@@ -846,7 +781,10 @@ describe Krikri::RoleLoader do
     # Ansible 2.21.6's message names the full search-path list it looked
     # through (definition.py's "The role '<name>' was not found in:
     # <paths>").
-    assert_raises_message(Exception, /The role 'nonexistent' was not found in: #{roles_root}\/roles:/) do
+    assert_raises_message(
+      Krikri::RoleNotFoundError,
+      /The role 'nonexistent' was not found in: #{Regex.escape(File.join(roles_root, "roles"))}:/
+    ) do
       Krikri::RoleLoader.load_roles(roles_yaml("- nonexistent"), fresh_play, roles_root)
     end
   end
@@ -868,11 +806,8 @@ describe Krikri::RoleLoader do
   end
 
   it "resolves a namespace.collection.role FQCN via ANSIBLE_COLLECTIONS_PATH" do
-    # Real bug found benchmarking prometheus.prometheus.node_exporter (a
-    # Ansible Collection, distinct from a plain Galaxy role install)
-    # - resolve_role_dir only ever looked under a playbook's own roles:/
-    # directory, so any collection-shipped role failed outright ("Role
-    # not found"), entirely missing functionality.
+    # An FQCN role resolves under an ansible_collections tree on
+    # ANSIBLE_COLLECTIONS_PATH, not just under roles/.
     collections_root = File.join(roles_root, "my_collections")
     role_dir = File.join(collections_root, "ansible_collections", "acme", "widgets", "roles", "installer")
     Dir.mkdir_p(File.join(role_dir, "tasks"))
@@ -892,56 +827,18 @@ describe Krikri::RoleLoader do
   end
 
   it "expands the default '~/.ansible/collections' collection path to the real user home, not cwd-relative literal-~" do
-    # Real bug found live-verifying round 24 role 2 (dev-sec.
-    # hardening.mysql_hardening FQCN, see KNOWN_MISSING.md 0.9.348):
-    # the default `~/.ansible/collections` fallback in
-    # collections_paths was using `File.expand_path` which does NOT
-    # expand a leading `~` - it treats `~` as a literal directory
-    # name and joins it to the CWD, producing `/tmp/~/.ansible/
-    # collections` when the binary is run from `/tmp` (or anywhere
-    # other than `$HOME`). The collection path lookup silently never
-    # found anything there, the FQCN `devsec.hardening.mysql_hardening`
-    # fell through to the bare-roles search (also missing), and the
-    # whole role failed with a misleading "Role not found: ...
-    # (looked under ./roles/... and roles/...)" error that didn't
-    # mention collections at all. Same tilde-expansion bug already
-    # fixed in plugin_helpers/mysql_connection.cr's
-    # resolve_option_file_path (KNOWN_MISSING.md 0.9.346) and in
-    # BasePlugin#expand_tilde (used by every plugin's path-type arg);
-    # this test pins the role_loader's own copy. (The original repro
-    # Dir.cd'd this process to /tmp; that's gone - the suite process's
-    # cwd is shared by every concurrent test, and a regression joins `~`
-    # to WHATEVER cwd the suite runs from, where the literal-~ path
-    # never exists, so the not-found failure is caught either way.)
-    #
-    # The fix uses System::User.find_by? to find the home dir (not
-    # ENV["HOME"], which can be overridden by env stubs or
-    # chrooted environments; the passwd-database lookup is the
-    # canonical source of truth for the user's actual home). This
-    # is why the test uses a REAL collection under a REAL home
-    # directory - the dev-sec.hardening collection already installed
-    # at `~/.ansible/collections/` from the round-24 devsec_mysql
-    # benchmark is the natural test fixture, and anywhere it isn't
-    # installed (CI) a minimal stand-in with the same FQCN is created
-    # under the same path and removed afterward.
+    # The default `~/.ansible/collections` path must expand a leading `~`
+    # like Ansible's os.path.expanduser (ENV["HOME"] first, then the passwd
+    # database), not treat it as a literal directory under cwd.
     ENV.delete("ANSIBLE_COLLECTIONS_PATH")
     ENV.delete("ANSIBLE_COLLECTIONS_PATHS")
 
-    # The loader resolves `~` through the passwd database (the real home),
-    # so a temp HOME can't redirect it - the fixture has to live under the
-    # actual `~/.ansible/collections/`. The devsec.hardening collection
-    # installed by the round-24 devsec_mysql benchmark is the fixture when
-    # present (mysql_hardening is the smallest role there); anywhere else
-    # (CI), create a minimal stand-in collection with the same FQCN and
-    # shape and remove it afterward.
-    # NOTE: the fixture home must be resolved EXACTLY like the loader
-    # resolves it - ENV["HOME"] first (Ansible's `os.path.expanduser` order,
-    # which the loader's own `expand_home_path` mirrors), then the passwd
-    # database - because the two can disagree: GitHub Actions container
-    # jobs set HOME=/github/home while root's passwd home is /root, and a
-    # fixture placed in the wrong one is silently never found. (And it
-    # must not be File.expand_path("~", ...), which does NOT expand a
-    # leading tilde in Crystal - the very bug this spec pins.)
+    # The fixture must live under the home directory the loader resolves,
+    # resolved the same way: ENV["HOME"] first (os.path.expanduser order),
+    # then the passwd database - they can disagree (GitHub Actions containers
+    # set HOME=/github/home while root's passwd home is /root). Use an
+    # existing devsec.hardening collection when present, else create a
+    # minimal stand-in and remove it afterward.
     fixture_home = ENV["HOME"]? || System::User.find_by?(id: LibC.getuid.to_s).try(&.home_directory) || Path.home.to_s
     collection_dir = File.join(fixture_home, ".ansible/collections/ansible_collections/devsec/hardening")
     role_dir = File.join(collection_dir, "roles", "mysql_hardening")
@@ -986,9 +883,7 @@ describe Krikri::RoleLoader do
         YAML
     end
 
-    tasks, _ = Krikri::RoleLoader.load_single_role(
-      "multi_entry", Hash(String, JSON::Any).new, [] of String, fresh_play, roles_root, "install.yml"
-    )
+    tasks, _ = load_single_role("multi_entry", "install.yml")
 
     tasks.map(&.name).must_equal(["install entry"])
   end
@@ -1030,9 +925,7 @@ describe Krikri::RoleLoader do
     end
 
     error = assert_raises(Krikri::RoleTasksNotListError) do
-      Krikri::RoleLoader.load_single_role(
-        "multi_entry_scalar", Hash(String, JSON::Any).new, [] of String, fresh_play, roles_root, "other.yml"
-      )
+      load_single_role("multi_entry_scalar", "other.yml")
     end
     error.render.includes?("The tasks/main.yml file for role 'multi_entry_scalar' must contain a list of tasks: hello").must_equal(true)
     error.render.includes?("Origin: #{File.expand_path(File.join(roles_root, "roles", "multi_entry_scalar", "tasks", "other.yml"))}:1:1").must_equal(true)
@@ -1050,12 +943,9 @@ describe Krikri::RoleLoader do
   end
 
   it "refuses a removed include: behind a STATIC import_role: chain at parse time, when:-guarded or not" do
-    # Real ansible compiles the whole static import tree at playbook load
-    # time, ignoring when:, so a removed bare `include:` inside a role
-    # reached through a static import_role: chain aborts the run (rc=1)
-    # before any output. This used to defer the role load to runtime
-    # ("Failed to load role", rc=2) - or never surface it at all when a
-    # false `when:` skipped the import (issue #598, ovirt.infra).
+    # Static import trees compile at playbook load, ignoring when:, so a
+    # removed bare `include:` reachable through static import_role: aborts
+    # the run (issue #598).
     build_role("outer") do |role|
       role.tasks(<<-YAML)
         - name: static import of inner
@@ -1112,9 +1002,7 @@ describe Krikri::RoleLoader do
         YAML
     end
 
-    tasks, _ = Krikri::RoleLoader.load_single_role(
-      "multi_entry2", Hash(String, JSON::Any).new, [] of String, fresh_play, roles_root, "install"
-    )
+    tasks, _ = load_single_role("multi_entry2", "install")
 
     tasks.map(&.name).must_equal(["install entry"])
   end
@@ -1126,9 +1014,7 @@ describe Krikri::RoleLoader do
       write(File.join(roles_root, "roles", "vars_from_role", "vars", "alt.yml"), "krikri_flag: \"true\"\n")
     end
 
-    tasks, _ = Krikri::RoleLoader.load_single_role(
-      "vars_from_role", Hash(String, JSON::Any).new, [] of String, fresh_play, roles_root, nil, vars_from: "alt"
-    )
+    tasks, _ = load_single_role("vars_from_role", vars_from: "alt")
 
     tasks[0].role_vars.as(Hash(String, JSON::Any))["krikri_flag"].as_s.must_equal("true")
   end
@@ -1140,24 +1026,16 @@ describe Krikri::RoleLoader do
       write(File.join(roles_root, "roles", "vars_default", "vars", "alt.yml"), "krikri_flag: alt-value\n")
     end
 
-    tasks, _ = Krikri::RoleLoader.load_single_role(
-      "vars_default", Hash(String, JSON::Any).new, [] of String, fresh_play, roles_root
-    )
+    tasks, _ = load_single_role("vars_default")
 
     tasks[0].role_vars.as(Hash(String, JSON::Any))["krikri_flag"].as_s.must_equal("default-value")
   end
 
   it "a static import_role's vars_from vars reach the play-wide role-vars layer at parse time" do
-    # Real compiles a static import_role's Role - vars_from: file included -
-    # into the play's per-role vars cache at playbook load, BEFORE any task
-    # runs. So a role that both meta-depends on X and statically import_roles
-    # X with vars_from: has its dependency's `when:` evaluate against the
-    # vars_from values even though the dependency's tasks run first (issue
-    # #742: sgaunet.devbox's meta dependency on sgaunet.gh_role_installer
-    # fatally failed `'gh_role_installer_release_is_archive' is undefined`
-    # in krikri where real ran the task). Krikri resolves the static chain
-    # at parse time, so the preload is where that cache fill belongs; the
-    # runtime load path sees a throwaway play and cannot reach the layer.
+    # Issue #742: real compiles a static import_role (including its
+    # vars_from: file) into the play's role-vars cache at playbook load, so
+    # a meta dependency's `when:` sees those values even when the dependency
+    # runs first.
     build_role("dep_inner") do |role|
       role.tasks(<<-YAML)
         - name: t
@@ -1192,13 +1070,9 @@ describe Krikri::RoleLoader do
   end
 
   it "a task-file import_role with tasks_from does not falsely refuse when the role only resolves from the playbook dir" do
-    # The playbook-dir fallback that fixed #742's vars_from preload opens
-    # a false-refusal window for an explicit tasks_from:: the parse-time
-    # missing-file check must only fire when the tasks file is missing
-    # under EVERY root the role resolves from, not just the parsed file's
-    # own directory. Play-level task files are where this raise actually
-    # surfaces (nested role-file imports are swallowed by the preload's
-    # blanket rescue and left to the runtime load).
+    # The parse-time missing-file check for tasks_from: fires only when
+    # the tasks file is missing under every root the role resolves from,
+    # not just the parsed file's own directory (issue #742).
     build_role("tf_inner") do |role|
       role.tasks(<<-YAML)
         - name: t
@@ -1260,9 +1134,7 @@ describe Krikri::RoleLoader do
     # ansible_parent_role_names | length > 0`.
     build_role("nested") { |role| role.tasks("- name: t\n  ansible.builtin.debug:\n    msg: hi\n") }
 
-    tasks, _ = Krikri::RoleLoader.load_single_role(
-      "nested", Hash(String, JSON::Any).new, [] of String, fresh_play, roles_root, nil, ["outer", "inner"]
-    )
+    tasks, _ = load_single_role("nested", parent_names: ["outer", "inner"])
 
     tasks[0].role_parent_names.must_equal(["outer", "inner"])
   end
@@ -1276,20 +1148,9 @@ describe Krikri::RoleLoader do
   end
 
   it "sets ansible_collection_name only when the role was invoked via its namespace.collection.role FQCN" do
-    # Real bug found benchmarking prometheus.prometheus.node_exporter:
-    # ansible_collection_name (the invoking role's own `namespace.
-    # collection`) was entirely unimplemented - several real collections
-    # use it to strip their own namespace prefix back off ansible_
-    # parent_role_names (prometheus.prometheus._common's own
-    # `regex_replace(ansible_collection_name ~ '.', '')`, computing a
-    # short service name from the FQCN). Undefined for a plain bare-name
-    # role, since that isn't a real collection role at all.
-    # Uses its own namespace/collection (acme.gadgets.installer, not the
-    # acme.widgets.installer the FQCN-resolution test above uses):
-    # RoleLoader's parsed-YAML cache is keyed by file path with no
-    # invalidation, so two tests writing the same
-    # tasks/main.yml path made whichever ran second read the first
-    # test's cached task list under minitest's randomized order.
+    # ansible_collection_name is the invoking role's `namespace.collection`,
+    # nil for a plain bare-name role; collections use it to strip their own
+    # prefix from ansible_parent_role_names.
     collections_root = File.join(roles_root, "my_collections")
     role_dir = File.join(collections_root, "ansible_collections", "acme", "gadgets", "roles", "installer")
     Dir.mkdir_p(File.join(role_dir, "tasks"))
@@ -1309,14 +1170,8 @@ describe Krikri::RoleLoader do
   end
 
   it "loads defaults/main/*.yml (a directory of files) the same as a single defaults/main.yml" do
-    # Real bug found benchmarking kyl191.openvpn (round 160): its own
-    # `defaults/main/openvpn.yml` (no `defaults/main.yml` at all - the
-    # `main/` directory form is a real, documented Ansible convention,
-    # same as `tasks/main/`) was never read at all -
-    # RoleLoader#load_vars_file only ever looked for exactly
-    # `defaults/main.yml`, so a role using the directory form got NONE
-    # of its own defaults, tripping validation checks that depend on
-    # them being set.
+    # A role may ship defaults as defaults/main/*.yml instead of a single
+    # defaults/main.yml (the documented main/ directory form).
     role_dir = File.join(roles_root, "roles", "dir_defaults_role")
     write(File.join(role_dir, "defaults", "main", "network.yml"), "my_network: 10.9.0.0\n")
     write(File.join(role_dir, "defaults", "main", "other.yml"), "my_other: hello\n")
@@ -1329,13 +1184,8 @@ describe Krikri::RoleLoader do
   end
 
   it "loads defaults from nested subdirectories of defaults/main/ (ansible walks the tree)" do
-    # Issue #1593: dorancemc.ansible_nagioscore keeps `install_pnp4nagios`
-    # in defaults/main/nagios/vars.yaml, one level below defaults/main/.
-    # Ansible's DataLoader#_get_dir_vars_files walks the main/ tree
-    # recursively, so the var is a plain role default there; only the
-    # top level used to be read here, and the role's own
-    # `when: install_pnp4nagios | bool` then failed with "'install_pnp4nagios'
-    # is undefined" (exit 2 against ansible's 0).
+    # Issue #1593: DataLoader#_get_dir_vars_files walks the defaults/main/
+    # tree recursively.
     role_dir = File.join(roles_root, "roles", "nested_defaults_role")
     write(File.join(role_dir, "defaults", "main", "main.yml"), "time_zone: America/Bogota\n")
     write(File.join(role_dir, "defaults", "main", "nagios", "vars.yaml"), "install_pnp4nagios: true\n")
@@ -1350,15 +1200,9 @@ describe Krikri::RoleLoader do
   end
 
   it "loads defaults/main/ subdirectories recursively, in sorted walk order" do
-    # Issue #1606: dorancemc.ansible_nagioscore ships its defaults as
-    # defaults/main/nagios/vars.yaml + defaults/main/nrdp/vars.yaml next to
-    # a defaults/main/main.yml. Real ansible's DataLoader walks a role's
-    # main/ directory recursively, so `install_pnp4nagios` (and nagios.* /
-    # apache.*) resolved there; the flat glob krikri used left them
-    # undefined, failing the role's own `when: install_pnp4nagios | bool`
-    # where real ansible proceeded. The sort matters too: ansible descends
-    # into a subdirectory at its sorted position, so a file inside the
-    # earlier-named aaa/ is overridden by the later main.yml.
+    # Issue #1606: the recursive defaults/main/ walk is sorted, descending
+    # into a subdirectory at its sorted position (so aaa/ is overridden by
+    # main.yml).
     role_dir = File.join(roles_root, "roles", "nested_main_order_role")
     write(File.join(role_dir, "defaults", "main", "main.yml"), "top_level: from_main\n")
     write(File.join(role_dir, "defaults", "main", "nagios", "vars.yaml"), "here: here_value\n")
@@ -1386,14 +1230,8 @@ describe Krikri::RoleLoader do
   end
 
   it "resolves a slash-containing role name joined under the roles search path (Galaxy sub-role chain)" do
-    # CiscoUcs.ucs (round 5410000): a Galaxy role whose tasks/main.yml
-    # does `include_role: name: CiscoUcs.ucs/admin` - admin/ is a full
-    # sub-role dir (own tasks/, meta/, defaults/) INSIDE the installed
-    # CiscoUcs.ucs checkout. Ansible joins the whole slash-containing
-    # name under each role search path (definition.py _load_role_path),
-    # and the banner keeps the name as written; krikri previously
-    # treated the whole string as one bare name and failed with "the
-    # role 'CiscoUcs.ucs/admin' was not found".
+    # A slash-containing role name is joined under each role search path
+    # (definition.py _load_role_path) and kept verbatim as the role name.
     build_role("CiscoUcs.ucs") { |role| role.tasks("- name: t\n  ansible.builtin.debug:\n    msg: hi\n") }
     build_role("CiscoUcs.ucs/admin") { |role| role.tasks("- name: t\n  ansible.builtin.debug:\n    msg: hi\n") }
     build_role("CiscoUcs.ucs/admin/timezone") { |role| role.tasks("- name: t\n  ansible.builtin.debug:\n    msg: hi\n") }
@@ -1484,12 +1322,8 @@ describe Krikri::RoleLoader do
   end
 
   it "reports a static import_role inside a role with the role's meta collections prefix" do
-    # ansible-core 2.21.6's RoleDefinition._load_role_path prefixes the
-    # not-found list with the IMPORTING task's collection list, and a
-    # role's tasks carry the role's meta/main.yml `collections:` (plus the
-    # legacy suffix) - live-verified with ansibleguy.sw_awx, whose meta
-    # declares community.general and whose tasks/main.yml statically
-    # imports a role nobody installed (issue #2417).
+    # Issue #2417: the not-found list is prefixed with the importing task's
+    # collection list, i.e. the role's meta/main.yml collections: for a role.
     build_role("metacoll_import") do |role|
       role.meta("collections:\n  - community.general\n")
       role.tasks("- ansible.builtin.import_role:\n    name: nonexistent_role_xyz\n")
@@ -1512,11 +1346,9 @@ describe Krikri::RoleLoader do
   end
 
   it "reports a missing meta dependency with ansible's capitalised 'in:' wording" do
-    # ansible-core 2.21.6 raises this from RoleDefinition._load_role_path
-    # as "The role %r was not found in: %s" - capital "The" and a colon
-    # after "in" - for EVERY role-resolution failure, meta/main.yml
-    # dependencies included (live-verified: jtyr.waagent's own
-    # `dependencies: [config_encoder_filters]`, issue #991).
+    # RoleDefinition._load_role_path raises "The role %r was not found in:
+    # %s" for every role-resolution failure, meta dependencies included
+    # (issue #991).
     build_role("declarer") { |role| role.meta("dependencies:\n  - nope_dep\n") }
 
     error = assert_raises(Krikri::RoleNotFoundError) do
@@ -1540,14 +1372,9 @@ describe Krikri::RoleLoader do
   end
 
   it "builds the same message for a caller whose run has a different roles_path" do
-    # krikri-lint reports ansible-lint's own syntax-check line, which
-    # ansible-playbook produced with ANSIBLE_ROLES_PATH pointing at the
-    # project: the caller hands that list in, and only the search roots,
-    # the collection prefix and the wording come from the shared builder
-    # (live-verified against ansible-lint 25.2.1 + ansible-core 2.21.6 -
-    # "The role 'nosuchrole' was not found in:
-    #  community.general:ansible.legacy:<pb>/roles:<project>/.ansible/roles:
-    #  <home>/.ansible/roles:/usr/share/ansible/roles:/etc/ansible/roles:<pb>").
+    # krikri-lint reports the ansible-lint syntax-check line, so the caller
+    # hands in its effective roles_path; only the search roots, collection
+    # prefix and wording come from the shared builder.
     Krikri::RoleLoader.role_not_found_message("nosuchrole", "/pb",
       ["community.general"],
       effective_roles_paths: ["/project/.ansible/roles", "/home/.ansible/roles"]).must_equal(
@@ -1556,14 +1383,9 @@ describe Krikri::RoleLoader do
   end
 
   it "prefixes a collection-hosted role's dependency list with its collection" do
-    # ansible-core's RoleMetadata._load_dependencies puts the DECLARING
-    # role's own collection in front of the dependency search list, and
-    # "ansible.legacy" after it; a legacy role's list starts at
-    # "ansible.legacy" instead, and neither the play's collections: nor the
-    # declaring role's own meta/main.yml ones reach it (live-verified vs
-    # 2.21.6 on the same role under ansible_collections/verify/testcol/
-    # roles/ and under roles/, with and without play collections - issue
-    # #2417).
+    # Issue #2417: RoleMetadata._load_dependencies prefixes the search list
+    # with the declaring role's own collection (then ansible.legacy); a
+    # legacy role starts at ansible.legacy. Play collections do not reach it.
     collection_role = File.join(roles_root, "collections", "ansible_collections",
       "verify", "testcol", "roles", "declarer")
     legacy_role = File.join(roles_root, "roles", "legacy_declarer")
@@ -1584,9 +1406,8 @@ describe Krikri::RoleLoader do
   end
 
   it "reports a collection-hosted role's missing dependency with its collection prefix" do
-    # The end-to-end shape the driver's verification caught: the raise comes
-    # from the declaring role's meta/main.yml load, so the prefix is built
-    # from the DECLARING role's dir, not from the play (issue #2417).
+    # Issue #2417: the raise comes from the declaring role's meta/main.yml
+    # load, so the prefix is built from the declaring role's dir.
     collection_role_dir = File.join(roles_root, "collections", "ansible_collections",
       "verify", "testcol", "roles", "declarer")
     write(File.join(collection_role_dir, "meta", "main.yml"), "dependencies:\n  - nope_dep\n")
