@@ -1,0 +1,17 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [Reject a whitespace-only checksum value] *********************************
+[ERROR]: Task failed: Module failed: The checksum parameter has to be in format <algorithm>:<checksum>
+Origin: <WORK>/playbook.yml:5:7
+
+3   gather_facts: false
+4   tasks:
+5     - name: Reject a whitespace-only checksum value
+        ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "checksum_dest": null, "checksum_src": null, "dest": "<WORK>/geturl_ws_checksum_out", "elapsed": 0, "msg": "The checksum parameter has to be in format <algorithm>:<checksum>", "url": "http://127.0.0.1:1/x"}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=0    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+

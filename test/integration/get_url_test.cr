@@ -528,6 +528,16 @@ describe "get_url plugin" do
     File.delete(dest) if dest && File.exists?(dest)
   end
 
+  it "rejects a whitespace-only checksum string instead of treating it as absent" do
+    dest = File.tempname("get-url-spec")
+    result = PluginSpecHelper.run("get_url", {"url" => "#{GET_URL_TEST_BASE}/file.txt", "dest" => dest, "checksum" => " "})
+
+    result["failed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_equal("The checksum parameter has to be in format <algorithm>:<checksum>")
+  ensure
+    File.delete(dest) if dest && File.exists?(dest)
+  end
+
   it "verifies a sha384 checksum correctly, not silently as sha1" do
     # A sha384: checksum must verify with SHA384, not fall through to
     # SHA1 (which never matches a 96-hex-char digest).
@@ -2214,6 +2224,22 @@ describe "get_url plugin" do
       result["changed"].as_bool.must_equal(true)
       falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
       File.read(dest).must_equal(FILE_CONTENT)
+      Dir.children(staging).must_be_empty
+    ensure
+      FileUtils.rm_rf(staging) if staging
+      File.delete(dest) if dest && File.exists?(dest)
+    end
+
+    it "does not remove a user-provided tmp_dest directory whose name looks like a staging dir" do
+      staging = File.join(Dir.tempdir, "ansible-tmp-user-#{Random.rand(1_000_000)}")
+      Dir.mkdir(staging)
+      dest = File.tempname("get-url-spec")
+      result = PluginSpecHelper.run("get_url", {
+        "url" => "#{GET_URL_TEST_BASE}/file.txt", "dest" => dest, "tmp_dest" => staging,
+      })
+
+      result["changed"].as_bool.must_equal(true)
+      Dir.exists?(staging).must_equal(true)
       Dir.children(staging).must_be_empty
     ensure
       FileUtils.rm_rf(staging) if staging

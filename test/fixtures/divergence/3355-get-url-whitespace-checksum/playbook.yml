@@ -1,0 +1,9 @@
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: Reject a whitespace-only checksum value
+      ansible.builtin.get_url:
+        url: "http://127.0.0.1:1/x"
+        dest: "{{ playbook_dir }}/geturl_ws_checksum_out"
+        checksum: " "
