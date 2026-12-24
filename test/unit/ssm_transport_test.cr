@@ -582,6 +582,24 @@ describe "Krikri::SsmTransport chunked collection (#3515/#3516)" do
     {result[:exit_code], output.to_slice}
   end
 
+  it "reports what the target wrote when the pipe closes before the bridge starts" do
+    noise = "no such file\r\n" * 1000
+    [
+      {["  \r\n#{noise}"], noise},
+      {["bash: ", "bridge: ", "not found\r\n"], "bash: bridge: not found"},
+    ].each do |chunks, written|
+      Krikri::SsmRegistry.close_all
+      fake = ChunkedPipeSession.new(->(_marker : String) { chunks.map(&.to_slice) })
+      Krikri::SsmRegistry.session_factory =
+        ->(_settings : Krikri::SsmSettings) : Krikri::SsmRegistry::SessionHandle { fake }
+      conn = ssm_test_connection(Krikri::SsmSettings.new("i-0123456789"))
+      result = Krikri::SsmTransport.pipe(conn, "run-bridge", "status.txt", "stderr.txt",
+        IO::Memory.new, IO::Memory.new, 10)
+      result[:stderr].must_equal(
+        "rsync pipe closed before the target started the bridge: #{written.delete('\r').strip[0, 4000]}")
+    end
+  end
+
   it "reuses cached capabilities for the same session but never for a different one" do
     probe = install_fake_ssm_session
     conn = ssm_test_connection(Krikri::SsmSettings.new("i-0123456789"))
@@ -631,16 +649,13 @@ describe "Krikri::SsmTransport chunked collection (#3515/#3516)" do
   it "retains only a bounded tail when the marker never arrives" do
     marker = "!KRIKRI-SSM-PIPE-START-deadbeef"
     scanner = Krikri::SsmTransport::MarkerScanner.new(marker)
-    tail = Krikri::SsmTransport::ByteTail.new(marker: marker.bytesize, cap: 4016, prefix_tail: true)
 
     2000.times do
       chunk = ("x" * 1024).to_slice
       scanner.feed(chunk).must_equal(false)
-      tail.push(chunk)
     end
 
     assert scanner.tail_size <= marker.bytesize - 1
-    assert tail.size <= 4016
   end
 
   it "collects several megabytes of chunked output exactly" do

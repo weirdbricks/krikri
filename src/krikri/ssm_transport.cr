@@ -88,6 +88,11 @@ module Krikri
 
     PROBE_COMMAND = %q{if command -v gzip >/dev/null 2>&1; then g=gzip; else g=no; fi; if command -v zstd >/dev/null 2>&1; then z=zstd; else z=no; fi; printf '%s %s\n' "$g" "$z"}
 
+    # How much output before the bridge starts is kept for the error text,
+    # which shows its first 4000 characters without CRs: room for 4-byte
+    # characters and as much again in CRs and leading whitespace.
+    PIPE_DIAGNOSTIC_BYTES = 32_768
+
     # Last-progress clock for the pipe's idle cap; traffic in either
     # direction resets it.
     private class PipeProgress
@@ -486,14 +491,12 @@ module Krikri
                                       start_marker : String, output : IO,
                                       started_signal : Channel(Nil),
                                       progress : PipeProgress) : Result?
-      # Only a bounded tail is retained while looking for the marker (the
-      # same capped- diagnostic text is rebuilt from it), so a target that
-      # never sends the marker costs linear work and constant memory
-      # instead of an ever-growing prefix rescanned from position 0 (#3515).
-      prefix = ByteTail.new(marker: start_marker.bytesize,
-        cap: 4016, prefix_tail: true)
+      # Only the head of what precedes the bridge is kept, for the
+      # diagnostic below; the marker search carries its own tail. A target
+      # that never sends the marker costs linear work and bounded memory
+      # (#3515).
+      prefix = IO::Memory.new
       scanner = MarkerScanner.new(start_marker)
-      marker_seen = false
       start_seen = false
       decoder = SsmPipeFrame::Decoder.new
 
@@ -506,33 +509,18 @@ module Krikri
           next
         end
 
-        if marker_seen
-          # The marker line's newline can itself arrive in a later chunk;
-          # bytes up to it belong to the line, not to the bridge frames.
-          if newline = output_item.bytes.index('\n'.ord.to_u8)
-            start_seen = true
-            started_signal.send(nil) unless started_signal.closed?
-            remainder = output_item.bytes[(newline + 1)..]
-            drain_pipe_frames(decoder, remainder, output) unless remainder.empty?
-            prefix.clear
-          end
-          next
-        end
+        rest = scanner.after_marker(output_item.bytes)
 
-        if scanner.feed(output_item.bytes)
-          marker_seen = true
-          # Bytes before the marker were diagnostics only; drop them so a
-          # closed-before-newline stream reports no stale prefix.
-          prefix.clear
-          if newline = scanner.remainder.index('\n'.ord.to_u8)
-            start_seen = true
-            started_signal.send(nil) unless started_signal.closed?
-            remainder = scanner.remainder[(newline + 1)..]
-            drain_pipe_frames(decoder, remainder, output) unless remainder.empty?
-            prefix.clear
-          end
+        # The marker line's newline can itself arrive in a later chunk;
+        # bytes up to it belong to the line, not to the bridge frames.
+        if rest && (newline = rest.index('\n'.ord.to_u8))
+          start_seen = true
+          started_signal.send(nil) unless started_signal.closed?
+          remainder = rest[(newline + 1)..]
+          drain_pipe_frames(decoder, remainder, output) unless remainder.empty?
         else
-          prefix.push(output_item.bytes)
+          room = PIPE_DIAGNOSTIC_BYTES - prefix.size
+          prefix.write(output_item.bytes[0, Math.min(room, output_item.bytes.size)])
         end
       end
 
@@ -900,11 +888,20 @@ module Krikri
     # characters, bytesize counts bytes).
     # Not private: specs construct it directly for the bounded-tail checks.
     class MarkerScanner
-      getter remainder = Bytes.empty
+      @remainder = Bytes.empty
 
       def initialize(marker : String)
         @marker = marker.to_slice
         @tail = Bytes.empty
+        @seen = false
+      end
+
+      # The part of *bytes* that follows the marker (all of it once the
+      # marker was seen earlier), or nil while the marker is still to come.
+      def after_marker(bytes : Bytes) : Bytes?
+        return bytes if @seen
+        return nil unless @seen = feed(bytes)
+        @remainder
       end
 
       # True once the marker has completed in the bytes seen so far;
@@ -947,52 +944,6 @@ module Krikri
           index += 1
         end
         nil
-      end
-    end
-
-    # A byte buffer that retains at most *capacity* bytes (the last ones
-    # seen) plus, when *prefix_tail* is set, the head of the stream. The
-    # pipe prefix before the start marker is diagnostics only: the
-    # closed-before-start error is built from its first 4000 characters
-    # (after CR stripping), so keeping the head preserves that text
-    # exactly while the total stays bounded (#3515).
-    # Not private: specs construct it directly for the bounded-tail checks.
-    class ByteTail
-      def initialize(marker : Int32, cap : Int32, prefix_tail : Bool = false)
-        @capacity = cap
-        @prefix_tail = prefix_tail
-        @marker_size = marker
-        @head_size = @capacity - marker
-        @bytes = Bytes.empty
-      end
-
-      def push(bytes : Bytes) : Nil
-        combined = @bytes.size > 0 ? (@bytes + bytes) : bytes
-        if combined.size <= @capacity
-          @bytes = combined.dup
-        elsif @prefix_tail && @head_size > 0
-          head = combined[0, @head_size]
-          tail = combined[(combined.size - @marker_size)..]
-          @bytes = head + tail
-        else
-          @bytes = combined[(combined.size - @capacity)..].dup
-        end
-      end
-
-      def clear : Nil
-        @bytes = Bytes.empty
-      end
-
-      def empty? : Bool
-        @bytes.empty?
-      end
-
-      def size : Int32
-        @bytes.size
-      end
-
-      def to_slice : Bytes
-        @bytes
       end
     end
 
