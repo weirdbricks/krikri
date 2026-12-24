@@ -2183,17 +2183,11 @@ module Krikri
           r = SSHManager.exec_script(conn.conn_host, conn.user, chown_probe_script(become_user), conn.port,
             timeout: 60, identity_file: conn.identity_file, extra_args: conn.ssh_extra_options, ssh_executable: conn.ssh_executable, connection: conn)
           !become_chown_refused?(r[:exit_code])
-        rescue IO::Error | Socket::Error
-          # The probe's transport failed before asking anything: assume
-          # chown works, let the real dispatch book any failure itself.
-          true
-        rescue ex : Exception
-          # Bare-exception fallback, by design: exec_script's own deadline
-          # (run_with_timeout, ssh_manager.cr) raises a plain Exception
-          # and a transport spawn failure can surface as one, so the
-          # probe cannot tell "transport died" from a bug by type alone.
-          # Swallowing to `true` only defers to the real dispatch, which
-          # books the same failure loudly if the transport is truly down.
+        rescue
+          # Bare on purpose: exec_script's own deadline (run_with_timeout in
+          # ssh_manager.cr) raises a plain Exception, so the type cannot tell
+          # a dead transport from a bug. Assuming chown works only defers to
+          # the real dispatch, which reports the same failure loudly.
           true
         end
         @@chown_probe_mutex.synchronize { @@chown_probe_cache[key] = ok }
@@ -2250,8 +2244,10 @@ module Krikri
       else
         !System::User.find_by?(name: user).nil?
       end
-    rescue IO::Error
-      false # an unreadable passwd database answers "no such user" conservatively
+    rescue RuntimeError | IO::Error
+      # System::User raises RuntimeError when getpwnam_r fails; an unreadable
+      # passwd database answers "no such user" conservatively.
+      false
     end
 
     private def self.execute_local_plugin_impl(plugin_name : String, config : String, become : Bool, become_user : String?, become_password : String? = nil, task_timeout : Int64? = nil, become_flags : String? = nil, become_method : String? = nil, *, stderr_capture : IO? = nil) : JSON::Any
@@ -2345,7 +2341,7 @@ module Krikri
 
         stdin_data = local_plugin_stdin(config, become_password, interactive)
 
-        if task_timeout_applies?(task_timeout)
+        if task_timeout && task_timeout_applies?(task_timeout)
           # Same "bound a blocking pipe op + #wait to a wall-clock deadline
           # on a separate fiber" shape as SSHManager#run_with_timeout (see
           # its comment for why the pipe write needs bounding too). On
@@ -2360,14 +2356,17 @@ module Krikri
               process.input.close
               process.wait
             rescue IO::Error
-              # stdin pipe / wait on a process already gone (killed on timeout): the channel send below still settles the wait
+              # The process is already gone (killed on timeout), so its stdin
+              # pipe is too.
+            ensure
+              # Always settle the select below, whatever was raised.
+              completed.send(nil)
             end
-            completed.send(nil)
           end
           timed_out = false
           select
           when completed.receive
-          when timeout(task_timeout.not_nil!.seconds)
+          when timeout(task_timeout.seconds)
             timed_out = true
           end
           if timed_out
@@ -2595,13 +2594,16 @@ module Krikri
         begin
           process.wait
         rescue IO::Error
-          # wait on an already-reaped process: the deadline select below settles on the channel send regardless
+          # Closing the pipes of a killed process.
+        ensure
+          # Always settle the wait below: without a deadline it has no other
+          # way out.
+          wait_done.send(nil)
         end
-        wait_done.send(nil)
       end
       timed_out = false
-      if task_timeout_applies?(task_timeout)
-        remaining = started + task_timeout.not_nil!.seconds - Time.instant
+      if task_timeout && task_timeout_applies?(task_timeout)
+        remaining = started + task_timeout.seconds - Time.instant
         select
         when wait_done.receive
         when timeout(remaining > Time::Span.zero ? remaining : Time::Span.new(nanoseconds: 1))
@@ -2642,8 +2644,8 @@ module Krikri
 
     # The task's own `timeout:` budget, or nil when it set none.
     private def self.task_timeout_seconds(task_timeout : Int64?) : Time::Span?
-      return nil unless task_timeout_applies?(task_timeout)
-      task_timeout.not_nil!.seconds
+      return nil unless task_timeout && task_timeout_applies?(task_timeout)
+      task_timeout.seconds
     end
 
     # The password ansible's local connection writes when su prompts (it
@@ -2667,8 +2669,10 @@ module Krikri
       LibC.kill(-process.pid, Signal::KILL.value)
       begin
         process.signal(Signal::KILL) unless process.terminated?
-      rescue IO::Error
-        # already gone between the terminated? check and the signal: the kill above did its work
+      rescue RuntimeError
+        # Crystal raises RuntimeError when kill(2) fails: the process was gone
+        # between the terminated? check and the signal, so the group kill
+        # above did its work.
       end
     end
 
@@ -3195,8 +3199,8 @@ module Krikri
     # a zero/negative timeout. nil (no task timeout) keeps the transport's
     # own default. Public as a spec seam - see deadline_exhausted?.
     def self.remaining_exec_timeout(started : Time::Instant?, task_timeout : Int64?) : Int32
-      return SSHManager::DEFAULT_EXEC_TIMEOUT_SECONDS unless started && task_timeout_applies?(task_timeout)
-      remaining = task_timeout.not_nil! - (Time.instant - started).total_seconds
+      return SSHManager::DEFAULT_EXEC_TIMEOUT_SECONDS unless started && task_timeout && task_timeout_applies?(task_timeout)
+      remaining = task_timeout - (Time.instant - started).total_seconds
       remaining < 1 ? 1 : remaining.to_i32
     end
 
@@ -3216,10 +3220,10 @@ module Krikri
     SSH_TRANSPORT_FAILURE_EXIT_CODE = 255
 
     private def self.task_timeout_kill?(started : Time::Instant?, task_timeout : Int64?, result : NamedTuple(exit_code: Int32, stdout: String, stderr: String)) : Bool
-      return false unless started && task_timeout_applies?(task_timeout)
+      return false unless started && task_timeout && task_timeout_applies?(task_timeout)
       return false unless result[:exit_code] == DEADLINE_KILLED_EXIT_CODE ||
                           (result[:exit_code] == SSH_TRANSPORT_FAILURE_EXIT_CODE && result[:stderr].includes?("timed out after"))
-      (Time.instant - started).total_seconds >= task_timeout.not_nil!
+      (Time.instant - started).total_seconds >= task_timeout
     end
 
     # Does this failure look like "the plugin binary is not on the
@@ -3388,8 +3392,10 @@ module Krikri
 
     def self.local_username : String?
       logged_in_username || (@@local_username ||= passwd_username)
-    rescue IO::Error
-      ENV["USER"]? # an unreadable passwd database: the environment is the only answer left
+    rescue RuntimeError | IO::Error
+      # An unreadable passwd database (RuntimeError from getpwuid_r): the
+      # environment is the only answer left.
+      ENV["USER"]?
     end
 
     # getpass.getuser()'s order: the first of these that is set and non-empty.
