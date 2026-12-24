@@ -24,6 +24,22 @@ private def run_playbook(playbook_text : String) : String
   stderr.to_s
 end
 
+# Both streams of one local run, for specs that assert on either or both.
+# `check:` adds --check. Returns {stdout, stderr, playbook_path}.
+private def run_playbook_pair(playbook_text : String, check : Bool = false) : {String, String, String}
+  dir = PluginSpecHelper.tmp_path("inject-facts-pair-#{Random::Secure.hex(4)}")
+  FileUtils.mkdir_p(dir)
+  playbook = File.join(dir, "play.yml")
+  File.write(playbook, playbook_text)
+  stdout = IO::Memory.new
+  stderr = IO::Memory.new
+  args = ["-i", "localhost,"]
+  args << "--check" if check
+  args << playbook
+  Process.run(BINARY, args, output: stdout, error: stderr, chdir: dir)
+  {stdout.to_s, stderr.to_s, playbook}
+end
+
 # The same run with both streams on ONE file, so the transcript keeps the
 # order the engine wrote them in: a deprecation block goes to stderr and a
 # failed task's [ERROR] chain to stdout, and real's callback shows the
@@ -162,10 +178,7 @@ describe "INJECT_FACTS_AS_VARS deprecation from a when: clause" do
   # krikri used to add an INJECT_FACTS_AS_VARS block first (issue #1967,
   # live-verified against 2.21.6: the error, no deprecation).
   it "prints no block for a clause whose filter name does not resolve" do
-    dir = PluginSpecHelper.tmp_path("inject-facts-#{Random::Secure.hex(4)}")
-    FileUtils.mkdir_p(dir)
-    playbook = File.join(dir, "play.yml")
-    File.write(playbook, <<-PLAYBOOK)
+    stdout, stderr, _playbook = run_playbook_pair(<<-PLAYBOOK)
       - hosts: localhost
         connection: local
         gather_facts: true
@@ -175,10 +188,6 @@ describe "INJECT_FACTS_AS_VARS deprecation from a when: clause" do
               msg: hi
             when: ansible_user_shell | match(".*(bash|zsh)")
       PLAYBOOK
-
-    stdout = IO::Memory.new
-    stderr = IO::Memory.new
-    Process.run(BINARY, ["-i", "localhost,", playbook], output: stdout, error: stderr, chdir: dir)
 
     # The failed task's [ERROR] block is play output (stdout); the deprecation
     # block, were there one, would be on stderr.
@@ -195,10 +204,7 @@ describe "INJECT_FACTS_AS_VARS deprecation from a when: clause" do
   # the block where ansible-core 2.21.6 prints the [ERROR] chain alone (issue
   # #2399, live-verified: 838 vs 783 bytes in the round's cold and warm runs).
   it "prints no block for a fact the doomed render of a braced clause would read" do
-    dir = PluginSpecHelper.tmp_path("inject-facts-#{Random::Secure.hex(4)}")
-    FileUtils.mkdir_p(dir)
-    playbook = File.join(dir, "play.yml")
-    File.write(playbook, <<-PLAYBOOK)
+    stdout, stderr, _playbook = run_playbook_pair(<<-PLAYBOOK)
       - hosts: localhost
         connection: local
         gather_facts: true
@@ -208,10 +214,6 @@ describe "INJECT_FACTS_AS_VARS deprecation from a when: clause" do
               msg: hi
             when: "{{ ansible_os_family | nogone('Debian') }}"
       PLAYBOOK
-
-    stdout = IO::Memory.new
-    stderr = IO::Memory.new
-    Process.run(BINARY, ["-i", "localhost,", playbook], output: stdout, error: stderr, chdir: dir)
 
     stdout.to_s.must_include("Syntax error in template: No filter named 'nogone'.")
     stdout.to_s.includes?("INJECT_FACTS_AS_VARS").must_equal(false)
@@ -225,10 +227,7 @@ describe "INJECT_FACTS_AS_VARS deprecation from a when: clause" do
   # when: site at all (issue #2399, live-verified vs 2.21.6: one block, for
   # the first item only, and the chain's Origin on the failing item).
   it "prints the block for evaluated that: items only up to an uncompilable one" do
-    dir = PluginSpecHelper.tmp_path("inject-facts-#{Random::Secure.hex(4)}")
-    FileUtils.mkdir_p(dir)
-    playbook = File.join(dir, "play.yml")
-    File.write(playbook, <<-PLAYBOOK)
+    stdout, stderr, _playbook = run_playbook_pair(<<-PLAYBOOK)
       - hosts: localhost
         connection: local
         gather_facts: true
@@ -239,10 +238,6 @@ describe "INJECT_FACTS_AS_VARS deprecation from a when: clause" do
                 - ansible_os_family == 'Debian'
                 - ansible_distribution_version | nogone('16.04', '<')
       PLAYBOOK
-
-    stdout = IO::Memory.new
-    stderr = IO::Memory.new
-    Process.run(BINARY, ["-i", "localhost,", playbook], output: stdout, error: stderr, chdir: dir)
 
     stdout.to_s.must_include("Syntax error in expression: No filter named 'nogone'.")
     stderr.to_s.scan("INJECT_FACTS_AS_VARS default").size.must_equal(1)
@@ -1435,10 +1430,7 @@ describe "INJECT_FACTS_AS_VARS deprecation from a when: clause" do
   # the one real records (the child's own clause reads no fact), so the
   # block prints once here too, Origin'd at the block's own when: token.
   it "keeps the block's Origin when a block child's own when: fails" do
-    dir = PluginSpecHelper.tmp_path("inject-facts-block-child-skip-#{Random::Secure.hex(4)}")
-    FileUtils.mkdir_p(dir)
-    playbook = File.join(dir, "play.yml")
-    File.write(playbook, <<-PLAYBOOK)
+    stdout, stderr, _playbook = run_playbook_pair(<<-PLAYBOOK)
       - hosts: localhost
         connection: local
         gather_facts: true
@@ -1458,10 +1450,6 @@ describe "INJECT_FACTS_AS_VARS deprecation from a when: clause" do
                 when: helm
             when: ansible_os_family == "Debian"
       PLAYBOOK
-
-    stdout = IO::Memory.new
-    stderr = IO::Memory.new
-    Process.run(BINARY, ["-i", "localhost,", playbook], output: stdout, error: stderr, chdir: dir)
 
     stdout.to_s.must_include("skipping: [localhost]")
     stderr.to_s.scan(/DEPRECATION WARNING\]: INJECT_FACTS_AS_VARS/).size.must_equal(1)
@@ -2351,14 +2339,8 @@ end
 # templating operation, so its fact-reading params share one block.
 describe "INJECT_FACTS_AS_VARS deprecation from a with_nested: item" do
   private def run_nested_playbook(playbook_text : String) : {String, String}
-    dir = PluginSpecHelper.tmp_path("inject-facts-nested-#{Random::Secure.hex(4)}")
-    FileUtils.mkdir_p(dir)
-    playbook = File.join(dir, "play.yml")
-    File.write(playbook, playbook_text)
-    stdout = IO::Memory.new
-    stderr = IO::Memory.new
-    Process.run(BINARY, ["-i", "localhost,", playbook], output: stdout, error: stderr, chdir: dir)
-    {stderr.to_s, playbook}
+    _stdout, stderr, playbook = run_playbook_pair(playbook_text)
+    {stderr, playbook}
   end
 
   it "prints the source leaf, the consuming param and the item-label blocks" do
@@ -2563,10 +2545,7 @@ end
 # the value token each, first: then second:).
 describe "INJECT_FACTS_AS_VARS deprecation from an arm and/or never evaluates" do
   it "warns once per set_fact value, Origin'd at that value" do
-    dir = PluginSpecHelper.tmp_path("inject-facts-short-circuit-#{Random::Secure.hex(4)}")
-    FileUtils.mkdir_p(dir)
-    playbook = File.join(dir, "play.yml")
-    File.write(playbook, <<-PLAYBOOK)
+    _stdout, stderr, playbook = run_playbook_pair(<<-PLAYBOOK)
       - hosts: localhost
         connection: local
         gather_facts: true
@@ -2578,10 +2557,7 @@ describe "INJECT_FACTS_AS_VARS deprecation from an arm and/or never evaluates" d
               first: "{{ install != 'pkg' and ansible_os_family == 'Debian' }}"
               second: "{{ install != 'pkg' and ansible_distribution == 'Ubuntu' }}"
       PLAYBOOK
-    stdout = IO::Memory.new
-    stderr = IO::Memory.new
-    Process.run(BINARY, ["-i", "localhost,", playbook], output: stdout, error: stderr, chdir: dir)
-    err = stderr.to_s
+    err = stderr
 
     err.scan(/INJECT_FACTS_AS_VARS default to `True`/).size.must_equal(2)
     err.must_include("Origin: #{playbook}:9:16\n")
@@ -2596,10 +2572,7 @@ describe "INJECT_FACTS_AS_VARS deprecation from an arm and/or never evaluates" d
   # leaf eagerly first attributed the block to the leaf's own line
   # (live-verified against 2.21.6: the outer value's token, not the leaf).
   it "origins a param's fact read at the consuming value, not a nested leaf" do
-    dir = PluginSpecHelper.tmp_path("inject-facts-read-order-#{Random::Secure.hex(4)}")
-    FileUtils.mkdir_p(dir)
-    playbook = File.join(dir, "play.yml")
-    File.write(playbook, <<-PLAYBOOK)
+    _stdout, stderr, playbook = run_playbook_pair(<<-PLAYBOOK)
       - hosts: localhost
         connection: local
         gather_facts: true
@@ -2613,10 +2586,7 @@ describe "INJECT_FACTS_AS_VARS deprecation from an arm and/or never evaluates" d
             debug:
               msg: "{{ os_packages }}"
       PLAYBOOK
-    stdout = IO::Memory.new
-    stderr = IO::Memory.new
-    Process.run(BINARY, ["-i", "localhost,", playbook], output: stdout, error: stderr, chdir: dir)
-    err = stderr.to_s
+    err = stderr
 
     err.scan(/INJECT_FACTS_AS_VARS default to `True`/).size.must_equal(1)
     err.must_include("Origin: #{playbook}:8:18\n")
@@ -2630,10 +2600,7 @@ describe "INJECT_FACTS_AS_VARS deprecation from an arm and/or never evaluates" d
   # deprecation at THAT value's line even though the arm it sits in is the
   # one short-circuited away (live-verified against 2.21.6).
   it "renders a String-valued variable an arm names but never evaluates" do
-    dir = PluginSpecHelper.tmp_path("inject-facts-arm-var-#{Random::Secure.hex(4)}")
-    FileUtils.mkdir_p(dir)
-    playbook = File.join(dir, "play.yml")
-    File.write(playbook, <<-PLAYBOOK)
+    _stdout, stderr, playbook = run_playbook_pair(<<-PLAYBOOK, check: true)
       - hosts: localhost
         connection: local
         gather_facts: true
@@ -2649,10 +2616,7 @@ describe "INJECT_FACTS_AS_VARS deprecation from an arm and/or never evaluates" d
               msg: hi
             when: install != 'pkg' and user_group.name | default('')
       PLAYBOOK
-    stdout = IO::Memory.new
-    stderr = IO::Memory.new
-    Process.run(BINARY, ["-i", "localhost,", "--check", playbook], output: stdout, error: stderr, chdir: dir)
-    err = stderr.to_s
+    err = stderr
 
     err.scan(/INJECT_FACTS_AS_VARS default to `True`/).size.must_equal(1)
     err.must_include("Origin: #{playbook}:9:17\n")
@@ -2662,10 +2626,7 @@ describe "INJECT_FACTS_AS_VARS deprecation from an arm and/or never evaluates" d
   # not a when: clause) - the renderer's expression path shares the rule
   # (live-verified against 2.21.6: one block at the value's line).
   it "renders a String-valued variable named only in an untaken ternary arm" do
-    dir = PluginSpecHelper.tmp_path("inject-facts-ternary-var-#{Random::Secure.hex(4)}")
-    FileUtils.mkdir_p(dir)
-    playbook = File.join(dir, "play.yml")
-    File.write(playbook, <<-PLAYBOOK)
+    _stdout, stderr, playbook = run_playbook_pair(<<-PLAYBOOK, check: true)
       - hosts: localhost
         connection: local
         gather_facts: true
@@ -2679,10 +2640,7 @@ describe "INJECT_FACTS_AS_VARS deprecation from an arm and/or never evaluates" d
             debug:
               msg: "{{ user_group.name | default('none') if false else 'taken' }}"
       PLAYBOOK
-    stdout = IO::Memory.new
-    stderr = IO::Memory.new
-    Process.run(BINARY, ["-i", "localhost,", "--check", playbook], output: stdout, error: stderr, chdir: dir)
-    err = stderr.to_s
+    err = stderr
 
     err.scan(/INJECT_FACTS_AS_VARS default to `True`/).size.must_equal(1)
     err.must_include("Origin: #{playbook}:8:17\n")
@@ -2693,10 +2651,7 @@ describe "INJECT_FACTS_AS_VARS deprecation from an arm and/or never evaluates" d
   # String-only render above must not reach into them (live-verified
   # against 2.21.6 with the same dict and string values side by side).
   it "leaves an unused arm's container value unrendered" do
-    dir = PluginSpecHelper.tmp_path("inject-facts-arm-container-#{Random::Secure.hex(4)}")
-    FileUtils.mkdir_p(dir)
-    playbook = File.join(dir, "play.yml")
-    File.write(playbook, <<-PLAYBOOK)
+    _stdout, stderr, _playbook = run_playbook_pair(<<-PLAYBOOK, check: true)
       - hosts: localhost
         connection: local
         gather_facts: true
@@ -2712,10 +2667,7 @@ describe "INJECT_FACTS_AS_VARS deprecation from an arm and/or never evaluates" d
               msg: hi
             when: false and container.name == 'x'
       PLAYBOOK
-    stdout = IO::Memory.new
-    stderr = IO::Memory.new
-    Process.run(BINARY, ["-i", "localhost,", "--check", playbook], output: stdout, error: stderr, chdir: dir)
-    err = stderr.to_s
+    err = stderr
 
     err.includes?("INJECT_FACTS_AS_VARS").must_equal(false)
   end
@@ -2982,7 +2934,7 @@ end
 # per-item capture window that the executed-item display path flushes, so
 # only the loop-source block survived.
 describe "INJECT_FACTS_AS_VARS deprecation from a check-mode-skipped loop item" do
-  private def run_check_playbook(playbook_text : String) : {String, String, String}
+  private def run_check_loop_playbook(playbook_text : String) : {String, String, String}
     dir = PluginSpecHelper.tmp_path("inject-facts-check-#{Random::Secure.hex(4)}")
     FileUtils.mkdir_p(dir)
     playbook = File.join(dir, "play.yml")
@@ -2994,7 +2946,7 @@ describe "INJECT_FACTS_AS_VARS deprecation from a check-mode-skipped loop item" 
   end
 
   it "prints the source, args and item-label blocks with a skipping item" do
-    stderr, stdout, playbook = run_check_playbook(<<-PLAYBOOK)
+    stderr, stdout, playbook = run_check_loop_playbook(<<-PLAYBOOK)
       - hosts: localhost
         connection: local
         gather_facts: true
@@ -3078,10 +3030,7 @@ end
 # list leaf's own value token, the self-referencing rewrite and the join).
 describe "INJECT_FACTS_AS_VARS deprecation from a set_fact value a later write names" do
   it "keeps the tag a conditional leaf carried through a self-referencing rewrite" do
-    dir = PluginSpecHelper.tmp_path("inject-facts-self-write-#{Random::Secure.hex(4)}")
-    FileUtils.mkdir_p(dir)
-    playbook = File.join(dir, "play.yml")
-    File.write(playbook, <<-PLAYBOOK)
+    _stdout, stderr, playbook = run_playbook_pair(<<-PLAYBOOK)
       - hosts: localhost
         connection: local
         gather_facts: true
@@ -3099,10 +3048,7 @@ describe "INJECT_FACTS_AS_VARS deprecation from a set_fact value a later write n
             set_fact:
               tarball: "{{ tokens | join('-') }}.tar.gz"
       PLAYBOOK
-    stdout = IO::Memory.new
-    stderr = IO::Memory.new
-    Process.run(BINARY, ["-i", "localhost,", playbook], output: stdout, error: stderr, chdir: dir)
-    err = stderr.to_s
+    err = stderr
 
     err.scan(/INJECT_FACTS_AS_VARS default to `True`/).size.must_equal(3)
     err.must_include("Origin: #{playbook}:9:13\n")
@@ -3117,10 +3063,7 @@ describe "INJECT_FACTS_AS_VARS deprecation from a set_fact value a later write n
   # read, and a chain started from an untagged list stays silent however
   # often it is rewritten from itself (live-verified against 2.21.6).
   it "stays silent when the taken arm or the rewritten list carries no tag" do
-    dir = PluginSpecHelper.tmp_path("inject-facts-self-write-silent-#{Random::Secure.hex(4)}")
-    FileUtils.mkdir_p(dir)
-    playbook = File.join(dir, "play.yml")
-    File.write(playbook, <<-PLAYBOOK)
+    _stdout, stderr, playbook = run_playbook_pair(<<-PLAYBOOK)
       - hosts: localhost
         connection: local
         gather_facts: true
@@ -3145,10 +3088,7 @@ describe "INJECT_FACTS_AS_VARS deprecation from a set_fact value a later write n
             debug:
               msg: "{{ chain | join('-') }}"
       PLAYBOOK
-    stdout = IO::Memory.new
-    stderr = IO::Memory.new
-    Process.run(BINARY, ["-i", "localhost,", playbook], output: stdout, error: stderr, chdir: dir)
-    err = stderr.to_s
+    err = stderr
 
     err.scan(/INJECT_FACTS_AS_VARS default to `True`/).size.must_equal(1)
     err.must_include("Origin: #{playbook}:11:13\n")
@@ -3626,10 +3566,7 @@ describe "INJECT_FACTS_AS_VARS deprecation from a registered loop result" do
   # and the play still gathers real facts locally, which is what tags the
   # item in the first place.
   it "files a batched loop item's label read on its own result" do
-    dir = PluginSpecHelper.tmp_path("inject-facts-batched-label-#{Random::Secure.hex(4)}")
-    FileUtils.mkdir_p(dir)
-    playbook = File.join(dir, "play.yml")
-    File.write(playbook, <<-PLAYBOOK)
+    stdout, stderr, _playbook = run_playbook_pair(<<-PLAYBOOK)
       - hosts: localhost
         connection: local
         gather_facts: true
@@ -3655,9 +3592,6 @@ describe "INJECT_FACTS_AS_VARS deprecation from a registered loop result" do
             ansible.builtin.debug:
               msg: "{{ lab.results | map(attribute='deprecations', default='NONE') | list }}"
       PLAYBOOK
-    stdout = IO::Memory.new
-    stderr = IO::Memory.new
-    Process.run(BINARY, ["-i", "localhost,", playbook], output: stdout, error: stderr, chdir: dir)
 
     out = stdout.to_s
     out.wont_include("\"NONE\"")
@@ -3677,10 +3611,7 @@ end
 # live-verified against 2.21.6.
 describe "INJECT_FACTS_AS_VARS deprecation from the remote_user: keyword" do
   it "prints it for a block-level keyword, ahead of the become_user: one" do
-    dir = PluginSpecHelper.tmp_path("inject-facts-remote-user-#{Random::Secure.hex(4)}")
-    FileUtils.mkdir_p(dir)
-    playbook = File.join(dir, "play.yml")
-    File.write(playbook, <<-PLAYBOOK)
+    _stdout, stderr, playbook = run_playbook_pair(<<-PLAYBOOK)
       - hosts: localhost
         connection: local
         gather_facts: true
@@ -3697,11 +3628,7 @@ describe "INJECT_FACTS_AS_VARS deprecation from the remote_user: keyword" do
             remote_user: "{{ nobody_here.root | default(remote) }}"
             become_user: "{{ nobody_here.root | default(becomes) }}"
       PLAYBOOK
-    stdout = IO::Memory.new
-    stderr = IO::Memory.new
-    Process.run(BINARY, ["-i", "localhost,", playbook], output: stdout, error: stderr, chdir: dir)
-
-    err = stderr.to_s
+    err = stderr
     err.must_include("Origin: #{playbook}:14:20\n")
     err.must_include("14       remote_user: \"{{ nobody_here.root | default(remote) }}\"\n                      ^ column 20")
     err.must_include("Origin: #{playbook}:15:20\n")
