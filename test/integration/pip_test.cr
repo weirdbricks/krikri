@@ -1,13 +1,9 @@
 require "../minitest_helper"
 require "file_utils"
 
-# pip: actually installing/uninstalling packages needs a real pip
-# binary and network access, and mutates the machine running the test
-# suite - these specs exercise validation only (safe, no real
-# execution), matching the same convention apt.cr's own fixes use
-# (test/integration/apt_repository_test.cr's own comment, and
-# haproxy-certbot-benchmark-round.md's documented rationale for why
-# cron.cr's user-crontab path has no spec either).
+# Pip specs stay hermetic: a fake pip/virtualenv shim (or a copy of the
+# cached venv skeleton below) records argv and answers probes, so no
+# test runs real pip, needs network access, or mutates the host.
 describe "pip plugin" do
   it "fails with Ansible's required_one_of message when neither name nor requirements is given" do
     result = PluginSpecHelper.run("pip", {} of String => String)
@@ -42,16 +38,10 @@ describe "pip plugin" do
   end
 
   it "no-ops with pip's module warning when name: is present but resolves to an empty list" do
-    # Round 131 (robertdebock.vagrant): name: "{{ vagrant_pip_packages }}"
-    # resolving to an empty list rendered as the literal text "[]" -
-    # Ansible's pip.py treats `if name:` as Python truthiness, so
-    # an empty list is not an error, it falls through to the
-    # "nothing to do" branch as name: omitted, exiting changed: false.
-    # That exit is a module.warn(...) + exit_json(changed=False) - the
-    # text rides the result's `warnings` list and the wire carries NO
-    # msg at all (the display shows the
-    # [WARNING] line above a bare `ok:`), so msg: text here printed an
-    # ok line with a message body where real Ansible doesn't.
+    # Ansible's pip.py treats `if name:` by Python truthiness: an empty
+    # list (rendered "[]" by full-value templating) is not an error and
+    # falls through to the "No valid name or requirements file found."
+    # warning with changed: false and no msg key.
     result = PluginSpecHelper.run("pip", {"name" => "[]"})
 
     falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
@@ -77,18 +67,12 @@ describe "pip plugin" do
   end
 
   it "joins a multi-element name: list into comma-separated packages, not the bracketed text" do
-    # Real bug found benchmarking claranet.postgresql's own `name: "{{
-    # _postgresql_dependencies_pip_packages }}"` - a full-value Jinja
-    # substitution of a real multi-item list variable renders as
-    # bracketed text (`['psycopg2', 'ipaddress']`), and normalize_name
-    # only unwrapped the SINGLE-element case, returning a >1-item list's
-    # bracketed text unchanged - #install then comma-split THAT text
-    # naively, truncating everything after the first item's own
-    # internal comma into a bogus "package" ("['psycopg2'"), and pip
-    # errored "Invalid requirement" instead of ever seeing two real
-    # package names. state: absent on two not-installed packages now
-    # runs the uninstall unconditionally (Ansible semantics), so
-    # the fake pip shim keeps this hermetic.
+    # A full-value Jinja substitution of a multi-item list renders as
+    # bracketed text (`['a', 'b']`); normalize_name must join it into
+    # comma-separated packages rather than let a naive comma split leave
+    # a bogus "['a'" package. state: absent on a not-installed package
+    # runs the uninstall unconditionally like Ansible, so the fake pip
+    # shim keeps this hermetic.
     with_absent_pip_shim do |fake_pip|
       result = PluginSpecHelper.run("pip", {
         "name"       => "['definitely-not-a-real-package-xyz', 'also-not-a-real-package-abc']",
@@ -102,11 +86,10 @@ describe "pip plugin" do
     end
   end
 
-  it "strips a PEP 508 extras suffix before checking pip (regression: robertdebock.ara round 144 - pip show 'ara[server]' fails outright, extras aren't a separate installed distribution)" do
-    # Before the fix, `pip show 'definitely-not-a-real-package-xyz[extra]'`
-    # would have been shelled out with the extras suffix intact (pip
-    # itself rejects that form outright), and any `name: "pkg[extra]"`
-    # install task would never converge to changed: false. The fake pip
+  it "strips a PEP 508 extras suffix before checking pip" do
+    # PEP 508 extras are not a separate installed distribution: the
+    # extras suffix must be stripped before checking pip, or `pip show`
+    # rejects it and a `pkg[extra]` task never converges. The fake pip
     # shim keeps the unconditional uninstall hermetic.
     with_absent_pip_shim do |fake_pip|
       result = PluginSpecHelper.run("pip", {
@@ -120,20 +103,10 @@ describe "pip plugin" do
     end
   end
 
-  # Real bug found benchmarking konstruktoid.docker_rootless (0.9.616):
-  # `name: [docker, "urllib3<2"]` (a literal YAML list) reaches this
-  # plugin already comma-joined by the parser ("docker,urllib3<2") -
-  # checked here as ONE bogus "package" via `pip show
-  # docker,urllib3<2`, which always fails, so the idempotency
-  # short-circuit could never succeed and a warm rerun always reported
-  # changed: true even when every package was already installed.
-  # Separately (not spec-covered here - would need a real network
-  # install - see this file's own no-real-execution convention above),
-  # the unescaped `<` in the same comma-joined string reached a
-  # `bash -c` pip-install invocation as a literal shell metacharacter,
-  # redirecting stdin from a nonexistent file named "2" instead of
-  # being part of the package spec - verified live against the real
-  # host that found it.
+  # A comma-joined multi-package name (the parser joins a literal YAML
+  # list this way) must reach pip as separate argv words, not one bogus
+  # "pkgA,pkgB" package; shell metacharacters like `<` in a package
+  # spec must not reach a `bash -c` invocation unquoted.
   it "sends a comma-joined multi-package name to pip as separately quoted argv words" do
     shim_dir = File.tempname(".krikri-spec-pip-bin")
     Dir.mkdir(shim_dir)
@@ -141,7 +114,7 @@ describe "pip plugin" do
     File.write(shim, <<-SH
       #!/bin/sh
       export PATH=/usr/local/bin:/usr/bin:/bin
-      printf '%s\n' "$*" >> #{File.join(shim_dir, "marker")}
+      printf '%s\\n' "$*" >> #{File.join(shim_dir, "marker")}
       case "$1 $2 $3" in
         "install pip pip") echo "Requirement already satisfied: pip in /usr/lib/python3/dist-packages (1.0)"; exit 0 ;;
       esac
@@ -165,9 +138,8 @@ describe "pip plugin" do
     end
   end
 
-  # 2.21 passes `-e` before EVERY package instead of merging one -e into
-  # extra_args (2.19's shape bound the flag to the first package only, so
-  # the rest installed non-editable).
+  # Ansible 2.21 passes `-e` before every package rather than folding one
+  # `-e` into extra_args.
   it "flags every package with -e when editable: is set (2.21)" do
     shim_dir = File.tempname(".krikri-spec-pip-editable")
     Dir.mkdir(shim_dir)
@@ -175,7 +147,7 @@ describe "pip plugin" do
     File.write(shim, <<-SH
       #!/bin/sh
       export PATH=/usr/local/bin:/usr/bin:/bin
-      printf '%s\n' "$*" >> #{File.join(shim_dir, "marker")}
+      printf '%s\\n' "$*" >> #{File.join(shim_dir, "marker")}
       case "$1 $2 $3" in
         "install pip pip") echo "Requirement already satisfied: pip in /usr/lib/python3/dist-packages (1.0)"; exit 0 ;;
       esac
@@ -199,16 +171,13 @@ describe "pip plugin" do
     end
   end
 
-  # Only a ref the packaging grammar rejects reaches pip.py's
-  # _resolve_package_names; a bare name parses (its specifier is simply
-  # empty), so check mode never asks the index about one and an
-  # installed-but-outdated package is ok (issue #1004). A VCS url DOES
-  # get resolved through pip >= 24.1's `--dry-run --report`, so a
-  # resolution landing on a version other than the frozen one still
-  # reports changed. With executable: set pip.py asks that executable
-  # for the pip version gating the resolution (`-c` probes, see issue
-  # #1610), so the shim answers those like an interpreter that has pip
-  # 24.1; a real pip binary cannot, and the task fails outright.
+  # A bare name parses as a requirement (with an empty specifier), so
+  # check mode never resolves it and an installed-but-outdated package is
+  # ok (issue #1004). A VCS url is resolved through pip >= 24.1's
+  # `--dry-run --report`, so a resolution landing on a different version
+  # still reports changed. With executable: set, pip.py asks that
+  # executable for its pip version (`-c` probes, issue #1610) to gate the
+  # resolution; the shim answers like a pip 24.1 interpreter.
   it "resolves a VCS url, not a bare name, to pip's concrete version in check mode" do
     shim_dir = File.tempname(".krikri-spec-pip-resolve")
     Dir.mkdir(shim_dir)
@@ -256,16 +225,11 @@ describe "pip plugin" do
   end
 
   it "keeps a version-specifier comma as part of one requirement, not a second bogus package" do
-    # Real bug found benchmarking jonaspammer.openssl (round 813196):
-    # `name: "cryptography>3,<3.5"` - a single string whose comma is
-    # part of one PEP 440 version spec, not a separator between two
-    # packages. Naive comma-splitting produced a bogus second "package"
-    # starting with `<`, which real pip rejects outright ("Invalid
-    # requirement: '<3.5': Expected package name at the start of
-    # dependency specifier") - Ansible's pip.py re-merges such
-    # pieces onto the preceding requirement before invoking pip.
-    # pieces onto the preceding requirement before invoking pip.
-    # state: absent now runs the uninstall unconditionally (Ansible semantics), so the fake pip shim keeps this hermetic.
+    # A comma inside one requirement's version specifier
+    # (`pkg>3,<3.5`) belongs to that spec, not a second package; Ansible's
+    # pip.py re-merges such pieces onto the preceding requirement.
+    # state: absent runs the uninstall unconditionally (Ansible semantics),
+    # so the fake pip shim keeps this hermetic.
     with_absent_pip_shim do |fake_pip|
       result = PluginSpecHelper.run("pip", {
         "name"       => "definitely-not-a-real-package-xyz<3.5,>3",
@@ -280,19 +244,10 @@ describe "pip plugin" do
   end
 
   it "keeps a bracketed multi-extra requirement as ONE pip word, not three pieces" do
-    # Real bug found benchmarking grycap.horovod (round 900263):
-    # `name: "horovod[keras,pytorch,tensorflow]"` - the commas are
-    # pip's own extras syntax, part of one PEP 508 requirement token,
-    # not separators between packages. Real pip's requirement grammar
-    # treats `pkg[e1,e2]` atomically (a truncated `horovod[keras` is
-    # rejected outright: "Expected matching RIGHT_BRACKET"), and
-    # Ansible's pip.py reassembles bracket-interior comma pieces
-    # verbatim (`_recover_package_name`'s in-brackets state) - verified
-    # against ansible-playbook -vvv: the whole bracketed string
-    # reaches pip as one argv word. Naive comma-splitting sent pip
-    # three pieces and pip failed with its own "Invalid requirement:
-    # 'horovod[keras'" before ever attempting the install. The shim
-    # records its argv, so the assertion is on what pip actually got.
+    # Commas inside a requirement's extras brackets
+    # (`pkg[keras,pytorch,tensorflow]`) are part of one PEP 508 token,
+    # not package separators; the bracket-aware split keeps it as one
+    # argv word like Ansible's pip.py `_recover_package_name`.
     shim_dir = File.tempname(".krikri-spec-pip-bin")
     Dir.mkdir(shim_dir)
     pip = write_pip_shim(shim_dir)
@@ -311,12 +266,8 @@ describe "pip plugin" do
   end
 
   it "still splits a plain multi-package comma-separated name: string into separate pip words" do
-    # The bracket-aware split must not regress the pre-existing real
-    # behavior it exists for: a single `name:` string carrying several
-    # package specs (the parser comma-joins a YAML list into exactly
-    # this shape). Each spec must still reach pip as its own argv word,
-    # not one comma-glued "package" (the konstruktoid.docker_rootless
-    # bug this split originally fixed, 0.9.616).
+    # A plain comma-separated multi-package name: string must still split
+    # into separate pip argv words (the YAML-list join shape).
     shim_dir = File.tempname(".krikri-spec-pip-bin")
     Dir.mkdir(shim_dir)
     pip = write_pip_shim(shim_dir)
@@ -337,11 +288,8 @@ describe "pip plugin" do
   end
 
   it "splits a mixed bracketed-extras + pinned-spec string into two pip words, extras intact" do
-    # Mixed shape verified against ansible-playbook -vvv before
-    # this fix: `name: "pkgA[extra1,extra2],pkgB==1.0"` reaches real
-    # pip as exactly two argv words - `pkgA[extra1,extra2]` (extras
-    # commas kept, matching pip.py's _recover_package_name) and
-    # `pkgB==1.0` (a genuine separator comma still splits).
+    # A mixed shape keeps extras commas inside brackets while a genuine
+    # separator comma still splits into two pip words.
     shim_dir = File.tempname(".krikri-spec-pip-bin")
     Dir.mkdir(shim_dir)
     pip = write_pip_shim(shim_dir)
@@ -369,7 +317,7 @@ describe "pip plugin" do
   # form explicitly, which is itself one of the two virtualenv_command
   # shapes Ansible documents. Creating a real venv is deliberately kept
   # out of the per-test path - `python3 -m venv`'s ensurepip step is
-  # ~1.4s of each ~1.7s test - so both specs start from pip_venv_skeleton,
+  # ~1.4s of each ~1.7s test - so the venv specs start from pip_venv_skeleton,
   # a REAL venv built once (cached under gitignored test/tmp/, validated
   # by a `pip --version` probe so a system Python upgrade rebuilds it)
   # and copied per test: the plugin's contract for a venv is only
@@ -378,27 +326,13 @@ describe "pip plugin" do
   # like a fresh creation does.
   describe "virtualenv:" do
     it "reports changed: true when the task itself created the virtualenv (even if the package is already satisfied by the fresh venv)" do
-      # A python3 shim keeps the command form the plugin executes literally
-      # `python3 -m venv` (space-separated argv splitting, the real
-      # `--help` probe - delegated to the real interpreter - and last-arg
-      # targeting) while replacing only the expensive ensurepip creation
-      # with a copy of the skeleton venv.
+      # A python3 shim keeps the literal `python3 -m venv` command form
+      # (real interpreter for `--help`) but copies the skeleton venv
+      # instead of running ensurepip.
       shim_dir = File.tempname(".krikri-spec-pip-venv-bin")
       Dir.mkdir(shim_dir)
-      python3_shim = File.join(shim_dir, "python3")
-      File.write(python3_shim, <<-SH
-        #!/bin/sh
-        export PATH=/usr/local/bin:/usr/local/sbin:/usr/bin:/usr/sbin:/bin:/sbin
-        case "$1" in
-        --help) exec "$(command -v python3)" "$@" ;;
-        esac
-        for last in "$@"; do :; done
-        mkdir -p "$last"
-        cp -a #{pip_venv_skeleton}/. "$last/"
-        SH
-      )
-      File.chmod(python3_shim, 0o755)
-      venv = File.join(Dir.tempdir, "krikri-pip-spec-venv-#{Random::Secure.hex(8)}")
+      write_python3_venv_shim(shim_dir)
+      venv = pip_spec_venv_path
       begin
         result = PluginSpecHelper.run("pip", {
           "name"               => "pip",
@@ -423,20 +357,8 @@ describe "pip plugin" do
     it "creates the virtualenv and reports changed for an empty name list" do
       shim_dir = File.tempname(".krikri-spec-pip-venv-bin")
       Dir.mkdir(shim_dir)
-      python3_shim = File.join(shim_dir, "python3")
-      File.write(python3_shim, <<-SH
-        #!/bin/sh
-        export PATH=/usr/local/bin:/usr/local/sbin:/usr/bin:/usr/sbin:/bin:/sbin
-        case "$1" in
-        --help) exec "$(command -v python3)" "$@" ;;
-        esac
-        for last in "$@"; do :; done
-        mkdir -p "$last"
-        cp -a #{pip_venv_skeleton}/. "$last/"
-        SH
-      )
-      File.chmod(python3_shim, 0o755)
-      venv = File.join(Dir.tempdir, "krikri-pip-spec-venv-#{Random::Secure.hex(8)}")
+      write_python3_venv_shim(shim_dir)
+      venv = pip_spec_venv_path
       begin
         result = PluginSpecHelper.run("pip", {
           "name"               => "[]",
@@ -457,7 +379,7 @@ describe "pip plugin" do
       # _is_venv_command's own rule: -p is a virtualenv option, not a
       # venv one, so pairing virtualenv_python: with `... -m venv` is a
       # hard validation error - checked before any creation attempt.
-      venv = File.join(Dir.tempdir, "krikri-pip-spec-venv-#{Random::Secure.hex(8)}")
+      venv = pip_spec_venv_path
       begin
         result = PluginSpecHelper.run("pip", {
           "name"               => "pip",
@@ -474,32 +396,15 @@ describe "pip plugin" do
       end
     end
 
-    # Issue #686: the glued `-mvenv` form must classify as a venv command
-    # too (Ansible's _is_venv_command parses the command with argparse,
-    # which glues a short option to its value, so `-mvenv` == `-m venv`).
-    # The python3 shim records its argv to a marker file, so the absence
-    # of `-p...` in the creation invocation is asserted directly - with
-    # the argv-ignoring creation shim, a wrongly appended `-p` would not
-    # fail the task on its own.
+    # Issue #686: the glued `-mvenv` form classifies as a venv command too
+    # (Ansible's _is_venv_command argparse-glues short options). The shim
+    # records argv so a wrongly appended `-p` fails the assertion.
     it "treats the glued -mvenv form as a venv-style command and appends no -p" do
       shim_dir = File.tempname(".krikri-spec-pip-venv-bin")
       Dir.mkdir(shim_dir)
-      python3_shim = File.join(shim_dir, "python3")
       marker = File.join(shim_dir, "marker")
-      File.write(python3_shim, <<-SH
-        #!/bin/sh
-        export PATH=/usr/local/bin:/usr/local/sbin:/usr/bin:/usr/sbin:/bin:/sbin
-        case "$1" in
-        --help) exec "$(command -v python3)" "$@" ;;
-        esac
-        printf '%s\\n' "$@" > #{marker}
-        for last in "$@"; do :; done
-        mkdir -p "$last"
-        cp -a #{pip_venv_skeleton}/. "$last/"
-        SH
-      )
-      File.chmod(python3_shim, 0o755)
-      venv = File.join(Dir.tempdir, "krikri-pip-spec-venv-#{Random::Secure.hex(8)}")
+      write_python3_venv_shim(shim_dir, marker)
+      venv = pip_spec_venv_path
       begin
         result = PluginSpecHelper.run("pip", {
           "name"               => "pip",
@@ -520,7 +425,7 @@ describe "pip plugin" do
     end
 
     it "rejects virtualenv_python with the glued -mvenv form like the spaced form" do
-      venv = File.join(Dir.tempdir, "krikri-pip-spec-venv-#{Random::Secure.hex(8)}")
+      venv = pip_spec_venv_path
       begin
         result = PluginSpecHelper.run("pip", {
           "name"               => "pip",
@@ -538,7 +443,7 @@ describe "pip plugin" do
     end
 
     it "fails when the virtualenv_command binary is missing from PATH" do
-      venv = File.join(Dir.tempdir, "krikri-pip-spec-venv-#{Random::Secure.hex(8)}")
+      venv = pip_spec_venv_path
       begin
         result = PluginSpecHelper.run("pip", {
           "name"               => "pip",
@@ -561,7 +466,7 @@ describe "pip plugin" do
       # exception text - not the "Could not get output from" wording.
       missing_dir = File.join(Dir.tempdir, "krikri-pip-spec-missing-#{Random::Secure.hex(8)}")
       missing = File.join(missing_dir, "ome-python3-virtualenv")
-      venv = File.join(Dir.tempdir, "krikri-pip-spec-venv-#{Random::Secure.hex(8)}")
+      venv = pip_spec_venv_path
       begin
         result = PluginSpecHelper.run("pip", {
           "name"               => "pip",
@@ -582,20 +487,16 @@ describe "pip plugin" do
       end
     end
 
-    # Issue #343: a failing venv command fails through Ansible's _fail
-    # shape - the command's own argv plus both output streams ("stdout: "
-    # only when present, then "\n:stderr: ..."), not the stderr-only
-    # "Failed to create virtualenv: ..." text. Real `python3 -m venv`'s
-    # ensurepip error lands entirely on stdout, so the old shape produced
-    # an empty message for it. The shim is venv-style (`pyvenv`, so
-    # neither -p nor --no-site-packages can be appended) and fails after
-    # printing, like ensurepip's message does.
+    # Issue #343: a failing venv command fails with Ansible's _fail shape:
+    # the command's argv plus both output streams ("stdout: " only when
+    # present, then "\n:stderr: ..."), not the stderr-only "Failed to
+    # create virtualenv: ..." text (ensurepip errors land on stdout).
     it "reports Ansible's _fail shape when the virtualenv_command itself fails" do
       shim_dir = File.tempname(".krikri-spec-pip-bin")
       Dir.mkdir(shim_dir)
       File.symlink("/bin/sh", File.join(shim_dir, "sh"))
       write_failing_venv_shim(shim_dir, "pyvenv")
-      venv = File.join(Dir.tempdir, "krikri-pip-spec-venv-#{Random::Secure.hex(8)}")
+      venv = pip_spec_venv_path
       begin
         result = PluginSpecHelper.run("pip", {
           "name"               => "pip",
@@ -615,19 +516,14 @@ describe "pip plugin" do
       end
     end
 
-    # Issue #2525 (juju4.openwebui): pip.py's main() hands
-    # setup_virtualenv's output to the rest of the run in the SAME out/err
-    # pair every later command's output is appended to, so _fail reports
-    # the creation banner first ("stdout: created virtual environment
-    # ...", then pip's own stderr). krikri discarded the creation output,
-    # so its failed-install msg started at pip's own output. The shim is
-    # venv-style (no -p appended) and prints the banner the real
-    # virtualenv tool prints before building the venv.
+    # Issue #2525: pip.py appends setup_virtualenv's output to the same
+    # out/err pair later commands use, so _fail reports the creation
+    # banner before pip's own stderr; krikri must keep that output.
     it "prefixes a failed install's msg with the virtualenv creation output" do
       shim_dir = File.tempname(".krikri-spec-pip-venv-bin")
       Dir.mkdir(shim_dir)
       write_banner_venv_shim(shim_dir, "pyvenv")
-      venv = File.join(Dir.tempdir, "krikri-pip-spec-venv-#{Random::Secure.hex(8)}")
+      venv = pip_spec_venv_path
       begin
         result = PluginSpecHelper.run("pip", {
           "name"               => "krikri-spec-missing-package",
@@ -652,7 +548,7 @@ describe "pip plugin" do
       shim_dir = File.tempname(".krikri-spec-pip-venv-bin")
       Dir.mkdir(shim_dir)
       write_banner_venv_shim(shim_dir, "pyvenv")
-      venv = File.join(Dir.tempdir, "krikri-pip-spec-venv-#{Random::Secure.hex(8)}")
+      venv = pip_spec_venv_path
       begin
         result = PluginSpecHelper.run("pip", {
           "name"               => "pip",
@@ -672,7 +568,7 @@ describe "pip plugin" do
     end
 
     it "reports changed: false for an already-satisfied package in a pre-existing virtualenv" do
-      venv = File.join(Dir.tempdir, "krikri-pip-spec-venv-#{Random::Secure.hex(8)}")
+      venv = pip_spec_venv_path
       begin
         FileUtils.cp_r(pip_venv_skeleton, venv)
         result = PluginSpecHelper.run("pip", {
@@ -687,15 +583,11 @@ describe "pip plugin" do
       end
     end
 
-    # Ansible's _get_pip, in the virtualenv branch, tries the venv's own
-    # pip3 FIRST and only falls back to pip ('pip3', 'pip'). CoffeeITWorks.
-    # ansible_burpui_server (issue #794) recorded cmd
-    # ["/venv_apps/bui/bin/pip3", ...] where krikri ran .../bin/pip - which
-    # also changed pip's own "To update, run: ..." stderr notice wording,
-    # since pip prints the -m form when it was not invoked through the
-    # pip3-style entry point.
+    # Ansible's _get_pip tries the venv's own pip3 before pip ('pip3',
+    # 'pip'), which also affects pip's "To update, run: ..." notice
+    # wording (issue #794).
     it "prefers the virtualenv's own pip3 like Ansible's _get_pip" do
-      venv = File.join(Dir.tempdir, "krikri-pip-spec-venv-#{Random::Secure.hex(8)}")
+      venv = pip_spec_venv_path
       pip3_marker = File.join(Dir.tempdir, "krikri-pip3-marker-#{Random::Secure.hex(8)}")
       pip_marker = File.join(Dir.tempdir, "krikri-pip-marker-#{Random::Secure.hex(8)}")
       begin
@@ -731,7 +623,7 @@ describe "pip plugin" do
     end
 
     it "falls back to the virtualenv's own pip when pip3 is absent" do
-      venv = File.join(Dir.tempdir, "krikri-pip-spec-venv-#{Random::Secure.hex(8)}")
+      venv = pip_spec_venv_path
       pip_marker = File.join(Dir.tempdir, "krikri-pip-marker-#{Random::Secure.hex(8)}")
       begin
         FileUtils.cp_r(pip_venv_skeleton, venv)
@@ -759,16 +651,8 @@ describe "pip plugin" do
   end
 
   describe "umask:" do
-    # Real bug found via a proactive scope-cut audit: umask: was
-    # entirely unimplemented. Verified against real
-    # the Ansible module's observed behavior, including its exact "umask
-    # must be an octal integer" validation message - matched verbatim.
-    # Live-verified separately (not in this spec, to avoid real pip
-    # mutation/network access, matching this file's own established
-    # convention): a real `pip install` into a fresh venv with
-    # umask: "0022" succeeds, and the same invalid value below fails
-    # with this exact message before ever reaching resolve_pip_binary's
-    # own venv-creation step.
+    # umask: must be validated as an octal integer before pip resolution,
+    # with Ansible's exact "umask must be an octal integer" message.
     it "fails with Ansible's exact message for a non-octal umask:" do
       result = PluginSpecHelper.run("pip", {"name" => "six", "umask" => "not_an_octal"})
 
@@ -788,28 +672,14 @@ describe "pip plugin" do
   end
 
   describe "pip-module interpreter discovery" do
-    # Real bug found benchmarking aloysius-lim.elasticsearch_api (round
-    # 91020, Atlantic Rocky 9.6): the host ships only /usr/bin/python3.9 -
-    # no unversioned `python3` command at all (common on minimal
-    # RHEL-family images) and no `pip3` script - yet Ansible's pip
-    # module installs cleanly there, because it runs pip as
-    # `[sys.executable, '-m', 'pip']` with sys.executable being its
-    # DISCOVERED interpreter (/usr/bin/python3.9), never a literal
-    # `python3`. Krikri's discovery probed the literal name `python3`,
-    # got 127, fell through to the pip3 PATH check, also 127, and failed
-    # the task with Ansible's own "Unable to find any of pip3 to
-    # use." message on a host where Ansible succeeded.
-    #
-    # Simulated with a shim dir REPLACING the whole PATH (apt_key_spec.cr's
-    # established shim pattern, scoped to the plugin child via the
-    # `_environment` param rather than this process's own ENV - a process-
-    # wide PATH swap would break every concurrently running test's own
-    # shell-outs under --parallel): python3.9 present (a wrapper that execs
-    # the real interpreter for discovery but answers the uninstall
-    # invocation itself), python3 and pip3 absent. state: absent now
-    # runs `pip uninstall` unconditionally (Ansible semantics), so
-    # the wrapper keeps that hermetic instead of invoking the spec
-    # machine's real pip.
+    # Minimal RHEL-family images may ship only a versioned interpreter
+    # (/usr/bin/python3.9) with no `python3` or `pip3` binary. Ansible's
+    # pip module runs `[sys.executable, '-m', 'pip']` under its discovered
+    # interpreter, so discovery must fall back to versioned names rather
+    # than failing "Unable to find any of pip3 to use.". Simulated with a
+    # shim PATH replacing the whole PATH (scoped to the plugin child via
+    # `_environment`, not this process's ENV): python3.9 wraps the real
+    # interpreter for discovery and answers the uninstall itself.
     it "falls back to a versioned interpreter (python3.9) when the host has no python3 or pip3 binary" do
       python = Process.find_executable("python3") || Process.find_executable("python")
       raise "this spec needs a working python3 -m pip on the spec machine" unless python && python_with_pip?(python)
@@ -873,21 +743,12 @@ describe "pip plugin" do
       end
     end
 
-    # Issue #226: discovery used to probe candidates with
-    # `-m pip --version`, so a host whose pip CLI is broken (vendored
-    # urllib3 failing on Python 3.10+) but whose pip MODULE is present
-    # fell back to bare `pip3`, while ansible's _have_pip_module only
-    # checks the pip package is importable and still runs
-    # `[python, -m, pip, install ...]`, failing from that command. The
-    # shim answers the presence-only import check but fails every
-    # `-m pip` invocation, and pip3 is absent from the shim PATH:
-    # getting past discovery to the install's own failure proves the
-    # probe no longer gates on pip's CLI. The shim sits at python3.10
-    # rather than bare python3 because (issue #474) the fallback order
-    # candidates - versioned names, then absolute /usr/bin/python3 -
-    # are probed BEFORE bare python3, and the spec machine's real
-    # /usr/bin/python3 has a healthy pip that would win the probe and
-    # mask the broken-CLI shim entirely.
+    # Issue #226: Ansible's _have_pip_module only checks that the pip
+    # package is importable, not that `-m pip --version` works, so a broken
+    # pip CLI still runs under the chosen interpreter. The shim answers the
+    # presence-only `-c` import check but fails every `-m pip` call.
+    # python3.10 is shimmed rather than bare python3 because versioned
+    # names are probed first (issue #474).
     it "selects an interpreter whose pip module is present but whose pip CLI is broken" do
       shim_dir = File.tempname(".krikri-spec-pip-bin")
       Dir.mkdir(shim_dir)
@@ -919,21 +780,12 @@ describe "pip plugin" do
       end
     end
 
-    # Issue #474: with no executable:, the module must run pip under
-    # the interpreter Ansible's interpreter discovery picked
-    # (sys.executable), not whatever bare `python3` resolves to. On a
-    # Ubuntu 22.04 host real reports
-    # ["/usr/bin/python3.10", "-m", "pip", ...] because discovery's
-    # fallback order tries the versioned names BEFORE python3, while
-    # krikri probed python3 first and reported /usr/bin/python3.
-    # Simulated with a shim PATH REPLACING the whole PATH (the
-    # established pattern above) where BOTH python3.10 and python3
-    # stubs pass the importable-pip probe: only the winner's `-m pip`
-    # invocation ever runs, so each stub brands its stderr and the
-    # failing uninstall names the interpreter that was picked.
-    # python3.13/python3.12/python3.11 are left unshimmed (absent from
-    # the shim PATH) so the probe cannot be hijacked by whichever
-    # newer interpreters the spec machine happens to have.
+    # Issue #474: with no executable:, the module runs pip under the
+    # interpreter Ansible's discovery picked (sys.executable), preferring
+    # versioned names (python3.10) over bare python3. Both shimmed stubs
+    # pass the import probe; only the winner runs `-m pip` and brands the
+    # failing uninstall's stderr. Newer interpreters are absent from the
+    # shim PATH so the probe cannot be hijacked by the host's own.
     it "picks the versioned interpreter over bare python3 when both can import pip" do
       shim_dir = File.tempname(".krikri-spec-pip-bin")
       Dir.mkdir(shim_dir)
@@ -976,15 +828,11 @@ describe "pip plugin" do
     end
   end
 
-  # virtualenv_command / virtualenv_site_packages argument plumbing,
-  # verified with a FAKE venv-creation shim (no real virtualenv tool, no
-  # network): the shim records its argv to a marker file, fabricates a
-  # minimal <venv>/bin/pip stub (exit 0, so the post-creation
-  # already-installed check passes without touching any real pip), and
-  # mirrors the two --help shapes Ansible's _get_cmd_options
-  # distinguishes (a virtualenv-tool-like help listing --no-site-packages
-  # vs. a venv-like one that doesn't). The PATH-replacement shim pattern
-  # is pip_spec's own interpreter-discovery spec / apt_key_spec.cr's.
+  # virtualenv_command / virtualenv_site_packages plumbing, verified with
+  # a fake venv-creation shim that records argv and fabricates a minimal
+  # <venv>/bin/pip stub. Mirrors the two --help shapes Ansible's
+  # _get_cmd_options distinguishes (virtualenv-tool-like listing
+  # --no-site-packages vs venv-like).
   describe "virtualenv_command + virtualenv_site_packages" do
     it "passes --system-site-packages when virtualenv_site_packages is true" do
       python = Process.find_executable("python3") || Process.find_executable("python")
@@ -994,7 +842,7 @@ describe "pip plugin" do
       Dir.mkdir(shim_dir)
       File.symlink("/bin/sh", File.join(shim_dir, "sh"))
       write_venv_shim(shim_dir, "fakevenv", false)
-      venv = File.join(Dir.tempdir, "krikri-pip-spec-venv-#{Random::Secure.hex(8)}")
+      venv = pip_spec_venv_path
       begin
         result = PluginSpecHelper.run("pip", {
           "name"                     => "pip",
@@ -1026,7 +874,7 @@ describe "pip plugin" do
       # classic tool's deprecated option); venv-like: it doesn't.
       write_venv_shim(shim_dir, "venvtool", true)
       write_venv_shim(shim_dir, "venvtool_like", false)
-      venv = File.join(Dir.tempdir, "krikri-pip-spec-venv-#{Random::Secure.hex(8)}")
+      venv = pip_spec_venv_path
       begin
         result = PluginSpecHelper.run("pip", {
           "name"               => "pip",
@@ -1056,13 +904,9 @@ describe "pip plugin" do
   end
 
   # break_system_packages: Ansible's pip.py sets
-  # PIP_BREAK_SYSTEM_PACKAGES=1 in the module's own environment (an env
-  # var, not the --break-system-packages flag, so pip < 23.0 works).
-  # Verified with a fake pip shim on an absolute executable: path that
-  # records that env var plus its argv - `show` exits nonzero for the
-  # install-path package (forcing a real pip install invocation) and
-  # zero for the uninstall-path one (forcing the uninstall). No real
-  # pip, no network.
+  # PIP_BREAK_SYSTEM_PACKAGES=1 in the module's environment (an env var,
+  # not --break-system-packages, so pip < 23.0 works). The shim records
+  # the env var and argv for both install and uninstall.
   describe "break_system_packages" do
     it "sets PIP_BREAK_SYSTEM_PACKAGES=1 on the pip install invocation when true" do
       shim_dir = File.tempname(".krikri-spec-pip-bin")
@@ -1125,22 +969,12 @@ describe "pip plugin" do
     end
   end
 
-  # geerlingguy.elasticsearch-curator (round 975000-975099): a repeat
-  # `pip: name: argparse` reported ok in krikri but changed in
-  # Ansible. Root cause: pip's own installed-distribution iteration
-  # (pip._internal.metadata.base.stdlib_pkgs = {'argparse', 'python',
-  # 'wsgiref'} in pip 25) SKIPS these stdlib-shadow names, so `pip
-  # install argparse` never sees the previous install and reinstalls,
-  # printing "Successfully installed" every run - while `pip show
-  # argparse` (the pre-check krikri used to run) does NOT skip it, so
-  # the old short-circuit reported "Package already installed" where
-  # Ansible, which has no pre-check and decides purely on
-  # 'Successfully installed' in the install output, reports changed.
-  # (The same no-pre-check rule is what now covers EVERY non-VCS
-  # present spec - see the rolehippie.ansible round-5460398 describe.)
-  # The shim reproduces exactly that pip duality hermetically: `show`
-  # finds argparse (exit 0), `install` "reinstalls" it with real pip's
-  # own "Successfully installed argparse-1.4.0" line.
+  # pip's installed-distribution iteration skips stdlib-shadow names
+  # (argparse, python, wsgiref), so `pip install argparse` reinstalls and
+  # prints "Successfully installed" every run while `pip show argparse`
+  # still succeeds. Because `present` has no idempotency pre-check,
+  # changed is decided from pip's install output, so a repeat install
+  # must report changed.
   describe "pip stdlib-skipped distributions" do
     it "reports changed: true for a repeat install of argparse (pip reinstalls stdlib-shadow names every run)" do
       shim_dir = File.tempname(".krikri-spec-pip-bin")
@@ -1180,23 +1014,11 @@ describe "pip plugin" do
     end
   end
 
-  # rolehippie.ansible (round 5460398, warm phase): the role pins
-  # ansible-doctor/ansible-later on pathspec==0.11.1 and
-  # jsonschema==4.17.3 while ansible-lint's own resolution upgrades
-  # those same dependencies, so every rerun of
-  # `pip install ansible-doctor==2.1.1` DOWNGRADES them back and prints
-  # "Successfully installed pathspec-0.11.1" - even though
-  # `pip show ansible-doctor` reports 2.1.1 (the top-level pin) the
-  # whole time (live-verified in a throwaway Ubuntu 22.04 container:
-  # install ansible-doctor==2.1.1, install pathspec==1.1.1 over it,
-  # install ansible-doctor==2.1.1 again -> "Successfully installed
-  # pathspec-0.11.1"). Ansible's pip.py has no pre-check for
-  # state=present: it always runs the install and decides changed from
-  # that output - so real reports changed on every rerun while a
-  # `pip show`-based pre-check whose top-level `==` comparison matched
-  # reported ok. The shim reproduces that duality hermetically: `show`
-  # finds the pin satisfied, `install` prints pip's own
-  # dep-reconciliation "Successfully installed" line.
+  # Ansible's pip.py has no idempotency pre-check for state=present: it
+  # always runs the install and decides changed from pip's output. A
+  # satisfied top-level pin can still make pip reconcile (downgrade) a
+  # dependency and print "Successfully installed", so changed must follow
+  # that output even when `pip show` finds the requested pin.
   describe "pip present has no idempotency pre-check for plain name/version specs" do
     it "reports changed when pip itself reconciles a violated dependency pin despite a satisfied top-level pin" do
       shim_dir = File.tempname(".krikri-spec-pip-bin")
@@ -1304,13 +1126,9 @@ describe "pip plugin" do
   end
 
   it "does not trip the version guard on an explicit null version, like Ansible's None" do
-    # `expr | default(omit)` does NOT replace a None value - a null
-    # version: reaches the module as Python None, and pip.py's
-    # `version is not None` is False for it, so the install proceeds
-    # (rolehippie.mongodb round 5210000: real proceeded, krikri failed
-    # with "version is incompatible with state=latest"). BasePlugin
-    # records such a null param with a demoted "" value, so the wire
-    # form this test pins is an explicit JSON null on the version key.
+    # An explicit null version: is Python None, so `version is not None`
+    # lets the install proceed. BasePlugin records a null param as a
+    # demoted "" value, so this pins the explicit JSON-null wire form.
     result = PluginSpecHelper.run_raw("pip", {
       "name"    => JSON::Any.new("somepkg"),
       "state"   => JSON::Any.new("latest"),
@@ -1432,11 +1250,10 @@ describe "pip plugin" do
     end
   end
 
-  # pip.py builds `pip uninstall -y` from EVERY name the same way install
+  # pip.py builds `pip uninstall -y` from every name the same way install
   # does (`for p in packages: cmd.append(p)`), and `-r <file>` when only
   # requirements: is given. A bare multi-name list is one uninstall call
-  # with both packages, not a single comma-glued "a,b" argument, and an
-  # absent task with requirements: no longer crashes building the command.
+  # with both packages, not a single comma-glued "a,b" argument.
   describe "state: absent" do
     it "uninstalls every name in a multi-name list in one invocation" do
       shim_dir = File.tempname(".krikri-spec-pip-absent-multi")
@@ -1505,15 +1322,10 @@ describe "pip plugin" do
   end
 
   it "runs forcereinstall as 'install -U --force-reinstall' like Ansible's state_map" do
-    # JonasPammer.pip's cold run (issue #380): state: forcereinstall fell
-    # through to a bare `pip install pip>=22`, which - the constraint
-    # already satisfied - printed "Requirement already satisfied" and
-    # reinstalled nothing, so the role's before/after `pip --version`
-    # comparison task reported ok where Ansible's
-    # `pip install -U --force-reinstall pip>=22` genuinely upgraded pip
-    # and reported changed. The shim prints pip's own two distinguishable
-    # outputs depending on whether the reinstall flags are present, so
-    # both the invocation and the changed verdict are pinned here.
+    # Issue #380: state: forcereinstall must map to Ansible's
+    # `install -U --force-reinstall` state_map entry so a satisfied
+    # constraint still reinstalls and reports changed. The shim pins both
+    # the invocation and the changed verdict.
     shim_dir = File.tempname(".krikri-spec-pip-forcereinstall")
     Dir.mkdir(shim_dir)
     marker = File.join(shim_dir, "marker")
@@ -1551,18 +1363,13 @@ describe "pip plugin" do
   # --- check_mode ------------------------------------------------------
   #
   # pip.py's setup_virtualenv opens with `if module.check_mode:
-  # module.exit_json(changed=True)` BEFORE creating anything, and its
+  # module.exit_json(changed=True)` before creating anything, and its
   # check_mode block decides the rest from `pip list --format=freeze`
-  # presence. CoffeeITWorks.ansible_burpui_server (issue #794) leans on
-  # both: its `check_mode: yes` "check only if burpui is installed" task
-  # runs right before `update pip`, so on a cold host Ansible's
-  # update-pip task creates the venv itself and reports changed
-  # (venv_created counts as a change), while a plugin that ignores check
-  # mode runs the probe for real - creating the venv and its package
-  # state early - and then reports ok on the already-existing venv.
+  # presence (issue #794). A cold host with a missing virtualenv reports
+  # changed without creating the venv.
   describe "check_mode" do
     it "reports changed without creating a missing virtualenv" do
-      venv = File.join(Dir.tempdir, "krikri-pip-spec-venv-#{Random::Secure.hex(8)}")
+      venv = pip_spec_venv_path
       begin
         result = PluginSpecHelper.run("pip", {
           "name"                => "pip>=20",
@@ -1818,16 +1625,11 @@ describe "pip plugin" do
       end
     end
 
-    # Issue #1289: pip.py folds version: into the package BEFORE its
-    # check-mode block (Package(name_string, version_string)), joining with
-    # `==` only when the version starts with a digit and with a plain space
-    # otherwise. "setuptools hikuzk" carries no usable version specifier,
-    # so the packaging grammar rejects it and pip.py has a package to
-    # RESOLVE - and on a pip older than 24.1 it cannot resolve, so it
-    # warns and leaves the task changed. Check mode used to drop version:
-    # here, parse the bare name, and answer silently. Verified against
-    # real ansible-playbook 2.21.6 in a container whose pip is 24.0: the
-    # same task prints this warning on stderr and reports changed.
+    # Issue #1289: pip.py folds version: into the package before its
+    # check-mode block (Package(name_string, version_string)), joining
+    # with `==` only when the version starts with a digit and a space
+    # otherwise. An unusable version specifier leaves a package to resolve;
+    # on pip < 24.1 that fails, so check mode warns and reports changed.
     it "warns about an unusable version: ref on an old pip, like pip.py's check-mode warning (issue #1289)" do
       shim_dir = File.tempname(".krikri-spec-pip-old-version")
       Dir.mkdir(shim_dir)
@@ -1862,7 +1664,7 @@ describe "pip plugin" do
     end
 
     it "reports changed for an unsatisfied version pin in an existing virtualenv" do
-      venv = File.join(Dir.tempdir, "krikri-pip-spec-venv-#{Random::Secure.hex(8)}")
+      venv = pip_spec_venv_path
       begin
         FileUtils.cp_r(pip_venv_skeleton, venv)
         result = PluginSpecHelper.run("pip", {
@@ -1917,7 +1719,7 @@ describe "pip plugin" do
     end
 
     it "reports ok for state: absent when the package is missing" do
-      venv = File.join(Dir.tempdir, "krikri-pip-spec-venv-#{Random::Secure.hex(8)}")
+      venv = pip_spec_venv_path
       begin
         FileUtils.cp_r(pip_venv_skeleton, venv)
         result = PluginSpecHelper.run("pip", {
@@ -1935,7 +1737,7 @@ describe "pip plugin" do
     end
 
     it "reports changed outright for requirements:, like pip.py's check_mode block" do
-      venv = File.join(Dir.tempdir, "krikri-pip-spec-venv-#{Random::Secure.hex(8)}")
+      venv = pip_spec_venv_path
       begin
         FileUtils.cp_r(pip_venv_skeleton, venv)
         result = PluginSpecHelper.run("pip", {
@@ -1952,7 +1754,7 @@ describe "pip plugin" do
     end
 
     it "reports changed outright for state: latest in an existing virtualenv" do
-      venv = File.join(Dir.tempdir, "krikri-pip-spec-venv-#{Random::Secure.hex(8)}")
+      venv = pip_spec_venv_path
       begin
         FileUtils.cp_r(pip_venv_skeleton, venv)
         result = PluginSpecHelper.run("pip", {
@@ -1972,11 +1774,10 @@ describe "pip plugin" do
 end
 
 # A fake pip mirroring real pip's argparse duality: `show argparse`
-# SUCCEEDS (pip show does not go through the stdlib skip list) while
-# `install argparse` acts as a real reinstall would - "Successfully
-# installed argparse-1.4.0" on stdout, exit 0. `show regularpkg` also
-# succeeds (so the idempotency short-circuit takes it). Records its
-# argv to a marker file. No real pip, no network.
+# succeeds while `install argparse` reinstalls ("Successfully installed
+# argparse-1.4.0", exit 0). `show regularpkg` succeeds too, yet the
+# plugin still runs `install regularpkg` and decides changed from its
+# output. Records argv to a marker; no real pip, no network.
 private def write_stdlib_skip_shim(shim_dir : String) : String
   shim = File.join(shim_dir, "stdlib-skip-pip")
   File.write(shim, <<-SH
@@ -2001,7 +1802,7 @@ private def write_dep_reconcile_shim(shim_dir : String) : String
   File.write(shim, <<-SH
     #!/bin/sh
     export PATH=/usr/local/bin:/usr/bin:/bin
-    printf '%s\n' "$*" >> #{File.join(shim_dir, "marker")}
+    printf '%s\\n' "$*" >> #{File.join(shim_dir, "marker")}
     case "$1 $2" in
       "show ansible-doctor") echo "Name: ansible-doctor"; echo "Version: 2.1.1"; exit 0 ;;
       "install ansible-doctor==2.1.1") echo "Requirement already satisfied: ansible-doctor==2.1.1 in /usr/local/lib/python3.10/dist-packages (2.1.1)"; echo "  Attempting uninstall: pathspec"; echo "Successfully installed pathspec-0.11.1"; exit 0 ;;
@@ -2123,6 +1924,28 @@ rescue
   false
 end
 
+private def pip_spec_venv_path : String
+  File.join(Dir.tempdir, "krikri-pip-spec-venv-#{Random::Secure.hex(8)}")
+end
+
+private def write_python3_venv_shim(shim_dir : String, marker : String? = nil) : String
+  shim = File.join(shim_dir, "python3")
+  marker_line = marker ? "printf '%s\\n' \"$@\" > #{marker}\n" : ""
+  File.write(shim, <<-SH
+    #!/bin/sh
+    export PATH=/usr/local/bin:/usr/local/sbin:/usr/bin:/usr/sbin:/bin:/sbin
+    case "$1" in
+    --help) exec "$(command -v python3)" "$@" ;;
+    esac
+    #{marker_line}for last in "$@"; do :; done
+    mkdir -p "$last"
+    cp -a #{pip_venv_skeleton}/. "$last/"
+    SH
+  )
+  File.chmod(shim, 0o755)
+  shim
+end
+
 # A real venv, built once and cached under gitignored test/tmp/, then
 # COPIED per test: `python3 -m venv`'s ensurepip step dominates each
 # venv-creating spec, and the copied tree is indistinguishable to the
@@ -2144,10 +1967,15 @@ end
 PIP_VENV_SKELETON       = File.join(PluginSpecHelper::PROJECT_ROOT, "test", "tmp", "pip-venv-skeleton")
 PIP_VENV_SKELETON_LOCK  = "#{PIP_VENV_SKELETON}.lock"
 PIP_VENV_SKELETON_MUTEX = Mutex.new
+PIP_VENV_SKELETON_READY = Atomic(Bool).new(false)
 
 private def pip_venv_skeleton : String
+  return PIP_VENV_SKELETON if PIP_VENV_SKELETON_READY.get
   with_pip_venv_skeleton_lock do
-    build_pip_venv_skeleton unless pip_venv_skeleton_valid?(PIP_VENV_SKELETON)
+    unless PIP_VENV_SKELETON_READY.get
+      build_pip_venv_skeleton unless pip_venv_skeleton_valid?(PIP_VENV_SKELETON)
+      PIP_VENV_SKELETON_READY.set(true)
+    end
   end
   PIP_VENV_SKELETON
 end
@@ -2176,7 +2004,10 @@ end
 private def pip_venv_skeleton_valid?(skeleton : String) : Bool
   return false unless File.file?(File.join(skeleton, "pyvenv.cfg")) &&
                       File.file?(File.join(skeleton, "bin", "pip"))
-  system("#{skeleton}/bin/python3 -m pip --version >/dev/null 2>&1")
+  Process.run(File.join(skeleton, "bin", "python3"), ["-m", "pip", "--version"],
+    output: Process::Redirect::Close, error: Process::Redirect::Close).success?
+rescue File::Error
+  false
 end
 
 private def build_pip_venv_skeleton : Nil
@@ -2185,7 +2016,7 @@ private def build_pip_venv_skeleton : Nil
     "pip-venv-skeleton.build-#{Process.pid}-#{Random::Secure.hex(4)}")
   begin
     FileUtils.rm_rf(staging)
-    system("python3 -m venv #{staging}") ||
+    Process.run("python3", ["-m", "venv", staging]).success? ||
       raise("python3 -m venv failed while building the pip test skeleton venv")
     Dir.glob(File.join(staging, "bin", "pip*")).each do |script|
       File.write(script, <<-SH)
