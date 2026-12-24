@@ -72,34 +72,18 @@ lib LibC
 end
 
 module Krikri
-  # Perf item 2 - the fact-gathering body,
-  # lifted verbatim out of `plugins/facts.cr` so the fat plugin binary
-  # can link it and serve `facts` over the persistent daemon like every
-  # other module.
+  # The fact-gathering body, wrapped in a module (`extend self` keeps
+  # every internal call site - `capture`, `gather_facts`, the
+  # `gather_*_facts` family - resolving at module level). Wrapping
+  # matters: merged into one binary with 80+ other plugins, top-level
+  # `def capture` and a top-level re-opened `lib LibC` would share a
+  # namespace with every one of them.
   #
-  # `facts` was the last plugin still excluded from both the fat binary
-  # and the daemon, and the reason was purely SHAPE: it had no
-  # `*Plugin < BasePlugin` class and no `input = STDIN.gets_to_end`
-  # trailer, which is what build.sh's fat-binary generator keys on. It
-  # gathers on every host in every play and is frequently the slowest
-  # single step of a warm run, so it paid a fresh ssh fork + remote
-  # process spawn for the one task nothing can skip.
-  #
-  # Everything below is the ORIGINAL top-level code, unchanged except
-  # for being wrapped in this module (`extend self` keeps every internal
-  # call site - `capture`, `gather_facts`, the `gather_*_facts` family -
-  # resolving exactly as it did at top level). Wrapping matters: merged
-  # into one binary with 80+ other plugins, top-level `def capture` and
-  # a top-level re-opened `lib LibC` would be sharing a namespace with
-  # every one of them.
-  #
-  # It is deliberately NOT reshaped into a `BasePlugin` subclass, which
-  # would have needed no generator change at all: `BasePlugin#run_and_
-  # capture` returns a `PluginResult`, whose `to_json` round-trips every
-  # extra field through `JSON.parse(value.to_json)` - a serialize-then-
-  # reparse of the whole fact dict, on the exact hot path this item
-  # exists to make cheaper. It would also have added an always-empty
-  # `msg` key to a payload that has never carried one.
+  # Deliberately NOT a `BasePlugin` subclass: `BasePlugin#run_and_
+  # capture`'s `PluginResult.to_json` round-trips every extra field
+  # through `JSON.parse(value.to_json)` - a serialize-then-reparse of
+  # the whole fact dict on this hot path - and adds an always-empty
+  # `msg` key this payload has never carried.
   module FactsGatherer
     extend self
 
@@ -129,6 +113,7 @@ module Krikri
       return false unless File.exists?("/bin/sh")
       File.basename(File.realpath("/bin/sh")) == "dash"
     rescue
+      # Unreadable /bin/sh (denied realpath) reads as "not dash".
       false
     end
 
@@ -324,6 +309,17 @@ module Krikri
       result.to_json
     end
 
+    # The shared shape of a gather that died unexpectedly: log the
+    # backtrace, report the fact module's own failure payload.
+    private def gather_failure_result(ex : Exception) : String
+      STDERR.puts ex.backtrace.join("\n")
+      {
+        "changed" => false,
+        "failed"  => true,
+        "msg"     => "Facts gathering failed: #{ex.message}",
+      }.to_json
+    end
+
     # The exact block ansible-playbook prints when the implicit setup
     # module dies with rc 127 on a missing interpreter (live-verified
     # output): the failed-task banner, the cause chain, the sub-event
@@ -408,18 +404,13 @@ module Krikri
       ""
     end
 
-    # Ansible's INTERPRETER_PYTHON_FALLBACK default (ansible-core
-    # 2.19.11, ansible/config/base.yml) - the ordered candidate list its
+    # Ansible's INTERPRETER_PYTHON_FALLBACK default
+    # (ansible/config/base.yml) - the ordered candidate list its
     # interpreter discovery probes. Discovery is deliberately dumb: one
     # `command -v` per candidate through the connection's /bin/sh, and
     # the first absolute path in the output wins, /usr/bin/python3 when
-    # nothing does. That is why a Ubuntu 22.04 target discovers the
-    # VERSIONED /usr/bin/python3.10 and not whatever its `python3`
-    # resolves to - the value this engine's python facts used to stamp
-    # into discovered_interpreter_python by probing under
-    # find_executable("python3"), which real never reports (issue #374:
-    # the divergence is observable from the controller, where a
-    # `connection: local` task executes the discovered path).
+    # nothing does - so a Ubuntu 22.04 target discovers the VERSIONED
+    # /usr/bin/python3.10, not whatever its `python3` resolves to.
     INTERPRETER_PYTHON_FALLBACK = ["python3.13", "python3.12", "python3.11", "python3.10", "python3.9", "python3.8", "/usr/bin/python3", "python3"]
 
     # Runs ansible's discovery bootstrap on THIS machine (the plugin
@@ -448,7 +439,7 @@ module Krikri
       {[message], ["#{message} See https://docs.ansible.com/ansible-core/#{ANSIBLE_DOC_VERSION}/reference_appendices/interpreter_discovery.html for more information."]}
     end
 
-    # The FOUND/ENDFOUND parsing half of discover_interpreter: only
+    # The FOUND/ENDFOUND parsing half of discover_python_interpreter: only
     # absolute paths count (ansible's `if interp.startswith('/')`), the
     # first one wins, and output that does not match the bootstrap
     # wrapper at all falls back to /usr/bin/python3 the way real's
@@ -468,10 +459,9 @@ module Krikri
       "[" + INTERPRETER_PYTHON_FALLBACK.map { |python| "'#{python}'" }.join(", ") + "]"
     end
 
-    # The /proc and /sys file reads that used to go through
-    # `capture("cat", ...)` now read directly - no fork for what is a
-    # plain read(2). The contract is `capture("cat", ...)`'s exactly:
-    # stripped content, or "" when the file is missing or unreadable.
+    # Direct read(2) for /proc and /sys files - no fork for a plain
+    # read. Contract: stripped content, or "" when the file is missing
+    # or unreadable.
     def read_file_stripped(path : String) : String
       File.read(path).strip
     rescue
@@ -527,6 +517,7 @@ module Krikri
       resolved = capture(dmsetup, ["info", "-C", "--noheadings", "-o", "name", device]).strip
       resolved.empty? ? device : "/dev/mapper/#{resolved}"
     rescue
+      # Any dmsetup failure keeps the raw device name.
       device
     end
 
@@ -585,15 +576,14 @@ module Krikri
     # Raised for a positive gather_subset token Ansible rejects -
     # get_collector_names raises TypeError("Bad subset '%s' given to
     # Ansible. ...") and setup's fail_json surfaces it as a module
-    # failure (live-verified against 2.19.4: `gather_subset=bogus` and
-    # even `gather_subset=` (empty string) both fail the module; a
-    # NEGATED unknown token like `!bogus` is silently ignored there).
+    # failure (`gather_subset=bogus` and even `gather_subset=` (empty
+    # string) both fail; a NEGATED unknown token like `!bogus` is
+    # silently ignored there).
     class BadSubsetError < Exception
     end
 
-    # Every subset name ansible-core 2.19.4 accepts - the exact list
-    # its own Bad-subset failure message enumerates (captured live from
-    # `setup` on this machine). krikri implements only the network/
+    # Every subset name ansible-core 2.21.6 accepts - the exact set its
+    # own Bad-subset failure message enumerates. krikri implements only the network/
     # hardware/mounts families plus the min bundle; names that
     # Ansible resolves to collectors krikri has no implementation for
     # (virtual, dns, selinux, ...) are ACCEPTED but gather nothing extra,
@@ -693,11 +683,8 @@ module Krikri
 
     # Ansible's interpreter_discovery builds the help_text doclink from
     # the RUNNING ansible-core's major.minor (get_versioned_doclink), so
-    # a 2.21.6 controller points at /ansible-core/2.21/. A hardcoded
-    # release here made the discovery warning diverge from real's byte
-    # for byte as soon as the emulated release moved on (issue #933's
-    # podman diff: real 2.21 vs krikri 2.19). Derived from the release
-    # krikri targets so it cannot drift again.
+    # a 2.21.6 controller points at /ansible-core/2.21/. Derived from
+    # the release krikri targets so it cannot drift again.
     ANSIBLE_DOC_VERSION = Krikri::ANSIBLE_TARGET_VERSION.split('.')[0, 2].join('.')
 
     # Ansible's get_collector_names,
@@ -765,7 +752,7 @@ module Krikri
     # and "min" is the floor exactly as in Ansible - which means
     # `!all` still yields the min set, while `!all,!min` (or a bare
     # `!min`) yields nothing but the gather_subset/module_setup meta
-    # keys, live-verified against 2.19.4.
+    # keys.
     #
     # Subsetting exists to skip the EXPENSIVE families: `!hardware` avoids
     # reading every block device, `!mounts` avoids statting every mount.
@@ -1148,15 +1135,9 @@ module Krikri
         # Ansible's DistributionFactCollector always sets this fact,
         # falling back to "" when the OS has no release codename at all
         # (RHEL-family /etc/os-release ships no VERSION_CODENAME, unlike
-        # Ubuntu/Debian) - never leaves it genuinely undefined. Previously
-        # this key was skipped entirely on RHEL-family hosts, so any
-        # templated reference (e.g. a `with_first_found:` candidate like
-        # "{{ ansible_distribution | lower }}/{{ ansible_distribution_
-        # release }}.yml") raised "'ansible_distribution_release' is
-        # undefined" instead of just rendering an empty path segment that
-        # (correctly) fails to match any file and falls through to the next
-        # candidate. Found benchmarking weareinteractive.openssl (round
-        # 179) on Rocky 9.6.
+        # Ubuntu/Debian) - never leaves it genuinely undefined, so a
+        # templated reference renders an empty path segment rather
+        # than raising "'ansible_distribution_release' is undefined".
         #
         # Without VERSION_CODENAME, Ansible still reports the "(Blue Onyx)"
         # tail of VERSION= (Rocky 9 -> "Blue Onyx"); an explicitly empty
@@ -1234,17 +1215,10 @@ module Krikri
       # (facts/system/lsb.py) even when lsb_facts stayed `{}` (no
       # `lsb_release` binary AND no /etc/lsb-release) - `ansible_facts
       # ['lsb']` is always a defined (possibly empty) dict, never an
-      # absent key. This previously only set the fact when /etc/lsb-
-      # release existed, so `ansible_facts['lsb'] is defined` was False
-      # on distros without it (Debian without lsb-release installed) -
-      # Ansible evaluates the same `is defined` as True there and
-      # moves on to the next `when:` clause. Found benchmarking
-      # githubixx.ansible_role_wireguard's own "Setup for Raspbian" task
-      # (`when: ansible_facts['lsb'] is defined and ansible_facts['lsb']
-      # ['id'] == "Raspbian"`) - ansible-playbook actually hard-
-      # fails evaluating the second clause ('dict' object has no
-      # attribute 'id', since lsb_facts has no 'id' key at all on
-      # Debian), krikri silently skipped instead.
+      # absent key, so `ansible_facts['lsb'] is defined` is always
+      # True - the second clause of a `when:` like `... and
+      # ansible_facts['lsb']['id'] == "Raspbian"` then fails on Debian
+      # ('dict' object has no attribute 'id') exactly as real does.
       facts["ansible_lsb"] = lsb_release_facts
 
       facts["ansible_pkg_mgr"] = detect_pkg_mgr(facts["ansible_os_family"]?.as?(String))
@@ -1276,11 +1250,7 @@ module Krikri
       # package installed but not running report "systemd", which the
       # service action plugin then dispatches to the systemd module),
       # /etc/init.d for sysvinit, /etc/dinit.d for dinit, and finally
-      # the generic "service" fallback. Previously this only checked
-      # the canary dir and reported "sysvinit" for every container,
-      # diverging from Ansible in exactly the environments where
-      # roles gate systemd-only tasks on the fact. Found via an ad-hoc
-      # CLI comparison sweep against Ansible, 2026-09-13.
+      # the generic "service" fallback.
       #
       # Ansible's collector checks the distribution BEFORE any init probe,
       # and every macOS release since 10.4 reports launchd. Without this,
@@ -1338,19 +1308,10 @@ module Krikri
       # ansible_fips - Ansible ALWAYS populates this, as a genuine
       # boolean: true only when /proc/sys/crypto/fips_enabled reads
       # exactly "1", false otherwise (file missing, unreadable, any
-      # other content). Entirely missing before - found via
-      # geerlingguy.postgresql on Rocky 9.6 (round 65000+): the role's
-      # own `postgresql_auth_method: "{{ ansible_fips |
-      # ternary('scram-sha-256', 'md5') }}"` flows into the pg_hba.conf
-      # template's `{{ client.auth_method }}`, and with the fact
-      # undefined the ternary rendered the literal text "undefined"
-      # into every host line - postgresql.service then refused to start
-      # ('invalid authentication method "undefined"') after a perfectly
-      # successful initdb, while Ansible's run of the identical
-      # role succeeded end to end. A JSON bool, not the "False"-string
-      # shape some other facts use here: a string "False" is truthy
-      # under Jinja2 semantics and ternary would then pick the FIPS
-      # branch on every host.
+      # other content). A JSON bool, not the "False"-string shape
+      # some other facts use here: a string "False" is truthy under
+      # Jinja2 semantics and ternary would then pick the FIPS branch
+      # on every host.
       facts["ansible_fips"] = read_file_stripped("/proc/sys/crypto/fips_enabled") == "1"
 
       # ansible_selinux.status - Ansible's SelinuxFactCollector
@@ -1358,20 +1319,15 @@ module Krikri
       # libselinux.so.1 via ctypes and calling is_selinux_enabled():
       # library absent -> 'Missing selinux Python library'; library
       # present but not active in the kernel -> 'disabled'; present and
-      # active -> 'enabled' (+ mode/config_mode/type/policyvers). The gate
-      # here used to be the `getenforce` BINARY instead - that ships in
-      # policycoreutils, which stock Ubuntu does NOT install, while
-      # Ubuntu's libselinux1 (the shared library Ansible actually
-      # loads) IS a base dependency even on hosts that never use SELinux -
-      # so on any stock Ubuntu target krikri reported 'Missing selinux
-      # Python library' where Ansible correctly reports 'disabled',
-      # breaking linux-system-roles.selinux's own `when:
-      # ansible_facts['selinux']['status'] == "disabled"` warn task
-      # (main.yml ~105, round 952352). Kernel-side enablement is probed
-      # via the selinuxfs mount (what is_selinux_enabled() itself
-      # effectively checks); getenforce for the runtime mode and the
-      # /etc/selinux/config parsing stay as before, still shelled out via
-      # #capture matching the rest of this file's own approach.
+      # active -> 'enabled' (+ mode/config_mode/type/policyvers). The
+      # gate is the libselinux shared library, NOT the `getenforce`
+      # binary: Ubuntu's libselinux1 is a base dependency even on
+      # hosts that never use SELinux, so library-absent -> 'Missing
+      # selinux Python library' only where Ansible agrees. Kernel-side
+      # enablement is probed via the selinuxfs mount (what
+      # is_selinux_enabled() itself effectively checks); getenforce for
+      # the runtime mode and the /etc/selinux/config parsing are
+      # shelled out via #capture.
       selinux_facts = {} of String => String | Int64
       lib_present = selinux_lib_present?
       fs_path = selinux_fs_path
@@ -1806,18 +1762,11 @@ module Krikri
     # the literal string "container", never the raw env value itself
     # (`if re.search('^container=.', line): virtual_facts
     # ['virtualization_type'] = 'container'` - it does not capture or
-    # reuse the matched value). Previously this returned the raw value
-    # verbatim, so a Kata VM whose guest happened to carry `container=
-    # docker` in PID 1's environ (a leftover from the base rootfs image
-    # having been built via `podman build`/Containerfile, even though
-    # Kata boots a real guest kernel with no actual container runtime
-    # inside it) reported "docker" - matching a role's `virtualization_
-    # type == "docker"` when: check that Ansible (which reports
-    # the generic "container") correctly left false. Found benchmarking
-    # juju4.auditd's own "Not in container" block guard. Pulled out of
-    # #detect_virtualization as a pure function so it's testable without
-    # real `/proc` access. Returns nil when no `container=` entry is
-    # present at all (the plain-host case).
+    # reuse the matched value), so a PID 1 environ carrying a leftover
+    # `container=docker` (e.g. a base rootfs built via `podman build`)
+    # still reports the generic "container", never "docker". Pure
+    # function so it's testable without real `/proc` access. Returns
+    # nil when no `container=` entry is present at all (plain host).
     def parse_container_env(environ : String) : String?
       entries = environ.split('\0')
       return "lxc" if entries.any? { |e| e == "container=lxc" }
@@ -2007,9 +1956,7 @@ module Krikri
             # Ansible keeps prefix as the STRING from the inet line's
             # address/prefix split and always sets broadcast - an empty
             # string when the line carries no `brd` (lo-like interfaces),
-            # never a missing key (issue #133; live-verified against
-            # ansible-core 2.19.4, which emitted "prefix": "24" as a JSON
-            # string and "broadcast" as a plain string there).
+            # never a missing key (issue #133).
             default_ipv4["prefix"] = inet_match[2]
             default_ipv4["broadcast"] = inet_line.match(/brd\s+(\d+\.\d+\.\d+\.\d+)/).try(&.[1]) || ""
           end
@@ -2565,16 +2512,10 @@ module Krikri
       end
       facts["ansible_uptime_seconds"] = uptime.to_i64 if uptime
 
-      # DMI facts - Ansible's DmiFactCollector (hardware family:
-      # real W3 carries the full set, W2 min none - podman-diff setup
-      # case). The two this engine already had (ansible_system_vendor /
-      # ansible_product_version) previously sat in the MIN gatherer,
-      # making `!all` diverge from real by two keys. Every id file falls
+      # DMI facts - Ansible's DmiFactCollector (hardware family: the
+      # full set under `all`, none under min). Every id file falls
       # back to "NA" when missing/unreadable, exactly like Ansible's
-      # collector (sbaerlocher.qemu-guest-agent's `when:
-      # ansible_system_vendor == 'QEMU'` and robertdebock.bios_update's
-      # rescue-block reference are the original consumers - see
-      # gather_os_facts history).
+      # collector.
       {
         "sys_vendor"        => "system_vendor",
         "product_name"      => "product_name",
@@ -3276,18 +3217,14 @@ module Krikri
     def gather_python_facts(facts, interpreter_override : String? = nil)
       # Ansible's PythonFactCollector exposes ansible_facts['python'] as
       # a single nested dict (version/version_info/executable/
-      # has_sslcontext/type) - not the flat ansible_python (path string) /
-      # ansible_python_version (bare version string) this used to invent,
-      # which don't exist under those names in Ansible at all. Asking
-      # the interpreter to introspect itself (like Ansible's own collector
-      # does, running inside Python) is more robust than re-deriving each
-      # field by shelling out separately.
-      # Real's setup module runs UNDER the interpreter its discovery (or
-      # the host's ansible_python_interpreter) resolved - its
-      # PythonFactCollector's sys.executable is therefore that path, not
-      # whatever a bare `python3` resolves to. gather() resolves it and
-      # threads it down here; the find_executable fallback only remains
-      # for direct callers that predate the resolution.
+      # has_sslcontext/type), gathered by asking the interpreter to
+      # introspect itself (like Ansible's own collector, which runs
+      # inside Python) rather than re-deriving each field by shelling
+      # out separately. Real's setup module runs UNDER the interpreter
+      # its discovery (or the host's ansible_python_interpreter)
+      # resolved, so sys.executable is that path, not whatever a bare
+      # `python3` resolves to; gather() threads it down here, and the
+      # find_executable fallback remains for direct callers.
       python_bin = interpreter_override || Process.find_executable("python3") || Process.find_executable("python")
       return unless python_bin
 
@@ -4231,9 +4168,8 @@ module Krikri
         # (ansible.legacy.setup), so a typo'd or unknown key fails INSIDE
         # that module and the action books it as "The following modules
         # failed to execute: ansible.legacy.setup." with the module's own
-        # failure under failed_modules - not as a plain module failure.
-        # krikri used to ignore unknown keys and report ok where real
-        # failed (issue #933). Discovery has already run at this point,
+        # failure under failed_modules - not as a plain module failure
+        # (issue #933). Discovery has already run at this point,
         # exactly as it does in real before the module's argument spec is
         # consulted, so the failure carries the discovery warning and the
         # discovered interpreter like any other first-gather result
@@ -4304,7 +4240,7 @@ module Krikri
         facts["discovered_interpreter_python"] = discovered unless discovered.empty?
       end
 
-      # Ansible 2.19.11's registered setup/gather_facts result key order -
+      # Ansible's registered setup/gather_facts result key order -
       # live-verified via `{{ r.keys() | list | to_json }}` on a
       # registered setup: task: ansible_facts, failed, changed. The
       # registered tail is failed BEFORE changed here, unlike the
@@ -4323,12 +4259,7 @@ module Krikri
       result["_ansible_discovery_warning"] = JSON.parse(discovery_warnings.to_json) unless discovery_warnings.empty?
       result.to_json
     rescue ex
-      STDERR.puts ex.backtrace.join("\n")
-      {
-        "changed" => false,
-        "failed"  => true,
-        "msg"     => "Facts gathering failed: #{ex.message}",
-      }.to_json
+      gather_failure_result(ex)
     end
 
     # The gather_facts ACTION's multi-module dispatch (FACTS_MODULES):
@@ -4423,12 +4354,7 @@ module Krikri
       result["_ansible_discovery_warning"] = JSON::Any.new(discovery_warnings) unless discovery_warnings.empty?
       result.to_json
     rescue ex
-      STDERR.puts ex.backtrace.join("\n")
-      {
-        "changed" => false,
-        "failed"  => true,
-        "msg"     => "Facts gathering failed: #{ex.message}",
-      }.to_json
+      gather_failure_result(ex)
     end
 
     # One non-setup FACTS_MODULES entry: its own plugin, run in this
