@@ -50,7 +50,7 @@ module Krikri
   #   `table`/`sequence`/`function`/`procedure` - expands to every such
   #   object currently in `schema:`, queried fresh each run (verified
   #   against Ansible's own `relkind in ('r', 'v', 'm', 'p', 'f')`
-  #   filter for tables, and its own `prokind` filter for routines).
+  #   filter for tables, and its own `prokind` filter for procedures).
   #
   #   For `function`/`procedure`, each obj must be a *signature*, not a
   #   bare name - `f(int)`, not `f` - because PostgreSQL allows
@@ -85,16 +85,13 @@ module Krikri
   #   does too. When omitted, ALTER DEFAULT PRIVILEGES applies to the
   #   role executing it, which is what `pg_default_acl.defaclrole`
   #   records and therefore what idempotency is checked against.
-  # - privs: comma-separated list of privilege names, or `ALL`/
-  #   `ALL PRIVILEGES` (expands per `type` - see
-  #   `PluginHelpers::PostgresqlAcl.all_privs`). For `default_privs` the
+  # - privs: comma-separated list of privilege names. The raw uppercase
   #   list is passed to PostgreSQL verbatim (so `ALL` stays `ALL` in the
-  #   emitted SQL, as Ansible does); it is expanded to letters only
-  #   for the idempotency check, per object class, since `ALL` means
-  #   different privileges for TABLES than for SEQUENCES. The names are
-  #   validated against Ansible's own global `VALID_PRIVS` set only
-  #   after connecting (real builds its `Connection` first), so a bogus
-  #   name on an unreachable server reports the connection failure.
+  #   emitted SQL, as Ansible does; `ALL PRIVILEGES` is not a member of
+  #   `VALID_PRIVS` and is rejected). The names are validated against
+  #   Ansible's own global `VALID_PRIVS` set only after connecting (real
+  #   builds its `Connection` first), so a bogus name on an unreachable
+  #   server reports the connection failure.
   # - roles: comma-separated list of role names to grant/revoke for, or
   #   `PUBLIC`
   # - state: `present` (default, GRANT) / `absent` (REVOKE)
@@ -112,11 +109,8 @@ module Krikri
   #   `Argument "schema" is not allowed for type "X".`.
   # - session_role: `SET ROLE "role"` immediately after connecting,
   #   before anything else - the specified role must already be one
-  #   `login_user:` is a member of (a plain PostgreSQL server-side error
-  #   otherwise, surfaced via this plugin's existing `PQError` rescue,
-  #   not a custom message the way Ansible's own
-  #   `"Could not switch to role %s"` is - a minor scope cut, not a
-  #   behavior difference in what actually happens).
+  #   `login_user:` is a member of; a server-side failure is reported as
+  #   `Could not switch role: <server error>`.
   # - fail_on_role: bool, default `true` - when a role in `roles:`
   #   doesn't exist (checked via `pg_roles`, `PUBLIC` always considered
   #   to exist), `true` fails the whole task immediately (matching
@@ -132,47 +126,41 @@ module Krikri
   #   is omitted, per above)
   # - check_mode
   #
-  # Idempotency is computed from the object's own real ACL array
-  # (`relacl`/`nspacl`/`datacl`, cast to `::text` and parsed by
-  # `PostgresqlAcl` - the same representation `\dp`/`\dn+`/`\l+` render),
-  # not from a `has_*_privilege()` check - the latter would also return
-  # true for a privilege a role only has *indirectly* (via PUBLIC or
-  # group membership), which would wrongly skip a real, missing direct
-  # GRANT. A missing/NULL ACL column (no explicit grants recorded on the
-  # object yet) parses to "nothing granted", a documented simplification
-  # (see `PostgresqlAcl.parse`) matching this codebase's general
-  # tolerance for not chasing every inherited-privilege edge case exactly
-  # (`postgresql_user.cr` already doesn't compare inherited role
-  # membership either).
+  # Idempotency matches Ansible's own mechanism: the built GRANT/REVOKE
+  # statements are executed and the object's ACL catalog texts (cast to
+  # `::text`) are captured before and after - a change in them decides
+  # `changed`. It is not a `has_*_privilege()` check, because the latter
+  # would also return true for a privilege a role only has *indirectly*
+  # (via PUBLIC or group membership), which would wrongly skip a real,
+  # missing direct GRANT. Everything runs in one transaction that is
+  # rolled back for check_mode or a no-change run.
   #
-  # `default_privs` idempotency deliberately differs in *mechanism* from
-  # Ansible while matching it in result: Ansible executes its
-  # statements unconditionally and reports `changed` by diffing
-  # `pg_default_acl` before and after, which cannot support check_mode
-  # (it would have to make the change to find out). Here the current
-  # `defaclacl` is read and compared against the desired state first, so
-  # `--check` works and no statement runs when nothing needs changing.
-  # `state: present` remains declarative either way - it emits the same
-  # REVOKE ALL + GRANT pair Ansible does, so afterwards the grantee
-  # holds exactly `privs:`, not the union with whatever was there before.
+  # `state: present` is declarative: it emits the same REVOKE ALL + GRANT
+  # pair Ansible does, so afterwards the grantee holds exactly `privs:`,
+  # not the union with whatever was there before.
   #
   # Not implemented: `trust_input:` (this plugin always
   # quotes identifiers itself instead - and for routines defers to
-  # PostgreSQL's own `regprocedure` parsing, see #resolve_routine), the
+  # PostgreSQL's own `regprocedure` parsing, see #obj_ids), the
   # granular `ssl_*` params (not supported by any plugin in this
   # codebase - `login_*` only).
   #
   # One deliberate difference from Ansible: `login_db:` is optional
   # here (defaults to "postgres"), where Ansible's module lists it
   # as required and fails with "missing required arguments: login_db".
-  # Longstanding behavior of this plugin, not introduced with routines.
   class PostgresqlPrivsPlugin < BasePlugin
     TYPES_WITH_SCHEMA   = {"table", "sequence", "type"}
     PROKINDS            = {"function" => 'f', "procedure" => 'p'}
     ALL_IN_SCHEMA_TYPES = {"table", "sequence", "function", "procedure"}
     # Routines live in pg_proc and are identified by *signature*, not by
-    # a bare name - see #resolve_routine.
+    # a bare name - see #validate_routine_signatures!.
     ROUTINE_TYPES = {"function", "procedure"}
+
+    # PostgreSQL server_version_num thresholds for version-gated features.
+    PG_PROCEDURE_MIN_MAJOR  =      11
+    PG_PARAMETER_MIN_MAJOR  =      15
+    PG_SESSION_ROLE_VERSION =  95_000
+    PG_CURRENT_ROLE_VERSION = 140_000
 
     # type: default_privs - the object *classes* ALTER DEFAULT PRIVILEGES
     # accepts, mapped to {pg_default_acl.defaclobjtype, the object type
@@ -205,7 +193,7 @@ module Krikri
     # `pg_roles`) both need an open DB connection, so that final
     # resolution happens in #execute after connecting, not here.
     record ResolvedParams,
-      type : String, state : String, privs : Array(String), privs_raw : Array(String),
+      type : String, state : String, privs_raw : Array(String),
       roles_raw : Array(String),
       objs : Array(String), all_in_schema : Bool, schema : String?, login_db : String,
       check_mode : Bool, grant_option : Bool?, session_role : String?, fail_on_role : Bool,
@@ -223,6 +211,10 @@ module Krikri
       result = PluginResult.new(changed: changed, failed: false, failed_flag: true,
         queries: queries.map { |query| JSON::Any.new(query) },
         key_order: warnings.empty? ? SUCCESS_KEY_ORDER : SUCCESS_WARNINGS_KEY_ORDER)
+      attach_warnings(result, warnings)
+    end
+
+    private def attach_warnings(result : PluginResult, warnings : Array(String)) : PluginResult
       unless warnings.empty?
         result.extra["warnings"] = JSON::Any.new(warnings.map { |text| JSON::Any.new(text) })
       end
@@ -251,13 +243,17 @@ module Krikri
       {"grant_option", "admin_option"},
     ]
 
-    private def attach_alias_warnings(result : PluginResult) : PluginResult
-      texts = ALIAS_PAIRS.select { |option, alias_name| @params.has_key?(option) && @params.has_key?(alias_name) }
+    private def alias_warning_texts : Array(String)
+      ALIAS_PAIRS.select { |option, alias_name| @params.has_key?(option) && @params.has_key?(alias_name) }
         .map { |option, alias_name| "Both option #{option} and its alias #{alias_name} are set." }
+    end
+
+    private def attach_alias_warnings(result : PluginResult) : PluginResult
+      texts = alias_warning_texts
       return result if texts.empty?
 
       existing = result.extra["warnings"]?.try(&.as_a?) || [] of JSON::Any
-      present = existing.map { |entry| entry.as_s? }
+      present = existing.compact_map(&.as_s?)
       fresh = texts.reject { |text| present.includes?(text) }
       return result if fresh.empty?
       merged = fresh.map { |text| JSON::Any.new(text) } + existing.to_a
@@ -314,12 +310,12 @@ module Krikri
     private def pre_grant_failure(database : DB::Database, p : ResolvedParams) : String?
       if session_role = p.session_role
         begin
-          database.exec %(SET ROLE "#{session_role.gsub('"', "\"\"")}")
+          database.exec "SET ROLE #{quote_ident(session_role)}"
         rescue error : PQ::PQError
           return "Could not switch role: #{error.message}"
         end
       end
-      invalid_privs_msg(p, database)
+      invalid_privs_msg(p)
     end
 
     # Resolves objs/roles against the live DB (needed for
@@ -354,13 +350,13 @@ module Krikri
       raw_objs = begin
         p.all_in_schema ? all_objs_in_schema(database, p.type, p.schema) : p.objs
       rescue ex
-        return failed_result(ex.message || "could not resolve objects", p, warnings)
+        return failed_result(ex.message || "could not resolve objects", warnings)
       end
 
       roles = begin
         resolve_roles!(database, p.roles_raw, p.fail_on_role, warnings)
       rescue ex
-        return failed_result(ex.message || "invalid role", p, warnings)
+        return failed_result(ex.message || "invalid role", warnings)
       end
       if roles.empty?
         warnings << "No valid roles provided, nothing to do"
@@ -377,14 +373,8 @@ module Krikri
       privs_result(changed, queries, warnings)
     end
 
-    private def failed_result(msg : String, p : ResolvedParams, warnings : Array(String)) : PluginResult
-      _ = p
-      result = PluginResult.new(changed: false, failed: true, msg: msg)
-      result.msg = msg
-      unless warnings.empty?
-        result.extra["warnings"] = JSON::Any.new(warnings.map { |text| JSON::Any.new(text) })
-      end
-      result
+    private def failed_result(msg : String, warnings : Array(String)) : PluginResult
+      attach_warnings(PluginResult.new(changed: false, failed: true, msg: msg), warnings)
     end
 
     private def target_roles_misused?(p : ResolvedParams) : Bool
@@ -412,7 +402,7 @@ module Krikri
     end
 
     # Carries the server's rejection of a built GRANT/REVOKE up to
-    # #execute's PQError rescue in real's own wording.
+    # #execute's CannotExecuteSql rescue in real's own wording.
     private class CannotExecuteSql < Exception
       def initialize(@built : String, @server_msg : String)
         super("Cannot execute SQL '#{@built}': #{@server_msg}")
@@ -463,10 +453,9 @@ module Krikri
     # Ansible's own QueryBuilder, reproduced verbatim: the single
     # GRANT/REVOKE statement (or ALTER DEFAULT PRIVILEGES pair) it builds
     # from the module params and appends to executed_queries, joined by
-    # newlines into ONE list entry. Live-verified against
-    # ansible-core 2.19.11 + community.postgresql 4.2.0 for table,
-    # sequence, schema, database, type, function, group, default_privs
-    # and ALL_IN_SCHEMA, grant/revoke, with and without objs.
+    # newlines into ONE list entry (verified against community.postgresql
+    # 4.2.0 for table, sequence, schema, database, type, function, group,
+    # default_privs and ALL_IN_SCHEMA, grant/revoke, with and without objs).
     #
     # Note it reports the statement it BUILDS, not the statement it ends
     # up needing: Ansible always issues the full requested GRANT (its
@@ -593,22 +582,18 @@ module Krikri
       lines
     end
 
-    # Parses and validates every parameter, raising with a clear message
-    # on the first problem found (caught by #execute).
-    # privs: for default_privs is deliberately NOT expanded the way every
-    # other type's is: ALTER DEFAULT PRIVILEGES takes the privilege list
-    # verbatim, so `ALL` stays `ALL` in the emitted SQL (Ansible
-    # does the same - "we don't want privs to be quoted here").
-    # Expansion to letters happens per object class at apply time, since
-    # ALL means different privileges for TABLES than for SEQUENCES.
     # Ansible's own privs set is `{pr.upper() for pr in privs.split(',')}`
     # verbatim - spaces and empty elements included - since both land
     # in its invalid-privileges message. Only group treats privs as
     # forbidden; every other type (default_privs included) passes the
-    # list through verbatim, which is also what the built ALTER
-    # DEFAULT PRIVILEGES statements carry.
-    private def default_privs_list(privs_param : String?) : Array(String)
-      raise %(Argument "privs" is required for type "default_privs".) unless privs_param
+    # uppercase list through verbatim, which is also what the built SQL
+    # carries (`ALL` stays `ALL`).
+    private def resolve_privs_raw(type : String, privs_param : String?) : Array(String)
+      if type == "group"
+        raise %(Argument "privs" is not allowed for type "group".) if privs_param
+        return [] of String
+      end
+      raise %(Argument "privs" is required for type "#{type}".) unless privs_param
       privs_param.split(',').map(&.upcase)
     end
 
@@ -622,24 +607,6 @@ module Krikri
       return ALL_DEFAULT_CLASSES.dup if objs_param == "ALL_DEFAULT"
 
       objs_param.split(',').map(&.upcase)
-    end
-
-    # Each type spells "which privileges" differently: group takes none
-    # at all, default_privs passes them through verbatim, everything else
-    # expands ALL against that type's own privilege set. The individual
-    # names are NOT validated here - real's main() opens the connection
-    # before it checks them, so #invalid_privs_msg runs after connecting.
-    private def resolve_privs_for(type : String, privs_param : String?) : Array(String)
-      case type
-      when "group"
-        raise %(Argument "privs" is not allowed for type "group".) if privs_param
-        [] of String
-      when "default_privs"
-        default_privs_list(privs_param)
-      else
-        raise %(Argument "privs" is required for type "#{type}".) unless privs_param
-        PluginHelpers::PostgresqlAcl.expand_privs(type, privs_param)
-      end
     end
 
     # community.postgresql's own VALID_PRIVS - ONE global set, not a
@@ -657,17 +624,16 @@ module Krikri
     # privilege compatibility with its own two messages. A name valid
     # globally but not for this type passes here and is refused by
     # the server when the built GRANT executes.
-    private def invalid_privs_msg(p : ResolvedParams, database : DB::Database) : String?
-      _ = database
+    private def invalid_privs_msg(p : ResolvedParams) : String?
       invalid = p.privs_raw.reject { |priv| VALID_PRIVS.includes?(priv) }
       unless invalid.empty?
-        return "Invalid privileges specified: frozenset({#{invalid.map { |priv| "'#{priv}'" }.join(", ")}})"
+        return "Invalid privileges specified: #{frozenset_repr(invalid)}"
       end
       return nil unless p.type == "default_privs"
 
       invalid_classes = p.objs.reject { |cls| DEFAULT_OBJ_CLASSES.has_key?(cls) }
       unless invalid_classes.empty?
-        return "Invalid Object set specified: frozenset({#{invalid_classes.map { |cls| "'#{cls}'" }.join(", ")}})"
+        return "Invalid Object set specified: #{frozenset_repr(invalid_classes)}"
       end
       valid_for = PluginHelpers::PostgresqlAcl.default_privs_valid_for(p.privs_raw.uniq, p.objs.uniq)
       if valid_for.size != p.objs.uniq.size
@@ -709,7 +675,7 @@ module Krikri
 
       # Ansible checks roles/target_roles/session_role/schema for
       # dangerous text before connecting when trust_input is false.
-      validate_trust_input!(type)
+      validate_trust_input!
 
       schema_param = unset_if_empty(@params["schema"]?)
 
@@ -719,14 +685,13 @@ module Krikri
       validate_schema!(type, schema_param)
       objs, all_in_schema = resolve_objs!(type, login_db)
 
-      privs = resolve_privs_for(type, privs_param)
-      privs_raw = privs_param ? privs_param.split(',').map(&.upcase) : [] of String
+      privs_raw = resolve_privs_raw(type, privs_param)
 
       schema = resolve_schema(type, schema_param, objs)
       roles_raw = roles_param.to_s.split(',')
       target_roles = parse_target_roles
 
-      build_resolved_params(type, state, privs, privs_raw, roles_raw, objs, all_in_schema,
+      build_resolved_params(type, state, privs_raw, roles_raw, objs, all_in_schema,
         target_roles, schema, login_db)
     end
 
@@ -741,8 +706,7 @@ module Krikri
 
     # community.postgresql's check_input patterns, applied to the raw
     # roles/target_roles/session_role/schema strings before connect.
-    private def validate_trust_input!(type : String) : Nil
-      _ = type
+    private def validate_trust_input! : Nil
       return unless @params.has_key?("trust_input") && !true?(@params["trust_input"])
 
       dangerous = ["roles", "role", "target_roles", "session_role", "schema"].flat_map do |name|
@@ -768,17 +732,17 @@ module Krikri
     private def resolve_schema(type : String, schema_param : String?, objs : Array(String)) : String?
       return nil unless SCHEMA_TYPES.includes?(type)
       return nil if schema_param == "not-specified"
-      return nil if type == "default_privs" && @params["objs"]? == "schemas"
       return nil if type == "default_privs" && objs == ["SCHEMAS"] && (@params["objs"]? || "").upcase == "SCHEMAS"
 
       schema_param || "public"
     end
 
-    # Ansible's argument_spec wording and choices order (live-verified against
-    # 2.19.11: "value of type must be one of: table, sequence, function,
-    # procedure, database, schema, language, tablespace, group,
-    # default_privs, foreign_data_wrapper, foreign_server, type,
-    # parameter, got: X"; state's choices are ["present", "absent"]).
+    # Ansible's argument_spec wording and choices order (verified against
+    # community.postgresql 4.2.0: "value of type must be one of: table,
+    # sequence, function, procedure, database, schema, language,
+    # tablespace, group, default_privs, foreign_data_wrapper,
+    # foreign_server, type, parameter, got: X"; state's choices are
+    # ["present", "absent"]).
     # Raised messages surface verbatim as the result's bare msg through
     # execute's rescue, which the [ERROR] block wraps with Ansible's
     # "Task failed: Module failed:" chain like every argspec failure.
@@ -807,19 +771,19 @@ module Krikri
     end
 
     private def build_resolved_params(
-      type : String, state : String, privs : Array(String), privs_raw : Array(String),
+      type : String, state : String, privs_raw : Array(String),
       roles_raw : Array(String),
       objs : Array(String), all_in_schema : Bool, target_roles : Array(String),
       schema : String?, login_db : String,
     ) : ResolvedParams
       ResolvedParams.new(
-        type: type, state: state, privs: privs, privs_raw: privs_raw,
+        type: type, state: state, privs_raw: privs_raw,
         roles_raw: roles_raw, objs: objs, all_in_schema: all_in_schema,
         target_roles: target_roles,
         schema: schema, login_db: login_db, check_mode: true?(@params["_ansible_check_mode"]?),
         grant_option: grant_option_param,
         session_role: @params["session_role"]?, fail_on_role: true?(@params["fail_on_role"]?, default: true),
-        warnings: alias_warnings,
+        warnings: alias_warning_texts,
       )
     end
 
@@ -831,24 +795,15 @@ module Krikri
       raw ? true?(raw) : nil
     end
 
-    private def alias_warnings : Array(String)
-      pairs = [
-        {"login_db", "db"}, {"login_db", "database"},
-        {"privs", "priv"}, {"objs", "obj"}, {"roles", "role"},
-        {"grant_option", "admin_option"},
-      ]
-      pairs.select { |option, alias_name| @params.has_key?(option) && @params.has_key?(alias_name) }
-        .map { |option, alias_name| "Both option #{option} and its alias #{alias_name} are set." }
-    end
-
     # objs: is required for table/sequence/schema/language/tablespace/
     # type; for database, it defaults to the connected database itself
     # when omitted (see the class doc above for why). `ALL_IN_SCHEMA`
-    # (table/sequence only) is returned as `all_in_schema: true` with an
-    # empty objs list - resolved live against the DB in #execute, not
-    # here. Raises (caught by #execute's own rescue) rather than
-    # returning nil, so the caller doesn't need an extra nil-check branch
-    # just to get Array(String) instead of Array(String)?.
+    # (table/sequence/function/procedure) is returned as
+    # `all_in_schema: true` with an empty objs list - resolved live
+    # against the DB in #run_grants_inner, not here. Raises (caught by
+    # #execute's own rescue) rather than returning nil, so the caller
+    # doesn't need an extra nil-check branch just to get Array(String)
+    # instead of Array(String)?.
     private def resolve_objs!(type : String, login_db : String) : {Array(String), Bool}
       objs_param = unset_if_empty(@params["obj"]? || @params["objs"]?)
 
@@ -863,9 +818,9 @@ module Krikri
     end
 
     # `objs: ALL_IN_SCHEMA` is a sentinel (table/sequence/function/
-    # procedure only), not an object name: #execute resolves it live
-    # against the schema. Ansible's own spelling of the rejection is
-    # reproduced for every other type.
+    # procedure only), not an object name: #run_grants_inner resolves it
+    # live against the schema. Ansible's own spelling of the rejection
+    # is reproduced for every other type.
     private def all_in_schema!(type : String, objs_param : String?) : Bool
       return false unless objs_param == "ALL_IN_SCHEMA"
       unless ALL_IN_SCHEMA_TYPES.includes?(type)
@@ -902,13 +857,10 @@ module Krikri
       end
     end
 
-    # (No identifier allow-list: every identifier reaches SQL only through
-    # #qualified_object/#quote_ident, which quote it injection-safely -
-    # see those two methods.)
     # Queries every table/sequence currently in schema, fresh each run -
     # Ansible's own ALL_IN_SCHEMA behavior (dynamic membership, not
     # a fixed list captured once). relkind filter for tables matches
-    # Ansible's own query exactly (r/v/m/p/f - ordinary/view/merialized
+    # Ansible's own query exactly (r/v/m/p/f - ordinary/view/materialized
     # view/partitioned/foreign tables), not just 'r'.
     private def all_objs_in_schema(db : DB::Connection, type : String, schema : String?) : Array(String)
       if ROUTINE_TYPES.includes?(type)
@@ -925,7 +877,7 @@ module Krikri
     end
 
     private def all_routines_in_schema(db : DB::Connection, type : String, schema : String?) : Array(String)
-      if type == "procedure" && !pg_version_at_least?(db, 11)
+      if type == "procedure" && !pg_version_at_least?(db, PG_PROCEDURE_MIN_MAJOR)
         raise "PostgreSQL version must be >= 11 for type=procedure. Exit"
       end
       query = "SELECT p.proname, oidvectortypes(p.proargtypes) FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = $1"
@@ -976,22 +928,21 @@ module Krikri
     private def implicit_roles(db : DB::Connection) : Array(String)
       version = db.query_one("SHOW server_version_num", as: String).to_i
       roles = ["PUBLIC"]
-      roles << "CURRENT_USER" << "SESSION_USER" if version >= 95000
-      roles << "CURRENT_ROLE" if version >= 140000
+      roles << "CURRENT_USER" << "SESSION_USER" if version >= PG_SESSION_ROLE_VERSION
+      roles << "CURRENT_ROLE" if version >= PG_CURRENT_ROLE_VERSION
       roles
     end
 
-    # Reads the object's ACL column as text (nil if the object itself
-    # doesn't exist, surfaced as a clear failure by the caller's own
-    # DB::ConnectionRefused/PQError rescues if the subsequent GRANT then
-    # fails against a nonexistent object).
+    # Reads the object's ACL column as text (nil when no matching object
+    # exists; a later GRANT against a nonexistent object surfaces the
+    # server's own error).
     # {acl_column, table_name, name_column} for every type whose ACL
-    # lookup is a plain "single row by name" query - everything except
-    # table/sequence/type below, which each need a real join/extra
-    # WHERE clause instead of a single name match. table/column names
-    # here are fixed Postgres catalog names hardcoded by this table
-    # itself, never user input - only obj (always a $1 bind parameter)
-    # comes from outside.
+    # lookup is a plain "single row by name" query - table, sequence,
+    # type, function/procedure and parameter each need their own
+    # join/signature/version-gated query below. table/column names here
+    # are fixed Postgres catalog names hardcoded by this table itself,
+    # never user input - only obj (always a $1 bind parameter) comes
+    # from outside.
     SIMPLE_ACL_QUERIES = {
       "schema"     => {"nspacl", "pg_namespace", "nspname"},
       "database"   => {"datacl", "pg_database", "datname"},
@@ -1000,7 +951,6 @@ module Krikri
 
       "foreign_data_wrapper" => {"fdwacl", "pg_foreign_data_wrapper", "fdwname"},
       "foreign_server"       => {"srvacl", "pg_foreign_server", "srvname"},
-      "parameter"            => {"paracl", "pg_parameter_acl", "parname"},
     }
 
     private def fetch_acl(db : DB::Connection, type : String, obj : String, schema : String?) : String?
@@ -1023,7 +973,7 @@ module Krikri
           db.query_one? "SELECT p.proacl::text FROM pg_proc p WHERE p.proname = $1 ORDER BY p.proname, p.proargtypes", funcname, as: String?
         end
       when "parameter"
-        raise "PostgreSQL version must be >= 15 for type=parameter. Exit" unless pg_version_at_least?(db, 15)
+        raise "PostgreSQL version must be >= 15 for type=parameter. Exit" unless pg_version_at_least?(db, PG_PARAMETER_MIN_MAJOR)
         db.query_one? "SELECT paracl::text FROM pg_parameter_acl WHERE parname = $1 ORDER BY parname", obj, as: String?
       else
         acl_column, table_name, name_column = SIMPLE_ACL_QUERIES[type]? || raise "unsupported type: #{type}"
@@ -1048,15 +998,10 @@ module Krikri
     # community.postgresql pg_quote_identifier does (see
     # PluginHelpers::SqlQuoting.pg_quote_identifier): unquoted dotted paths
     # split per fragment, embedded quotes doubled, over-deep dotted paths
-    # and malformed quoting rejected with Ansible's own error
-    # messages. The allow-list this replaces rejected entirely legitimate
-    # identifiers (e.g. role: peering-manager - the hyphen), while the
-    # quoting alone is what actually makes arbitrary text injection-safe.
-    # id_type follows the object type: table/sequence/type objs may carry
-    # up to three dot levels (db.schema.object), schema two, database one,
-    # tablespace one; the types Ansible has no level of its own for
-    # (language, foreign_data_wrapper, foreign_server, parameter) use
-    # Ansible's own fallback id_type, 'table'.
+    # and malformed quoting rejected with Ansible's own error messages.
+    # Quoting alone is what actually makes arbitrary identifier text
+    # injection-safe - see #obj_ids, the only caller, which passes 'table'
+    # (the depth table/sequence/type objects allow).
     private def quote_identifier(s : String, id_type : String) : String
       PluginHelpers::SqlQuoting.pg_quote_identifier(s, id_type)
     end
