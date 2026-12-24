@@ -16,12 +16,7 @@ module Krikri
   # Ansible module runs on lxml (also libxml2 underneath), so XPath and
   # serialization behavior match.
   class XmlPlugin < BasePlugin
-    # Live-verified against ansible-core 2.19.11 (community.general
-    # collection) via `{{ r | to_json }}` dumps. One order covers every
-    # success variant: set-attribute runs (changed and unchanged) are
-    # actions/changed (msg omitted when empty); count: adds count then
-    # msg; print_match adds matches then msg. The executor backfills
-    # failed/changed-after; warnings trails.
+    # Result key order matched to the module's finish() output (see #3358).
     SUCCESS_KEY_ORDER = %w[actions changed count matches msg failed warnings]
 
     def execute : PluginResult
@@ -40,15 +35,9 @@ module Krikri
       backup = true?(@params["backup"]?)
       insertbefore = true?(@params["insertbefore"]?)
       insertafter = true?(@params["insertafter"]?)
-      # community.general 13.0.0 added create_if_missing (bool, default
-      # true): with value: set and a nonmatching xpath, false means "a
-      # no-match is silently ignored instead of creating a new node".
-      # This used to be rejected as an unsupported parameter - correct
-      # for the pre-13.0 collection that verification ran against, but
-      # the podman-diff harness pins 13.4.0, where AnsibleModule accepts
-      # it (observed live: real reports failed=False changed=False for a
-      # value set against a nonmatching xpath) - so rejecting it failed
-      # every playbook that used the parameter.
+      # create_if_missing (community.general >= 13.0.0, bool, default true):
+      # with value: set and a nonmatching xpath, false silently ignores
+      # the no-match instead of creating a node.
       create_if_missing = @params["create_if_missing"]?.nil? ? true : true?(@params["create_if_missing"]?)
       unless path || xmlstring
         return PluginResult.new(changed: false, failed: true,
@@ -80,19 +69,8 @@ module Krikri
         return PluginResult.new(changed: false, failed: true,
           msg: "value of input_type must be one of: xml, yaml, got: #{input_type}")
       end
-      # Ansible module's required_by treats an explicitly-null value as
-      # missing (observed: attribute + `value: null` fails "missing
-      # parameter(s) required by 'attribute': value") but accepts an
-      # empty string - a quoted `value: ""` or a template that renders
-      # to "" (buluma.bamboo sets `bamboo_master_fqdn: ""` and passes
-      # `value: "{{ bamboo_master_fqdn }}"`) sets the attribute to
-      # empty (live-verified 2026-10-11 against ansible-core 2.19.11 +
-      # community.general 12.5.0). The wire distinguishes the two
-      # shapes: a null arrives as JSON null or the NONE_SENTINEL (see
-      # BasePlugin#explicit_null_param?), an empty string as "".
-      # The table itself is checked in ONE place now - Krikri.
-      # required_by_error, whose None-is-absent rule every module's
-      # required_by shares (issue #2437).
+      # required_by treats an explicitly-null value as missing but accepts
+      # an empty string (see BasePlugin#required_by_error, issue #2437).
       value_provided = param_given?("value")
       if msg = required_by_error({
            "add_children" => ["xpath"],
@@ -103,28 +81,17 @@ module Krikri
          })
         return PluginResult.new(changed: false, failed: true, msg: msg)
       end
-      if count && !xpath
-        return PluginResult.new(changed: false, failed: true,
-          msg: "missing parameter(s) required if count is True: xpath")
-      end
-      if print_match && !xpath
-        return PluginResult.new(changed: false, failed: true,
-          msg: "missing parameter(s) required if print_match is True: xpath")
-      end
-      if insertbefore && !xpath
-        return PluginResult.new(changed: false, failed: true,
-          msg: "missing parameter(s) required if insertbefore is True: xpath")
-      end
-      if insertafter && !xpath
-        return PluginResult.new(changed: false, failed: true,
-          msg: "missing parameter(s) required if insertafter is True: xpath")
+      # required-if: these flags need an xpath (checked in this order).
+      [{"count", count}, {"print_match", print_match},
+       {"insertbefore", insertbefore}, {"insertafter", insertafter}].each do |flag_name, flag|
+        if flag && !xpath
+          return PluginResult.new(changed: false, failed: true,
+            msg: "missing parameter(s) required if #{flag_name} is True: xpath")
+        end
       end
 
-      # Ansible module bool-typed args (type='bool') reject non-boolean
-      # strings at AnsibleModule init - live-verified: `count:
-      # krikri_bool` fails "The value 'krikri_bool' is not a valid
-      # boolean". The engine's param pipeline carries these as strings,
-      # so validate before the lenient true?() coercion.
+      # bool-typed args reject non-boolean strings at AnsibleModule init;
+      # validate before the lenient true?() coercion above.
       conversion = PluginHelpers::BoolConversion
       {"count", "print_match", "pretty_print", "backup", "insertbefore", "insertafter", "strip_cdata_tags"}.each do |bool_param|
         if (val = @params[bool_param]?) && !conversion.convertible?(val)
@@ -136,22 +103,8 @@ module Krikri
       @namespaces = namespaces_from(raw)
       @doc = nil
 
-      # Ansible's main() opens with the lxml gate right after its
-      # AnsibleModule argument validation and before it touches the
-      # target XML source at all: `if not HAS_LXML:
-      # module.fail_json(msg=missing_required_lib("lxml"),
-      # exception=LXML_IMP_ERR)`. lxml is a module-level import, so a
-      # target without it fails HERE - it never reaches the source
-      # existence/readability checks or the parse below. krikri parses
-      # with its own krikri-xml and so has no lxml dependency of its
-      # own, which used to leave it reporting "The target XML source
-      # '...' does not exist." (or a parse error) where Ansible reports
-      # the missing library. Reproduced as-is, at the same point in the
-      # flow. Verified against ansible-playbook 2.19.11 +
-      # community.general on a target without lxml. No `exception:`
-      # detail rides along: Ansible's LXML_IMP_ERR is a formatted
-      # traceback, which its display does not append to this message
-      # (confirmed live - the [ERROR] block carries the bare text).
+      # lxml gate: runs after argument validation, before the source is
+      # touched (see Krikri.missing_python_library).
       if gate = Krikri.missing_python_library("lxml", "lxml.etree", Krikri.interpreter_from_vars(@vars) || Krikri.discovered_target_python)
         return PluginResult.new(changed: false, failed: true, msg: gate[:msg])
       end
@@ -199,28 +152,17 @@ module Krikri
       strip_blank_text_nodes(doc) if pretty_print
       strip_cdata_nodes(doc) if true?(@params["strip_cdata_tags"]?)
 
-      # Serialization of the freshly-parsed document with the same options
-      # used for output - the "unchanged tree" baseline the Ansible module
-      # recomputes from a deepcopy (has_changed). The pretty render
-      # alongside it is the diff's before side: real diffs
-      # `etree.tostring(orig_doc, xml_declaration=True, encoding="UTF-8",
-      # pretty_print=True)` against the same render of the mutated tree -
-      # never the file's raw bytes (live-verified vs 2.21.6).
+      # Unchanged-tree baseline (has_changed) and the diff's before side.
       orig_serial = serialize(doc, pretty_print)
       orig_pretty_serial = serialize(doc, true)
 
       matches_result : JSON::Any? = nil
       count_result = nil
       msg = ""
-      # The count/print_match/content branches exit before any mutation or
-      # write in the Ansible module (finish() with changed=has_changed(tree),
-      # which is false for a tree that was only read) - byte differences
-      # vs the on-disk file must never turn these into changed=true.
+      # changed logic (also below): read-only ops never change; mutation
+      # ops decide from the tree (has_changed); only the bare
+      # pretty_print path compares bytes.
       read_only = false
-      # Whether a mutation op ran: finish()-style paths decide changed
-      # from the tree mutation alone (has_changed), never from on-disk
-      # byte differences; only the pretty_print-only path (make_pretty)
-      # compares file bytes.
       op_ran = false
 
       if print_match
@@ -255,18 +197,14 @@ module Krikri
         # result's "matches" stays the default empty tuple - the paths
         # only appear in msg, rendered with Python's json.dumps (",
         # " separators, ASCII escapes).
-        matches_result = JSON.parse("[]")
+        matches_result = JSON::Any.new([] of JSON::Any)
         msg = "selector '#{xpath}' match: #{json_dumps_str_list(list)}"
       elsif count
         read_only = true
         if xpath
-          # real count_nodes evaluates `count(/{xpath})` - the module
-          # wraps the xpath in count() verbatim - and reports the FLOAT
-          # result in msg ("found 2.0 nodes") while the result's `count`
-          # key is int(hits) (live-verified vs 2.21.6). A `//`-leading
-          # xpath makes the f-string `count(///...)`, which libxml2 reads
-          # exactly like `count(//...)` (live-verified) and the engine's
-          # parser rejects, so the extra slash is folded away.
+          # count_nodes wraps the xpath in count() verbatim; msg carries
+          # the float ("found 2.0 nodes"), the count key is int(hits). A
+          # `//`-leading xpath would make `count(///...)`; fold the slash.
           count_expr = xpath.starts_with?("//") ? "count(#{xpath})" : "count(/#{xpath})"
           hits = evaluate_xpath(doc, count_expr).as(Float64)
           count_result = hits.to_i
@@ -286,7 +224,7 @@ module Krikri
             elements << {node.local_name => JSON::Any.new(attribs)}
           end
         end
-        matches_result = JSON.parse(elements.to_json)
+        matches_result = JSON::Any.new(elements.map { |e| JSON::Any.new(e) })
         msg = elements.size.to_s
       elsif content == "text"
         read_only = true
@@ -297,7 +235,7 @@ module Krikri
             elements << {node.local_name => JSON::Any.new(node.text_content)}
           end
         end
-        matches_result = JSON.parse(elements.to_json)
+        matches_result = JSON::Any.new(elements.map { |e| JSON::Any.new(e) })
         msg = elements.size.to_s
       elsif state == "absent"
         op_ran = true
@@ -346,14 +284,8 @@ module Krikri
       tree_changed = new_serial != orig_serial
 
       if xmlstring
-        # Ansible module computes changed from the mutated-vs-original tree
-        # comparison alone (has_changed), never from byte-differences
-        # against the xmlstring INPUT - re-serialization always prepends
-        # an XML declaration and trailing newline, so a byte comparison
-        # would report changed on every read-only or idempotent op.
-        # The one byte-comparing path is pretty_print with no xpath
-        # (make_pretty: "Modifying a string is not considered a change"
-        # does not apply - it explicitly compares and reports changed).
+        # See the changed logic above; the byte-comparing path is bare
+        # pretty_print only.
         final_changed = if read_only
                           false
                         elsif op_ran || xpath
@@ -370,20 +302,14 @@ module Krikri
                  end
         result.extra["xmlstring"] = JSON::Any.new(new_serial)
         if final_changed && diff_mode?
-          result.diff = JSON.parse({"before" => orig_pretty_serial, "after" => serialize(doc, true)}.to_json)
+          result.diff = pretty_diff(orig_pretty_serial, doc)
         end
         return result
       end
 
       p = path.not_nil!
       original_bytes = File.exists?(p) ? File.read(p) : ""
-      # Read-only ops never change; mutation ops and the bare-xpath
-      # ensure-created path decide from the tree alone (has_changed);
-      # only the pretty_print-only path (make_pretty, no xpath - real
-      # main() never reaches it when xpath is set) compares file bytes;
-      # with no op and no pretty_print there is nothing to do, so
-      # changed=false regardless of formatting differences (Ansible module
-      # never writes).
+      # See the changed logic in the xmlstring branch above.
       final_changed = if read_only
                         false
                       elsif op_ran || xpath
@@ -401,20 +327,10 @@ module Krikri
         write_new_content(p, new_serial)
       end
 
-      # real's finish() diff is `dict(before=etree.tostring(orig_doc,
-      # xml_declaration=True, encoding="UTF-8", pretty_print=True),
-      # after=...)` - the pretty renders of the two trees (each with the
-      # trailing newline), never the file's raw bytes - and it carries NO
-      # before_header/after_header keys, so the callback prints bare
-      # `--- before`/`+++ after` (live-verified vs 2.21.6). Only
-      # finish()-style paths diff: the bare pretty_print-only path goes
-      # through make_pretty, whose result carries no diff at all.
-      diff = if final_changed && diff_mode? && (op_ran || xpath)
-               JSON.parse({"before" => orig_pretty_serial, "after" => serialize(doc, true)}.to_json)
-             end
-      # real's bare pretty_print path goes through make_pretty, whose
-      # result carries only changed (+backup_file/xmlstring) - no
-      # actions/msg key at all (live-verified vs 2.21.6).
+      # finish() diff = pretty renders of both trees (no headers); the
+      # bare pretty_print path carries no diff.
+      diff = pretty_diff(orig_pretty_serial, doc) if final_changed && diff_mode? && (op_ran || xpath)
+      # Bare pretty_print path: only changed (+backup_file), no actions.
       result = if op_ran || xpath
                  build_result(final_changed, xpath, state, count_result, matches_result, msg)
                else
@@ -601,6 +517,12 @@ module Krikri
       end
     end
 
+    private def try_parse_json(text : String) : JSON::Any?
+      JSON.parse(text)
+    rescue JSON::ParseException
+      nil
+    end
+
     private def namespace_json_mapping(value : String) : Hash(String, JSON::Any)?
       parsed = JSON.parse(value)
       if h = parsed.as_h?
@@ -610,13 +532,13 @@ module Krikri
         return JSON.parse(inner).as_h?
       end
       nil
-    rescue
+    rescue JSON::ParseException
       nil
     end
 
     # Real's validate_xpath compiles with etree.XPath(xpath) before the XML
     # source is even opened; lxml reports a syntax error as
-    # "Invalid expression" (the issue's /web-app/[ shape).
+    # "Invalid expression" (e.g. `/web-app/[`).
     private def validate_xpath(xp : String) : Nil
       KXML::XPath::Parser.parse(xp)
     rescue KXML::XPath::Error
@@ -759,18 +681,12 @@ module Krikri
         if parent = elem.parent_node.as?(KXML::Element)
           same_name = 0
           index = 1
+          found = false
           parent.children.each do |sib|
-            if sib.same?(elem)
-              break
-            end
-            if sib.is_a?(KXML::Element) && sib.as(KXML::Element).local_name == elem.local_name
-              index += 1
-            end
-          end
-          parent.children.each do |sib|
-            if sib.is_a?(KXML::Element) && sib.as(KXML::Element).local_name == elem.local_name
-              same_name += 1
-            end
+            next unless sib.is_a?(KXML::Element) && sib.as(KXML::Element).local_name == elem.local_name
+            same_name += 1
+            index = same_name unless found
+            found = true if sib.same?(elem)
           end
           if same_name > 1
             segments << "#{name}[#{index}]"
@@ -849,13 +765,8 @@ module Krikri
             end
           end
         else
-          elem = result.as(KXML::Node)
-          tail = sibling_after(elem)
-          elem.unlink
-          # lxml's ElementTree.remove() also deletes the removed
-          # element's tail text (live-verified: deleting <count> between
-          # two whitespace text nodes leaves a single separator).
-          tail.unlink if tail.is_a?(KXML::Text)
+          # lxml's ElementTree.remove() also deletes the tail text.
+          remove_with_tail(result.as(KXML::Node))
         end
       end
       changed
@@ -881,7 +792,7 @@ module Krikri
                                     input_type : String, insertbefore : Bool, insertafter : Bool) : Bool
       return false unless xp
       return false unless node_matches?(doc, xp)
-      new_kids = children_to_nodes(doc, children, input_type)
+      new_kids = children_to_nodes(children, input_type)
       return false if @failed_result
       kids = new_kids.not_nil!
       if insertbefore || insertafter
@@ -961,7 +872,7 @@ module Krikri
     private def set_target_children(doc : KXML::Document, xp : String?, children : Array(JSON::Any), input_type : String) : Bool
       return false unless xp
       matches = match_nodes(doc, xp)
-      new_kids = children_to_nodes(doc, children, input_type)
+      new_kids = children_to_nodes(children, input_type)
       return false if @failed_result
       kids = new_kids.not_nil!
       children_as_xml = kids.map(&.to_xml)
@@ -1033,7 +944,7 @@ module Krikri
         end
       end
       if text.starts_with?('[')
-        if parsed = (JSON.parse(text) rescue nil)
+        if parsed = try_parse_json(text)
           return parsed.as_a if parsed.as_a?
         end
       end
@@ -1076,8 +987,8 @@ module Krikri
             changed = true
           end
         else
-          if attr_value(node, attr_clark) != value
-            set_attr(node, attr_clark, value)
+          if node.attribute_value(attr_clark) != value
+            node.set_attribute(attr_clark, value)
             changed = true
           end
         end
@@ -1102,8 +1013,8 @@ module Krikri
       end
     end
 
-    # Python interpolates etree.tostring()'s bytes with bytes.__repr__:
-    # literal \n escapes and the b'...' wrapper are part of the message.
+    # Python interpolates etree.tostring()'s bytes with bytes.__repr__
+    # (see #bytes_repr).
     private def tree_bytes_repr(ctx : KXML::Document | KXML::Element) : String
       text = libxml2_to_string(ctx, pretty: true)
       bytes_repr(text)
@@ -1135,20 +1046,8 @@ module Krikri
       end
     end
 
-    # ------------------------------------------------------------------
-    # libxml2 serialization (xmlNodeDumpOutput - the engine behind
-    # etree.tostring/tree.write), reproduced here because the shard's
-    # pretty printer reformats element-only subtrees that libxml2 leaves
-    # VERBATIM: once a child list mixes text with nodes, libxml2 dumps
-    # that whole subtree with no indentation anywhere below (contagious,
-    # live-verified vs 2.21.6: the "tree is" dump of a fresh
-    # <a><b><c>deep</c></b></a> under a whitespace-indented document is
-    # unindented in real ansible and was re-indented through the shard).
-    # `pretty` also appends the trailing newline
-    # etree.tostring(pretty_print=True)/tree.write carry (real's pretty
-    # writes END in a newline - live-verified), and the escaping tables
-    # follow libxml2 exactly: text escapes &, <, > and CR; attributes
-    # additionally ", TAB and LF.
+    # libxml2 serialization (xmlNodeDumpOutput): once a child list mixes
+    # text with nodes, the whole subtree dumps inline (contagious).
     private def libxml2_to_string(node : KXML::Node, pretty : Bool) : String
       String.build do |io|
         if doc = node.as?(KXML::Document)
@@ -1291,9 +1190,9 @@ module Krikri
             attr_clark = attr.includes?(":") ? to_clark(attr) : attr
             match_nodes(ctx, inner_xpath).each do |element|
               next unless element.is_a?(KXML::Element)
-              current = attr_value(element, attr_clark)
+              current = element.attribute_value(attr_clark)
               if current.nil? || current != eoa_value
-                set_attr(element, attr_clark, eoa_value || "")
+                element.set_attribute(attr_clark, eoa_value || "")
                 changed = true
               end
             end
@@ -1313,7 +1212,7 @@ module Krikri
     private def spawn_predicate_children(ctx : KXML::Document | KXML::Element, inner_xpath : String,
                                          element : String, eoa_value : String?) : Bool
       name = element.includes?(":") ? to_clark(element) : element
-      new_kids = children_to_nodes(@doc.not_nil!, [JSON::Any.new(name)], "yaml")
+      new_kids = children_to_nodes([JSON::Any.new(name)], "yaml")
       return false if @failed_result
       kids = new_kids.not_nil!
       changed = false
@@ -1384,25 +1283,25 @@ module Krikri
     # `+value` TypeError "Argument must be bytes or unicode, got 'X'",
     # and `list(child.items())[0]` on an empty mapping IndexError
     # "list index out of range".
-    private def children_to_nodes(doc : KXML::Document, children : Array(JSON::Any), input_type : String) : Array(KXML::Node)?
+    private def children_to_nodes(children : Array(JSON::Any), input_type : String) : Array(KXML::Node)?
       out = [] of KXML::Node
       children.each do |child|
-        node = child_to_element(doc, child, input_type)
+        node = child_to_element(child, input_type)
         return nil if @failed_result
         out << node.not_nil!
       end
       out
     end
 
-    private def child_to_element(doc : KXML::Document, child : JSON::Any, input_type : String) : KXML::Node?
+    private def child_to_element(child : JSON::Any, input_type : String) : KXML::Node?
       if input_type == "xml"
-        return xml_child_element(doc, child)
+        return xml_child_element(child)
       end
       if name = child.as_s?
         return lxml_element(name)
       end
       if h = child.as_h?
-        return hash_child_element(doc, h)
+        return hash_child_element(h)
       end
       @failed_result = PluginResult.new(changed: false, failed: true,
         msg: "Invalid child type: <class '#{python_type_name(child)}'>. Children must be either strings or hashes.")
@@ -1414,7 +1313,7 @@ module Krikri
     # parses the text as an XML fragment, failing "Error while parsing
     # child element: <lxml error>" on a syntax error (live-verified vs
     # 2.21.6).
-    private def xml_child_element(doc : KXML::Document, child : JSON::Any) : KXML::Node?
+    private def xml_child_element(child : JSON::Any) : KXML::Node?
       text = child.as_s? || python_repr_value(child)
       begin
         fragment = KXML.parse(text)
@@ -1430,7 +1329,7 @@ module Krikri
       end
     end
 
-    private def hash_child_element(doc : KXML::Document, h : Hash(String, JSON::Any)) : KXML::Node?
+    private def hash_child_element(h : Hash(String, JSON::Any)) : KXML::Node?
       if h.size > 1
         @failed_result = PluginResult.new(changed: false, failed: true,
           msg: "Can only create children from hashes with one key")
@@ -1453,7 +1352,7 @@ module Krikri
               msg: "Invalid children type: <class '#{python_type_name(children_json)}'>, must be list.")
             return nil
           end
-          sub_kids = children_to_nodes(doc, sub_kids_arr, "yaml")
+          sub_kids = children_to_nodes(sub_kids_arr, "yaml")
           return nil if @failed_result
           sub_kids.not_nil!.each { |kid| elem.append_child(kid) }
         end
@@ -1599,14 +1498,6 @@ module Krikri
       "{#{href}}#{rawname}"
     end
 
-    private def attr_value(element : KXML::Element, name : String) : String?
-      element.attribute_value(name)
-    end
-
-    private def set_attr(element : KXML::Element, name : String, value : String) : Nil
-      element.set_attribute(name, value)
-    end
-
     # split_xpath_last - the Ansible module's regex cascade for turning an
     # XPath with a simple "last step" into (parent path, change spec),
     # used only by the node auto-creation path.
@@ -1651,12 +1542,13 @@ module Krikri
       s[1..-2]
     end
 
-    # Ansible writes/returns with xml_declaration=True, encoding="UTF-8"
-    # via lxml: the normalized single-quote declaration is always followed
-    # by a newline (live-verified: both file and xmlstring outputs), and
-    # the pretty form carries a trailing newline after the root while the
-    # raw form does not (live-verified vs 2.21.6: a pretty_print: true
-    # write ENDS in \n where the raw write has no final newline).
+    # Single-quote declaration + newline; libxml2_to_string adds the
+    # pretty trailing newline.
+    # finish() diff: pretty renders of the pristine and mutated trees.
+    private def pretty_diff(orig_pretty_serial : String, doc : KXML::Document) : JSON::Any
+      JSON::Any.new({"before" => JSON::Any.new(orig_pretty_serial), "after" => JSON::Any.new(serialize(doc, true))})
+    end
+
     private def serialize(doc : KXML::Document, pretty_print : Bool) : String
       decl = "<?xml version='1.0' encoding='UTF-8'?>"
       "#{decl}\n#{libxml2_to_string(doc, pretty: pretty_print)}"
