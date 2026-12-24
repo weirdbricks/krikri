@@ -1,0 +1,56 @@
+
+PLAY [local] *******************************************************************
+
+TASK [flag only] ***************************************************************
+--- before
++++ after
+@@ -1 +1 @@
+-old line
++new line
+
+changed: [localhost]
+
+TASK [diff keyword true] *******************************************************
+--- before
++++ after
+@@ -1 +1 @@
+-old line
++new line
+
+changed: [localhost]
+
+TASK [diff keyword false] ******************************************************
+changed: [localhost]
+
+TASK [check mode under the flag] ***********************************************
+--- before
++++ after
+@@ -1 +1 @@
+-old line
++new line
+
+changed: [localhost]
+
+TASK [check mode with diff keyword] ********************************************
+--- before
++++ after
+@@ -1 +1 @@
+-old line
++new line
+
+changed: [localhost]
+
+TASK [report what each module saw] *********************************************
+ok: [localhost] => {
+    "msg": [
+        "seen=True check=False",
+        "seen=True check=False",
+        "seen=False check=False",
+        "seen=True check=True",
+        "seen=True check=True"
+    ]
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=6    changed=5    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+

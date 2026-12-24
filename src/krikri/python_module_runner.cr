@@ -530,22 +530,23 @@ module Krikri
     # basic.py reads when no argv is given); everything else is
     # old-style key=value argv.
     #
-    # NEW_STYLE_PYTHON_MODULE_RE in the same file ALSO counts a
-    # collection module_utils import (`from|import
-    # ansible_collections.<ns>.<coll>.plugins.module_utils...`) as
-    # new-style - such a module (built on amazon.aws' AnsibleAWSModule,
-    # which wraps AnsibleModule) gets its args on stdin JSON like any
-    # module_utils importer. Classifying it old-style starved the shim
-    # AnsibleModule of its args (issue #955).
-    COLLECTION_MODULE_UTILS_IMPORT =
-      /\b(?:from|import)\s+ansible_collections\.[^.\s]+\.[^.\s]+\.plugins\.module_utils\b/
+    # NEW_STYLE_PYTHON_MODULE_RE (module_common.py) is the whole rule,
+    # ported verbatim: the search is a regex over the source text, not an
+    # import parser, so it also fires on an import-shaped line inside a
+    # comment or string (ansible's own false positive, kept on purpose),
+    # and it does NOT fire on a bare mention such as `ansible.module_utils.basic`
+    # in prose - which is why the substring checks this replaced
+    # misclassified a comment-only mention as new-style (issue #3420).
+    # The collection alternatives count a module_utils import of
+    # `ansible_collections.<ns>.<coll>.plugins.module_utils...` as
+    # new-style too - a module built on amazon.aws' AnsibleAWSModule gets
+    # its args on stdin JSON like any module_utils importer (issue #955).
+    # The relative `from ..module_utils import x` form counts as well.
+    NEW_STYLE_PYTHON_MODULE_RE = /(?:from +\.{2,} *module_utils.* +import |from +ansible_collections\.[^.]+\.[^.]+\.plugins\.module_utils.* +import |import +ansible_collections\.[^.]+\.[^.]+\.plugins\.module_utils.*|from +ansible\.module_utils.* +import |import +ansible\.module_utils\.)/
 
     def new_style?(source : String) : Bool
-      source.includes?("from ansible.module_utils") ||
-        source.includes?("import ansible.module_utils") ||
-        source.includes?("ansible.module_utils.basic") ||
-        source.includes?(MODULE_COMMON_MARKER) ||
-        source.matches?(COLLECTION_MODULE_UTILS_IMPORT)
+      source.includes?(MODULE_COMMON_MARKER) ||
+        source.matches?(NEW_STYLE_PYTHON_MODULE_RE)
     end
 
     # The modularizer step itself: swap the legacy marker for the
@@ -818,10 +819,14 @@ module Krikri
     # `"['a','b']"` becomes a real array for the module, the way
     # Ansible passes typed args. Plus Ansible's own reserved
     # `_ansible_*` keys a new-style module's AnsibleModule reads.
-    def build_module_args(params : Hash(String, String), check_mode : Bool, module_name : String, verbosity : Int32 = 0) : String
+    def build_module_args(params : Hash(String, String), check_mode : Bool, module_name : String, verbosity : Int32 = 0, diff_mode : Bool = false) : String
       args = Hash(String, JSON::Any).new
       args["_ansible_check_mode"] = JSON::Any.new(check_mode)
-      args["_ansible_diff"] = JSON::Any.new(false)
+      # The task's EFFECTIVE diff mode (its diff: keyword over --diff, the
+      # same value the action layer hands _update_module_args as
+      # self._task.diff). basic.py surfaces it as module._diff, which a
+      # module reads to decide whether to build its diff result (issue #3421).
+      args["_ansible_diff"] = JSON::Any.new(diff_mode)
       # Ansible's action layer passes the run's verbosity with every
       # module call (plugins/action/__init__.py: "module_args['_ansible_verbosity']
       # = display.verbosity"), and real basic.py promotes it into the

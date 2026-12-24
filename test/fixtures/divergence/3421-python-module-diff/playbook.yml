@@ -1,0 +1,33 @@
+---
+# #3421: a python module's module._diff must follow the task's EFFECTIVE
+# diff mode - the --diff flag, overridden by a task's own diff: keyword -
+# the same value real ansible-core hands every module as _ansible_diff.
+# The module builds its diff result only when _diff is set, so the
+# transcript shows the diff exactly where real prints it. Each msg records
+# the value the module saw and the check mode it ran in.
+- hosts: local
+  gather_facts: false
+  tasks:
+    - name: flag only
+      difftest:
+      register: r_flag
+    - name: diff keyword true
+      difftest:
+      diff: true
+      register: r_on
+    - name: diff keyword false
+      difftest:
+      diff: false
+      register: r_off
+    - name: check mode under the flag
+      difftest:
+      check_mode: true
+      register: r_check
+    - name: check mode with diff keyword
+      difftest:
+      check_mode: true
+      diff: true
+      register: r_check_on
+    - name: report what each module saw
+      debug:
+        msg: "{{ [r_flag.msg, r_on.msg, r_off.msg, r_check.msg, r_check_on.msg] }}"
