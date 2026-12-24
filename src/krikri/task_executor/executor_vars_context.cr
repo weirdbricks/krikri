@@ -7786,8 +7786,10 @@ module Krikri
     # a literal only where a Jinja string could start: inside a span, or
     # outside one when the previous character is not part of a word (so
     # an apostrophe in template-file prose cannot swallow a span) - and
-    # never when it wraps the whole seed text around a template span
-    # (the keyword-value source line above). A literal opened OUTSIDE a
+    # never outside a span when the quoted region itself holds a template
+    # (the keyword-value source line above, or an inline-dict param's
+    # `"password": "{{ grid_pass }}"`): that is source quoting, and the
+    # template inside it is a real reference. A literal opened OUTSIDE a
     # span also ends at the newline, so prose quotes in a template file
     # cannot swallow the rest of the file either.
     private def scan_var_references(text : String, merged : Hash(String, JSON::Any), reachable : Set(String), frontier : Array(String)) : Nil
@@ -7799,7 +7801,6 @@ module Krikri
         quote : Char? = nil
         triple = false
         quote_in_template = false
-        at_start = true
         while i < size
           ch = text[i]
           if in_comment
@@ -7832,46 +7833,39 @@ module Krikri
             else
               i += 1
             end
-            at_start = false
             next
           end
           if !in_template && ch == '{' && (nxt = text[i + 1]?)
             case nxt
             when '{', '%'
               in_template = true
-              at_start = false
               i += 2
               next
             when '#'
               in_comment = true
-              at_start = false
               i += 2
               next
             end
           end
           if in_template && ch == '}' && text[i + 1]? == '}'
             in_template = false
-            at_start = false
             i += 2
             next
           end
           if in_template && ch == '%' && text[i + 1]? == '}'
             in_template = false
-            at_start = false
             i += 2
             next
           end
           if (ch == '\'' || ch == '"') && (in_template || !word_char?(i > 0 ? text[i - 1] : nil)) &&
-             !(at_start && quoted_region_has_template?(text, i))
+             (in_template || !quoted_region_has_template?(text, i))
             quote = ch
             quote_in_template = in_template
             triple = text[i + 1]? == ch && text[i + 2]? == ch
-            at_start = false
             i += triple ? 3 : 1
             next
           end
           io << ch
-          at_start = false unless ch.whitespace?
           i += 1
         end
       end

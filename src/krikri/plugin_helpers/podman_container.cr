@@ -138,10 +138,10 @@ module Krikri
       end
 
       def self.json_equal?(a : JSON::Any?, b : JSON::Any?) : Bool # ameba:disable Metrics/CyclomaticComplexity
-        return true if a.nil? && b.nil?
-        av = a
-        bv = b
-        return false if av.nil? || bv.nil?
+        # An absent key and a JSON null are both Python's None here, so an
+        # unset option must compare equal to a null in the inspect data.
+        av = a || JSON::Any.new(nil)
+        bv = b || JSON::Any.new(nil)
         ar = av.raw
         br = bv.raw
         return true if ar.nil? && br.nil?
