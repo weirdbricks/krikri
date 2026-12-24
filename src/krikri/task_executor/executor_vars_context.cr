@@ -3360,6 +3360,12 @@ module Krikri
     # otherwise kept - and ansible prints the task's diff block with the
     # flag off. A render that fails falls back to the CLI flag, the same
     # neutral degradation resolve_task_check_mode applies.
+    #
+    # A render resolving to omit resets to the inherited value/default
+    # exactly like check_mode: ansible's Base.post_validate_attribute
+    # catches AnsibleValueOmittedError and calls set_to_context, which
+    # walks the parent chain (block/play) for diff just as it does for
+    # check_mode (live-verified vs 2.21.6, issue #3292).
     private def resolve_task_diff_mode(task : Task, vars_context : Hash(String, JSON::Any)? = nil) : Bool
       if (expr = task.diff_mode_expr) && (vars = vars_context)
         rendered = begin
@@ -3370,13 +3376,32 @@ module Krikri
         # Same strict boolean() conversion resolve_task_check_mode now
         # applies (issue #735): a rendered "1"/"0"/"t"/"f" decides, a
         # rendered non-bool falls back to the CLI flag.
-        return @diff_mode if rendered == Krikri::OMIT_SENTINEL
+        return resolve_inherited_diff_mode(task, vars) if rendered == Krikri::OMIT_SENTINEL
         decided = ansible_become_string_boolean(rendered)
         return decided unless decided.nil?
         return @diff_mode
       end
 
       value = task.diff_mode?
+      value.nil? ? @diff_mode : value
+    end
+
+    # Real's Base.post_validate_attribute resets a diff: attribute whose
+    # template resolved to omit back to its inherited/default value, the
+    # same path resolve_inherited_check_mode mirrors.
+    private def resolve_inherited_diff_mode(task : Task, vars : Hash(String, JSON::Any)) : Bool
+      if expr = task.inherited_diff_mode_expr
+        rendered = begin
+          VarSubstitutor.new(vars: vars).substitute(expr)
+        rescue
+          nil
+        end
+        if rendered && rendered != Krikri::OMIT_SENTINEL
+          decided = ansible_become_string_boolean(rendered)
+          return decided unless decided.nil?
+        end
+      end
+      value = task.inherited_diff_mode
       value.nil? ? @diff_mode : value
     end
 

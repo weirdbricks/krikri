@@ -1,0 +1,41 @@
+---
+# Issue #3292: diff: "{{ omit }}" nested under an inherited diff: true must
+# reset to the inherited value, mirroring check_mode: "{{ omit }}".
+- hosts: localhost
+  gather_facts: false
+  diff: true
+  tasks:
+    - name: Play-level diff inherited across an omitted task keyword
+      ansible.builtin.copy:
+        dest: "{{ playbook_dir }}/play-diff.txt"
+        content: "from play\n"
+      diff: "{{ omit }}"
+
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: Block-level diff inherited across an omitted task keyword
+      block:
+        - name: Copy under block diff with task omit
+          ansible.builtin.copy:
+            dest: "{{ playbook_dir }}/block-diff.txt"
+            content: "from block\n"
+          diff: "{{ omit }}"
+      diff: true
+
+- hosts: localhost
+  gather_facts: false
+  check_mode: true
+  tasks:
+    - name: Play-level check_mode inherited across an omitted task keyword
+      ansible.builtin.copy:
+        dest: "{{ playbook_dir }}/check-mode.txt"
+        content: "not written\n"
+      check_mode: "{{ omit }}"
+    - name: Stat the check-mode destination
+      ansible.builtin.stat:
+        path: "{{ playbook_dir }}/check-mode.txt"
+      register: cm_stat
+    - name: Report whether the check-mode file exists
+      ansible.builtin.debug:
+        msg: "exists={{ cm_stat.stat.exists }}"
