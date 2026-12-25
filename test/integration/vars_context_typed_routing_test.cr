@@ -95,7 +95,7 @@ describe "vars: typed error routing (#3301)" do
   it "still degrades unresolvable become/check_mode templates instead of crashing" do
     dir = File.tempname("vars-keyword-degrade")
     begin
-      status, text = run_playbook(dir, <<-YAML)
+      _status, text = run_playbook(dir, <<-YAML)
         - hosts: localhost
           connection: local
           gather_facts: false

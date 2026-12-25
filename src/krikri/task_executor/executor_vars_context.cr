@@ -5644,12 +5644,12 @@ module Krikri
           # escaped the finalization ladder entirely and the task failed
           # with the bare TypeError text alone.
           raise resolving_value_error(key, "Error rendering template: #{e.message}", e)
-        rescue e : Krikri::PipeLookupError | Krikri::FirstFoundLookupError | Krikri::PythonLookupRunner::LookupError | Krikri::LookupPluginError
+        rescue e : Krikri::LookupPluginError
           # Typed lookup failures ("The lookup plugin 'file' failed: ...",
           # issue #3301A): route by exception type, not by message text, so
           # a wording change in a lookup plugin cannot silently change
-          # which failure shape the task gets. MUST precede the generic
-          # clause below.
+          # which failure shape the task gets. Pipe/first_found/python
+          # lookup errors are already handled by the clause above.
           raise resolving_value_error(key, e.message.to_s, e)
         rescue e : Exception
           raise e
