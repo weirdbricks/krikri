@@ -4,28 +4,22 @@
 #
 # A port of containers.podman 1.17.0's podman_image.py - the release
 # krikri's baked snapshot pins and every round installs (see the SPEC
-# comment below for why 1.17.0 and not a later release). Two surfaces
-# decide byte parity, and both are modelled call for call:
+# comment below). Two surfaces decide byte parity, and both are
+# modelled call for call:
 #
 #   1. The AnsibleModule argument spec (required name, bool/dict type
 #      conversion, state choices in declaration order,
 #      username+password required-together, the auth_file/username and
 #      auth_file/password mutual exclusions, unsupported top-level AND
-#      build/push_args suboption keys). Real runs all of it before the
+#      build/push_args suboption keys, plus build/push_args' own bool,
+#      choice and dict suboptions). Real runs all of it before the
 #      podman executable probe, so it is the byte-comparable surface even
 #      when no podman binary exists on the target.
 #   2. The module body's podman invocations - in order and with the same
 #      argv - because the module REPORTS them: the result carries
 #      podman_actions (every full command line, unquoted) and image (the
 #      `image ls --format json` list for a present() probe, the inspected
-#      list for a build/push/pull result). Issue #2634's review found
-#      krikri's sequence had drifted from the module's on every path (an
-#      `image inspect --format '{{.Id}}'` pair real never runs, `pull`
-#      without `-q`, `rmi -f` whether or not force was asked, no
-#      find_image() before absent(), and `state: build`/`quadlet`/`push:`
-#      falling through to a pull), so a registered result's
-#      podman_actions/image, the rmi/pull failure wording and the whole
-#      build/push/quadlet surface differed on an otherwise identical host.
+#      list for a build/push/pull result).
 #
 # Idempotency is the module's, not an approximation: find_image()
 # (`podman image exists`) decides presence, a pull runs only when the
@@ -82,19 +76,18 @@ module Krikri
     BUILD_SUBOPTIONS     = %w[annotation force_rm file container_file format cache rm volume extra_args target]
     PUSH_ARGS_SUBOPTIONS = %w[compress format remove_signatures sign_by dest transport extra_args]
     SUB_SPEC_KEYS        = {"build" => BUILD_SUBOPTIONS, "push_args" => PUSH_ARGS_SUBOPTIONS}
-    # The same suboption lists in argument_spec shape, for the rejected key's
-    # own "Supported parameters include:" rendering: push_args' dest spells
-    # `destination` as a legal alias there too (live-verified).
+    # The same suboption lists in argument_spec shape, for the rejected
+    # key's own "Supported parameters include:" rendering: push_args' dest
+    # spells `destination` as a legal alias there too.
     SUB_SPEC_RENDER = {
       "build"     => BUILD_SUBOPTIONS.to_h { |key| {key, [] of String} },
       "push_args" => PUSH_ARGS_SUBOPTIONS.to_h { |key| {key, key == "dest" ? ["destination"] : [] of String} },
     }
 
-    # AnsibleModule walks a dict option's suboption defaults even when the
-    # option itself was never given (its default {} is validated like any
-    # other value), so a bare `state: build` still builds with 1.17.0's
-    # declared --format oci / --rm pair while --force-rm and --no-cache
-    # stay off (live-verified vs 2.21.6 + containers.podman 1.17.0).
+    # AnsibleModule also defaults a dict option's suboptions when the
+    # option itself was never given, so a bare `state: build` still builds
+    # with 1.17.0's declared --format oci / --rm pair while --force-rm and
+    # --no-cache stay off.
     BUILD_DEFAULTS = {
       "force_rm" => JSON::Any.new(false),
       "format"   => JSON::Any.new("oci"),
@@ -102,10 +95,9 @@ module Krikri
       "rm"       => JSON::Any.new(true),
     }
 
-    # Ansible's own result dict (podman_image.py main): changed, actions,
+    # The result dict main() exits with: changed, actions,
     # podman_actions, image, stdout - then the diff a quadlet write adds,
-    # then Ansible's own stdout_lines and failed. Live-verified against
-    # containers.podman 1.17.0.
+    # then the engine's stdout_lines and failed.
     KEY_ORDER = %w[changed actions podman_actions image stdout diff stdout_lines failed]
 
     # A module body's fail_json, raised so the deep helpers (find_image,
@@ -140,6 +132,8 @@ module Krikri
     @pull = true
     @check_mode = false
     @build_options : Hash(String, JSON::Any)? = nil
+    @context_containerfile_scanned = false
+    @context_containerfile : String? = nil
 
     def execute : PluginResult
       # AnsibleModule's _handle_aliases runs before every other check: an
@@ -167,10 +161,7 @@ module Krikri
       @pull = true?(@params["pull"]?, default: true)
       @check_mode = true?(@params["_ansible_check_mode"]?)
 
-      # Ansible resolves the binary once with get_bin_path(required=True)
-      # before the state dispatch, so a missing executable is the failure
-      # even for the state that makes no podman call (quadlet). `command`
-      # is a shell BUILTIN and Ansible runs every podman invocation through
+      # `command` is a shell BUILTIN and Ansible runs every podman invocation through
       # run_command (a shell), so this probe goes through one too - the
       # engine's metacharacter-free argv fast path would otherwise try to
       # exec a binary literally named "command".
@@ -295,13 +286,13 @@ module Krikri
         @changed = true
         @image = JSON.parse(%({"state":"Deleted"}))
         @image_assigned = true
-        remove_image unless @check_mode
+        remove_image(@reference, "image") unless @check_mode
       elsif image_id
         @actions << "Removed image with id #{@reference}"
         @changed = true
         @image = JSON.parse(%({"state":"Deleted"}))
         @image_assigned = true
-        remove_image_id(image_id) unless @check_mode
+        remove_image(image_id, "image with id") unless @check_mode
       end
 
       success_result
@@ -361,12 +352,19 @@ module Krikri
     end
 
     private def default_quadlet_dir : String
-      # quadlet.py's QUADLET_ROOT_PATH / QUADLET_NON_ROOT_PATH.
-      if LibC.getuid == 0
+      # quadlet.py: euid 0 gets QUADLET_ROOT_PATH, anyone else
+      # QUADLET_NON_ROOT_PATH under their passwd home.
+      if LibC.geteuid == 0
         "/etc/containers/systemd/"
       else
-        File.join(ENV["HOME"]? || "", ".config/containers/systemd/")
+        File.join(home_directory, ".config/containers/systemd/")
       end
+    end
+
+    # os.path.expanduser("~") - the passwd home, not $HOME (the two part on
+    # a sudo'd task: the effective uid's entry wins in expanduser).
+    private def home_directory : String
+      System::User.find_by?(id: LibC.geteuid.to_s).try(&.home_directory) || ENV["HOME"]? || ""
     end
 
     # os.access(dir, W_OK) / os.access(file, R_OK) without the deprecated
@@ -477,17 +475,17 @@ module Krikri
     end
 
     # podman_image.py's inspect_image(): `podman inspect <name> --format
-    # json`. A non-zero exit is fatal there (this call is not ignore_errors),
-    # and run_podman_command's wording prints the resolved command list
-    # twice - once as {command}, once as {args}, because it extends the
-    # former with the latter before formatting.
+    # json`. _run never passes ignore_errors here, so a non-zero exit dies
+    # in run_podman_command with the command list printed twice - once as
+    # {command} (executable included), once as {args} (argv only), because
+    # it extends the former with the latter before formatting.
     private def inspect_image(image_name : String? = nil) : JSON::Any?
       target = image_name || @reference
       result = podman(["inspect", target, "--format", "json"])
       if result[:exit_code] != 0
-        command = [@executable, "inspect", target, "--format", "json"]
         raise ModuleFailure.new(fail(
-          "Failed to run #{python_list(command)} #{python_list(command)}: #{result[:stderr]}"))
+          "Failed to run #{python_list([@executable, "inspect", target, "--format", "json"])} " \
+          "#{python_list(["inspect", target, "--format", "json"])}: #{result[:stderr]}"))
       end
       parsed = (JSON.parse(result[:stdout].strip) rescue nil)
       if parsed.nil?
@@ -520,12 +518,14 @@ module Krikri
       entry(inspected).try(&.["Architecture"]?).try(&.as_s?) == arch
     end
 
-    # podman_image.py's find_image_id(): the name without its tag, matched
-    # as a PREFIX of any `image ls --quiet --no-trunc` candidate (sha256:
-    # stripped), so `state: absent` by image ID finds it.
+    # podman_image.py's find_image_id(): `re.sub(":.*$", "", image_name)` -
+    # everything from the first ":" on - matched as a PREFIX of any
+    # `image ls --quiet --no-trunc` candidate (sha256: stripped), so
+    # `state: absent` by image ID finds it. A registry port stays whole
+    # only in the reference, never here: `localhost:5000/img:1` wanted is
+    # `localhost`.
     private def find_image_id : String?
-      colon = @reference.index(':')
-      wanted = colon ? @reference[0, colon] : @reference
+      wanted = @reference.sub(/:.*$/, "")
       listing = podman(["image", "ls", "--quiet", "--no-trunc"])
       PluginHelpers::AnsibleSplitlines.split(listing[:stdout]).each do |candidate|
         id = candidate.sub(/\Asha256:/, "")
@@ -573,26 +573,15 @@ module Krikri
       inspect_image(result[:stdout].strip)
     end
 
-    # podman_image.py's remove_image(): `rmi <reference>` plus --force only
-    # when the task asked for it, so an image still used by a container
-    # fails here exactly as it does in real (the old unconditional `rmi -f`
-    # removed it instead).
-    private def remove_image : String
-      argv = ["rmi", @reference]
+    # podman_image.py's remove_image()/remove_image_id(): `rmi <target>`
+    # plus --force only when the task asked for it, so an image still
+    # used by a container fails here exactly as it does in real.
+    private def remove_image(target : String, label : String) : String
+      argv = ["rmi", target]
       argv << "--force" if @force
       result = podman(argv)
       if result[:exit_code] != 0
-        raise ModuleFailure.new(fail("Failed to remove image #{@reference}. #{result[:stderr]}"))
-      end
-      result[:stdout]
-    end
-
-    private def remove_image_id(image_id : String) : String
-      argv = ["rmi", image_id]
-      argv << "--force" if @force
-      result = podman(argv)
-      if result[:exit_code] != 0
-        raise ModuleFailure.new(fail("Failed to remove image with id #{image_id}. #{result[:stderr]}"))
+        raise ModuleFailure.new(fail("Failed to remove #{label} #{target}. #{result[:stderr]}"))
       end
       result[:stdout]
     end
@@ -781,8 +770,8 @@ module Krikri
       "[#{values.map { |value| "'#{value}'" }.join(", ")}]"
     end
 
-    # Python len() of a parsed JSON body: a list counts its elements, a dict
-    # its keys, anything else is one value.
+    # Python len() of a parsed JSON body: a list counts its elements, a
+    # dict counts 1, anything else counts 0 (inspect_image's empty check).
     private def entries(value : JSON::Any) : Array(JSON::Any)
       case value.raw
       when Array then value.as_a
@@ -860,40 +849,45 @@ module Krikri
       end
     end
 
-    # build's Containerfile hash: sha256 of the Containerfile the build will
-    # use (build.file, build.container_file, or the one inside the context).
+    # build's Containerfile hash: sha256 of the Containerfile the build
+    # will use (build.file, build.container_file, or the one in the
+    # context) - see #containerfile_contents for the single scan/read.
     private def args_containerfile_hash : String?
-      context_has_containerfile = @path ? find_containerfile_from_context : nil
-      should_hash = !context_has_containerfile.nil? ||
-                    !build_option("file").nil? ||
-                    !build_option("container_file").nil?
-      return nil unless should_hash
+      return nil unless should_hash_containerfile?
       contents = containerfile_contents
       return nil if contents.nil? || contents.empty?
       Digest::SHA256.hexdigest(contents.to_slice)
     end
 
-    private def containerfile_contents : String?
-      build_file = build_option("file").try(&.as_s?).try(&.presence)
-      contents = build_option("container_file").try(&.as_s?).try(&.presence)
-      container_filename = build_file
-      if container_filename.nil? && @path
-        container_filename = find_containerfile_from_context
-      end
-      if contents.nil? && (filename = container_filename)
-        # os.access(filename, R_OK) then open(): an unreadable Containerfile
-        # simply contributes no hash instead of failing the task.
-        contents = File.read(filename) if readable_file?(filename)
-      end
-      contents
+    private def should_hash_containerfile? : Bool
+      !context_containerfile.nil? ||
+        !build_option("file").nil? ||
+        !build_option("container_file").nil?
     end
 
-    private def find_containerfile_from_context : String?
+    # _get_containerfile_contents: container_file text wins, else the
+    # build.file path, else the context's Containerfile/Dockerfile -
+    # read only when os.access(R_OK) passes, so an unreadable file
+    # simply contributes no hash instead of failing the task.
+    private def containerfile_contents : String?
+      contents = build_option("container_file").try(&.as_s?).try(&.presence)
+      return contents if contents
+      filename = build_option("file").try(&.as_s?).try(&.presence) || context_containerfile
+      return nil unless filename
+      File.read(filename) if readable_file?(filename)
+    end
+
+    # _find_containerfile_from_context, memoized: present() and the
+    # contents read each need it, and the context does not move mid-run
+    # (@path is only assigned before either runs, in build dispatch).
+    private def context_containerfile : String?
+      return @context_containerfile if @context_containerfile_scanned
+      @context_containerfile_scanned = true
       path = @path
       return nil unless path
       %w[Containerfile Dockerfile].each do |fname|
         candidate = File.join(path, fname)
-        return candidate if File.exists?(candidate)
+        return @context_containerfile = candidate if File.exists?(candidate)
       end
       nil
     end
@@ -905,10 +899,13 @@ module Krikri
 
     # ------------------------------------------------------------------
     # AnsibleModule validation, in arg_spec.ArgumentSpecValidator validate
-    # order: mutually_exclusive -> required -> types (declaration order) ->
-    # choices -> required_together -> unsupported (deferred to last). All of
-    # it precedes the podman executable probe in real, so it is the
-    # byte-comparable surface when no podman binary exists on the target.
+    # order: _list_no_log_values' dict-shape pass (inside #validate_types) ->
+    # mutually_exclusive -> required -> types (declaration order) ->
+    # choices -> required_together -> build/push_args sub-spec types then
+    # choices (inside #validate_types/#validate_choices) -> unsupported
+    # (deferred to last). All of it precedes the podman executable probe
+    # in real, so it is the byte-comparable surface when no podman binary
+    # exists on the target.
     # ------------------------------------------------------------------
     private def validate_arguments : PluginResult?
       if err = validate_mutually_exclusive
@@ -928,6 +925,10 @@ module Krikri
       end
 
       if err = validate_required_together
+        return err
+      end
+
+      if err = validate_suboptions
         return err
       end
 
@@ -955,10 +956,9 @@ module Krikri
     end
 
     private def validate_types : PluginResult?
-      # Merged-spec declaration order: pull/push/force/validate_certs bools
-      # (build's and push_args' own suboption bool/choices surfaces are not
-      # modelled - they only decide podman flags, and their declared
-      # defaults are applied by #build_options).
+      # Merged-spec declaration order: pull/push/force/validate_certs bools.
+      # build/push_args suboptions are validated later, by
+      # #validate_suboptions (real's _validate_sub_spec pass).
       {"pull", "push", "force", "validate_certs"}.each do |param|
         next unless raw = @params[param]?
         next if bool_convertible?(raw)
@@ -976,9 +976,7 @@ module Krikri
     # A dict param WITH suboptions fails in _list_no_log_values' element
     # conversion pass (before the type stage): every non-hash value dies
     # with the BARE check_type_dict wording - a plain string directly,
-    # a list element-by-element (live-verified: real podman_image
-    # build: banana reports just "dictionary requested, could not parse
-    # JSON or key=value").
+    # a list element-by-element.
     private def check_suboption_dict_type(param : String, raw : String) : PluginResult?
       case value = (JSON.parse(raw) rescue nil).try(&.raw)
       when Hash
@@ -1010,31 +1008,6 @@ module Krikri
       end
     end
 
-    # check_type_dict semantics for a top-level dict param (errors get
-    # the parameters.py "argument ... is of type" wrapper).
-    private def check_dict_type(param : String, raw : String) : PluginResult?
-      case value = (JSON.parse(raw) rescue nil).try(&.raw)
-      when Hash
-        nil
-      when Array
-        PluginResult.new(changed: false, failed: true,
-          msg: "argument '#{param}' is of type <class 'list'> and we were unable to convert to dict: " \
-               "<class 'list'> cannot be converted to a dict")
-      when String
-        if err = check_dict_type_string(value)
-          return PluginResult.new(changed: false, failed: true,
-            msg: "argument '#{param}' is of type <class 'str'> and we were unable to convert to dict: #{err.msg}")
-        end
-        nil
-      when Nil
-        if err = check_dict_type_string(raw)
-          return PluginResult.new(changed: false, failed: true,
-            msg: "argument '#{param}' is of type <class 'str'> and we were unable to convert to dict: #{err.msg}")
-        end
-        nil
-      end
-    end
-
     # Bare check_type_dict: strings try JSON (when they look like
     # objects) then k1=v1,k2=v2 pairs; everything else fails.
     private def check_dict_type_string(value : String) : PluginResult?
@@ -1054,8 +1027,133 @@ module Krikri
 
     private def validate_choices : PluginResult?
       state = @params["state"]? || "present"
-      return nil if %w[absent present build quadlet].includes?(state)
-      choices_error("state", %w[absent present build quadlet], state)
+      return choices_error("state", %w[absent present build quadlet], state) unless %w[absent present build quadlet].includes?(state)
+      nil
+    end
+
+    # 1.17.0's build/build_args and push_args suboptions, in argument_spec
+    # declaration order - the iteration order _validate_sub_spec checks
+    # types in (then choices). push_args' dest alias `destination` is
+    # resolved before the check, exactly like _handle_aliases there.
+    BUILD_SUBSPEC = {
+      "annotation"     => "dict",
+      "force_rm"       => "bool",
+      "file"           => "str",
+      "container_file" => "str",
+      "format"         => "str",
+      "cache"          => "bool",
+      "rm"             => "bool",
+      "volume"         => "list",
+      "extra_args"     => "str",
+      "target"         => "str",
+    }
+    PUSH_SUBSPEC = {
+      "compress"          => "bool",
+      "format"            => "str",
+      "remove_signatures" => "bool",
+      "sign_by"           => "str",
+      "dest"              => "str",
+      "extra_args"        => "str",
+      "transport"         => "str",
+    }
+    SUB_SPECS   = {"build" => BUILD_SUBSPEC, "push_args" => PUSH_SUBSPEC}
+    SUB_CHOICES = {
+      "build.format"        => %w[oci docker],
+      "push_args.format"    => %w[oci v2s1 v2s2],
+      "push_args.transport" => %w[dir docker-archive docker-daemon oci-archive ostree docker],
+    }
+
+    # _validate_sub_spec, after the top-level passes: for build then
+    # push_args (spec order), every suboption's TYPE in declaration order
+    # (bool / dict / str / list, with the "found in '<parent>'." splice),
+    # then every suboption's CHOICES. Unsupported suboption keys stay
+    # deferred to #validate_unsupported, as real defers them.
+    private def validate_suboptions : PluginResult?
+      SUBOPTION_DICT_PARAMS.each do |param|
+        options = suboption_options(param)
+        options["dest"] = options["destination"] if param == "push_args" && options["destination"]?
+        spec = SUB_SPECS[param]
+        spec.each do |key, type|
+          value = options[key]?
+          next unless value
+          if err = suboption_type_error(param, key, type, value)
+            return err
+          end
+        end
+        spec.each_key do |key|
+          allowed = SUB_CHOICES["#{param}.#{key}"]?
+          next unless allowed
+          value = options[key]?
+          next unless value
+          text = suboption_python_str(value)
+          next if allowed.includes?(text)
+          return PluginResult.new(changed: false, failed: true,
+            msg: "value of #{key} must be one of: #{allowed.join(", ")}, got: #{text} found in #{param}")
+        end
+      end
+      nil
+    end
+
+    # _validate_argument_types for one suboption. Bool: native strings
+    # through boolean(), native bools/numbers pass. Dict (annotation):
+    # check_type_dict, wrapped with the found-in splice. Str/list accept
+    # every scalar check_type_str/check_type_list converts (the choices
+    # pass above still sees the Python str() spelling).
+    private def suboption_type_error(param : String, key : String, type : String, value : JSON::Any) : PluginResult?
+      case type
+      when "bool"
+        raw = value.raw
+        return nil if raw.is_a?(Bool) || raw.is_a?(Int64) || raw.is_a?(Float64)
+        text = value.as_s? || ""
+        return nil if bool_convertible?(text)
+        PluginResult.new(changed: false, failed: true,
+          msg: PluginHelpers::BoolConversion.sub_error(param, key, text))
+      when "dict"
+        return nil if value.as_h?
+        detail = case raw = value.raw
+                 when Array  then "<class 'list'> cannot be converted to a dict"
+                 when String then check_dict_type_string(raw).try(&.msg) || "dictionary requested, could not parse JSON or key=value"
+                 else             "#{python_class_repr(raw)} cannot be converted to a dict"
+                 end
+        PluginResult.new(changed: false, failed: true,
+          msg: "argument '#{key}' is of type #{python_native_type(value)} found in '#{param}'. " \
+               "and we were unable to convert to dict: #{detail}")
+      end
+    end
+
+    private def python_native_type(value : JSON::Any) : String
+      case value.raw
+      when String  then "str"
+      when Array   then "list"
+      when Hash    then "dict"
+      when Bool    then "bool"
+      when Int64   then "int"
+      when Float64 then "float"
+      else              "NoneType"
+      end
+    end
+
+    private def python_class_repr(raw) : String
+      name = case raw
+             when String  then "str"
+             when Array   then "list"
+             when Hash    then "dict"
+             when Bool    then "bool"
+             when Int64   then "int"
+             when Float64 then "float"
+             else              "NoneType"
+             end
+      "<class '#{name}'>"
+    end
+
+    # Python str() of a JSON scalar as a choices check prints it
+    # (`got: True` for true, `got: 5` for 5).
+    private def suboption_python_str(value : JSON::Any) : String
+      case raw = value.raw
+      when Bool then raw ? "True" : "False"
+      when Nil  then "None"
+      else           value.as_s? || raw.to_s
+      end
     end
 
     private def validate_required_together : PluginResult?
@@ -1072,8 +1170,7 @@ module Krikri
       return nil if unsupported.empty?
       # Real's message names the parameters it does know: for a suboption
       # key that is the parent's own suboption list (`build.bogus` ->
-      # build's options), which is what a lone suboption mistake reports
-      # (live-verified vs 2.21.6 + containers.podman 1.17.0).
+      # build's options), which is what a lone suboption mistake reports.
       if parent = suboption_error_scope(unsupported)
         return unsupported_params_error("containers.podman.podman_image", unsupported, SUB_SPEC_RENDER[parent])
       end
@@ -1095,7 +1192,7 @@ module Krikri
     # in any part of the result - an exact whole-string match becomes
     # VALUE_SPECIFIED_IN_NO_LOG_PARAMETER and every occurrence becomes 8
     # stars, including inside podman_actions (a `--creds user:password`
-    # argv is reported as `--creds user:********`, live-verified).
+    # argv is reported as `--creds user:********`).
     private def censor(result : PluginResult) : PluginResult
       secret = @params["password"]?.presence
       return result unless secret

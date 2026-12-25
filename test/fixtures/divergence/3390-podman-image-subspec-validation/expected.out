@@ -1,0 +1,240 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [inspect failure wording] *************************************************
+[ERROR]: Task failed: Module failed: Failed to run ['<WORK>/fake-podman', 'inspect', 'docker.io/library/stub:1', '--format', 'json'] ['inspect', 'docker.io/library/stub:1', '--format', 'json']: Error: no such object
+
+Origin: <WORK>/playbook.yml:9:7
+
+7   gather_facts: false
+8   tasks:
+9     - name: inspect failure wording
+        ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Failed to run ['<WORK>/fake-podman', 'inspect', 'docker.io/library/stub:1', '--format', 'json'] ['inspect', 'docker.io/library/stub:1', '--format', 'json']: Error: no such object\n"}
+...ignoring
+
+TASK [build format bad choice] *************************************************
+[ERROR]: Task failed: Module failed: value of format must be one of: oci, docker, got: banana found in build
+Origin: <WORK>/playbook.yml:15:7
+
+13       register: inspectfail
+14       ignore_errors: true
+15     - name: build format bad choice
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "value of format must be one of: oci, docker, got: banana found in build"}
+...ignoring
+
+TASK [build cache non-bool] ****************************************************
+[ERROR]: Task failed: Module failed: argument 'cache' is of type str found in 'build'. and we were unable to convert to bool: The value 'banana' is not a valid boolean. Valid booleans include: '0', '1', 'f', 'false', 'n', 'no', 'off', 'on', 't', 'true', 'y', 'yes', 0, 1
+Origin: <WORK>/playbook.yml:22:7
+
+20       register: buildformat
+21       ignore_errors: true
+22     - name: build cache non-bool
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "argument 'cache' is of type str found in 'build'. and we were unable to convert to bool: The value 'banana' is not a valid boolean. Valid booleans include: '0', '1', 'f', 'false', 'n', 'no', 'off', 'on', 't', 'true', 'y', 'yes', 0, 1"}
+...ignoring
+
+TASK [build annotation non-dict] ***********************************************
+[ERROR]: Task failed: Module failed: argument 'annotation' is of type str found in 'build'. and we were unable to convert to dict: dictionary requested, could not parse JSON or key=value
+Origin: <WORK>/playbook.yml:29:7
+
+27       register: buildcache
+28       ignore_errors: true
+29     - name: build annotation non-dict
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "argument 'annotation' is of type str found in 'build'. and we were unable to convert to dict: dictionary requested, could not parse JSON or key=value"}
+...ignoring
+
+TASK [push transport bad choice] ***********************************************
+[ERROR]: Task failed: Module failed: value of transport must be one of: dir, docker-archive, docker-daemon, oci-archive, ostree, docker, got: banana found in push_args
+Origin: <WORK>/playbook.yml:36:7
+
+34       register: buildann
+35       ignore_errors: true
+36     - name: push transport bad choice
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "value of transport must be one of: dir, docker-archive, docker-daemon, oci-archive, ostree, docker, got: banana found in push_args"}
+...ignoring
+
+TASK [push format bad choice] **************************************************
+[ERROR]: Task failed: Module failed: value of format must be one of: oci, v2s1, v2s2, got: banana found in push_args
+Origin: <WORK>/playbook.yml:43:7
+
+41       register: pushtransport
+42       ignore_errors: true
+43     - name: push format bad choice
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "value of format must be one of: oci, v2s1, v2s2, got: banana found in push_args"}
+...ignoring
+
+TASK [push compress non-bool] **************************************************
+[ERROR]: Task failed: Module failed: argument 'compress' is of type str found in 'push_args'. and we were unable to convert to bool: The value 'banana' is not a valid boolean. Valid booleans include: '0', '1', 'f', 'false', 'n', 'no', 'off', 'on', 't', 'true', 'y', 'yes', 0, 1
+Origin: <WORK>/playbook.yml:50:7
+
+48       register: pushformat
+49       ignore_errors: true
+50     - name: push compress non-bool
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "argument 'compress' is of type str found in 'push_args'. and we were unable to convert to bool: The value 'banana' is not a valid boolean. Valid booleans include: '0', '1', 'f', 'false', 'n', 'no', 'off', 'on', 't', 'true', 'y', 'yes', 0, 1"}
+...ignoring
+
+TASK [show inspect] ************************************************************
+ok: [localhost] => {
+    "inspectfail": {
+        "changed": false,
+        "deprecations": [
+            {
+                "collection_name": "ansible.builtin",
+                "deprecator": {
+                    "resolved_name": "ansible.builtin",
+                    "type": null
+                },
+                "msg": "Importing 'to_native' from 'ansible.module_utils._text' is deprecated.",
+                "version": "2.24"
+            }
+        ],
+        "exception": "(traceback unavailable)",
+        "failed": true,
+        "msg": "Failed to run ['<WORK>/fake-podman', 'inspect', 'docker.io/library/stub:1', '--format', 'json'] ['inspect', 'docker.io/library/stub:1', '--format', 'json']: Error: no such object\n"
+    }
+}
+
+TASK [show build format] *******************************************************
+ok: [localhost] => {
+    "buildformat": {
+        "changed": false,
+        "deprecations": [
+            {
+                "collection_name": "ansible.builtin",
+                "deprecator": {
+                    "resolved_name": "ansible.builtin",
+                    "type": null
+                },
+                "msg": "Importing 'to_native' from 'ansible.module_utils._text' is deprecated.",
+                "version": "2.24"
+            }
+        ],
+        "exception": "(traceback unavailable)",
+        "failed": true,
+        "msg": "value of format must be one of: oci, docker, got: banana found in build"
+    }
+}
+
+TASK [show build cache] ********************************************************
+ok: [localhost] => {
+    "buildcache": {
+        "changed": false,
+        "deprecations": [
+            {
+                "collection_name": "ansible.builtin",
+                "deprecator": {
+                    "resolved_name": "ansible.builtin",
+                    "type": null
+                },
+                "msg": "Importing 'to_native' from 'ansible.module_utils._text' is deprecated.",
+                "version": "2.24"
+            }
+        ],
+        "exception": "(traceback unavailable)",
+        "failed": true,
+        "msg": "argument 'cache' is of type str found in 'build'. and we were unable to convert to bool: The value 'banana' is not a valid boolean. Valid booleans include: '0', '1', 'f', 'false', 'n', 'no', 'off', 'on', 't', 'true', 'y', 'yes', 0, 1"
+    }
+}
+
+TASK [show build annotation] ***************************************************
+ok: [localhost] => {
+    "buildann": {
+        "changed": false,
+        "deprecations": [
+            {
+                "collection_name": "ansible.builtin",
+                "deprecator": {
+                    "resolved_name": "ansible.builtin",
+                    "type": null
+                },
+                "msg": "Importing 'to_native' from 'ansible.module_utils._text' is deprecated.",
+                "version": "2.24"
+            }
+        ],
+        "exception": "(traceback unavailable)",
+        "failed": true,
+        "msg": "argument 'annotation' is of type str found in 'build'. and we were unable to convert to dict: dictionary requested, could not parse JSON or key=value"
+    }
+}
+
+TASK [show push transport] *****************************************************
+ok: [localhost] => {
+    "pushtransport": {
+        "changed": false,
+        "deprecations": [
+            {
+                "collection_name": "ansible.builtin",
+                "deprecator": {
+                    "resolved_name": "ansible.builtin",
+                    "type": null
+                },
+                "msg": "Importing 'to_native' from 'ansible.module_utils._text' is deprecated.",
+                "version": "2.24"
+            }
+        ],
+        "exception": "(traceback unavailable)",
+        "failed": true,
+        "msg": "value of transport must be one of: dir, docker-archive, docker-daemon, oci-archive, ostree, docker, got: banana found in push_args"
+    }
+}
+
+TASK [show push format] ********************************************************
+ok: [localhost] => {
+    "pushformat": {
+        "changed": false,
+        "deprecations": [
+            {
+                "collection_name": "ansible.builtin",
+                "deprecator": {
+                    "resolved_name": "ansible.builtin",
+                    "type": null
+                },
+                "msg": "Importing 'to_native' from 'ansible.module_utils._text' is deprecated.",
+                "version": "2.24"
+            }
+        ],
+        "exception": "(traceback unavailable)",
+        "failed": true,
+        "msg": "value of format must be one of: oci, v2s1, v2s2, got: banana found in push_args"
+    }
+}
+
+TASK [show push compress] ******************************************************
+ok: [localhost] => {
+    "pushcompress": {
+        "changed": false,
+        "deprecations": [
+            {
+                "collection_name": "ansible.builtin",
+                "deprecator": {
+                    "resolved_name": "ansible.builtin",
+                    "type": null
+                },
+                "msg": "Importing 'to_native' from 'ansible.module_utils._text' is deprecated.",
+                "version": "2.24"
+            }
+        ],
+        "exception": "(traceback unavailable)",
+        "failed": true,
+        "msg": "argument 'compress' is of type str found in 'push_args'. and we were unable to convert to bool: The value 'banana' is not a valid boolean. Valid booleans include: '0', '1', 'f', 'false', 'n', 'no', 'off', 'on', 't', 'true', 'y', 'yes', 0, 1"
+    }
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=14   changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=7   
+
+[WARNING]: Deprecation warnings can be disabled by setting `deprecation_warnings=False` in ansible.cfg.
+[DEPRECATION WARNING]: Importing 'to_native' from 'ansible.module_utils._text' is deprecated. This feature will be removed from ansible-core version 2.24. Use ansible.module_utils.common.text.converters instead.

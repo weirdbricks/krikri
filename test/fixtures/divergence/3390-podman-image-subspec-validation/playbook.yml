@@ -1,0 +1,70 @@
+# containers.podman.podman_image (1.17.0): build/push_args suboption
+# validation and the inspect failure wording (issue #3390). The stub's
+# inspect always fails, so the first task pins run_podman_command's
+# doubled list; the rest die in _validate_sub_spec before any podman
+# call, which is exactly the surface that was unmodelled.
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: inspect failure wording
+      containers.podman.podman_image:
+        name: docker.io/library/stub:1
+        executable: "{{ playbook_dir }}/fake-podman"
+      register: inspectfail
+      ignore_errors: true
+    - name: build format bad choice
+      containers.podman.podman_image:
+        name: localhost/img:1
+        executable: "{{ playbook_dir }}/fake-podman"
+        build: {format: banana}
+      register: buildformat
+      ignore_errors: true
+    - name: build cache non-bool
+      containers.podman.podman_image:
+        name: localhost/img:1
+        executable: "{{ playbook_dir }}/fake-podman"
+        build: {cache: banana}
+      register: buildcache
+      ignore_errors: true
+    - name: build annotation non-dict
+      containers.podman.podman_image:
+        name: localhost/img:1
+        executable: "{{ playbook_dir }}/fake-podman"
+        build: {annotation: banana}
+      register: buildann
+      ignore_errors: true
+    - name: push transport bad choice
+      containers.podman.podman_image:
+        name: localhost/img:1
+        executable: "{{ playbook_dir }}/fake-podman"
+        push_args: {transport: banana}
+      register: pushtransport
+      ignore_errors: true
+    - name: push format bad choice
+      containers.podman.podman_image:
+        name: localhost/img:1
+        executable: "{{ playbook_dir }}/fake-podman"
+        push_args: {format: banana}
+      register: pushformat
+      ignore_errors: true
+    - name: push compress non-bool
+      containers.podman.podman_image:
+        name: localhost/img:1
+        executable: "{{ playbook_dir }}/fake-podman"
+        push_args: {compress: banana}
+      register: pushcompress
+      ignore_errors: true
+    - name: show inspect
+      debug: {var: inspectfail}
+    - name: show build format
+      debug: {var: buildformat}
+    - name: show build cache
+      debug: {var: buildcache}
+    - name: show build annotation
+      debug: {var: buildann}
+    - name: show push transport
+      debug: {var: pushtransport}
+    - name: show push format
+      debug: {var: pushformat}
+    - name: show push compress
+      debug: {var: pushcompress}

@@ -140,3 +140,87 @@ describe "podman_image plugin argument validation" do
                                               "username, validate_certs (authfile, build_args, buildargs, tls_verify, tlsverify).")).must_equal(true)
   end
 end
+
+# Issue #3390: build/push_args suboptions go through real's
+# _validate_sub_spec (types in declaration order, then choices, after
+# required_together, unsupported keys still last). These messages are
+# live-verified vs ansible-core 2.21.6 + containers.podman 1.17.0 and
+# pinned byte-for-byte by the 3390 corpus case; the bool list order is
+# the one member each probe expects, so assert the stable prefix/suffix.
+describe "podman_image plugin suboption validation" do
+  it "rejects a bad build format choice found in build" do
+    result = PluginSpecHelper.run("podman_image", {
+      "name" => "krikri/img", "build" => %({"format":"banana"}),
+    })
+
+    result["failed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_equal("value of format must be one of: oci, docker, got: banana found in build")
+  end
+
+  it "rejects a bad push_args transport choice found in push_args" do
+    result = PluginSpecHelper.run("podman_image", {
+      "name" => "krikri/img", "push_args" => %({"transport":"banana"}),
+    })
+
+    result["failed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_equal("value of transport must be one of: dir, docker-archive, docker-daemon, oci-archive, ostree, docker, got: banana found in push_args")
+  end
+
+  it "rejects a non-bool build cache found in build" do
+    result = PluginSpecHelper.run("podman_image", {
+      "name" => "krikri/img", "build" => %({"cache":"banana"}),
+    })
+
+    result["failed"].as_bool.must_equal(true)
+    expect(str_starts_with?(result["msg"].as_s,
+      "argument 'cache' is of type str found in 'build'. and we were unable to convert to bool: " \
+      "The value 'banana' is not a valid boolean.")).must_equal(true)
+  end
+
+  it "rejects a non-bool push_args compress found in push_args" do
+    result = PluginSpecHelper.run("podman_image", {
+      "name" => "krikri/img", "push_args" => %({"compress":"banana"}),
+    })
+
+    result["failed"].as_bool.must_equal(true)
+    expect(str_starts_with?(result["msg"].as_s,
+      "argument 'compress' is of type str found in 'push_args'. and we were unable to convert to bool: " \
+      "The value 'banana' is not a valid boolean.")).must_equal(true)
+  end
+
+  it "rejects a non-dict build annotation found in build" do
+    result = PluginSpecHelper.run("podman_image", {
+      "name" => "krikri/img", "build" => %({"annotation":"banana"}),
+    })
+
+    result["failed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_equal("argument 'annotation' is of type str found in 'build'. and we were unable to convert to dict: dictionary requested, could not parse JSON or key=value")
+  end
+
+  it "checks suboption types before choices (annotation before format)" do
+    result = PluginSpecHelper.run("podman_image", {
+      "name" => "krikri/img", "build" => %({"annotation":"banana","format":"banana"}),
+    })
+
+    result["failed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_equal("argument 'annotation' is of type str found in 'build'. and we were unable to convert to dict: dictionary requested, could not parse JSON or key=value")
+  end
+
+  it "checks required_together before suboptions" do
+    result = PluginSpecHelper.run("podman_image", {
+      "name" => "krikri/img", "username" => "krikri", "build" => %({"format":"banana"}),
+    })
+
+    result["failed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_equal("parameters are required together: username, password")
+  end
+
+  it "checks state choices before suboptions" do
+    result = PluginSpecHelper.run("podman_image", {
+      "name" => "krikri/img", "state" => "banana", "build" => %({"format":"banana"}),
+    })
+
+    result["failed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_equal("value of state must be one of: absent, present, build, quadlet, got: banana")
+  end
+end
