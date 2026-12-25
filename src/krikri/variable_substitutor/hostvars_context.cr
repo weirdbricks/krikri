@@ -1,3 +1,4 @@
+require "./quote_scan_state"
 require "json"
 
 module Krikri
@@ -193,14 +194,13 @@ module Krikri
 
       private def self.matching_bracket_close(text : String, open_pos : Int32) : Int32?
         depth = 0
-        quote : Char? = nil
+        quote_state = QuoteScanState.new
 
         (open_pos...text.size).each do |i|
           char = text[i]
-          if q = quote
-            quote = nil if char == q
-          elsif char == '\'' || char == '"'
-            quote = char
+          if quote_state.quoted?
+            quote_state.feed(char)
+          elsif quote_state.enter(char)
           elsif "([{".includes?(char)
             depth += 1
           elsif ")]}".includes?(char)

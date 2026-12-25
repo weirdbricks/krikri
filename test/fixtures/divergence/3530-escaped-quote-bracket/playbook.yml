@@ -1,0 +1,38 @@
+---
+# An escaped quote inside a bracket key stays inside the string literal,
+# so the `]` after it does not close the subscript early (issue #3530).
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    s: "xyz"
+    d: { a: 1 }
+  tasks:
+    - name: escaped quote in a str subscript key consumed by default
+      ansible.builtin.debug:
+        msg: '{{ s["a\"]b"] | default("D") }}'
+
+    - name: escaped pipe in a subscript key consumed by default
+      ansible.builtin.debug:
+        msg: '{{ s["a\"]|b"] | default("D") }}'
+
+    - name: escaped plus in a subscript key consumed by default
+      ansible.builtin.debug:
+        msg: '{{ (s["a\"]+b"] | default("D")) + "!" }}'
+
+    - name: escaped paren in a call argument
+      ansible.builtin.debug:
+        msg: '{{ ("P") | replace("P", "x\")y") }}'
+
+    - name: escaped quote before a ternary delimiter
+      ansible.builtin.debug:
+        msg: '{{ "a\" if x" if false else "E" }}'
+
+    - name: escaped quote in a dict key with a comma in its value key
+      ansible.builtin.debug:
+        msg: '{{ ({"a\":b": 7})["a\":,b"] | default(9) }}'
+
+    - name: dict subscript miss on an escaped-quote key
+      ansible.builtin.debug:
+        msg: '{{ d["a\"]b"] }}'
+      ignore_errors: true

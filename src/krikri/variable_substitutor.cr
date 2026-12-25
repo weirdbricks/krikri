@@ -3,6 +3,7 @@ require "./keyword_message"
 require "./plugin_failure"
 require "./attribute_miss_wording"
 require "./variable_substitutor/templated_origin_span"
+require "./variable_substitutor/quote_scan_state"
 require "./unsafe_values"
 require "./param_sentinels"
 require "./template_do_scanner"
@@ -1345,6 +1346,15 @@ module Krikri
       if unsafe = AttributeMissWording.unsafe_wording(m[1], m[2])
         return engine_message.sub(m[0], unsafe)
       end
+      # A non-plain attribute (an escaped-quote key, issue #3530) words
+      # as a Python repr in ansible's hint, so rebuild it from the repr;
+      # a plain name falls through to the phrase rewrite below, which
+      # leaves the hint's quoted text untouched (the hostvars computed-
+      # key probes depend on that byte shape).
+      if !m[2].empty? && !m[2].matches?(/\A[A-Za-z_][A-Za-z0-9_.]*\z/)
+        return engine_message.sub(m[0],
+          "object of type '#{m[1]}' has no attribute #{PythonRepr.string(m[2])}")
+      end
     end
     engine_message
       .gsub(/'([A-Za-z_]\w*) object' has no attribute ''\z/, "'#{LAZY_TEMPLATE_DICT_TYPE} object' has no attribute ''")
@@ -1380,7 +1390,12 @@ module Krikri
   # The one grammar dict_attribute_miss_name can walk: a root identifier
   # followed by `.attr` / bracket-free `[...]` steps - the same permit the
   # probe hands to its operand pieces (see strict_undefined_message).
-  PLAIN_CHAIN_SHAPE = /\A[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*|\[[^\[\]]+\])*\z/
+  # Bracket keys may carry an escaped quote (`\\\"`, `\\'`, `\\\\`): the
+  # `]+` would otherwise stop at the `]` inside the key and the whole
+  # chain would fall out of the shape (issue #3530). Alternation order
+  # matters only in that an escape pair is consumed whole before the
+  # bare-quote/key alternatives see its second char.
+  PLAIN_CHAIN_SHAPE = /\A[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*|\[(?:[^\[\]]|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')+\])*\z/
 
   # PLAIN_CHAIN_SHAPE plus method calls anywhere in the chain
   # (`r.files[0].path.split('/')[-1]`): ansible evaluates the chain left to
@@ -1389,7 +1404,16 @@ module Krikri
   # attribute walk (live-verified vs 2.21.6: jedimt.vcenter_ovf's own
   # filename expression fails with the lazy list's "no element 0", not a
   # silently-undefined value).
-  PLAIN_CHAIN_WITH_CALLS_SHAPE = /\A[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*|\[[^\[\]]+\]|\([^()]*\))*\z/
+  PLAIN_CHAIN_WITH_CALLS_SHAPE = /\A[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*|\[(?:[^\[\]]|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')+\]|\([^()]*\))*\z/
+
+  # One `.attr` or `[...]` step of a plain chain, escape-aware in bracket
+  # keys (issue #3530): a `]` inside a quoted key - or after an escaped
+  # quote (`["a\\"]b"]`) - is key text, never the step's close, so the
+  # `[^\[\]]+` scan split the token at the inner `]` and the miss walk
+  # named a truncated key. Nested dynamic keys (`d[e['k']]`) stay out:
+  # the walker deliberately does not parse them (see
+  # dict_attribute_miss_name's own comment).
+  CHAIN_STEP_TOKEN_RE = /\[(?:[^\[\]"']|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')+\]|\.[A-Za-z_][A-Za-z0-9_]*|\[[^\[\]]+\]/
 
   # A plain-chain OPERAND inside a larger expression, with quoted bracket
   # keys kept verbatim (`hostvars['localhost'].x`) rather than blanked out -
@@ -1443,7 +1467,7 @@ module Krikri
     hostvars_raw = vars["hostvars"]?.try(&.raw)
     hostvars_root = hostvars_raw.is_a?(Hash) ? hostvars_raw : nil
     in_hostvars_entry = false
-    expr[base_end..].scan(/\.[A-Za-z_][A-Za-z0-9_]*|\[[^\[\]]+\]/).each do |match|
+    expr[base_end..].scan(CHAIN_STEP_TOKEN_RE).each do |match|
       # A host the inventory does not carry is ansible's hostvars undefined
       # (`hostvars['<name>']`), not a dict-attribute miss on the magic
       # variable - whatever the chain reads past that subscript. A key that
@@ -1539,6 +1563,28 @@ module Krikri
     end
   end
 
+  # The literal key a `"..."` / '...' chain token spells. Real
+  # ansible-core 2.21.6 keeps the backslash in the key value: with
+  # `d: {a: 1}`, `{{ d["a\\"]b"] }}` misses on the key `a\\"]b` and
+  # words it `'a\\\\"]b'` (issue #3530, live-verified: a dict holding
+  # that exact key answers 2 to the same subscript). So the key is the
+  # raw inner text - only the closing quote's escape-awareness matters
+  # (a trailing quote after an odd backslash run is content, not the
+  # literal's close).
+  private def self.chain_quoted_key(inner : String) : String?
+    return nil unless inner.size >= 2
+    quote = inner[0]
+    return nil unless (quote == '"' || quote == '\'') && inner[-1] == quote
+    backslashes = 0
+    i = inner.size - 2
+    while i >= 1 && inner[i] == '\\'
+      backslashes += 1
+      i -= 1
+    end
+    return nil if backslashes.odd?
+    inner[1..-2]
+  end
+
   # The lookup key one chain step addresses: a `.attr`/`['key']`/`["key"]`
   # literal, or a dynamic bracket key (`groups[rke2_servers_group_name]`)
   # resolved against the vars - nil when the key expression is itself
@@ -1549,9 +1595,8 @@ module Krikri
     end
 
     inner = token[1..-2].strip
-    if (inner.starts_with?('"') && inner.ends_with?('"')) ||
-       (inner.starts_with?('\'') && inner.ends_with?('\''))
-      return inner[1..-2]
+    if literal = chain_quoted_key(inner)
+      return literal
     end
 
     rendered = VariableSubstitutor::ExpressionEvaluator.new(vars).evaluate_or_undefined(inner)
@@ -1628,9 +1673,8 @@ module Krikri
     return JSON::Any.new(token[1..]) if token.starts_with?('.')
 
     inner = token[1..-2].strip
-    if (inner.starts_with?('"') && inner.ends_with?('"')) ||
-       (inner.starts_with?('\'') && inner.ends_with?('\''))
-      return JSON::Any.new(inner[1..-2])
+    if literal = chain_quoted_key(inner)
+      return JSON::Any.new(literal)
     end
 
     resolved = VariableSubstitutor::VariableLookup.new(vars).resolve(inner)
@@ -2202,7 +2246,7 @@ module Krikri
     current = VariableSubstitutor::VariableLookup.new(vars).resolve(expr[0...base_end])
     return nil unless current
 
-    steps = expr[base_end..].scan(/\.[A-Za-z_][A-Za-z0-9_]*|\[[^\[\]]+\]/)
+    steps = expr[base_end..].scan(CHAIN_STEP_TOKEN_RE)
     last = steps.size - 1
     steps.each_with_index do |match, i|
       token = match[0]
@@ -2253,12 +2297,11 @@ module Krikri
 
     open : Int32? = nil
     depth = 0
-    quote : Char? = nil
+    quote_state = VariableSubstitutor::QuoteScanState.new
     expr.each_char_with_index do |char, i|
-      if q = quote
-        quote = nil if char == q
-      elsif char == '\'' || char == '"'
-        quote = char
+      if quote_state.quoted?
+        quote_state.feed(char)
+      elsif quote_state.enter(char)
       elsif char == '['
         open = i if depth == 0
         depth += 1
@@ -2269,7 +2312,7 @@ module Krikri
     return nil unless open
 
     depth = 0
-    quote = nil
+    quote_state = VariableSubstitutor::QuoteScanState.new
     # Scan from `open` (exclusive of the final `]` itself): the group only
     # counts as the trailing index when its own matching close is the
     # expression's last character - any close that brings the depth back
@@ -2277,10 +2320,9 @@ module Krikri
     # (`x[0] + y`, not an index shape at all).
     (open...(expr.size - 1)).each do |i|
       char = expr[i]
-      if q = quote
-        quote = nil if char == q
-      elsif char == '\'' || char == '"'
-        quote = char
+      if quote_state.quoted?
+        quote_state.feed(char)
+      elsif quote_state.enter(char)
       elsif char == '['
         depth += 1
       elsif char == ']'
@@ -2319,17 +2361,16 @@ module Krikri
 
   private def self.quoted_literal_spans(expr : String) : Array({Int32, Int32})
     spans = [] of {Int32, Int32}
-    quote : Char? = nil
+    quote_state = VariableSubstitutor::QuoteScanState.new
     from = 0
     expr.each_char.with_index do |char, i|
-      if q = quote
-        if char == q
-          spans << {from, i + 1}
-          quote = nil
-        end
-      elsif char == '\'' || char == '"'
+      if quote_state.quoted?
+        # An escaped quote stays inside the literal (issue #3530): only
+        # the unescaped closing quote ends the span, recorded just past it.
+        quote_state.feed(char)
+        spans << {from, i + 1} unless quote_state.quoted?
+      elsif quote_state.enter(char)
         from = i
-        quote = char
       end
     end
     spans
@@ -2426,6 +2467,28 @@ module Krikri
   # every non-undefined engine failure (unknown construct, syntax gap):
   # the probe must never turn an evaluator capability gap into a task
   # failure - the lenient pipeline stays the fallback for those.
+  # The source spelling of an engine-blamed attribute name carrying an
+  # escaped quote/backslash: the engine unescapes the key it subscripts
+  # with (`a"]b`), while real ansible-core 2.21.6 words the miss with
+  # the backslash still showing (`a\\"]b`, issue #3530) - that is the
+  # spelling dict_attribute_miss_name walks with, so the probe's
+  # blamed-name match must compare the other way round.
+  private def self.blamed_key_source_spelling(blamed : String) : String?
+    return nil unless blamed.includes?('"') || blamed.includes?("\\")
+    String.build do |io|
+      i = 0
+      while i < blamed.size
+        char = blamed[i]
+        if char == '"' || char == '\\'
+          io << '\\' << char
+        else
+          io << char
+        end
+        i += 1
+      end
+    end
+  end
+
   def self.strict_undefined_probe_failure(expr : String, vars : Hash(String, JSON::Any)) : StrictUndefinedFailure?
     # A compile-time-invalid filter/test name declines the probe: ansible-core
     # COMPILES the whole template before evaluating any operand, so real fails
@@ -2507,6 +2570,16 @@ module Krikri
         if (missing_key = Krikri.dict_attribute_miss_name(cand, vars)) && missing_key == blamed[1]
           return StrictUndefinedFailure.new(Krikri.dict_attribute_miss_message(missing_key, Krikri.miss_type), missing_key, true)
         end
+      end
+      # A key spelled with an escaped quote (`["a\\"]b"]`) reaches the
+      # engine unescaped, so its blamed name has no backslash while the
+      # dict walk above (and real ansible-core 2.21.6's wording) keep
+      # the source spelling `a\\"]b` (issue #3530). Accept the
+      # unescaped spelling too and let the walker's wording win.
+      if (blamed_key = blamed_key_source_spelling(blamed[1])) &&
+         (missing_key = Krikri.dict_attribute_miss_name(expr, vars)) &&
+         missing_key == blamed_key
+        return StrictUndefinedFailure.new(Krikri.dict_attribute_miss_message(missing_key, Krikri.miss_type), missing_key, true)
       end
     end
     # The engine reports a missing attribute in Jinja2's own wording
@@ -6506,15 +6579,15 @@ module Krikri
     # chain from the filters - a literal or a nested expression does not.
     private def self.unfiltered_loop_source_chain(expression : String) : String?
       depth = 0
-      quote = nil
+      quote_state = VariableSubstitutor::QuoteScanState.new
       expression.each_char_with_index do |char, index|
-        if quote
-          quote = nil if char == quote
+        if quote_state.quoted?
+          quote_state.feed(char)
           next
         end
         case char
         when '\'', '"'
-          quote = char
+          quote_state.enter(char)
         when '(', '[', '{'
           depth += 1
         when ')', ']', '}'

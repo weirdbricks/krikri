@@ -1,5 +1,6 @@
 require "json"
 require "../task_executor/result_display"
+require "../variable_substitutor/quote_scan_state"
 
 module Krikri
   module VariableSubstitutor
@@ -437,17 +438,16 @@ module Krikri
       # - nil if this isn't a ternary at all.
       private def split_ternary(expr : String) : {String, String, String}?
         depth = 0
-        quote : Char? = nil
+        quote_state = QuoteScanState.new
         if_pos = nil
         else_pos = nil
 
         i = 0
         while i < expr.size
           char = expr[i]
-          if q = quote
-            quote = nil if char == q
-          elsif char == '\'' || char == '"'
-            quote = char
+          if quote_state.quoted?
+            quote_state.feed(char)
+          elsif quote_state.enter(char)
           elsif char == '(' || char == '[' || char == '{'
             depth += 1
           elsif char == ')' || char == ']' || char == '}'
@@ -493,12 +493,11 @@ module Krikri
       # state=touch to create it.").
       private def top_level_plus_or_minus?(expr : String) : Bool
         depth = 0
-        quote : Char? = nil
+        quote_state = QuoteScanState.new
         expr.each_char do |char|
-          if q = quote
-            quote = nil if char == q
-          elsif char == '\'' || char == '"'
-            quote = char
+          if quote_state.quoted?
+            quote_state.feed(char)
+          elsif quote_state.enter(char)
           elsif "[({".includes?(char)
             depth += 1
           elsif "])}".includes?(char)

@@ -10,6 +10,7 @@ require "./engine_plugin_argument_error"
 require "krikri-jinja/krikri_jinja"
 require "./jinja_host_context"
 require "./variable_substitutor/filter_engine"
+require "./variable_substitutor/quote_scan_state"
 require "./variable_substitutor/variable_lookup"
 require "./variable_substitutor/expression_evaluator"
 require "./variable_substitutor/jinja_renderer"
@@ -4107,12 +4108,11 @@ module Krikri
     # check is unsafe here (issue #967).
     private def self.top_level_percent?(expr : String) : Bool
       depth = 0
-      quote = nil.as(Char?)
+      quote_state = VariableSubstitutor::QuoteScanState.new
       expr.each_char do |char|
-        if q = quote
-          quote = nil if char == q
-        elsif char == '\'' || char == '"'
-          quote = char
+        if quote_state.quoted?
+          quote_state.feed(char)
+        elsif quote_state.enter(char)
         elsif "[({".includes?(char)
           depth += 1
         elsif "])}".includes?(char)
@@ -4154,16 +4154,16 @@ module Krikri
       segments = [] of String
       current = String::Builder.new
       depth = 0
-      quote : Char? = nil
+      quote_state = VariableSubstitutor::QuoteScanState.new
       expr.each_char do |char|
-        if (q = quote)
+        if quote_state.quoted?
           current << char
-          quote = nil if char == q
+          quote_state.feed(char)
           next
         end
         case char
         when '\'', '"'
-          quote = char
+          quote_state.enter(char)
           current << char
         when '[', '(', '{'
           depth += 1
