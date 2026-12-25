@@ -3462,21 +3462,47 @@ module Krikri
                                               import_chain : Array(String) = [] of String,
                                               default_collection : CollectionDefaultScope? = nil) : Playbook
       playbook = Playbook.new(path)
+      yaml = load_playbook_yaml(content, path)
+      validate_playbook_document(yaml, content, path)
 
+      playbook_dir = File.dirname(path)
+
+      # ansible-core 2.19 (constructor.py construct_mapping) warns on
+      # duplicate mapping keys at LOAD time, before any play output, and
+      # DataLoader caches the parse, so each file is warned on exactly
+      # once per load - the scan here is hoisted out of the per-play loop
+      # below so a multi-play playbook can't re-warn per play.
+      source_map = YamlSourceMap.scan(content)
+      warn_duplicate_map_keys(path, source_map)
+
+      yaml.as_a.each_with_index do |play_yaml, index|
+        parse_playbook_entry(playbook, play_yaml, index, path, playbook_dir, source_map, default_become, default_become_user, import_chain, default_collection)
+      end
+
+      if playbook.plays.empty?
+        raise "No valid plays found in playbook"
+      end
+
+      playbook
+    end
+
+    private def self.load_playbook_yaml(content : String, path : String) : YAML::Any
       begin
         UnsafeValues.mark_yaml_text(content, path)
         expanded = File.expand_path(path)
-        yaml = if (memo = parse_memo) && (cached = memo.parsed_playbooks[expanded]?) && cached[0] == content
-                 cached[1]
-               else
-                 parsed = YAML.parse(content)
-                 memo.parsed_playbooks[expanded] = {content, parsed} if memo
-                 parsed
-               end
+        if (memo = parse_memo) && (cached = memo.parsed_playbooks[expanded]?) && cached[0] == content
+          cached[1]
+        else
+          parsed = YAML.parse(content)
+          memo.parsed_playbooks[expanded] = {content, parsed} if memo
+          parsed
+        end
       rescue ex : YAML::ParseException
         raise YamlSyntaxError.new(path, content, ex)
       end
+    end
 
+    private def self.validate_playbook_document(yaml : YAML::Any, content : String, path : String) : Nil
       # real's loader returns None for an empty (or comment-only) file and
       # Playbook._load_playbook_data refuses that as "Empty playbook,
       # nothing to do: <path>" (rc=4) - not the non-list NoneType message
@@ -3513,91 +3539,75 @@ module Krikri
         end
         raise PlaybookNotListError.new(message, render)
       end
+    end
 
-      playbook_dir = File.dirname(path)
-
-      # ansible-core 2.19 (constructor.py construct_mapping) warns on
-      # duplicate mapping keys at LOAD time, before any play output, and
-      # DataLoader caches the parse, so each file is warned on exactly
-      # once per load - the scan here is hoisted out of the per-play loop
-      # below so a multi-play playbook can't re-warn per play.
-      source_map = YamlSourceMap.scan(content)
-      warn_duplicate_map_keys(path, source_map)
-
-      yaml.as_a.each_with_index do |play_yaml, index|
-        if import_spelling = import_playbook_spelling(play_yaml)
-          import_entry = play_yaml.as_h || raise "BUG: import entry is not a mapping"
-          # Real builds the entry as a PlaybookInclude before touching the
-          # imported file: _validate_attributes refuses a key the class
-          # does not declare (`hosts:` on an import line), then the vars:
-          # field load refuses a non-mapping, then validate/post_validate
-          # refuse a list/null/undefined value. The order matters - a bad
-          # key wins over a bad value, and both win over opening the file.
-          validate_import_playbook_attributes(import_entry, File.expand_path(path), source_map, index)
-          # PlaybookInclude's own `vars:` field load refuses a non-mapping
-          # value on the import_playbook: line itself at load time (rc=4,
-          # live-verified vs 2.19.11: "Vars in a PlaybookInclude must be
-          # specified as a dictionary.") - checked before the imported
-          # file even parses, matching real's load order (issue #815).
-          if (imp_pb_vars_raw = play_yaml["vars"]?) && !imp_pb_vars_raw.raw.nil? && imp_pb_vars_raw.as_h?.nil?
-            raise_non_dict_vars("PlaybookInclude", File.expand_path(path), source_map, index.to_s)
-          end
-          import_path = render_import_playbook_target(import_entry, import_spelling, path, playbook_dir, source_map, index)
-          # PlaybookInclude carries its own vars:/tags:/when: onto every
-          # play the imported file contributes - see
-          # apply_import_playbook_entry's own comment.
-          entry_vars = yaml_vars_hash(play_yaml["vars"]?)
-          entry_tags = play_yaml["tags"]?.try { |tags_yaml| flatten_tag_list(tags_yaml) } || [] of String
-          unless entry_tags.empty?
-            warn_reserved_tagnames(play_yaml["tags"], path, source_map, "#{index}/tags")
-          end
-          entry_when = play_yaml["when"]?.try { |v| optional_condition_to_string(v) }
-          entry_when_list = play_yaml["when"]?.try { |v| condition_to_list(v) }
-          begin
-            resolved_import_path = resolve_import_playbook_path(import_path, playbook_dir, default_collection.try(&.entry_dir))
-            # PlaybookInclude sets AnsibleCollectionConfig.default_collection
-            # when the file it loaded is a collection playbook (by FQCN, or
-            # by living inside a collection tree real's loader sees), and
-            # never restores it - every play parsed from here on, in ANY
-            # file of this load, resolves its bare module names against that
-            # collection first (issue #2816).
-            if default_collection
-              if collection = import_playbook_collection_name(import_path, resolved_import_path,
-                   playbook_dir, default_collection.entry_dir)
-                default_collection.name = collection
-              end
-            end
-            imported = parse(resolved_import_path, default_become, default_become_user, import_chain, default_collection)
-            apply_import_playbook_entry(imported, entry_vars, entry_tags, entry_when, entry_when_list,
-              path, source_map, index)
-            playbook.plays.concat(imported.plays)
-          rescue ex : TypedRefusal
-            raise ex
-          rescue ex : TypeCastError
-            raise ex
-          rescue ex
-            puts "Warning: Failed to import playbook '#{import_path}': #{ex.message}".colorize(:yellow)
-          end
-          next
+    private def self.parse_playbook_entry(playbook : Playbook, play_yaml : YAML::Any, index : Int32, path : String, playbook_dir : String, source_map : YamlSourceMap, default_become : Bool, default_become_user : String?, import_chain : Array(String), default_collection : CollectionDefaultScope?) : Nil
+      if import_spelling = import_playbook_spelling(play_yaml)
+        import_entry = play_yaml.as_h || raise "BUG: import entry is not a mapping"
+        # Real builds the entry as a PlaybookInclude before touching the
+        # imported file: _validate_attributes refuses a key the class
+        # does not declare (`hosts:` on an import line), then the vars:
+        # field load refuses a non-mapping, then validate/post_validate
+        # refuse a list/null/undefined value. The order matters - a bad
+        # key wins over a bad value, and both win over opening the file.
+        validate_import_playbook_attributes(import_entry, File.expand_path(path), source_map, index)
+        # PlaybookInclude's own `vars:` field load refuses a non-mapping
+        # value on the import_playbook: line itself at load time (rc=4,
+        # live-verified vs 2.19.11: "Vars in a PlaybookInclude must be
+        # specified as a dictionary.") - checked before the imported
+        # file even parses, matching real's load order (issue #815).
+        if (imp_pb_vars_raw = play_yaml["vars"]?) && !imp_pb_vars_raw.raw.nil? && imp_pb_vars_raw.as_h?.nil?
+          raise_non_dict_vars("PlaybookInclude", File.expand_path(path), source_map, index.to_s)
         end
-
+        import_path = render_import_playbook_target(import_entry, import_spelling, path, playbook_dir, source_map, index)
+        # PlaybookInclude carries its own vars:/tags:/when: onto every
+        # play the imported file contributes - see
+        # apply_import_playbook_entry's own comment.
+        entry_vars = yaml_vars_hash(play_yaml["vars"]?)
+        entry_tags = play_yaml["tags"]?.try { |tags_yaml| flatten_tag_list(tags_yaml) } || [] of String
+        unless entry_tags.empty?
+          warn_reserved_tagnames(play_yaml["tags"], path, source_map, "#{index}/tags")
+        end
+        entry_when = play_yaml["when"]?.try { |v| optional_condition_to_string(v) }
+        entry_when_list = play_yaml["when"]?.try { |v| condition_to_list(v) }
         begin
-          play = parse_play(play_yaml, index, playbook_dir, File.expand_path(path), source_map, default_become, default_become_user, default_collection)
-          playbook.plays << play
+          resolved_import_path = resolve_import_playbook_path(import_path, playbook_dir, default_collection.try(&.entry_dir))
+          # PlaybookInclude sets AnsibleCollectionConfig.default_collection
+          # when the file it loaded is a collection playbook (by FQCN, or
+          # by living inside a collection tree real's loader sees), and
+          # never restores it - every play parsed from here on, in ANY
+          # file of this load, resolves its bare module names against that
+          # collection first (issue #2816).
+          if default_collection
+            if collection = import_playbook_collection_name(import_path, resolved_import_path,
+                 playbook_dir, default_collection.entry_dir)
+              default_collection.name = collection
+            end
+          end
+          imported = parse(resolved_import_path, default_become, default_become_user, import_chain, default_collection)
+          apply_import_playbook_entry(imported, entry_vars, entry_tags, entry_when, entry_when_list,
+            path, source_map, index)
+          playbook.plays.concat(imported.plays)
         rescue ex : TypedRefusal
           raise ex
         rescue ex : TypeCastError
           raise ex
         rescue ex
-          puts "Warning: Failed to parse play #{index + 1}: #{ex.message}".colorize(:yellow)
+          puts "Warning: Failed to import playbook '#{import_path}': #{ex.message}".colorize(:yellow)
         end
+        return
       end
 
-      if playbook.plays.empty?
-        raise "No valid plays found in playbook"
+      begin
+        play = parse_play(play_yaml, index, playbook_dir, File.expand_path(path), source_map, default_become, default_become_user, default_collection)
+        playbook.plays << play
+      rescue ex : TypedRefusal
+        raise ex
+      rescue ex : TypeCastError
+        raise ex
+      rescue ex
+        puts "Warning: Failed to parse play #{index + 1}: #{ex.message}".colorize(:yellow)
       end
-
-      playbook
     end
 
     # import_playbook: only at playbook top level, FQCN spellings included (verified
@@ -4066,6 +4076,76 @@ module Krikri
     end
 
     private def self.parse_play(yaml : YAML::Any, index : Int32, playbook_dir : String, source_file : String? = nil, source_map : YamlSourceMap? = nil, default_become : Bool = false, default_become_user : String? = nil, default_collection : CollectionDefaultScope? = nil) : Play
+      validate_play_document(yaml, source_file, source_map, index)
+
+      play, explicit_name = build_play(yaml, source_file, source_map, index)
+      apply_play_connection_settings(play, yaml, index, source_file, source_map, default_become, default_become_user)
+      apply_play_strategy_settings(play, yaml, index, source_file, source_map, playbook_dir)
+      apply_play_collections_and_vars(play, yaml, index, source_file, source_map, playbook_dir, default_collection)
+
+      name = play.name
+
+      # Execution order pre_tasks, roles:, tasks:, post_tasks: (pre_tasks was
+      # entirely unparsed - geerlingguy molecule converge shape). Handler flush
+      # timing across sections is not modeled separately; sequencing is exact.
+      pre_tasks = [] of Task
+      # What a static import_tasks: inside this play may template its file
+      # path against: real's VariableManager.get_vars(play=play,
+      # task=task) at load time - play vars/vars_files and extra-vars.
+      # Built before the first section so pre_tasks: gets it too.
+      pre_parse_vars = parse_time_vars(play, playbook_dir)
+      if pre_tasks_yaml = yaml["pre_tasks"]?.try(&.as_a?)
+        pre_tasks = parse_tasks(pre_tasks_yaml, play, "pre_task in play '#{name}'", play_tasks_context(play, playbook_dir, pre_parse_vars, source_file, source_map, "#{index}/pre_tasks"))
+      end
+
+      role_tasks, role_handlers = load_play_roles(play, yaml, index, playbook_dir, source_file, source_map)
+
+      # Parse tasks. Rebuild the load-time var view now that the roles:
+      # section has contributed its defaults/exports - real's Play.load_data
+      # loads roles before tasks, so their defaults are already in
+      # get_vars for these imports.
+      parse_vars = parse_time_vars(play, playbook_dir)
+      own_tasks = [] of Task
+      if tasks_yaml = yaml["tasks"]?.try(&.as_a?)
+        own_tasks = parse_tasks(tasks_yaml, play, "task in play '#{name}'", play_tasks_context(play, playbook_dir, parse_vars, source_file, source_map, "#{index}/tasks"))
+      end
+
+      post_tasks = [] of Task
+      post_parse_vars = parse_time_vars(play, playbook_dir)
+      if post_tasks_yaml = yaml["post_tasks"]?.try(&.as_a?)
+        post_tasks = parse_tasks(post_tasks_yaml, play, "post_task in play '#{name}'", play_tasks_context(play, playbook_dir, post_parse_vars, source_file, source_map, "#{index}/post_tasks"))
+      end
+
+      validation_task = build_play_validate_argspec_task(play, yaml["validate_argspec"]?, explicit_name, source_file, source_map, index, playbook_dir)
+      play.tasks = pre_tasks + role_tasks + own_tasks + post_tasks
+      play.tasks.unshift(validation_task) if validation_task
+      apply_module_defaults(play.tasks, play.module_defaults)
+      apply_module_defaults(play.handlers, play.module_defaults)
+
+      apply_play_run_once_keyword(play, yaml, index, source_file, source_map)
+
+      own_handlers = [] of Task
+      if handlers_yaml = yaml["handlers"]?.try(&.as_a?)
+        own_handlers = parse_tasks(handlers_yaml, play, "handler", play_tasks_context(play, playbook_dir, parse_time_vars(play, playbook_dir), source_file, source_map, "#{index}/handlers", handler: true))
+      end
+      # The play's own handlers: section is one handler block of its own,
+      # loaded after every role's blocks - see Task#handler_block_id.
+      play_handlers_block_id = (role_handlers.max_of?(&.handler_block_id) || 0) + 1
+      own_handlers.each { |handler| handler.handler_block_id = play_handlers_block_id }
+      play.handlers = role_handlers + own_handlers
+
+      apply_play_task_inheritance(play, yaml, index, source_file, source_map)
+
+      # Every STATIC import_role: this play parsed (pre_tasks:, tasks:,
+      # post_tasks:, a role's own files and their nested imports) joins
+      # the play-wide defaults layer now, i.e. after the roles: entries
+      # already published theirs - see Play#pending_static_role_scope.
+      RoleLoader.flush_static_role_scope(play)
+
+      play
+    end
+
+    private def self.validate_play_document(yaml : YAML::Any, source_file : String?, source_map : YamlSourceMap?, index : Int32) : Nil
       unless yaml.as_h?
         raise "Play must be a YAML mapping (hash)"
       end
@@ -4084,7 +4164,10 @@ module Krikri
       validate_collections_keyword(yaml.as_h, source_file, source_map, index.to_s)
       validate_tags_keyword(yaml.as_h, source_file, source_map, index.to_s)
       validate_name_keyword(yaml.as_h, source_file, source_map, index.to_s)
+    end
 
+    # Builds the Play object and returns {play, explicit_name} (issue #3282).
+    private def self.build_play(yaml : YAML::Any, source_file : String?, source_map : YamlSourceMap?, index : Int32) : {Play, String?}
       # `name:` present but empty (nil) must behave like a MISSING name,
       # not raise - YAML::Any#[]? returns a value for a null-valued key,
       # so the plain as_s here raised "Cast from Nil to String failed"
@@ -4123,7 +4206,10 @@ module Krikri
         play.source_line = pos[0]
         play.source_col = pos[1]
       end
+      {play, explicit_name}
+    end
 
+    private def self.apply_play_connection_settings(play : Play, yaml : YAML::Any, index : Int32, source_file : String?, source_map : YamlSourceMap?, default_become : Bool, default_become_user : String?) : Nil
       # -b/--become and --become-user are Ansible's base defaults for the
       # become-family keywords (base.py: FieldAttribute(default=
       # cliargs_deferred_get('become'))), so a play, block or task that
@@ -4214,6 +4300,9 @@ module Krikri
           play.vars_prompt << parsed if parsed.has_key?("name")
         end
       end
+    end
+
+    private def self.apply_play_strategy_settings(play : Play, yaml : YAML::Any, index : Int32, source_file : String?, source_map : YamlSourceMap?, playbook_dir : String) : Nil
       # An unset `strategy:` falls back to ANSIBLE_STRATEGY, ansible-core's
       # DEFAULT_STRATEGY setting; the play keyword always wins over it
       # (verified against ansible-core 2.21.6: `strategy: linear` still
@@ -4276,7 +4365,9 @@ module Krikri
       if mfp = yaml["max_fail_percentage"]?
         play.max_fail_percentage = PlayKeywords.percent_value(mfp)
       end
+    end
 
+    private def self.apply_play_collections_and_vars(play : Play, yaml : YAML::Any, index : Int32, source_file : String?, source_map : YamlSourceMap?, playbook_dir : String, default_collection : CollectionDefaultScope?) : Nil
       # collections: string/list resolved through by this play's bare names.
       # default_collection is prepended to every play (issue #2816); a no-list play
       # loaded before any collection import picks up the load's final one at run time.
@@ -4370,20 +4461,9 @@ module Krikri
         play.tags = flatten_tag_list(tags_yaml)
         warn_reserved_tagnames(tags_yaml, source_file, source_map, "#{index}/tags")
       end
+    end
 
-      # Execution order pre_tasks, roles:, tasks:, post_tasks: (pre_tasks was
-      # entirely unparsed - geerlingguy molecule converge shape). Handler flush
-      # timing across sections is not modeled separately; sequencing is exact.
-      pre_tasks = [] of Task
-      # What a static import_tasks: inside this play may template its file
-      # path against: real's VariableManager.get_vars(play=play,
-      # task=task) at load time - play vars/vars_files and extra-vars.
-      # Built before the first section so pre_tasks: gets it too.
-      pre_parse_vars = parse_time_vars(play, playbook_dir)
-      if pre_tasks_yaml = yaml["pre_tasks"]?.try(&.as_a?)
-        pre_tasks = parse_tasks(pre_tasks_yaml, play, "pre_task in play '#{name}'", ParseContext.new(play: play, file_dir: playbook_dir, known_vars: pre_parse_vars, playbook_dir: playbook_dir, source_file: source_file, source_map: source_map, source_prefix: "#{index}/pre_tasks"))
-      end
-
+    private def self.load_play_roles(play : Play, yaml : YAML::Any, index : Int32, playbook_dir : String, source_file : String?, source_map : YamlSourceMap?) : {Array(Task), Array(Task)}
       # Parse roles: - their tasks/handlers run BEFORE the play's own
       # tasks:/handlers:, after any pre_tasks: (matching Ansible).
       role_tasks = [] of Task
@@ -4411,29 +4491,10 @@ module Krikri
           raise ex
         end
       end
+      {role_tasks, role_handlers}
+    end
 
-      # Parse tasks. Rebuild the load-time var view now that the roles:
-      # section has contributed its defaults/exports - real's Play.load_data
-      # loads roles before tasks, so their defaults are already in
-      # get_vars for these imports.
-      parse_vars = parse_time_vars(play, playbook_dir)
-      own_tasks = [] of Task
-      if tasks_yaml = yaml["tasks"]?.try(&.as_a?)
-        own_tasks = parse_tasks(tasks_yaml, play, "task in play '#{name}'", ParseContext.new(play: play, file_dir: playbook_dir, known_vars: parse_vars, playbook_dir: playbook_dir, source_file: source_file, source_map: source_map, source_prefix: "#{index}/tasks"))
-      end
-
-      post_tasks = [] of Task
-      post_parse_vars = parse_time_vars(play, playbook_dir)
-      if post_tasks_yaml = yaml["post_tasks"]?.try(&.as_a?)
-        post_tasks = parse_tasks(post_tasks_yaml, play, "post_task in play '#{name}'", ParseContext.new(play: play, file_dir: playbook_dir, known_vars: post_parse_vars, playbook_dir: playbook_dir, source_file: source_file, source_map: source_map, source_prefix: "#{index}/post_tasks"))
-      end
-
-      validation_task = build_play_validate_argspec_task(play, yaml["validate_argspec"]?, explicit_name, source_file, source_map, index, playbook_dir)
-      play.tasks = pre_tasks + role_tasks + own_tasks + post_tasks
-      play.tasks.unshift(validation_task) if validation_task
-      apply_module_defaults(play.tasks, play.module_defaults)
-      apply_module_defaults(play.handlers, play.module_defaults)
-
+    private def self.apply_play_run_once_keyword(play : Play, yaml : YAML::Any, index : Int32, source_file : String?, source_map : YamlSourceMap?) : Nil
       # A play-level run_once: is a field attribute inherited by every task
       # that does not write its own, and ansible post-validates it with
       # boolean() when that task runs: an unconvertible value fails the
@@ -4454,17 +4515,9 @@ module Krikri
             play_keyword_origin(source_file, source_map, index, "run_once"))
         end
       end
+    end
 
-      own_handlers = [] of Task
-      if handlers_yaml = yaml["handlers"]?.try(&.as_a?)
-        own_handlers = parse_tasks(handlers_yaml, play, "handler", ParseContext.new(play: play, file_dir: playbook_dir, known_vars: parse_time_vars(play, playbook_dir), playbook_dir: playbook_dir, source_file: source_file, source_map: source_map, source_prefix: "#{index}/handlers", handler: true))
-      end
-      # The play's own handlers: section is one handler block of its own,
-      # loaded after every role's blocks - see Task#handler_block_id.
-      play_handlers_block_id = (role_handlers.max_of?(&.handler_block_id) || 0) + 1
-      own_handlers.each { |handler| handler.handler_block_id = play_handlers_block_id }
-      play.handlers = role_handlers + own_handlers
-
+    private def self.apply_play_task_inheritance(play : Play, yaml : YAML::Any, index : Int32, source_file : String?, source_map : YamlSourceMap?) : Nil
       # A play-level any_errors_fatal: is inherited by every task AND
       # handler that does not write its own, and ansible post-validates it
       # with boolean() when each one runs: an unconvertible value fails
@@ -4494,14 +4547,11 @@ module Krikri
         apply_play_ignore_errors(play.tasks, parse_ignore_errors(play_ignore), template_expression(play_ignore))
         apply_play_ignore_errors(play.handlers, parse_ignore_errors(play_ignore), template_expression(play_ignore))
       end
+    end
 
-      # Every STATIC import_role: this play parsed (pre_tasks:, tasks:,
-      # post_tasks:, a role's own files and their nested imports) joins
-      # the play-wide defaults layer now, i.e. after the roles: entries
-      # already published theirs - see Play#pending_static_role_scope.
-      RoleLoader.flush_static_role_scope(play)
-
-      play
+    # Builds the ParseContext for one of a play's task sections (issue #3282).
+    private def self.play_tasks_context(play : Play, playbook_dir : String, known_vars : Hash(String, JSON::Any)?, source_file : String?, source_map : YamlSourceMap?, source_prefix : String, handler : Bool = false) : ParseContext
+      ParseContext.new(play: play, file_dir: playbook_dir, known_vars: known_vars, playbook_dir: playbook_dir, source_file: source_file, source_map: source_map, source_prefix: source_prefix, handler: handler)
     end
 
     # The block/rescue/always child lists every play-level apply walker
@@ -4776,6 +4826,22 @@ module Krikri
       import_value = directive(hash, "import_tasks")
       return nil unless import_value
 
+      validate_import_tasks_statement(hash, handler, source_file, source_map, source_prefix, source_index)
+      resolved_path, child_known_vars, import_line_vars = resolve_import_tasks_path(
+        hash, import_value, known_vars, role_path, playbook_dir, file_dir, handler,
+        source_file, source_map, source_prefix, source_index)
+      imported_document = read_imported_tasks_document(resolved_path)
+      return [] of Task unless imported_document
+      imported_task_list, imported_source_map = imported_document
+      imported_tasks = [] of Task
+      with_import_tasks_ambient(play, hash, source_file, source_map, source_prefix, source_index) do
+        imported_tasks = parse_tasks(imported_task_list, play, "task in imported #{resolved_path}", ctx.in_file(File.dirname(resolved_path), child_known_vars, File.expand_path(resolved_path), imported_source_map))
+      end
+      propagate_import_tasks_keywords(imported_tasks, hash, import_line_vars, source_file, source_map, source_prefix, source_index)
+      imported_tasks
+    end
+
+    private def self.validate_import_tasks_statement(hash : Hash(YAML::Any, YAML::Any), handler : Bool, source_file : String?, source_map : YamlSourceMap?, source_prefix : String, source_index : Int32) : Nil
       # import_tasks: loads a TaskInclude (HandlerTaskInclude in a handler),
       # so Base._validate_attributes refuses `listen:` here before the file
       # is resolved - Origin at the key, with the suppression hint
@@ -4844,7 +4910,9 @@ module Krikri
       # import-loop refusal (live-verified vs 2.21.6).
       validate_loop_with_type(hash, handler ? "HandlerTaskInclude" : "TaskInclude",
         source_file, source_map, task_source_prefix(source_prefix, source_index))
+    end
 
+    private def self.resolve_import_tasks_path(hash : Hash(YAML::Any, YAML::Any), import_value : YAML::Any, known_vars : Hash(String, JSON::Any)?, role_path : String?, playbook_dir : String?, file_dir : String, handler : Bool, source_file : String?, source_map : YamlSourceMap?, source_prefix : String, source_index : Int32) : {String, Hash(String, JSON::Any), Hash(String, JSON::Any)}
       # Ansible's TaskInclude.check_options runs at PLAYBOOK-LOAD
       # time for import_tasks: (live-verified vs 2.19.11: a bad option, a
       # missing file, or apply: on the import aborts the whole run with
@@ -4951,7 +5019,10 @@ module Krikri
       # Matches Ansible's ordering: the notice prints (at -vv) before any
       # nested imports inside the file itself are loaded.
       record_static_import(resolved_path)
+      {resolved_path, child_known_vars, import_line_vars}
+    end
 
+    private def self.read_imported_tasks_document(resolved_path : String) : {Array(YAML::Any), YamlSourceMap}?
       imported_content = begin
         Vault.maybe_decrypt(File.read(resolved_path))
       rescue ex : IO::Error
@@ -4982,7 +5053,7 @@ module Krikri
       # Only truthy non-lists are refused below.
       if tasks_document_falsy?(imported_yaml)
         warn_empty_import(resolved_path)
-        return [] of Task
+        return nil
       end
       imported_task_list = imported_yaml.as_a?
       unless imported_task_list
@@ -4996,7 +5067,10 @@ module Krikri
       if first_malformed_imported_list(imported_yaml)
         raise MalformedImportedTasksError.new(malformed_imported_tasks_render(resolved_path, imported_yaml, imported_source_map))
       end
+      {imported_task_list, imported_source_map}
+    end
 
+    private def self.with_import_tasks_ambient(play : Play, hash : Hash(YAML::Any, YAML::Any), source_file : String?, source_map : YamlSourceMap?, source_prefix : String, source_index : Int32, &) : Nil
       # become:/become_user: on the import_tasks: line apply to every inlined task:
       # temporarily ambient via play save/set/restore (as parse_block_task), so a
       # child's own become: still wins and the import line only fills the gap.
@@ -5034,7 +5108,7 @@ module Krikri
       # leak this import's escalation into every task parsed AFTER it
       # (same reasoning as parse_block_task's own ensure-restore).
       begin
-        imported_tasks = parse_tasks(imported_task_list, play, "task in imported #{resolved_path}", ctx.in_file(File.dirname(resolved_path), child_known_vars, File.expand_path(resolved_path), imported_source_map))
+        yield
       ensure
         play.become = saved_become
         play.become_expr = saved_become_expr
@@ -5046,7 +5120,9 @@ module Krikri
         play.inherited_keyword_origins = saved_keyword_origins
         play.no_log_scope = saved_no_log_scope
       end
+    end
 
+    private def self.propagate_import_tasks_keywords(imported_tasks : Array(Task), hash : Hash(YAML::Any, YAML::Any), import_line_vars : Hash(String, JSON::Any), source_file : String?, source_map : YamlSourceMap?, source_prefix : String, source_index : Int32) : Nil
       import_when = hash["when"]?.try { |v| optional_condition_to_string(v) }
       import_when_list = hash["when"]?.try { |v| condition_to_list(v) }
       import_non_string_clauses = hash["when"]?.try { |v| non_string_condition_clauses(v) }
@@ -5212,8 +5288,6 @@ module Krikri
           propagate_delegate_to_descendants(task.always_tasks || [] of Task, import_delegate)
         end
       end
-
-      imported_tasks
     end
 
     # try_parse_import_tasks's helper (#333): stamps import clause positions onto
@@ -5830,9 +5904,7 @@ module Krikri
       # tasks:/include_role: reach their own TaskInclude/IncludeRole
       # attribute validation in their own parse paths.
       if task_hash["static"]? && module_name
-        static_message = "'static' is not a valid attribute for a Task\n" \
-                         "This error can be suppressed as a warning using the " \
-                         "\"invalid_task_attribute_failed\" configuration"
+        static_message = invalid_attribute_message("static", "Task")
         # The source map records the static: entry's VALUE position;
         # Ansible's Origin points at the KEY itself (live-verified:
         # `      static: no` → column 7, the 's'), so walk back to the
@@ -6301,7 +6373,7 @@ module Krikri
           if !action_directive_present && module_name.nil? && legacy_conflict_key.nil? &&
              (class_name = unexpected_meta_param_type(value))
             raise MetaActionTypeError.new(origin_error_render(
-              "unexpected parameter type in action: <class '#{class_name}'>",
+              unexpected_parameter_message(class_name),
               source_file, source_map, keyword_prefix))
           end
           legacy_key_first = module_name.nil?
@@ -6345,7 +6417,7 @@ module Krikri
           # BEFORE any later key's conflict can fire.
           if class_name = unexpected_meta_param_type(value)
             raise MetaActionTypeError.new(origin_error_render(
-              "unexpected parameter type in action: <class '#{class_name}'>",
+              unexpected_parameter_message(class_name),
               source_file, source_map, keyword_prefix))
           end
         end
@@ -6946,16 +7018,8 @@ module Krikri
       task.poll_seconds = task.poll_raw.try(&.to_i?)
     end
 
-    # import_tasks:/include_tasks:/include_role:/include_vars:/meta: are
-    # Ansible *modules*, so a playbook may spell them either bare or
-    # fully qualified (`ansible.builtin.import_tasks:`). Collection-style
-    # FQCN is the modern convention and some widely-used roles - notably
-    # dev-sec's os_hardening - use it exclusively, so matching only the
-    # bare key silently skipped every one of their imports.
-    #
-    # block:/rescue:/always: are deliberately absent: those are playbook
-    # *keywords*, not modules, and Ansible does not accept an
-    # `ansible.builtin.` prefix on them either.
+    # Propagates a block's ignore_errors: through block:/rescue:/always:
+    # children recursively; a child's own explicit ignore_errors: wins.
     private def self.inherit_ignore_errors(block : Task) : Nil
       [block.block_tasks, block.rescue_tasks, block.always_tasks].each do |children|
         children.try &.each do |child|
@@ -7003,6 +7067,12 @@ module Krikri
       raise InvalidTaskAttributeError.new(message, origin_error_render(message, source_file, source_map, prefix))
     end
 
+    # import_tasks:/include_tasks:/include_role:/include_vars:/meta: are
+    # Ansible *modules*, so a playbook may spell them either bare or
+    # fully qualified (`ansible.builtin.import_tasks:`, `ansible.legacy.*`).
+    # block:/rescue:/always: are deliberately absent: those are playbook
+    # *keywords*, not modules, and Ansible does not accept an
+    # `ansible.builtin.` prefix on them either.
     private def self.directive(task_hash : Hash(YAML::Any, YAML::Any), name : String) : YAML::Any?
       task_hash[name]? || task_hash["ansible.builtin.#{name}"]? || task_hash["ansible.legacy.#{name}"]?
     end
@@ -8278,103 +8348,9 @@ module Krikri
       task = Task.new(name, Task::INCLUDE_VARS_MODULE)
 
       if hash = value.as_h?
-        # include_vars validates its args at RUN time (unknown key first, then
-        # file/dir mixing), as failed tasks - not parse-time hard-stops as before.
-        invalid_arg = nil
-        dirs = 0
-        files = 0
-        # Ansible 2.19's chain templar rebuilds the task-args mapping with a
-        # SORTED keys() iteration (_internal/_templating/_chain_templar.py's
-        # LayeredTemplarMapping.keys), so the action's first-invalid-key
-        # report comes out in alphabetical key order, not YAML order - e.g.
-        # `files_macthing:` after `free-form:` still reports files_macthing
-        # because "files_macthing" < "free-form".
-        hash.keys.map(&.to_s).sort!.each do |k|
-          if INCLUDE_VARS_DIR_ARGS.includes?(k)
-            dirs += 1
-          elsif INCLUDE_VARS_FILE_ARGS.includes?(k)
-            files += 1
-          elsif INCLUDE_VARS_ALL_ARGS.includes?(k)
-            # pass
-          else
-            invalid_arg = k
-            break
-          end
-        end
-        task.include_vars_kw.invalid_arg = invalid_arg
-        task.include_vars_kw.mixed = invalid_arg.nil? && dirs > 0 && files > 0
-
-        dir = hash["dir"]?
-        if dir
-          # A dir: value is not automatically a path in real: a FALSY one
-          # (0, 0.0, false, "", [], {}, a bare `dir:`) is discarded by
-          # `if not self.source_dir and not self.source_file` and leaves
-          # the plain null-file failure, and a TRUTHY non-string one
-          # crashes os.path.join with its Python type name (see
-          # include_vars_path_kind). The dir:-only sibling options are
-          # only read when a real dir: is in play, exactly like Ansible's
-          # _set_dir_defaults.
-          dir_str, task.include_vars_kw.dir_type_error = include_vars_path_kind(dir)
-          if dir_str
-            task.include_vars_kw.dir = dir_str
-            task.include_vars_kw.origin_key = "dir"
-            task.include_vars_kw.depth = hash["depth"]?.try { |depth_val| safe_yaml_to_string(depth_val) }
-            task.include_vars_kw.files_matching = hash["files_matching"]?.try { |pattern| safe_yaml_to_string(pattern) }
-            task.include_vars_kw.ignore_files = hash["ignore_files"]?.try do |list|
-              if (entries = list.as_a?)
-                entries.map { |entry| safe_yaml_to_string(entry) }
-              else
-                task.include_vars_kw.ignore_files_string_deprecated = true
-                [safe_yaml_to_string(list)]
-              end
-            end
-            task.include_vars_kw.ignore_unknown_extensions = parse_become_value(hash["ignore_unknown_extensions"]?) || false
-            task.include_vars_kw.extensions = hash["extensions"]?.try do |list|
-              if (entries = list.as_a?)
-                entries.map { |entry| safe_yaml_to_string(entry) }
-              else
-                task.include_vars_kw.extensions_type_error = true
-                [safe_yaml_to_string(list)]
-              end
-            end
-          end
-        elsif file = hash["file"]?
-          # Same three-way split for file: (see above), with the crash
-          # landing in the dataloader's source.split('/') instead of
-          # os.path.join. A bare YAML `file:` with no value lands here
-          # too, and is simply discarded.
-          file_str, task.include_vars_kw.file_type_error = include_vars_path_kind(file)
-          task.include_vars_kw.file = file_str
-          task.include_vars_kw.origin_key = "file"
-        end
-        task.include_vars_kw.name = hash["name"]?.try do |name_val|
-          # The `name:` value becomes the FACTS KEY verbatim (real
-          # include_vars.py's `scope[self.return_results_as_name] =
-          # results`), so a non-string YAML literal keeps its native type
-          # across the string property the same way task params do
-          # (NON_STRING_PARAM_PREFIX) - the executor stringifies truthy
-          # scalars for the JSON dump and crashes on the unhashable
-          # containers exactly like Ansible's dict-key assignment, and a
-          # falsy value (0/false/""/null/[]/{}) skips the wrap entirely.
-          name_val.as_s? || (Krikri::NON_STRING_PARAM_PREFIX + name_val.to_json)
-        end
-        task.include_vars_kw.hash_behaviour = hash["hash_behaviour"]?.try { |behaviour| safe_yaml_to_string(behaviour) }
+        apply_include_vars_mapping_args(task, hash)
       else
-        # The free-form form (`include_vars: foo.yml`) is Ansible's
-        # _raw_params. A non-string, non-mapping value never becomes one:
-        # mod_args refuses it before the action plugin is ever reached -
-        # "unexpected parameter type in action: <class '...'>", the same
-        # whole-playbook abort (rc=4, no play banner) import_tasks:/
-        # include_tasks:/include_role: already raise.
-        if !value.as_s? && !value.raw.nil?
-          type_name = unexpected_meta_param_type(value) ||
-                      "#{DATATAG_PREFIX}_AnsibleTaggedDict"
-          raise_include_directive_error(
-            unexpected_parameter_message(type_name),
-            true, source_file, source_map, source_prefix, source_index)
-        end
-        task.include_vars_kw.file = value.as_s?
-        task.include_vars_kw.origin_key = "include_vars"
+        apply_include_vars_free_form(task, value, source_file, source_map, source_prefix, source_index)
       end
 
       parse_common_task_attributes(task, task_hash, play, handler ? "Handler" : "Task", source_file, source_map, source_prefix, source_index)
@@ -8404,64 +8380,7 @@ module Krikri
       if tags_yaml = task_hash["tags"]?
         task.tags = flatten_tag_list(tags_yaml)
       end
-
-      # with_first_found: is the loop form this module is almost always
-      # paired with - "load whichever of these files exists".
-      if with_first_found = task_hash["with_first_found"]?
-        task.loop_kw.first_found = parse_first_found(with_first_found)
-        task.loop_kw.first_found_skip = first_found_skip?(with_first_found)
-        task.loop_kw.first_found_string_form = first_found_string_form?(with_first_found)
-        task.loop_kw.first_found_paths = parse_first_found_paths(with_first_found)
-      elsif with_fileglob = task_hash["with_fileglob"]?
-        # `with_fileglob:` (geerlingguy.php_versions' own "Include OS-
-        # specific variables." - `include_vars: "{{ item }}" with_
-        # fileglob: ["{{ role_path }}/vars/{{ ansible_facts.os_family
-        # }}.yml", ...]`) was never recognized here at all - unlike the
-        # generic task parser (which sets task.loop_fileglob for every
-        # OTHER module), this dedicated include_vars: parser only ever
-        # checked with_first_found:/loop:. `item` stayed completely
-        # unbound, so `include_vars: "{{ item }}"` rendered to the
-        # literal text "undefined" - failing with "include_vars: file
-        # not found: undefined" instead of globbing the vars/ directory
-        # the way Ansible does. Found benchmarking round168's
-        # geerlingguy.php_versions on Ubuntu 22.04.
-        task.loop_kw.fileglob = with_fileglob.as_a?.try(&.map(&.as_s)) || [with_fileglob.as_s]
-      elsif loop_yaml = task_hash["loop"]?.try(&.as_a?)
-        task.loop_kw.items = loop_yaml.map { |item| JSON.parse(item.to_json) }
-        # The keyword a literal item list was written under is what
-        # attributes a top-level fact read inside an item: the item render
-        # is part of loop-SOURCE resolution, and real pins the block at the
-        # element that named the fact (issue #2075, PowerDNS.pdns' looped
-        # include_vars: printed none where real prints one).
-        task.loop_kw.literal_kind = "loop"
-      elsif template_loop = find_loop_template(task_hash)
-        # A TEMPLATED loop: (`loop: "{{ query(...) }}"`) isn't a literal
-        # YAML list, so resolve it via find_loop_template like every other
-        # task-parsing path (round 165).
-        task.loop_kw.template_kind = template_loop[0]
-        task.loop_kw.template = template_loop[1]
-        task.loop_kw.template_array_wrapped = template_loop[2]
-      elsif with_items = task_hash["with_items"]?.try(&.as_a?)
-        # A literal with_items: array must parse here too (include once per item,
-        # issue #264), placed after find_loop_template so the one-element
-        # whole-template array form is still recognized as a template source.
-        task.loop_kw.items = with_items.map { |item| JSON.parse(item.to_json) }
-        task.loop_kw.items = task.loop_kw.items
-        task.loop_kw.items_needs_flatten = true
-        task.loop_kw.literal_kind = "with_items"
-      elsif with_list = task_hash["with_list"]?
-        # with_list: IS loop: under its legacy name - see parse_with_list_items.
-        task.loop_kw.items = parse_with_list_items(with_list)
-      elsif with_items_scalar = scalar_with_items_value(task_hash)
-        # A BARE scalar with_items:/with_list: source (no {{ }}) is ONE
-        # literal item - real wraps non-lists (`with_items: strongswan` ->
-        # item=strongswan; probed vs 2.19.11, round 5410000).
-        task.loop_kw.items = [with_items_scalar]
-      elsif generic_lookup = find_generic_lookup_loop(task_hash)
-        task.loop_kw.lookup_plugin = generic_lookup[0]
-        task.loop_kw.lookup_terms = generic_lookup[1]
-        task.loop_kw.lookup_scalar = generic_lookup[2]
-      end
+      apply_include_vars_loop_source(task, task_hash)
 
       # loop_control.loop_var - exposes the loop item under a custom
       # name (Ansible default "item"); parsed here like every other
@@ -8469,6 +8388,168 @@ module Krikri
       parse_loop_control(task, task_hash, source_file, source_map, source_prefix, source_index)
 
       task
+    end
+
+    private def self.apply_include_vars_mapping_args(task : Task, hash : Hash(YAML::Any, YAML::Any)) : Nil
+      # include_vars validates its args at RUN time (unknown key first, then
+      # file/dir mixing), as failed tasks - not parse-time hard-stops as before.
+      invalid_arg = nil
+      dirs = 0
+      files = 0
+      # Ansible 2.19's chain templar rebuilds the task-args mapping with a
+      # SORTED keys() iteration (_internal/_templating/_chain_templar.py's
+      # LayeredTemplarMapping.keys), so the action's first-invalid-key
+      # report comes out in alphabetical key order, not YAML order - e.g.
+      # `files_macthing:` after `free-form:` still reports files_macthing
+      # because "files_macthing" < "free-form".
+      hash.keys.map(&.to_s).sort!.each do |k|
+        if INCLUDE_VARS_DIR_ARGS.includes?(k)
+          dirs += 1
+        elsif INCLUDE_VARS_FILE_ARGS.includes?(k)
+          files += 1
+        elsif INCLUDE_VARS_ALL_ARGS.includes?(k)
+          # pass
+        else
+          invalid_arg = k
+          break
+        end
+      end
+      task.include_vars_kw.invalid_arg = invalid_arg
+      task.include_vars_kw.mixed = invalid_arg.nil? && dirs > 0 && files > 0
+
+      dir = hash["dir"]?
+      if dir
+        # A dir: value is not automatically a path in real: a FALSY one
+        # (0, 0.0, false, "", [], {}, a bare `dir:`) is discarded by
+        # `if not self.source_dir and not self.source_file` and leaves
+        # the plain null-file failure, and a TRUTHY non-string one
+        # crashes os.path.join with its Python type name (see
+        # include_vars_path_kind). The dir:-only sibling options are
+        # only read when a real dir: is in play, exactly like Ansible's
+        # _set_dir_defaults.
+        dir_str, task.include_vars_kw.dir_type_error = include_vars_path_kind(dir)
+        if dir_str
+          task.include_vars_kw.dir = dir_str
+          task.include_vars_kw.origin_key = "dir"
+          task.include_vars_kw.depth = hash["depth"]?.try { |depth_val| safe_yaml_to_string(depth_val) }
+          task.include_vars_kw.files_matching = hash["files_matching"]?.try { |pattern| safe_yaml_to_string(pattern) }
+          task.include_vars_kw.ignore_files = hash["ignore_files"]?.try do |list|
+            if (entries = list.as_a?)
+              entries.map { |entry| safe_yaml_to_string(entry) }
+            else
+              task.include_vars_kw.ignore_files_string_deprecated = true
+              [safe_yaml_to_string(list)]
+            end
+          end
+          task.include_vars_kw.ignore_unknown_extensions = parse_become_value(hash["ignore_unknown_extensions"]?) || false
+          task.include_vars_kw.extensions = hash["extensions"]?.try do |list|
+            if (entries = list.as_a?)
+              entries.map { |entry| safe_yaml_to_string(entry) }
+            else
+              task.include_vars_kw.extensions_type_error = true
+              [safe_yaml_to_string(list)]
+            end
+          end
+        end
+      elsif file = hash["file"]?
+        # Same three-way split for file: (see above), with the crash
+        # landing in the dataloader's source.split('/') instead of
+        # os.path.join. A bare YAML `file:` with no value lands here
+        # too, and is simply discarded.
+        file_str, task.include_vars_kw.file_type_error = include_vars_path_kind(file)
+        task.include_vars_kw.file = file_str
+        task.include_vars_kw.origin_key = "file"
+      end
+      task.include_vars_kw.name = hash["name"]?.try do |name_val|
+        # The `name:` value becomes the FACTS KEY verbatim (real
+        # include_vars.py's `scope[self.return_results_as_name] =
+        # results`), so a non-string YAML literal keeps its native type
+        # across the string property the same way task params do
+        # (NON_STRING_PARAM_PREFIX) - the executor stringifies truthy
+        # scalars for the JSON dump and crashes on the unhashable
+        # containers exactly like Ansible's dict-key assignment, and a
+        # falsy value (0/false/""/null/[]/{}) skips the wrap entirely.
+        name_val.as_s? || (Krikri::NON_STRING_PARAM_PREFIX + name_val.to_json)
+      end
+      task.include_vars_kw.hash_behaviour = hash["hash_behaviour"]?.try { |behaviour| safe_yaml_to_string(behaviour) }
+    end
+
+    private def self.apply_include_vars_free_form(task : Task, value : YAML::Any, source_file : String?, source_map : YamlSourceMap?, source_prefix : String, source_index : Int32) : Nil
+      # The free-form form (`include_vars: foo.yml`) is Ansible's
+      # _raw_params. A non-string, non-mapping value never becomes one:
+      # mod_args refuses it before the action plugin is ever reached -
+      # "unexpected parameter type in action: <class '...'>", the same
+      # whole-playbook abort (rc=4, no play banner) import_tasks:/
+      # include_tasks:/include_role: already raise.
+      if !value.as_s? && !value.raw.nil?
+        type_name = unexpected_meta_param_type(value) ||
+                    "#{DATATAG_PREFIX}_AnsibleTaggedDict"
+        raise_include_directive_error(
+          unexpected_parameter_message(type_name),
+          true, source_file, source_map, source_prefix, source_index)
+      end
+      task.include_vars_kw.file = value.as_s?
+      task.include_vars_kw.origin_key = "include_vars"
+    end
+
+    private def self.apply_include_vars_loop_source(task : Task, task_hash : Hash(YAML::Any, YAML::Any)) : Nil
+      # with_first_found: is the loop form this module is almost always
+      # paired with - "load whichever of these files exists".
+      if with_first_found = task_hash["with_first_found"]?
+      task.loop_kw.first_found = parse_first_found(with_first_found)
+      task.loop_kw.first_found_skip = first_found_skip?(with_first_found)
+      task.loop_kw.first_found_string_form = first_found_string_form?(with_first_found)
+      task.loop_kw.first_found_paths = parse_first_found_paths(with_first_found)
+      elsif with_fileglob = task_hash["with_fileglob"]?
+      # `with_fileglob:` (geerlingguy.php_versions' own "Include OS-
+      # specific variables." - `include_vars: "{{ item }}" with_
+      # fileglob: ["{{ role_path }}/vars/{{ ansible_facts.os_family
+      # }}.yml", ...]`) was never recognized here at all - unlike the
+      # generic task parser (which sets task.loop_fileglob for every
+      # OTHER module), this dedicated include_vars: parser only ever
+      # checked with_first_found:/loop:. `item` stayed completely
+      # unbound, so `include_vars: "{{ item }}"` rendered to the
+      # literal text "undefined" - failing with "include_vars: file
+      # not found: undefined" instead of globbing the vars/ directory
+      # the way Ansible does. Found benchmarking round168's
+      # geerlingguy.php_versions on Ubuntu 22.04.
+      task.loop_kw.fileglob = with_fileglob.as_a?.try(&.map(&.as_s)) || [with_fileglob.as_s]
+      elsif loop_yaml = task_hash["loop"]?.try(&.as_a?)
+      task.loop_kw.items = loop_yaml.map { |item| JSON.parse(item.to_json) }
+      # The keyword a literal item list was written under is what
+      # attributes a top-level fact read inside an item: the item render
+      # is part of loop-SOURCE resolution, and real pins the block at the
+      # element that named the fact (issue #2075, PowerDNS.pdns' looped
+      # include_vars: printed none where real prints one).
+      task.loop_kw.literal_kind = "loop"
+      elsif template_loop = find_loop_template(task_hash)
+      # A TEMPLATED loop: (`loop: "{{ query(...) }}"`) isn't a literal
+      # YAML list, so resolve it via find_loop_template like every other
+      # task-parsing path (round 165).
+      task.loop_kw.template_kind = template_loop[0]
+      task.loop_kw.template = template_loop[1]
+      task.loop_kw.template_array_wrapped = template_loop[2]
+      elsif with_items = task_hash["with_items"]?.try(&.as_a?)
+      # A literal with_items: array must parse here too (include once per item,
+      # issue #264), placed after find_loop_template so the one-element
+      # whole-template array form is still recognized as a template source.
+      task.loop_kw.items = with_items.map { |item| JSON.parse(item.to_json) }
+      task.loop_kw.items = task.loop_kw.items
+      task.loop_kw.items_needs_flatten = true
+      task.loop_kw.literal_kind = "with_items"
+      elsif with_list = task_hash["with_list"]?
+      # with_list: IS loop: under its legacy name - see parse_with_list_items.
+      task.loop_kw.items = parse_with_list_items(with_list)
+      elsif with_items_scalar = scalar_with_items_value(task_hash)
+      # A BARE scalar with_items:/with_list: source (no {{ }}) is ONE
+      # literal item - real wraps non-lists (`with_items: strongswan` ->
+      # item=strongswan; probed vs 2.19.11, round 5410000).
+      task.loop_kw.items = [with_items_scalar]
+      elsif generic_lookup = find_generic_lookup_loop(task_hash)
+      task.loop_kw.lookup_plugin = generic_lookup[0]
+      task.loop_kw.lookup_terms = generic_lookup[1]
+      task.loop_kw.lookup_scalar = generic_lookup[2]
+      end
     end
 
     # meta: pseudo-module ("_meta") acting on executor state, not a plugin.
@@ -9949,7 +10030,77 @@ module Krikri
       if block_tags_yaml = task_hash["tags"]?
         warn_reserved_tagnames(block_tags_yaml, source_file, source_map, "#{task_source_prefix(source_prefix, source_index)}/tags")
       end
+      with_block_ambient(play, task_hash, source_file, source_map, source_prefix, source_index) do
+        block_prefix = "#{task_source_prefix(source_prefix, source_index)}/block"
+        # known_vars thread into blocks (a static import inside a block templates
+        # its path with them - andock-ci.build), plus the block's own vars: over the
+        # ambient context, under the statement's vars:/extra-vars.
+        block_known_vars = known_vars ? known_vars.dup : Hash(String, JSON::Any).new
+        yaml_vars_hash(task_hash["vars"]?).each { |key, value| block_known_vars[key] = value }
+        task.block_tasks = parse_tasks(block_yaml, play, "task in block '#{name}'", ctx.with(known_vars: block_known_vars, source_prefix: block_prefix))
 
+        if rescue_yaml = task_hash["rescue"]?.try(&.as_a?)
+          task.rescue_tasks = parse_tasks(rescue_yaml, play, "task in rescue of block '#{name}'", ctx.with(known_vars: block_known_vars, source_prefix: "#{task_source_prefix(source_prefix, source_index)}/rescue"))
+        end
+
+        if always_yaml = task_hash["always"]?.try(&.as_a?)
+          task.always_tasks = parse_tasks(always_yaml, play, "task in always of block '#{name}'", ctx.with(known_vars: block_known_vars, source_prefix: "#{task_source_prefix(source_prefix, source_index)}/always"))
+        end
+      end
+
+      propagate_block_when_origins(task, task_hash, source_file, source_map, source_prefix, source_index)
+      stamp_block_name(task, name, task_hash, source_file, source_map, source_prefix, source_index)
+      propagate_block_delegate_to(task, task_hash)
+
+      # Block-level settings gate/apply to the block as a whole; each
+      # nested task still evaluates its own when:/tags:/etc in addition.
+      parse_common_task_attributes(task, task_hash, play, "Block", source_file, source_map, source_prefix, source_index)
+      # A block's own `module_defaults:` - ansible-core's Block inherits
+      # Base's module_defaults FieldAttribute, so block scope sits between
+      # play and task (live-verified vs 2.21.6: play defaults, the block's
+      # entry overriding for every child, then the child's own). Left on
+      # the block Task so the apply_module_defaults post-pass folds it
+      # into each descendant's effective set exactly like a task-scope one.
+      task.module_defaults = parse_module_defaults(task_hash["module_defaults"]?)
+      # A block's ignore_errors: is inherited by every task inside block:,
+      # rescue: and always: (real resolves it through the parent chain), so a
+      # failing rescue task under `ignore_errors: true` is ignored too.
+      inherit_ignore_errors(task)
+      apply_become_keywords(task, task_hash, play)
+
+      # A block's own `vars:` is inherited by every task nested inside it
+      # (Ansible scoping) - was never parsed at all here, so it
+      # silently vanished even though TaskExecutor#propagate_role_context
+      # already merges enclosing.vars into each nested task, because
+      # enclosing.vars was always empty for a block. Found via
+      # linux-system-roles/logging's `Check logging inputs` block, which
+      # computes `__logging_input_names` at block level for a nested
+      # looped task's `when:` to reference.
+      # (A block's own `vars:` - inherited by every task nested inside
+      # it, Ansible scoping; was never parsed at all here before,
+      # found via linux-system-roles/logging's `Check logging inputs`
+      # block - is parsed by parse_common_task_attributes above, shared
+      # with every other branch.)
+
+      # A block's own `notify:` fires once if any task nested inside it
+      # (block/rescue/always) changes, even when none of those nested
+      # tasks have a notify: of their own - Ansible's own
+      # block-level notify semantics. Never parsed here at all before,
+      # so TaskExecutor#execute_block/#execute_block_multi's own
+      # block-notify handling had nothing to read regardless. Found via
+      # robertdebock.swap's own "Manage swap files." block.
+      if notify_yaml = task_hash["notify"]?
+        task.notify = notify_yaml.as_s? ? [notify_yaml.as_s] : notify_yaml.as_a.map(&.as_s)
+      end
+
+      task
+    end
+
+    # Makes the block's become-family/remote_user/port/no_log/check_mode/diff/
+    # ignore_unreachable/timeout/throttle/environment keywords the ambient
+    # defaults for its children, restoring the play state around the yielded
+    # child parse (issue #3282).
+    private def self.with_block_ambient(play : Play, task_hash : Hash(YAML::Any, YAML::Any), source_file : String?, source_map : YamlSourceMap?, source_prefix : String, source_index : Int32, &) : Nil
       # Make the block's become:/become_user: the ambient default for children
       # (precedence task > block > role > play), save/restored around the child
       # parses so nested blocks inherit their immediate parent's become.
@@ -10102,28 +10253,13 @@ module Krikri
         play.environment_layer_origins = saved_environment_origins +
                                          [environment_entry_origins(task_hash["environment"]?, source_file, source_map, task_source_prefix(source_prefix, source_index))]
       end
-
       # ensure-restore, not fall-through-restore: if a child parse raises
       # (a typed bypass like RemovedActionError rethrown through
       # parse_tasks, or any parse error), the play's become must still be
       # restored - a clobbered play.become would silently leak the
       # block's escalation into every play section parsed AFTER it.
       begin
-        block_prefix = "#{task_source_prefix(source_prefix, source_index)}/block"
-        # known_vars thread into blocks (a static import inside a block templates
-        # its path with them - andock-ci.build), plus the block's own vars: over the
-        # ambient context, under the statement's vars:/extra-vars.
-        block_known_vars = known_vars ? known_vars.dup : Hash(String, JSON::Any).new
-        yaml_vars_hash(task_hash["vars"]?).each { |key, value| block_known_vars[key] = value }
-        task.block_tasks = parse_tasks(block_yaml, play, "task in block '#{name}'", ctx.with(known_vars: block_known_vars, source_prefix: block_prefix))
-
-        if rescue_yaml = task_hash["rescue"]?.try(&.as_a?)
-          task.rescue_tasks = parse_tasks(rescue_yaml, play, "task in rescue of block '#{name}'", ctx.with(known_vars: block_known_vars, source_prefix: "#{task_source_prefix(source_prefix, source_index)}/rescue"))
-        end
-
-        if always_yaml = task_hash["always"]?.try(&.as_a?)
-          task.always_tasks = parse_tasks(always_yaml, play, "task in always of block '#{name}'", ctx.with(known_vars: block_known_vars, source_prefix: "#{task_source_prefix(source_prefix, source_index)}/always"))
-        end
+        yield
       ensure
         play.become = saved_become
         play.become_expr = saved_become_expr
@@ -10152,7 +10288,9 @@ module Krikri
         play.environment_layers = saved_environment_layers
         play.environment_layer_origins = saved_environment_origins
       end
+    end
 
+    private def self.propagate_block_when_origins(task : Task, task_hash : Hash(YAML::Any, YAML::Any), source_file : String?, source_map : YamlSourceMap?, source_prefix : String, source_index : Int32) : Nil
       # Real inherits a block's own scalar `when:` into every task under
       # block:/rescue:/always: - the executor's inherit_when_condition
       # performs that run-time merge - and a child failing its inherited
@@ -10193,7 +10331,9 @@ module Krikri
           propagate_import_when_origins(task.always_tasks || [] of Task, clause_origins, nil)
         end
       end
+    end
 
+    private def self.stamp_block_name(task : Task, name : String, task_hash : Hash(YAML::Any, YAML::Any), source_file : String?, source_map : YamlSourceMap?, source_prefix : String, source_index : Int32) : Nil
       # Stamp this block's own name onto every descendant's
       # block_name_chain - AFTER the children parse, so a nested block's
       # own stamping (its children carry its name innermost) is already
@@ -10211,7 +10351,9 @@ module Krikri
       prepend_block_name_to_descendants(task.block_tasks || [] of Task, name, block_name_origin)
       prepend_block_name_to_descendants(task.rescue_tasks || [] of Task, name, block_name_origin)
       prepend_block_name_to_descendants(task.always_tasks || [] of Task, name, block_name_origin)
+    end
 
+    private def self.propagate_block_delegate_to(task : Task, task_hash : Hash(YAML::Any, YAML::Any)) : Nil
       # A block's delegate_to: is inherited by every task nested inside it
       # (block:/rescue:/always:), the child's own delegate_to: winning -
       # Ansible runs and displays them against the delegated host
@@ -10226,49 +10368,6 @@ module Krikri
         propagate_delegate_to_descendants(task.rescue_tasks || [] of Task, block_delegate)
         propagate_delegate_to_descendants(task.always_tasks || [] of Task, block_delegate)
       end
-
-      # Block-level settings gate/apply to the block as a whole; each
-      # nested task still evaluates its own when:/tags:/etc in addition.
-      parse_common_task_attributes(task, task_hash, play, "Block", source_file, source_map, source_prefix, source_index)
-      # A block's own `module_defaults:` - ansible-core's Block inherits
-      # Base's module_defaults FieldAttribute, so block scope sits between
-      # play and task (live-verified vs 2.21.6: play defaults, the block's
-      # entry overriding for every child, then the child's own). Left on
-      # the block Task so the apply_module_defaults post-pass folds it
-      # into each descendant's effective set exactly like a task-scope one.
-      task.module_defaults = parse_module_defaults(task_hash["module_defaults"]?)
-      # A block's ignore_errors: is inherited by every task inside block:,
-      # rescue: and always: (real resolves it through the parent chain), so a
-      # failing rescue task under `ignore_errors: true` is ignored too.
-      inherit_ignore_errors(task)
-      apply_become_keywords(task, task_hash, play)
-
-      # A block's own `vars:` is inherited by every task nested inside it
-      # (Ansible scoping) - was never parsed at all here, so it
-      # silently vanished even though TaskExecutor#propagate_role_context
-      # already merges enclosing.vars into each nested task, because
-      # enclosing.vars was always empty for a block. Found via
-      # linux-system-roles/logging's `Check logging inputs` block, which
-      # computes `__logging_input_names` at block level for a nested
-      # looped task's `when:` to reference.
-      # (A block's own `vars:` - inherited by every task nested inside
-      # it, Ansible scoping; was never parsed at all here before,
-      # found via linux-system-roles/logging's `Check logging inputs`
-      # block - is parsed by parse_common_task_attributes above, shared
-      # with every other branch.)
-
-      # A block's own `notify:` fires once if any task nested inside it
-      # (block/rescue/always) changes, even when none of those nested
-      # tasks have a notify: of their own - Ansible's own
-      # block-level notify semantics. Never parsed here at all before,
-      # so TaskExecutor#execute_block/#execute_block_multi's own
-      # block-notify handling had nothing to read regardless. Found via
-      # robertdebock.swap's own "Manage swap files." block.
-      if notify_yaml = task_hash["notify"]?
-        task.notify = notify_yaml.as_s? ? [notify_yaml.as_s] : notify_yaml.as_a.map(&.as_s)
-      end
-
-      task
     end
 
     # TaskInclude/HandlerTaskInclude allowlist (VALID_INCLUDE_KEYWORDS): any other
@@ -10482,9 +10581,6 @@ module Krikri
       raise InvalidIncludeAttributeError.new("loop_with", kind, render, message)
     end
 
-    # Parse an include_tasks: task - unlike import_tasks (spliced into the
-    # task list at parse time), this is resolved at EXECUTION time: the
-    # file path may be templated, when:/tags:/loop: apply to the include
     # Parses an include directive's `apply:` mapping into the include
     # statement's include_apply_* fields. The mapping's own shape (a dict,
     # valid keys, include_tasks-only) has already been validated by
@@ -10582,6 +10678,10 @@ module Krikri
       end
     end
 
+    # Parse an include_tasks: task - unlike import_tasks (spliced into the
+    # task list at parse time), this is resolved at EXECUTION time: the
+    # file path may be templated, and when:/tags:/loop: apply to the include
+    # statement itself.
     private def self.parse_include_tasks(name : String, task_hash : Hash(YAML::Any, YAML::Any), file_rel : String, play : Play, file_dir : String, include_file_native : JSON::Any? = nil, ctx : ParseContext? = nil, merged_args : Hash(String, YAML::Any)? = nil) : Task
       ctx ||= ParseContext.new(play: play, file_dir: file_dir)
       source_file = ctx.source_file
@@ -10843,7 +10943,68 @@ module Krikri
       # ImportRole inheriting the full Task FieldAttributes. This check
       # only fires for the include_role: shape.
       validate_include_keys(task_hash, "IncludeRole", "include_role", source_file, source_map, task_source_prefix(source_prefix, source_index)) unless is_static
+      role_name, bad_name_yaml, dict_name_params, dict_name_tags, dict_name_when = resolve_include_role_dict_name(role_args, action, source_file, source_map, source_prefix, source_index)
+      validate_include_role_bad_name(bad_name_yaml, role_args, action, is_static, source_file, source_map, source_prefix, source_index)
+      validate_static_include_role(role_name, role_args, action, play, file_dir, playbook_dir, source_file, source_map, source_prefix, source_index) if is_static
 
+      # Real converts include_role:'s own boolean keywords (public,
+      # allow_duplicates, rolespec_validate, rescuable) before it resolves the role,
+      # in that order, and a value that is not a bool fails the task
+      # (the executor's own path, before the role lookup). Checked last
+      # so every other argument error is reported first, exactly like
+      # real (live-verified vs 2.19.11). A STATIC import_role: gets the
+      # same check at load time instead - see its own parse branch.
+      if (bool_failure = RoleBoolKeywords.failure(role_args))
+        if source_map && (pos = source_map.at?("#{task_source_prefix(source_prefix, source_index)}/#{action}/#{bool_failure.keyword}"))
+          bool_failure.origin = pos
+        end
+      end
+
+      # helpers.py refuses a looped import_role: right after
+      # IncludeRole.load (so missing-name/bad-option refusals above
+      # still win) but BEFORE the bool keywords convert in
+      # post_validate (a bad public: loses to the loop refusal -
+      # live-verified vs 2.21.6).
+      if is_static && task_hash_has_loop?(task_hash)
+        raise_static_import_loop_error("import_role", source_file, source_map, task_source_prefix(source_prefix, source_index))
+      end
+      task = build_include_role_task(name, role_args, action, play, file_dir, is_static, bool_failure, role_name, bad_name_yaml, dict_name_params, dict_name_tags, dict_name_when, source_map, source_prefix, source_index)
+
+      if vars = include_vars_value(task_hash)
+        task.include_role_kw.vars = vars
+      end
+
+      # register: on the include statement itself - real's IncludeRole
+      # carries it like any task and registers the include's own result
+      # ({changed, include_args}) when the role loads (issue #888);
+      # include-family parsers skip parse_task's register: handling.
+      task.register = register_from_hash(task_hash, source_file, source_map, source_prefix, source_index)
+      parse_include_apply(task, role_args["apply"]?, source_file, source_map, source_prefix, source_index, action)
+
+      parse_common_task_attributes(task, task_hash, play, "IncludeRole", source_file, source_map, source_prefix, source_index)
+      apply_become_keywords(task, task_hash, play)
+
+      # The statement's own delegate_to: is a parent-inherited attribute for
+      # every task the role loads - and only a STATIC import_role: may carry
+      # one at all: real refuses the dynamic form with "'delegate_to' is not
+      # a valid attribute for a IncludeRole" (live-verified vs 2.21.6), so
+      # only the static branch reads it (issue #2327).
+      task.delegate_to = task_hash["delegate_to"]?.try { |v| safe_yaml_to_string(v) } if is_static
+
+      apply_include_role_when_origins(task, task_hash, is_static, source_file, source_map, source_prefix, source_index)
+      apply_include_role_loop_source(task, task_hash, source_map, source_prefix, source_index)
+
+      # loop_control on the include/role statement itself: the same
+      # load-time validation and attribute assignment as any other task.
+      parse_loop_control(task, task_hash, source_file, source_map, source_prefix, source_index)
+
+      validate_loop_with_type(task_hash, "IncludeRole",
+        source_file, source_map, task_source_prefix(source_prefix, source_index))
+
+      task
+    end
+
+    private def self.resolve_include_role_dict_name(role_args : Hash(YAML::Any, YAML::Any), action : String, source_file : String?, source_map : YamlSourceMap?, source_prefix : String, source_index : Int32) : {String?, YAML::Any?, Hash(String, JSON::Any)?, Array(String), String?}
       role_name = validate_include_role_args(action, role_args, source_file, source_map, source_prefix, source_index)
       bad_name_yaml = role_name ? nil : (role_args["name"]? || role_args["role"]?)
       # A dict name/role: is real's dict role-definition form
@@ -10886,6 +11047,10 @@ module Krikri
         dict_name_params = params
         bad_name_yaml = nil
       end
+      {role_name, bad_name_yaml, dict_name_params, dict_name_tags, dict_name_when}
+    end
+
+    private def self.validate_include_role_bad_name(bad_name_yaml : YAML::Any?, role_args : Hash(YAML::Any, YAML::Any), action : String, is_static : Bool, source_file : String?, source_map : YamlSourceMap?, source_prefix : String, source_index : Int32) : Nil
       if bad_name_yaml
         # name/role is present but NOT a string (an absent or null value
         # raised inside validate_include_role_args already): real's
@@ -10914,7 +11079,9 @@ module Krikri
           raise IncludeDirectiveError.new(origin_error_render_at("Invalid role definition.", source_file, source_map, bad_name_pos))
         end
       end
+    end
 
+    private def self.validate_static_include_role(role_name : String?, role_args : Hash(YAML::Any, YAML::Any), action : String, play : Play, file_dir : String, playbook_dir : String?, source_file : String?, source_map : YamlSourceMap?, source_prefix : String, source_index : Int32) : Nil
       # A STATIC import_role:'s <subdir>_from: is resolved at parse time -
       # a file that does not exist refuses the WHOLE playbook the way
       # real does (see RoleTasksFromFileError's own comment for the
@@ -10923,114 +11090,92 @@ module Krikri
       # here and in real. A templated value is left for the runtime load
       # (real resolves it against the import's static vars; a value that
       # templates to nothing fails there, not here).
-      if is_static
-        # A static import with a non-string name raised above, so the
-        # name here is always a real string.
-        static_role_name = role_name.as(String)
-        static_tasks_from = role_args["tasks_from"]?.try(&.as_s)
-        # Real's Role._load_role_yaml fails the role compile for EVERY
-        # *_from: naming a file the role lacks, not just tasks_from:,
-        # and a static import is compiled at playbook load.
-        {"tasks", "defaults", "vars", "handlers"}.each do |subdir|
-          from = role_args["#{subdir}_from"]?.try(&.as_s)
-          next if from.nil?
-          if from.includes?("{{")
-            # A templated *_from: renders against the play's static
-            # vars at compile time in real (get_block_list templates
-            # _from_files) - an undefined variable refuses the whole
-            # playbook there (rc=1, Origin at the value), not a
-            # runtime "tasks/undefined" miss.
-            rendered_from = begin
-              VarSubstitutor.new(vars: play.vars).substitute(from, strict: true)
-            rescue ex : UndefinedVariableError
-              msg_f = ex.message || "undefined"
-              pos_f = source_map.try(&.at?("#{task_source_prefix(source_prefix, source_index)}/#{action}/#{subdir}_from"))
-              raise StaticImportRoleUndefinedError.new(msg_f, origin_error_render_at(msg_f, source_file, source_map, pos_f))
-            end
-            if rendered_from.includes?("{{") || rendered_from.strip == "undefined" || rendered_from.strip.empty?
-              first_var_f = from.match(/\{\{\s*([A-Za-z_][A-Za-z0-9_]*)/).try(&.[1]) || from
-              msg_f = "'#{first_var_f}' is undefined"
-              pos_f = source_map.try(&.at?("#{task_source_prefix(source_prefix, source_index)}/#{action}/#{subdir}_from"))
-              raise StaticImportRoleUndefinedError.new(msg_f, origin_error_render_at(msg_f, source_file, source_map, pos_f))
-            end
-            next
+      # A static import with a non-string name raised above, so the
+      # name here is always a real string.
+      static_role_name = role_name.as(String)
+      static_tasks_from = role_args["tasks_from"]?.try(&.as_s)
+      # Real's Role._load_role_yaml fails the role compile for EVERY
+      # *_from: naming a file the role lacks, not just tasks_from:,
+      # and a static import is compiled at playbook load.
+      {"tasks", "defaults", "vars", "handlers"}.each do |subdir|
+        from = role_args["#{subdir}_from"]?.try(&.as_s)
+        next if from.nil?
+        if from.includes?("{{")
+          # A templated *_from: renders against the play's static
+          # vars at compile time in real (get_block_list templates
+          # _from_files) - an undefined variable refuses the whole
+          # playbook there (rc=1, Origin at the value), not a
+          # runtime "tasks/undefined" miss.
+          rendered_from = begin
+            VarSubstitutor.new(vars: play.vars).substitute(from, strict: true)
+          rescue ex : UndefinedVariableError
+            msg_f = ex.message || "undefined"
+            pos_f = source_map.try(&.at?("#{task_source_prefix(source_prefix, source_index)}/#{action}/#{subdir}_from"))
+            raise StaticImportRoleUndefinedError.new(msg_f, origin_error_render_at(msg_f, source_file, source_map, pos_f))
           end
-          # The file has to be missing under EVERY root the role itself
-          # resolves from before real refuses the run - the role-relative
-          # check alone would falsely refuse a role-file import whose
-          # target only resolves from the playbook dir (issue #742's
-          # shape, with an explicit tasks_from: added).
-          message = RoleLoader.role_from_file_missing_message(static_role_name, file_dir, subdir, from, play.collections, play.default_collection)
-          # `role_from_file_missing_message` answers nil both when the role
-          # does not resolve from this root and when the file is present,
-          # so the two cases are separated with role_exists? - the refusal
-          # needs the file absent from every root that DOES resolve the
-          # role, and present in none.
-          present_somewhere = !message && RoleLoader.role_exists?(static_role_name, file_dir, play.collections, play.default_collection)
-          if playbook_dir
-            root_message = RoleLoader.role_from_file_missing_message(static_role_name, playbook_dir, subdir, from, play.collections, play.default_collection)
-            message ||= root_message
-            present_somewhere ||= !root_message && RoleLoader.role_exists?(static_role_name, playbook_dir, play.collections, play.default_collection)
+          if rendered_from.includes?("{{") || rendered_from.strip == "undefined" || rendered_from.strip.empty?
+            first_var_f = from.match(/\{\{\s*([A-Za-z_][A-Za-z0-9_]*)/).try(&.[1]) || from
+            msg_f = "'#{first_var_f}' is undefined"
+            pos_f = source_map.try(&.at?("#{task_source_prefix(source_prefix, source_index)}/#{action}/#{subdir}_from"))
+            raise StaticImportRoleUndefinedError.new(msg_f, origin_error_render_at(msg_f, source_file, source_map, pos_f))
           end
-          raise RoleTasksFromFileError.new(message) if message && !present_somewhere
+          next
         end
-        if static_tasks_from && !static_tasks_from.includes?("{{")
-          # Real compiles the whole static import tree at playbook-load
-          # time, ignoring when:, so a removed `include:` in the role (or
-          # in anything it statically imports) refuses the run here, not
-          # at runtime - see preload_static_import_role. The search uses
-          # the PLAYBOOK dir, not the parsed file's dir: an import_role:
-          # inside a role's own tasks file names roles relative to the
-          # playbook (issue #742's sgaunet.devbox -> sgaunet.gh_role_
-          # installer chain), and resolving against the tasks dir found
-          # nothing, which silently disabled the whole preload for it.
-          # vars_from: travels so the preload sees exactly the vars file
-          # the import names (see its own comment for why that matters
-          # beyond the refusal check).
-          begin
-            RoleLoader.preload_static_import_role(static_role_name, play, playbook_dir || file_dir, static_tasks_from,
-              handlers_from: role_args["handlers_from"]?.try(&.as_s),
-              vars_from: role_args["vars_from"]?.try(&.as_s),
-              defaults_from: role_args["defaults_from"]?.try(&.as_s),
-              public: static_import_public(role_args, play))
-          rescue ex : RoleDependencyCycleError
-            raise_static_import_cycle(ex, role_args, action, source_file, source_map, source_prefix, source_index)
-          end
-        elsif static_tasks_from.nil?
-          begin
-            RoleLoader.preload_static_import_role(static_role_name, play, playbook_dir || file_dir, nil,
-              handlers_from: role_args["handlers_from"]?.try(&.as_s),
-              vars_from: role_args["vars_from"]?.try(&.as_s),
-              defaults_from: role_args["defaults_from"]?.try(&.as_s),
-              public: static_import_public(role_args, play))
-          rescue ex : RoleDependencyCycleError
-            raise_static_import_cycle(ex, role_args, action, source_file, source_map, source_prefix, source_index)
-          end
+        # The file has to be missing under EVERY root the role itself
+        # resolves from before real refuses the run - the role-relative
+        # check alone would falsely refuse a role-file import whose
+        # target only resolves from the playbook dir (issue #742's
+        # shape, with an explicit tasks_from: added).
+        message = RoleLoader.role_from_file_missing_message(static_role_name, file_dir, subdir, from, play.collections, play.default_collection)
+        # `role_from_file_missing_message` answers nil both when the role
+        # does not resolve from this root and when the file is present,
+        # so the two cases are separated with role_exists? - the refusal
+        # needs the file absent from every root that DOES resolve the
+        # role, and present in none.
+        present_somewhere = !message && RoleLoader.role_exists?(static_role_name, file_dir, play.collections, play.default_collection)
+        if playbook_dir
+          root_message = RoleLoader.role_from_file_missing_message(static_role_name, playbook_dir, subdir, from, play.collections, play.default_collection)
+          message ||= root_message
+          present_somewhere ||= !root_message && RoleLoader.role_exists?(static_role_name, playbook_dir, play.collections, play.default_collection)
+        end
+        raise RoleTasksFromFileError.new(message) if message && !present_somewhere
+      end
+      if static_tasks_from && !static_tasks_from.includes?("{{")
+        # Real compiles the whole static import tree at playbook-load
+        # time, ignoring when:, so a removed `include:` in the role (or
+        # in anything it statically imports) refuses the run here, not
+        # at runtime - see preload_static_import_role. The search uses
+        # the PLAYBOOK dir, not the parsed file's dir: an import_role:
+        # inside a role's own tasks file names roles relative to the
+        # playbook (issue #742's sgaunet.devbox -> sgaunet.gh_role_
+        # installer chain), and resolving against the tasks dir found
+        # nothing, which silently disabled the whole preload for it.
+        # vars_from: travels so the preload sees exactly the vars file
+        # the import names (see its own comment for why that matters
+        # beyond the refusal check).
+        begin
+          RoleLoader.preload_static_import_role(static_role_name, play, playbook_dir || file_dir, static_tasks_from,
+            handlers_from: role_args["handlers_from"]?.try(&.as_s),
+            vars_from: role_args["vars_from"]?.try(&.as_s),
+            defaults_from: role_args["defaults_from"]?.try(&.as_s),
+            public: static_import_public(role_args, play))
+        rescue ex : RoleDependencyCycleError
+          raise_static_import_cycle(ex, role_args, action, source_file, source_map, source_prefix, source_index)
+        end
+      elsif static_tasks_from.nil?
+        begin
+          RoleLoader.preload_static_import_role(static_role_name, play, playbook_dir || file_dir, nil,
+            handlers_from: role_args["handlers_from"]?.try(&.as_s),
+            vars_from: role_args["vars_from"]?.try(&.as_s),
+            defaults_from: role_args["defaults_from"]?.try(&.as_s),
+            public: static_import_public(role_args, play))
+        rescue ex : RoleDependencyCycleError
+          raise_static_import_cycle(ex, role_args, action, source_file, source_map, source_prefix, source_index)
         end
       end
+    end
 
-      # Real converts include_role:'s own boolean keywords (public,
-      # allow_duplicates, rolespec_validate, rescuable) before it resolves the role,
-      # in that order, and a value that is not a bool fails the task
-      # (the executor's own path, before the role lookup). Checked last
-      # so every other argument error is reported first, exactly like
-      # real (live-verified vs 2.19.11). A STATIC import_role: gets the
-      # same check at load time instead - see its own parse branch.
-      if (bool_failure = RoleBoolKeywords.failure(role_args))
-        if source_map && (pos = source_map.at?("#{task_source_prefix(source_prefix, source_index)}/#{action}/#{bool_failure.keyword}"))
-          bool_failure.origin = pos
-        end
-      end
-
-      # helpers.py refuses a looped import_role: right after
-      # IncludeRole.load (so missing-name/bad-option refusals above
-      # still win) but BEFORE the bool keywords convert in
-      # post_validate (a bad public: loses to the loop refusal -
-      # live-verified vs 2.21.6).
-      if is_static && task_hash_has_loop?(task_hash)
-        raise_static_import_loop_error("import_role", source_file, source_map, task_source_prefix(source_prefix, source_index))
-      end
-
+    private def self.build_include_role_task(name : String?, role_args : Hash(YAML::Any, YAML::Any), action : String, play : Play, file_dir : String, is_static : Bool, bool_failure : RoleBoolKeywords::Failure?, role_name : String?, bad_name_yaml : YAML::Any?, dict_name_params : Hash(String, JSON::Any)?, dict_name_tags : Array(String), dict_name_when : String?, source_map : YamlSourceMap?, source_prefix : String, source_index : Int32) : Task
       # Real IncludeRole.get_name: an unnamed include_role/import_role is
       # displayed as "<action> : <role name>" - with the action AS
       # WRITTEN (live-verified vs 2.19.11: `ansible.builtin.include_role:`
@@ -11104,28 +11249,10 @@ module Krikri
           task.include_role_kw.name_origin = pos
         end
       end
+      task
+    end
 
-      if vars = include_vars_value(task_hash)
-        task.include_role_kw.vars = vars
-      end
-
-      # register: on the include statement itself - real's IncludeRole
-      # carries it like any task and registers the include's own result
-      # ({changed, include_args}) when the role loads (issue #888);
-      # include-family parsers skip parse_task's register: handling.
-      task.register = register_from_hash(task_hash, source_file, source_map, source_prefix, source_index)
-      parse_include_apply(task, role_args["apply"]?, source_file, source_map, source_prefix, source_index, action)
-
-      parse_common_task_attributes(task, task_hash, play, "IncludeRole", source_file, source_map, source_prefix, source_index)
-      apply_become_keywords(task, task_hash, play)
-
-      # The statement's own delegate_to: is a parent-inherited attribute for
-      # every task the role loads - and only a STATIC import_role: may carry
-      # one at all: real refuses the dynamic form with "'delegate_to' is not
-      # a valid attribute for a IncludeRole" (live-verified vs 2.21.6), so
-      # only the static branch reads it (issue #2327).
-      task.delegate_to = task_hash["delegate_to"]?.try { |v| safe_yaml_to_string(v) } if is_static
-
+    private def self.apply_include_role_when_origins(task : Task, task_hash : Hash(YAML::Any, YAML::Any), is_static : Bool, source_file : String?, source_map : YamlSourceMap?, source_prefix : String, source_index : Int32) : Nil
       # A STATIC import_role:'s own `when:` clause positions, recorded the
       # same way import_tasks: records them (see try_parse_import_tasks):
       # real evaluates the import's clauses before each task the role
@@ -11152,7 +11279,9 @@ module Krikri
         end
         task.imported_when_origins = import_when_origins if import_when_origins
       end
+    end
 
+    private def self.apply_include_role_loop_source(task : Task, task_hash : Hash(YAML::Any, YAML::Any), source_map : YamlSourceMap?, source_prefix : String, source_index : Int32) : Nil
       if !find_loop_template(task_hash) && (loop_scalar = task_hash["loop"]?.try(&.as_s?))
         # A BARE (no {{ }}) scalar loop: source - real TEMPLATES it (a
         # bare word renders as itself) and then type-fails: "The `loop`
@@ -11169,15 +11298,6 @@ module Krikri
           task.include_role_kw.loop_item_origins = item_origins.compact if item_origins.all?
         end
       end
-
-      # loop_control on the include/role statement itself: the same
-      # load-time validation and attribute assignment as any other task.
-      parse_loop_control(task, task_hash, source_file, source_map, source_prefix, source_index)
-
-      validate_loop_with_type(task_hash, "IncludeRole",
-        source_file, source_map, task_source_prefix(source_prefix, source_index))
-
-      task
     end
 
     # Parses an ad-hoc `-a` string: a valid JSON-object string is used directly
@@ -12034,8 +12154,6 @@ module Krikri
       text.includes?("{{") || text.includes?("{%") || text.includes?("{#")
     end
 
-    # Parses Ansible's free-form inline `key=value key2="quoted
-    # value" key3='{{ a_template }}'` task-arg syntax into individual
     # Public entry point for the executor's runtime re-parse of a
     # templated action:/local_action: free-form string (see
     # Task#templated_action / TaskExecutor#resolve_templated_action):
