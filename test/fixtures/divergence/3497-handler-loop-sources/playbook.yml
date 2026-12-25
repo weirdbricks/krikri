@@ -1,0 +1,18 @@
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - command: "true"
+      changed_when: true
+      notify:
+        - glob handler
+        - file handler
+  handlers:
+    - name: glob handler
+      debug:
+        msg: "glob={{ item | basename }}"
+      with_fileglob:
+        - "sample*.txt"
+    - name: file handler
+      debug:
+        msg: "file={{ item | basename }}"
+      with_file: sample.txt

@@ -2521,24 +2521,13 @@ module Krikri
       end
       loop_vars_context = loop_source_vars_context(task, host, vars_context)
       task_skipped_no_log = skipped_no_log?(task, vars_context)
-      loop_shared_sub = task.loop_fileglob || task.loop_file ? VarSubstitutor.new(vars: loop_vars_context, host_name: host.name) : nil
       loop_items = begin
         # The child's inherited clause is already False, and real prepends it
         # to the child's own when: list - so the conditional never reaches
         # those clauses, and a loop-source miss here is a plain skip
-        # (issue #2092).
-        resolve_loop_items_or_raise(task, host, loop_vars_context, enclosing_conditional_false: true) do
-          task.loop_items || resolve_first_found(task, host, loop_vars_context) ||
-            resolve_fileglob(task, host, loop_vars_context, shared: loop_shared_sub) ||
-            resolve_with_file(task, host, loop_vars_context, shared: loop_shared_sub) ||
-            resolve_loop_template(task, loop_vars_context) ||
-            resolve_loop_nested(task, loop_vars_context, host.name) ||
-            resolve_loop_together(task, loop_vars_context, host.name) ||
-            resolve_loop_flattened(task, loop_vars_context, host.name) ||
-            resolve_loop_subelements(task, loop_vars_context) ||
-            resolve_loop_filetree(task, host, loop_vars_context, shared: loop_shared_sub) ||
-            resolve_loop_lookup(task, loop_vars_context)
-        end
+        # (issue #2092). resolve_task_loop_items is the one shared
+        # loop-source chain every looped task form uses (issue #3497).
+        resolve_task_loop_items(task, host, loop_vars_context, enclosing_conditional_false: true)
       rescue ex : LoopTypeError | LoopLookupError
         # A loop source that IS defined but resolves to a non-list (or a
         # lookup term of the wrong type) FAILS the task even when the
@@ -2588,9 +2577,7 @@ module Krikri
       # declaration).
       tagged_item_paths = [] of Array(Array(String))
       rendered_items = begin
-        with_loop_source_site(task) do
-          render_loop_items_strict_or_raise(task, loop_items, loop_vars_context, host, tagged_item_paths, emit_when_error: false)
-        end
+        render_task_loop_items(task, host, loop_vars_context, loop_items, tagged_item_paths, take_tether: false, emit_when_error: false)
       rescue
         # Display-only pass (see the loop-source rescue above): a failed item
         # render falls back to the one-line skip, and the executed path

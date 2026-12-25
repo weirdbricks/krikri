@@ -1,0 +1,34 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [command] *****************************************************************
+changed: [localhost]
+
+RUNNING HANDLER [myhandler] ****************************************************
+[ERROR]: Task failed: 'nonexistent_var' is undefined
+
+Task failed.
+Origin: <WORK>/playbook.yml:8:7
+
+6       notify: myhandler
+7   handlers:
+8     - name: myhandler
+        ^ column 7
+
+<<< caused by >>>
+
+'nonexistent_var' is undefined
+Origin: <WORK>/playbook.yml:11:13
+
+ 9       debug:
+10         msg: "{{ item }}"
+11       loop: "{{ nonexistent_var }}"
+               ^ column 13
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: 'nonexistent_var' is undefined"}
+...ignoring
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=2    changed=1    unreachable=0    failed=0    skipped=0    rescued=0    ignored=1   
+
+[WARNING]: Host 'localhost' is using the discovered Python interpreter at '/usr/bin/python3.13', but future installation of another Python interpreter could cause a different interpreter to be discovered. See https://docs.ansible.com/ansible-core/2.21/reference_appendices/interpreter_discovery.html for more information.

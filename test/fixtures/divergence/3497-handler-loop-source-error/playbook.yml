@@ -1,0 +1,12 @@
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - command: "true"
+      changed_when: true
+      notify: myhandler
+  handlers:
+    - name: myhandler
+      debug:
+        msg: "{{ item }}"
+      loop: "{{ nonexistent_var }}"
+      ignore_errors: true

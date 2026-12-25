@@ -2457,6 +2457,119 @@ module Krikri
       end
     end
 
+    # The ONE loop-source resolution funnel every looped task form
+    # (regular task, handler, include_tasks/include_role/include_vars,
+    # the when:-false skip printer) calls, so a new loop keyword source
+    # cannot land on only some paths (the handler path had drifted to
+    # omitting with_fileglob/with_file/with_dict/loop lookup sources
+    # before issue #3497). Sources only resolve when the task actually
+    # carries their keyword, so the full chain is safe for every caller.
+    private def resolve_task_loop_items(
+      task : Task,
+      host : Host,
+      vars_context : Hash(String, JSON::Any),
+      enclosing_conditional_false : Bool = false,
+    ) : Array(JSON::Any)?
+      loop_shared_sub = task.loop_fileglob || task.loop_file ? VarSubstitutor.new(vars: vars_context, host_name: host.name) : nil
+      resolve_loop_items_or_raise(task, host, vars_context, enclosing_conditional_false: enclosing_conditional_false) do
+        task.loop_items || resolve_loop_dict_terms(task) ||
+          resolve_first_found(task, host, vars_context) ||
+          resolve_fileglob(task, host, vars_context, shared: loop_shared_sub) ||
+          resolve_with_file(task, host, vars_context, shared: loop_shared_sub) ||
+          resolve_loop_template(task, vars_context) ||
+          resolve_loop_nested(task, vars_context, host.name) ||
+          resolve_loop_together(task, vars_context, host.name) ||
+          resolve_loop_flattened(task, vars_context, host.name) ||
+          resolve_loop_subelements(task, vars_context) ||
+          resolve_loop_filetree(task, host, vars_context, shared: loop_shared_sub) ||
+          resolve_loop_lookup(task, vars_context)
+      end
+    end
+
+    # The shared strict loop-item render: pushes the loop keyword's
+    # source site, takes the loop-source fact tether and renders every
+    # item before binding (the task/handler/skip paths all go through
+    # here so a render-semantics fix lands once).
+    private def render_task_loop_items(
+      task : Task,
+      host : Host,
+      vars_context : Hash(String, JSON::Any),
+      loop_items : Array(JSON::Any),
+      tagged_item_paths : Array(Array(Array(String))),
+      take_tether : Bool = true,
+      emit_when_error : Bool = true,
+    ) : Array(JSON::Any)?
+      source_tether = take_tether ? VarSubstitutor.take_loop_source_fact_tether : false
+      with_loop_source_site(task) do
+        render_loop_items_strict_or_raise(task, loop_items, vars_context, host, tagged_item_paths, source_tether, emit_when_error: emit_when_error)
+      end
+    end
+
+    # The shared loop-error chain for a strict loop-source/item render
+    # failure: prefixes "Task failed: " once, emits the [ERROR] chain and
+    # returns the WhenEvaluationError the caller books. Both the
+    # regular-task and handler funnels use this so their wording cannot
+    # drift.
+    private def loop_render_failure_error(task : Task, host : Host, ex : WhenEvaluationError) : WhenEvaluationError
+      prefixed = ex.message.to_s.starts_with?("Task failed: ") ? ex.message.to_s : "Task failed: #{ex.message}"
+      emit_loop_error_chain(task, prefixed, host, ex.cause_origin, ex.failing_item_index)
+      WhenEvaluationError.new(prefixed)
+    end
+
+    private record PreparedLoopItems,
+      items : Array(JSON::Any)? = nil,
+      tagged_item_paths : Array(Array(Array(String))) = [] of Array(Array(String)),
+      error : WhenEvaluationError? = nil,
+      loop_error_chain_emitted : Bool = false,
+      item_render_skipped : Bool = false
+
+    # Resolve a task's or handler's loop source, render every item
+    # strictly and apply the with_items: flatten in one place. Both the
+    # regular-task path (executor_run_loop) and the handler path
+    # (executor_handlers) call this; they cannot share
+    # execute_looped_task itself because its per-item execution pipeline
+    # (batching, per-item delegate/facts, finish_looped_task aggregates)
+    # is regular-task-only, and handler results flow through
+    # HandlerRunner's halt/display instead. The loop-source
+    # LoopTypeError/LoopLookupError [ERROR] block and a strict item
+    # render's loop-error chain are emitted here; a loop-source
+    # WhenEvaluationError is returned unemitted so run_loop can still
+    # apply its delegate_to:-before-when check before printing the chain.
+    private def prepare_loop_items(
+      task : Task,
+      host : Host,
+      vars_context : Hash(String, JSON::Any),
+      enclosing_conditional_false : Bool = false,
+      emit_when_error : Bool = true,
+    ) : PreparedLoopItems
+      tagged_item_paths = [] of Array(Array(String))
+      loop_items = begin
+        resolve_task_loop_items(task, host, vars_context, enclosing_conditional_false: enclosing_conditional_false)
+      rescue ex : LoopTypeError | LoopLookupError
+        emit_loop_source_error_block(task, ex)
+        return PreparedLoopItems.new(tagged_item_paths: tagged_item_paths, error: ex)
+      rescue ex : WhenEvaluationError
+        return PreparedLoopItems.new(tagged_item_paths: tagged_item_paths, error: ex)
+      end
+      return PreparedLoopItems.new(tagged_item_paths: tagged_item_paths) unless loop_items
+      rendered_items = begin
+        render_task_loop_items(task, host, vars_context, loop_items, tagged_item_paths, emit_when_error: emit_when_error)
+      rescue ex : LoopLookupError
+        emit_loop_source_error_block(task, ex)
+        return PreparedLoopItems.new(tagged_item_paths: tagged_item_paths, error: ex)
+      rescue ex : WhenEvaluationError
+        err = loop_render_failure_error(task, host, ex)
+        return PreparedLoopItems.new(tagged_item_paths: tagged_item_paths, error: err, loop_error_chain_emitted: true)
+      end
+      if rendered_items.nil?
+        return PreparedLoopItems.new(tagged_item_paths: tagged_item_paths, item_render_skipped: true)
+      end
+      if task.loop_items_needs_flatten?
+        rendered_items, tagged_item_paths = flatten_with_aligned_item_tags(rendered_items, tagged_item_paths)
+      end
+      PreparedLoopItems.new(items: rendered_items, tagged_item_paths: tagged_item_paths)
+    end
+
     private def loop_item_render_failure(task : Task, ex : Exception) : WhenEvaluationError
       loop_item_plugin_failure(task, ex) || WhenEvaluationError.new(ex.message || "Failed to render loop item")
     end
@@ -2556,6 +2669,7 @@ module Krikri
       base_vars_context : Hash(String, JSON::Any),
       loop_items : Array(JSON::Any),
       exec_host : Host = host,
+      tagged_item_paths : Array(Array(Array(String))) = [] of Array(Array(String)),
     )
       # An empty loop means the task skips cleanly - Ansible resolves
       # a looped task's module per-item inside _execute_internal, so with
@@ -2567,43 +2681,12 @@ module Krikri
       # bogus rc=4 "unavailable modules" exit on an otherwise-green run).
       # A NON-empty loop's registration still happens per-item inside
       # when_passes?.
-
-      # Render each item *before* it's ever bound to "item" or checked
-      # against when: - a literal loop: entry can itself be a template
-      # string (dev-sec mysql_hardening's own "Ensure permissions on
-      # mysql-datadir are correct": `loop: ["{{ mysql_settings.settings.
-      # datadir }}", '{{ mysql_datadir | default("") }}']`, gated by
-      # `when: item != ""`). Previously bound the raw unrendered text
-      # (e.g. the literal string '{{ mysql_datadir | default("") }}') as
-      # "item" - a later re-templating pass happening to fix up the
-      # *param* substitution masked this for a task's own params, but
-      # when:'s own item comparison saw the raw text directly: a
-      # non-empty string regardless of what it would have rendered to,
-      # so `item != ""` was always true and a should-have-been-skipped
-      # item ran for real, on a bogus literal path.
-      # Item rendering is part of loop-SOURCE resolution - the strict
-      # render sees the alias-free snapshot (Ansible's own scoping,
-      # see #synthesize_legacy_ssh_aliases), while the per-iteration
-      # task-arg context below keeps the full one.
-      tagged_item_paths = [] of Array(Array(String))
-      source_tether = VarSubstitutor.take_loop_source_fact_tether
-      rendered_items = with_loop_source_site(task) do
-        render_loop_items_strict_or_raise(task, loop_items, loop_source_vars_context(task, host, base_vars_context), host, tagged_item_paths, source_tether)
-      end
-      if rendered_items.nil?
-        # Strict item templating failed but the task's own when: evaluates
-        # False without `item` bound - Ansible evaluates the when:
-        # before ever templating the loop list, so this is a plain skip
-        # (live-verified: `when: false` + an undefined loop item prints
-        # "skipping:" and counts skipped=1, never an error).
-        @results[host.name]["skipped"] += 1
-        puts Krikri::Oneline.skip_line(host.name).colorize(:cyan)
-        register_skip_result(task, host)
-        return
-      end
-      if task.loop_items_needs_flatten?
-        rendered_items, tagged_item_paths = flatten_with_aligned_item_tags(rendered_items, tagged_item_paths)
-      end
+      #
+      # *loop_items* arrive already strictly rendered, with_items:-flattened
+      # and with their tagged paths from the shared prepare_loop_items
+      # funnel (executor_run_loop), which is also the handler path's
+      # loop-source/render entry point (issue #3497).
+      rendered_items = loop_items
 
       # The loop-source render succeeded and there is something to iterate,
       # which is exactly the point real's _run_loop (and its loop_control
