@@ -504,7 +504,10 @@ module Krikri
           i += 1
         end
       end
-      best_len = 0 if best_len < 2
+      if best_len < 2
+        best_start = -1
+        best_len = 0
+      end
       parts = [] of String
       i = 0
       while i < 8
@@ -850,18 +853,14 @@ module Krikri
       # "'NoneType' object is not iterable" after the first probe -
       # the "value needed" wording is only reachable from
       # create/modify, which an existing record never reaches.
-      unless values
-        return PluginResult.module_crash("'NoneType' object is not iterable")
-      end
-      if values.empty?
-        return PluginResult.new(changed: false, failed: true,
-          msg: "Invalid/malformed value")
+      if (error = require_values(values))
+        return error
       end
 
       # "RRSET exists with this rdata" per value
-      prerequisites = values.map do |entry|
+      prerequisites = values.not_nil!.map do |entry|
         rdata = begin
-          PluginHelpers::NsupdateMessage.encode_rdata(type_name, entry)
+          PluginHelpers::NsupdateMessage.encode_rdata(@type_name, entry)
         rescue PluginHelpers::NsupdateMessage::MalformedValueError
           return PluginResult.new(changed: false, failed: true,
             msg: "Invalid/malformed value")
@@ -885,10 +884,6 @@ module Krikri
     # The record-type name record_exists encodes prerequisites with;
     # set by create_or_update_record from the type parameter.
     @type_name = "A"
-
-    private def type_name : String
-      @type_name
-    end
 
     private def ttl_changed(port : Int32, protocol : String,
                             zone : String, fqdn : String, type_code : Int32) : (Bool | PluginResult)
@@ -957,11 +952,10 @@ module Krikri
     end
 
     private def encode_values(record : String, type_code : Int32, ttl : Int32, values : Array(String)) : (Array(PluginHelpers::NsupdateMessage::RR) | PluginResult)
-      type = (@params["type"]? || "A").upcase
       rrs = [] of PluginHelpers::NsupdateMessage::RR
       values.each do |entry|
         begin
-          rdata = PluginHelpers::NsupdateMessage.encode_rdata(type, entry)
+          rdata = PluginHelpers::NsupdateMessage.encode_rdata(@type_name, entry)
         rescue PluginHelpers::NsupdateMessage::MalformedValueError
           return PluginResult.new(changed: false, failed: true, msg: "Invalid/malformed value")
         end
@@ -975,11 +969,6 @@ module Krikri
     private def create_record(port : Int32, protocol : String,
                               zone : String, record : String, type_code : Int32,
                               ttl : Int32, values : Array(String)) : (Int32 | PluginResult)
-      if values.empty?
-        @dns_rc = 5
-        return 5
-      end
-
       # an unparseable value fails the task where it is encoded: the
       # module's create_record turns dnspython's add() SyntaxError into
       # "Invalid/malformed value" before it sends the update, so the
@@ -995,10 +984,9 @@ module Krikri
     private def modify_record(port : Int32, protocol : String,
                               zone : String, record : String, type_code : Int32,
                               ttl : Int32, values : Array(String)) : (Int32 | PluginResult)
-      type = (@params["type"]? || "A").upcase
       updates = [] of PluginHelpers::NsupdateMessage::RR
 
-      if type == "NS"
+      if @type_name == "NS"
         # Bind9 silently refuses to delete all the NS entries for a
         # zone, so inserts happen first and stale entries are deleted
         # afterwards (see the Ansible module's modify_record).
@@ -1011,7 +999,7 @@ module Krikri
         lookup = @last_response.not_nil!
         existing = lookup.answer.empty? ? lookup.authority : lookup.answer
         stale = existing.flat_map do |item|
-          decode_rr_values(item, type)
+          decode_ns_names(item)
         end.reject { |entry| values.includes?(entry) }
 
         rrs = encode_values(record, type_code, ttl, values)
@@ -1019,7 +1007,7 @@ module Krikri
         updates += rrs.as(Array(PluginHelpers::NsupdateMessage::RR))
         stale.each do |entry|
           begin
-            rdata = PluginHelpers::NsupdateMessage.encode_rdata(type, entry)
+            rdata = PluginHelpers::NsupdateMessage.encode_rdata(@type_name, entry)
             updates << PluginHelpers::NsupdateMessage::RR.new(record, type_code,
               PluginHelpers::NsupdateMessage::CLASS_NONE, 0, rdata)
           rescue PluginHelpers::NsupdateMessage::MalformedValueError
@@ -1038,54 +1026,15 @@ module Krikri
       @dns_rc
     end
 
-    # Decodes an RR's rdata back into the textual form values are
-    # compared with (only the NS-record stale-entry path needs this).
-    # A malformed rdata decodes to no values (the stale-entry
-    # comparison then treats it as deletable); the bare rescues are
-    # deliberate - any decode failure means "no usable values", never
-    # a task failure.
-    private def decode_rr_values(rr : PluginHelpers::NsupdateMessage::RR, type : String) : Array(String)
-      data = rr.rdata
-      case type
-      when "A"
-        data.size == 4 ? ["#{data[0]}.#{data[1]}.#{data[2]}.#{data[3]}"] : [] of String
-      when "AAAA"
-        begin
-          groups = (0...8).map { |i| ((data[i * 2].to_u16 << 8) | data[i * 2 + 1]).to_s(16) }
-          [groups.join(":")]
-        rescue
-          [] of String
-        end
-      when "TXT"
-        begin
-          pos = 0
-          parts = [] of String
-          while pos < data.size
-            len = data[pos]
-            parts << String.new(data[pos + 1, len])
-            pos += 1 + len
-          end
-          parts.map { |part| "\"#{part}\"" }
-        rescue
-          [] of String
-        end
-      when "MX"
-        if data.size > 3
-          pref = (data[0].to_u16 << 8) | data[1]
-          name, _ = PluginHelpers::NsupdateMessage.decode_name(data, 2)
-          ["#{pref} #{name}"]
-        else
-          [] of String
-        end
-      when "NS", "CNAME", "PTR"
-        begin
-          [PluginHelpers::NsupdateMessage.decode_name(data, 0)[0]]
-        rescue
-          [] of String
-        end
-      else
-        [] of String
-      end
+    # Decodes an NS RR's rdata back into the textual name the stale-entry
+    # comparison uses (modify_record's NS branch is the only caller).
+    # A malformed rdata decodes to no values (the comparison then treats
+    # it as deletable); the bare rescue is deliberate - any decode failure
+    # means "no usable values", never a task failure.
+    private def decode_ns_names(rr : PluginHelpers::NsupdateMessage::RR) : Array(String)
+      [PluginHelpers::NsupdateMessage.decode_name(rr.rdata, 0)[0]]
+    rescue
+      [] of String
     end
 
     private def remove_record(port : Int32, protocol : String,

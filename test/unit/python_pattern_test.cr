@@ -201,6 +201,26 @@ describe PythonPattern do
     it "does not crash on bounds past Int32 in a look-behind" do
       PythonPattern.python_error("(?<=a{3000000000})x").must_equal("the repetition number is too large")
     end
+
+    it "words min>max at parse time, before look-behind width checks" do
+      PythonPattern.python_error("a{2,1}").must_equal("min repeat greater than max repeat at position 2")
+      PythonPattern.python_error("{2,1}").must_equal("min repeat greater than max repeat at position 1")
+      PythonPattern.python_error("(?<=a{2,1})x").must_equal("min repeat greater than max repeat at position 6")
+      PythonPattern.python_error("a{2,1}[z-a]").must_equal("min repeat greater than max repeat at position 2")
+      # A class range BEFORE the quantifier is still the earlier parse error.
+      PythonPattern.python_error("[z-a]a{2,1}").must_equal("bad character range z-a at position 1")
+      PythonPattern.python_error("(?<=a{2,1}[z-a])").must_equal("min repeat greater than max repeat at position 6")
+      PythonPattern.python_error("a{2,4294967295}").must_equal("the repetition number is too large")
+    end
+
+    it "points repeated-quantifier errors at the quantifier token start" do
+      PythonPattern.python_error("{2}").must_equal("nothing to repeat at position 0")
+      PythonPattern.python_error("{2,3}").must_equal("nothing to repeat at position 0")
+      PythonPattern.python_error("a{2}{3}").must_equal("multiple repeat at position 4")
+      PythonPattern.python_error("a{2}*").must_equal("multiple repeat at position 4")
+      PythonPattern.python_error("a{2}??").must_equal("multiple repeat at position 5")
+      PythonPattern.python_error("a**").must_equal("multiple repeat at position 2")
+    end
   end
 
   describe "comment text is not pattern text (issue #3504)" do

@@ -1,0 +1,93 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [create the target file] **************************************************
+changed: [localhost]
+
+TASK [a brace repeat with no preceding atom is nothing to repeat at its start] ***
+[ERROR]: Task failed: Module failed: nothing to repeat at position 0
+Origin: <WORK>/playbook.yml:11:7
+
+ 9         content: "A\nabc\n"
+10
+11     - name: a brace repeat with no preceding atom is nothing to repeat at its start
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Module failed: nothing to repeat at position 0"}
+...ignoring
+
+TASK [a repeated brace quantifier is multiple repeat at its own start] *********
+[ERROR]: Task failed: Module failed: multiple repeat at position 4
+Origin: <WORK>/playbook.yml:18:7
+
+16       ignore_errors: true
+17
+18     - name: a repeated brace quantifier is multiple repeat at its own start
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Module failed: multiple repeat at position 4"}
+...ignoring
+
+TASK [a lazy quantifier after a brace quantifier is multiple repeat] ***********
+[ERROR]: Task failed: Module failed: multiple repeat at position 5
+Origin: <WORK>/playbook.yml:25:7
+
+23       ignore_errors: true
+24
+25     - name: a lazy quantifier after a brace quantifier is multiple repeat
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Module failed: multiple repeat at position 5"}
+...ignoring
+
+TASK [a reversed brace bound is a parse error] *********************************
+[ERROR]: Task failed: Module failed: min repeat greater than max repeat at position 2
+Origin: <WORK>/playbook.yml:32:7
+
+30       ignore_errors: true
+31
+32     - name: a reversed brace bound is a parse error
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Module failed: min repeat greater than max repeat at position 2"}
+...ignoring
+
+TASK [a reversed brace bound in a look-behind beats the width check] ***********
+[ERROR]: Task failed: Module failed: min repeat greater than max repeat at position 6
+Origin: <WORK>/playbook.yml:39:7
+
+37       ignore_errors: true
+38
+39     - name: a reversed brace bound in a look-behind beats the width check
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Module failed: min repeat greater than max repeat at position 6"}
+...ignoring
+
+TASK [an earlier bad class range beats a later reversed brace bound] ***********
+[ERROR]: Task failed: Module failed: bad character range z-a at position 1
+Origin: <WORK>/playbook.yml:46:7
+
+44       ignore_errors: true
+45
+46     - name: an earlier bad class range beats a later reversed brace bound
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Module failed: bad character range z-a at position 1"}
+...ignoring
+
+TASK [a reversed brace bound beats a later bad class range] ********************
+[ERROR]: Task failed: Module failed: min repeat greater than max repeat at position 2
+Origin: <WORK>/playbook.yml:53:7
+
+51       ignore_errors: true
+52
+53     - name: a reversed brace bound beats a later bad class range
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Module failed: min repeat greater than max repeat at position 2"}
+...ignoring
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=8    changed=1    unreachable=0    failed=0    skipped=0    rescued=0    ignored=7   
+
