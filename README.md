@@ -11,24 +11,11 @@
 
 ## 📋 What is krikri?
 
-krikri parses and runs **standard Ansible playbook YAML directly** -
-the same syntax you already write, unmodified. There's no Python, no
-`ansible-core`, no `pip`, and no collections install required, on either
-the controller or the target - it's one compiled binary
-(`krikri-playbook`) plus a directory of small compiled module binaries.
-It never needs, reads or depends on an Ansible installation: module-name
-resolution, collection-releases gating and the deprecation text it
-counterfeits all come from krikri's own baked tables (captured at build
-time from the pinned ansible-core release and a pinned collection set),
-so the same playbook behaves identically on a controller with ansible-core
-and collections installed and on one that has never seen them. A role's or
-playbook's own `library/*.py` Python modules still run, through the
-target's `python3`, imports and all; no collection module is ever run in
-place of a native plugin.
-
-Three binaries ship: `krikri-playbook` (runs playbooks, the
-`ansible-playbook` equivalent), `krikri` (ad-hoc commands, the `ansible`
-equivalent) and `krikri-lint` (the `ansible-lint` equivalent).
+krikri runs **standard Ansible playbook YAML directly**, unmodified - no
+Python, no `ansible-core`, no `pip`, and no collections install on either the
+controller or the target. Compatibility data is baked into the single compiled
+binary, so it behaves identically whether Ansible is installed or not. A role's
+own `library/*.py` Python modules still run through the target's `python3`.
 
 | By the numbers | |
 |---|---|
@@ -132,6 +119,10 @@ for a full example and reference.
 ---
 
 ## 🎯 Command Reference
+
+Three binaries ship: `krikri-playbook` (runs playbooks, the
+`ansible-playbook` equivalent), `krikri` (ad-hoc commands, the `ansible`
+equivalent) and `krikri-lint` (the `ansible-lint` equivalent).
 
 krikri mirrors Ansible's command-line tools:
 
