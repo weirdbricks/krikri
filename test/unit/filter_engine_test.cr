@@ -23,6 +23,14 @@ describe Krikri::VariableSubstitutor::FilterEngine do
     engine_with({name => value})
   end
 
+  private def engine_with
+    engine_with(Hash(String, JSON::Any).new)
+  end
+
+  private def engine_named(**vars : JSON::Any)
+    engine_with(vars.map { |name, value| {name.to_s, value} }.to_h)
+  end
+
   private def null_value : JSON::Any
     JSON::Any.new(nil)
   end
@@ -62,10 +70,7 @@ describe Krikri::VariableSubstitutor::FilterEngine do
     # default argument fell through to a plain #resolve_expression call
     # with no `~` concept at all, resolving to nil - the whole home path
     # collapsed to an empty string.
-    vars = Hash(String, JSON::Any).new
-    vars["users_home"] = JSON::Any.new("/home")
-    vars["username"] = JSON::Any.new("alice")
-    scoped_engine = engine_with(vars)
+    scoped_engine = engine_named(users_home: JSON::Any.new("/home"), username: JSON::Any.new("alice"))
 
     scoped_engine.apply(null_value, %(default(users_home ~ '/' ~ username))).as_s.must_equal("/home/alice")
   end
@@ -74,11 +79,11 @@ describe Krikri::VariableSubstitutor::FilterEngine do
     # infrastructr.rancher_master: ansible evaluates filter args eagerly,
     # so the erroring `rancher_master_host` template fails the task rather
     # than yielding the unrendered text (issue #530).
-    vars = Hash(String, JSON::Any).new
-    vars["grp"] = JSON::Any.new("paas_master")
-    vars["groups"] = JSON.parse(%({"all": ["h"]}))
-    vars["host"] = JSON::Any.new("{{ groups[grp][0] }}")
-    scoped_engine = engine_with(vars)
+    scoped_engine = engine_named(
+      grp: JSON::Any.new("paas_master"),
+      groups: JSON.parse(%({"all": ["h"]})),
+      host: JSON::Any.new("{{ groups[grp][0] }}"),
+    )
 
     assert_raises(Krikri::UndefinedVariableError) do
       scoped_engine.apply(JSON::Any.new(false), %(ternary('--acme-domain ' + host, omit)))
@@ -819,7 +824,7 @@ describe Krikri::VariableSubstitutor::FilterEngine do
     # regardless of the real nested value, so the whole loop's `first`
     # then raised on an always-empty list even though 2 of 3 stat
     # results genuinely had exists: true.
-    engine = engine_with(Hash(String, JSON::Any).new)
+    engine = engine_with
     value = JSON.parse(%([
       {"path": "/a", "stat": {"exists": false}},
       {"path": "/b", "stat": {"exists": true}}
@@ -839,7 +844,7 @@ describe Krikri::VariableSubstitutor::FilterEngine do
     # so the when: never ran the task at all - ansible-playbook
     # evaluates the length == 0 condition true when no stat result is
     # missing, and runs the task.
-    engine = engine_with(Hash(String, JSON::Any).new)
+    engine = engine_with
     value = JSON.parse(%([
       {"path": "/a", "stat": {"exists": false}},
       {"path": "/b", "stat": {"exists": true}}
@@ -861,7 +866,7 @@ describe Krikri::VariableSubstitutor::FilterEngine do
     # treated as one literal top-level key - selectattr('a.b', 'equalto',
     # 0) kept nothing, so a following `first` raised "No first item,
     # sequence was empty." where Ansible selects the matching entries.
-    engine = engine_with(Hash(String, JSON::Any).new)
+    engine = engine_with
     value = JSON.parse(%([{"a": {"b": 0}}, {"a": {"b": 1}}]))
 
     result = engine.apply(value, %(selectattr('a.b', 'equalto', 0)))
@@ -873,7 +878,7 @@ describe Krikri::VariableSubstitutor::FilterEngine do
     # Jinja2's make_attrgetter converts an all-digit path segment to an
     # integer index: '1.rc' on [[1, {"rc": 0}]] reads the second list
     # element's "rc", not a dict key "1" (issue #127's zip shape).
-    engine = engine_with(Hash(String, JSON::Any).new)
+    engine = engine_with
     value = JSON.parse(%([[1, {"rc": 0}], [1, {"rc": 1}]]))
 
     result = engine.apply(value, %(selectattr('1.rc', 'equalto', 0)))
@@ -882,7 +887,7 @@ describe Krikri::VariableSubstitutor::FilterEngine do
   end
 
   it "rejectattr() resolves a dotted path through nested dicts" do
-    engine = engine_with(Hash(String, JSON::Any).new)
+    engine = engine_with
     value = JSON.parse(%([{"a": {"b": 0}}, {"a": {"b": 1}}]))
 
     result = engine.apply(value, %(rejectattr('a.b', 'equalto', 0)))
@@ -934,7 +939,7 @@ describe Krikri::VariableSubstitutor::FilterEngine do
     # themselves unchanged instead of concatenating their `packages`
     # attribute). With a list-valued start:, Jinja2's sum()
     # concatenates rather than numerically adds.
-    engine_with_vars = engine_with(Hash(String, JSON::Any).new)
+    engine_with_vars = engine_with
     value = JSON.parse(%([{"packages": ["foo", "bar"]}, {"packages": ["baz"]}]))
 
     result = engine_with_vars.apply(value, %(sum(attribute='packages', start=[])))
@@ -963,7 +968,7 @@ describe Krikri::VariableSubstitutor::FilterEngine do
     # variable lookup on the literal identifier "false", resolving the
     # whole default() call to JSON null - which stringifies to "" - not
     # the literal false it was supposed to substitute.
-    engine = engine_with(Hash(String, JSON::Any).new)
+    engine = engine_with
     engine.apply(JSON::Any.new(""), "default(false, true)").as_bool.must_equal(false)
     engine.apply(JSON::Any.new(""), "default(true, true)").as_bool.must_equal(true)
   end
@@ -977,15 +982,12 @@ describe Krikri::VariableSubstitutor::FilterEngine do
     # bug class. resolve_default_expression (selectattr/sum's own
     # argument resolver, a DIFFERENT function in this same file) had the
     # identical gap.
-    v = Hash(String, JSON::Any).new
-    v["fallback_var"] = JSON::Any.new("{{ real_val }}")
-    v["real_val"] = JSON::Any.new("resolved")
-    engine = engine_with(v)
+    engine = engine_named(fallback_var: JSON::Any.new("{{ real_val }}"), real_val: JSON::Any.new("resolved"))
     engine.apply(null_value, "default(fallback_var)").as_s.must_equal("resolved")
   end
 
   it "regex_findall extracts every non-overlapping match, groups as a nested list" do
-    engine = engine_with(Hash(String, JSON::Any).new)
+    engine = engine_with
     result = engine.apply(s("abc123  file1.tar.gz"), %(regex_findall('^([a-fA-F0-9]+)\\s+(.+)$'))).as_a
     result.size.must_equal(1)
     result[0].as_a.map(&.as_s).must_equal(["abc123", "file1.tar.gz"])
@@ -1003,14 +1005,14 @@ describe Krikri::VariableSubstitutor::FilterEngine do
     # "[26]" and 404'd every subsequent fetch. Real Python re.findall
     # with exactly one group returns a flat list of strings, matching
     # the fix here.
-    engine = engine_with(Hash(String, JSON::Any).new)
+    engine = engine_with
     result = engine.apply(s("Ready for use: >JDK 26<"), %(regex_findall('Ready for use:.*>JDK ([\\d]+)<'))).as_a
     result.map(&.as_s).must_equal(["26"])
   end
 
   it "flatten collapses nested lists by default, skipping nulls" do
     v = JSON::Any.new([JSON.parse(%([1, [2, 3]])), null_value, JSON.parse("4")])
-    engine = engine_with(Hash(String, JSON::Any).new)
+    engine = engine_with
     engine.apply(v, "flatten").as_a.map(&.as_i64).must_equal([1_i64, 2_i64, 3_i64, 4_i64])
   end
 
@@ -1024,7 +1026,7 @@ describe Krikri::VariableSubstitutor::FilterEngine do
     # in krikri: the task skipped and the play failed downstream on the
     # variable it would have set.
     v = JSON.parse(%({"extra_thing": ["A", "B"], "plain": "x", "nested_dict": {"deep": 1}}))
-    engine = engine_with(Hash(String, JSON::Any).new)
+    engine = engine_with
     engine.apply(v, "flatten(levels=1)").as_a.map(&.as_s).must_equal(["extra_thing", "plain", "nested_dict"])
   end
 
@@ -1033,7 +1035,7 @@ describe Krikri::VariableSubstitutor::FilterEngine do
     # the operand itself iterates to keys; an element that is a dict is
     # not a Python Sequence, so it is appended untouched.
     v = JSON.parse(%([{"z": 1}, "b"]))
-    engine = engine_with(Hash(String, JSON::Any).new)
+    engine = engine_with
     engine.apply(v, "flatten").as_a.must_equal(JSON.parse(%([{"z": 1}, "b"])).as_a)
   end
 
@@ -1050,7 +1052,7 @@ describe Krikri::VariableSubstitutor::FilterEngine do
     # silently degrading to an effectively empty pattern that matched
     # the empty string at every position instead of the real groups.
     v = JSON::Any.new(["abc123  file1.tar.gz", "def456  file2.tar.gz"].map { |str| JSON::Any.new(str) })
-    engine = engine_with(Hash(String, JSON::Any).new)
+    engine = engine_with
     result = engine.apply(v, %(map('regex_findall', '^([a-fA-F0-9]+)\\s+(.+)$'))).as_a
     result.map { |mat| mat.as_a[0].as_a.map(&.as_s) }.must_equal([["abc123", "file1.tar.gz"], ["def456", "file2.tar.gz"]])
   end
@@ -1061,9 +1063,7 @@ describe Krikri::VariableSubstitutor::FilterEngine do
     # real-world shape (splitlines/regex_findall/flatten/reverse
     # chained into dict()) is covered end-to-end by
     # expression_evaluator_test.cr; this is the narrower dict()-only case.
-    vars = Hash(String, JSON::Any).new
-    vars["pairs"] = JSON.parse(%([["a", 1], ["b", 2]]))
-    result = Krikri::VariableSubstitutor::ExpressionEvaluator.new(vars).evaluate("dict(pairs)")
+    result = Krikri::VariableSubstitutor::ExpressionEvaluator.new({"pairs" => JSON.parse(%([["a", 1], ["b", 2]]))}).evaluate("dict(pairs)")
     (JSON.parse(result) rescue nil).must_equal(JSON.parse(%({"a": 1, "b": 2})))
   end
 
@@ -1543,10 +1543,7 @@ describe Krikri::VariableSubstitutor::FilterEngine do
     # container -> 'NoneType'; non-dict nodes are not labeled 'dict'.
     # Int keys are unquoted (Ansible's getattr
     # message convention), string keys quoted.
-    v = Hash(String, JSON::Any).new
-    v["scalar_str"] = JSON.parse(%("hello"))
-    v["nullvar"] = JSON.parse(%(null))
-    vars_engine = engine_with(v)
+    vars_engine = engine_named(scalar_str: JSON.parse(%("hello")), nullvar: JSON.parse(%(null)))
     assert_raises_message(Exception, "object of type 'str' has no attribute 'x'") do
       vars_engine.apply(JSON::Any.new("x"), "extract(scalar_str)")
     end
@@ -1560,10 +1557,7 @@ describe Krikri::VariableSubstitutor::FilterEngine do
     # [0]) }}` -> "z" (clist[0] then 'zero'[0]) - the morekeys walk is
     # the same getitem step at every level, not just dicts. Also covers
     # the int-key miss wording (unquoted).
-    v = Hash(String, JSON::Any).new
-    v["clist"] = JSON.parse(%(["zero", "one"]))
-    v["mapping"] = JSON.parse(%({"x": {"a": 1}}))
-    vars_engine = engine_with(v)
+    vars_engine = engine_named(clist: JSON.parse(%(["zero", "one"])), mapping: JSON.parse(%({"x": {"a": 1}})))
     vars_engine.apply(JSON::Any.new(0_i64), "extract(clist, [0])").as_s.must_equal("z")
     assert_raises_message(Exception, "object of type 'int' has no attribute 'b'") do
       vars_engine.apply(JSON::Any.new("x"), "extract(mapping, ['a', 'b'])")
