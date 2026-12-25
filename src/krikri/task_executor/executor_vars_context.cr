@@ -144,7 +144,7 @@ module Krikri
 
       def lenient_value : String
         if failure = @error
-          return "undefined" if failure.is_a?(UndefinedVariableError)
+          return LENIENT_UNDEFINED_SENTINEL if failure.is_a?(UndefinedVariableError)
           raise failure
         end
         value
@@ -1971,7 +1971,7 @@ module Krikri
     end
 
     # The run-option-backed magic variables shared by the task scope and a
-    # hostvars entry (see #apply_host_magic_vars / #enrich_add_host_entry).
+    # hostvars entry (see #apply_host_magic_vars / #enrich_hostvars_entry).
     private def run_option_magic_vars : Hash(String, JSON::Any)
       run_tags = Krikri::RunOptions.run_tags
       {
@@ -1982,7 +1982,7 @@ module Krikri
         "ansible_inventory_sources" => JSON::Any.new(Krikri::RunOptions.inventory_sources.map { |source| JSON::Any.new(source) }),
         "ansible_run_tags"          => JSON::Any.new((run_tags.empty? ? ["all"] : run_tags).map { |tag| JSON::Any.new(tag) }),
         "ansible_skip_tags"         => JSON::Any.new(Krikri::RunOptions.skip_tags.map { |tag| JSON::Any.new(tag) }),
-        "ansible_forks"             => JSON::Any.new((Krikri::RunOptions.forks || 5).to_i64),
+        "ansible_forks"             => JSON::Any.new((Krikri::RunOptions.forks || DEFAULT_FORKS).to_i64),
       }
     end
 
@@ -2149,7 +2149,7 @@ module Krikri
       # ansible_search_path and the connection defaults out of that set keep
       # these out too (the #2660 key list is pinned by its own case).
       vars_context["ansible_failed_hosts"] = JSON::Any.new([] of JSON::Any) if task_job_vars
-      vars_context["ansible_module_compression"] = JSON::Any.new("ZIP_DEFLATED") if connection_default
+      vars_context["ansible_module_compression"] = JSON::Any.new(MODULE_COMPRESSION_DEFAULT) if connection_default
       # ansible_check_mode - Ansible magic var (true under --check,
       # false on a real run), entirely unimplemented before.
       # ansible-role idioms reference it directly (`when: not ansible_
@@ -3510,12 +3510,15 @@ module Krikri
         end
       end
 
-      # The undefined name a source exception reports, parsed from its own
-      # message (the 'name' is undefined shape every undefined emitter
-      # builds) at classification time - the same text the detail carries,
-      # captured where the exception class is still known.
+      # The undefined name a source exception reports, captured at
+      # classification time where the exception class is still known. A
+      # Krikri UndefinedVariableError carries its blamed_name structurally;
+      # other undefined-error classes fall back to their message shape.
       def self.undefined_name_for(ex : Exception) : String?
         return nil unless detail_kind_for(ex) == DetailKind::UndefinedName
+        if ex.is_a?(Krikri::UndefinedVariableError) && (name = ex.blamed_name)
+          return name
+        end
         ex.message.to_s.match(/'([A-Za-z_][A-Za-z0-9_]*)' is undefined/).try(&.[1])
       end
     end
@@ -6257,7 +6260,7 @@ module Krikri
       # gets, and the same per-leaf container rendering the parse-time
       # literal marking (parse_module_params's debug/assert branches)
       # asks for.
-      native_msg_param = (key == "msg" && module_name == "ansible.builtin.debug") ||
+      native_msg_param = (key == "msg" && module_name == DEBUG_MODULE_FQCN) ||
                          (module_name == "ansible.builtin.assert" && key.in?({"fail_msg", "msg", "success_msg"}))
       # set_stats' `data` is the one module-looking argument Ansible
       # templates natively before its ACTION plugin inspects the type:
@@ -9327,7 +9330,11 @@ module Krikri
       # when the name does not appear whole at all.
       short = module_name.split(".").last
       at = whole_identifier_index(line, short)
-      colon = (at && line.index(':', at)) || line.index(':') || 0
+      colon = at ? line.index(':', at) : nil
+      colon ||= line.index(':')
+      # No colon at all (not a well-formed `<module>:` line): fall back to
+      # the line's own first token instead of fabricating a column.
+      return {module_idx, value_column(line, 0)} unless colon
       {module_idx, value_column(line, colon + 1)}
     end
 
@@ -9758,7 +9765,7 @@ module Krikri
           block_here = (bm = key_needle.match(line)) && (bk = bm.begin(0)) &&
                        (bk == 0 || line[bk - 1].whitespace?) &&
                        (line.size - line.lstrip.size) > module_indent
-          if !block_here && (kv = line.index("#{key}=")) && (kv == 0 || line[kv - 1].whitespace?)
+          if !block_here && index_key_equals(line, key)
             return {first_idx, line.size - line.lstrip.size + 1}
           end
         end
@@ -9784,7 +9791,7 @@ module Krikri
           value_col = value_column(module_line, fold_colon + 1)
           scan[:fold_indices].each do |fold_idx|
             line = lines[fold_idx]
-            if (kv = line.index("#{key}=")) && (kv == 0 || line[kv - 1].whitespace?)
+            if index_key_equals(line, key)
               return {from_idx, value_col}
             end
           end
@@ -9809,9 +9816,12 @@ module Krikri
       fold_indices = [] of Int32
       fold_active = false
       module_key_indent = 0
-      if (fold_colon = module_line.index(':')) && (rest = module_line[(fold_colon + 1)..]) && !rest.strip.empty? && !rest.lstrip.starts_with?('{')
-        fold_active = true
-        module_key_indent = module_line.index(/[^- \t]/) || 0
+      if (fold_colon = module_line.index(':'))
+        rest = module_line[(fold_colon + 1)..]
+        if !rest.strip.empty? && !rest.lstrip.starts_with?('{')
+          fold_active = true
+          module_key_indent = module_line.index(/[^- \t]/) || 0
+        end
       end
 
       block_positions = {} of String => {Int32, Int32}
@@ -11648,19 +11658,21 @@ module Krikri
     # {"msg": ...} fatal JSON). Var-render failures ("Failed to render
     # task vars") keep their pre-existing display shape.
     private def conditional_evaluation_failure?(msg : String) : Bool
-      inner = conditional_failure_inner(msg)
-      CONDITIONAL_EVALUATION_FAILURE_PREFIXES.any? { |prefix| inner.starts_with?(prefix) } ||
-        TemplateSyntaxErrorText.prefixed?(inner)
+      conditional_evaluation_failure_inner?(conditional_failure_inner(msg))
     end
 
     # The bare detail of a conditional-failure message: the "Task failed: "
-    # wrapper and the clause label already split off by the caller are
-    # stripped here ONCE, so `conditional_evaluation_failure?` and
-    # `conditional_hint_suppressed?` share the one unwrapping (and the
-    # hint test works on the same inner text the evaluation test saw).
+    # wrapper and the clause label are stripped here once for callers that
+    # only have the raw message; callers that already split the label use
+    # the inner-test helpers directly below.
     private def conditional_failure_inner(msg : String) : String
       inner = strip_task_failed_prefix(msg)
       split_conditional_clause_label(inner)[1]
+    end
+
+    private def conditional_evaluation_failure_inner?(inner : String) : Bool
+      CONDITIONAL_EVALUATION_FAILURE_PREFIXES.any? { |prefix| inner.starts_with?(prefix) } ||
+        TemplateSyntaxErrorText.prefixed?(inner)
     end
 
     # Real prints the ALLOW_BROKEN_CONDITIONALS hint after a conditional
@@ -11668,9 +11680,9 @@ module Krikri
     # ones that end the block at the Origin (live-verified vs 2.19.11).
     # The suppressed set is DERIVED from the evaluation-failure prefixes
     # above (CONDITIONAL_HINT_SUPPRESSED_PREFIXES), so a new wording
-    # class joins both lists by construction.
+    # class joins both lists by construction. *inner* is the bare detail
+    # the callers already stripped the wrapper/label from.
     private def conditional_hint_suppressed?(inner : String) : Bool
-      inner = split_conditional_clause_label(inner)[1]
       CONDITIONAL_HINT_SUPPRESSED_PREFIXES.any? { |prefix| inner.starts_with?(prefix) } ||
         TemplateSyntaxErrorText.prefixed?(inner)
     end
@@ -11799,7 +11811,7 @@ module Krikri
       end
       text = clause.strip
       clause_pattern = /\A\{\{\s*([A-Za-z_]\w*)\s*(?:(?:\||if\s)[^+~]*)?\}\}\z/
-      5.times do
+      UNSAFE_DECLARATION_MAX_DEPTH.times do
         match = text.match(clause_pattern)
         return unless match
         name = match[1]
@@ -11843,7 +11855,7 @@ module Krikri
       # wording-class pattern matches below key on the bare detail - so
       # split the label off here and re-attach it when printing.
       clause_label, inner = split_conditional_clause_label(inner)
-      return unless conditional_evaluation_failure?(msg)
+      return unless conditional_evaluation_failure_inner?(inner)
       return unless (task_pos = task_origin_position(task))
       path = task_pos[:path]
       lines = task_pos[:lines]

@@ -1969,10 +1969,17 @@ module Krikri
       # may fail in any way, and the wait below just tries again.
       run_remote = ->(command : String, timeout : Int32) : NamedTuple(exit_code: Int32, stdout: String, stderr: String)? do
         wrapper = PluginManager.become_shell_wrapper(command, become, become_user, conn.become_baseline_user, become_password, become_flags, become_method)
-        if wrapper[:via_stdin]
-          SSHManager.exec_script(connection_host, user, wrapper[:command], conn.port, timeout: timeout, identity_file: identity_file, extra_args: conn.ssh_extra_options, ssh_executable: conn.ssh_executable, connection: conn) rescue nil
-        else
-          SSHManager.exec(connection_host, user, wrapper[:command], conn.port, timeout: timeout, identity_file: identity_file, extra_args: conn.ssh_extra_options, ssh_executable: conn.ssh_executable, connection: conn) rescue nil
+        begin
+          if wrapper[:via_stdin]
+            SSHManager.exec_script(connection_host, user, wrapper[:command], conn.port, timeout: timeout, identity_file: identity_file, extra_args: conn.ssh_extra_options, ssh_executable: conn.ssh_executable, connection: conn)
+          else
+            SSHManager.exec(connection_host, user, wrapper[:command], conn.port, timeout: timeout, identity_file: identity_file, extra_args: conn.ssh_extra_options, ssh_executable: conn.ssh_executable, connection: conn)
+          end
+        rescue
+          # Deliberately broad: while a host is rebooting any connection
+          # attempt may fail in any way (transport, wrapper, or a
+          # half-missing connection setting); no answer yet is the retry cue.
+          nil
         end
       end
       previous_boot_time_result = reboot_boot_time_phase(run_remote, boot_time_command, connect_timeout, task)
@@ -3434,10 +3441,11 @@ module Krikri
         # real int, so the stringified "443" showed up in buluma.
         # httpd's seport result where real prints 443 (issue #2065).
         return evaluated if evaluated && !evaluated.as_s?
-      rescue
-        # Not a list/dict, or not even valid JSON (an ordinary
-        # rendered string) - fall through to the generic path below,
-        # unchanged.
+      rescue ex
+        # Only a known render/template/parse failure means "this is not a
+        # structured list/dict value" - fall through to the generic path
+        # below unchanged; a programming error must not be swallowed here.
+        raise ex unless render_failure?(ex)
       end
       nil
     end
@@ -4439,9 +4447,11 @@ module Krikri
           return resolved
         rescue
           # An upload through a freshly created per-task dir that never
-          # completed: rm the dir best-effort (SSHManager never raises)
-          # so the same half-uploaded footprint isn't left in ~/.ansible,
-          # then stage like the mkdir failed.
+          # completed (SSHManager.upload raises a plain Exception for a
+          # failed transfer, so the rescue stays broad): rm the dir
+          # best-effort (the cleanup exec_script itself never raises) so the
+          # same half-uploaded footprint isn't left in ~/.ansible, then stage
+          # like the mkdir failed.
           SSHManager.exec_script(
             conn.conn_host,
             conn.user,
