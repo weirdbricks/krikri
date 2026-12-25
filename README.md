@@ -62,48 +62,9 @@ What changes when you swap `ansible-playbook` for `krikri-playbook`:
 
 ## 🔌 AWS SSM Session Manager
 
-Set `ansible_connection=aws_ssm` (also accepted: `amazon.aws.aws_ssm`,
-`community.aws.aws_ssm`) to run a play over a Systems Manager session instead of
-ssh. krikri speaks the SSM data-channel protocol itself: the controller needs
-**no AWS CLI and no `session-manager-plugin`**, and **no S3 bucket** - plugins,
-files and command output all travel over the session.
-
-```ini
-[targets]
-web1 ansible_connection=aws_ssm ansible_aws_ssm_instance_id=i-0123456789abcdef0 ansible_aws_ssm_region=us-east-1
-```
-
-Requirements:
-
-- the SSM agent running on the target, with an instance profile carrying
-  `AmazonSSMManagedInstanceCore` or equivalent;
-- controller permissions for `ssm:StartSession`, `ssm:ResumeSession` and
-  `ssm:TerminateSession`, plus `kms:GenerateDataKey` when the account's Session
-  Manager preferences require KMS encryption;
-- egress to `ssm.<region>.amazonaws.com` and the session messages gateway;
-- Linux targets only, and AWS credentials from the standard chain (environment,
-  shared profiles including `role_arn`/`source_profile`, SSO cache,
-  `credential_process`, web identity, ECS, IMDSv2).
-
-Supported options use Ansible's names and precedence: the target comes from
-`ansible_aws_ssm_instance_id`, else `ansible_host`, else the host name;
-`ansible_aws_ssm_region`, `_profile`, `_document`, `_timeout`, `_retries`,
-`_endpoint_url`, `_access_key_id`, `_secret_access_key`, `_session_token`, and
-`ansible_shell_type` (Linux shells only). `ansible_aws_ssm_bucket_name`,
-`ansible_aws_ssm_plugin` and the S3 addressing options are accepted and ignored
-with a one-time warning. `-T/--timeout` is an ssh `ConnectTimeout` and does not
-apply to SSM sessions; use `ansible_aws_ssm_timeout` for those.
-
-`ansible_user`/`remote_user` are not login identities over SSM: the session runs
-as the document's user (`ssm-user` by default), so use `become`/`become_user` to
-switch privileges. Deliberate v1 limits (no Windows - not planned, no port
-forwarding) are in
-[KNOWN_MISSING.md](KNOWN_MISSING.md#aws-ssm-connections-deliberate-v1-limits).
-`async:` works over SSM: a detached worker outlives its session (verified on a
-real target), so `poll:` and a later `async_status:` behave as they do over SSH.
-`synchronize:` works over SSM too: push and pull with real rsync on both ends
-(verified on a real target), as long as the target has `bash` and a writable,
-exec-capable `/var/tmp` for a small uploaded bridge.
+Run plays over a Systems Manager session instead of ssh - no AWS CLI, no
+`session-manager-plugin`, no S3 bucket needed on the controller. Requirements,
+supported options and limits are in [docs/aws-ssm.md](docs/aws-ssm.md).
 
 ---
 
@@ -145,7 +106,7 @@ brew install weirdbricks/krikri/krikri
 ```
 
 Covers macOS (arm64/x86_64) and Linux (arm64/x86_64) - no Crystal
-toolchain needed. See **Build from source** below instead.
+toolchain needed. See [Build from source](docs/build-from-source.md#build-from-source) instead.
 
 That default macOS install carries only macOS plugin binaries; a Mac
 controller managing **Linux** hosts fails on the first task with "no
@@ -159,46 +120,14 @@ brew install weirdbricks/krikri/krikri-multiarch
 
 ### Build from source
 
-Crystal is only needed to *build* from source (the Homebrew tap above ships
-prebuilt binaries). The `ssh` CLI on `PATH` is needed for remote targets -
-SSH goes through native `ssh`/`ControlMaster`, not a bundled library.
-
-```bash
-# Install dependencies
-shards install
-
-# Build (all plugins + the CLI)
-./build.sh
-```
-
-The binaries are written to `./bin/` - add that directory to your `PATH` (or
-prefix the commands below with `./bin/`).
+Build krikri-playbook from source and run its test suite - see
+[docs/build-from-source.md](docs/build-from-source.md).
 
 ### Example playbook
 
-```yaml
-- name: Deploy app
-  hosts: webservers
-  become: true
-  tasks:
-    - name: install nginx
-      package:
-        name: nginx
-        state: present
-    - name: start nginx
-      service:
-        name: nginx
-        state: started
-```
-
-Run it against an inventory:
-
-```bash
-krikri-playbook -i inventory.ini playbook.yml
-```
-
 Playbook syntax is standard Ansible's - see the
-[Ansible documentation](https://docs.ansible.com/) for the full reference.
+[Ansible documentation](https://docs.ansible.com/ansible/latest/playbook_guide/playbooks_intro.html)
+for a full example and reference.
 
 ---
 
@@ -313,29 +242,8 @@ any other divergence instead of waiting for someone to read the weekly report.
 
 ## ✅ Testing
 
-```bash
-# Full minitest suite (test/ - unit, integration, lint; time-sharded onto
-# 6 worker processes by measured test weight)
-scripts/minitest.sh
-
-# Same suite on 4 worker fibers per shard (default is 8)
-scripts/minitest.sh -- -p 4
-
-# Ansible compatibility harness - runs the same playbooks through
-# ansible-playbook and krikri-playbook side by side and diffs the result
-crystal run compat/run.cr
-```
-
-See [compat/README.md](compat/README.md) for what the compatibility
-harness covers and how it works.
-
-For output parity specifically, `scripts/output_parity.sh OUTDIR
-playbook.yml...` runs a playbook under `ansible-playbook` and
-`krikri-playbook` and diffs stdout, stderr and the exit code byte for byte
-(it needs a `ansible-playbook` installed). The separate
-[krikri-playbook-generator](https://github.com/weirdbricks/krikri-playbook-generator)
-repo goes wider: it generates valid and deliberately mutated playbooks per
-module and compares both engines on them in fresh containers.
+The full test suite and compatibility harness are covered in
+[docs/build-from-source.md](docs/build-from-source.md#testing).
 
 ---
 
