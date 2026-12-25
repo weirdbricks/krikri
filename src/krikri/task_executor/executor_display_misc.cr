@@ -1815,7 +1815,7 @@ module Krikri
       # The initial status stub is written SYNCHRONOUSLY in the launch
       # script, before the worker detaches - Ansible's own
       # async_wrapper does the same (the job file exists with
-      # started: 1/finished: 0 the moment the module returns, so an
+      # started: true/finished: false the moment the module returns, so an
       # async_status: poll can never race it). Without the stub, the
       # poll's first read raced the SSH channel teardown: the nohup'd
       # worker could be killed by the session closing before it ever
@@ -1893,7 +1893,7 @@ module Krikri
       launch = <<-SCRIPT
         mkdir -p #{dir}
         printf '#{ASYNC_DIR_MARKER}%s\\n' #{dir}
-        echo '{"started": 1, "finished": 0, "ansible_job_id": "#{jid}"}' > #{dir}/#{jid}
+        echo '{"started": true, "finished": false, "ansible_job_id": "#{jid}"}' > #{dir}/#{jid}
         ( umask 077; echo '#{encoded}' | base64 -d > #{dir}/#{jid}.config.json )
         ( umask 077; echo '#{worker_encoded}' | base64 -d > #{dir}/#{jid}.run )
         detach=""
@@ -1933,11 +1933,11 @@ module Krikri
       if poll <= 0
         return JSON.parse({
           "changed"        => true,
-          "failed"         => 0,
-          "started"        => 1,
-          "finished"       => 0,
+          "failed"         => false,
+          "started"        => true,
+          "finished"       => false,
           "ansible_job_id" => jid,
-          "msg"            => "Job started: #{jid}",
+          "results_file"   => results_file,
         }.to_json)
       end
 
@@ -1947,7 +1947,7 @@ module Krikri
           output = check[:stdout].strip
           status = parse_async_status(output) if output.size > 0
           # The file can still hold the synchronous launch stub
-          # (started: 1, finished: 0) - when the worker dies with the
+          # (started: true, finished: false) - when the worker dies with the
           # session or simply outlives a poll tick, that stub is NOT
           # the job's result. Returning it here reported a
           # still-running (or dead) job as an ok: task (found via
