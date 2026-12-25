@@ -129,8 +129,8 @@ krikri mirrors Ansible's command-line tools:
 | Ansible | krikri |
 |---|---|
 | `ansible-playbook` | `krikri-playbook` |
-| `ansible` | `krikri` |
-| `ansible-lint` | `krikri-lint` |
+| [`ansible`](https://docs.ansible.com/ansible/latest/command_guide/intro_adhoc.html) | `krikri` |
+| `ansible-lint` | [`krikri-lint`](docs/linting.md) |
 | `ansible-vault` | `krikri-playbook vault` |
 
 Options and syntax follow Ansible's - see the
@@ -142,22 +142,6 @@ and `krikri-playbook --help`.
 `profile_tasks` and `oneline` callback behavior, the `--krikri-oneline` flag,
 and other output options are covered in
 [docs/callback-plugins.md](docs/callback-plugins.md).
-
-### Ad-hoc commands (`krikri`)
-
-`krikri` is the ad-hoc counterpart of `krikri-playbook`, matching Ansible's
-`ansible` command - use it just like `ansible`, with `krikri` in place of
-`ansible`. See Ansible's
-[Intro to ad-hoc commands](https://docs.ansible.com/ansible/latest/command_guide/intro_adhoc.html)
-for syntax, patterns, modules and options.
-
----
-
-## 🔍 Linting (`krikri-lint`)
-
-A from-scratch `ansible-lint` reimplementation: same rules, output format and
-exit codes. Usage, autofix options and the parity harness are in
-[docs/linting.md](docs/linting.md).
 
 ---
 
