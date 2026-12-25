@@ -1,4 +1,6 @@
 require "../minitest_helper"
+require "../../src/krikri/conditional_evaluator"
+require "../../src/krikri/task_executor"
 
 # Issue #3471: the per-item binding (loop var, index var, ansible_loop,
 # task.vars re-render) was hand-copied in the sequential, batched and
@@ -96,5 +98,34 @@ describe "loop item binding and when-probe rescues (issue 3471)" do
     captured.must_include("'nosuchlist3471' is undefined", captured)
   ensure
     File.delete(playbook) if playbook && File.exists?(playbook)
+  end
+
+  it "splits loop sequences paren-aware through the shared conditional splitter" do
+    split = ->(text : String, sep : Char) { Krikri::ConditionalEvaluator.split_top_level(text, sep, include_parens: true) }
+    split.call("(a) + (b)", '+').must_equal(["(a) ", " (b)"])
+    split.call("([1, 2])", ',').must_equal(["([1, 2])"])
+    split.call("[1, 2], [3]", ',').must_equal(["[1, 2]", " [3]"])
+    split.call("(1, 2)", ',').must_equal(["(1, 2)"])
+    split.call("(1, 2", ',').must_be_nil
+    Krikri::ConditionalEvaluator.split_top_level("(1, 2)", ',').must_equal(["(1", " 2)"])
+  end
+
+  it "classifies when failure kinds structurally from the source exception" do
+    Krikri::TaskExecutor::WhenEvaluationError.detail_kind_for(
+      Krikri::ConditionalEvaluator::ConditionalBooleanError.for_result(true, "int")
+    ).must_equal(Krikri::TaskExecutor::WhenEvaluationError::DetailKind::NonBooleanResult)
+    Krikri::TaskExecutor::WhenEvaluationError.detail_kind_for(
+      Krikri::ConditionalEvaluator::UntrustedExpressionError.new("x")
+    ).must_equal(Krikri::TaskExecutor::WhenEvaluationError::DetailKind::UntrustedExpression)
+    undef = Krikri::ConditionalEvaluator::UndefinedVariableError.new(QueryMessage3471.undefined)
+    Krikri::TaskExecutor::WhenEvaluationError.detail_kind_for(undef).must_equal(Krikri::TaskExecutor::WhenEvaluationError::DetailKind::UndefinedName)
+    Krikri::TaskExecutor::WhenEvaluationError.undefined_name_for(undef).must_equal("nosuchvar3471")
+    Krikri::TaskExecutor::WhenEvaluationError.detail_kind_for(RuntimeError.new("boom")).must_be_nil
+  end
+end
+
+module QueryMessage3471
+  def self.undefined : String
+    "'nosuchvar3471' is undefined"
   end
 end
