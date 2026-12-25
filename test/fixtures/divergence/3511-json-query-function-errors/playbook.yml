@@ -1,0 +1,104 @@
+---
+# Issue #3511: remaining jmespath.py function type errors in json_query.
+# These probes cover the function type checks and Python equality edges that
+# did not match jmespath.py 1.0.1: abs/ceil/floor/avg/sum/join/reverse/
+# starts_with/ends_with/merge/map/by-function argument errors, avg([]) and
+# sum() float typing, and contains()'s Python `in` equality on bools inside
+# arrays. Everything is a literal or plain expression, so no tagged value
+# (see 3511-json-query-errors for the tag wording cases) is involved.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    d: {}
+  tasks:
+    - name: abs() of a string
+      debug:
+        msg: "{{ d | community.general.json_query('abs(`\"x\"`)') }}"
+      ignore_errors: true
+
+    - name: ceil() of a string
+      debug:
+        msg: "{{ d | community.general.json_query('ceil(`\"x\"`)') }}"
+      ignore_errors: true
+
+    - name: avg() of a string
+      debug:
+        msg: "{{ d | community.general.json_query('avg(`\"x\"`)') }}"
+      ignore_errors: true
+
+    - name: avg() of a list of strings
+      debug:
+        msg: "{{ d | community.general.json_query('avg(`[\"a\"]`)') }}"
+      ignore_errors: true
+
+    - name: avg() of an empty list
+      debug:
+        msg: "{{ d | community.general.json_query('avg(`[]`)') }}"
+
+    - name: sum() of a float list
+      debug:
+        msg: "{{ d | community.general.json_query('sum(`[1.0, 2]`)') }}"
+
+    - name: sum() of a list of strings
+      debug:
+        msg: "{{ d | community.general.json_query('sum(`[\"a\"]`)') }}"
+      ignore_errors: true
+
+    - name: join() with an int separator
+      debug:
+        msg: "{{ d | community.general.json_query('join(`1`, `[\"a\"]`)') }}"
+      ignore_errors: true
+
+    - name: join() with an int element
+      debug:
+        msg: "{{ d | community.general.json_query('join(`,`, `[\"a\", 1]`)') }}"
+      ignore_errors: true
+
+    - name: reverse() of an object
+      debug:
+        msg: "{{ d | community.general.json_query('reverse(`{\"a\": 1}`)') }}"
+      ignore_errors: true
+
+    - name: starts_with() with a non-string suffix
+      debug:
+        msg: "{{ d | community.general.json_query('starts_with(`\"abc\"`, `1`)') }}"
+      ignore_errors: true
+
+    - name: ends_with() with a non-string search
+      debug:
+        msg: "{{ d | community.general.json_query('ends_with(`1`, `\"a\"`)') }}"
+      ignore_errors: true
+
+    - name: merge() with a non-object first argument
+      debug:
+        msg: "{{ d | community.general.json_query('merge(`[1]`)') }}"
+      ignore_errors: true
+
+    - name: merge() with a non-object extra argument
+      debug:
+        msg: "{{ d | community.general.json_query('merge(`{}`, `1`)') }}"
+      ignore_errors: true
+
+    - name: map() with a non-expref first argument
+      debug:
+        msg: "{{ d | community.general.json_query('map(`1`, `[]`)') }}"
+      ignore_errors: true
+
+    - name: map() with a non-array second argument
+      debug:
+        msg: "{{ d | community.general.json_query('map(&a, `1`)') }}"
+      ignore_errors: true
+
+    - name: sort_by() with a non-expref second argument
+      debug:
+        msg: "{{ d | community.general.json_query('sort_by(`[]`, a)') }}"
+      ignore_errors: true
+
+    - name: contains() with a bool matching int 1
+      debug:
+        msg: "{{ d | community.general.json_query('contains(`[true]`, `1`)') }}"
+
+    - name: contains() with a nested bool matching int 1
+      debug:
+        msg: "{{ d | community.general.json_query('contains(`[[true]]`, `[1]`)') }}"

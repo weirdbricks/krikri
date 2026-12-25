@@ -1189,8 +1189,9 @@ module Krikri
       lines = task_pos[:lines]
       name_idx = task_pos[:idx]
       name_col = task_pos[:col]
-      cause_idx, cause_col = module_key_position(lines, task)
-      return false unless cause_idx
+      position = module_key_position(lines, task)
+      return false unless position
+      cause_idx, cause_col = position
 
       text = String.build do |io|
         io << "[ERROR]: Task failed: " << detail << "\n"
@@ -3154,7 +3155,7 @@ module Krikri
       return true if task.loop_lookup_plugin
       referenced = Set(String).new
       loop_source_expressions(task).each do |source|
-        next unless inner = direct_reference_expression?(source)
+        next unless inner = direct_reference_expression(source)
         inner.scan(/[A-Za-z_][A-Za-z0-9_]*/).each { |match| referenced.add(match[0]) }
       end
       return false if referenced.empty?

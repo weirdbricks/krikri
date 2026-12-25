@@ -348,6 +348,52 @@ describe Krikri::JMESPath do
       Krikri::JMESPath.evaluate("min_by(`[{\"a\": 3}, {\"a\": 1}]`, &a).a", j(%({}))).as_i.must_equal(1)
       Krikri::JMESPath.evaluate("max_by(`[{\"n\": \"x\", \"k\": 1}, {\"n\": \"y\", \"k\": 1}]`, &k).n", j(%({}))).as_s.must_equal("x")
     end
+
+    it "words remaining function type errors like jmespath.py" do
+      prefix = "JMESPathError in json_query filter plugin:\n"
+      check = ->(expr : String, expected : String) do
+        error = assert_raises(Krikri::JMESPath::QueryError) do
+          Krikri::JMESPath.evaluate_json_query(expr, j(%({})))
+        end
+        (error.message || "").must_equal(prefix + expected)
+      end
+      check.call(%(abs(`"x"`)), %(In function abs(), invalid type for value: x, expected one of: ['number'], received: "string"))
+      check.call(%(ceil(`"x"`)), %(In function ceil(), invalid type for value: x, expected one of: ['number'], received: "string"))
+      check.call(%(floor(`"x"`)), %(In function floor(), invalid type for value: x, expected one of: ['number'], received: "string"))
+      check.call(%(avg(`"x"`)), %(In function avg(), invalid type for value: x, expected one of: ['array-number'], received: "string"))
+      check.call(%(avg(`["a"]`)), %(In function avg(), invalid type for value: a, expected one of: ['array-number'], received: "str"))
+      check.call(%(sum(`"x"`)), %(In function sum(), invalid type for value: x, expected one of: ['array-number'], received: "string"))
+      check.call(%(sum(`["a"]`)), %(In function sum(), invalid type for value: a, expected one of: ['array-number'], received: "str"))
+      check.call(%(join(`1`, `["a"]`)), %(In function join(), invalid type for value: 1, expected one of: ['string'], received: "number"))
+      check.call(%(join(`,`, `["a", 1]`)), %(In function join(), invalid type for value: 1, expected one of: ['array-string'], received: "int"))
+      check.call(%(reverse(`{"a": 1}`)), %(In function reverse(), invalid type for value: {'a': 1}, expected one of: ['array', 'string'], received: "object"))
+      check.call(%(starts_with(`"abc"`, `1`)), %(In function starts_with(), invalid type for value: 1, expected one of: ['string'], received: "number"))
+      check.call(%(ends_with(`1`, `"a"`)), %(In function ends_with(), invalid type for value: 1, expected one of: ['string'], received: "number"))
+      check.call(%(merge(`[1]`)), %(In function merge(), invalid type for value: [1], expected one of: ['object'], received: "array"))
+      check.call(%(map(`1`, `[]`)), %(In function map(), invalid type for value: 1, expected one of: ['expref'], received: "number"))
+      check.call(%(map(&a, `1`)), %(In function map(), invalid type for value: 1, expected one of: ['array'], received: "number"))
+      check.call(%(sort_by(`[]`, a)), %(In function sort_by(), invalid type for value: None, expected one of: ['expref'], received: "null"))
+      check.call(%(min_by(`[]`, a)), %(In function min_by(), invalid type for value: None, expected one of: ['expref'], received: "null"))
+      error = assert_raises(Krikri::JMESPath::QueryError) do
+        Krikri::JMESPath.evaluate_json_query("merge(`{}`, `1`)", j(%({})))
+      end
+      error.message.must_equal(%(Error in jmespath.search in json_query filter plugin:\n'int' object is not iterable))
+    end
+
+    it "handles empty avg and preserves sum's number type" do
+      Krikri::JMESPath.evaluate("avg(`[]`)", j(%({}))).raw.must_be_nil
+      Krikri::JMESPath.evaluate("sum(`[1.0, 2]`)", j(%({}))).as_f.must_equal(3.0)
+    end
+
+    it "uses Python equality for contains() and nested comparisons" do
+      expect(truthy?(Krikri::JMESPath.evaluate("contains(`[true]`, `1`)", j(%({}))).raw)).must_equal(true)
+      expect(truthy?(Krikri::JMESPath.evaluate("contains(`[false]`, `0`)", j(%({}))).raw)).must_equal(true)
+      expect(truthy?(Krikri::JMESPath.evaluate("contains(`[[true]]`, `[1]`)", j(%({}))).raw)).must_equal(true)
+      expect(truthy?(Krikri::JMESPath.evaluate("contains(`[{\"a\": true}]`, `{\"a\": 1}`)", j(%({}))).raw)).must_equal(true)
+      expect(falsey?(Krikri::JMESPath.evaluate("contains(`[[true]]`, `[2]`)", j(%({}))).raw)).must_equal(true)
+      expect(falsey?(Krikri::JMESPath.evaluate("`true` == `1`", j(%({}))).raw)).must_equal(true)
+      expect(truthy?(Krikri::JMESPath.evaluate("`[true]` == `[1]`", j(%({}))).raw)).must_equal(true)
+    end
   end
 
   it "raises JMESPath::Error on a syntactically invalid expression" do
@@ -375,7 +421,8 @@ describe Krikri::JMESPath do
         Krikri::JMESPath.evaluate_json_query(expr, j(%(1)))
       end
       (error.message || "").must_include("JMESPathError in json_query filter plugin:")
-      (error.message || "").must_include("requires")
+      (error.message || "").must_include("invalid type for value:")
+      (error.message || "").must_include("expected one of:")
     end
   end
 
