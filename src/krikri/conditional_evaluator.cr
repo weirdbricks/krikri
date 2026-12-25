@@ -3069,8 +3069,10 @@ module Krikri
     end
 
     # Splits *text* on *separator* at top nesting level only - quote-,
-    # brace-, and bracket-aware. Returns nil for unbalanced input.
-    private def self.split_top_level(text : String, separator : Char) : Array(String)?
+    # brace-, and bracket-aware (paren-aware when *include_parens*, for the
+    # loop-sequence splitter, which must not split inside `(a) + (b)`).
+    # Returns nil for unbalanced input.
+    def self.split_top_level(text : String, separator : Char, include_parens : Bool = false) : Array(String)?
       parts = [] of String
       current = String::Builder.new
       depth = 0
@@ -3095,9 +3097,18 @@ module Krikri
         when '{', '['
           depth += 1
           current << char
+        when '('
+          depth += 1 if include_parens
+          current << char
         when '}', ']'
           return nil if depth == 0
           depth -= 1
+          current << char
+        when ')'
+          if include_parens
+            return nil if depth == 0
+            depth -= 1
+          end
           current << char
         when separator
           if depth == 0

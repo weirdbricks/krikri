@@ -183,53 +183,13 @@ module Krikri
       end
     end
 
-    # Top-level *separator* characters only, quote/bracket/brace-aware, like
-    # ConditionalEvaluator's own split_top_level. nil for unbalanced input;
-    # the structured evaluation already succeeded, so this is only a
-    # defensive fallback to the tagged default.
+    # Top-level *separator* split, paren-aware: the shared
+    # ConditionalEvaluator.split_top_level with include_parens, so this
+    # sequence splitter and the conditional one cannot drift. nil for
+    # unbalanced input; the structured evaluation already succeeded, so
+    # this is only a defensive fallback to the tagged default.
     private def split_sequence_top_level(text : String, separator : Char) : Array(String)?
-      parts = [] of String
-      current = String::Builder.new
-      depth = 0
-      quote = nil
-      escaped = false
-      text.each_char do |char|
-        if quote
-          current << char
-          if escaped
-            escaped = false
-          elsif char == '\\'
-            escaped = true
-          elsif char == quote
-            quote = nil
-          end
-          next
-        end
-        case char
-        when '"', '\''
-          quote = char
-          current << char
-        when '{', '[', '('
-          depth += 1
-          current << char
-        when '}', ']', ')'
-          return nil if depth == 0
-          depth -= 1
-          current << char
-        when separator
-          if depth == 0
-            parts << current.to_s
-            current = String::Builder.new
-          else
-            current << char
-          end
-        else
-          current << char
-        end
-      end
-      return nil unless quote.nil? && depth == 0
-      parts << current.to_s
-      parts
+      ConditionalEvaluator.split_top_level(text, separator, include_parens: true)
     end
 
     private def sequence_typed_lookup_error(parse_message : String) : LoopLookupError
@@ -804,10 +764,10 @@ module Krikri
         # `with_together: "{{ combos }}"` over ["cd", [1]] yield [c,1]/[d,1]
         # and [c,1]/[d,None], same as the literal array form), and a mapping
         # term contributes its keys (issue #2884).
-        lists = LoopResolver.source_terms(value).map { |entry| loop_source_terms(entry) }
+        lists = LoopResolver.source_terms(value).map { |entry| LoopResolver.source_term_elements(entry) }
         LoopResolver.with_nested(lists)
       when "with_together"
-        lists = LoopResolver.source_terms(value).map { |entry| loop_source_terms(entry) }
+        lists = LoopResolver.source_terms(value).map { |entry| LoopResolver.source_term_elements(entry) }
         LoopResolver.with_together(lists)
       when "with_indexed_items"
         list = value.as_a?
@@ -1249,17 +1209,6 @@ module Krikri
       end
     end
 
-    # The element list one resolved with_nested:/with_together: source
-    # contributes: a resolved list contributes its own elements, a scalar
-    # contributes one element, and a resolved STRING contributes one
-    # element per CHARACTER - Ansible's nested/together lookups
-    # iterate their terms directly, so a string term is itself a sequence
-    # (live-verified against ansible-core 2.19.11: `with_nested: [ruby]`
-    # really does iterate 'r', 'u', 'b', 'y', one item per character).
-    private def loop_source_terms(value : JSON::Any) : Array(JSON::Any)
-      LoopResolver.source_term_elements(value)
-    end
-
     # with_nested: resolve each raw source string (a `{{ var }}` list
     # reference, a filter chain, a literal scalar, or a JSON-serialized
     # literal sub-array - see loop_nested_sources) against the variable
@@ -1314,7 +1263,7 @@ module Krikri
         end
 
         if value
-          loop_source_terms(value)
+          LoopResolver.source_term_elements(value)
         else
           # A literal source (possibly with embedded {{ }} text) - substituted
           # as one string; only when the substitution renders to JSON array
@@ -1524,15 +1473,9 @@ module Krikri
       # the next task's loop to pick up.
       VarSubstitutor.clear_loop_source_fact_tether
       VarSubstitutor.clear_pending_loop_source_tagged_values
-      # While the loop's own value renders (scalar template, lookup terms,
-      # per-candidate first_found strings), register WHERE that value sits
-      # in the playbook file under its YAML keyword so the embedded-template
-      # constant warning (emit_jinja_const_template_warning) can originate
-      # there, the way module-arg finalization already does around every
-      # substitute (issue #339). Popping in the end's ensure keeps outer
-      # registrations intact through every rescue path below; the flag
-      # guards against popping an OUTER registration when this task never
-      # pushed one itself.
+      # While the loop's own value renders, register its playbook position
+      # under its YAML keyword so warnings originate there (#339); the
+      # ensure below pops it, guarded so an outer registration survives.
       loop_key = loop_source_keyword(task)
       loop_param_registered = false
       if loop_key && task.source_file
@@ -1860,6 +1803,19 @@ module Krikri
       puts text
     end
 
+    # Message-shape classification for WhenEvaluationErrors built outside a
+    # classified raise site (detail_kind nil): the same three shapes the
+    # structured kinds name, kept only as this fallback.
+    private def fallback_deferred_detail_kind(detail : String) : WhenEvaluationError::DetailKind?
+      if detail.starts_with?("Conditional result (")
+        WhenEvaluationError::DetailKind::NonBooleanResult
+      elsif detail.starts_with?(ConditionalEvaluator::UNTRUSTED_EXPRESSION_MESSAGE)
+        WhenEvaluationError::DetailKind::UntrustedExpression
+      elsif detail.matches?(/\AError while evaluating conditional: '[A-Za-z_][A-Za-z0-9_]*' is undefined\z/)
+        WhenEvaluationError::DetailKind::UndefinedName
+      end
+    end
+
     # Real 2.21.6 displays a `when:` that raised against an UNBOUND item -
     # the deferred loop-source error's own conditional pass - as its own
     # [ERROR] block and only then re-raises the loop error
@@ -1914,37 +1870,47 @@ module Krikri
       end
 
       detail = inner[WHEN_EXPRESSION_FAILED_PREFIX.size..]
-      if detail.starts_with?("Conditional result (")
+      # Branch on the structured kind classified at the raise site; the
+      # message-shape fallbacks cover errors built outside a classified
+      # site (nil kind), keeping the emitted blocks byte-identical.
+      kind = ex.detail_kind || fallback_deferred_detail_kind(detail)
+      case kind
+      when WhenEvaluationError::DetailKind::NonBooleanResult
         label = ErrorBlock::Node.new("#{WHEN_EXPRESSION_FAILED_PREFIX.rstrip(": ")}.", source_context: source_context)
         label.with_chain(ErrorBlock::DIRECT_CAUSE, true,
           ErrorBlock::Node.new(detail, source_context: source_context,
             help_text: "Broken conditionals can be temporarily allowed with the `ALLOW_BROKEN_CONDITIONALS` configuration option."))
         ErrorBlock.emit_stderr(label)
-      elsif detail.starts_with?(ConditionalEvaluator::UNTRUSTED_EXPRESSION_MESSAGE)
+      when WhenEvaluationError::DetailKind::UntrustedExpression
         label = ErrorBlock::Node.new("#{WHEN_EXPRESSION_FAILED_PREFIX.rstrip(": ")}.", source_context: source_context)
         label.with_chain(ErrorBlock::DIRECT_CAUSE, true,
           ErrorBlock::Node.new(detail, source_context: source_context,
             help_text: ConditionalEvaluator::UNTRUSTED_EXPRESSION_HELP))
         ErrorBlock.emit_stderr(label)
-      elsif (m = detail.match(/\AError while evaluating conditional: '([A-Za-z_][A-Za-z0-9_]*)' is undefined\z/)) &&
-            (task_pos = task_origin_position(task)) &&
-            (clause = conditional_cause_position(task, "when", nil, task_pos)) &&
-            !clause[:raw].matches?(/(?<![A-Za-z0-9_])#{Regex.escape(m[1])}(?![A-Za-z0-9_])/) &&
-            (cause_origin = undef_chain_var_origin(task, m[1], reachable_from: clause[:raw]) ||
-                            task_var_reference_origin(task, m[1], reachable_from: clause[:raw]))
-        # A deferred loop when:-failure reached through a failing var VALUE
-        # is the three-record chain emit_when_error_chain builds for the
-        # non-deferred shape: ErrorBlock's brief message concatenates the
-        # clause-labelled middle link with the bare cause, giving real's
-        # head line, and the two events follow as their own records - the
-        # middle link at the when: token, the cause at the value that read
-        # it (issue #2378, live-verified vs 2.21.6).
-        label = ErrorBlock::Node.new("#{WHEN_EXPRESSION_FAILED_PREFIX}Error while evaluating conditional.",
-          source_context: source_context)
-        label.with_chain(ErrorBlock::DIRECT_CAUSE, true,
-          ErrorBlock::Node.new("'#{m[1]}' is undefined",
-            source_context: ErrorBlock.origin_context(cause_origin.path, cause_origin.line, cause_origin.column)))
-        ErrorBlock.emit_stderr(label)
+      when WhenEvaluationError::DetailKind::UndefinedName
+        undefined_name = ex.undefined_name || detail.match(/\AError while evaluating conditional: '([A-Za-z_][A-Za-z0-9_]*)' is undefined\z/).try(&.[1])
+        if undefined_name &&
+           (task_pos = task_origin_position(task)) &&
+           (clause = conditional_cause_position(task, "when", nil, task_pos)) &&
+           !clause[:raw].matches?(/(?<![A-Za-z0-9_])#{Regex.escape(undefined_name)}(?![A-Za-z0-9_])/) &&
+           (cause_origin = undef_chain_var_origin(task, undefined_name, reachable_from: clause[:raw]) ||
+                           task_var_reference_origin(task, undefined_name, reachable_from: clause[:raw]))
+          # A deferred loop when:-failure reached through a failing var VALUE
+          # is the three-record chain emit_when_error_chain builds for the
+          # non-deferred shape: ErrorBlock's brief message concatenates the
+          # clause-labelled middle link with the bare cause, giving real's
+          # head line, and the two events follow as their own records - the
+          # middle link at the when: token, the cause at the value that read
+          # it (issue #2378, live-verified vs 2.21.6).
+          label = ErrorBlock::Node.new("#{WHEN_EXPRESSION_FAILED_PREFIX}Error while evaluating conditional.",
+            source_context: source_context)
+          label.with_chain(ErrorBlock::DIRECT_CAUSE, true,
+            ErrorBlock::Node.new("'#{undefined_name}' is undefined",
+              source_context: ErrorBlock.origin_context(cause_origin.path, cause_origin.line, cause_origin.column)))
+          ErrorBlock.emit_stderr(label)
+        else
+          ErrorBlock.emit_stderr(ErrorBlock::Node.new(inner, source_context: source_context))
+        end
       else
         ErrorBlock.emit_stderr(ErrorBlock::Node.new(inner, source_context: source_context))
       end
@@ -1962,19 +1928,12 @@ module Krikri
     # branch pins THAT element's value token instead of the first one, which
     # is where ansible's per-element Templar call reports it (issue #2001).
     private def locate_loop_source_line(lines : Array(String), task : Task, missing : String? = nil, element_index : Int32? = nil) : {Int32, Int32}?
-      # The dedicated with_* parser branches (with_subelements:, the
-      # templated-entry array forms of with_nested:/with_together:, and
-      # with_community.general.filetree:) record their sources in their own
-      # task fields and never touch loop_template_kind/loop_literal_kind, so
-      # the kind silently fell back to "loop" and the scan below never found
-      # the keyword line the failure was actually written under - ansible
-      # still pins the caused-by Origin at that keyword's VALUE token
-      # whatever with_* spelling carries it (live-verified vs 2.19.11 for
-      # with_subelements, with_nested and with_together, issue #291).
-      # with_flattened can't ride along: the
-      # parser accepts BOTH spellings (`with_flattened:` and
-      # `with_community.general.flattened:`) into the same field, so the
-      # written key line can't be derived from the task alone.
+      # Dedicated with_* branches record their sources in their own task
+      # fields (never loop_template_kind/loop_literal_kind), so the kind
+      # comes from those fields; ansible pins the caused-by Origin at that
+      # keyword's VALUE token whatever with_* spelling carries it (#291).
+      # with_flattened can't ride along: both spellings share one field, so
+      # the written key line can't be derived from the task alone.
       kind =
         task.loop_template_kind || task.loop_literal_kind ||
           (task.loop_subelements_list ? "with_subelements" : nil) ||
@@ -1989,12 +1948,8 @@ module Krikri
           return nil unless task.source_line > 0 && task.source_line <= lines.size
           task.source_line - 1
         end
-      # A next-TASK entry ends the scan; a module param's own nested
-      # sequence element (`argv:`'s `- "true"`, deeper-indented than the
-      # task's `- `) must not - a `loop:` key written AFTER such a param
-      # was never found and the cause stanza lost its Origin entirely
-      # (live-verified vs 2.19.11, issue #239: real pins the loop VALUE
-      # token for both the undefined and the type-error cause).
+      # A next-TASK entry at the task's own indent ends the scan; a nested
+      # param element (`argv:`'s `- "true"`) is deeper-indented and doesn't.
       task_indent = lines[from_idx].size - lines[from_idx].lstrip.size
       ((from_idx + 1)...lines.size).each do |idx|
         line = lines[idx]
@@ -2017,16 +1972,8 @@ module Krikri
           # blank and comment-only lines are skipped in between.
           key_indent = line.size - line.lstrip.size
           first_element_pos = nil
-          # A block-mapping element (`- key: "M2_HOME"` plus its deeper
-          # `value:` line) spans several lines, and ansible templates an
-          # element's own scalars before moving on, so a failing LATER
-          # element must still be reached: continuation lines of the
-          # element just scanned (its key/value lines, or a nested list
-          # under one of its keys) are indented deeper than that
-          # element's dash and must be skipped, not treated as the end
-          # of the sequence (live-verified vs 2.19.11, issue #640:
-          # without this the walk broke inside the first element and the
-          # Origin fell back to that element's start).
+          # Continuation lines of a block-mapping element are deeper than
+          # its dash; skip them so a failing LATER element is still reached.
           element_dash_idx : Int32? = nil
           # Sibling-element ordinal, counted only for the elements the walk
           # actually visits (a nested list under a block-mapping element is
@@ -4387,27 +4334,12 @@ module Krikri
       retry_delay : Float64? = nil,
     ) : JSON::Any?
       register_name = task.register
-      # Real task_executor's attempt loop (task_executor.py): total runs =
-      # 1 + max(0, retries) when retries was explicitly given (retries: 0
-      # is a SINGLE run - live-verified vs 2.19.11: such a task never
-      # evaluates its until at all and registers NO attempts key, because
-      # the whole condition/retry block only engages when there is more
-      # than one run), and an until task with retries unset runs 1 + 3
-      # (Ansible's implicit default, kept here via the parser's 3).
-      # retries:/delay: given as templates (collivier.xtesting's
-      # jenkins-wait wrapper does retries: "{{ ((jenkins_wait | int) / 5)
-      # | int }}") render here against the task's own vars, the same spot
-      # real's task_executor templates them before the attempt loop. The
-      # templating is STRICT like become:/no_log:'s (issue #694): an
-      # undefined reference or a value int() refuses fails the whole task
-      # right here, BEFORE the module ever runs (live-verified vs
-      # 2.19.11: one [ERROR] keyword chain + fatal with no attempts key,
-      # the task registered, `...ignoring` under ignore_errors:) - the
-      # old lenient render silently substituted the implicit 3/5 default
-      # and ran the module real never performs. A template failing for
-      # any OTHER reason (unknown filter, syntax) keeps the lenient
-      # fallback default: failing those here would turn an evaluator
-      # coverage gap into a task failure real reports differently.
+      # Total runs = 1 + max(0, retries) when retries was given (retries: 0
+      # is a single run: no until evaluation, no attempts key); an until
+      # task with retries unset runs 1 + 3 (parser's implicit default).
+      # retries:/delay: templates render here, strict like become:/no_log: -
+      # an undefined or int()-refused value fails the task before the module
+      # runs; any other template failure keeps the lenient default.
       retries_value = retry_attempts || task.retries
       delay_value = retry_delay || task.delay
       if raw = task.retries_template

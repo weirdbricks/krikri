@@ -1870,7 +1870,9 @@ module Krikri
     ) : NoReturn
       raise WhenEvaluationError.new(
         "Task failed: #{WHEN_EXPRESSION_FAILED_PREFIX}#{ConditionalEvaluator.conditional_failure_detail(ex, when_condition, render_phase: render_phase, template_origin: template_origin)}",
-        cause_text)
+        cause_text,
+        detail_kind: WhenEvaluationError.detail_kind_for(ex),
+        undefined_name: WhenEvaluationError.undefined_name_for(ex))
     end
 
     private def evaluate_when(when_condition : String, vars_context : Hash(String, JSON::Any), host : Host, substitutor : VarSubstitutor? = nil, task : Task? = nil) : Bool
@@ -1897,7 +1899,7 @@ module Krikri
       # before compiling or rendering it, so it never reaches the
       # delimiters deprecation or a conditional verdict (issue #2949).
       if ConditionalEvaluator.untrusted_conditional?("when", when_condition, vars_context)
-        raise WhenEvaluationError.new("Task failed: #{WHEN_EXPRESSION_FAILED_PREFIX}#{ConditionalEvaluator::UNTRUSTED_EXPRESSION_MESSAGE}")
+        raise WhenEvaluationError.new("Task failed: #{WHEN_EXPRESSION_FAILED_PREFIX}#{ConditionalEvaluator::UNTRUSTED_EXPRESSION_MESSAGE}", detail_kind: WhenEvaluationError::DetailKind::UntrustedExpression)
       end
       # Ansible compiles the raw conditional as an expression (no `{{ }}`
       # pre-render), so delimiters outside a string literal are its

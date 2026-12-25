@@ -2984,19 +2984,14 @@ module Krikri
       )
     end
 
-    # Resolve with_file: entries (if any) - Ansible's `file` lookup
-    # plugin, reading each LISTED file's CONTENT (unlike with_fileglob,
-    # which matches filenames by pattern) and binding it to `item`. A
-    # relative entry is searched under the current role's own files/
-    # dir, same convention lookup('file', ...)/copy:/template: already
-    # use (ExpressionEvaluator#resolve_lookup_path). Entirely
-    # unimplemented before - `item` never got bound at all, failing
-    # with "'item' is undefined" regardless of whether the file existed.
-    # Found via juju4.adduser's own `with_file: "{{ adduser_public_keys
-    # }}"` (a templated single value resolving to a real list, e.g.
-    # `[dummykey.pub]` - the common with_fileglob idiom too, so this
-    # mirrors that method's own "{{ }} resolves to a JSON array text}"
-    # handling).
+    # Resolve a bare `{{ var }}` / `{{ var.field }}` template against
+    # *vars_context* directly, preserving the stored value's native type.
+    # Returns nil when *template* is not exactly one bare reference (the
+    # caller then evaluates it as an expression); raises
+    # UndefinedVariableError when the name (or a dotted segment) is
+    # absent. A stored value that is itself unrendered template text is
+    # re-rendered (see the re-render below), except an `!unsafe`-tagged
+    # or verbatim value, which stays literal.
     private def resolve_template_value(template : String, vars_context : Hash(String, JSON::Any)) : JSON::Any?
       match = template.strip.match(/\A\{\{\s*([A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*)\s*\}\}\z/)
       return nil unless match
@@ -3270,8 +3265,51 @@ module Krikri
       # (igor_nikiforov.etcd, issue #2001).
       property failing_item_index : Int32?
 
-      def initialize(message : String? = nil, @cause_text : String? = nil)
+      # The wording class of the failure detail, carried structurally so
+      # deferred emitters (emit_deferred_loop_when_error_block) branch on
+      # the kind instead of sniffing the rendered message. nil for errors
+      # built outside a classified raise site (emitters then fall back to
+      # the message shape).
+      enum DetailKind
+        NonBooleanResult
+        UntrustedExpression
+        UndefinedName
+      end
+
+      property detail_kind : DetailKind?
+
+      # The undefined variable's name, when detail_kind is UndefinedName,
+      # recovered at the classified raise site from the source exception
+      # rather than by matching the rendered detail text.
+      property undefined_name : String?
+
+      def initialize(message : String? = nil, @cause_text : String? = nil, @detail_kind : DetailKind? = nil, @undefined_name : String? = nil)
         super(message)
+      end
+
+      # Classify a source exception into a DetailKind, mirroring
+      # ConditionalEvaluator.conditional_failure_detail's wording classes:
+      # ConditionalBooleanError -> NonBooleanResult, UntrustedExpressionError
+      # -> UntrustedExpression, an undefined-name failure -> UndefinedName.
+      # Everything else is Other (:Generic detail, no special block shape).
+      def self.detail_kind_for(ex : Exception) : DetailKind?
+        case ex
+        when ConditionalEvaluator::ConditionalBooleanError
+          DetailKind::NonBooleanResult
+        when ConditionalEvaluator::UntrustedExpressionError
+          DetailKind::UntrustedExpression
+        when ConditionalEvaluator::UndefinedVariableError, Krikri::UndefinedVariableError
+          DetailKind::UndefinedName
+        end
+      end
+
+      # The undefined name a source exception reports, parsed from its own
+      # message (the 'name' is undefined shape every undefined emitter
+      # builds) at classification time - the same text the detail carries,
+      # captured where the exception class is still known.
+      def self.undefined_name_for(ex : Exception) : String?
+        return nil unless detail_kind_for(ex) == DetailKind::UndefinedName
+        ex.message.to_s.match(/'([A-Za-z_][A-Za-z0-9_]*)' is undefined/).try(&.[1])
       end
     end
 
