@@ -207,8 +207,8 @@ module Krikri
   # (`retries: "{{ 'abc' }}"` - issue #694). Same shape and purpose as
   # KeywordBooleanError.
   class KeywordIntError < TaskKeywordError
-    def initialize(@keyword : String, @rendered : String)
-      super(@keyword, KeywordMessage.conversion("'#{@rendered}'", "int"))
+    def initialize(@keyword : String, rendered : String)
+      super(@keyword, KeywordMessage.conversion("'#{rendered}'", "int"))
     end
   end
 
@@ -255,8 +255,8 @@ module Krikri
   # randomized per real process - no two real runs agree on it - so this
   # renders one fixed order.
   class KeywordChoicesError < TaskKeywordError
-    def initialize(@keyword : String, @rendered : String, choosing : String)
-      super(@keyword, "'#{@rendered}' is not a valid value for #{@keyword}. Must be one of #{choosing}")
+    def initialize(@keyword : String, rendered : String, choosing : String)
+      super(@keyword, "'#{rendered}' is not a valid value for #{@keyword}. Must be one of #{choosing}")
     end
   end
 
@@ -621,6 +621,10 @@ module Krikri
 
   # The name of one `| filter(...)` chain step, with the `ansible.builtin.`
   # prefix stripped and call arguments dropped.
+  def self.templated_text?(raw : String) : Bool
+    raw.includes?("{{") || raw.includes?("{%") || raw.includes?("{#")
+  end
+
   private def self.filter_step_name(step : String) : String
     text = step.strip.lchop("ansible.builtin.")
     paren = text.index('(')
@@ -662,7 +666,7 @@ module Krikri
   # keyword spelling `mandatory(msg='custom')` is the same argument to
   # Python, so the `msg=` prefix is not part of the message (issue #2771,
   # live-verified vs 2.21.6).
-  def self.mandatory_message(chain : String, undefined_name : String) : String
+  private def self.mandatory_message(chain : String, undefined_name : String) : String
     if (m = chain.match(/mandatory\((.*)\)\s*\z/m)) && !m[1].strip.empty?
       arg = m[1].strip
       if (keyword = arg.match(/\Amsg\s*=\s*(.*)\z/m))
@@ -680,10 +684,8 @@ module Krikri
   # caller that has to word it without running the filter itself (the
   # engine's own registration raises it directly when the strict undefined
   # actually reaches the filter). Both halves of the text come from here so
-  # the wrapper and the quoted name can never drift apart again - they did:
-  # the sites used to pass the whole chain source, so a miss one level deep
-  # reported "'gh_assets_src.owner'" where ansible quotes just "'owner'"
-  # (issue #2411).
+  # the wrapper and the quoted name can never drift apart. The quoted name
+  # is the failing chain STEP, not the whole source (issue #2411).
   def self.mandatory_filter_error(chain : String, vars : Hash(String, JSON::Any)) : Krikri::FilterPluginError
     detail = mandatory_message(chain, mandatory_undefined_name(chain, vars))
     Krikri::FilterPluginError.new(MANDATORY_FAILED_PREFIX + detail, detail)
@@ -695,7 +697,7 @@ module Krikri
   # reports "3", and a chain whose ROOT is set nowhere keeps that root's
   # name (`nothere.owner` reports "nothere") - live-verified vs 2.21.6 for
   # every one of those shapes.
-  def self.mandatory_undefined_name(chain : String, vars : Hash(String, JSON::Any)) : String
+  private def self.mandatory_undefined_name(chain : String, vars : Hash(String, JSON::Any)) : String
     source = VariableSubstitutor::FilterEngine.split_chain(chain)[0]?.try(&.strip)
     source ||= chain.strip
     failing_chain_step_name(source, vars) || source
@@ -932,7 +934,7 @@ module Krikri
   private def self.undefined_tolerant_step?(step : String) : Bool
     name_and_args = step.strip.lchop("ansible.builtin.")
     paren = name_and_args.index('(')
-    name = (paren ? name_and_args[0, paren] : name_and_args).strip
+    name = filter_step_name(step)
     return true if UNDEFINED_TOLERANT_FILTERS.includes?(name)
     # `select()`/`reject()` with no test name is a bare truthiness check,
     # which an undefined value fails like anything else consumes it.
@@ -984,7 +986,7 @@ module Krikri
     return unless resolved
     raw = resolved.raw
     return unless raw.is_a?(String) &&
-                  (raw.includes?("{{") || raw.includes?("{%") || raw.includes?("{#"))
+                  templated_text?(raw)
 
     # Unsafe gate (VarSubstitutor.unsafe_root?): the strict probe here
     # RENDERS the chain source's raw value - on an execution-resolved
@@ -1551,7 +1553,6 @@ module Krikri
           if (open = opens.pop?)
             groups << expr[(open + 1)...i]
           end
-        else
         end
       end
       i += 1
@@ -1804,7 +1805,6 @@ module Krikri
             pieces << content[start...i]
             start = i + 1
           end
-        else
         end
       end
       i += 1
@@ -1887,7 +1887,7 @@ module Krikri
       rest = rest[0...open].strip
     end
     return nil if indices.empty? || rest.empty?
-    return nil if rest.includes?("lookup(") || rest.includes?("query(")
+    return nil if probe_has_side_effecting_call?(rest)
 
     current = begin
       VariableSubstitutor::ExpressionEvaluator.new(vars).evaluate_structured(rest)
@@ -2065,7 +2065,7 @@ module Krikri
       next unless index
       prefix = expr[0...open].strip
       next if prefix.empty?
-      return nil if prefix.includes?("lookup(") || prefix.includes?("query(")
+      return nil if probe_has_side_effecting_call?(prefix)
       base = begin
         VariableSubstitutor::ExpressionEvaluator.new(vars).evaluate_structured(prefix)
       rescue
@@ -2111,7 +2111,6 @@ module Krikri
             open = -1
           end
           depth -= 1 if depth > 0
-        else
         end
       end
       i += 1
@@ -3080,7 +3079,7 @@ module Krikri
           # pure indirection can keep the chain's type recoverable here;
           # anything else (filters, surrounding text, block tags) goes
           # back to the caller's render path.
-          return bare_indirection_value(vars, t, depth + 1) if t.includes?("{{") || t.includes?("{%") || t.includes?("{#")
+          return bare_indirection_value(vars, t, depth + 1) if Krikri.templated_text?(t)
           target
         when Int64, Float64, Bool, Nil
           target
@@ -3114,7 +3113,7 @@ module Krikri
       def self.if_templated(vars : Hash(String, JSON::Any)?, value : JSON::Any?, source_expr : String? = nil) : JSON::Any?
         return value unless value
         return value unless vars
-        return value unless (raw = value.raw).is_a?(String) && (raw.includes?("{{") || raw.includes?("{%") || raw.includes?("{#"))
+        return value unless (raw = value.raw).is_a?(String) && Krikri.templated_text?(raw)
         return value if render_blocked?(vars, source_expr, raw)
         render_vars = scoped_render_vars(vars, source_expr)
 
@@ -3242,25 +3241,41 @@ module Krikri
     # while finalizing a module arg). Monotonic-free stack discipline like
     # #enter_span_memo_scope: entered around exactly one strict span's
     # lenient evaluation, exited in an ensure.
-    @@strict_span_depth = {} of Fiber => Int32
-
-    def self.enter_strict_span : Nil
+    private def self.bump_depth(depths : Hash(Fiber, Int32)) : Nil
       fiber = Fiber.current
-      @@strict_span_depth[fiber] = (@@strict_span_depth[fiber]? || 0) + 1
+      depths[fiber] = (depths[fiber]? || 0) + 1
     end
 
-    def self.exit_strict_span : Nil
+    private def self.drop_depth(depths : Hash(Fiber, Int32)) : Nil
       fiber = Fiber.current
-      depth = (@@strict_span_depth[fiber]? || 1) - 1
+      depth = (depths[fiber]? || 1) - 1
       if depth > 0
-        @@strict_span_depth[fiber] = depth
+        depths[fiber] = depth
       else
-        @@strict_span_depth.delete(fiber)
+        depths.delete(fiber)
       end
     end
 
+    private def self.depth_active?(depths : Hash(Fiber, Int32)) : Bool
+      (depths[Fiber.current]? || 0) > 0
+    end
+
+    private def self.depth_value(depths : Hash(Fiber, Int32)) : Int32
+      depths[Fiber.current]? || 0
+    end
+
+    @@strict_span_depth = {} of Fiber => Int32
+
+    def self.enter_strict_span : Nil
+      bump_depth(@@strict_span_depth)
+    end
+
+    def self.exit_strict_span : Nil
+      drop_depth(@@strict_span_depth)
+    end
+
     def self.strict_span_active? : Bool
-      (@@strict_span_depth[Fiber.current]? || 0) > 0
+      depth_active?(@@strict_span_depth)
     end
 
     # Whether the template being rendered right now is a stored VALUE's own
@@ -3272,22 +3287,15 @@ module Krikri
     @@stored_value_render_depth = {} of Fiber => Int32
 
     def self.stored_value_render? : Bool
-      (@@stored_value_render_depth[Fiber.current]? || 0) > 0
+      depth_active?(@@stored_value_render_depth)
     end
 
     def self.enter_stored_value_render : Nil
-      fiber = Fiber.current
-      @@stored_value_render_depth[fiber] = (@@stored_value_render_depth[fiber]? || 0) + 1
+      bump_depth(@@stored_value_render_depth)
     end
 
     def self.exit_stored_value_render : Nil
-      fiber = Fiber.current
-      depth = (@@stored_value_render_depth[fiber]? || 1) - 1
-      if depth > 0
-        @@stored_value_render_depth[fiber] = depth
-      else
-        @@stored_value_render_depth.delete(fiber)
-      end
+      drop_depth(@@stored_value_render_depth)
     end
 
     def self.with_stored_value_render(& : -> T) : T forall T
@@ -3312,26 +3320,19 @@ module Krikri
     @@conditional_eval_depth = {} of Fiber => Int32
 
     def self.enter_conditional_eval : Nil
-      fiber = Fiber.current
-      @@conditional_eval_depth[fiber] = (@@conditional_eval_depth[fiber]? || 0) + 1
+      bump_depth(@@conditional_eval_depth)
     end
 
     def self.exit_conditional_eval : Nil
-      fiber = Fiber.current
-      depth = (@@conditional_eval_depth[fiber]? || 1) - 1
-      if depth > 0
-        @@conditional_eval_depth[fiber] = depth
-      else
-        @@conditional_eval_depth.delete(fiber)
-      end
+      drop_depth(@@conditional_eval_depth)
     end
 
     def self.conditional_eval_depth : Int32
-      @@conditional_eval_depth[Fiber.current]? || 0
+      depth_value(@@conditional_eval_depth)
     end
 
     def self.conditional_eval_active? : Bool
-      (@@conditional_eval_depth[Fiber.current]? || 0) > 0
+      depth_active?(@@conditional_eval_depth)
     end
 
     # The verdict-probe twin of #enter_conditional_eval: set by
@@ -3350,22 +3351,15 @@ module Krikri
     @@deferred_walk_depth = {} of Fiber => Int32
 
     def self.enter_deferred_walk : Nil
-      fiber = Fiber.current
-      @@deferred_walk_depth[fiber] = (@@deferred_walk_depth[fiber]? || 0) + 1
+      bump_depth(@@deferred_walk_depth)
     end
 
     def self.exit_deferred_walk : Nil
-      fiber = Fiber.current
-      depth = (@@deferred_walk_depth[fiber]? || 1) - 1
-      if depth > 0
-        @@deferred_walk_depth[fiber] = depth
-      else
-        @@deferred_walk_depth.delete(fiber)
-      end
+      drop_depth(@@deferred_walk_depth)
     end
 
     def self.deferred_walk_active? : Bool
-      (@@deferred_walk_depth[Fiber.current]? || 0) > 0
+      depth_active?(@@deferred_walk_depth)
     end
 
     # Fiber-scoped stack of the leaves a strict span's variable-scope
@@ -4279,7 +4273,8 @@ module Krikri
     def self.emit_non_string_filter_deprecation(filter : String, value : JSON::Any) : Nil
       text = "The #{filter} filter ignored non-string input of type '#{python_type_name(value)}'. " \
              "This feature will be removed from ansible-core version 2.23."
-      block = opaque_value_origin(value) || "Origin: <unknown>\n\n#{shortened_python_repr(value)}"
+      # textwrap.shorten(str(value), width=120) via ResultDisplay.shorten_event_repr.
+      block = opaque_value_origin(value) || "Origin: <unknown>\n\n#{Krikri::ResultDisplay.shorten_event_repr(value)}"
       Krikri::ResultDisplay.emit_deprecation_with_source_block(text, block)
     end
 
@@ -4296,16 +4291,6 @@ module Krikri
       when String                  then Krikri.bigint_digits(raw) ? "int" : "str"
       else                              raise "unreachable JSON::Any::Type"
       end
-    end
-
-    # textwrap.shorten(str(value), width=120): the collapsed single-line
-    # Python repr, with trailing words dropped (and the default ' [...]'
-    # placeholder appended) when it does not fit. Real's `Origin: <unknown>`
-    # block prints exactly this - the truncation itself lives in
-    # ResultDisplay.shorten_event_repr, shared by every Origin-less
-    # segment body.
-    private def self.shortened_python_repr(value : JSON::Any) : String
-      Krikri::ResultDisplay.shorten_event_repr(value)
     end
 
     # Per-host resolver answering whether *name* is a spelling real
@@ -4326,12 +4311,6 @@ module Krikri
       block.try(&.call(name))
     end
 
-    private def self.try_read_file(path : String) : String?
-      File.read(path)
-    rescue IO::Error
-      nil
-    end
-
     # Whether the template being rendered by the CURRENT fiber site names
     # *name* - the guard that ties a fact read to the template text that
     # named it, for the reads no variable value accounts for (a `when:`
@@ -4340,7 +4319,11 @@ module Krikri
     # instead (see #fact_read_origin).
     def self.deprecation_site_names?(name : String) : Bool
       if path = current_template_file
-        content = try_read_file(path)
+        content = begin
+          File.read(path)
+        rescue IO::Error
+          nil
+        end
         return content.try(&.includes?(name)) || false
       end
       if site = current_when_site
@@ -4489,7 +4472,7 @@ module Krikri
     private def self.container_value_keeps_tagged_leaf?(expr : String, vars : Hash(String, JSON::Any), depth : Int32, owner : String?, history : Hash(String, Int32)?) : Bool
       names = ConditionalEvaluator.referenced_names(expr)
       return false if names.empty?
-      return true if container_literal_keeps_tagged_leaf?(expr, vars, depth, owner, history)
+      return true if container_literal_leaves(expr).any? { |leaf| tagged_fact_expression_text?(leaf, vars, depth, owner, history) }
       host_name = host_from_vars(vars)
       names.any? do |referenced|
         stepped = set_fact_history_step(history, referenced, owner)
@@ -4498,20 +4481,8 @@ module Krikri
       end
     end
 
-    # Whether a container literal in *expr* holds a deprecated fact's own
-    # tagged value as one of its leaves. The tag rides the VALUE, so a
-    # literal only carries it where the fact's value itself lands in the
-    # built container: `[ansible_fqdn]` stores it, while
-    # `['cloud-utils-growpart'] + (['gdisk'] if
-    # ansible_distribution_major_version | int < 10 else [])` reads the
-    # fact inside a COMPARISON whose fresh boolean is all the concatenation
-    # keeps - real stores an untagged list and every later read of the name
-    # is silent (oatakan.rhel_template_build's `growpart_packages`, issue
-    # #2374, live-verified against 2.21.6).
-    private def self.container_literal_keeps_tagged_leaf?(expr : String, vars : Hash(String, JSON::Any), depth : Int32, owner : String?, history : Hash(String, Int32)?) : Bool
-      container_literal_leaves(expr).any? { |leaf| tagged_fact_expression_text?(leaf, vars, depth, owner, history) }
-    end
-
+    # (see container_value_keeps_tagged_leaf? above: a container literal
+    # carries the tag only where the fact's value itself lands in it.)
     # The VALUE leaves of every container literal that is an OPERAND of
     # *expr*: a `[...]`/`{...}` written outside any call, plus the leaves
     # of the literals nested inside one (see
@@ -4864,22 +4835,15 @@ module Krikri
     @@expression_eval_depth = {} of Fiber => Int32
 
     def self.enter_expression_eval : Nil
-      fiber = Fiber.current
-      @@expression_eval_depth[fiber] = (@@expression_eval_depth[fiber]? || 0) + 1
+      bump_depth(@@expression_eval_depth)
     end
 
     def self.exit_expression_eval : Nil
-      fiber = Fiber.current
-      depth = (@@expression_eval_depth[fiber]? || 1) - 1
-      if depth <= 0
-        @@expression_eval_depth.delete(fiber)
-      else
-        @@expression_eval_depth[fiber] = depth
-      end
+      drop_depth(@@expression_eval_depth)
     end
 
     def self.expression_eval_depth : Int32
-      @@expression_eval_depth[Fiber.current]? || 0
+      depth_value(@@expression_eval_depth)
     end
 
     def self.push_expression_op_scope : Nil
@@ -5253,19 +5217,14 @@ module Krikri
     def self.emit_loop_item_fact_deprecation(name : String) : Bool
       state = loop_item_fact_state_for(name)
       return false unless state
-      return false unless reads_tagged_item_path?(state, name)
+      # The empty guard is load-bearing: reads_tagged_item_paths? on []
+      # falls through to ExpressionReadPaths.reads_any?, true with no scope.
+      return false if state.tagged_paths.empty?
+      return false unless reads_tagged_item_paths?(name, state.tagged_paths)
       origin = current_deprecation_origin(name) || loop_item_read_value_origin
       return false unless origin
       emit_fact_deprecation(origin)
       true
-    end
-
-    # Whether the templating operation in progress reads one of the item's
-    # tagged values (see ExpressionReadPaths.reads_any?).
-    private def self.reads_tagged_item_path?(state : LoopItemFactState, name : String) : Bool
-      tagged = state.tagged_paths
-      return false if tagged.empty?
-      reads_tagged_item_paths?(name, tagged)
     end
 
     # Whether an operation reading *name* reaches any of *tagged* - the
@@ -5637,9 +5596,13 @@ module Krikri
     # The replay half of the deferral branch above: the block prints at the
     # scope's verdict, but only the operation's FIRST read gets it.
     private def self.hold_deferred_fact_deprecation(origin : String, op : String) : Bool
+      hold_deferred_deprecation(@@tripped_fact_deprecation_ops, op) { ResultDisplay.emit_top_level_fact_deprecation(origin) }
+    end
+
+    private def self.hold_deferred_deprecation(tripped : Set(String), op : String, &emit : -> Nil) : Bool
       replay = -> {
-        if ResultDisplay.claim_dedupe(@@tripped_fact_deprecation_ops, op)
-          ResultDisplay.emit_top_level_fact_deprecation(origin)
+        if ResultDisplay.claim_dedupe(tripped, op)
+          emit.call
         end
         nil
       }
@@ -5979,13 +5942,7 @@ module Krikri
     # The replay half of the deferral branch above, on this deprecation's
     # own operation record (see hold_deferred_fact_deprecation).
     private def self.hold_deferred_vars_dict_deprecation(origin : String, op : String) : Bool
-      replay = -> {
-        if ResultDisplay.claim_dedupe(@@tripped_vars_dict_deprecation_ops, op)
-          ResultDisplay.emit_vars_dict_deprecation(origin)
-        end
-        nil
-      }
-      ResultDisplay.hold_deferred_fact_deprecation(replay)
+      hold_deferred_deprecation(@@tripped_vars_dict_deprecation_ops, op) { ResultDisplay.emit_vars_dict_deprecation(origin) }
     end
 
     # Runs *block* with the deprecations a variable VALUE's own render
@@ -6379,7 +6336,8 @@ module Krikri
     # with_nested:/with_together: task: each one is its own templated term
     # list, and a term that is exactly one container reference (bare or
     # dotted) hands its leaves to the cartesian product/zip still tagged,
-    # exactly like the single loop_template above. Real then
+    # exactly like the single loop_template handled by
+    # #with_preparing_loop_source_container above. Real then
     # reports the read at the leaf's declaration where the loop source
     # does not name the fact itself (issue #1223's with_nested over a
     # role default holding `- "{{ ansible_user_id }}"`, live-verified
@@ -6559,9 +6517,7 @@ module Krikri
     def self.with_lookup_params_container(term : String?, vars : Hash(String, JSON::Any), & : -> T) : T forall T
       name = lookup_params_container_var(term, vars)
       return yield unless name
-      (@@preparing_vars[Fiber.current] ||= Array(PreparingVar).new).push(
-        PreparingVar.new(host_from_vars(vars), name, nil, vars[name], false, true)
-      )
+      push_container(host_from_vars(vars), {name, [] of String}, vars, ordered: true)
       begin
         yield
       ensure
@@ -7096,14 +7052,10 @@ module Krikri
       return nil unless root
       return nil if NON_VAR_ROOT_NAMES.includes?(root)
       raw = @vars[root]?.try(&.raw)
-      case raw
-      when String
+      return nil unless raw.is_a?(String) || raw.is_a?(Array(JSON::Any)) || raw.is_a?(Hash(String, JSON::Any))
+      if raw.is_a?(String)
         return nil unless raw.includes?("{{") || raw.includes?("{%") || raw.includes?("{#")
         return nil if VarSubstitutor.verbatim_var?(@vars, root, raw)
-      when Hash, Array
-        nil
-      else
-        return nil
       end
       return nil if VarSubstitutor.resolved_var_name?(@host_name, root)
       root
@@ -7817,7 +7769,7 @@ module Krikri
         # scopes the loop variable to that loop's whole body, so a
         # nested `{% set y = ext.name %}` / `{% if 'priority' in ext %}`
         # legitimately sees it even though it only ever exists as a
-        # the Jinja engine for-loop binding, never as a real substitutor variable
+        # Jinja engine for-loop binding, never as a real substitutor variable
         # (round 813222, pluggero.burpsuite).
         next if active_loop_vars.includes?(root)
         # Bound by a {% set %} earlier in the SAME template text: Jinja
@@ -8629,10 +8581,9 @@ module Krikri
           stack.pop if stack.last?.try(&.kind) == :for
           i = close + 2
           next
-        else
-          # nothing - fall through to the general condition parse below
         end
 
+        # Everything else falls through to the general condition parse below.
         # A block assign form ({% set x %}...{% endset %}) has no '=' and
         # no RHS to scan - only its target binding, like any other set.
         if stripped.starts_with?("set ") && !stripped.index('=')
