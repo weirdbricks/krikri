@@ -90,6 +90,12 @@ module Krikri
     # the message text (#3449).
     property? attribute_miss : Bool
 
+    # Whether this error is the param-level wrapper resolving_value_error
+    # builds ("Error while resolving value for 'KEY': ..."), set so callers
+    # re-raise it unchanged instead of wrapping it twice without sniffing
+    # the message prefix (#3301).
+    property? value_resolution_wrapped : Bool = false
+
     def initialize(message : String, @blamed_name : String? = nil, @attribute_miss : Bool = false)
       super(message)
     end

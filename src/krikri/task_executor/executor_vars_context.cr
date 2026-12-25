@@ -5467,6 +5467,7 @@ module Krikri
             else
               UndefinedVariableError.new(message)
             end
+      err.value_resolution_wrapped = true
       split = !cause.is_a?(VariableSubstitutor::FilterEngine::FilterFailureError) &&
               (cause.is_a?(TemplatedOriginSpan) || cause.is_a?(KrikriJinja::TemplateError))
       if split
@@ -6333,13 +6334,7 @@ module Krikri
         # undefined" (live-verified). The KEY context is added here, at
         # the only place that knows it; the caller's
         # finalize_args_failure_message adds the Finalization wrapper.
-        # NOTE (#3301A, left): no typed "already wrapped" marker exists on
-        # UndefinedVariableError in another file (checked: only span /
-        # template_origin / lookup_load_chained / storage_refusal_repr
-        # properties), and adding one requires editing that file, which
-        # this issue forbids. The prefix check stays, deliberately.
-        already_wrapped = e.message.try(&.starts_with?("Error while resolving value for"))
-        raise e if already_wrapped
+        raise e if e.value_resolution_wrapped?
         # Real ansible-core 2.19.11 wraps an operator TypeError as
         # "Error rendering template: ..." inside the finalization chain
         # but leaves an undefined name bare - the exception type carries
@@ -6582,14 +6577,11 @@ module Krikri
       path = task.source_file
       return "" unless path && task.source_line > 0 && File.file?(path)
       lines = cached_file_lines(path)
-      position = module_key_position(lines, task)
-      return "" unless position
-      mod_idx = position[0]
-      _, column = free_form_value_position(lines, mod_idx, task.action_name || task.module_name)
+      mod_idx, mod_col = module_key_position(lines, task) || return ""
+      _, column = free_form_value_position(lines, mod_idx, task.action_name || task.module_name) || {mod_idx, mod_col}
       line_num = mod_idx
       line = lines[mod_idx]
-      colon = line.index(':')
-      return "" unless colon
+      colon = module_key_colon_on_line(line, task.action_name || task.module_name) || return ""
       rest = line[(colon + 1)..]
       if block_value_only_after_colon?(rest)
         next_idx = (mod_idx + 1...lines.size).find { |idx| !lines[idx].strip.empty? }
@@ -6865,15 +6857,18 @@ module Krikri
       path = task.source_file
       return nil unless path && task.source_line > 0 && File.file?(path)
       lines = cached_file_lines(path)
-      ((task.source_line - 1)...lines.size).each do |idx|
+      start_idx = task.source_line - 1
+      key_needle = /\A[ \t]*#{Regex.escape(keyword)}[ \t]*:/
+      (start_idx...lines.size).each do |idx|
         line = lines[idx]
+        break if idx > start_idx && next_task_marker?(lines, start_idx, line)
         # Whitespace before the colon is YAML-legal (`become_user : x`)
         # and ansible still origins at its value token, so the key match
         # tolerates spaces/tabs before the colon (the value column then
         # lands past the colon, not past the key).
-        key_match = line.match(/\A[ \t]*(#{Regex.escape(keyword)})[ \t]*:/)
+        key_match = line.match(key_needle)
         next unless key_match
-        at = line.size - line.lstrip.size - 1
+        key_indent = line.size - line.lstrip.size
         col = key_match.end(0)
         while col < line.size && line[col] == ' '
           col += 1
@@ -6895,7 +6890,7 @@ module Krikri
           while ncol < lines[nxt].size && lines[nxt][ncol] == ' '
             ncol += 1
           end
-          return {path, nxt + 1, ncol + 1, lines[nxt][ncol..].strip} if ncol > at
+          return {path, nxt + 1, ncol + 1, lines[nxt][ncol..].strip} if ncol > key_indent
           return nil
         end
         return {path, idx + 1, col + 1, line[col..].strip}
@@ -7281,7 +7276,25 @@ module Krikri
       # split the module name off, so the failure's span starts at the
       # value's first character - the module token itself, the same
       # position the middle stanza already carries.
-      param_idx, param_col = raw_params_failure ? (free_form_directive ? {module_idx, module_col} : free_form_value_position(lines, module_idx, task.action_name || task.module_name)) : (locate_param_value_line(lines, module_idx, msg) || (include_tasks ? ((msg.starts_with?("Error while resolving value for '_raw_params':") ? locate_param_key_position(lines, module_idx, "file") : nil) || free_form_value_position(lines, module_idx, module_name)) : {module_idx, module_col}))
+      param_idx, param_col = if raw_params_failure
+                               if free_form_directive
+                                 {module_idx, module_col}
+                               else
+                                 free_form_value_position(lines, module_idx, task.action_name || task.module_name) ||
+                                   {module_idx, module_col}
+                               end
+                             else
+                               located = locate_param_value_line(lines, module_idx, msg)
+                               if located
+                                 located
+                               elsif include_tasks
+                                 ((err_key == "_raw_params" ? locate_param_key_position(lines, module_idx, "file") : nil) ||
+                                   free_form_value_position(lines, module_idx, module_name)) ||
+                                   {module_idx, module_col}
+                               else
+                                 {module_idx, module_col}
+                               end
+                             end
 
       # When the fourth chained stanza is emitted, the third level's text
       # shortens to the prefix alone - the inner message moves entirely
@@ -7711,9 +7724,12 @@ module Krikri
     # undefined name owns the Origin, at that value's first character.
     private def environment_value_position(lines : Array(String), task : Task, undefined_name : String) : {Int32, Int32}?
       return nil unless task.source_line > 0 && task.source_line <= lines.size
-      ((task.source_line - 1)...lines.size).each do |idx|
+      start_idx = task.source_line - 1
+      key_needle = /\A[ \t]*environment[ \t]*:/
+      (start_idx...lines.size).each do |idx|
         line = lines[idx]
-        key_match = line.match(/\A[ \t]*(environment)[ \t]*:/)
+        break if idx > start_idx && next_task_marker?(lines, start_idx, line)
+        key_match = line.match(key_needle)
         next unless key_match
         col = key_match.end(0)
         while col < line.size && line[col] == ' '
@@ -7723,6 +7739,7 @@ module Krikri
         indent = line.size - line.lstrip.size
         ((idx + 1)...lines.size).each do |entry_idx|
           entry = lines[entry_idx]
+          break if next_task_marker?(lines, idx, entry)
           next if entry.strip.empty?
           break if entry.size - entry.lstrip.size <= indent
           entry_colon = entry.index(':')
@@ -9322,29 +9339,34 @@ module Krikri
       after_key + (rest.size - rest.lstrip.size) + 1
     end
 
-    # The value token's position for a free-form module call: on the module
-    # key's own line, just past `<module>:` (Ansible's origin for `_raw_params`).
-    private def free_form_value_position(lines : Array(String), module_idx : Int32, module_name : String) : {Int32, Int32}
-      line = lines[module_idx]
-      # The module key's colon: the first colon at/after the module's short
-      # name as a WHOLE identifier (`mydebug:` must not anchor a `debug`
-      # search inside it), falling back to the line's first colon only
-      # when the name does not appear whole at all.
+    # The colon index of a task's module key on one source line (leading
+    # indent / list marker and an optional quoted key tolerated), or nil.
+    private def module_key_colon_on_line(line : String, module_name : String) : Int32?
       short = module_name.split(".").last
-      at = whole_identifier_index(line, short)
-      colon = at ? line.index(':', at) : nil
-      colon ||= line.index(':')
-      # No colon at all (not a well-formed `<module>:` line): fall back to
-      # the line's own first token instead of fabricating a column.
-      return {module_idx, value_column(line, 0)} unless colon
-      {module_idx, value_column(line, colon + 1)}
+      variants = [module_name, short]
+      # Engine-internal pseudo modules (`_include_vars`, `_include_tasks`)
+      # are written without the leading underscore in the playbook.
+      if short.starts_with?('_')
+        bare = short[1..]
+        variants << bare
+        variants << "ansible.builtin.#{bare}"
+        variants << "ansible.legacy.#{bare}"
+      end
+      names = "(?:#{variants.map { |variant| Regex.escape(variant) }.join('|')})"
+      needle = /\A[ \t]*(?:-[ \t]+)?(?:"#{names}"|'#{names}'|#{names})[ \t]*:/
+      if match = line.match(needle)
+        match.end(0) - 1
+      end
     end
 
-    # The index of *name* in *text* as a whole identifier (not embedded
-    # in a longer [A-Za-z0-9_] run), or nil - the index companion to
-    # whole_identifier_text?.
-    private def whole_identifier_index(text : String, name : String) : Int32?
-      text.match(/(?<![A-Za-z0-9_])#{Regex.escape(name)}(?![A-Za-z0-9_])/).try(&.begin(0))
+    # The value token's position for a free-form module call: on the module
+    # key's own line, just past `<module>:` (Ansible's origin for `_raw_params`).
+    private def free_form_value_position(lines : Array(String), module_idx : Int32, module_name : String) : {Int32, Int32}?
+      return nil unless module_idx >= 0 && module_idx < lines.size
+      line = lines[module_idx]
+      colon = module_key_colon_on_line(line, module_name)
+      return nil unless colon
+      {module_idx, value_column(line, colon + 1)}
     end
 
     # Shared Origin renderer (also used by the task-name template-error
@@ -10211,7 +10233,9 @@ module Krikri
       # block per class at the same item Origin.
       reads_vars_dict = VarSubstitutor.vars_dict_named_in_text?(raw)
       return unless reads_fact || reads_vars_dict
-      origin = conditional_deprecation_text(task, "that", raw, that_index, header: "", footer: "").try(&.chomp) || ""
+      text = conditional_deprecation_text(task, "that", raw, that_index, header: "", footer: "")
+      return unless text
+      origin = text.chomp
       return if origin.empty?
       VarSubstitutor.emit_fact_deprecation(origin) if reads_fact
       ResultDisplay.emit_vars_dict_deprecation(origin) if reads_vars_dict
@@ -10253,7 +10277,8 @@ module Krikri
       reads_vars_dict = VarSubstitutor.vars_dict_named_in_text?(raw)
       return unless reads_fact || reads_vars_dict
       origin = inherited_clause_origin(task, raw) ||
-               conditional_deprecation_text(task, "when", raw, header: "", footer: "").try(&.chomp) || ""
+               conditional_deprecation_text(task, "when", raw, header: "", footer: "").try(&.chomp)
+      return unless origin
       return if origin.empty?
       VarSubstitutor.emit_fact_deprecation(origin) if reads_fact
       ResultDisplay.emit_vars_dict_deprecation(origin) if reads_vars_dict
@@ -10278,7 +10303,8 @@ module Krikri
       return unless VarSubstitutor.stored_tagged_name_in_text?(raw, vars_context)
       return unless VarSubstitutor.tagged_value_read_in_expression?(raw, vars_context)
       origin = inherited_clause_origin(task, raw) ||
-               conditional_deprecation_text(task, "when", raw, header: "", footer: "").try(&.chomp) || ""
+               conditional_deprecation_text(task, "when", raw, header: "", footer: "").try(&.chomp)
+      return unless origin
       return if origin.empty?
       VarSubstitutor.emit_fact_deprecation(origin)
     end
@@ -10326,9 +10352,9 @@ module Krikri
                    elsif pos = import_line_clause_origin(block_task, clause)
                      ErrorBlock.origin_context(pos[0], pos[1], pos[2])
                    else
-                     conditional_deprecation_text(block_task, "when", clause, header: "", footer: "").try(&.chomp) || ""
+                     conditional_deprecation_text(block_task, "when", clause, header: "", footer: "").try(&.chomp)
                    end
-          unless origin.empty?
+          if origin && !origin.empty?
             VarSubstitutor.emit_fact_deprecation(origin) if reads_fact
             ResultDisplay.emit_vars_dict_deprecation(origin) if reads_vars_dict
           end
@@ -10424,7 +10450,7 @@ module Krikri
 
       lines = cached_file_lines(path)
       origin_line = task_origin_line(lines, task)
-      return "" unless origin_line
+      return nil unless origin_line
       name_idx = origin_line[0]
 
       # assert's `that:` items point their Origin at the item's own
@@ -10465,21 +10491,27 @@ module Krikri
     private def that_inline_value_position(lines : Array(String), name_idx : Int32, raw : String) : {Int32, Int32}?
       needle = raw.strip
       return nil if needle.empty?
+      return nil if name_idx < 0 || name_idx >= lines.size
+      anchor = lines[name_idx]
+      anchor_indent = anchor.size - anchor.lstrip.size
+      task_key_indent = anchor.strip.starts_with?("- ") ? anchor_indent + 2 : anchor_indent
+      that_indent = task_key_indent + 2
+      key_needle = /\A[ \t]*that[ \t]*:/
       ((name_idx)...lines.size).each do |idx|
         line = lines[idx]
         break if idx > name_idx && next_task_marker?(lines, name_idx, line)
-        key_match = line.match(/\A[ \t]*(that)[ \t]*:/)
+        next unless (line.size - line.lstrip.size) == that_indent
+        key_match = line.match(key_needle)
         next unless key_match
         rest = line[key_match.end(0)..]
         next if rest.strip.empty?
-        key_at = key_match.begin(1)
         value = rest.lstrip
         # A YAML scalar wrapped in ONE matching quote pair loses its
         # quotes before the comparison - the parsed condition has none
         # (same tolerance locate_conditional_origin's item branch uses).
         text = unquote_matching_quotes(value) || value
         next unless text.strip == needle
-        column = value_column(line, key_at + 5)
+        column = value_column(line, key_match.end(0))
         return {idx + 1, column}
       end
       nil
@@ -11425,12 +11457,9 @@ module Krikri
       case raw
       when Nil     then false
       when Bool    then raw
-      when String  then !raw.empty?
       when Int64   then raw != 0
       when Float64 then raw != 0.0
-      when Array   then !raw.empty?
-      when Hash    then !raw.empty?
-      else              false # unreachable: JSON::Any::Type has no other member
+      else              !raw.empty?
       end
     end
 
@@ -11444,24 +11473,32 @@ module Krikri
       s = operand.strip
       while s.size >= 2 && s[0] == '(' && s[-1] == ')'
         depth = 0
-        enclosing = true
         quote : Char? = nil
-        prev = '\0'
+        escaped = false
+        enclosing = false
         s.each_char_with_index do |char, index|
-          if q = quote
-            quote = nil if char == q && prev != '\\'
-          elsif char == '\'' || char == '"'
-            quote = char
-          elsif char == '('
-            depth += 1
-          elsif char == ')'
-            depth -= 1
-            if depth == 0
-              enclosing = index == s.size - 1
-              break
+          if quote
+            if escaped
+              escaped = false
+            elsif char == '\\'
+              escaped = true
+            elsif char == quote
+              quote = nil
+            end
+          else
+            case char
+            when '\'', '"'
+              quote = char
+            when '('
+              depth += 1
+            when ')'
+              depth -= 1
+              if depth == 0
+                enclosing = index == s.size - 1
+                break
+              end
             end
           end
-          prev = char
         end
         # An unterminated quote or unbalanced parens never enclose: the
         # depth walk above only proves enclosure when it closes exactly
@@ -11821,7 +11858,15 @@ module Krikri
         return unless declaration
         index, column, value = declaration
         return {path, lines, index, column} if value.starts_with?("!unsafe")
-        text = value.strip('"').strip('\'')
+        # Only a scalar wrapped in ONE matching quote pair loses its quotes;
+        # stripping unconditionally eats the trailing quote of an expression
+        # like `x == "y"` (the same one-pair invariant the conditional-origin
+        # helpers keep).
+        text = if value.size >= 2 && (value[0] == '"' || value[0] == '\'') && value[-1] == value[0]
+                 value[1..-2]
+               else
+                 value
+               end
       end
     end
 
