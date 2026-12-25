@@ -118,6 +118,66 @@ module Krikri
     end
 
     @keyword_render_cache = Hash(KeywordRenderKey, KeywordRenderEntry).new
+    alias ParamKeyScan = NamedTuple(
+      first_nonblank_idx: Int32?,
+      fold_indices: Array(Int32),
+      block_positions: Hash(String, {Int32, Int32}))
+
+    @file_text_cache = Hash(String, {Time, Int64, String}).new
+    @file_lines_cache = Hash(String, {Time, Int64, Array(String)}).new
+    @yaml_source_map_cache = Hash(String, {Time, Int64, YamlSourceMap}).new
+    @whole_identifier_regex_cache = Hash(String, Regex).new
+    @finalization_module_name_cache = Hash(Task, String).new
+    @free_form_raw_cache = Hash(Task, Bool).new
+    @free_form_include_vars_cache = Hash(Task, Bool).new
+    @free_form_directive_cache = Hash(Task, Bool).new
+    @free_form_value_cache = Hash({Task, String}, Bool).new
+    @param_key_scan_cache = Hash({UInt64, Int32}, {Array(String), ParamKeyScan}).new
+
+    private def source_file_stamp(path : String) : {Time, Int64}
+      info = File.info(path)
+      {info.modification_time, info.size}
+    end
+
+    private def cached_file_text(path : String) : String
+      stamp = source_file_stamp(path)
+      if cached = @file_text_cache[path]?
+        return cached[2] if cached[0] == stamp[0] && cached[1] == stamp[1]
+      end
+      text = File.read(path)
+      @file_text_cache[path] = {stamp[0], stamp[1], text}
+      text
+    end
+
+    private def cached_file_lines(path : String) : Array(String)
+      stamp = source_file_stamp(path)
+      if cached = @file_lines_cache[path]?
+        return cached[2] if cached[0] == stamp[0] && cached[1] == stamp[1]
+      end
+      lines = File.read_lines(path)
+      @file_lines_cache[path] = {stamp[0], stamp[1], lines}
+      lines
+    end
+
+    private def cached_yaml_source_map(path : String) : YamlSourceMap
+      stamp = source_file_stamp(path)
+      if cached = @yaml_source_map_cache[path]?
+        return cached[2] if cached[0] == stamp[0] && cached[1] == stamp[1]
+      end
+      map = YamlSourceMap.scan(cached_file_text(path))
+      @yaml_source_map_cache[path] = {stamp[0], stamp[1], map}
+      map
+    end
+
+    private def descend_yaml_source_map(map : YamlSourceMap, line : Int32, column : Int32, components : Array(String)) : YamlSourceMap::Pos?
+      current = map.path_at?(line, column) || return nil
+      components.each do |component|
+        next_path = "#{current}/#{component}"
+        return nil unless map.at?(next_path)
+        current = next_path
+      end
+      map.at?(current)
+    end
 
     # ansible_config_file is one answer for the whole run (it depends only
     # on $ANSIBLE_CONFIG and the four well-known paths), so it is resolved
@@ -314,13 +374,8 @@ module Krikri
     # chain. nil when the map has no node there (or the file cannot be
     # scanned), so an unplaceable leaf never mislabels its warning.
     private def nested_value_leaf_pos(origin : FileVarOrigin, components : Array(String)) : YamlSourceMap::Pos?
-      map = YamlSourceMap.scan(File.read(origin.path))
-      current = map.path_at?(origin.line, origin.column) || return nil
-      components.each do |component|
-        current = "#{current}/#{component}"
-        return nil unless map.at?(current)
-      end
-      map.at?(current)
+      map = cached_yaml_source_map(origin.path)
+      descend_yaml_source_map(map, origin.line, origin.column, components)
     rescue File::Error | ArgumentError
       nil
     end
@@ -379,17 +434,11 @@ module Krikri
       # file's source map; the chain then descends key-by-key to the
       # final scalar's own position.
       begin
-        map = YamlSourceMap.scan(File.read(base_origin.path))
+        map = cached_yaml_source_map(base_origin.path)
       rescue File::Error | ArgumentError
         return nil
       end
-      current = map.path_at?(base_origin.line, base_origin.column) || return nil
-      components.each do |component|
-        next_path = "#{current}/#{component}"
-        return nil unless map.at?(next_path)
-        current = next_path
-      end
-      pos = map.at?(current) || return nil
+      pos = descend_yaml_source_map(map, base_origin.line, base_origin.column, components) || return nil
       {base_origin.path, pos[0], pos[1]}
     rescue
       # An origin label must never turn a role-not-found failure into a
@@ -6072,7 +6121,7 @@ module Krikri
     private def argsplat_warning_text(task : Task) : String
       path = task.source_file
       return "" unless path && task.source_line > 0 && File.file?(path)
-      lines = File.read_lines(path)
+      lines = cached_file_lines(path)
       mod_idx, _col = module_key_position(lines, task)
       return "" unless mod_idx.is_a?(Int32)
       _, column = free_form_value_position(lines, mod_idx, task.action_name || task.module_name)
@@ -6313,7 +6362,7 @@ module Krikri
     # the file or line can't be read.
     private def source_text_at(path : String, line : Int32, column : Int32) : String?
       return nil unless File.file?(path)
-      return nil unless row = File.read_lines(path)[line - 1]?
+      return nil unless row = cached_file_lines(path)[line - 1]?
       row[(column - 1)..].strip
     end
 
@@ -6341,7 +6390,7 @@ module Krikri
     private def keyword_value_span(task : Task, keyword : String) : {String, Int32, Int32, String}?
       path = task.source_file
       return nil unless path && task.source_line > 0 && File.file?(path)
-      lines = File.read_lines(path)
+      lines = cached_file_lines(path)
       ((task.source_line - 1)...lines.size).each do |idx|
         line = lines[idx]
         at = line.index("#{keyword}:")
@@ -6446,8 +6495,14 @@ module Krikri
     # folded/literal blocks) name their argument `_raw_params` in Ansible's error
     # text, krikri's parser calls it `cmd`.
     private def free_form_raw_command?(task : Task) : Bool
-      return false unless PlaybookParser::RAW_COMMAND_MODULES.includes?(task.module_name)
-      free_form_call?(task) || free_form_directive_call?(task)
+      key = task
+      if @free_form_raw_cache.has_key?(key)
+        return @free_form_raw_cache[key]
+      end
+      result = PlaybookParser::RAW_COMMAND_MODULES.includes?(task.module_name) &&
+               (free_form_call?(task) || free_form_directive_call?(task))
+      @free_form_raw_cache[key] = result
+      result
     end
 
     # Free-form include_vars carries its path as Ansible's `_raw_params` too
@@ -6457,7 +6512,13 @@ module Krikri
     # free_form_call?'s as-written short-name match never finds in the
     # playbook source.
     private def free_form_include_vars?(task : Task) : Bool
-      task.include_vars? && free_form_value_in_source?(task, "include_vars")
+      key = task
+      if @free_form_include_vars_cache.has_key?(key)
+        return @free_form_include_vars_cache[key]
+      end
+      result = task.include_vars? && free_form_value_in_source?(task, "include_vars")
+      @free_form_include_vars_cache[key] = result
+      result
     end
 
     # True when the task's module key carries a non-mapping inline value
@@ -6476,10 +6537,20 @@ module Krikri
     # string under `_raw_params` exactly like a plain free-form call, so the
     # undefined-variable wording must rename `cmd` the same way.
     private def free_form_directive_call?(task : Task) : Bool
+      key = task
+      if @free_form_directive_cache.has_key?(key)
+        return @free_form_directive_cache[key]
+      end
+      result = compute_free_form_directive_call?(task)
+      @free_form_directive_cache[key] = result
+      result
+    end
+
+    private def compute_free_form_directive_call?(task : Task) : Bool
       short = free_form_source_name(task)
       path = task.source_file
       return false unless path && task.source_line > 0 && File.file?(path)
-      lines = File.read_lines(path)
+      lines = cached_file_lines(path)
       matcher = /\A(?:ansible\.(?:builtin|legacy)\.)?(?:action|local_action)[ \t]*:[ \t]*(?:ansible\.(?:builtin|legacy)\.)?#{Regex.escape(short)}(?:\s|\z)/
       ((task.source_line - 1)...Math.min(lines.size, task.source_line + 40)).each do |idx|
         line = lines[idx]
@@ -6491,9 +6562,19 @@ module Krikri
     end
 
     private def free_form_value_in_source?(task : Task, short_name : String) : Bool
+      key = {task, short_name}
+      if @free_form_value_cache.has_key?(key)
+        return @free_form_value_cache[key]
+      end
+      result = compute_free_form_value_in_source?(task, short_name)
+      @free_form_value_cache[key] = result
+      result
+    end
+
+    private def compute_free_form_value_in_source?(task : Task, short_name : String) : Bool
       path = task.source_file
       return false unless path && task.source_line > 0 && File.file?(path)
-      lines = File.read_lines(path)
+      lines = cached_file_lines(path)
       short = Regex.escape(short_name)
       matcher = /\A(?:ansible\.(?:builtin|legacy)\.)?#{short}:/
       ((task.source_line - 1)...Math.min(lines.size, task.source_line + 40)).each do |idx|
@@ -6530,6 +6611,16 @@ module Krikri
     end
 
     private def finalization_module_name(task : Task) : String
+      key = task
+      if @finalization_module_name_cache.has_key?(key)
+        return @finalization_module_name_cache[key]
+      end
+      result = compute_finalization_module_name(task)
+      @finalization_module_name_cache[key] = result
+      result
+    end
+
+    private def compute_finalization_module_name(task : Task) : String
       # A bare name served by a role's / the playbook's own `library/`
       # module resolves as a legacy FILE plugin BEFORE any collection
       # redirect is consulted, and a legacy resolution has no collection
@@ -6620,7 +6711,7 @@ module Krikri
       path = task.source_file || @playbook_file
       return nil unless path && File.file?(path)
 
-      lines = File.read_lines(path)
+      lines = cached_file_lines(path)
       msg = ex.message || ""
       free_form = free_form_raw_command?(task)
       # A directive call's chain shape does NOT depend on the module being a
@@ -6646,14 +6737,15 @@ module Krikri
         return environment_keyword_undefined_block(task, env_name, path, lines)
       end
       l3 = msg
+      module_name = finalization_module_name(task)
       # A free-form directive's middle stanza keeps the FULL message: its
       # value is templated as one string to split the module name off, so
       # ansible's chain has no separate per-key cause level to shorten it
       # to "failed." (deveth0.pct, live-captured 2.19.11, issue #814) -
       # unlike a plain free-form call, where the failing key's own
       # resolution is a distinct level.
-      l2 = free_form_directive ? "Finalization of task args for '#{finalization_module_name(task)}' failed: #{msg}" : "Finalization of task args for '#{finalization_module_name(task)}' failed."
-      l1 = "Task failed: Finalization of task args for '#{finalization_module_name(task)}' failed: #{msg}"
+      l2 = free_form_directive ? "Finalization of task args for '#{module_name}' failed: #{msg}" : "Finalization of task args for '#{module_name}' failed."
+      l1 = "Task failed: Finalization of task args for '#{module_name}' failed: #{msg}"
 
       # A test-plugin failure can carry one MORE cause level: Ansible's
       # chain ends "... : The test plugin 'FQCN' failed: <cause>" and the
@@ -6767,7 +6859,7 @@ module Krikri
          (vault_origin = vault_value_failure_origin(task, m[1], host))
         l3 = "Error while resolving value for '#{m[1]}': Error rendering template."
         vault_cause = m[2] + "\n" +
-                      origin_context_block(vault_origin.path, File.read_lines(vault_origin.path), vault_origin.line, vault_origin.column)
+                      origin_context_block(vault_origin.path, cached_file_lines(vault_origin.path), vault_origin.line, vault_origin.column)
       end
 
       # A bound method or a function (a bare `undef`) reaching variable
@@ -6818,7 +6910,7 @@ module Krikri
         # action_name), whose short form matches a bare-name line.
         module_line = locate_module_key_line(lines, name_idx, task.action_name || task.module_name) ||
                       locate_module_key_line(lines, name_idx, task.module_name) ||
-                      locate_module_key_line(lines, name_idx, finalization_module_name(task)) ||
+                      locate_module_key_line(lines, name_idx, module_name) ||
                       directive_mapping_module_position(lines, name_idx) ||
                       (free_form_directive ? directive_free_form_module_position(lines, name_idx, free_form_source_name(task)) : nil)
         return unless module_line
@@ -6889,7 +6981,7 @@ module Krikri
       # split the module name off, so the failure's span starts at the
       # value's first character - the module token itself, the same
       # position the middle stanza already carries.
-      param_idx, param_col = raw_params_failure ? (free_form_directive ? {module_idx, module_col} : free_form_value_position(lines, module_idx, task.action_name || task.module_name)) : (locate_param_value_line(lines, module_idx, msg) || (include_tasks ? ((msg.starts_with?("Error while resolving value for '_raw_params':") ? locate_param_key_position(lines, module_idx, "file") : nil) || free_form_value_position(lines, module_idx, finalization_module_name(task))) : {module_idx, module_col}))
+      param_idx, param_col = raw_params_failure ? (free_form_directive ? {module_idx, module_col} : free_form_value_position(lines, module_idx, task.action_name || task.module_name)) : (locate_param_value_line(lines, module_idx, msg) || (include_tasks ? ((msg.starts_with?("Error while resolving value for '_raw_params':") ? locate_param_key_position(lines, module_idx, "file") : nil) || free_form_value_position(lines, module_idx, module_name)) : {module_idx, module_col}))
 
       # When the fourth chained stanza is emitted, the third level's text
       # shortens to the prefix alone - the inner message moves entirely
@@ -6905,7 +6997,7 @@ module Krikri
         # param-level prefix, its inner message living in the last stanza
         # like any other shape (live-verified vs 2.21.6, issue #1792).
         if free_form_directive
-          l2 = "Finalization of task args for '#{finalization_module_name(task)}' failed: #{l3}"
+          l2 = "Finalization of task args for '#{module_name}' failed: #{l3}"
         end
       end
 
@@ -6972,7 +7064,7 @@ module Krikri
       text = String.build do |io|
         io << "[ERROR]: " << l1 << "\n"
         if two_level
-          io << "\n" << "Task failed: Finalization of task args for '#{finalization_module_name(task)}' failed.\n"
+          io << "\n" << "Task failed: Finalization of task args for '#{module_name}' failed.\n"
           io << origin_context_block(path, lines, module_idx + 1, module_col)
         else
           io << "\nTask failed.\n"
@@ -7132,7 +7224,7 @@ module Krikri
     end
 
     private def origin_context_for_file(origin : FileVarOrigin) : String
-      origin_context_block(origin.path, File.read_lines(origin.path), origin.line, origin.column)
+      origin_context_block(origin.path, cached_file_lines(origin.path), origin.line, origin.column)
     end
 
     # Renders a chained failure stanza (the inner detail plus its Origin
@@ -8013,7 +8105,7 @@ module Krikri
       # document order, so suffixes[0] is real's first failing leaf.
       return nil if suffixes.empty?
       return nil if suffixes.size > 1 && !first_leaf
-      map = Krikri::YamlSourceMap.scan(File.read(file_path))
+      map = cached_yaml_source_map(file_path)
       positions = map.all_suffix_at?("#{key}/#{suffixes[0]}")
       return nil unless positions.size == 1
       positions[0]
@@ -8061,7 +8153,8 @@ module Krikri
     # as a whole identifier only.
     private def whole_identifier_text?(raw : String, required_text : String?) : Bool
       return true unless required_text
-      word = Regex.new("(?<![A-Za-z0-9_])#{Regex.escape(required_text)}(?![A-Za-z0-9_])")
+      word = @whole_identifier_regex_cache[required_text] ||=
+        Regex.new("(?<![A-Za-z0-9_])#{Regex.escape(required_text)}(?![A-Za-z0-9_])")
       raw.matches?(word)
     end
 
@@ -8173,7 +8266,7 @@ module Krikri
     private def do_tag_var_origin(task : Task, message : String, template_path : String? = nil) : FileVarOrigin?
       merged, origins = merged_role_var_layers(task)
       bare = TemplateSyntaxErrorText.detail(message)
-      source = template_path && File.file?(template_path) ? File.read(template_path) : nil
+      source = template_path && File.file?(template_path) ? cached_file_text(template_path) : nil
       matches = [] of FileVarOrigin
       named = [] of FileVarOrigin
       merged.each do |key, value|
@@ -8213,7 +8306,7 @@ module Krikri
 
     private def unknown_name_var_origin(task : Task, use_pattern : Regex, template_path : String?) : FileVarOrigin?
       merged, origins = merged_role_var_layers(task)
-      source = template_path && File.file?(template_path) ? File.read(template_path) : nil
+      source = template_path && File.file?(template_path) ? cached_file_text(template_path) : nil
       matches = [] of FileVarOrigin
       named = [] of {FileVarOrigin, Int32}
       merged.each do |key, value|
@@ -8300,7 +8393,7 @@ module Krikri
     # template never references and keeps the fallback.
     private def attribute_miss_value_origin(task : Task, detail : String, template_path : String?, host : Host?) : String?
       return nil unless detail.matches?(/\Aobject of type '.+?' has no attribute '.+?'\z/)
-      seed = template_path && File.file?(template_path) ? File.read(template_path) : nil
+      seed = template_path && File.file?(template_path) ? cached_file_text(template_path) : nil
       origin = value_failure_var_origin(task, detail, reachable_from: seed, host: host, first_leaf: true)
       return nil unless origin
       ErrorBlock.origin_context(origin.path, origin.line, origin.column)
@@ -8351,21 +8444,29 @@ module Krikri
     private def warn_storage_conversion(task : Task, text : String, seen : Set(String), &reaches : String -> Bool) : Nil
       path = task.source_file || @playbook_file
       return unless path && File.file?(path)
+      lines : Array(String)? = nil
+      module_position : {Int32, Int32}? = nil
+      module_position_computed = false
       task.params.each do |key, value|
         next unless reaches.call(value)
         lines = begin
-          File.read_lines(path)
+          cached_file_lines(path)
         rescue File::Error | ArgumentError
           next
         end
-        found_module_idx, module_col = module_key_position(lines, task)
-        next unless found_module_idx
-        param_idx, param_col = locate_param_key_position(lines, found_module_idx, key) ||
+        file_lines = lines || return
+        unless module_position_computed
+          found_module_idx, module_col = module_key_position(file_lines, task)
+          module_position = found_module_idx ? {found_module_idx, module_col} : nil
+          module_position_computed = true
+        end
+        found_module_idx, module_col = module_position || next
+        param_idx, param_col = locate_param_key_position(file_lines, found_module_idx, key) ||
                                {found_module_idx, module_col}
         dedup_key = "#{path}:#{param_idx + 1}:#{param_col}"
         next unless seen.add?(dedup_key)
         STDERR.puts text
-        STDERR.puts origin_context_block(path, lines, param_idx + 1, param_col)
+        STDERR.puts origin_context_block(path, file_lines, param_idx + 1, param_col)
         STDERR.puts
       end
     end
@@ -9075,59 +9176,109 @@ module Krikri
         colon_idx = module_line.index(':') || 0
         return {from_idx, value_column(module_line, colon_idx + 1)}
       end
-      # k=v args folded onto lines after an EMPTY module value (`user:` /
-      # `    name={{ delete_user }}`): YAML folds them into one scalar, so
-      # every key carries the string origin - the first non-space char of
-      # the first following non-blank line (issue #311). A `key:` first
-      # line opens a block mapping, so the block scan below wins.
+      # k=v args folded onto the line(s) after an EMPTY module value
+      # (`user:\n    name={{ delete_user }}`): YAML folds everything after
+      # the colon into ONE plain scalar, so ansible's string-args layer
+      # sees a single string and - like the same-line k=v case above (issue
+      # #237) - every key inside it carries the STRING's origin: the first
+      # non-space char of the first following non-blank line (issue #311,
+      # s2ansible.deluser: with `delete_user` undefined, ansible-core
+      # 2.19.11 puts the innermost Origin at 4:5 with the caret under
+      # `name=`, not at the module key's 3:3). A `key:` first line opens a
+      # block-style mapping, which is a different shape: that scan below
+      # must keep winning and pointing at the mapping's own value.
+      scan = param_key_scan(lines, from_idx)
       if (folded_colon = module_line.index(':')) && module_line[(folded_colon + 1)..].strip.empty?
         module_indent = module_line.size - module_line.lstrip.size
-        ((from_idx + 1)...lines.size).each do |idx|
-          line = lines[idx]
-          break if next_task_marker?(lines, from_idx, line)
-          next if line.strip.empty?
+        if (first_idx = scan[:first_nonblank_idx]) && (line = lines[first_idx])
           block_here = (bm = key_needle.match(line)) && (bk = bm.begin(0)) &&
                        (bk == 0 || line[bk - 1].whitespace?) &&
                        (line.size - line.lstrip.size) > module_indent
           if !block_here && (kv = line.index("#{key}=")) && (kv == 0 || line[kv - 1].whitespace?)
-            return {idx, line.size - line.lstrip.size + 1}
+            return {first_idx, line.size - line.lstrip.size + 1}
           end
-          break
         end
       end
-      # k=v args starting on the module line and folding onto deeper lines
-      # carry the string's origin on the module line (issue #336); the fold
-      # ends at a task marker, blank line, or dedent to the module key's
-      # column. A flow-map value (`{`) stays with the block scans below.
+      # k=v args that START on the module line and fold onto deeper lines
+      # beneath it (`get_url: url=http://h/x.tgz` / `               dest=` /
+      # `               sha256sum={{ ruby_checksum }}`): YAML folds those
+      # lines into the same ONE plain scalar, so the string-args layer sees
+      # a single string anchored on the module line and, exactly like the
+      # same-line k=v case above (issue #237) and the empty-module-value
+      # fold above (issue #311), the string carries the Origin: real 2.19
+      # names the innermost Origin at the string's start ON the module line
+      # even for a key that lives two lines lower (issue #336,
+      # live-captured: sha256sum undefined reports the column just after
+      # `get_url: `, not the module key's column, not the `sha256sum=` line).
+      # The scan ends where the fold can end: a task marker, a blank line,
+      # or a line at or above the module key's own column (dash list
+      # markers included, which is YAML's own plain-scalar fold boundary).
+      # A value opening a flow map (`{`) is a dict shape the `key=` string
+      # never folds onto, so those stay with the block-style scans below.
+      unless scan[:fold_indices].empty?
+        if (fold_colon = module_line.index(':')) && (rest = module_line[(fold_colon + 1)..])
+          value_col = fold_colon + 1 + (rest.size - rest.lstrip.size) + 1
+          scan[:fold_indices].each do |fold_idx|
+            line = lines[fold_idx]
+            if (kv = line.index("#{key}=")) && (kv == 0 || line[kv - 1].whitespace?)
+              return {from_idx, value_col}
+            end
+          end
+        end
+      end
+      scan[:block_positions][key]?
+    end
+
+    private def param_key_scan(lines : Array(String), from_idx : Int32) : ParamKeyScan
+      cache_key = {lines.object_id, from_idx}
+      if cached = @param_key_scan_cache[cache_key]?
+        return cached[1]
+      end
+      scan = build_param_key_scan(lines, from_idx)
+      @param_key_scan_cache[cache_key] = {lines, scan}
+      scan
+    end
+
+    private def build_param_key_scan(lines : Array(String), from_idx : Int32) : ParamKeyScan
+      module_line = lines[from_idx]
+      first_nonblank_idx : Int32? = nil
+      fold_indices = [] of Int32
+      fold_active = false
+      module_key_indent = 0
       if (fold_colon = module_line.index(':')) && (rest = module_line[(fold_colon + 1)..]) && !rest.strip.empty? && !rest.lstrip.starts_with?('{')
+        fold_active = true
         module_key_indent = module_line.index(/[^- \t]/) || 0
-        ((from_idx + 1)...lines.size).each do |idx|
-          line = lines[idx]
-          break if next_task_marker?(lines, from_idx, line)
-          break if line.strip.empty?
-          break if (line.size - line.lstrip.size) <= module_key_indent
-          if (kv = line.index("#{key}=")) && (kv == 0 || line[kv - 1].whitespace?)
-            return {from_idx, value_column(module_line, fold_colon + 1)}
+      end
+
+      block_positions = {} of String => {Int32, Int32}
+      j = from_idx + 1
+      while j < lines.size
+        line = lines[j]
+        break if next_task_marker?(lines, from_idx, line)
+        if first_nonblank_idx.nil? && !line.strip.empty?
+          first_nonblank_idx = j
+        end
+        if fold_active
+          if line.strip.empty? || (line.size - line.lstrip.size) <= module_key_indent
+            fold_active = false
+          else
+            fold_indices << j
           end
         end
-      end
-      ((from_idx + 1)...lines.size).each do |idx|
-        line = lines[idx]
-        break if next_task_marker?(lines, from_idx, line)
-        if (m = key_needle.match(line)) && (key_idx = m.begin(0)) && (key_idx == 0 || line[key_idx - 1].whitespace?)
-          rest = line[m.end(0)..]
-          column = value_column(line, m.end(0))
+        blocked = Set(String).new
+        colon_key_hits(line).each do |(key_text, start_idx, match_end)|
+          next if block_positions.has_key?(key_text) || blocked.includes?(key_text)
+          if earlier_key_needle_match?(line, key_text, start_idx)
+            blocked.add(key_text)
+            next
+          end
+          rest = line[match_end..]
+          column = match_end + (rest.size - rest.lstrip.size) + 1
           stripped = rest.strip
-          # A block-form value starts on a later line (nothing or a comment
-          # after the colon; a `|`/`>` indicator already sits inline where
-          # the formula above lands): ansible's observed behaviour (issue
-          # #798, lean_delivery.solr_slave, live-captured vs 2.19.11) points
-          # the innermost Origin at the VALUE NODE's own position - the
-          # first non-space character of the next deeper content line, with
-          # blank and comment-only lines skipped - not at the key's colon.
+          pos = {j, column}
           if stripped.empty? || stripped.starts_with?('#')
             key_indent = line.size - line.lstrip.size
-            nidx = idx + 1
+            nidx = j + 1
             while nidx < lines.size
               nline = lines[nidx]
               break if next_task_marker?(lines, from_idx, nline)
@@ -9136,13 +9287,77 @@ module Krikri
                 next
               end
               break unless (nline.size - nline.lstrip.size) > key_indent
-              return {nidx, (nline.size - nline.lstrip.size) + 1}
+              pos = {nidx, (nline.size - nline.lstrip.size) + 1}
+              break
             end
           end
-          return {idx, column}
+          block_positions[key_text] = pos
+        end
+        j += 1
+      end
+
+      {first_nonblank_idx: first_nonblank_idx, fold_indices: fold_indices, block_positions: block_positions}
+    end
+
+    private def colon_key_hits(line : String) : Array({String, Int32, Int32})
+      hits = [] of {String, Int32, Int32}
+      search_from = 0
+      while (colon = line.index(':', search_from))
+        search_from = colon + 1
+        p = colon
+        while p > 0 && (line[p - 1] == ' ' || line[p - 1] == '\t')
+          p -= 1
+        end
+        if p >= 2 && (line[p - 1] == '"' || line[p - 1] == '\'')
+          open = p - 2
+          while open >= 0 && line[open] != '"' && line[open] != '\''
+            open -= 1
+          end
+          if open >= 0 && (open == 0 || line[open - 1].whitespace?)
+            hits << {line[(open + 1)...(p - 1)], open, colon + 1}
+          end
+        end
+        if p > 0
+          start = p
+          while start > 0 && !line[start - 1].whitespace?
+            start -= 1
+          end
+          if start < p
+            hits << {line[start...p], start, colon + 1}
+          end
         end
       end
-      nil
+      hits.sort_by! { |hit| hit[1] }
+      hits
+    end
+
+    private def earlier_key_needle_match?(line : String, key : String, before : Int32) : Bool
+      klen = key.size
+      return false if klen == 0 || before <= 0
+      i = 0
+      while i < before
+        if i + klen <= line.size && line[i, klen] == key
+          j = i + klen
+          while j < line.size && (line[j] == ' ' || line[j] == '\t')
+            j += 1
+          end
+          return true if j < line.size && line[j] == ':'
+        end
+        ch = line[i]
+        if (ch == '"' || ch == '\'') && i + klen + 1 < line.size && line[i + 1, klen] == key
+          close = i + 1 + klen
+          cq = line[close]
+          if cq == '"' || cq == '\''
+            j = close + 1
+            while j < line.size && (line[j] == ' ' || line[j] == '\t')
+              j += 1
+            end
+            return true if j < line.size && line[j] == ':'
+          end
+        end
+        i += 1
+      end
+      false
     end
 
     # ansible-core 2.19's conditional-as-template deprecation (_engine.py
@@ -9286,7 +9501,7 @@ module Krikri
 
       text = if pos = origin_pos
                lines = begin
-                 File.read_lines(pos[0])
+                 cached_file_lines(pos[0])
                rescue File::Error | ArgumentError
                  return
                end
@@ -10116,7 +10331,7 @@ module Krikri
         if sf_origin.is_a?(FileVarOrigin) && sf_origin.column > 0 &&
            origin.is_a?(FileVarOrigin) && origin.same?(sf_origin) &&
            File.file?(sf_origin.path) &&
-           (line_text = File.read_lines(sf_origin.path)[sf_origin.line - 1]?) &&
+           (line_text = cached_file_lines(sf_origin.path)[sf_origin.line - 1]?) &&
            sf_origin.column - 1 < line_text.size
           token = line_text[sf_origin.column - 1..].strip
           # a trailing comment is not part of the value token
@@ -10582,7 +10797,7 @@ module Krikri
       # playbook file itself - an include/role-sourced task's line refers
       # to a different file, so its vars can't be located this way.
       return nil unless task.source_file.try { |file| File.expand_path(file) == File.expand_path(path) }
-      map = Krikri::YamlSourceMap.scan(File.read(path))
+      map = cached_yaml_source_map(path)
       play_starts = map.plays
       play_idx = nil
       play_starts.each_with_index do |(idx, start_line), i|
@@ -10912,7 +11127,7 @@ module Krikri
         # The stored position is already 1-based (like
         # inherited_when_origin's); renderers re-add the 1 by using
         # idx + 1.
-        {raw: raw, path: imported_clause_origin[0], lines: File.read_lines(imported_clause_origin[0]),
+        {raw: raw, path: imported_clause_origin[0], lines: cached_file_lines(imported_clause_origin[0]),
          idx: imported_clause_origin[1] - 1, col: imported_clause_origin[2]}
       elsif (inherited_clause = block_inherited_clause_origin(task, clause_key, raw)) &&
             File.file?(inherited_clause[0])
@@ -10920,7 +11135,7 @@ module Krikri
         # child's own when: line is the only one that scan can reach, and
         # real pins the failure at the block's token (see
         # block_inherited_clause_origin).
-        {raw: raw, path: inherited_clause[0], lines: File.read_lines(inherited_clause[0]),
+        {raw: raw, path: inherited_clause[0], lines: cached_file_lines(inherited_clause[0]),
          idx: inherited_clause[1] - 1, col: inherited_clause[2]}
       elsif (role_clause = role_when_origin_for(task, raw)) && File.file?(role_clause[0])
         # A roles:/meta/main.yml entry's `when:` (a dependency's own, or a
@@ -10932,7 +11147,7 @@ module Krikri
         # `| version_compare(...)` reported at azavea.java's openjdk.yml
         # when: token). Same recorded position evaluate_when pushes as the
         # rendering site, so the chain agrees with the reads.
-        {raw: raw, path: role_clause[0], lines: File.read_lines(role_clause[0]),
+        {raw: raw, path: role_clause[0], lines: cached_file_lines(role_clause[0]),
          idx: role_clause[1] - 1, col: role_clause[2]}
       else
         key_line = locate_conditional_origin(task_pos[:lines], task_pos[:idx], clause_key, raw)
@@ -10950,7 +11165,7 @@ module Krikri
               (cause_path = inherited[0]) && File.file?(cause_path)
           # The stored source-map position is already 1-based (unlike
           # locate_conditional_origin's 0-based line index).
-          {raw: raw, path: cause_path, lines: File.read_lines(cause_path), idx: inherited[1] - 1, col: inherited[2]}
+          {raw: raw, path: cause_path, lines: cached_file_lines(cause_path), idx: inherited[1] - 1, col: inherited[2]}
         end
       end
     end
@@ -11030,7 +11245,7 @@ module Krikri
            reachable_from: raw, host: host)).is_a?(FileVarOrigin) &&
          File.file?(origin.path)
         cause_path = origin.path
-        cause_lines = File.read_lines(origin.path)
+        cause_lines = cached_file_lines(origin.path)
         key_idx = origin.line - 1
         key_col = origin.column
       end
@@ -11279,7 +11494,7 @@ module Krikri
     private def task_chain_source(task : Task) : {String, Array(String), Int32, Int32}?
       path = task.source_file || @playbook_file
       return nil unless path && File.file?(path)
-      lines = File.read_lines(path)
+      lines = cached_file_lines(path)
       origin_line = task_origin_line(lines, task)
       return nil unless origin_line
       {path, lines, origin_line[0], origin_line[1]}
