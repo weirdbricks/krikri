@@ -627,7 +627,7 @@ module Krikri
     # ansible restarted keepalived (issue #2480).
     private def propagate_include_loop_binding(include_task : Task, vars_context : Hash(String, JSON::Any), loaded : Array(Task), item_tagged_paths : Array(Array(String)) = [] of Array(String)) : Nil
       return if loaded.empty?
-      loop_var = include_task.loop_var || "item"
+      loop_var = include_task.loop_kw.var || "item"
       item_value = vars_context[loop_var]?
       return unless item_value
       index_var = include_task.index_var
@@ -638,7 +638,7 @@ module Krikri
         loaded_task.vars["ansible_loop_var"] = JSON::Any.new(loop_var)
         loaded_task.vars["ansible_index_var"] = JSON::Any.new(index_var) if index_var
         unless item_tagged_paths.empty?
-          loaded_task.inherited_loop_item_fact = {loop_var, item_tagged_paths}
+          loaded_task.loop_kw.inherited_item_fact = {loop_var, item_tagged_paths}
         end
       end
     end
@@ -1044,15 +1044,15 @@ module Krikri
     # AnsibleActionFail shape (true) or the action's own failed result
     # (false), or nil when the arguments are valid.
     private def include_vars_arg_stage_failure(task : Task) : {String, Bool}?
-      if invalid = task.include_vars_invalid_arg
+      if invalid = task.include_vars_kw.invalid_arg
         return {"#{invalid} is not a valid option in include_vars", true}
       end
-      if task.include_vars_mixed?
+      if task.include_vars_kw.mixed?
         return {"You are mixing file only and dir only arguments, these are incompatible", true}
       end
       # 2.20 turned a non-list `extensions:` into a hard failure - in
       # _set_args, ahead of _set_dir_defaults' ignore_files handling.
-      if task.include_vars_extensions_type_error?
+      if task.include_vars_kw.extensions_type_error?
         return {"The 'extensions' option must be a list.", true}
       end
       nil
@@ -1068,13 +1068,13 @@ module Krikri
       # include_vars_value_type_error). Since 2.21 the file: crash is in
       # the dataloader: `path_dwim_relative_stack` starts with
       # `source_root = source.split('/')[0]` (live-verified vs 2.21.6).
-      if type_name = task.include_vars_dir_type_error
+      if type_name = task.include_vars_kw.dir_type_error
         return {"join() argument must be str, bytes, or os.PathLike object, not '#{type_name}'", true}
       end
-      if type_name = task.include_vars_file_type_error
+      if type_name = task.include_vars_kw.file_type_error
         return {"'#{type_name}' object has no attribute 'split'", true}
       end
-      unless task.include_vars_dir || task.include_vars_file
+      unless task.include_vars_kw.dir || task.include_vars_kw.file
         # The dataloader's "null lookup value" warning rides the
         # result's own `warnings` key (printed by the result display,
         # suppressed under ignore_errors: - live-verified vs 2.19.11),
@@ -1109,7 +1109,7 @@ module Krikri
     # "Use a list of strings instead." help line (live-verified vs
     # 2.21.6).
     private def emit_include_vars_ignore_files_deprecation(task : Task) : Nil
-      raw = task.include_vars_ignore_files.try(&.first?)
+      raw = task.include_vars_kw.ignore_files.try(&.first?)
       origin = raw && ResultDisplay.param_value_origin(task.source_file, task.source_line, "ignore_files", raw)
       ResultDisplay.emit_include_vars_ignore_files_deprecation(origin)
     end
@@ -1195,7 +1195,7 @@ module Krikri
       # its own path below - before the loop machinery, which keys off
       # include_vars_file and would have nothing to substitute for a
       # dir:-mode task.
-      if task.include_vars_dir
+      if task.include_vars_kw.dir
         execute_include_vars_dir(task, host, vars_context)
         return
       end
@@ -1283,30 +1283,30 @@ module Krikri
                            loop_items
                          else
                            with_loop_source_site(task) do
-                             VarSubstitutor.with_preparing_loop_source_container(task.loop_template, loop_vars_context, host.name) do
+                             VarSubstitutor.with_preparing_loop_source_container(task.loop_kw.template, loop_vars_context, host.name) do
                                loop_items.map { |item| deep_render_item(item, loop_vars_context, host.name, strict: false) }
                              end
                            end
                          end
         mark_unsafe_loop_items(rendered_items) if unsafe_items
-        rendered_items = flatten_with_items_one_level(rendered_items) if task.loop_items_needs_flatten?
+        rendered_items = flatten_with_items_one_level(rendered_items) if task.loop_kw.items_needs_flatten?
         rendered_items.each_with_index do |item, loop_index|
           item_context = vars_context.dup
           # loop_control: { loop_var: some_name } REPLACES "item" -
           # ansible-core binds the item ONLY under the custom name
           # (`item | default('x')` reads unset alongside a loop_var;
           # live-verified against 2.19.11).
-          if lv = task.loop_var
+          if lv = task.loop_kw.var
             item_context[lv] = item
           else
             item_context["item"] = item
           end
-          item_context["ansible_loop_var"] = JSON::Any.new(task.loop_var || "item")
+          item_context["ansible_loop_var"] = JSON::Any.new(task.loop_kw.var || "item")
           if index_var = task.index_var
             item_context[index_var] = JSON::Any.new(loop_index.to_i64)
             item_context["ansible_index_var"] = JSON::Any.new(index_var)
           end
-          item_context["ansible_loop"] = ansible_loop_vars(rendered_items, loop_index) if task.loop_extended?
+          item_context["ansible_loop"] = ansible_loop_vars(rendered_items, loop_index) if task.loop_kw.extended?
           # task.vars (e.g. `__vars_file: "{{ role_path }}/vars/{{ item
           # }}"`) is stored unrendered in vars_context - it must be
           # re-rendered against THIS item before when: (which reads it
@@ -1337,7 +1337,7 @@ module Krikri
           # result per item - issue #1505).
           if result = include_keyword_failure(task, host, item_context)
             finish_single_task(task, host, result, vars_context: item_context,
-              item_label: item_label, loop_item: item, loop_var_name: task.loop_var,
+              item_label: item_label, loop_item: item, loop_var_name: task.loop_kw.var,
               delegate_target: delegate_display_target(task, host, item_context),
               defer_stats: true, loop_index_var: task.index_var, loop_index: loop_index)
             failed = true
@@ -1363,7 +1363,7 @@ module Krikri
 
           substitutor = VarSubstitutor.new(vars: item_context, host_name: host.name)
           candidate = begin
-            render_include_vars_path(substitutor, task, task.include_vars_origin_key, task.include_vars_file || "")
+            render_include_vars_path(substitutor, task, task.include_vars_kw.origin_key, task.include_vars_kw.file || "")
           rescue ex : UndefinedVariableError | FirstFoundLookupError
             # Ansible templates include_vars's own path strictly: an
             # undefined path var fails THIS task rather than looking up
@@ -1387,7 +1387,7 @@ module Krikri
           path = resolve_include_vars_path(task, candidate)
 
           unless path
-            falsy_candidate = include_vars_falsy_native?(substitutor, task.include_vars_file || "")
+            falsy_candidate = include_vars_falsy_native?(substitutor, task.include_vars_kw.file || "")
             # A missing per-item file fails THAT item the way every action
             # failure reads in real's loop output: the [ERROR] block over
             # the task's own source position, then the failed dump
@@ -1437,7 +1437,7 @@ module Krikri
           # merge - a merge can fold in an existing name var's keys, whose
           # values carry their own earlier origins).
           pending_origins << {path, loaded}
-          item_behaviour = task.include_vars_hash_behaviour.try { |raw| substitutor.substitute(raw, strict: true).strip }
+          item_behaviour = task.include_vars_kw.hash_behaviour.try { |raw| substitutor.substitute(raw, strict: true).strip }
           loaded = include_vars_apply_hash_behaviour(item_behaviour, item_context, name_key, loaded)
 
           # Real queues each item's load as a PendingChanges layer: the
@@ -1506,7 +1506,7 @@ module Krikri
           # trailing `...ignoring` is the aggregate's own (real prints it
           # at v2_runner_on_failed, after every item line - the per-item
           # displays never carry one; live-verified vs 2.21.6).
-          if task.ignore_errors?
+          if task.ignore_errors_kw.value?
             @results[host.name]["ok"] += 1
             @results[host.name]["ignored"] += 1
             @results[host.name]["changed"] += 1 if any_changed
@@ -1594,7 +1594,7 @@ module Krikri
           # no candidate found the task FAILS. `skip: true` (parsed into
           # loop_first_found_skip) is the only thing that makes Ansible
           # tolerate a miss.
-          if task.loop_first_found_skip?
+          if task.loop_kw.first_found_skip?
             puts Krikri::Oneline.skip_line(host.name).colorize(:cyan)
             @results[host.name]["skipped"] += 1
           else
@@ -1603,11 +1603,11 @@ module Krikri
           end
           return
         end
-        vars_context["item"] = items.first unless task.loop_var
+        vars_context["item"] = items.first unless task.loop_kw.var
         # loop_control: { loop_var: some_name } REPLACES "item" -
         # ansible-core binds the item ONLY under the custom name (live-
         # verified against 2.19.11).
-        if lv = task.loop_var
+        if lv = task.loop_kw.var
           vars_context[lv] = items.first
         end
       end
@@ -1705,7 +1705,7 @@ module Krikri
         return
       end
       candidate = begin
-        render_include_vars_path(substitutor, task, task.include_vars_origin_key, task.include_vars_file || "")
+        render_include_vars_path(substitutor, task, task.include_vars_kw.origin_key, task.include_vars_kw.file || "")
       rescue ex : UndefinedVariableError | FirstFoundLookupError
         # Ansible fails the include_vars task ITSELF when its path
         # template references an undefined variable ("Error while resolving
@@ -1726,7 +1726,7 @@ module Krikri
       path = resolve_include_vars_path(task, candidate)
 
       unless path
-        falsy_candidate = include_vars_falsy_native?(substitutor, task.include_vars_file || "")
+        falsy_candidate = include_vars_falsy_native?(substitutor, task.include_vars_kw.file || "")
         display_include_vars_load_failure(task, host, vars_context,
           "include_vars: #{falsy_candidate ? "falsy " : ""}file not found: #{candidate}",
           first_found_item, first_found_item_label)
@@ -1753,7 +1753,7 @@ module Krikri
       # merge - a merge can fold in an existing name var's keys, whose
       # values carry their own earlier origins).
       pending_origins = [{path, loaded}] of {String, Hash(String, JSON::Any)}
-      behaviour = task.include_vars_hash_behaviour.try { |raw| substitutor.substitute(raw, strict: true).strip }
+      behaviour = task.include_vars_kw.hash_behaviour.try { |raw| substitutor.substitute(raw, strict: true).strip }
       loaded = include_vars_apply_hash_behaviour(behaviour, vars_context, name_key, loaded)
 
       # The task's changed_when:/failed_when: verdict runs over the load
@@ -1803,10 +1803,10 @@ module Krikri
       display_include_vars_verdict(task, host, result, vars_context,
         item_label: first_found_item_label, loop_item: first_found_item,
         delegate_target: delegate_target,
-        ignore_errors: task.ignore_errors? && first_found_item_label.nil?,
+        ignore_errors: task.ignore_errors_kw.value? && first_found_item_label.nil?,
         loop_index: first_found_item ? 0 : nil)
       if failed
-        puts "...ignoring".colorize(:red) if task.ignore_errors? && first_found_item_label
+        puts "...ignoring".colorize(:red) if task.ignore_errors_kw.value? && first_found_item_label
         include_vars_failure_stats(task, host, result)
       else
         @results[host.name]["ok"] += 1
@@ -1858,9 +1858,9 @@ module Krikri
       end
 
       substitutor = VarSubstitutor.new(vars: vars_context, host_name: host.name)
-      raw_dir = task.include_vars_dir || ""
+      raw_dir = task.include_vars_kw.dir || ""
       candidate = begin
-        render_include_vars_path(substitutor, task, task.include_vars_origin_key, raw_dir)
+        render_include_vars_path(substitutor, task, task.include_vars_kw.origin_key, raw_dir)
       rescue ex : UndefinedVariableError
         finish_include_vars_failure(task, host, ex.message || "is undefined")
         return
@@ -1870,7 +1870,7 @@ module Krikri
       # above is filed first and the two display in that order) and after
       # _set_args's own checks, but before _set_root_dir's directory work
       # (see #emit_include_vars_ignore_files_deprecation).
-      emit_include_vars_ignore_files_deprecation(task) if task.include_vars_ignore_files_string_deprecated?
+      emit_include_vars_ignore_files_deprecation(task) if task.include_vars_kw.ignore_files_string_deprecated?
       if early = include_vars_source_stage_failure(task, nil)
         message, _arg_level = early
         finish_include_vars_arg_failure(task, host, message)
@@ -1896,7 +1896,7 @@ module Krikri
       end
 
       depth = 0
-      if raw_depth = task.include_vars_depth
+      if raw_depth = task.include_vars_kw.depth
         depth_str = substitutor.substitute(raw_depth, strict: true).strip
         depth = depth_str.to_i?
         unless depth
@@ -1905,12 +1905,12 @@ module Krikri
         end
       end
 
-      extensions = (task.include_vars_extensions || ["yaml", "yml", "json"]).map do |raw_ext|
+      extensions = (task.include_vars_kw.extensions || ["yaml", "yml", "json"]).map do |raw_ext|
         substitutor.substitute(raw_ext, strict: true).strip
       end
 
       files_matching = nil
-      if raw_matching = task.include_vars_files_matching
+      if raw_matching = task.include_vars_kw.files_matching
         rendered = substitutor.substitute(raw_matching, strict: true).strip
         begin
           files_matching = Regex.new(rendered)
@@ -1920,7 +1920,7 @@ module Krikri
         end
       end
 
-      ignore_patterns = (task.include_vars_ignore_files || [] of String).map do |raw_pattern|
+      ignore_patterns = (task.include_vars_kw.ignore_files || [] of String).map do |raw_pattern|
         rendered = substitutor.substitute(raw_pattern, strict: true).strip
         begin
           Regex.new(rendered + "$")
@@ -1933,12 +1933,12 @@ module Krikri
       combined = Hash(String, JSON::Any).new
       included = [] of String
       if failure = load_include_vars_dir_files(host, dir, depth, 1, extensions, files_matching,
-           ignore_patterns, task.include_vars_ignore_unknown_extensions || false, combined, included)
+           ignore_patterns, task.include_vars_kw.ignore_unknown_extensions || false, combined, included)
         message, loaded_paths = failure
         finish_include_vars_failure(task, host, message, loaded_paths)
         return
       end
-      behaviour = task.include_vars_hash_behaviour.try { |raw| substitutor.substitute(raw, strict: true).strip }
+      behaviour = task.include_vars_kw.hash_behaviour.try { |raw| substitutor.substitute(raw, strict: true).strip }
       combined = include_vars_apply_hash_behaviour(behaviour, vars_context, name_key, combined)
 
       # The changed_when:/failed_when: verdict over the whole directory
@@ -1972,7 +1972,7 @@ module Krikri
       # ran controller-side).
       delegate_target = delegate_display_target(task, host, vars_context)
       display_include_vars_verdict(task, host, result, vars_context,
-        delegate_target: delegate_target, ignore_errors: task.ignore_errors?)
+        delegate_target: delegate_target, ignore_errors: task.ignore_errors_kw.value?)
       if failed
         include_vars_failure_stats(task, host, result)
       else
@@ -2159,7 +2159,7 @@ module Krikri
     # NON_STRING_PARAM_PREFIX marker for non-string literals (see
     # parse_include_vars_task).
     private def include_vars_name_shape(task : Task) : {String?, String?}
-      name = task.include_vars_name
+      name = task.include_vars_kw.name
       return {nil, nil} unless name
       if native = Krikri.non_string_scalar(name)
         case raw = native.raw
@@ -2201,7 +2201,7 @@ module Krikri
     # merges the file's own keys.
     private def include_vars_store_key(task : Task, name_key : String?) : String?
       return nil unless name_key
-      name = task.include_vars_name
+      name = task.include_vars_kw.name
       return nil if name.nil? || name.empty? || !Krikri.non_string_scalar(name).nil?
       name
     end
@@ -2293,7 +2293,7 @@ module Krikri
         item_label: item_label, ignore_errors: ignore_errors,
         no_log: include_vars_no_log?(task, host), module_name: task.module_name,
         delegate_target: delegate_target, source_task: task,
-        loop_item: loop_item, loop_var_name: task.loop_var,
+        loop_item: loop_item, loop_var_name: task.loop_kw.var,
         loop_index_var: task.index_var, loop_index: loop_index)
     end
 
@@ -2345,7 +2345,7 @@ module Krikri
       if register_name = task.register
         register_result(host, register_name, result) unless register_name.empty?
       end
-      ResultDisplay.display_result(host, result, @diff_mode, ignore_errors: task.ignore_errors?, no_log: include_vars_no_log?(task, host), module_name: task.module_name, delegate_target: delegate_display_target(task, host), source_task: task)
+      ResultDisplay.display_result(host, result, @diff_mode, ignore_errors: task.ignore_errors_kw.value?, no_log: include_vars_no_log?(task, host), module_name: task.module_name, delegate_target: delegate_display_target(task, host), source_task: task)
       include_vars_failure_stats(task, host, result)
     end
 
@@ -2389,7 +2389,7 @@ module Krikri
       if register_name = task.register
         register_result(host, register_name, result_json) unless register_name.empty?
       end
-      ResultDisplay.display_result(host, result_json, @diff_mode, ignore_errors: task.ignore_errors?, no_log: include_vars_no_log?(task, host), module_name: task.module_name, delegate_target: delegate_display_target(task, host), source_task: task)
+      ResultDisplay.display_result(host, result_json, @diff_mode, ignore_errors: task.ignore_errors_kw.value?, no_log: include_vars_no_log?(task, host), module_name: task.module_name, delegate_target: delegate_display_target(task, host), source_task: task)
       include_vars_failure_stats(task, host, result_json)
     end
 
@@ -2567,7 +2567,7 @@ module Krikri
 
     # *result* is what rescue: reads as ansible_failed_result.
     private def include_vars_failure_stats(task : Task, host : Host, result : JSON::Any? = nil) : Nil
-      if task.ignore_errors?
+      if task.ignore_errors_kw.value?
         @results[host.name]["ok"] += 1
         @results[host.name]["ignored"] += 1
       else
@@ -2616,7 +2616,7 @@ module Krikri
       # with the innermost Origin at the dir: value, not the module
       # key), the file: form 'file', and only the free-form path
       # arrives as '_raw_params' (issue #230).
-      key = free_form_call?(task) ? "_raw_params" : (task.include_vars_dir ? "dir" : "file")
+      key = free_form_call?(task) ? "_raw_params" : (task.include_vars_kw.dir ? "dir" : "file")
       ex = UndefinedVariableError.new("Error while resolving value for '#{key}': #{message}")
       emit_finalization_error_block(task, ex, host)
       finalization_failure_json(ex, task)
@@ -2681,7 +2681,7 @@ module Krikri
           # v2_runner_on_failed prints it after every item line - the
           # per-item display carries none), exactly like the looped branch's
           # own aggregate (live-verified vs 2.21.6).
-          puts "...ignoring".colorize(:red) if task.ignore_errors?
+          puts "...ignoring".colorize(:red) if task.ignore_errors_kw.value?
           include_vars_failure_stats(task, host, result)
         else
           include_vars_suppressed_result_success(task, host, result, already_displayed: true)
@@ -2730,7 +2730,7 @@ module Krikri
         "_ansible_action_level" => JSON::Any.new(true),
         "_ansible_error_detail" => JSON::Any.new(message),
       } of String => JSON::Any)
-      ResultDisplay.display_result(host, result_json, @diff_mode, item_label: item_label, ignore_errors: task.ignore_errors?, no_log: include_vars_no_log?(task, host), module_name: task.module_name, delegate_target: delegate_display_target(task, host, item_context), source_task: task, loop_item: item, loop_var_name: task.loop_var, loop_index_var: task.index_var, loop_index: loop_index)
+      ResultDisplay.display_result(host, result_json, @diff_mode, item_label: item_label, ignore_errors: task.ignore_errors_kw.value?, no_log: include_vars_no_log?(task, host), module_name: task.module_name, delegate_target: delegate_display_target(task, host, item_context), source_task: task, loop_item: item, loop_var_name: task.loop_kw.var, loop_index_var: task.index_var, loop_index: loop_index)
       result_json
     end
 
@@ -2825,8 +2825,8 @@ module Krikri
     # reaches _find_needle and dies in os.path.join (live-verified vs
     # 2.21.6 for list/dict/int/bool/float, both branches).
     private def include_vars_free_form_type_crash(substitutor : VarSubstitutor, task : Task) : String?
-      return nil unless task.include_vars_origin_key == "include_vars"
-      raw = task.include_vars_file || ""
+      return nil unless task.include_vars_kw.origin_key == "include_vars"
+      raw = task.include_vars_kw.file || ""
       return nil unless (stripped = whole_span_template(raw))
       # This evaluation STANDS IN for the render real would make of
       # _raw_params, and rendering is what fires a top-level fact read's
@@ -3065,8 +3065,8 @@ module Krikri
         # still search from the playbook root, not this included file's
         # own directory (already wrongly baked into nested_task.
         # include_role_dir by the initial parse_task call).
-        if include_role_dir = enclosing.include_role_dir
-          nested_task.include_role_dir = include_role_dir
+        if include_role_dir = enclosing.include_role_kw.dir
+          nested_task.include_role_kw.dir = include_role_dir
         end
         # ansible_parent_role_names - an include_tasks: inside a role
         # doesn't itself change the parent-role chain (only include_role:
@@ -3140,7 +3140,7 @@ module Krikri
     private def warn_reserved_loop_var(task : Task) : Nil
       return unless task.include_tasks?
       return unless task_has_loop?(task)
-      loop_var = task.loop_var
+      loop_var = task.loop_kw.var
       return unless loop_var && PlaybookParser::RESERVED_VAR_NAMES.includes?(loop_var)
       path = task.source_file || @playbook_file
       return unless path && File.file?(path)
@@ -3246,7 +3246,7 @@ module Krikri
         # actually binds it - an undefined loop source never binds and
         # stays silent (live-verified vs 2.19.11, issue #239).
         warn_reserved_loop_var(task)
-        loop_var = task.loop_var
+        loop_var = task.loop_kw.var
         index_var = task.index_var
         # One entry per (flattened) item: the paths of its own values that
         # ARE a deprecated fact's own value, so a read of one trips that
@@ -3281,7 +3281,7 @@ module Krikri
         # _run_loop performs its loop_control check - see
         # warn_loop_var_collision.
         warn_loop_var_collision(task, base_vars_context, loop_items)
-        if task.loop_items_needs_flatten?
+        if task.loop_kw.items_needs_flatten?
           # with_items:'s implicit flatten(levels=1) runs on the rendered
           # values, so each element of a spliced nested list inherits its
           # source item's tagged paths.
@@ -3578,7 +3578,7 @@ module Krikri
     end
 
     private def with_loop_item_fact_state(task : Task, item_tagged_paths : Array(Array(String)), & : -> T) : T forall T
-      with_loop_item_fact_state(task.loop_var || "item", item_tagged_paths) { yield }
+      with_loop_item_fact_state(task.loop_kw.var || "item", item_tagged_paths) { yield }
     end
 
     # Runs *block* inside the loop-item fact state a looped include_tasks:
@@ -3586,7 +3586,7 @@ module Krikri
     # in the included file warns at the reading task's own token as real
     # does (issue #3019).
     private def with_task_inherited_loop_item_fact(task : Task, & : -> T) : T forall T
-      if inherited = task.inherited_loop_item_fact
+      if inherited = task.loop_kw.inherited_item_fact
         with_loop_item_fact_state(inherited[0], inherited[1]) { yield }
       else
         yield
@@ -3610,7 +3610,7 @@ module Krikri
           # chain (emit_chain_for_item) and Ansible's loop-item dump
           # shape (loop_item: the loop var's own binding), neither of
           # which the solo include path shows (issue #627).
-          loop_var_name = task.loop_var || "item"
+          loop_var_name = task.loop_kw.var || "item"
           swallow_when_error(task, host, ex, item_label: item_label, defer_stats: defer_when_stats,
             emit_chain_for_item: !item_label.nil?, loop_item: vars_context[loop_var_name]?)
           return :failed
@@ -3652,7 +3652,7 @@ module Krikri
             # (issue #2894): include_tasks: is never debug:, so the item's
             # line carries the full cleaned skip result with its loop
             # bindings, not the debug-shaped {false_condition} dump.
-            item = vars_context[task.loop_var || "item"]?
+            item = vars_context[task.loop_kw.var || "item"]?
             puts Krikri::Oneline.skip_line(connection_host,
               "#{suffix}#{skipped_line_suffix_for(task, host, task.when_condition, item, task.index_var, loop_index, no_log: skipped_no_log?(task, vars_context))}").colorize(:cyan)
           end
@@ -3665,7 +3665,7 @@ module Krikri
           # The skip registers too (issue #888): a looped caller collects
           # the entry for its aggregate instead of registering here.
           if entries = loop_entries
-            if item = vars_context[task.loop_var || "item"]?
+            if item = vars_context[task.loop_kw.var || "item"]?
               entries << include_loop_skip_entry(task, item, loop_index || 0)
             end
           else
@@ -3688,8 +3688,8 @@ module Krikri
           # one `failed: [host] (item=X) => {...}` line per item, with the
           # single loop-level booking left to the caller (issue #1499).
           finish_single_task(task, host, result, vars_context: vars_context,
-            item_label: item_label, loop_item: vars_context[task.loop_var || "item"]?,
-            loop_var_name: task.loop_var, defer_stats: true)
+            item_label: item_label, loop_item: vars_context[task.loop_kw.var || "item"]?,
+            loop_var_name: task.loop_kw.var, defer_stats: true)
           return :failed_keyword
         end
         finish_single_task(task, host, result, vars_context: vars_context)
@@ -3766,7 +3766,7 @@ module Krikri
         # even with no loop item at all - included_line_item_label.
         included_label = included_line_item_label(task, item_label, included_line_label_value(task, item_label, vars_context), vars_context)
         if collector = deferred
-          item_discriminator = vars_context[task.loop_var || "item"]?.try(&.to_json) || ""
+          item_discriminator = vars_context[task.loop_kw.var || "item"]?.try(&.to_json) || ""
           collector << DeferredInclude.new(host, resolved_path, included_label, item_discriminator, [] of Task)
         else
           suffix = included_label ? " => (item=#{included_label})" : ""
@@ -3775,7 +3775,7 @@ module Krikri
         drop_include_statement_readings(host)
         # The zero-task include still registers (issue #888).
         if entries = loop_entries
-          if item = vars_context[task.loop_var || "item"]?
+          if item = vars_context[task.loop_kw.var || "item"]?
             entries << include_loop_success_entry(task, item, loop_index || 0)
           end
         else
@@ -3842,7 +3842,7 @@ module Krikri
         # vars), so two items that only LOOK alike must stay separate
         # groups - and the item is baked into the loaded tasks, so only
         # hosts with an identical one can share a list.
-        item_discriminator = vars_context[task.loop_var || "item"]?.try(&.to_json) || ""
+        item_discriminator = vars_context[task.loop_kw.var || "item"]?.try(&.to_json) || ""
         collector << DeferredInclude.new(host, resolved_path, included_label, item_discriminator, included_tasks)
       else
         suffix = included_label ? " => (item=#{included_label})" : ""
@@ -3852,7 +3852,7 @@ module Krikri
       # The successful include registers its result here (issue #888) - a
       # looped caller collects the entry for its aggregate instead.
       if entries = loop_entries
-        if item = vars_context[task.loop_var || "item"]?
+        if item = vars_context[task.loop_kw.var || "item"]?
           entries << include_loop_success_entry(task, item, loop_index || 0)
         end
       else
@@ -3933,7 +3933,7 @@ module Krikri
       # ok+ignored, not failed, matching Ansible. halt_if_failed
       # already correctly skips halting under ignore_errors: - this
       # method's own stats increment never did.
-      if task.ignore_errors?
+      if task.ignore_errors_kw.value?
         @results[host.name]["ok"] += 1
         @results[host.name]["ignored"] += 1
       else
@@ -3984,8 +3984,8 @@ module Krikri
       if register_name = task.register
         register_result(host, register_name, result) unless register_name.empty?
       end
-      ResultDisplay.display_result(host, result, @diff_mode, ignore_errors: task.ignore_errors?, module_name: task.module_name, delegate_target: delegate_display_target(task, host), source_task: task)
-      if task.ignore_errors?
+      ResultDisplay.display_result(host, result, @diff_mode, ignore_errors: task.ignore_errors_kw.value?, module_name: task.module_name, delegate_target: delegate_display_target(task, host), source_task: task)
+      if task.ignore_errors_kw.value?
         @results[host.name]["ok"] += 1
         @results[host.name]["ignored"] += 1
       else
@@ -4132,10 +4132,10 @@ module Krikri
       # position - but only when the role name is exactly the loop
       # variable reference; any other name keeps the name-value Origin.
       loop_item_origin = nil
-      if task_has_loop?(task) && (idx = loop_index) && (raw_name = task.include_role_name)
-        loop_var = task.loop_var || "item"
+      if task_has_loop?(task) && (idx = loop_index) && (raw_name = task.include_role_kw.name)
+        loop_var = task.loop_kw.var || "item"
         if raw_name =~ /\A\{\{\s*#{Regex.escape(loop_var)}\s*\}\}\z/
-          loop_item_origin = task.include_role_loop_item_origins.try(&.[idx]?)
+          loop_item_origin = task.include_role_kw.loop_item_origins.try(&.[idx]?)
         end
       end
       # A TEMPLATED non-loop name resolved through a pure variable-access
@@ -4149,7 +4149,7 @@ module Krikri
       elsif lineage_origin
         origin_pos, origin_file = {lineage_origin[1], lineage_origin[2]}, lineage_origin[0]
       else
-        origin_pos, origin_file = task.include_role_name_origin, task.source_file
+        origin_pos, origin_file = task.include_role_kw.name_origin, task.source_file
       end
       node = if origin_pos && origin_file
                ErrorBlock::Node.new(message,
@@ -4178,7 +4178,7 @@ module Krikri
       unknown_context = "Origin: <unknown>\n\n#{python_repr(raw_name)}"
       source_context = if raw_name.raw.is_a?(Bool)
                          unknown_context
-                       elsif (origin_pos = task.include_role_name_origin) && (source_file = task.source_file)
+                       elsif (origin_pos = task.include_role_kw.name_origin) && (source_file = task.source_file)
                          ErrorBlock.origin_context(source_file, origin_pos[0], origin_pos[1])
                        else
                          unknown_context
@@ -4363,7 +4363,7 @@ module Krikri
     # import_role: is expanded at parse time (post_validate_attribute's
     # statically_loaded exemption), so its args never reach this path.
     private def include_role_args_finalization_failure(task : Task, substitutor : VarSubstitutor) : UndefinedVariableError?
-      return nil unless (args = task.include_role_args)
+      return nil unless (args = task.include_role_kw.args)
       args.keys.sort!.each do |key|
         # Only a templated STRING arg can fail here. A non-string value (a
         # bool keyword, a null) fails in its own attribute conversion
@@ -4449,10 +4449,10 @@ module Krikri
           return
         end
 
-        loop_var = task.loop_var
+        loop_var = task.loop_kw.var
         index_var = task.index_var
         unsafe_items = loop_items_derive_from_unsafe_data?(task, host.name)
-        if task.loop_items_needs_flatten?
+        if task.loop_kw.items_needs_flatten?
           # Unsafe-derived items are already rendered data - their render
           # pass would be a second render, so it is skipped (see
           # loop_items_derive_from_unsafe_data?).
@@ -4601,7 +4601,7 @@ module Krikri
           if displayed
             # The include_role: sibling of the include_tasks: line above -
             # real dumps its skip module-keyed too (issue #2894).
-            item = vars_context[task.loop_var || "item"]?
+            item = vars_context[task.loop_kw.var || "item"]?
             puts Krikri::Oneline.skip_line(connection_host,
               "#{suffix}#{skipped_line_suffix_for(task, host, task.when_condition, item, task.index_var, loop_index, no_log: skipped_no_log?(task, vars_context))}").colorize(:cyan)
           end
@@ -4612,7 +4612,7 @@ module Krikri
           # The skip registers too (issue #888): a looped caller collects
           # the entry for its aggregate instead of registering here.
           if entries = loop_entries
-            if item = vars_context[task.loop_var || "item"]?
+            if item = vars_context[task.loop_kw.var || "item"]?
               entries << include_loop_skip_entry(task, item, loop_index || 0)
             end
           else
@@ -4653,8 +4653,8 @@ module Krikri
             # for ignore_errors:) once, after the last item, with a single
             # trailing `...ignoring` - the caller does that part.
             finish_single_task(task, host, result, vars_context: vars_context,
-              item_label: item_label, loop_item: vars_context[task.loop_var || "item"]?,
-              loop_var_name: task.loop_var, defer_stats: true)
+              item_label: item_label, loop_item: vars_context[task.loop_kw.var || "item"]?,
+              loop_var_name: task.loop_kw.var, defer_stats: true)
             return :failed_keyword
           end
           finish_single_task(task, host, result, vars_context: vars_context)
@@ -4678,8 +4678,8 @@ module Krikri
           replay_include_statement_readings(host)
           if item_label
             finish_single_task(task, host, result, vars_context: vars_context,
-              item_label: item_label, loop_item: vars_context[task.loop_var || "item"]?,
-              loop_var_name: task.loop_var, defer_stats: true)
+              item_label: item_label, loop_item: vars_context[task.loop_kw.var || "item"]?,
+              loop_var_name: task.loop_kw.var, defer_stats: true)
             return :failed
           end
           finish_single_task(task, host, result, vars_context: vars_context)
@@ -4693,7 +4693,7 @@ module Krikri
       # error even when the role name would not have resolved either
       # (live-verified vs 2.19.11). Placed after the when: check above,
       # like every other task-body failure.
-      if (bool_failure = task.include_role_bool_failure)
+      if (bool_failure = task.include_role_kw.bool_failure)
         fail_include_role_bool_keyword(task, host, bool_failure, item_label)
         return :ok
       end
@@ -4703,27 +4703,27 @@ module Krikri
       # itself, before the name would even be substituted. Checked here,
       # after the when: verdict and the boolean keywords, exactly like
       # real's order (see fail_include_role_invalid_definition).
-      if raw_name = task.include_role_nonstring_name
+      if raw_name = task.include_role_kw.nonstring_name
         fail_include_role_invalid_definition(task, host, raw_name)
         return :ok
       end
 
-      role_name = substitutor.substitute(task.include_role_name.as(String))
+      role_name = substitutor.substitute(task.include_role_kw.name.as(String))
 
       # A templated tasks_from: renders against the import's runtime vars
       # exactly like the role name above (real resolves the whole from_files
       # dict, so vars_from:, defaults_from: and handlers_from: render the
       # same way). A value that does not render stays as written.
-      runtime_tasks_from = render_role_from_name(task.include_role_tasks_from, substitutor)
-      runtime_vars_from = render_role_from_name(task.include_role_vars_from, substitutor)
-      runtime_defaults_from = render_role_from_name(task.include_role_defaults_from, substitutor)
-      runtime_handlers_from = render_role_from_name(task.include_role_handlers_from, substitutor)
+      runtime_tasks_from = render_role_from_name(task.include_role_kw.tasks_from, substitutor)
+      runtime_vars_from = render_role_from_name(task.include_role_kw.vars_from, substitutor)
+      runtime_defaults_from = render_role_from_name(task.include_role_kw.defaults_from, substitutor)
+      runtime_handlers_from = render_role_from_name(task.include_role_kw.handlers_from, substitutor)
 
       inherited = include_inherited_play(task)
       # The play's `collections:` reach the role's not-found search-path
       # display (live-verified vs 2.19.11: the prefix shows for an
       # include_role: in a play that sets collections:).
-      inherited.collections = task.include_role_collections || [] of String
+      inherited.collections = task.include_role_kw.collections || [] of String
 
       # ansible_parent_role_names: the ancestor role-name chain leading to
       # THIS include_role: call - if this include_role task itself
@@ -4741,14 +4741,14 @@ module Krikri
       # load_role's own comment on why this needs to happen at all.
       child_parent_defaults = task.role_defaults || Hash(String, JSON::Any).new
 
-      rendered_include_vars = render_include_role_vars(task.include_role_vars, vars_context, host.name)
+      rendered_include_vars = render_include_role_vars(task.include_role_kw.vars, vars_context, host.name)
       # The invocation vars' ORIGINS: the include/import task's own
       # `vars:` entries, source-mapped at stamp_task_source time - real
       # points a name-template error inside one at the PLAYBOOK's
       # vars: entry (live-verified vs 2.19.11: both import_role: and
       # include_role: `vars: {irq: "{{ undef_irq }}"}` report
       # site.yml:<vars line>:<value column>).
-      include_role_var_origins = if (irv = task.include_role_vars) && !irv.empty?
+      include_role_var_origins = if (irv = task.include_role_kw.vars) && !irv.empty?
                                    o = Hash(String, VarOrigin).new
                                    task.vars_origins.each { |key, origin| o[key] = origin if irv.has_key?(key) }
                                    o
@@ -4760,13 +4760,13 @@ module Krikri
       # render against this host's vars first, then convert through
       # real's bool table - an unconvertible rendered value is the
       # same task failure as the literal one).
-      resolved_public = task.include_role_public
-      if (pub_tmpl = task.include_role_public_tmpl)
+      resolved_public = task.include_role_kw.public
+      if (pub_tmpl = task.include_role_kw.public_tmpl)
         native_pub = VariableSubstitutor::Rerender.whole_span_structured(vars_context, pub_tmpl)
         resolved_public = native_pub ? RoleBoolKeywords.convert_rendered(native_pub) : RoleBoolKeywords.convert_rendered(JSON::Any.new(substitutor.substitute(pub_tmpl)))
       end
-      resolved_allow_dup = task.include_role_allow_duplicates
-      if (ad_tmpl = task.include_role_allow_duplicates_tmpl)
+      resolved_allow_dup = task.include_role_kw.allow_duplicates
+      if (ad_tmpl = task.include_role_kw.allow_duplicates_tmpl)
         native_ad = VariableSubstitutor::Rerender.whole_span_structured(vars_context, ad_tmpl)
         resolved_allow_dup = native_ad ? RoleBoolKeywords.convert_rendered(native_ad) : RoleBoolKeywords.convert_rendered(JSON::Any.new(substitutor.substitute(ad_tmpl)))
       end
@@ -4796,7 +4796,7 @@ module Krikri
           # does.
           task.is_static_import? ? task.tags : [] of String,
           inherited,
-          task.include_role_dir.as(String),
+          task.include_role_kw.dir.as(String),
           runtime_tasks_from,
           child_parent_names,
           child_parent_paths,
@@ -4849,7 +4849,7 @@ module Krikri
         # through a variable-access chain points the Origin at the
         # defining file's value position (issue #810) - the looped case
         # keeps its own per-item Origin rule.
-        lineage_origin = if loop_index.nil? && (raw_name = task.include_role_name) && raw_name.includes?("{{")
+        lineage_origin = if loop_index.nil? && (raw_name = task.include_role_kw.name) && raw_name.includes?("{{")
                            templated_value_lineage_origin(task, host, raw_name, role_name, vars_context, substitutor)
                          end
         fail_include_role_not_found(task, host, ex.message || "role not found", loop_index, lineage_origin, ex.render)
@@ -4890,11 +4890,11 @@ module Krikri
       # and only when the statement itself wrote ignore_errors:, so a
       # play-level inherited value isn't clobbered and a child's own
       # explicit ignore_errors: wins.
-      if task.is_static_import? && task.ignore_errors_explicit?
+      if task.is_static_import? && task.ignore_errors_kw.explicit?
         included_tasks.each do |included_task|
-          unless included_task.ignore_errors_explicit?
-            included_task.ignore_errors = task.ignore_errors?
-            included_task.ignore_errors_expr = task.ignore_errors_expr
+          unless included_task.ignore_errors_kw.explicit?
+            included_task.ignore_errors_kw.value = task.ignore_errors_kw.value?
+            included_task.ignore_errors_kw.expr = task.ignore_errors_kw.expr
           end
         end
       end
@@ -4991,7 +4991,7 @@ module Krikri
         # The successful include registers its result here (issue #888) - a
         # looped caller collects the entry for its aggregate instead.
         if entries = loop_entries
-          if item = vars_context[task.loop_var || "item"]?
+          if item = vars_context[task.loop_kw.var || "item"]?
             entries << include_loop_success_entry(task, item, loop_index || 0)
           end
         else
@@ -5054,8 +5054,8 @@ module Krikri
         # list when those agree too - the same identity Ansible's
         # IncludedFile equality compares before it hands two hosts the
         # same blocks.
-        item_discriminator = vars_context[task.loop_var || "item"]?.try(&.to_json) || ""
-        discriminator = "#{rendered_include_vars.to_a.sort_by(&.[0]).to_json}\u0000#{runtime_tasks_from}\u0000#{task.include_role_dir}\u0000#{item_discriminator}"
+        item_discriminator = vars_context[task.loop_kw.var || "item"]?.try(&.to_json) || ""
+        discriminator = "#{rendered_include_vars.to_a.sort_by(&.[0]).to_json}\u0000#{runtime_tasks_from}\u0000#{task.include_role_kw.dir}\u0000#{item_discriminator}"
         collector << DeferredInclude.new(host, task.dict_role_params ? task.name.sub(/^[^ ]+ : /, "") : role_name, deferred_label, discriminator, included_tasks)
         return :ok
       end

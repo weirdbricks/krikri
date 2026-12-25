@@ -1085,7 +1085,7 @@ module Krikri
         # via include_tasks) - previously unexercised by any existing
         # test, since the only prior include_role: coverage called it
         # from a PLAY's own tasks: list, never from inside a role.
-        task.include_role_dir = playbook_dir
+        task.include_role_kw.dir = playbook_dir
         task.role_name = name
         task.role_path = role_dir
         task.role_parent_names = parent_names
@@ -2315,8 +2315,8 @@ module Krikri
       # Real banners this task's name verbatim (never templated - the name
       # is built in Python, not YAML, so 2.19 never trusts it as a
       # template; see Task#validate_argument_spec_auto_name).
-      task.validate_argument_spec_auto_name = true
-      task.validate_argument_spec_options = options
+      task.validate_argument_spec_kw.c_auto_name = true
+      task.validate_argument_spec_kw.c_options = options
       task
     end
 

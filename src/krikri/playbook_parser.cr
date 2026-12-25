@@ -74,7 +74,7 @@ module Krikri
   record InheritedKeyword, value : String?, origin : {String, Int32, Int32}?
 
   # Keyword sub-structs extracted from Task (issue #3283): each family
-  # keeps its fields/defaults in one place; Task's flat accessors delegate.
+  # keeps its fields/defaults in one place; Task exposes only task.<family>_kw.
   class PortKeywords
     property value : Int32? = nil
     property expr : String? = nil
@@ -140,7 +140,6 @@ module Krikri
   end
 
   class LoopKeywords
-    property items : Array(JSON::Any)?
     property items : Array(JSON::Any)?
     property? items_needs_flatten : Bool = false
     property fileglob : Array(String)?
@@ -234,26 +233,19 @@ module Krikri
   class Task
     property name : String
     property module_name : String
-    # Keyword sub-struct for this family (issue #3283); the flat
-    # accessors below delegate here so call sites keep their names.
+    # Keyword families decomposed into sub-structs (issue #3283): each
+    # family (port:, timeout:, become:, loop sources, include_*/validate
+    # args) lives only in its *_kw struct; call sites use
+    # task.<family>_kw.<field> directly and there are no flat Task shims.
     getter port_kw : PortKeywords = PortKeywords.new
-    # Keyword sub-struct for this family (issue #3283); the flat
     getter timeout_kw : TimeoutKeywords = TimeoutKeywords.new
-    # Keyword sub-struct for this family (issue #3283); the flat
     getter ignore_errors_kw : IgnoreErrorsKeywords = IgnoreErrorsKeywords.new
-    # Keyword sub-struct for this family (issue #3283); the flat
     getter check_mode_kw : CheckModeKeywords = CheckModeKeywords.new
-    # Keyword sub-struct for this family (issue #3283); the flat
     getter diff_mode_kw : DiffModeKeywords = DiffModeKeywords.new
-    # Keyword sub-struct for this family (issue #3283); the flat
     getter become_kw : BecomeKeywords = BecomeKeywords.new
-    # Keyword sub-struct for this family (issue #3283); the flat
     getter loop_kw : LoopKeywords = LoopKeywords.new
-    # Keyword sub-struct for this family (issue #3283); the flat
     getter include_vars_kw : IncludeVarsKeywords = IncludeVarsKeywords.new
-    # Keyword sub-struct for this family (issue #3283); the flat
     getter include_role_kw : IncludeRoleKeywords = IncludeRoleKeywords.new
-    # Keyword sub-struct for this family (issue #3283); the flat
     getter validate_argument_spec_kw : ValidateArgumentSpecKeywords = ValidateArgumentSpecKeywords.new
     # The module spelling AS WRITTEN in the task source (before FQCN
     # resolution and before MODULE_ALIASES redirect) - Ansible's
@@ -465,80 +457,16 @@ module Krikri
     # already folded the nearest block/play value in when the task wrote
     # none (ansible's FieldAttribute chain), and a templated value keeps
     # its raw text in port_expr for execution-time rendering.
-    def port : Int32?
-      port_kw.value
-    end
-
-    def port=(value : Int32?)
-      port_kw.value = value
-    end
-
-    def port_expr : String?
-      port_kw.expr
-    end
-
-    def port_expr=(value : String?)
-      port_kw.expr = value
-    end
-
     # Raw text of a `port:` value real's int conversion refuses - the
     # executor fails the task with ansible's "could not be converted to
     # 'int'" keyword error when it runs (a skipped task never validates).
-    def port_invalid : String?
-      port_kw.invalid
-    end
-
-    def port_invalid=(value : String?)
-      port_kw.invalid = value
-    end
-
     # The file/line/col of the `port:` VALUE token that supplied the value
     # above - the task's own, or the enclosing block's/play's when
     # inherited. Real labels a port conversion failure's chain at that
     # token, and the child's own file need not contain one at all.
-    def port_origin : {String, Int32, Int32}?
-      port_kw.origin
-    end
-
-    def port_origin=(value : {String, Int32, Int32}?)
-      port_kw.origin = value
-    end
-
     # What the parent chain supplies when this task's own templated port:
     # resolves to omit; real's Base.post_validate_attribute resets to the
     # inherited value/default on AnsibleValueOmittedError.
-    def inherited_port : Int32?
-      port_kw.inherited_value
-    end
-
-    def inherited_port=(value : Int32?)
-      port_kw.inherited_value = value
-    end
-
-    def inherited_port_expr : String?
-      port_kw.inherited_expr
-    end
-
-    def inherited_port_expr=(value : String?)
-      port_kw.inherited_expr = value
-    end
-
-    def inherited_port_invalid : String?
-      port_kw.inherited_invalid
-    end
-
-    def inherited_port_invalid=(value : String?)
-      port_kw.inherited_invalid = value
-    end
-
-    def inherited_port_origin : {String, Int32, Int32}?
-      port_kw.inherited_origin
-    end
-
-    def inherited_port_origin=(value : {String, Int32, Int32}?)
-      port_kw.inherited_origin = value
-    end
-
     # `debugger:` at task scope - see Play#debugger.
     property debugger : String? = nil
 
@@ -547,79 +475,15 @@ module Krikri
     # this). 0/absent means no limit. Templated values keep their raw
     # `{{ }}` text in timeout_expr and resolve per host at execution time,
     # the same deferred shape `become_expr`/`check_mode_expr` use.
-    def timeout : Int64?
-      timeout_kw.value
-    end
-
-    def timeout=(value : Int64?)
-      timeout_kw.value = value
-    end
-
-    def timeout_expr : String?
-      timeout_kw.expr
-    end
-
-    def timeout_expr=(value : String?)
-      timeout_kw.expr = value
-    end
-
     # Python repr of a LITERAL timeout: value ansible's int conversion
     # refuses (`timeout: abc`, `timeout: 1.5`) - issue #2922. Like
     # port_invalid, the task fails with ansible's "could not be converted
     # to 'int'" keyword error when it runs; a skipped task never validates.
-    def timeout_invalid : String?
-      timeout_kw.invalid
-    end
-
-    def timeout_invalid=(value : String?)
-      timeout_kw.invalid = value
-    end
-
     # The file/line/col of the `timeout:` VALUE token supplying the value
     # above - the task's own, or an enclosing block's/play's when inherited
     # (real labels a timeout conversion failure's chain at that token).
-    def timeout_origin : {String, Int32, Int32}?
-      timeout_kw.origin
-    end
-
-    def timeout_origin=(value : {String, Int32, Int32}?)
-      timeout_kw.origin = value
-    end
-
     # Parent-chain fallback when a templated timeout: resolves to omit
     # (real resets the FieldAttribute to its inherited/default value).
-    def inherited_timeout : Int64?
-      timeout_kw.inherited_value
-    end
-
-    def inherited_timeout=(value : Int64?)
-      timeout_kw.inherited_value = value
-    end
-
-    def inherited_timeout_expr : String?
-      timeout_kw.inherited_expr
-    end
-
-    def inherited_timeout_expr=(value : String?)
-      timeout_kw.inherited_expr = value
-    end
-
-    def inherited_timeout_invalid : String?
-      timeout_kw.inherited_invalid
-    end
-
-    def inherited_timeout_invalid=(value : String?)
-      timeout_kw.inherited_invalid = value
-    end
-
-    def inherited_timeout_origin : {String, Int32, Int32}?
-      timeout_kw.inherited_origin
-    end
-
-    def inherited_timeout_origin=(value : {String, Int32, Int32}?)
-      timeout_kw.inherited_origin = value
-    end
-
     # A LITERAL debugger: value outside ansible's fixed choice list -
     # issue #2922. Real's _post_validate_debugger refuses it before the
     # task runs.
@@ -728,27 +592,11 @@ module Krikri
     # `notify:` above, parsed identically. nil when absent.
     property listen : Array(String)?
 
-    def ignore_errors? : Bool
-      ignore_errors_kw.value?
-    end
-
-    def ignore_errors=(value : Bool)
-      ignore_errors_kw.value = value
-    end
-
     # Whether the task WROTE its own ignore_errors: (vs inheriting the
     # default) - block: children inherit the block's value only when they
     # define none of their own, and without this marker an explicit
     # `ignore_errors: false` on a child is indistinguishable from the
     # default false, so the block's value would clobber it either way.
-    def ignore_errors_explicit? : Bool
-      ignore_errors_kw.explicit?
-    end
-
-    def ignore_errors_explicit=(value : Bool)
-      ignore_errors_kw.explicit = value
-    end
-
     # Raw `{{ ... }}` text when ignore_errors: is a templated expression
     # rather than a literal boolean (`dj-wasabi.telegraf`'s own
     # `ignore_errors: "{{ ansible_check_mode }}"`, whose parse-time
@@ -757,146 +605,35 @@ module Krikri
     # against live vars (ansible_check_mode is bound there) and
     # overrides the guess, the same deferred-evaluation shape
     # check_mode_expr/become_expr use).
-    def ignore_errors_expr : String?
-      ignore_errors_kw.expr
-    end
-
-    def ignore_errors_expr=(value : String?)
-      ignore_errors_kw.expr = value
-    end
-
     # Python repr of a LITERAL ignore_errors: value ansible's boolean()
     # refuses (`ignore_errors: maybe`, `ignore_errors: 2`) - issue #2922.
     # Real post-validates it with the rest of the keywords before the
     # module runs, so the task fails instead of running with the value
     # silently read as "no".
-    def ignore_errors_invalid : String?
-      ignore_errors_kw.invalid
-    end
-
-    def ignore_errors_invalid=(value : String?)
-      ignore_errors_kw.invalid = value
-    end
-
     # Parent-chain fallback when this task's own templated ignore_errors:
     # resolves to omit - real keeps the inherited value instead of the
     # parse-time guess.
-    def inherited_ignore_errors? : Bool
-      ignore_errors_kw.inherited_value?
-    end
-
-    def inherited_ignore_errors=(value : Bool)
-      ignore_errors_kw.inherited_value = value
-    end
-
-    def inherited_ignore_errors_expr : String?
-      ignore_errors_kw.inherited_expr
-    end
-
-    def inherited_ignore_errors_expr=(value : String?)
-      ignore_errors_kw.inherited_expr = value
-    end
-
-    def inherited_ignore_errors_invalid : String?
-      ignore_errors_kw.inherited_invalid
-    end
-
-    def inherited_ignore_errors_invalid=(value : String?)
-      ignore_errors_kw.inherited_invalid = value
-    end
-
-    def inherited_ignore_errors_set? : Bool
-      ignore_errors_kw.inherited_set?
-    end
-
-    def inherited_ignore_errors_set=(value : Bool)
-      ignore_errors_kw.inherited_set = value
-    end
 
     # ignore_errors: for failures BEFORE keyword post-validation (when:/loop-source
     # errors): only a literal bool counts (strategy's isinstance guard; issue #1227),
     # never a re-rendered template - those failures never reach post-validation.
     def ignore_errors_before_keyword_templating? : Bool
-      ignore_errors_expr.nil? && ignore_errors?
-    end
-
-    def check_mode? : Bool?
-      check_mode_kw.value?
-    end
-
-    def check_mode=(value : Bool?)
-      check_mode_kw.value = value
+      ignore_errors_kw.expr.nil? && ignore_errors_kw.value?
     end
 
     # Raw `{{ ... }}` text when check_mode: is a templated expression
     # rather than a literal boolean - same deferred-evaluation shape
     # `become_expr` uses, and evaluated in TaskExecutor#
     # resolve_task_check_mode against live vars.
-    def check_mode_expr : String?
-      check_mode_kw.expr
-    end
-
-    def check_mode_expr=(value : String?)
-      check_mode_kw.expr = value
-    end
-
     # Parent-chain fallback when this task's own templated check_mode:
     # resolves to omit (real resets to the inherited value/default).
-    def inherited_check_mode : Bool?
-      check_mode_kw.inherited_value
-    end
-
-    def inherited_check_mode=(value : Bool?)
-      check_mode_kw.inherited_value = value
-    end
-
-    def inherited_check_mode_expr : String?
-      check_mode_kw.inherited_expr
-    end
-
-    def inherited_check_mode_expr=(value : String?)
-      check_mode_kw.inherited_expr = value
-    end
-
-    def diff_mode? : Bool?
-      diff_mode_kw.value?
-    end
-
-    def diff_mode=(value : Bool?)
-      diff_mode_kw.value = value
-    end
-
     # Raw `{{ ... }}` text when diff: is a templated expression rather
     # than a literal boolean - same deferred-evaluation shape
     # check_mode_expr uses, resolved against live vars at execution time
     # (TaskExecutor#resolve_task_diff_mode).
-    def diff_mode_expr : String?
-      diff_mode_kw.expr
-    end
-
-    def diff_mode_expr=(value : String?)
-      diff_mode_kw.expr = value
-    end
-
     # Parent-chain fallback when this task's own templated diff: resolves
     # to omit (real resets the attribute to its inherited value/default,
     # the same set_to_context path check_mode takes - issue #3292).
-    def inherited_diff_mode : Bool?
-      diff_mode_kw.inherited_value
-    end
-
-    def inherited_diff_mode=(value : Bool?)
-      diff_mode_kw.inherited_value = value
-    end
-
-    def inherited_diff_mode_expr : String?
-      diff_mode_kw.inherited_expr
-    end
-
-    def inherited_diff_mode_expr=(value : String?)
-      diff_mode_kw.inherited_expr = value
-    end
-
     # Raw text of a task-level `check_mode:`/`diff:` literal that ansible's
     # boolean() post-validation refuses (issue #735: `diff: banana`,
     # `diff: 2`). Real fails the TASK with "Error processing keyword
@@ -905,30 +642,6 @@ module Krikri
     # time so play/block/include-apply scopes keep their lenient behavior,
     # and the executor can fail the task with the same keyword-failure
     # shape become:'s non-bool error uses.
-    def check_mode_invalid : String?
-      check_mode_kw.invalid
-    end
-
-    def check_mode_invalid=(value : String?)
-      check_mode_kw.invalid = value
-    end
-
-    def diff_mode_invalid : String?
-      diff_mode_kw.invalid
-    end
-
-    def diff_mode_invalid=(value : String?)
-      diff_mode_kw.invalid = value
-    end
-
-    def become? : Bool
-      become_kw.value?
-    end
-
-    def become=(value : Bool)
-      become_kw.value = value
-    end
-
     # Raw `{{ ... }}` text when become: is a templated expression rather
     # than a literal boolean (ansible-community.ansible-vault's own
     # `become: "{{ vault_privileged_install }}"`, defaulting false).
@@ -936,110 +649,22 @@ module Krikri
     # a fallback if this can't be rendered for some reason), but the
     # executor re-renders and overrides it at execution time, once real
     # host/role vars are available - parse time never has that context.
-    def become_expr : String?
-      become_kw.expr
-    end
-
-    def become_expr=(value : String?)
-      become_kw.expr = value
-    end
-
     # Raw text of a become: value ansible's boolean() refuses - whether the
     # task wrote it or inherited it from the play's own become: (or an
     # enclosing block/import line). Real post-validates the keyword before
     # any action plugin runs, so an unconvertible value fails every task it
     # reaches (issue #1497).
-    def become_invalid : String?
-      become_kw.invalid
-    end
-
-    def become_invalid=(value : String?)
-      become_kw.invalid = value
-    end
-
     # Whether the task wrote its own become: - a play/block/import value
     # only reaches the tasks that did not.
-    def become_explicit? : Bool
-      become_kw.explicit?
-    end
-
-    def become_explicit=(value : Bool)
-      become_kw.explicit = value
-    end
-
     # Parent-chain fallback when a task-level templated become-family
     # keyword resolves to omit - real resets the attribute to the
     # inherited value/default on AnsibleValueOmittedError.
-    def inherited_become? : Bool
-      become_kw.inherited_value?
-    end
-
-    def inherited_become=(value : Bool)
-      become_kw.inherited_value = value
-    end
-
-    def inherited_become_expr : String?
-      become_kw.inherited_expr
-    end
-
-    def inherited_become_expr=(value : String?)
-      become_kw.inherited_expr = value
-    end
-
-    def become_user : String?
-      become_kw.user
-    end
-
-    def become_user=(value : String?)
-      become_kw.user = value
-    end
-
     # Raw `become_flags:` keyword text (Ansible appends it to the sudo
     # become plugin's fixed argument set); templating happens at execution
     # time, like become_user's.
-    def become_flags : String?
-      become_kw.flags
-    end
-
-    def become_flags=(value : String?)
-      become_kw.flags = value
-    end
-
     # Raw `become_method:` keyword text - the become PLUGIN ansible picks
     # (default `sudo`), which decides the whole escalation command line.
     # Templated per host at execution time, like become_user's.
-    def become_method : String?
-      become_kw.method
-    end
-
-    def become_method=(value : String?)
-      become_kw.method = value
-    end
-
-    def inherited_become_user : String?
-      become_kw.inherited_user
-    end
-
-    def inherited_become_user=(value : String?)
-      become_kw.inherited_user = value
-    end
-
-    def inherited_become_flags : String?
-      become_kw.inherited_flags
-    end
-
-    def inherited_become_flags=(value : String?)
-      become_kw.inherited_flags = value
-    end
-
-    def inherited_become_method : String?
-      become_kw.inherited_method
-    end
-
-    def inherited_become_method=(value : String?)
-      become_kw.inherited_method = value
-    end
-
     # The file/line/col of become-family keyword VALUE tokens this task
     # did not write itself but took from an ambient default - an
     # import_tasks: line's become:/become_user:/become_flags: (see
@@ -1073,25 +698,8 @@ module Krikri
     # vs 2.19.11). Set at the handler include path and propagated by the
     # executor's runtime filter so nested includes stay exempt.
     property? tag_exempt : Bool = false
-
-    def loop : Array(JSON::Any)?
-      loop_kw.items
-    end
-
-    def loop=(value : Array(JSON::Any)?)
-      loop_kw.items = value
-    end
-
     # Loop items already resolved at parse time (loop:, with_items:,
     # with_dict:, with_nested:, with_sequence:, with_indexed_items:).
-    def loop_items : Array(JSON::Any)?
-      loop_kw.items
-    end
-
-    def loop_items=(value : Array(JSON::Any)?)
-      loop_kw.items = value
-    end
-
     # True only when loop_items came from a literal with_items: array
     # (not loop:, which has no such behavior). Ansible's with_items:
     # implicitly applies flatten(levels=1) across ALL rendered elements -
@@ -1100,59 +708,19 @@ module Krikri
     # then list_b's items), not one iteration per outer element holding a
     # whole list as `item`. Found via nicolai86.prepare-release's own
     # `with_items: ["{{ default_directories }}", "{{ directories }}"]`.
-    def loop_items_needs_flatten? : Bool
-      loop_kw.items_needs_flatten?
-    end
-
-    def loop_items_needs_flatten=(value : Bool)
-      loop_kw.items_needs_flatten = value
-    end
-
     # with_fileglob patterns, resolved at execution time (needs {{ vars }}
     # substitution and filesystem access, neither available at parse time).
-    def loop_fileglob : Array(String)?
-      loop_kw.fileglob
-    end
-
-    def loop_fileglob=(value : Array(String)?)
-      loop_kw.fileglob = value
-    end
-
     # with_file: entries - unlike with_fileglob (a pattern to match
     # filenames), each entry names a specific file whose CONTENT becomes
     # `item` (Ansible's `file` lookup plugin). Resolved at execution
     # time for the same reasons as loop_fileglob (needs {{ vars }}
     # substitution and filesystem access, plus role_path for a relative
     # entry - conventionally searched under the role's own files/ dir).
-    def loop_file : Array(String)?
-      loop_kw.file
-    end
-
-    def loop_file=(value : Array(String)?)
-      loop_kw.file = value
-    end
-
     # with_first_found candidate paths, resolved at execution time for the
     # same reasons as loop_fileglob. Unlike a glob this yields at most one
     # item - the first candidate that exists. loop_first_found_skip is the
     # `skip: true` form, which makes "none of them exist" a skipped task
     # rather than an error.
-    def loop_first_found : Array(String)?
-      loop_kw.first_found
-    end
-
-    def loop_first_found=(value : Array(String)?)
-      loop_kw.first_found = value
-    end
-
-    def loop_first_found_skip? : Bool
-      loop_kw.first_found_skip?
-    end
-
-    def loop_first_found_skip=(value : Bool)
-      loop_kw.first_found_skip = value
-    end
-
     # true only for the scalar string form (`with_first_found: "{{ var }}"`
     # - parse_first_found wraps it into a one-element list, so the executor
     # couldn't otherwise tell it apart from a one-element literal list).
@@ -1162,109 +730,37 @@ module Krikri
     # literal list's candidate strings to the first_found lookup plugin,
     # which templates each term leniently - an undefined reference inside a
     # list candidate renders to nothing and just never matches a file.
-    def loop_first_found_string_form? : Bool
-      loop_kw.first_found_string_form?
-    end
-
-    def loop_first_found_string_form=(value : Bool)
-      loop_kw.first_found_string_form = value
-    end
-
     # with_first_found:'s own paths: sub-key (as opposed to the
     # lookup('first_found', {files:, paths:})/query() function-call
     # idiom, which already threads paths: through via evaluate_first_found
     # since it goes through a raw hash, not this dedicated keyword parser).
-    def loop_first_found_paths : Array(String)?
-      loop_kw.first_found_paths
-    end
-
-    def loop_first_found_paths=(value : Array(String)?)
-      loop_kw.first_found_paths = value
-    end
-
     # loop:/with_items:/with_dict:/with_nested:/with_indexed_items: given as
     # a Jinja variable reference ("{{ some_var }}") rather than a literal
     # inline list/dict. Unresolvable at parse time since the YAML value is
     # just a scalar string until the variable context exists, so the raw
     # source keyword and template string are carried for the executor to
     # resolve at execution time (mirrors loop_fileglob).
-    def loop_template_kind : String?
-      loop_kw.template_kind
-    end
-
-    def loop_template_kind=(value : String?)
-      loop_kw.template_kind = value
-    end
-
     # Which keyword carried a LITERAL loop list (`loop:` vs `with_items:`).
     # loop_template_kind only marks loop sources that need templating, but
     # the executor's undefined-item Origin reporting must still land under
     # the keyword that actually holds the failing list element - ansible
     # reports `with_items:` there, not its generic `loop:` default
     # (live-verified vs 2.19.11, issue #228).
-    def loop_literal_kind : String?
-      loop_kw.literal_kind
-    end
-
-    def loop_literal_kind=(value : String?)
-      loop_kw.literal_kind = value
-    end
-
-    def loop_template : String?
-      loop_kw.template
-    end
-
-    def loop_template=(value : String?)
-      loop_kw.template = value
-    end
-
     # with_sequence:'s term list, resolved at execution time. The loop form
     # is a query() over the sequence lookup, so real interpolates the terms
     # and runs the plugin's argument parsing per host; carrying the list
     # (one term per YAML sequence element) lets the executor report the
     # plugin's refusals as TASK failures (issue #2804).
-    def loop_sequence_terms : Array(String)?
-      loop_kw.sequence_terms
-    end
-
-    def loop_sequence_terms=(value : Array(String)?)
-      loop_kw.sequence_terms = value
-    end
-
     # True when those terms came from the SCALAR source form. Real templates
     # a scalar source with resolve_to_container, so a template resolving to a
     # list becomes the plugin's term list; a list element resolving to a list
     # stays ONE list term (and is refused as such) - two different shapes.
-    def loop_sequence_scalar? : Bool
-      loop_kw.sequence_scalar?
-    end
-
-    def loop_sequence_scalar=(value : Bool)
-      loop_kw.sequence_scalar = value
-    end
-
     # Set when a with_sequence term is not TEXT at all (`with_sequence: 5`
     # is a tagged int to real): the plugin's TypeError, already worded,
     # is raised at execution time.
-    def loop_sequence_type_error : String?
-      loop_kw.sequence_type_error
-    end
-
-    def loop_sequence_type_error=(value : String?)
-      loop_kw.sequence_type_error = value
-    end
-
     # True only for the one-element-array template form, which leniently flattens
     # a scalar resolution to one item; the direct scalar form hard-fails on
     # non-list resolution (live-verified vs 2.19.12, round174 11a/11c).
-    def loop_template_array_wrapped? : Bool
-      loop_kw.template_array_wrapped?
-    end
-
-    def loop_template_array_wrapped=(value : Bool)
-      loop_kw.template_array_wrapped = value
-    end
-
     # with_community.general.flattened sources, kept as their raw task
     # values. Each is ordinarily a `{{ some_list_var }}` reference to a
     # list; like loop_fileglob/loop_first_found they can only be resolved at
@@ -1274,25 +770,9 @@ module Krikri
     # shape because the flattened lookup RECURSES into it - flattening the
     # serialized "[1, 2]" text instead bound two strings as loop items
     # where real iterates 1, 2, 3 (issue #2757).
-    def loop_flattened : Array(JSON::Any)?
-      loop_kw.flattened
-    end
-
-    def loop_flattened=(value : Array(JSON::Any)?)
-      loop_kw.flattened = value
-    end
-
     # Templated with_nested: sources as raw strings (literal sub-arrays as JSON):
     # factor sizes are only knowable at run time, resolved by
     # TaskExecutor#resolve_loop_nested (cf. loop_flattened).
-    def loop_nested_sources : Array(String)?
-      loop_kw.nested_sources
-    end
-
-    def loop_nested_sources=(value : Array(String)?)
-      loop_kw.nested_sources = value
-    end
-
     # with_together: given as an array whose entries include `{{ ... }}`
     # -templated scalars (the classic `with_together: ["{{ users }}",
     # "{{ groups }}"]` shape, manala.accounts's own manala_accounts_users
@@ -1301,14 +781,6 @@ module Krikri
     # context exists (a source var's real length, including zero - the
     # role defaults both to empty lists), so the raw source strings are
     # kept here and resolved + zipped by TaskExecutor#resolve_loop_together.
-    def loop_together_sources : Array(String)?
-      loop_kw.together_sources
-    end
-
-    def loop_together_sources=(value : Array(String)?)
-      loop_kw.together_sources = value
-    end
-
     # with_dict: given as a LIST whose elements are not all dictionaries.
     # The list is the dict lookup plugin's own terms, and a non-Mapping term
     # fails the task at runtime with that lookup's type refusal (a shaped
@@ -1316,48 +788,16 @@ module Krikri
     # resolves at parse time but this shape keeps the raw terms for
     # TaskExecutor#resolve_loop_dict_terms, like loop_nested_sources's
     # defer-until-runtime design.
-    def loop_dict_terms : JSON::Any?
-      loop_kw.dict_terms
-    end
-
-    def loop_dict_terms=(value : JSON::Any?)
-      loop_kw.dict_terms = value
-    end
-
     # with_subelements: the raw list template (usually a `{{ registered_var
     # .results }}` reference) and the subelement key. Both kept verbatim and
     # resolved at execution time once the variable context + registered vars
     # exist.
-    def loop_subelements_list : String?
-      loop_kw.subelements_list
-    end
-
-    def loop_subelements_list=(value : String?)
-      loop_kw.subelements_list = value
-    end
-
-    def loop_subelements_key : String?
-      loop_kw.subelements_key
-    end
-
-    def loop_subelements_key=(value : String?)
-      loop_kw.subelements_key = value
-    end
-
     # The first term when it was written as an inline list/dict literal
     # (`with_subelements: [[{name: a, sub: [x]}], sub]`). Ansible hands an
     # untemplated term to the lookup unchanged, and a list or dict is legal
     # input there - only a scalar is refused. The string form above loses
     # the container shape (safe_yaml_to_string renders it as a repr), so the
     # parsed value is kept here for the executor to iterate directly.
-    def loop_subelements_literal : JSON::Any?
-      loop_kw.subelements_literal
-    end
-
-    def loop_subelements_literal=(value : JSON::Any?)
-      loop_kw.subelements_literal = value
-    end
-
     # Every lookup TERM the keyword's value supplies, in order and with its
     # YAML shape: a YAML sequence gives one term per element, any other value
     # is ONE term. Kept whole because ansible templates each term and hands
@@ -1365,42 +805,18 @@ module Krikri
     # are the errors it reports - a source that omits the subkey must reach
     # the plugin, not fall out of the loop machinery as a non-loop run
     # (issue #2830).
-    def loop_subelements_terms : Array(JSON::Any)?
-      loop_kw.subelements_terms
-    end
-
-    def loop_subelements_terms=(value : Array(JSON::Any)?)
-      loop_kw.subelements_terms = value
-    end
-
     # A non-sequence source is resolved as ONE whole template expression
     # before it becomes a term list (templar.resolve_to_container), so
     # `"{{ [parents, 'key'] }}"` is the plugin's two terms while
     # `"{{ parents }}"` is one list term and is refused. A YAML sequence is
     # never resolved that way, so its elements stay separate terms even when
     # one renders to a list.
-    def loop_subelements_scalar? : Bool
-      loop_kw.subelements_scalar?
-    end
-
-    def loop_subelements_scalar=(value : Bool)
-      loop_kw.subelements_scalar = value
-    end
-
     # with_community.general.filetree sources - the directories to walk,
     # kept as their raw ({{ }}-unsubstituted) strings since a source is
     # ordinarily `{{ role_path }}/templates/<something>` and can only be
     # resolved at execution time once the variable context exists. See
     # FiletreeLookup for the real lookup-plugin semantics the executor's
     # resolve_loop_filetree hands these to.
-    def loop_filetree : Array(String)?
-      loop_kw.filetree
-    end
-
-    def loop_filetree=(value : Array(String)?)
-      loop_kw.filetree = value
-    end
-
     # Any OTHER legacy `with_<lookup>:` source (with_url:, with_lines:,
     # with_env:, with_pipe:, ...) - Ansible treats ANY with_-prefixed
     # task key as a loop keyword equivalent to
@@ -1411,45 +827,13 @@ module Krikri
     # task key and the task ran exactly ONCE with the loop variable
     # unbound ("'sha_url_item' is undefined" - lean_delivery.
     # solr_standalone's sha512 fetch).
-    def loop_lookup_plugin : String?
-      loop_kw.lookup_plugin
-    end
-
-    def loop_lookup_plugin=(value : String?)
-      loop_kw.lookup_plugin = value
-    end
-
-    def loop_lookup_terms : Array(JSON::Any)?
-      loop_kw.lookup_terms
-    end
-
-    def loop_lookup_terms=(value : Array(JSON::Any)?)
-      loop_kw.lookup_terms = value
-    end
-
     # The keyword's value was not a YAML sequence: only then does a list the
     # term resolves to supply the lookup's terms itself.
-    def loop_lookup_scalar? : Bool
-      loop_kw.lookup_scalar?
-    end
-
-    def loop_lookup_scalar=(value : Bool)
-      loop_kw.lookup_scalar = value
-    end
-
     # loop_control.loop_var - the variable name the loop item is exposed
     # under (Ansible default "item"). Roles like dev-sec os_hardening set
     # `loop_control: { loop_var: mount }` so an include_tasks/loop can refer
     # to `mount.path`, `mount.owner`, etc. rather than always `item`. Kept
     # verbatim and resolved at execution time; nil means the default "item".
-    def loop_var : String?
-      loop_kw.var
-    end
-
-    def loop_var=(value : String?)
-      loop_kw.var = value
-    end
-
     # The deprecation tag on the loop item a looped include_tasks: loaded
     # this task from: the loop variable name and the key/index paths whose
     # values are a top-level fact's own value. propagate_include_loop_binding
@@ -1457,14 +841,6 @@ module Krikri
     # can read it; without the tag riding along, a read inside the included
     # file resolved plain data and printed no INJECT_FACTS_AS_VARS block
     # (issue #3019).
-    def inherited_loop_item_fact : {String, Array(Array(String))}?
-      loop_kw.inherited_item_fact
-    end
-
-    def inherited_loop_item_fact=(value : {String, Array(Array(String))}?)
-      loop_kw.inherited_item_fact = value
-    end
-
     # loop_control.index_var: exposes the zero-based loop index under this name
     # for results[index] lookups against the current item.
     property index_var : String?
@@ -1472,24 +848,8 @@ module Krikri
     # loop_control.label - what the per-item result line shows instead of
     # the raw item, e.g. `label: "{{ item.name }}"` to keep a big dict
     # out of the output.
-    def loop_label : String?
-      loop_kw.label
-    end
-
-    def loop_label=(value : String?)
-      loop_kw.label = value
-    end
-
     # loop_control.extended - exposes the `ansible_loop` dict (index,
     # first/last, allitems, nextitem/previtem, ...) for the iteration.
-    def loop_extended? : Bool
-      loop_kw.extended?
-    end
-
-    def loop_extended=(value : Bool)
-      loop_kw.extended = value
-    end
-
     # until: / retries: / delay: - retry a task until a condition passes.
     property until_condition : String?
     property retries : Int32
@@ -1724,48 +1084,16 @@ module Krikri
     # resolved at run time); include_vars_name is the optional `name:`
     # parameter, which loads the file into a single dict variable of that
     # name instead of merging its keys into the context.
-    def include_vars_file : String?
-      include_vars_kw.file
-    end
-
-    def include_vars_file=(value : String?)
-      include_vars_kw.file = value
-    end
-
-    def include_vars_name : String?
-      include_vars_kw.name
-    end
-
-    def include_vars_name=(value : String?)
-      include_vars_kw.name = value
-    end
-
     # The raw `hash_behaviour:` value (templated, so resolved at run time) -
     # `merge` combines the freshly loaded dict with what the variables
     # already held, anything else (including `replace`) overwrites. See
     # TaskExecutor#include_vars_apply_hash_behaviour.
-    def include_vars_hash_behaviour : String?
-      include_vars_kw.hash_behaviour
-    end
-
-    def include_vars_hash_behaviour=(value : String?)
-      include_vars_kw.hash_behaviour = value
-    end
-
     # The task-argument key ansible-core pins its Origin on for a top-level
     # fact read inside include_vars's own path: the free-form statement's
     # `include_vars:` key, `file:` in the mapping form, `dir:` for dir mode
     # (live-verified against 2.21.6 - each names that value's own column).
     # The path is templated by the executor rather than the generic task-arg
     # finalization, so the key has to be kept from parse time.
-    def include_vars_origin_key : String?
-      include_vars_kw.origin_key
-    end
-
-    def include_vars_origin_key=(value : String?)
-      include_vars_kw.origin_key = value
-    end
-
     # dir:-mode parameters (Ansible's include_vars directory form,
     # the Ansible module) - include_vars_dir is
     # the (possibly templated) directory to load every vars file from;
@@ -1775,116 +1103,20 @@ module Krikri
     # ignore_files/extensions/ignore_unknown_extensions mirror the
     # module's own options. The executor's execute_include_vars_dir
     # owns the details.
-    def include_vars_dir : String?
-      include_vars_kw.dir
-    end
-
-    def include_vars_dir=(value : String?)
-      include_vars_kw.dir = value
-    end
-
-    def include_vars_depth : String?
-      include_vars_kw.depth
-    end
-
-    def include_vars_depth=(value : String?)
-      include_vars_kw.depth = value
-    end
-
-    def include_vars_files_matching : String?
-      include_vars_kw.files_matching
-    end
-
-    def include_vars_files_matching=(value : String?)
-      include_vars_kw.files_matching = value
-    end
-
-    def include_vars_ignore_files : Array(String)?
-      include_vars_kw.ignore_files
-    end
-
-    def include_vars_ignore_files=(value : Array(String)?)
-      include_vars_kw.ignore_files = value
-    end
-
-    def include_vars_ignore_unknown_extensions : Bool?
-      include_vars_kw.ignore_unknown_extensions
-    end
-
-    def include_vars_ignore_unknown_extensions=(value : Bool?)
-      include_vars_kw.ignore_unknown_extensions = value
-    end
-
-    def include_vars_extensions : Array(String)?
-      include_vars_kw.extensions
-    end
-
-    def include_vars_extensions=(value : Array(String)?)
-      include_vars_kw.extensions = value
-    end
-
     # 2.20 made a non-list `extensions:` an error ("The 'extensions'
     # option must be a list."); a bare string used to be wrapped into a
     # one-element list silently.
-    def include_vars_extensions_type_error? : Bool
-      include_vars_kw.extensions_type_error?
-    end
-
-    def include_vars_extensions_type_error=(value : Bool)
-      include_vars_kw.extensions_type_error = value
-    end
-
     # 2.20 deprecated a bare-string `ignore_files:` (still accepted, one
     # deprecation warning per run) - removed in 2.24.
-    def include_vars_ignore_files_string_deprecated? : Bool
-      include_vars_kw.ignore_files_string_deprecated?
-    end
-
-    def include_vars_ignore_files_string_deprecated=(value : Bool)
-      include_vars_kw.ignore_files_string_deprecated = value
-    end
-
     # The first include_vars: argument Ansible's action-level validation
     # loop rejects ("<key> is not a valid option in include_vars"), and
     # whether a file:-style key appears beside a dir:-style key (the
     # "You are mixing file only and dir only arguments" failure). Both
     # fire at RUN time in Ansible, never at parse - see
     # execute_include_vars.
-    def include_vars_invalid_arg : String?
-      include_vars_kw.invalid_arg
-    end
-
-    def include_vars_invalid_arg=(value : String?)
-      include_vars_kw.invalid_arg = value
-    end
-
-    def include_vars_mixed? : Bool
-      include_vars_kw.mixed?
-    end
-
-    def include_vars_mixed=(value : Bool)
-      include_vars_kw.mixed = value
-    end
-
     # Python type name of a truthy non-string include_vars file:/dir: value: the
     # plugin crashes with it before any str() copy (live-verified vs 2.21.6);
     # falsy non-strings are discarded ({nil} needle). nil for string values.
-    def include_vars_file_type_error : String?
-      include_vars_kw.file_type_error
-    end
-
-    def include_vars_file_type_error=(value : String?)
-      include_vars_kw.file_type_error = value
-    end
-
-    def include_vars_dir_type_error : String?
-      include_vars_kw.dir_type_error
-    end
-
-    def include_vars_dir_type_error=(value : String?)
-      include_vars_kw.dir_type_error = value
-    end
-
     # vars: on an include_tasks: statement - visible to every task in the
     # included file (unlike import_tasks:'s vars:, which is merged
     # directly into each imported task at parse time, this has to be
@@ -1937,123 +1169,35 @@ module Krikri
     # include_role: - only set when module_name == "_include_role". The
     # dynamic counterpart to a roles: list entry: resolved at execution
     # time (role name may be templated), via RoleLoader, same as roles:.
-    def include_role_name : String?
-      include_role_kw.name
-    end
-
-    def include_role_name=(value : String?)
-      include_role_kw.name = value
-    end
-
-    def include_role_vars : Hash(String, JSON::Any)?
-      include_role_kw.vars
-    end
-
-    def include_role_vars=(value : Hash(String, JSON::Any)?)
-      include_role_kw.vars = value
-    end
-
-    def include_role_dir : String?
-      include_role_kw.dir
-    end
-
-    def include_role_dir=(value : String?)
-      include_role_kw.dir = value
-    end
-
     # tasks_from: - loads tasks/<name>.yml instead of tasks/main.yml.
     # Common in collection-shipped "shared logic" roles (e.g.
     # prometheus.prometheus's own _common role, invoked repeatedly by
     # every exporter role with a different tasks_from: per call - one
     # role directory, several distinct task-file entry points).
-    def include_role_tasks_from : String?
-      include_role_kw.tasks_from
-    end
-
-    def include_role_tasks_from=(value : String?)
-      include_role_kw.tasks_from = value
-    end
-
     # vars_from: - loads vars/<name>.yml instead of vars/main.yml as the
     # role's own vars. Issue #128 found krikri parsed (and validated) the
     # key but discarded it, so a role gated on a var defined only in the
     # alt vars file failed its `when:` as undefined while Ansible passed.
-    def include_role_vars_from : String?
-      include_role_kw.vars_from
-    end
-
-    def include_role_vars_from=(value : String?)
-      include_role_kw.vars_from = value
-    end
-
     # defaults_from: - loads defaults/<name> instead of defaults/main.yml
     # (real's Role._load_role_yaml('defaults', main=from_files['defaults'])),
     # so the role's defaults/main.yml is not read at all. handlers_from:
     # does the same for handlers/. Issue #2566: both keys were parsed and
     # validated but never applied, so a role invoked that way ran with the
     # wrong defaults - or failed on a handler only handlers/<name> defines.
-    def include_role_defaults_from : String?
-      include_role_kw.defaults_from
-    end
-
-    def include_role_defaults_from=(value : String?)
-      include_role_kw.defaults_from = value
-    end
-
-    def include_role_handlers_from : String?
-      include_role_kw.handlers_from
-    end
-
-    def include_role_handlers_from=(value : String?)
-      include_role_kw.handlers_from = value
-    end
-
     # The enclosing play's `collections:` at parse time - the runtime
     # include_role search-path display carries that prefix (live-verified
     # vs 2.19.11), but the executor only has the task, not the play.
-    def include_role_collections : Array(String)?
-      include_role_kw.collections
-    end
-
-    def include_role_collections=(value : Array(String)?)
-      include_role_kw.collections = value
-    end
-
     # The play's AnsibleCollectionConfig.default_collection at parse time,
     # for the same reason: a runtime include_role:/import_role: resolves a
     # bare name inside that collection (real's IncludeRole passes its own
     # collections list, which _ensure_default_collection heads with it).
-    def include_role_default_collection : String?
-      include_role_kw.default_collection
-    end
-
-    def include_role_default_collection=(value : String?)
-      include_role_kw.default_collection = value
-    end
-
     # The `name:` (or `role:`) value's own line/column inside the task's
     # source - the runtime role-not-found failure's Origin block points
     # there, not at the task's first key (live-verified vs 2.19.11).
-    def include_role_name_origin : {Int32, Int32}?
-      include_role_kw.name_origin
-    end
-
-    def include_role_name_origin=(value : {Int32, Int32}?)
-      include_role_kw.name_origin = value
-    end
-
     # For an include_role: whose `loop:` is a literal YAML sequence, each
     # entry's own line/column. Real's looped role-not-found Origin points
     # at the failing ITEM's position, not the name: value (live-verified
     # vs 2.19.11). nil when the loop is not a literal sequence.
-    def include_role_loop_item_origins : Array({Int32, Int32})?
-      include_role_kw.loop_item_origins
-    end
-
-    def include_role_loop_item_origins=(value : Array({Int32, Int32})?)
-      include_role_kw.loop_item_origins = value
-    end
-
     # --list-tasks/--list-tags display (TaskLister): the include-family
     # directive key AS WRITTEN (`include_role:`,
     # `ansible.builtin.include_tasks:`, ...). Real's listtasks CLI prints
@@ -2077,14 +1221,6 @@ module Krikri
     # task failure (see RoleBoolKeywords). nil for every convertible (or
     # templated) value, and always nil for a static import_role:, where
     # the same failure is a playbook-load abort instead.
-    def include_role_bool_failure : RoleBoolKeywords::Failure?
-      include_role_kw.bool_failure
-    end
-
-    def include_role_bool_failure=(value : RoleBoolKeywords::Failure?)
-      include_role_kw.bool_failure = value
-    end
-
     # A DYNAMIC include_role: whose name/role: value is present but NOT a
     # string - real's IncludeRole.load only requires the KEY to exist, the
     # type check happens later in RoleInclude.load ("Invalid role
@@ -2094,66 +1230,18 @@ module Krikri
     # does; a static import_role:'s same value refuses the whole playbook
     # at parse time instead (see parse_include_role) and never reaches the
     # executor.
-    def include_role_nonstring_name : JSON::Any?
-      include_role_kw.nonstring_name
-    end
-
-    def include_role_nonstring_name=(value : JSON::Any?)
-      include_role_kw.nonstring_name = value
-    end
-
     # The include_role: directive's own args AS WRITTEN (name/tasks_from/
     # vars_from/apply/allow_duplicates/...), unrendered. Ansible's IncludeRole
     # result carries them back out under `include_args` - but RENDERED, per
     # invocation (live-verified vs 2.19.11: `name: "{{ rn }}"` registers
     # include_args.name as the resolved role name) - so the executor renders
     # each value when it builds the registered result (issue #888).
-    def include_role_args : Hash(String, JSON::Any)?
-      include_role_kw.args
-    end
-
-    def include_role_args=(value : Hash(String, JSON::Any)?)
-      include_role_kw.args = value
-    end
-
     # public:/allow_duplicates: as CONVERTED to bool at parse time (the
     # executor needs the converted value, not the raw YAML - `public:
     # "false"` and `public: 0` are private in real, which converts
     # through its bool table before deciding). nil when unwritten (the
     # role default then applies); a TEMPLATED value keeps its raw string
     # in the corresponding property below and is converted per host.
-    def include_role_public : Bool?
-      include_role_kw.public
-    end
-
-    def include_role_public=(value : Bool?)
-      include_role_kw.public = value
-    end
-
-    def include_role_public_tmpl : String?
-      include_role_kw.public_tmpl
-    end
-
-    def include_role_public_tmpl=(value : String?)
-      include_role_kw.public_tmpl = value
-    end
-
-    def include_role_allow_duplicates : Bool?
-      include_role_kw.allow_duplicates
-    end
-
-    def include_role_allow_duplicates=(value : Bool?)
-      include_role_kw.allow_duplicates = value
-    end
-
-    def include_role_allow_duplicates_tmpl : String?
-      include_role_kw.allow_duplicates_tmpl
-    end
-
-    def include_role_allow_duplicates_tmpl=(value : String?)
-      include_role_kw.allow_duplicates_tmpl = value
-    end
-
     # A STATIC import_role:'s own vars:/when: recorded at parse time for
     # the enclosing-block propagation in execute_block_multi (the block
     # splices the import's tasks in at run time, so the enclosing vars
@@ -2177,14 +1265,6 @@ module Krikri
     # point's `options:` map (name -> {type, required, ...}) for
     # TaskExecutor#execute_validate_argument_spec to check the effective
     # vars against.
-    def validate_argument_spec_options : Hash(String, JSON::Any)?
-      validate_argument_spec_kw.c_options
-    end
-
-    def validate_argument_spec_options=(value : Hash(String, JSON::Any)?)
-      validate_argument_spec_kw.c_options = value
-    end
-
     # True only on the role-synthesized validate_argument_spec task. Real
     # never templates that task's banner name: its `name` is built in
     # Python (Role._create_validation_task), not read from YAML, so under
@@ -2194,13 +1274,6 @@ module Krikri
     # banners RAW, with no `<< error >>` marker rewriting or warning. A
     # user-written validate_argument_spec task's `name:` comes from YAML
     # and templates normally, so this must only ride the synthesized one.
-    def validate_argument_spec_auto_name? : Bool
-      validate_argument_spec_kw.c_auto_name?
-    end
-
-    def validate_argument_spec_auto_name=(value : Bool)
-      validate_argument_spec_kw.c_auto_name = value
-    end
 
     # True for a USER-written `validate_argument_spec:` task (any spelling),
     # false for the role-synthesized one. The inline form validates against
@@ -2212,28 +1285,12 @@ module Krikri
     # machinery is what injects the role context into the synthesized
     # task's args), while its [ERROR] block pins Origin at the task's own
     # source location instead of <unknown>.
-    def validate_argument_spec_inline? : Bool
-      validate_argument_spec_kw.c_inline?
-    end
-
-    def validate_argument_spec_inline=(value : Bool)
-      validate_argument_spec_kw.c_inline = value
-    end
-
     # Inline-only: an `argument_spec:` written as a Jinja STRING (the
     # real-world form
     # `"{{ (lookup('ansible.builtin.file', role_path ~ '/meta/argument_specs.yml') | from_yaml).argument_specs.main.options }}"`)
     # is resolved at EXECUTION time with the task's vars context - a
     # literal dict is pre-parsed into validate_argument_spec_options
     # instead and this stays nil.
-    def validate_argument_spec_raw_options : String?
-      validate_argument_spec_kw.c_raw_options
-    end
-
-    def validate_argument_spec_raw_options=(value : String?)
-      validate_argument_spec_kw.c_raw_options = value
-    end
-
     # Inline-only: the Python class name Ansible's datatag layer reports
     # for an `argument_spec:` that is neither a mapping nor a string.
     # Captured at parse time because the executor cannot recover it: a
@@ -2244,92 +1301,29 @@ module Krikri
     # untagged `<class 'bool'>`, an explicit null is `<class 'NoneType'>`,
     # ints/lists the _AnsibleTagged* subclasses, floats the same rule)
     # BEFORE any option validation runs.
-    def validate_argument_spec_non_dict_type : String?
-      validate_argument_spec_kw.c_non_dict_type
-    end
-
-    def validate_argument_spec_non_dict_type=(value : String?)
-      validate_argument_spec_kw.c_non_dict_type = value
-    end
-
     # Inline-only: the task's own `provided_arguments:` dict (literal
     # form). These override same-named vars in the vars context
     # (combine_vars order) and are templated at execution time.
-    def validate_argument_spec_provided : Hash(String, JSON::Any)?
-      validate_argument_spec_kw.c_provided
-    end
-
-    def validate_argument_spec_provided=(value : Hash(String, JSON::Any)?)
-      validate_argument_spec_kw.c_provided = value
-    end
-
     # Inline-only: a `provided_arguments:` written as a JINJA STRING,
     # kept raw for execution-time resolution (a template resolving to a
     # mapping validates normally; any other resolved type fails the
     # action plugin's dict check).
-    def validate_argument_spec_raw_provided : String?
-      validate_argument_spec_kw.c_raw_provided
-    end
-
-    def validate_argument_spec_raw_provided=(value : String?)
-      validate_argument_spec_kw.c_raw_provided = value
-    end
-
     # Inline-only: the Python class name for a literal non-mapping
     # `provided_arguments:` (int/list/null/...). Real's action plugin
     # checks its type right after argument_spec's, before any option
     # validation (live-verified vs 2.19.11: an explicit null is
     # `<class 'NoneType'>`, ints/lists the _AnsibleTagged* subclasses).
-    def validate_argument_spec_non_dict_provided_type : String?
-      validate_argument_spec_kw.c_non_dict_provided_type
-    end
-
-    def validate_argument_spec_non_dict_provided_type=(value : String?)
-      validate_argument_spec_kw.c_non_dict_provided_type = value
-    end
-
     # Inline-only: the task's own action args (task keywords excluded, in
     # YAML order) when the task has NO `argument_spec:` key at all. Real's
     # action plugin raises '"argument_spec" arg is required in args: <dict
     # repr>' for that shape; the executor reproduces the repr from here.
-    def validate_argument_spec_missing_args : Hash(String, JSON::Any)?
-      validate_argument_spec_kw.c_missing_args
-    end
-
-    def validate_argument_spec_missing_args=(value : Hash(String, JSON::Any)?)
-      validate_argument_spec_kw.c_missing_args = value
-    end
-
     # The play-level validate_argspec: keyword's implicit task, set on the
     # synthetic task the parser inserts at the front of the play's tasks.
-    def validate_argument_spec_context : Hash(String, JSON::Any)?
-      validate_argument_spec_kw.c_context
-    end
-
-    def validate_argument_spec_context=(value : Hash(String, JSON::Any)?)
-      validate_argument_spec_kw.c_context = value
-    end
-
-    def validate_argument_spec_spec_file : String?
-      validate_argument_spec_kw.c_spec_file
-    end
-
-    def validate_argument_spec_spec_file=(value : String?)
-      validate_argument_spec_kw.c_spec_file = value
-    end
-
     # True only for the task PlayIterator synthesizes from a play's
     # validate_argspec: keyword: its banner is built in Python (so never
     # templated), its error repr carries a leading name key, and
     # --list-tasks/--list-tags never list it (real lists Play.tasks, before
     # the iterator builds the setup block).
-    def validate_argument_spec_play? : Bool
-      validate_argument_spec_kw.c_play?
-    end
-
-    def validate_argument_spec_play=(value : Bool)
-      validate_argument_spec_kw.c_play = value
-    end
 
     def initialize(@name : String, @module_name : String)
       @params = Hash(String, String).new
@@ -4724,7 +3718,7 @@ module Krikri
           end
         end
         play.tags = (play.tags + entry_tags).uniq unless entry_tags.empty?
-        if validation = play.tasks.find { |task| task.validate_argument_spec_play? }
+        if validation = play.tasks.find { |task| task.validate_argument_spec_kw.c_play? }
           validation.tags = play.tags.empty? ? ["always"] : [] of String
         end
         render_imported_play_hosts(play, imported.path)
@@ -5333,16 +4327,16 @@ module Krikri
 
     private def self.apply_play_ignore_errors(tasks : Array(Task), value : Bool, expr : String?) : Nil
       each_task_descendant_list(tasks) do |task|
-        if task.ignore_errors_explicit?
-          unless task.inherited_ignore_errors_set?
-            task.inherited_ignore_errors = value
-            task.inherited_ignore_errors_expr = expr
-            task.inherited_ignore_errors_set = true
+        if task.ignore_errors_kw.explicit?
+          unless task.ignore_errors_kw.inherited_set?
+            task.ignore_errors_kw.inherited_value = value
+            task.ignore_errors_kw.inherited_expr = expr
+            task.ignore_errors_kw.inherited_set = true
           end
           next
         end
-        task.ignore_errors = value
-        task.ignore_errors_expr = expr
+        task.ignore_errors_kw.value = value
+        task.ignore_errors_kw.expr = expr
       end
     end
 
@@ -5972,15 +4966,15 @@ module Krikri
         # from the play (same precedence reasoning as
         # apply_play_ignore_errors: the nearest definition wins).
         if import_ignore_written
-          if task.ignore_errors_explicit?
-            unless task.inherited_ignore_errors_set?
-              task.inherited_ignore_errors = import_ignore || false
-              task.inherited_ignore_errors_expr = import_ignore_expr
-              task.inherited_ignore_errors_set = true
+          if task.ignore_errors_kw.explicit?
+            unless task.ignore_errors_kw.inherited_set?
+              task.ignore_errors_kw.inherited_value = import_ignore || false
+              task.ignore_errors_kw.inherited_expr = import_ignore_expr
+              task.ignore_errors_kw.inherited_set = true
             end
           else
-            task.ignore_errors = import_ignore || false
-            task.ignore_errors_expr = import_ignore_expr
+            task.ignore_errors_kw.value = import_ignore || false
+            task.ignore_errors_kw.expr = import_ignore_expr
           end
         end
         # The import line's delegate_to: fills the gap only - a child
@@ -6128,12 +5122,12 @@ module Krikri
           defer_with_sequence(task, [raw.strip])
         else
           begin
-            task.loop_items = LoopResolver.with_sequence(raw.strip)
+            task.loop_kw.items = LoopResolver.with_sequence(raw.strip)
           rescue LookupPlugins::SequenceSpecError
             defer_with_sequence(task, [raw.strip])
           end
         end
-        task.loop_sequence_scalar = true
+        task.loop_kw.sequence_scalar = true
       when Array(YAML::Any)
         # List elements are NOT stripped (real strips only a scalar term):
         # `[" 5 "]` reaches the plugin as " 5 " and is refused.
@@ -6148,18 +5142,18 @@ module Krikri
           end
         end
         if typed_error
-          task.loop_template_kind = "with_sequence"
+          task.loop_kw.template_kind = "with_sequence"
           # Keep the text terms BEFORE the refused one: real processes the
           # list in order, so an earlier term's own failure wins.
-          task.loop_sequence_terms = terms
-          task.loop_sequence_type_error = typed_error
+          task.loop_kw.sequence_terms = terms
+          task.loop_kw.sequence_type_error = typed_error
         elsif terms.any?(&.includes?("{{"))
           defer_with_sequence(task, terms)
         else
           begin
             items = [] of JSON::Any
             terms.each { |term| items.concat(LoopResolver.with_sequence(term)) }
-            task.loop_items = items
+            task.loop_kw.items = items
           rescue LookupPlugins::SequenceSpecError
             defer_with_sequence(task, terms)
           end
@@ -6167,14 +5161,14 @@ module Krikri
       else
         # Defensive: a null source is refused earlier by the task
         # preprocess ("you must specify a value when using ...").
-        task.loop_template_kind = "with_sequence"
-        task.loop_sequence_type_error = sequence_typed_term_error(with_sequence)
+        task.loop_kw.template_kind = "with_sequence"
+        task.loop_kw.sequence_type_error = sequence_typed_term_error(with_sequence)
       end
     end
 
     private def self.defer_with_sequence(task : Task, terms : Array(String))
-      task.loop_template_kind = "with_sequence"
-      task.loop_sequence_terms = terms
+      task.loop_kw.template_kind = "with_sequence"
+      task.loop_kw.sequence_terms = terms
     end
 
     # The plugin's TypeError for a term whose YAML type is not text, worded
@@ -6245,7 +5239,7 @@ module Krikri
       if with_dict = task_hash["with_dict"]?.try(&.as_h?)
         hash = Hash(String, JSON::Any).new
         with_dict.each { |k, v| hash[k.to_s] = JSON.parse(v.to_json) }
-        task.loop_items = LoopResolver.with_dict(hash)
+        task.loop_kw.items = LoopResolver.with_dict(hash)
       elsif with_dict_terms = task_hash["with_dict"]?.try(&.as_a?)
         # with_dict: given as a LIST (damianlewis.octobercms's own
         # configure-app.yml): the list goes to the dict LOOKUP plugin as its
@@ -6257,7 +5251,7 @@ module Krikri
         # task ran ONCE with `item` unbound ("'item' is undefined" at arg
         # finalization) where real iterates the elements.
         if with_dict_terms.all?(&.as_h?)
-          task.loop_items = with_dict_terms.flat_map do |term|
+          task.loop_kw.items = with_dict_terms.flat_map do |term|
             entries = Hash(String, JSON::Any).new
             term.as_h.each { |k, v| entries[k.to_s] = JSON.parse(v.to_json) }
             LoopResolver.with_dict(entries)
@@ -6268,7 +5262,7 @@ module Krikri
           # item is produced, so the task never runs partially, and the
           # error's bodyless Origin: <unknown> block is executor-shaped.
           # Keep the raw terms and defer, like loop_nested_sources above.
-          task.loop_dict_terms = JSON.parse(with_dict_terms.to_json)
+          task.loop_kw.dict_terms = JSON.parse(with_dict_terms.to_json)
         end
       elsif with_dict_term = scalar_with_dict_value(task_hash)
         # A BARE scalar with_dict: source is one literal lookup TERM, never
@@ -6278,7 +5272,7 @@ module Krikri
         # old parse matched no branch at all, so the task ran ONCE with
         # `item` unbound ("'item' is undefined" at arg finalization) where
         # real fails the lookup (issue #1597).
-        task.loop_dict_terms = JSON::Any.new([with_dict_term])
+        task.loop_kw.dict_terms = JSON::Any.new([with_dict_term])
       elsif with_nested = task_hash["with_nested"]?.try(&.as_a?)
         # A scalar entry containing {{ }} is a templated SOURCE (usually a
         # whole-list variable reference), not a literal one-item list - its
@@ -6289,7 +5283,7 @@ module Krikri
         # its substituted string is iterated per character by the
         # executor, exactly like the literal string terms handled here.
         if with_nested.any? { |entry| (str = entry.as_s?) && templated_source?("with_nested", str) }
-          task.loop_nested_sources = with_nested.map do |entry|
+          task.loop_kw.nested_sources = with_nested.map do |entry|
             if entry.as_a?
               JSON.parse(entry.to_json).to_json
             else
@@ -6308,7 +5302,7 @@ module Krikri
               LoopResolver.source_term_elements(JSON.parse(entry.to_json))
             end
           end
-          task.loop_items = LoopResolver.with_nested(lists)
+          task.loop_kw.items = LoopResolver.with_nested(lists)
         end
       elsif with_nested_scalar = scalar_loop_source_value(task_hash, ["with_nested"])
         # A BARE scalar with_nested: source is ONE literal lookup term and
@@ -6317,7 +5311,7 @@ module Krikri
         # item=['c'] then ['d'] (live-verified against ansible-core
         # 2.21.6). The old parse matched no branch at all, so the task ran
         # ONCE with `item` unbound.
-        task.loop_items = LoopResolver.with_nested([LoopResolver.source_term_elements(with_nested_scalar)])
+        task.loop_kw.items = LoopResolver.with_nested([LoopResolver.source_term_elements(with_nested_scalar)])
       elsif with_together = task_hash["with_together"]?.try(&.as_a?)
         # Same templated-source test as with_nested above: a `{{ var }}`
         # scalar entry is a whole-list SOURCE whose real size (including
@@ -6326,7 +5320,7 @@ module Krikri
         # zip to the executor (resolve_loop_together); a fully-literal
         # array resolves at parse time.
         if with_together.any? { |entry| (str = entry.as_s?) && templated_source?("with_together", str) }
-          task.loop_together_sources = with_together.map do |entry|
+          task.loop_kw.together_sources = with_together.map do |entry|
             if entry.as_a?
               JSON.parse(entry.to_json).to_json
             else
@@ -6344,52 +5338,52 @@ module Krikri
               LoopResolver.source_term_elements(JSON.parse(entry.to_json))
             end
           end
-          task.loop_items = LoopResolver.with_together(lists)
+          task.loop_kw.items = LoopResolver.with_together(lists)
         end
       elsif with_together_scalar = scalar_loop_source_value(task_hash, ["with_together"])
         # Same single-literal-term handling as the with_nested: scalar
         # branch above: `with_together: cd` zips one character per row,
         # yielding item=['c'] then ['d'] (live-verified against
         # ansible-core 2.21.6).
-        task.loop_items = LoopResolver.with_together([LoopResolver.source_term_elements(with_together_scalar)])
+        task.loop_kw.items = LoopResolver.with_together([LoopResolver.source_term_elements(with_together_scalar)])
       elsif with_sequence = task_hash["with_sequence"]?
         parse_with_sequence(task, with_sequence)
       elsif with_indexed_items = task_hash["with_indexed_items"]?.try(&.as_a?)
         items = with_indexed_items.map { |item| JSON.parse(item.to_json) }
-        task.loop_items = LoopResolver.with_indexed_items(items)
+        task.loop_kw.items = LoopResolver.with_indexed_items(items)
       elsif with_indexed_scalar = scalar_loop_source_value(task_hash, ["with_indexed_items"])
         # A BARE scalar with_indexed_items: source is ONE lookup term, so
         # the indexed_items lookup enumerates that single term and yields
         # [0, "my_list"] (live-verified against ansible-core 2.21.6) - one
         # item, not one pair per character. The old parse matched no
         # branch, so the task ran ONCE with `item` unbound.
-        task.loop_items = LoopResolver.with_indexed_items([with_indexed_scalar])
+        task.loop_kw.items = LoopResolver.with_indexed_items([with_indexed_scalar])
       elsif with_first_found = task_hash["with_first_found"]?
-        task.loop_first_found = parse_first_found(with_first_found)
-        task.loop_first_found_skip = first_found_skip?(with_first_found)
-        task.loop_first_found_string_form = first_found_string_form?(with_first_found)
-        task.loop_first_found_paths = parse_first_found_paths(with_first_found)
+        task.loop_kw.first_found = parse_first_found(with_first_found)
+        task.loop_kw.first_found_skip = first_found_skip?(with_first_found)
+        task.loop_kw.first_found_string_form = first_found_string_form?(with_first_found)
+        task.loop_kw.first_found_paths = parse_first_found_paths(with_first_found)
       elsif with_fileglob = task_hash["with_fileglob"]?
-        task.loop_fileglob = if with_fileglob.as_a?
-                               with_fileglob.as_a.map(&.as_s)
-                             else
-                               [with_fileglob.as_s]
-                             end
+        task.loop_kw.fileglob = if with_fileglob.as_a?
+                                  with_fileglob.as_a.map(&.as_s)
+                                else
+                                  [with_fileglob.as_s]
+                                end
       elsif with_file = task_hash["with_file"]?
-        task.loop_file = if with_file.as_a?
-                           with_file.as_a.map(&.as_s)
-                         else
-                           [with_file.as_s]
-                         end
+        task.loop_kw.file = if with_file.as_a?
+                              with_file.as_a.map(&.as_s)
+                            else
+                              [with_file.as_s]
+                            end
       elsif with_flattened = (task_hash["with_flattened"]? || task_hash["with_community.general.flattened"]?)
         # with_flattened: (short alias) sources are stored verbatim in parsed YAML
         # shape for TaskExecutor#resolve_loop_flattened at run time; a scalar
         # single template source wraps as a one-element array.
-        task.loop_flattened = if arr = with_flattened.as_a?
-                                arr.map { |item| JSON.parse(item.to_json) }
-                              else
-                                [JSON.parse(with_flattened.to_json)]
-                              end
+        task.loop_kw.flattened = if arr = with_flattened.as_a?
+                                   arr.map { |item| JSON.parse(item.to_json) }
+                                 else
+                                   [JSON.parse(with_flattened.to_json)]
+                                 end
       elsif with_subelements = task_hash["with_subelements"]?
         parse_subelements_source(task, with_subelements)
       elsif with_filetree = task_hash["with_community.general.filetree"]? || task_hash["with_filetree"]?
@@ -6399,11 +5393,11 @@ module Krikri
         # to walk - an array of sources, or one scalar source - kept as raw
         # strings and resolved at execution time; see
         # TaskExecutor#resolve_loop_filetree.
-        task.loop_filetree = if arr = with_filetree.as_a?
-                               arr.map { |item| safe_yaml_to_string(item) }
-                             else
-                               [safe_yaml_to_string(with_filetree)]
-                             end
+        task.loop_kw.filetree = if arr = with_filetree.as_a?
+                                  arr.map { |item| safe_yaml_to_string(item) }
+                                else
+                                  [safe_yaml_to_string(with_filetree)]
+                                end
       else
         return false
       end
@@ -7535,26 +6529,26 @@ module Krikri
       # (live-verified against ansible-core 2.19.11).
       if (own_check_mode = parse_optional_bool_or_template(task_hash["check_mode"]?)).nil? &&
          (own_check_mode_expr = template_expression(task_hash["check_mode"]?)).nil?
-        task.check_mode = play.check_mode?
-        task.check_mode_expr = play.check_mode_expr
+        task.check_mode_kw.value = play.check_mode?
+        task.check_mode_kw.expr = play.check_mode_expr
       else
-        task.inherited_check_mode = play.check_mode?
-        task.inherited_check_mode_expr = play.check_mode_expr
-        task.check_mode = own_check_mode
-        task.check_mode_expr = own_check_mode_expr
+        task.check_mode_kw.inherited_value = play.check_mode?
+        task.check_mode_kw.inherited_expr = play.check_mode_expr
+        task.check_mode_kw.value = own_check_mode
+        task.check_mode_kw.expr = own_check_mode_expr
       end
       if (own_diff_mode = parse_optional_bool_or_template(task_hash["diff"]?)).nil? &&
          (own_diff_mode_expr = template_expression(task_hash["diff"]?)).nil?
-        task.diff_mode = play.diff_mode?
-        task.diff_mode_expr = play.diff_mode_expr
+        task.diff_mode_kw.value = play.diff_mode?
+        task.diff_mode_kw.expr = play.diff_mode_expr
       else
-        task.inherited_diff_mode = play.diff_mode?
-        task.inherited_diff_mode_expr = play.diff_mode_expr
-        task.diff_mode = own_diff_mode
-        task.diff_mode_expr = own_diff_mode_expr
+        task.diff_mode_kw.inherited_value = play.diff_mode?
+        task.diff_mode_kw.inherited_expr = play.diff_mode_expr
+        task.diff_mode_kw.value = own_diff_mode
+        task.diff_mode_kw.expr = own_diff_mode_expr
       end
-      task.check_mode_invalid = invalid_bool_keyword_text(task_hash["check_mode"]?)
-      task.diff_mode_invalid = invalid_bool_keyword_text(task_hash["diff"]?)
+      task.check_mode_kw.invalid = invalid_bool_keyword_text(task_hash["check_mode"]?)
+      task.diff_mode_kw.invalid = invalid_bool_keyword_text(task_hash["diff"]?)
       apply_become_keywords(task, task_hash, play)
 
       # Parse environment: - Ansible's per-task env-var-setting
@@ -7593,38 +6587,38 @@ module Krikri
       # array branch below, which would otherwise treat the array as one
       # literal item equal to the "{{ ... }}" string.
       if template_loop = find_loop_template(task_hash)
-        task.loop_template_kind = template_loop[0]
-        task.loop_template = template_loop[1]
-        task.loop_template_array_wrapped = template_loop[2]
+        task.loop_kw.template_kind = template_loop[0]
+        task.loop_kw.template = template_loop[1]
+        task.loop_kw.template_array_wrapped = template_loop[2]
       elsif loop_scalar = task_hash["loop"]?.try(&.as_s?)
         # A BARE (no {{ }}) scalar loop: source - real TEMPLATES it (a
         # bare word renders as itself) and then type-fails: "The `loop`
         # value must resolve to a 'list', not 'str'." (probed vs 2.19.11
         # 2026-10-10). Routing it through the runtime template resolver
         # gives exactly that shape (the resolver's non-list typing).
-        task.loop_template_kind = "loop"
-        task.loop_template = loop_scalar
+        task.loop_kw.template_kind = "loop"
+        task.loop_kw.template = loop_scalar
       elsif loop_yaml = task_hash["loop"]?.try(&.as_a?)
-        task.loop = loop_yaml.map { |item| JSON.parse(item.to_json) }
-        task.loop_items = task.loop
+        task.loop_kw.items = loop_yaml.map { |item| JSON.parse(item.to_json) }
+        task.loop_kw.items = task.loop_kw.items
         # Literal lists need no templating, but ansible still pins an
         # undefined-item failure's Origin under the keyword that carried
         # the list (with_items: vs loop:) - issue #228.
-        task.loop_literal_kind = "loop"
+        task.loop_kw.literal_kind = "loop"
       elsif with_items = task_hash["with_items"]?.try(&.as_a?)
-        task.loop = with_items.map { |item| JSON.parse(item.to_json) }
-        task.loop_items = task.loop
-        task.loop_items_needs_flatten = true
-        task.loop_literal_kind = "with_items"
+        task.loop_kw.items = with_items.map { |item| JSON.parse(item.to_json) }
+        task.loop_kw.items = task.loop_kw.items
+        task.loop_kw.items_needs_flatten = true
+        task.loop_kw.literal_kind = "with_items"
       elsif with_list = task_hash["with_list"]?
         # with_list: IS loop: under its legacy name - see parse_with_list_items.
-        task.loop_items = parse_with_list_items(with_list)
+        task.loop_kw.items = parse_with_list_items(with_list)
       elsif with_items_scalar = scalar_with_items_value(task_hash)
         # A BARE scalar with_items:/with_list: source (no {{ }}) is ONE
         # literal item - real wraps non-lists (`with_items: strongswan` ->
         # item=strongswan; probed vs 2.19.11, round 5410000).
-        task.loop = [with_items_scalar]
-        task.loop_items = task.loop
+        task.loop_kw.items = [with_items_scalar]
+        task.loop_kw.items = task.loop_kw.items
       elsif parse_native_loop_keywords(task, task_hash)
         # Every dedicated legacy lookup keyword (with_dict:, with_nested:,
         # with_together:, with_sequence:, with_indexed_items:,
@@ -7639,9 +6633,9 @@ module Krikri
         # the executor; without this the keyword fell through as an
         # unrecognized task key and the task ran once with the loop
         # variable unbound.
-        task.loop_lookup_plugin = generic_lookup[0]
-        task.loop_lookup_terms = generic_lookup[1]
-        task.loop_lookup_scalar = generic_lookup[2]
+        task.loop_kw.lookup_plugin = generic_lookup[0]
+        task.loop_kw.lookup_terms = generic_lookup[1]
+        task.loop_kw.lookup_scalar = generic_lookup[2]
       end
 
       # loop_control.loop_var - exposes the loop item under a custom name
@@ -7737,17 +6731,17 @@ module Krikri
           # and `ignore_errors: false` honor member failures (exphost.
           # create_user, round 5250000). A child's own ignore_errors: wins,
           # so children that wrote one are left alone.
-          if child.ignore_errors_explicit?
-            if block.ignore_errors_explicit? && !child.inherited_ignore_errors_set?
-              child.inherited_ignore_errors = block.ignore_errors?
-              child.inherited_ignore_errors_expr = block.ignore_errors_expr
-              child.inherited_ignore_errors_invalid = block.ignore_errors_invalid
-              child.inherited_ignore_errors_set = true
+          if child.ignore_errors_kw.explicit?
+            if block.ignore_errors_kw.explicit? && !child.ignore_errors_kw.inherited_set?
+              child.ignore_errors_kw.inherited_value = block.ignore_errors_kw.value?
+              child.ignore_errors_kw.inherited_expr = block.ignore_errors_kw.expr
+              child.ignore_errors_kw.inherited_invalid = block.ignore_errors_kw.invalid
+              child.ignore_errors_kw.inherited_set = true
             end
           else
-            child.ignore_errors = block.ignore_errors?
-            child.ignore_errors_expr = block.ignore_errors_expr
-            child.ignore_errors_invalid = block.ignore_errors_invalid
+            child.ignore_errors_kw.value = block.ignore_errors_kw.value?
+            child.ignore_errors_kw.expr = block.ignore_errors_kw.expr
+            child.ignore_errors_kw.invalid = block.ignore_errors_kw.invalid
           end
           inherit_ignore_errors(child)
         end
@@ -8688,10 +7682,10 @@ module Krikri
       # (dj-wasabi.telegraf round 76017: the telegraf=1.18.2-1 install
       # correctly FAILED on both engines, krikri just ignored it and
       # only died two tasks later on the missing /etc/telegraf).
-      task.ignore_errors = parse_ignore_errors(task_hash["ignore_errors"]?)
-      task.ignore_errors_explicit = !task_hash["ignore_errors"]?.nil?
-      task.ignore_errors_expr = template_expression(task_hash["ignore_errors"]?)
-      task.ignore_errors_invalid = invalid_bool_keyword_repr(task_hash["ignore_errors"]?)
+      task.ignore_errors_kw.value = parse_ignore_errors(task_hash["ignore_errors"]?)
+      task.ignore_errors_kw.explicit = !task_hash["ignore_errors"]?.nil?
+      task.ignore_errors_kw.expr = template_expression(task_hash["ignore_errors"]?)
+      task.ignore_errors_kw.invalid = invalid_bool_keyword_repr(task_hash["ignore_errors"]?)
       task.no_log = parse_become_value(task_hash["no_log"]?) || false
       task.no_log_expr = template_expression(task_hash["no_log"]?)
       task.no_log_raw_truthy = raw_python_truthy?(task_hash["no_log"]?)
@@ -8745,20 +7739,20 @@ module Krikri
         own_port = PortKeyword.parse(task_hash["port"]?)
         if own_port.written?
           if play
-            task.inherited_port = play.port
-            task.inherited_port_expr = play.port_expr
-            task.inherited_port_invalid = play.port_invalid
-            task.inherited_port_origin = play.port_origin
+            task.port_kw.inherited_value = play.port
+            task.port_kw.inherited_expr = play.port_expr
+            task.port_kw.inherited_invalid = play.port_invalid
+            task.port_kw.inherited_origin = play.port_origin
           end
-          task.port = own_port.number
-          task.port_expr = own_port.expr
-          task.port_invalid = own_port.invalid
-          task.port_origin = keyword_value_origin_tuple(source_file, source_map, source_prefix, source_index, "port")
+          task.port_kw.value = own_port.number
+          task.port_kw.expr = own_port.expr
+          task.port_kw.invalid = own_port.invalid
+          task.port_kw.origin = keyword_value_origin_tuple(source_file, source_map, source_prefix, source_index, "port")
         elsif play
-          task.port = play.port
-          task.port_expr = play.port_expr
-          task.port_invalid = play.port_invalid
-          task.port_origin = play.port_origin
+          task.port_kw.value = play.port
+          task.port_kw.expr = play.port_expr
+          task.port_kw.invalid = play.port_invalid
+          task.port_kw.origin = play.port_origin
         end
       end
       task.debugger = task_hash["debugger"]?.try { |entry| safe_yaml_to_string(entry).strip }
@@ -8779,21 +7773,21 @@ module Krikri
       own_timeout_invalid = invalid_int_keyword_repr(task_hash["timeout"]?)
       own_timeout_origin = keyword_value_origin_tuple(source_file, source_map, source_prefix, source_index, "timeout")
       if own_timeout.nil? && own_timeout_expr.nil? && own_timeout_invalid.nil? && play
-        task.timeout = play.task_timeout
-        task.timeout_expr = play.task_timeout_expr
-        task.timeout_invalid = play.task_timeout_invalid
-        task.timeout_origin = play.task_timeout_origin
+        task.timeout_kw.value = play.task_timeout
+        task.timeout_kw.expr = play.task_timeout_expr
+        task.timeout_kw.invalid = play.task_timeout_invalid
+        task.timeout_kw.origin = play.task_timeout_origin
       else
         if play && (own_timeout_expr || own_timeout_invalid)
-          task.inherited_timeout = play.task_timeout
-          task.inherited_timeout_expr = play.task_timeout_expr
-          task.inherited_timeout_invalid = play.task_timeout_invalid
-          task.inherited_timeout_origin = play.task_timeout_origin
+          task.timeout_kw.inherited_value = play.task_timeout
+          task.timeout_kw.inherited_expr = play.task_timeout_expr
+          task.timeout_kw.inherited_invalid = play.task_timeout_invalid
+          task.timeout_kw.inherited_origin = play.task_timeout_origin
         end
-        task.timeout = own_timeout
-        task.timeout_expr = own_timeout_expr
-        task.timeout_invalid = own_timeout_invalid
-        task.timeout_origin = own_timeout_origin
+        task.timeout_kw.value = own_timeout
+        task.timeout_kw.expr = own_timeout_expr
+        task.timeout_kw.invalid = own_timeout_invalid
+        task.timeout_kw.origin = own_timeout_origin
       end
       task.module_defaults = parse_module_defaults(task_hash["module_defaults"]?)
 
@@ -8845,26 +7839,26 @@ module Krikri
       unless vars_kind == "Block"
         if (own_check_mode = parse_optional_bool_or_template(task_hash["check_mode"]?)).nil? &&
            (own_check_mode_expr = template_expression(task_hash["check_mode"]?)).nil?
-          task.check_mode = play.try(&.check_mode?)
-          task.check_mode_expr = play.try(&.check_mode_expr)
+          task.check_mode_kw.value = play.try(&.check_mode?)
+          task.check_mode_kw.expr = play.try(&.check_mode_expr)
         else
-          task.inherited_check_mode = play.try(&.check_mode?)
-          task.inherited_check_mode_expr = play.try(&.check_mode_expr)
-          task.check_mode = own_check_mode
-          task.check_mode_expr = own_check_mode_expr
+          task.check_mode_kw.inherited_value = play.try(&.check_mode?)
+          task.check_mode_kw.inherited_expr = play.try(&.check_mode_expr)
+          task.check_mode_kw.value = own_check_mode
+          task.check_mode_kw.expr = own_check_mode_expr
         end
         if (own_diff_mode = parse_optional_bool_or_template(task_hash["diff"]?)).nil? &&
            (own_diff_mode_expr = template_expression(task_hash["diff"]?)).nil?
-          task.diff_mode = play.try(&.diff_mode?)
-          task.diff_mode_expr = play.try(&.diff_mode_expr)
+          task.diff_mode_kw.value = play.try(&.diff_mode?)
+          task.diff_mode_kw.expr = play.try(&.diff_mode_expr)
         else
-          task.inherited_diff_mode = play.try(&.diff_mode?)
-          task.inherited_diff_mode_expr = play.try(&.diff_mode_expr)
-          task.diff_mode = own_diff_mode
-          task.diff_mode_expr = own_diff_mode_expr
+          task.diff_mode_kw.inherited_value = play.try(&.diff_mode?)
+          task.diff_mode_kw.inherited_expr = play.try(&.diff_mode_expr)
+          task.diff_mode_kw.value = own_diff_mode
+          task.diff_mode_kw.expr = own_diff_mode_expr
         end
-        task.check_mode_invalid = invalid_bool_keyword_text(task_hash["check_mode"]?)
-        task.diff_mode_invalid = invalid_bool_keyword_text(task_hash["diff"]?)
+        task.check_mode_kw.invalid = invalid_bool_keyword_text(task_hash["check_mode"]?)
+        task.diff_mode_kw.invalid = invalid_bool_keyword_text(task_hash["diff"]?)
         task.run_once = parse_become_value(task_hash["run_once"]?) || false
         task.run_once_explicit = !task_hash["run_once"]?.nil?
         task.run_once_invalid = invalid_bool_keyword_text(task_hash["run_once"]?)
@@ -8896,7 +7890,7 @@ module Krikri
     # controller-side pseudo-module.
     private def self.parse_validate_argument_spec_task(name : String, task_hash : Hash(YAML::Any, YAML::Any), value : YAML::Any, play : Play? = nil, handler : Bool = false, source_file : String? = nil, source_map : YamlSourceMap? = nil, source_prefix : String = "", source_index : Int32 = 0) : Task
       task = Task.new(name, Task::VALIDATE_ARGUMENT_SPEC_MODULE)
-      task.validate_argument_spec_inline = true
+      task.validate_argument_spec_kw.c_inline = true
 
       # mod_args refuses a non-string, non-mapping action value before any
       # task exists: "unexpected parameter type in action: <class '...'>",
@@ -8915,31 +7909,31 @@ module Krikri
         if spec_hash = spec.try(&.as_h?)
           options = Hash(String, JSON::Any).new
           spec_hash.each { |key, spec_value| options[key.to_s] = Vault.yaml_value_to_json(spec_value) }
-          task.validate_argument_spec_options = options
+          task.validate_argument_spec_kw.c_options = options
         elsif spec_raw = spec.try(&.as_s?)
-          task.validate_argument_spec_raw_options = spec_raw
+          task.validate_argument_spec_kw.c_raw_options = spec_raw
         elsif spec
           # Neither mapping nor string: real's action plugin fails the task
           # with the value's own Python class before any validation runs
           # (issue #764), and that name follows the YAML VALUE's type -
           # capture it here, where the executor can no longer tell an
           # explicit null from an absent key.
-          task.validate_argument_spec_non_dict_type = include_arg_type_name(spec)
+          task.validate_argument_spec_kw.c_non_dict_type = include_arg_type_name(spec)
         end
         if provided_value = hash["provided_arguments"]?
           if provided_hash = provided_value.as_h?
             provided = Hash(String, JSON::Any).new
             provided_hash.each { |key, item_value| provided[key.to_s] = Vault.yaml_value_to_json(item_value) }
-            task.validate_argument_spec_provided = provided
+            task.validate_argument_spec_kw.c_provided = provided
           elsif provided_raw = provided_value.as_s?
-            task.validate_argument_spec_raw_provided = provided_raw
+            task.validate_argument_spec_kw.c_raw_provided = provided_raw
           else
             # Real's action plugin checks provided_arguments' type the same
             # way as argument_spec's (a bare int/list/null fails with its own
             # Python class before any option validation), so capture the
             # class here where an explicit null is still distinguishable
             # from an absent key.
-            task.validate_argument_spec_non_dict_provided_type = include_arg_type_name(provided_value)
+            task.validate_argument_spec_kw.c_non_dict_provided_type = include_arg_type_name(provided_value)
           end
         end
       end
@@ -8959,10 +7953,10 @@ module Krikri
                     key_str == "ansible.legacy.validate_argument_spec"
             args[key_str] = Vault.yaml_value_to_json(item)
           end
-          task.validate_argument_spec_missing_args = args
+          task.validate_argument_spec_kw.c_missing_args = args
         end
       elsif value.raw.nil?
-        task.validate_argument_spec_missing_args = Hash(String, JSON::Any).new
+        task.validate_argument_spec_kw.c_missing_args = Hash(String, JSON::Any).new
       end
 
       parse_common_task_attributes(task, task_hash, play, handler ? "Handler" : "Task", source_file, source_map, source_prefix, source_index)
@@ -9021,8 +8015,8 @@ module Krikri
             break
           end
         end
-        task.include_vars_invalid_arg = invalid_arg
-        task.include_vars_mixed = invalid_arg.nil? && dirs > 0 && files > 0
+        task.include_vars_kw.invalid_arg = invalid_arg
+        task.include_vars_kw.mixed = invalid_arg.nil? && dirs > 0 && files > 0
 
         dir = hash["dir"]?
         if dir
@@ -9034,26 +8028,26 @@ module Krikri
           # include_vars_path_kind). The dir:-only sibling options are
           # only read when a real dir: is in play, exactly like Ansible's
           # _set_dir_defaults.
-          dir_str, task.include_vars_dir_type_error = include_vars_path_kind(dir)
+          dir_str, task.include_vars_kw.dir_type_error = include_vars_path_kind(dir)
           if dir_str
-            task.include_vars_dir = dir_str
-            task.include_vars_origin_key = "dir"
-            task.include_vars_depth = hash["depth"]?.try { |depth_val| safe_yaml_to_string(depth_val) }
-            task.include_vars_files_matching = hash["files_matching"]?.try { |pattern| safe_yaml_to_string(pattern) }
-            task.include_vars_ignore_files = hash["ignore_files"]?.try do |list|
+            task.include_vars_kw.dir = dir_str
+            task.include_vars_kw.origin_key = "dir"
+            task.include_vars_kw.depth = hash["depth"]?.try { |depth_val| safe_yaml_to_string(depth_val) }
+            task.include_vars_kw.files_matching = hash["files_matching"]?.try { |pattern| safe_yaml_to_string(pattern) }
+            task.include_vars_kw.ignore_files = hash["ignore_files"]?.try do |list|
               if (entries = list.as_a?)
                 entries.map { |entry| safe_yaml_to_string(entry) }
               else
-                task.include_vars_ignore_files_string_deprecated = true
+                task.include_vars_kw.ignore_files_string_deprecated = true
                 [safe_yaml_to_string(list)]
               end
             end
-            task.include_vars_ignore_unknown_extensions = parse_become_value(hash["ignore_unknown_extensions"]?) || false
-            task.include_vars_extensions = hash["extensions"]?.try do |list|
+            task.include_vars_kw.ignore_unknown_extensions = parse_become_value(hash["ignore_unknown_extensions"]?) || false
+            task.include_vars_kw.extensions = hash["extensions"]?.try do |list|
               if (entries = list.as_a?)
                 entries.map { |entry| safe_yaml_to_string(entry) }
               else
-                task.include_vars_extensions_type_error = true
+                task.include_vars_kw.extensions_type_error = true
                 [safe_yaml_to_string(list)]
               end
             end
@@ -9063,11 +8057,11 @@ module Krikri
           # landing in the dataloader's source.split('/') instead of
           # os.path.join. A bare YAML `file:` with no value lands here
           # too, and is simply discarded.
-          file_str, task.include_vars_file_type_error = include_vars_path_kind(file)
-          task.include_vars_file = file_str
-          task.include_vars_origin_key = "file"
+          file_str, task.include_vars_kw.file_type_error = include_vars_path_kind(file)
+          task.include_vars_kw.file = file_str
+          task.include_vars_kw.origin_key = "file"
         end
-        task.include_vars_name = hash["name"]?.try do |name_val|
+        task.include_vars_kw.name = hash["name"]?.try do |name_val|
           # The `name:` value becomes the FACTS KEY verbatim (real
           # include_vars.py's `scope[self.return_results_as_name] =
           # results`), so a non-string YAML literal keeps its native type
@@ -9078,7 +8072,7 @@ module Krikri
           # falsy value (0/false/""/null/[]/{}) skips the wrap entirely.
           name_val.as_s? || (Krikri::NON_STRING_PARAM_PREFIX + name_val.to_json)
         end
-        task.include_vars_hash_behaviour = hash["hash_behaviour"]?.try { |behaviour| safe_yaml_to_string(behaviour) }
+        task.include_vars_kw.hash_behaviour = hash["hash_behaviour"]?.try { |behaviour| safe_yaml_to_string(behaviour) }
       else
         # The free-form form (`include_vars: foo.yml`) is Ansible's
         # _raw_params. A non-string, non-mapping value never becomes one:
@@ -9093,8 +8087,8 @@ module Krikri
             unexpected_parameter_message(type_name),
             true, source_file, source_map, source_prefix, source_index)
         end
-        task.include_vars_file = value.as_s?
-        task.include_vars_origin_key = "include_vars"
+        task.include_vars_kw.file = value.as_s?
+        task.include_vars_kw.origin_key = "include_vars"
       end
 
       parse_common_task_attributes(task, task_hash, play, handler ? "Handler" : "Task", source_file, source_map, source_prefix, source_index)
@@ -9128,10 +8122,10 @@ module Krikri
       # with_first_found: is the loop form this module is almost always
       # paired with - "load whichever of these files exists".
       if with_first_found = task_hash["with_first_found"]?
-        task.loop_first_found = parse_first_found(with_first_found)
-        task.loop_first_found_skip = first_found_skip?(with_first_found)
-        task.loop_first_found_string_form = first_found_string_form?(with_first_found)
-        task.loop_first_found_paths = parse_first_found_paths(with_first_found)
+        task.loop_kw.first_found = parse_first_found(with_first_found)
+        task.loop_kw.first_found_skip = first_found_skip?(with_first_found)
+        task.loop_kw.first_found_string_form = first_found_string_form?(with_first_found)
+        task.loop_kw.first_found_paths = parse_first_found_paths(with_first_found)
       elsif with_fileglob = task_hash["with_fileglob"]?
         # `with_fileglob:` (geerlingguy.php_versions' own "Include OS-
         # specific variables." - `include_vars: "{{ item }}" with_
@@ -9145,43 +8139,43 @@ module Krikri
         # not found: undefined" instead of globbing the vars/ directory
         # the way Ansible does. Found benchmarking round168's
         # geerlingguy.php_versions on Ubuntu 22.04.
-        task.loop_fileglob = with_fileglob.as_a?.try(&.map(&.as_s)) || [with_fileglob.as_s]
+        task.loop_kw.fileglob = with_fileglob.as_a?.try(&.map(&.as_s)) || [with_fileglob.as_s]
       elsif loop_yaml = task_hash["loop"]?.try(&.as_a?)
-        task.loop_items = loop_yaml.map { |item| JSON.parse(item.to_json) }
+        task.loop_kw.items = loop_yaml.map { |item| JSON.parse(item.to_json) }
         # The keyword a literal item list was written under is what
         # attributes a top-level fact read inside an item: the item render
         # is part of loop-SOURCE resolution, and real pins the block at the
         # element that named the fact (issue #2075, PowerDNS.pdns' looped
         # include_vars: printed none where real prints one).
-        task.loop_literal_kind = "loop"
+        task.loop_kw.literal_kind = "loop"
       elsif template_loop = find_loop_template(task_hash)
         # A TEMPLATED loop: (`loop: "{{ query(...) }}"`) isn't a literal
         # YAML list, so resolve it via find_loop_template like every other
         # task-parsing path (round 165).
-        task.loop_template_kind = template_loop[0]
-        task.loop_template = template_loop[1]
-        task.loop_template_array_wrapped = template_loop[2]
+        task.loop_kw.template_kind = template_loop[0]
+        task.loop_kw.template = template_loop[1]
+        task.loop_kw.template_array_wrapped = template_loop[2]
       elsif with_items = task_hash["with_items"]?.try(&.as_a?)
         # A literal with_items: array must parse here too (include once per item,
         # issue #264), placed after find_loop_template so the one-element
         # whole-template array form is still recognized as a template source.
-        task.loop = with_items.map { |item| JSON.parse(item.to_json) }
-        task.loop_items = task.loop
-        task.loop_items_needs_flatten = true
-        task.loop_literal_kind = "with_items"
+        task.loop_kw.items = with_items.map { |item| JSON.parse(item.to_json) }
+        task.loop_kw.items = task.loop_kw.items
+        task.loop_kw.items_needs_flatten = true
+        task.loop_kw.literal_kind = "with_items"
       elsif with_list = task_hash["with_list"]?
         # with_list: IS loop: under its legacy name - see parse_with_list_items.
-        task.loop_items = parse_with_list_items(with_list)
+        task.loop_kw.items = parse_with_list_items(with_list)
       elsif with_items_scalar = scalar_with_items_value(task_hash)
         # A BARE scalar with_items:/with_list: source (no {{ }}) is ONE
         # literal item - real wraps non-lists (`with_items: strongswan` ->
         # item=strongswan; probed vs 2.19.11, round 5410000).
-        task.loop = [with_items_scalar]
-        task.loop_items = task.loop
+        task.loop_kw.items = [with_items_scalar]
+        task.loop_kw.items = task.loop_kw.items
       elsif generic_lookup = find_generic_lookup_loop(task_hash)
-        task.loop_lookup_plugin = generic_lookup[0]
-        task.loop_lookup_terms = generic_lookup[1]
-        task.loop_lookup_scalar = generic_lookup[2]
+        task.loop_kw.lookup_plugin = generic_lookup[0]
+        task.loop_kw.lookup_terms = generic_lookup[1]
+        task.loop_kw.lookup_scalar = generic_lookup[2]
       end
 
       # loop_control.loop_var - exposes the loop item under a custom
@@ -10189,10 +9183,10 @@ module Krikri
           source_file, source_map, source_map.try(&.at?("#{prefix}/#{attr}"))))
       end
 
-      task.loop_var = loop_control["loop_var"]?.try(&.as_s?)
+      task.loop_kw.var = loop_control["loop_var"]?.try(&.as_s?)
       task.index_var = loop_control["index_var"]?.try(&.as_s?)
-      task.loop_label = loop_control["label"]?.try(&.as_s?)
-      task.loop_extended = parse_become_value(loop_control["extended"]?) || false
+      task.loop_kw.label = loop_control["label"]?.try(&.as_s?)
+      task.loop_kw.extended = parse_become_value(loop_control["extended"]?) || false
     end
 
     # CollectionSearch._load_collections (and Task.preprocess_data before it)
@@ -10549,11 +9543,11 @@ module Krikri
 
       task = Task.new("Validating arguments against arg spec #{spec_name}", Task::VALIDATE_ARGUMENT_SPEC_MODULE)
       task.has_explicit_name = true
-      task.validate_argument_spec_auto_name = true
-      task.validate_argument_spec_options = options
-      task.validate_argument_spec_context = context
-      task.validate_argument_spec_spec_file = meta_path
-      task.validate_argument_spec_play = true
+      task.validate_argument_spec_kw.c_auto_name = true
+      task.validate_argument_spec_kw.c_options = options
+      task.validate_argument_spec_kw.c_context = context
+      task.validate_argument_spec_kw.c_spec_file = meta_path
+      task.validate_argument_spec_kw.c_play = true
       # PlayIterator gives the implicit task `always` only when the play
       # itself carries no tags; otherwise its own tags are empty and the
       # play's tags extend onto it (Taggable's extend=True).
@@ -11272,26 +10266,25 @@ module Krikri
     # legacy keywords, then any other with_<lookup>: source.
     private def self.parse_include_loop_source(task : Task, task_hash : Hash(YAML::Any, YAML::Any)) : Nil
       if template_loop = find_loop_template(task_hash)
-        task.loop_template_kind = template_loop[0]
-        task.loop_template = template_loop[1]
-        task.loop_template_array_wrapped = template_loop[2]
+        task.loop_kw.template_kind = template_loop[0]
+        task.loop_kw.template = template_loop[1]
+        task.loop_kw.template_array_wrapped = template_loop[2]
       elsif loop_yaml = task_hash["loop"]?.try(&.as_a?)
-        task.loop_items = loop_yaml.map { |item| JSON.parse(item.to_json) }
-        task.loop_literal_kind = "loop"
+        task.loop_kw.items = loop_yaml.map { |item| JSON.parse(item.to_json) }
+        task.loop_kw.literal_kind = "loop"
       elsif with_items = task_hash["with_items"]?.try(&.as_a?)
-        task.loop_items = with_items.map { |item| JSON.parse(item.to_json) }
-        task.loop_items_needs_flatten = true
-        task.loop_literal_kind = "with_items"
+        task.loop_kw.items = with_items.map { |item| JSON.parse(item.to_json) }
+        task.loop_kw.items_needs_flatten = true
+        task.loop_kw.literal_kind = "with_items"
       elsif with_list = task_hash["with_list"]?
-        task.loop_items = parse_with_list_items(with_list)
+        task.loop_kw.items = parse_with_list_items(with_list)
       elsif with_items_scalar = scalar_with_items_value(task_hash)
-        task.loop = [with_items_scalar]
-        task.loop_items = task.loop
+        task.loop_kw.items = [with_items_scalar]
       elsif parse_native_loop_keywords(task, task_hash)
       elsif generic_lookup = find_generic_lookup_loop(task_hash)
-        task.loop_lookup_plugin = generic_lookup[0]
-        task.loop_lookup_terms = generic_lookup[1]
-        task.loop_lookup_scalar = generic_lookup[2]
+        task.loop_kw.lookup_plugin = generic_lookup[0]
+        task.loop_kw.lookup_terms = generic_lookup[1]
+        task.loop_kw.lookup_scalar = generic_lookup[2]
       end
     end
 
@@ -11748,7 +10741,7 @@ module Krikri
       task.is_static_import = is_static
       task.has_explicit_name = !name.nil?
       task.written_action = action
-      task.include_role_bool_failure = bool_failure
+      task.include_role_kw.bool_failure = bool_failure
       # Converted public:/allow_duplicates: ride the task (see the
       # property comments); a dict name's inner tags:/when: inherit
       # like a roles: entry's, and its other keys are role params the
@@ -11758,37 +10751,37 @@ module Krikri
         next unless (kw_yaml = role_args[keyword]?)
         if (kw_str = kw_yaml.as_s?) && kw_str.includes?("{{")
           if keyword == "public"
-            task.include_role_public_tmpl = kw_str
+            task.include_role_kw.public_tmpl = kw_str
           else
-            task.include_role_allow_duplicates_tmpl = kw_str
+            task.include_role_kw.allow_duplicates_tmpl = kw_str
           end
         elsif !(converted = RoleBoolKeywords.convert(kw_yaml)).nil?
           if keyword == "public"
-            task.include_role_public = converted
+            task.include_role_kw.public = converted
           else
-            task.include_role_allow_duplicates = converted
+            task.include_role_kw.allow_duplicates = converted
           end
         end
       end
       task.dict_role_params = dict_name_params
       task.dict_role_tags = dict_name_tags.empty? ? nil : dict_name_tags
       task.dict_role_when = dict_name_when
-      task.include_role_name = role_name
-      task.include_role_nonstring_name = bad_name_yaml ? Vault.yaml_value_to_json(bad_name_yaml) : nil
+      task.include_role_kw.name = role_name
+      task.include_role_kw.nonstring_name = bad_name_yaml ? Vault.yaml_value_to_json(bad_name_yaml) : nil
       # The raw include_role: args, kept for the registered include result's
       # `include_args` (rendered there - see Task#include_role_args).
-      task.include_role_args = begin
+      task.include_role_kw.args = begin
         args = Hash(String, JSON::Any).new
         role_args.each { |key, value| args[key.as_s? || key.to_s] = Vault.yaml_value_to_json(value) }
         args
       end
-      task.include_role_dir = file_dir
-      task.include_role_tasks_from = role_args["tasks_from"]?.try(&.as_s)
-      task.include_role_vars_from = role_args["vars_from"]?.try(&.as_s)
-      task.include_role_defaults_from = role_args["defaults_from"]?.try(&.as_s)
-      task.include_role_handlers_from = role_args["handlers_from"]?.try(&.as_s)
-      task.include_role_collections = role_task_collections(play)
-      task.include_role_default_collection = play.default_collection
+      task.include_role_kw.dir = file_dir
+      task.include_role_kw.tasks_from = role_args["tasks_from"]?.try(&.as_s)
+      task.include_role_kw.vars_from = role_args["vars_from"]?.try(&.as_s)
+      task.include_role_kw.defaults_from = role_args["defaults_from"]?.try(&.as_s)
+      task.include_role_kw.handlers_from = role_args["handlers_from"]?.try(&.as_s)
+      task.include_role_kw.collections = role_task_collections(play)
+      task.include_role_kw.default_collection = play.default_collection
       # The role-name value's own source position - the runtime
       # role-not-found failure's Origin points there (not at the task's
       # first key), live-verified vs 2.19.11. The source map only has a
@@ -11802,12 +10795,12 @@ module Krikri
         directive_prefix = "#{task_source_prefix(source_prefix, source_index)}/#{action}"
         name_path = "#{directive_prefix}/#{role_args.has_key?("name") ? "name" : "role"}"
         if pos = source_map.at?(name_path) || source_map.at?(directive_prefix)
-          task.include_role_name_origin = pos
+          task.include_role_kw.name_origin = pos
         end
       end
 
       if vars = include_vars_value(task_hash)
-        task.include_role_vars = vars
+        task.include_role_kw.vars = vars
       end
 
       # register: on the include statement itself - real's IncludeRole
@@ -11860,14 +10853,14 @@ module Krikri
         # value must resolve to a 'list', not 'str'." (probed vs 2.19.11
         # 2026-10-10). Routing it through the runtime template resolver
         # gives exactly that shape (the resolver's non-list typing).
-        task.loop_template_kind = "loop"
-        task.loop_template = loop_scalar
+        task.loop_kw.template_kind = "loop"
+        task.loop_kw.template = loop_scalar
       else
         parse_include_loop_source(task, task_hash)
         if source_map && (loop_yaml = task_hash["loop"]?.try(&.as_a?))
           loop_prefix = "#{task_source_prefix(source_prefix, source_index)}/loop"
           item_origins = loop_yaml.map_with_index { |_, i| source_map.at?("#{loop_prefix}/#{i}") }
-          task.include_role_loop_item_origins = item_origins.compact if item_origins.all?
+          task.include_role_kw.loop_item_origins = item_origins.compact if item_origins.all?
         end
       end
 
@@ -13578,21 +12571,21 @@ module Krikri
     # inherited layer's source positions ride along for the keywords the
     # task took from it.
     private def self.apply_become_keywords(task : Task, task_hash : Hash(YAML::Any, YAML::Any), play : Play) : Nil
-      task.inherited_become = play.become?
-      task.inherited_become_expr = play.become_expr
-      task.inherited_become_user = play.become_user
-      task.inherited_become_flags = play.become_flags
-      task.inherited_become_method = play.become_method
-      task.become = resolve_become(task_hash, play)
+      task.become_kw.inherited_value = play.become?
+      task.become_kw.inherited_expr = play.become_expr
+      task.become_kw.inherited_user = play.become_user
+      task.become_kw.inherited_flags = play.become_flags
+      task.become_kw.inherited_method = play.become_method
+      task.become_kw.value = resolve_become(task_hash, play)
       # A task that wrote no become: of its own takes the parse window's
       # ambient expression (play, block or import line), so the template is
       # rendered instead of the parse-time guess - see Play#become_expr.
-      task.become_expr = task_hash["become"]? ? become_expr(task_hash) : play.become_expr
-      task.become_explicit = !task_hash["become"]?.nil?
-      task.become_invalid = task.become_explicit? ? invalid_bool_keyword_text(task_hash["become"]?) : play.become_invalid
-      task.become_user = task_hash["become_user"]?.try { |v| safe_yaml_to_string(v) } || play.become_user
-      task.become_flags = task_hash["become_flags"]?.try { |v| safe_yaml_to_string(v) } || play.become_flags
-      task.become_method = task_hash["become_method"]?.try { |v| safe_yaml_to_string(v) } || play.become_method
+      task.become_kw.expr = task_hash["become"]? ? become_expr(task_hash) : play.become_expr
+      task.become_kw.explicit = !task_hash["become"]?.nil?
+      task.become_kw.invalid = task.become_kw.explicit? ? invalid_bool_keyword_text(task_hash["become"]?) : play.become_invalid
+      task.become_kw.user = task_hash["become_user"]?.try { |v| safe_yaml_to_string(v) } || play.become_user
+      task.become_kw.flags = task_hash["become_flags"]?.try { |v| safe_yaml_to_string(v) } || play.become_flags
+      task.become_kw.method = task_hash["become_method"]?.try { |v| safe_yaml_to_string(v) } || play.become_method
       # no_log:'s origin was recorded with its value and must survive.
       no_log_origin = task.inherited_keyword_origins.try(&.["no_log"]?)
       task.inherited_keyword_origins = drop_written_keyword_origins(play.inherited_keyword_origins, task_hash)
@@ -13708,19 +12701,19 @@ module Krikri
     # term, which the plugin refuses) - see Task#loop_subelements_terms.
     private def self.parse_subelements_source(task : Task, value : YAML::Any) : Nil
       if seq = value.as_a?
-        task.loop_subelements_terms = seq.map { |term| JSON.parse(term.to_json) }
+        task.loop_kw.subelements_terms = seq.map { |term| JSON.parse(term.to_json) }
         # "" keeps the keyword recognizable as a loop source even when it
         # supplies no term at all (`with_subelements: []`), whose arity
         # refusal the plugin reports.
-        task.loop_subelements_list = seq[0]?.try { |term| safe_yaml_to_string(term) } || ""
-        task.loop_subelements_key = seq[1]?.try { |term| safe_yaml_to_string(term) }
-        task.loop_subelements_literal = subelements_literal_term(seq[0]?)
+        task.loop_kw.subelements_list = seq[0]?.try { |term| safe_yaml_to_string(term) } || ""
+        task.loop_kw.subelements_key = seq[1]?.try { |term| safe_yaml_to_string(term) }
+        task.loop_kw.subelements_literal = subelements_literal_term(seq[0]?)
       else
-        task.loop_subelements_terms = [JSON.parse(value.to_json)]
-        task.loop_subelements_scalar = true
-        task.loop_subelements_list = safe_yaml_to_string(value)
-        task.loop_subelements_key = nil
-        task.loop_subelements_literal = nil
+        task.loop_kw.subelements_terms = [JSON.parse(value.to_json)]
+        task.loop_kw.subelements_scalar = true
+        task.loop_kw.subelements_list = safe_yaml_to_string(value)
+        task.loop_kw.subelements_key = nil
+        task.loop_kw.subelements_literal = nil
       end
     end
 

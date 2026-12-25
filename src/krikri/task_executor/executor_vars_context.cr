@@ -1573,7 +1573,7 @@ module Krikri
       if item = vars_context["item"]?
         ctx["item"] ||= item
       end
-      if (loop_var = task.loop_var) && (value = vars_context[loop_var]?)
+      if (loop_var = task.loop_kw.var) && (value = vars_context[loop_var]?)
         ctx[loop_var] ||= value
       end
       if (index_var = task.index_var) && (value = vars_context[index_var]?)
@@ -2901,7 +2901,7 @@ module Krikri
     # precedence for the two cases instead of treating every
     # ansible_facts-returning module like set_fact.
     private def resolve_first_found(task : Task, host : Host, vars_context : Hash(String, JSON::Any)) : Array(JSON::Any)?
-      candidates = task.loop_first_found
+      candidates = task.loop_kw.first_found
       return nil unless candidates
 
       substitutor = VarSubstitutor.new(vars: vars_context, host_name: host.name)
@@ -2915,7 +2915,7 @@ module Krikri
         # references render empty and never match), matching first_found's
         # own term templating. Only a bare `{{ }}` span raises (see
         # VarSubstitutor#raise_if_strict_undefined).
-        candidate = substitutor.substitute(raw, strict: task.loop_first_found_string_form?).strip
+        candidate = substitutor.substitute(raw, strict: task.loop_kw.first_found_string_form?).strip
         next if candidate.empty?
         # A leftover {{ }} means the fact it depends on is missing;
         # treating that as a filename would only produce a confusing
@@ -2936,7 +2936,7 @@ module Krikri
       # issue #12 - not the arg-finalization wrapper).
       raise LoopLookupError.new(
         "The lookup plugin 'first_found' failed: No file was found when using first_found."
-      ) unless task.loop_first_found_skip?
+      ) unless task.loop_kw.first_found_skip?
       [] of JSON::Any
     end
 
@@ -2956,7 +2956,7 @@ module Krikri
       # searches; a relative entry anchors per task context (below), an
       # absolute one passes through. Each custom path is templated first
       # (`paths: ['{{ role_path }}/vars']` is common).
-      if custom_paths = task.loop_first_found_paths
+      if custom_paths = task.loop_kw.first_found_paths
         # A relative custom path anchors against first_found_context_dirs
         # plus the role root; include_tasks: keeps the
         # [including-file-dir, role-root] pair (real resolves its paths:
@@ -3078,7 +3078,7 @@ module Krikri
     end
 
     private def resolve_fileglob(task : Task, host : Host, vars_context : Hash(String, JSON::Any), shared : VarSubstitutor? = nil) : Array(JSON::Any)?
-      patterns = task.loop_fileglob
+      patterns = task.loop_kw.fileglob
       return nil unless patterns
 
       substitutor = shared || VarSubstitutor.new(vars: vars_context, host_name: host.name)
@@ -3624,13 +3624,13 @@ module Krikri
     # expression renders with real's strict bool conversion (issue #735),
     # falling back to the inherited/default value or @check_mode.
     private def resolve_task_check_mode(task : Task, vars_context : Hash(String, JSON::Any)? = nil) : Bool
-      resolve_task_bool_mode(task, "check_mode", task.check_mode_expr, task.check_mode?, @check_mode, vars_context) do |vars|
-        resolve_inherited_bool_mode(task, "check_mode", task.inherited_check_mode_expr, task.inherited_check_mode, @check_mode, vars)
+      resolve_task_bool_mode(task, "check_mode", task.check_mode_kw.expr, task.check_mode_kw.value?, @check_mode, vars_context) do |vars|
+        resolve_inherited_bool_mode(task, "check_mode", task.check_mode_kw.inherited_expr, task.check_mode_kw.inherited_value, @check_mode, vars)
       end
     end
 
     private def resolve_inherited_check_mode(task : Task, vars : Hash(String, JSON::Any)) : Bool
-      resolve_inherited_bool_mode(task, "check_mode", task.inherited_check_mode_expr, task.inherited_check_mode, @check_mode, vars)
+      resolve_inherited_bool_mode(task, "check_mode", task.check_mode_kw.inherited_expr, task.check_mode_kw.inherited_value, @check_mode, vars)
     end
 
     # The deferred-evaluation shape check_mode:/diff: share: a templated
@@ -3692,7 +3692,7 @@ module Krikri
     # walks the parent chain (block/play) for diff just as it does for
     # check_mode (live-verified vs 2.21.6, issue #3292).
     private def resolve_task_diff_mode(task : Task, vars_context : Hash(String, JSON::Any)? = nil) : Bool
-      resolve_task_bool_mode(task, "diff", task.diff_mode_expr, task.diff_mode?, @diff_mode, vars_context) do |vars|
+      resolve_task_bool_mode(task, "diff", task.diff_mode_kw.expr, task.diff_mode_kw.value?, @diff_mode, vars_context) do |vars|
         resolve_inherited_diff_mode(task, vars)
       end
     end
@@ -3701,7 +3701,7 @@ module Krikri
     # template resolved to omit back to its inherited/default value, the
     # same path resolve_inherited_check_mode mirrors.
     private def resolve_inherited_diff_mode(task : Task, vars : Hash(String, JSON::Any)) : Bool
-      resolve_inherited_bool_mode(task, "diff", task.inherited_diff_mode_expr, task.inherited_diff_mode, @diff_mode, vars)
+      resolve_inherited_bool_mode(task, "diff", task.diff_mode_kw.inherited_expr, task.diff_mode_kw.inherited_value, @diff_mode, vars)
     end
 
     # Issue #735: ansible post-validates the diff:/check_mode: keywords
@@ -3733,18 +3733,18 @@ module Krikri
       if raw = task.no_log_invalid || inherited["no_log"]?.try(&.value)
         return NoLogKeywordError.new(raw)
       end
-      if raw = task.check_mode_invalid || inherited["check_mode"]?.try(&.value)
+      if raw = task.check_mode_kw.invalid || inherited["check_mode"]?.try(&.value)
         return KeywordBooleanError.new("check_mode", raw)
       end
-      if raw = task.diff_mode_invalid || inherited["diff"]?.try(&.value)
+      if raw = task.diff_mode_kw.invalid || inherited["diff"]?.try(&.value)
         return KeywordBooleanError.new("diff", raw)
       end
       # Templated check_mode:/diff: failures are PlayContext post-validation
       # too, so they keep that slot ahead of the Task attributes below.
-      if (expr = task.check_mode_expr) && (error = templated_bool_keyword_error(task, "check_mode", expr, vars_context))
+      if (expr = task.check_mode_kw.expr) && (error = templated_bool_keyword_error(task, "check_mode", expr, vars_context))
         return error
       end
-      if (expr = task.diff_mode_expr) && (error = templated_bool_keyword_error(task, "diff", expr, vars_context))
+      if (expr = task.diff_mode_kw.expr) && (error = templated_bool_keyword_error(task, "diff", expr, vars_context))
         return error
       end
       # become: is post-validated on the PlayContext, which real finalizes
@@ -3753,7 +3753,7 @@ module Krikri
       # (live-verified vs 2.21.6). Whether the task wrote the value or
       # inherited it from the play, an enclosing block or an import line
       # (issue #1497), an unconvertible one fails the task it reaches.
-      if raw = task.become_invalid
+      if raw = task.become_kw.invalid
         return KeywordBooleanError.new("become", raw)
       end
       # port: is a Base FieldAttribute, so the task's own post_validate
@@ -3793,7 +3793,7 @@ module Krikri
       if raw = task.run_once_invalid || inherited["run_once"]?.try(&.value)
         return KeywordBooleanError.new("run_once", raw)
       end
-      if raw = task.ignore_errors_invalid || inherited["ignore_errors"]?.try(&.value)
+      if raw = task.ignore_errors_kw.invalid || inherited["ignore_errors"]?.try(&.value)
         return KeywordBoolReprError.new("ignore_errors", raw)
       end
       if raw = inherited["ignore_unreachable"]?.try(&.value)
@@ -3810,7 +3810,7 @@ module Krikri
       # timeout: is an int() conversion (issue #2922) and debugger: a
       # fixed choice list (its innermost chain link points at the task,
       # not the value - see KeywordChoicesError).
-      if raw = task.timeout_invalid
+      if raw = task.timeout_kw.invalid
         return KeywordIntReprError.new("timeout", raw)
       end
       if raw = task.debugger_invalid || inherited["debugger"]?.try(&.value)
@@ -3925,7 +3925,7 @@ module Krikri
         decided = ansible_become_var_boolean(raw, substitutor)
         return decided unless decided.nil?
       end
-      task.become?
+      task.become_kw.value?
     end
 
     # One predicate for "does this text carry Jinja delimiters": a value a
@@ -3950,7 +3950,7 @@ module Krikri
     # the keyword memo key: a keyword that reads `item` re-renders per
     # distinct item instead of reusing an entry rendered for another item.
     private def keyword_loop_fingerprint(task : Task, vars_context : Hash(String, JSON::Any)) : String
-      loop_name = vars_context["ansible_loop_var"]?.try(&.as_s?) || task.loop_var || "item"
+      loop_name = vars_context["ansible_loop_var"]?.try(&.as_s?) || task.loop_kw.var || "item"
       parts = [
         "#{loop_name}=#{vars_context[loop_name]?.try(&.to_json) || "-"}",
         "ansible_loop=#{vars_context["ansible_loop"]?.try(&.to_json) || "-"}",
@@ -4023,7 +4023,7 @@ module Krikri
         return nil if templated_setting?(raw)
         return ansible_become_var_string(raw, substitutor)
       end
-      if written = task.become_method
+      if written = task.become_kw.method
         return nil if template_marker?(written)
         return substitutor.substitute(written)
       end
@@ -4055,13 +4055,13 @@ module Krikri
     private def resolve_keyword_port(task : Task, host : Host, vars_context : Hash(String, JSON::Any)) : NamedTuple(number: Int32?, invalid: String?, error: TaskKeywordError?)
       # A literal the parser already refused (the value real's int
       # conversion rejects, with its repr).
-      if raw = task.port_invalid
+      if raw = task.port_kw.invalid
         return {number: nil, invalid: raw, error: nil}
       end
-      if number = task.port
+      if number = task.port_kw.value
         return {number: number, invalid: nil, error: nil}
       end
-      return {number: nil, invalid: nil, error: nil} unless expr = task.port_expr
+      return {number: nil, invalid: nil, error: nil} unless expr = task.port_kw.expr
       outcome = render_keyword_port_expr(task, host, expr, vars_context)
       if failure = outcome.error
         return {number: nil, invalid: nil, error: TaskKeywordError.new("port", failure.message)} if failure.is_a?(UndefinedVariableError)
@@ -4079,7 +4079,7 @@ module Krikri
     # A templated port: resolving to omit resets the FieldAttribute to its
     # inherited/default value instead of failing int conversion.
     private def resolve_inherited_keyword_port(task : Task, host : Host, vars_context : Hash(String, JSON::Any)) : NamedTuple(number: Int32?, invalid: String?, error: TaskKeywordError?)
-      if expr = task.inherited_port_expr
+      if expr = task.port_kw.inherited_expr
         outcome = render_keyword_port_expr(task, host, expr, vars_context)
         if (failure = outcome.error) && !render_failure?(failure)
           raise failure
@@ -4090,10 +4090,10 @@ module Krikri
           return {number: number, invalid: invalid, error: nil}
         end
       end
-      if raw = task.inherited_port_invalid
+      if raw = task.port_kw.inherited_invalid
         return {number: nil, invalid: raw, error: nil}
       end
-      {number: task.inherited_port, invalid: nil, error: nil}
+      {number: task.port_kw.inherited_value, invalid: nil, error: nil}
     end
 
     # A whole `{{ ... }}` expression is evaluated for its TYPED value so a
@@ -4355,8 +4355,8 @@ module Krikri
         return decided unless decided.nil?
       end
 
-      expr = task.become_expr
-      return task.become? unless expr
+      expr = task.become_kw.expr
+      return task.become_kw.value? unless expr
 
       # Ansible converts the rendered keyword with the same strict boolean()
       # it applies to any bool keyword, so a templated name such as
@@ -4405,7 +4405,7 @@ module Krikri
     # Real resets a become: template that resolved to omit back to the
     # inherited play/block/role value or the false default.
     private def resolve_inherited_become_flag(task : Task, host : Host, vars_context : Hash(String, JSON::Any), substitutor : VarSubstitutor) : Bool
-      if expr = task.inherited_become_expr
+      if expr = task.become_kw.inherited_expr
         result = render_keyword_template(task, "become", expr, vars_context,
           site: false, alias_free: true, host: host, substitutor: substitutor)
         if ex = result.error
@@ -4417,7 +4417,7 @@ module Krikri
           end
         end
       end
-      task.inherited_become?
+      task.become_kw.inherited_value?
     end
 
     # The effective become_user, with the same var-over-keyword origin
@@ -4428,7 +4428,7 @@ module Krikri
     private def resolve_task_become_user(task : Task, host : Host, vars_context : Hash(String, JSON::Any), substitutor : VarSubstitutor) : String?
       render_task_remote_user(task, host, substitutor)
       resolve_become_string_keyword(task, host, vars_context, substitutor,
-        "become_user", "ansible_become_user", task.become_user, task.inherited_become_user, site: true)
+        "become_user", "ansible_become_user", task.become_kw.user, task.become_kw.inherited_user, site: true)
     end
 
     # The effective become_flags, with the same var-over-keyword origin
@@ -4440,7 +4440,7 @@ module Krikri
     # is interpreted by the sudo wrappers that build the command.
     private def resolve_task_become_flags(task : Task, host : Host, vars_context : Hash(String, JSON::Any), substitutor : VarSubstitutor) : String?
       resolve_become_string_keyword(task, host, vars_context, substitutor,
-        "become_flags", "ansible_become_flags", task.become_flags, task.inherited_become_flags, site: false)
+        "become_flags", "ansible_become_flags", task.become_kw.flags, task.become_kw.inherited_flags, site: false)
     end
 
     # The effective become_method, with the same var-over-keyword origin
@@ -4453,7 +4453,7 @@ module Krikri
     # for su only, ran as `sudo -s /bin/sh -u www-data -- ...`).
     private def resolve_task_become_method(task : Task, host : Host, vars_context : Hash(String, JSON::Any), substitutor : VarSubstitutor) : String?
       resolve_become_string_keyword(task, host, vars_context, substitutor,
-        "become_method", "ansible_become_method", task.become_method, task.inherited_become_method, site: false)
+        "become_method", "ansible_become_method", task.become_kw.method, task.become_kw.inherited_method, site: false)
     end
 
     # The become_user/flags/method var-over-keyword ladder: the magic var
@@ -4555,8 +4555,8 @@ module Krikri
     # that can't resolve falls back to the parse-time guess, no worse
     # than before this existed.
     private def resolve_task_ignore_errors(task : Task, vars_context : Hash(String, JSON::Any)? = nil, host : Host? = nil) : Bool
-      expr = task.ignore_errors_expr
-      return task.ignore_errors? unless expr
+      expr = task.ignore_errors_kw.expr
+      return task.ignore_errors_kw.value? unless expr
 
       # A caller with no vars_context in hand but a host (halt_if_failed,
       # swallow_when_error, the include/validate failure bookers) must
@@ -4581,19 +4581,19 @@ module Krikri
       # than trusting an evaluation that was never really about the
       # task's own expression at all.
       return resolve_inherited_ignore_errors(task, vars) if rendered == Krikri::OMIT_SENTINEL
-      return task.ignore_errors? if rendered == LENIENT_UNDEFINED_SENTINEL
+      return task.ignore_errors_kw.value? if rendered == LENIENT_UNDEFINED_SENTINEL
       begin
         ConditionalEvaluator.evaluate(rendered, vars)
       rescue ex
         raise ex unless conditional_failure?(ex)
-        task.ignore_errors?
+        task.ignore_errors_kw.value?
       end
     end
 
     # A templated ignore_errors: resolving to omit resets to the inherited
     # block/play value (or false) rather than the parse-time template guess.
     private def resolve_inherited_ignore_errors(task : Task, vars : Hash(String, JSON::Any)) : Bool
-      if expr = task.inherited_ignore_errors_expr
+      if expr = task.ignore_errors_kw.inherited_expr
         rendered = begin
           render_keyword_template(task, "ignore_errors", expr, vars, site: false).lenient_value
         rescue ex
@@ -4605,11 +4605,11 @@ module Krikri
             return ConditionalEvaluator.evaluate(rendered, vars)
           rescue ex
             raise ex unless conditional_failure?(ex)
-            return task.inherited_ignore_errors?
+            return task.ignore_errors_kw.inherited_value?
           end
         end
       end
-      task.inherited_ignore_errors?
+      task.ignore_errors_kw.inherited_value?
     end
 
     # Runtime resolution of a templated `no_log:` (Task#no_log_expr).
@@ -4786,7 +4786,7 @@ module Krikri
     # keeps its lenient parse-time fallback for the display-only callers
     # that run after a result already exists.
     private def ignore_errors_keyword_undefined_error(task : Task, vars_context : Hash(String, JSON::Any)) : TaskKeywordError?
-      expr = task.ignore_errors_expr
+      expr = task.ignore_errors_kw.expr
       return nil unless expr
       keyword_template_undefined_error(task, "ignore_errors", expr, vars_context)
     end
@@ -6783,7 +6783,7 @@ module Krikri
       # 1213). `port:` rides the same shape for a play/block value (and
       # records its own token even when the task wrote it, so a sibling
       # `port:` line further down the file can never be mistaken for it).
-      if keyword == "port" && (origin = task.port_origin)
+      if keyword == "port" && (origin = task.port_kw.origin)
         path, line, column = origin
         return ErrorBlock.origin_context(path, line, column)
       end
@@ -6791,7 +6791,7 @@ module Krikri
       # value's chain is labeled at the site that wrote it even when that
       # line sits BEFORE the task (a play-level keyword) - the forward scan
       # below would never reach it (issue #2922).
-      if keyword == "timeout" && (origin = task.timeout_origin)
+      if keyword == "timeout" && (origin = task.timeout_kw.origin)
         path, line, column = origin
         return ErrorBlock.origin_context(path, line, column)
       end
@@ -6845,7 +6845,7 @@ module Krikri
     # `become_user: '{{ backup_user }}'`, and real prints the two-link
     # collapsed form there (issue #2388, live-verified vs 2.21.6).
     private def keyword_value_text(task : Task, keyword : String) : String?
-      origin = keyword == "port" ? task.port_origin : nil
+      origin = keyword == "port" ? task.port_kw.origin : nil
       origin ||= task.inherited_keyword_origins.try(&.[keyword]?)
       if origin
         return source_text_at(origin[0], origin[1], origin[2])
@@ -6922,9 +6922,9 @@ module Krikri
     # returns nil and the keyword value's own origin stays in charge
     # rather than guessing.
     private def bool_keyword_lineage_origin(task : Task, keyword : String, rendered : String) : String?
-      expr = {"become"     => task.become_expr,
-              "diff"       => task.diff_mode_expr,
-              "check_mode" => task.check_mode_expr}[keyword]?
+      expr = {"become"     => task.become_kw.expr,
+              "diff"       => task.diff_mode_kw.expr,
+              "check_mode" => task.check_mode_kw.expr}[keyword]?
       return nil unless expr
       first = expr.match(/\A\s*\{\{\s*([A-Za-z_][A-Za-z0-9_]*)\s*\}\}\s*\z/)
       return nil unless first
@@ -10331,8 +10331,8 @@ module Krikri
       # Only a templated value can read a fact, and building the child's
       # vars context is not free - a literal `become_user: root` has no
       # block to print.
-      become_user_templated = task.become_user.try { |raw| template_marker?(raw) } || false
-      return unless task.become_expr || become_user_templated
+      become_user_templated = task.become_kw.user.try { |raw| template_marker?(raw) } || false
+      return unless task.become_kw.expr || become_user_templated
 
       vars_context = begin
         build_vars_context(task, host)
@@ -11540,8 +11540,8 @@ module Krikri
     # list - the check below bails out of the flattened shapes instead
     # of mislabeling.
     private def loop_item_value_position(task : Task, key : String, item_index : Int32) : {String, Int32, Int32}?
-      return nil unless (loop_items = task.loop) && item_index >= 0 && item_index < loop_items.size
-      literal_kind = task.loop_literal_kind
+      return nil unless (loop_items = task.loop_kw.items) && item_index >= 0 && item_index < loop_items.size
+      literal_kind = task.loop_kw.literal_kind
       return nil unless literal_kind == "loop" || literal_kind == "with_items"
       if literal_kind == "with_items" && loop_items.any?(&.as_a?)
         return nil
@@ -12230,8 +12230,8 @@ module Krikri
     # of `mariadb`: the message-equality gate would then reject the true
     # defining site and mis-pin the cause stanza at the loop item.
     private def literal_loop_item_origin_via(task : Task, &find : String -> FileVarOrigin?) : FileVarOrigin?
-      return nil unless task.loop_literal_kind
-      items = task.loop_items || return nil
+      return nil unless task.loop_kw.literal_kind
+      items = task.loop_kw.items || return nil
       items.each do |item|
         next unless (text = item.as_s?) && text.includes?("{{")
         if origin = find.call(text)
@@ -12304,7 +12304,7 @@ module Krikri
           cause_context = cause_origin
         elsif origin = literal_loop_item_origin(task, m[1], host)
           cause_context = origin_context_for_file(origin)
-        elsif origin = undef_chain_var_origin(task, m[1], reachable_from: task.loop_template, first_leaf: !task.loop_template.nil?, host: host)
+        elsif origin = undef_chain_var_origin(task, m[1], reachable_from: task.loop_kw.template, first_leaf: !task.loop_kw.template.nil?, host: host)
           cause_context = origin_context_for_file(origin)
         elsif task_has_loop_source?(task) && (pos = locate_loop_source_line(lines, task, missing: m[1]))
           # An UNDEFINED loop source (`loop: "{{ wordpress_sites }}"`) has
@@ -12349,10 +12349,9 @@ module Krikri
         # 1824, jedimt.ssh). The loop keyword's VALUE token stays the
         # fallback for a source that carries the miss itself (`loop:
         # "{{ sensu_backend.namespaces }}"` over a dict-literal var, issue
-        # 239): no definition qualifies there, so the scan yields nil.
-        if origin = value_failure_var_origin(task, inner.to_s, reachable_from: task.loop_template, first_leaf: !task.loop_template.nil?, host: host)
+        if origin = value_failure_var_origin(task, inner.to_s, reachable_from: task.loop_kw.template, first_leaf: !task.loop_kw.template.nil?, host: host)
           cause_context = origin_context_for_file(origin)
-        elsif task.loop_template.nil? &&
+        elsif task.loop_kw.template.nil? &&
               (origin = literal_loop_item_value_failure_origin(task, inner.to_s, host))
           # A literal item list has no loop_template to seed the scan from,
           # so each entry's own text supplies the reachability seed in turn

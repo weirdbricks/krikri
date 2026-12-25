@@ -1452,7 +1452,7 @@ module Krikri
       return nil unless match
       name = match[1]
       chain = access_chain_segments(match[2])
-      if name == (task.loop_var || "item")
+      if name == (task.loop_kw.var || "item")
         return loop_item_fact_cache_origins(task, value, task_map, task_path)
       end
       origin = var_origin_for(task, host, name, runtime_marker: true)
@@ -1496,8 +1496,8 @@ module Krikri
     # share a value and the first position wins.
     private def loop_item_fact_cache_origins(task : Task, value : JSON::Any, map : YamlSourceMap, task_path : String?) : Hash(Array(String), FactCacheTags::Origin)?
       return nil unless task_path
-      return nil unless (kind = task.loop_literal_kind)
-      items = task.loop_items
+      return nil unless (kind = task.loop_kw.literal_kind)
+      items = task.loop_kw.items
       return nil unless items
       index = items.index { |item| item == value }
       return nil unless index

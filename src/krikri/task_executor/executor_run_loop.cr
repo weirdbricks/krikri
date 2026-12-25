@@ -1336,7 +1336,7 @@ module Krikri
       # delegate_to: and everything downstream of loop resolution keeps
       # the full task-arg context.
       loop_vars_context = loop_source_vars_context(task, host, vars_context)
-      if task.delegate_to || task.loop_fileglob || task.loop_file
+      if task.delegate_to || task.loop_kw.fileglob || task.loop_kw.file
         shared_sub = VarSubstitutor.new(vars: vars_context, host_name: host.name)
       end
 
@@ -1779,9 +1779,9 @@ module Krikri
     # only exists per item, so the check defers to the per-item
     # resolution site.
     private def task_has_loop_source?(task : Task) : Bool
-      !!task.loop_items || !!task.loop_fileglob || !!task.loop_file ||
-        !!task.loop_first_found || !!task.loop_template || !!task.loop_flattened ||
-        !!task.loop_nested_sources || !!task.loop_together_sources || !!task.loop_subelements_list || !!task.loop_filetree
+      !!task.loop_kw.items || !!task.loop_kw.fileglob || !!task.loop_kw.file ||
+        !!task.loop_kw.first_found || !!task.loop_kw.template || !!task.loop_kw.flattened ||
+        !!task.loop_kw.nested_sources || !!task.loop_kw.together_sources || !!task.loop_kw.subelements_list || !!task.loop_kw.filetree
     end
 
     # Every loop form, for decisions that must treat a looped task as
@@ -1792,7 +1792,7 @@ module Krikri
     # evaluating a looped task's `when:` item-less and then letting the
     # first item consume that verdict would skip it where ansible runs it.
     private def task_has_any_loop?(task : Task) : Bool
-      task_has_loop?(task) || task_has_loop_source?(task) || !task.loop_dict_terms.nil?
+      task_has_loop?(task) || task_has_loop_source?(task) || !task.loop_kw.dict_terms.nil?
     end
 
     # run_once: on every host after the first, skip execution outright but
@@ -2441,7 +2441,7 @@ module Krikri
                         elsif debug_module?(task)
                           Krikri::ResultDisplay.skip_line_suffix(task.when_condition, item)
                         else
-                          Krikri::ResultDisplay.skip_result_suffix(Krikri::ResultDisplay.skipped_result_dump(task.when_condition), item, task.loop_var)
+                          Krikri::ResultDisplay.skip_result_suffix(Krikri::ResultDisplay.skipped_result_dump(task.when_condition), item, task.loop_kw.var)
                         end
           puts "skipping: [#{host.name}]#{suffix}#{dump_suffix}".colorize(:cyan)
         end
@@ -2692,7 +2692,7 @@ module Krikri
             # #627). A looped plain module task's when:-failed dump does
             # NOT carry them, so this stays keyed on the include path's
             # own opt-in (loop_item), not on item_label alone.
-            if loop_item && (loop_var_name = task.loop_var || "item")
+            if loop_item && (loop_var_name = task.loop_kw.var || "item")
               dump = {
                 "ansible_loop_var" => JSON::Any.new(loop_var_name),
                 "changed"          => JSON::Any.new(false),
@@ -2984,7 +2984,7 @@ module Krikri
                              # the when-rescue below for the issue #649 shape). No
                              # vars_context exists to resolve a templated
                              # ignore_errors: against - the parse-time value stands.
-                             halted = true unless task.ignore_errors?
+                             halted = true unless task.ignore_errors_kw.value?
                              next
                            end
                          end
@@ -3684,7 +3684,7 @@ module Krikri
       unless pre_flag_done
         if pre_flag_error.is_a?(UndefinedVariableError)
           return keyword_failure_json(pre_flag_error.as(UndefinedVariableError), task)
-        elsif task.become_expr
+        elsif task.become_kw.expr
           begin
             resolve_task_become_flag(task, host, vars_context, substitutor)
           rescue ex : UndefinedVariableError
@@ -6952,7 +6952,7 @@ module Krikri
     # error) or falls outside the alarm's 0..100000000 range - checked
     # by the caller BEFORE the failure is returned instead of a dispatch.
     private def resolve_task_timeout(task : Task, substitutor : VarSubstitutor) : {Int64?, JSON::Any?}
-      if expr = task.timeout_expr
+      if expr = task.timeout_kw.expr
         rendered = substitutor.substitute(expr)
         return resolve_inherited_task_timeout(task, substitutor) if rendered == Krikri::OMIT_SENTINEL
         if period = rendered.strip.to_i64?
@@ -6960,13 +6960,13 @@ module Krikri
         end
         return {nil, task_timeout_conversion_failure(task, rendered)}
       end
-      validate_task_timeout(task.timeout)
+      validate_task_timeout(task.timeout_kw.value)
     end
 
     # A templated timeout: resolving to omit resets to the inherited
     # block/play value (or no timeout) instead of failing int conversion.
     private def resolve_inherited_task_timeout(task : Task, substitutor : VarSubstitutor) : {Int64?, JSON::Any?}
-      if expr = task.inherited_timeout_expr
+      if expr = task.timeout_kw.inherited_expr
         rendered = begin
           substitutor.substitute(expr)
         rescue
@@ -6979,7 +6979,7 @@ module Krikri
           return {nil, task_timeout_conversion_failure(task, rendered)}
         end
       end
-      validate_task_timeout(task.inherited_timeout)
+      validate_task_timeout(task.timeout_kw.inherited_value)
     end
 
     # ansible-core's alarm range for a task timeout: 0..100_000_000s
@@ -7382,7 +7382,7 @@ module Krikri
       if apply_become = task.include_apply_become
         inherited.become = apply_become
       else
-        inherited.become = task.become?
+        inherited.become = task.become_kw.value?
         # A loaded task is a real task of its own, so its play context
         # re-templates the become-family keywords it inherited - and a
         # top-level fact read there prints its INJECT_FACTS_AS_VARS block
@@ -7391,12 +7391,12 @@ module Krikri
         # carries that template and its recorded token, so hand both down
         # (issue #2107: Comcast.sdkman's block-level become:/become_user:
         # around a dynamic include printed nothing for either keyword).
-        inherited.become_expr = task.become_expr
-        inherited.become_invalid = task.become_invalid
+        inherited.become_expr = task.become_kw.expr
+        inherited.become_invalid = task.become_kw.invalid
       end
-      inherited.become_user = task.include_apply_become_user || task.become_user
-      inherited.become_flags = task.include_apply_become_flags || task.become_flags
-      inherited.become_method = task.include_apply_become_method || task.become_method
+      inherited.become_user = task.include_apply_become_user || task.become_kw.user
+      inherited.become_flags = task.include_apply_become_flags || task.become_kw.flags
+      inherited.become_method = task.include_apply_become_method || task.become_kw.method
       inherited.inherited_keyword_origins = task.inherited_keyword_origins.try(&.dup)
       # An unconvertible apply: become: is the implicit block's own value,
       # so it shadows the ambient one and fails the loaded tasks at its own
@@ -7427,7 +7427,7 @@ module Krikri
       # _ensure_default_collection heads it with the default collection
       # (issue #2820). The executor only has the task, so the statement
       # carries that value.
-      inherited.default_collection = task.include_role_default_collection
+      inherited.default_collection = task.include_role_kw.default_collection
       inherited
     end
 
@@ -7500,7 +7500,7 @@ module Krikri
       become_invalid, become_origin = if statement.include_apply_become_written?
                                         {statement.include_apply_become_invalid, statement.include_apply_become_origin}
                                       else
-                                        {statement.become_invalid, origins.try(&.["become"]?)}
+                                        {statement.become_kw.invalid, origins.try(&.["become"]?)}
                                       end
       apply_inherited_bool_keywords(loaded,
         become_invalid, become_origin,
@@ -7530,8 +7530,8 @@ module Krikri
         # statement carries, which is either the ambient play/block default
         # or an import_role: line's own value (real applies that to every
         # task it inlines and never validates the statement itself).
-        unless loaded_task.become_explicit?
-          loaded_task.become_invalid = become_invalid
+        unless loaded_task.become_kw.explicit?
+          loaded_task.become_kw.invalid = become_invalid
           inherit_keyword_origin(loaded_task, "become", become_origin)
         end
         unless loaded_task.run_once_explicit?

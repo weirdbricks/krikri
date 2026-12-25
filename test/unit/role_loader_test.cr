@@ -1333,8 +1333,8 @@ describe Krikri::RoleLoader do
     end
 
     tasks, _ = Krikri::RoleLoader.load_roles(roles_yaml("- metacoll"), fresh_play, roles_root)
-    include_task = tasks.find! { |task| task.include_role_name == "nonexistent_role_xyz" }
-    include_task.include_role_collections.must_equal(["community.general"])
+    include_task = tasks.find! { |task| task.include_role_kw.name == "nonexistent_role_xyz" }
+    include_task.include_role_kw.collections.must_equal(["community.general"])
   end
 
   it "records an empty collection scope for an include_role in a role that declares none" do
@@ -1349,8 +1349,8 @@ describe Krikri::RoleLoader do
     play.collections = ["community.crypto"]
 
     tasks, _ = Krikri::RoleLoader.load_roles(roles_yaml("- metacoll_less"), play, roles_root)
-    include_task = tasks.find! { |task| task.include_role_name == "nonexistent_role_xyz" }
-    include_task.include_role_collections.must_equal([] of String)
+    include_task = tasks.find! { |task| task.include_role_kw.name == "nonexistent_role_xyz" }
+    include_task.include_role_kw.collections.must_equal([] of String)
   end
 
   it "reports a static import_role inside a role with the role's meta collections prefix" do

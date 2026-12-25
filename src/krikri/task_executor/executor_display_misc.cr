@@ -258,7 +258,7 @@ module Krikri
       # banners RAW, with no marker rewriting or warning - while a regular
       # task's `name:` from YAML templates normally. Must also skip the
       # lenient `{%`/`{#` path below.
-      return task.name if task.validate_argument_spec_auto_name?
+      return task.name if task.validate_argument_spec_kw.c_auto_name?
       return name_template_with_blocks(task, host) if (task.name.includes?("{%") || task.name.includes?("{#")) && !task.name.includes?("{{")
       return task.name unless task.name.includes?("{{")
       # An unnamed task's header is its action spelling verbatim: real
@@ -2146,7 +2146,7 @@ module Krikri
       # (TASK_DEBUGGER_IGNORE_ERRORS defaults true) - live-verified
       # against ansible-core 2.21.6. A `debugger:` keyword written on the
       # play or task still wins over the strategy.
-      global = setting.nil? && debug_strategy? && !task.ignore_errors?
+      global = setting.nil? && debug_strategy? && !task.ignore_errors_kw.value?
       triggered = ->(res : JSON::Any) {
         global ? TaskDebugger.globally_triggered?(res) : TaskDebugger.triggered?(setting, res)
       }
@@ -2188,7 +2188,7 @@ module Krikri
     # warnings) instead of handing it to the callback, so only a skipped
     # include iteration ever prints it (see warn_include_item_label_failure).
     private def item_label_for(task : Task, item : JSON::Any, vars_context : Hash(String, JSON::Any), host : Host, warn : Bool = true) : String
-      if label = task.loop_label
+      if label = task.loop_kw.label
         # Strict, like real's templar, so a missing attribute on the item
         # ("object of type 'dict' has no attribute 'name'") or an
         # undefined reference is DETECTED before falling back: ansible-core
@@ -2216,8 +2216,8 @@ module Krikri
     # result never does (live-verified vs 2.21.6: a when:-false looped
     # include_tasks warns, its running sibling prints no block at all).
     private def warn_include_item_label_failure(task : Task, vars_context : Hash(String, JSON::Any), host : Host) : Nil
-      return unless task.loop_label
-      return unless item = vars_context[task.loop_var || "item"]?
+      return unless task.loop_kw.label
+      return unless item = vars_context[task.loop_kw.var || "item"]?
       item_label_for(task, item, vars_context, host)
     end
 
@@ -2251,7 +2251,7 @@ module Krikri
         # line bare (live-verified vs 2.19.11 on T2L.php's `included:
         # tasks/configure_php.yml for testhost` with item {}). The
         # `skipping:`/`ok:` per-item lines have no such gate.
-        gated = task.loop_label ? JSON::Any.new(item_label) : label_value
+        gated = task.loop_kw.label ? JSON::Any.new(item_label) : label_value
         return nil if gated && Krikri.python_falsy?(gated)
         return item_label
       end
@@ -2275,8 +2275,8 @@ module Krikri
     # set (that is what Ansible stores as _ansible_item_label), else the
     # bound item itself under loop_var or "item".
     private def included_line_label_value(task : Task, item_label : String?, vars_context : Hash(String, JSON::Any)) : JSON::Any?
-      return JSON::Any.new(item_label) if task.loop_label
-      bound = vars_context[(task.loop_var || "item")]?
+      return JSON::Any.new(item_label) if task.loop_kw.label
+      bound = vars_context[(task.loop_kw.var || "item")]?
       bound
     end
 

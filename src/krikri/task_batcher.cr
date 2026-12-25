@@ -238,7 +238,7 @@ module Krikri
     # group's shared ssh connection - like a connection variable, it must
     # never share a batch round trip.
     private def self.sets_its_own_port?(task : Task) : Bool
-      !task.port.nil? || !task.port_expr.nil? || !task.port_invalid.nil?
+      !task.port_kw.value.nil? || !task.port_kw.expr.nil? || !task.port_kw.invalid.nil?
     end
 
     # A templated action:/local_action: (see Task#templated_action)
@@ -436,7 +436,7 @@ module Krikri
         # group, whose per-step results only come back as a whole, so a
         # per-task deadline is unenforceable there. Same control-flow
         # class as until:/async: above.
-        task.timeout || task.timeout_expr)
+        task.timeout_kw.value || task.timeout_kw.expr)
     end
 
     # The loop-source half of needs_controller_control_flow?'s original
@@ -455,10 +455,10 @@ module Krikri
     # its own loop path and never consults the group) got no cache entry
     # and printed "skipping:" where Ansible ran the task (issue #1151).
     private def self.needs_runtime_loop_source?(task : Task) : Bool
-      !!(task.loop_items || task.loop_fileglob || task.loop_template_kind ||
-        task.loop_nested_sources || task.loop_together_sources || task.loop_flattened ||
-        task.loop_subelements_list || task.loop_first_found || task.loop_file ||
-        task.loop_filetree)
+      !!(task.loop_kw.items || task.loop_kw.fileglob || task.loop_kw.template_kind ||
+        task.loop_kw.nested_sources || task.loop_kw.together_sources || task.loop_kw.flattened ||
+        task.loop_kw.subelements_list || task.loop_kw.first_found || task.loop_kw.file ||
+        task.loop_kw.filetree)
     end
 
     # failed_when: alone (with or without changed_when:) - see
@@ -521,7 +521,7 @@ module Krikri
       texts = task.params.values
 
       [task.when_condition, task.changed_when, task.templated_action,
-       task.become_expr, task.become_user, task.become_flags, task.become_method,
+       task.become_kw.expr, task.become_kw.user, task.become_kw.flags, task.become_kw.method,
        task.no_log_expr, task.environment_raw].each do |text|
         texts << text if text
       end
