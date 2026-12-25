@@ -135,6 +135,37 @@ module Krikri
     @@entries = Hash(String, JSON::Any).new
     @@option_orders = Hash(String, Array(String)).new
 
+    # Per-entry memo of the two values every validation call re-derives
+    # from the entry's JSON: its alias map (#alias_map) and its
+    # consumed-by-action keys (#consumed_keys). One task's validate +
+    # invocation_args called alias_map up to 3x and consumed_keys up to
+    # 3x (both times for docker_container's 111 options), so each is
+    # built once per entry object and reused - a behavior-neutral hoist
+    # (issue #3423; measured on docker_container before/after).
+    #
+    # Keyed by the entry hash's object_id: table entries are cached in
+    # @@entries (one object per module for the process), and the one
+    # synthetic entry this code builds - merge_consumed_keys's shallow
+    # copy with a merged consumed list - gets its own id, so the merged
+    # list is never confused with the target entry's own. A hit is
+    # verified against the live object (same? on the stored reference)
+    # before it is trusted: a destroyed entry's id could be reused by a
+    # later allocation, and the stored strong reference below keeps the
+    # cached object alive meanwhile, so the check can never pass for a
+    # different object. The reference also bounds the cache to the
+    # entries a run actually validates (the LazyTable set), never the
+    # whole table.
+    private class EntryDerived
+      getter entry : Hash(String, JSON::Any)
+      getter alias_map : Hash(String, String)
+      getter consumed : Array(String)
+
+      def initialize(@entry : Hash(String, JSON::Any), @alias_map : Hash(String, String), @consumed : Array(String))
+      end
+    end
+
+    @@derived_cache = Hash(UInt64, EntryDerived).new
+
     # The spec table, parsed one module at a time on first use: every
     # krikri-playbook process that runs a task consults it, and decoding
     # all ~243KB of it (twice, with the declaration-order pass) was most of
@@ -311,22 +342,21 @@ module Krikri
       return [] of String unless entry
       options = entry["options"]?.try(&.as_h?) || return [] of String
       warnings = [] of String
-      options.each do |canonical, spec|
-        aliases = spec["aliases"]?.try(&.as_a?) || next
-        # _handle_aliases walks the aliases in declaration order and adds
-        # the canonical key at the first alias it sees, so a task spelling
-        # two aliases of one option warns about the SECOND alias ("Both
-        # option publish and its alias published are set." for ports +
-        # published).
-        present = params.has_key?(canonical)
-        aliases.each do |alias_entry|
-          alias_name = alias_entry.as_s? || next
-          next unless params.has_key?(alias_name)
-          if present
-            warnings << "Both option #{canonical} and its alias #{alias_name} are set."
-          end
-          present = true
-        end
+      already_warned_canonicals = Set(String).new
+      # The memoized alias map preserves the spec's declaration order
+      # (options, then each option's aliases), which is exactly the walk
+      # below needs; its values group one canonical's aliases together.
+      alias_map_for(entry, options).each do |alias_name, canonical|
+        # Track, in declaration order, whether this canonical name is
+        # already "present" (spelled itself, or via an earlier alias):
+        # _handle_aliases adds the canonical key at the first alias it
+        # sees, so a task spelling two aliases of one option warns about
+        # the SECOND alias ("Both option publish and its alias published
+        # are set." for ports + published).
+        present = params.has_key?(canonical) || already_warned_canonicals.includes?(canonical)
+        next unless params.has_key?(alias_name)
+        warnings << "Both option #{canonical} and its alias #{alias_name} are set." if present
+        already_warned_canonicals << canonical
       end
       warnings
     end
@@ -604,7 +634,7 @@ module Krikri
     # canonical-only views.
     private def each_alias_resolved_param(entry : JSON::Any, params : Hash(String, String), &block : String, String ->)
       options = entry["options"]?.try(&.as_h?) || Hash(String, JSON::Any).new
-      alias_lookup = alias_map(options)
+      alias_lookup = alias_map_for(entry, options)
       params.each do |key, value|
         next if PluginHelpers::InternalParams.engine_key?(key)
         next if alias_lookup.has_key?(key)
@@ -1070,7 +1100,7 @@ module Krikri
       end
 
       options = entry["options"]?.try(&.as_h?) || Hash(String, JSON::Any).new
-      provided, unsupported = collect_provided(params, options, consumed_keys(entry), user_supplied_keys)
+      provided, unsupported = collect_provided(params, options, consumed_keys(entry), alias_map_for(entry, options), user_supplied_keys)
       action_level = entry["action_level"]?.try(&.as_bool?) || false
 
       defaults = default_values(options)
@@ -1200,7 +1230,7 @@ module Krikri
       params = Krikri.strip_non_string_param_markers(params)
       options = entry["options"]?.try(&.as_h?) || return nil
       return nil if options.empty?
-      provided, _unsupported = collect_provided(params, options, consumed_keys(entry))
+      provided, _unsupported = collect_provided(params, options, consumed_keys(entry), alias_map_for(entry, options))
       result = Hash(String, JSON::Any).new
       # Ansible's controller sorts the caller's own args alphabetically, and
       # AnsibleModule fills spec defaults in a second pass over the argspec:
@@ -1211,7 +1241,7 @@ module Krikri
       # AnsibleModule resolves an alias by adding the canonical key while the
       # caller's own alias spelling stays in the params, so `dest:` on file:
       # reports both `dest` and `path`.
-      alias_lookup = alias_map(options)
+      alias_lookup = alias_map_for(entry, options)
       supplied.concat(spelled_alias_keys(params, options, alias_lookup, consumed_keys(entry)))
       supplied.sort!
       defaulted = unsupplied.select { |name| !options[name]["default"]?.try(&.raw).nil? }
@@ -1279,11 +1309,12 @@ module Krikri
       params : Hash(String, String),
       options : Hash(String, JSON::Any),
       consumed : Array(String),
+      aliases : Hash(String, String)? = nil,
       user_supplied_keys : Set(String)? = nil,
     ) : {Hash(String, String), Array(String)}
       provided = Hash(String, String).new
       unsupported = [] of String
-      aliases = alias_map(options)
+      aliases ||= alias_map(options)
       # Plain keys first, then the alias spellings in argument_spec order:
       # _handle_aliases overwrites a canonical option's value with its
       # alias's, independent of wire order (issue #2553 - see
@@ -1306,8 +1337,58 @@ module Krikri
       {provided, unsupported}
     end
 
+    # The entry's `consumed_by_action` keys, memoized per entry object
+    # (see @@derived_cache). Callers only read the result (includes?
+    # checks, a `+` concat in merge_consumed_keys); nobody mutates it.
     private def consumed_keys(entry : JSON::Any) : Array(String)
-      entry["consumed_by_action"]?.try(&.as_a?.try(&.map(&.as_s))) || [] of String
+      derived_for(entry).consumed
+    end
+
+    # The entry's alias -> canonical map, memoized per entry object.
+    # `entry` is the JSON::Any whose options map is `options`
+    # (entry["options"].as_h) at every call site; the fallback builder
+    # keeps this honest for any other pairing. Callers only read the
+    # map (has_key?/each); nobody mutates it.
+    private def alias_map_for(entry : JSON::Any, options : Hash(String, JSON::Any)) : Hash(String, String)
+      entry_options = entry["options"]?.try(&.as_h?)
+      return alias_map(options) unless entry_options && entry_options.same?(options)
+      derived_for(entry).alias_map
+    end
+
+    # The memoized derived values for one entry object, built on first
+    # use. Keyed by the entry hash's object_id and verified with same?
+    # (see @@derived_cache), so a merged fact-delegate entry (a fresh
+    # shallow copy) memoizes its own consumed list instead of reusing
+    # the target entry's.
+    private def derived_for(entry : JSON::Any) : EntryDerived
+      hash = entry.as_h?
+      return EntryDerived.new(Hash(String, JSON::Any).new, Hash(String, String).new, [] of String) unless hash
+      id = hash.object_id
+      if cached = @@derived_cache[id]?
+        return cached if cached.entry.same?(hash)
+      end
+      derived = EntryDerived.new(hash, build_alias_map(hash["options"]?.try(&.as_h?)), build_consumed(hash))
+      @@derived_cache[id] = derived
+      derived
+    end
+
+    # Alias map for an options map (or an empty one when the entry has
+    # none): the same derivation #alias_map made before memoization.
+    private def build_alias_map(options : Hash(String, JSON::Any)?) : Hash(String, String)
+      map = Hash(String, String).new
+      return map unless options
+      options.each do |name, spec|
+        if aliases = spec["aliases"]?.try(&.as_a?)
+          aliases.each do |a|
+            map[a.as_s] = name
+          end
+        end
+      end
+      map
+    end
+
+    private def build_consumed(hash : Hash(String, JSON::Any)) : Array(String)
+      hash["consumed_by_action"]?.try(&.as_a?.try(&.map(&.as_s))) || [] of String
     end
 
     # Ansible's action-plugin presence checks are None checks - see
@@ -1751,16 +1832,9 @@ module Krikri
       "service"
     end
 
+    # The uncached builder, kept for the alias_map_for fallback path.
     private def alias_map(options : Hash(String, JSON::Any)) : Hash(String, String)
-      map = Hash(String, String).new
-      options.each do |name, spec|
-        if aliases = spec["aliases"]?.try(&.as_a?)
-          aliases.each do |a|
-            map[a.as_s] = name
-          end
-        end
-      end
-      map
+      build_alias_map(options)
     end
 
     private def default_values(options : Hash(String, JSON::Any)) : Hash(String, JSON::Any)
