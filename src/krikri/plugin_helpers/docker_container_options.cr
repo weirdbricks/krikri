@@ -14,89 +14,117 @@ module Krikri
 
       VOLUME_PERMISSIONS = %w[rw ro z Z consistent delegated cached rprivate private rshared shared rslave slave nocopy].to_set
 
-      # `value_type` records are the (comparison_type, default mode,
-      # updatable?) triple from community.docker 5.2.1's Option table.
-      record FieldSpec, comparison_type : String, default_mode : String, updatable : Bool
+      # One entry from community.docker 5.2.1's Option table. `section` and
+      # `key` are the Config/HostConfig names used for both the create
+      # payload and the inspect comparison; they are nil for fields whose
+      # value is nested, derived, or compared by a dedicated helper (see
+      # SPECIAL_FIELDS).
+      struct FieldSpec
+        getter comparison_type : String
+        getter default_mode : String
+        getter? updatable : Bool
+        getter section : String?
+        getter key : String?
+
+        def initialize(@comparison_type : String, @default_mode : String, @updatable : Bool, @section : String? = nil, @key : String? = nil)
+        end
+
+        def direct? : Bool
+          !@section.nil? && !@key.nil?
+        end
+      end
 
       FIELDS = {
-        "auto_remove"         => FieldSpec.new("value", "strict", false),
-        "blkio_weight"        => FieldSpec.new("value_int", "strict", true),
-        "capabilities"        => FieldSpec.new("set", "allow_more_present", false),
-        "cap_drop"            => FieldSpec.new("set", "allow_more_present", false),
-        "cgroupns_mode"       => FieldSpec.new("value", "strict", false),
-        "cgroup_parent"       => FieldSpec.new("value", "strict", false),
-        "command"             => FieldSpec.new("list", "strict", false),
-        "cpu_period"          => FieldSpec.new("value_int", "strict", true),
-        "cpu_quota"           => FieldSpec.new("value_int", "strict", true),
-        "cpus"                => FieldSpec.new("value_int", "strict", false),
-        "cpu_shares"          => FieldSpec.new("value_int", "strict", true),
-        "cpuset_cpus"         => FieldSpec.new("value", "strict", true),
-        "cpuset_mems"         => FieldSpec.new("value", "strict", true),
+        "auto_remove"         => FieldSpec.new("value", "strict", false, "HostConfig", "AutoRemove"),
+        "blkio_weight"        => FieldSpec.new("value_int", "strict", true, "HostConfig", "BlkioWeight"),
+        "capabilities"        => FieldSpec.new("set", "allow_more_present", false, "HostConfig", "CapAdd"),
+        "cap_drop"            => FieldSpec.new("set", "allow_more_present", false, "HostConfig", "CapDrop"),
+        "cgroupns_mode"       => FieldSpec.new("value", "strict", false, "HostConfig", "CgroupnsMode"),
+        "cgroup_parent"       => FieldSpec.new("value", "strict", false, "HostConfig", "CgroupParent"),
+        "command"             => FieldSpec.new("list", "strict", false, "Config", "Cmd"),
+        "cpu_period"          => FieldSpec.new("value_int", "strict", true, "HostConfig", "CpuPeriod"),
+        "cpu_quota"           => FieldSpec.new("value_int", "strict", true, "HostConfig", "CpuQuota"),
+        "cpus"                => FieldSpec.new("value_int", "strict", false, "HostConfig", "NanoCpus"),
+        "cpu_shares"          => FieldSpec.new("value_int", "strict", true, "HostConfig", "CpuShares"),
+        "cpuset_cpus"         => FieldSpec.new("value", "strict", true, "HostConfig", "CpusetCpus"),
+        "cpuset_mems"         => FieldSpec.new("value", "strict", true, "HostConfig", "CpusetMems"),
         "detach"              => FieldSpec.new("value_bool", "strict", false),
-        "devices"             => FieldSpec.new("set(dict)", "allow_more_present", false),
-        "device_read_bps"     => FieldSpec.new("set(dict)", "allow_more_present", false),
-        "device_write_bps"    => FieldSpec.new("set(dict)", "allow_more_present", false),
-        "device_read_iops"    => FieldSpec.new("set(dict)", "allow_more_present", false),
-        "device_write_iops"   => FieldSpec.new("set(dict)", "allow_more_present", false),
-        "device_requests"     => FieldSpec.new("set(dict)", "allow_more_present", false),
-        "device_cgroup_rules" => FieldSpec.new("list", "strict", false),
-        "dns_servers"         => FieldSpec.new("list", "strict", false),
-        "dns_opts"            => FieldSpec.new("set", "allow_more_present", false),
-        "dns_search_domains"  => FieldSpec.new("list", "strict", false),
-        "domainname"          => FieldSpec.new("value", "strict", false),
-        "entrypoint"          => FieldSpec.new("list", "strict", false),
-        "env"                 => FieldSpec.new("set", "allow_more_present", false),
-        "etc_hosts"           => FieldSpec.new("set", "allow_more_present", false),
+        "devices"             => FieldSpec.new("set(dict)", "allow_more_present", false, "HostConfig", "Devices"),
+        "device_read_bps"     => FieldSpec.new("set(dict)", "allow_more_present", false, "HostConfig", "BlkioDeviceReadBps"),
+        "device_write_bps"    => FieldSpec.new("set(dict)", "allow_more_present", false, "HostConfig", "BlkioDeviceWriteBps"),
+        "device_read_iops"    => FieldSpec.new("set(dict)", "allow_more_present", false, "HostConfig", "BlkioDeviceReadIOps"),
+        "device_write_iops"   => FieldSpec.new("set(dict)", "allow_more_present", false, "HostConfig", "BlkioDeviceWriteIOps"),
+        "device_requests"     => FieldSpec.new("set(dict)", "allow_more_present", false, "HostConfig", "DeviceRequests"),
+        "device_cgroup_rules" => FieldSpec.new("list", "strict", false, "HostConfig", "DeviceCgroupRules"),
+        "dns_servers"         => FieldSpec.new("list", "strict", false, "HostConfig", "Dns"),
+        "dns_opts"            => FieldSpec.new("set", "allow_more_present", false, "HostConfig", "DnsOptions"),
+        "dns_search_domains"  => FieldSpec.new("list", "strict", false, "HostConfig", "DnsSearch"),
+        "domainname"          => FieldSpec.new("value", "strict", false, "Config", "Domainname"),
+        "entrypoint"          => FieldSpec.new("list", "strict", false, "Config", "Entrypoint"),
+        "env"                 => FieldSpec.new("set", "allow_more_present", false, "Config", "Env"),
+        "etc_hosts"           => FieldSpec.new("set", "allow_more_present", false, "HostConfig", "ExtraHosts"),
         "exposed_ports"       => FieldSpec.new("set", "allow_more_present", false),
-        "groups"              => FieldSpec.new("set", "allow_more_present", false),
+        "groups"              => FieldSpec.new("set", "allow_more_present", false, "HostConfig", "GroupAdd"),
         "healthcheck"         => FieldSpec.new("dict", "allow_more_present", false),
-        "hostname"            => FieldSpec.new("value", "strict", false),
-        "image"               => FieldSpec.new("value", "strict", false),
-        "init"                => FieldSpec.new("value_bool", "strict", false),
+        "hostname"            => FieldSpec.new("value", "strict", false, "Config", "Hostname"),
+        "image"               => FieldSpec.new("value", "strict", false, "Config", "Image"),
+        "init"                => FieldSpec.new("value_bool", "strict", false, "HostConfig", "Init"),
         "interactive"         => FieldSpec.new("value_bool", "strict", false),
-        "ipc_mode"            => FieldSpec.new("value", "strict", false),
-        "kernel_memory"       => FieldSpec.new("value_int", "strict", true),
-        "labels"              => FieldSpec.new("dict", "allow_more_present", false),
-        "links"               => FieldSpec.new("set", "allow_more_present", false),
+        "ipc_mode"            => FieldSpec.new("value", "strict", false, "HostConfig", "IpcMode"),
+        "kernel_memory"       => FieldSpec.new("value_int", "strict", true, "HostConfig", "KernelMemory"),
+        "labels"              => FieldSpec.new("dict", "allow_more_present", false, "Config", "Labels"),
+        "links"               => FieldSpec.new("set", "allow_more_present", false, "HostConfig", "Links"),
         "log_driver"          => FieldSpec.new("value", "strict", false),
         "log_options"         => FieldSpec.new("dict", "allow_more_present", false),
-        "mac_address"         => FieldSpec.new("value", "strict", false),
-        "memory"              => FieldSpec.new("value_int", "strict", true),
-        "memory_reservation"  => FieldSpec.new("value_int", "strict", true),
-        "memory_swap"         => FieldSpec.new("value_int", "strict", true),
-        "memory_swappiness"   => FieldSpec.new("value_int", "strict", false),
+        "mac_address"         => FieldSpec.new("value", "strict", false, "Config", "MacAddress"),
+        "memory"              => FieldSpec.new("value_int", "strict", true, "HostConfig", "Memory"),
+        "memory_reservation"  => FieldSpec.new("value_int", "strict", true, "HostConfig", "MemoryReservation"),
+        "memory_swap"         => FieldSpec.new("value_int", "strict", true, "HostConfig", "MemorySwap"),
+        "memory_swappiness"   => FieldSpec.new("value_int", "strict", false, "HostConfig", "MemorySwappiness"),
         "mounts"              => FieldSpec.new("set(dict)", "allow_more_present", false),
-        "network_mode"        => FieldSpec.new("value", "strict", false),
+        "network_mode"        => FieldSpec.new("value", "strict", false, "HostConfig", "NetworkMode"),
         "networks"            => FieldSpec.new("set(dict)", "allow_more_present", false),
-        "oom_killer"          => FieldSpec.new("value_bool", "strict", false),
-        "oom_score_adj"       => FieldSpec.new("value_int", "strict", false),
-        "pid_mode"            => FieldSpec.new("value", "strict", false),
-        "pids_limit"          => FieldSpec.new("value_int", "strict", false),
+        "oom_killer"          => FieldSpec.new("value_bool", "strict", false, "HostConfig", "OomKillDisable"),
+        "oom_score_adj"       => FieldSpec.new("value_int", "strict", false, "HostConfig", "OomScoreAdj"),
+        "pid_mode"            => FieldSpec.new("value", "strict", false, "HostConfig", "PidMode"),
+        "pids_limit"          => FieldSpec.new("value_int", "strict", false, "HostConfig", "PidsLimit"),
         "platform"            => FieldSpec.new("value", "strict", false),
-        "privileged"          => FieldSpec.new("value_bool", "strict", false),
-        "publish_all_ports"   => FieldSpec.new("value_bool", "strict", false),
+        "privileged"          => FieldSpec.new("value_bool", "strict", false, "HostConfig", "Privileged"),
+        "publish_all_ports"   => FieldSpec.new("value_bool", "strict", false, "HostConfig", "PublishAllPorts"),
         "published_ports"     => FieldSpec.new("dict", "allow_more_present", false),
-        "read_only"           => FieldSpec.new("value_bool", "strict", false),
+        "read_only"           => FieldSpec.new("value_bool", "strict", false, "HostConfig", "ReadonlyRootfs"),
         "restart_policy"      => FieldSpec.new("value", "strict", true),
         "restart_retries"     => FieldSpec.new("value_int", "strict", true),
-        "runtime"             => FieldSpec.new("value", "strict", false),
-        "security_opts"       => FieldSpec.new("set", "allow_more_present", false),
-        "shm_size"            => FieldSpec.new("value_int", "strict", false),
-        "stop_signal"         => FieldSpec.new("value", "strict", false),
-        "stop_timeout"        => FieldSpec.new("value_int", "ignore", false),
-        "storage_opts"        => FieldSpec.new("dict", "allow_more_present", false),
-        "sysctls"             => FieldSpec.new("dict", "allow_more_present", false),
-        "tmpfs"               => FieldSpec.new("dict", "allow_more_present", false),
-        "tty"                 => FieldSpec.new("value_bool", "strict", false),
-        "ulimits"             => FieldSpec.new("set(dict)", "allow_more_present", false),
-        "user"                => FieldSpec.new("value", "strict", false),
-        "userns_mode"         => FieldSpec.new("value", "strict", false),
-        "uts"                 => FieldSpec.new("value", "strict", false),
-        "volume_driver"       => FieldSpec.new("value", "strict", false),
+        "runtime"             => FieldSpec.new("value", "strict", false, "HostConfig", "Runtime"),
+        "security_opts"       => FieldSpec.new("set", "allow_more_present", false, "HostConfig", "SecurityOpt"),
+        "shm_size"            => FieldSpec.new("value_int", "strict", false, "HostConfig", "ShmSize"),
+        "stop_signal"         => FieldSpec.new("value", "strict", false, "Config", "StopSignal"),
+        "stop_timeout"        => FieldSpec.new("value_int", "ignore", false, "Config", "StopTimeout"),
+        "storage_opts"        => FieldSpec.new("dict", "allow_more_present", false, "HostConfig", "StorageOpt"),
+        "sysctls"             => FieldSpec.new("dict", "allow_more_present", false, "HostConfig", "Sysctls"),
+        "tmpfs"               => FieldSpec.new("dict", "allow_more_present", false, "HostConfig", "Tmpfs"),
+        "tty"                 => FieldSpec.new("value_bool", "strict", false, "Config", "Tty"),
+        "ulimits"             => FieldSpec.new("set(dict)", "allow_more_present", false, "HostConfig", "Ulimits"),
+        "user"                => FieldSpec.new("value", "strict", false, "Config", "User"),
+        "userns_mode"         => FieldSpec.new("value", "strict", false, "HostConfig", "UsernsMode"),
+        "uts"                 => FieldSpec.new("value", "strict", false, "HostConfig", "UTSMode"),
+        "volume_driver"       => FieldSpec.new("value", "strict", false, "HostConfig", "VolumeDriver"),
         "volumes"             => FieldSpec.new("set", "allow_more_present", false),
         "volume_binds"        => FieldSpec.new("set", "allow_more_present", false),
-        "volumes_from"        => FieldSpec.new("set", "allow_more_present", false),
-        "working_dir"         => FieldSpec.new("value", "strict", false),
+        "volumes_from"        => FieldSpec.new("set", "allow_more_present", false, "HostConfig", "VolumesFrom"),
+        "working_dir"         => FieldSpec.new("value", "strict", false, "Config", "WorkingDir"),
+      }
+
+      # Fields whose create/inspect mapping is not a single Config/HostConfig
+      # key: values nested in a sub-object or derived from inspect data
+      # (detach, interactive, healthcheck, log_driver, log_options,
+      # restart_policy, restart_retries, platform), or values computed and
+      # compared by dedicated helpers (exposed_ports, published_ports,
+      # mounts, volumes, volume_binds, networks).
+      SPECIAL_FIELDS = Set{
+        "detach", "exposed_ports", "healthcheck", "interactive", "log_driver",
+        "log_options", "mounts", "networks", "platform", "published_ports",
+        "restart_policy", "restart_retries", "volume_binds", "volumes",
       }
 
       # Aliases that resolve onto a canonical comparison key.

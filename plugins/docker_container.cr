@@ -1362,83 +1362,33 @@ module Krikri
       config = container_raw["Config"]?.try(&.as_h?) || {} of String => JSON::Any
       hc = container_raw["HostConfig"]?.try(&.as_h?) || {} of String => JSON::Any
       result = {} of String => JSON::Any
-      get = ->(section : Hash(String, JSON::Any), key : String) { section[key]? }
-      {
-        "auto_remove"         => get.call(hc, "AutoRemove"),
-        "blkio_weight"        => get.call(hc, "BlkioWeight"),
-        "capabilities"        => get.call(hc, "CapAdd"),
-        "cap_drop"            => get.call(hc, "CapDrop"),
-        "cgroupns_mode"       => get.call(hc, "CgroupnsMode"),
-        "cgroup_parent"       => get.call(hc, "CgroupParent"),
-        "command"             => get.call(config, "Cmd"),
-        "cpu_period"          => get.call(hc, "CpuPeriod"),
-        "cpu_quota"           => get.call(hc, "CpuQuota"),
-        "cpus"                => get.call(hc, "NanoCpus"),
-        "cpu_shares"          => get.call(hc, "CpuShares"),
-        "cpuset_cpus"         => get.call(hc, "CpusetCpus"),
-        "cpuset_mems"         => get.call(hc, "CpusetMems"),
-        "devices"             => get.call(hc, "Devices"),
-        "device_read_bps"     => get.call(hc, "BlkioDeviceReadBps"),
-        "device_write_bps"    => get.call(hc, "BlkioDeviceWriteBps"),
-        "device_read_iops"    => get.call(hc, "BlkioDeviceReadIOps"),
-        "device_write_iops"   => get.call(hc, "BlkioDeviceWriteIOps"),
-        "device_requests"     => get.call(hc, "DeviceRequests"),
-        "device_cgroup_rules" => get.call(hc, "DeviceCgroupRules"),
-        "dns_servers"         => get.call(hc, "Dns"),
-        "dns_opts"            => get.call(hc, "DnsOptions"),
-        "dns_search_domains"  => get.call(hc, "DnsSearch"),
-        "domainname"          => get.call(config, "Domainname"),
-        "entrypoint"          => get.call(config, "Entrypoint"),
-        "env"                 => get.call(config, "Env"),
-        "etc_hosts"           => get.call(hc, "ExtraHosts"),
-        "groups"              => get.call(hc, "GroupAdd"),
-        "healthcheck"         => JSON::Any.new(Opts.healthcheck_actual(get.call(config, "Healthcheck").try { |value_entry| JSON::Any.new(value_entry.raw) })),
-        "hostname"            => get.call(config, "Hostname"),
-        "image"               => get.call(config, "Image"),
-        "init"                => get.call(hc, "Init"),
-        "ipc_mode"            => get.call(hc, "IpcMode"),
-        "kernel_memory"       => get.call(hc, "KernelMemory"),
-        "labels"              => get.call(config, "Labels"),
-        "links"               => get.call(hc, "Links"),
-        "log_driver"          => (hc["LogConfig"]?.try(&.as_h?) || {} of String => JSON::Any)["Type"]?,
-        "log_options"         => (hc["LogConfig"]?.try(&.as_h?) || {} of String => JSON::Any)["Config"]?,
-        "mac_address"         => get.call(config, "MacAddress"),
-        "memory"              => get.call(hc, "Memory"),
-        "memory_reservation"  => get.call(hc, "MemoryReservation"),
-        "memory_swap"         => get.call(hc, "MemorySwap"),
-        "memory_swappiness"   => get.call(hc, "MemorySwappiness"),
-        "network_mode"        => get.call(hc, "NetworkMode"),
-        "oom_killer"          => get.call(hc, "OomKillDisable"),
-        "oom_score_adj"       => get.call(hc, "OomScoreAdj"),
-        "pid_mode"            => get.call(hc, "PidMode"),
-        "pids_limit"          => get.call(hc, "PidsLimit"),
-        "privileged"          => get.call(hc, "Privileged"),
-        "publish_all_ports"   => get.call(hc, "PublishAllPorts"),
-        "read_only"           => get.call(hc, "ReadonlyRootfs"),
-        "restart_policy"      => ((hc["RestartPolicy"]?.try(&.as_h?) || {} of String => JSON::Any)["Name"]?),
-        "restart_retries"     => ((hc["RestartPolicy"]?.try(&.as_h?) || {} of String => JSON::Any)["MaximumRetryCount"]?),
-        "runtime"             => get.call(hc, "Runtime"),
-        "security_opts"       => get.call(hc, "SecurityOpt"),
-        "shm_size"            => get.call(hc, "ShmSize"),
-        "stop_signal"         => get.call(config, "StopSignal"),
-        "stop_timeout"        => get.call(config, "StopTimeout"),
-        "storage_opts"        => get.call(hc, "StorageOpt"),
-        "sysctls"             => get.call(hc, "Sysctls"),
-        "tmpfs"               => get.call(hc, "Tmpfs"),
-        "tty"                 => get.call(config, "Tty"),
-        "ulimits"             => get.call(hc, "Ulimits"),
-        "user"                => get.call(config, "User"),
-        "userns_mode"         => get.call(hc, "UsernsMode"),
-        "uts"                 => get.call(hc, "UTSMode"),
-        "volume_driver"       => get.call(hc, "VolumeDriver"),
-        "volumes_from"        => get.call(hc, "VolumesFrom"),
-        "working_dir"         => get.call(config, "WorkingDir"),
-        "platform"            => actual_platform_json(image_json, container_raw),
-      }.each do |key, value|
-        result[key] = value if value.is_a?(JSON::Any)
+      Opts::FIELDS.each do |field, spec|
+        section_name = spec.section
+        key = spec.key
+        next unless section_name && key
+        section = section_name == "Config" ? config : hc
+        if value = section[key]?
+          result[field] = value
+        end
       end
 
-      # detach/interactive from Config attach flags.
+      # Values nested in a sub-object or derived from inspect flags.
+      log_config = hc["LogConfig"]?.try(&.as_h?) || {} of String => JSON::Any
+      restart_policy = hc["RestartPolicy"]?.try(&.as_h?) || {} of String => JSON::Any
+      result["healthcheck"] = JSON::Any.new(Opts.healthcheck_actual(config["Healthcheck"]?.try { |value_entry| JSON::Any.new(value_entry.raw) }))
+      if value = log_config["Type"]?
+        result["log_driver"] = value
+      end
+      if value = log_config["Config"]?
+        result["log_options"] = value
+      end
+      if value = restart_policy["Name"]?
+        result["restart_policy"] = value
+      end
+      if value = restart_policy["MaximumRetryCount"]?
+        result["restart_retries"] = value
+      end
+      result["platform"] = actual_platform_json(image_json, container_raw)
       result["interactive"] = JSON::Any.new(config["OpenStdin"]?.try(&.as_bool?) == true)
       result["detach"] = JSON::Any.new(!(config["AttachStderr"]?.try(&.as_bool?) == true && config["AttachStdout"]?.try(&.as_bool?) == true))
 
@@ -1766,7 +1716,7 @@ module Krikri
           p_val = sort_diff_value(expected, field)
           c_val = sort_diff_value(actual_json, field)
           diff = Difference.new(field, p_val, c_val)
-          if Opts::FIELDS[field]?.try(&.updatable)
+          if Opts::FIELDS[field]?.try(&.updatable?)
             updatable << diff
           else
             non_updatable << diff
@@ -2251,30 +2201,10 @@ module Krikri
         next unless value && !value.raw.nil?
 
         case field
-        when "command"
-          params["Cmd"] = value
-        when "entrypoint"
-          params["Entrypoint"] = value
-        when "env"
-          params["Env"] = value
-        when "labels"
-          params["Labels"] = value
-        when "hostname"
-          params["Hostname"] = value
-        when "domainname"
-          params["Domainname"] = value
-        when "user"
-          params["User"] = value
-        when "working_dir"
-          params["WorkingDir"] = value
         when "mac_address"
           params["MacAddress"] = JSON::Any.new(value.as_s.tr("-", ":"))
         when "healthcheck"
           params["Healthcheck"] = value
-        when "stop_signal"
-          params["StopSignal"] = value
-        when "stop_timeout"
-          params["StopTimeout"] = value
         when "restart_policy"
           retries = @expected_cache["restart_retries"]?
           set_host_config(params, hc, "RestartPolicy", JSON::Any.new({
@@ -2296,20 +2226,18 @@ module Krikri
           }))
         when "log_options"
           # folded into LogConfig
-        when "network_mode"
-          set_host_config(params, hc, "NetworkMode", value)
         when "platform"
           params["platform"] = JSON::Any.new(str_param("platform") || value.as_s? || "")
-        when "image"
-          params["Image"] = value
-        when "tty"
-          params["Tty"] = value
         else
-          config_key, host_key = create_keys(field)
-          if config_key && host_key.nil?
-            params[config_key] = value
-          elsif host_key
-            set_host_config(params, hc, host_key, value)
+          spec = Opts::FIELDS[field]?
+          section_name = spec.try(&.section)
+          key = spec.try(&.key)
+          if section_name && key
+            if section_name == "Config"
+              params[key] = value
+            else
+              set_host_config(params, hc, key, value)
+            end
           end
         end
       end
@@ -2319,68 +2247,11 @@ module Krikri
       {params, networks_map}
     end
 
-    # field -> {Config key, HostConfig key}
-    private def create_keys(field : String) : {String?, String?} # ameba:disable Metrics/CyclomaticComplexity
-      case field
-      when "tty"                 then {"Tty", nil}
-      when "auto_remove"         then {nil, "AutoRemove"}
-      when "blkio_weight"        then {nil, "BlkioWeight"}
-      when "capabilities"        then {nil, "CapAdd"}
-      when "cap_drop"            then {nil, "CapDrop"}
-      when "cgroupns_mode"       then {nil, "CgroupnsMode"}
-      when "cgroup_parent"       then {nil, "CgroupParent"}
-      when "cpu_period"          then {nil, "CpuPeriod"}
-      when "cpu_quota"           then {nil, "CpuQuota"}
-      when "cpu_shares"          then {nil, "CpuShares"}
-      when "cpuset_cpus"         then {nil, "CpusetCpus"}
-      when "cpuset_mems"         then {nil, "CpusetMems"}
-      when "cpus"                then {nil, "NanoCpus"}
-      when "device_cgroup_rules" then {nil, "DeviceCgroupRules"}
-      when "devices"             then {nil, "Devices"}
-      when "device_read_bps"     then {nil, "BlkioDeviceReadBps"}
-      when "device_write_bps"    then {nil, "BlkioDeviceWriteBps"}
-      when "device_read_iops"    then {nil, "BlkioDeviceReadIOps"}
-      when "device_write_iops"   then {nil, "BlkioDeviceWriteIOps"}
-      when "device_requests"     then {nil, "DeviceRequests"}
-      when "dns_servers"         then {nil, "Dns"}
-      when "dns_opts"            then {nil, "DnsOptions"}
-      when "dns_search_domains"  then {nil, "DnsSearch"}
-      when "etc_hosts"           then {nil, "ExtraHosts"}
-      when "groups"              then {nil, "GroupAdd"}
-      when "init"                then {nil, "Init"}
-      when "ipc_mode"            then {nil, "IpcMode"}
-      when "kernel_memory"       then {nil, "KernelMemory"}
-      when "links"               then {nil, "Links"}
-      when "memory"              then {nil, "Memory"}
-      when "memory_reservation"  then {nil, "MemoryReservation"}
-      when "memory_swap"         then {nil, "MemorySwap"}
-      when "memory_swappiness"   then {nil, "MemorySwappiness"}
-      when "oom_killer"          then {nil, "OomKillDisable"}
-      when "oom_score_adj"       then {nil, "OomScoreAdj"}
-      when "pid_mode"            then {nil, "PidMode"}
-      when "pids_limit"          then {nil, "PidsLimit"}
-      when "privileged"          then {nil, "Privileged"}
-      when "read_only"           then {nil, "ReadonlyRootfs"}
-      when "runtime"             then {nil, "Runtime"}
-      when "security_opts"       then {nil, "SecurityOpt"}
-      when "shm_size"            then {nil, "ShmSize"}
-      when "storage_opts"        then {nil, "StorageOpt"}
-      when "sysctls"             then {nil, "Sysctls"}
-      when "tmpfs"               then {nil, "Tmpfs"}
-      when "ulimits"             then {nil, "Ulimits"}
-      when "userns_mode"         then {nil, "UsernsMode"}
-      when "uts"                 then {nil, "UTSMode"}
-      when "volume_driver"       then {nil, "VolumeDriver"}
-      when "volumes_from"        then {nil, "VolumesFrom"}
-      else                            {nil, nil}
-      end
-    end
-
     private def update_parameters : Hash(String, JSON::Any) # ameba:disable Metrics/CyclomaticComplexity
       result = {} of String => JSON::Any
       Opts::OPTIONS_ORDER.each do |field|
         spec = Opts::FIELDS[field]?
-        next unless spec && spec.updatable
+        next unless spec && spec.updatable?
         next unless given_or_compat?(field)
         value = @expected_cache[field]?
         next unless value
@@ -2393,16 +2264,9 @@ module Krikri
           })
         when "restart_retries"
           next
-        when "blkio_weight"       then result["BlkioWeight"] = value
-        when "cpu_period"         then result["CpuPeriod"] = value
-        when "cpu_quota"          then result["CpuQuota"] = value
-        when "cpu_shares"         then result["CpuShares"] = value
-        when "cpuset_cpus"        then result["CpusetCpus"] = value
-        when "cpuset_mems"        then result["CpusetMems"] = value
-        when "kernel_memory"      then result["KernelMemory"] = value
-        when "memory"             then result["Memory"] = value
-        when "memory_reservation" then result["MemoryReservation"] = value
-        when "memory_swap"        then result["MemorySwap"] = value
+        else
+          key = spec.key
+          result[key] = value if key && spec.section == "HostConfig"
         end
       end
       result
