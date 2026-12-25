@@ -1655,7 +1655,7 @@ module Krikri
 
     # The fact-delegating half of resolve_entry, or nil for a spec that
     # isn't fact-delegated at all.
-    private def resolve_fact_delegate(action_name : String, module_name : String, entry : JSON::Any, params : Hash(String, String), vars_context : Hash(String, JSON::Any)) : {String, JSON::Any?, String}? # ameba:disable Metrics/CyclomaticComplexity
+    private def resolve_fact_delegate(action_name : String, module_name : String, entry : JSON::Any, params : Hash(String, String), vars_context : Hash(String, JSON::Any)) : {String, JSON::Any?, String}?
       fact_delegate = entry["fact_delegate"]?
       return nil unless fact_delegate
 
@@ -1664,38 +1664,49 @@ module Krikri
       end
 
       fact = fact_delegate["fact"].as_s
-      if fact == "ansible_pkg_mgr"
-        explicit = vars_context["ansible_pkg_mgr"]?.try(&.as_s?)
-        facts = vars_context["ansible_facts"]?.try(&.as_h?)
-        has_fact = (!explicit.nil? && !explicit.empty?) || (facts && facts.has_key?("pkg_mgr"))
-        unless has_fact
-          # The action runs setup on the TARGET to discover pkg_mgr; the
-          # only host whose manager this `delegating_fact` fallback can
-          # know is a local connection's controller. On a remote
-          # fact-less host guessing from the controller's /usr/bin/apt-get
-          # validated a Rocky dnf package task against apt's spec.
-          connection = vars_context["ansible_connection"]?.try(&.as_s?)
-          inventory_host = vars_context["inventory_hostname"]?.try(&.as_s?)
-          has_remote_context = vars_context.has_key?("ansible_host") ||
-                               (connection && connection != "local") ||
-                               (inventory_host && inventory_host != "localhost")
-          return {action_name, nil, module_name} if has_remote_context
-        end
-      end
+      return {action_name, nil, module_name} if pkg_mgr_remote_defer?(fact, vars_context)
+
       fact_value = delegating_fact(fact, vars_context)
       target = fact_delegate["map"].as_h[fact_value]?.try(&.as_s)
       if target && (target_entry = table[target]?)
         return {"ansible.legacy.#{target.split(".").last}", merge_consumed_keys(entry, target_entry), target}
       end
-      if fact == "ansible_service_mgr" && fact_value == "sysvinit" &&
-         vars_context["ansible_facts"]?.try(&.as_h?).try(&.has_key?("service_mgr"))
-        if target_entry = table["ansible.builtin.sysvinit"]?
-          return {"ansible.legacy.sysvinit", merge_consumed_keys(entry, target_entry), "ansible.builtin.sysvinit"}
-        end
+      if (fallback = sysvinit_fact_delegate(fact, fact_value, vars_context, entry))
+        return fallback
       end
       return {action_name, nil, module_name} unless fact == "ansible_service_mgr"
 
       {"ansible.legacy.#{module_name.split(".").last}", entry, module_name}
+    end
+
+    # The pkg_mgr remote guard of #resolve_fact_delegate: the action runs
+    # setup on the TARGET to discover pkg_mgr; the only host whose manager
+    # this `delegating_fact` fallback can know is a local connection's
+    # controller. On a remote fact-less host guessing from the
+    # controller's /usr/bin/apt-get validated a Rocky dnf package task
+    # against apt's spec.
+    private def pkg_mgr_remote_defer?(fact : String, vars_context : Hash(String, JSON::Any)) : Bool
+      return false unless fact == "ansible_pkg_mgr"
+      explicit = vars_context["ansible_pkg_mgr"]?.try(&.as_s?)
+      facts = vars_context["ansible_facts"]?.try(&.as_h?)
+      has_fact = (!explicit.nil? && !explicit.empty?) || (facts && facts.has_key?("pkg_mgr"))
+      return false if has_fact
+      connection = vars_context["ansible_connection"]?.try(&.as_s?)
+      inventory_host = vars_context["inventory_hostname"]?.try(&.as_s?)
+      return true if vars_context.has_key?("ansible_host")
+      return true if connection && connection != "local"
+      return true if inventory_host && inventory_host != "localhost"
+      false
+    end
+
+    # The sysvinit fallback of #resolve_fact_delegate: a service_mgr fact
+    # of sysvinit (with service_mgr present in ansible_facts) resolves to
+    # the sysvinit backend when its spec table entry exists.
+    private def sysvinit_fact_delegate(fact : String, fact_value : String, vars_context : Hash(String, JSON::Any), entry : JSON::Any) : {String, JSON::Any?, String}?
+      return nil unless fact == "ansible_service_mgr" && fact_value == "sysvinit" &&
+                        vars_context["ansible_facts"]?.try(&.as_h?).try(&.has_key?("service_mgr"))
+      return nil unless target_entry = table["ansible.builtin.sysvinit"]?
+      {"ansible.legacy.sysvinit", merge_consumed_keys(entry, target_entry), "ansible.builtin.sysvinit"}
     end
 
     # The explicit-`use:` half of #resolve_fact_delegate: use: names the
@@ -2789,16 +2800,25 @@ module Krikri
     # under a non-list (or JSON-list) option produces. Returns
     # {failure, members}: exactly one is set, or neither on the plain
     # scalar path.
-    private def native_choices_outcome(name : String, spec : JSON::Any, raw : String, allowed : Array(String), native : JSON::Any?, native_list : JSON::Any?, json : JSON::Any?, members : Array(JSON::Any) | Array(String) | Nil) : {String?, Array(JSON::Any) | Array(String) | Nil} # ameba:disable Metrics/CyclomaticComplexity
+    private def native_choices_outcome(name : String, spec : JSON::Any, raw : String, allowed : Array(String), native : JSON::Any?, native_list : JSON::Any?, json : JSON::Any?, members : Array(JSON::Any) | Array(String) | Nil) : {String?, Array(JSON::Any) | Array(String) | Nil}
       spec_type = spec["type"]?.try(&.as_s?)
-      if native_container = native
-        if (arr = native_container.as_a?) && spec_type == "list"
-          members = arr
-        elsif native_container.raw.is_a?(Hash) || native_container.raw.is_a?(Array)
-          val = python_repr(native_container.raw.is_a?(Hash) ? :dict : :list, native_container.to_json, strict_quoting: true)
-          return {"value of #{name} must be one of: #{allowed.join(", ")}, got: #{val}", members} unless allowed.includes?(val)
-        end
+      failure, members = native_container_choices_outcome(name, spec_type, native, allowed, members)
+      return {failure, members} if failure
+      native_list_choices_outcome(name, spec_type, raw, allowed, native_list, json, members)
+    end
+
+    private def native_container_choices_outcome(name : String, spec_type : String?, native : JSON::Any?, allowed : Array(String), members : Array(JSON::Any) | Array(String) | Nil) : {String?, Array(JSON::Any) | Array(String) | Nil}
+      return {nil, members} unless native_container = native
+      if (arr = native_container.as_a?) && spec_type == "list"
+        members = arr
+      elsif native_container.raw.is_a?(Hash) || native_container.raw.is_a?(Array)
+        val = python_repr(native_container.raw.is_a?(Hash) ? :dict : :list, native_container.to_json, strict_quoting: true)
+        return {"value of #{name} must be one of: #{allowed.join(", ")}, got: #{val}", members} unless allowed.includes?(val)
       end
+      {nil, members}
+    end
+
+    private def native_list_choices_outcome(name : String, spec_type : String?, raw : String, allowed : Array(String), native_list : JSON::Any?, json : JSON::Any?, members : Array(JSON::Any) | Array(String) | Nil) : {String?, Array(JSON::Any) | Array(String) | Nil}
       if native_list
         if spec_type == "list"
           members = native_list.as_a? || members
