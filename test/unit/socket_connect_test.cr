@@ -22,6 +22,30 @@ describe SocketConnect do
     end
   end
 
+  # Yields the port of a local listener whose accept queue is full: Linux
+  # drops every further SYN, so a connect to it stays in flight. A reserved
+  # address such as 192.0.2.1 does not promise that - some networks answer
+  # it with "No route to host".
+  private def with_unanswering_port(&)
+    server = TCPServer.new("127.0.0.1", 0, backlog: 0)
+    clients = [] of TCPSocket
+    begin
+      port = server.local_address.port
+      filled = false
+      10.times do
+        clients << TCPSocket.new("127.0.0.1", port, connect_timeout: 300.milliseconds)
+      rescue IO::TimeoutError
+        filled = true
+        break
+      end
+      assert filled, "the listener's accept queue never filled"
+      yield port
+    ensure
+      clients.each(&.close)
+      server.close
+    end
+  end
+
   describe ".open" do
     it "reports ECONNREFUSED for a refused connect, not the in-flight errno" do
       error = refused_connect_error
@@ -41,16 +65,16 @@ describe SocketConnect do
     end
 
     it "raises the timeout shape Crystal's own connect raises" do
-      # TEST-NET-1 (192.0.2.0/24) is reserved for documentation, so nothing
-      # answers and the connect is still in flight when the timeout expires.
-      error = begin
-        SocketConnect.open("192.0.2.1", 81, 100.milliseconds)
-        nil
-      rescue ex : IO::TimeoutError
-        ex
-      end
+      with_unanswering_port do |port|
+        error = begin
+          SocketConnect.open("127.0.0.1", port, 100.milliseconds)
+          nil
+        rescue ex : IO::TimeoutError
+          ex
+        end
 
-      (error || raise "unexpected nil").message.must_equal("Connect timed out")
+        (error || raise "unexpected nil").message.must_equal("Connect timed out")
+      end
     end
   end
 
