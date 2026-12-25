@@ -61,6 +61,26 @@ module Krikri
       end
     end
 
+    # One skipped handler iteration's shown item, its label, its
+    # index_var binding and the " => (item=<shown>) " suffix. The probe
+    # key is the handler's loop_var (current_item is gone - bind_loop_item
+    # binds the item under the custom loop_var only, issue #3353), and the
+    # label is the censored one when a no_log censors it, else the
+    # include-style display label. *censored_label* is false only at the
+    # unavailable-module skip, whose label never went through the censored
+    # probe; include_item_display_label censors a resolving no_log itself.
+    # The sites still keep their own dump choice (see #3499).
+    private def handler_skipped_item(handler : Task, vars_context : Hash(String, JSON::Any), host : Host, index : Int32? = nil, censored_label : Bool = true) : NamedTuple(item: JSON::Any?, shown: String?, index: Int32?, suffix: String)
+      item = vars_context[handler.loop_var || "item"]?
+      shown : String? = nil
+      if item
+        shown = (censored_label ? skipped_loop_item_censored_label(handler, vars_context) : nil) ||
+                include_item_display_label(handler, item, vars_context, host)
+      end
+      idx = index || handler.index_var.try { |name| vars_context[name]?.try(&.as_i?).try(&.to_i32) }
+      {item: item, shown: shown, index: idx, suffix: shown ? " => (item=#{shown}) " : ""}
+    end
+
     # Binds one loop iteration's item into *vars_context*: under the
     # custom loop_var when the handler sets one, else under "item" -
     # real binds it ONLY under the custom name (the regular-task loop
@@ -963,15 +983,13 @@ module Krikri
             # item result, so its label is lost before real renders it (see
             # #skipped_loop_item_censored_label) - ask for the label only
             # when nothing censors it.
-            shown = skipped_loop_item_censored_label(handler, vars_context) ||
-                    include_item_display_label(handler, item, vars_context, host)
-            suffix = " => (item=#{shown}) "
+            skipped = handler_skipped_item(handler, vars_context, host, idx)
             unless Krikri::Oneline.enabled?
               # Real dumps a handler's skipped item module-keyed just like a
               # task's, so an include handler's line carries the full cleaned
               # skip result instead of the debug-shaped {false_condition}
               # (issue #2894).
-              puts "skipping: [#{host.name}]#{suffix}#{skipped_line_suffix_for(handler, host, handler.when_condition, item, handler.index_var, idx, no_log: skipped_no_log?(handler, vars_context))}".colorize(:cyan)
+              puts "skipping: [#{host.name}]#{skipped[:suffix]}#{skipped_line_suffix_for(handler, host, handler.when_condition, skipped[:item], handler.index_var, skipped[:index], no_log: skipped_no_log?(handler, vars_context))}".colorize(:cyan)
             end
             next
           end
@@ -1177,15 +1195,14 @@ module Krikri
         end
         register_unavailable_module(handler, vars_context) if reached
         connection_host = host.name
-        item = vars_context[handler.loop_var || "item"]?
-        suffix = item ? " => (item=#{include_item_display_label(handler, item, vars_context, host)}) " : ""
-        unless Krikri::Oneline.enabled? && item
+        skipped = handler_skipped_item(handler, vars_context, host, censored_label: false)
+        unless Krikri::Oneline.enabled? && skipped[:item]
           dump = if resolve_task_no_log(handler, vars_context)
                    Krikri::ResultDisplay.no_log_censored_suffix(debug_module?(handler) ? nil : false)
                  else
-                   Krikri::ResultDisplay.skip_line_suffix(nil, item)
+                   Krikri::ResultDisplay.skip_line_suffix(nil, skipped[:item])
                  end
-          puts Krikri::Oneline.skip_line(connection_host, "#{suffix}#{dump}").colorize(:cyan)
+          puts Krikri::Oneline.skip_line(connection_host, "#{skipped[:suffix]}#{dump}").colorize(:cyan)
         end
         return JSON.parse({
           "changed" => false,
@@ -1211,23 +1228,17 @@ module Krikri
 
         unless when_result
           connection_host = host.name
-          item = vars_context[handler.loop_var || "item"]?
           # A raw-truthy no_log that resolves false still censors the item
           # result, so its label is lost before real renders it (see
           # #skipped_loop_item_censored_label).
-          shown = if item
-                    skipped_loop_item_censored_label(handler, vars_context) ||
-                      include_item_display_label(handler, item, vars_context, host)
-                  end
-          suffix = shown ? " => (item=#{shown}) " : ""
-          unless Krikri::Oneline.enabled? && item
+          skipped = handler_skipped_item(handler, vars_context, host)
+          unless Krikri::Oneline.enabled? && skipped[:item]
             # Module-keyed like a regular task's own skip line - a handler
             # include_tasks: reaches this site too (see #execute_handler_
             # plugin_once's own include dispatch below), and real prints its
             # full cleaned skip result at -v (issue #2894). The iteration
             # leaves its index_var binding in vars_context.
-            index = handler.index_var.try { |name| vars_context[name]?.try(&.as_i?).try(&.to_i32) }
-            puts Krikri::Oneline.skip_line(connection_host, "#{suffix}#{skipped_line_suffix_for(handler, host, handler.when_condition, item, handler.index_var, index, no_log: skipped_no_log?(handler, vars_context))}").colorize(:cyan)
+            puts Krikri::Oneline.skip_line(connection_host, "#{skipped[:suffix]}#{skipped_line_suffix_for(handler, host, handler.when_condition, skipped[:item], handler.index_var, skipped[:index], no_log: skipped_no_log?(handler, vars_context))}").colorize(:cyan)
           end
           return JSON.parse({
             "changed" => false,
@@ -1704,24 +1715,15 @@ module Krikri
     private def display_handler_module_skip(handler : Task, host : Host, vars_context : Hash(String, JSON::Any), result : JSON::Any) : Nil
       return unless result["skipped"]?.try(&.as_bool)
       return if Krikri.result_failed_flag(result)
-      item = vars_context[handler.loop_var || "item"]?
       # The oneline callback carries each item in its single aggregate
       # line instead of printing per-item lines (the non-looped shape
       # still prints).
-      return if Krikri::Oneline.enabled? && item
-      # Same label rules as this file's when:-false skip sites.
-      shown = if item
-                skipped_loop_item_censored_label(handler, vars_context) ||
-                  include_item_display_label(handler, item, vars_context, host)
-              end
-      suffix = shown ? " => (item=#{shown}) " : ""
+      skipped = handler_skipped_item(handler, vars_context, host)
+      return if Krikri::Oneline.enabled? && skipped[:item]
       # The per-item skip dump carries loop_control.index_var's pair too;
       # this path has no loop counter of its own, so read the binding the
       # iteration left in vars_context.
-      index = handler.index_var.try do |name|
-        vars_context[name]?.try(&.as_i?).try(&.to_i32)
-      end
-      puts Krikri::Oneline.skip_line(host.name, "#{suffix}#{Krikri::ResultDisplay.skip_result_suffix(result, item, handler.loop_var, handler.index_var, index, module_name: handler.module_name, no_log: resolve_task_no_log(handler, vars_context))}").colorize(:cyan)
+      puts Krikri::Oneline.skip_line(host.name, "#{skipped[:suffix]}#{Krikri::ResultDisplay.skip_result_suffix(result, skipped[:item], handler.loop_var, handler.index_var, skipped[:index], module_name: handler.module_name, no_log: resolve_task_no_log(handler, vars_context))}").colorize(:cyan)
     end
   end
 end
