@@ -1,0 +1,110 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [from_yaml inline task arg] ***********************************************
+ok: [localhost] => {
+    "msg": 999999999999999999999999
+}
+
+TASK [from_yaml_all inline task arg] *******************************************
+ok: [localhost] => {
+    "msg": 999999999999999999999999
+}
+
+TASK [from_json inline task arg] ***********************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.from_json' failed: the JSON object must be str, bytes or bytearray, not _AnsibleTaggedInt
+
+Task failed.
+Origin: <WORK>/playbook.yml:25:7
+
+23         msg: "{{ big | from_yaml_all }}"
+24
+25     - name: from_json inline task arg
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:26:7
+
+24
+25     - name: from_json inline task arg
+26       ansible.builtin.debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The filter plugin 'ansible.builtin.from_json' failed: the JSON object must be str, bytes or bytearray, not _AnsibleTaggedInt
+Origin: <WORK>/playbook.yml:27:14
+
+25     - name: from_json inline task arg
+26       ansible.builtin.debug:
+27         msg: "{{ big | from_json }}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.from_json' failed: the JSON object must be str, bytes or bytearray, not _AnsibleTaggedInt"}
+...ignoring
+
+TASK [from_yaml and from_yaml_all in a .j2 template] ***************************
+changed: [localhost]
+
+TASK [show the .j2 rendered from_yaml/from_yaml_all output] ********************
+ok: [localhost] => {
+    "msg": "from_yaml=999999999999999999999999\nfrom_yaml_all=999999999999999999999999"
+}
+
+TASK [from_json in a .j2 template] *********************************************
+[ERROR]: Task failed: The filter plugin 'ansible.builtin.from_json' failed: the JSON object must be str, bytes or bytearray, not _AnsibleTaggedInt
+
+Task failed.
+Origin: <WORK>/playbook.yml:39:7
+
+37         msg: "{{ lookup('file', playbook_dir ~ '/bigint.txt') }}"
+38
+39     - name: from_json in a .j2 template
+         ^ column 7
+
+<<< caused by >>>
+
+The filter plugin 'ansible.builtin.from_json' failed: the JSON object must be str, bytes or bytearray, not _AnsibleTaggedInt
+Origin: <WORK>/templates/bigint_json.j2
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: The filter plugin 'ansible.builtin.from_json' failed: the JSON object must be str, bytes or bytearray, not _AnsibleTaggedInt"}
+...ignoring
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=6    changed=1    unreachable=0    failed=0    skipped=0    rescued=0    ignored=2   
+
+[WARNING]: Deprecation warnings can be disabled by setting `deprecation_warnings=False` in ansible.cfg.
+[DEPRECATION WARNING]: The from_yaml filter ignored non-string input of type 'int'. This feature will be removed from ansible-core version 2.23.
+Origin: <WORK>/playbook.yml:14:10
+
+12   gather_facts: false
+13   vars:
+14     big: 999999999999999999999999
+            ^ column 10
+
+[DEPRECATION WARNING]: The from_yaml_all filter ignored non-string input of type 'int'. This feature will be removed from ansible-core version 2.23.
+Origin: <WORK>/playbook.yml:14:10
+
+12   gather_facts: false
+13   vars:
+14     big: 999999999999999999999999
+            ^ column 10
+
+[DEPRECATION WARNING]: The from_yaml filter ignored non-string input of type 'int'. This feature will be removed from ansible-core version 2.23.
+Origin: <WORK>/playbook.yml:15:19
+
+13   vars:
+14     big: 999999999999999999999999
+15     big_template: 999999999999999999999999
+                     ^ column 19
+
+[DEPRECATION WARNING]: The from_yaml_all filter ignored non-string input of type 'int'. This feature will be removed from ansible-core version 2.23.
+Origin: <WORK>/playbook.yml:15:19
+
+13   vars:
+14     big: 999999999999999999999999
+15     big_template: 999999999999999999999999
+                     ^ column 19
+

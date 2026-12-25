@@ -265,6 +265,18 @@ describe Krikri::KrikriJinjaFilters do
     render("{{ value | from_yaml_all | tojson }}", {"value" => JSON::Any.new(nil)}).must_equal("[]")
   end
 
+  it "treats a marked bigint as a non-string in from_yaml/from_yaml_all/from_json" do
+    bigint = JSON::Any.new(Krikri.bigint_sentinel("999999999999999999999999"))
+    render("{{ value | from_yaml }}", {"value" => bigint}).must_equal("999999999999999999999999")
+    # Must stay a scalar, not the one-element document list a YAML stream
+    # parse of the sentinel text would produce.
+    render("{{ value | from_yaml_all }}", {"value" => bigint}).must_equal("999999999999999999999999")
+    ex = assert_raises(KrikriJinja::TemplateError) { render("{{ value | from_json }}", {"value" => bigint}) }
+    ex.raw_message.must_equal(
+      "The filter plugin 'ansible.builtin.from_json' failed: " \
+      "the JSON object must be str, bytes or bytearray, not _AnsibleTaggedInt")
+  end
+
   it "resolves register-result tests against the host context scope" do
     vars = Hash(String, JSON::Any).new
     vars["copy"] = JSON.parse(%({"failed": true, "changed": false, "msg": "boom"}))

@@ -1096,6 +1096,33 @@ describe Krikri::VariableSubstitutor::FilterEngine do
     result.as_h["b"].as_a.map(&.as_i).must_equal([2, 3])
   end
 
+  it "from_json rejects non-string input with json.loads' TypeError wording" do
+    # The marked bigint is a YAML-sourced wide int, which real reports as
+    # its datatag class; the other shapes use the shared operand type-name
+    # spelling (live-verified vs 2.21.6).
+    [
+      {JSON::Any.new(Krikri.bigint_sentinel("999999999999999999999999")), "_AnsibleTaggedInt"},
+      {JSON::Any.new(false), "bool"},
+      {null_value, "NoneType"},
+      {JSON::Any.new(7_i64), "int"},
+      {JSON::Any.new(1.5), "_AnsibleTaggedFloat"},
+      {JSON.parse("[1]"), "_AnsibleLazyTemplateList"},
+      {JSON.parse("{\"a\": 1}"), "_AnsibleLazyTemplateDict"},
+    ].each do |value, type_name|
+      assert_raises_message(Krikri::VariableSubstitutor::FilterEngine::FilterFailureError,
+        "The filter plugin 'ansible.builtin.from_json' failed: " \
+        "the JSON object must be str, bytes or bytearray, not #{type_name}") do
+        engine.apply(value, "from_json")
+      end
+    end
+  end
+
+  it "from_yaml/from_yaml_all return a marked bigint unchanged" do
+    bigint = JSON::Any.new(Krikri.bigint_sentinel("999999999999999999999999"))
+    engine.apply(bigint, "from_yaml").must_equal(bigint)
+    engine.apply(bigint, "from_yaml_all").must_equal(bigint)
+  end
+
   it "from_yaml parses a YAML string into a real structure" do
     result = engine.apply(s("a: 1\nb:\n  - 2\n  - 3\n"), "from_yaml")
     result.as_h["a"].as_i.must_equal(1)

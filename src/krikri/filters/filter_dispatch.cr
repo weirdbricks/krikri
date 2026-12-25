@@ -1223,7 +1223,20 @@ module Krikri
           # string value into a real structure (the mirror of to_json
           # above) - commonly used on a registered command/uri result's
           # own stdout/content ("{{ result.stdout | from_json }}").
-          FilterCore.from_json(as_string(value))
+          #
+          # json.loads raises TypeError on a non-string and ansible wraps
+          # it as this filter's failure, so `7 | from_json` fails rather
+          # than parsing "7"; a marked bigint can only have come from a
+          # YAML-sourced wide int, which real reports as the tagged class.
+          raw = value.raw
+          if raw.is_a?(String)
+            if Krikri.bigint_digits(raw)
+              raise "the JSON object must be str, bytes or bytearray, not _AnsibleTaggedInt"
+            end
+          else
+            raise "the JSON object must be str, bytes or bytearray, not #{lazy_python_type_name(value)}"
+          end
+          FilterCore.from_json(value.as_s)
         when "from_yaml"
           # from_yaml() - Ansible's own filter, parses a YAML
           # string into a real structure. Converts via YAML.parse ->
@@ -1232,7 +1245,9 @@ module Krikri
           # A non-string value is returned untouched, with ansible-core
           # 2.21's deprecation for the input (see
           # VarSubstitutor#emit_non_string_filter_deprecation).
-          unless value.raw.is_a?(String) || value.raw.nil?
+          # A marked bigint rides as a string but is a Python int, so it
+          # deprecates and passes through like any other non-string.
+          unless (raw = value.raw.as?(String)) && !Krikri.bigint_digits(raw) || value.raw.nil?
             VarSubstitutor.emit_non_string_filter_deprecation("from_yaml", value)
           end
           FilterCore.from_yaml(value)
