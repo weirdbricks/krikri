@@ -1393,9 +1393,7 @@ module Krikri
     # referenced identifiers, or nil.
     private def direct_reference_expression(source : String) : String?
       stripped = source.strip
-      return nil unless stripped.includes?("{{")
-      return nil unless stripped.starts_with?("{{") && stripped.ends_with?("}}")
-      return nil unless stripped.scan("{{").size == 1
+      return nil unless VariableSubstitutor::Rerender.whole_span_top_level?(stripped)
       return nil if stripped.includes?("{%") || stripped.includes?("{#")
       inner = VarSubstitutor.whole_span_expression(stripped)
       return nil if inner.empty? || inner.includes?("{{") || inner.includes?("}}")
@@ -10976,7 +10974,7 @@ module Krikri
     private def attach_assert_that_cause_origin(task : Task, result : JSON::Any) : JSON::Any
       index = result["_ansible_that_index"]?.try(&.as_i64?) || return result
       msg = result["msg"]?.try(&.as_s?) || return result
-      inner = msg.starts_with?("Task failed: ") ? msg["Task failed: ".size..] : msg
+      inner = strip_task_failed_prefix(msg)
       raw = ResultDisplay.assert_that_raw_text(task, index.to_i) || return result
       missing = ConditionalUndefinedCause.missing_name(inner, raw) || return result
       origin = conditional_undefined_cause_origin(task, missing, raw) || return result
@@ -11363,70 +11361,6 @@ module Krikri
       split_conditional_clause_label(inner)[1]
     end
 
-    # conditional_evaluation_failure?'s wording-class prefix list
-    # (issue #3295): extracted verbatim - the OR order and every
-    # inline comment stay with the prefix it explains. `inner` is the
-    # already label-stripped message.
-    private def conditional_failure_prefix?(inner : String) : Bool
-      inner.starts_with?("Error while evaluating conditional:") || inner.starts_with?("Conditional result (") ||
-        inner.starts_with?("Syntax error in expression:") ||
-        # The delimiter class composes its message with the PERIOD form
-        # ("Syntax error in expression. Template delimiters are not
-        # supported in expressions: ..." - create_template_error's own
-        # sentence, joined to the parser's cause), not the colon form
-        # the filter/test-name class uses.
-        inner.starts_with?("Syntax error in expression.") ||
-        # A filter/test plugin's RUNTIME failure inside a conditional is
-        # real 2.19's same display class, not a bare fatal line (issue
-        # #247, lotusnoir.apps_consul_exporter: `when: (params | length
-        # > 0)` with a first_found no-match None): the two-level [ERROR]
-        # chain block and the "Task failed: "-prefixed {"msg": ...}
-        # fatal JSON, exactly like the wording classes above.
-        inner.starts_with?("The filter plugin ") || inner.starts_with?("The test plugin ") ||
-        # A runtime expression failure inside the conditional (an int-vs-str
-        # ordering comparison, a list method's own error) is the same
-        # conditional-failure display class in real 2.19.11 - the two-level
-        # [ERROR] chain with the "caused by" Origin at the when: token and
-        # the "Task failed: "-prefixed fatal msg (issue #799,
-        # ontic.redis's `when: '...stdout | int < redis_tcp_backlog'` where
-        # the backlog default is a quoted string). Left unrecognized, the
-        # failure fell through to the generic module-failure chain instead:
-        # a bogus "Module failed: " middle segment and no caused-by block.
-        inner.starts_with?("Error rendering expression:") ||
-        # The `{{ }}`-wrapped when: form's compile-time filter/test-name
-        # failure surfaces with the rendered-template wording (see the
-        # raise site in evaluate_when_clause, issue #335) - real 2.19.11
-        # treats it as the same conditional-failure display class as the
-        # unbraced form's "Syntax error in expression:" (live-verified vs
-        # 2.19.11, issue #827, mats116.php5-fpm's braced
-        # `when: "{{ php_version | version_compare(...) }}"`). Left
-        # unrecognized, the failure fell through to the generic
-        # module-failure chain: a bogus "Module failed:"/"Action failed:"
-        # middle segment and no caused-by block.
-        TemplateSyntaxErrorText.prefixed?(inner) ||
-        # An operand TypeError that killed a variable's own value is a failed
-        # TEMPLATE render in real: the same two-level chain as the classes
-        # above, with the caused-by Origin at that value's declaration
-        # (live-verified vs 2.21.6, issue #1822). The clause's own
-        # unbraced-expression failure keeps its separate "Error rendering
-        # expression:" class above.
-        inner.starts_with?("Error rendering template:") ||
-        # An empty (or whitespace-only) clause is its own broken-conditional
-        # wording class, and real decorates it exactly like the non-boolean
-        # one: the two-level [ERROR] chain plus the ALLOW_BROKEN_CONDITIONALS
-        # hint (live-verified vs 2.21.6, issue #2171).
-        inner.starts_with?(ConditionalEvaluator::EMPTY_CONDITIONAL_MESSAGE) ||
-        # A conditional refused for its TYPE (an int, a sequence, a mapping
-        # where real requires a string) is decorated exactly like the
-        # empty-clause one: the two-level chain and the hint, with the
-        # detail as the third record (live-verified vs 2.21.6, issue #2900).
-        inner.starts_with?(ConditionalEvaluator::NON_STRING_CONDITIONAL_MESSAGE) ||
-        # An `!unsafe`-tagged clause's trust refusal has the same short
-        # clause-label chain, ending in the trust error at the clause
-        # token with its own help paragraph (issue #2949).
-        inner.starts_with?(ConditionalEvaluator::UNTRUSTED_EXPRESSION_MESSAGE)
-    end
-
     # Real prints the ALLOW_BROKEN_CONDITIONALS hint after a conditional
     # failure's block for every wording class EXCEPT the compile/runtime
     # ones that end the block at the Origin (live-verified vs 2.19.11).
@@ -11591,7 +11525,7 @@ module Krikri
     # for it there too.
     private def emit_when_error_chain(task : Task, msg : String, host : Host? = nil, clause_key : String = "when", clause_raw : String? = nil, loop_item : JSON::Any? = nil, loop_index : Int32? = nil, cause_text : String? = nil) : Nil
       msg = decorate_conditional_value_origin(task, msg, host, clause_key: clause_key, clause_raw: clause_raw, loop_item: loop_item, loop_index: loop_index)
-      inner = msg.starts_with?("Task failed: ") ? msg["Task failed: ".size..] : msg
+      inner = strip_task_failed_prefix(msg)
       # 2.21's clause label ("A 'when' expression failed: " / "An 'until'
       # expression failed: ") prefixes every stanza of the block, but the
       # wording-class pattern matches below key on the bare detail - so
@@ -11784,7 +11718,7 @@ module Krikri
       # No clause label: real's label comes from the task executor's
       # wrapper, which a meta: task's condition never passes through - and
       # "Task failed: " is that wrapper's own result prefix.
-      inner = msg.starts_with?("Task failed: ") ? msg["Task failed: ".size..] : msg
+      inner = strip_task_failed_prefix(msg)
       inner = split_conditional_clause_label(inner)[1]
 
       source_context = nil
