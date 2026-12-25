@@ -1329,12 +1329,8 @@ module Krikri
       # delegate_to: and everything downstream of loop resolution keeps
       # the full task-arg context.
       loop_vars_context = loop_source_vars_context(task, host, vars_context)
-      loop_shared_sub = nil.as(VarSubstitutor?)
       if task.delegate_to || task.loop_fileglob || task.loop_file
         shared_sub = VarSubstitutor.new(vars: vars_context, host_name: host.name)
-        if task.loop_fileglob || task.loop_file
-          loop_shared_sub = VarSubstitutor.new(vars: loop_vars_context, host_name: host.name)
-        end
       end
 
       # A looped task's delegate_to: may reference the loop variable
@@ -1376,83 +1372,77 @@ module Krikri
       # as "{{ some_var }}" instead of a literal list/dict - also only
       # resolvable once the variable context exists.
       #
-      # resolve_loop_items_or_raise: a genuinely undefined/wrong-type loop
-      # source now fails the task (round174 matrix) instead of silently
-      # running once with an unbound `item` - see that method's own
-      # comment for the shared when:-gate + strict-undefined-rescue shape
-      # every one of the five loop-resolution call sites uses.
-      begin
-        loop_items = resolve_loop_items_or_raise(task, host, loop_vars_context) do
-          task.loop_items || resolve_loop_dict_terms(task) ||
-            resolve_first_found(task, host, loop_vars_context) ||
-            resolve_fileglob(task, host, loop_vars_context, shared: loop_shared_sub) ||
-            resolve_with_file(task, host, loop_vars_context, shared: loop_shared_sub) ||
-            resolve_loop_template(task, loop_vars_context) ||
-            resolve_loop_nested(task, loop_vars_context, host.name) ||
-            resolve_loop_together(task, loop_vars_context, host.name) ||
-            resolve_loop_flattened(task, loop_vars_context, host.name) ||
-            resolve_loop_subelements(task, loop_vars_context) ||
-            resolve_loop_filetree(task, host, loop_vars_context, shared: loop_shared_sub) ||
-            resolve_loop_lookup(task, loop_vars_context)
+      # prepare_loop_items is the shared loop-source + strict item-render
+      # funnel the handler path also calls (issue #3497): a genuinely
+      # undefined/wrong-type loop source now fails the task (round174
+      # matrix) instead of silently running once with an unbound `item`.
+      prepared = prepare_loop_items(task, host, loop_vars_context)
+      if ex = prepared.error
+        if ex.is_a?(LoopTypeError) || ex.is_a?(LoopLookupError)
+          # A loop source that IS defined but resolves to a non-list (or a
+          # lookup term of the wrong type): real fails the task AT KEYWORD
+          # FINALIZATION with its own [ERROR] block and a BARE registered
+          # msg - no "Task failed: " prefix, no "Module failed." middle,
+          # and no when: ever shields it (live-verified vs 2.19.11: a
+          # defined-null `loop:` fails even behind `when: false`, round
+          # 5410000). The typed block was emitted by prepare_loop_items;
+          # ride the normal single-task failure pipeline.
+          # exec_host rides along so the fatal line keeps the delegated
+          # label (a loop-source failure still prints [host -> delegate],
+          # CallbackBase.host_label reads the task keyword); the literal
+          # "undefined" a loop-variable delegate_to: leniently renders to
+          # before any item exists is dropped - real never templated
+          # delegate_to there either.
+          finish_single_task(task, host, loop_source_error_result(ex, task), vars_context: vars_context, exec_host: exec_host.name == "undefined" ? nil : exec_host)
+          return
         end
-      rescue ex : LoopTypeError | LoopLookupError
-        # A loop source that IS defined but resolves to a non-list (or a
-        # lookup term of the wrong type): real fails the task AT KEYWORD
-        # FINALIZATION with its own [ERROR] block and a BARE registered
-        # msg - no "Task failed: " prefix, no "Module failed." middle,
-        # and no when: ever shields it (live-verified vs 2.19.11: a
-        # defined-null `loop:` fails even behind `when: false`, round
-        # 5410000). Emit the typed block here (result_display's own
-        # generic chain is suppressed via the result's marker) and ride
-        # the normal single-task failure pipeline (stats/halt/register).
-        emit_loop_source_error_block(task, ex)
-        # exec_host rides along so the fatal line keeps the delegated
-        # label (a loop-source failure still prints [host -> delegate],
-        # CallbackBase.host_label reads the task keyword); the literal
-        # "undefined" a loop-variable delegate_to: leniently renders to
-        # before any item exists is dropped - real never templated
-        # delegate_to there either.
-        finish_single_task(task, host, loop_source_error_result(ex, task), vars_context: vars_context, exec_host: exec_host.name == "undefined" ? nil : exec_host)
-        return
-      rescue ex : WhenEvaluationError
-        # Real templates delegate_to: BEFORE any loop item exists, so when
-        # the loop source itself cannot be evaluated the failure real
-        # reports is the delegate_to: template's own (e.g. `'item' is
-        # undefined`), not the loop-source error - issue #513,
-        # githubixx.kubernetes_ca, live-verified vs 2.19. Re-resolve
-        # strictly with `item` unbound; only a delegate template that
-        # actually fails diverts to the delegate-failure shape, everything
-        # else (delegate resolves fine, or an empty-delegate failure)
-        # keeps the loop-error behaviour below.
-        if task.delegate_to
-          begin
-            resolve_delegate_host(task, host, vars_context, shared: shared_sub, strict: true)
-          rescue err : WhenEvaluationError
-            unless err.is_a?(EmptyDelegateError)
-              finish_delegate_template_failure(task, host, err, vars_context)
-              return
+        unless prepared.loop_error_chain_emitted
+          # Real templates delegate_to: BEFORE any loop item exists, so when
+          # the loop source itself cannot be evaluated the failure real
+          # reports is the delegate_to: template's own (e.g. `'item' is
+          # undefined`), not the loop-source error - issue #513,
+          # githubixx.kubernetes_ca, live-verified vs 2.19. Re-resolve
+          # strictly with `item` unbound; only a delegate template that
+          # actually fails diverts to the delegate-failure shape, everything
+          # else (delegate resolves fine, or an empty-delegate failure)
+          # keeps the loop-error behaviour below.
+          if task.delegate_to
+            begin
+              resolve_delegate_host(task, host, vars_context, shared: shared_sub, strict: true)
+            rescue err : WhenEvaluationError
+              unless err.is_a?(EmptyDelegateError)
+                finish_delegate_template_failure(task, host, err, vars_context)
+                return
+              end
             end
           end
+          # Same shape execute_task_once's own WhenEvaluationError rescue
+          # uses for a when: failure - a real `failed: true` result flowing
+          # through finish_single_task (register/notify/display/stats/halt,
+          # ignore_errors: and all), recapping failed=1 (never reached the
+          # loop, so never skipped=1 either) - matching Ansible's own
+          # degrade-to-one-clean-failed-task behavior.
+          ex = loop_render_failure_error(task, host, ex)
         end
-        # Same shape execute_task_once's own WhenEvaluationError rescue
-        # uses for a when: failure - a real `failed: true` result flowing
-        # through finish_single_task (register/notify/display/stats/halt,
-        # ignore_errors: and all), recapping failed=1 (never reached the
-        # loop, so never skipped=1 either) - matching Ansible's own
-        # degrade-to-one-clean-failed-task behavior. Ansible 2.19.11 also
-        # prefixes the loop-source error with "Task failed: " and prints
-        # the fatal JSON with changed=false (live-verified: `loop: "{{
-        # no_such_list }}"` on an undefined var → fatal {"changed": false,
-        # "msg": "Task failed: 'no_such_list' is undefined"}).
-        prefixed = ex.message.to_s.starts_with?("Task failed: ") ? ex.message.to_s : "Task failed: #{ex.message}"
-        emit_loop_error_chain(task, prefixed, host, ex.cause_origin, ex.failing_item_index)
-        finish_single_task(task, host, loop_error_result(WhenEvaluationError.new(prefixed), task), vars_context: vars_context, exec_host: exec_host.name == "undefined" ? nil : exec_host)
+        finish_single_task(task, host, loop_error_result(ex, task), vars_context: vars_context, exec_host: exec_host.name == "undefined" ? nil : exec_host)
         return
       end
 
-      if loop_items
+      if prepared.item_render_skipped
+        # Strict item templating failed but the task's own when: evaluates
+        # False without `item` bound - Ansible evaluates the when:
+        # before ever templating the loop list, so this is a plain skip
+        # (live-verified: `when: false` + an undefined loop item prints
+        # "skipping:" and counts skipped=1, never an error).
+        @results[host.name]["skipped"] += 1
+        puts Krikri::Oneline.skip_line(host.name).colorize(:cyan)
+        register_skip_result(task, host)
+        return
+      end
+
+      if loop_items = prepared.items
         begin
-          execute_looped_task(task, host, vars_context, loop_items, exec_host)
+          execute_looped_task(task, host, vars_context, loop_items, exec_host, prepared.tagged_item_paths)
         rescue ex : LoopLookupError
           # A lookup/filter/test PLUGIN failing inside a loop ITEM's own
           # template is real's _invoke_lookup failure, not a "Task failed:"
@@ -1467,18 +1457,13 @@ module Krikri
           finish_single_task(task, host, loop_source_error_result(ex, task), vars_context: vars_context, exec_host: exec_host.name == "undefined" ? nil : exec_host)
           return
         rescue ex : WhenEvaluationError
-          # Strict loop-ITEM templating failure (deep_render_item) - same
-          # degrade-to-one-clean-failed-task shape as the loop-SOURCE
-          # resolution failure rescue above: Ansible templates the
-          # loop list with module-arg strictness before any iteration runs
-          # (igor_nikiforov.etcd's `{{ etcd_config['data-dir'] }}` on a
-          # dict missing that key), so this is one failed task, recapped
-          # failed=1, with register/notify/halt/ignore_errors applied.
-          # Same "Task failed: " prefix + chain treatment as the loop-
-          # source rescue above.
-          prefixed = ex.message.to_s.starts_with?("Task failed: ") ? ex.message.to_s : "Task failed: #{ex.message}"
-          emit_loop_error_chain(task, prefixed, host, ex.cause_origin, ex.failing_item_index)
-          finish_single_task(task, host, loop_error_result(WhenEvaluationError.new(prefixed), task), vars_context: vars_context, exec_host: exec_host.name == "undefined" ? nil : exec_host)
+          # A WhenEvaluationError escaping loop execution (e.g. a per-item
+          # delegate_to: template failure) keeps the same degrade-to-one-
+          # clean-failed-task shape as the loop-SOURCE resolution failure
+          # above: one failed task, recapped failed=1, with register/
+          # notify/halt/ignore_errors applied.
+          err = loop_render_failure_error(task, host, ex)
+          finish_single_task(task, host, loop_error_result(err, task), vars_context: vars_context, exec_host: exec_host.name == "undefined" ? nil : exec_host)
           return
         end
         return

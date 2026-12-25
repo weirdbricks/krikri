@@ -535,68 +535,42 @@ module Krikri
       # lands in *when_error* and flows through the normal handler
       # failure pipeline below (halt/display) rather than returning
       # early, which would skip it (issue #12 for with_first_found
-      # exhaustion as a handler failure).
-      loop_items = nil
-      when_error = nil
+      # exhaustion as a handler failure). prepare_loop_items is the same
+      # loop-source + strict item-render funnel the regular-task path
+      # uses (issue #3497), so handlers resolve every loop keyword source
+      # (including with_fileglob/with_file/lookup) and emit the same
+      # error shapes. The result pipelines still differ: handler results
+      # flow through HandlerRunner's halt/display, not finish_single_task.
+      prepared = prepare_loop_items(handler, host, loop_source_vars_context(handler, host, vars_context), emit_when_error: false)
+      loop_items = prepared.items
       # Items are rendered before binding, like the regular-task loop
       # path, so a static templated list binds (and displays) the
       # rendered value, never the raw `{{ }}` source (issue #2276).
-      item_render_skipped = false
-      # Whether *when_error* came out of the loop-ITEM render rather than the
-      # source/delegate resolution: that failure prints real's loop-error
-      # [ERROR] chain (emit_loop_error_chain + loop_error_result), the same
-      # shape a regular task's looped render failure has.
-      item_render_failed = false
-      begin
-        # Loop-source resolution sees the alias-free snapshot (Ansible's own scoping - see #synthesize_legacy_ssh_aliases).
-        loop_vars_context = loop_source_vars_context(handler, host, vars_context)
-        loop_items = resolve_loop_items_or_raise(handler, host, loop_vars_context) do
-          handler.loop_items ||
-            resolve_first_found(handler, host, loop_vars_context) ||
-            resolve_loop_template(handler, loop_vars_context) ||
-            resolve_loop_nested(handler, loop_vars_context, host.name) ||
-            resolve_loop_together(handler, loop_vars_context, host.name) ||
-            resolve_loop_flattened(handler, loop_vars_context, host.name) ||
-            resolve_loop_subelements(handler, loop_vars_context) ||
-            resolve_loop_filetree(handler, host, loop_vars_context)
-        end
-        if items = loop_items
-          begin
-            loop_items = with_loop_source_site(handler) do
-              render_loop_items_strict_or_raise(handler, items, loop_vars_context, host,
-                [] of Array(Array(String)), VarSubstitutor.take_loop_source_fact_tether, emit_when_error: false)
-            end
-            item_render_skipped = loop_items.nil?
-          rescue ex : WhenEvaluationError
-            # A loop item that cannot be rendered fails the handler before any
-            # iteration runs, with the same prefixed msg + caused-by chain a
-            # regular task's looped render failure prints (execute_looped_
-            # task's own WhenEvaluationError rescue).
-            prefixed = ex.message.to_s.starts_with?("Task failed: ") ? ex.message.to_s : "Task failed: #{ex.message}"
-            emit_loop_error_chain(handler, prefixed, host, ex.cause_origin, ex.failing_item_index)
-            when_error = WhenEvaluationError.new(prefixed)
-            item_render_failed = true
-          rescue ex : LoopLookupError
-            emit_loop_source_error_block(handler, ex)
-            when_error = ex
-          end
-        end
-      rescue ex : LoopTypeError | LoopLookupError
-        # A loop source that IS defined but resolves to a non-list (or a
-        # lookup term of the wrong type): real fails the handler at task
-        # finalization with its own [ERROR] block and a BARE registered
-        # msg, before any when: can shield it (round 5410000, live-
-        # verified vs 2.19.11 for the task shape; when_error_result's
-        # LoopTypeError/LoopLookupError branch keys the corresponding
-        # result shape for the handler's own failure pipeline below).
-        emit_loop_source_error_block(handler, ex)
-        when_error = ex
-      rescue ex : WhenEvaluationError
-        when_error = ex
-      end
+      item_render_skipped = prepared.item_render_skipped
+      when_error = prepared.error
+      loop_error_chain_emitted = prepared.loop_error_chain_emitted
 
       result = if ex = when_error
-                 item_render_failed ? loop_error_result(ex, handler) : when_error_result(ex, handler, host, pre_keyword_failure: true)
+                 if ex.is_a?(LoopTypeError) || ex.is_a?(LoopLookupError)
+                   # A loop source that IS defined but resolves to a
+                   # non-list (or a lookup term of the wrong type): real
+                   # fails the handler at task finalization with its own
+                   # [ERROR] block and a BARE registered msg, before any
+                   # when: can shield it (round 5410000, live-verified
+                   # vs 2.19.11 for the task shape; when_error_result's
+                   # LoopTypeError/LoopLookupError branch keys the
+                   # corresponding result shape for the handler's own
+                   # failure pipeline below).
+                   when_error_result(ex, handler, host, pre_keyword_failure: true)
+                 else
+                   # A strict loop-source/item render failure prints
+                   # real's loop-error [ERROR] chain and the prefixed
+                   # result, the same shape a regular task's failure has
+                   # (prepare_loop_items already emitted the chain for an
+                   # item render; a source failure emits it here).
+                   err = loop_error_chain_emitted ? ex : loop_render_failure_error(handler, host, ex)
+                   loop_error_result(err, handler)
+                 end
                elsif item_render_skipped
                  # Strict item rendering failed while the handler's own
                  # when: evaluates False without `item` bound: real checks
@@ -697,12 +671,8 @@ module Krikri
       base_vars_context : Hash(String, JSON::Any),
       loop_items : Array(JSON::Any),
     ) : JSON::Any
-      if handler.loop_items_needs_flatten?
-        # Items arrive already rendered by the loop-item pass in
-        # #execute_handler_internal (the same order execute_looped_task uses),
-        # so only with_items:'s one-level flattening is left here.
-        loop_items = flatten_with_items_one_level(loop_items)
-      end
+      # *loop_items* arrive already strictly rendered and with_items:-
+      # flattened from prepare_loop_items in #execute_handler_internal.
       loop_var = handler.loop_var
       index_var = handler.index_var
       any_changed = false
@@ -953,18 +923,8 @@ module Krikri
       base_vars_context : Hash(String, JSON::Any),
       loop_items : Array(JSON::Any),
     ) : JSON::Any
-      if handler.loop_items_needs_flatten?
-        # Item rendering is loop-source-grade templating - the alias-free
-        # snapshot (see #synthesize_legacy_ssh_aliases), not the full
-        # per-iteration context below.
-        unsafe_items = loop_items_derive_from_unsafe_data?(handler, host.name)
-        # Unsafe-derived items are already rendered data - their render
-        # pass would be a second render, so it is skipped.
-        loop_items = flatten_with_items_one_level(
-          unsafe_items ? loop_items : loop_items.map { |item| deep_render_item(item, loop_source_vars_context(handler, host, base_vars_context), host.name, strict: false) }
-        )
-        mark_unsafe_loop_items(loop_items) if unsafe_items
-      end
+      # *loop_items* arrive already strictly rendered and with_items:-
+      # flattened from prepare_loop_items in #execute_handler_internal.
       if loop_items.empty?
         puts Krikri::Oneline.skip_line(host.name).colorize(:cyan)
         return JSON.parse({

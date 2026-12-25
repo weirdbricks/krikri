@@ -1198,9 +1198,7 @@ module Krikri
       begin
         # Loop-source resolution sees the alias-free snapshot (Ansible's own scoping - see #synthesize_legacy_ssh_aliases).
         loop_vars_context = loop_source_vars_context(task, host, vars_context)
-        loop_items = resolve_loop_items_or_raise(task, host, loop_vars_context) do
-          task.loop_items || resolve_loop_template(task, loop_vars_context) || resolve_loop_nested(task, loop_vars_context, host.name) || resolve_loop_together(task, loop_vars_context, host.name) || resolve_fileglob(task, host, loop_vars_context) || resolve_loop_lookup(task, loop_vars_context)
-        end
+        loop_items = resolve_task_loop_items(task, host, loop_vars_context)
       rescue ex : LoopTypeError | LoopLookupError
         # A loop source that IS defined but resolves to a non-list (or a
         # lookup term of the wrong type): real fails the include_vars:
@@ -3186,19 +3184,7 @@ module Krikri
       begin
         # Loop-source resolution sees the alias-free snapshot (Ansible's own scoping - see #synthesize_legacy_ssh_aliases).
         loop_vars_context = loop_source_vars_context(task, host, base_vars_context)
-        loop_items = resolve_loop_items_or_raise(task, host, loop_vars_context) do
-          task.loop_items || resolve_loop_dict_terms(task) ||
-            resolve_first_found(task, host, loop_vars_context) ||
-            resolve_fileglob(task, host, loop_vars_context) ||
-            resolve_with_file(task, host, loop_vars_context) ||
-            resolve_loop_template(task, loop_vars_context) ||
-            resolve_loop_nested(task, loop_vars_context, host.name) ||
-            resolve_loop_together(task, loop_vars_context, host.name) ||
-            resolve_loop_flattened(task, loop_vars_context, host.name) ||
-            resolve_loop_subelements(task, loop_vars_context) ||
-            resolve_loop_filetree(task, host, loop_vars_context) ||
-            resolve_loop_lookup(task, loop_vars_context)
-        end
+        loop_items = resolve_task_loop_items(task, host, loop_vars_context)
       rescue ex : LoopTypeError | LoopLookupError
         # A loop source that IS defined but resolves to a non-list (or a
         # with_<lookup>: refusal) keeps swallow_when_error's own
@@ -3255,9 +3241,7 @@ module Krikri
         # raises the loop error it deferred in _get_loop_items once the
         # conditional did not skip.
         rendered_items = begin
-          with_loop_source_site(task) do
-            render_loop_items_strict_or_raise(task, loop_items, loop_vars_context, host, tagged_item_paths)
-          end
+          render_task_loop_items(task, host, loop_vars_context, loop_items, tagged_item_paths, take_tether: false)
         rescue ex : WhenEvaluationError
           prefixed = ex.message.to_s.starts_with?("Task failed: ") ? ex.message.to_s : "Task failed: #{ex.message}"
           emit_loop_error_chain(task, prefixed, host, ex.cause_origin, ex.failing_item_index)
@@ -4422,19 +4406,7 @@ module Krikri
       begin
         # Loop-source resolution sees the alias-free snapshot (Ansible's own scoping - see #synthesize_legacy_ssh_aliases).
         loop_vars_context = loop_source_vars_context(task, host, base_vars_context)
-        loop_items = resolve_loop_items_or_raise(task, host, loop_vars_context) do
-          task.loop_items || resolve_loop_dict_terms(task) ||
-            resolve_first_found(task, host, loop_vars_context) ||
-            resolve_fileglob(task, host, loop_vars_context) ||
-            resolve_with_file(task, host, loop_vars_context) ||
-            resolve_loop_template(task, loop_vars_context) ||
-            resolve_loop_nested(task, loop_vars_context, host.name) ||
-            resolve_loop_together(task, loop_vars_context, host.name) ||
-            resolve_loop_flattened(task, loop_vars_context, host.name) ||
-            resolve_loop_subelements(task, loop_vars_context) ||
-            resolve_loop_filetree(task, host, loop_vars_context) ||
-            resolve_loop_lookup(task, loop_vars_context)
-        end
+        loop_items = resolve_task_loop_items(task, host, loop_vars_context)
       rescue ex : WhenEvaluationError
         swallow_when_error(task, host, ex)
         return
