@@ -14,13 +14,13 @@ require "../../src/krikri/krikri_jinja_filters"
 # classes this file pins, both verified shape-for-shape against
 # ansible-core 2.19 (output-diffed, /tmp battery playbooks):
 #
-# 1. The vendored crinja fork's iteration default for a BARE dict
+# 1. The krikri-jinja fork's iteration default for a BARE dict
 #    (fixed in fork release crystal-play-0.9.25: keys-only, Python
 #    semantics, everywhere - `list`, `join`, `first`/`last`, `min`/
 #    `max`, `unique`, `map`, `select`, `reverse`, `urlencode`).
 # 2. `combine(recursive=True)` / `list_merge=` silently ignoring both
 #    kwargs (fixed in both evaluators: FilterEngine#combine_hash and
-#    jinja_filters.cr's Crinja-side combine).
+#    jinja_filters.cr's Jinja-engine side combine).
 module LazyDictSpecHelpers
   def self.prep(v : Hash(String, JSON::Any), name : String, raw : String)
     v[name] = Krikri::VariableSubstitutor::JinjaRenderer.rerender_nested_templates(
@@ -187,7 +187,7 @@ describe "combine recursive=True deep-merges and list_merge= governs list collis
     result["o"]["a"].as_h.size.must_equal(2)
   end
 
-  it "the Crinja-side combine filter deep-merges the same way" do
+  it "the Jinja-engine side combine filter deep-merges the same way" do
     v = Hash(String, JSON::Any).new
     v["d1"] = JSON.parse(%({"o": {"a": 1}, "l": [1]}))
     v["d2"] = JSON.parse(%({"o": {"b": 2}, "l": [2]}))

@@ -52,7 +52,7 @@ describe "unknown filter names hard-fail at the point of the call" do
     sub.substitute(%({{ pkg | default('x') }})).must_equal("nginx")
   end
 
-  it "Crinja's own lenient render maps an unknown filter to the same hard failure instead of returning the raw template text" do
+  it "the engine's own lenient render maps an unknown filter to the same hard failure instead of returning the raw template text" do
     renderer = Krikri::VariableSubstitutor::JinjaRenderer.new(vars)
     assert_raises_message(Krikri::VariableSubstitutor::FilterEngine::UnknownFilterError,
       "No filter named 'totally_bogus_filter_xyz'.") do
@@ -60,7 +60,7 @@ describe "unknown filter names hard-fail at the point of the call" do
     end
   end
 
-  it "Crinja's lenient render still returns the original text for other failures (lenient undefined is deliberate)" do
+  it "the engine's lenient render still returns the original text for other failures (lenient undefined is deliberate)" do
     renderer = Krikri::VariableSubstitutor::JinjaRenderer.new(vars)
     renderer.render(%({% if never_set_var == 'x' %}yes{% else %}no{% endif %})).must_equal("no")
   end

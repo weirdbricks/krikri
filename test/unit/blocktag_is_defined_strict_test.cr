@@ -7,7 +7,7 @@ require "../../src/krikri/variable_substitutor"
 # defined %}...{% endif %}"` - with the variable deliberately commented
 # out of the role's defaults (genuinely undefined). The strict
 # `{% %}` block-tag pre-render scan (scan_block_tag_refs) raised
-# "'proxy_settings_http_proxy' is undefined" before Crinja ever
+# "'proxy_settings_http_proxy' is undefined" before the Jinja engine ever
 # rendered, where Ansible's Jinja2 takes the false branch and the
 # whole block renders empty/skipped. The `{{ }}`-span scanner already
 # honored the `is defined`-family tolerance via

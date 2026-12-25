@@ -9,7 +9,7 @@ require "./plugin_failure"
 # mirrored against ansible-core 2.19.4 + ansible.utils + netaddr
 # 1.3.0 live (every query probed against ansible-playbook on this
 # host - see the specs in test/unit/ipaddr_test.cr). Operates on
-# JSON::Any so both the hand-rolled FilterEngine and the Crinja
+# JSON::Any so both the hand-rolled FilterEngine and the Jinja engine
 # registration in jinja_filters.cr can share one implementation.
 #
 # Only FQCN spellings resolve, ipwrap included: bare `ipwrap`/`ipaddr` are

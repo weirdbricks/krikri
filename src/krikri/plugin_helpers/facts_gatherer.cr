@@ -3294,7 +3294,7 @@ module Krikri
       # stats as INTEGERS, not strings - roles do real arithmetic on them
       # (`{{ (mnt.size_total / 1024 / 1024 / 1024) | round(1) }}`,
       # mullholland.motd's motd.j2, round 300197), which failed with
-      # Crinja's "Both operators need to be numeric" while the values
+      # the engine's "Both operators need to be numeric" while the values
       # were strings. The dict's own String fields (mount/device/fstype/
       # options/uuid) stay strings.
       {
@@ -3362,7 +3362,7 @@ module Krikri
       # prometheus.prometheus's own `_common_dependencies` var does
       # `ansible_facts['python_version'] is version('3', '<')` to pick
       # python-apt vs python3-apt - with this fact missing entirely, the
-      # version test compared against Crinja's `Undefined` sentinel and
+      # version test compared against the engine's `Undefined` sentinel and
       # silently evaluated true, always picking the wrong (nonexistent on
       # modern Ubuntu) `python-apt` package name.
       facts["ansible_python_version"] = "#{parsed["major"]}.#{parsed["minor"]}.#{parsed["micro"]}"

@@ -1,8 +1,8 @@
 require "../minitest_helper"
 
 # Runs the compiled binary against a real playbook (real template
-# rendering), since this bug is in the vendored Crinja fork's
-# Value#compare (lib/crinja/src/runtime/value.cr), reached only through
+# rendering), since this bug is in the krikri-jinja engine's
+# Value#compare (lib/jinja/src/runtime/value.cr), reached only through
 # a real {% for %} + sort filter template render.
 private PROJECT_ROOT = File.expand_path("../..", __DIR__)
 private BINARY       = File.join(PROJECT_ROOT, "bin", "krikri-playbook")
@@ -12,10 +12,10 @@ describe "sorting a dict's .items() (a list of 2-tuples) in a template" do
   it "sorts lexicographically by key instead of raising 'cannot compare'" do
     # Real bug found benchmarking Oefenweb.bash's own .bash_aliases.j2:
     # `{% for key, value in bash_aliases.items() | sort %}`. Value#compare
-    # had cases for Array/Bool/Number/String but none for Crinja::Tuple -
+    # had cases for Array/Bool/Number/String but none for the Jinja engine::Tuple -
     # a tuple-vs-tuple comparison (needed to sort a list of 2-tuples)
     # fell through to the generic "cannot compare X with Y" error even
-    # though Crinja::Tuple already implements element-wise `<=>` via its
+    # though the Jinja engine::Tuple already implements element-wise `<=>` via its
     # own `delegate :<=>, to: @data` - Value#compare just never routed a
     # Tuple pair into it.
     src = File.tempname("tuple-sort-src", ".j2")

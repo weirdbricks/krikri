@@ -736,7 +736,7 @@ elif find src -name '*.cr' -newer "$MAIN_BINARY" -print -quit | grep -q .; then
     # krikri-playbook.cr's own mtime doesn't change when only its src/ deps do
     NEEDS_BUILD=true
 elif [ -d lib ] && find lib -name '*.cr' -newer "$MAIN_BINARY" -print -quit | grep -q .; then
-    # A `shards update` (e.g. pulling in a Crinja fork fix) touches
+    # A `shards update` (e.g. pulling in a the Jinja engine fork fix) touches
     # lib/'s own mtimes but never krikri-playbook.cr's - without this
     # check the whole rebuild silently no-ops, compiling nothing, and
     # every subsequent "verify the fix" step re-tests the SAME stale

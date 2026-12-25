@@ -2,7 +2,7 @@ require "../minitest_helper"
 
 # Runs the compiled binary against a real playbook (real .j2 template
 # rendering via JinjaRenderer/TemplateActionPlugin), since this bug is
-# specifically about the vendored Crinja fork's evaluator, not the
+# specifically about the krikri-jinja engine's evaluator, not the
 # hand-rolled plain {{ }} evaluator.
 private PROJECT_ROOT = File.expand_path("../..", __DIR__)
 private BINARY       = File.join(PROJECT_ROOT, "bin", "krikri-playbook")
@@ -11,17 +11,17 @@ private INVENTORY    = File.join(PROJECT_ROOT, "test", "fixtures", "inventory-ex
 describe "a Jinja2 default() fallback that chains through an undefined value" do
   it "doesn't crash the whole template render when the fallback branch is never actually needed" do
     # Real bug found benchmarking robertdebock.haproxy (round 41,
-    # krikri-playbook 0.9.386 / crinja crystal-play-0.9.8). Its own
+    # krikri-playbook 0.9.386 / jinja crystal-play-0.9.8). Its own
     # haproxy.cfg.j2 template has `server.address | default(hostvars
     # [server.name]['ansible_facts']['default_ipv4']['address'])` -
     # server.address is defined, so the hostvars(...) fallback chain
     # (walking through 'web1', a backend-server label, not a real
-    # inventory host) is never supposed to matter. Crinja's evaluator
+    # inventory host) is never supposed to matter. the engine's evaluator
     # used to raise as soon as ANY link in a MemberExpression/
     # IndexExpression chain hit an undefined base - even inside a
     # default() fallback that never got used - crashing the entire
     # template render instead of just quietly discarding the unused
-    # fallback value, unlike ansible-playbook. See crinja's
+    # fallback value, unlike ansible-playbook. See the engine's
     # PATCHES.md 0.9.8 entry for the fix (chained access on an
     # undefined base now self-propagates as Undefined instead of
     # raising, matching Ansible's own Marker class).

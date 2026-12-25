@@ -25,11 +25,11 @@
 /inventory.ini
 /test/tmp/
 
-# crinja differential-harness generated output (scripts/crinja_corpus/README.md)
-scripts/crinja_corpus/corpus.jsonl
-scripts/crinja_corpus/oracle_python.jsonl
-scripts/crinja_corpus/oracle_crinja.jsonl
-scripts/crinja_corpus/divergence_report.md
+# jinja differential-harness generated output (scripts/jinja_corpus/README.md)
+scripts/jinja_corpus/corpus.jsonl
+scripts/jinja_corpus/oracle_python.jsonl
+scripts/jinja_corpus/oracle_jinja.jsonl
+scripts/jinja_corpus/divergence_report.md
 
 # Local scratch notes from ad-hoc perf-review passes - not part of repo
 # history, findings that matter get folded into README.md/commit messages

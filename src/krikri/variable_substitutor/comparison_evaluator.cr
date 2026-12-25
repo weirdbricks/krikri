@@ -261,7 +261,7 @@ module Krikri
           # from a real number ("7" off `expiry_warndays.stdout | trim`
           # re-parses as Int64 7, where real Jinja keeps a string-
           # producing filter's result a str) - recover the real type from
-          # the structured (Crinja) path when it can resolve the same
+          # the structured (the Jinja engine) path when it can resolve the same
           # chain and says String, keeping the re-typed value otherwise.
           if parsed.raw.is_a?(Int64) || parsed.raw.is_a?(Float64)
             structured = begin

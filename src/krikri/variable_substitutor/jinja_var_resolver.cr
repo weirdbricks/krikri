@@ -10,7 +10,7 @@ module Krikri
     # the thousands of entries on a real hardening role while an expression
     # reads a handful, so converting eagerly would dominate evaluation.
     #
-    # Precedence matches the Crinja context this replaces: the `vars` magic
+    # Precedence matches the Jinja engine context this replaces: the `vars` magic
     # dict wins over a real variable named "vars"; a real variable wins over
     # the `omit` sentinel; anything else is left to the engine's globals and
     # then its undefined value.

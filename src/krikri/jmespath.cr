@@ -79,9 +79,9 @@ module Krikri
     # common source; a literal in the expression is still plain. This
     # is the single shared wrapper both dispatch paths go through - the
     # hand-rolled FilterEngine calls it directly on its own JSON::Any
-    # values (zero conversion), and the native `Crinja.filter(:json_query)`
+    # values (zero conversion), and the native `KrikriJinja.filter(:json_query)`
     # registration (src/krikri/krikri_jinja_filters.cr) calls it after bridging
-    # its Crinja::Value target in, so the wrapped error text has exactly
+    # its KrikriJinja::AnyValue target in, so the wrapped error text has exactly
     # one source.
     def self.evaluate_json_query(expression : String, data : JSON::Any) : JSON::Any
       if expression.empty?

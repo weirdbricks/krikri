@@ -93,7 +93,7 @@ describe "loop: source must resolve to a list" do
     # resolves the ternary to the actual list and iterates it fine;
     # resolve_template_value's own re-render step used to go through
     # ExpressionEvaluator#evaluate + JSON.parse, which only ever sees
-    # Crinja's Python-repr display text for a container result (single-
+    # the engine's Python-repr display text for a container result (single-
     # quoted, not valid JSON) - JSON.parse always failed, and the whole
     # repr STRING got wrapped as the "resolved" value instead of a real
     # array, so this failed with "The `loop` value must resolve to a

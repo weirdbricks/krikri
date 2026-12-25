@@ -140,7 +140,7 @@ describe "undefined value reaching a filter is strict" do
     output.must_include("skipped=1")
   end
 
-  # The Crinja side (real `.j2` files) had the identical bug
+  # The Jinja engine side (real `.j2` files) had the identical bug
   # independently, per this repo's own AGENTS.md warning: its dict2items
   # returned an empty list for an undefined input, so the template task
   # rendered "[]" and reported changed instead of failing.

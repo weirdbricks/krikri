@@ -80,7 +80,7 @@ module Krikri
           # on <= 2.18), while the `else` coercion below happily took
           # the decimal string repr's length (3) - and because this
           # lenient answer only surfaced through the FALLBACK path (the
-          # Crinja-first evaluation raises, gets rescued, lands here),
+          # engine-first evaluation raises, gets rescued, lands here),
           # the task silently skipped/ran instead of failing, leaving
           # krikri to execute ~40 more tasks before dying on a phantom
           # downstream error and diverging the whole recap. len(int/
@@ -114,7 +114,7 @@ module Krikri
       end
 
       # Same shape as JinjaFilters.flatten_array (jinja_filters.cr,
-      # Crinja's own registry) - see the "flatten" filter case above
+      # the engine's own registry) - see the "flatten" filter case above
       # for why this hand-rolled evaluator needs its own copy.
       private def flatten_array(items : Array(JSON::Any), max_depth : Int32?, skip_nulls : Bool, depth : Int32 = 0) : Array(JSON::Any)
         result = [] of JSON::Any

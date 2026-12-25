@@ -2534,7 +2534,7 @@ module Krikri
     # (always returns a String) and then re-parsing - which only ever
     # attempted JSON.parse for a result starting with '{' or '[', silently
     # leaving a scalar bool/int/float as its Python-repr-style STRING
-    # ("True"/"False", from Crinja's own str(bool) rendering) instead of a
+    # ("True"/"False", from the engine's own str(bool) rendering) instead of a
     # real JSON::Any bool. Found via robertdebock.tomcat's own `import_role:
     # name: robertdebock.service` vars: (`enabled: "{{ instance.
     # service_enabled | default(tomcat_service_enabled) }}"` - a real bool
@@ -3057,7 +3057,7 @@ module Krikri
       # Structural re-render (evaluate_bare_mustache_preserving_type),
       # not ExpressionEvaluator#evaluate + JSON.parse: the old string
       # path returned a container the same way `{{ container_var }}`
-      # renders for DISPLAY - Crinja's own Python-repr Finalizer text
+      # renders for DISPLAY - the engine's own Python-repr Finalizer text
       # (single-quoted, e.g. `[{'type': 'deb', ...}]`) - which JSON.parse
       # then always failed to parse (invalid JSON), falling back to
       # wrapping the whole repr STRING as the "resolved" value. A
@@ -3129,7 +3129,7 @@ module Krikri
       end
       # A raw value that's a PURE block-tag expression (`{%- if ... -%}
       # ruby {%- else -%} ruby2.0 {%- endif -%}`, no `{{` at all) needs
-      # the full Crinja renderer, same as every other "{{ OR {% OR {#"
+      # the full Jinja engine renderer, same as every other "{{ OR {% OR {#"
       # re-render check in this codebase (see retemplated_lookup_
       # value's identical branch) - the plain ExpressionEvaluator only
       # understands `{{ }}` expressions. Found via diodonfrost.
@@ -5708,7 +5708,7 @@ module Krikri
         # the packages anyway. The hand-rolled FilterEngine's
         # nil-as-undefined collapse hides the None behind
         # `item.enablerepo | default('')` (Jinja2's default filter
-        # never triggers on a DEFINED None - live-verified), but Crinja's
+        # never triggers on a DEFINED None - live-verified), but the engine's
         # is Jinja2-faithful, so the structural re-resolution here sees
         # through it; evaluate_structured returns nil for a genuinely
         # undefined expression, which must NOT mark the param (only

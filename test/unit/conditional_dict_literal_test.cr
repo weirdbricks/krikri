@@ -3,7 +3,7 @@ require "../../src/krikri/conditional_evaluator"
 
 describe "Krikri::ConditionalEvaluator (conditional_dict_literal_test.cr)" do
   # The filter-chain variant (`(x | combine({...})) == {...}`) needs the
-  # full Crinja filter registry, only present in integration runs - it's
+  # full the Jinja engine filter registry, only present in integration runs - it's
   # covered live by modules_data.yml's shapers assert.
   it "evaluates dict literal inequality" do
     Krikri::ConditionalEvaluator.evaluate(

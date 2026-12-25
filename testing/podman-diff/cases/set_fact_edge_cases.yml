@@ -2,7 +2,7 @@
 # recursive re-templating bug class (see template_edge_cases.yml T2):
 # here the unrendered-Jinja-looking value flows through set_fact
 # rather than a .j2 file, which exercises the hand-rolled
-# ExpressionEvaluator path instead of Crinja.
+# ExpressionEvaluator path instead of the Jinja engine.
 - hosts: all
   gather_facts: false
 

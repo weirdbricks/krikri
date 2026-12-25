@@ -3,7 +3,7 @@
 # compile into DIFFERENT binaries (krikri-playbook vs each bin/plugins/*
 # binary) and share no other file that both already require - so the
 # sentinel constant lives here, in the one file both sides can require
-# without dragging the whole substitutor (Crinja and all) into every
+# without dragging the whole substitutor (the Jinja engine and all) into every
 # plugin binary or base_plugin into the main executable.
 require "base64"
 

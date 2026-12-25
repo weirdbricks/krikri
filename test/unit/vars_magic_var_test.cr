@@ -11,7 +11,7 @@ require "../../src/krikri/conditional_evaluator"
 # task 6 while ansible-playbook completed all 33 (round 198). That
 # blocked the whole prometheus.prometheus collection.
 #
-# The Crinja path already synthesised a `vars` dict; the hand-rolled
+# The Jinja engine path already synthesised a `vars` dict; the hand-rolled
 # ConditionalEvaluator - which is what `when:`/`assert:` go through -
 # did not. TaskExecutor#build_vars_context now puts a real `vars` key in
 # the context so both evaluators see the same thing.

@@ -2,7 +2,7 @@ require "../minitest_helper"
 require "file_utils"
 
 # Runs the compiled binary against a real playbook - the bug is in
-# TemplateActionPlugin's Crinja loader setup, which needs a real nested
+# TemplateActionPlugin's the Jinja engine loader setup, which needs a real nested
 # templates/ directory and {% include %} to exercise cleanly.
 private PROJECT_ROOT = File.expand_path("../..", __DIR__)
 private BINARY       = File.join(PROJECT_ROOT, "bin", "krikri-playbook")
@@ -16,11 +16,11 @@ describe "template:'s {% include %} resolves against the role's templates/ root,
     # Ansible's own Jinja2 FileSystemLoader against the role's
     # templates/ directory (and everything under it), so a sibling file
     # in the SAME subdirectory as the including template resolves fine
-    # regardless of how deep it is. Crinja's default loader only
+    # regardless of how deep it is. the engine's default loader only
     # searches the process CWD (the work dir), so this failed with
     # "template global.cfg.j2 could not be found by
     # FileSystemLoader(<work dir>)" while ansible-playbook
-    # rc=0'd. Fixed in template_action_plugin.cr by rooting the Crinja
+    # rc=0'd. Fixed in template_action_plugin.cr by rooting the Jinja engine
     # loader's searchpath at the including template's own directory,
     # walking up to and including the role's templates/ root.
     src_dir = File.tempname("template-include-search-path-role")
@@ -66,7 +66,7 @@ describe "template:'s {% include %} resolves against the role's templates/ root,
     # `{% include 'templates/base-user-nsswitch.conf.j2' %}` - a path
     # relative to the ROLE ROOT, resolved fine by Ansible's own
     # Jinja2 FileSystemLoader (whose searchpath includes the role root
-    # itself), but Crinja's loader here only ever searched the templates/
+    # itself), but the engine's loader here only ever searched the templates/
     # directory and never found the "templates/..."-prefixed name inside
     # it. Fixed by also adding the role root (templates/'s own parent) to
     # the loader's searchpath.

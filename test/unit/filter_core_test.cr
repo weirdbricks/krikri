@@ -2,9 +2,9 @@ require "../minitest_helper"
 require "../../src/krikri/variable_substitutor/filter_core"
 
 # The ONE shared implementation for the string/path filter family (was
-# two independently-maintained copies - Crinja-side in jinja_filters.cr,
+# two independently-maintained copies - Jinja-engine side in jinja_filters.cr,
 # JSON::Any-side in filter_engine.cr - with regex_replace already
-# drifted: the Crinja copy used Crystal's native gsub backref expansion,
+# drifted: the Jinja engine copy used Crystal's native gsub backref expansion,
 # the engine copy a hand-rolled `\\d` substitution).
 describe Krikri::VariableSubstitutor::FilterCore do
   it "regex_replace substitutes every match with backreferences" do

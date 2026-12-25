@@ -60,7 +60,7 @@ describe "set_fact plugin" do
   end
 
   it "does not coerce a leading-zero numeric-looking string (octal-style file mode) to an int" do
-    # Real bug found live-verifying the Crinja convergence work against
+    # Real bug found live-verifying the Jinja engine convergence work against
     # dev-sec os_hardening: "0755".to_i64? happily parses as decimal 755,
     # silently dropping the leading zero - os_hardening's own dynamic
     # `set_fact: "{{ item.key }}": "{{ item.value }}"` round-trips every

@@ -7,7 +7,7 @@ require "../../src/krikri/krikri_jinja_filters"
 # (size_total, size_available, block_*, inode_*) as INTEGERS. This
 # codebase's facts gatherer used to store them all as STRINGS, so any
 # role doing real arithmetic on them in a .j2 template failed with
-# Crinja's "Both operators need to be numeric" - mullholland.motd's
+# the engine's "Both operators need to be numeric" - mullholland.motd's
 # motd.j2 does exactly that (`{{ (mnt.size_total / 1024 / 1024 /
 # 1024) | round(1) }}`, round 300197): ansible-playbook rendered
 # the template fine, krikri failed the whole task.

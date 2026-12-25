@@ -105,8 +105,8 @@ describe "role-local filter_plugins/*.py custom filters" do
     FileUtils.rm_rf(root) if root
   end
 
-  it "resolves a custom filter in a real .j2 template (vendored-Crinja path, separate environment from the {{ }} path)" do
-    root = File.tempname("filter-plugins-crinja")
+  it "resolves a custom filter in a real .j2 template (krikri-jinja path, separate environment from the {{ }} path)" do
+    root = File.tempname("filter-plugins-jinja")
     write_role_with_filter(root)
     dest = File.join(root, "out.conf")
     File.write(File.join(root, "roles", "myrole", "tasks", "main.yml"), <<-YAML)

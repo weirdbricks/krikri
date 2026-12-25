@@ -19,8 +19,8 @@ require "../../src/krikri/variable_substitutor"
 # a flat key that can never exist - so EVERY {% if %} condition using
 # ordinary attribute access on a defined dict/list was reported undefined
 # under strict. JinjaRenderer.convert_var asks exactly that probe
-# (`unresolvable_template?`) before handing Crinja a value, so the WHOLE
-# variable became Crinja::Undefined and a bare `{{ traefik_install_ver }}`
+# (`unresolvable_template?`) before handing the Jinja engine a value, so the WHOLE
+# variable became KrikriJinja::Undefined and a bare `{{ traefik_install_ver }}`
 # rendered the sentinel text.
 #
 # Every expectation below was verified against ansible-core 2.19.4:

@@ -242,7 +242,7 @@ describe Krikri::VariableSubstitutor::VariableLookup do
     # (round 22): its own _common role's checksum-file parsing starts
     # with `raw.splitlines()` on a plain `{{ }}` set_fact value (not
     # inside `{%`/`{#` block tags, so only the hand-rolled evaluator -
-    # not Crinja's own python_string_methods.cr copy - ever sees it) -
+    # not the engine's own python_string_methods.cr copy - ever sees it) -
     # entirely unrecognized here before, resolving the whole expression
     # to undefined and cascading into an always-empty checksum dict.
     # Same Python-vs-Crystal split semantics as .split() above: empty

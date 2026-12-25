@@ -4,7 +4,7 @@ require "../minitest_helper"
 # whose left-hand operand is a bare function-CALL expression, not a
 # plain variable - `lookup('vars', item) is not string` - used to hit
 # ConditionalEvaluator's hand-rolled type-test shortcut BEFORE the
-# generic Crinja-delegation fallback further down ever got a chance to
+# generic engine delegation fallback further down ever got a chance to
 # run: it stripped " is not string" off the condition text and used
 # whatever remained ("lookup('vars', item)", the whole call, unparsed)
 # as a literal vars-hash KEY. That key never exists, so the "value"

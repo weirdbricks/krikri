@@ -42,7 +42,7 @@ module Krikri
     class FilterEngine
       # Raised when a filter name is not implemented here (and, since
       # this engine is only ever the fallback path, not implemented by
-      # Crinja either) - Ansible's own "Syntax error in template:
+      # the Jinja engine either) - Ansible's own "Syntax error in template:
       # No filter named 'x'." (verified against ansible-core 2.19),
       # which fails the task.
       class UnknownFilterError < Exception
@@ -90,8 +90,8 @@ module Krikri
 
       # The pre-pass's name check: true for a name this engine's own
       # dispatch implements. The caller (ConditionalEvaluator) ORs this
-      # with Crinja's own filter library, since #apply is only ever the
-      # fallback path after Crinja-native filters have had their chance.
+      # with the engine's own filter library, since #apply is only ever the
+      # fallback path after the Jinja engine-native filters have had their chance.
       def self.known_filter_name?(name : String) : Bool
         KNOWN_FILTER_NAMES.includes?(name)
       end
