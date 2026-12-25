@@ -1736,6 +1736,22 @@ module Krikri
       vars_context["inventory_file"] = fallback["inventory_file"] if fallback.has_key?("inventory_file") && !file_set
     end
 
+    # The run-option-backed magic variables shared by the task scope and a
+    # hostvars entry (see #apply_host_magic_vars / #enrich_add_host_entry).
+    private def run_option_magic_vars : Hash(String, JSON::Any)
+      run_tags = Krikri::RunOptions.run_tags
+      {
+        "ansible_version"           => ANSIBLE_VERSION_MAGIC_VAR,
+        "ansible_check_mode"        => JSON::Any.new(@check_mode),
+        "ansible_diff_mode"         => JSON::Any.new(@diff_mode),
+        "ansible_verbosity"         => JSON::Any.new(@verbosity.to_i64),
+        "ansible_inventory_sources" => JSON::Any.new(Krikri::RunOptions.inventory_sources.map { |source| JSON::Any.new(source) }),
+        "ansible_run_tags"          => JSON::Any.new((run_tags.empty? ? ["all"] : run_tags).map { |tag| JSON::Any.new(tag) }),
+        "ansible_skip_tags"         => JSON::Any.new(Krikri::RunOptions.skip_tags.map { |tag| JSON::Any.new(tag) }),
+        "ansible_forks"             => JSON::Any.new((Krikri::RunOptions.forks || 5).to_i64),
+      }
+    end
+
     # The magic variables of one task's variable scope for *host*: real's
     # VariableManager._get_magic_variables() plus the `environment` /
     # `vars` special cases get_vars() layers on top. One assembly because a
@@ -1906,7 +1922,8 @@ module Krikri
       # play_hosts - deprecated-but-supported alias for ansible_play_hosts
       # (removal slated for ansible-core 2.23).
       vars_context["play_hosts"] = JSON::Any.new(play_host_names)
-      vars_context["ansible_version"] = ANSIBLE_VERSION_MAGIC_VAR
+      magic_vars = run_option_magic_vars
+      vars_context["ansible_version"] = magic_vars["ansible_version"]
       # ansible_failed_hosts / ansible_module_compression - Ansible magic
       # vars that were simply never bound, so `| default('UNDEF')` rendered
       # UNDEF and lookup('varnames', ...) could not see them (issue #2864).
@@ -1935,7 +1952,7 @@ module Krikri
       # apache role's "Remove default vhost" task) references it and
       # hard-failed ("'ansible_check_mode' is undefined") under 0.9.517's
       # strict module-arg templating.
-      vars_context["ansible_check_mode"] = JSON::Any.new(@check_mode)
+      vars_context["ansible_check_mode"] = magic_vars["ansible_check_mode"]
       # ansible_diff_mode - Ansible magic var (true under --diff),
       # the same gap class as ansible_check_mode right above (bound
       # there but not here, so an idiom pairing the two in one
@@ -1944,14 +1961,13 @@ module Krikri
       # guards with `when: ansible_check_mode or ansible_diff_mode or
       # ...`, which hard-failed ("'ansible_diff_mode' is undefined")
       # where ansible-playbook just skips.
-      vars_context["ansible_diff_mode"] = JSON::Any.new(@diff_mode)
-      vars_context["ansible_verbosity"] = JSON::Any.new(@verbosity.to_i64)
+      vars_context["ansible_diff_mode"] = magic_vars["ansible_diff_mode"]
+      vars_context["ansible_verbosity"] = magic_vars["ansible_verbosity"]
       vars_context["ansible_play_name"] = JSON::Any.new(Krikri::RunOptions.play_name)
-      vars_context["ansible_inventory_sources"] = JSON::Any.new(Krikri::RunOptions.inventory_sources.map { |source| JSON::Any.new(source) })
-      run_tags = Krikri::RunOptions.run_tags
-      vars_context["ansible_run_tags"] = JSON::Any.new((run_tags.empty? ? ["all"] : run_tags).map { |tag| JSON::Any.new(tag) })
-      vars_context["ansible_skip_tags"] = JSON::Any.new(Krikri::RunOptions.skip_tags.map { |tag| JSON::Any.new(tag) })
-      vars_context["ansible_forks"] = JSON::Any.new((Krikri::RunOptions.forks || 5).to_i64)
+      vars_context["ansible_inventory_sources"] = magic_vars["ansible_inventory_sources"]
+      vars_context["ansible_run_tags"] = magic_vars["ansible_run_tags"]
+      vars_context["ansible_skip_tags"] = magic_vars["ansible_skip_tags"]
+      vars_context["ansible_forks"] = magic_vars["ansible_forks"]
       # environment - ansible-core 2.19.11 resolves the play/task
       # `environment:` keyword as an ordinary variable inside task
       # templating, defaulting to an empty list when nothing sets it
@@ -2303,19 +2319,19 @@ module Krikri
         entry["inventory_dir"] = JSON::Any.new(nil)
         entry["inventory_file"] = JSON::Any.new(nil)
       end
-      entry["ansible_version"] = ANSIBLE_VERSION_MAGIC_VAR
+      magic_vars = run_option_magic_vars
+      entry["ansible_version"] = magic_vars["ansible_version"]
       entry["ansible_config_file"] = ansible_config_file_magic_var
       if playbook_python = ControllerPython.ansible_python || ControllerPython.executable
         entry["ansible_playbook_python"] = JSON::Any.new(playbook_python)
       end
-      entry["ansible_check_mode"] = JSON::Any.new(@check_mode)
-      entry["ansible_diff_mode"] = JSON::Any.new(@diff_mode)
-      entry["ansible_verbosity"] = JSON::Any.new(@verbosity.to_i64)
-      entry["ansible_inventory_sources"] = JSON::Any.new(Krikri::RunOptions.inventory_sources.map { |source| JSON::Any.new(source) })
-      run_tags = Krikri::RunOptions.run_tags
-      entry["ansible_run_tags"] = JSON::Any.new((run_tags.empty? ? ["all"] : run_tags).map { |tag| JSON::Any.new(tag) })
-      entry["ansible_skip_tags"] = JSON::Any.new(Krikri::RunOptions.skip_tags.map { |tag| JSON::Any.new(tag) })
-      entry["ansible_forks"] = JSON::Any.new((Krikri::RunOptions.forks || 5).to_i64)
+      entry["ansible_check_mode"] = magic_vars["ansible_check_mode"]
+      entry["ansible_diff_mode"] = magic_vars["ansible_diff_mode"]
+      entry["ansible_verbosity"] = magic_vars["ansible_verbosity"]
+      entry["ansible_inventory_sources"] = magic_vars["ansible_inventory_sources"]
+      entry["ansible_run_tags"] = magic_vars["ansible_run_tags"]
+      entry["ansible_skip_tags"] = magic_vars["ansible_skip_tags"]
+      entry["ansible_forks"] = magic_vars["ansible_forks"]
     end
 
     # The identity of task's own `vars:` declaration of *key*: its defining
@@ -2467,7 +2483,7 @@ module Krikri
       if r.is_a?(String)
         return nil unless r.includes?("{{") || r.includes?("{%") || r.includes?("{#")
         stripped = r.strip
-        if stripped.starts_with?("{{") && stripped.ends_with?("}}") && stripped.scan("{{").size == 1
+        if VariableSubstitutor::Rerender.whole_span_top_level?(stripped)
           Krikri.strict_undefined_probe_message(VarSubstitutor.whole_span_expression(stripped), vars_context)
         else
           VariableSubstitutor::JinjaRenderer.strict_render_undefined_message(r, vars_context)
@@ -3117,7 +3133,7 @@ module Krikri
       else
         evaluate_bare_mustache_preserving_type(raw, vars_context) || begin
           inner = raw.strip
-          if inner.starts_with?("{{") && inner.ends_with?("}}") && inner.scan("{{").size == 1
+          if VariableSubstitutor::Rerender.whole_span_top_level?(inner)
             # Strict, like ansible's own loop-source templating: an undefined
             # name inside the expression (`[user_name] + extra_list`) fails the
             # task with "'user_name' is undefined" - the lenient evaluator
@@ -4462,28 +4478,28 @@ module Krikri
     # chain marker too, so the display path can reuse
     # emit_task_error_block's keyword branch for its [ERROR] block.
     private def no_log_keyword_failure_json(task : Task, error : TaskKeywordError) : JSON::Any
-      result = JSON.parse({
-        "changed" => false,
-        "failed"  => true,
-        "msg"     => error.message,
-      }.to_json)
+      result = JSON::Any.new({
+        "changed" => JSON::Any.new(false),
+        "failed"  => JSON::Any.new(true),
+        "msg"     => JSON::Any.new(error.message),
+      } of String => JSON::Any)
       origin = keyword_value_origin(task, "no_log")
       if error.is_a?(NoLogKeywordError)
-        result.as_h["_ansible_no_log_keyword_failure"] = JSON.parse({
-          "conversion" => error.conversion,
-          "origin"     => origin,
-        }.to_json)
-        result.as_h["_ansible_keyword_conversion"] = JSON.parse({
-          "keyword"           => "no_log",
-          "conversion"        => error.conversion,
-          "origin"            => origin,
-          "conversion_origin" => nil,
-        }.to_json)
+        result.as_h["_ansible_no_log_keyword_failure"] = JSON::Any.new({
+          "conversion" => JSON::Any.new(error.conversion),
+          "origin"     => JSON::Any.new(origin),
+        } of String => JSON::Any)
+        result.as_h["_ansible_keyword_conversion"] = JSON::Any.new({
+          "keyword"           => JSON::Any.new("no_log"),
+          "conversion"        => JSON::Any.new(error.conversion),
+          "origin"            => JSON::Any.new(origin),
+          "conversion_origin" => JSON::Any.new(nil),
+        } of String => JSON::Any)
       else
-        result.as_h["_ansible_no_log_keyword_failure"] = JSON.parse({
-          "undefined" => error.conversion,
-          "origin"    => origin,
-        }.to_json)
+        result.as_h["_ansible_no_log_keyword_failure"] = JSON::Any.new({
+          "undefined" => JSON::Any.new(error.conversion),
+          "origin"    => JSON::Any.new(origin),
+        } of String => JSON::Any)
       end
       result
     end
@@ -4828,6 +4844,13 @@ module Krikri
       end
     end
 
+    # Strips Ansible's omit sentinel from a larger rendered value, keeping
+    # the surrounding text (a whole-value omit is dropped by the caller
+    # before this runs).
+    private def strip_omit_sentinel(value : String) : String
+      value.includes?(OMIT_SENTINEL) ? value.gsub(OMIT_SENTINEL, "") : value
+    end
+
     # A list/dict msg leaf that is WHOLLY one `{{ expr }}` span keeps the
     # expression's structured value: real templates the msg container
     # element-by-element (the same per-leaf rule the text rendering here
@@ -4853,7 +4876,7 @@ module Krikri
       # the Omit output node - live-verified vs 2.21.6: "pre {{ omit }}
       # post" prints "pre  post").
       return JSON::Any.new(OMIT_SENTINEL) if rendered == OMIT_SENTINEL
-      rendered = rendered.gsub(OMIT_SENTINEL, "") if rendered.includes?(OMIT_SENTINEL)
+      rendered = strip_omit_sentinel(rendered)
       # Real ansible renders a msg element that produces ZERO output nodes
       # (block tags or comments only, no literal text, no `{{ }}` spans) to
       # None, so a list msg dumps `null` there, not "". Same gate as the
@@ -4957,7 +4980,7 @@ module Krikri
         # native type (issue #2908).
         return JSON::Any.new(raw) if UnsafeValues.verbatim?(raw)
         stripped = raw.strip
-        if stripped.starts_with?("{{") && stripped.ends_with?("}}") && stripped.scan("{{").size == 1
+        if VariableSubstitutor::Rerender.whole_span_top_level?(stripped)
           typed = native_typed_value(substitutor, stripped, omit_as_sentinel: true)
           return JSON::Any.new(OMIT_SENTINEL) if typed == OMIT_SENTINEL
           return nil unless typed && typed.starts_with?(Krikri::NATIVE_TYPED_PREFIX)
@@ -4979,7 +5002,7 @@ module Krikri
           # A block tag whose render IS omit drops the member; an omit span
           # beside block-tag text contributes nothing and the text stays.
           return JSON::Any.new(OMIT_SENTINEL) if rendered == OMIT_SENTINEL
-          rendered = rendered.gsub(OMIT_SENTINEL, "") if rendered.includes?(OMIT_SENTINEL)
+          rendered = strip_omit_sentinel(rendered)
           # A block tag emitting nothing is a real None, the same whole-value
           # rule substitute_task_params applies (see its own comment).
           return JSON::Any.new(nil) if VariableSubstitutor::Rerender.zero_output_blank?(raw, rendered)
@@ -5001,7 +5024,7 @@ module Krikri
           # surrounding text (live-verified vs 2.21.6: "pre {{ omit }} post"
           # stores "pre  post").
           return JSON::Any.new(OMIT_SENTINEL) if rendered == OMIT_SENTINEL
-          rendered = rendered.gsub(OMIT_SENTINEL, "") if rendered.includes?(OMIT_SENTINEL)
+          rendered = strip_omit_sentinel(rendered)
           JSON::Any.new(rendered)
         else
           node
@@ -5679,7 +5702,7 @@ module Krikri
         # to_s(8).rjust(4, '0') round-trips the original digits.
         if key == "mode" && templated_mode_octal_rescue_applies?(module_name)
           stripped = value.strip
-          if stripped.starts_with?("{{") && stripped.ends_with?("}}") && stripped.scan("{{").size == 1
+          if VariableSubstitutor::Rerender.whole_span_exact?(stripped)
             # The structured (memoized) whole-span evaluation first: with
             # native typing, a vars entry like `m_int: "{{ 420 }}"` now
             # resolves to the INT 420 (ansible-core keeps the
@@ -5740,9 +5763,7 @@ module Krikri
         # sentinel to "" first would turn "the whole param is omit" into
         # "the param is the empty string", which is the opposite of what
         # omit exists to do.
-        if substituted_value.includes?(OMIT_SENTINEL)
-          substituted_value = substituted_value.gsub(OMIT_SENTINEL, "")
-        end
+        substituted_value = strip_omit_sentinel(substituted_value)
 
         # A set_fact value that is a MULTI-node `{{ }}` template (two or
         # more spans, literal text beside a span, or whitespace around one)
@@ -6081,12 +6102,12 @@ module Krikri
     # action-plugin failure.
     private def become_conversion_failure_json(ex : KeywordBooleanError, task : Task) : JSON::Any
       result = finalization_failure_json(ex, task)
-      result.as_h["_ansible_keyword_conversion"] = JSON.parse({
-        "keyword"           => ex.keyword,
-        "conversion"        => "The value '#{ex.rendered}' could not be converted to 'bool'.",
-        "origin"            => keyword_value_origin(task, ex.keyword),
-        "conversion_origin" => bool_keyword_lineage_origin(task, ex.keyword, ex.rendered),
-      }.to_json)
+      result.as_h["_ansible_keyword_conversion"] = JSON::Any.new({
+        "keyword"           => JSON::Any.new(ex.keyword),
+        "conversion"        => JSON::Any.new("The value '#{ex.rendered}' could not be converted to 'bool'."),
+        "origin"            => JSON::Any.new(keyword_value_origin(task, ex.keyword)),
+        "conversion_origin" => JSON::Any.new(bool_keyword_lineage_origin(task, ex.keyword, ex.rendered)),
+      } of String => JSON::Any)
       result
     end
 
@@ -6097,10 +6118,10 @@ module Krikri
     # keeps the choices help_text under a caused-by link).
     private def connection_plugin_option_failure_json(ex : ConnectionPluginOptionError, task : Task) : JSON::Any
       result = finalization_failure_json(ex, task)
-      result.as_h["_ansible_connection_plugin_option"] = JSON.parse({
-        "detail" => ex.detail,
-        "help"   => ex.help_text,
-      }.to_json)
+      result.as_h["_ansible_connection_plugin_option"] = JSON::Any.new({
+        "detail" => JSON::Any.new(ex.detail),
+        "help"   => JSON::Any.new(ex.help_text),
+      } of String => JSON::Any)
       result
     end
 
@@ -6130,25 +6151,27 @@ module Krikri
       # #1419), so its conversion_origin stays nil.
       if ex.is_a?(TaskKeywordError)
         result = finalization_failure_json(ex, task)
-        result.as_h["_ansible_keyword_conversion"] = JSON.parse({
-          "keyword"    => ex.keyword,
-          "conversion" => ex.conversion,
-          "origin"     => if ex.is_a?(ConnectionKeywordError)
-            ex.origin
-          else
-            ex.keyword_origin || keyword_value_origin(task, ex.keyword)
-          end,
-          "conversion_origin" => if ex.is_a?(ConnectionKeywordError)
-            nil
-          elsif ex.is_a?(KeywordChoicesError)
-            # _post_validate_debugger raises its refusal with
-            # obj=self.get_ds(), so this one innermost link points at the
-            # task's own mapping rather than the keyword value.
-            ResultDisplay.error_origin_context(task)
-          else
-            undef_chain_origin_block(task, ex.conversion, reachable_from: keyword_value_text(task, ex.keyword))
-          end,
-        }.to_json)
+        origin = if ex.is_a?(ConnectionKeywordError)
+                   ex.origin
+                 else
+                   ex.keyword_origin || keyword_value_origin(task, ex.keyword)
+                 end
+        conversion_origin = if ex.is_a?(ConnectionKeywordError)
+                              nil
+                            elsif ex.is_a?(KeywordChoicesError)
+                              # _post_validate_debugger raises its refusal with
+                              # obj=self.get_ds(), so this one innermost link points at the
+                              # task's own mapping rather than the keyword value.
+                              ResultDisplay.error_origin_context(task)
+                            else
+                              undef_chain_origin_block(task, ex.conversion, reachable_from: keyword_value_text(task, ex.keyword))
+                            end
+        result.as_h["_ansible_keyword_conversion"] = JSON::Any.new({
+          "keyword"           => JSON::Any.new(ex.keyword),
+          "conversion"        => JSON::Any.new(ex.conversion),
+          "origin"            => JSON::Any.new(origin),
+          "conversion_origin" => JSON::Any.new(conversion_origin),
+        } of String => JSON::Any)
         return result
       end
       finalization_failure_json(ex, task)
@@ -6211,6 +6234,14 @@ module Krikri
       end
     end
 
+    # The stripped source text at a 1-based file line/column, or nil when
+    # the file or line can't be read.
+    private def source_text_at(path : String, line : Int32, column : Int32) : String?
+      return nil unless File.file?(path)
+      return nil unless row = File.read_lines(path)[line - 1]?
+      row[(column - 1)..].strip
+    end
+
     # The keyword VALUE's raw source text (the template literal `become_user:
     # "{{ backup_user }}"` carries, not the variable it resolves through).
     # ansible's failure chain only gains the definition link when one of the
@@ -6221,17 +6252,10 @@ module Krikri
     # `become_user: '{{ backup_user }}'`, and real prints the two-link
     # collapsed form there (issue #2388, live-verified vs 2.21.6).
     private def keyword_value_text(task : Task, keyword : String) : String?
-      if keyword == "port" && (origin = task.port_origin)
-        path, line, column = origin
-        return nil unless File.file?(path)
-        return nil unless row = File.read_lines(path)[line - 1]?
-        return row[(column - 1)..].strip
-      end
-      if inherited = task.inherited_become_origins.try(&.[keyword]?)
-        path, line, column = inherited
-        return nil unless File.file?(path)
-        return nil unless row = File.read_lines(path)[line - 1]?
-        return row[(column - 1)..].strip
+      origin = keyword == "port" ? task.port_origin : nil
+      origin ||= task.inherited_become_origins.try(&.[keyword]?)
+      if origin
+        return source_text_at(origin[0], origin[1], origin[2])
       end
       keyword_value_span(task, keyword).try(&.[3])
     end
@@ -6703,9 +6727,10 @@ module Krikri
                               ErrorBlock.origin_context(File.expand_path(template_path), 0, nil, show_content: false) + "\n"
       end
 
-      name_line = locate_name_line(lines, task)
-      if name_line
-        name_idx, name_col = name_line
+      origin_line = task_origin_line(lines, task)
+      return unless origin_line
+      name_idx, name_col, named = origin_line
+      if named
         # Locate by the module name AS WRITTEN in the source
         # (task.action_name, the pre-resolution spelling): the resolved
         # task.module_name is the redirect target for a redirected
@@ -6728,10 +6753,8 @@ module Krikri
         # A task without `name:` starts at its module key: the task-level
         # and module-level origins are the same line, so Ansible prints two
         # levels - "Task failed: Finalization ... failed." then the cause.
-        return unless task.source_line > 0 && task.source_line <= lines.size
-        module_idx = task.source_line - 1
-        module_col = task.source_col > 0 ? task.source_col : (lines[module_idx].size - lines[module_idx].lstrip.size + 1)
-        name_idx, name_col = module_idx, module_col
+        module_idx = name_idx
+        module_col = name_col
         two_level = true
         # A nameless free-form directive still separates its task level (the
         # `- local_action:` line itself) from the module token opening the
@@ -7022,6 +7045,34 @@ module Krikri
       result.as_h?.try &.[]=("_ansible_finalization_error_block", JSON::Any.new(text))
     end
 
+    # Seed text for a chained value-failure message: the named param's raw
+    # string, with the free-form command's `_raw_params` -> `cmd` fallback.
+    private def param_seed_text(task : Task, key : String, raw_params_fallback : Bool = false) : String?
+      raw = if raw_params_fallback && key == "_raw_params"
+              task.params["cmd"]? || task.params["_raw_params"]?
+            else
+              task.params[key]?
+            end
+      raw.is_a?(String) ? raw : nil
+    end
+
+    private def origin_context_for_file(origin : FileVarOrigin) : String
+      origin_context_block(origin.path, File.read_lines(origin.path), origin.line, origin.column)
+    end
+
+    # Renders a chained failure stanza (the inner detail plus its Origin
+    # block at the defining value's file position).
+    private def chain_origin_stanza(origin : FileVarOrigin?, detail : String) : String?
+      return nil unless origin
+      "#{detail}\n" + origin_context_for_file(origin)
+    end
+
+    private def value_failure_chain_stanza(task : Task, key : String, detail : String, *, host : Host? = nil, raw_params_fallback : Bool = false, first_leaf : Bool = false) : String?
+      seed = param_seed_text(task, key, raw_params_fallback)
+      origin = value_failure_var_origin(task, detail, reachable_from: seed, host: host, first_leaf: first_leaf)
+      chain_origin_stanza(origin, detail)
+    end
+
     # The fourth chain stanza real 2.19.11 appends when the arg's
     # undefined failure came from a VARIABLE'S OWN template value
     # bottoming out at a missing name (`badvar: "{{ undefined_deep }}"`
@@ -7041,11 +7092,7 @@ module Krikri
       # value token (live-verified vs 2.21.6, `v: "{{ 'x' | nosuchfilter }}"`
       # read through a debug msg:).
       if (fm = msg.match(/\AError while resolving value for '([^']+)': (Syntax error in template: (?:No filter|No test) named '[^']+'\.)\z/))
-        seed = task.params[fm[1]]?
-        origin = value_failure_var_origin(task, fm[2], reachable_from: seed.is_a?(String) ? seed : nil)
-        return nil unless origin
-        return "#{fm[2]}\n" +
-          origin_context_block(origin.path, File.read_lines(origin.path), origin.line, origin.column)
+        return value_failure_chain_stanza(task, fm[1], fm[2])
       end
       m = msg.match(/\A(Error while resolving value for '([^']+)': )'([A-Za-z_][A-Za-z0-9_]*)' is undefined\z/)
       unless m
@@ -7054,11 +7101,7 @@ module Krikri
         # lazy-dict message with Origin at the variable's definition.
         lazy = msg.match(/\AError while resolving value for '([^']+)': ('#{Regex.escape(Krikri::LAZY_TEMPLATE_DICT_TYPE)} object' has no attribute '')\z/)
         if lazy
-          seed = task.params[lazy[1]]?
-          origin = value_failure_var_origin(task, lazy[2], reachable_from: seed.is_a?(String) ? seed : nil)
-          return nil unless origin
-          return "#{lazy[2]}\n" +
-            origin_context_block(origin.path, File.read_lines(origin.path), origin.line, origin.column)
+          return value_failure_chain_stanza(task, lazy[1], lazy[2])
         end
         # Same fourth stanza for a var whose own template value bottoms
         # out at a missing dict ATTRIBUTE (issue #587: `temp_directory:
@@ -7068,16 +7111,12 @@ module Krikri
         # character (quote included).
         dict_attr = msg.match(/\AError while resolving value for '([^']+)': (object of type '(.+?)' has no attribute '(.*?)')\z/)
         if dict_attr
-          seed = task.params[dict_attr[1]]?
           # Real templates the var's container leaves in document order and
           # stops at the first failure, so when several leaves miss the same
           # way (issue #415: dotnet_deps's libcurl/libssl/libicu items all
           # miss a release key) the innermost Origin names the FIRST failing
           # leaf - the ambiguity rule would hide the stanza entirely.
-          origin = value_failure_var_origin(task, dict_attr[2], reachable_from: seed.is_a?(String) ? seed : nil, host: host, first_leaf: true)
-          return nil unless origin
-          return "#{dict_attr[2]}\n" +
-            origin_context_block(origin.path, File.read_lines(origin.path), origin.line, origin.column)
+          return value_failure_chain_stanza(task, dict_attr[1], dict_attr[2], host: host, first_leaf: true)
         end
         # Same fourth stanza for indexing an empty play/role/set_fact
         # LIST variable (live-verified 2.19.11, issue #582): ansible
@@ -7092,11 +7131,7 @@ module Krikri
         # the reachability filter never narrows, so sibling defaults that
         # index the same empty list look ambiguous and no Origin is shown
         # (live-verified 2.19.11, issue #582: a role's four path defaults).
-        seed = lazy_list[1] == "_raw_params" ? (task.params["cmd"]? || task.params["_raw_params"]?) : task.params[lazy_list[1]]?
-        origin = value_failure_var_origin(task, lazy_list[2], reachable_from: seed.is_a?(String) ? seed : nil)
-        return nil unless origin
-        return "#{lazy_list[2]}\n" +
-          origin_context_block(origin.path, File.read_lines(origin.path), origin.line, origin.column)
+        return value_failure_chain_stanza(task, lazy_list[1], lazy_list[2], raw_params_fallback: true)
       end
       # Real 2.19.11 only follows the vars actually reachable from the
       # failing arg (issue #36: other layers failing with the same
@@ -7118,12 +7153,10 @@ module Krikri
       # adriano-di-giovanni.consul-tls) - without it the reachability
       # filter never narrows and a sibling default failing with the same
       # message looks ambiguous, hiding the stanza real prints.
-      seed = m[2] == "_raw_params" ? (task.params["cmd"]? || task.params["_raw_params"]?) : task.params[m[2]]?
-      seed_text = seed.is_a?(String) ? seed + lookup_vars_seed_suffix(seed, vars_context) : nil
+      seed = param_seed_text(task, m[2], true)
+      seed_text = seed ? seed + lookup_vars_seed_suffix(seed, vars_context) : nil
       origin = undef_chain_var_origin(task, m[3], reachable_from: seed_text, host: host)
-      return nil unless origin
-      "'#{m[3]}' is undefined\n" +
-        origin_context_block(origin.path, File.read_lines(origin.path), origin.line, origin.column)
+      chain_origin_stanza(origin, "'#{m[3]}' is undefined")
     end
 
     # The reachability-seed suffix a `lookup('vars', EXPR)`-shaped failing
@@ -7281,7 +7314,7 @@ module Krikri
           value = line[vs..]
           matched = span ? span_text_matches?(value, span) : (var ? template_span_refs_var?(line, var) : false)
           if matched
-            found = {key_origin, {eidx, vs + (value.size - value.lstrip.size) + 1}}
+            found = {key_origin, {eidx, value_column(line, vs)}}
             return found unless require_unique
             # A message-derived name is only a hint: one match is the
             # failing entry, two or more leave it ambiguous and keep the
@@ -8235,10 +8268,16 @@ module Krikri
     @@groupby_storage_warnings = Set(String).new
 
     private def warn_groupby_storage(task : Task) : Nil
+      warn_storage_conversion(task,
+        "[WARNING]: Type 'GroupTuple' is unsupported in variable storage, converting to 'list'.",
+        @@groupby_storage_warnings) { |value| groupby_reaches_storage?(value) }
+    end
+
+    private def warn_storage_conversion(task : Task, text : String, seen : Set(String), &reaches : String -> Bool) : Nil
       path = task.source_file || @playbook_file
       return unless path && File.file?(path)
       task.params.each do |key, value|
-        next unless groupby_reaches_storage?(value)
+        next unless reaches.call(value)
         lines = begin
           File.read_lines(path)
         rescue File::Error | ArgumentError
@@ -8248,9 +8287,8 @@ module Krikri
         next unless found_module_idx
         param_idx, param_col = locate_param_key_position(lines, found_module_idx, key) ||
                                {found_module_idx, module_col}
-        text = "[WARNING]: Type 'GroupTuple' is unsupported in variable storage, converting to 'list'."
         dedup_key = "#{path}:#{param_idx + 1}:#{param_col}"
-        next unless @@groupby_storage_warnings.add?(dedup_key)
+        next unless seen.add?(dedup_key)
         STDERR.puts text
         STDERR.puts origin_context_block(path, lines, param_idx + 1, param_col)
         STDERR.puts
@@ -8269,26 +8307,9 @@ module Krikri
     # any other filter rebuilds a plain str, and text around a lone
     # expression never yields a whole-value Markup.
     private def warn_markup_storage(task : Task) : Nil
-      path = task.source_file || @playbook_file
-      return unless path && File.file?(path)
-      task.params.each do |key, value|
-        next unless markup_reaches_storage?(value)
-        lines = begin
-          File.read_lines(path)
-        rescue File::Error | ArgumentError
-          next
-        end
-        found_module_idx, module_col = module_key_position(lines, task)
-        next unless found_module_idx
-        param_idx, param_col = locate_param_key_position(lines, found_module_idx, key) ||
-                               {found_module_idx, module_col}
-        text = "[WARNING]: Type 'Markup' is unsupported in variable storage, converting to 'str'."
-        dedup_key = "#{path}:#{param_idx + 1}:#{param_col}"
-        next unless @@markup_storage_warnings.add?(dedup_key)
-        STDERR.puts text
-        STDERR.puts origin_context_block(path, lines, param_idx + 1, param_col)
-        STDERR.puts
-      end
+      warn_storage_conversion(task,
+        "[WARNING]: Type 'Markup' is unsupported in variable storage, converting to 'str'.",
+        @@markup_storage_warnings) { |value| markup_reaches_storage?(value) }
     end
 
     MARKUP_PRODUCING_FILTERS          = %w[safe escape e forceescape tojson]
@@ -8514,6 +8535,26 @@ module Krikri
       index
     end
 
+    # The task's stamped source line and column (`source_col` or the line's
+    # indentation + 1), nil when the task has no in-range source line.
+    private def source_line_position(lines : Array(String), task : Task) : {Int32, Int32}?
+      return nil unless task.source_line > 0 && task.source_line <= lines.size
+      idx = task.source_line - 1
+      col = task.source_col > 0 ? task.source_col : (lines[idx].size - lines[idx].lstrip.size + 1)
+      {idx, col}
+    end
+
+    # The task's `- name:` key position, or the nameless fallback's source
+    # line position (see source_line_position). The Bool says whether the
+    # name key was located.
+    private def task_origin_line(lines : Array(String), task : Task) : {Int32, Int32, Bool}?
+      if located = locate_name_line(lines, task)
+        return {located[0], located[1], true}
+      end
+      fallback = source_line_position(lines, task)
+      fallback.try { |(idx, col)| {idx, col, false} }
+    end
+
     # The module key's own line/col, by name (located) or the task's
     # stamped position (nameless tasks).
     private def module_key_position(lines : Array(String), task : Task) : {Int32?, Int32}
@@ -8525,9 +8566,16 @@ module Krikri
         end
         return {nil, 0}
       end
-      return {nil, 0} unless task.source_line > 0
-      col = task.source_col > 0 ? task.source_col : (lines[task.source_line - 1].size - lines[task.source_line - 1].lstrip.size + 1)
-      {task.source_line - 1, col}
+      return {nil, 0} unless pos = source_line_position(lines, task)
+      {pos[0], pos[1]}
+    end
+
+    # The 1-based column of the first non-space character at or after
+    # *after_key* (a 0-based index just past a YAML key's colon or a
+    # `- ` marker) on *line*.
+    private def value_column(line : String, after_key : Int32) : Int32
+      rest = line[after_key..]
+      after_key + (rest.size - rest.lstrip.size) + 1
     end
 
     # The value token's position for a free-form module call: on the module
@@ -8535,8 +8583,7 @@ module Krikri
     private def free_form_value_position(lines : Array(String), module_idx : Int32, module_name : String) : {Int32, Int32}
       line = lines[module_idx]
       colon = line.index(':', line.index(module_name.split(".").last) || 0) || 0
-      rest = line[(colon + 1)..]
-      {module_idx, colon + 1 + (rest.size - rest.lstrip.size) + 1}
+      {module_idx, value_column(line, colon + 1)}
     end
 
     # Shared Origin renderer (also used by the task-name template-error
@@ -8637,6 +8684,16 @@ module Krikri
         end
       end
       false
+    end
+
+    # The text inside one matching YAML quote pair, or nil when the scalar
+    # is not wrapped in matching quotes.
+    private def unquote_matching_quotes(text : String) : String?
+      return nil unless text.size >= 2
+      first = text[0]
+      return nil unless first == '"' || first == '\''
+      return nil unless text[-1] == first
+      text[1..-2]
     end
 
     # The characters between a quoted YAML scalar's opening and closing quote,
@@ -8910,9 +8967,7 @@ module Krikri
         mapping_indent ||= indent
         next unless indent == mapping_indent
         if (km = key_needle.match(line)) && (key_idx = km.begin(0)) && (key_idx == 0 || line[key_idx - 1].whitespace?)
-          rest = line[km.end(0)..]
-          column = km.end(0) + (rest.size - rest.lstrip.size) + 1
-          return {idx, column}
+          return {idx, value_column(line, km.end(0))}
         end
       end
       nil
@@ -8939,13 +8994,11 @@ module Krikri
       if (m = module_line.match(key_needle)) && (colon_idx = module_line.index(':')) &&
          (key_idx = m.begin(0)) > colon_idx &&
          (boundary = module_line[key_idx - 1]) && (boundary.whitespace? || boundary == '{' || boundary == ',')
-        entry_rest = module_line[m.end(0)..]
-        return {from_idx, m.end(0) + (entry_rest.size - entry_rest.lstrip.size) + 1}
+        return {from_idx, value_column(module_line, m.end(0))}
       end
       if (key_idx = module_line.index("#{key}=")) && key_idx > 0 && module_line[key_idx - 1].whitespace?
         colon_idx = module_line.index(':') || 0
-        rest = module_line[(colon_idx + 1)..]
-        return {from_idx, colon_idx + 1 + (rest.size - rest.lstrip.size) + 1}
+        return {from_idx, value_column(module_line, colon_idx + 1)}
       end
       # k=v args folded onto lines after an EMPTY module value (`user:` /
       # `    name={{ delete_user }}`): YAML folds them into one scalar, so
@@ -8979,7 +9032,7 @@ module Krikri
           break if line.strip.empty?
           break if (line.size - line.lstrip.size) <= module_key_indent
           if (kv = line.index("#{key}=")) && (kv == 0 || line[kv - 1].whitespace?)
-            return {from_idx, fold_colon + 1 + (rest.size - rest.lstrip.size) + 1}
+            return {from_idx, value_column(module_line, fold_colon + 1)}
           end
         end
       end
@@ -8988,7 +9041,7 @@ module Krikri
         break if next_task_marker?(lines, from_idx, line)
         if (m = key_needle.match(line)) && (key_idx = m.begin(0)) && (key_idx == 0 || line[key_idx - 1].whitespace?)
           rest = line[m.end(0)..]
-          column = m.end(0) + (rest.size - rest.lstrip.size) + 1
+          column = value_column(line, m.end(0))
           stripped = rest.strip
           # A block-form value starts on a later line (nothing or a comment
           # after the colon; a `|`/`>` indicator already sits inline where
@@ -9420,8 +9473,9 @@ module Krikri
       return nil unless path && File.file?(path) && task.source_line > 0
 
       lines = File.read_lines(path)
-      name_idx = locate_name_line(lines, task).try(&.[0]) || (task.source_line - 1)
-      return nil if name_idx < 0
+      origin_line = task_origin_line(lines, task)
+      return nil unless origin_line
+      name_idx = origin_line[0]
 
       origins = nil
       clauses.each do |clause|
@@ -9436,21 +9490,9 @@ module Krikri
       return "" unless path && File.file?(path)
 
       lines = File.read_lines(path)
-      located = locate_name_line(lines, task)
-      if located
-        name_idx, _ = located
-      elsif task.source_line > 0 && task.source_line <= lines.size
-        # A NAMELESS task (`- debug: msg="x"` with no `name:`) still gets
-        # its deprecation in real - the warning's Origin comes from the
-        # task's own YAML position, not from a name. Same source-line
-        # fallback emit_when_error_chain already uses; without it every
-        # unnamed whole-template conditional silently skipped the warning
-        # (real prints it: live-verified against ansible-playbook
-        # 2.19.11).
-        name_idx = task.source_line - 1
-      else
-        return ""
-      end
+      origin_line = task_origin_line(lines, task)
+      return "" unless origin_line
+      name_idx = origin_line[0]
 
       # assert's `that:` items point their Origin at the item's own
       # scalar line:column, found by the item-position scan, not at the
@@ -9500,12 +9542,9 @@ module Krikri
         # A YAML scalar wrapped in ONE matching quote pair loses its
         # quotes before the comparison - the parsed condition has none
         # (same tolerance locate_conditional_origin's item branch uses).
-        quoted = value.size >= 2 &&
-                 (value.starts_with?('"') && value.ends_with?('"') ||
-                  value.starts_with?('\'') && value.ends_with?('\''))
-        text = quoted ? value[1..-2] : value
+        text = unquote_matching_quotes(value) || value
         next unless text.strip == needle
-        column = key_at + 5 + (rest.size - rest.lstrip.size) + 1
+        column = value_column(line, key_at + 5)
         return {idx + 1, column}
       end
       nil
@@ -9575,7 +9614,8 @@ module Krikri
         # rejected (the mislabel guard below).
         key_indent = key == "that" ? task_key_indent + 2 : task_key_indent
         next unless stripped.starts_with?("#{key}:") && (line.size - line.lstrip.size) == key_indent
-        rest = line[line.index!("#{key}:") + key.size + 1..]
+        after_key = line.index!("#{key}:") + key.size + 1
+        rest = line[after_key..]
         if rest.lstrip.empty?
           # Folded list form: scan the item lines for the raw conditional.
           item_dash_indent : Int32? = nil
@@ -9601,19 +9641,15 @@ module Krikri
             # no longer matches the raw clause, and the Origin lookup
             # silently fails. Only a YAML scalar wrapped in ONE matching
             # quote pair may lose its quotes.
-            quoted = item.size >= 2 &&
-                     (item.starts_with?('"') && item.ends_with?('"') ||
-                      item.starts_with?('\'') && item.ends_with?('\''))
             # A whitespace-only clause reaches here stripped to "", while its
             # YAML item keeps those spaces inside the quotes (`- '   '`), so
             # the quote-stripped text has to be compared ignoring surrounding
             # whitespace too - an exact-only match dropped the whole Origin
             # chain for that item where real prints it (issue #2171).
-            unquoted = quoted ? item[1..-2] : item
+            unquoted = unquote_matching_quotes(item) || item
             next unless item == raw.strip || unquoted.strip == raw.strip
             dash_idx = item_line.index!("- ")
-            item_rest = item_line[(dash_idx + 2)..]
-            column = dash_idx + 2 + (item_rest.size - item_rest.lstrip.size) + 1
+            column = value_column(item_line, dash_idx + 2)
             return {item_idx, column}
           end
           # A `when:` value can also be a multi-line PLAIN scalar
@@ -9659,14 +9695,11 @@ module Krikri
             # source lines while the parsed clause has none - the same
             # single-matching-quote-pair tolerance the item branch above
             # applies.
-            quoted = folded.size >= 2 &&
-                     (folded.starts_with?('"') && folded.ends_with?('"') ||
-                      folded.starts_with?('\'') && folded.ends_with?('\''))
-            return first if folded == raw.strip || (quoted && folded[1..-2] == raw.strip)
+            return first if folded == raw.strip || unquote_matching_quotes(folded) == raw.strip
           end
           return nil
         end
-        value_start = line.size - line.lstrip.size + key.size + 1 + (rest.size - rest.lstrip.size)
+        value_start = value_column(line, after_key) - 1
         # A FLOW-sequence value (`when: ["nope", false]`) is ONE node in
         # the source while real labels the failing clause's own item token
         # - the value token this scan returns is the `[`, one column left
@@ -9706,10 +9739,7 @@ module Krikri
     private def flow_conditional_clause_matches?(item : String, target : String) : Bool
       folded = strip_yaml_node_properties(item.strip.gsub(/\s+/, " ")).strip
       return true if folded == target
-      quoted = folded.size >= 2 &&
-               (folded.starts_with?('"') && folded.ends_with?('"') ||
-                folded.starts_with?('\'') && folded.ends_with?('\''))
-      quoted && folded[1..-2] == target
+      unquote_matching_quotes(folded) == target
     end
 
     # ansible-core 2.19 tracks each templated value's source origin
@@ -10017,9 +10047,7 @@ module Krikri
           # a trailing comment is not part of the value token
           token = token.sub(/\s+#.*\z/, "")
           # a quoted scalar keeps its quoting out of the template check
-          if token.size >= 2 && (token[0] == '"' || token[0] == '\'') && token[-1] == token[0]
-            token = token[1..-2]
-          end
+          token = unquote_matching_quotes(token) || token
           set_fact_token = token
         end
         value = set_fact_token || vars[name]?.try(&.raw)
@@ -10283,7 +10311,7 @@ module Krikri
 
       hash = result.as_h.dup
       hash["msg"] = JSON::Any.new(decorated)
-      JSON.parse(hash.to_json)
+      JSON::Any.new(hash)
     end
 
     # assert:'s that: chain prints the same bare missing-name record a when:
@@ -10303,7 +10331,7 @@ module Krikri
       hash = result.as_h.dup
       hash["_ansible_that_cause_origin"] = JSON::Any.new(
         ErrorBlock.origin_context(origin.path, origin.line, origin.column))
-      JSON.parse(hash.to_json)
+      JSON::Any.new(hash)
     end
 
     # The quoted " at ..." clause body for a resolved VarOrigin on the
@@ -10507,12 +10535,9 @@ module Krikri
       path = task.source_file || @playbook_file
       return nil unless path && File.file?(path)
       lines = File.read_lines(path)
-      name_idx = if (located = locate_name_line(lines, task))
-                   located[0]
-                 else
-                   return nil unless task.source_line > 0 && task.source_line <= lines.size
-                   task.source_line - 1
-                 end
+      origin_line = task_origin_line(lines, task)
+      return nil unless origin_line
+      name_idx = origin_line[0]
       locate_conditional_origin(lines, name_idx, key, clause)
         .try { |(idx, col)| {File.expand_path(path), idx + 1, col} }
     end
@@ -10575,12 +10600,9 @@ module Krikri
       path = task.source_file || @playbook_file
       return nil unless path && File.file?(path)
       lines = File.read_lines(path)
-      name_idx = if located = locate_name_line(lines, task)
-                   located[0]
-                 else
-                   return nil unless task.source_line > 0 && task.source_line <= lines.size
-                   task.source_line - 1
-                 end
+      origin_line = task_origin_line(lines, task)
+      return nil unless origin_line
+      name_idx = origin_line[0]
       anchor = lines[name_idx]
       anchor_indent = anchor.size - anchor.lstrip.size
       task_key_indent = anchor.strip.starts_with?("- ") ? anchor_indent + 2 : anchor_indent
@@ -10628,8 +10650,7 @@ module Krikri
         next if stripped.empty? || stripped.starts_with?('#')
         content_start_col = if idx == item_start && stripped.starts_with?("- ")
                               dash = line.index!("- ")
-                              remainder = line[(dash + 2)..]
-                              dash + 2 + (remainder.size - remainder.lstrip.size) + 1
+                              value_column(line, dash + 2)
                             else
                               indent + 1
                             end
@@ -10641,9 +10662,8 @@ module Krikri
         colon = content.index(':')
         next unless colon
         next unless content[0...colon].strip == key
-        value = content[(colon + 1)..]
-        value_column = content_start_col + colon + 1 + (value.size - value.lstrip.size)
-        return {File.expand_path(path), idx + 1, value_column}
+        value_col = content_start_col - 1 + value_column(content, colon + 1)
+        return {File.expand_path(path), idx + 1, value_col}
       end
       nil
     end
@@ -10772,15 +10792,9 @@ module Krikri
       return nil unless path && File.file?(path)
 
       lines = File.read_lines(path)
-      located = locate_name_line(lines, task)
-      if located
-        idx, col = located
-      else
-        return nil unless task.source_line > 0 && task.source_line <= lines.size
-        idx = task.source_line - 1
-        col = task.source_col > 0 ? task.source_col : (lines[idx].size - lines[idx].lstrip.size + 1)
-      end
-      {path: path, lines: lines, idx: idx, col: col}
+      origin_line = task_origin_line(lines, task)
+      return nil unless origin_line
+      {path: path, lines: lines, idx: origin_line[0], col: origin_line[1]}
     end
 
     # The clause real pins a failing conditional's Origin at: the clause
@@ -11013,7 +11027,7 @@ module Krikri
         # bare cause; live-verified, issue #2350).
         mid = "#{clause_label}#{ConditionalUndefinedCause::BARE_MIDDLE}"
         cause_stanza = ConditionalUndefinedCause.record(missing) + "\n" +
-                       origin_context_block(origin.path, File.read_lines(origin.path), origin.line, origin.column)
+                       origin_context_for_file(origin)
       elsif (m = inner.match(/\AError while evaluating conditional: ('#{Regex.escape(Krikri::LAZY_TEMPLATE_DICT_TYPE)} object' has no attribute '')\z/)) &&
             (origin = value_failure_var_origin(task, m[1], reachable_from: raw, host: host))
         # Empty-key `groups[...]` miss inside a var the when: reads: the
@@ -11021,7 +11035,7 @@ module Krikri
         # 2.19.11, issue #319) - clause-labelled as above.
         mid = "#{clause_label}Error while evaluating conditional."
         cause_stanza = "#{m[1]}\n" +
-                       origin_context_block(origin.path, File.read_lines(origin.path), origin.line, origin.column)
+                       origin_context_for_file(origin)
       elsif (m = inner.match(/\AError while evaluating conditional: (object of type '[^']+' has no attribute '[^']+')\z/)) &&
             (origin = value_failure_var_origin(task, m[1], reachable_from: raw, host: host))
         # A non-empty dict-subscript miss inside a var the when: reads gets
@@ -11037,7 +11051,7 @@ module Krikri
         # `ansible_facts.os_family` must still reproduce the miss).
         mid = "#{clause_label}Error while evaluating conditional."
         cause_stanza = "#{m[1]}\n" +
-                       origin_context_block(origin.path, File.read_lines(origin.path), origin.line, origin.column)
+                       origin_context_for_file(origin)
       end
 
       text = String.build do |io|
@@ -11152,13 +11166,9 @@ module Krikri
       return unless path && File.file?(path)
 
       lines = File.read_lines(path)
-      if located = locate_name_line(lines, task)
-        name_idx, name_col = located
-      else
-        return unless task.source_line > 0 && task.source_line <= lines.size
-        name_idx = task.source_line - 1
-        name_col = task.source_col > 0 ? task.source_col : (lines[name_idx].size - lines[name_idx].lstrip.size + 1)
-      end
+      origin_line = task_origin_line(lines, task)
+      return unless origin_line
+      name_idx, name_col = origin_line[0], origin_line[1]
       task_origin = ErrorBlock.origin_context(path, name_idx + 1, name_col)
 
       clause_origin = nil
@@ -11189,23 +11199,44 @@ module Krikri
         .with_chain(ErrorBlock::DIRECT_CAUSE, true, mid))
     end
 
+    # The task's source file, lines and Origin position, shared by the
+    # loop/delegate error-chain emitters.
+    private def task_chain_source(task : Task) : {String, Array(String), Int32, Int32}?
+      path = task.source_file || @playbook_file
+      return nil unless path && File.file?(path)
+      lines = File.read_lines(path)
+      origin_line = task_origin_line(lines, task)
+      return nil unless origin_line
+      {path, lines, origin_line[0], origin_line[1]}
+    end
+
+    private def strip_task_failed_prefix(msg : String) : String
+      msg.starts_with?("Task failed: ") ? msg["Task failed: ".size..] : msg
+    end
+
+    private def emit_loop_error_chain_text(path : String, lines : Array(String), name_idx : Int32,
+                                           name_col : Int32, inner : String, cause_context : String?) : Nil
+      text = String.build do |io|
+        io << "[ERROR]: Task failed: " << inner << "\n"
+        io << "\nTask failed.\n"
+        io << origin_context_block(path, lines, name_idx + 1, name_col)
+        io << "\n<<< caused by >>>\n\n"
+        io << inner << "\n"
+        io << cause_context if cause_context
+        io << "\n"
+      end
+      return unless @@loop_error_chain_seen.add?(text)
+      puts text
+    end
+
     # The [ERROR] block for an empty delegate_to: - the message, the task
     # name's Origin excerpt, and nothing else. Ansible's own error for this
     # has no "Task failed." line and no "<<< caused by >>>" section, unlike
     # the templating chain above, and Display dedups identical blocks, so
     # the same dedup set as the loop-error chain is used.
     private def emit_empty_delegate_error_block(task : Task) : Nil
-      path = task.source_file || @playbook_file
-      return unless path && File.file?(path)
-
-      lines = File.read_lines(path)
-      if located = locate_name_line(lines, task)
-        name_idx, name_col = located
-      else
-        return unless task.source_line > 0 && task.source_line <= lines.size
-        name_idx = task.source_line - 1
-        name_col = task.source_col > 0 ? task.source_col : (lines[name_idx].size - lines[name_idx].lstrip.size + 1)
-      end
+      source = task_chain_source(task) || return
+      path, lines, name_idx, name_col = source
 
       text = String.build do |io|
         io << "[ERROR]: Task failed: Empty hostname produced from delegate_to: \"" << task.delegate_to << "\"\n"
@@ -11231,18 +11262,9 @@ module Krikri
     # second, differently-shaped block, and the same dedup set as the
     # loop chain applies.
     private def emit_delegate_error_chain(task : Task, msg : String, host : Host? = nil) : Nil
-      inner = msg.starts_with?("Task failed: ") ? msg["Task failed: ".size..] : msg
-      path = task.source_file || @playbook_file
-      return unless path && File.file?(path)
-
-      lines = File.read_lines(path)
-      if located = locate_name_line(lines, task)
-        name_idx, name_col = located
-      else
-        return unless task.source_line > 0 && task.source_line <= lines.size
-        name_idx = task.source_line - 1
-        name_col = task.source_col > 0 ? task.source_col : (lines[name_idx].size - lines[name_idx].lstrip.size + 1)
-      end
+      inner = strip_task_failed_prefix(msg)
+      source = task_chain_source(task) || return
+      path, lines, name_idx, name_col = source
 
       cause_context = nil
       # When the failure is a plain "'<name>' is undefined" and the
@@ -11256,28 +11278,18 @@ module Krikri
       # value token itself, as for every other inner message.
       if m = inner.to_s.match(/\A'([A-Za-z_][A-Za-z0-9_]*)' is undefined\z/)
         if origin = undef_chain_var_origin(task, m[1], reachable_from: task.delegate_to.to_s, host: host)
-          cause_context = origin_context_block(origin.path, File.read_lines(origin.path), origin.line, origin.column)
+          cause_context = origin_context_for_file(origin)
         elsif task.delegate_to && (pos = locate_delegate_to_line(lines, name_idx, task.delegate_to.to_s))
           cause_context = origin_context_block(path, lines, pos[0] + 1, pos[1])
         end
       elsif inner.to_s.matches?(/\A(object of type '[^']+'|'#{Regex.escape(Krikri::LAZY_TEMPLATE_DICT_TYPE)} object') has no attribute .+\z/) &&
             (origin = value_failure_var_origin(task, inner.to_s, reachable_from: task.delegate_to.to_s, first_leaf: true, host: host))
-        cause_context = origin_context_block(origin.path, File.read_lines(origin.path), origin.line, origin.column)
+        cause_context = origin_context_for_file(origin)
       elsif task.delegate_to && (pos = locate_delegate_to_line(lines, name_idx, task.delegate_to.to_s))
         cause_context = origin_context_block(path, lines, pos[0] + 1, pos[1])
       end
 
-      text = String.build do |io|
-        io << "[ERROR]: Task failed: " << inner << "\n"
-        io << "\nTask failed.\n"
-        io << origin_context_block(path, lines, name_idx + 1, name_col)
-        io << "\n<<< caused by >>>\n\n"
-        io << inner << "\n"
-        io << cause_context if cause_context
-        io << "\n"
-      end
-      return unless @@loop_error_chain_seen.add?(text)
-      puts text
+      emit_loop_error_chain_text(path, lines, name_idx, name_col, inner, cause_context)
     end
 
     # The delegate_to: value's own YAML origin, reusing
@@ -11308,16 +11320,22 @@ module Krikri
     # issue #421 - must not fail the probe render on the FACT name instead
     # of `mariadb`: the message-equality gate would then reject the true
     # defining site and mis-pin the cause stanza at the loop item.
-    private def literal_loop_item_origin(task : Task, missing : String, host : Host? = nil) : FileVarOrigin?
+    private def literal_loop_item_origin_via(task : Task, &find : String -> FileVarOrigin?) : FileVarOrigin?
       return nil unless task.loop_literal_kind
       items = task.loop_items || return nil
       items.each do |item|
         next unless (text = item.as_s?) && text.includes?("{{")
-        if origin = undef_chain_var_origin(task, missing, reachable_from: text, host: host)
+        if origin = find.call(text)
           return origin
         end
       end
       nil
+    end
+
+    private def literal_loop_item_origin(task : Task, missing : String, host : Host? = nil) : FileVarOrigin?
+      literal_loop_item_origin_via(task) do |text|
+        undef_chain_var_origin(task, missing, reachable_from: text, host: host)
+      end
     end
 
     # The same per-item scan for a NON-undefined failure message (an
@@ -11328,15 +11346,9 @@ module Krikri
     # `- "{{ freeIPA_server_ip_address }}"` over a role default reading
     # `hostvars[inventory_hostname]['ansible_enp0s8']`).
     private def literal_loop_item_value_failure_origin(task : Task, message : String, host : Host? = nil) : FileVarOrigin?
-      return nil unless task.loop_literal_kind
-      items = task.loop_items || return nil
-      items.each do |item|
-        next unless (text = item.as_s?) && text.includes?("{{")
-        if origin = value_failure_var_origin(task, message, reachable_from: text, host: host)
-          return origin
-        end
+      literal_loop_item_origin_via(task) do |text|
+        value_failure_var_origin(task, message, reachable_from: text, host: host)
       end
-      nil
     end
 
     # The `[ERROR]:` chain block real 2.19.11 prints on stdout for a
@@ -11360,18 +11372,9 @@ module Krikri
     # second, differently-shaped block for the same failure.
     private def emit_loop_error_chain(task : Task, msg : String, host : Host? = nil, cause_origin : String? = nil,
                                       failing_item_index : Int32? = nil) : Nil
-      inner = msg.starts_with?("Task failed: ") ? msg["Task failed: ".size..] : msg
-      path = task.source_file || @playbook_file
-      return unless path && File.file?(path)
-
-      lines = File.read_lines(path)
-      if located = locate_name_line(lines, task)
-        name_idx, name_col = located
-      else
-        return unless task.source_line > 0 && task.source_line <= lines.size
-        name_idx = task.source_line - 1
-        name_col = task.source_col > 0 ? task.source_col : (lines[name_idx].size - lines[name_idx].lstrip.size + 1)
-      end
+      inner = strip_task_failed_prefix(msg)
+      source = task_chain_source(task) || return
+      path, lines, name_idx, name_col = source
 
       cause_context = nil
       if m = inner.to_s.match(/\A'([A-Za-z_][A-Za-z0-9_]*)' is undefined\z/)
@@ -11391,9 +11394,9 @@ module Krikri
         if cause_origin
           cause_context = cause_origin
         elsif origin = literal_loop_item_origin(task, m[1], host)
-          cause_context = origin_context_block(origin.path, File.read_lines(origin.path), origin.line, origin.column)
+          cause_context = origin_context_for_file(origin)
         elsif origin = undef_chain_var_origin(task, m[1], reachable_from: task.loop_template, first_leaf: !task.loop_template.nil?, host: host)
-          cause_context = origin_context_block(origin.path, File.read_lines(origin.path), origin.line, origin.column)
+          cause_context = origin_context_for_file(origin)
         elsif task_has_loop_source?(task) && (pos = locate_loop_source_line(lines, task, missing: m[1]))
           # An UNDEFINED loop source (`loop: "{{ wordpress_sites }}"`) has
           # no defining var for undef_chain_var_origin to find - but real
@@ -11415,7 +11418,7 @@ module Krikri
         # consumed by `loop: '{{ zk_hosts_list }}'`); real 2.19.11 points
         # the cause stanza at that variable's defining value, not at the
         # loop keyword (live-verified, issue #319).
-        cause_context = origin_context_block(origin.path, File.read_lines(origin.path), origin.line, origin.column)
+        cause_context = origin_context_for_file(origin)
       elsif inner.to_s.starts_with?("'#{Krikri::LAZY_TEMPLATE_DICT_TYPE} object' has no attribute") &&
             task_has_loop_source?(task) &&
             (pos = locate_loop_source_line(lines, task))
@@ -11439,7 +11442,7 @@ module Krikri
         # "{{ sensu_backend.namespaces }}"` over a dict-literal var, issue
         # #239): no definition qualifies there, so the scan yields nil.
         if origin = value_failure_var_origin(task, inner.to_s, reachable_from: task.loop_template, first_leaf: !task.loop_template.nil?, host: host)
-          cause_context = origin_context_block(origin.path, File.read_lines(origin.path), origin.line, origin.column)
+          cause_context = origin_context_for_file(origin)
         elsif task.loop_template.nil? &&
               (origin = literal_loop_item_value_failure_origin(task, inner.to_s, host))
           # A literal item list has no loop_template to seed the scan from,
@@ -11447,7 +11450,7 @@ module Krikri
           # (issue #1846). A source that carries the miss itself
           # (`loop: "{{ d.ns }}"` over a dict literal, issue #239) still
           # lands on the loop keyword's token below.
-          cause_context = origin_context_block(origin.path, File.read_lines(origin.path), origin.line, origin.column)
+          cause_context = origin_context_for_file(origin)
         elsif (pos = locate_loop_source_line(lines, task, element_index: failing_item_index)) ||
               (pos = locate_loop_source_line(lines, task))
           # A literal item list whose element's OWN template carries the
@@ -11469,17 +11472,7 @@ module Krikri
         cause_context = origin_context_block(path, lines, pos[0] + 1, pos[1])
       end
 
-      text = String.build do |io|
-        io << "[ERROR]: Task failed: " << inner << "\n"
-        io << "\nTask failed.\n"
-        io << origin_context_block(path, lines, name_idx + 1, name_col)
-        io << "\n<<< caused by >>>\n\n"
-        io << inner << "\n"
-        io << cause_context if cause_context
-        io << "\n"
-      end
-      return unless @@loop_error_chain_seen.add?(text)
-      puts text
+      emit_loop_error_chain_text(path, lines, name_idx, name_col, inner, cause_context)
     end
 
     # environment: - strict-undefined substitution for both accepted
@@ -11595,7 +11588,7 @@ module Krikri
         warn_unparsed_environment(task)
         return nil
       end
-      native = if stripped.starts_with?("{{") && stripped.ends_with?("}}") && stripped.scan("{{").size == 1
+      native = if VariableSubstitutor::Rerender.whole_span_top_level?(stripped)
                  VariableSubstitutor::VariableLookup.new(substitutor.vars).resolve(VarSubstitutor.whole_span_expression(stripped))
                end
 
@@ -11741,12 +11734,12 @@ module Krikri
     private def block_name_keyword_failure_json(ex : BlockNameKeywordError, task : Task) : JSON::Any
       result = finalization_failure_json(ex, task)
       conversion = ex.conversion
-      result.as_h["_ansible_keyword_conversion"] = JSON.parse({
-        "keyword"           => ex.keyword,
-        "conversion"        => conversion,
-        "origin"            => ex.keyword_origin,
-        "conversion_origin" => undef_chain_origin_block(task, conversion),
-      }.to_json)
+      result.as_h["_ansible_keyword_conversion"] = JSON::Any.new({
+        "keyword"           => JSON::Any.new(ex.keyword),
+        "conversion"        => JSON::Any.new(conversion),
+        "origin"            => JSON::Any.new(ex.keyword_origin),
+        "conversion_origin" => JSON::Any.new(undef_chain_origin_block(task, conversion)),
+      } of String => JSON::Any)
       result
     end
   end
