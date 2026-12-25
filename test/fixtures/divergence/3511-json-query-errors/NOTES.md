@@ -42,37 +42,16 @@ captured from real ansible-core 2.21.6 with `bin/krikri-capture-case`.
 
 ## Tag rule
 
-krikri cannot tell at the json_query call whether the input came from ansible
-vars (tagged) or from from_json, a Jinja literal or a register (untagged), so a
-tag never decides whether a query fails: a query that runs on plain data runs
-here too. A tag only picks the wording of values()/keys()/length()/contains()
-type errors and of contains()'s non-string needle, which plain data fails too.
-The sort and by-function cases on vars data are therefore not in this case:
-real fails some of them on tagged ints, and krikri runs them.
+krikri carries the ansible tag provenance through krikri-jinja's AnyValue
+tree into the JMESPath evaluator, so vars data fails numeric functions and
+subtypes the way real does while from_json/literal/filter results stay plain.
+The dedicated `3511-json-query-tag-provenance` case covers those failures and
+the plain-scalar wording; the failures here are the ones both tag paths share.
 
 ## Not covered here
 
 Parser/lexer error wording and the unknown-function cause stanza are pinned
 by `3511-json-query-syntax-errors`; the to_array/to_string/to_number and
-slice edges by `3511-json-query-value-edges`. These tag-provenance limits
-remain:
-
-- Sort and by-function failures on vars data (real: `sort(l)`, `max(l)`,
-  `sum`, `avg`, `abs`, `sort_by`, `max_by`, `min_by` on tagged ints or dicts)
-  are not matched; krikri runs them. A mixed list that fails on both sides
-  still differs in wording: real names `_AnsibleTaggedInt`, krikri `int`.
-  See the from-json case for the queries that must succeed.
-- A values()/keys()/length()/contains() error on a value that real ansible
-  leaves plain (a from_json, register or literal scalar) is worded "unknown"
-  because the input is treated as vars data; real says "number" or "string"
-  for those. The pass/fail is the same.
-
-The tag limits are architectural in krikri's JSON::Any value model: Ansible's
-community.general plugin patches jmespath's type map to accept
-`_AnsibleTaggedStr`/`_AnsibleLazyTemplateList`/`_AnsibleLazyTemplateDict`
-containers, so only tagged numeric scalars still fail jmespath's type checks
-(`_AnsibleTaggedInt`/`_AnsibleTaggedFloat`). krikri discards that per-value
-tag at the variable-load boundary, and the same JSON::Any shape represents
-both a YAML-loaded var (tagged) and a from_json/register/literal value
-(untagged), so no tag rule can be applied without carrying provenance
-through the whole evaluator and template engine.
+slice edges by `3511-json-query-value-edges`; tagged numeric/sort/by-function
+failures and plain from_json/literal/set_fact wording by
+`3511-json-query-tag-provenance`.

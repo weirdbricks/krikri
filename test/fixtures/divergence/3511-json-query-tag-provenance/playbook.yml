@@ -1,0 +1,179 @@
+---
+# Issue #3511: jmespath.py runs over ansible-tagged Python values, so
+# YAML/CLI vars data reaches it as _AnsibleTagged*/_AnsibleLazyTemplate*
+# classes that its static type map does not know: numeric functions and
+# numeric subtypes fail with "unknown" or the _Ansible* class name, while
+# lit/from_json/filter results stay plain. Tagged strings are accepted by
+# community.general's patched string/container type maps. All failing
+# probes use ignore_errors so the transcript shows every message.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    d:
+      n: 12
+      f: 1.5
+      s: "hello"
+      l: [1, 2]
+      names: [b, a]
+      mixed: ["a", 1]
+      people:
+        - {name: b, age: 2}
+        - {name: a, age: 1}
+  tasks:
+    - name: abs() of a vars int
+      debug:
+        msg: "{{ d | community.general.json_query('abs(n)') }}"
+      ignore_errors: true
+
+    - name: ceil() of a vars float
+      debug:
+        msg: "{{ d | community.general.json_query('ceil(f)') }}"
+      ignore_errors: true
+
+    - name: floor() of a vars int
+      debug:
+        msg: "{{ d | community.general.json_query('floor(n)') }}"
+      ignore_errors: true
+
+    - name: sum() of a vars int list
+      debug:
+        msg: "{{ d | community.general.json_query('sum(l)') }}"
+      ignore_errors: true
+
+    - name: avg() of a vars int list
+      debug:
+        msg: "{{ d | community.general.json_query('avg(l)') }}"
+      ignore_errors: true
+
+    - name: max() of a vars int list
+      debug:
+        msg: "{{ d | community.general.json_query('max(l)') }}"
+      ignore_errors: true
+
+    - name: min() of a vars int list
+      debug:
+        msg: "{{ d | community.general.json_query('min(l)') }}"
+      ignore_errors: true
+
+    - name: sort() of a vars int list
+      debug:
+        msg: "{{ d | community.general.json_query('sort(l)') }}"
+      ignore_errors: true
+
+    - name: sort() of a vars mixed list
+      debug:
+        msg: "{{ d | community.general.json_query('sort(mixed)') }}"
+      ignore_errors: true
+
+    - name: sort_by() of a vars number key
+      debug:
+        msg: "{{ d | community.general.json_query('sort_by(people, &age)') }}"
+      ignore_errors: true
+
+    - name: sort_by() of a vars string key
+      debug:
+        msg: "{{ d | community.general.json_query('sort_by(people, &name)') }}"
+      ignore_errors: true
+
+    - name: max_by() of a vars number key
+      debug:
+        msg: "{{ d | community.general.json_query('max_by(people, &age)') }}"
+      ignore_errors: true
+
+    - name: max_by() of a vars object key
+      debug:
+        msg: "{{ d | community.general.json_query('max_by(people, &@)') }}"
+      ignore_errors: true
+
+    - name: min_by() of a vars string key
+      debug:
+        msg: "{{ d | community.general.json_query('min_by(people, &name)') }}"
+      ignore_errors: true
+
+    - name: sort() accepts a tagged string list
+      debug:
+        msg: "{{ d | community.general.json_query('sort(names)') }}"
+
+    - name: max() accepts a tagged string list
+      debug:
+        msg: "{{ d | community.general.json_query('max(names)') }}"
+
+    - name: join() accepts tagged strings
+      debug:
+        msg: "{{ d | community.general.json_query('join(`,`, names)') }}"
+
+    - name: sort() of a from_json int list
+      debug:
+        msg: "{{ (d | to_json | from_json) | community.general.json_query('sort(l)') }}"
+
+    - name: max() of a from_json int list
+      debug:
+        msg: "{{ (d | to_json | from_json) | community.general.json_query('max(l)') }}"
+
+    - name: abs() of a from_json int
+      debug:
+        msg: "{{ (d | to_json | from_json) | community.general.json_query('abs(n)') }}"
+
+    - name: sum() of a from_json int list
+      debug:
+        msg: "{{ (d | to_json | from_json) | community.general.json_query('sum(l)') }}"
+
+    - name: sort_by() of from_json people
+      debug:
+        msg: "{{ (d | to_json | from_json) | community.general.json_query('sort_by(people, &age)') }}"
+
+    - name: sort() of a from_json mixed list
+      debug:
+        msg: "{{ (d | to_json | from_json).mixed | community.general.json_query('sort(@)') }}"
+      ignore_errors: true
+
+    - name: length() of a from_json int
+      debug:
+        msg: "{{ (d | to_json | from_json).n | community.general.json_query('length(@)') }}"
+      ignore_errors: true
+
+    - name: values() of a from_json string
+      debug:
+        msg: "{{ (d | to_json | from_json).s | community.general.json_query('values(@)') }}"
+      ignore_errors: true
+
+    - name: length() of a literal scalar
+      debug:
+        msg: "{{ 12 | community.general.json_query('length(@)') }}"
+      ignore_errors: true
+
+    - name: values() of a literal string
+      debug:
+        msg: "{{ 'hello' | community.general.json_query('values(@)') }}"
+      ignore_errors: true
+
+    - name: set_fact tagged and untagged values
+      set_fact:
+        sf_n: 12
+        sf_l: "{{ d.l }}"
+        sf_fj: "{{ d | to_json | from_json }}"
+
+    - name: length() of a set_fact literal scalar
+      debug:
+        msg: "{{ sf_n | community.general.json_query('length(@)') }}"
+      ignore_errors: true
+
+    - name: sort() of a set_fact copy list
+      debug:
+        msg: "{{ sf_l | community.general.json_query('sort(@)') }}"
+      ignore_errors: true
+
+    - name: sort() of a set_fact from_json list
+      debug:
+        msg: "{{ sf_fj.l | community.general.json_query('sort(@)') }}"
+
+    - name: sort_by() of a to_string() tagged string key
+      debug:
+        msg: "{{ d.people | community.general.json_query('sort_by(@, &to_string(name))') }}"
+      ignore_errors: true
+
+    - name: sort_by() of keys() from a vars dict
+      debug:
+        msg: "{{ d.people[0] | community.general.json_query('sort_by(keys(@), &@)') }}"
+      ignore_errors: true

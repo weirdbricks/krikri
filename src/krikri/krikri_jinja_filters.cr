@@ -7,6 +7,7 @@ require "./variable_substitutor/filter_core"
 require "./ipaddr_core"
 require "./crypto_filter_core"
 require "./jmespath"
+require "./ansible_value_tags"
 require "./python_lookup_runner"
 require "./python_test_runner"
 require "./jinja_host_context"
@@ -195,6 +196,28 @@ module Krikri
           kwargs.transform_values { |arg| jsonify_deferred(arg) }
         )
         KrikriJinja.from_json_any(result)
+      end
+    end
+
+    # Per-node provenance for the json_query filter: containers crossing
+    # jinja are _AnsibleLazyTemplate*, while scalar leaves and dict keys keep
+    # the tag of their variable/filter origin (issue #3511).
+    def self.jmespath_tags(value : KrikriJinja::AnyValue) : Krikri::JMESPath::TagNode
+      case raw = value.raw
+      when Array
+        Krikri::JMESPath::TagNode.new(true, items: raw.map { |item| jmespath_tags(item) })
+      when Hash
+        fields = Hash(String, Krikri::JMESPath::TagNode).new
+        raw.each { |key, item| fields[KrikriJinja.dict_key_wire(key)] = jmespath_tags(item) }
+        Krikri::JMESPath::TagNode.new(true, fields: fields, keys_tagged: value.ansible_tagged?)
+      when KrikriJinja::TupleValue
+        Krikri::JMESPath::TagNode.new(true, items: raw.items.map { |item| jmespath_tags(item) })
+      when KrikriJinja::GeneratorValue
+        Krikri::JMESPath::TagNode.new(true, items: raw.materialize.map { |item| jmespath_tags(item) })
+      when Nil, Bool, KrikriJinja::Undefined
+        Krikri::JMESPath::TagNode.new(false)
+      else
+        Krikri::JMESPath::TagNode.new(value.ansible_tagged?)
       end
     end
 
@@ -2901,14 +2924,18 @@ module Krikri
         JSON::Any.new(info)
       end
 
-      KrikriJinjaFilters.register_json_filter("json_query") do |value, args, _kwargs|
-        expression = args[0]?.try(&.as_s) || ""
+      KrikriJinja.register_default_filter("json_query") do |value, args, _kwargs, _ctx|
+        expression = args[0]?.try { |arg| KrikriJinja.to_json_any(VariableSubstitutor::JinjaRenderer.restore_deferred_members(arg)).as_s? } || ""
+        restored = VariableSubstitutor::JinjaRenderer.restore_deferred_members(value)
+        data = KrikriJinja.to_json_any(restored)
+        tags = KrikriJinjaFilters.jmespath_tags(restored)
         begin
-          Krikri::JMESPath.evaluate_json_query(expression, value)
+          result = Krikri::JMESPath.evaluate_json_query(expression, data, tags)
         rescue ex : Krikri::JMESPath::QueryError
           raise KrikriJinja::TemplateError.new(
             PluginFailure.message("filter", "community.general.json_query", ex.message || ""), 0)
         end
+        KrikriJinja.from_json_any(result)
       end
 
       # Native for the same reason as to_nice_yaml above (issue #2890).

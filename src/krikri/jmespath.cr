@@ -54,41 +54,85 @@ module Krikri
 
     NULL = JSON::Any.new(nil)
 
+    # Per-node Python class provenance for the values the evaluator sees.
+    # community.general's json_query patches jmespath's accepted type names
+    # for _AnsibleTaggedStr/_AnsibleLazyTemplateList/_AnsibleLazyTemplateDict,
+    # but jmespath.py still uses type(value).__name__ against its static type
+    # map: tagged scalars/lazy containers read "unknown" and fail numeric
+    # signatures/subtypes, while literals and filter results stay plain.
+    # Issue #3511.
+    class TagNode
+      getter? tagged : Bool
+      getter items : Array(TagNode)?
+      getter fields : Hash(String, TagNode)?
+      # Dict keys from YAML/CLI vars are _AnsibleTaggedStr too, while keys of
+      # a literal or from_json dict stay plain str. Kept apart from #tagged?:
+      # every container crossing Jinja is a lazy template class, but its keys
+      # and leaves keep their source's tag (issue #3511).
+      getter? keys_tagged : Bool
+
+      def initialize(@tagged : Bool, @items : Array(TagNode)? = nil,
+                     @fields : Hash(String, TagNode)? = nil,
+                     @keys_tagged : Bool = false)
+      end
+
+      def self.from_json(value : JSON::Any, tagged : Bool) : TagNode
+        case raw = value.raw
+        when Array
+          TagNode.new(tagged, items: raw.map { |item| from_json(item, tagged) })
+        when Hash
+          fields = Hash(String, TagNode).new
+          raw.each { |key, item| fields[key] = from_json(item, tagged) }
+          TagNode.new(tagged, fields: fields, keys_tagged: tagged)
+        when Nil, Bool
+          TagNode.new(false)
+        else
+          TagNode.new(tagged)
+        end
+      end
+
+      def self.plain(value : JSON::Any) : TagNode
+        from_json(value, false)
+      end
+
+      def at(index : Int32) : TagNode
+        @items.try { |items| items[index]? } || TagNode.new(false)
+      end
+
+      def at_key(key : String) : TagNode
+        @fields.try { |fields| fields[key]? } || TagNode.new(false)
+      end
+    end
+
     # Applies a JMESPath expression to *data*, returning the result.
-    # *root_tagged* says whether *data* is ansible-tagged input. It only
-    # changes the wording of some type errors (see Evaluator#tagged_chain?),
-    # never whether a query fails.
     def self.evaluate(expression : String, data : JSON::Any, root_tagged : Bool = false) : JSON::Any
+      evaluate(expression, data, TagNode.from_json(data, root_tagged))
+    end
+
+    def self.evaluate(expression : String, data : JSON::Any, tags : TagNode) : JSON::Any
       tokens = Tokenizer.new(expression).tokenize
       parser = Parser.new(tokens, expression)
       ast = parser.parse_expression
       parser.expect_end
-      Evaluator.new(root_tagged).eval(ast, data)
+      Evaluator.new.eval(ast, data, tags)
     end
 
     # Applies a JMESPath expression to *data* with the `json_query`
     # filter's task-failure semantics: any engine error (parse or
     # evaluation) is re-raised wrapped in the filter-style message.
     #
-    # Tag rule: krikri cannot tell at this call whether *data* came from
-    # ansible vars (tagged) or from from_json, a Jinja literal or a
-    # filter (untagged), so tags never decide whether a query fails. A
-    # query that succeeds on plain data always succeeds here. The tag only
-    # picks the wording of function type errors and of contains()'s
-    # non-string needle, which plain data fails too.
-    # Wording for the tagged input is the default because vars are the
-    # common source; a literal in the expression is still plain. This
-    # is the single shared wrapper both dispatch paths go through - the
-    # hand-rolled FilterEngine calls it directly on its own JSON::Any
-    # values (zero conversion), and the native `KrikriJinja.filter(:json_query)`
-    # registration (src/krikri/krikri_jinja_filters.cr) calls it after bridging
-    # its KrikriJinja::AnyValue target in, so the wrapped error text has exactly
-    # one source.
-    def self.evaluate_json_query(expression : String, data : JSON::Any) : JSON::Any
+    # The hand-rolled FilterEngine path passes only JSON::Any and defaults to
+    # tagged data; the krikri-jinja registration converts the AnsibleValue
+    # tag tree so vars/filter/from_json provenance survives (issue #3511).
+    def self.evaluate_json_query(expression : String, data : JSON::Any, root_tagged : Bool = true) : JSON::Any
+      evaluate_json_query(expression, data, TagNode.from_json(data, root_tagged))
+    end
+
+    def self.evaluate_json_query(expression : String, data : JSON::Any, tags : TagNode) : JSON::Any
       if expression.empty?
         raise QueryError.new("JMESPathError in json_query filter plugin:\nInvalid JMESPath expression: cannot be empty.")
       end
-      evaluate(expression, data, root_tagged: true)
+      evaluate(expression, data, tags)
     rescue IncompleteExpressionError
       raise QueryError.new("JMESPathError in json_query filter plugin:\n#{incomplete_expression_detail(expression)}")
     rescue ex : PlainError
@@ -857,9 +901,10 @@ module Krikri
     class Evaluator
       struct Result
         getter value : JSON::Any
+        getter tag : TagNode
         getter? projection : Bool
 
-        def initialize(@value : JSON::Any, @projection : Bool); end
+        def initialize(@value : JSON::Any, @tag : TagNode, @projection : Bool); end
       end
 
       # Arity per function, as jmespath.py's signature table declares it:
@@ -876,244 +921,285 @@ module Krikri
         "type" => {1, false}, "values" => {1, false},
       }
 
-      # Whether the value a node yields is ansible-tagged, for WORDING only.
-      # The json_query input is usually playbook or vars data, which ansible
-      # tags, so a value reached from it by navigation (fields, indexes,
-      # slices, projections, @) is tagged; a literal, a function result or a
-      # multi-select list is not. A tagged value reads "unknown" in a
-      # function type error, and a non-string contains() needle names its
-      # _Ansible* class. Tags never decide a failure: real ansible fails some
-      # plain-looking queries on tagged data (sort of vars ints), but krikri
-      # cannot tell those apart from
-      # from_json data, which real ansible runs fine, so it always runs them.
-      private def tagged_chain?(node : Node) : Bool
-        case node
-        when Current, Field
-          !@untagged_ctx
-        when Index, Slice, Flatten, Wildcard
-          base = node.left
-          base ? tagged_chain?(base) : !@untagged_ctx
-        when Filter
-          tagged_chain?(node.left)
-        when SubExpression
-          tagged_chain?(node.left) && tagged_chain?(node.right)
-        when Pipe
-          with_untagged_ctx(!tagged_chain?(node.left)) { tagged_chain?(node.right) }
-        else
-          false
-        end
+      def initialize; end
+
+      def eval(node : Node, data : JSON::Any, tags : TagNode) : JSON::Any
+        eval_node(node, data, tags, false).value
       end
 
-      # Runs the block with the "current value is untagged" flag set to
-      # *untagged*, restoring the caller's flag afterwards.
-      private def with_untagged_ctx(untagged : Bool, &)
-        saved = @untagged_ctx
-        @untagged_ctx = untagged
-        begin
-          yield
-        ensure
-          @untagged_ctx = saved
-        end
+      private def plain_result(value : JSON::Any, projection : Bool = false) : Result
+        Result.new(value, TagNode.plain(value), projection)
       end
 
-      def initialize(root_tagged : Bool = false)
-        @untagged_ctx = !root_tagged
-      end
-
-      def eval(node : Node, data : JSON::Any) : JSON::Any
-        eval_node(node, data, false).value
-      end
-
-      private def eval_node(node : Node, data : JSON::Any, projection : Bool) : Result
+      private def eval_node(node : Node, data : JSON::Any, tags : TagNode, projection : Bool) : Result
         case node
         when Current
-          Result.new(data, false)
+          Result.new(data, tags, false)
         when Literal
-          Result.new(node.value, false)
+          plain_result(node.value)
         when Field
-          eval_field(node.name, data, projection)
+          eval_field(node.name, data, tags, projection)
         when SubExpression
-          left_result = eval_node(node.left, data, projection)
-          left = left_result.value
-          left_proj = left_result.projection?
-          with_untagged_ctx(!tagged_chain?(node.left)) do
-            if left_proj
-              eval_projection(node.right, left)
-            else
-              eval_node(node.right, left, false)
-            end
+          left_result = eval_node(node.left, data, tags, projection)
+          if left_result.projection?
+            eval_projection(node.right, left_result.value, left_result.tag)
+          else
+            eval_node(node.right, left_result.value, left_result.tag, false)
           end
         when Index
-          base_result = eval_node(node.left, data, projection)
+          base_result = eval_node(node.left, data, tags, projection)
           base = base_result.value
-          base_proj = base_result.projection?
-          if base_proj
-            mapped = base.as_a.compact_map do |element|
-              index_value(element, node.index)
+          if base_result.projection?
+            values = [] of JSON::Any
+            out_tags = [] of TagNode
+            base.as_a.each_with_index do |element, index|
+              if entry = index_entry(element, base_result.tag.at(index), node.index)
+                values << entry[0]
+                out_tags << entry[1]
+              end
             end
-            Result.new(JSON::Any.new(mapped), true)
+            Result.new(JSON::Any.new(values), TagNode.new(false, items: out_tags), true)
           else
-            Result.new(index_value(base, node.index) || NULL, false)
+            entry = index_entry(base, base_result.tag, node.index)
+            entry ? Result.new(entry[0], entry[1], false) : plain_result(NULL)
           end
         when Slice
-          base_result = eval_node(node.left, data, projection)
+          base_result = eval_node(node.left, data, tags, projection)
           base = base_result.value
-          base_proj = base_result.projection?
-          if base_proj
-            mapped = base.as_a.compact_map do |element|
-              slice_value(element, node)
+          if base_result.projection?
+            values = [] of JSON::Any
+            out_tags = [] of TagNode
+            base.as_a.each_with_index do |element, index|
+              if entries = slice_entries(element, base_result.tag.at(index), node)
+                values << JSON::Any.new(entries.map(&.[0]))
+                out_tags << TagNode.new(false, items: entries.map(&.[1]))
+              end
             end
-            Result.new(JSON::Any.new(mapped), true)
+            Result.new(JSON::Any.new(values), TagNode.new(false, items: out_tags), true)
           else
-            Result.new(slice_value(base, node) || NULL, false)
+            if entries = slice_entries(base, base_result.tag, node)
+              Result.new(JSON::Any.new(entries.map(&.[0])),
+                TagNode.new(false, items: entries.map(&.[1])), false)
+            else
+              plain_result(NULL)
+            end
           end
         when Wildcard
-          base = if left = node.left
-                   eval_node(left, data, projection).value
-                 else
-                   data
-                 end
-          case raw = base.raw
+          base_result = if left = node.left
+                          eval_node(left, data, tags, projection)
+                        else
+                          Result.new(data, tags, false)
+                        end
+          case raw = base_result.value.raw
           when Hash
-            Result.new(JSON::Any.new(raw.values), true)
+            values = [] of JSON::Any
+            out_tags = [] of TagNode
+            raw.each do |key, item|
+              values << item
+              out_tags << base_result.tag.at_key(key)
+            end
+            Result.new(JSON::Any.new(values), TagNode.new(false, items: out_tags), true)
           when Array
-            Result.new(base, true)
+            values = raw.dup
+            out_tags = (0...raw.size).map { |index| base_result.tag.at(index) }
+            Result.new(JSON::Any.new(values), TagNode.new(false, items: out_tags), true)
           else
-            Result.new(NULL, false)
+            plain_result(NULL)
           end
         when Flatten
-          base = eval_node(node.left, data, projection).value
-          case raw = base.raw
+          base_result = eval_node(node.left, data, tags, projection)
+          case raw = base_result.value.raw
           when Array
-            flat = [] of JSON::Any
-            raw.each do |element|
-              if element.raw.is_a?(Array)
-                flat.concat(element.as_a)
+            values = [] of JSON::Any
+            out_tags = [] of TagNode
+            raw.each_with_index do |element, index|
+              element_tag = base_result.tag.at(index)
+              if nested = element.raw.as?(Array)
+                nested.each_with_index do |item, nested_index|
+                  values << item
+                  out_tags << element_tag.at(nested_index)
+                end
               else
-                flat << element
+                values << element
+                out_tags << element_tag
               end
             end
-            Result.new(JSON::Any.new(flat), true)
+            Result.new(JSON::Any.new(values), TagNode.new(false, items: out_tags), true)
           else
-            Result.new(NULL, false)
+            plain_result(NULL)
           end
         when Filter
-          base = eval_node(node.left, data, projection).value
-          case raw = base.raw
+          base_result = eval_node(node.left, data, tags, projection)
+          case raw = base_result.value.raw
           when Array
-            kept = raw.select { |element| truthy(eval_node(node.condition, element, false).value) }
-            Result.new(JSON::Any.new(kept), true)
+            values = [] of JSON::Any
+            out_tags = [] of TagNode
+            raw.each_with_index do |element, index|
+              element_tag = base_result.tag.at(index)
+              if truthy(eval_node(node.condition, element, element_tag, false).value)
+                values << element
+                out_tags << element_tag
+              end
+            end
+            Result.new(JSON::Any.new(values), TagNode.new(false, items: out_tags), true)
           when Hash
-            kept = raw.values.select { |element| truthy(eval_node(node.condition, element, false).value) }
-            Result.new(JSON::Any.new(kept), true)
+            values = [] of JSON::Any
+            out_tags = [] of TagNode
+            raw.each do |key, element|
+              element_tag = base_result.tag.at_key(key)
+              if truthy(eval_node(node.condition, element, element_tag, false).value)
+                values << element
+                out_tags << element_tag
+              end
+            end
+            Result.new(JSON::Any.new(values), TagNode.new(false, items: out_tags), true)
           else
-            Result.new(NULL, false)
+            plain_result(NULL)
           end
         when MultiSelectList
+          data_local = data
+          tags_local = tags
           if left = node.left
-            base_result = eval_node(left, data, projection)
-            base = base_result.value
-            base_proj = base_result.projection?
-            if base_proj
-              mapped = base.as_a.map do |element|
-                JSON::Any.new(node.items.map { |item| eval_node(item, element, false).value })
+            base_result = eval_node(left, data, tags, projection)
+            if base_result.projection?
+              values = [] of JSON::Any
+              out_tags = [] of TagNode
+              base_result.value.as_a.each_with_index do |element, index|
+                element_tag = base_result.tag.at(index)
+                item_values = [] of JSON::Any
+                item_tags = [] of TagNode
+                node.items.each do |item|
+                  result = eval_node(item, element, element_tag, false)
+                  item_values << result.value
+                  item_tags << result.tag
+                end
+                values << JSON::Any.new(item_values)
+                out_tags << TagNode.new(false, items: item_tags)
               end
-              return Result.new(JSON::Any.new(mapped), true)
+              return Result.new(JSON::Any.new(values), TagNode.new(false, items: out_tags), true)
             end
-            data = base
+            data_local = base_result.value
+            tags_local = base_result.tag
           end
-          Result.new(JSON::Any.new(node.items.map { |item| eval_node(item, data, false).value }), false)
+          values = [] of JSON::Any
+          out_tags = [] of TagNode
+          node.items.each do |item|
+            result = eval_node(item, data_local, tags_local, false)
+            values << result.value
+            out_tags << result.tag
+          end
+          Result.new(JSON::Any.new(values), TagNode.new(false, items: out_tags), false)
         when MultiSelectHash
+          data_local = data
+          tags_local = tags
           if left = node.left
-            base_result = eval_node(left, data, projection)
-            base = base_result.value
-            base_proj = base_result.projection?
-            if base_proj
-              mapped = base.as_a.map do |element|
+            base_result = eval_node(left, data, tags, projection)
+            if base_result.projection?
+              values = [] of JSON::Any
+              out_tags = [] of TagNode
+              base_result.value.as_a.each_with_index do |element, index|
+                element_tag = base_result.tag.at(index)
                 hash = Hash(String, JSON::Any).new
-                node.entries.each { |key, item| hash[key] = eval_node(item, element, false).value }
-                JSON::Any.new(hash)
+                fields = Hash(String, TagNode).new
+                node.entries.each do |key, item|
+                  result = eval_node(item, element, element_tag, false)
+                  hash[key] = result.value
+                  fields[key] = result.tag
+                end
+                values << JSON::Any.new(hash)
+                out_tags << TagNode.new(false, fields: fields)
               end
-              return Result.new(JSON::Any.new(mapped), true)
+              return Result.new(JSON::Any.new(values), TagNode.new(false, items: out_tags), true)
             end
-            data = base
+            data_local = base_result.value
+            tags_local = base_result.tag
           end
           hash = Hash(String, JSON::Any).new
-          node.entries.each { |key, item| hash[key] = eval_node(item, data, false).value }
-          Result.new(JSON::Any.new(hash), false)
+          fields = Hash(String, TagNode).new
+          node.entries.each do |key, item|
+            result = eval_node(item, data_local, tags_local, false)
+            hash[key] = result.value
+            fields[key] = result.tag
+          end
+          Result.new(JSON::Any.new(hash), TagNode.new(false, fields: fields), false)
         when Pipe
-          left_value = eval_node(node.left, data, false).value
-          with_untagged_ctx(!tagged_chain?(node.left)) { eval_node(node.right, left_value, false) }
+          left = eval_node(node.left, data, tags, false)
+          eval_node(node.right, left.value, left.tag, false)
         when Comparison
-          left_value = eval_node(node.left, data, projection).value
-          right_value = eval_node(node.right, data, projection).value
-          Result.new(JSON::Any.new(compare(node.op, left_value, right_value)), false)
+          left = eval_node(node.left, data, tags, projection).value
+          right = eval_node(node.right, data, tags, projection).value
+          plain_result(JSON::Any.new(compare(node.op, left, right)))
         when AndOp
-          left_value = eval_node(node.left, data, projection).value
-          if truthy(left_value)
-            eval_node(node.right, data, projection)
+          left = eval_node(node.left, data, tags, projection)
+          if truthy(left.value)
+            eval_node(node.right, data, tags, projection)
           else
-            Result.new(left_value, false)
+            Result.new(left.value, left.tag, false)
           end
         when OrOp
-          left_value = eval_node(node.left, data, projection).value
-          if truthy(left_value)
-            Result.new(left_value, false)
+          left = eval_node(node.left, data, tags, projection)
+          if truthy(left.value)
+            Result.new(left.value, left.tag, false)
           else
-            eval_node(node.right, data, projection)
+            eval_node(node.right, data, tags, projection)
           end
         when NotOp
-          value = eval_node(node.expr, data, projection).value
-          Result.new(JSON::Any.new(!truthy(value)), false)
+          value = eval_node(node.expr, data, tags, projection).value
+          plain_result(JSON::Any.new(!truthy(value)))
         when ExpRef
           # An expression reference only makes sense inside the
           # by/map/sort functions, which receive the node itself - a
           # bare `&expr` anywhere else evaluates to null.
-          Result.new(NULL, false)
+          plain_result(NULL)
         when FunctionCall
-          call_function(node, data, projection)
+          call_function(node, data, tags, projection)
         else
           raise Error.new("Invalid jmespath expression: unhandled node #{node.class}")
         end
       end
 
-      private def eval_projection(right : Node, elements : JSON::Any) : Result
-        mapped = elements.as_a.compact_map do |element|
-          value = eval_node(right, element, false).value
-          value.raw.nil? ? nil : value
+      private def eval_projection(right : Node, elements : JSON::Any, tags : TagNode) : Result
+        values = [] of JSON::Any
+        out_tags = [] of TagNode
+        elements.as_a.each_with_index do |element, index|
+          result = eval_node(right, element, tags.at(index), false)
+          next if result.value.raw.nil?
+          values << result.value
+          out_tags << result.tag
         end
-        Result.new(JSON::Any.new(mapped), true)
+        Result.new(JSON::Any.new(values), TagNode.new(false, items: out_tags), true)
       end
 
-      private def eval_field(name : String, data : JSON::Any, projection : Bool) : Result
+      private def eval_field(name : String, data : JSON::Any, tags : TagNode, projection : Bool) : Result
         case raw = data.raw
         when Hash
-          found = raw[name]? || NULL
-          Result.new(found, false)
+          if found = raw[name]?
+            Result.new(found, tags.at_key(name), false)
+          else
+            plain_result(NULL)
+          end
         when Array
           if projection
-            eval_projection(Field.new(name), data)
+            eval_projection(Field.new(name), data, tags)
           else
-            Result.new(NULL, false)
+            plain_result(NULL)
           end
         else
-          Result.new(NULL, false)
+          plain_result(NULL)
         end
       end
 
-      private def index_value(data : JSON::Any, index : Int64) : JSON::Any?
+      private def index_entry(data : JSON::Any, tags : TagNode, index : Int64) : Tuple(JSON::Any, TagNode)?
         return nil unless array = data.as_a?
         idx = index < 0 ? array.size + index : index
         return nil if idx < 0 || idx >= array.size
-        array[idx]
+        {array[idx], tags.at(idx.to_i32)}
       end
 
-      private def slice_value(data : JSON::Any, node : Slice) : JSON::Any?
-        return nil unless array = data.as_a?
-        size = array.size
+      private def slice_indices(size : Int32, node : Slice) : Array(Int32)
         step = node.step
-        return JSON::Any.new([] of JSON::Any) if step == 0
-
+        return [] of Int32 if step == 0
+        result = [] of Int32
         if step > 0
           start = (node.start || 0)
           start += size if start < 0
@@ -1121,13 +1207,11 @@ module Krikri
           stop += size if stop < 0
           start = Math.max(0, start)
           stop = Math.min(size, stop)
-          result = [] of JSON::Any
           idx = start
           while idx < stop
-            result << array[idx]
+            result << idx.to_i32
             idx += step
           end
-          JSON::Any.new(result)
         else
           start = node.start || size - 1
           start += size if start < 0
@@ -1139,13 +1223,19 @@ module Krikri
             stop = -1
           end
           start = Math.min(size - 1, start)
-          result = [] of JSON::Any
           idx = start
           while idx > stop
-            result << array[idx] if idx >= 0 && idx < size
+            result << idx.to_i32 if idx >= 0 && idx < size
             idx += step
           end
-          JSON::Any.new(result)
+        end
+        result
+      end
+
+      private def slice_entries(data : JSON::Any, tags : TagNode, node : Slice) : Array(Tuple(JSON::Any, TagNode))?
+        return nil unless array = data.as_a?
+        slice_indices(array.size, node).map do |index|
+          {array[index], tags.at(index)}
         end
       end
 
@@ -1255,232 +1345,283 @@ module Krikri
         end
       end
 
-      private def call_function(node : FunctionCall, data : JSON::Any, projection : Bool) : Result
+      private def jmespath_type(raw, tagged : Bool) : String
+        return "unknown" if tagged && !raw.nil? && !raw.is_a?(Bool)
+        describe(raw)
+      end
+
+      private def call_function(node : FunctionCall, data : JSON::Any, tags : TagNode, projection : Bool) : Result
         name = node.name
 
         # The by/map functions take an expression reference (`&expr`),
         # which must NOT be evaluated - it is applied per element. All
         # other arguments evaluate eagerly.
         if {"sort_by", "min_by", "max_by", "map"}.includes?(name)
-          return Result.new(by_or_map(name, node, data), false)
+          return by_or_map(name, node, data, tags)
         end
 
-        args = node.args.map { |arg| eval_node(arg, data, projection).value }
-        check_arity(name, args.size)
-        tagged = node.args.map { |arg| tagged_chain?(arg) }
-        first_tagged = tagged[0]? || false
-        value = case name
-                when "length"
-                  case raw = args[0]?.try(&.raw)
-                  when String then JSON::Any.new(raw.size.to_i64)
-                  when Array  then JSON::Any.new(raw.size.to_i64)
-                  when Hash   then JSON::Any.new(raw.size.to_i64)
-                  else             raise type_error("length", args[0]?, first_tagged, ["string", "array", "object"])
-                  end
-                when "keys"
-                  hash = args[0]?.try(&.as_h?)
-                  raise type_error("keys", args[0]?, first_tagged, ["object"]) unless hash
-                  JSON::Any.new(hash.keys.map { |k| JSON::Any.new(k) })
-                when "values"
-                  hash = args[0]?.try(&.as_h?)
-                  raise type_error("values", args[0]?, first_tagged, ["object"]) unless hash
-                  JSON::Any.new(hash.values)
-                when "type"
-                  JSON::Any.new(describe(args[0]?.try(&.raw) || nil))
-                when "not_null"
-                  found = args.find { |arg| !arg.raw.nil? }
-                  found || NULL
-                when "to_string"
-                  arg = args[0]? || NULL
-                  raw = arg.raw
-                  if raw.is_a?(String) && !Krikri.bigint_digits(raw)
-                    JSON::Any.new(raw)
-                  else
-                    # jmespath.py: json.dumps(arg, separators=(',', ':'), default=str)
-                    # with Python's default ensure_ascii=True.
-                    JSON::Any.new(Krikri::PyDump.json(arg, compact: true))
-                  end
-                when "to_number"
-                  to_number_value(args[0]?)
-                when "to_array"
-                  arg = args[0]? || NULL
-                  arg.raw.is_a?(Array) ? arg : JSON::Any.new([arg])
-                when "abs"
-                  raw = args[0]?.try(&.raw)
-                  if raw.is_a?(Int64)
-                    JSON::Any.new(raw.abs)
-                  elsif raw.is_a?(Float64)
-                    JSON::Any.new(raw.abs)
-                  else
-                    raise type_error("abs", args[0]?, first_tagged, ["number"])
-                  end
-                when "ceil"
-                  JSON::Any.new(number_arg(args[0]?, "ceil", first_tagged).ceil.to_i64)
-                when "floor"
-                  JSON::Any.new(number_arg(args[0]?, "floor", first_tagged).floor.to_i64)
-                when "avg"
-                  array = number_array_arg("avg", args[0]?, first_tagged)
-                  return Result.new(NULL, false) if array.empty?
-                  total = 0.0
-                  array.each do |item|
-                    raw = item.raw
-                    if raw.is_a?(Int64)
-                      total += raw.to_f
-                    elsif raw.is_a?(Float64)
-                      total += raw
-                    end
-                  end
-                  JSON::Any.new(total / array.size)
-                when "sum"
-                  array = number_array_arg("sum", args[0]?, first_tagged)
-                  total_int = 0_i64
-                  total_float = 0.0
-                  has_float = false
-                  array.each do |item|
-                    raw = item.raw
-                    if raw.is_a?(Int64)
-                      if has_float
-                        total_float += raw.to_f
-                      else
-                        total_int += raw
-                      end
-                    elsif raw.is_a?(Float64)
-                      unless has_float
-                        total_float = total_int.to_f
-                        has_float = true
-                      end
-                      total_float += raw
-                    end
-                  end
-                  JSON::Any.new(has_float ? total_float : total_int)
-                when "min", "max"
-                  sorted_min_max(name, args[0]?, first_tagged)
-                when "join"
-                  separator = string_arg(args[0]?, "join", tagged[0]? || false)
-                  array = string_array_arg("join", args[1]?, tagged[1]? || false)
-                  JSON::Any.new(array.map(&.as_s).join(separator))
-                when "reverse"
-                  case raw = args[0]?.try(&.raw)
-                  when String then JSON::Any.new(raw.reverse)
-                  when Array  then JSON::Any.new(raw.reverse)
-                  else             raise type_error("reverse", args[0]?, first_tagged, ["array", "string"])
-                  end
-                when "sort"
-                  array = args[0]?.try(&.as_a?)
-                  raise type_error("sort", args[0]?, first_tagged, ["array-string", "array-number"]) unless array
-                  check_subtypes("sort", array, ["array-string", "array-number"])
-                  JSON::Any.new(sort_array(array))
-                when "contains"
-                  subject = args[0]?
-                  needle = args[1]? || NULL
-                  case raw = subject.try(&.raw)
-                  when String
-                    # jmespath.py does `search in subject` unchecked, so a
-                    # non-string needle raises Python's TypeError, which
-                    # the plugin wraps; never coerce the needle.
-                    unless needle.raw.is_a?(String)
-                      raise PythonError.new("'in <string>' requires string as left operand, not #{python_type_name(needle.raw, tagged[1]? || false)}")
-                    end
-                    JSON::Any.new(raw.includes?(needle.as_s))
-                  when Array then JSON::Any.new(raw.any? { |item| python_equal?(item, needle) })
-                  else            raise type_error("contains", subject, first_tagged, ["array", "string"])
-                  end
-                when "starts_with"
-                  prefix = string_arg(args[0]?, "starts_with", tagged[0]? || false)
-                  suffix = string_arg(args[1]?, "starts_with", tagged[1]? || false)
-                  JSON::Any.new(prefix.starts_with?(suffix))
-                when "ends_with"
-                  prefix = string_arg(args[0]?, "ends_with", tagged[0]? || false)
-                  suffix = string_arg(args[1]?, "ends_with", tagged[1]? || false)
-                  JSON::Any.new(prefix.ends_with?(suffix))
-                when "merge"
-                  merge_objects(args, tagged)
-                else
-                  raise PlainError.new("Unknown function: #{name}()")
-                end
-        Result.new(value, false)
+        arg_results = node.args.map { |arg| eval_node(arg, data, tags, projection) }
+        check_arity(name, arg_results.size)
+        args = arg_results.map(&.value)
+        arg_tags = arg_results.map(&.tag)
+        first_tag = arg_tags[0]? || TagNode.new(false)
+        value = NULL
+        value_tag = TagNode.new(false)
+        case name
+        when "length"
+          case raw = args[0]?.try(&.raw)
+          when String then value = JSON::Any.new(raw.size.to_i64)
+          when Array  then value = JSON::Any.new(raw.size.to_i64)
+          when Hash   then value = JSON::Any.new(raw.size.to_i64)
+          else             raise type_error("length", args[0]?, first_tag.tagged?, ["string", "array", "object"])
+          end
+        when "keys"
+          hash = args[0]?.try(&.as_h?)
+          raise type_error("keys", args[0]?, first_tag.tagged?, ["object"]) unless hash
+          keys = hash.keys.map { |k| JSON::Any.new(k) }
+          value = JSON::Any.new(keys)
+          key_tag = first_tag.keys_tagged?
+          value_tag = TagNode.new(false, items: keys.map { TagNode.new(key_tag) })
+        when "values"
+          hash = args[0]?.try(&.as_h?)
+          raise type_error("values", args[0]?, first_tag.tagged?, ["object"]) unless hash
+          value = JSON::Any.new(hash.values)
+          value_tag = TagNode.new(false, items: hash.keys.map { |k| first_tag.at_key(k) })
+        when "type"
+          value = JSON::Any.new(describe(args[0]?.try(&.raw) || nil))
+        when "not_null"
+          args.each_with_index do |arg, index|
+            next if arg.raw.nil?
+            value = arg
+            value_tag = arg_tags[index]
+            break
+          end
+        when "to_string"
+          arg = args[0]? || NULL
+          raw = arg.raw
+          if raw.is_a?(String) && !Krikri.bigint_digits(raw)
+            value = JSON::Any.new(raw)
+            # jmespath.py's _func_to_string returns the string argument
+            # unchanged, so a tagged string stays tagged for a by-function
+            # key check.
+            value_tag = arg_tags[0]? || TagNode.new(false)
+          else
+            # jmespath.py: json.dumps(arg, separators=(',', ':'), default=str)
+            # with Python's default ensure_ascii=True.
+            value = JSON::Any.new(Krikri::PyDump.json(arg, compact: true))
+          end
+        when "to_number"
+          arg = args[0]? || NULL
+          value = to_number_value(arg)
+          if (value.raw.is_a?(Int64) || value.raw.is_a?(Float64)) &&
+             (arg.raw.is_a?(Int64) || arg.raw.is_a?(Float64))
+            value_tag = arg_tags[0]? || TagNode.new(false)
+          end
+        when "to_array"
+          arg = args[0]? || NULL
+          if arg.raw.is_a?(Array)
+            value = arg
+            value_tag = arg_tags[0]? || TagNode.new(false)
+          else
+            value = JSON::Any.new([arg])
+            value_tag = TagNode.new(false, items: [arg_tags[0]? || TagNode.new(false)])
+          end
+        when "abs"
+          raw = args[0]?.try(&.raw)
+          if (raw.is_a?(Int64) || raw.is_a?(Float64)) && !first_tag.tagged?
+            value = JSON::Any.new(raw.abs)
+          else
+            raise type_error("abs", args[0]?, first_tag.tagged?, ["number"])
+          end
+        when "ceil"
+          value = JSON::Any.new(number_arg(args[0]?, "ceil", first_tag).ceil.to_i64)
+        when "floor"
+          value = JSON::Any.new(number_arg(args[0]?, "floor", first_tag).floor.to_i64)
+        when "avg"
+          array = number_array_arg("avg", args[0]?, first_tag)
+          if array.empty?
+            value = NULL
+          else
+            total = 0.0
+            array.each do |item|
+              raw = item.raw
+              if raw.is_a?(Int64)
+                total += raw.to_f
+              elsif raw.is_a?(Float64)
+                total += raw
+              end
+            end
+            value = JSON::Any.new(total / array.size)
+          end
+        when "sum"
+          array = number_array_arg("sum", args[0]?, first_tag)
+          total_int = 0_i64
+          total_float = 0.0
+          has_float = false
+          array.each do |item|
+            raw = item.raw
+            if raw.is_a?(Int64)
+              if has_float
+                total_float += raw.to_f
+              else
+                total_int += raw
+              end
+            elsif raw.is_a?(Float64)
+              unless has_float
+                total_float = total_int.to_f
+                has_float = true
+              end
+              total_float += raw
+            end
+          end
+          value = JSON::Any.new(has_float ? total_float : total_int)
+        when "min", "max"
+          result = sorted_min_max(name, args[0]?, first_tag)
+          return result
+        when "join"
+          separator = string_arg(args[0]?, "join", arg_tags[0]? || TagNode.new(false))
+          array = string_array_arg("join", args[1]?, arg_tags[1]? || TagNode.new(false))
+          value = JSON::Any.new(array.map(&.as_s).join(separator))
+        when "reverse"
+          raw = args[0]?.try(&.raw)
+          if raw.is_a?(String)
+            value = JSON::Any.new(raw.reverse)
+          elsif raw.is_a?(Array)
+            items = raw
+            value = JSON::Any.new(items.reverse)
+            value_tag = TagNode.new(false, items: (0...items.size).to_a.reverse.map { |i| first_tag.at(i) })
+          else
+            raise type_error("reverse", args[0]?, first_tag.tagged?, ["array", "string"])
+          end
+        when "sort"
+          array = args[0]?.try(&.as_a?)
+          raise type_error("sort", args[0]?, first_tag.tagged?, ["array-string", "array-number"]) unless array
+          check_subtypes("sort", array, first_tag, ["array-string", "array-number"])
+          indices = order_indexed(array)
+          value = JSON::Any.new(indices.map { |index| array[index] })
+          value_tag = TagNode.new(false, items: indices.map { |index| first_tag.at(index) })
+        when "contains"
+          subject = args[0]?
+          needle = args[1]? || NULL
+          case raw = subject.try(&.raw)
+          when String
+            # jmespath.py does `search in subject` unchecked, so a
+            # non-string needle raises Python's TypeError, which the
+            # plugin wraps; never coerce the needle.
+            unless needle.raw.is_a?(String)
+              needle_tag = arg_tags[1]? || TagNode.new(false)
+              raise PythonError.new("'in <string>' requires string as left operand, not #{python_type_name(needle.raw, needle_tag.tagged?)}")
+            end
+            value = JSON::Any.new(raw.includes?(needle.as_s))
+          when Array
+            value = JSON::Any.new(raw.any? { |item| python_equal?(item, needle) })
+          else
+            raise type_error("contains", subject, first_tag.tagged?, ["array", "string"])
+          end
+        when "starts_with"
+          prefix = string_arg(args[0]?, "starts_with", arg_tags[0]? || TagNode.new(false))
+          suffix = string_arg(args[1]?, "starts_with", arg_tags[1]? || TagNode.new(false))
+          value = JSON::Any.new(prefix.starts_with?(suffix))
+        when "ends_with"
+          prefix = string_arg(args[0]?, "ends_with", arg_tags[0]? || TagNode.new(false))
+          suffix = string_arg(args[1]?, "ends_with", arg_tags[1]? || TagNode.new(false))
+          value = JSON::Any.new(prefix.ends_with?(suffix))
+        when "merge"
+          result = merge_objects(args, arg_tags)
+          return result
+        else
+          raise PlainError.new("Unknown function: #{name}()")
+        end
+        Result.new(value, value_tag, false)
       end
 
-      private def by_or_map(name : String, node : FunctionCall, data : JSON::Any) : JSON::Any
+      private def by_or_map(name : String, node : FunctionCall, data : JSON::Any, tags : TagNode) : Result
         check_arity(name, node.args.size)
         # map(&expr, list) takes the reference FIRST, then the list; the
         # by/sort_by family takes the list first, then the reference. The
         # signature check runs in that same order.
         if name == "map"
-          ref, ref_value, ref_tagged = expref_or_value(node.args[0], data)
+          ref, ref_value, ref_tag = expref_or_value(node.args[0], data, tags)
           list_node = node.args[1]
-          list_value = eval_node(list_node, data, false).value
-          raise type_error("map", ref_value, ref_tagged, ["expref"]) unless ref
-          array = list_value.as_a? || raise type_error("map", list_value, tagged_chain?(list_node), ["array"])
-          return JSON::Any.new(array.map { |element| eval_node(ref.expr, element, false).value })
+          list_result = eval_node(list_node, data, tags, false)
+          raise type_error("map", ref_value, ref_tag.tagged?, ["expref"]) unless ref
+          array = list_result.value.as_a? || raise type_error("map", list_result.value, list_result.tag.tagged?, ["array"])
+          values = [] of JSON::Any
+          out_tags = [] of TagNode
+          array.each_with_index do |element, index|
+            result = eval_node(ref.expr, element, list_result.tag.at(index), false)
+            values << result.value
+            out_tags << result.tag
+          end
+          return Result.new(JSON::Any.new(values), TagNode.new(false, items: out_tags), false)
         end
 
         list_node = node.args[0]
-        list_value = eval_node(list_node, data, false).value
-        ref, ref_value, ref_tagged = expref_or_value(node.args[1], data)
-        list_tagged = tagged_chain?(list_node)
-        array = list_value.as_a? || raise type_error(name, list_value, list_tagged, ["array"])
-        raise type_error(name, ref_value, ref_tagged, ["expref"]) unless ref
+        list_result = eval_node(list_node, data, tags, false)
+        ref, ref_value, ref_tag = expref_or_value(node.args[1], data, tags)
+        array = list_result.value.as_a? || raise type_error(name, list_result.value, list_result.tag.tagged?, ["array"])
+        raise type_error(name, ref_value, ref_tag.tagged?, ["expref"]) unless ref
 
-        # The key expression keeps the list's tag, so a values()/length()
-        # inside it words its own error the way the element would.
-        key = ->(element : JSON::Any) do
-          with_untagged_ctx(!list_tagged) { eval_node(ref.expr, element, false).value }
-        end
-
+        expr = ref.expr
+        key = ->(element : JSON::Any, element_tag : TagNode) { eval_node(expr, element, element_tag, false) }
         case name
         when "sort_by"
-          JSON::Any.new(sort_by_keys(array, key))
+          indices = sort_by_keys(array, list_result.tag, key)
+          values = indices.map { |index| array[index] }
+          out_tags = indices.map { |index| list_result.tag.at(index) }
+          Result.new(JSON::Any.new(values), TagNode.new(false, items: out_tags), false)
         else # min_by, max_by
-          by_extreme(name, array, key)
+          by_extreme(name, array, list_result.tag, key)
         end
       end
 
-      private def expref_or_value(node : Node, data : JSON::Any) : {ExpRef?, JSON::Any?, Bool}
+      private def expref_or_value(node : Node, data : JSON::Any, tags : TagNode) : Tuple(ExpRef?, JSON::Any?, TagNode)
         if node.is_a?(ExpRef)
-          {node, nil, false}
+          {node, nil, TagNode.new(false)}
         else
-          value = eval_node(node, data, false).value
-          {nil, value, tagged_chain?(node)}
+          result = eval_node(node, data, tags, false)
+          {nil, result.value, result.tag}
         end
       end
 
       # jmespath.py's sort_by: the first key fixes the type every later key
       # must have, and a key that is neither a number nor a string fails on
       # the first element (reported with that element as the value).
-      private def sort_by_keys(array : Array(JSON::Any), key : Proc(JSON::Any, JSON::Any)) : Array(JSON::Any)
-        return array if array.empty?
-        keys = array.map { |element| key.call(element) }
-        required = describe(keys[0].raw)
+      private def sort_by_keys(array : Array(JSON::Any), tags : TagNode, key : Proc(JSON::Any, TagNode, Result)) : Array(Int32)
+        return [] of Int32 if array.empty?
+        keys = array.map_with_index do |element, index|
+          key.call(element, tags.at(index))
+        end
+        required = jmespath_type(keys[0].value.raw, keys[0].tag.tagged?)
         unless required == "number" || required == "string"
           raise PlainError.new("In function sort_by(), invalid type for value: #{python_str(array[0].raw)}, expected one of: ['string', 'number'], received: \"#{required}\"")
         end
-        keys.each do |k|
-          found = describe(k.raw)
+        keys.each do |key_result|
+          found = jmespath_type(key_result.value.raw, key_result.tag.tagged?)
           next if found == required
-          raise PlainError.new("In function sort_by(), invalid type for value: #{python_str(k.raw)}, expected one of: ['#{required}'], received: \"#{found}\"")
+          raise PlainError.new("In function sort_by(), invalid type for value: #{python_str(key_result.value.raw)}, expected one of: ['#{required}'], received: \"#{found}\"")
         end
-        order_indexed(keys).map { |index| array[index] }
+        order_indexed(keys.map(&.value))
       end
 
       # jmespath.py's min_by/max_by: every key must be a number or a string,
       # and the first extreme element wins a tie, as Python's max()/min() do.
-      private def by_extreme(name : String, array : Array(JSON::Any), key : Proc(JSON::Any, JSON::Any)) : JSON::Any
-        keys = array.map do |element|
-          value = key.call(element)
-          found = describe(value.raw)
+      private def by_extreme(name : String, array : Array(JSON::Any), tags : TagNode, key : Proc(JSON::Any, TagNode, Result)) : Result
+        keys = array.map_with_index do |element, index|
+          key_result = key.call(element, tags.at(index))
+          found = jmespath_type(key_result.value.raw, key_result.tag.tagged?)
           unless found == "number" || found == "string"
-            raise PlainError.new("In function #{name}(), invalid type for value: #{python_str(value.raw)}, expected one of: ['number', 'string'], received: \"#{found}\"")
+            raise PlainError.new("In function #{name}(), invalid type for value: #{python_str(key_result.value.raw)}, expected one of: ['number', 'string'], received: \"#{found}\"")
           end
-          value
+          key_result.value
         end
-        return NULL if array.empty?
+        return Result.new(NULL, TagNode.new(false), false) if array.empty?
         best = 0
         (1...keys.size).each do |index|
           ordering = order(keys[index], keys[best])
           best = index if (name == "max_by" && ordering > 0) || (name == "min_by" && ordering < 0)
         end
-        array[best]
+        Result.new(array[best], tags.at(best), false)
       end
 
       # Indexes of *keys* in ascending key order; equal keys keep their
@@ -1492,36 +1633,32 @@ module Krikri
         end
       end
 
-      private def sort_array(array : Array(JSON::Any)) : Array(JSON::Any)
-        order_indexed(array).map { |index| array[index] }
-      end
-
       # jmespath.py's max/min: the argument is type-checked as an array of
       # numbers or of strings, then the first extreme element is returned.
-      private def sorted_min_max(name : String, value : JSON::Any?, tagged : Bool) : JSON::Any
+      private def sorted_min_max(name : String, value : JSON::Any?, tags : TagNode) : Result
         array = value.try(&.as_a?)
-        raise type_error(name, value, tagged, ["array-number", "array-string"]) unless array
-        check_subtypes(name, array, ["array-number", "array-string"])
-        return NULL if array.empty?
-        best = array[0]
-        array[1..].each do |item|
-          ordering = order(item, best)
-          best = item if (name == "max" && ordering > 0) || (name == "min" && ordering < 0)
+        raise type_error(name, value, tags.tagged?, ["array-number", "array-string"]) unless array
+        check_subtypes(name, array, tags, ["array-number", "array-string"])
+        return Result.new(NULL, TagNode.new(false), false) if array.empty?
+        best = 0
+        (1...array.size).each do |index|
+          ordering = order(array[index], array[best])
+          best = index if (name == "max" && ordering > 0) || (name == "min" && ordering < 0)
         end
-        best
+        Result.new(array[best], tags.at(best), false)
       end
 
       # jmespath.py's dynamic subtype check for sort/max/min: the first
       # element picks the group (strings or numbers), and every element must
       # be in it. The reported type is the Python class name, not the
       # jmespath type, so a tagged element names its _Ansible class.
-      private def check_subtypes(name : String, array : Array(JSON::Any), expected : Array(String))
+      private def check_subtypes(name : String, array : Array(JSON::Any), tags : TagNode, expected : Array(String))
         return if array.empty?
-        first = python_type_name(array[0].raw, false)
+        first = python_type_name(array[0].raw, tags.at(0).tagged?)
         group = STRING_TYPE_NAMES.includes?(first) ? STRING_TYPE_NAMES : (NUMBER_TYPE_NAMES.includes?(first) ? NUMBER_TYPE_NAMES : nil)
         raise subtype_error(name, array[0], first, expected) unless group
-        array.each do |element|
-          actual = python_type_name(element.raw, false)
+        array.each_with_index do |element, index|
+          actual = python_type_name(element.raw, tags.at(index).tagged?)
           raise subtype_error(name, element, actual, expected) unless group.includes?(actual)
         end
       end
@@ -1546,48 +1683,53 @@ module Krikri
         count == 1 ? "argument" : "arguments"
       end
 
-      private def number_arg(value : JSON::Any?, what : String, tagged : Bool) : Float64
+      private def number_arg(value : JSON::Any?, what : String, tags : TagNode) : Float64
         raw = value.try(&.raw)
-        if raw.is_a?(Int64)
+        if (raw.is_a?(Int64) || raw.is_a?(Float64)) && !tags.tagged?
           raw.to_f
-        elsif raw.is_a?(Float64)
-          raw
         else
-          raise type_error(what, value, tagged, ["number"])
+          raise type_error(what, value, tags.tagged?, ["number"])
         end
       end
 
-      private def number_array_arg(name : String, value : JSON::Any?, tagged : Bool) : Array(JSON::Any)
+      private def number_array_arg(name : String, value : JSON::Any?, tags : TagNode) : Array(JSON::Any)
         array = value.try(&.as_a?)
-        raise type_error(name, value, tagged, ["array-number"]) unless array
-        array.each do |element|
+        raise type_error(name, value, tags.tagged?, ["array-number"]) unless array
+        array.each_with_index do |element, index|
           raw = element.raw
-          next if raw.is_a?(Int64) || raw.is_a?(Float64)
-          raise subtype_error(name, element, python_type_name(raw, false), ["array-number"])
+          element_tag = tags.at(index).tagged?
+          next if (raw.is_a?(Int64) || raw.is_a?(Float64)) && !element_tag
+          raise subtype_error(name, element, python_type_name(raw, element_tag), ["array-number"])
         end
         array
       end
 
-      private def string_array_arg(name : String, value : JSON::Any?, tagged : Bool) : Array(JSON::Any)
+      private def string_array_arg(name : String, value : JSON::Any?, tags : TagNode) : Array(JSON::Any)
         array = value.try(&.as_a?)
-        raise type_error(name, value, tagged, ["array-string"]) unless array
-        array.each do |element|
-          raw = element.raw
-          next if raw.is_a?(String)
-          raise subtype_error(name, element, python_type_name(raw, false), ["array-string"])
+        raise type_error(name, value, tags.tagged?, ["array-string"]) unless array
+        array.each_with_index do |element, index|
+          next if element.raw.is_a?(String)
+          raise subtype_error(name, element, python_type_name(element.raw, tags.at(index).tagged?), ["array-string"])
         end
         array
       end
 
-      private def merge_objects(args : Array(JSON::Any), tagged : Array(Bool)) : JSON::Any
+      private def merge_objects(args : Array(JSON::Any), arg_tags : Array(TagNode)) : Result
         first = args[0]? || NULL
-        merged = first.as_h? || raise type_error("merge", first, tagged[0]? || false, ["object"])
+        first_tag = arg_tags[0]? || TagNode.new(false)
+        merged = first.as_h? || raise type_error("merge", first, first_tag.tagged?, ["object"])
         result = merged.dup
+        fields = Hash(String, TagNode).new
+        merged.each_key { |key| fields[key] = first_tag.at_key(key) }
         args.each_with_index do |arg, index|
           next if index == 0
+          arg_tag = arg_tags[index]? || TagNode.new(false)
           case raw = arg.raw
           when Hash
-            result.merge!(raw)
+            raw.each do |key, item|
+              result[key] = item
+              fields[key] = arg_tag.at_key(key)
+            end
           when String
             unless raw.empty?
               raise PythonError.new("dictionary update sequence element #0 has length 1; 2 is required")
@@ -1603,12 +1745,13 @@ module Krikri
               end
               key = pair[0].as_s? || raise PythonError.new("JSON objects require string keys")
               result[key] = pair[1]
+              fields[key] = arg_tag.at(pair_index).at(1)
             end
           else
             raise PythonError.new("'#{python_type_name(raw, false)}' object is not iterable")
           end
         end
-        JSON::Any.new(result)
+        Result.new(JSON::Any.new(result), TagNode.new(false, fields: fields, keys_tagged: first_tag.keys_tagged?), false)
       end
 
       # jmespath.py's JMESPathTypeError text, with the value spelled the
@@ -1724,11 +1867,11 @@ module Krikri
       # jmespath.py's string-argument type check: a non-string argument is
       # a task-failing JMESPathTypeError, never a silent coercion or a
       # cast crash.
-      private def string_arg(value : JSON::Any?, what : String, tagged : Bool = false) : String
+      private def string_arg(value : JSON::Any?, what : String, tags : TagNode) : String
         if string = value.try(&.as_s?)
           string
         else
-          raise type_error(what, value, tagged, ["string"])
+          raise type_error(what, value, tags.tagged?, ["string"])
         end
       end
     end
