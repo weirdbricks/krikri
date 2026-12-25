@@ -1,0 +1,74 @@
+
+PLAY [Repro issue 3391: community.general.nsupdate non-ASCII key_secret decoding] ***
+
+TASK [non-ASCII secret with four data characters decodes and queries] **********
+[ERROR]: Task failed: Module failed: DNS server error: (ConnectionRefusedError): [Errno 111] Connection refused
+Origin: <WORK>/playbook.yml:10:7
+
+ 8   gather_facts: false
+ 9   tasks:
+10     - name: non-ASCII secret with four data characters decodes and queries
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "DNS server error: (ConnectionRefusedError): [Errno 111] Connection refused"}
+...ignoring
+
+TASK [ansible.builtin.debug] ***************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"DNS server error: (ConnectionRefusedError): [Errno 111] Connection refused\"}"
+}
+
+TASK [non-ASCII-only secret decodes to an empty secret and queries] ************
+[ERROR]: Task failed: Module failed: DNS server error: (ConnectionRefusedError): [Errno 111] Connection refused
+Origin: <WORK>/playbook.yml:24:7
+
+22         msg: "{{ r1 | to_json }}"
+23
+24     - name: non-ASCII-only secret decodes to an empty secret and queries
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "DNS server error: (ConnectionRefusedError): [Errno 111] Connection refused"}
+...ignoring
+
+TASK [ansible.builtin.debug] ***************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"DNS server error: (ConnectionRefusedError): [Errno 111] Connection refused\"}"
+}
+
+TASK [non-ASCII secret with three data characters is short of padding] *********
+[ERROR]: Task failed: Module failed: TSIG key error: Incorrect padding
+Origin: <WORK>/playbook.yml:38:7
+
+36         msg: "{{ r2 | to_json }}"
+37
+38     - name: non-ASCII secret with three data characters is short of padding
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "TSIG key error: Incorrect padding"}
+...ignoring
+
+TASK [ansible.builtin.debug] ***************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"TSIG key error: Incorrect padding\"}"
+}
+
+TASK [mid-string padding does not stop the data characters after it] ***********
+[ERROR]: Task failed: Module failed: DNS server error: (ConnectionRefusedError): [Errno 111] Connection refused
+Origin: <WORK>/playbook.yml:52:7
+
+50         msg: "{{ r3 | to_json }}"
+51
+52     - name: mid-string padding does not stop the data characters after it
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "DNS server error: (ConnectionRefusedError): [Errno 111] Connection refused"}
+...ignoring
+
+TASK [ansible.builtin.debug] ***************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"DNS server error: (ConnectionRefusedError): [Errno 111] Connection refused\"}"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=8    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=4   
+

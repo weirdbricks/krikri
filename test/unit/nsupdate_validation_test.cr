@@ -369,6 +369,44 @@ describe "nsupdate plugin validation surface" do
     result["msg"].as_s.must_include("DNS server error")
   end
 
+  # dnspython decodes key_secret with Python's base64.decodebytes(secret.encode()),
+  # so the UTF-8 bytes of a non-ASCII character are discarded like any other
+  # byte outside the base64 alphabet instead of counting as data characters
+  # (issue #3391).
+  it "ignores non-ASCII bytes in key_secret like Python's binascii" do
+    ["AAAAé", "é", "aaaaé", "abc==d"].each do |secret|
+      result = PluginSpecHelper.run("nsupdate", {
+        "server" => "127.0.0.1", "port" => "1",
+        "record" => "a.example.org.", "zone" => "example.org.",
+        "key_name" => "nsupdate", "key_secret" => secret, "value" => "192.0.2.1",
+      })
+
+      result["failed"].as_bool.must_equal(true)
+      result["msg"].as_s.must_include("DNS server error")
+    end
+  end
+
+  it "reports binascii's padding error for non-ASCII secrets whose data characters are short" do
+    result = PluginSpecHelper.run("nsupdate", {
+      "server" => "127.0.0.1", "port" => "1",
+      "record" => "a.example.org.", "zone" => "example.org.",
+      "key_name" => "nsupdate", "key_secret" => "aaaé", "value" => "192.0.2.1",
+    })
+
+    result["failed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_equal("TSIG key error: Incorrect padding")
+  end
+
+  it "rejects an integer literal beyond Int64 in a port" do
+    result = PluginSpecHelper.run("nsupdate", {
+      "server" => "127.0.0.1", "port" => "99999999999999999999",
+      "record" => "a.example.org.", "zone" => "example.org.", "value" => "192.0.2.1",
+    })
+
+    result["failed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_equal("Task failed: Module failed: connect_ex(): port must be 0-65535.")
+  end
+
   # The module's own deps.declare("dnspython") block imports these six
   # submodules at import time, so a target whose interpreter cannot import
   # them fails deps.validate before RecordManager exists and before a single

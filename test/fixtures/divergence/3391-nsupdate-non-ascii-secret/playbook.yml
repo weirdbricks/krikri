@@ -1,0 +1,64 @@
+---
+# Issue #3391: dnspython's TSIG key setup decodes key_secret with
+# base64.decodebytes(secret.encode()), so UTF-8 bytes outside the base64
+# alphabet are discarded like any other invalid byte. A non-ASCII character
+# must therefore not count as a base64 data character.
+- name: 'Repro issue 3391: community.general.nsupdate non-ASCII key_secret decoding'
+  hosts: local
+  gather_facts: false
+  tasks:
+    - name: non-ASCII secret with four data characters decodes and queries
+      community.general.nsupdate:
+        server: "127.0.0.1"
+        port: 1
+        record: "a.example.org."
+        zone: "example.org."
+        key_name: "nsupdate"
+        key_secret: "AAAAé"
+        value: "192.0.2.1"
+      register: r1
+      ignore_errors: true
+    - ansible.builtin.debug:
+        msg: "{{ r1 | to_json }}"
+
+    - name: non-ASCII-only secret decodes to an empty secret and queries
+      community.general.nsupdate:
+        server: "127.0.0.1"
+        port: 1
+        record: "a.example.org."
+        zone: "example.org."
+        key_name: "nsupdate"
+        key_secret: "é"
+        value: "192.0.2.1"
+      register: r2
+      ignore_errors: true
+    - ansible.builtin.debug:
+        msg: "{{ r2 | to_json }}"
+
+    - name: non-ASCII secret with three data characters is short of padding
+      community.general.nsupdate:
+        server: "127.0.0.1"
+        port: 1
+        record: "a.example.org."
+        zone: "example.org."
+        key_name: "nsupdate"
+        key_secret: "aaaé"
+        value: "192.0.2.1"
+      register: r3
+      ignore_errors: true
+    - ansible.builtin.debug:
+        msg: "{{ r3 | to_json }}"
+
+    - name: mid-string padding does not stop the data characters after it
+      community.general.nsupdate:
+        server: "127.0.0.1"
+        port: 1
+        record: "a.example.org."
+        zone: "example.org."
+        key_name: "nsupdate"
+        key_secret: "abc==d"
+        value: "192.0.2.1"
+      register: r4
+      ignore_errors: true
+    - ansible.builtin.debug:
+        msg: "{{ r4 | to_json }}"
