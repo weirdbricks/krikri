@@ -37,23 +37,22 @@ describe "PluginManager task-timeout exec budget" do
     end
   end
 
-  describe ".task_timeout_applies? / .normalize_task_timeout (issue #3489)" do
-    it "applies only to a positive budget" do
-      Krikri::PluginManager.task_timeout_applies?(nil).must_equal(false)
-      Krikri::PluginManager.task_timeout_applies?(0_i64).must_equal(false)
-      Krikri::PluginManager.task_timeout_applies?(-1_i64).must_equal(false)
-      Krikri::PluginManager.task_timeout_applies?(1_i64).must_equal(true)
+  # Issue #3487: task_timeout_applies?/normalize_task_timeout are private;
+  # pin them through the two public consumers that encode their contract:
+  # task_timeout_marker (normalizes) and remaining_exec_timeout (applies?).
+  describe ".task_timeout_applies? / .normalize_task_timeout via public consumers (issue #3489)" do
+    it "applies only to a positive budget (via remaining_exec_timeout)" do
+      Krikri::PluginManager.remaining_exec_timeout(Time.instant, nil).must_equal(Krikri::SSHManager::DEFAULT_EXEC_TIMEOUT_SECONDS)
+      Krikri::PluginManager.remaining_exec_timeout(Time.instant, 0_i64).must_equal(Krikri::SSHManager::DEFAULT_EXEC_TIMEOUT_SECONDS)
+      Krikri::PluginManager.remaining_exec_timeout(Time.instant, -1_i64).must_equal(Krikri::SSHManager::DEFAULT_EXEC_TIMEOUT_SECONDS)
+      (Krikri::PluginManager.remaining_exec_timeout(Time.instant, 10_i64) >= 9).must_equal(true)
     end
 
-    it "normalises 0 and negative to no deadline, keeps positive" do
-      Krikri::PluginManager.normalize_task_timeout(nil).must_be_nil
-      Krikri::PluginManager.normalize_task_timeout(0_i64).must_be_nil
-      Krikri::PluginManager.normalize_task_timeout(-3_i64).must_be_nil
-      Krikri::PluginManager.normalize_task_timeout(7_i64).must_equal(7_i64)
-    end
-
-    it "marks a raw 0 timeout as no deadline in the marker, not 0" do
+    it "normalises 0 and negative to no deadline in the marker, keeps positive" do
+      Krikri::PluginManager.task_timeout_marker(nil)["_task_timeout"].as_i64?.must_be_nil
       Krikri::PluginManager.task_timeout_marker(0_i64)["_task_timeout"].as_i64?.must_be_nil
+      Krikri::PluginManager.task_timeout_marker(-3_i64)["_task_timeout"].as_i64?.must_be_nil
+      Krikri::PluginManager.task_timeout_marker(7_i64)["_task_timeout"].as_i64.must_equal(7_i64)
       Krikri::PluginManager.task_timeout_marker(2_i64)["_task_timeout"].as_i64.must_equal(2_i64)
     end
   end

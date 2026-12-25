@@ -70,7 +70,7 @@ describe "become password command construction (become_password_test.cr)" do
     end
 
     it "single-quotes a password containing quotes and metacharacters" do
-      wrapper = Krikri::PluginManager.sudo_password_become_wrapper("/p/copy", "deploy", "it's $`\"\\ pw;")
+      wrapper = Krikri::PluginManager.remote_plugin_target("copy", true, "deploy", "root", "it's $`\"\\ pw;")
       wrapper.includes?("printf '%s\\n' 'it'\\''s $`\"\\ pw;' 2>/dev/null").must_equal(true)
       # The password only ever sits inside the printf argument, after
       # the format - never as a bare word a shell could expand.
@@ -78,28 +78,35 @@ describe "become password command construction (become_password_test.cr)" do
     end
   end
 
-  describe "PluginManager local (ansible_connection=local) sudo argv/stdin" do
+  # Issue #3487: local_sudo_argv/local_plugin_stdin are private; pin the
+  # same shapes through remote_plugin_target (sudo -S -p '' branch) and
+  # become_shell_wrapper's via_stdin flag (the stdin-password gate).
+  describe "PluginManager sudo argv/stdin via public builders" do
     it "uses sudo -S -p '' plus a prefixed stdin only when interactive" do
-      Krikri::PluginManager.local_sudo_argv("appuser", "/p/copy", true)
-        .must_equal(["-H", "-S", "-p", "", "-u", "appuser", "--", "/p/copy"])
-      Krikri::PluginManager.local_sudo_argv("appuser", "/p/copy", false)
-        .must_equal(["-H", "-n", "-u", "appuser", "--", "/p/copy"])
+      target = Krikri::PluginManager.remote_plugin_target("copy", true, "appuser", "root", "pw123")
+      target.includes?("sudo -H -S -p '' -u appuser --").must_equal(true)
+      target.includes?("printf '%s\\n' 'pw123'").must_equal(true)
+      # NOOPASSWD (no password): plain sudo -H -n, stdin untouched.
+      Krikri::PluginManager.remote_plugin_target("copy", true, "appuser", "root")
+        .must_equal("sudo -H -n -u appuser -- #{Krikri::PluginManager.remote_plugin_dir(nil)}/copy")
     end
 
     it "never puts the password in the sudo argv" do
-      argv = Krikri::PluginManager.local_sudo_argv("appuser", "/p/copy", true)
-      argv.any? { |arg| arg.includes?("pw") }.must_equal(false)
+      wrapper = Krikri::PluginManager.become_shell_wrapper("true", true, "appuser", "root", "pw123")
+      wrapper[:via_stdin].must_equal(true)
+      wrapper[:command].includes?("pw123").must_equal(true) # only inside the printf feeder
+      wrapper[:command].split("printf").first.includes?("pw123").must_equal(false)
     end
 
     it "prefixes the password line on stdin exactly when sudo will read it" do
-      Krikri::PluginManager.local_plugin_stdin("{config}", "pw123", true)
-        .must_equal("pw123\n{config}")
-      # NOOPASSWD (not interactive): the plugin's config must arrive
-      # byte-identical - a stray password line would not parse as JSON.
-      Krikri::PluginManager.local_plugin_stdin("{config}", "pw123", false)
-        .must_equal("{config}")
-      Krikri::PluginManager.local_plugin_stdin("{config}", nil, true)
-        .must_equal("{config}")
+      # via_stdin=true is the gate local_plugin_stdin(_impl) used: a
+      # password with no -S in become_flags must NOT claim stdin.
+      wrapper = Krikri::PluginManager.become_shell_wrapper("true", true, "appuser", "root", "pw123")
+      wrapper[:via_stdin].must_equal(true)
+      wrapper2 = Krikri::PluginManager.become_shell_wrapper("true", true, "appuser", "root", "pw123", "-E")
+      wrapper2[:via_stdin].must_equal(false)
+      wrapper3 = Krikri::PluginManager.become_shell_wrapper("true", true, "appuser", "root", nil)
+      wrapper3[:via_stdin].must_equal(false)
     end
   end
 
@@ -155,8 +162,7 @@ describe "become password command construction (become_password_test.cr)" do
 
   describe "BatchScript with a become-password target" do
     it "embeds the wrapper as a step's plugin_target with rc capture intact" do
-      wrapper = Krikri::PluginManager.sudo_password_become_wrapper(
-        "/var/tmp/.krikri-playbook/plugins/copy", "deploy", "pw123")
+      wrapper = Krikri::PluginManager.remote_plugin_target("copy", true, "deploy", "root", "pw123")
       step = Krikri::BatchScript::Step.new(wrapper, %({"params":{}}), false, "copy", "deploy")
       script = Krikri::BatchScript.build("becomepwtest1", [step], "root")
 

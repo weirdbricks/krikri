@@ -25,15 +25,15 @@ describe "plugin arch awareness (issue #1)" do
     end
   end
 
-  describe "normalize_arch" do
+  # Issue #3487: normalize_arch is private; pin it through the public
+  # build_arch= setter (which normalizes on the way in) + build_arch.
+  describe "normalize_arch via build_arch=" do
     it "folds alias spellings onto one canonical form per machine" do
-      Krikri::PluginManager.normalize_arch("x86_64").must_equal("x86_64")
-      Krikri::PluginManager.normalize_arch("amd64").must_equal("x86_64")
-      Krikri::PluginManager.normalize_arch("aarch64").must_equal("aarch64")
-      Krikri::PluginManager.normalize_arch("arm64").must_equal("aarch64")
-      # Not a known alias: passes through lowercased, matching uname.
-      Krikri::PluginManager.normalize_arch("armv7l").must_equal("armv7l")
-      Krikri::PluginManager.normalize_arch(" X86_64 \n").must_equal("x86_64")
+      {"x86_64" => "x86_64", "amd64" => "x86_64", "aarch64" => "aarch64",
+       "arm64" => "aarch64", "armv7l" => "armv7l", " X86_64 \n" => "x86_64"}.each do |raw, want|
+        Krikri::PluginManager.build_arch = raw
+        Krikri::PluginManager.build_arch.must_equal(want)
+      end
     end
   end
 

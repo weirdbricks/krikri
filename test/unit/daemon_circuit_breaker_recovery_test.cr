@@ -162,19 +162,40 @@ describe "PluginManager.try_daemon_dispatch (issue #1158)" do
       Krikri::SSHManager.connection_sig(conn.identity_file, conn.ssh_extra_options, conn.password, conn.ssh_executable))
   end
 
+  # Issue #3487: try_daemon_dispatch is private; drive it through the
+  # public execute_remote_plugin (which is its only caller). The nil
+  # (fallback) cases are pinned by seeding a daemon that WOULD answer
+  # and asserting the result does NOT come from it: the one-shot ssh
+  # exec then fails against the fake host and books unreachable, never
+  # the daemon's changed:true.
+  private def dispatch_via_remote(host : Krikri::Host, vars : Hash(String, JSON::Any), task_timeout : Int64? = nil) : JSON::Any
+    Krikri::PluginManager.execute_remote_plugin(
+      "command", %({"params": {"_raw_params": "echo hi"}}), host, vars, false, nil, task_timeout)
+  end
+
+  private def record_command_state(conn : Krikri::ConnectionSettings) : Nil
+    previous = ENV["XDG_CACHE_HOME"]?
+    dir = PluginSpecHelper.tmp_path("daemon-dispatch-cache")
+    Dir.mkdir_p(dir)
+    ENV["XDG_CACHE_HOME"] = dir
+    Krikri::PluginManager.clear_cache
+    md5 = Digest::MD5.new.file(Krikri::PluginManager.local_plugin_path_for_spec("command", nil)).hexfinal
+    Krikri::PluginManager.record_host_state_for_spec(conn.spec_key, {"command" => md5}, nil)
+  ensure
+    previous ? (ENV["XDG_CACHE_HOME"] = previous) : ENV.delete("XDG_CACHE_HOME")
+  end
+
   it "returns the module's own result from a healthy daemon" do
     host, vars, conn = spec_conn
+    record_command_state(conn)
     seed_for(conn, nil, fake_daemon("echo #{framed_b64(%({"changed": true, "rc": 0}))} | base64 -d; sleep 5"))
     begin
-      if result = Krikri::PluginManager.try_daemon_dispatch(
-           "command", %({"params": {"_raw_params": "echo hi"}}), host, vars, false, nil, nil, nil, conn)
-        result["changed"].as_bool.must_equal(true)
-        result["rc"].as_i.must_equal(0)
-      else
-        flunk("expected the daemon leg to return the module's result")
-      end
+      result = dispatch_via_remote(host, vars)
+      result["changed"].as_bool.must_equal(true)
+      result["rc"].as_i.must_equal(0)
     ensure
       Krikri::SSHManager.clear_daemon_for_spec(conn.conn_host, conn.user, conn.port, nil)
+      Krikri::PluginManager.clear_cache
     end
   end
 
@@ -183,16 +204,14 @@ describe "PluginManager.try_daemon_dispatch (issue #1158)" do
     # must take this same verdict too: a request that reached the daemon
     # must never be silently re-run over the one-shot path.
     host, vars, conn = spec_conn
+    record_command_state(conn)
     seed_for(conn, nil, fake_daemon("sleep 1"))
     begin
-      if result = Krikri::PluginManager.try_daemon_dispatch(
-           "command", %({"params": {"_raw_params": "echo hi"}}), host, vars, false, nil, nil, nil, conn)
-        result["unreachable"]?.try(&.as_bool?).must_equal(true)
-      else
-        flunk("expected the lost-response verdict instead of a fall-through")
-      end
+      result = dispatch_via_remote(host, vars)
+      result["unreachable"]?.try(&.as_bool?).must_equal(true)
     ensure
       Krikri::SSHManager.clear_daemon_for_spec(conn.conn_host, conn.user, conn.port, nil)
+      Krikri::PluginManager.clear_cache
     end
   end
 
@@ -201,27 +220,34 @@ describe "PluginManager.try_daemon_dispatch (issue #1158)" do
     # fallback available, exactly what the post-recovery retry relies on
     # when its fresh spawn still cannot start.
     host, vars, conn = spec_conn
+    record_command_state(conn)
     seed_for(conn, nil, dead_process)
     begin
-      Krikri::PluginManager.try_daemon_dispatch(
-        "command", %({"params": {"_raw_params": "echo hi"}}), host, vars, false, nil, nil, nil, conn)
-        .must_be_nil
+      # Fallback: the one-shot exec against the fake host cannot produce
+      # the daemon's changed:true - it books a transport failure instead.
+      result = dispatch_via_remote(host, vars)
+      result["changed"]?.try(&.as_bool?).wont_equal(true)
     ensure
       Krikri::SSHManager.clear_daemon_for_spec(conn.conn_host, conn.user, conn.port, nil)
+      Krikri::PluginManager.clear_cache
     end
   end
 
   it "skips the daemon entirely once the circuit breaker is tripped" do
     host, vars, conn = spec_conn
+    record_command_state(conn)
+    seed_for(conn, nil, fake_daemon("echo #{framed_b64(%({"changed": true, "rc": 0}))} | base64 -d; sleep 5"))
     begin
       stamp_failures(conn.conn_host, conn.user, conn.port, nil,
         identity_file: conn.identity_file, extra_args: conn.ssh_extra_options)
-
-      Krikri::PluginManager.try_daemon_dispatch(
-        "command", %({"params": {"_raw_params": "echo hi"}}), host, vars, false, nil, nil, nil, conn)
-        .must_be_nil
+      result = dispatch_via_remote(host, vars)
+      # Breaker tripped: daemon skipped, one-shot ssh to the fake host
+      # fails instead of returning the daemon's changed:true.
+      result["changed"]?.try(&.as_bool?).wont_equal(true)
     ensure
       Krikri::SSHManager.clear_daemon_failures(conn.conn_host, conn.user, conn.port)
+      Krikri::SSHManager.clear_daemon_for_spec(conn.conn_host, conn.user, conn.port, nil)
+      Krikri::PluginManager.clear_cache
     end
   end
 
@@ -230,12 +256,14 @@ describe "PluginManager.try_daemon_dispatch (issue #1158)" do
     # (see the method's own comment) - the retry after a missing binary
     # keeps the one-shot exec for these too.
     host, vars, conn = spec_conn
+    record_command_state(conn)
+    seed_for(conn, nil, fake_daemon("echo #{framed_b64(%({"changed": true, "rc": 0}))} | base64 -d; sleep 5"))
     begin
-      Krikri::PluginManager.try_daemon_dispatch(
-        "command", %({"params": {"_raw_params": "echo hi"}}), host, vars, false, nil, nil, 30_i64, conn)
-        .must_be_nil
+      result = dispatch_via_remote(host, vars, 30_i64)
+      result["changed"]?.try(&.as_bool?).wont_equal(true)
     ensure
       Krikri::SSHManager.clear_daemon_for_spec(conn.conn_host, conn.user, conn.port, nil)
+      Krikri::PluginManager.clear_cache
     end
   end
 
@@ -248,26 +276,29 @@ describe "PluginManager.try_daemon_dispatch (issue #1158)" do
       stamp_failures(conn.conn_host, conn.user, conn.port, nil,
         identity_file: conn.identity_file, extra_args: conn.ssh_extra_options,
         ssh_executable: conn.ssh_executable)
+      record_command_state(conn)
       seed_for(conn, nil, fake_daemon("echo #{framed_b64(%({"changed": true, "rc": 0}))} | base64 -d; sleep 5"))
 
-      Krikri::PluginManager.try_daemon_dispatch(
-        "command", %({"params": {"_raw_params": "echo hi"}}), host, vars, false, nil, nil, nil, conn)
-        .must_be_nil
+      result = dispatch_via_remote(host, vars)
+      result["changed"]?.try(&.as_bool?).wont_equal(true)
     ensure
       Krikri::SSHManager.clear_daemon_failures(conn.conn_host, conn.user, conn.port)
       Krikri::SSHManager.clear_daemon_for_spec(conn.conn_host, conn.user, conn.port, nil)
+      Krikri::PluginManager.clear_cache
     end
   end
 
   it "never takes the daemon while the daemon mode is off" do
     Krikri::PluginManager.daemon_enabled = false
     host, vars, conn = spec_conn
+    record_command_state(conn)
+    seed_for(conn, nil, fake_daemon("echo #{framed_b64(%({"changed": true, "rc": 0}))} | base64 -d; sleep 5"))
     begin
-      Krikri::PluginManager.try_daemon_dispatch(
-        "command", %({"params": {"_raw_params": "echo hi"}}), host, vars, false, nil, nil, nil, conn)
-        .must_be_nil
+      result = dispatch_via_remote(host, vars)
+      result["changed"]?.try(&.as_bool?).wont_equal(true)
     ensure
       Krikri::SSHManager.clear_daemon_for_spec(conn.conn_host, conn.user, conn.port, nil)
+      Krikri::PluginManager.clear_cache
     end
   end
 end

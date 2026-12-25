@@ -66,7 +66,7 @@ end
 private def controller_arch : String
   io = IO::Memory.new
   Process.run("uname", ["-m"], output: io, error: Process::Redirect::Close)
-  Krikri::PluginManager.normalize_arch(io.to_s)
+  begin; Krikri::PluginManager.build_arch = io.to_s; Krikri::PluginManager.build_arch; end
 end
 
 private def ssh_base_args : Array(String)
@@ -85,7 +85,7 @@ private def target_arch : String
   io = IO::Memory.new
   status = Process.run("ssh", ssh_base_args + ["uname -m"], output: io, error: Process::Redirect::Close)
   return "" unless status.success?
-  Krikri::PluginManager.normalize_arch(io.to_s)
+  begin; Krikri::PluginManager.build_arch = io.to_s; Krikri::PluginManager.build_arch; end
 end
 
 private def ssh_exec(command : String) : String

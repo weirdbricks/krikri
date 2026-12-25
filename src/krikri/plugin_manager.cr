@@ -149,7 +149,7 @@ module Krikri
     # form each (Debian-style amd64/arm64 and the kernel's x86_64/aarch64
     # name the same machines). Anything else passes through lowercased -
     # armv7l etc. stay their own arch names, matching uname.
-    def self.normalize_arch(raw : String) : String
+    private def self.normalize_arch(raw : String) : String
       case arch = raw.strip.downcase
       when "amd64" then "x86_64"
       when "arm64" then "aarch64"
@@ -260,7 +260,7 @@ module Krikri
       @@host_state_cache_enabled = value
     end
 
-    def self.host_state_path : String
+    private def self.host_state_path : String
       base = ENV["XDG_CACHE_HOME"]? || File.join(ENV["HOME"]? || Path.home.to_s, ".cache")
       File.join(base, "krikri-playbook", "plugin-state.json")
     end
@@ -339,7 +339,7 @@ module Krikri
 
     # Drops everything known about a host, so the next check verifies
     # the slow way. Called from the missing-binary recovery path.
-    def self.invalidate_host_state(host_key : String) : Nil
+    private def self.invalidate_host_state(host_key : String) : Nil
       return unless host_state.has_key?(host_key)
       host_state.delete(host_key)
       @@host_state_dirty = true
@@ -470,7 +470,7 @@ module Krikri
     # configured list loses -n/--non-interactive - Ansible strips those
     # too once it has a password to supply, since -n makes sudo fail
     # instead of read it.
-    def self.sudo_become_flags(become_flags : String?, password_stdin : Bool) : Array(String)
+    private def self.sudo_become_flags(become_flags : String?, password_stdin : Bool) : Array(String)
       unless flags = become_flags
         return password_stdin ? ["-H", "-S", "-p", ""] : ["-H", "-n"]
       end
@@ -499,7 +499,7 @@ module Krikri
     # without it a password-prefixed stdin stream would reach the plugin
     # as config bytes, so those wrappers fall back to the plain form and
     # let sudo fail the way Ansible's would.
-    def self.sudo_flags_read_stdin?(flags : Array(String)) : Bool
+    private def self.sudo_flags_read_stdin?(flags : Array(String)) : Bool
       flags.any? do |flag|
         flag == "--stdin" || (flag.starts_with?("-") && !flag.starts_with?("--") && flag.includes?('S'))
       end
@@ -520,7 +520,7 @@ module Krikri
     # method first (issue #2509).
     DEFAULT_BECOME_METHOD = "sudo"
 
-    def self.become_method_name(become_method : String?) : String
+    private def self.become_method_name(become_method : String?) : String
       name = become_method.try(&.strip)
       return DEFAULT_BECOME_METHOD if name.nil? || name.empty?
       name
@@ -530,7 +530,7 @@ module Krikri
       become_method_name(become_method) == DEFAULT_BECOME_METHOD
     end
 
-    def self.su_become_method?(become_method : String?) : Bool
+    private def self.su_become_method?(become_method : String?) : Bool
       become_method_name(become_method) == "su"
     end
 
@@ -550,11 +550,11 @@ module Krikri
     # shows up. `su` prompts for a password it was never given and never
     # gets there, which is what makes the wait observable - and is why both
     # engines must send the module's own stdin no earlier.
-    def self.su_become_success_wrapper(marker : String, plugin_path : String) : String
+    private def self.su_become_success_wrapper(marker : String, plugin_path : String) : String
       "/bin/sh -c #{Shell.quote_arg("echo #{marker} ; exec #{Shell.quote_arg(plugin_path)}")}"
     end
 
-    def self.su_become_success_marker : String
+    private def self.su_become_success_marker : String
       String.build do |marker|
         marker << "BECOME-SUCCESS-"
         32.times { marker << ('a'.ord + Random.rand(26)).chr }
@@ -565,15 +565,15 @@ module Krikri
     # become handshake, not module output: ansible's strip_become_success
     # removes everything up to the marker during the connection's own
     # preamble strip (`become_strip_preamble`, default true).
-    def self.strip_su_become_success(output : String, marker : String) : String
+    private def self.strip_su_become_success(output : String, marker : String) : String
       output.sub(/\A.*?#{Regex.escape(marker)}\s*/m, "")
     end
 
     # The local (ansible_connection=local) `su` argv, ansible's su plugin
     # shape: `su <flags> <user> -c <success-wrapped command>`. The task's
     # become_flags sit between the executable and the user - they are su's
-    # own options, never sudo's. Public as a spec seam.
-    def self.local_su_argv(become_user : String, plugin_path : String, become_flags : String?, marker : String) : Array(String)
+    # own options, never sudo's.
+    private def self.local_su_argv(become_user : String, plugin_path : String, become_flags : String?, marker : String) : Array(String)
       flags = become_flags ? Shell.shlex_split(become_flags) : [] of String
       flags + [become_user, "-c", su_become_success_wrapper(marker, plugin_path)]
     end
@@ -583,13 +583,13 @@ module Krikri
     # back the whole stream after the process ends instead of watching it,
     # so the handshake would only have to be stripped again (and a su that
     # prompts would block the transport rather than time out in-band).
-    def self.remote_su_plugin_target(plugin_path : String, become_user : String, become_flags : String?, term : String?) : String
+    private def self.remote_su_plugin_target(plugin_path : String, become_user : String, become_flags : String?, term : String?) : String
       "#{remote_term_prefix(term)}#{su_become_command(become_user, "/bin/sh -c #{Shell.quote_arg(plugin_path)}", become_flags)}"
     end
 
     # `su <flags> <user> -c <command>` with the flags inserted verbatim,
     # exactly as ansible's su plugin interpolates its own option string.
-    def self.su_become_command(become_user : String, command : String, become_flags : String?) : String
+    private def self.su_become_command(become_user : String, command : String, become_flags : String?) : String
       flags = become_flags.try(&.strip)
       String.build do |parts|
         parts << "su"
@@ -619,7 +619,7 @@ module Krikri
     # Whether *text* carries su's password prompt: the localized word,
     # optional whitespace, then ':' or the fullwidth '：' — the way
     # ansible's su plugin matches it (SU_BECOME_PROMPT_LOCALIZATIONS).
-    def self.su_become_password_prompt?(text : String) : Bool
+    private def self.su_become_password_prompt?(text : String) : Bool
       text.matches?(SU_BECOME_PROMPT_REGEX)
     end
 
@@ -628,7 +628,7 @@ module Krikri
     # the reason, the extra "or become password prompt" tail su adds when a
     # password was configured but never sent, then whichever streams the
     # handshake had already collected.
-    def self.su_become_error_message(reason : String, stdout : String, stderr : String, become_password : String?) : String
+    private def self.su_become_error_message(reason : String, stdout : String, stderr : String, become_password : String?) : String
       body = String.build do |msg|
         msg << reason << " waiting for become success"
         msg << " or become password prompt" if become_password && !become_password.empty?
@@ -650,7 +650,7 @@ module Krikri
     # a controller that is not root simply sits at "Password:" for the
     # whole `become_success_timeout`, which is what the reported
     # aalaesar.backup_nextcloud task reproduces in-process (issue #2509).
-    def self.su_become_timeout_result(stdout : String, stderr : String, become_password : String?) : JSON::Any
+    private def self.su_become_timeout_result(stdout : String, stderr : String, become_password : String?) : JSON::Any
       JSON.parse({
         "changed"                   => false,
         "failed"                    => true,
@@ -666,7 +666,7 @@ module Krikri
     # the first was sent. ansible raises a plain AnsibleError for both, so
     # the task FAILS (exit 2) - unlike the timeout above, which the local
     # connection raises as a connection failure.
-    def self.su_become_failure_result(reason : String, stdout : String, stderr : String, become_password : String?) : JSON::Any
+    private def self.su_become_failure_result(reason : String, stdout : String, stderr : String, become_password : String?) : JSON::Any
       JSON.parse({
         "changed"               => false,
         "failed"                => true,
@@ -1722,7 +1722,7 @@ module Krikri
     # from a caller that bypassed the executor's validation must behave
     # as "no deadline", never as a 1-second transport cap or a daemon
     # bypass (issue #3489).
-    def self.task_timeout_applies?(task_timeout : Int64?) : Bool
+    private def self.task_timeout_applies?(task_timeout : Int64?) : Bool
       !task_timeout.nil? && task_timeout > 0
     end
 
@@ -1730,7 +1730,7 @@ module Krikri
     # deadline applies (see #task_timeout_applies?), so a raw 0/negative
     # from a caller bypassing the executor's validation cannot leak
     # into a marker or an exec cap.
-    def self.normalize_task_timeout(task_timeout : Int64?) : Int64?
+    private def self.normalize_task_timeout(task_timeout : Int64?) : Int64?
       task_timeout_applies?(task_timeout) ? task_timeout : nil
     end
 
@@ -2006,7 +2006,6 @@ module Krikri
     # #local_plugin_stdin - the password itself never appears in this
     # argv. NOOPASSWD keeps the historical `sudo -n` with an untouched
     # stdin, so -K with passwordless sudo behaves exactly as before.
-    # Public as a spec seam: pinned directly in the unit tests.
     # *become_flags* is the task's resolved `become_flags:` keyword (or
     # `ansible_become_flags` var). Ansible's sudo plugin hands the list to
     # sudo as-is in place of its own defaults, so krikri does the same:
@@ -2015,14 +2014,14 @@ module Krikri
     # venv-installed command, rc 127 without it), and `-E` preserves the
     # environment (issue #1486: SSH_AUTH_SOCK for an agent-authenticated
     # `git clone` as root).
-    def self.local_sudo_argv(sudo_user : String, plugin_path : String, interactive : Bool, become_flags : String? = nil) : Array(String)
+    private def self.local_sudo_argv(sudo_user : String, plugin_path : String, interactive : Bool, become_flags : String? = nil) : Array(String)
       sudo_become_flags(become_flags, interactive) + ["-u", sudo_user, "--", plugin_path]
     end
 
     # What goes into the local plugin process's stdin: the config, or
     # `<password>\n<config>` when sudo will actually consume that first
-    # line. Public as a spec seam.
-    def self.local_plugin_stdin(config : String, become_password : String?, interactive : Bool) : String
+    # line.
+    private def self.local_plugin_stdin(config : String, become_password : String?, interactive : Bool) : String
       interactive && become_password ? "#{become_password}\n#{config}" : config
     end
 
@@ -2141,7 +2140,7 @@ module Krikri
     # task when that is refused (e.g. a uid outside a rootless container's
     # user-namespace map). krikri never chowns, so it asks the same
     # question once per (host, become_user) instead.
-    def self.chown_probe_script(become_user : String) : String
+    private def self.chown_probe_script(become_user : String) : String
       q = Shell.quote_arg(become_user)
       "t=$(mktemp) && chown #{q} \"$t\" 2>/dev/null; rc=$?; rm -f \"$t\"; exit $rc"
     end
@@ -2149,7 +2148,7 @@ module Krikri
     # chown's own refusal - a user that does not exist is refused exactly
     # like an ownership change it may not make, and _fixup_perms2 raises
     # for both, so the probe treats them alike. 255 is ssh's, not chown's.
-    def self.become_chown_refused?(exit_code : Int32) : Bool
+    private def self.become_chown_refused?(exit_code : Int32) : Bool
       exit_code == 1
     end
 
@@ -2223,7 +2222,7 @@ module Krikri
     # _fixup_perms2 may still succeed through its file-mode/ACL ladder
     # (setfacl, or the world-readable temp dir), so failing there would
     # claim a refusal ansible never makes.
-    def self.become_chown_failure_local(become : Bool, become_user : String?, admin_users : Array(String) = AdminUsers::DEFAULT) : JSON::Any?
+    private def self.become_chown_failure_local(become : Bool, become_user : String?, admin_users : Array(String) = AdminUsers::DEFAULT) : JSON::Any?
       return nil unless become_user && !become_user.empty?
       return nil unless AdminUsers.admin?(admin_users, local_username)
       return nil unless become_needed?(become, become_user, local_username)
@@ -2784,8 +2783,8 @@ module Krikri
 
     # The one ssh exec Ansible's task-end tmpdir cleanup becomes here
     # (see #apply_task_end_remote_cleanup for why it exists at all).
-    # Public as a spec seam: the connection it rides is the part that has
-    # to stay pinned, and no spec can dial a host.
+    # The connection it rides is pinned end-to-end through execute_plugin
+    # with a fake ssh (task_end_cleanup_test.cr, issue #3487).
     #
     # It rides the task's own pooled ControlMaster, never a forced fresh
     # dial: real's `_remove_tmp_path` reuses the connection its module just
@@ -2800,7 +2799,7 @@ module Krikri
     # UNREACHABLE here - with the master's session gone, ssh's
     # `ControlMaster=auto` falls back to a fresh dial by itself, and that
     # dial's failure is what the cleanup reports (issue #400).
-    def self.task_end_remote_cleanup(conn : ConnectionSettings) : NamedTuple(exit_code: Int32, stdout: String, stderr: String)
+    private def self.task_end_remote_cleanup(conn : ConnectionSettings) : NamedTuple(exit_code: Int32, stdout: String, stderr: String)
       # Ansible's own tmpdir shape (ansible-tmp-<epoch>-<pid>-<rand> under
       # the connection user's ~/.ansible/tmp, ~ expanded remote-side). The
       # random tail keeps a hostile pre-creation impractical, and `rm -f -r`
@@ -2831,7 +2830,7 @@ module Krikri
     # for a transport that died mid-module: the unreachable flag decides
     # the task's booking and display, but result_failed_flag readers (the
     # Gathering Facts booking, notably) must still see a failure.
-    def self.task_end_cleanup_failure_result(module_result : JSON::Any, cleanup : NamedTuple(exit_code: Int32, stdout: String, stderr: String)) : JSON::Any
+    private def self.task_end_cleanup_failure_result(module_result : JSON::Any, cleanup : NamedTuple(exit_code: Int32, stdout: String, stderr: String)) : JSON::Any
       return module_result unless SSHManager.connection_level_failure?(cleanup[:exit_code], cleanup[:stderr], cleanup[:stdout])
       # A silent death keeps the empty tail ansible shows after its
       # "Failed to connect to the host via ssh:" lead - never a local
@@ -3086,8 +3085,7 @@ module Krikri
     # A `timeout:` task bypasses the daemon (its in-flight module cannot
     # be killed without killing the daemon, and a dispatched-or-not
     # classification would be lost) - same gate as the local daemon's.
-    # Public as a spec seam.
-    def self.try_daemon_dispatch(
+    private def self.try_daemon_dispatch(
       plugin_name : String,
       config : String,
       host : Host,
@@ -3169,7 +3167,7 @@ module Krikri
     # clock started (the plugin upload happens BEFORE it), bounded below at 1s so a budget exhausted
     # before the exec still gets one immediate-chance attempt instead of
     # a zero/negative timeout. nil (no task timeout) keeps the transport's
-    # own default. Public as a spec seam - see deadline_exhausted?.
+    # own default.
     def self.remaining_exec_timeout(started : Time::Instant?, task_timeout : Int64?) : Int32
       return SSHManager::DEFAULT_EXEC_TIMEOUT_SECONDS unless started && task_timeout && task_timeout_applies?(task_timeout)
       remaining = task_timeout - (Time.instant - started).total_seconds
@@ -3213,7 +3211,7 @@ module Krikri
     # Host-aware variant for TaskExecutor's batch path: the staging dir is
     # per-connecting-user now, so the check needs the same user the batch
     # was uploaded/executed with.
-    def self.missing_remote_binary_on_host?(result : JSON::Any, target : String, remote_user : String?) : Bool
+    private def self.missing_remote_binary_on_host?(result : JSON::Any, target : String, remote_user : String?) : Bool
       missing_remote_binary?(result, target, remote_plugin_dir(remote_user))
     end
 
@@ -3512,8 +3510,6 @@ module Krikri
     # prompts, and the password line would reach the plugin instead of
     # the config - a contradictory sudoers setup, and it fails the task
     # rather than mis-executing anything.
-    # Public as a spec seam: the command construction is pinned
-    # directly in the unit tests.
     #
     # The feeder's stderr is suppressed (`2>/dev/null` on printf and cat):
     # when the consumer exits without reading its stdin - sudo failing to
@@ -3603,7 +3599,7 @@ module Krikri
 
     # `ANSIBLE_BECOME_ALLOW_SAME_USER` - Ansible's own config knob,
     # default false, forcing the escalation even when it is a no-op.
-    def self.become_allow_same_user? : Bool
+    private def self.become_allow_same_user? : Bool
       value = ENV["ANSIBLE_BECOME_ALLOW_SAME_USER"]?
       return false unless value
       {"1", "true", "yes", "on"}.includes?(value.downcase)
@@ -4001,7 +3997,7 @@ module Krikri
     # later run that happens to connect as the same user (issue #2849).
     # Clearing such a tree after verifying nothing is using it is always
     # safe: the next run recreates the dir with the right owner and mode.
-    def self.staging_refusal_remedy(staging_base : String) : String
+    private def self.staging_refusal_remedy(staging_base : String) : String
       "Verify no krikri run is using it, then remove it with " \
       "`sudo rm -rf #{staging_base}` and re-run."
     end
@@ -4083,7 +4079,7 @@ module Krikri
     # back into the "resolved but not executable" failure. Any other
     # resolvable plugin resolves to the transport its own class implies
     # (ConnectionPluginLoader).
-    def self.connection_plugin_transport(raw : String, playbook_dir : String? = nil) : String?
+    private def self.connection_plugin_transport(raw : String, playbook_dir : String? = nil) : String?
       ConnectionTypes.transport(raw, playbook_dir)
     end
 
