@@ -767,6 +767,38 @@ describe "apt plugin deb: byte-parity fixes (issue 3202)" do
     end
   end
 
+  it "reports python-apt's read-short wording for a truncated member header mid-loop" do
+    with_deb_fixture_shims do |env, fixture, _, _|
+      bad = File.join(File.dirname(fixture), "truncated-header.deb")
+      File.write(bad, "!<arch>\n" + "x" * 10)
+      result = run_apt_deb(env, fixture, deb: bad)
+
+      result["failed"].as_bool.must_equal(true)
+      result["msg"].as_s.must_equal(
+        "Unable to install package: E:read, still have 50 to read but none left, E:Error reading archive member header")
+    end
+  end
+
+  it "reports python-apt's invalid-header wording when a member's data runs past EOF" do
+    with_deb_fixture_shims do |env, fixture, _, _|
+      bad = File.join(File.dirname(fixture), "truncated-data.deb")
+      header = String.build do |io|
+        io << "control.tar".ljust(16)
+        io << "0".ljust(12)
+        io << "0".ljust(6)
+        io << "0".ljust(6)
+        io << "100644".ljust(8)
+        io << "10".ljust(10)
+        io << "`\n"
+      end
+      File.write(bad, "!<arch>\n" + header + "abc")
+      result = run_apt_deb(env, fixture, deb: bad)
+
+      result["failed"].as_bool.must_equal(true)
+      result["msg"].as_s.must_equal("Unable to install package: E:Invalid archive member header")
+    end
+  end
+
   it "accepts an odd-sized trailing ar member with its pad byte (issue 3219)" do
     with_deb_fixture_shims do |env, fixture, dpkg_log, _|
       padded = File.join(File.dirname(fixture), "odd-padded.deb")
