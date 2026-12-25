@@ -51,6 +51,89 @@ module Krikri
     templated_action_string : String?,
     templated_action_site : {String, Int32, Int32}?
 
+  # The shared parse-path bundle (issue #3282): every task/play helper
+  # used to thread play/file_dir/known_vars/role_path/playbook_dir/
+  # source_file/source_map/source_prefix/handler (+ the per-task index)
+  # as 10-13 positional arguments, and several call sites passed
+  # playbook_dir twice (once as file_dir, once as playbook_dir), easy to
+  # desync. One record now travels instead; `with` derives the per-call
+  # variants (child file, block known-vars, per-task index). A nil
+  # argument to `with` keeps the current value; that is only ever
+  # exercised where the caller wants the ambient value anyway (block
+  # children inherit role_path/playbook_dir/source_file/source_map/
+  # handler untouched, and their known_vars is the block's merged vars
+  # built fresh - never another context's). No call site needs to
+  # clear a field back to nil: a child file (in_file) always sets a
+  # fresh source_file/source_map and resets source_prefix/index. The public
+  # `parse_tasks` signature is unchanged (external callers in
+  # role_loader/task_executor keep working); internal call sites use
+  # the context form. `play` is carried for completeness (helpers that
+  # take it explicitly today keep doing so - it is the one field some
+  # paths genuinely swap, e.g. a play parsed mid-import).
+  record ParseContext,
+    play : Play? = nil,
+    file_dir : String = "",
+    known_vars : Hash(String, JSON::Any)? = nil,
+    role_path : String? = nil,
+    playbook_dir : String? = nil,
+    source_file : String? = nil,
+    source_map : YamlSourceMap? = nil,
+    source_prefix : String = "",
+    handler : Bool = false,
+    source_index : Int32 = 0 do
+    def handler? : Bool
+      handler
+    end
+
+    def with(
+      file_dir : String? = nil,
+      known_vars : Hash(String, JSON::Any)? = nil,
+      role_path : String? = nil,
+      playbook_dir : String? = nil,
+      source_file : String? = nil,
+      source_map : YamlSourceMap? = nil,
+      source_prefix : String? = nil,
+      handler : Bool? = nil,
+      source_index : Int32? = nil,
+    ) : ParseContext
+      ParseContext.new(
+        play: play,
+        file_dir: file_dir || self.file_dir,
+        known_vars: known_vars || self.known_vars,
+        role_path: role_path || self.role_path,
+        playbook_dir: playbook_dir || self.playbook_dir,
+        source_file: source_file || self.source_file,
+        source_map: source_map || self.source_map,
+        source_prefix: source_prefix || self.source_prefix,
+        handler: handler.nil? ? self.handler : handler.as(Bool),
+        source_index: source_index || self.source_index)
+    end
+
+    # The context for tasks parsed from a DIFFERENT file than this one
+    # (a static import_tasks: splice): fresh file_dir/source_file/
+    # source_map, the child file's own source prefix (""), and the
+    # per-task index reset - everything except play/role_path/
+    # playbook_dir/handler carries over.
+    def in_file(
+      file_dir : String,
+      known_vars : Hash(String, JSON::Any)? = nil,
+      source_file : String? = nil,
+      source_map : YamlSourceMap? = nil,
+    ) : ParseContext
+      ParseContext.new(
+        play: play,
+        file_dir: file_dir,
+        known_vars: known_vars,
+        role_path: role_path,
+        playbook_dir: playbook_dir,
+        source_file: source_file,
+        source_map: source_map,
+        source_prefix: "",
+        handler: handler,
+        source_index: 0)
+    end
+  end
+
   record BlockInheritedWhen,
     condition : String,
     conditions : Array(String),
@@ -4101,7 +4184,7 @@ module Krikri
       # Built before the first section so pre_tasks: gets it too.
       pre_parse_vars = parse_time_vars(play, playbook_dir)
       if pre_tasks_yaml = yaml["pre_tasks"]?.try(&.as_a?)
-        pre_tasks = parse_tasks(pre_tasks_yaml, play, "pre_task in play '#{name}'", file_dir: playbook_dir, known_vars: pre_parse_vars, playbook_dir: playbook_dir, source_file: source_file, source_map: source_map, source_prefix: "#{index}/pre_tasks")
+        pre_tasks = parse_tasks(pre_tasks_yaml, play, "pre_task in play '#{name}'", ParseContext.new(play: play, file_dir: playbook_dir, known_vars: pre_parse_vars, playbook_dir: playbook_dir, source_file: source_file, source_map: source_map, source_prefix: "#{index}/pre_tasks"))
       end
 
       # Parse roles: - their tasks/handlers run BEFORE the play's own
@@ -4139,13 +4222,13 @@ module Krikri
       parse_vars = parse_time_vars(play, playbook_dir)
       own_tasks = [] of Task
       if tasks_yaml = yaml["tasks"]?.try(&.as_a?)
-        own_tasks = parse_tasks(tasks_yaml, play, "task in play '#{name}'", file_dir: playbook_dir, known_vars: parse_vars, playbook_dir: playbook_dir, source_file: source_file, source_map: source_map, source_prefix: "#{index}/tasks")
+        own_tasks = parse_tasks(tasks_yaml, play, "task in play '#{name}'", ParseContext.new(play: play, file_dir: playbook_dir, known_vars: parse_vars, playbook_dir: playbook_dir, source_file: source_file, source_map: source_map, source_prefix: "#{index}/tasks"))
       end
 
       post_tasks = [] of Task
       post_parse_vars = parse_time_vars(play, playbook_dir)
       if post_tasks_yaml = yaml["post_tasks"]?.try(&.as_a?)
-        post_tasks = parse_tasks(post_tasks_yaml, play, "post_task in play '#{name}'", file_dir: playbook_dir, known_vars: post_parse_vars, playbook_dir: playbook_dir, source_file: source_file, source_map: source_map, source_prefix: "#{index}/post_tasks")
+        post_tasks = parse_tasks(post_tasks_yaml, play, "post_task in play '#{name}'", ParseContext.new(play: play, file_dir: playbook_dir, known_vars: post_parse_vars, playbook_dir: playbook_dir, source_file: source_file, source_map: source_map, source_prefix: "#{index}/post_tasks"))
       end
 
       validation_task = build_play_validate_argspec_task(play, yaml["validate_argspec"]?, explicit_name, source_file, source_map, index, playbook_dir)
@@ -4178,7 +4261,7 @@ module Krikri
       # Parse handlers
       own_handlers = [] of Task
       if handlers_yaml = yaml["handlers"]?.try(&.as_a?)
-        own_handlers = parse_tasks(handlers_yaml, play, "handler", file_dir: playbook_dir, known_vars: parse_time_vars(play, playbook_dir), playbook_dir: playbook_dir, source_file: source_file, source_map: source_map, source_prefix: "#{index}/handlers", handler: true)
+        own_handlers = parse_tasks(handlers_yaml, play, "handler", ParseContext.new(play: play, file_dir: playbook_dir, known_vars: parse_time_vars(play, playbook_dir), playbook_dir: playbook_dir, source_file: source_file, source_map: source_map, source_prefix: "#{index}/handlers", handler: true))
       end
       # The play's own handlers: section is one handler block of its own,
       # loaded after every role's blocks - see Task#handler_block_id.
@@ -4331,12 +4414,20 @@ module Krikri
     # handlers, blocks, and (via RoleLoader) role task files. file_dir roots
     # import/include resolution; role_path/playbook_dir are library/ roots.
     def self.parse_tasks(tasks_yaml : Array(YAML::Any), play : Play, context : String, file_dir : String, known_vars : Hash(String, JSON::Any)? = nil, role_path : String? = nil, playbook_dir : String? = nil, source_file : String? = nil, source_map : YamlSourceMap? = nil, source_prefix : String = "", handler : Bool = false) : Array(Task)
+      parse_tasks(tasks_yaml, play, context, ParseContext.new(play: play, file_dir: file_dir, known_vars: known_vars, role_path: role_path, playbook_dir: playbook_dir, source_file: source_file, source_map: source_map, source_prefix: source_prefix, handler: handler))
+    end
+
+    def self.parse_tasks(tasks_yaml : Array(YAML::Any), play : Play, context : String, ctx : ParseContext) : Array(Task)
       collecting_reserved_warnings do
-        parse_tasks_uncollected(tasks_yaml, play, context, file_dir, known_vars, role_path, playbook_dir, source_file, source_map, source_prefix, handler)
+        parse_tasks_uncollected(tasks_yaml, play, context, ctx)
       end
     end
 
-    private def self.parse_tasks_uncollected(tasks_yaml : Array(YAML::Any), play : Play, context : String, file_dir : String, known_vars : Hash(String, JSON::Any)? = nil, role_path : String? = nil, playbook_dir : String? = nil, source_file : String? = nil, source_map : YamlSourceMap? = nil, source_prefix : String = "", handler : Bool = false) : Array(Task)
+    private def self.parse_tasks_uncollected(tasks_yaml : Array(YAML::Any), play : Play, context : String, ctx : ParseContext) : Array(Task)
+      play = ctx.play || play
+      source_file = ctx.source_file
+      source_map = ctx.source_map
+      source_prefix = ctx.source_prefix
       # ansible-core's load_list_of_tasks asserts on any non-mapping entry
       # (null entries are dropped by load_list_of_blocks before reaching
       # it), and Block._load wraps that assertion into the malformed-block
@@ -4364,10 +4455,10 @@ module Krikri
         next if task_yaml.raw.nil?
         begin
           raise_include_conflicting_action(task_yaml, source_file, source_map, source_prefix, index)
-          if imported = try_parse_import_tasks(task_yaml, play, file_dir, known_vars, role_path, playbook_dir, source_file, source_map, source_prefix, index, handler)
+          if imported = try_parse_import_tasks(task_yaml, play, ctx.with(source_index: index))
             tasks.concat(imported)
           else
-            task = parse_task(task_yaml, index, play, file_dir, known_vars, role_path, playbook_dir, source_file, source_map, source_prefix, handler)
+            task = parse_task(task_yaml, index, play, ctx.with(source_index: index))
             stamp_task_source(task, source_file, source_map, source_prefix, index)
             tasks << task
           end
@@ -4473,7 +4564,16 @@ module Krikri
       {parts, tasks_index}
     end
 
-    private def self.try_parse_import_tasks(yaml : YAML::Any, play : Play, file_dir : String, known_vars : Hash(String, JSON::Any)? = nil, role_path : String? = nil, playbook_dir : String? = nil, source_file : String? = nil, source_map : YamlSourceMap? = nil, source_prefix : String = "", source_index : Int32 = 0, handler : Bool = false) : Array(Task)?
+    private def self.try_parse_import_tasks(yaml : YAML::Any, play : Play, ctx : ParseContext) : Array(Task)?
+      file_dir = ctx.file_dir
+      known_vars = ctx.known_vars
+      role_path = ctx.role_path
+      playbook_dir = ctx.playbook_dir
+      source_file = ctx.source_file
+      source_map = ctx.source_map
+      source_prefix = ctx.source_prefix
+      source_index = ctx.source_index
+      handler = ctx.handler
       hash = yaml.as_h?
       return nil unless hash
 
@@ -4738,7 +4838,7 @@ module Krikri
       # leak this import's escalation into every task parsed AFTER it
       # (same reasoning as parse_block_task's own ensure-restore).
       begin
-        imported_tasks = parse_tasks(imported_task_list, play, "task in imported #{resolved_path}", File.dirname(resolved_path), child_known_vars, role_path, playbook_dir, File.expand_path(resolved_path), imported_source_map, handler: handler)
+        imported_tasks = parse_tasks(imported_task_list, play, "task in imported #{resolved_path}", ctx.in_file(File.dirname(resolved_path), child_known_vars, File.expand_path(resolved_path), imported_source_map))
       ensure
         play.become = saved_become
         play.become_expr = saved_become_expr
@@ -5434,7 +5534,14 @@ module Krikri
     end
 
     # Parse a single task
-    private def self.parse_task(yaml : YAML::Any, index : Int32, play : Play, file_dir : String, known_vars : Hash(String, JSON::Any)? = nil, role_path : String? = nil, playbook_dir : String? = nil, source_file : String? = nil, source_map : YamlSourceMap? = nil, source_prefix : String = "", handler : Bool = false) : Task
+    private def self.parse_task(yaml : YAML::Any, index : Int32, play : Play, ctx : ParseContext) : Task
+      ctx = ctx.with(source_index: index)
+      role_path = ctx.role_path
+      playbook_dir = ctx.playbook_dir
+      source_file = ctx.source_file
+      source_map = ctx.source_map
+      source_prefix = ctx.source_prefix
+      handler = ctx.handler
       unless yaml.as_h?
         raise "Task must be a YAML mapping (hash)"
       end
@@ -5457,14 +5564,14 @@ module Krikri
       validate_name_keyword(task_hash, source_file, source_map, keyword_prefix)
 
       if block_yaml = task_hash["block"]?.try(&.as_a?)
-        return parse_block_task(name || "block", task_hash, block_yaml, play, file_dir, known_vars, role_path, playbook_dir, source_file, source_map, source_prefix, index, handler)
+        return parse_block_task(name || "block", task_hash, block_yaml, play, ctx)
       end
 
       # Task.preprocess_data's loop rewrite runs before every other
       # validation on non-block tasks (live-verified vs 2.21.6).
       raise_loop_preprocess_error(task_hash, source_file, source_map, task_source_prefix(source_prefix, index))
 
-      if special_task = parse_special_directive_task(name, task_hash, play, file_dir, known_vars, role_path, playbook_dir, source_file, source_map, source_prefix, index, handler)
+      if special_task = parse_special_directive_task(name, task_hash, play, ctx)
         return special_task
       end
 
@@ -6183,7 +6290,14 @@ module Krikri
         mapping_module_origin, templated_action_string, templated_action_site)
     end
 
-    private def self.parse_special_directive_task(name : String?, task_hash : Hash(YAML::Any, YAML::Any), play : Play, file_dir : String, known_vars : Hash(String, JSON::Any)?, role_path : String?, playbook_dir : String?, source_file : String?, source_map : YamlSourceMap?, source_prefix : String, index : Int32, handler : Bool) : Task?
+    private def self.parse_special_directive_task(name : String?, task_hash : Hash(YAML::Any, YAML::Any), play : Play, ctx : ParseContext) : Task?
+      file_dir = ctx.file_dir
+      playbook_dir = ctx.playbook_dir
+      source_file = ctx.source_file
+      source_map = ctx.source_map
+      source_prefix = ctx.source_prefix
+      index = ctx.source_index
+      handler = ctx.handler
       # extract of parse_task's special-directive dispatch (issue #3282)
       # include_tasks: - Ansible's TaskInclude.check_options runs at
       # playbook-load time for include_tasks: too (a bad option, a missing
@@ -6203,8 +6317,7 @@ module Krikri
           # executor counterfeit it.
           if (native = include_file_native_value(include_tasks_args)) && !handler
             task = parse_include_tasks(name || include_tasks_written, task_hash, "", play, file_dir,
-              native, source_file, source_map, source_prefix, index, handler,
-              include_tasks_args)
+              native, ctx, include_tasks_args)
             task.has_explicit_name = !name.nil?
             task.written_action = include_tasks_written
             return task
@@ -6215,8 +6328,7 @@ module Krikri
           raise StaticImportMissingFileError.new(static_import_missing_file_render(""))
         end
         include_tasks_task = parse_include_tasks(name || include_tasks_written, task_hash, include_tasks_file, play, file_dir,
-          include_file_native_value(include_tasks_args), source_file, source_map, source_prefix, index, handler,
-          include_tasks_args)
+          include_file_native_value(include_tasks_args), ctx, include_tasks_args)
         include_tasks_task.has_explicit_name = !name.nil?
         include_tasks_task.written_action = include_tasks_written
         if source_map
@@ -6241,7 +6353,7 @@ module Krikri
         include_role_args = include_role_merged_args(
           normalize_include_role_args(include_role_value, source_file, source_map, source_prefix, index),
           task_hash, source_file, source_map, source_prefix, index)
-        include_role_task = parse_include_role(name, task_hash, written_directive_key(task_hash, "include_role"), include_role_args, play, file_dir, source_file: source_file, source_map: source_map, source_prefix: source_prefix, source_index: index, playbook_dir: playbook_dir)
+        include_role_task = parse_include_role(name, task_hash, written_directive_key(task_hash, "include_role"), include_role_args, play, file_dir, ctx: ctx)
         return include_role_task
       end
 
@@ -6401,7 +6513,7 @@ module Krikri
           end
         end
 
-        return parse_include_role(name, task_hash, written_directive_key(task_hash, "import_role"), import_role_args, play, file_dir, is_static: true, source_file: source_file, source_map: source_map, source_prefix: source_prefix, source_index: index, playbook_dir: playbook_dir)
+        return parse_include_role(name, task_hash, written_directive_key(task_hash, "import_role"), import_role_args, play, file_dir, is_static: true, ctx: ctx)
       end
 
       if meta_yaml = directive(task_hash, "meta")
@@ -9571,7 +9683,12 @@ module Krikri
       end
     end
 
-    private def self.parse_block_task(name : String, task_hash : Hash(YAML::Any, YAML::Any), block_yaml : Array(YAML::Any), play : Play, file_dir : String, known_vars : Hash(String, JSON::Any)? = nil, role_path : String? = nil, playbook_dir : String? = nil, source_file : String? = nil, source_map : YamlSourceMap? = nil, source_prefix : String = "", source_index : Int32 = 0, handler : Bool = false) : Task
+    private def self.parse_block_task(name : String, task_hash : Hash(YAML::Any, YAML::Any), block_yaml : Array(YAML::Any), play : Play, ctx : ParseContext) : Task
+      known_vars = ctx.known_vars
+      source_file = ctx.source_file
+      source_map = ctx.source_map
+      source_prefix = ctx.source_prefix
+      source_index = ctx.source_index
       # Block has no `listen` field (only Handler): `listen:` on the block wrapper
       # is a fatal rc=4 refusal, Origin at the key (live-verified vs 2.19.11,
       # issue #807). A plain handler entry's listen: stays valid below.
@@ -9753,14 +9870,14 @@ module Krikri
         # ambient context, under the statement's vars:/extra-vars.
         block_known_vars = known_vars ? known_vars.dup : Hash(String, JSON::Any).new
         yaml_vars_hash(task_hash["vars"]?).each { |key, value| block_known_vars[key] = value }
-        task.block_tasks = parse_tasks(block_yaml, play, "task in block '#{name}'", file_dir, block_known_vars, role_path: role_path, playbook_dir: playbook_dir, source_file: source_file, source_map: source_map, source_prefix: block_prefix, handler: handler)
+        task.block_tasks = parse_tasks(block_yaml, play, "task in block '#{name}'", ctx.with(known_vars: block_known_vars, source_prefix: block_prefix))
 
         if rescue_yaml = task_hash["rescue"]?.try(&.as_a?)
-          task.rescue_tasks = parse_tasks(rescue_yaml, play, "task in rescue of block '#{name}'", file_dir, block_known_vars, role_path: role_path, playbook_dir: playbook_dir, source_file: source_file, source_map: source_map, source_prefix: "#{task_source_prefix(source_prefix, source_index)}/rescue", handler: handler)
+          task.rescue_tasks = parse_tasks(rescue_yaml, play, "task in rescue of block '#{name}'", ctx.with(known_vars: block_known_vars, source_prefix: "#{task_source_prefix(source_prefix, source_index)}/rescue"))
         end
 
         if always_yaml = task_hash["always"]?.try(&.as_a?)
-          task.always_tasks = parse_tasks(always_yaml, play, "task in always of block '#{name}'", file_dir, block_known_vars, role_path: role_path, playbook_dir: playbook_dir, source_file: source_file, source_map: source_map, source_prefix: "#{task_source_prefix(source_prefix, source_index)}/always", handler: handler)
+          task.always_tasks = parse_tasks(always_yaml, play, "task in always of block '#{name}'", ctx.with(known_vars: block_known_vars, source_prefix: "#{task_source_prefix(source_prefix, source_index)}/always"))
         end
       ensure
         play.become = saved_become
@@ -10221,7 +10338,13 @@ module Krikri
       end
     end
 
-    private def self.parse_include_tasks(name : String, task_hash : Hash(YAML::Any, YAML::Any), file_rel : String, play : Play, file_dir : String, include_file_native : JSON::Any? = nil, source_file : String? = nil, source_map : YamlSourceMap? = nil, source_prefix : String = "", source_index : Int32 = 0, handler : Bool = false, merged_args : Hash(String, YAML::Any)? = nil) : Task
+    private def self.parse_include_tasks(name : String, task_hash : Hash(YAML::Any, YAML::Any), file_rel : String, play : Play, file_dir : String, include_file_native : JSON::Any? = nil, ctx : ParseContext? = nil, merged_args : Hash(String, YAML::Any)? = nil) : Task
+      ctx ||= ParseContext.new(play: play, file_dir: file_dir)
+      source_file = ctx.source_file
+      source_map = ctx.source_map
+      source_prefix = ctx.source_prefix
+      source_index = ctx.source_index
+      handler = ctx.handler
       # A handler's include_tasks: is real's HandlerTaskInclude, so its
       # attribute refusals name that class (live-verified vs 2.21.6:
       # `static:` on a handler include_tasks: prints
@@ -10463,7 +10586,13 @@ module Krikri
       raise ex
     end
 
-    private def self.parse_include_role(name : String?, task_hash : Hash(YAML::Any, YAML::Any), action : String, role_args : Hash(YAML::Any, YAML::Any), play : Play, file_dir : String, is_static : Bool = false, source_file : String? = nil, source_map : YamlSourceMap? = nil, source_prefix : String = "", source_index : Int32 = 0, playbook_dir : String? = nil) : Task
+    private def self.parse_include_role(name : String?, task_hash : Hash(YAML::Any, YAML::Any), action : String, role_args : Hash(YAML::Any, YAML::Any), play : Play, file_dir : String, is_static : Bool = false, ctx : ParseContext? = nil) : Task
+      ctx ||= ParseContext.new(play: play, file_dir: file_dir)
+      source_file = ctx.source_file
+      source_map = ctx.source_map
+      source_prefix = ctx.source_prefix
+      source_index = ctx.source_index
+      playbook_dir = ctx.playbook_dir
       # See parse_include_tasks above for the rationale; import_role:
       # (the is_static branch, also called from this same function) is
       # intentionally NOT validate_include_keys'd, mirroring Ansible's
