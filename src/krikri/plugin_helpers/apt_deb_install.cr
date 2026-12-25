@@ -10,6 +10,23 @@ module Krikri
   # Requires the including plugin to provide BasePlugin's
   # remote_exec/params/check_mode surface.
   module AptDebInstall
+    private class DebInstallEntry
+      getter path : String
+      getter fields : Hash(String, String)
+      getter pkg_name : String
+      getter pkg_version : String?
+      property installed_version : String? = nil
+
+      def initialize(@path : String, @fields : Hash(String, String), @pkg_name : String, @pkg_version : String?)
+      end
+    end
+
+    private class DebBreaksProbeCache
+      property? loaded : Bool = false
+      property exit_code : Int32 = 0
+      property stdout : String = ""
+    end
+
     # Drop every remembered probe answer. Called after each host
     # mutation that can change what dpkg-query / apt-cache policy
     # would answer: an apt-get update (cache lists move), an
@@ -145,7 +162,10 @@ module Krikri
     # The same fetch_file-shaped download unarchive uses: ansible's own
     # fetch_url defaults (15s connect / 30s read, 5 redirects, the
     # ansible-httpget User-Agent), so a deb: URL behaves like every other
-    # fetch_url download instead of growing its own curl quirks.
+    # fetch_url download instead of growing its own curl quirks. apt.py's
+    # argument_spec has no validate_certs option, so fetch_url's
+    # module.params.get('validate_certs', True) always yields True here:
+    # deb: URL downloads always verify TLS (unlike unarchive's twin).
     private def download_options : PluginHelpers::HTTPDownload::Options
       PluginHelpers::HTTPDownload::Options.new(
         connect_timeout: 15.seconds,
@@ -183,24 +203,87 @@ module Krikri
       deps_to_install = [] of String
       pkgs_to_install = [] of String
 
-      archs : {String, Array(String)}? = nil
+      entries = [] of DebInstallEntry
+      metadata_failure : PluginResult? = nil
       debs.split(',').each do |deb_file|
         metadata = read_deb_metadata(deb_file)
-        return metadata if metadata.is_a?(PluginResult)
-        fields = metadata
-
-        pkg_name = fields["Package"]?
-        pkg_version = fields["Version"]?
-        unless pkg_name
-          return unable_to_install("'Package'")
+        if metadata.is_a?(PluginResult)
+          metadata_failure = metadata
+          break
         end
+        fields = metadata
+        pkg_name = fields["Package"]?
+        unless pkg_name
+          metadata_failure = unable_to_install("'Package'")
+          break
+        end
+        entries << DebInstallEntry.new(deb_file, fields, pkg_name, fields["Version"]?)
+      end
+      if (failure = metadata_failure) && entries.empty?
+        return failure
+      end
 
-        statuses = dpkg_installed_status([pkg_name])
-        status = statuses[pkg_name]?
-        installed_deb_ver = (status && status[0]) ? status[1] : nil
+      install_recommends = true?(@params["install_recommends"]?)
+      bare_status_names = [] of String
+      candidate_names = Set(String).new
+      entries.each do |entry|
+        bare_status_names << entry.pkg_name
+        deb_dependency_groups(entry.fields).each do |alternatives|
+          alternatives.each do |alt|
+            bare_status_names << alt.name.split(':').first
+            candidate_names << alt.name
+          end
+        end
+        if install_recommends
+          parse_dep_string(entry.fields["Recommends"]?).each do |alternatives|
+            alternatives.each do |alt|
+              bare_status_names << alt.name.split(':').first
+              candidate_names << alt.name
+            end
+          end
+        end
+      end
+      bare_status_names.uniq!
+      statuses_by_name = dpkg_installed_status(bare_status_names)
+      entries.each do |entry|
+        status = statuses_by_name[entry.pkg_name]?
+        entry.installed_version = (status && status[0]) ? status[1] : nil
+      end
+
+      conflict_names = Set(String).new
+      entries.each do |entry|
+        parse_dep_string(entry.fields["Conflicts"]?).each do |alternatives|
+          alternatives.each { |alt| conflict_names << alt.name }
+        end
+      end
+      conflict_statuses = conflict_names.empty? ? Hash(String, {Bool, String?, String}).new : dpkg_installed_status(conflict_names.to_a)
+      candidates_by_name = candidate_names.empty? ? Hash(String, {Bool, String?}).new : apt_candidates_batch(candidate_names.to_a)
+
+      compare_pairs = [] of {String, String, String}
+      entries.each do |entry|
+        if (pkg_version = entry.pkg_version) && (installed_ver = entry.installed_version)
+          compare_pairs << {pkg_version, "=", installed_ver}
+          compare_pairs << {installed_ver, ">", pkg_version} if installed_ver != pkg_version
+        end
+        unless conflict_statuses.empty?
+          compare_pairs.concat(conflict_version_pairs(entry.fields, conflict_statuses))
+        end
+        if install_recommends
+          compare_pairs.concat(recommended_version_pairs(entry.fields, statuses_by_name, candidates_by_name))
+        end
+      end
+      compare = dpkg_version_compares_map(compare_pairs)
+
+      archs : {String, Array(String)}? = nil
+      breaks_probe_cache = DebBreaksProbeCache.new
+      entries.each do |entry|
+        fields = entry.fields
+        pkg_name = entry.pkg_name
+        pkg_version = entry.pkg_version
+        installed_deb_ver = entry.installed_version
 
         if pkg_version && (installed_ver = installed_deb_ver) &&
-           dpkg_version_compares([{pkg_version, "=", installed_ver}])[0]
+           (compare[{pkg_version, "=", installed_ver}]? || false)
           next
         end
 
@@ -218,7 +301,7 @@ module Krikri
         skip_checks = false
         if (installed_ver = installed_deb_ver) && (deb_ver = pkg_version) &&
            installed_ver != deb_ver &&
-           dpkg_version_compares([{installed_ver, ">", deb_ver}])[0]
+           (compare[{installed_ver, ">", deb_ver}]? || false)
           if true?(@params["force"]?) || true?(@params["allow_downgrade"]?)
             skip_checks = true
           else
@@ -233,8 +316,8 @@ module Krikri
           # then dependency resolution - and install_deb()'s force: pass
           # over a failed check leaves missing_deps empty: the deb goes
           # straight to dpkg -i with no apt dependency pre-install.
-          check_failure = deb_conflicts_failure(fields)
-          check_failure ||= deb_breaks_failure(fields, pkg_name, pkg_version, arch, native_arch, foreign_archs, deb_file)
+          check_failure = deb_conflicts_failure(fields, conflict_statuses, compare)
+          check_failure ||= deb_breaks_failure(fields, pkg_name, pkg_version, arch, native_arch, foreign_archs, entry.path, breaks_probe_cache)
           picks = [] of String
           if check_failure.nil?
             resolved_picks, dep_failure = resolve_deb_dependencies(fields)
@@ -253,11 +336,15 @@ module Krikri
           end
         end
 
-        if true?(@params["install_recommends"]?) && (recommends = fields["Recommends"]?)
-          deps_to_install.concat(install_recommended_packages(recommends))
+        if install_recommends && (recommends = fields["Recommends"]?)
+          deps_to_install.concat(install_recommended_packages(recommends, statuses_by_name, candidates_by_name, compare))
         end
 
-        pkgs_to_install << deb_file
+        pkgs_to_install << entry.path
+      end
+
+      if failure = metadata_failure
+        return failure
       end
 
       deps_stdout = ""
@@ -385,7 +472,7 @@ module Krikri
         control_found = false
         while offset < size
           if size - offset < AR_MEMBER_HEADER_SIZE
-            return "E:Invalid archive member header"
+            return "E:read, still have #{AR_MEMBER_HEADER_SIZE - (size - offset)} to read but none left, E:Error reading archive member header"
           end
           header = Bytes.new(AR_MEMBER_HEADER_SIZE)
           io.seek(offset)
@@ -399,7 +486,7 @@ module Krikri
           control_found = true if member_name.starts_with?("control.tar")
           member_end = offset + AR_MEMBER_HEADER_SIZE + member_size
           if member_end > size
-            return "E:read, still have #{member_end - size} to read but none left"
+            return "E:Invalid archive member header"
           end
           # ar pads each member's data to an even byte boundary with a newline
           # byte, and apt's archive reader skips it; without the skip an odd-sized
@@ -418,19 +505,26 @@ module Krikri
     end
 
     private def deb_architectures : {String, Array(String)}
-      native = remote_exec("dpkg --print-architecture")[:stdout].strip
-      foreign = remote_exec("dpkg --print-foreign-architectures")[:stdout].lines.map(&.strip).reject(&.empty?)
+      marker = "==KRIKRI-FOREIGN-ARCHS=="
+      result = remote_exec("dpkg --print-architecture; echo '#{marker}'; dpkg --print-foreign-architectures")
+      out = result[:stdout]
+      if idx = out.index(marker)
+        native = out[0...idx].strip
+        rest = out[(idx + marker.size)..]? || ""
+        foreign = rest.lines.map(&.strip).reject(&.empty?)
+      else
+        lines = out.lines
+        native = (lines.first? || "").strip
+        foreign = lines.skip(1).map(&.strip).reject(&.empty?)
+      end
       {native, foreign}
     end
 
-    private def deb_conflicts_failure(fields : Hash(String, String)) : String? # ameba:disable Metrics/CyclomaticComplexity
+    private def deb_conflicts_failure(fields : Hash(String, String), statuses : Hash(String, {Bool, String?, String}), compare : Hash({String, String, String}, Bool)) : String? # ameba:disable Metrics/CyclomaticComplexity
       conflicts = fields["Conflicts"]?
       return nil unless conflicts && !conflicts.empty?
       groups = parse_dep_string(conflicts)
       return nil if groups.empty?
-      names = groups.flat_map { |alts| alts.map(&.name) }
-      names.uniq!
-      statuses = dpkg_installed_status(names)
       replaces = parse_dep_string(fields["Replaces"]?)
       failure = String.build do |io|
         groups.each do |alternatives|
@@ -439,17 +533,43 @@ module Krikri
             status = statuses[alt.name]? || statuses[base_name]?
             next unless status && status[0] && (installed_ver = status[1])
             matches = if (oper = alt.oper) && (version = alt.version)
-                        dpkg_version_compares([{installed_ver, oper, version}])[0]
+                        compare[{installed_ver, oper, version}]? || false
                       else
                         true
                       end
             next unless matches
-            next if deb_replaces_package?(replaces, alt.name, installed_ver)
+            next if deb_replaces_package?(replaces, alt.name, installed_ver, compare)
             io << "Conflicts with the installed package '#{base_name}'"
           end
         end
       end
       failure.empty? ? nil : failure
+    end
+
+    private def conflict_version_pairs(fields : Hash(String, String), statuses : Hash(String, {Bool, String?, String})) : Array({String, String, String})
+      pairs = [] of {String, String, String}
+      groups = parse_dep_string(fields["Conflicts"]?)
+      return pairs if groups.empty?
+      replaces = parse_dep_string(fields["Replaces"]?)
+      groups.each do |alternatives|
+        alternatives.each do |alt|
+          base_name = alt.name.split(':').first
+          status = statuses[alt.name]? || statuses[base_name]?
+          next unless status && status[0] && (installed_ver = status[1])
+          if (oper = alt.oper) && (version = alt.version)
+            pairs << {installed_ver, oper, version}
+          end
+          replaces.each do |r_alts|
+            r_alts.each do |r_alt|
+              next unless r_alt.name == alt.name
+              if (oper = r_alt.oper) && (target = r_alt.version)
+                pairs << {installed_ver, oper, target}
+              end
+            end
+          end
+        end
+      end
+      pairs
     end
 
     # DebPackage.check_breaks_existing_packages(): after the deb's own
@@ -474,44 +594,78 @@ module Krikri
     # check()'s multiarch rewrite is mirrored: python-apt qualifies
     # pkgname with a registered foreign-arch deb's arch ("name:i386"),
     # and the dependency direction compares against that spelling.
-    private def deb_breaks_failure(fields : Hash(String, String), pkg_name : String, deb_version : String?, deb_arch : String, native_arch : String, foreign_archs : Array(String), deb_path : String) : String? # ameba:disable Metrics/CyclomaticComplexity
+    private def deb_breaks_failure(fields : Hash(String, String), pkg_name : String, deb_version : String?, deb_arch : String, native_arch : String, foreign_archs : Array(String), deb_path : String, probe_cache : DebBreaksProbeCache) : String? # ameba:disable Metrics/CyclomaticComplexity
       return nil if deb_version.nil?
       match_name = pkg_name
       if deb_arch != "all" && deb_arch != native_arch && foreign_archs.includes?(deb_arch)
         match_name = "#{pkg_name}:#{deb_arch}"
       end
       provides = parse_dep_string(fields["Provides"]?).flat_map(&.map(&.name)).uniq!
-      probe = remote_exec("dpkg-query -W -f='${db:Status-Abbrev}\t${binary:Package}\t${Pre-Depends}\t${Depends}\t${Conflicts}\n' 2>/dev/null")
-      return nil unless probe[:exit_code] == 0
-      probe[:stdout].each_line do |line|
+      unless probe_cache.loaded?
+        probe = remote_exec("dpkg-query -W -f='${db:Status-Abbrev}\t${binary:Package}\t${Pre-Depends}\t${Depends}\t${Conflicts}\n' 2>/dev/null")
+        probe_cache.loaded = true
+        probe_cache.exit_code = probe[:exit_code]
+        probe_cache.stdout = probe[:stdout]
+      end
+      return nil unless probe_cache.exit_code == 0
+      lines = [] of {String, String, String, String}
+      probe_cache.stdout.each_line do |line|
         parts = line.split('\t')
         next unless parts.size == 5
         abbrev = parts[0].rstrip
         next unless abbrev.size >= 2 && abbrev[1] == 'i'
         name = parts[1].strip
         next if name.empty?
-        {parts[2], parts[3]}.each do |dep_field|
+        lines << {name, parts[2], parts[3], parts[4]}
+      end
+      compare_pairs = [] of {String, String, String}
+      lines.each do |_name, pre_depends, depends, conflicts|
+        {pre_depends, depends}.each do |dep_field|
           parse_dep_string(dep_field).each do |alternatives|
             alternatives.each do |alt|
               next unless alt.name == match_name
               oper = alt.oper
               version = alt.version
               next if oper.nil? || version.nil?
-              unless dpkg_version_compares([{deb_version, oper, version}])[0]
+              compare_pairs << {deb_version, oper, version}
+            end
+          end
+        end
+        parse_dep_string(conflicts).each do |alternatives|
+          alternatives.each do |alt|
+            oper = alt.oper
+            version = alt.version
+            if alt.name == match_name && !alt.name.includes?(':') && deb_arch == native_arch && oper && version
+              compare_pairs << {deb_version, oper, version}
+            end
+          end
+        end
+      end
+      compares = dpkg_version_compares_map(compare_pairs)
+      lines.each do |name, pre_depends, depends, conflicts|
+        {pre_depends, depends}.each do |dep_field|
+          parse_dep_string(dep_field).each do |alternatives|
+            alternatives.each do |alt|
+              next unless alt.name == match_name
+              oper = alt.oper
+              version = alt.version
+              next if oper.nil? || version.nil?
+              unless compares[{deb_version, oper, version}]? || false
                 return "Breaks existing package '#{name}' dependency #{alt.name} (#{breaks_relation(oper)} #{version})"
               end
             end
           end
         end
-        parse_dep_string(parts[4]).each do |alternatives|
+        parse_dep_string(conflicts).each do |alternatives|
           alternatives.each do |alt|
             oper = alt.oper
             version = alt.version
             if alt.name == match_name && !alt.name.includes?(':') && deb_arch == native_arch
-              satisfied = true
-              if oper && version
-                satisfied = dpkg_version_compares([{deb_version, oper, version}])[0]
-              end
+              satisfied = if oper && version
+                            compares[{deb_version, oper, version}]? || false
+                          else
+                            true
+                          end
               if satisfied
                 comptype = oper ? breaks_relation(oper) : ""
                 targetver = version || ""
@@ -537,12 +691,12 @@ module Krikri
       end
     end
 
-    private def deb_replaces_package?(replaces : Array(Array(DebDepAlternative)), name : String, version : String) : Bool
+    private def deb_replaces_package?(replaces : Array(Array(DebDepAlternative)), name : String, version : String, compare : Hash({String, String, String}, Bool)) : Bool
       replaces.any? do |alternatives|
         alternatives.any? do |alt|
           next false unless alt.name == name
           if (oper = alt.oper) && (target = alt.version)
-            dpkg_version_compares([{version, oper, target}])[0]
+            compare[{version, oper, target}]? || false
           else
             true
           end
@@ -550,11 +704,15 @@ module Krikri
       end
     end
 
+    private def deb_dependency_groups(fields : Hash(String, String)) : Array(Array(DebDepAlternative))
+      parse_dep_string(fields["Depends"]?) + parse_dep_string(fields["Pre-Depends"]?)
+    end
+
     # DebPackage.check()'s dependency half as a helper returning the deps
     # to install or the "Dependency is not satisfiable" failure text.
     private def resolve_deb_dependencies(fields : Hash(String, String)) : {Array(String), String?} # ameba:disable Metrics/CyclomaticComplexity
       deps = [] of String
-      dep_groups = parse_dep_string(fields["Depends"]?) + parse_dep_string(fields["Pre-Depends"]?)
+      dep_groups = deb_dependency_groups(fields)
       return {deps, nil} if dep_groups.empty?
 
       dep_alt_names = Set(String).new
@@ -690,14 +848,12 @@ module Krikri
 
     # apt.py install_recommended_packages(): resolve a deb's Recommends
     # field through the apt cache into package names for install().
-    private def install_recommended_packages(recommended_packages : String) : Array(String) # ameba:disable Metrics/CyclomaticComplexity
+    private def install_recommended_packages(recommended_packages : String,
+                                             statuses : Hash(String, {Bool, String?, String}),
+                                             candidates : Hash(String, {Bool, String?}),
+                                             compare : Hash({String, String, String}, Bool)) : Array(String) # ameba:disable Metrics/CyclomaticComplexity
       groups = parse_dep_string(recommended_packages)
       return [] of String if groups.empty?
-      names = Set(String).new
-      groups.each { |alts| alts.each { |alt| names << alt.name } }
-      name_list = names.to_a
-      statuses = dpkg_installed_status(name_list.map(&.split(":").first))
-      candidates = apt_candidates_batch(name_list)
       result = [] of String
       groups.each do |alternatives|
         alternatives.each do |alt|
@@ -707,18 +863,41 @@ module Krikri
           status = statuses[base_name]?
           if status && status[0] && (installed_ver = status[1]) &&
              (oper = alt.oper) && (ver = alt.version) &&
-             dpkg_version_compares([{installed_ver, oper, ver}])[0]
+             (compare[{installed_ver, oper, ver}]? || false)
             break
           end
           next unless candidate
           if (oper = alt.oper) && (ver = alt.version)
-            next unless dpkg_version_compares([{candidate, oper, ver}])[0]
+            next unless compare[{candidate, oper, ver}]? || false
           end
           result << alt.name
           break
         end
       end
       result
+    end
+
+    private def recommended_version_pairs(fields : Hash(String, String),
+                                          statuses : Hash(String, {Bool, String?, String}),
+                                          candidates : Hash(String, {Bool, String?})) : Array({String, String, String})
+      pairs = [] of {String, String, String}
+      parse_dep_string(fields["Recommends"]?).each do |alternatives|
+        alternatives.each do |alt|
+          base_name = alt.name.split(':').first
+          cached, candidate = candidates[alt.name]? || {false, nil}
+          next unless cached
+          oper = alt.oper
+          ver = alt.version
+          status = statuses[base_name]?
+          if status && status[0] && (installed_ver = status[1]) && oper && ver
+            pairs << {installed_ver, oper, ver}
+          end
+          if candidate && oper && ver
+            pairs << {candidate, oper, ver}
+          end
+        end
+      end
+      pairs
     end
 
     # fail_json(**retvals) for a deps install() failure: only the keys
@@ -864,6 +1043,14 @@ module Krikri
         end
       end
       answers
+    end
+
+    private def dpkg_version_compares_map(pairs : Array({String, String, String})) : Hash({String, String, String}, Bool)
+      result = {} of {String, String, String} => Bool
+      unique = pairs.uniq
+      answers = dpkg_version_compares(unique)
+      unique.each_with_index { |pair, i| result[pair] = answers[i] }
+      result
     end
 
     # apt-cache's per-package stanza header line ("htop:") sits at column
