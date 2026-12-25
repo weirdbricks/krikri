@@ -43,6 +43,16 @@ playbook.yml...` runs a playbook under `ansible-playbook` and
 repo goes wider: it generates valid and deliberately mutated playbooks per
 module and compares both engines on them in fresh containers.
 
+## Cross-architecture targets
+
+Module binaries are compiled for the controller's CPU architecture. For a
+different-arch target (an x86_64 controller managing a Raspberry Pi, say), run
+`./build.sh` on a machine of that architecture and copy the resulting
+`bin/plugins/` directory next to `krikri-playbook` as `plugins-<arch>/`.
+Without it, the run fails immediately with those instructions, before uploading
+anything the target could not execute. External plugins use the same key in
+their own `plugins-<key>/` subdirectories.
+
 ## Contributing
 
 Contributions welcome! Please:
