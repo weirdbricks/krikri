@@ -1,0 +1,28 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [config lookups answer with the values of their env vars] *****************
+ok: [localhost] => {
+    "probe": {
+        "agent_exe": "it's \"q\", ~/x, y",
+        "cow_accept": [
+            "a",
+            "b",
+            "c"
+        ],
+        "diff_always": true,
+        "editor": "nano",
+        "forks": 7,
+        "home": "<WORK>/home/ah/rel",
+        "poll": 3.5,
+        "roles": [
+            "<WORK>/rel/roles",
+            "<WORK>/home/rr",
+            "/abs/x"
+        ]
+    }
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=1    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+

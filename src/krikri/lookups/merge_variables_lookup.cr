@@ -1,4 +1,5 @@
 require "json"
+require "../ansible_splitter"
 
 module Krikri
   # community.general's merge_variables lookup (the release krikri pins,
@@ -166,7 +167,7 @@ module Krikri
       case raw_value = raw.raw
       when Nil    then [] of JSON::Any
       when Array  then raw_value.dup
-      when String then raw_value.split(',').map { |item| JSON::Any.new(unquote(item.strip)) }
+      when String then raw_value.split(',').map { |item| JSON::Any.new(AnsibleSplitter.unquote(item.strip)) }
       else             raise Error.new(type_rejection(name, "list", raw))
       end
     end
@@ -178,15 +179,6 @@ module Krikri
     private def self.type_rejection(name : String, expected : String, raw : JSON::Any) : String
       "Config '#{name}' #{CONFIG_LABEL} from 'Direct' has an invalid value: " \
       "Invalid value provided for '#{expected}': #{python_str(raw)}"
-    end
-
-    private def self.unquote(text : String) : String
-      if text.size >= 2 &&
-         ((text.starts_with?('"') && text.ends_with?('"')) || (text.starts_with?('\'') && text.ends_with?('\'')))
-        text[1..-2]
-      else
-        text
-      end
     end
 
     # krikri-jinja wraps a lookup failure in a TemplateError, so the render

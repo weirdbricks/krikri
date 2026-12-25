@@ -2101,6 +2101,78 @@ describe Krikri::VariableSubstitutor::ExpressionEvaluator do
     err.template_text.must_equal("Error rendering template: integer division or modulo by zero")
   end
 
+  it "keeps the hand-rolled value for a numeric literal the engine rejects" do
+    # Issue #3460: the engine-first fallback is narrowed to TemplateError,
+    # so a form the engine's stricter number grammar rejects (scientific
+    # notation, verified vs ansible-core 2.21.6: `{{ 1e10 }}` renders
+    # 10000000000.0 and `{{ 1_000 }}` renders 1000) still reaches the
+    # hand-rolled literal with the same value it had before.
+    v = Hash(String, JSON::Any).new
+    evaluator = Krikri::VariableSubstitutor::ExpressionEvaluator.new(v)
+    evaluator.evaluate("1e10").must_equal("10000000000.0")
+    evaluator.evaluate("1_000").must_equal("1000")
+  end
+
+  it "reports a string minus int as an operand error instead of answering from the fallback" do
+    # Issue #3460: a real template error must surface, not degrade to a
+    # hand-rolled answer. Verified vs ansible-core 2.21.6: `{{ 'a' - 1 }}`
+    # fails the task with "unsupported operand type(s) for -: 'str' and
+    # 'int'".
+    v = Hash(String, JSON::Any).new
+    evaluator = Krikri::VariableSubstitutor::ExpressionEvaluator.new(v)
+    assert_raises_message(Krikri::PlusMinusOperandError,
+      /unsupported operand type\(s\) for -: 'str' and 'int'/) do
+      evaluator.evaluate("'a' - 1")
+    end
+  end
+
+  it "reports a filter failure on non-UTF-8 input instead of answering from the fallback" do
+    # Issue #3460: a filter that ran and failed on the input (here the
+    # regex engine's ArgumentError on invalid UTF-8, wrapped as a
+    # FilterFailureError) is a real task failure real ansible reports,
+    # not an engine-capability gap to answer leniently from the
+    # hand-rolled fallback.
+    v = Hash(String, JSON::Any).new
+    v["bad"] = JSON::Any.new("\xff".dup)
+    evaluator = Krikri::VariableSubstitutor::ExpressionEvaluator.new(v)
+    assert_raises(Krikri::VariableSubstitutor::FilterEngine::FilterFailureError) do
+      evaluator.evaluate("bad | regex_replace('\\xff', 'x')")
+    end
+  end
+
+  it "reports a non-integer range argument as a template error, not a cast leak" do
+    # Issue #3460 follow-up: `range('x')` reaches the hand-rolled
+    # fallback on both origin/main and this branch, where `.as_i`
+    # leaks a Crystal TypeCastError naming the cast site. Real
+    # ansible-core 2.21.6 fails the task with "'str' object cannot be
+    # interpreted as an integer", naming the argument's own type.
+    v = Hash(String, JSON::Any).new
+    evaluator = Krikri::VariableSubstitutor::ExpressionEvaluator.new(v)
+    assert_raises_message(Krikri::UndefinedVariableError,
+      /'str' object cannot be interpreted as an integer/) do
+      evaluator.evaluate("range('x')")
+    end
+    assert_raises_message(Krikri::UndefinedVariableError,
+      /'float' object cannot be interpreted as an integer/) do
+      evaluator.evaluate("range(1.5)")
+    end
+    assert_raises_message(Krikri::UndefinedVariableError,
+      /'NoneType' object cannot be interpreted as an integer/) do
+      evaluator.evaluate("range(none)")
+    end
+    v["f"] = JSON::Any.new(1.5)
+    v["l"] = JSON.parse("[1]")
+    tagged = Krikri::VariableSubstitutor::ExpressionEvaluator.new(v)
+    assert_raises_message(Krikri::UndefinedVariableError,
+      /'_AnsibleTaggedFloat' object cannot be interpreted as an integer/) do
+      tagged.evaluate("range(f)")
+    end
+    assert_raises_message(Krikri::UndefinedVariableError,
+      /'_AnsibleLazyTemplateList' object cannot be interpreted as an integer/) do
+      tagged.evaluate("range(l)")
+    end
+  end
+
   it "evaluates a full boolean expression (is test, or, comparison) inside a plain {{ }} span" do
     # Real bug found benchmarking ansible-community.ansible-vault's own
     # `installation_required: "{{ vault_installation is failed or

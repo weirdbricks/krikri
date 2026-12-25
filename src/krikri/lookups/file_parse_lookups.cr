@@ -1,5 +1,6 @@
 require "./config_parser"
 require "./text_decoding"
+require "../ansible_splitter"
 
 module Krikri
   module Lookups
@@ -41,116 +42,16 @@ module Krikri
         end
       end
 
-      # Ansible's parse_kv(): whitespace tokens, quotes and jinja blocks
-      # kept whole, key=value pairs unquoted, and everything else joined
+      # Ansible's parse_kv() (ansible.parsing.splitter, shared through
+      # AnsibleSplitter): key=value pairs unquoted, everything else joined
       # into `_raw_params` (the csvfile lookup's search key).
       module KvTerm
         extend self
 
         def parse(term : String) : Hash(String, String)
-          options = {} of String => String
-          raw = [] of String
-          split_args(term).each do |orig|
-            token = decode_escapes(orig)
-            if separator = unescaped_equals(token)
-              options[token[0...separator].strip] = unquote(token[(separator + 1)..].strip)
-            else
-              raw << orig
-            end
-          end
-          options["_raw_params"] = raw.join(' ') unless raw.empty?
-          options
-        end
-
-        # ansible.parsing.splitter.split_args, compacted: split on
-        # whitespace, reassemble what a space inside quotes or a jinja2
-        # block broke apart.
-        def split_args(text : String) : Array(String) # ameba:disable Metrics/CyclomaticComplexity
-          tokens = [] of String
-          field = [] of Char
-          quote : Char? = nil
-          jinja_depth = 0
-          started = false
-          chars = text.chars
-          index = 0
-          while index < chars.size
-            char = chars[index]
-            if current_quote = quote
-              field << char
-              quote = nil if char == current_quote
-              started = true
-            elsif char == '\'' || char == '"'
-              quote = char
-              field << char
-              started = true
-            elsif char == '{' && (chars[index + 1]? || ' ').in?('{', '%', '#')
-              jinja_depth += 1
-              field << char
-              started = true
-            elsif char == '}' && jinja_depth > 0 && index > 0 && chars[index - 1].in?('}', '%', '#')
-              jinja_depth -= 1
-              field << char
-              started = true
-            elsif char.whitespace? && jinja_depth == 0
-              if started
-                tokens << field.join
-                field.clear
-                started = false
-              end
-            else
-              field << char
-              started = true
-            end
-            index += 1
-          end
-          tokens << field.join if started
-          tokens
-        end
-
-        private def unescaped_equals(token : String) : Int32?
-          index = token.index('=')
-          while index
-            return index if index > 0 && token[index - 1] != '\\'
-            index = token.index('=', index + 1)
-          end
-          nil
-        end
-
-        private def unquote(value : String) : String
-          return value if value.size < 2
-          first = value[0]
-          return value unless (first == '\'' || first == '"') && value[-1] == first
-          value[1..-2]
-        end
-
-        # ansible.parsing.splitter._decode_escapes, limited to the
-        # sequences the plugins' documented options use (\\t for a TAB).
-        private def decode_escapes(token : String) : String
-          return token unless token.includes?('\\')
-          result = String.build do |io|
-            index = 0
-            while index < token.size
-              char = token[index]
-              if char == '\\'
-                case token[index + 1]?
-                when 't'  then io << '\t'
-                when 'n'  then io << '\n'
-                when 'r'  then io << '\r'
-                when '\\' then io << '\\'
-                when '='  then io << '='
-                else
-                  io << char
-                  index += 1
-                  next
-                end
-                index += 2
-              else
-                io << char
-                index += 1
-              end
-            end
-          end
-          result
+          AnsibleSplitter.parse_kv(term)
+        rescue ex : AnsibleSplitter::ParserError
+          raise Error.new(ex.message.to_s)
         end
       end
 

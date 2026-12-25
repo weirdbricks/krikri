@@ -26,6 +26,8 @@ require "./src/krikri/playbook_deadline"
 require "./src/krikri/strategy_retry_fallback"
 require "./src/krikri/run_options"
 require "./src/krikri/task_executor/output_routing"
+require "./src/krikri/async_status_file"
+require "./src/krikri/python_environment_probe"
 
 require "option_parser"
 require "colorize"
@@ -134,6 +136,16 @@ module Krikri
       end
     end
 
+    # An unknown `strategy:` is refused after the PLAY banner: real
+    # printed the banner to stdout, then the [ERROR] + Origin block to
+    # stderr with rc 1 (live-verified vs 2.21.6, for a strategy: keyword
+    # and for ANSIBLE_STRATEGY alike; issue #3484).
+    def self.fail_invalid_strategy(play : Krikri::Play) : NoReturn
+      render = play.invalid_strategy_render || "[ERROR]: Invalid play strategy specified: #{play.strategy}\n"
+      STDERR.print render
+      exit 1
+    end
+
     # Print a whole-run load refusal the way ansible does: the [ERROR] block
     # the raise site rendered when it knew the source position, or a bare
     # [ERROR] line built from the message when it did not, then exit with the
@@ -205,57 +217,14 @@ module Krikri
       !Krikri::CallbackPluginLoader.find_source("ansible.posix.profile_tasks", playbook_dir).nil?
     end
 
-    # One-shot probe of the system Python for the -vv banner's version lines
-    # (python version, jinja version, pyyaml/libyaml). ansible-playbook
-    # derives all of these from its own interpreter; the probe reproduces the
-    # same values from the same sources instead of hardcoding them. Returns
-    # an empty hash when no usable python3 exists.
-    def self.python_environment_probe : Hash(String, String)
-      probe_script = <<-PY
-        import json, os, sys
-        out = {"python_version": sys.version.strip(), "python_executable": sys.executable}
-        try:
-            import ansible
-            out["ansible_location"] = os.path.dirname(ansible.__file__)
-        except Exception:
-            pass
-        try:
-            import jinja2
-            out["jinja_version"] = jinja2.__version__
-        except Exception:
-            pass
-        try:
-            import yaml
-            s = yaml.__version__
-            if getattr(yaml, "__with_libyaml__", False):
-                try:
-                    s += " (with libyaml v%s)" % yaml._yaml.get_version_string()
-                except Exception:
-                    s += " (with libyaml)"
-            out["pyyaml_version"] = s
-        except Exception:
-            pass
-        print(json.dumps(out))
-        PY
-      output = Process.run("python3", ["-c", probe_script], output: Process::Redirect::Pipe, error: Process::Redirect::Close) do |proc|
-        proc.output.gets_to_end
-      end
-      result = Hash(String, String).new
-      JSON.parse(output.strip).as_h.each do |key, value|
-        result[key] = value.as_s? || value.to_s
-      end
-      result
-    rescue
-      Hash(String, String).new
-    end
-
     # ansible-playbook's -vv/-vvv startup banner block, mirroring
     # ansible.cli.playbook's own banner: static/derivable parts are computed
     # the same way (config search order, default module/collection paths,
-    # probed interpreter and library versions). A line real always prints
-    # but the probe cannot derive keeps its static default (the ansible
-    # python module location, Debian's dist-packages path) so the banner's
-    # shape matches; any other underivable value is simply not printed.
+    # probed interpreter and library versions). The probe (see
+    # PythonEnvironmentProbe) supplies the interpreter and library values;
+    # any value it cannot derive is not printed, so the banner never states a
+    # location krikri has not actually found. A failed probe is reported once
+    # on stderr, and the banner still prints everything else.
     def self.print_startup_banner(cfg_path : String?) : Nil
       home = ENV["HOME"]? || ""
       puts "ansible-playbook [core #{Krikri::ANSIBLE_TARGET_VERSION}]"
@@ -263,8 +232,14 @@ module Krikri
       module_paths = Krikri::AnsibleConfig.library_paths ||
                      ["#{home}/.ansible/plugins/modules", "/usr/share/ansible/plugins/modules"]
       puts "  configured module search path = [#{module_paths.map { |path| "'#{path}'" }.join(", ")}]"
-      probe = python_environment_probe
-      puts "  ansible python module location = #{probe["ansible_location"]? || "/usr/lib/python3/dist-packages/ansible"}"
+      probe, probe_failure = Krikri::PythonEnvironmentProbe.run
+      if probe_failure
+        STDERR.puts "krikri-playbook: warning: python environment probe failed (#{probe_failure}); " \
+                    "the -vv banner omits the ansible location and python version lines"
+      end
+      if ansible_location = probe["ansible_location"]?
+        puts "  ansible python module location = #{ansible_location}"
+      end
       collection_paths = [ENV["ANSIBLE_COLLECTIONS_PATH"]?, "#{home}/.ansible/collections", "/usr/share/ansible/collections"].compact.reject(&.empty?)
       puts "  ansible collection location = #{collection_paths.join(":")}"
       exe = which_path("ansible-playbook")
@@ -375,15 +350,12 @@ module Krikri
           spawn do
             sleep budget.seconds
             begin
-              # A tmp path of its own, not AsyncJobs.write_status's: the module's
+              # A tmp path of its own, not the final write's: the module's
               # writer can be finishing at this same instant, and two writers
               # sharing one tmp file would interleave their bytes.
-              File.open("#{status_path}.timeout.tmp", "w") do |io|
-                io.chmod(0o600)
-                io.write(Krikri::AsyncJobs.timeout_record(Process.pid.to_i64).to_json.to_slice)
-              end
-              File.rename("#{status_path}.timeout.tmp", status_path)
-            rescue
+              Krikri::AsyncStatusFile.write(status_path, "#{status_path}.timeout.tmp",
+                Krikri::AsyncJobs.timeout_record(Process.pid.to_i64).to_json)
+            rescue IO::Error
               # Best-effort: the kill below is the point; a failed record
               # write must not keep this process alive past its budget.
             end
@@ -427,17 +399,12 @@ module Krikri
         result_hash["ansible_job_id"] = JSON::Any.new(File.basename(status_path))
         result_hash["finished"] = JSON::Any.new(true)
 
-        tmp_path = "#{status_path}.tmp"
         # Same 0600 discipline as AsyncJobs.write_status (status payloads can
-        # carry module output, and the path is predictable) - the chmod must
-        # happen BEFORE the bytes land, not after, or the secret-bearing tmp
-        # file is briefly (here: permanently, this process then exits) 0644.
-        File.open(tmp_path, "w") do |io|
-          io.chmod(0o600)
-          io.write(JSON::Any.new(result_hash).to_json.to_slice)
-        end
-        File.rename(tmp_path, status_path)
-        File.delete(config_path) rescue nil
+        # carry module output, and the path is predictable): the tmp file is
+        # 0600 before the bytes land. The config goes only after the rename,
+        # so a failed config removal can never cost the job its result.
+        Krikri::AsyncStatusFile.write(status_path, "#{status_path}.tmp", JSON::Any.new(result_hash).to_json)
+        Krikri::AsyncStatusFile.remove_config(config_path)
         exit
       end
 
@@ -1181,8 +1148,14 @@ module Krikri
       rescue ex : Krikri::InvalidStrategyError
         # Ansible reports an unknown strategy and exits 1. On STDERR, like
         # every other load refusal (verified against ansible-core 2.21.6:
-        # the PLAY banner goes to stdout, this line to stderr, rc 1).
-        STDERR.puts "[ERROR]: #{ex.message}".colorize(:red)
+        # the PLAY banner goes to stdout, the [ERROR] line plus the play's
+        # Origin block to stderr, rc 1); the render was built at the raise
+        # site, where the source map lives (issue #3484).
+        if render = ex.render
+          STDERR.print render
+        else
+          STDERR.puts "[ERROR]: #{ex.message}".colorize(:red)
+        end
         exit 1
       rescue ex : Krikri::UnexecutableStrategyPluginError
         # No ansible-playbook counterpart to match here: real loads and runs
@@ -1199,7 +1172,7 @@ module Krikri
         if render = ex.render
           STDERR.print render
         else
-          puts "[ERROR]: #{ex.message}".colorize(:red)
+          STDERR.puts "[ERROR]: #{ex.message}".colorize(:red)
         end
         exit 1
       rescue ex : Krikri::RoleTasksFromFileError
@@ -1340,12 +1313,13 @@ module Krikri
         exit_load_refusal(ex.render, ex.message, 4)
       rescue ex : Krikri::StaticImportUndefinedError
         # Static import path referencing an undefined variable: rc 4, the
-        # [ERROR] + Origin block on STDERR (issue on the class).
+        # [ERROR] + Origin block on STDERR (live-verified vs 2.21.6; the
+        # no-source-position fallback keeps that stream too, issue #3480).
         if render = ex.render
           STDERR.print render
         else
-          puts "Error parsing playbook:".colorize(:red).bold
-          puts "  #{ex.message}".colorize(:red)
+          STDERR.puts "Error parsing playbook:".colorize(:red).bold
+          STDERR.puts "  #{ex.message}".colorize(:red)
         end
         exit 4
       rescue ex : Krikri::RenderedError
@@ -1359,8 +1333,10 @@ module Krikri
         # and exit 4 through the one list the runtime include-load paths read
         # too (see Krikri::WholeRunLoadRefusal).
         Krikri::WholeRunLoadRefusal.exit_with(ex) if Krikri::WholeRunLoadRefusal.handles?(ex)
-        puts "Error parsing playbook:".colorize(:red).bold
-        puts "  #{ex.message}".colorize(:red)
+        # Real writes load refusals to stderr (every handled shape above
+        # already matches; issue #3480 fixes this fallback to do the same).
+        STDERR.puts "Error parsing playbook:".colorize(:red).bold
+        STDERR.puts "  #{ex.message}".colorize(:red)
         # rc=4 is Ansible's dedicated PARSER-ERROR exit code, distinct
         # from 1 (generic error), 2 (failed hosts) and 3 (unreachable).
         # Verified against ansible-core 2.19.4: both an unparseable playbook
@@ -1684,6 +1660,10 @@ module Krikri
         end
 
         Krikri::OutputBanner.banner("PLAY [#{play.name}]")
+
+        # An unresolvable `strategy:` refuses here, after the banner real
+        # already printed, not at load (issue #3484).
+        fail_invalid_strategy(play) if play.invalid_strategy_render
 
         if vault_error = hosts.compact_map(&.vault_error).first?
           # ansible loads a host's group_vars/host_vars when the play first

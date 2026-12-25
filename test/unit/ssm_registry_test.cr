@@ -161,6 +161,78 @@ describe Krikri::SsmRegistry do
     Krikri::SsmRegistry.size.must_equal(0)
   end
 
+  describe "capabilities cache lifecycle (#3514)" do
+    it "evicts a host's capabilities on reset and reopens fresh" do
+      created = [] of Krikri::SsmSettings
+      install_factory(created)
+      settings = registry_settings
+      key = Krikri::SsmRegistry.key_for("web1", settings)
+
+      Krikri::SsmRegistry.get_or_open("web1", settings)
+      Krikri::SsmRegistry.store_capabilities(key, Krikri::SsmRegistry::TransferCapabilities.new(true))
+      Krikri::SsmRegistry.capabilities_size.must_equal(1)
+
+      Krikri::SsmRegistry.reset("web1")
+
+      Krikri::SsmRegistry.capabilities_size.must_equal(0)
+      Krikri::SsmRegistry.capabilities_for(key).must_be_nil
+    end
+
+    it "evicts on close_connection and leaves other hosts intact" do
+      created = [] of Krikri::SsmSettings
+      install_factory(created)
+      settings = registry_settings
+      key_one = Krikri::SsmRegistry.key_for("web1", settings)
+      key_two = Krikri::SsmRegistry.key_for("web2", settings)
+
+      Krikri::SsmRegistry.get_or_open("web1", settings)
+      Krikri::SsmRegistry.get_or_open("web2", settings)
+      caps = Krikri::SsmRegistry::TransferCapabilities.new(true, true)
+      Krikri::SsmRegistry.store_capabilities(key_one, caps)
+      Krikri::SsmRegistry.store_capabilities(key_two, caps)
+
+      Krikri::SsmRegistry.close_connection("web1")
+
+      Krikri::SsmRegistry.capabilities_for(key_one).must_be_nil
+      Krikri::SsmRegistry.capabilities_for(key_two).must_equal(caps)
+      Krikri::SsmRegistry.capabilities_size.must_equal(1)
+    end
+
+    it "evicts on close_all and on reopening after a drop" do
+      created = [] of Krikri::SsmSettings
+      install_factory(created)
+      settings = registry_settings
+      key = Krikri::SsmRegistry.key_for("web1", settings)
+      caps = Krikri::SsmRegistry::TransferCapabilities.new(false, true)
+
+      first = Krikri::SsmRegistry.get_or_open("web1", settings)
+      Krikri::SsmRegistry.store_capabilities(key, caps)
+      first.terminate
+      second = Krikri::SsmRegistry.get_or_open("web1", settings)
+
+      first.same?(second).must_equal(false)
+      Krikri::SsmRegistry.capabilities_for(key).must_be_nil
+
+      Krikri::SsmRegistry.store_capabilities(key, caps)
+      Krikri::SsmRegistry.close_all
+      Krikri::SsmRegistry.capabilities_size.must_equal(0)
+      Krikri::SsmRegistry.capabilities_for(key).must_be_nil
+    end
+
+    it "keys capabilities by dispatch identity, not by session object" do
+      created = [] of Krikri::SsmSettings
+      install_factory(created)
+      settings = registry_settings
+
+      session = Krikri::SsmRegistry.get_or_open("web1", settings)
+      Krikri::SsmRegistry.key_for(session).must_equal(Krikri::SsmRegistry.key_for("web1", settings))
+
+      other = Krikri::SsmRegistry.get_or_open("web2", settings)
+      Krikri::SsmRegistry.key_for(other).must_equal(Krikri::SsmRegistry.key_for("web2", settings))
+      Krikri::SsmRegistry.key_for(session).wont_equal(Krikri::SsmRegistry.key_for(other))
+    end
+  end
+
   it "opens different hosts concurrently without holding the global mutex" do
     a_started = Channel(Nil).new(1)
     b_started = Channel(Nil).new(1)

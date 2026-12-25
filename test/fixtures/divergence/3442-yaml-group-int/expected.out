@@ -1,0 +1,39 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [report the YAML inventory] ***********************************************
+ok: [localhost] => {
+    "msg": "web= plugin=ABSENT color=ABSENT conn=ABSENT"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=1    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+
+[WARNING]: Failed to parse inventory with 'auto' plugin: no root 'plugin' key found, '<WORK>/inventory.yml' is not a valid YAML inventory plugin config file
+
+Failed to parse inventory with 'auto' plugin.
+
+<<< caused by >>>
+
+no root 'plugin' key found, '<WORK>/inventory.yml' is not a valid YAML inventory plugin config file
+Origin: <inventory plugin 'auto' with source '<WORK>/inventory.yml'>
+
+[WARNING]: Failed to parse inventory with 'yaml' plugin: Unable to add group 42: Invalid group name supplied, expected a string but got <class 'ansible.module_utils._internal._datatag._AnsibleTaggedInt'> for 42
+
+Failed to parse inventory with 'yaml' plugin.
+
+<<< caused by >>>
+
+Unable to add group 42: Invalid group name supplied, expected a string but got <class 'ansible.module_utils._internal._datatag._AnsibleTaggedInt'> for 42
+Origin: <inventory plugin 'yaml' with source '<WORK>/inventory.yml'>
+
+[WARNING]: Failed to parse inventory with 'ini' plugin: Failed to parse inventory: Invalid host pattern '42:' supplied, ending in ':' is not allowed, this character is reserved to provide a port.
+
+Failed to parse inventory with 'ini' plugin.
+
+<<< caused by >>>
+
+Failed to parse inventory: Invalid host pattern '42:' supplied, ending in ':' is not allowed, this character is reserved to provide a port.
+Origin: <WORK>/inventory.yml
+
+[WARNING]: Unable to parse <WORK>/inventory.yml as an inventory source

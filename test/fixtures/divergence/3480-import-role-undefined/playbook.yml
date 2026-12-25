@@ -1,0 +1,5 @@
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - import_role:
+        name: "{{ ansible_os_family }}"

@@ -154,6 +154,9 @@ describe "strategy:" do
       output: out_io, error: err_io, chdir: dir)
     status.exit_code.must_equal(1)
     err_io.to_s.must_include("[ERROR]: Invalid play strategy specified: nosuchstrat3345")
+    # Real wraps the line in the play's Origin block (issue #3484), the
+    # same stderr stream - the corpus case pins the full block.
+    err_io.to_s.must_include("Origin: #{File.join(dir, "pb.yml")}:1:3")
     out_io.to_s.wont_include("[ERROR]: Invalid play strategy specified")
   ensure
     FileUtils.rm_rf(dir) if dir && Dir.exists?(dir)

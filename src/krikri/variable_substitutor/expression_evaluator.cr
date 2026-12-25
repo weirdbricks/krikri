@@ -203,7 +203,14 @@ module Krikri
       # unparseable rendered operand ("local-modules" is not valid JSON)
       # silently fell through instead of returning the String.
       private def parse_rendered(text : String) : JSON::Any
-        BigJson.parse(text) rescue JSON::Any.new(text)
+        begin
+          BigJson.parse(text)
+        rescue JSON::ParseException | ArgumentError
+          # ArgumentError is invalid UTF-8 (BigJson's hint regexes and
+          # JSON.parse both reject it that way); arbitrary rendered text
+          # must fall back to a string rather than raise.
+          JSON::Any.new(text)
+        end
       end
 
       # #evaluate, but formatting a CONTAINER result the way Ansible
@@ -240,8 +247,15 @@ module Krikri
         # Python repr like Ansible's `[1, 2]` in mixed text. A plain
         # lookup('file', ...) whose content merely looks like JSON is NOT
         # converted: only the list-forcing forms are.
-        if list_forcing_lookup?(expr) && (value = (BigJson.parse(rendered) rescue nil)) && value.as_a?
-          return @lookup.format_value_output(value)
+        if list_forcing_lookup?(expr)
+          parsed_rendered = begin
+            BigJson.parse(rendered)
+          rescue JSON::ParseException | ArgumentError
+            nil
+          end
+          if parsed_rendered && parsed_rendered.as_a?
+            return @lookup.format_value_output(parsed_rendered)
+          end
         end
         rendered
       end
@@ -358,7 +372,7 @@ module Krikri
         return nil unless value
         raw = value.raw
         (raw.is_a?(Array) || raw.is_a?(Hash)) ? value : nil
-      rescue
+      rescue KrikriJinja::TemplateError | Krikri::FilterPluginError | Krikri::TestPluginError | Krikri::LookupPluginError | Krikri::PythonLookupRunner::LookupError | Krikri::PipeLookupError | Krikri::FirstFoundLookupError
         nil
       end
 
@@ -409,7 +423,7 @@ module Krikri
             render_via_jinja_container_safe(expr)
           rescue ex : Krikri::FilterPluginError | Krikri::TestPluginError
             raise ex
-          rescue
+          rescue KrikriJinja::TemplateError
             evaluate_ternary(ternary)
           end
         elsif ternary_no_else = split_ternary_no_else(expr)
@@ -417,7 +431,7 @@ module Krikri
             render_via_jinja_container_safe(expr, undefined_sentinel: false)
           rescue ex : Krikri::FilterPluginError | Krikri::TestPluginError
             raise ex
-          rescue
+          rescue KrikriJinja::TemplateError
             evaluate_ternary_no_else(ternary_no_else)
           end
         elsif boolean_logic?(expr)
@@ -478,7 +492,7 @@ module Krikri
             render_via_jinja(expr)
           rescue ex : Krikri::FilterPluginError | Krikri::TestPluginError
             raise ex
-          rescue
+          rescue KrikriJinja::TemplateError
             evaluate_value_or_and(expr) || (ConditionalEvaluator.evaluate(expr, @vars) ? "True" : "False")
           end
         else
@@ -657,7 +671,7 @@ module Krikri
         if expr == "true" || expr == "false" || expr == "True" || expr == "False"
           return begin
             render_via_jinja(expr)
-          rescue
+          rescue KrikriJinja::TemplateError
             expr.downcase
           end
         end
@@ -685,7 +699,7 @@ module Krikri
           # exact previous behavior via the rescue below.
           return begin
             render_via_jinja(expr)
-          rescue
+          rescue KrikriJinja::TemplateError
             @lookup.format_value(literal)
           end
         end
@@ -723,7 +737,7 @@ module Krikri
           # only engages if the engine itself fails on the literal.
           return begin
             render_via_jinja(expr)
-          rescue
+          rescue KrikriJinja::TemplateError
             literal
           end
         end
@@ -791,7 +805,12 @@ module Krikri
         # set the flag).
         if @lookup_list_form
           @lookup_list_form = false
-          if result = (BigJson.parse(lookup_rendered) rescue nil)
+          lookup_parsed = begin
+            BigJson.parse(lookup_rendered)
+          rescue JSON::ParseException | ArgumentError
+            nil
+          end
+          if result = lookup_parsed
             return @lookup.format_value_output(result) unless result.raw.is_a?(String)
           end
         end
@@ -903,7 +922,7 @@ module Krikri
           value ? @lookup.format_value(value) : "undefined"
         rescue ex : Krikri::FilterPluginError | Krikri::TestPluginError
           raise ex
-        rescue
+        rescue KrikriJinja::TemplateError
           @lookup.format_value(evaluate_range(expr[6..-2]))
         end
       end
@@ -940,7 +959,7 @@ module Krikri
           value ? @lookup.format_value(value) : "undefined"
         rescue ex : Krikri::FilterPluginError | Krikri::TestPluginError
           raise ex
-        rescue
+        rescue KrikriJinja::TemplateError
           @lookup.format_value(evaluate_dict_call(expr[5..-2]))
         end
       end
@@ -1071,8 +1090,6 @@ module Krikri
             capitalize_bool_text(@comparison.evaluate(expr))
           rescue ex : Krikri::FilterPluginError | Krikri::TestPluginError
             raise ex
-          rescue
-            capitalize_bool_text(@comparison.evaluate(expr))
           end
         end
 
@@ -1113,7 +1130,7 @@ module Krikri
             value ? @lookup.format_value(value) : "undefined"
           rescue ex : Krikri::FilterPluginError | Krikri::TestPluginError
             raise ex
-          rescue
+          rescue KrikriJinja::TemplateError
             evaluate_minus(left_expr, right_expr)
           end
         end
@@ -1166,7 +1183,7 @@ module Krikri
             value ? @lookup.format_value(value) : "undefined"
           rescue ex : Krikri::FilterPluginError | Krikri::TestPluginError
             raise ex
-          rescue
+          rescue KrikriJinja::TemplateError
             evaluate_plus(segments)
           end
         end
@@ -1222,7 +1239,7 @@ module Krikri
             render_via_jinja(expr)
           rescue ex : Krikri::FilterPluginError | Krikri::TestPluginError
             raise ex
-          rescue
+          rescue KrikriJinja::TemplateError
             evaluate_tilde(segments)
           end
         end
@@ -1329,8 +1346,8 @@ module Krikri
           value ? @lookup.format_value(value) : undefined_render(expr)
         rescue e : Krikri::FilterPluginError | Krikri::TestPluginError
           raise e
-        rescue e
-          if e.is_a?(KrikriJinja::TemplateError) && Krikri::PlusMinusOperandError.zero_division_message?(e.raw_message)
+        rescue e : KrikriJinja::TemplateError
+          if Krikri::PlusMinusOperandError.zero_division_message?(e.raw_message)
             raise Krikri::PlusMinusOperandError.new(e.raw_message)
           end
           # A mutual-template cycle's recursion error is not an unknown
@@ -1424,8 +1441,8 @@ module Krikri
         value ? @lookup.format_value(value) : @lookup.nested(expr)
       rescue e : Krikri::FilterPluginError | Krikri::TestPluginError
         raise e
-      rescue e
-        if e.is_a?(KrikriJinja::TemplateError) && Krikri::PlusMinusOperandError.zero_division_message?(e.raw_message)
+      rescue e : KrikriJinja::TemplateError
+        if Krikri::PlusMinusOperandError.zero_division_message?(e.raw_message)
           raise Krikri::PlusMinusOperandError.new(e.raw_message)
         end
         # Same recursion-error carve-out as the bare-reference fallback in
@@ -1501,7 +1518,7 @@ module Krikri
             value ? @lookup.format_value(value) : "undefined"
           rescue ex : Krikri::FilterPluginError | Krikri::TestPluginError
             raise ex
-          rescue
+          rescue KrikriJinja::TemplateError
             @slicer.slice(expr)
           end
         end
@@ -1581,8 +1598,6 @@ module Krikri
             evaluate_dict_literal(expr)
           rescue ex : Krikri::FilterPluginError | Krikri::TestPluginError
             raise ex
-          rescue
-            evaluate_dict_literal(expr)
           end
         end
 
@@ -1925,8 +1940,8 @@ module Krikri
         render_via_jinja(expr)
       rescue e : Krikri::FilterPluginError | Krikri::TestPluginError | Krikri::PlusMinusOperandError
         raise e
-      rescue e
-        if e.is_a?(KrikriJinja::TemplateError) && Krikri::PlusMinusOperandError.zero_division_message?(e.raw_message)
+      rescue e : KrikriJinja::TemplateError
+        if Krikri::PlusMinusOperandError.zero_division_message?(e.raw_message)
           raise Krikri::PlusMinusOperandError.new(e.raw_message)
         end
         # A read of an UNDEFINED variable anywhere inside the expression
@@ -1945,7 +1960,7 @@ module Krikri
         # supplies the wording: it declines for evaluator gaps and for the
         # engine's own rewording of attribute/key misses, which then keep
         # the lenient fallback exactly as before.
-        if e.is_a?(KrikriJinja::TemplateError) && e.kind == KrikriJinja::ErrorKind::Undefined
+        if e.kind == KrikriJinja::ErrorKind::Undefined
           if msg = Krikri.strict_undefined_probe_message(expr, @vars)
             raise UndefinedVariableError.new(msg)
           end
@@ -2235,6 +2250,7 @@ module Krikri
         rescue e : PlusMinusOperandError | Krikri::FilterPluginError | Krikri::TestPluginError
           raise e
         rescue
+          # Any other failure means "cannot validate conservatively"; leave engine-first untouched.
           nil
         end
       end
@@ -2422,7 +2438,7 @@ module Krikri
               end
             rescue ex : Krikri::FilterPluginError | Krikri::TestPluginError
               raise ex
-            rescue
+            rescue KrikriJinja::TemplateError
               # fall through to the hand-rolled path below
             end
           end
@@ -2609,7 +2625,8 @@ module Krikri
         return nil if Krikri.probe_has_side_effecting_call?(raw)
         structured = begin
           Rerender.whole_span_structured(render_vars, raw)
-        rescue
+        rescue e : KrikriJinja::TemplateError
+          Rerender.re_raise_recursion(e)
           nil
         end
         structured if structured && structured.raw.nil?
@@ -2811,8 +2828,26 @@ module Krikri
         false
       end
 
+      # The type real names for a bad range() argument: a scalar read from
+      # a variable is tagged, one written in the template is plain, and a
+      # container is the lazy wrapper in both cases.
+      private def range_operand_type_name(source : String, value : JSON::Any) : String
+        literal = source.strip.matches?(/\A['"\d.+-]/)
+        case value.raw
+        when Hash    then "_AnsibleLazyTemplateDict"
+        when Array   then "_AnsibleLazyTemplateList"
+        when String  then literal ? "str" : "_AnsibleTaggedStr"
+        when Float64 then literal ? "float" : "_AnsibleTaggedFloat"
+        else              Krikri.python_value_type_name(value)
+        end
+      end
+
       private def evaluate_range(args : String) : JSON::Any
-        parts = split_top_level_commas(args).map { |part| resolve_plus_operand(part).as_i }
+        parts = split_top_level_commas(args).map do |part|
+          value = resolve_plus_operand(part)
+          value.as_i? || raise Krikri::UndefinedVariableError.new(
+            "Error rendering template: '#{range_operand_type_name(part, value)}' object cannot be interpreted as an integer")
+        end
         start, stop, step = case parts.size
                             when 1 then {0, parts[0], 1}
                             when 2 then {parts[0], parts[1], 1}
@@ -3211,7 +3246,8 @@ module Krikri
       private def bracket_index_failure(expr : String) : String?
         begin
           Krikri.bracket_index_failure_message(expr, @vars)
-        rescue
+        rescue e
+          Rerender.re_raise_recursion(e)
           nil
         end
       end
@@ -3627,8 +3663,6 @@ module Krikri
         # role reaches the same shape through its own
         # `(x == 'file') | ternary(lookup('file', src), src)` var).
         raise ex
-      rescue
-        evaluate_with_filter_fallback(expr)
       end
 
       # How an expression whose chain result is UNDEFINED renders as text.
@@ -3642,7 +3676,7 @@ module Krikri
         return "undefined" if Krikri.probe_has_side_effecting_call?(expr)
         return "" if NoElseUndefined.marker?(jinja_renderer.evaluate_undefined!(expr))
         "undefined"
-      rescue
+      rescue KrikriJinja::TemplateError | Krikri::FilterPluginError | Krikri::TestPluginError
         "undefined"
       end
 
@@ -3658,7 +3692,7 @@ module Krikri
         head = segments[0]
         head_value = begin
           VariableSubstitutor::JinjaRenderer.new(@vars).evaluate_undefined!(head)
-        rescue
+        rescue e : KrikriJinja::TemplateError | Krikri::FilterPluginError | Krikri::TestPluginError
           nil
         end
         return nil unless NoElseUndefined.marker?(head_value)

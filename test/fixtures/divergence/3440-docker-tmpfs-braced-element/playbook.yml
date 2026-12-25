@@ -1,0 +1,17 @@
+# Issue #3440: a braced tmpfs_options element that does not evaluate
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: a tmpfs mount whose options element is a broken dict literal
+      community.docker.docker_container:
+        name: ddf-tmpfs
+        image: busybox
+        state: present
+        docker_host: unix:///nonexistent-3440.sock
+        mounts:
+          - target: /data
+            source: ""
+            type: tmpfs
+            tmpfs_options:
+              - "{not a dict"

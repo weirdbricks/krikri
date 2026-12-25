@@ -30,6 +30,35 @@ module Krikri
       "#{host.name}\u0000#{@hv_generation}"
     end
 
+    # The one-time "skipping vars_files item" warnings already printed
+    # (ansible's Display dedupes an identical warning message per run).
+    @@vars_files_undefined_warnings = Set(String).new
+
+    # A found vars_files entry the loader cannot read (a directory, EACCES):
+    # the same whole-run refusal, rc 4, as an imported playbook it cannot
+    # read (WholeRunLoadRefusal handles that class, so the run ends there).
+    class VarsFilesUnreadableRefusal < ImportedPlaybookUnreadableError
+    end
+
+    # The failure classes a template raises out of the substitutor and its
+    # engines (an unknown filter or test, a syntax error, a failing lookup,
+    # an undecryptable vault value). Rescues that turn a failed template
+    # into a fallback match these and re-raise everything else, so a
+    # programming error is never mistaken for a template failure.
+    def self.template_failure_class?(ex : Exception) : Bool
+      ex.is_a?(VariableSubstitutor::FilterEngine::UnknownFilterError) ||
+        ex.is_a?(VariableSubstitutor::TemplateSyntaxError) ||
+        ex.is_a?(VariableSubstitutor::TemplateRecursionError) ||
+        ex.is_a?(RenderExpressionError) ||
+        ex.is_a?(FilterPluginError) ||
+        ex.is_a?(TestPluginError) ||
+        ex.is_a?(KrikriJinja::TemplateError) ||
+        ex.is_a?(LookupPluginError) ||
+        ex.is_a?(FirstFoundLookupError) ||
+        ex.is_a?(PipeLookupError) ||
+        ex.is_a?(VarSubstitutor::UndecryptableVaultError)
+    end
+
     # Loads and merges this host's vars_files into one hash (later files
     # win), for the vars-context builders in executor_vars_context.cr.
     # Cached per (host, hostvars generation) - see vars_files_cache_key.
@@ -56,7 +85,29 @@ module Krikri
 
       @vars_files.each do |candidates|
         candidates.each do |raw|
-          rendered = (substitutor.substitute(raw) rescue raw)
+          begin
+            rendered = substitutor.substitute(raw, strict: true)
+          rescue UndefinedVariableError
+            # Ansible drops the WHOLE vars_files item on an undefined name -
+            # its later candidates are never tried - and warns once
+            # (vars/manager.py). Warned on every host's pass, printed once.
+            line = "[WARNING]: skipping vars_files item due to an undefined variable"
+            STDERR.puts line if @@vars_files_undefined_warnings.add?(line)
+            break
+          rescue ex
+            # Any other template failure (an unknown filter, a bad test, a
+            # syntax error) is ansible's whole-run refusal, not a missing file:
+            # rc 1 with the error line, as real prints it.
+            if TaskExecutor.template_failure_class?(ex)
+              message = ex.message || ""
+              message = "Syntax error in template: #{message}" if ex.is_a?(VariableSubstitutor::FilterEngine::UnknownFilterError)
+              STDOUT.flush
+              STDERR.print "[ERROR]: #{message}\n"
+              STDERR.flush
+              Process.exit(1)
+            end
+            raise ex
+          end
           # ansible searches <play dir>/vars/<entry> before
           # <play dir>/<entry> (path_dwim_relative_stack, issue #2796) -
           # same candidate list the parse-time checks use, so the file
@@ -67,7 +118,11 @@ module Krikri
           begin
             text = Vault.maybe_decrypt(File.read(path))
             UnsafeValues.mark_yaml_text(text, path)
-            parsed = YAML.parse(text)
+            parsed = begin
+              YAML.parse(text)
+            rescue ex : YAML::ParseException
+              raise YamlSyntaxError.new(path, text, ex)
+            end
             if hash = parsed.as_h?
               hash.each do |key, value|
                 key_str = key.to_s
@@ -94,11 +149,11 @@ module Krikri
             # whole-run refusal, not a tolerated missing/invalid file
             # (issue #1462).
             raise VarsFilesVaultError.new(path, Vault.decrypt_failure_message(ex), deferred: true)
-          rescue
-            # A vars file that will not parse is skipped rather than
-            # taking the run down - ansible-playbook likewise does
-            # not abort for a vars_files entry it cannot use (verified:
-            # a MISSING file is tolerated silently, rc=0).
+          rescue ex : IO::Error
+            # A found entry that cannot be read (a directory, EACCES) is the
+            # loader's refusal, not a skip: real raises it at the same point
+            # (a MISSING file is still tolerated - it never reaches here).
+            raise VarsFilesUnreadableRefusal.new(path, ex)
           end
           break
         end
@@ -1444,7 +1499,11 @@ module Krikri
     private def parse_list_result(result : String, vars_context : Hash(String, JSON::Any)) : Array(JSON::Any)?
       return nil if result.empty?
       text = result.strip
-      parsed = JSON.parse(text) rescue nil
+      parsed = begin
+        JSON.parse(text)
+      rescue JSON::ParseException
+        nil
+      end
       unless parsed
         # The ExpressionEvaluator stringifies list values as a Python repr
         # (single-quoted strings, "['docker']"), which JSON.parse rejects -
@@ -1734,13 +1793,13 @@ module Krikri
     # returns its result JSON.
     # reboot:'s defaults: Ansible's DEFAULT_REBOOT_TIMEOUT (600s) and
     # ssh's own connect timeout (10s) when `connect_timeout:` is unset.
-    REBOOT_TIMEOUT_DEFAULT        = 600
-    SSH_CONNECT_TIMEOUT_DEFAULT   = 10
+    REBOOT_TIMEOUT_DEFAULT      = 600
+    SSH_CONNECT_TIMEOUT_DEFAULT =  10
     # Exit status of a probe SIGKILLed by the exec timeout (128 + SIGKILL).
-    SSH_KILLED_EXIT_CODE          = 137
+    SSH_KILLED_EXIT_CODE = 137
     # ssh's connection-failure exit status (distinct from a remote
     # command's own non-zero status).
-    SSH_CONNECTION_FAILURE_CODE   = 255
+    SSH_CONNECTION_FAILURE_CODE = 255
 
     private def execute_reboot(params : Hash(String, String), exec_host : Host, vars_context : Hash(String, JSON::Any),
                                check_mode : Bool = @check_mode, task : Task? = nil, substitutor : VarSubstitutor? = nil,
@@ -1862,6 +1921,8 @@ module Krikri
         end
       end
 
+      # nil means "no answer yet": while a host reboots any connection attempt
+      # may fail in any way, and the wait below just tries again.
       run_remote = ->(command : String, timeout : Int32) : NamedTuple(exit_code: Int32, stdout: String, stderr: String)? do
         wrapper = PluginManager.become_shell_wrapper(command, become, become_user, conn.become_baseline_user, become_password, become_flags, become_method)
         if wrapper[:via_stdin]
@@ -2490,6 +2551,8 @@ module Krikri
         finish_single_task(task, host, loop_source_error_result(ex, task), vars_context: vars_context)
         return SkippedLoopedOutcome::Failed
       rescue
+        # Display-only pass: any other failure of the loop source is left to
+        # the executed path, which raises and reports it for real.
         nil
       end
 
@@ -2529,6 +2592,9 @@ module Krikri
           render_loop_items_strict_or_raise(task, loop_items, loop_vars_context, host, tagged_item_paths, emit_when_error: false)
         end
       rescue
+        # Display-only pass (see the loop-source rescue above): a failed item
+        # render falls back to the one-line skip, and the executed path
+        # reports the real error.
         nil
       end
       if rendered_items.nil?
@@ -3238,7 +3304,13 @@ module Krikri
       # plugin ran in check mode with nothing to compare, and the task
       # reported a green ok - a check-mode run that should have
       # hard-failed came out fully green.
-      is_directory = Dir.exists?(src) rescue false
+      # A src the stat itself refuses (EACCES on a parent, a NUL byte)
+      # is not a directory: the size probe below then reports it missing.
+      is_directory = begin
+        Dir.exists?(src)
+      rescue File::Error | ArgumentError
+        false
+      end
       # Ansible's copy action plugin only stages a src: onto a REMOTE
       # target (copy.py's _copy_file/_transfer_file run through the
       # connection plugin). On a local connection the copy module already
@@ -3251,7 +3323,11 @@ module Krikri
       return params if is_directory && local_connection
       return stage_directory_copy_source(params, src, host, vars_context) if is_directory
 
-      size = File.size(src) rescue nil
+      size = begin
+        File.size(src)
+      rescue File::Error | ArgumentError
+        nil
+      end
       return controller_missing_copy_result(src, [] of String) unless size
 
       # Ansible's `copy:` auto-decrypts a vault-armored src on the
@@ -3262,7 +3338,14 @@ module Krikri
       # password) propagates, matching every other maybe_decrypt call
       # site: it aborts via krikri-playbook.cr's top-level rescue with
       # the clear decrypt-failure message.
-      if copy_decrypt_enabled?(params) && vault_encrypted_file?(src)
+      # Ansible's loader reads src for the vault check before anything else,
+      # so an unreadable src fails here with the loader's read error.
+      vaulted = begin
+        copy_decrypt_enabled?(params) && vault_encrypted_file?(src)
+      rescue ex : IO::Error
+        return controller_unreadable_result(src, ex)
+      end
+      if vaulted
         decrypted = Vault.maybe_decrypt(File.read(src))
         # An oversized decrypted file - or a decrypted plaintext that is
         # itself binary (e.g. a vaulted keyring, which JSON-transported
@@ -3310,8 +3393,8 @@ module Krikri
 
       begin
         content = File.read(src)
-      rescue
-        return params
+      rescue ex : IO::Error
+        return controller_unreadable_result(src, ex)
       end
 
       # BINARY (not valid UTF-8) source: never inline it as `content:`.
@@ -3382,10 +3465,59 @@ module Krikri
     # True if *path*'s first line carries the vault armor header - a
     # one-line peek, not a full read, so a large non-vault src never pays
     # for a whole-file read just to make the routing decision.
+    # A read failure (EACCES, a directory) propagates as File::Error - the
+    # caller reports it as ansible's loader error - and an empty file is
+    # simply not vaulted.
     private def vault_encrypted_file?(path : String) : Bool
-      File.open(path) { |file| file.read_line.starts_with?(Vault::HEADER_PREFIX) }
-    rescue
+      File.open(path) { |file| file.gets.try(&.starts_with?(Vault::HEADER_PREFIX)) || false }
+    end
+
+    # The loader's read failure for a controller-side src (copy:, unarchive:,
+    # script:): ansible raises it uncaught from the action plugin, with
+    # Python's wording - "an error occurred while trying to read the file
+    # '<path>': [Errno N] strerror: '<path>'".
+    private def controller_unreadable_detail(path : String, error : IO::Error) : String
+      read_error = "an error occurred while trying to read the file '#{path}': "
+      if errno = error.os_error
+        "#{read_error}[Errno #{errno.value}] #{errno.message || "Unknown error"}: '#{path}'"
+      else
+        "#{read_error}#{error.message || "Unknown error"}: '#{path}'"
+      end
+    end
+
+    # copy: and unarchive: show the read failure as a task-level "Task failed:"
+    # line with the task's Origin (one segment, no "Module failed." middle).
+    private def controller_unreadable_result(path : String, error : IO::Error) : JSON::Any
+      detail = controller_unreadable_detail(path, error)
+      JSON.parse({
+        "changed"               => false,
+        "failed"                => true,
+        "msg"                   => "Task failed: #{detail}",
+        "_ansible_error_detail" => detail,
+        "_ansible_action_level" => true,
+      }.to_json)
+    end
+
+    # True when *path* names a directory. A stat the OS refuses is not one.
+    private def controller_directory?(path : String) : Bool
+      Dir.exists?(path)
+    rescue File::Error | ArgumentError
       false
+    end
+
+    # script: the same shape as a raised action-plugin crash that Python
+    # chained onto an earlier exception (issue #1575): the brief names the
+    # read error, then "Task failed." and the error under "<<< caused by >>>".
+    private def controller_unreadable_script_result(path : String, error : IO::Error) : JSON::Any
+      detail = controller_unreadable_detail(path, error)
+      JSON.parse({
+        "changed"                       => false,
+        "failed"                        => true,
+        "msg"                           => detail,
+        "_ansible_error_detail"         => detail,
+        "_ansible_action_level"         => true,
+        "_ansible_action_crash_context" => true,
+      }.to_json)
     end
 
     # Large-file counterpart to the inline `content` path above: SCPs
@@ -3419,6 +3551,8 @@ module Krikri
           connection: conn
         )
       rescue
+        # A failed transfer of any class leaves src at the controller path,
+        # as it always has; the plugin then reports its own error for it.
         return params
       end
 
@@ -3475,7 +3609,7 @@ module Krikri
 
       local_sha1 = begin
         Digest::SHA1.new.file(src).hexfinal
-      rescue
+      rescue IO::Error
         return nil
       end
 
@@ -3505,6 +3639,10 @@ module Krikri
       resolved["__original_src_basename"] = basename
       resolved
     rescue
+      # Deliberate: the checksum probe is only an optimisation, and any
+      # failure in it (an unreachable host, an unresolvable connection
+      # setting) means "not known to match" - the unconditional upload
+      # below then runs and reports whatever really went wrong.
       nil
     end
 
@@ -3550,6 +3688,8 @@ module Krikri
           connection: conn
         )
       rescue
+        # A failed transfer of any class keeps src at the controller path,
+        # as it always has; the plugin then reports its own error for it.
         return params
       end
 
@@ -3627,9 +3767,11 @@ module Krikri
             home = System::User.find_by?(id: LibC.getuid.to_s).try(&.home_directory) || ENV["HOME"]?
             expanded = "#{home}#{creates[1..]}" if home
           end
+          # Python's os.path.exists answers False for an OSError or a
+          # ValueError (a NUL byte), so a path the stat refuses is "absent".
           exists = begin
             File.exists?(expanded) || Dir.exists?(expanded)
-          rescue
+          rescue File::Error | ArgumentError
             false
           end
           return params if exists
@@ -3665,7 +3807,12 @@ module Krikri
       src = local_src
       original_base = File.basename(src)
       decrypted_staged : String? = nil
-      if copy_decrypt_enabled?(params) && vault_encrypted_file?(src)
+      vaulted = begin
+        copy_decrypt_enabled?(params) && vault_encrypted_file?(src)
+      rescue ex : IO::Error
+        return controller_unreadable_result(src, ex)
+      end
+      if vaulted
         decrypted = Vault.maybe_decrypt(File.read(src))
         staged = File.join(Dir.tempdir, "krikri-unarchive-vault-#{Random::Secure.hex(8)}-#{original_base}")
         File.open(staged, "w", 0o600) { |file| file.write(decrypted.to_slice) }
@@ -3700,10 +3847,12 @@ module Krikri
           connection: conn
         )
       rescue
-        File.delete(decrypted_staged) if decrypted_staged rescue nil
+        # A failed transfer of any class keeps src at the controller path,
+        # as it always has; the plugin then reports its own error for it.
+        remove_decrypted_staging(decrypted_staged)
         return params
       end
-      File.delete(decrypted_staged) if decrypted_staged rescue nil
+      remove_decrypted_staging(decrypted_staged)
 
       resolved = params.dup
       resolved["src"] = remote_tmp
@@ -3711,6 +3860,16 @@ module Krikri
       resolved["__cleanup_after_unarchive"] = "true"
       resolved["__original_src_basename"] = original_base
       resolved
+    end
+
+    # Removes the decrypted plaintext copy unarchive staged. Best-effort:
+    # a copy already gone is the normal end state, so only File::Error (an
+    # IO failure on the delete itself) is tolerated here.
+    private def remove_decrypted_staging(path : String?) : Nil
+      return unless path
+      File.delete(path)
+    rescue File::Error
+      nil
     end
 
     # Ansible's own failure text for a controller-side src: miss
@@ -3787,6 +3946,8 @@ module Krikri
       begin
         upload_via_connection(conn, resolved_local, remote_tmp)
       rescue
+        # A failed transfer of any class keeps the controller path, as it
+        # always has; the module then reports its own error for it.
         return params
       end
 
@@ -3866,8 +4027,26 @@ module Krikri
         }.to_json))
       end
 
+      # A directory is not a script: real's lookup hands back its absolute
+      # path and the action then reports it as not found, with no
+      # Searched-in list.
+      if controller_directory?(resolved_local)
+        return Krikri.mark_raised_action_exception(JSON.parse({
+          "changed" => false,
+          "failed"  => true,
+          "msg"     => NeedleLookup.not_found_message(File.expand_path(resolved_local), [] of String),
+        }.to_json))
+      end
+
       if PluginManager.local_connection?(host, vars_context, context_first: context_first)
-        if staged = stage_script_local_copy(resolved_local, vars_context)
+        # An unreadable source is the controller's read error, not a reason
+        # to run the source in place (which would only fail in the shell).
+        staged = begin
+          stage_script_local_copy(resolved_local, vars_context)
+        rescue ex : IO::Error
+          return controller_unreadable_script_result(resolved_local, ex)
+        end
+        if staged
           resolved = params.dup
           resolved["cmd"] = PluginHelpers::ScriptCommandLine.replace_path(raw_cmd, local_path, staged[:file])
           resolved["__cleanup_after_script"] = "true"
@@ -3951,6 +4130,8 @@ module Krikri
       begin
         upload_via_connection(conn, resolved_local, remote_tmp)
       rescue
+        # A failed transfer of any class keeps the controller path, as it
+        # always has (the shell then reports the missing file).
         return params
       end
 
@@ -3970,7 +4151,11 @@ module Krikri
     # running the controller-side source in place (no transfer failure of
     # our own). The plugin's __script_tmp_dir cleanup removes the whole
     # per-task dir, the same footprint real's action leaves (none).
+    # Raises File::Error when the source cannot be read (the caller reports
+    # it as the controller's read error); any other staging failure is nil.
     private def stage_script_local_copy(resolved_local : String, vars_context : Hash(String, JSON::Any)) : NamedTuple(dir: String, file: String)?
+      File.open(resolved_local, "rb") { }
+
       mkdir_script = PluginHelpers::ScriptRemoteStaging.mkdir_script(
         script_remote_tmp_base(vars_context),
         PluginHelpers::ScriptRemoteStaging.tmp_dir_name
@@ -3980,7 +4165,8 @@ module Krikri
         output = IO::Memory.new
         status = Process.run("/bin/sh", ["-c", mkdir_script], output: output, error: Process::Redirect::Close)
         status.success? ? PluginHelpers::ScriptRemoteStaging.parsed_tmpdir(output.to_s) : nil
-      rescue
+      rescue IO::Error
+        # Process.run's spawn failure (File::Error is an IO::Error too).
         nil
       end
       return nil unless made
@@ -3988,9 +4174,10 @@ module Krikri
       staged_file = "#{made}/#{File.basename(resolved_local)}"
       begin
         File.copy(resolved_local, staged_file)
-      rescue
-        # A copy that never completed: drop the half-staged dir so no
-        # partial footprint is left in ~/.ansible/tmp.
+      rescue IO::Error
+        # A copy that never completed (a directory src reads as an IO error
+        # here): drop the half-staged dir so no partial footprint is left in
+        # ~/.ansible/tmp, and run the source in place as before.
         FileUtils.rm_rf(made)
         return nil
       end
@@ -4037,6 +4224,9 @@ module Krikri
         )
         verdict = PluginHelpers::InterpreterProbe.parse(result[:stdout]) if result[:exit_code] == 0
       rescue
+        # Deliberate: any failure of the probe itself (including a template
+        # failure resolving the connection) reads as PRESENT, so it can never
+        # invent real's interpreter-not-found failure.
         verdict = {false, true}
       end
       @interpreter_probe_cache[key] = verdict
@@ -4182,6 +4372,8 @@ module Krikri
           connection: conn
         )
       rescue
+        # A failed transfer of any class keeps src at the controller path,
+        # as it always has; the module then reports its own error for it.
         return params
       end
 
@@ -4209,7 +4401,7 @@ module Krikri
       ignore_hidden = params["ignore_hidden"]?
       ignore_hidden = "" if ignore_hidden == Krikri::NONE_SENTINEL
       ignore_hidden_truthy = Krikri.python_param_truthy?(ignore_hidden)
-      regexp = params["regexp"]?.try { |raw| Regex.new(raw) rescue nil }
+      regexp = params["regexp"]?.try { |raw| compile_assemble_regexp(raw) }
       fragments = Dir.children(src).sort.count do |name|
         next false if ignore_hidden_truthy && name.starts_with?('.')
         full = File.join(src, name)
@@ -4235,11 +4427,7 @@ module Krikri
       regexp_raw = params["regexp"]?
       regexp = nil
       if regexp_raw && regexp_raw != Krikri::NONE_SENTINEL && !Krikri.non_string_scalar(regexp_raw)
-        begin
-          regexp = Regex.new(Krikri::PythonPattern.scan(regexp_raw).translated)
-        rescue
-          regexp = nil
-        end
+        regexp = compile_assemble_regexp(Krikri::PythonPattern.scan(regexp_raw).translated)
       end
       fragments = Dir.children(src).sort.count do |name|
         next false if ignore_hidden_truthy && name.starts_with?('.')
@@ -4259,6 +4447,14 @@ module Krikri
           return literal_crash_result(err)
         end
       end
+      nil
+    end
+
+    # The fragment filter's regexp, nil when Crystal cannot compile it (Regex.new
+    # raises ArgumentError for one): the count then ignores the regexp.
+    private def compile_assemble_regexp(raw : String) : Regex?
+      Regex.new(raw)
+    rescue ArgumentError
       nil
     end
 
@@ -4284,9 +4480,10 @@ module Krikri
         when '\\', '\'', '"'
           io.write_byte(nxt.ord.to_u8); i += 2
         when 'x'
-          hex = String.new(bytes[i + 2, 2]) rescue ""
-          return nil unless hex.bytesize == 2 && hex.matches?(/\A[0-9a-fA-F]{2}\z/)
-          io.write_byte(hex.to_i(16).to_u8); i += 4
+          high = escape_hex_digit_at(bytes, i + 2)
+          low = escape_hex_digit_at(bytes, i + 3)
+          return nil unless high && low
+          io.write_byte((high * 16 + low).to_u8); i += 4
         when '0', '1', '2', '3', '4', '5', '6', '7'
           j = i + 1
           digits = ""
@@ -4301,6 +4498,17 @@ module Krikri
       io.to_slice
     end
 
+    # The value of the ASCII hex digit at *index*, nil past the end or for
+    # any other byte. Works on bytes, so invalid UTF-8 is just "not a digit".
+    private def escape_hex_digit_at(bytes : Bytes, index : Int32) : Int32?
+      return nil if index >= bytes.size
+      case char = bytes[index].chr
+      when '0'..'9' then char.ord - '0'.ord
+      when 'a'..'f' then char.ord - 'a'.ord + 10
+      when 'A'..'F' then char.ord - 'A'.ord + 10
+      end
+    end
+
     private def assemble_escape_decode_error(text : String) : String?
       assemble_escape_decode_error_bytes(text.to_slice)
     end
@@ -4312,8 +4520,9 @@ module Krikri
           return "Trailing \\ in string" if i + 1 >= bytes.size
           nxt = bytes[i + 1].chr
           if nxt == 'x'
-            hex = String.new(bytes[i + 2, 2]) rescue ""
-            return "invalid \\x escape at position #{i}" unless hex.bytesize == 2 && hex.matches?(/\A[0-9a-fA-F]{2}\z/)
+            high = escape_hex_digit_at(bytes, i + 2)
+            low = escape_hex_digit_at(bytes, i + 3)
+            return "invalid \\x escape at position #{i}" unless high && low
             i += 4
             next
           end
@@ -4702,9 +4911,12 @@ module Krikri
         return JSON::Any.new(members)
       end
       if value.starts_with?(Krikri::NATIVE_TYPED_PREFIX)
-        if decoded = (Krikri.decode_native_wire_json(value[Krikri::NATIVE_TYPED_PREFIX.size..]) rescue nil)
-          return decoded
+        decoded = begin
+          Krikri.decode_native_wire_json(value[Krikri::NATIVE_TYPED_PREFIX.size..])
+        rescue JSON::ParseException
+          nil
         end
+        return decoded if decoded
       end
       # A whole-span `{{ var }}` argument: Ansible native-types it, and a
       # pure indirection resolves to the referenced value's own type with
@@ -4762,7 +4974,11 @@ module Krikri
       end
       stripped = value.lstrip
       return nil unless stripped.starts_with?('{') || stripped.starts_with?('[')
-      parsed = (Krikri::BigJson.parse(stripped) rescue nil)
+      parsed = begin
+        Krikri::BigJson.parse(stripped)
+      rescue JSON::ParseException
+        nil
+      end
       parsed && (parsed.raw.is_a?(Hash) || parsed.raw.is_a?(Array)) ? parsed : nil
     end
 
@@ -5368,7 +5584,12 @@ module Krikri
     # looks like a list - the same JSON-decode ambiguity the add_host
     # plugin's own parse_group_names already accepts).
     private def list_member_attribute_crash(raw : String, attribute : String) : String?
-      if raw.starts_with?('[') && (parsed = (JSON.parse(raw) rescue nil)) && (items = parsed.as_a?)
+      parsed = begin
+        raw.starts_with?('[') ? JSON.parse(raw) : nil
+      rescue JSON::ParseException
+        nil
+      end
+      if parsed && (items = parsed.as_a?)
         items.each do |item|
           unless item.as_s?
             return "'#{Krikri.python_value_type_name(item)}' object has no attribute '#{attribute}'"
@@ -5680,7 +5901,11 @@ module Krikri
       if seconds.nil? && (raw = task.async_raw)
         begin
           seconds = substitute_async_value(VarSubstitutor.new(vars: vars_context).substitute(raw))
-        rescue
+        rescue ex
+          # An unresolvable async value is left to the async dispatch, which
+          # reports it; only a template failure is answered here (no error
+          # yet, so no async refusal).
+          raise ex unless ex.is_a?(UndefinedVariableError) || TaskExecutor.template_failure_class?(ex)
           return nil
         end
       end

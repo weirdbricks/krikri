@@ -1,0 +1,39 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [sequence term with an unbalanced quote] **********************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The lookup plugin 'sequence' failed: failed at splitting arguments, either an unbalanced jinja2 block or quotes: start=1 end=3 format='x
+
+Task failed.
+Origin: <WORK>/playbook.yml:6:7
+
+4     sequence_term: "start=1 end=3 format='x"
+5   tasks:
+6     - name: sequence term with an unbalanced quote
+        ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:7:7
+
+5   tasks:
+6     - name: sequence term with an unbalanced quote
+7       ansible.builtin.debug:
+        ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The lookup plugin 'sequence' failed: failed at splitting arguments, either an unbalanced jinja2 block or quotes: start=1 end=3 format='x
+Origin: <WORK>/playbook.yml:8:14
+
+6     - name: sequence term with an unbalanced quote
+7       ansible.builtin.debug:
+8         msg: "{{ lookup('sequence', sequence_term) }}"
+               ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The lookup plugin 'sequence' failed: failed at splitting arguments, either an unbalanced jinja2 block or quotes: start=1 end=3 format='x"}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=0    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+

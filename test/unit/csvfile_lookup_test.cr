@@ -31,3 +31,27 @@ describe "shared csvfile lookup plugin" do
     File.delete(path)
   end
 end
+
+describe "shared csvfile lookup plugin search keys (issue #3517)" do
+  it "keeps a search key's double space and escaped quote as ansible's parse_kv does" do
+    path = PluginSpecHelper.tmp_path("shared_csvfile_split_keys.csv")
+    File.write(path, "key,value\na  b,one\nit's,two\n")
+    resolve = ->(file : String) { file }
+
+    Csvfile.run(["a  b file=#{path} delimiter=,"], {} of String => String?, &resolve).must_equal(["one"])
+    Csvfile.run(["it\\'s file=#{path} delimiter=,"], {} of String => String?, &resolve).must_equal([] of String)
+    File.delete(path)
+  end
+
+  it "fails on an unbalanced quote in a term with the splitter's own message" do
+    path = PluginSpecHelper.tmp_path("shared_csvfile_unbalanced.csv")
+    File.write(path, "key,value\n")
+    resolve = ->(file : String) { file }
+    ex = assert_raises(Krikri::Lookups::FileParseLookups::Error) do
+      Csvfile.run(["it's file=#{path} delimiter=,"], {} of String => String?, &resolve)
+    end
+    ex.message.to_s.must_equal(
+      "failed at splitting arguments, either an unbalanced jinja2 block or quotes: it's file=#{path} delimiter=,")
+    File.delete(path)
+  end
+end

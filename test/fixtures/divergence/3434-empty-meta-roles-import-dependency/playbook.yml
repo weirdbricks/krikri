@@ -1,0 +1,14 @@
+- hosts: localhost
+  gather_facts: false
+  roles:
+    - e_empty
+    - e_dash
+    - e_comment
+    - e_depparent
+
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: imp
+      import_role:
+        name: e_imp

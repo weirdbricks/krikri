@@ -1,0 +1,47 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [Notify topic b] **********************************************************
+changed: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "AFTER"
+}
+
+RUNNING HANDLER [restart << error 1 - 'undef_a' is undefined >>] ***************
+ok: [localhost] => {
+    "msg": "first ran"
+}
+
+RUNNING HANDLER [restart << error 1 - 'undef_b' is undefined >>] ***************
+ok: [localhost] => {
+    "msg": "second ran"
+}
+
+RUNNING HANDLER [last good] ****************************************************
+ok: [localhost] => {
+    "msg": "last ran"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=5    changed=1    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+
+[WARNING]: Encountered 1 template error.
+error 1 - 'undef_a' is undefined
+Origin: <WORK>/playbook.yml:11:13
+
+ 9     - debug: msg=AFTER
+10   handlers:
+11     - name: "restart {{ undef_a }}"
+               ^ column 13
+
+[WARNING]: Encountered 1 template error.
+error 1 - 'undef_b' is undefined
+Origin: <WORK>/playbook.yml:17:13
+
+15       debug:
+16         msg: first ran
+17     - name: "restart {{ undef_b }}"
+               ^ column 13
+

@@ -1,0 +1,21 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [report the TOML inventory] ***********************************************
+ok: [localhost] => {
+    "msg": "web= plugin=ABSENT color=ABSENT conn=ABSENT"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=1    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+
+[WARNING]: Failed to parse inventory with 'toml' plugin: Invalid group name supplied, expected a string but got <class 'int'> for 42
+
+Failed to parse inventory with 'toml' plugin.
+
+<<< caused by >>>
+
+Invalid group name supplied, expected a string but got <class 'int'> for 42
+Origin: <inventory plugin 'toml' with source '<WORK>/inventory.toml'>
+
+[WARNING]: Unable to parse <WORK>/inventory.toml as an inventory source

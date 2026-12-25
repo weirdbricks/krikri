@@ -152,4 +152,182 @@ describe "lookup('config', ...) typed values" do
     out.must_include("These are the configured role paths: [#{expected_roles}]")
     out.must_include("\"msg\": [\n        \"~/.ansible/tmp\"\n    ]")
   end
+
+  # Issue #3525: an env-set option answered the NAME of its env var (the
+  # hand-rolled `find` returned the matching name, not its value). Real's
+  # config manager reads the env layer for every definition.
+  it "answers an env-set option with the variable's value, not its name" do
+    with_env({"ANSIBLE_FORKS" => "7", "ANSIBLE_EDITOR" => "ed", "EDITOR" => nil}) do
+      Krikri::LookupPlugins.ansible_config_typed_value("DEFAULT_FORKS").as_i64?.must_equal(7_i64)
+      Krikri::LookupPlugins.ansible_config_typed_value("EDITOR").as_s?.must_equal("ed")
+      evaluator = Krikri::VariableSubstitutor::ExpressionEvaluator.new(Hash(String, JSON::Any).new)
+      evaluator.evaluate("lookup('config', 'DEFAULT_FORKS')").must_equal("7")
+    end
+  end
+
+  # The env names of one option are a precedence list (config/manager.py's
+  # _loop_entries keeps the LAST one that is set): EDITOR outranks
+  # ANSIBLE_EDITOR, and an empty value still counts as set.
+  it "lets the last set env name of an option win, even when it is empty" do
+    with_env({"ANSIBLE_EDITOR" => "ed", "EDITOR" => "nano"}) do
+      Krikri::LookupPlugins.ansible_config_typed_value("EDITOR").as_s?.must_equal("nano")
+    end
+    with_env({"ANSIBLE_EDITOR" => "ed", "EDITOR" => ""}) do
+      Krikri::LookupPlugins.ansible_config_typed_value("EDITOR").as_s?.must_equal("")
+    end
+    with_env({"ANSIBLE_EDITOR" => "", "EDITOR" => nil}) do
+      Krikri::LookupPlugins.ansible_config_typed_value("EDITOR").as_s?.must_equal("")
+    end
+  end
+
+  # ensure_type raises for an empty integer or float, and the empty env value
+  # then falls back to the option's default.
+  it "falls back to the default for an empty integer or float env value" do
+    with_env({"ANSIBLE_FORKS" => "", "ANSIBLE_GALAXY_COLLECTION_IMPORT_POLL_INTERVAL" => ""}) do
+      Krikri::LookupPlugins.ansible_config_typed_value("DEFAULT_FORKS").as_i64?.must_equal(5_i64)
+      Krikri::LookupPlugins.ansible_config_typed_value("GALAXY_COLLECTION_IMPORT_POLL_INTERVAL").as_f?.must_equal(2.0)
+    end
+  end
+
+  # int(Decimal(value)): whitespace, a sign, an exponent or a fraction are
+  # fine while the value is a whole number.
+  it "casts integer env values the way python's Decimal does" do
+    {"7.0" => 7_i64, "1e1" => 10_i64, "+7" => 7_i64, " 9 " => 9_i64, "1_000" => 1000_i64}.each do |raw, expected|
+      with_env({"ANSIBLE_GALAXY_SERVER_TIMEOUT" => raw}) do
+        Krikri::LookupPlugins.ansible_config_typed_value("GALAXY_SERVER_TIMEOUT").as_i64?.must_equal(expected)
+      end
+    end
+  end
+
+  # A non-empty env value that does not cast is an error, not the raw string.
+  it "refuses a non-empty env integer that is not a whole number" do
+    ["abc", "7.5"].each do |raw|
+      with_env({"ANSIBLE_GALAXY_SERVER_TIMEOUT" => raw}) do
+        assert_raises_message(Krikri::PythonLookupRunner::LookupError,
+          "The lookup plugin 'config' failed: Config 'GALAXY_SERVER_TIMEOUT' from 'env: ANSIBLE_GALAXY_SERVER_TIMEOUT' has an invalid value: Invalid value provided for 'int': '#{raw}'") do
+          Krikri::LookupPlugins.ansible_config_typed_value("GALAXY_SERVER_TIMEOUT")
+        end
+      end
+    end
+  end
+
+  # ensure_type's boolean is non-strict: any word outside the true list is
+  # False, an empty value included.
+  it "casts boolean env values non-strictly" do
+    {"maybe" => false, "" => false, "Yes" => true, " on " => true}.each do |raw, expected|
+      with_env({"ANSIBLE_DIFF_ALWAYS" => raw}) do
+        Krikri::LookupPlugins.ansible_config_typed_value("DIFF_ALWAYS").as_bool?.must_equal(expected)
+      end
+    end
+  end
+
+  it "splits a list env value on commas and unquotes each item" do
+    with_env({"ANSIBLE_COW_ACCEPTLIST" => %(a, 'b' ,"c d",e)}) do
+      Krikri::LookupPlugins.ansible_config_typed_value("ANSIBLE_COW_ACCEPTLIST").as_a.map(&.as_s)
+        .must_equal(["a", "b", "c d", "e"])
+    end
+    with_env({"ANSIBLE_COW_ACCEPTLIST" => ""}) do
+      Krikri::LookupPlugins.ansible_config_typed_value("ANSIBLE_COW_ACCEPTLIST").as_a.map(&.as_s)
+        .must_equal([""])
+    end
+  end
+
+  # resolve_path: ~ and $VAR expand, a relative path is absolute against the
+  # working directory, and the result is normalized. HOME is pinned so the
+  # expectation does not depend on the machine running the suite.
+  it "resolves path env values the way ansible's resolve_path does" do
+    cwd = Dir.current
+    with_env({"HOME" => "/srv/krikri-home", "KRIKRI_UNSET_3525" => nil}) do
+      {
+        "~/ah/rel"             => "/srv/krikri-home/ah/rel",
+        "$HOME/x"              => "/srv/krikri-home/x",
+        "${HOME}/y"            => "/srv/krikri-home/y",
+        "rel/x"                => File.join(cwd, "rel/x"),
+        "{{CWD}}/z"            => File.join(cwd, "z"),
+        "/tmp/a/../b/"         => "/tmp/b",
+        "$KRIKRI_UNSET_3525/x" => File.join(cwd, "$KRIKRI_UNSET_3525", "x"),
+      }.each do |raw, expected|
+        with_env({"ANSIBLE_HOME" => raw}) do
+          Krikri::LookupPlugins.ansible_config_typed_value("ANSIBLE_HOME").as_s?.must_equal(expected)
+        end
+      end
+    end
+  end
+
+  it "resolves each pathspec entry and keeps an empty entry as the working directory" do
+    cwd = Dir.current
+    with_env({"HOME" => "/srv/krikri-home", "ANSIBLE_ROLES_PATH" => "a::~/rr:/abs/x"}) do
+      Krikri::LookupPlugins.ansible_config_typed_value("DEFAULT_ROLES_PATH").as_a.map(&.as_s)
+        .must_equal([File.join(cwd, "a"), cwd, "/srv/krikri-home/rr", "/abs/x"])
+    end
+    with_env({"ANSIBLE_ROLES_PATH" => ""}) do
+      Krikri::LookupPlugins.ansible_config_typed_value("DEFAULT_ROLES_PATH").as_a.map(&.as_s)
+        .must_equal([cwd])
+    end
+  end
+
+  it "resolves each pathlist entry after stripping it, quotes kept" do
+    cwd = Dir.current
+    with_env({"HOME" => "/srv/krikri-home", "ANSIBLE_INVENTORY" => %(inv1, ~/inv2 ,"q")}) do
+      Krikri::LookupPlugins.ansible_config_typed_value("DEFAULT_HOST_LIST").as_a.map(&.as_s)
+        .must_equal([File.join(cwd, "inv1"), "/srv/krikri-home/inv2", File.join(cwd, %("q"))])
+    end
+  end
+
+  # tempfile.mkdtemp's `ansible-local-<pid><8 random>` directory under the
+  # resolved path; only that shape is checked, the random part never repeats.
+  it "answers a temp-dir option with an ansible-local directory under its path" do
+    with_env({"ANSIBLE_LOCAL_TEMP" => "/srv/krikri-tmp"}) do
+      Krikri::LookupPlugins.ansible_config_typed_value("DEFAULT_LOCAL_TMP").as_s
+        .must_match(%r{\A/srv/krikri-tmp/ansible-local-\d+[a-z0-9_]{8}\z})
+    end
+    with_env({"HOME" => "/srv/krikri-home", "ANSIBLE_LOCAL_TEMP" => nil}) do
+      Krikri::LookupPlugins.ansible_config_typed_value("DEFAULT_LOCAL_TMP").as_s
+        .must_match(%r{\A/srv/krikri-home/\.ansible/tmp/ansible-local-\d+[a-z0-9_]{8}\z})
+    end
+  end
+
+  it "keeps a string env value verbatim, quotes commas and tildes included" do
+    raw = %(it's "q", ~/x, y)
+    with_env({"ANSIBLE_SSH_AGENT_EXECUTABLE" => raw}) do
+      Krikri::LookupPlugins.ansible_config_typed_value("SSH_AGENT_EXECUTABLE").as_s?.must_equal(raw)
+    end
+  end
+
+  # Issue #3524: the baked EDITOR/PAGER defaults came from the generating
+  # shell's own EDITOR=false and PAGER=cat. Real's config/base.yml says vi and
+  # less, and the lookup must give those whenever the environment is unset.
+  it "bakes ansible-core's own EDITOR and PAGER defaults" do
+    Krikri::AnsibleConfigDefinitions::TABLE["EDITOR"]["default"].as_s.must_equal("vi")
+    Krikri::AnsibleConfigDefinitions::TABLE["PAGER"]["default"].as_s.must_equal("less")
+  end
+
+  it "defaults an unset EDITOR and PAGER to ansible's vi and less" do
+    with_env({"EDITOR" => nil, "PAGER" => nil, "ANSIBLE_EDITOR" => nil, "ANSIBLE_PAGER" => nil}) do
+      Krikri::LookupPlugins.ansible_config_typed_value("EDITOR").as_s?.must_equal("vi")
+      Krikri::LookupPlugins.ansible_config_typed_value("PAGER").as_s?.must_equal("less")
+    end
+  end
+end
+
+describe "Krikri.parse_json_or_python_literal (3449 rescue regression)" do
+  it "parses a JSON object" do
+    Krikri.parse_json_or_python_literal(%({"a": 1})).as_h.must_equal({"a" => JSON::Any.new(1_i64)})
+  end
+
+  it "parses a JSON array" do
+    Krikri.parse_json_or_python_literal("[1, 2]").as_a.map(&.as_i64).must_equal([1_i64, 2_i64])
+  end
+
+  it "parses a single-quoted Python dict literal" do
+    Krikri.parse_json_or_python_literal("{'a': 1}").as_h.must_equal({"a" => JSON::Any.new(1_i64)})
+  end
+
+  it "parses Python True as bool true" do
+    Krikri.parse_json_or_python_literal("True").as_bool.must_equal(true)
+  end
+
+  it "leaves plain text as a string" do
+    Krikri.parse_json_or_python_literal("plain text").as_s.must_equal("plain text")
+  end
 end

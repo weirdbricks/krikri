@@ -1,0 +1,99 @@
+---
+# Issue #3511: json_query's jmespath.py failures. A JMESPathTypeError,
+# ArityError or UnknownFunctionError reaches the user as "JMESPathError in
+# json_query filter plugin:" with no "Invalid jmespath expression:" prefix.
+# A value read from playbook/vars data is ansible-tagged, so a values(),
+# length() or contains() type error names it "unknown" (a non-string
+# `in` needle names its _Ansible* class); a literal in the expression is
+# untagged and names its plain type. A non-string `in` needle escapes
+# jmespath.py as a TypeError, which the plugin prints under "Error in
+# jmespath.search". Every task is a failure that ignore_errors keeps going
+# past, so the transcript shows each message. Sort and by-function errors
+# on vars data are not here: real fails some of those on tagged ints, and
+# krikri never fails a query on a tag (see the from-json case).
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    d:
+      s: "hello"
+      n: 12
+      l: [1, 2]
+      one: 1
+      mixed: ["a", 1]
+      people: [{"a": 1}]
+      t: "1_000"
+      sp: " 12 "
+      e: "1e3"
+      em: ""
+      h: "0x10"
+      ti: "true"
+  tasks:
+    - name: values() of a list read from vars
+      debug:
+        msg: "{{ d | community.general.json_query('values(l)') }}"
+      ignore_errors: true
+
+    - name: values() of a list literal in the expression
+      debug:
+        msg: "{{ d | community.general.json_query('values(`[1, 2]`)') }}"
+      ignore_errors: true
+
+    - name: length() of an int read from vars
+      debug:
+        msg: "{{ d | community.general.json_query('length(n)') }}"
+      ignore_errors: true
+
+    - name: length() of an int literal
+      debug:
+        msg: "{{ d | community.general.json_query('length(`12`)') }}"
+      ignore_errors: true
+
+    - name: contains() with an int needle read from vars
+      debug:
+        msg: "{{ d | community.general.json_query('contains(s, one)') }}"
+      ignore_errors: true
+
+    - name: contains() with an int needle literal
+      debug:
+        msg: "{{ d | community.general.json_query('contains(s, `1`)') }}"
+      ignore_errors: true
+
+    - name: wrong argument count
+      debug:
+        msg: "{{ d | community.general.json_query('length(s, s)') }}"
+      ignore_errors: true
+
+    - name: sort_by() with an array key from a literal
+      debug:
+        msg: "{{ d | community.general.json_query('sort_by(`[{\"a\": [1]}]`, &a)') }}"
+      ignore_errors: true
+
+    - name: sort() of a mixed list literal
+      debug:
+        msg: "{{ d | community.general.json_query('sort(`[\"a\", 1]`)') }}"
+      ignore_errors: true
+
+    - name: to_number() of a string with underscores
+      debug:
+        msg: "{{ d | community.general.json_query('to_number(t)') }}"
+
+    - name: to_number() of a padded string
+      debug:
+        msg: "{{ d | community.general.json_query('to_number(sp)') }}"
+
+    - name: to_number() of an exponent string
+      debug:
+        msg: "{{ d | community.general.json_query('to_number(e)') }}"
+
+    - name: to_number() of an empty string
+      debug:
+        msg: "{{ d | community.general.json_query('to_number(em)') }}"
+
+    - name: to_number() of a hex string
+      debug:
+        msg: "{{ d | community.general.json_query('to_number(h)') }}"
+
+    - name: to_number() of the string true
+      debug:
+        msg: "{{ d | community.general.json_query('to_number(ti)') }}"

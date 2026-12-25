@@ -1,0 +1,29 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [existing file reads fine] ************************************************
+ok: [localhost] => (item=hello-from-file) => {
+    "msg": "hello-from-file"
+}
+
+TASK [missing absolute file] ***************************************************
+[ERROR]: The lookup plugin 'file' failed: Unable to access the file '/nonexistent3471.txt': File not found. Use -vvvvv to see paths searched.
+Origin: <unknown>
+
+invoke_lookup()
+
+fatal: [localhost]: FAILED! => {"msg": "The lookup plugin 'file' failed: Unable to access the file '/nonexistent3471.txt': File not found. Use -vvvvv to see paths searched."}
+...ignoring
+
+TASK [malformed list-looking term is one path] *********************************
+[ERROR]: The lookup plugin 'file' failed: Unable to access the file '[not json': File not found. Use -vvvvv to see paths searched.
+Origin: <unknown>
+
+invoke_lookup()
+
+fatal: [localhost]: FAILED! => {"msg": "The lookup plugin 'file' failed: Unable to access the file '[not json': File not found. Use -vvvvv to see paths searched."}
+...ignoring
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=3    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=2   
+

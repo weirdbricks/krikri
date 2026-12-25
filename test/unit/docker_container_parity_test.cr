@@ -178,6 +178,8 @@ end
 private DOCKER_PARITY_ADDRESS = DOCKER_PARITY_SERVER.bind_unused_port
 spawn { DOCKER_PARITY_SERVER.listen }
 
+private DOCKER_PARITY_INFO = %({"OSType":"linux","Architecture":"x86_64","ServerVersion":"24.0.9"})
+
 private DOCKER_PARITY_EXISTING_SERVER = HTTP::Server.new do |context|
   response = context.response
   response.headers["Content-Type"] = "application/json"
@@ -187,6 +189,9 @@ private DOCKER_PARITY_EXISTING_SERVER = HTTP::Server.new do |context|
     response.print(DOCKER_PARITY_VERSION)
   when path == "/containers/json"
     response.print(DOCKER_PARITY_LIST)
+  when path == "/info"
+    # A real daemon always answers /info, and the platform comparison reads it.
+    response.print(DOCKER_PARITY_INFO)
   when path.matches?(%r{\A/networks\z})
     response.print(%([{"Id":"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc","Name":"fb3208-net","Driver":"bridge","Options":{}}]))
   when path.matches?(%r{\A/containers/[^/]+/json\z})

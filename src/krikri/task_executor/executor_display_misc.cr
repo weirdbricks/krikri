@@ -305,6 +305,7 @@ module Krikri
       end
       complete_name_context(top, state, rendered)
     rescue
+      # Bare by design: real never fails a task over its name, and the raise set of the evaluator behind this render is open (#3476).
       task.name
     end
 
@@ -361,17 +362,7 @@ module Krikri
         # (issue #86: `name: install {{ pkg_list }}` prints
         # `TASK [install ['ntp']]`). Same for the other substitute calls
         # below that produce displayed name text.
-        strict_out = nil
-        begin
-          strict_out = substitutor.substitute(span, strict: true, output: true)
-        rescue e : UndefinedVariableError
-          # The strict substitute raises UndefinedVariableError for a
-          # variable whose OWN template value fails too (a runtime
-          # filter failure inside it never reaches this span's strict
-          # render as an undefined); fall through to the raw-value
-          # handling below for its chunk render.
-          raise e
-        end
+        strict_out = substitutor.substitute(span, strict: true, output: true)
         # A clean strict render can still hide a failing nested value:
         # `{{ v }}` with v = "pre {{ 'x' | from_json }} post" substitutes
         # leniently to the raw template. Render the raw value through
@@ -451,6 +442,7 @@ module Krikri
            (rendered_raw = nested_value_marker_render(raw_value, substitutor, vars_context, task, host, name))
           return rendered_raw
         end
+        # Bare by design: any evaluator class can reach here (#3476).
         return (substitutor.substitute(span, output: true) rescue span)
       end
     end
@@ -586,28 +578,31 @@ module Krikri
           else
             ctx.push(display, error_origin || ctx.origin)
           end
+        rescue e : Krikri::VariableSubstitutor::FilterEngine::FilterFailureError | Krikri::LookupPluginError
+          # A filter plugin's or a lookup's own failure is shown as its bare
+          # message, and truncates the run only when the span combines
+          # operands (live-verified vs 2.21.6 on the #3476 probes). A
+          # conditional span's failure may sit in its condition, which the
+          # message alone does not tell apart, so it keeps the prefixed shape.
+          if !e.is_a?(Krikri::VariableSubstitutor::FilterEngine::ExtractMissError) && conditional_condition_segments(span).empty?
+            ctx.push(e.message.to_s, error_origin || ctx.origin)
+            abort = true if name_span_combines_operands?(span)
+          else
+            ctx.push("Error rendering template: #{e.message}", error_origin || ctx.origin)
+            abort = true
+          end
         rescue e : VariableSubstitutor::FilterEngine::UnknownFilterError
           msg = e.message.to_s
           detail = UnknownFilter.name_from_detail(msg) || UnknownFilter.name_from_message(msg)
-          if detail && !e.is_a?(VariableSubstitutor::FilterEngine::FilterFailureError) &&
-             !conditional_condition_failure?(span, msg) &&
-             !msg.starts_with?("Error rendering template:")
+          conditional = conditional_condition_failure?(span, msg)
+          if detail && !conditional && !msg.starts_with?("Error rendering template:")
             ctx.push(TemplateSyntaxErrorText.wrap(UnknownFilter.detail(detail)), error_origin || ctx.origin)
-          elsif e.is_a?(VariableSubstitutor::FilterEngine::FilterFailureError)
-            # A filter that ran and raised: real's marker carries the
-            # plugin-failure detail bare, with no "Error rendering
-            # template:" wrap and no truncation - the marker is
-            # consumed by the output node and rendering continues
-            # outside the span (issue #3526 runtime probe).
-            ctx.push(msg, error_origin || ctx.origin)
-          elsif conditional_condition_failure?(span, msg) && detail
+          elsif detail && conditional
             ctx.push(UnknownFilter.render_wording(detail), error_origin || ctx.origin)
           else
             ctx.push(msg.starts_with?("Error rendering template:") ? msg : "Error rendering template: #{msg}", error_origin || ctx.origin)
           end
-          # A runtime plugin failure does not abort (see above); every
-          # other unknown-name failure truncates the run.
-          abort = true unless e.is_a?(VariableSubstitutor::FilterEngine::FilterFailureError)
+          abort = true
         rescue e : VariableSubstitutor::UnknownTestError
           msg = e.message.to_s
           if msg.starts_with?("Error rendering template:")
@@ -630,6 +625,7 @@ module Krikri
           ctx.push(name_template_runtime_message(e.raw_message, span), error_origin || ctx.origin)
           abort = true
         rescue e
+          # Bare by design: other evaluator classes land here (#3476).
           ctx.push("Error rendering template: #{e.message}", error_origin || ctx.origin)
           abort = true
         end
@@ -731,6 +727,7 @@ module Krikri
     # in the NOT-TAKEN else branch becomes the template's value marker
     # without truncation (`{{ 'A' if false else u }}`), and `u is defined`
     # conditions fail nothing at all.
+    # Message-based until UndefinedVariableError carries the blamed name itself (#3476).
     private def conditional_condition_failure?(span : String, msg : String) : Bool
       blamed = msg.scan(/'([^']*)'/).map(&.[1])
       return false if blamed.empty?
@@ -776,6 +773,7 @@ module Krikri
           next unless err.message == msg
           return dotted_leaf_origin(task, host, parts)
         rescue
+          # Bare by design: any other failure means this leaf does not raise the blamed name (#3476).
           next
         end
       end
@@ -1043,6 +1041,7 @@ module Krikri
       begin
         ConditionalEvaluator.evaluate(cond, vars_context) ? BlockTagVerdict::Taken : BlockTagVerdict::NotTaken
       rescue
+        # Bare by design: any evaluator gap leaves the collapsed marker, never a guessed branch (#3476).
         BlockTagVerdict::Undecidable
       end
     end
@@ -1066,6 +1065,7 @@ module Krikri
       # Python repr, matching Ansible.
       VarSubstitutor.new(vars: vars_context, host_name: host.name).substitute(task.name, output: true)
     rescue
+      # Bare by design: a name never fails its task, and any evaluator class can reach here (#3476).
       task.name
     end
 
@@ -1217,8 +1217,6 @@ module Krikri
       when KrikriJinja::Nodes::WithNode
         node.bindings.each { |(_, value)| collect_compile_time_test_names_expr(value, false, names) }
         node.body.each { |child| collect_compile_time_test_names(child, false, names) }
-      else
-        nil
       end
     end
 
@@ -1244,7 +1242,7 @@ module Krikri
         collect_compile_time_test_names_expr(expr.operand, false, names)
       when KrikriJinja::Nodes::CompareNode
         collect_compile_time_test_names_expr(expr.left, false, names)
-        expr.comparators.each { |c| collect_compile_time_test_names_expr(c, false, names) }
+        expr.comparators.each { |operand| collect_compile_time_test_names_expr(operand, false, names) }
       when KrikriJinja::Nodes::GetattrNode
         collect_compile_time_test_names_expr(expr.obj, false, names)
       when KrikriJinja::Nodes::GetitemNode
@@ -1266,8 +1264,6 @@ module Krikri
         expr.kwargs.each { |(_, value)| collect_compile_time_test_names_expr(value, false, names) }
       when KrikriJinja::Nodes::ConcatNode
         expr.parts.each { |part| collect_compile_time_test_names_expr(part, false, names) }
-      else
-        nil
       end
     end
 
@@ -2056,7 +2052,12 @@ module Krikri
     private def set_stats_boolean(raw : String?, default : Bool) : Bool
       return default if raw.nil? || raw == Krikri::NONE_SENTINEL
       native = if raw.starts_with?(Krikri::NATIVE_TYPED_PREFIX)
-                 (Krikri.decode_native_wire_json(raw[Krikri::NATIVE_TYPED_PREFIX.size..]) rescue nil)
+                 begin
+                   Krikri.decode_native_wire_json(raw[Krikri::NATIVE_TYPED_PREFIX.size..])
+                 rescue JSON::ParseException
+                   # A malformed typed payload reads as not-a-boolean (false below).
+                   nil
+                 end
                else
                  Krikri.non_string_scalar(raw) || JSON::Any.new(raw)
                end

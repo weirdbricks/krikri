@@ -34,6 +34,10 @@ module Krikri
 
     alias Key = {String, String}
     alias SessionFactory = Proc(SsmSettings, SessionHandle)
+    # What the transport probed on a session (gzip/zstd on the target).
+    # Defined here so the registry's capability cache stays typed without
+    # depending on the transport file; SsmTransport aliases this record.
+    record TransferCapabilities, gzip : Bool, zstd : Bool = false
 
     @@mutex = Mutex.new
     @@entries = Hash(Key, SessionHandle).new
@@ -46,6 +50,28 @@ module Krikri
     # reentrant (markers from two commands would interleave), so exec,
     # script, upload and download serialize on it.
     @@operation_locks = Hash(UInt64, Mutex).new
+
+    def self.capabilities_for(key : Key) : TransferCapabilities?
+      @@mutex.synchronize { @@capabilities[key]? }
+    end
+
+    def self.store_capabilities(key : Key, capabilities : TransferCapabilities) : Nil
+      @@mutex.synchronize { @@capabilities[key] = capabilities }
+      nil
+    end
+
+    # Forget one key's cached capabilities without touching its session
+    # (the transport calls this when a session is replaced in place).
+    def self.forget_capabilities(key : Key) : Nil
+      @@mutex.synchronize { @@capabilities.delete(key) }
+      nil
+    end
+
+    # Spec/diagnostic seam: how many capability entries are cached.
+    def self.capabilities_size : Int32
+      @@mutex.synchronize { @@capabilities.size }
+    end
+
     # Sessions with an operation in progress, and sessions whose last
     # operation did not finish cleanly. A dropped channel may only be
     # resumed when the shell was idle: a half-written upload or a command
@@ -53,9 +79,32 @@ module Krikri
     # state, so the next task must get a fresh session instead.
     @@in_flight = Set(UInt64).new
     @@unsafe = Set(UInt64).new
+    # Transfer capabilities probed per session, keyed by the same dispatch
+    # identity as @@entries (not object_id, which the GC can reuse for a
+    # later session once this one is gone, #3514). Entries are dropped
+    # alongside the session on every path that forgets it: drop, reset,
+    # close_connection and close_all. Evicting with the session (rather
+    # than keying on object_id) is what makes a reused id harmless (#3514).
+    @@capabilities = Hash(Key, TransferCapabilities).new
     @@factory : SessionFactory? = nil
     @@default_factory : SessionFactory? = nil
     @@at_exit_installed = false
+
+    # The dispatch identity every per-session cache here is keyed by.
+    def self.key_for(host_name : String, settings : SsmSettings) : Key
+      {host_name, settings.identity_key}
+    end
+
+    # The identity key of the live entry holding *session*, or nil when
+    # the session is no longer registered (already dropped). The transport
+    # uses it to key its capability cache on the registry's identity
+    # rather than on the session object.
+    def self.key_for(session : SessionHandle) : Key?
+      @@mutex.synchronize do
+        entry = @@entries.find { |_key, value| value.same?(session) }
+        entry ? entry[0] : nil
+      end
+    end
 
     # An injected factory wins over the shard-backed default (tests use
     # this); nil restores the default.
@@ -76,7 +125,7 @@ module Krikri
     # registry-wide mutex: StartSession + websocket handshake can take
     # hundreds of milliseconds and must not serialize every other host.
     def self.get_or_open(host_name : String, settings : SsmSettings) : SessionHandle
-      key = {host_name, settings.identity_key}
+      key = key_for(host_name, settings)
       key_mutex = @@mutex.synchronize { @@key_mutexes[key] ||= Mutex.new }
       opened = false
 
@@ -89,6 +138,7 @@ module Krikri
             end
             @@mutex.synchronize do
               @@entries.delete(key)
+              @@capabilities.delete(key)
               @@prepared.delete(existing.object_id)
               @@in_flight.delete(existing.object_id)
               @@unsafe.delete(existing.object_id)
@@ -189,6 +239,7 @@ module Krikri
         keys.each do |key|
           session = @@entries.delete(key)
           next unless session
+          @@capabilities.delete(key)
           @@prepared.delete(session.object_id)
           @@in_flight.delete(session.object_id)
           @@unsafe.delete(session.object_id)
@@ -213,6 +264,7 @@ module Krikri
         keys.each do |key|
           session = @@entries.delete(key)
           next unless session
+          @@capabilities.delete(key)
           @@prepared.delete(session.object_id)
           @@in_flight.delete(session.object_id)
           @@unsafe.delete(session.object_id)
@@ -230,6 +282,7 @@ module Krikri
       @@mutex.synchronize do
         @@entries.each_value { |session| sessions << session }
         @@entries.clear
+        @@capabilities.clear
         @@prepared.clear
         @@in_flight.clear
         @@unsafe.clear

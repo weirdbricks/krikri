@@ -10,7 +10,7 @@ declared types, its env-var names and its resolved default values are baked
 into `src/krikri/ansible_config_definitions_data.cr` here.
 
 The RESOLVED defaults are taken from the installed ansible's own config
-manager (run against a scratch HOME with every ANSIBLE_* variable cleared),
+manager (run in a cleared environment and an empty scratch directory),
 so `{{ ANSIBLE_HOME ~ "/roles:..." }}`, the REJECT_EXTS-derived list
 defaults and every declared type come straight from the release instead of
 being re-implemented. The scratch home is written back as `~` so a replay
@@ -37,6 +37,9 @@ TARGET = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))
 # configured parent); the parent directory is what a replay can honour.
 TEMP_PATH_TYPES = {"temppath", "tmppath", "tmp"}
 
+# The parity target (AGENTS.md); the baked table is that release's.
+PINNED_ANSIBLE_CORE = "2.21.6"
+
 
 def jsonable(value):
     if value is None or isinstance(value, (bool, int, float, str)):
@@ -54,23 +57,35 @@ def main() -> int:
                         help="exit 1 when the tracked data file differs from a fresh render")
     args = parser.parse_args()
 
-    # Pin HOME and clear every ANSIBLE_* variable BEFORE ansible's constants
-    # module is imported: its defaults (ANSIBLE_HOME above all) are computed
-    # at import time from this process's environment.
+    # Run in a cleared environment and an empty directory, BEFORE ansible's
+    # constants module is imported (its defaults are computed at import time).
+    # Config definitions read the environment far beyond ANSIBLE_* names (plain
+    # EDITOR and PAGER, issue #3524; NO_COLOR, HOME, TMPDIR, LANG, TERM, ...),
+    # so clearing all of it beats a growing list of names. The empty ansible.cfg
+    # stops any machine config (./ansible.cfg, ~/.ansible.cfg, /etc) being read.
+    os.environ.clear()
     gen_home = tempfile.mkdtemp(prefix="krikri-configgen-")
     os.environ["HOME"] = gen_home
-    for key in [key for key in os.environ if key.startswith("ANSIBLE_")]:
-        del os.environ[key]
-    os.environ.pop("ANSIBLE_CONFIG", None)
+    os.chdir(gen_home)
+    empty_cfg = os.path.join(gen_home, "ansible.cfg")
+    open(empty_cfg, "w").close()
+    os.environ["ANSIBLE_CONFIG"] = empty_cfg
 
     import ansible  # noqa: E402 - see the environment pin above
     import yaml  # noqa: E402
     from ansible import constants as C  # noqa: E402
 
+    # The interpreter picks its ansible-core at startup from its site
+    # directories (HOME decides the user site-packages), before this code runs.
+    # Refuse any other release rather than bake its defaults under this name.
+    if ansible.__version__ != PINNED_ANSIBLE_CORE:
+        sys.exit(f"ansible-core {ansible.__version__} is imported, not the pinned "
+                 f"{PINNED_ANSIBLE_CORE}; run with the pinned install's python")
+
     ansible_dir = os.path.dirname(os.path.abspath(ansible.__file__))
     base_yml = os.path.join(ansible_dir, "config", "base.yml")
 
-    with open(base_yml) as handle:
+    with open(base_yml, encoding="utf-8") as handle:
         raw_definitions = yaml.safe_load(handle)
 
     def scrub(value):
@@ -138,7 +153,7 @@ end
 
     if args.check:
         try:
-            with open(TARGET) as handle:
+            with open(TARGET, encoding="utf-8") as handle:
                 current = handle.read()
         except FileNotFoundError:
             current = ""
@@ -147,7 +162,7 @@ end
             return 1
         return 0
 
-    with open(TARGET, "w") as handle:
+    with open(TARGET, "w", encoding="utf-8") as handle:
         handle.write(rendered)
     print(f"wrote {TARGET} ({len(defs)} definitions)")
     return 0

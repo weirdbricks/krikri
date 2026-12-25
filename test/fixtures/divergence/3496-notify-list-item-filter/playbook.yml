@@ -1,0 +1,13 @@
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: write the config
+      command: "true"
+      changed_when: true
+      notify: ["restart web", "restart {{ 'web' | nosuchfilter }}"]
+    - debug:
+        msg: AFTER
+  handlers:
+    - name: "restart web"
+      debug:
+        msg: "HANDLER RAN"

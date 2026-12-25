@@ -226,13 +226,13 @@ module Krikri
 
       2.times do |pass|
         @handlers.each_with_index do |handler, handler_index|
-          next if unusable_handlers.try(&.includes?(handler))
+          unusable = unusable_handlers.try(&.includes?(handler)) || false
           @hosts.each do |host|
             run_handler_on_host(handler, handler_index, host, pass,
               execute_callback, results, diff_mode, name_resolver, skip_host,
               ignore_errors_resolver, delegate_resolver, attachments[host.name],
               already_ran[host.name], second_pass[host.name], bannered,
-              debugger, debug_strategy)
+              debugger, debug_strategy, unusable)
           end
         end
 
@@ -267,14 +267,21 @@ module Krikri
                                     second_pass : Set(Int32),
                                     bannered : Set(Int32),
                                     debugger : String? = nil,
-                                    debug_strategy : Bool = false) : Bool
+                                    debug_strategy : Bool = false,
+                                    unusable : Bool = false) : Bool
       return false if skip_host.try(&.call(host.name))
 
-      rendered_name = name_resolver.try(&.call(handler, host)) || handler.name
-
-      return false unless eligible_this_pass?(pass, handler_index, rendered_name,
+      # A handler whose name does not template runs only when a notification
+      # attached it by its listen: topic (attachments_for_notification never
+      # matches it by name). Its banner is the error marker, which the name
+      # resolver renders, so that render waits for eligibility; its
+      # already-ran key is the RAW name, since two failing names can banner
+      # identically while real runs both.
+      ran_key = unusable ? "\u0000#{handler.name}" : (name_resolver.try(&.call(handler, host)) || handler.name)
+      return false unless eligible_this_pass?(pass, handler_index, ran_key,
                             attached, already_ran, second_pass)
-      already_ran.add(rendered_name)
+      already_ran.add(ran_key)
+      rendered_name = unusable ? (name_resolver.try(&.call(handler, host)) || handler.name) : ran_key
 
       # ansible reaches VariableManager.get_vars for a handler only when
       # a flush actually runs it, so its parse-time reserved-name warning
@@ -541,14 +548,17 @@ module Krikri
         end
       end
 
+      # The listen pass takes a handler whose name does not template too
+      # (real searches it by its listen: topics alone), deduped by the
+      # name the handler is known by: its rendered name, or the raw
+      # template when that failed.
       seen_names = Set(String).new
       ordered_indices.each do |index|
         handler = @handlers[index]
-        next if unusable_handlers.try(&.includes?(handler))
         next unless (handler.listen || [] of String).includes?(notification)
-        rendered = rendered_at.call(index)
-        next if !rendered.empty? && seen_names.includes?(rendered)
-        seen_names << rendered
+        key = unusable_handlers.try(&.includes?(handler)) ? handler.name : rendered_at.call(index)
+        next if !key.empty? && seen_names.includes?(key)
+        seen_names << key
         targets << index
       end
 

@@ -1,0 +1,18 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [ansible.builtin.debug] ***************************************************
+[ERROR]: Task failed: argument 'var' is of type dict and we were unable to convert to _check_type_str_no_conversion: '{'a': 1}' is not a string and conversion is not allowed
+Origin: <WORK>/playbook.yml:5:7
+
+3   gather_facts: false
+4   tasks:
+5     - ansible.builtin.debug:
+        ^ column 7
+
+fatal: [localhost]: FAILED! => {"msg": "argument 'var' is of type dict and we were unable to convert to _check_type_str_no_conversion: '{'a': 1}' is not a string and conversion is not allowed"}
+...ignoring
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=1    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=1   
+

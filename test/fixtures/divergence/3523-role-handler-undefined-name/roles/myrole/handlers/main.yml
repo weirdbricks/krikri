@@ -1,0 +1,4 @@
+- name: "restart {{ undef_v }}"
+  listen: restart stack
+  debug:
+    msg: role handler ran

@@ -1,0 +1,10 @@
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: report the YAML inventory
+      ansible.builtin.debug:
+        msg: >-
+          web={{ groups['web'] | default([]) | sort | join(',') }}
+          plugin={{ groups.get('plugin', 'ABSENT') }}
+          color={{ hostvars['w1'].color | default('ABSENT') }}
+          conn={{ hostvars['w1'].ansible_connection | default('ABSENT') }}

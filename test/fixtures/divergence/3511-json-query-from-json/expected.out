@@ -1,0 +1,76 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [sort() of a list from from_json] *****************************************
+ok: [localhost] => {
+    "msg": [
+        1,
+        2
+    ]
+}
+
+TASK [max() of a list from from_json] ******************************************
+ok: [localhost] => {
+    "msg": 2
+}
+
+TASK [sort() of a list of strings from from_json] ******************************
+ok: [localhost] => {
+    "msg": [
+        "a",
+        "b"
+    ]
+}
+
+TASK [sort_by() on a list of dicts from from_json] *****************************
+ok: [localhost] => {
+    "msg": [
+        {
+            "age": 1,
+            "name": "a"
+        },
+        {
+            "age": 2,
+            "name": "b"
+        }
+    ]
+}
+
+TASK [sort_by() on a string key from from_json] ********************************
+ok: [localhost] => {
+    "msg": [
+        {
+            "age": 1,
+            "name": "a"
+        },
+        {
+            "age": 2,
+            "name": "b"
+        }
+    ]
+}
+
+TASK [max_by() on a number key from from_json] *********************************
+ok: [localhost] => {
+    "msg": {
+        "age": 2,
+        "name": "b"
+    }
+}
+
+TASK [min_by() on a string key from from_json] *********************************
+ok: [localhost] => {
+    "msg": {
+        "age": 1,
+        "name": "a"
+    }
+}
+
+TASK [sort_by() on a filtered list from from_json] *****************************
+ok: [localhost] => {
+    "msg": "a"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=8    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+

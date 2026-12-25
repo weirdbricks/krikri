@@ -1,11 +1,15 @@
 require "http/client"
 require "uri"
+require "digest/sha1"
 require "base64"
+require "big"
 require "./ansible_config"
+require "./local_tmp"
 require "./py_random"
 require "./plugin_helpers/crypt_hash"
 require "./plugin_helpers/tls_backend"
 require "./lookups/file_url"
+require "./ansible_splitter"
 require "./lookups/file_parse_lookups"
 require "./python_lookup_runner"
 require "./ansible_config_definitions_data"
@@ -25,10 +29,10 @@ module Krikri
     # DEFAULT_REMOTE_USER, DEFAULT_VAULT_IDENTITY and DEFAULT_LOCAL_TMP with
     # "No config definition exists" (issue #2860).
     #
-    # The env layer is still resolved at run time, as real does: the first
-    # PRESENT env var the definition names wins over the default, cast
-    # through the declared type (an env value is a string, so a pathspec
-    # splits on ':' into home-expanded paths, a boolean casts, ...).
+    # The env layer is still resolved at run time, as real does: the LAST
+    # set env var the definition names wins over the default (even when it
+    # is empty), cast through the declared type (an env value is a string,
+    # so a pathspec splits on ':' into resolved paths, a boolean casts, ...).
     # *plugin_kwargs carries the call's `key=value` keyword arguments
     # (strings already unquoted) - `remote_tmp` is only resolvable as a
     # plugin-scoped option (plugin_type/plugin_name), so a bare
@@ -73,67 +77,149 @@ module Krikri
           "The lookup plugin 'config' failed: No config definition exists for #{config_option_label(name, plugin_kwargs)}."
         )
       end
-      config_definition_value(definition)
+      config_definition_value(name, definition)
     end
 
-    # One baked definition's value: the first present env var it names
-    # overrides the baked default, and either one is cast through the
-    # declared type the way ansible/config/manager.py's ensure_type does.
-    private def self.config_definition_value(definition : JSON::Any) : JSON::Any
+    # One baked definition's value (config/manager.py's _loop_entries and
+    # get_config_value_and_origin): the LAST env var the definition names
+    # that is set wins, even when it is empty - EDITOR outranks ANSIBLE_EDITOR
+    # because it is listed after it. The value is cast through the declared
+    # type. An empty value that does not cast (an empty integer or float)
+    # falls back to the default, as real does; any other uncastable value is
+    # an error, the one real's config manager raises for it.
+    private def self.config_definition_value(name : String, definition : JSON::Any) : JSON::Any
       type = definition["type"]?.try(&.as_s?)
-      if raw = definition["env"].as_a.compact_map(&.as_s?).find { |env_name| ENV[env_name]? }
-        config_env_value(raw, type)
-      else
-        config_default_value(definition["default"]?, type)
+      env_names = definition["env"].as_a.compact_map(&.as_s?)
+      if env_name = env_names.reverse_each.find { |env| ENV[env]? }
+        raw = ENV[env_name]
+        if value = config_env_value(raw, type)
+          return value
+        end
+        unless raw.empty?
+          raise PythonLookupRunner::LookupError.new(
+            "The lookup plugin 'config' failed: Config '#{name}' from 'env: #{env_name}' has an invalid value: " \
+            "Invalid value provided for '#{type.try(&.downcase)}': #{python_str_repr(raw)}"
+          )
+        end
       end
+      config_default_value(definition["default"]?, type)
     end
 
     # A baked default is already cast by real's own config manager; only the
-    # path-typed ones still need this run's HOME (the table stores them with
-    # the generating process's home written back as `~`).
+    # path-typed ones still need this run's HOME and working directory (the
+    # table stores them with the generating process's home written back as
+    # `~`), and real's ensure_type resolves them the same way it resolves an
+    # env value.
     private def self.config_default_value(value : JSON::Any?, type : String?) : JSON::Any
       return JSON::Any.new(nil) unless value
       case type.try(&.downcase)
       when "path", "tmppath", "temppath", "tmp"
-        JSON::Any.new(expand_home(value.as_s? || value.to_s))
+        config_path_value(value.as_s? || value.to_s, type)
       when "pathspec", "pathlist"
-        JSON::Any.new((value.as_a? || [] of JSON::Any).map { |entry| JSON::Any.new(expand_home(entry.as_s? || entry.to_s)) })
+        JSON::Any.new((value.as_a? || [] of JSON::Any).map { |entry| JSON::Any.new(resolve_config_path(entry.as_s? || entry.to_s)) })
       else
         value
       end
     end
 
-    # An env-var layer value (always a string in the environment) cast
-    # through the definition's declared type.
-    private def self.config_env_value(raw : String, type : String?) : JSON::Any
+    # ensure_type(raw, type) for an env value (always a string), or nil when
+    # ensure_type raises ValueError for it.
+    private def self.config_env_value(raw : String, type : String?) : JSON::Any?
       case type.try(&.downcase)
       when "boolean", "bool"
         JSON::Any.new(AnsibleConfig.boolean(raw))
       when "integer", "int"
-        raw.strip.to_i64?.try { |int| JSON::Any.new(int) } || JSON::Any.new(raw)
+        python_int(raw).try { |int| JSON::Any.new(int) }
       when "float"
-        raw.strip.to_f64?.try { |float| JSON::Any.new(float) } || JSON::Any.new(raw)
+        python_float(raw).try { |float| JSON::Any.new(float) }
       when "list"
-        JSON::Any.new(raw.split(',').map { |item| JSON::Any.new(unquote_config_item(item.strip)) })
+        JSON::Any.new(raw.split(',').map { |item| JSON::Any.new(AnsibleSplitter.unquote(item.strip)) })
       when "path", "tmppath", "temppath", "tmp"
-        JSON::Any.new(expand_home(raw))
+        config_path_value(raw, type)
       when "pathspec"
-        JSON::Any.new(raw.split(':').reject(&.empty?).map { |part| JSON::Any.new(expand_home(part.strip)) })
+        JSON::Any.new(raw.split(':').map { |part| JSON::Any.new(resolve_config_path(part)) })
       when "pathlist"
-        JSON::Any.new(raw.split(',').reject(&.empty?).map { |part| JSON::Any.new(expand_home(part.strip)) })
+        JSON::Any.new(raw.split(',').map { |part| JSON::Any.new(resolve_config_path(part.strip)) })
       when "none"
-        JSON::Any.new(nil)
+        raw == "None" ? JSON::Any.new(nil) : nil
+      when "dict", "dictionary"
+        nil
       else
         JSON::Any.new(raw)
       end
     end
 
-    # ensure_type's list/pathlist item unquoting: a quoted item loses the
-    # matching pair ("'a b'" -> "a b").
-    private def self.unquote_config_item(value : String) : String
-      return value if value.size < 2
-      quoted = (value.starts_with?('\'') && value.ends_with?('\'')) || (value.starts_with?('"') && value.ends_with?('"'))
-      quoted ? value[1..-2] : value
+    # The path types' value. A temp-dir type (ensure_type's tmppath) answers
+    # the `ansible-local-<pid><random>` directory tempfile.mkdtemp makes
+    # inside the resolved path. Only that shape is synthesized, as LocalTmp
+    # does for DEFAULT_LOCAL_TMP: the random part never matches across runs,
+    # and krikri creates no controller temp directory.
+    private def self.config_path_value(path : String, type : String?) : JSON::Any
+      resolved = resolve_config_path(path)
+      case type.try(&.downcase)
+      when "tmppath", "temppath", "tmp"
+        resolved = File.join(resolved, "ansible-local-#{Process.pid}#{LocalTmp.suffix}")
+      end
+      JSON::Any.new(resolved)
+    end
+
+    # ansible's resolve_path with no basedir (config/manager.py): {{CWD}} is
+    # the working directory, then unfrackpath(follow=False) expands $VAR and
+    # ${VAR} (an unset name stays as written) and ~, makes a relative path
+    # absolute against the working directory and normalizes it.
+    private def self.resolve_config_path(path : String) : String
+      path = path.gsub("{{CWD}}", Dir.current)
+      path = path.gsub(/\$(\w+|\{[^}]*\})/) do
+        name = $1.starts_with?('{') ? $1[1..-2] : $1
+        ENV[name]? || $~[0]
+      end
+      path = expand_home(path)
+      path = File.join(Dir.current, path) unless path.starts_with?('/')
+      # normpath drops a trailing slash (but not the root's); expand_path keeps it.
+      resolved = File.expand_path(path)
+      resolved.size > 1 ? resolved.rchop('/') : resolved
+    end
+
+    # Number literals as Python's Decimal and float accept them: an underscore
+    # only between digits, an optional fraction and exponent.
+    DECIMAL_TEXT = /\A[+-]?(\d(_?\d)*(\.(\d(_?\d)*)?)?|\.\d(_?\d)*)([eE][+-]?\d(_?\d)*)?\z/
+
+    # int(Decimal(value)) as ensure_type's integer branch casts it: the
+    # surrounding whitespace is ignored and a fraction or exponent is fine
+    # when the value is a whole number ("7.0" and "1e1" are 7 and 10).
+    private def self.python_int(raw : String) : Int64?
+      text = raw.strip
+      return nil unless text.matches?(DECIMAL_TEXT)
+      number = text.delete('_')
+      if int = number.to_i64?
+        return int
+      end
+      whole = begin
+        BigDecimal.new(number)
+      rescue InvalidBigDecimalException
+        return nil
+      end
+      return nil unless whole.round(0) == whole
+      begin
+        whole.to_i64
+      rescue OverflowError
+        nil
+      end
+    end
+
+    # float(value): the same literal forms, whitespace ignored.
+    private def self.python_float(raw : String) : Float64?
+      text = raw.strip
+      return nil unless text.matches?(DECIMAL_TEXT)
+      text.delete('_').to_f64?
+    end
+
+    # Python's repr() of a str, which ensure_type's error message quotes the
+    # value with: single quotes unless the value holds one and no double quote.
+    private def self.python_str_repr(text : String) : String
+      quote = text.includes?('\'') && !text.includes?('"') ? '"' : '\''
+      body = text.gsub("\\", "\\\\").gsub("\n", "\\n").gsub("\r", "\\r").gsub("\t", "\\t")
+      "#{quote}#{body.gsub(quote.to_s, "\\#{quote}")}#{quote}"
     end
 
     # ansible-core's own config label (config/manager.py's _get_config_label):
@@ -210,58 +296,75 @@ module Krikri
       [File.join(role_path, path), Path.new(role_path, "tasks", path).normalize.to_s]
     end
 
-    # Raises a LookupError with real's wording when the fetch fails:
-    # a non-2xx response ("Received HTTP error for <url>: HTTP Error
-    # <code>: <reason>"), a connection failure or an unreadable file:
-    # URL ("Failed lookup url for <url>: <...>"), or a redirect loop.
-    # A nil return is reserved for a caller-supplied negative redirect
-    # budget (the recursion raises before the budget goes negative);
-    # callers treat nil as no value.
-    # split_lines=False matches Ansible's url lookup's own option: the
-    # WHOLE response body comes back as one untouched string (no strip,
-    # no line splitting, newlines preserved) - diodonfrost.puppet_agent
-    # feeds a PGP key through it into apt_key, and comma-joining the
-    # armor lines breaks the key import.
-    def self.fetch_url_lines(url : String, redirects_left : Int32 = 10, split_lines : Bool = true) : Array(String)?
-      return nil if redirects_left < 0
+    # urllib's HTTPRedirectHandler: a redirect following at most this many
+    # hops, and a URL that may be revisited this many times, before the
+    # handler gives up with the "infinite loop" HTTPError.
+    URL_MAX_REDIRECTIONS = 10
+    URL_MAX_REPEATS      =  4
+    URL_REDIRECT_CODES   = [301, 302, 303, 307, 308]
 
+    # ansible.builtin.url's lookup body for one term, shared by both
+    # engines: returns the response's lines (split_lines=true strips each
+    # line and drops blank ones) or the whole body (split_lines=false, one
+    # untouched string - diodonfrost.puppet_agent feeds a PGP key through
+    # it into apt_key, and comma-joining the armor lines breaks the import).
+    # Failures raise with ansible-core's wording, always naming the term
+    # the user wrote, not a redirect target:
+    #   * a connection failure: "Failed lookup url for <term>: <urlopen error ...>"
+    #   * a non-2xx response, or a redirect the budget refuses:
+    #     "Received HTTP error for <term>: HTTP Error <code>: <reason>"
+    def self.fetch_url_lines(url : String, split_lines : Bool = true) : Array(String)
+      body = fetch_url_body(url)
+      split_lines ? body.lines.map(&.strip).reject(&.empty?) : [body]
+    end
+
+    private def self.fetch_url_body(term : String) : String
       # urllib's file: handler decides this, not a scheme prefix strip:
       # file://<word> names a HOST, so only file:///abs (empty host) and
       # file://localhost/abs read anything; a relative file://body.txt
-      # asks urlopen for '' and fails. A failed read raises the plugin's
-      # chained error, which ansible's lookup fails the task on.
-      if Lookups::FileUrl.file_url?(url)
+      # asks urlopen for '' and fails.
+      if Lookups::FileUrl.file_url?(term)
         begin
-          body = Lookups::FileUrl.read(url)
+          return Lookups::FileUrl.read(term)
         rescue ex : Lookups::FileUrl::Error
           raise PythonLookupRunner::LookupError.new(
-            "The lookup plugin 'url' failed: Failed lookup url for #{url}: #{ex.message}")
+            "The lookup plugin 'url' failed: Failed lookup url for #{term}: #{ex.message}")
         end
-        return split_lines ? body.lines.map(&.strip).reject(&.empty?) : [body]
       end
 
-      begin
-        response = TLSBackend.get(url)
-      rescue ex : Socket::Error | IO::Error
-        raise PythonLookupRunner::LookupError.new(
-          "The lookup plugin 'url' failed: Failed lookup url for #{url}: <urlopen error #{urlopen_errno(ex)}>")
-      end
-
-      if response.status.redirection? && (location = response.headers["Location"]?)
-        if redirects_left <= 0
+      visited = Hash(String, Int32).new
+      current = term
+      loop do
+        response = begin
+          TLSBackend.get(current)
+        rescue ex : Socket::Error | IO::Error
           raise PythonLookupRunner::LookupError.new(
-            "The lookup plugin 'url' failed: Failed lookup url for #{url}: <urlopen error too many redirects>")
+            "The lookup plugin 'url' failed: Failed lookup url for #{term}: <urlopen error #{urlopen_errno(ex)}>")
         end
-        resolved = URI.parse(location).absolute? ? location : URI.parse(url).resolve(location).to_s
-        return fetch_url_lines(resolved, redirects_left - 1, split_lines)
-      end
 
-      unless response.success?
-        raise PythonLookupRunner::LookupError.new(
-          "The lookup plugin 'url' failed: Received HTTP error for #{url}: HTTP Error #{response.status_code}: #{response.status.description}")
-      end
+        # GitHub (and most CDNs fronting release assets) answers a plain GET
+        # with a 302 to a signed, one-shot storage URL; Crystal's HTTP::Client
+        # does not follow redirects, so they are followed here.
+        if URL_REDIRECT_CODES.includes?(response.status_code) && (location = response.headers["Location"]?)
+          resolved = URI.parse(location).absolute? ? location : URI.parse(current).resolve(location).to_s
+          repeats = visited.fetch(resolved, 0)
+          if repeats >= URL_MAX_REPEATS || visited.size >= URL_MAX_REDIRECTIONS
+            raise PythonLookupRunner::LookupError.new(
+              "The lookup plugin 'url' failed: Received HTTP error for #{term}: HTTP Error #{response.status_code}: " \
+              "The HTTP server returned a redirect error that would lead to an infinite loop.\n" \
+              "The last 30x error message was:\n#{response.status.description}")
+          end
+          visited[resolved] = repeats + 1
+          current = resolved
+          next
+        end
 
-      split_lines ? response.body.lines.map(&.strip).reject(&.empty?) : [response.body]
+        unless response.success?
+          raise PythonLookupRunner::LookupError.new(
+            "The lookup plugin 'url' failed: Received HTTP error for #{term}: HTTP Error #{response.status_code}: #{response.status.description}")
+        end
+        return response.body
+      end
     end
 
     # urllib wraps connection failures as `<urlopen error [Errno N] ...>`;
@@ -493,63 +596,12 @@ module Krikri
       nil
     end
 
-    # ansible's parse_kv for one term: whitespace splits tokens (a quote
-    # keeps its spaces attached), `key=value` becomes an option with the
-    # value unquoted, and every other token is joined into `_raw_params`.
+    # ansible's parse_kv for one term (ansible.parsing.splitter). A parse
+    # failure is the plugin's own error: "failed at splitting arguments".
     private def self.sequence_kv_options(term : String) : Hash(String, String)
-      options = Hash(String, String).new
-      raw = [] of String
-      sequence_kv_tokens(term).each do |token|
-        if (pos = sequence_equals_pos(token))
-          key = token[0...pos].strip
-          options[key] = sequence_unquote(token[(pos + 1)..].strip)
-        else
-          raw << token.gsub("\\=", "=")
-        end
-      end
-      options["_raw_params"] = raw.join(' ') unless raw.empty?
-      options
-    end
-
-    # split_args' token boundaries: whitespace outside quotes. The quotes
-    # themselves stay in the token; parse_kv unquotes each VALUE.
-    private def self.sequence_kv_tokens(term : String) : Array(String)
-      tokens = [] of String
-      current = ""
-      quote = nil
-      term.each_char do |char|
-        quote = quote.nil? ? char : (quote == char ? nil : quote) if char == '"' || char == '\''
-        if char.whitespace? && quote.nil?
-          unless current.empty?
-            tokens << current
-            current = ""
-          end
-        else
-          current += char
-        end
-      end
-      tokens << current unless current.empty?
-      tokens
-    end
-
-    # parse_kv splits on the first '=' past position 0 that the playbook did
-    # not escape; a token whose only '=' is at position 0 is raw.
-    private def self.sequence_equals_pos(token : String) : Int32?
-      index = 1
-      while index < token.size
-        return index if token[index] == '=' && token[index - 1] != '\\'
-        index += 1
-      end
-      nil
-    end
-
-    # ansible.parsing.quoting.unquote: strip one matching pair of quotes.
-    private def self.sequence_unquote(value : String) : String
-      if value.size > 1 && value[0] == value[-1] && (value[0] == '"' || value[0] == '\'') && value[-2] != '\\'
-        value[1..-2]
-      else
-        value
-      end
+      AnsibleSplitter.parse_kv(term)
+    rescue ex : AnsibleSplitter::ParserError
+      raise SequenceSpecError.new(ex.message.to_s)
     end
 
     # Raised with the real plugin's own wording when no character class is
@@ -755,43 +807,48 @@ module Krikri
 
       resolved_path = resolve_lookup_path(relpath, role_path)
       dev_null = resolved_path == "/dev/null"
+      lockfile, first_process = dev_null ? {"", false} : password_get_lock(resolved_path)
 
-      changed = false
-      plaintext = generated
-      salt : String? = nil
-      stored_ident : String? = nil
-      content = password_read_file(resolved_path)
-      if content.nil? || dev_null
-        changed = true
-      else
-        plaintext, salt, stored_ident = password_parse_content(content)
+      begin
+        changed = false
+        plaintext = generated
+        salt : String? = nil
+        stored_ident : String? = nil
+        content = password_read_file(resolved_path)
+        if content.nil? || dev_null
+          changed = true
+        else
+          plaintext, salt, stored_ident = password_parse_content(content)
+        end
+
+        cipher = encrypt.try { |name| name.empty? ? nil : name }
+        if cipher && (salt.nil? || salt.empty?)
+          changed = true
+          salt = password_random_salt(password_salt_size(cipher))
+        end
+
+        ident = stored_ident
+        if ident.nil? || ident.empty?
+          ident = requested_ident
+        elsif !requested_ident.nil? && !requested_ident.empty? && ident != requested_ident
+          raise PasswordLookupError.new(
+            "The ident parameter provided (#{ident}) does not match the stored one (#{requested_ident})."
+          )
+        end
+
+        if cipher && (ident.nil? || ident.empty?)
+          ident = password_implicit_ident(cipher)
+          changed = true unless ident.nil?
+        end
+
+        if changed && !dev_null
+          password_write_file(resolved_path, password_format_content(plaintext, salt, encrypt, ident))
+        end
+
+        cipher ? password_encrypt(plaintext, cipher, salt, ident) : plaintext
+      ensure
+        password_release_lock(lockfile) if first_process
       end
-
-      cipher = encrypt.try { |name| name.empty? ? nil : name }
-      if cipher && (salt.nil? || salt.empty?)
-        changed = true
-        salt = password_random_salt(password_salt_size(cipher))
-      end
-
-      ident = stored_ident
-      if ident.nil? || ident.empty?
-        ident = requested_ident
-      elsif !requested_ident.nil? && !requested_ident.empty? && ident != requested_ident
-        raise PasswordLookupError.new(
-          "The ident parameter provided (#{ident}) does not match the stored one (#{requested_ident})."
-        )
-      end
-
-      if cipher && (ident.nil? || ident.empty?)
-        ident = password_implicit_ident(cipher)
-        changed = true unless ident.nil?
-      end
-
-      if changed && !dev_null
-        password_write_file(resolved_path, password_format_content(plaintext, salt, encrypt, ident))
-      end
-
-      cipher ? password_encrypt(plaintext, cipher, salt, ident) : plaintext
     end
 
     private def self.password_option(options : Hash(String, JSON::Any), key : String) : JSON::Any?
@@ -806,17 +863,13 @@ module Krikri
       return {raw_arg, Hash(String, String).new} if first_split.size <= 1
 
       relpath = first_split[0]
-      params = Hash(String, String).new
-      raw_params = [] of String
-      password_split_args(first_split[1]).each do |token|
-        if eq = password_param_equal_index(token)
-          params[token[0...eq].strip] = password_unquote(token[(eq + 1)..].strip)
-        else
-          raw_params << token
-        end
+      params = begin
+        AnsibleSplitter.parse_kv(first_split[1])
+      rescue ex : AnsibleSplitter::ParserError
+        raise PasswordLookupError.new(ex.message.to_s)
       end
-      unless raw_params.empty?
-        relpath = "#{relpath} #{raw_params.join(' ')}"
+      if raw = params.delete("_raw_params")
+        relpath = "#{relpath} #{raw}"
         unless raw_arg.starts_with?(relpath)
           raise PasswordLookupError.new(
             "Unrecognized value after key=value parameters given to password lookup"
@@ -831,61 +884,6 @@ module Krikri
         )
       end
       {relpath, params}
-    end
-
-    # ansible.parsing.splitter.split_args: split on whitespace, but keep a
-    # space that occurs inside quotes with its token (the quotes themselves
-    # stay in the token; parse_kv unquotes the value afterwards).
-    private def self.password_split_args(text : String) : Array(String)
-      tokens = [] of String
-      current = String::Builder.new
-      quote : Char? = nil
-      pending = false
-      text.each_char do |char|
-        if quote
-          current << char
-          quote = nil if char == quote
-          pending = true
-        elsif char == '\'' || char == '"'
-          quote = char
-          current << char
-          pending = true
-        elsif char.whitespace?
-          if pending
-            tokens << current.to_s
-            current = String::Builder.new
-            pending = false
-          end
-        else
-          current << char
-          pending = true
-        end
-      end
-      tokens << current.to_s if pending
-      tokens
-    end
-
-    # The first '=' that is not at position 0 and not backslash-escaped.
-    private def self.password_param_equal_index(token : String) : Int32?
-      offset = 0
-      while offset < token.size
-        pos = token.index('=', offset)
-        return nil if pos.nil?
-        return pos if pos > 0 && token[pos - 1] != '\\'
-        offset = pos + 1
-      end
-      nil
-    end
-
-    private def self.password_unquote(value : String) : String
-      return value if value.size < 2
-      first = value[0]
-      last = value[-1]
-      if (first == '"' && last == '"') || (first == '\'' && last == '\'')
-        value[1..-2]
-      else
-        value
-      end
     end
 
     # The plugin's `if chars and isinstance(chars, str)` branch: ",," is a
@@ -905,7 +903,7 @@ module Krikri
       when String
         # A kwargs chars string went through config's list conversion:
         # split on ',' with each item stripped and unquoted.
-        raw.split(',').map { |item| password_unquote(item.strip) }
+        raw.split(',').map { |item| AnsibleSplitter.unquote(item.strip) }
       else
         [raw.to_s]
       end
@@ -974,17 +972,112 @@ module Krikri
       end
     end
 
+    # _get_lock: the lockfile sits beside the password file and is named
+    # for the sha1 of the path. Creating it is what fails for a directory
+    # that cannot be written to or whose parent is a regular file, so the
+    # lookup fails here, before the password file is read. The flag says
+    # whether this lookup created the lockfile and must remove it.
+    private def self.password_get_lock(path : String) : {String, Bool}
+      directory = File.dirname(path)
+      password_makedirs_safe(directory)
+      lockfile = File.join(directory, "#{Digest::SHA1.hexdigest(path)}.ansible_lockfile")
+      first_process = password_create_lockfile(lockfile)
+      counter = 0
+      while !first_process && File.exists?(lockfile)
+        sleep((2 ** counter).seconds)
+        if counter >= 2
+          raise PasswordLookupError.new(
+            "Password lookup cannot get the lock in 7 seconds, abort..." \
+            "This may caused by un-removed lockfile" \
+            "you can manually remove it from controller machine at #{lockfile} and try again"
+          )
+        end
+        counter += 1
+      end
+      {lockfile, first_process}
+    end
+
+    # os.open(lockfile, O_CREAT | O_EXCL): true when this call created it,
+    # false when another process holds it, and the OS error otherwise.
+    private def self.password_create_lockfile(lockfile : String) : Bool
+      fd = LibC.open(lockfile.to_unsafe, LibC::O_CREAT | LibC::O_EXCL | LibC::O_WRONLY, 0o666)
+      if fd >= 0
+        LibC.close(fd)
+        return true
+      end
+      errno = Errno.value
+      return false if errno == Errno::EEXIST
+      raise PasswordLookupError.new(password_os_error_text(lockfile, errno))
+    end
+
+    private def self.password_release_lock(lockfile : String) : Nil
+      File.delete(lockfile) if File.exists?(lockfile)
+    end
+
+    # makedirs_safe(dir, mode=0o700): a missing directory chain is created
+    # one component at a time below its deepest existing ancestor, so the
+    # failing mkdir is reported on the component os.makedirs would fail on.
+    private def self.password_makedirs_safe(directory : String) : Nil
+      return if File.exists?(directory)
+
+      missing = [] of String
+      existing = directory
+      until File.exists?(existing) || existing == File.dirname(existing)
+        missing << File.basename(existing)
+        existing = File.dirname(existing)
+      end
+      missing.reverse_each do |name|
+        child = File.join(existing, name)
+        begin
+          Dir.mkdir(child, 0o700)
+        rescue ex : IO::Error
+          next if Dir.exists?(child)
+          raise PasswordLookupError.new(
+            "Unable to create local directories #{password_bytes_repr(directory)}: " \
+            "#{password_os_failure(child, ex)}"
+          )
+        end
+        existing = child
+      end
+    end
+
     # _write_password_file: owner-only file, 0700 directory, one trailing
-    # newline after the formatted content.
+    # newline after the formatted content. An OS failure is the lookup's
+    # failure, with the OSError text ansible-core raises unhandled.
     private def self.password_write_file(path : String, content : String) : Nil
-      dir = File.dirname(path)
-      Dir.mkdir_p(dir, 0o700) unless Dir.exists?(dir)
-      File.open(path, "w") do |io|
+      password_makedirs_safe(File.dirname(path))
+      io = begin
+        File.open(path, "w")
+      rescue ex : IO::Error
+        raise PasswordLookupError.new(password_os_failure(path, ex))
+      end
+      begin
         io.chmod(0o600)
         io.write((content + "\n").to_slice)
+      rescue ex : IO::Error
+        raise PasswordLookupError.new(password_os_failure(nil, ex))
+      ensure
+        io.close
       end
-    rescue ex
-      raise PasswordLookupError.new(ex.message || "Unable to write password file")
+    end
+
+    # Python's OSError text for a failed call on *path*:
+    # "[Errno N] strerror: b'path'", or without the path part when the
+    # error has none (a failed write surfaces that way).
+    private def self.password_os_failure(path : String?, ex : IO::Error) : String
+      errno = ex.os_error
+      return ex.message.to_s unless errno.is_a?(Errno)
+      return "[Errno #{errno.value}] #{errno.message}" if path.nil?
+      password_os_error_text(path, errno)
+    end
+
+    private def self.password_os_error_text(path : String, errno : Errno) : String
+      "[Errno #{errno.value}] #{errno.message}: #{password_bytes_repr(path)}"
+    end
+
+    # Python's repr() of the bytes form of a path, as OSError prints it.
+    private def self.password_bytes_repr(path : String) : String
+      "b#{Krikri::Lookups::ConfigParser.python_repr(path)}"
     end
 
     private def self.password_salt_size(algorithm : String) : Int32
@@ -1027,7 +1120,7 @@ module Krikri
         when Array
           JSON::Any.new(raw.map { |item| JSON::Any.new(item.raw.as?(String) || item.to_s) })
         when String
-          JSON::Any.new(raw.split(',').map { |item| JSON::Any.new(password_unquote(item.strip)) })
+          JSON::Any.new(raw.split(',').map { |item| JSON::Any.new(AnsibleSplitter.unquote(item.strip)) })
         else
           JSON::Any.new([JSON::Any.new(value.to_s)])
         end

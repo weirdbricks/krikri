@@ -1,0 +1,5 @@
+[ERROR]: YAML parsing failed: While parsing a flow sequence did not find expected ',' or ']'.
+Origin: <WORK>/roles/m_depbad/meta/main.yml:3:1
+
+(source not shown: file truncated)
+

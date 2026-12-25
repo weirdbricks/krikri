@@ -319,7 +319,8 @@ module Krikri
 
       tmp_download_path = create_staged_download(tmpdir, stem, ext)
       unless tmp_download_path
-        Dir.delete(tmpdir) rescue nil
+        # Best-effort cleanup: a failed delete must not mask this failure.
+        best_effort_rmdir(tmpdir)
         return PluginResult.new(changed: false, failed: true,
           msg: Krikri.unarchive_source_failure_message(src, remote_src: false, detail: "unable to create a temporary file"))
       end
@@ -327,8 +328,9 @@ module Krikri
       begin
         PluginHelpers::HTTPDownload.download(src, tmp_download_path, download_options)
       rescue ex
-        File.delete(tmp_download_path) rescue nil
-        Dir.delete(tmpdir) rescue nil
+        # Best-effort cleanup: a failed delete must not mask the download failure.
+        best_effort_delete(tmp_download_path)
+        best_effort_rmdir(tmpdir)
         # fetch_file masks the url through mask_url before quoting it.
         return PluginResult.new(changed: false, failed: true, msg: "Failure downloading #{PluginHelpers::UrlMask.mask(src)}, #{download_failure_detail(ex)}")
       end
@@ -427,32 +429,47 @@ module Krikri
       true?(@params["remote_src"]?)
     end
 
+    # Best-effort removal for cleanup paths only: the caller already
+    # has its result, so a delete that fails (missing, permission,
+    # non-empty dir, invalid UTF-8 path) must not change it.
+    # File::Error covers missing, permission and non-empty-dir
+    # removals; IO::Error is what File.delete on a directory raises
+    # on some platforms; ArgumentError is what path String/shell
+    # work on invalid UTF-8 raises.
+    private def best_effort_delete(path : String) : Nil
+      File.delete(path)
+    rescue File::Error | IO::Error | ArgumentError
+      nil
+    end
+
+    private def best_effort_rmdir(path : String) : Nil
+      Dir.delete(path)
+    rescue File::Error | IO::Error | ArgumentError
+      nil
+    end
+
     private def cleanup_after_unarchive(tmp_download_path : String?, original_src : String, src : String) : Nil
       if tmp_download_path
-        File.delete(tmp_download_path) if File.exists?(tmp_download_path)
+        best_effort_delete(tmp_download_path) if File.exists?(tmp_download_path)
         # resolve_src staged the URL download inside the ansible-tmp
         # module dir it created; drop that dir too once the file is
         # gone (rmdir only succeeds when empty, so best-effort is safe).
         tmpdir = File.dirname(tmp_download_path)
         if File.basename(tmpdir).starts_with?("ansible-tmp-")
-          begin
-            Dir.delete(tmpdir)
-          rescue
-            nil
-          end
+          best_effort_rmdir(tmpdir)
         end
       end
       # __cleanup_after_unarchive - set by TaskExecutor when src:
       # named a controller-side path that was SCP'd here. Best-effort.
       if @params["__cleanup_after_unarchive"]? == "true"
-        File.delete(original_src) rescue nil
+        best_effort_delete(original_src)
       end
       # stage_controller_src's own ansible-tmp staging copy, never the
       # role's controller file itself (original_src == src then).
       unless src == original_src
-        File.delete(src) rescue nil
+        best_effort_delete(src)
         staged_dir = File.dirname(src)
-        Dir.delete(staged_dir) rescue nil if File.basename(staged_dir).starts_with?("ansible-tmp-")
+        best_effort_rmdir(staged_dir) if File.basename(staged_dir).starts_with?("ansible-tmp-")
       end
     end
 
@@ -529,6 +546,23 @@ module Krikri
       TarListProbe.new(exit_code: result[:exit_code], stderr: result[:stderr], members: members)
     end
 
+    # Probe results from detect_handler, keyed by (src, flag, tar
+    # path, extra_opts, excludes, include_files), so the failure path
+    # reuses the same exit code and stderr instead of re-running the
+    # five `tar --list` probes and possibly disagreeing with itself
+    # (#3453).
+    @tar_probe_cache = {} of String => TarListProbe
+
+    private def tar_list_probe_cached(tar : String, flag : String, src : String, dest : String,
+                                      extra_opts : Array(String), excludes : Array(String), include_files : Array(String)) : TarListProbe
+      key = "#{src}\0#{flag}\0#{tar}\0#{extra_opts.join("\0")}\0#{excludes.join("\0")}\0#{include_files.join("\0")}"
+      cached = @tar_probe_cache[key]?
+      return cached if cached
+      probe = tar_list_probe(tar, flag, src, dest, extra_opts, excludes, include_files)
+      @tar_probe_cache[key] = probe
+      probe
+    end
+
     private def detect_handler(src : String, dest : String) : Symbol?
       if zip_class = zip_handler_available(src)
         @zip_handler_class_cache[src] = zip_class
@@ -542,7 +576,7 @@ module Krikri
       include_files = parse_list_param(@params["include"]?)
       {"-z" => "TgzArchive", "" => "TarArchive", "-j" => "TarBzipArchive",
        "-J" => "TarXzArchive", "--use-compress-program=zstd" => "TarZstdArchive"}.each do |flag, class_name|
-        probe = tar_list_probe(tar, flag, src, dest, extra_opts, excludes, include_files)
+        probe = tar_list_probe_cached(tar, flag, src, dest, extra_opts, excludes, include_files)
         next unless probe.exit_code == 0 && !probe.members.empty?
         @tar_handler_class_cache[src] = class_name
         @tar_zipflag_cache[src] = flag.empty? ? nil : flag
@@ -610,7 +644,7 @@ module Krikri
         gnu, detected_reason = gnu_tar_check(tar_path)
         if gnu
           ["-z", "", "-j", "-J", "--use-compress-program=zstd"].each do |flag|
-            probe = tar_list_probe(tar_path, flag, src, dest, extra_opts, excludes, include_files)
+            probe = tar_list_probe_cached(tar_path, flag, src, dest, extra_opts, excludes, include_files)
             if probe.exit_code != 0
               reasons << %(Command "#{tar_path}" could not handle archive: Unable to list files in the archive: #{probe.stderr})
             elsif probe.members.empty?
@@ -645,18 +679,23 @@ module Krikri
         # connection's src is the role's controller-side file.
         File.copy(src, staged) unless @params["__cleanup_after_unarchive"]? == "true" && move_source(src, staged)
         staged
-      rescue
-        # Best effort: a home krikri cannot write to still extracts from
-        # wherever the bytes already are, as it did before.
-        File.delete(staged) rescue nil
+      rescue File::Error | IO::Error | ArgumentError
+        # Best effort: a home krikri cannot write to (permission,
+        # missing parent, read-only fs, invalid UTF-8 path) still
+        # extracts from wherever the bytes already are, as it did
+        # before. Other exceptions are programming errors.
+        best_effort_delete(staged)
         src
       end
     end
 
+    # Rename first (same-filesystem fast path); a cross-device rename
+    # raises File::Error, in which case the caller copies instead.
+    # File::Error also covers a missing src or permission failure.
     private def move_source(from : String, to : String) : Bool
       File.rename(from, to)
       true
-    rescue
+    rescue File::Error | IO::Error | ArgumentError
       false
     end
 
@@ -670,7 +709,14 @@ module Krikri
     private def parse_list_param(raw : String?) : Array(String)
       return [] of String unless raw
       if raw.starts_with?('[')
-        (Array(String).from_json(raw) rescue nil).try { |parsed| return parsed }
+        # Only a malformed JSON array gets the comma-split fallback;
+        # a type mismatch (a JSON array of non-strings) raises
+        # JSON::ParseException too and falls through the same way.
+        begin
+          parsed = Array(String).from_json(raw)
+          return parsed
+        rescue JSON::ParseException | ArgumentError
+        end
         # ONLY valid JSON - never a Python-repr repair: a value that
         # merely looks like a container is a plain STRING in
         # ansible-core (native typing needs the template's whole AST
@@ -1154,7 +1200,7 @@ module Krikri
         return mode.to_i(8) if mode.matches?(/\A0?[0-7]{1,4}\z/)
         begin
           return resolve_symbolic_mode(current, mode)
-        rescue
+        rescue InvalidModeError | ArgumentError
           clause = invalid_symbolic_clause(mode) || mode
           failure = PluginResult.new(changed: false, failed: true, msg: "bad symbolic permission for mode: #{clause}", path: path)
           failure.key_order = ["changed", "failed", "exception", "msg", "path"]
@@ -1468,13 +1514,15 @@ module Krikri
       patterns.any? do |pattern|
         return true if member == pattern
         return true if tree && member.starts_with?("#{pattern}/")
-        escaped = pattern.gsub(/[\\^$.|+(){}]/) { |special| "\\#{special}" }
-          .gsub("*", ".*")
-          .gsub("?", ".")
-          .gsub("[", "\\[").gsub("]", "\\]")
         begin
+          escaped = pattern.gsub(/[\\^$.|+(){}]/) { |special| "\\#{special}" }
+            .gsub("*", ".*")
+            .gsub("?", ".")
+            .gsub("[", "\\[").gsub("]", "\\]")
           Regex.new("^#{escaped}$").matches?(member)
-        rescue
+        rescue ArgumentError
+          # An uncompilable pattern (invalid UTF-8 in a member name or
+          # pattern) matches nothing, as it did under the bare rescue.
           false
         end
       end

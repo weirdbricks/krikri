@@ -1,0 +1,14 @@
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: Notify by topic
+      command: echo hi
+      changed_when: true
+      notify: restart stack
+    - debug: msg=AFTER
+  handlers:
+    - name: "restart {{ undef_v }}"
+      listen: restart stack
+      debug:
+        msg: handler ran

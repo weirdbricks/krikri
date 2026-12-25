@@ -1,0 +1,11 @@
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  roles:
+    - myrole
+  tasks:
+    - name: Notify by topic
+      command: echo hi
+      changed_when: true
+      notify: restart stack
+    - debug: msg=AFTER

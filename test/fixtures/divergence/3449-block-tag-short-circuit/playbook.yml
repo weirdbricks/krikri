@@ -1,0 +1,31 @@
+# Issue #3449: the strict block-tag scan flagged names in operands
+# Jinja's and/or short-circuiting never evaluates. Real ansible-core
+# 2.21.6 renders each of these; krikri failed the task with
+# "'missing_var' is undefined".
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    defined_var: true
+    falsy_var: false
+    and_falsy: "{% if falsy_var and missing_var %}yes{% else %}no{% endif %}"
+    or_truthy: "{% if defined_var or missing_var %}yes{% else %}no{% endif %}"
+    guard_and: "{% if missing_var is defined and alsomissing %}yes{% else %}no{% endif %}"
+    not_or: "{% if not falsy_var or missing_var %}yes{% else %}no{% endif %}"
+    paren_or: "{% if (defined_var or missing_var) %}yes{% else %}no{% endif %}"
+  tasks:
+    - name: and falsy short-circuits
+      ansible.builtin.debug:
+        msg: "{{ and_falsy }}"
+    - name: or truthy short-circuits
+      ansible.builtin.debug:
+        msg: "{{ or_truthy }}"
+    - name: defined-guard and short-circuits
+      ansible.builtin.debug:
+        msg: "{{ guard_and }}"
+    - name: not-or short-circuits
+      ansible.builtin.debug:
+        msg: "{{ not_or }}"
+    - name: parenthesized or short-circuits
+      ansible.builtin.debug:
+        msg: "{{ paren_or }}"

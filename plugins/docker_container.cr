@@ -11,6 +11,7 @@ require "../src/krikri/plugin_helpers/docker_client"
 require "../src/krikri/plugin_helpers/docker_health_wait"
 require "../src/krikri/plugin_helpers/docker_resources"
 require "../src/krikri/plugin_helpers/docker_sdk_error"
+require "../src/krikri/py_json"
 
 module Krikri
   # Docker container plugin - creates/starts/stops/removes a container.
@@ -49,6 +50,10 @@ module Krikri
     KEY_ORDER = %w[changed actions status diff container warnings failed]
 
     API_ERROR_PREFIX = "An unexpected Docker error occurred: "
+
+    # run()'s rescue text for a transport failure (or a body requests could not
+    # decode) on a daemon call, real's RequestException handler.
+    REQUESTS_ERROR_PREFIX = "An unexpected requests error occurred when trying to talk to the Docker daemon: "
 
     class ContainerOperationFailure < Exception
     end
@@ -91,7 +96,6 @@ module Krikri
     end
 
     @run : RunState = RunState.new
-    @pending_api : KrikriDocker::API? = nil
     @expected_cache : Hash(String, JSON::Any?) = Hash(String, JSON::Any?).new
     @container_image_json : JSON::Any? = nil
     @container_image_loaded : Bool = false
@@ -134,17 +138,24 @@ module Krikri
       client, _ = PluginHelpers::DockerClient.build(@params)
       PluginHelpers::DockerClient.connect(client, @params)
       api = KrikriDocker::API.new(client)
+      # Real's platform normalization reads the daemon's OS and architecture
+      # from /info, and the expected values are built before any comparison.
+      @current_api = api
 
       if err = validate_minimal_versions(client)
         return err
       end
 
       begin
-        # Preprocess (raises Opts::Fail with real's fail_json wording).
-        expected_values(api)
+        # Real checks comparisons and default_host_ip when the module is built,
+        # whatever the state (raises Opts::Fail with real's fail_json wording).
+        validate_container_options
         if state == "absent"
+          # Real's absent() never collects the parameters, so it resolves no
+          # container:<name> and warns about none.
           run_absent(api, name, check_mode)
         else
+          expected_values(api)
           run_present(api, name, state, check_mode)
         end
       rescue ex : Opts::Crash
@@ -246,16 +257,30 @@ module Krikri
       end
     end
 
+    # The JSON value of an option string, or nil when it is not JSON. Only the
+    # parser's own failure is absorbed: any other error is a bug and must not
+    # be read as "option absent".
+    private def json_or_nil(raw : String) : JSON::Any?
+      JSON.parse(raw)
+    rescue JSON::ParseException
+      nil
+    end
+
+    # check_type_dict's braced branch: JSON first, then literal_eval for the
+    # Python dict reprs a playbook writes. literal_eval is approximated by
+    # swapping quotes, the same approximation argspec's convert_dict makes.
+    private def braced_dict(text : String) : Hash(String, JSON::Any)?
+      json_or_nil(text).try(&.as_h?) || json_or_nil(text.gsub('\'', '"')).try(&.as_h?)
+    end
+
     private def parse_json_hash(raw : String?) : Hash(String, JSON::Any)?
       return nil unless raw
-      parsed = JSON.parse(raw) rescue nil
-      parsed.try(&.as_h?)
+      json_or_nil(raw).try(&.as_h?)
     end
 
     private def parse_json_array(raw : String?) : Array(JSON::Any)?
       return nil unless raw
-      parsed = JSON.parse(raw) rescue nil
-      parsed.try(&.as_a?)
+      json_or_nil(raw).try(&.as_a?)
     end
 
     # Mirrors AnsibleModule's recursive sub-spec type conversion/choices
@@ -463,8 +488,9 @@ module Krikri
                       converted << JSON::Any.new(eh)
                     elsif element.raw.is_a?(String)
                       text = element.as_s
-                      parsed = if text.strip.starts_with?("{")
-                                 (JSON.parse(text) rescue nil).try(&.as_h?)
+                      braced = text.starts_with?("{")
+                      parsed = if braced
+                                 braced_dict(text)
                                elsif text.includes?("=")
                                  res = {} of String => JSON::Any
                                  text.split(',').each do |pair_text|
@@ -474,7 +500,10 @@ module Krikri
                                  res.empty? ? nil : res
                                end
                       unless parsed
-                        return failure_result("Elements value for option 'tmpfs_options' found in 'mounts' is of type str and we were unable to convert to dict: dictionary requested, could not parse JSON or key=value")
+                        # check_type_dict's own wording: a braced string that
+                        # does not evaluate is not "could not parse key=value".
+                        detail = braced ? "unable to evaluate string as dictionary" : "dictionary requested, could not parse JSON or key=value"
+                        return failure_result("Elements value for option 'tmpfs_options' found in 'mounts' is of type str and we were unable to convert to dict: #{detail}")
                       end
                       converted << JSON::Any.new(parsed)
                     else
@@ -517,10 +546,12 @@ module Krikri
       version_compare(a, b) < 0
     end
 
-    # Fallback matches real's minimum-version gate default when the
-    # daemon does not report a version.
-    private def daemon_api_version(client : KrikriDocker::Client) : String?
-      client.api_version rescue "1.41"
+    # connect() has already fetched (or pinned) the version before any caller
+    # gets here, so this only reads the cached value. A probe failure is
+    # reported by connect, as real's AnsibleDockerClient does, and must not be
+    # replaced by a guessed API version here.
+    private def daemon_api_version(client : KrikriDocker::Client) : String
+      client.api_version
     end
 
     private def minimal_version_failure(version : String, required : String, option : String) : PluginResult
@@ -529,7 +560,7 @@ module Krikri
 
     private def validate_minimal_versions(client : KrikriDocker::Client) : PluginResult? # ameba:disable Metrics/CyclomaticComplexity
       version = daemon_api_version(client)
-      return nil if version.nil? || version.empty?
+      return nil if version.empty?
       if has?("cgroupns_mode") && version_lt?(version, "1.41")
         return minimal_version_failure(version, "1.41", "cgroupns_mode")
       end
@@ -663,7 +694,11 @@ module Krikri
       field = "volumes" if field == "volume_binds"
       raw = @params["comparisons"]?
       return default unless raw
-      parsed = JSON.parse(raw) rescue return default
+      # argspec's dict conversion has already run on this option, so a value
+      # that is not JSON only reaches here through a caller bug; the default
+      # keeps the lookup total.
+      parsed = json_or_nil(raw)
+      return default unless parsed
       h = parsed.as_h?
       return default unless h
       canonical = Opts::ALIASES[field]? || field
@@ -684,7 +719,8 @@ module Krikri
     private def validate_comparisons : Nil # ameba:disable Metrics/CyclomaticComplexity
       raw = @params["comparisons"]?
       return unless raw
-      parsed = JSON.parse(raw) rescue return
+      parsed = json_or_nil(raw)
+      return unless parsed
       h = parsed.as_h?
       return unless h
       aliases = Hash(String, String).new
@@ -750,41 +786,67 @@ module Krikri
       true?(@params["networks_cli_compatible"]?)
     end
 
-    private def network_mode_expected : String?
+    private def network_mode_expected(api : KrikriDocker::API) : String?
       if (v = str_param("network_mode"))
-        return preprocess_container_name(v)
+        return preprocess_container_name(api, v)
       end
       if networks_cli_compatible?
         nets = requested_networks
-        return nets.first.name unless nets.empty?
+        # Real takes network_mode from the first network and then runs the
+        # same container-name preprocessing on it.
+        return preprocess_container_name(api, nets.first.name) unless nets.empty?
       end
       nil
     end
 
-    # container:<name> resolution happens at collect time in real (a
-    # warning, verbatim value kept, when the target does not exist).
-    private def preprocess_container_name(value : String) : String
+    # Real's _preprocess_container_names, which runs once for each option that
+    # names a target (ipc_mode, network_mode, pid_mode) while the parameters are
+    # collected. A miss keeps the value verbatim and warns. Real does not
+    # memoize the lookup, so this does not either; only the warning is written
+    # once per message, as real's module warn() and Display both drop an
+    # identical message.
+    private def preprocess_container_name(api : KrikriDocker::API, value : String) : String
       return value unless value.starts_with?("container:")
       target = value["container:".size..]
-      @pending_api ||= nil
-      api = @pending_api
-      return value unless api
-      begin
-        json = api.containers.inspect_json(target)
-        id = json["Id"]?.try(&.as_s?)
-        return id ? "container:#{id}" : value
-      rescue KrikriDocker::Errors::DockerAPIError
-        @run.warnings_list << %(Cannot find a container with name or ID "#{target}")
+      if id = container_id_for(api, target)
+        "container:#{id}"
+      else
+        warn_once(%(Cannot find a container with name or ID "#{target}"))
         value
       end
     end
 
-    private def expected_values(api : KrikriDocker::API) : Hash(String, JSON::Any)
-      @pending_api = api
+    # Real's get_container: the first listed container whose names include
+    # "/<target>" or whose ID starts with the target, inspected by its ID. A
+    # 404 on that inspect is a miss; any other failure is the module's failure.
+    private def container_id_for(api : KrikriDocker::API, target : String) : String?
+      search_name = target.starts_with?("/") ? target : "/#{target}"
+      listed = api.containers.list(all: true).find do |summary|
+        summary.names.includes?(search_name) || summary.id.starts_with?(target)
+      end
+      return nil unless listed
+      inspected_id(api, listed.id)
+    end
+
+    private def inspected_id(api : KrikriDocker::API, id : String) : String?
+      api.containers.inspect_json(id)["Id"]?.try(&.as_s?)
+    rescue ex : KrikriDocker::Errors::DockerAPIError
+      raise ex unless ex.status_code == 404
+      nil
+    end
+
+    private def warn_once(message : String) : Nil
+      @run.warnings_list << message unless @run.warnings_list.includes?(message)
+    end
+
+    private def validate_container_options : Nil
       validate_comparisons
       if has?("default_host_ip")
         @default_host_ip = validate_default_host_ip(str_param("default_host_ip") || "")
       end
+    end
+
+    private def expected_values(api : KrikriDocker::API) : Hash(String, JSON::Any)
       @expected_cache = Hash(String, JSON::Any?).new
       result = {} of String => JSON::Any
       spec_fields.each do |field|
@@ -859,12 +921,12 @@ module Krikri
         v ? JSON::Any.new(v) : nil
       when "ipc_mode", "pid_mode"
         v = str_param(field)
-        v ? JSON::Any.new(preprocess_container_name(v)) : nil
+        v ? JSON::Any.new(preprocess_container_name(api, v)) : nil
       when "mac_address"
         v = str_param(field)
         v ? JSON::Any.new(v.tr("-", ":")) : nil
       when "network_mode"
-        v = network_mode_expected
+        v = network_mode_expected(api)
         v ? JSON::Any.new(v) : nil
       when "networks"
         return nil unless has?("networks")
@@ -1459,7 +1521,9 @@ module Krikri
             range = port_part.split('-')
             begin
               (range[0].to_i..range[1].to_i).each { |port_entry| exposed_list << JSON::Any.new("#{port_entry}/#{proto}") }
-            rescue
+            rescue ArgumentError | IndexError
+              # A key that is not a numeric range (the daemon never sends one)
+              # is kept as written.
               exposed_list << JSON::Any.new(normalized)
             end
           else
@@ -1601,12 +1665,28 @@ module Krikri
       return @daemon_info if @daemon_info
       api = @current_api
       return nil unless api
-      begin
-        resp = api.client.request("GET", "/info")
-        @daemon_info = resp.success? ? JSON.parse(resp.body) : nil
-      rescue
-        nil
-      end
+      # Real's info() fails the module on an error status or an undecodable
+      # body; a failed /info is never a "no info" answer to fall back on.
+      @daemon_info = daemon_json(daemon_request(api, "GET", "/info").body)
+    end
+
+    # One daemon call the way real's module sees it: a non-2xx answer is the
+    # SDK's APIError (run() renders it), and a transport failure is requests'
+    # ConnectionError, which run() reports with REQUESTS_ERROR_PREFIX.
+    private def daemon_request(api : KrikriDocker::API, method : String, url : String) : KrikriDocker::Response
+      resp = raw_request(api, method, url)
+      raise KrikriDocker::Errors::DockerAPIError.new(resp) unless resp.success?
+      resp
+    rescue ex : IO::Error
+      raise ModuleFailure.new("#{REQUESTS_ERROR_PREFIX}#{ex.message}")
+    end
+
+    # Real decodes with requests' response.json(), whose JSONDecodeError is a
+    # RequestException; the text is CPython's json.loads wording.
+    private def daemon_json(body : String) : JSON::Any
+      JSON.parse(body)
+    rescue JSON::ParseException
+      raise ModuleFailure.new("#{REQUESTS_ERROR_PREFIX}#{Krikri::PyJson.error_message(body)}")
     end
 
     private def platform_matches?(expected : String, actual : String) : Bool
@@ -1908,16 +1988,14 @@ module Krikri
       return "" unless insp
       log_type = insp["HostConfig"]?.try { |host_entry| host_entry["LogConfig"]?.try { |log_entry| log_entry["Type"]? } }.try(&.as_s?)
       return "Result logged using `#{log_type}` driver" unless log_type.in?("json-file", "journald", "local")
-      begin
-        resp = raw_request(api, "GET", "/containers/#{esc(container_id)}/logs?stderr=1&stdout=1&timestamps=0&follow=0&tail=all")
-        body = resp.body
-        if (insp["Config"]?.try { |config_entry| config_entry["Tty"]?.try(&.as_bool?) } == true)
-          body
-        else
-          demux_logs(body)
-        end
-      rescue
-        ""
+      # A failed logs call fails the module, as real's get_container_output
+      # does; it is not an empty output.
+      resp = daemon_request(api, "GET", "/containers/#{esc(container_id)}/logs?stderr=1&stdout=1&timestamps=0&follow=0&tail=all")
+      body = resp.body
+      if (insp["Config"]?.try { |config_entry| config_entry["Tty"]?.try(&.as_bool?) } == true)
+        body
+      else
+        demux_logs(body)
       end
     end
 

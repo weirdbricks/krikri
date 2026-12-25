@@ -35,6 +35,16 @@ module Krikri
     # sniffing the EOF token's empty text out of the message (UF-004).
     class IncompleteExpressionError < Error; end
 
+    # A jmespath.py JMESPathError that is not a ParseError (a type, arity or
+    # unknown-function failure): its message carries no "Invalid jmespath
+    # expression:" prefix, so the wrapper prints it bare.
+    class PlainError < Error; end
+
+    # A Python exception jmespath.py lets escape as a TypeError (`search in
+    # subject` on a non-string needle). community.general's plugin prints
+    # it under its own "Error in jmespath.search" heading.
+    class PythonError < Error; end
+
     # A json_query filter failure whose message is already worded the way
     # community.general's plugin wrapper prints it (JMESPathError in
     # json_query filter plugin: ...). Callers wrap this with the
@@ -44,17 +54,29 @@ module Krikri
     NULL = JSON::Any.new(nil)
 
     # Applies a JMESPath expression to *data*, returning the result.
-    def self.evaluate(expression : String, data : JSON::Any) : JSON::Any
+    # *root_tagged* says whether *data* is ansible-tagged input. It only
+    # changes the wording of some type errors (see Evaluator#tagged_chain?),
+    # never whether a query fails.
+    def self.evaluate(expression : String, data : JSON::Any, root_tagged : Bool = false) : JSON::Any
       tokens = Tokenizer.new(expression).tokenize
       parser = Parser.new(tokens, expression)
       ast = parser.parse_expression
       parser.expect_end
-      Evaluator.new.eval(ast, data)
+      Evaluator.new(root_tagged).eval(ast, data)
     end
 
     # Applies a JMESPath expression to *data* with the `json_query`
     # filter's task-failure semantics: any engine error (parse or
-    # evaluation) is re-raised wrapped in the filter-style message. This
+    # evaluation) is re-raised wrapped in the filter-style message.
+    #
+    # Tag rule: krikri cannot tell at this call whether *data* came from
+    # ansible vars (tagged) or from from_json, a Jinja literal or a
+    # filter (untagged), so tags never decide whether a query fails. A
+    # query that succeeds on plain data always succeeds here. The tag only
+    # picks the wording of values()/keys()/length()/contains() type errors
+    # and of contains()'s non-string needle, which plain data fails too.
+    # Wording for the tagged input is the default because vars are the
+    # common source; a literal in the expression is still plain. This
     # is the single shared wrapper both dispatch paths go through - the
     # hand-rolled FilterEngine calls it directly on its own JSON::Any
     # values (zero conversion), and the native `Crinja.filter(:json_query)`
@@ -65,9 +87,13 @@ module Krikri
       if expression.empty?
         raise QueryError.new("JMESPathError in json_query filter plugin:\nInvalid JMESPath expression: cannot be empty.")
       end
-      evaluate(expression, data)
+      evaluate(expression, data, root_tagged: true)
     rescue IncompleteExpressionError
       raise QueryError.new("JMESPathError in json_query filter plugin:\n#{incomplete_expression_detail(expression)}")
+    rescue ex : PlainError
+      raise QueryError.new("JMESPathError in json_query filter plugin:\n#{ex.message}")
+    rescue ex : PythonError
+      raise QueryError.new("Error in jmespath.search in json_query filter plugin:\n#{ex.message}")
     rescue ex : Error
       raise QueryError.new("JMESPathError in json_query filter plugin:\n#{ansible_error_detail(ex.message || "")}")
     end
@@ -689,6 +715,64 @@ module Krikri
         def initialize(@value : JSON::Any, @projection : Bool); end
       end
 
+      # Arity per function, as jmespath.py's signature table declares it:
+      # {count, variadic}. A variadic function's count is its minimum.
+      FUNCTION_ARITY = {
+        "abs" => {1, false}, "avg" => {1, false}, "ceil" => {1, false},
+        "contains" => {2, false}, "ends_with" => {2, false}, "floor" => {1, false},
+        "join" => {2, false}, "keys" => {1, false}, "length" => {1, false},
+        "map" => {2, false}, "max" => {1, false}, "max_by" => {2, false},
+        "merge" => {1, true}, "min" => {1, false}, "min_by" => {2, false},
+        "not_null" => {1, true}, "reverse" => {1, false}, "sort" => {1, false},
+        "sort_by" => {2, false}, "starts_with" => {2, false}, "sum" => {1, false},
+        "to_array" => {1, false}, "to_number" => {1, false}, "to_string" => {1, false},
+        "type" => {1, false}, "values" => {1, false},
+      }
+
+      # Whether the value a node yields is ansible-tagged, for WORDING only.
+      # The json_query input is usually playbook or vars data, which ansible
+      # tags, so a value reached from it by navigation (fields, indexes,
+      # slices, projections, @) is tagged; a literal, a function result or a
+      # multi-select list is not. A tagged value reads "unknown" in a
+      # values()/keys()/length()/contains() type error, and a non-string
+      # contains() needle names its _Ansible* class. Tags never decide a
+      # failure: real ansible fails some plain-looking queries on tagged
+      # data (sort of vars ints), but krikri cannot tell those apart from
+      # from_json data, which real ansible runs fine, so it always runs them.
+      private def tagged_chain?(node : Node) : Bool
+        case node
+        when Current, Field
+          !@untagged_ctx
+        when Index, Slice, Flatten, Wildcard
+          base = node.left
+          base ? tagged_chain?(base) : !@untagged_ctx
+        when Filter
+          tagged_chain?(node.left)
+        when SubExpression
+          tagged_chain?(node.left) && tagged_chain?(node.right)
+        when Pipe
+          with_untagged_ctx(!tagged_chain?(node.left)) { tagged_chain?(node.right) }
+        else
+          false
+        end
+      end
+
+      # Runs the block with the "current value is untagged" flag set to
+      # *untagged*, restoring the caller's flag afterwards.
+      private def with_untagged_ctx(untagged : Bool, &)
+        saved = @untagged_ctx
+        @untagged_ctx = untagged
+        begin
+          yield
+        ensure
+          @untagged_ctx = saved
+        end
+      end
+
+      def initialize(root_tagged : Bool = false)
+        @untagged_ctx = !root_tagged
+      end
+
       def eval(node : Node, data : JSON::Any) : JSON::Any
         eval_node(node, data, false).value
       end
@@ -705,10 +789,12 @@ module Krikri
           left_result = eval_node(node.left, data, projection)
           left = left_result.value
           left_proj = left_result.projection?
-          if left_proj
-            eval_projection(node.right, left)
-          else
-            eval_node(node.right, left, false)
+          with_untagged_ctx(!tagged_chain?(node.left)) do
+            if left_proj
+              eval_projection(node.right, left)
+            else
+              eval_node(node.right, left, false)
+            end
           end
         when Index
           base_result = eval_node(node.left, data, projection)
@@ -810,7 +896,7 @@ module Krikri
           Result.new(JSON::Any.new(hash), false)
         when Pipe
           left_value = eval_node(node.left, data, false).value
-          eval_node(node.right, left_value, false)
+          with_untagged_ctx(!tagged_chain?(node.left)) { eval_node(node.right, left_value, false) }
         when Comparison
           left_value = eval_node(node.left, data, projection).value
           right_value = eval_node(node.right, data, projection).value
@@ -995,28 +1081,25 @@ module Krikri
         end
 
         args = node.args.map { |arg| eval_node(arg, data, projection).value }
+        check_arity(name, args.size)
+        tagged = node.args.map { |arg| tagged_chain?(arg) }
+        first_tagged = tagged[0]? || false
         value = case name
                 when "length"
                   case raw = args[0]?.try(&.raw)
                   when String then JSON::Any.new(raw.size.to_i64)
                   when Array  then JSON::Any.new(raw.size.to_i64)
                   when Hash   then JSON::Any.new(raw.size.to_i64)
-                  else             raise Error.new("Invalid jmespath expression: length() requires a string, array or object")
+                  else             raise type_error("length", args[0]?, first_tagged, ["string", "array", "object"])
                   end
                 when "keys"
                   hash = args[0]?.try(&.as_h?)
-                  raise Error.new("Invalid jmespath expression: keys() requires an object") unless hash
+                  raise type_error("keys", args[0]?, first_tagged, ["object"]) unless hash
                   JSON::Any.new(hash.keys.map { |k| JSON::Any.new(k) })
                 when "values"
                   hash = args[0]?.try(&.as_h?)
-                  array = args[0]?.try(&.as_a?)
-                  if hash
-                    JSON::Any.new(hash.values)
-                  elsif array
-                    JSON::Any.new(array)
-                  else
-                    raise Error.new("Invalid jmespath expression: values() requires an object or array")
-                  end
+                  raise type_error("values", args[0]?, first_tagged, ["object"]) unless hash
+                  JSON::Any.new(hash.values)
                 when "type"
                   JSON::Any.new(describe(args[0]?.try(&.raw) || nil))
                 when "not_null"
@@ -1026,17 +1109,7 @@ module Krikri
                   raw = args[0]?.try(&.raw)
                   JSON::Any.new(raw.is_a?(String) ? raw : args[0].to_json)
                 when "to_number"
-                  raw = args[0]?.try(&.raw)
-                  case raw
-                  when Int64, Float64 then args[0]
-                  when String
-                    begin
-                      JSON.parse(raw)
-                    rescue JSON::ParseException
-                      NULL
-                    end
-                  else NULL
-                  end
+                  to_number_value(args[0]?)
                 when "to_array"
                   JSON::Any.new([args[0]? || NULL])
                 when "abs"
@@ -1065,10 +1138,8 @@ module Krikri
                     raw.is_a?(Int64) ? raw.to_f : raw
                   end
                   JSON::Any.new(total.to_i64 == total ? total.to_i64 : total)
-                when "min"
-                  sorted_min_max(args[0], "min")
-                when "max"
-                  sorted_min_max(args[0], "max")
+                when "min", "max"
+                  sorted_min_max(name, args[0]?)
                 when "join"
                   array = args[1]?.try(&.as_a?)
                   raise Error.new("Invalid jmespath expression: join() requires a separator and an array") unless array
@@ -1081,15 +1152,23 @@ module Krikri
                   end
                 when "sort"
                   array = args[0]?.try(&.as_a?)
-                  raise Error.new("Invalid jmespath expression: sort() requires an array") unless array
+                  raise type_error("sort", args[0]?, false, ["array-string", "array-number"]) unless array
+                  check_subtypes("sort", array, ["array-string", "array-number"])
                   JSON::Any.new(sort_array(array))
                 when "contains"
                   subject = args[0]?
                   needle = args[1]? || NULL
                   case raw = subject.try(&.raw)
-                  when String then JSON::Any.new(raw.includes?(needle.to_s))
-                  when Array  then JSON::Any.new(raw.any? { |item| json_equal?(item, needle) })
-                  else             raise Error.new("Invalid jmespath expression: contains() requires a string or array")
+                  when String
+                    # jmespath.py does `search in subject` unchecked, so a
+                    # non-string needle raises Python's TypeError, which
+                    # the plugin wraps; never coerce the needle.
+                    unless needle.raw.is_a?(String)
+                      raise PythonError.new("'in <string>' requires string as left operand, not #{python_type_name(needle.raw, tagged[1]? || false)}")
+                    end
+                    JSON::Any.new(raw.includes?(needle.as_s))
+                  when Array then JSON::Any.new(raw.any? { |item| json_equal?(item, needle) })
+                  else            raise type_error("contains", subject, first_tagged, ["array", "string"])
                   end
                 when "starts_with"
                   JSON::Any.new(string_arg(args[0]?, "starts_with").starts_with?(string_arg(args[1]?, "starts_with")))
@@ -1104,16 +1183,16 @@ module Krikri
                   end
                   JSON::Any.new(merged)
                 else
-                  raise Error.new("Invalid jmespath expression: unknown function '#{name}'")
+                  raise PlainError.new("Unknown function: #{name}()")
                 end
         Result.new(value, false)
       end
 
       private def by_or_map(name : String, node : FunctionCall, data : JSON::Any) : JSON::Any
+        check_arity(name, node.args.size)
         # map(&expr, list) takes the reference FIRST and evaluates the
         # list argument as an expression; the by/sort_by family takes
-        # the list first (the current node's evaluated array), reference
-        # second.
+        # the list first, reference second.
         ref_arg = name == "map" ? node.args[0]? : node.args[1]?
         raise Error.new("Invalid jmespath expression: #{name}() requires an expression reference") unless ref_arg.is_a?(ExpRef)
         ref = ref_arg
@@ -1125,38 +1204,124 @@ module Krikri
           return JSON::Any.new(array.map { |element| eval_node(ref.expr, element, false).value })
         end
 
-        raise Error.new("Invalid jmespath expression: #{name}() first argument must be an array") unless array = data.as_a?
+        list_node = node.args[0]
+        list_value = eval_node(list_node, data, false).value
+        list_tagged = tagged_chain?(list_node)
+        array = list_value.as_a? || raise type_error(name, list_value, false, ["array"])
 
+        # The key expression keeps the list's tag, so a values()/length()
+        # inside it words its own error the way the element would.
         key = ->(element : JSON::Any) do
-          eval_node(ref.expr, element, false).value
+          with_untagged_ctx(!list_tagged) { eval_node(ref.expr, element, false).value }
         end
 
         case name
-        when "min_by"
-          sort_by_key(array, key).first? || NULL
-        when "max_by"
-          sort_by_key(array, key).last? || NULL
-        else # sort_by
-          JSON::Any.new(sort_by_key(array, key))
+        when "sort_by"
+          JSON::Any.new(sort_by_keys(array, key))
+        else # min_by, max_by
+          by_extreme(name, array, key)
         end
       end
 
-      private def sort_by_key(array : Array(JSON::Any), key : Proc(JSON::Any, JSON::Any)) : Array(JSON::Any)
-        array.sort do |x, y|
-          order(key.call(x), key.call(y))
+      # jmespath.py's sort_by: the first key fixes the type every later key
+      # must have, and a key that is neither a number nor a string fails on
+      # the first element (reported with that element as the value).
+      private def sort_by_keys(array : Array(JSON::Any), key : Proc(JSON::Any, JSON::Any)) : Array(JSON::Any)
+        return array if array.empty?
+        keys = array.map { |element| key.call(element) }
+        required = describe(keys[0].raw)
+        unless required == "number" || required == "string"
+          raise PlainError.new("In function sort_by(), invalid type for value: #{python_str(array[0].raw)}, expected one of: ['string', 'number'], received: \"#{required}\"")
+        end
+        keys.each do |k|
+          found = describe(k.raw)
+          next if found == required
+          raise PlainError.new("In function sort_by(), invalid type for value: #{python_str(k.raw)}, expected one of: ['#{required}'], received: \"#{found}\"")
+        end
+        order_indexed(keys).map { |index| array[index] }
+      end
+
+      # jmespath.py's min_by/max_by: every key must be a number or a string,
+      # and the first extreme element wins a tie, as Python's max()/min() do.
+      private def by_extreme(name : String, array : Array(JSON::Any), key : Proc(JSON::Any, JSON::Any)) : JSON::Any
+        keys = array.map do |element|
+          value = key.call(element)
+          found = describe(value.raw)
+          unless found == "number" || found == "string"
+            raise PlainError.new("In function #{name}(), invalid type for value: #{python_str(value.raw)}, expected one of: ['number', 'string'], received: \"#{found}\"")
+          end
+          value
+        end
+        return NULL if array.empty?
+        best = 0
+        (1...keys.size).each do |index|
+          ordering = order(keys[index], keys[best])
+          best = index if (name == "max_by" && ordering > 0) || (name == "min_by" && ordering < 0)
+        end
+        array[best]
+      end
+
+      # Indexes of *keys* in ascending key order; equal keys keep their
+      # original order, as Python's sorted() does.
+      private def order_indexed(keys : Array(JSON::Any)) : Array(Int32)
+        (0...keys.size).to_a.sort do |x, y|
+          ordering = order(keys[x], keys[y])
+          ordering == 0 ? x <=> y : ordering
         end
       end
 
       private def sort_array(array : Array(JSON::Any)) : Array(JSON::Any)
-        array.sort { |x, y| order(x, y) }
+        order_indexed(array).map { |index| array[index] }
       end
 
-      private def sorted_min_max(value : JSON::Any?, what : String) : JSON::Any
+      # jmespath.py's max/min: the argument is type-checked as an array of
+      # numbers or of strings, then the first extreme element is returned.
+      private def sorted_min_max(name : String, value : JSON::Any?) : JSON::Any
         array = value.try(&.as_a?)
-        raise Error.new("Invalid jmespath expression: #{what}() requires an array") unless array
+        raise type_error(name, value, false, ["array-number", "array-string"]) unless array
+        check_subtypes(name, array, ["array-number", "array-string"])
         return NULL if array.empty?
-        sorted = sort_array(array)
-        (what == "min" ? sorted.first : sorted.last)
+        best = array[0]
+        array[1..].each do |item|
+          ordering = order(item, best)
+          best = item if (name == "max" && ordering > 0) || (name == "min" && ordering < 0)
+        end
+        best
+      end
+
+      # jmespath.py's dynamic subtype check for sort/max/min: the first
+      # element picks the group (strings or numbers), and every element must
+      # be in it. The reported type is the Python class name, not the
+      # jmespath type, so a tagged element names its _Ansible class.
+      private def check_subtypes(name : String, array : Array(JSON::Any), expected : Array(String))
+        return if array.empty?
+        first = python_type_name(array[0].raw, false)
+        group = STRING_TYPE_NAMES.includes?(first) ? STRING_TYPE_NAMES : (NUMBER_TYPE_NAMES.includes?(first) ? NUMBER_TYPE_NAMES : nil)
+        raise subtype_error(name, array[0], first, expected) unless group
+        array.each do |element|
+          actual = python_type_name(element.raw, false)
+          raise subtype_error(name, element, actual, expected) unless group.includes?(actual)
+        end
+      end
+
+      private def subtype_error(name : String, element : JSON::Any, actual : String, expected : Array(String)) : Error
+        PlainError.new("In function #{name}(), invalid type for value: #{python_str(element.raw)}, expected one of: #{expected_list(expected)}, received: \"#{actual}\"")
+      end
+
+      # jmespath.py's check of a function's argument count, run after the
+      # arguments are evaluated (so an argument's own error comes first).
+      private def check_arity(name : String, count : Int32)
+        return unless arity = FUNCTION_ARITY[name]?
+        expected, variadic = arity
+        if variadic && count < expected
+          raise PlainError.new("Expected at least #{expected} #{pluralize_argument(expected)} for function #{name}(), received #{count}")
+        elsif !variadic && count != expected
+          raise PlainError.new("Expected #{expected} #{pluralize_argument(expected)} for function #{name}(), received #{count}")
+        end
+      end
+
+      private def pluralize_argument(count : Int32) : String
+        count == 1 ? "argument" : "arguments"
       end
 
       private def as_number(value : JSON::Any, what : String) : Float64
@@ -1167,6 +1332,104 @@ module Krikri
           raw
         else
           raise Error.new("Invalid jmespath expression: #{what}() requires a number")
+        end
+      end
+
+      # jmespath.py's JMESPathTypeError text, with the value spelled the
+      # way Python's str() spells it (the real exception interpolates the
+      # raw value, so strings print bare and None/True keep that case).
+      private def type_error(function_name : String, value : JSON::Any?, tagged : Bool, expected : Array(String)) : Error
+        PlainError.new("In function #{function_name}(), invalid type for value: #{python_str(value.try(&.raw))}, expected one of: #{expected_list(expected)}, received: \"#{received_type(value.try(&.raw), tagged)}\"")
+      end
+
+      # The jmespath type jmespath.py names for a value in its messages.
+      # Ansible's tagged values are not in its type map, so they read as
+      # "unknown"; null and booleans are never tagged.
+      private def received_type(raw, tagged : Bool) : String
+        tagged && !raw.nil? && !raw.is_a?(Bool) ? "unknown" : describe(raw)
+      end
+
+      private def expected_list(expected : Array(String)) : String
+        "[#{expected.map { |type| "'#{type}'" }.join(", ")}]"
+      end
+
+      STRING_TYPE_NAMES = ["str", "_AnsibleTaggedStr"]
+      NUMBER_TYPE_NAMES = ["int", "float"]
+
+      private def python_str(raw) : String
+        case raw
+        when Nil    then "None"
+        when Bool   then raw ? "True" : "False"
+        when String then raw
+        when Array  then "[#{raw.map { |item| python_repr(item.raw) }.join(", ")}]"
+        when Hash   then "{#{raw.map { |k, v| "#{python_repr(k)}: #{python_repr(v.raw)}" }.join(", ")}}"
+        when Int64  then raw.to_s
+        when Float64
+          return "nan" if raw.nan?
+          return "inf" if raw.infinite? && raw > 0
+          return "-inf" if raw.infinite?
+          raw.to_s
+        else raw.inspect
+        end
+      end
+
+      private def python_repr(raw) : String
+        case raw
+        when String then raw.inspect.gsub('"', "'")
+        when Array  then "[#{raw.map { |item| python_repr(item.raw) }.join(", ")}]"
+        when Hash   then "{#{raw.map { |k, v| "#{python_repr(k)}: #{python_repr(v.raw)}" }.join(", ")}}"
+        else             python_str(raw)
+        end
+      end
+
+      # The Python class name jmespath.py's messages print for a value
+      # (type(value).__name__): an ansible-tagged value carries its _Ansible*
+      # class, a plain one the builtin name.
+      private def python_type_name(raw, tagged : Bool) : String
+        case raw
+        when String  then tagged ? "_AnsibleTaggedStr" : "str"
+        when Bool    then "bool"
+        when Array   then tagged ? "_AnsibleLazyTemplateList" : "list"
+        when Hash    then tagged ? "_AnsibleLazyTemplateDict" : "dict"
+        when Nil     then "NoneType"
+        when Int64   then tagged ? "_AnsibleTaggedInt" : "int"
+        when Float64 then tagged ? "_AnsibleTaggedFloat" : "float"
+        else              raw.class.to_s
+        end
+      end
+
+      # jmespath.py's _func_to_number: bool/list/dict/null become null,
+      # numbers pass through, and strings go through Python's int()
+      # then float() - so '012', ' 12 ', '1_000', '1e3' and 'nan' parse,
+      # while 'true', '[1,2]' and '0x10' do not (never JSON.parse).
+      private def to_number_value(value : JSON::Any?) : JSON::Any
+        return NULL unless value
+        case raw = value.raw
+        when Int64, Float64 then value
+        when String         then python_number(raw) || NULL
+        else                     NULL
+        end
+      end
+
+      private def python_number(text : String) : JSON::Any?
+        stripped = text.strip
+        digits = "\\d(?:_?\\d)*"
+        is_int = stripped =~ /\A[+-]?#{digits}\z/
+        is_float = stripped =~ /\A[+-]?(?:(?:#{digits})(?:\.(?:#{digits})?)?|\.#{digits})(?:[eE][+-]?#{digits})?\z/ ||
+                   stripped =~ /\A[+-]?(?:inf|infinity|nan)\z/i
+        return nil unless is_int || is_float
+        cleaned = stripped.gsub("_", "")
+        if is_int
+          begin
+            return JSON::Any.new(cleaned.to_i64)
+          rescue ArgumentError
+            return JSON::Any.new(cleaned.to_f64)
+          end
+        end
+        begin
+          JSON::Any.new(cleaned.to_f64)
+        rescue ArgumentError
+          nil
         end
       end
 

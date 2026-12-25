@@ -376,6 +376,44 @@ describe Krikri::InventoryParser do
       end
     end
 
+    it "refuses a non-string top-level group key (issue #3442)" do
+      write(File.join(root, "inventory.yml"), "42:\n  hosts:\n    h1:\n")
+
+      assert_raises_message(Exception, /Unable to add group 42: Invalid group name/) do
+        Krikri::InventoryParser.parse(File.join(root, "inventory.yml"))
+      end
+    end
+
+    it "refuses a non-string child group key (issue #3442)" do
+      write(File.join(root, "inventory.yml"), "all:\n  children:\n    42:\n  hosts:\n    h1:\n")
+
+      assert_raises_message(Exception, /Unable to add group 42: Invalid group name/) do
+        Krikri::InventoryParser.parse(File.join(root, "inventory.yml"))
+      end
+    end
+
+    it "treats a falsy plugin key as a group named plugin" do
+      write(File.join(root, "inventory.yml"), "plugin:\nall:\n  hosts:\n    h1:\n")
+      inventory = Krikri::InventoryParser.parse(File.join(root, "inventory.yml"))
+      inventory.hosts.has_key?("h1").must_equal(true)
+      inventory.groups.has_key?("plugin").must_equal(true)
+    end
+
+    it "does not share mutable group_vars state between hosts (issue #3442)" do
+      write(File.join(root, "inventory.ini"), "[web]\nh1\nh2\n")
+      write(File.join(root, "group_vars", "web.yml"), "shared:\n  list: [1, 2]\n  nested:\n    a: 1\n")
+      inventory = Krikri::InventoryParser.parse(File.join(root, "inventory.ini"))
+
+      h1_list = inventory.hosts["h1"].vars["shared"].as_h["list"].as_a
+      h2_list = inventory.hosts["h2"].vars["shared"].as_h["list"].as_a
+      (h1_list.object_id == h2_list.object_id).must_equal(false)
+      h1_list << JSON::Any.new(99_i64)
+      inventory.hosts["h2"].vars["shared"].as_h["list"].as_a.size.must_equal(2)
+      h1_nested = inventory.hosts["h1"].vars["shared"].as_h["nested"].as_h
+      h2_nested = inventory.hosts["h2"].vars["shared"].as_h["nested"].as_h
+      (h1_nested.object_id == h2_nested.object_id).must_equal(false)
+    end
+
     it "refuses a list hosts/children section" do
       write(File.join(root, "inventory.yml"), "all:\n  children:\n    web:\n      children: [web]\n")
 
@@ -499,6 +537,40 @@ describe Krikri::InventoryParser do
       assert_raises_message(Exception, /Invalid "hosts" entry for "g" group, requires a dict/) do
         Krikri::InventoryParser.parse(File.join(root, "inventory.toml"))
       end
+    end
+    it "treats a falsy plugin key as a group named plugin (issue #3442)" do
+      write(File.join(root, "inventory.toml"), "plugin = \"\"\n[all.hosts]\nh1 = {}\n")
+      inventory = Krikri::InventoryParser.parse(File.join(root, "inventory.toml"))
+      inventory.hosts.has_key?("h1").must_equal(true)
+      inventory.groups.has_key?("plugin").must_equal(false)
+    end
+
+    it "refuses a truthy plugin key" do
+      write(File.join(root, "inventory.toml"), "plugin = \"toml\"\n[all.hosts]\nh1 = {}\n")
+      assert_raises_message(Exception, /Plugin configuration TOML file, not TOML inventory/) do
+        Krikri::InventoryParser.parse(File.join(root, "inventory.toml"))
+      end
+    end
+
+    it "refuses a non-string child name with the plain type (issue #3442)" do
+      write(File.join(root, "inventory.toml"), "[all]\nchildren = [42]\n[all.hosts]\nh1 = {}\n")
+      assert_raises_message(Exception, /Invalid group name supplied, expected a string but got <class 'int'> for 42/) do
+        Krikri::InventoryParser.parse(File.join(root, "inventory.toml"))
+      end
+    end
+
+    it "refuses a non-table host value without the YAML falsy rule" do
+      write(File.join(root, "inventory.toml"), "[all.hosts]\nh1 = \"\"\n")
+      assert_raises_message(Exception, /Invalid data from file, expected dictionary/) do
+        Krikri::InventoryParser.parse(File.join(root, "inventory.toml"))
+      end
+    end
+
+    it "records a plugin-source VarOrigin for TOML vars (issue #3442)" do
+      write(File.join(root, "inventory.toml"), "[all.vars]\nmyvar = \"{{ u }}\"\n[all.hosts.h1]\nhv = \"{{ u2 }}\"\n")
+      inventory = Krikri::InventoryParser.parse(File.join(root, "inventory.toml"))
+      inventory.hosts["h1"].var_origins["myvar"].is_a?(Krikri::TextVarOrigin).must_equal(true)
+      inventory.hosts["h1"].var_origins["hv"].is_a?(Krikri::TextVarOrigin).must_equal(true)
     end
   end
 
@@ -1382,6 +1454,18 @@ describe Krikri::InventoryParser do
         YAML
 
       Krikri::InventoryParser.parse(dir).hosts["w1"].vars["made_parent"].as_s.must_equal("from-parent")
+    end
+
+    it "reports an invalid group_vars file as an inventory failure, not a crash (issue #3442)" do
+      dir = File.join(root, "bad-group-vars")
+      write(File.join(dir, "inventory.ini"), "[web]\nh1\n")
+      write(File.join(dir, "group_vars", "web.yml"), "broken: [unclosed\n")
+      # apply_inventory_vars runs after the per-source rescue in
+      # parse_sources, so a bad vars file surfaces as its own error
+      # naming the file rather than an empty failed source.
+      assert_raises_message(Exception, /Invalid YAML in .*group_vars.*web\.yml/) do
+        Krikri::InventoryParser.parse_sources([File.join(dir, "inventory.ini")])
+      end
     end
 
     it "applies group_vars/all only when a source declares the host under all" do

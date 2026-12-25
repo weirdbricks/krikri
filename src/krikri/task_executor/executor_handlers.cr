@@ -4,7 +4,44 @@ require "krikri-jinja/krikri_jinja"
 require "../jinja_host_context"
 
 module Krikri
+  # A templated `notify:` value whose template FAILS. Real post-validates
+  # the notify keyword before the task's module runs, so the failure is a
+  # keyword failure of the task itself ("Error processing keyword
+  # 'notify'.", see #render_notify_post_validate's callers). *item* is the
+  # failing raw list element when the value is a YAML sequence (its own
+  # Origin link in real's chain), nil for a plain string value.
+  class NotifyKeywordError < TaskKeywordError
+    getter item : String?
+
+    def initialize(conversion : String, @item : String?)
+      super("notify", conversion)
+    end
+  end
+
   class TaskExecutor
+    # Whether *ex* is a template FAILURE - the classes the substitutor and
+    # its engines raise for an undefined name, an unknown or failing
+    # filter/test, a template syntax error or a failing lookup - rather
+    # than a bug in krikri. The rescues that turn a failed template into
+    # real's wording (a handler name that cannot be templated, a notify
+    # value that cannot be rendered) re-raise everything else, so a
+    # programming error (NilAssertionError, IndexError, ...) is never
+    # mistaken for a template failure.
+    def self.template_failure?(ex : Exception) : Bool
+      ex.is_a?(UndefinedVariableError) ||
+        ex.is_a?(VariableSubstitutor::FilterEngine::UnknownFilterError) ||
+        ex.is_a?(VariableSubstitutor::TemplateSyntaxError) ||
+        ex.is_a?(VariableSubstitutor::TemplateRecursionError) ||
+        ex.is_a?(RenderExpressionError) ||
+        ex.is_a?(FilterPluginError) ||
+        ex.is_a?(TestPluginError) ||
+        ex.is_a?(KrikriJinja::TemplateError) ||
+        ex.is_a?(LookupPluginError) ||
+        ex.is_a?(FirstFoundLookupError) ||
+        ex.is_a?(PipeLookupError) ||
+        ex.is_a?(VarSubstitutor::UndecryptableVaultError)
+    end
+
     # The bare name of a notification (or handler name): for the
     # role-qualified "<qualifier> : <name>" form, the part after the
     # LAST " : "; the name itself otherwise. Used only by
@@ -129,7 +166,10 @@ module Krikri
           VariableSubstitutor::JinjaRenderer.evaluate_structured(
             VarSubstitutor.whole_span_expression(stripped), vars_context, strict: true
           )
-        rescue
+        rescue ex
+          # A failed structural render falls through to the string render
+          # below, which raises the failure in real's wording.
+          raise ex unless TaskExecutor.template_failure?(ex)
           nil
         end
         if structural && (list = structural.as_a?)
@@ -137,8 +177,83 @@ module Krikri
         end
       end
 
-      rendered = handler_name.includes?("{{") ? (substitutor.substitute(handler_name) rescue handler_name) : handler_name
+      rendered = handler_name.includes?("{{") ? substitute_notify_name(handler_name, substitutor) : handler_name
       [rendered]
+    end
+
+    # One notify: element rendered STRICTLY, as real's post-validation
+    # does: an undefined name, a missing attribute, an unknown or failing
+    # filter and a syntax error all fail the task. A template failure
+    # leaves as a NotifyKeywordError carrying the wording real prints;
+    # anything else propagates.
+    private def substitute_notify_name(handler_name : String, substitutor : VarSubstitutor) : String
+      substitutor.substitute(handler_name, strict: true)
+    rescue ex
+      raise ex unless TaskExecutor.template_failure?(ex)
+      raise NotifyKeywordError.new(notify_failure_conversion(ex), handler_name)
+    end
+
+    # The conversion text real prints after "Error processing keyword
+    # 'notify': ". Ansible words an unknown filter as a syntax error and
+    # a failing filter or undefined name bare; krikri's own unknown-filter
+    # message is the bare form, so it gets the prefix here. (A handler
+    # name's warning is the bare form in real, so that path keeps
+    # ex.message.)
+    private def notify_failure_conversion(ex : Exception) : String
+      message = ex.message || ""
+      if ex.is_a?(VariableSubstitutor::FilterEngine::UnknownFilterError) && !ex.is_a?(VariableSubstitutor::FilterEngine::FilterFailureError)
+        TemplateSyntaxErrorText.wrap(message)
+      else
+        message
+      end
+    end
+
+    # Runs the notify post-validation ahead of a task's module. A notify
+    # that cannot be rendered comes back as the task's keyword failure
+    # (real fails the task before it runs, so nothing notifies); nil when
+    # the list renders.
+    private def notify_post_validate_failure(task : Task, host : Host, vars_context : Hash(String, JSON::Any), substitutor : VarSubstitutor, cache : Bool = true) : JSON::Any?
+      render_notify_post_validate(task, host, vars_context, substitutor, cache: cache)
+      nil
+    rescue ex : NotifyKeywordError
+      notify_keyword_failure_json(ex, task)
+    end
+
+    # The failed result for a notify: keyword failure. A plain string
+    # value's chain is real's two links (the task, then the keyword value);
+    # a YAML sequence's failing element gets a third link at its own token
+    # (the same shape keyword_failure_json gives a boolean conversion).
+    private def notify_keyword_failure_json(ex : NotifyKeywordError, task : Task) : JSON::Any
+      item_origin = ex.item.try { |item| notify_item_origin(task, item) }
+      return keyword_failure_json(ex, task) unless item_origin
+
+      result = finalization_failure_json(ex, task)
+      result.as_h["_ansible_keyword_conversion"] = JSON.parse({
+        "keyword"           => ex.keyword,
+        "conversion"        => ex.conversion,
+        "origin"            => keyword_value_origin(task, ex.keyword),
+        "conversion_origin" => item_origin,
+      }.to_json)
+      result
+    end
+
+    # The Origin of the failing element of a `notify:` sequence: its own
+    # quote (or first character) in the source, searched from the keyword
+    # on. nil when the value is a plain string, or the element's text is
+    # not found verbatim in the file (then the chain stays two links).
+    private def notify_item_origin(task : Task, item : String) : String?
+      return nil unless span = keyword_value_span(task, "notify")
+      path, line, column, raw = span
+      return nil unless raw.starts_with?("[") || raw.starts_with?("-")
+      lines = File.read_lines(path)
+      (line - 1...Math.min(lines.size, line + 200)).each do |idx|
+        text = lines[idx]
+        from = idx == line - 1 ? column - 1 : 0
+        next unless at = text.index(item, from)
+        at -= 1 if at > 0 && (text[at - 1] == '"' || text[at - 1] == '\'')
+        return ErrorBlock.origin_context(path, idx + 1, at + 1)
+      end
+      nil
     end
 
     # Batching-only, deliberately narrower than #handler_answers_to?:
@@ -243,6 +358,7 @@ module Krikri
       rendered = substitutor.substitute(handler.name, strict: true)
       rendered.includes?("{{") ? nil : rendered
     rescue ex
+      raise ex unless TaskExecutor.template_failure?(ex)
       if warn_on_failure && (handler.listen || [] of String).empty?
         line = "[WARNING]: Handler '#{handler.name}' is unusable because it has no listen topics and the name could not be templated (host-specific variables are not supported in handler names). The error: #{ex.message}"
         STDERR.puts line if @@unusable_handler_warnings.add?(line)
@@ -309,11 +425,11 @@ module Krikri
 
       # Handlers whose templated name fails to render against the
       # PLAY-LEVEL variables are unusable (see
-      # #render_handler_name_play_level): real never runs them (the
-      # notification search skipped them at notify time), so the flush
-      # must not even RESOLVE their display name - that render would
-      # print the task-name template-error warning block on stderr,
-      # which real never emits for a handler name.
+      # #render_handler_name_play_level). Real's name search skips them,
+      # so only a listen: match runs one (#3523) - HandlerRunner resolves
+      # the display name of an attached one alone, and the flush must not
+      # resolve it for any other, since that render prints the task-name
+      # template-error warning block on stderr.
       unusable_handlers = Set(Task).new
       if (first_host = @hosts.first?) && @handler_runner.handlers.any? { |candidate| candidate.name.includes?("{{") }
         @handler_runner.handlers.each do |handler|
