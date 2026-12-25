@@ -41,6 +41,13 @@ module Krikri
     class Error < Exception
     end
 
+    # The HMAC of a well-formed envelope did not verify: the password is
+    # wrong for this blob. Its own class so a caller trying several
+    # passwords can move on to the next one, while a malformed envelope
+    # (also an Error) stops at once, as ansible's AnsibleVaultFormatError does.
+    class WrongPasswordError < Error
+    end
+
     # maybe_decrypt's "no vault secret is configured at all" case,
     # distinguished from "secrets exist but none of them fit" - ansible's
     # VaultLib.decrypt branches on exactly this and words the two
@@ -322,14 +329,18 @@ module Krikri
 
       computed_hmac = OpenSSL::HMAC.hexdigest(:sha256, hmac_key, ciphertext)
       unless constant_time_compare(computed_hmac, expected_hmac)
-        raise Error.new("Vault decryption failed: HMAC mismatch (wrong password?)")
+        raise WrongPasswordError.new("Vault decryption failed: HMAC mismatch (wrong password?)")
       end
 
       padded = aes_ctr(ciphertext, key, iv, encrypt: false)
       String.new(remove_pkcs7_padding(padded))
     end
 
-    def self.encrypt(plaintext : String, password : String) : String
+    # *vault_id* is the identity label `ansible-vault encrypt --encrypt-vault-id`
+    # picked. Like ansible's format_vaulttext_envelope, a label other than
+    # "default" writes the 1.2 header that names it; no label or "default"
+    # keeps the 1.1 header.
+    def self.encrypt(plaintext : String, password : String, vault_id : String? = nil) : String
       salt = Random::Secure.random_bytes(SALT_SIZE)
       key, hmac_key, iv = derive_keys(password, salt)
 
@@ -340,8 +351,14 @@ module Krikri
       body = "#{salt.hexstring}\n#{hmac_hex}\n#{ciphertext.hexstring}"
       wrapped_hex = body.to_slice.hexstring
 
+      header = if vault_id && !vault_id.empty? && vault_id != "default"
+                 "#{HEADER_PREFIX}1.2;AES256;#{vault_id}\n"
+               else
+                 "#{HEADER_PREFIX}1.1;AES256\n"
+               end
+
       String.build do |str|
-        str << "#{HEADER_PREFIX}1.1;AES256\n"
+        str << header
         pos = 0
         while pos < wrapped_hex.size
           str << wrapped_hex.byte_slice(pos, Math.min(WRAP_COLUMN, wrapped_hex.size - pos)) << '\n'

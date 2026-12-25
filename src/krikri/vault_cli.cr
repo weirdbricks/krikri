@@ -1,4 +1,3 @@
-require "option_parser"
 require "./vault"
 require "./vault_secrets"
 require "./version"
@@ -15,12 +14,129 @@ module Krikri
     # The command the user typed, quoted in every usage line. Set by `run`.
     @@program = "krikri-playbook vault"
 
+    # The subcommands krikri runs. ansible-vault also has create and edit,
+    # which open $EDITOR and are not implemented here yet.
+    SUBCOMMANDS = %w(encrypt decrypt view encrypt_string rekey)
+
+    # argparse's usage blocks, captured from ansible-core 2.21.6 on an
+    # 80-column non-tty. "ansible-vault" stands for the program name; it is
+    # substituted when printed so the error text names the command typed.
+    TOP_USAGE = [
+      "usage: ansible-vault [-h] [--version] [-v]",
+      "                     {encrypt,decrypt,view,encrypt_string,rekey} ...",
+    ]
+
+    SUBCOMMAND_USAGE = {
+      "encrypt" => [
+        "usage: ansible-vault encrypt [-h] [--vault-id VAULT_IDS] [-J |",
+        "                             --vault-password-file VAULT_PASSWORD_FILES] [-v]",
+        "                             [--output OUTPUT_FILE]",
+        "                             [--encrypt-vault-id ENCRYPT_VAULT_ID]",
+        "                             [file_name ...]",
+      ],
+      "decrypt" => [
+        "usage: ansible-vault decrypt [-h] [--output OUTPUT_FILE]",
+        "                             [--vault-id VAULT_IDS] [-J |",
+        "                             --vault-password-file VAULT_PASSWORD_FILES] [-v]",
+        "                             [file_name ...]",
+      ],
+      "view" => [
+        "usage: ansible-vault view [-h] [--vault-id VAULT_IDS] [-J |",
+        "                          --vault-password-file VAULT_PASSWORD_FILES] [-v]",
+        "                          [file_name ...]",
+      ],
+      "encrypt_string" => [
+        "usage: ansible-vault encrypt_string [-h] [--vault-id VAULT_IDS] [-J |",
+        "                                    --vault-password-file VAULT_PASSWORD_FILES]",
+        "                                    [-v] [--encrypt-vault-id ENCRYPT_VAULT_ID]",
+        "                                    [--name NAME] [string_to_encrypt ...]",
+      ],
+      "rekey" => [
+        "usage: ansible-vault rekey [-h] [--vault-id VAULT_IDS] [-J |",
+        "                           --vault-password-file VAULT_PASSWORD_FILES] [-v]",
+        "                           [--encrypt-vault-id ENCRYPT_VAULT_ID]",
+        "                           [--new-vault-password-file NEW_VAULT_PASSWORD_FILE |",
+        "                           --new-vault-id NEW_VAULT_ID]",
+        "                           [file_name ...]",
+      ],
+    }
+
+    # Option strings -> {what it sets, takes a value}. The vault options are
+    # ansible's add_vault_options and add_verbosity_options; the rest belong
+    # to single subcommands (SUBCOMMAND_KINDS says which).
+    OPTIONS = {
+      "-h"                        => {:help, false},
+      "--help"                    => {:help, false},
+      "-v"                        => {:verbose, false},
+      "--verbose"                 => {:verbose, false},
+      "-J"                        => {:ask, false},
+      "--ask-vault-password"      => {:ask, false},
+      "--ask-vault-pass"          => {:ask, false},
+      "--vault-id"                => {:vault_id, true},
+      "--vault-password-file"     => {:password_file, true},
+      "--vault-pass-file"         => {:password_file, true},
+      "--output"                  => {:output, true},
+      "--encrypt-vault-id"        => {:encrypt_vault_id, true},
+      "--new-vault-password-file" => {:new_password_file, true},
+      "--new-vault-id"            => {:new_vault_id, true},
+      "--name"                    => {:name, true},
+    }
+
+    # The option names argparse prints in its errors (joined as ansible's
+    # option_strings are).
+    KIND_NAMES = {
+      help:              "-h/--help",
+      verbose:           "-v/--verbose",
+      ask:               "-J/--ask-vault-password/--ask-vault-pass",
+      vault_id:          "--vault-id",
+      password_file:     "--vault-password-file/--vault-pass-file",
+      output:            "--output",
+      encrypt_vault_id:  "--encrypt-vault-id",
+      new_password_file: "--new-vault-password-file",
+      new_vault_id:      "--new-vault-id",
+      name:              "--name",
+    }
+
+    COMMON_KINDS = [:help, :verbose, :ask, :vault_id, :password_file]
+
+    SUBCOMMAND_KINDS = {
+      "encrypt"        => COMMON_KINDS + [:output, :encrypt_vault_id],
+      "decrypt"        => COMMON_KINDS + [:output],
+      "view"           => COMMON_KINDS,
+      "encrypt_string" => COMMON_KINDS + [:encrypt_vault_id, :name],
+      "rekey"          => COMMON_KINDS + [:encrypt_vault_id, :new_password_file, :new_vault_id],
+    }
+
+    # argparse's mutually exclusive groups: at most one option of each group.
+    EXCLUSIVE_GROUPS = [
+      [:ask, :password_file],
+      [:new_password_file, :new_vault_id],
+    ]
+
+    # Everything one subcommand was given: ansible's CLIARGS for the vault
+    # parser. Every subcommand fills the fields it accepts and leaves the rest.
+    class Options
+      property vault_ids = [] of String
+      property vault_password_files = [] of String
+      property? ask_vault_pass = false
+      property encrypt_vault_id : String? = nil
+      property output_file : String? = nil
+      property new_vault_password_file : String? = nil
+      property new_vault_id : String? = nil
+      property name : String? = nil
+      property files = [] of String
+    end
+
+    # A file or stdin that ansible would fail on with its AnsibleError
+    # text; the file-handling commands turn it into fail_file.
+    class Failure < Exception
+    end
+
     def self.run(args : Array(String), program : String = "krikri-playbook vault") : Nil
       @@program = program
       subcommand = args[0]?
       unless subcommand
-        usage
-        exit 1
+        argparse_error(nil, "the following arguments are required: action")
       end
 
       # --version exists only for the standalone name: `krikri-playbook vault`
@@ -30,8 +146,14 @@ module Krikri
         return
       end
 
-      rest = args[1..]
+      dispatch(subcommand, args[1..])
+    rescue ex : Vault::Error
+      fail_error(ex.message || "Vault error")
+    rescue ex : File::NotFoundError
+      fail_error(ex.message || "File not found")
+    end
 
+    private def self.dispatch(subcommand : String, rest : Array(String)) : Nil
       case subcommand
       when "encrypt"        then encrypt_command(rest)
       when "decrypt"        then decrypt_command(rest)
@@ -41,16 +163,8 @@ module Krikri
       when "-h", "--help"
         usage
       else
-        STDERR.puts "Unknown vault subcommand: #{subcommand}"
-        usage
-        exit 1
+        argparse_error(nil, "argument action: invalid choice: '#{subcommand}' (choose from #{SUBCOMMANDS.join(", ")})")
       end
-    rescue ex : Vault::Error
-      STDERR.puts "ERROR! #{ex.message}"
-      exit 1
-    rescue ex : File::NotFoundError
-      STDERR.puts "ERROR! #{ex.message}"
-      exit 1
     end
 
     # Same shape as krikri-lint's --version: colour only on a terminal, or when
@@ -73,21 +187,182 @@ module Krikri
       puts "  #{@@program} rekey --vault-password-file old.txt --new-vault-password-file new.txt secrets.yml"
     end
 
-    # Every subcommand parses its options here. `-h`/`--help` prints the usage
-    # and exits 0, as ansible-vault does. An unknown option or a value-less
-    # option is a one-line error with exit 2 (ansible-vault's argparse code):
-    # OptionParser's own exception would end the process with a backtrace.
-    private def self.parse_options(args : Array(String), & : OptionParser ->) : Nil
-      OptionParser.parse(args) do |parser|
-        yield parser
-        parser.on("-h", "--help", "Show this help") do
+    # argparse's error(): the usage of the parser that failed, then
+    # "PROG: error: MESSAGE", exit 2. For a subcommand the usage is the
+    # subcommand's; for the top level it is the program's. ansible also dumps
+    # its full help after the error; that part is not reproduced.
+    private def self.argparse_error(sub : String?, message : String) : NoReturn
+      STDOUT.flush
+      # Read the program name into a local first: reading @@program inside a
+      # block trips a Crystal codegen bug (ClassVar#var cannot be nil).
+      prog = @@program
+      lines = sub ? SUBCOMMAND_USAGE[sub] : TOP_USAGE
+      # argparse indents the continuation lines under the program name, so
+      # they move by however much the name is longer or shorter than ansible's.
+      shift = prog.size - "ansible-vault".size
+      lines.each_with_index do |line, index|
+        if index == 0 || !line.starts_with?(' ')
+          STDERR.puts line.sub("ansible-vault", prog)
+        elsif shift >= 0
+          STDERR.puts((" " * shift) + line)
+        else
+          STDERR.puts line[-shift..]
+        end
+      end
+      STDERR.puts(sub ? "#{prog} #{sub}: error: #{message}" : "#{prog}: error: #{message}")
+      exit 2
+    end
+
+    # ansible's display.error for a failure not tied to one file: one
+    # "[ERROR]:" line on stderr and the exit code ansible gives that error
+    # (1 for an AnsibleError, 5 for AnsibleOptionsError).
+    private def self.fail_error(message : String, code : Int32 = 1) : NoReturn
+      STDOUT.flush
+      STDERR.puts error_text("[ERROR]: #{message}")
+      exit code
+    end
+
+    # ansible paints every error line red on a terminal, each line on its
+    # own escape pair; off a terminal the text stays plain.
+    private def self.error_text(line : String) : String
+      STDERR.tty? ? "\e[0;31m#{line}\e[0m" : line
+    end
+
+    private def self.fail_options(message : String) : NoReturn
+      fail_error(message, 5)
+    end
+
+    # ansible's error for one file: the summary, then the cause and the
+    # origin it points at. ansible stops at the first file that fails, so
+    # this exits 1 at once.
+    private def self.fail_file(op : String, name : String, cause : String, origin : String, excerpt : String? = nil) : NoReturn
+      STDOUT.flush
+      lines = [
+        "[ERROR]: Failed to #{op} '#{name}': #{cause}",
+        "",
+        "Failed to #{op} '#{name}'.",
+        "",
+        "<<< caused by >>>",
+        "",
+        cause,
+        "Origin: #{origin}",
+      ]
+      # For stdin ansible also shows the data it failed on, under the origin.
+      if excerpt
+        lines << "" << excerpt
+      end
+      lines << ""
+      lines.each { |line| STDERR.puts error_text(line) }
+      exit 1
+    end
+
+    # Parses one subcommand's arguments as argparse does for ansible-vault:
+    # options may sit among the file names, "--" ends the options, "-" is a
+    # file name (stdin), and -v repeats or combines (-vvv). A bad value or a
+    # conflicting pair is an argparse error (exit 2). Unknown options are
+    # reported together after the scan, as argparse does.
+    def self.parse_args(sub : String, args : Array(String)) : Options
+      opts = Options.new
+      kinds = SUBCOMMAND_KINDS[sub]
+      given = [] of Symbol
+      unknown = [] of String
+      options_done = false
+      index = 0
+
+      while index < args.size
+        arg = args[index]
+        index += 1
+
+        if options_done || arg == "-" || !arg.starts_with?("-")
+          opts.files << arg
+          next
+        end
+        if arg == "--"
+          options_done = true
+          next
+        end
+        # -v has no value to store: every subcommand accepts it.
+        next if arg.matches?(/\A-v+\z/)
+
+        name, equals, inline = arg.partition('=')
+        spec = option_spec(name, equals, kinds)
+        unless spec
+          unknown << arg
+          next
+        end
+        kind, takes_value = spec
+
+        if kind == :help
           usage
           exit 0
         end
+
+        text, index = option_value(sub, kind, takes_value, equals, inline, args, index)
+        check_exclusive(sub, kind, given)
+        given << kind
+        assign_option(opts, kind, text)
       end
-    rescue ex : OptionParser::InvalidOption | OptionParser::MissingOption
-      STDERR.puts "ERROR! #{ex.message}"
-      exit 2
+
+      argparse_error(nil, "unrecognized arguments: #{unknown.join(" ")}") unless unknown.empty?
+      opts
+    end
+
+    # The {kind, takes a value} of an option the subcommand accepts, or nil.
+    # "--flag=value" is an error for a flag, so it counts as unknown.
+    private def self.option_spec(name : String, equals : String, kinds : Array(Symbol)) : {Symbol, Bool}?
+      spec = OPTIONS[name]?
+      return nil if spec.nil? || !kinds.includes?(spec[0])
+      return nil if !equals.empty? && !spec[1]
+      spec
+    end
+
+    # The value of an option, taken from "=value" or the next argument; a
+    # value that looks like an option is an argparse error. Returns the value
+    # ("" for a flag) and the index of the next argument to read.
+    private def self.option_value(sub : String, kind : Symbol, takes_value : Bool, equals : String,
+                                  inline : String, args : Array(String), index : Int32) : {String, Int32}
+      return {"", index} unless takes_value
+      return {inline, index} unless equals.empty?
+      if index < args.size && (args[index] == "-" || !args[index].starts_with?("-"))
+        return {args[index], index + 1}
+      end
+      argparse_error(sub, "argument #{KIND_NAMES[kind]}: expected one argument")
+    end
+
+    # argparse's mutually exclusive groups: an option conflicts with a
+    # different option of its group that came earlier.
+    private def self.check_exclusive(sub : String, kind : Symbol, given : Array(Symbol)) : Nil
+      EXCLUSIVE_GROUPS.each do |group|
+        next unless group.includes?(kind)
+        rival = given.find { |seen| group.includes?(seen) && seen != kind }
+        argparse_error(sub, "argument #{KIND_NAMES[kind]}: not allowed with argument #{KIND_NAMES[rival]}") if rival
+      end
+    end
+
+    private def self.assign_option(opts : Options, kind : Symbol, text : String) : Nil
+      case kind
+      when :vault_id          then opts.vault_ids << text
+      when :password_file     then opts.vault_password_files << text
+      when :ask               then opts.ask_vault_pass = true
+      when :output            then opts.output_file = text == "-" ? text : VaultSecrets.unfrack(text)
+      when :encrypt_vault_id  then opts.encrypt_vault_id = text
+      when :new_password_file then opts.new_vault_password_file = text
+      when :new_vault_id      then opts.new_vault_id = text
+      when :name              then opts.name = text
+      end
+    end
+
+    # The checks ansible's VaultCLI.post_process_args makes on the parsed
+    # options, before any password is asked for.
+    private def self.post_process(opts : Options) : Nil
+      opts.vault_ids.each do |id|
+        if id.includes?(';')
+          fail_options("'#{id}' is not a valid vault id. The character ';' is not allowed in vault ids")
+        end
+      end
+      if opts.output_file && opts.files.size > 1
+        fail_options("At most one input file may be used with the --output option")
+      end
     end
 
     # Atomic (write-to-random-temp-then-rename), 0600. Renaming replaces
@@ -95,13 +370,25 @@ module Krikri
     # File.write would truncate whatever the symlink points at, letting
     # another local user redirect a decrypt's plaintext output to a path
     # of their choosing. Every file-writing subcommand goes through this.
-    private def self.atomic_write(path : String, content : String) : Nil
+    # *keep* gives the new file the mode and owner of the one it replaces,
+    # which is what ansible's rekey preserves; the temp file is removed on
+    # failure so no plaintext is left behind.
+    private def self.atomic_write(path : String, content : String, keep : File::Info? = nil) : Nil
       tmp = File.join(File.dirname(path), ".#{File.basename(path)}.#{Random::Secure.hex(6)}.tmp")
-      File.open(tmp, "w") do |io|
-        io.chmod(0o600)
-        io.write(content.to_slice)
+      begin
+        File.open(tmp, "w") do |io|
+          io.chmod(0o600)
+          io.write(content.to_slice)
+        end
+        if keep
+          File.chmod(tmp, keep.permissions)
+          File.chown(tmp, keep.owner_id.to_i, keep.group_id.to_i) rescue nil
+        end
+        File.rename(tmp, path)
+      rescue ex
+        File.delete(tmp) if File.exists?(tmp)
+        raise ex
       end
-      File.rename(tmp, path)
     end
 
     # ansible loads every vault secret before anything else runs, and
@@ -221,86 +508,224 @@ module Krikri
       fail_secret(ex.message.to_s, ex.warning, ex.trailer)
     end
 
-    private def self.resolve_password(vault_password_file : String?) : String
-      vault_password_file ? read_password_file(vault_password_file) : prompt_vault_password
+    # The encrypting and rekeying subcommands take their secrets through
+    # VaultSecrets, as ansible's setup_vault_secrets does; the common options
+    # were parsed above.
+    private def self.load_secrets(opts : Options, create_new_password : Bool = false) : Array(VaultSecrets::Secret)
+      ids = VaultSecrets.configured_identity_list + opts.vault_ids
+      secrets = VaultSecrets.setup(ids, opts.vault_password_files, opts.ask_vault_pass?, create_new_password)
+      fail_options("A vault password is required to use Ansible's Vault") if secrets.empty?
+      secrets
+    end
+
+    # --encrypt-vault-id, else the configured ANSIBLE_VAULT_ENCRYPT_IDENTITY.
+    # An empty option counts as not given, as in ansible's truthiness test.
+    private def self.encrypt_id(opts : Options) : String?
+      opts.encrypt_vault_id.presence || VaultSecrets.configured_encrypt_identity
+    end
+
+    # ansible's match_encrypt_secret and the --encrypt-vault-id checks around
+    # it in run(). *ambiguous_ok*: rekey takes the first of several new
+    # secrets where the encrypting subcommands refuse to choose.
+    private def self.encrypt_secret(secrets : Array(VaultSecrets::Secret), opts : Options, ambiguous_ok : Bool = false) : VaultSecrets::Secret
+      encrypt_id = encrypt_id(opts)
+
+      if secrets.size > 1 && encrypt_id.nil? && !ambiguous_ok
+        fail_options("The vault-ids #{secrets.map(&.label).join(",")} are available to encrypt. Specify the vault-id to encrypt with --encrypt-vault-id")
+      end
+      if encrypt_id
+        return secrets.find { |secret| secret.label == encrypt_id } ||
+          fail_error("Did not find a match for --encrypt-vault-id=#{encrypt_id} in the known vault-ids [#{secrets.map { |secret| "'#{secret.label}'" }.join(", ")}]")
+      end
+      secrets.first
+    end
+
+    # The files a subcommand works on: no file means stdin, as in ansible.
+    private def self.files_or_stdin(opts : Options) : Array(String)
+      opts.files.empty? ? ["-"] : opts.files
+    end
+
+    # ansible's VaultEditor._real_path: symlinks are followed, so an in-place
+    # write replaces the target and leaves the link alone. "-" is stdin.
+    private def self.real_path(path : String) : String
+      return path if path == "-"
+      File.exists?(path) ? File.realpath(path) : File.expand_path(path)
+    end
+
+    # Where ansible reports a file's origin: stdin has none, a file its
+    # absolute path.
+    private def self.origin_of(path : String) : String
+      path == "-" ? "<stdin>" : File.expand_path(path)
+    end
+
+    # ansible quotes the data behind a stdin error as Python's repr, and
+    # prints [...] instead once that repr runs past 120 characters.
+    private def self.stdin_excerpt(path : String, content : String) : String?
+      return nil unless path == "-"
+      text = py_bytes_repr(content.to_slice)
+      text.size > 120 ? "[...]" : text
+    end
+
+    # Python's repr() of a bytes value: b'...' with \\ \n \r \t and \xNN
+    # escapes; the quote is " only when the data has ' and no ".
+    private def self.py_bytes_repr(data : Bytes) : String
+      quote = data.includes?('\''.ord.to_u8) && !data.includes?('"'.ord.to_u8) ? '"' : '\''
+      String.build do |io|
+        io << 'b' << quote
+        data.each do |byte|
+          case byte.chr
+          when '\\'  then io << "\\\\"
+          when '\n'  then io << "\\n"
+          when '\r'  then io << "\\r"
+          when '\t'  then io << "\\t"
+          when quote then io << '\\' << quote
+          else
+            if byte < 0x20 || byte >= 0x7f
+              io << "\\x" << byte.to_s(16).rjust(2, '0')
+            else
+              io << byte.chr
+            end
+          end
+        end
+        io << quote
+      end
+    end
+
+    # ansible's is_encrypted: the header starts the data and the data is ASCII.
+    private def self.vault_header?(content : String) : Bool
+      content.starts_with?(Vault::HEADER_PREFIX) && content.ascii_only?
+    end
+
+    # ansible's read_data: "-" is stdin, anything else a file read whole as
+    # bytes. A file that cannot be read is a one-line error naming its path.
+    private def self.read_source(path : String) : String
+      return String.new(STDIN.getb_to_end) if path == "-"
+
+      abs = File.expand_path(path)
+      fail_error("Unable to read source file (#{abs}): [Errno 2] No such file or directory: '#{abs}'") unless File.exists?(abs)
+      fail_error("Unable to read source file (#{abs}): [Errno 21] Is a directory: '#{abs}'") if File.directory?(abs)
+      File.read(abs)
+    rescue File::AccessDeniedError
+      fail_error("Unable to read source file (#{abs}): [Errno 13] Permission denied: '#{abs}'")
+    end
+
+    # ansible's write_data: "-" is stdout, raw bytes; a file is replaced
+    # atomically at mode 0600 (or *keep*'s mode and owner, for rekey).
+    private def self.write_target(path : String, content : String, keep : File::Info? = nil) : Nil
+      if path == "-"
+        STDOUT.write(content.to_slice)
+        STDOUT.flush
+        return
+      end
+
+      dir = File.dirname(path)
+      fail_error("Destination '#{dir}' not writable") unless File::Info.writable?(dir)
+      atomic_write(path, content, keep)
+    end
+
+    # ansible prints a decrypted view with its display.display: the text,
+    # plus a newline unless it already ends in one (Crystal's puts always adds
+    # one). Display is text, so bytes that are not UTF-8 come out as "?" with
+    # one warning; decrypt and the filter mode keep the raw bytes.
+    private def self.print_text(text : String) : Nil
+      unless text.valid_encoding?
+        STDERR.puts %([WARNING]: Non UTF-8 encoded data replaced with "?" while displaying text to stdout/stderr.)
+        text = text.scrub("?")
+      end
+      STDOUT.print(text)
+      STDOUT.print('\n') unless text.ends_with?('\n')
+    end
+
+    # ansible's VaultLib.decrypt_and_get_vault_id. Every secret is tried in the
+    # order it was given; the header's label narrows the list only when
+    # DEFAULT_VAULT_ID_MATCH is on. A wrong password moves on to the next secret; a
+    # malformed envelope stops at once, as ansible's AnsibleVaultFormatError does.
+    private def self.decrypt_content(content : String, secrets : Array(VaultSecrets::Secret)) : String
+      raise Failure.new("Input is not vault encrypted data.") unless vault_header?(content)
+
+      cipher = content.lines.first.split(';')[2]?.try(&.strip)
+      raise Failure.new("Vault envelope format error.") unless cipher
+      raise Failure.new("Cipher '#{cipher}' could not be found.") unless cipher == "AES256"
+
+      if AnsibleConfig.vault_id_match?
+        label = Vault.header_vault_id(content)
+        secrets = secrets.select { |secret| secret.label == label }
+      end
+
+      secrets.each do |secret|
+        begin
+          return Vault.decrypt(content, secret.password)
+        rescue Vault::WrongPasswordError
+          next
+        rescue ex : Vault::Error
+          raise Failure.new(ex.message || "Vault error")
+        end
+      end
+      raise Failure.new("Decryption failed (no vault secrets were found that could decrypt).")
     end
 
     private def self.encrypt_command(args : Array(String)) : Nil
-      vault_password_file, output_path, files = parse_file_args(args)
+      opts = parse_args("encrypt", args)
+      post_process(opts)
+      secrets = load_secrets(opts, create_new_password: true)
+      chosen = encrypt_secret(secrets, opts)
 
-      if files.empty?
-        STDERR.puts "Usage: #{@@program} encrypt [--vault-password-file FILE] [--output FILE] FILE ..."
-        exit 1
+      STDERR.puts "Reading plaintext input from stdin" if opts.files.empty? && STDIN.tty?
+
+      files_or_stdin(opts).each do |file|
+        source = real_path(file)
+        plaintext = read_source(source)
+        fail_error("input is already encrypted") if vault_header?(plaintext)
+        write_target(opts.output_file || source, Vault.encrypt(plaintext, chosen.password, chosen.label))
       end
 
-      # --output with multiple input files would write EVERY file's
-      # ciphertext to the ONE output path (last writer wins), leaving
-      # all the earlier input files unencrypted in place while reporting
-      # "Encryption successful" for each - exactly the silent multi-file
-      # overwrite this guard prevents.
-      if output_path && files.size > 1
-        STDERR.puts "Error: --output can only be used with a single FILE (got #{files.size}); omit --output to encrypt files in place."
-        exit 1
-      end
-
-      password = resolve_password(vault_password_file)
-
-      files.each do |file|
-        content = File.read(file)
-        if Vault.encrypted?(content)
-          puts "#{file} is already encrypted"
-          next
-        end
-
-        atomic_write(output_path || file, Vault.encrypt(content, password))
-        puts "Encryption successful"
-      end
+      STDERR.puts "Encryption successful" if STDOUT.tty?
     end
 
     private def self.decrypt_command(args : Array(String)) : Nil
-      vault_password_file, output_path, files = parse_file_args(args)
+      opts = parse_args("decrypt", args)
+      post_process(opts)
+      secrets = load_secrets(opts)
 
-      if files.empty?
-        STDERR.puts "Usage: #{@@program} decrypt [--vault-password-file FILE] [--output FILE] FILE ..."
-        exit 1
+      STDERR.puts "Reading ciphertext input from stdin" if opts.files.empty? && STDIN.tty?
+
+      files_or_stdin(opts).each do |file|
+        source = real_path(file)
+        content = read_source(source)
+        plaintext = begin
+          decrypt_content(content, secrets)
+        rescue ex : Failure
+          fail_file("decrypt", source, ex.message.to_s, origin_of(source), stdin_excerpt(source, content))
+        end
+        write_target(opts.output_file || source, plaintext)
       end
 
-      if output_path && files.size > 1
-        STDERR.puts "Error: --output can only be used with a single FILE (got #{files.size}); omit --output to decrypt files in place."
-        exit 1
-      end
-
-      password = resolve_password(vault_password_file)
-
-      files.each do |file|
-        content = File.read(file)
-        atomic_write(output_path || file, Vault.decrypt(content, password))
-        puts "Decryption successful"
-      end
+      STDERR.puts "Decryption successful" if STDOUT.tty?
     end
 
+    # view reads each file as the user named it (ansible does not resolve
+    # symlinks here) and prints every plaintext in turn.
     private def self.view_command(args : Array(String)) : Nil
-      vault_password_file, _output_path, files = parse_file_args(args)
+      opts = parse_args("view", args)
+      post_process(opts)
+      secrets = load_secrets(opts)
 
-      if files.size != 1
-        STDERR.puts "Usage: #{@@program} view [--vault-password-file FILE] FILE"
-        exit 1
+      opts.files.each do |file|
+        content = read_source(file)
+        plaintext = begin
+          decrypt_content(content, secrets)
+        rescue ex : Failure
+          fail_file("view", file, ex.message.to_s, origin_of(file), stdin_excerpt(file, content))
+        end
+        print_text(plaintext)
       end
-
-      password = resolve_password(vault_password_file)
-      puts Vault.decrypt(File.read(files[0]), password)
     end
 
     private def self.encrypt_string_command(args : Array(String)) : Nil
-      vault_password_file = nil
-      name = nil
-      strings = [] of String
-
-      parse_options(args) do |parser|
-        parser.on("--vault-password-file=FILE", "Vault password file") { |file| vault_password_file = file }
-        parser.on("--name=NAME", "Variable name to use in the output") { |value| name = value }
-        parser.unknown_args { |extra| strings.concat(extra) }
-      end
+      opts = parse_args("encrypt_string", args)
+      post_process(opts)
+      name = opts.name
+      strings = opts.files
 
       unless name
         STDERR.puts "Usage: #{@@program} encrypt_string [--vault-password-file FILE] --name VAR_NAME 'plaintext'"
@@ -312,60 +737,52 @@ module Krikri
         exit 1
       end
 
-      password = resolve_password(vault_password_file)
-      encrypted = Vault.encrypt(strings.join(" "), password)
+      secrets = load_secrets(opts, create_new_password: true)
+      chosen = encrypt_secret(secrets, opts)
+      encrypted = Vault.encrypt(strings.join(" "), chosen.password, chosen.label)
 
       puts "#{name}: !vault |"
       encrypted.each_line { |line| puts "          #{line}" unless line.empty? }
     end
 
+    # rekey decrypts each file with the current secrets and writes it back
+    # under the new one, keeping the file's mode and owner. ansible prints
+    # "Rekey successful" once, after the loop, on stderr, whatever happened
+    # to the files before.
     private def self.rekey_command(args : Array(String)) : Nil
-      vault_password_file = nil
-      new_vault_password_file = nil
-      files = [] of String
+      opts = parse_args("rekey", args)
+      post_process(opts)
+      old_secrets = load_secrets(opts)
 
-      parse_options(args) do |parser|
-        parser.on("--vault-password-file=FILE", "Current vault password file") { |file| vault_password_file = file }
-        parser.on("--new-vault-password-file=FILE", "New vault password file") { |file| new_vault_password_file = file }
-        parser.unknown_args { |extra| files.concat(extra) }
+      # ansible: with --encrypt-vault-id the new secrets start from the
+      # configured identity list, without it they start empty; --new-vault-id
+      # adds one either way.
+      new_ids = encrypt_id(opts) ? VaultSecrets.configured_identity_list.dup : [] of String
+      if new_vault_id = opts.new_vault_id
+        new_ids << new_vault_id
+      end
+      new_files = [] of String
+      if new_password_file = opts.new_vault_password_file
+        new_files << new_password_file
       end
 
-      if files.empty?
-        STDERR.puts "Usage: #{@@program} rekey [--vault-password-file FILE] --new-vault-password-file FILE FILE ..."
-        exit 1
+      new_secrets = VaultSecrets.setup(new_ids, new_files, opts.ask_vault_pass?, create_new_password: true)
+      fail_options("A new vault password is required to use Ansible's Vault rekey") if new_secrets.empty?
+      chosen = encrypt_secret(new_secrets, opts, ambiguous_ok: true)
+
+      opts.files.each do |file|
+        target = real_path(file)
+        content = read_source(target)
+        keep = File.info(target)
+        plaintext = begin
+          decrypt_content(content, old_secrets)
+        rescue ex : Failure
+          fail_file("rekey", target, ex.message.to_s, target)
+        end
+        atomic_write(target, Vault.encrypt(plaintext, chosen.password, chosen.label), keep)
       end
 
-      old_password = resolve_password(vault_password_file)
-      new_password = if file = new_vault_password_file
-                       read_password_file(file)
-                     else
-                       prompt_password("New vault password: ")
-                     end
-
-      files.each do |target_file|
-        plaintext = Vault.decrypt(File.read(target_file), old_password)
-        # Atomic (write-to-temp-then-rename): an interrupt mid-write used
-        # to leave the vault file truncated/destroyed - same pattern
-        # async_jobs.cr's write_status uses (atomic_write).
-        atomic_write(target_file, Vault.encrypt(plaintext, new_password))
-        puts "Rekey successful"
-      end
-    end
-
-    # Shared --vault-password-file/--output/positional-files parsing for
-    # encrypt/decrypt/view.
-    private def self.parse_file_args(args : Array(String)) : {String?, String?, Array(String)}
-      vault_password_file = nil
-      output_path = nil
-      files = [] of String
-
-      parse_options(args) do |parser|
-        parser.on("--vault-password-file=FILE", "Vault password file") { |file| vault_password_file = file }
-        parser.on("--output=FILE", "Output file (default: in place)") { |file| output_path = file }
-        parser.unknown_args { |extra| files.concat(extra) }
-      end
-
-      {vault_password_file, output_path, files}
+      STDERR.puts "Rekey successful"
     end
   end
 end

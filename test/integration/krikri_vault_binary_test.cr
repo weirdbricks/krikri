@@ -38,7 +38,7 @@ describe "krikri-vault binary" do
 
     code, out, _ = run_in(dir, VAULT, ["encrypt", "--vault-password-file", "pass.txt", "secrets.yml"])
     code.must_equal(0)
-    out.must_include("Encryption successful")
+    out.wont_include("Encryption successful")
     File.read(secrets).must_match(/\A\$ANSIBLE_VAULT;1\.1;AES256\n/)
 
     code, out, _ = run_in(dir, VAULT, ["view", "--vault-password-file", "pass.txt", "secrets.yml"])
@@ -47,7 +47,7 @@ describe "krikri-vault binary" do
 
     code, out, _ = run_in(dir, VAULT, ["decrypt", "--vault-password-file", "pass.txt", "secrets.yml"])
     code.must_equal(0)
-    out.must_include("Decryption successful")
+    out.wont_include("Decryption successful")
     File.read(secrets).must_equal("secret_val: abc123\n")
   end
 
@@ -71,10 +71,10 @@ describe "krikri-vault binary" do
     File.write(File.join(dir, "secrets.yml"), "secret_val: abc123\n")
     run_in(dir, VAULT, ["encrypt", "--vault-password-file", "pass.txt", "secrets.yml"])
 
-    code, out, _ = run_in(dir, VAULT, ["rekey", "--vault-password-file", "pass.txt",
+    code, _, err = run_in(dir, VAULT, ["rekey", "--vault-password-file", "pass.txt",
                                        "--new-vault-password-file", "new.txt", "secrets.yml"])
     code.must_equal(0)
-    out.must_include("Rekey successful")
+    err.must_include("Rekey successful")
 
     code, out, _ = run_in(dir, VAULT, ["view", "--vault-password-file", "new.txt", "secrets.yml"])
     code.must_equal(0)
@@ -82,7 +82,7 @@ describe "krikri-vault binary" do
 
     code, _, err = run_in(dir, VAULT, ["view", "--vault-password-file", "pass.txt", "secrets.yml"])
     code.must_equal(1)
-    err.must_include("ERROR!")
+    err.must_include("[ERROR]: Failed to view 'secrets.yml': Decryption failed")
   end
 
   it "--help and -h print the usage with exit 0" do
@@ -111,50 +111,50 @@ describe "krikri-vault binary" do
 
   it "names krikri-vault in usage lines when run under that name" do
     dir = fresh_dir
-    code, _, err = run_in(dir, VAULT, ["encrypt"])
-    code.must_equal(1)
-    err.must_include("Usage: krikri-vault encrypt [--vault-password-file FILE]")
+    code, _, err = run_in(dir, VAULT, ["encrypt", "--vault-password-file"])
+    code.must_equal(2)
+    err.must_include("usage: krikri-vault encrypt [-h] [--vault-id VAULT_IDS] [-J |")
+    err.must_include("krikri-vault encrypt: error: argument --vault-password-file/--vault-pass-file: expected one argument")
     err.wont_include("krikri-playbook")
   end
 
   it "keeps naming krikri-playbook vault in usage lines under the old name" do
     dir = fresh_dir
-    code, _, err = run_in(dir, PLAYBOOK, ["vault", "encrypt"])
-    code.must_equal(1)
-    err.must_include("Usage: krikri-playbook vault encrypt [--vault-password-file FILE]")
+    code, _, err = run_in(dir, PLAYBOOK, ["vault", "encrypt", "--vault-password-file"])
+    code.must_equal(2)
+    err.must_include("usage: krikri-playbook vault encrypt [-h] [--vault-id VAULT_IDS] [-J |")
+    err.must_include("krikri-playbook vault encrypt: error: argument --vault-password-file/--vault-pass-file: expected one argument")
     err.wont_include("krikri-vault")
   end
 
-  it "rejects an unknown subcommand with exit 1" do
+  it "rejects an unknown subcommand as an argparse invalid choice with exit 2" do
     dir = fresh_dir
     code, _, err = run_in(dir, VAULT, ["frobnicate"])
-    code.must_equal(1)
-    err.must_include("Unknown vault subcommand: frobnicate")
+    code.must_equal(2)
+    err.must_include("krikri-vault: error: argument action: invalid choice: 'frobnicate'")
   end
 
-  it "rejects an unknown option with exit 2 and a one-line error" do
+  it "rejects an unknown option with exit 2 and an argparse error" do
     dir = fresh_dir
     code, _, err = run_in(dir, VAULT, ["encrypt", "--bogus", "secrets.yml"])
     code.must_equal(2)
-    err.lines.size.must_equal(1)
-    err.must_include("ERROR! Invalid option: --bogus")
+    err.must_include("krikri-vault: error: unrecognized arguments: --bogus\n")
     err.wont_include("Unhandled exception")
   end
 
-  it "rejects a missing option value with exit 2 and a one-line error" do
+  it "rejects a missing option value with exit 2 and an argparse error" do
     dir = fresh_dir
     code, _, err = run_in(dir, VAULT, ["view", "--vault-password-file"])
     code.must_equal(2)
-    err.lines.size.must_equal(1)
-    err.must_include("ERROR! Missing option: --vault-password-file")
+    err.must_include("krikri-vault view: error: argument --vault-password-file/--vault-pass-file: expected one argument")
     err.wont_include("Unhandled exception")
   end
 
   it "does not offer --version under krikri-playbook vault" do
     dir = fresh_dir
     code, _, err = run_in(dir, PLAYBOOK, ["vault", "--version"])
-    code.must_equal(1)
-    err.must_include("Unknown vault subcommand: --version")
+    code.must_equal(2)
+    err.must_include("krikri-playbook vault: error: argument action: invalid choice: '--version'")
   end
 end
 
@@ -165,7 +165,7 @@ describe "krikri-playbook vault" do
 
     code, out, _ = run_in(dir, PLAYBOOK, ["vault", "encrypt", "--vault-password-file", "pass.txt", "secrets.yml"])
     code.must_equal(0)
-    out.must_include("Encryption successful")
+    out.wont_include("Encryption successful")
 
     code, out, _ = run_in(dir, VAULT, ["view", "--vault-password-file", "pass.txt", "secrets.yml"])
     code.must_equal(0)
