@@ -12,7 +12,7 @@ describe "Formula/krikri.rb install block" do
   end
 
   it "installs every top-level binary shipped in the release tarball" do
-    ["krikri-playbook", "krikri", "krikri-lint"].each do |binary|
+    ["krikri-playbook", "krikri", "krikri-lint", "krikri-vault"].each do |binary|
       install_body.must_match %r{bin\.install "#{binary}"}, "bin.install \"#{binary}\" missing from Formula/krikri.rb install block"
     end
   end

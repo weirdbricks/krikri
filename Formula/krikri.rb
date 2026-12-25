@@ -47,11 +47,15 @@ class Krikri < Formula
   # src/krikri/plugin_manager.cr#get_local_plugin_path by resolving a
   # "plugins" directory next to krikri-playbook's own (symlink-resolved)
   # executable path - so plugins/ must land in the same Cellar bin/ dir
-  # as the three top-level binaries, not the usual libexec/share split.
+  # as the four top-level binaries, not the usual libexec/share split.
   def install
     bin.install "krikri-playbook"
     bin.install "krikri"
     bin.install "krikri-lint"
+    # krikri-vault is missing from the pinned release (v0.9.4025), and an
+    # unconditional bin.install of a missing file fails the whole brew
+    # install. Install it only where the tarball has it.
+    bin.install "krikri-vault" if File.exist?("krikri-vault")
     bin.install "plugins"
   end
 

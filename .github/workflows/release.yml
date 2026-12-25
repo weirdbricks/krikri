@@ -104,7 +104,7 @@ jobs:
             # Alpine ships liblzma.a in its own xz-static package (xz-dev has
             # only the .so), so assert the result rather than trusting the
             # package list.
-            for f in bin/krikri-playbook bin/krikri bin/krikri-lint bin/differential_fuzz bin/plugins/*; do
+            for f in bin/krikri-playbook bin/krikri bin/krikri-lint bin/krikri-vault bin/differential_fuzz bin/plugins/*; do
               file \"\$f\" | grep -Eq 'statically linked|static-pie linked' || {
                 echo \"release binary is not static: \$f\"
                 file \"\$f\"
@@ -377,11 +377,12 @@ jobs:
             # src/krikri/plugin_manager.cr#get_local_plugin_path by resolving a
             # "plugins" directory next to krikri-playbook's own (symlink-resolved)
             # executable path - so plugins/ must land in the same Cellar bin/ dir
-            # as the three top-level binaries, not the usual libexec/share split.
+            # as the four top-level binaries, not the usual libexec/share split.
             def install
               bin.install "krikri-playbook"
               bin.install "krikri"
               bin.install "krikri-lint"
+              bin.install "krikri-vault"
               bin.install "plugins"
             end
 

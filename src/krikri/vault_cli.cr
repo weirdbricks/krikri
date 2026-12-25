@@ -1,16 +1,32 @@
 require "option_parser"
 require "./vault"
+require "./version"
 
 module Krikri
-  # VaultCli - `krikri-playbook vault <subcommand> ...`, matching real
+  # VaultCli - `krikri-playbook vault <subcommand> ...` and, run under the
+  # name `krikri-vault` (a hardlink of bin/krikri-playbook, see
+  # krikri-playbook.cr), `krikri-vault <subcommand> ...`. Both match real
   # `ansible-vault`'s CLI shape for the common, non-interactive
   # subcommands. `create`/`edit` (which launch $EDITOR) aren't implemented.
   module VaultCli
-    def self.run(args : Array(String)) : Nil
+    STANDALONE_NAME = "krikri-vault"
+
+    # The command the user typed, quoted in every usage line. Set by `run`.
+    @@program = "krikri-playbook vault"
+
+    def self.run(args : Array(String), program : String = "krikri-playbook vault") : Nil
+      @@program = program
       subcommand = args[0]?
       unless subcommand
         usage
         exit 1
+      end
+
+      # --version exists only for the standalone name: `krikri-playbook vault`
+      # keeps exactly the surface it had before krikri-vault existed.
+      if subcommand == "--version" && program == STANDALONE_NAME
+        print_version
+        return
       end
 
       rest = args[1..]
@@ -36,15 +52,41 @@ module Krikri
       exit 1
     end
 
+    # Same shape as krikri-lint's --version: colour only on a terminal, or when
+    # ANSIBLE_FORCE_COLOR=1 asks for it.
+    private def self.print_version : Nil
+      Colorize.enabled = true if ENV["ANSIBLE_FORCE_COLOR"]? == "1"
+      puts Krikri.version_info(STANDALONE_NAME, Krikri::VERSION,
+        "Ansible Vault encryption and decryption (ansible-vault counterpart)",
+        color: Colorize.enabled?)
+    end
+
     private def self.usage : Nil
-      puts "Usage: krikri-playbook vault {encrypt|decrypt|view|encrypt_string|rekey} [options] [file ...]"
+      puts "Usage: #{@@program} {encrypt|decrypt|view|encrypt_string|rekey} [options] [file ...]"
       puts ""
       puts "Examples:"
-      puts "  krikri-playbook vault encrypt --vault-password-file pass.txt secrets.yml"
-      puts "  krikri-playbook vault decrypt --vault-password-file pass.txt secrets.yml"
-      puts "  krikri-playbook vault view --vault-password-file pass.txt secrets.yml"
-      puts "  krikri-playbook vault encrypt_string --vault-password-file pass.txt --name db_password 'hunter2'"
-      puts "  krikri-playbook vault rekey --vault-password-file old.txt --new-vault-password-file new.txt secrets.yml"
+      puts "  #{@@program} encrypt --vault-password-file pass.txt secrets.yml"
+      puts "  #{@@program} decrypt --vault-password-file pass.txt secrets.yml"
+      puts "  #{@@program} view --vault-password-file pass.txt secrets.yml"
+      puts "  #{@@program} encrypt_string --vault-password-file pass.txt --name db_password 'hunter2'"
+      puts "  #{@@program} rekey --vault-password-file old.txt --new-vault-password-file new.txt secrets.yml"
+    end
+
+    # Every subcommand parses its options here. `-h`/`--help` prints the usage
+    # and exits 0, as ansible-vault does. An unknown option or a value-less
+    # option is a one-line error with exit 2 (ansible-vault's argparse code):
+    # OptionParser's own exception would end the process with a backtrace.
+    private def self.parse_options(args : Array(String), & : OptionParser ->) : Nil
+      OptionParser.parse(args) do |parser|
+        yield parser
+        parser.on("-h", "--help", "Show this help") do
+          usage
+          exit 0
+        end
+      end
+    rescue ex : OptionParser::InvalidOption | OptionParser::MissingOption
+      STDERR.puts "ERROR! #{ex.message}"
+      exit 2
     end
 
     # Atomic (write-to-random-temp-then-rename), 0600. Renaming replaces
@@ -188,7 +230,7 @@ module Krikri
       vault_password_file, output_path, files = parse_file_args(args)
 
       if files.empty?
-        STDERR.puts "Usage: krikri-playbook vault encrypt [--vault-password-file FILE] [--output FILE] FILE ..."
+        STDERR.puts "Usage: #{@@program} encrypt [--vault-password-file FILE] [--output FILE] FILE ..."
         exit 1
       end
 
@@ -220,7 +262,7 @@ module Krikri
       vault_password_file, output_path, files = parse_file_args(args)
 
       if files.empty?
-        STDERR.puts "Usage: krikri-playbook vault decrypt [--vault-password-file FILE] [--output FILE] FILE ..."
+        STDERR.puts "Usage: #{@@program} decrypt [--vault-password-file FILE] [--output FILE] FILE ..."
         exit 1
       end
 
@@ -242,7 +284,7 @@ module Krikri
       vault_password_file, _output_path, files = parse_file_args(args)
 
       if files.size != 1
-        STDERR.puts "Usage: krikri-playbook vault view [--vault-password-file FILE] FILE"
+        STDERR.puts "Usage: #{@@program} view [--vault-password-file FILE] FILE"
         exit 1
       end
 
@@ -255,19 +297,19 @@ module Krikri
       name = nil
       strings = [] of String
 
-      OptionParser.parse(args) do |parser|
+      parse_options(args) do |parser|
         parser.on("--vault-password-file=FILE", "Vault password file") { |file| vault_password_file = file }
         parser.on("--name=NAME", "Variable name to use in the output") { |value| name = value }
         parser.unknown_args { |extra| strings.concat(extra) }
       end
 
       unless name
-        STDERR.puts "Usage: krikri-playbook vault encrypt_string [--vault-password-file FILE] --name VAR_NAME 'plaintext'"
+        STDERR.puts "Usage: #{@@program} encrypt_string [--vault-password-file FILE] --name VAR_NAME 'plaintext'"
         exit 1
       end
 
       if strings.empty?
-        STDERR.puts "Usage: krikri-playbook vault encrypt_string [--vault-password-file FILE] --name VAR_NAME 'plaintext'"
+        STDERR.puts "Usage: #{@@program} encrypt_string [--vault-password-file FILE] --name VAR_NAME 'plaintext'"
         exit 1
       end
 
@@ -283,14 +325,14 @@ module Krikri
       new_vault_password_file = nil
       files = [] of String
 
-      OptionParser.parse(args) do |parser|
+      parse_options(args) do |parser|
         parser.on("--vault-password-file=FILE", "Current vault password file") { |file| vault_password_file = file }
         parser.on("--new-vault-password-file=FILE", "New vault password file") { |file| new_vault_password_file = file }
         parser.unknown_args { |extra| files.concat(extra) }
       end
 
       if files.empty?
-        STDERR.puts "Usage: krikri-playbook vault rekey [--vault-password-file FILE] --new-vault-password-file FILE FILE ..."
+        STDERR.puts "Usage: #{@@program} rekey [--vault-password-file FILE] --new-vault-password-file FILE FILE ..."
         exit 1
       end
 
@@ -318,7 +360,7 @@ module Krikri
       output_path = nil
       files = [] of String
 
-      OptionParser.parse(args) do |parser|
+      parse_options(args) do |parser|
         parser.on("--vault-password-file=FILE", "Vault password file") { |file| vault_password_file = file }
         parser.on("--output=FILE", "Output file (default: in place)") { |file| output_path = file }
         parser.unknown_args { |extra| files.concat(extra) }

@@ -64,6 +64,16 @@ describe "homebrew formulas" do
       .must_equal(true, "krikri-multiarch formula does not install krikri-lint")
   end
 
+  it "install krikri-vault in both formulas, only where the pinned tarball has it" do
+    # krikri-vault is not in the pinned release tarball yet, so an
+    # unconditional bin.install would fail brew install; each formula must
+    # guard it with File.exist? (the multiarch one on its per-arch path).
+    File.read(FORMULAS["krikri"]).includes?("bin.install \"krikri-vault\" if File.exist?(\"krikri-vault\")")
+      .must_equal(true, "krikri formula does not install krikri-vault behind a File.exist? guard")
+    File.read(FORMULAS["krikri-multiarch"]).includes?("bin.install \"\#{arch}/krikri-vault\" if File.exist?(\"\#{arch}/krikri-vault\")")
+      .must_equal(true, "krikri-multiarch formula does not install krikri-vault behind a File.exist? guard")
+  end
+
   it "install the Linux plugin sets a Mac controller needs for Linux targets" do
     # plugin_manager looks up cross-OS targets as plugins-<os>-<arch>/
     # next to the executable, so the multiarch formula must land both

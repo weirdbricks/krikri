@@ -294,6 +294,14 @@ module Krikri
         exit 0
       end
 
+      # Same multi-call trick for the ansible-vault counterpart: build.sh
+      # hardlinks bin/krikri-vault to this binary, and its CLI shares nothing
+      # with the playbook setup below.
+      if File.basename(PROGRAM_NAME) == "krikri-vault"
+        Krikri::VaultCli.run(ARGV, "krikri-vault")
+        exit 0
+      end
+
       # ansible loads ansible.cfg, and resolves every relative path in it, from
       # the directory it was started in - before any playbook-relative chdir.
       Krikri::AnsibleConfig.base_dir = Dir.current
@@ -801,7 +809,8 @@ module Krikri
             puts "  krikri-playbook --vault-password-file pass.txt playbook.yml"
             puts ""
             puts "Vault:"
-            puts "  krikri-playbook vault encrypt|decrypt|view|encrypt_string|rekey ..."
+            puts "  krikri-vault encrypt|decrypt|view|encrypt_string|rekey ..."
+            puts "  (krikri-playbook vault ... runs the same subcommands)"
             exit
           end
 

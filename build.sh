@@ -780,6 +780,9 @@ fi
 # compiled the whole engine a second time (~14s and ~2GB per build).
 # The link is (re)made after the pool drains, below.
 ADHOC_BINARY="$OUTPUT_DIR/krikri"
+# krikri-vault (ansible-vault counterpart) is the same kind of link, for
+# the same reason: Krikri::VaultCli runs when exec'd as krikri-vault.
+VAULT_BINARY="$OUTPUT_DIR/krikri-vault"
 
 # Build krikri-lint (static analysis, see krikri-lint.md)
 echo -e "${YELLOW}🔨 Building krikri-lint...${NC}"
@@ -1411,8 +1414,14 @@ done
 
 # bin/krikri -> bin/krikri-playbook (multi-call, see ADHOC_BINARY above).
 # Also replaces a real bin/krikri left by a pre-multi-call build.
+# bin/krikri-vault gets the same link (see VAULT_BINARY). This runs on every
+# build, including the no-op one where the main binary is already up to date,
+# so a bin/ built before krikri-vault existed still gets it.
 if [ -f "$MAIN_BINARY" ] && [ "$(stat $STAT_INODE_FLAG "$ADHOC_BINARY" 2>/dev/null)" != "$(stat $STAT_INODE_FLAG "$MAIN_BINARY")" ]; then
     ln -f "$MAIN_BINARY" "$ADHOC_BINARY"
+fi
+if [ -f "$MAIN_BINARY" ] && [ "$(stat $STAT_INODE_FLAG "$VAULT_BINARY" 2>/dev/null)" != "$(stat $STAT_INODE_FLAG "$MAIN_BINARY")" ]; then
+    ln -f "$MAIN_BINARY" "$VAULT_BINARY"
 fi
 
 if [ -f "$STATUS_DIR/FAT_BUILD.fail" ]; then
@@ -1469,6 +1478,7 @@ echo -e "${BLUE}╚════════════════════�
 echo ""
 echo -e "${GREEN}Executable:${NC} $OUTPUT_DIR/krikri-playbook"
 echo -e "${GREEN}Executable:${NC} $OUTPUT_DIR/krikri"
+echo -e "${GREEN}Executable:${NC} $OUTPUT_DIR/krikri-vault"
 echo -e "${GREEN}Plugins:${NC} $PLUGINS_DIR/ ($PLUGIN_COUNT plugins)"
 echo ""
 echo -e "${YELLOW}Quick Start:${NC}"
