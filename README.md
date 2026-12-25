@@ -213,14 +213,6 @@ This project was built with the help of AI coding assistants (Claude Code)
 and other AI models: DeepSeek V4.1 Flash, GLM 5.3 Flash, MiMo V2.6 Pro,
 and Meta's Ember 1.1.
 
-Thanks also to:
-
-- [Crystal](https://crystal-lang.org/), the language this is built with
-- [crinja](https://github.com/straight-shoota/crinja), which krikri used
-  for Jinja2 templating before its own
-  [krikri-jinja](https://github.com/weirdbricks/krikri-jinja) engine, and
-  the other Crystal shards in `shard.yml`
-
 **Ansible** and the Ansible logo are trademarks of Red Hat, Inc., registered
 in the United States and other countries. This project is not affiliated
 with, sponsored by, or endorsed by Red Hat, Inc. or the Ansible project.
