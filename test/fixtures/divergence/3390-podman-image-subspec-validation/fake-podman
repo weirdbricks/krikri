@@ -1,0 +1,16 @@
+#!/bin/sh
+# Inspect always fails (#3390): the first task pins run_podman_command's
+# wording; every later task dies in argument validation before podman
+# runs, so the rest of the stub is never exercised.
+case "$1" in
+image)
+  case "$2" in
+  exists) exit 0 ;;
+  ls) case "$*" in *--quiet*) echo "sha256:1111222233334444" ;; *) echo '[{"Digest": "sha256:aaaa", "Id": "1111222233334444"}]' ;; esac ;;
+  esac
+  ;;
+inspect) echo "Error: no such object" >&2; exit 125 ;;
+pull) echo "1111222233334444" ;;
+*) echo "stub" ;;
+esac
+exit 0
