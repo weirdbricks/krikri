@@ -524,6 +524,16 @@ describe "replace plugin" do
     File.read(path).must_equal("bar! baz\n")
   end
 
+  it "does not treat a named-group spelling inside a (?#...) comment as a defined group" do
+    # PythonPattern.scan skips comment bodies; the pattern defines no groups,
+    # so re.sub's template parser crashes on \g<x> like real ansible.
+    path = fresh_file("named_in_comment.txt", "abc\n")
+
+    result = PluginSpecHelper.run("replace", {"path" => path, "regexp" => "(?#(?P<x>)abc", "replace" => "\\g<x>"})
+
+    assert_module_crash(result, path, "abc\n", "Task failed: Module failed: unknown group name 'x'", "unknown group name 'x'")
+  end
+
   it "reproduces Ansible's uncaught re.error module crash for a bad regexp" do
     # Position 10 is the unterminated '(' index, Python-style.
     path = fresh_file("bad_regexp.txt", "hello world\n")
@@ -1044,6 +1054,18 @@ describe "replace plugin" do
     result["changed"].as_bool.must_equal(false)
     result["msg"].as_s.must_equal("")
     mode_of(real).must_equal(0o644)
+  end
+
+  it "crashes with basic.py's OSError text when chmod is refused" do
+    skip "a root chmod of a procfs file is not refused on every kernel" if PluginSpecHelper.running_as_root?
+    skip "no /proc/version on this host" unless File.exists?("/proc/version")
+
+    result = PluginSpecHelper.run("replace", {"path" => "/proc/version", "regexp" => "^zzz-not-here", "replace" => "x", "mode" => "0600"})
+
+    result["failed"].as_bool.must_equal(true)
+    result["changed"].as_bool.must_equal(false)
+    result["msg"].as_s.must_equal("Task failed: Module failed: [Errno 1] Operation not permitted: b'/proc/version'")
+    result["_ansible_error_detail"].as_s.must_equal("[Errno 1] Operation not permitted: b'/proc/version'")
   end
 
   it "reports chattr failures with msg, details and the path stat block" do

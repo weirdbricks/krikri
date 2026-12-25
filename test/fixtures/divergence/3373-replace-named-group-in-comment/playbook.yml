@@ -1,0 +1,15 @@
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: replace with named-group text inside a (?#...) comment
+      ansible.builtin.replace:
+        path: f.txt
+        regexp: '(?#(?P<x>)abc'
+        replace: '\g<x>'
+      register: result
+      ignore_errors: true
+
+    - name: Dump failure
+      ansible.builtin.debug:
+        msg: "{{ result | to_json }}"

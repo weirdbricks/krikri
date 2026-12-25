@@ -1,0 +1,23 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [replace with named-group text inside a (?#...) comment] ******************
+[ERROR]: Task failed: Module failed: unknown group name 'x'
+Origin: <WORK>/playbook.yml:5:7
+
+3   gather_facts: false
+4   tasks:
+5     - name: replace with named-group text inside a (?#...) comment
+        ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Module failed: unknown group name 'x'"}
+...ignoring
+
+TASK [Dump failure] ************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"Task failed: Module failed: unknown group name 'x'\"}"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=2    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=1   
+

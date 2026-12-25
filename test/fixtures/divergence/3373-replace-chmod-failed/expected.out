@@ -1,0 +1,23 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [replace mode change on a procfs file] ************************************
+[ERROR]: Task failed: Module failed: [Errno 1] Operation not permitted: b'/proc/version'
+Origin: <WORK>/playbook.yml:5:7
+
+3   gather_facts: false
+4   tasks:
+5     - name: replace mode change on a procfs file
+        ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Module failed: [Errno 1] Operation not permitted: b'/proc/version'"}
+...ignoring
+
+TASK [Dump chmod failure] ******************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"Task failed: Module failed: [Errno 1] Operation not permitted: b'/proc/version'\"}"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=2    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=1   
+
