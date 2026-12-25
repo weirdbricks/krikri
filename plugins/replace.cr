@@ -212,7 +212,7 @@ module Krikri
         section_regex = begin
           Regex.new(section_scan.translated, Regex::CompileOptions::DOTALL)
         rescue ex : Regex::Error | ArgumentError
-          return PluginResult.module_crash(PythonPattern.python_pcre_error(ex.message.not_nil!, section_scan))
+          return PluginResult.module_crash(PythonPattern.python_pcre_error(ex.message || "", section_scan))
         end
 
         match = section_regex.match(content)
@@ -260,7 +260,7 @@ module Krikri
       regex = begin
         Regex.new(pattern_scan.translated, Regex::CompileOptions::MULTILINE_ONLY)
       rescue ex : Regex::Error | ArgumentError
-        return PluginResult.module_crash(PythonPattern.python_pcre_error(ex.message.not_nil!, pattern_scan))
+        return PluginResult.module_crash(PythonPattern.python_pcre_error(ex.message || "", pattern_scan))
       end
 
       # Real replace.py feeds the `replace:` string through Python re.sub's
@@ -635,11 +635,11 @@ module Krikri
             raise re_error("missing #{label}") if result.empty?
             raise re_error("missing #{terminator}, unterminated name", result.size)
           end
-          if current[0] == terminator
+          if current == terminator.to_s
             raise re_error("missing #{label}", 1) if result.empty?
             break
           end
-          result << current[0]
+          current.each_char { |char| result << char }
         end
         result.join
       end
@@ -659,7 +659,7 @@ module Krikri
         digits = String.build { |buffer| buffer << first }
         if digit?(DIGITS)
           digits = "#{digits}#{take}"
-          if OCT_DIGITS.includes?(first) && OCT_DIGITS.includes?(digits[1]) && digit?(DIGITS)
+          if OCT_DIGITS.includes?(first) && OCT_DIGITS.includes?(digits[1]) && digit?(OCT_DIGITS)
             digits = "#{digits}#{take}"
             value = digits.to_i(8)
             if value > 0o377
@@ -699,11 +699,11 @@ module Krikri
           return
         end
 
-        unless identifier?(name)
-          raise re_error("bad character in group name '#{name}'", name.size + 1)
+        unless PythonPattern.identifier_name?(name)
+          raise re_error("bad character in group name #{PythonRepr.string(name)}", name.size + 1)
         end
         unless named_groups.includes?(name)
-          raise CrashError.new("unknown group name '#{name}'")
+          raise CrashError.new("unknown group name #{PythonRepr.string(name)}")
         end
         flush_literal
         @parts << TemplatePart.new(:named, name)
@@ -712,23 +712,6 @@ module Krikri
       # Whether the pending token is this one-character class's member.
       private def digit?(set : String) : Bool
         !!token.try { |current| current.size == 1 && set.includes?(current[0]) }
-      end
-
-      # str.isidentifier(), as far as a group name can exercise it: no
-      # leading digit, letters/digits/underscores only. Every non-ASCII
-      # character counts as a letter here - Crystal has no Unicode
-      # category predicates, and the only cases this decides are exotic
-      # group names like `\g<é>`, which real takes to the group-name
-      # lookup (and this too) rather than to the "bad character" error.
-      private def identifier?(name : String) : Bool
-        return false if name.empty?
-        name.each_char.with_index do |char, index|
-          letter = char.ascii_letter? || !char.ascii?
-          digit = char.ascii_number?
-          return false unless letter || digit || char == '_'
-          return false if index.zero? && digit
-        end
-        true
       end
     end
 
@@ -1147,7 +1130,7 @@ module Krikri
         begin
           File.rename(temp_file, dest)
         rescue ex : File::Error
-          if failure = atomic_move_workaround(temp_file, dest, bytes, secontext, ex)
+          if failure = atomic_move_workaround(temp_file, dest, bytes, ex)
             return failure
           end
         end
@@ -1168,7 +1151,7 @@ module Krikri
     # atomic_move's move-rename fallbacks: EPERM, EACCES, EBUSY, EXDEV, ETXTBSY.
     private ATOMIC_MOVE_WORKAROUND_ERRNOS = [Errno::EPERM.value, Errno::EACCES.value, Errno::EBUSY.value, Errno::EXDEV.value, Errno::ETXTBSY.value]
 
-    private def atomic_move_workaround(temp_file : String, dest : String, content_bytes : Bytes, secontext : Array(String?)?, ex : File::Error) : PluginResult?
+    private def atomic_move_workaround(temp_file : String, dest : String, content_bytes : Bytes, ex : File::Error) : PluginResult?
       source = temp_file
       errno = ex.os_error.try(&.value)
       unless errno && ATOMIC_MOVE_WORKAROUND_ERRNOS.includes?(errno)

@@ -1,0 +1,39 @@
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: replace octal escape with a non-octal third digit
+      ansible.builtin.replace:
+        path: f.txt
+        regexp: 'abc'
+        replace: '\778'
+      register: octal_result
+      ignore_errors: true
+
+    - name: Dump octal failure
+      ansible.builtin.debug:
+        msg: "{{ octal_result | to_json }}"
+
+    - name: replace group name with a Unicode decimal digit
+      ansible.builtin.replace:
+        path: f.txt
+        regexp: 'abc'
+        replace: '\g<٢>'
+      register: unicode_result
+      ignore_errors: true
+
+    - name: Dump unicode-name failure
+      ansible.builtin.debug:
+        msg: "{{ unicode_result | to_json }}"
+
+    - name: replace group name with an escaped character
+      ansible.builtin.replace:
+        path: f.txt
+        regexp: 'abc'
+        replace: '\g<\u0301a>'
+      register: escaped_result
+      ignore_errors: true
+
+    - name: Dump escaped-name failure
+      ansible.builtin.debug:
+        msg: "{{ escaped_result | to_json }}"

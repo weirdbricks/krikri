@@ -1,0 +1,57 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [replace octal escape with a non-octal third digit] ***********************
+[ERROR]: Task failed: Module failed: Unable to process replace due to error: invalid group reference 77 at position 1
+Origin: <WORK>/playbook.yml:5:7
+
+3   gather_facts: false
+4   tasks:
+5     - name: replace octal escape with a non-octal third digit
+        ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Unable to process replace due to error: invalid group reference 77 at position 1"}
+...ignoring
+
+TASK [Dump octal failure] ******************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"Unable to process replace due to error: invalid group reference 77 at position 1\"}"
+}
+
+TASK [replace group name with a Unicode decimal digit] *************************
+[ERROR]: Task failed: Module failed: Unable to process replace due to error: bad character in group name '٢' at position 3
+Origin: <WORK>/playbook.yml:17:7
+
+15         msg: "{{ octal_result | to_json }}"
+16
+17     - name: replace group name with a Unicode decimal digit
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Unable to process replace due to error: bad character in group name '٢' at position 3"}
+...ignoring
+
+TASK [Dump unicode-name failure] ***********************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"Unable to process replace due to error: bad character in group name '\\u0662' at position 3\"}"
+}
+
+TASK [replace group name with an escaped character] ****************************
+[ERROR]: Task failed: Module failed: Unable to process replace due to error: bad character in group name '\\u0301a' at position 3
+Origin: <WORK>/playbook.yml:29:7
+
+27         msg: "{{ unicode_result | to_json }}"
+28
+29     - name: replace group name with an escaped character
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Unable to process replace due to error: bad character in group name '\\\\u0301a' at position 3"}
+...ignoring
+
+TASK [Dump escaped-name failure] ***********************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"Unable to process replace due to error: bad character in group name '\\\\\\\\u0301a' at position 3\"}"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=6    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=3   
+

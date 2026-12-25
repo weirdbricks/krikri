@@ -474,6 +474,14 @@ describe "replace plugin" do
     assert_module_crash(result, path, "kpg\n", "Unable to process replace due to error: bad escape \\q at position 0")
   end
 
+  it "fails a \\g<name> reference whose name is not a Python identifier" do
+    path = fresh_file("groupname_bad_char.txt", "kpg\n")
+
+    result = PluginSpecHelper.run("replace", {"path" => path, "regexp" => "kpg", "replace" => "\\g<a-b>"})
+
+    assert_module_crash(result, path, "kpg\n", "Unable to process replace due to error: bad character in group name 'a-b' at position 3")
+  end
+
   it "reports a trailing lone backslash in the replacement the way re.sub does" do
     # A trailing lone backslash is "bad escape (end of pattern)".
     path = fresh_file("trailing_backslash.txt", "kpg\n")
@@ -492,6 +500,32 @@ describe "replace plugin" do
 
     result["changed"].as_bool.must_equal(true)
     File.read(path).must_equal("A\t\\-\n")
+  end
+
+  it "treats a non-octal third digit as part of a group reference, not an octal escape" do
+    # Python only takes the third digit into an octal escape when it is
+    # octal (\778 is group 77 followed by literal 8).
+    path = fresh_file("octal_non_octal_third.txt", "ab\n")
+
+    result = PluginSpecHelper.run("replace", {"path" => path, "regexp" => "(a)(b)", "replace" => "\\778"})
+
+    assert_module_crash(result, path, "ab\n", "Unable to process replace due to error: invalid group reference 77 at position 1")
+  end
+
+  it "validates a \\g<name> group name with Python's str.isidentifier" do
+    path = fresh_file("groupname_unicode_digit.txt", "abc\n")
+
+    result = PluginSpecHelper.run("replace", {"path" => path, "regexp" => "abc", "replace" => "\\g<\u0662>"})
+
+    assert_module_crash(result, path, "abc\n", "Unable to process replace due to error: bad character in group name '\u0662' at position 3")
+  end
+
+  it "keeps an escaped character in a \\g<name> group name" do
+    path = fresh_file("groupname_escaped.txt", "abc\n")
+
+    result = PluginSpecHelper.run("replace", {"path" => path, "regexp" => "abc", "replace" => "\\g<\\u0301a>"})
+
+    assert_module_crash(result, path, "abc\n", "Unable to process replace due to error: bad character in group name '\\\\u0301a' at position 3")
   end
 
   # replace.py compiles the regexp (and the composed before/after
