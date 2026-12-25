@@ -1248,18 +1248,6 @@ module Krikri
       module_name.sub(RuntimePluginRegistry::STRIPPED_NAMESPACE, "")
     end
 
-    # Plugins that read the full `vars` context inside the plugin
-    # process (`debug`/`assert` only). Both are controller-side action
-    # plugins that never reach module dispatch, so this is unreachable
-    # on the normal path — it states the pruning rule explicitly so
-    # `build_plugin_config`'s pruning is not "simplified" into always
-    # sending the full context. Reachability is tracked in #3470.
-    NEEDS_FULL_VARS = Set{"debug", "assert"}
-
-    def self.needs_full_vars?(module_name : String) : Bool
-      NEEDS_FULL_VARS.includes?(simple_plugin_name(module_name))
-    end
-
     # The `vars` payload of every pruned (non-full-vars) plugin config -
     # what build_plugin_config sends over the wire instead of the whole
     # vars context.
