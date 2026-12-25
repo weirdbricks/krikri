@@ -5830,9 +5830,7 @@ module Krikri
       # tasks:/include_role: reach their own TaskInclude/IncludeRole
       # attribute validation in their own parse paths.
       if task_hash["static"]? && module_name
-        static_message = "'static' is not a valid attribute for a Task\n" \
-                         "This error can be suppressed as a warning using the " \
-                         "\"invalid_task_attribute_failed\" configuration"
+        static_message = invalid_attribute_message("static", "Task")
         # The source map records the static: entry's VALUE position;
         # Ansible's Origin points at the KEY itself (live-verified:
         # `      static: no` → column 7, the 's'), so walk back to the
@@ -6301,7 +6299,7 @@ module Krikri
           if !action_directive_present && module_name.nil? && legacy_conflict_key.nil? &&
              (class_name = unexpected_meta_param_type(value))
             raise MetaActionTypeError.new(origin_error_render(
-              "unexpected parameter type in action: <class '#{class_name}'>",
+              unexpected_parameter_message(class_name),
               source_file, source_map, keyword_prefix))
           end
           legacy_key_first = module_name.nil?
@@ -6345,7 +6343,7 @@ module Krikri
           # BEFORE any later key's conflict can fire.
           if class_name = unexpected_meta_param_type(value)
             raise MetaActionTypeError.new(origin_error_render(
-              "unexpected parameter type in action: <class '#{class_name}'>",
+              unexpected_parameter_message(class_name),
               source_file, source_map, keyword_prefix))
           end
         end
