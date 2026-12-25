@@ -214,6 +214,12 @@ describe Krikri::VariableSubstitutor::FilterEngine do
     engine.apply(s("mysecret"), %(hash('md5'))).as_s.must_equal("06c219e5bc8378f3a8a3f83b4b7e4649")
   end
 
+  # No slow tier for these pins (issue #3491): the runner has serial!/
+  # exclusive! (process-state isolation, not duration) and sharding by
+  # measured weight, but no skip-by-duration tier, and inventing one in
+  # the minitest fork for these is disproportionate. The 656000-round
+  # default is libxcrypt/ansible's own default, so lowering rounds would
+  # drop the parity pin; keep them in the normal tier.
   it "password_hash produces a real crypt(3) hash, not the plaintext passthrough" do
     # `'secret' | password_hash('sha512')` produces a salted crypt(3)
     # hash, never the plaintext.
