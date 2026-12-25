@@ -3495,7 +3495,7 @@ module Krikri
       # blocks and before its line. See #emit_loop_item_label_fact_deprecation.
       # A when:-skipped item is labelled only while real DISPLAYS its
       # result, so a skip whose export died (see
-      # ResultDisplay.skip_result_displayed?) never gets this block - the
+      # skipped_result_displayed?) never gets this block - the
       # shared verdict is asked once here and reused by the line below
       # (issue #2384). An executed item always displays.
       item_displayed = skipped.nil? || skipped_result_displayed?(task, item_level: true, vars_context: base_vars_context)

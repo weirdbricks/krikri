@@ -3619,7 +3619,7 @@ module Krikri
         unless when_result
           connection_host = host.name
           # One shared verdict on whether real displays this pre-keyword
-          # skip at all (see ResultDisplay.skip_result_displayed?): it emits
+          # skip at all (see skipped_result_displayed?): it emits
           # the dispatch warning when the export dies, and everything real
           # only produces while RENDERING the line hangs off the same
           # answer - including the label block below.

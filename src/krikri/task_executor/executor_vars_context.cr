@@ -4494,10 +4494,11 @@ module Krikri
 
     # Whether real's callback dies exporting this task's skipped result, so
     # that its result line (and the deprecations riding it) never reach the
-    # console. The rule itself is ResultDisplay.skip_result_displayed?'s -
-    # this is the executor's spelling of it, adding the check-mode fallback
-    # for the callers that reach a skip without a live vars context. The RAW
-    # `no_log:` expression is re-rendered against live vars, so
+    # console. This is the one spelling of the rule (issue #3296 retired
+    # the unmemoized ResultDisplay copy), adding the check-mode fallback
+    # for the callers that reach a skip without a live vars context. The
+    # RAW `no_log:` expression is re-rendered against live vars through
+    # #render_keyword_template's per-task memo, so
     # `{{ item.no_log | default(omit) }}` reaches `omit` through the undefined
     # item it is given on a when:-false skip.
     private def no_log_renders_omit?(task : Task?, vars_context : Hash(String, JSON::Any)? = nil) : Bool

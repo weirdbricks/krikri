@@ -3196,7 +3196,7 @@ describe "INJECT_FACTS_AS_VARS ahead of a task-arg finalization [ERROR] chain" d
 end
 
 # A pre-keyword skip whose export crashes (no_log omit sentinel, see
-# ResultDisplay.skip_result_displayed?) is never labelled, so its label's
+# executor's skipped_result_displayed?) is never labelled, so its label's
 # deprecation block is not printed (issue #2384).
 describe "INJECT_FACTS_AS_VARS deprecation from a skipped loop's item label" do
   it "drops the item-label block when the skip's export dies" do
