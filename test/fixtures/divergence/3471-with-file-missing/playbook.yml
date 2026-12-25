@@ -1,0 +1,31 @@
+---
+# Issue #3471: a missing with_file: entry is the file LOOKUP's failure in
+# real ansible (bare message, Origin: <unknown>, invoke_lookup() frame).
+# krikri's resolve_with_file raised its own WhenEvaluationError
+# ("Unable to access the file '...': not found"), which printed as a
+# when:-style "Task failed:" chain instead. A malformed-JSON-looking
+# term ("[not json") is not special either: real hands it to the file
+# lookup as one path and fails the same way, which is also why the
+# lenient JSON parse at that site must stay narrow (a parse failure
+# falls through to the lookup, never crashes).
+- hosts: localhost
+  gather_facts: false
+  vars:
+    badlist: "[not json"
+  tasks:
+    - name: existing file reads fine
+      ansible.builtin.debug:
+        msg: "{{ item }}"
+      with_file: "{{ playbook_dir }}/data.txt"
+
+    - name: missing absolute file
+      ansible.builtin.debug:
+        msg: "{{ item }}"
+      with_file: /nonexistent3471.txt
+      ignore_errors: true
+
+    - name: malformed list-looking term is one path
+      ansible.builtin.debug:
+        msg: "{{ item }}"
+      with_file: "{{ badlist }}"
+      ignore_errors: true

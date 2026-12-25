@@ -257,6 +257,27 @@ module Krikri
     # the user answers "continue", no later task is asked about again.
     @step_continue = false
 
+    # JSON.parse or nil for malformed text. Modifier rescues
+    # (`(JSON.parse(x) rescue nil)`) rescue EVERY exception, hiding bugs
+    # in the parse itself; the stdlib parser raises only ParseException
+    # for malformed input, and an invalid-encoding string can raise
+    # ArgumentError while scanning it.
+    private def try_parse_json_array(text : String) : Array(JSON::Any)?
+      begin
+        JSON.parse(text).as_a?
+      rescue JSON::ParseException | ArgumentError
+        nil
+      end
+    end
+
+    private def try_parse_json_object(text : String) : Hash(String, JSON::Any)?
+      begin
+        JSON.parse(text).as_h?
+      rescue JSON::ParseException | ArgumentError
+        nil
+      end
+    end
+
     private def resolve_with_file(task : Task, host : Host, vars_context : Hash(String, JSON::Any), shared : VarSubstitutor? = nil) : Array(JSON::Any)?
       entries = task.loop_file
       return nil unless entries
@@ -269,7 +290,7 @@ module Krikri
         substituted = substitutor.substitute(entry, strict: true)
 
         if substituted.starts_with?('[')
-          parsed = (JSON.parse(substituted).as_a? rescue nil)
+          parsed = try_parse_json_array(substituted)
           if parsed
             paths.concat(parsed.map(&.to_s))
             next
@@ -292,7 +313,11 @@ module Krikri
         begin
           JSON::Any.new(File.read(resolved).chomp)
         rescue File::Error
-          raise WhenEvaluationError.new("Unable to access the file '#{resolved}': not found")
+          # Real runs with_file: through the file lookup, so a missing file
+          # is that plugin's bare failure (no chain, no "Task failed:"
+          # prefix) - live-verified vs 2.21.6; LoopLookupError renders
+          # exactly that shape at the loop-resolution call sites.
+          raise LoopLookupError.new("The lookup plugin 'file' failed: Unable to access the file '#{resolved}': File not found. Use -vvvvv to see paths searched.")
         end
       end
     end
@@ -540,7 +565,7 @@ module Krikri
           # array - parse_list_result's as_a? would reject it outright
           # (a plain filter-chain gap here used to make the whole loop
           # resolve to nil, running the task once with `item` undefined).
-          hash_result = (JSON.parse(result).as_h? rescue nil)
+          hash_result = try_parse_json_object(result)
           unless hash_result
             # The chain's resolved TERM. The rendered TEXT loses Python's
             # type for a None result (`d.get('missing')` renders ""), so
@@ -1296,7 +1321,7 @@ module Krikri
           # text does it expand to multiple elements (the literal sub-array
           # entry form).
           substituted = substitutor.substitute(raw).strip
-          if substituted.starts_with?('[') && (parsed = (JSON.parse(substituted).as_a? rescue nil))
+          if substituted.starts_with?('[') && (parsed = try_parse_json_array(substituted))
             parsed
           else
             # The whole-string "undefined" sentinel keeps the old one-item
@@ -1669,7 +1694,12 @@ module Krikri
           # with the wrong (conditional) error, issue #1989.
           when_probe_error = err
           false
-        rescue
+        rescue ConditionalEvaluator::UndefinedVariableError | ConditionalEvaluator::ConditionalBooleanError | ConditionalEvaluator::UntrustedExpressionError | ConditionalEvaluator::OrderingTypeError | KrikriJinja::TemplateError | Krikri::FilterPluginError | Krikri::TestPluginError | VariableSubstitutor::FilterEngine::UnknownFilterError | VariableSubstitutor::UnknownTestError | RenderExpressionError
+          # evaluate_when wraps every failure it classifies into
+          # WhenEvaluationError above; these are the raw engine errors
+          # only its pre-render checks let through (never wrapped, and
+          # not a clean verdict either, so the loop error still wins).
+          # Anything else is a programming error and propagates.
           false
         end
         return nil if skippable
@@ -2389,7 +2419,10 @@ module Krikri
           rescue err : WhenEvaluationError
             emit_deferred_loop_when_error_block(task, host, err) if emit_when_error
             false
-          rescue
+          rescue ConditionalEvaluator::UndefinedVariableError | ConditionalEvaluator::ConditionalBooleanError | ConditionalEvaluator::UntrustedExpressionError | ConditionalEvaluator::OrderingTypeError | KrikriJinja::TemplateError | Krikri::FilterPluginError | Krikri::TestPluginError | VariableSubstitutor::FilterEngine::UnknownFilterError | VariableSubstitutor::UnknownTestError | RenderExpressionError
+            # Same unwrapped engine errors as resolve_loop_items_or_raise's
+            # twin probe: never a clean verdict, so the item error wins.
+            # Anything else is a programming error and propagates.
             false
           end
           return nil if skippable
@@ -2486,6 +2519,35 @@ module Krikri
         "#{loop_var}\n\n" \
         "You should set the `loop_var` value in the `loop_control` option for the task to something else to avoid variable collisions and unexpected behavior."
       )
+    end
+
+    # Bind one loop iteration into *vars_context* and render the task's
+    # vars: against it. The ONE copy every loop path uses (sequential,
+    # batched, notify): three hand-copied versions drifted - only the
+    # sequential one skipped keys a set_fact in this same loop already
+    # wrote, so a batched/notify iteration re-seeded them from vars:.
+    # *set_fact_keys* is that loop's accumulated set_fact names (nil for
+    # a path that cannot observe one). loop_control.loop_var REPLACES
+    # "item" (real binds only the custom name); task.vars entries for
+    # the loop's own names never clobber the fresh binding (an included
+    # task inherits its outer loop's item under the same key).
+    private def bind_loop_item_vars(task : Task, host : Host, vars_context : Hash(String, JSON::Any), item : JSON::Any, idx : Int32, all_items : Array(JSON::Any), set_fact_keys : Set(String)?) : Nil
+      loop_var = task.loop_var
+      index_var = task.index_var
+      vars_context["item"] = item unless loop_var
+      vars_context[loop_var] = item if loop_var
+      vars_context["ansible_loop_var"] = JSON::Any.new(loop_var || "item")
+      if index_var
+        vars_context[index_var] = JSON::Any.new(idx.to_i64)
+        vars_context["ansible_index_var"] = JSON::Any.new(index_var)
+      end
+      vars_context["ansible_loop"] = ansible_loop_vars(all_items, idx) if task.loop_extended?
+      task.vars.each do |key, raw_value|
+        next if (key == "item" && loop_var.nil?) || key == loop_var || key == index_var || key == "ansible_loop_var" || key == "ansible_index_var"
+        next if set_fact_keys.try(&.includes?(key)) || set_fact_outranks_task_var?(host.name, key)
+        vars_context[key] = raw_value
+      end
+      render_task_vars(task, vars_context, host.name)
     end
 
     private def execute_looped_task(
@@ -2647,29 +2709,16 @@ module Krikri
           # pre-fix engine re-read the seed every iteration and kept
           # only the last item).
           loop_set_fact_keys = Set(String).new
-          loop_var = task.loop_var
-          index_var = task.index_var
           rendered_items.each_with_index do |item, idx|
             ResultDisplay.begin_task_deprecation_capture
             item_deprecation_start = ResultDisplay.task_deprecation_capture_size
             vars_context = running_vars_context.dup
             VarSubstitutor.loop_item_fact_tagged_paths = (tagged_item_paths[idx]? || [] of Array(String))
             VarSubstitutor.loop_item_fact_index = idx
-            # loop_control.loop_var REPLACES "item" -
-            # ansible-core binds the item ONLY under the custom
-            # name (`item | default('x')` reads unset alongside
-            # a loop_var; live-verified against 2.19.11), and
-            # its registered per-item results carry the custom
-            # key, never "item". Binding both made krikri see an
-            # "item" Ansible fails as undefined.
-            vars_context["item"] = item unless loop_var
-            vars_context[loop_var] = item if loop_var
-            vars_context["ansible_loop_var"] = JSON::Any.new(loop_var || "item")
-            if index_var
-              vars_context[index_var] = JSON::Any.new(idx.to_i64)
-              vars_context["ansible_index_var"] = JSON::Any.new(index_var)
-            end
-            vars_context["ansible_loop"] = ansible_loop_vars(rendered_items, idx.to_i) if task.loop_extended?
+            # Binding + per-item vars: re-render: see bind_loop_item_vars
+            # (a task var referencing `item` was rendered once before
+            # `item` existed; an inherited outer-loop item under the
+            # same key must never clobber this loop's fresh binding).
 
             # A task-level vars: that references `item`
             # (linux-system-roles/kernel_settings' own
@@ -2714,19 +2763,8 @@ module Krikri
             # silently never fired. The loop's own binding
             # must always win over an inherited one for the
             # same key.
-            task.vars.each do |key, raw_value|
-              next if (key == "item" && loop_var.nil?) || key == loop_var || key == index_var || key == "ansible_loop_var" || key == "ansible_index_var"
-              next if loop_set_fact_keys.includes?(key) || set_fact_outranks_task_var?(host.name, key)
-              vars_context[key] = raw_value
-            end
-            # Net for any template-name failure that still escapes the
-            # vars build (render_task_vars keeps an unknown filter's value
-            # raw so it fails at its own use site - issue #2176): channel
-            # it as WhenEvaluationError so the execute_looped_task call
-            # site's existing degrade-to-one-clean-failed-task rescue
-            # reports it instead of crashing the process out of the map.
             begin
-              render_task_vars(task, vars_context, host.name)
+              bind_loop_item_vars(task, host, vars_context, item, idx, rendered_items, loop_set_fact_keys)
             rescue ex : VariableSubstitutor::FilterEngine::UnknownFilterError
               raise WhenEvaluationError.new(ex.message)
             end
@@ -3036,46 +3074,19 @@ module Krikri
       # failure, #2684). Entries: {nil, item index} for a deferred stamp,
       # {step position, item index} for a step.
       result_order = [] of {Int32?, Int32}
-      loop_var = task.loop_var
-      index_var = task.index_var
-
       loop_items.each_with_index do |item, idx|
         item_deprecation_start = ResultDisplay.task_deprecation_capture_size
         vars_context = base_vars_context.dup
         VarSubstitutor.loop_item_fact_tagged_paths = (tagged_item_paths[idx]? || [] of Array(String))
         VarSubstitutor.loop_item_fact_index = idx
-        # Same loop_var-replaces-item rule as the one-at-a-time path above.
-        vars_context["item"] = item unless loop_var
-        vars_context[loop_var] = item if loop_var
-        vars_context["ansible_loop_var"] = JSON::Any.new(loop_var || "item")
-        if index_var
-          vars_context[index_var] = JSON::Any.new(idx.to_i64)
-          vars_context["ansible_index_var"] = JSON::Any.new(index_var)
-        end
-        vars_context["ansible_loop"] = ansible_loop_vars(loop_items, idx) if task.loop_extended?
-
-        # Same per-item task.vars re-render the one-at-a-time path below
-        # does (aisbergg.beats round 90007, Ubuntu 22.04): build_vars_context
-        # rendered the task's own `vars:` ONCE, before "item" was bound, so
-        # a task var referencing `item` (`state: "{{ lookup('vars', item ~
-        # '_install_state') }}"`) raised there, hit render_task_vars's
-        # raise-to-absent rescue, and the key was deleted from the base
-        # context entirely - then the batched steps templated the module
-        # arg `state: "{{ state }}"` against that context and every item
-        # failed with "'state' is undefined" where Ansible (which
-        # evaluates task vars per item) ran all six apt iterations fine.
-        # Restoring the raw task.vars values and re-rendering them with
-        # this item bound mirrors executor_loops's non-batched branch
-        # (including its inherited-outer-item skip keys) exactly.
-        task.vars.each do |key, raw_value|
-          next if (key == "item" && loop_var.nil?) || key == loop_var || key == index_var || key == "ansible_loop_var" || key == "ansible_index_var"
-          next if set_fact_outranks_task_var?(host.name, key)
-          vars_context[key] = raw_value
-        end
-        # Same item-bound-filter-failure channeling as the one-at-a-time
-        # path above - see that site's comment.
+        # Binding + per-item vars: re-render (aisbergg.beats round 90007:
+        # build_vars_context rendered the task's vars: once, before
+        # "item" existed). A batched loop never carries a set_fact
+        # accumulation (loop_batch_eligible? refuses set_fact:), so
+        # there is no per-loop set_fact key set to skip here - that
+        # difference from the sequential path is inherent, not drift.
         begin
-          render_task_vars(task, vars_context, host.name)
+          bind_loop_item_vars(task, host, vars_context, item, idx, loop_items, nil)
         rescue ex : VariableSubstitutor::FilterEngine::UnknownFilterError
           raise WhenEvaluationError.new(ex.message)
         end
@@ -4069,32 +4080,20 @@ module Krikri
       # the first item notify with names rendered for another item.
       @rendered_notify_names.delete({task, host})
       context_base = base_vars_context || build_vars_context(task, host)
-      loop_var = task.loop_var
-      index_var = task.index_var
       loop_items.each_with_index do |item, idx|
         next if skipped_items.has_key?(idx)
         next unless item_results[idx]
         vars_context = context_base.dup
-        # Same loop_var-replaces-item rule as both execution paths above
-        # (loop_control.loop_var hides "item"), and same
-        # per-item task.vars re-render: a task var referencing `item` was
-        # rendered once by build_vars_context before `item` existed, so a
-        # notify: referencing it would see the stale pre-loop value.
-        vars_context["item"] = item unless loop_var
-        vars_context[loop_var] = item if loop_var
-        vars_context["ansible_loop_var"] = JSON::Any.new(loop_var || "item")
-        if index_var
-          vars_context[index_var] = JSON::Any.new(idx.to_i64)
-          vars_context["ansible_index_var"] = JSON::Any.new(index_var)
-        end
-        vars_context["ansible_loop"] = ansible_loop_vars(loop_items, idx) if task.loop_extended?
-        task.vars.each do |key, raw_value|
-          next if (key == "item" && loop_var.nil?) || key == loop_var || key == index_var || key == "ansible_loop_var" || key == "ansible_index_var"
-          next if set_fact_outranks_task_var?(host.name, key)
-          vars_context[key] = raw_value
-        end
+        # Same binding + per-item task.vars re-render as both execution
+        # paths (a task var referencing `item` rendered once before
+        # `item` existed gives notify: a stale value). The loop's own
+        # set_fact writes are already published facts here (the loop
+        # finished), so set_fact_outranks_task_var? inside the helper
+        # covers them; a vars: failure stays swallowed exactly as
+        # before - the items already ran, and real renders notify:
+        # best-effort at this point rather than failing the run.
         begin
-          render_task_vars(task, vars_context, host.name)
+          bind_loop_item_vars(task, host, vars_context, item, idx, loop_items, nil)
         rescue VariableSubstitutor::FilterEngine::UnknownFilterError | WhenEvaluationError
           nil
         end
