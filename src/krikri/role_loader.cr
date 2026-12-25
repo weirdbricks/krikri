@@ -2307,7 +2307,7 @@ module Krikri
       short_description = main_spec["short_description"]?.try(&.as_s?)
       name = short_description ? "Validating arguments against arg spec 'main' - #{short_description}" : "Validating arguments against arg spec 'main'"
 
-      task = Task.new(name, "_validate_argument_spec")
+      task = Task.new(name, Task::VALIDATE_ARGUMENT_SPEC_MODULE)
       # Ansible's auto-inserted validator is a named task, so its listing
       # entry carries the "role : " prefix like every sibling task - mark
       # it explicit or --list-tasks prints the bare name unprefixed.

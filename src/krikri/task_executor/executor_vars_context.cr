@@ -689,7 +689,7 @@ module Krikri
       # still override them further down. Magic vars keep their real rank
       # above include params by being applied after this.
       task.include_params.try(&.each { |key, value| vars_context[key] = value })
-      task.include_vars.try(&.each { |key, value| vars_context[key] = value })
+      task.statement_vars.try(&.each { |key, value| vars_context[key] = value })
     end
 
     # build_vars_context's literal ansible_delegated_vars seeding
@@ -6795,7 +6795,7 @@ module Krikri
         path, line, column = origin
         return ErrorBlock.origin_context(path, line, column)
       end
-      if inherited = task.inherited_invalid[keyword]?.try(&.origin) || task.inherited_become_origins.try(&.[keyword]?)
+      if inherited = task.inherited_invalid[keyword]?.try(&.origin) || task.inherited_keyword_origins.try(&.[keyword]?)
         path, line, column = inherited
         return ErrorBlock.origin_context(path, line, column)
       end
@@ -6846,7 +6846,7 @@ module Krikri
     # collapsed form there (issue #2388, live-verified vs 2.21.6).
     private def keyword_value_text(task : Task, keyword : String) : String?
       origin = keyword == "port" ? task.port_origin : nil
-      origin ||= task.inherited_become_origins.try(&.[keyword]?)
+      origin ||= task.inherited_keyword_origins.try(&.[keyword]?)
       if origin
         return source_text_at(origin[0], origin[1], origin[2])
       end
@@ -7258,7 +7258,7 @@ module Krikri
       # `pip: name=supervisor ...` -> 10:12) - the position
       # free_form_value_position already finds.
       dict_args_failure = msg.starts_with?("Task args must resolve to a 'dict'")
-      include_tasks = ["include_tasks", "_include_tasks"].includes?(task.module_name)
+      include_tasks = ["include_tasks", Task::INCLUDE_TASKS_MODULE].includes?(task.module_name)
       # A free-form command/shell task's failing key is only the module
       # key's line when it names the free string itself (Ansible's
       # `_raw_params`, stored here as `cmd`): a NAMED key's error goes

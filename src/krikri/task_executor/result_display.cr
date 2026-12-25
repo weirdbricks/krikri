@@ -3263,7 +3263,7 @@ module Krikri
     # collapsed shape rather than pointing at a wrong position.
     def self.include_vars_arg_cause_origin(task : Task, msg : String) : String?
       short = task.module_name.try { |name| name.split(".").last }
-      return nil unless short && ["_include_vars", "include_vars"].includes?(short)
+      return nil unless short && [Task::INCLUDE_VARS_MODULE, "include_vars"].includes?(short)
       if match = msg.match(/\A(.+) is not a valid option in include_vars\z/)
         return mapping_key_origin(task, match[1])
       end

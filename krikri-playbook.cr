@@ -1779,7 +1779,7 @@ module Krikri
             connection: play.connection,
             play_become: play.become?,
             play_become_invalid: play.become_invalid,
-            play_become_origin: play.inherited_become_origins.try(&.["become"]?),
+            play_become_origin: play.inherited_keyword_origins.try(&.["become"]?),
             play_become_user: play.become_user,
             play_become_flags: play.become_flags,
             play_become_method: play.become_method,

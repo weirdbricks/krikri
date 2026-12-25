@@ -3499,7 +3499,7 @@ describe Krikri::PlaybookParser do
       task.include_tasks?.must_equal(true)
     end
 
-    it "puts vars: into BOTH task.vars (the include's own loop:/when: scope) and task.include_vars (propagated to the included file)" do
+    it "puts vars: into BOTH task.vars (the include's own loop:/when: scope) and task.statement_vars (propagated to the included file)" do
       # task.vars: on the include_tasks: task itself must reach the vars
       # context used to resolve the include's own loop (e.g.
       # `loop: "{{ query('first_found', _params) }}"`).
@@ -3515,7 +3515,7 @@ describe Krikri::PlaybookParser do
         YAML
 
       task.vars["_params"]?.wont_be_nil
-      task.include_vars.try(&.["_params"]?).wont_be_nil
+      task.statement_vars.try(&.["_params"]?).wont_be_nil
     end
   end
 

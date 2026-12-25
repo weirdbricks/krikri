@@ -2414,7 +2414,7 @@ module Krikri
           # item's skip line is not rendered at all - the loop finisher's
           # single aggregate line carries the skipped items.
           puts "#{host.name} | SKIPPED".colorize(:cyan) unless item_label
-        elsif task.module_name == "_meta"
+        elsif task.module_name == Task::META_MODULE
           # A meta: whose when: was evaluated here follows real's own meta
           # rules: the actions that reject a when: outright print NO
           # skipping line at all, the rest print the meta-shaped dump.
@@ -6541,7 +6541,7 @@ module Krikri
     NO_MODULE_RESULT_MODULES = Set{
       "raw", "ansible.builtin.raw", "ansible.legacy.raw",
       "script", "ansible.builtin.script", "ansible.legacy.script",
-      "_include_vars",
+      Task::INCLUDE_VARS_MODULE,
     }
 
     # The middle segment a raising clause's chain carries: "Module" only for
@@ -7397,16 +7397,14 @@ module Krikri
       inherited.become_user = task.include_apply_become_user || task.become_user
       inherited.become_flags = task.include_apply_become_flags || task.become_flags
       inherited.become_method = task.include_apply_become_method || task.become_method
-      inherited.inherited_become_origins = task.inherited_become_origins
+      inherited.inherited_keyword_origins = task.inherited_keyword_origins.try(&.dup)
       # An unconvertible apply: become: is the implicit block's own value,
       # so it shadows the ambient one and fails the loaded tasks at its own
       # token (issue #1497).
       if task.include_apply_become_written?
         inherited.become_invalid = task.include_apply_become_invalid
         if origin = task.include_apply_become_origin
-          origins = (inherited.inherited_become_origins || Hash(String, {String, Int32, Int32}).new).dup
-          origins["become"] = origin
-          inherited.inherited_become_origins = origins
+          inherited.record_keyword_origin("become", origin)
         end
       end
       # apply: is the nearest parent, then (for a static import_role: only)
@@ -7498,7 +7496,7 @@ module Krikri
     # #1497).
     private def apply_inherited_bool_keywords(statement : Task, loaded : Array(Task)) : Nil
       apply_inherited_invalid_keywords(statement.inherited_invalid, loaded)
-      origins = statement.inherited_become_origins
+      origins = statement.inherited_keyword_origins
       become_invalid, become_origin = if statement.include_apply_become_written?
                                         {statement.include_apply_become_invalid, statement.include_apply_become_origin}
                                       else
@@ -7559,9 +7557,7 @@ module Krikri
     # holds one (see keyword_value_origin).
     private def inherit_keyword_origin(task : Task, keyword : String, origin : {String, Int32, Int32}?) : Nil
       return unless origin
-      origins = (task.inherited_become_origins || Hash(String, {String, Int32, Int32}).new).dup
-      origins[keyword] = origin
-      task.inherited_become_origins = origins
+      task.record_keyword_origin(keyword, origin)
     end
 
     # Expands a block:-wrapped handlers/main.yml entry into its own

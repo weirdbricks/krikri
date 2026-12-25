@@ -541,7 +541,7 @@ module Krikri
     private def task_role_prefix(task : Task) : String
       role_name = task.role_name
       return "" unless role_name
-      return "" if task.module_name == "_include_role"
+      return "" if task.module_name == Task::INCLUDE_ROLE_MODULE
       "#{role_name} : "
     end
 
@@ -576,7 +576,7 @@ module Krikri
     # site and drops the stanza. An include_role: already carries both (its
     # own vars_origins slice).
     private def propagate_include_task_vars(task : Task, included_tasks : Array(Task)) : Nil
-      own = task.include_vars
+      own = task.statement_vars
       inherited = task.include_params
       return if own.nil? && inherited.nil?
 
@@ -592,7 +592,7 @@ module Krikri
         # inherited params are merged in keeps that statement's own vars:
         # intact for the file IT goes on to load (otherwise the outer
         # include's value would overwrite the inner one).
-        included_task.vars = included_task.vars.dup unless included_task.include_vars.nil?
+        included_task.vars = included_task.vars.dup unless included_task.statement_vars.nil?
         effective.each do |key, value|
           params[key] = value
           # The value also rides Task#vars so it renders through the same

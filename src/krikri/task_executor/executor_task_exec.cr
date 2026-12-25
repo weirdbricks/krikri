@@ -2571,7 +2571,7 @@ module Krikri
       # A looped meta: is the exception - real ignores its loop on the
       # skip path entirely and prints the single meta skip line (or
       # nothing at all for the actions that reject a when: outright).
-      looped_child = task_has_loop?(nested_task) && nested_task.module_name != "_meta"
+      looped_child = task_has_loop?(nested_task) && nested_task.module_name != Task::META_MODULE
       # Real templates a task's loop source BEFORE the task's own
       # conditional (task_executor.py's run(): _get_loop_items, then
       # _run_loop/_execute), so a top-level fact read reached from a loop
@@ -2587,7 +2587,7 @@ module Krikri
       # a when:-false block) prints its "skipping:" line but is NOT
       # counted in the PLAY RECAP - ansible-core ignores meta
       # tasks in stats entirely.
-      unless nested_task.module_name == "_meta"
+      unless nested_task.module_name == Task::META_MODULE
         @results[host.name]["skipped"] += 1
         register_skip_result(nested_task, host) unless outcome.registered?
       end
@@ -2653,7 +2653,7 @@ module Krikri
         # unrenderable source keeps the flat conditional-skip register
         # below (live-verified vs 2.21.6, issue #1733).
         return outcome
-      elsif nested_task.module_name == "_meta"
+      elsif nested_task.module_name == Task::META_MODULE
         # Real aborts on an unrecognized meta action before its own
         # conditional handling, so the block's false condition never
         # turns it into a skip line (see validate_meta_action).
@@ -2953,7 +2953,7 @@ module Krikri
       if no_log
         return Krikri::ResultDisplay.no_log_censored_suffix(debug_module?(task) ? nil : false)
       end
-      if task.module_name == "_meta"
+      if task.module_name == Task::META_MODULE
         meta_skip_dump(task, host)
       elsif debug_module?(task)
         Krikri::ResultDisplay.skip_line_suffix(inherited_when, item)
