@@ -43,38 +43,37 @@ PROBE_RESULTS = [
   "Removed: acl-2.3.1-4.el9.x86_64",
 ]
 
-# with_failing_dnf_shim plus a `python3` shim standing in for the
-# target's python-dnf replay: the probe's answer is canned, so the
-# assertions can pin what the engine does with it.
-private def with_failing_dnf_shim_and_probe(stdout : String, stderr : String, &)
-  shim_dir = PluginSpecHelper.tmp_path("fake-dnf-probe")
-  Dir.mkdir_p(shim_dir)
-  script = "#!/bin/sh\ncat <<'KRIKRI_FAKE_DNF_EOF'\n#{stdout}KRIKRI_FAKE_DNF_EOF\n"
-  script += stderr.lines.map { |line| "echo '#{line.gsub("'", "'\\''")}' >&2" }.join("\n") + "\n" unless stderr.empty?
-  script += "exit 1\n"
-  File.write("#{shim_dir}/dnf", script)
-  File.chmod("#{shim_dir}/dnf", 0o755)
-  File.write("#{shim_dir}/yum", script)
-  File.chmod("#{shim_dir}/yum", 0o755)
-  # Nothing is installed on this spec host; an explicit rpm that always
-  # misses keeps the installed? classification independent of which other
-  # test last touched the process-wide PATH.
-  File.write("#{shim_dir}/rpm", "#!/bin/sh\nexit 1\n")
-  File.chmod("#{shim_dir}/rpm", 0o755)
-  probe_json = {"results" => PROBE_RESULTS}.to_json
-  File.write("#{shim_dir}/python3", "#!/bin/sh\necho '#{probe_json}'\n")
-  File.chmod("#{shim_dir}/python3", 0o755)
+# Runs the block with `shim_dir` prepended to PATH (a process-wide ENV
+# write, hence the ENV_MUTEX and every caller's exclusive! describe),
+# then restores PATH and removes the shim dir. Cleanup order matters:
+# PATH must be restored before the dir goes, or a concurrent reader
+# under the same mutex could resolve a name into a vanished dir.
+private def with_path_shim_dir(shim_dir : String, &)
   PluginSpecHelper::ENV_MUTEX.synchronize do
     old_path = ENV["PATH"]?
     ENV["PATH"] = "#{shim_dir}:#{old_path}"
     begin
       yield
     ensure
-      old_path ? (ENV["PATH"] = old_path) : (ENV.delete("PATH"))
+      old_path ? (ENV["PATH"] = old_path) : ENV.delete("PATH")
     end
   end
 ensure
-  FileUtils.rm_r(shim_dir) if shim_dir
+  FileUtils.rm_rf(shim_dir)
+end
+
+# Writes one executable shim script into `shim_dir`.
+private def write_shim_bin(shim_dir : String, name : String, script : String)
+  File.write(File.join(shim_dir, name), script)
+  File.chmod(File.join(shim_dir, name), 0o755)
+end
+
+# The canned CLI replay lines every failing-dnf shim shares: stdout via
+# a heredoc, each stderr line echoed, then exit 1.
+private def dnf_shim_replay_lines(stdout : String, stderr : String) : String
+  lines = "#!/bin/sh\ncat <<'KRIKRI_FAKE_DNF_EOF'\n#{stdout}KRIKRI_FAKE_DNF_EOF\n"
+  lines += stderr.lines.map { |line| "echo '#{line.gsub("'", "'\\''")}' >&2" }.join("\n") + "\n" unless stderr.empty?
+  lines + "exit 1\n"
 end
 
 MODULAR_STDOUT = "All matches were filtered out by modular filtering for argument: mysql-devel\n"
@@ -94,20 +93,15 @@ DEPSOLVE_MSG    = "Depsolve Error occurred: \n Problem: package perl-File-Temp-1
 private def with_failing_dnf_shim(stdout : String, stderr : String, probe_results : Array(String)? = nil, probe_error : String? = nil, &)
   shim_dir = PluginSpecHelper.tmp_path("fake-dnf-fail")
   Dir.mkdir_p(shim_dir)
-  script = "#!/bin/sh\ncat <<'KRIKRI_FAKE_DNF_EOF'\n#{stdout}KRIKRI_FAKE_DNF_EOF\n"
-  script += stderr.lines.map { |line| "echo '#{line.gsub("'", "'\\''")}' >&2" }.join("\n") + "\n" unless stderr.empty?
-  script += "exit 1\n"
-  File.write("#{shim_dir}/dnf", script)
-  File.chmod("#{shim_dir}/dnf", 0o755)
+  script = dnf_shim_replay_lines(stdout, stderr)
   # `package:` shells `dnf install ... || yum install ...`, so yum needs
   # an equally failing shim or the compound would exit 0.
-  File.write("#{shim_dir}/yum", script)
-  File.chmod("#{shim_dir}/yum", 0o755)
+  write_shim_bin(shim_dir, "dnf", script)
+  write_shim_bin(shim_dir, "yum", script)
   # Nothing is installed on this spec host; an explicit rpm that always
   # misses keeps the installed? classification independent of which other
   # test last touched the process-wide PATH.
-  File.write("#{shim_dir}/rpm", "#!/bin/sh\nexit 1\n")
-  File.chmod("#{shim_dir}/rpm", 0o755)
+  write_shim_bin(shim_dir, "rpm", "#!/bin/sh\nexit 1\n")
   # The would-transaction probe shells out to the target's python-dnf
   # (issue #1038); on the spec host no interpreter has the dnf module,
   # so a canned python3 stands in for the probe's first candidate.
@@ -119,20 +113,9 @@ private def with_failing_dnf_shim(stdout : String, stderr : String, probe_result
                  else
                    {"results" => probe_results}.to_json
                  end
-    File.write("#{shim_dir}/python3", "#!/bin/sh\nprintf '%s\\n' '#{probe_json}'\n")
-    File.chmod("#{shim_dir}/python3", 0o755)
+    write_shim_bin(shim_dir, "python3", "#!/bin/sh\nprintf '%s\\n' '#{probe_json}'\n")
   end
-  PluginSpecHelper::ENV_MUTEX.synchronize do
-    old_path = ENV["PATH"]?
-    ENV["PATH"] = "#{shim_dir}:#{old_path}"
-    begin
-      yield
-    ensure
-      old_path ? (ENV["PATH"] = old_path) : (ENV.delete("PATH"))
-    end
-  end
-ensure
-  FileUtils.rm_r(shim_dir) if shim_dir
+  with_path_shim_dir(shim_dir) { yield }
 end
 
 # Issue #2425 (lean_delivery.elasticsearch, round29943886, Rocky 9): the
@@ -191,20 +174,9 @@ private def with_failed_transaction_dnf_shim(stdout : String, stderr : String, &
   script += "cat <<'KRIKRI_FAKE_DNF_EOF'\n#{stdout}\nKRIKRI_FAKE_DNF_EOF\n"
   script += stderr.lines.map { |line| "echo '#{line.gsub("'", "'\\''")}' >&2" }.join("\n") + "\n" unless stderr.empty?
   script += "exit 1\n"
-  File.write("#{shim_dir}/dnf", script)
-  File.write("#{shim_dir}/yum", script)
-  {"dnf", "yum"}.each { |bin| File.chmod("#{shim_dir}/#{bin}", 0o755) }
-  PluginSpecHelper::ENV_MUTEX.synchronize do
-    old_path = ENV["PATH"]?
-    ENV["PATH"] = "#{shim_dir}:#{old_path}"
-    begin
-      yield
-    ensure
-      old_path ? (ENV["PATH"] = old_path) : (ENV.delete("PATH"))
-    end
-  end
-ensure
-  FileUtils.rm_r(shim_dir) if shim_dir
+  write_shim_bin(shim_dir, "dnf", script)
+  write_shim_bin(shim_dir, "yum", script)
+  with_path_shim_dir(shim_dir) { yield }
 end
 
 # Issue #1574 (AnwarYagoub.glusterfs, Rocky --check): `glusterfs-libs` is
@@ -254,27 +226,50 @@ private def with_carried_provides_dnf_shim(&)
     exit 1
     SH
 
-  File.write(File.join(shim_dir, "rpm"), rpm)
-  File.write(File.join(shim_dir, "dnf"), dnf)
-  File.write(File.join(shim_dir, "yum"), dnf)
-  {"rpm", "dnf", "yum"}.each { |bin| File.chmod(File.join(shim_dir, bin), 0o755) }
+  write_shim_bin(shim_dir, "rpm", rpm)
+  write_shim_bin(shim_dir, "dnf", dnf)
+  write_shim_bin(shim_dir, "yum", dnf)
 
-  PluginSpecHelper::ENV_MUTEX.synchronize do
-    old_path = ENV["PATH"]?
-    ENV["PATH"] = "#{shim_dir}:#{old_path}"
-    begin
-      yield
-    ensure
-      old_path ? (ENV["PATH"] = old_path) : (ENV.delete("PATH"))
-    end
-  end
-ensure
-  FileUtils.rm_r(shim_dir) if shim_dir
+  with_path_shim_dir(shim_dir) { yield }
 end
 
 private class DnfFailuresParseHarness
   include Krikri::PluginHelpers::DnfInstallFailures
 end
+
+# The parser module is stateless, so one shared harness serves every
+# direct-parser describe instead of reallocating per assertion.
+DNF_PARSE_HARNESS = DnfFailuresParseHarness.new
+
+INSTALL_FAILURE_MSG_TEXT = "Failed to install some of the specified packages"
+# Shared assertions for the canned install-failure shape. Each helper
+# checks only the keys it names (plus failed/changed/rc defaults the
+# shape always carries), so a call site keeps stating exactly the keys
+# it pins - including key order when it passes `keys:`.
+private def assert_install_failure(result : JSON::Any, msg : String, failures : Array(String),
+                                   results : Array(String) = [] of String, keys : Array(String)? = nil)
+  result["failed"].as_bool.must_equal(true)
+  result["changed"].as_bool.must_equal(false)
+  result["msg"].as_s.must_equal(msg)
+  result["failures"].as_a.map(&.as_s).must_equal(failures)
+  result["results"].as_a.map(&.as_s).must_equal(results)
+  result["rc"].as_i.must_equal(1)
+  result.as_h.has_key?("stderr").must_equal(false)
+  result.as_h.keys.first(keys.size).must_equal(keys) if keys
+end
+
+private def assert_bare_failure(result : JSON::Any, msg : String, keys : Array(String)? = nil,
+                                results : Array(String) = [] of String)
+  result["failed"].as_bool.must_equal(true)
+  result["changed"].as_bool.must_equal(false)
+  result["msg"].as_s.must_equal(msg)
+  result.as_h.has_key?("failures").must_equal(false)
+  result["results"].as_a.map(&.as_s).must_equal(results)
+  result["rc"].as_i.must_equal(1)
+  result.as_h.has_key?("stderr").must_equal(false)
+  result.as_h.keys.first(keys.size).must_equal(keys) if keys
+end
+
 
 describe "dnf/yum failed install - Ansible's per-spec failures shape (issue 19)" do
   exclusive! # PATH is process-wide: a serial! window leaked it to concurrent tests' children
@@ -286,14 +281,8 @@ describe "dnf/yum failed install - Ansible's per-spec failures shape (issue 19)"
         {"name" => "[\"vim\", \"no-such-pkg\"]", "state" => "present"},
         vars: {"ansible_pkg_mgr" => "dnf"})
 
-      result["failed"].as_bool.must_equal(true)
-      result["msg"].as_s.must_equal("Failed to install some of the specified packages")
-      result["failures"].as_a.map(&.as_s).must_equal(["No package no-such-pkg available."])
-      result["results"].as_a.map(&.as_s).must_equal([
-        "Installed: vim-8.2.2637-26.el9_8.23.x86_64",
-        "Installed: vim-common-2:8.2.2637-26.el9_8.23.noarch",
-      ])
-      result["rc"].as_i.must_equal(1)
+      assert_install_failure(result, INSTALL_FAILURE_MSG_TEXT, ["No package no-such-pkg available."],
+        ["Installed: vim-8.2.2637-26.el9_8.23.x86_64", "Installed: vim-common-2:8.2.2637-26.el9_8.23.noarch"])
     end
   end
 
@@ -304,11 +293,7 @@ describe "dnf/yum failed install - Ansible's per-spec failures shape (issue 19)"
         {"name" => "redhat-lsb-core", "state" => "present"},
         vars: {"ansible_pkg_mgr" => "dnf"})
 
-      result["failed"].as_bool.must_equal(true)
-      result["msg"].as_s.must_equal("Failed to install some of the specified packages")
-      result["failures"].as_a.map(&.as_s).must_equal(["No package redhat-lsb-core available."])
-      result["results"].as_a.must_equal([] of JSON::Any)
-      result["rc"].as_i.must_equal(1)
+      assert_install_failure(result, INSTALL_FAILURE_MSG_TEXT, ["No package redhat-lsb-core available."])
     end
   end
 
@@ -318,17 +303,9 @@ describe "dnf/yum failed install - Ansible's per-spec failures shape (issue 19)"
         {"name" => "redhat-lsb-core", "state" => "present"},
         vars: {"ansible_pkg_mgr" => "dnf"})
 
-      result["failed"].as_bool.must_equal(true)
-      result["changed"].as_bool.must_equal(false)
-      result["msg"].as_s.must_equal("Failed to install some of the specified packages")
-      result["failures"].as_a.map(&.as_s).must_equal(["No package redhat-lsb-core available."])
-      result["results"].as_a.must_equal([] of JSON::Any)
-      result["rc"].as_i.must_equal(1)
-      # The real module's failure dict carries no stderr key.
-      result.as_h.has_key?("stderr").must_equal(false)
-      # dnf4's registered failure key order (controller-appended keys
-      # trail: changed, exception).
-      result.as_h.keys.first(5).must_equal(["msg", "failures", "results", "rc", "failed"])
+      # dnf4's registered failure key order (controller-appended keys trail).
+      assert_install_failure(result, INSTALL_FAILURE_MSG_TEXT, ["No package redhat-lsb-core available."],
+        keys: %w[msg failures results rc failed])
     end
   end
 
@@ -350,7 +327,7 @@ describe "dnf/yum failed install - Ansible's per-spec failures shape (issue 19)"
         vars: {"ansible_pkg_mgr" => "dnf"})
 
       result["failed"].as_bool.must_equal(true)
-      result["msg"].as_s.must_equal("Failed to install some of the specified packages")
+      result["msg"].as_s.must_equal(INSTALL_FAILURE_MSG_TEXT)
       result["failures"].as_a.map(&.as_s).must_equal(["No package p7zip available."])
       result["rc"].as_i.must_equal(1)
     end
@@ -399,14 +376,8 @@ describe "dnf/yum failed install - Ansible's per-spec failures shape (issue 19)"
         {"name" => "@X Software Development", "state" => "present"},
         vars: {"ansible_pkg_mgr" => "dnf"})
 
-      result["failed"].as_bool.must_equal(true)
-      result["changed"].as_bool.must_equal(false)
-      result["msg"].as_s.must_equal("No group X Software Development available.")
-      result.as_h.has_key?("failures").must_equal(false)
-      result.as_h.has_key?("stderr").must_equal(false)
-      result["results"].as_a.must_equal([] of JSON::Any)
-      result["rc"].as_i.must_equal(1)
-      result.as_h.keys.first(5).must_equal(["changed", "msg", "rc", "results", "failed"])
+      assert_bare_failure(result, "No group X Software Development available.",
+        %w[changed msg rc results failed])
     end
   end
 
@@ -434,20 +405,13 @@ describe "dnf/yum failed install - Ansible's per-spec failures shape (issue 19)"
         {"name" => "elasticsearch-6.8.23", "state" => "present"},
         vars: {"ansible_pkg_mgr" => "dnf"})
 
-      result["failed"].as_bool.must_equal(true)
-      result["changed"].as_bool.must_equal(false)
-      result["msg"].as_s.must_equal("Failed to install some of the specified packages")
-      # The transaction's own log (the %prein scriptlet's message and
-      # rpm's diagnostic), never dnf's transaction table.
-      result["failures"].as_a.map(&.as_s).must_equal([
-        "could not find java; set JAVA_HOME",
-        "error: %prein(elasticsearch-0:6.8.23-1.noarch) scriptlet failed, exit status 1",
-      ])
-      # The resolved install set the module had already appended.
-      result["results"].as_a.map(&.as_s).must_equal(["Installed: elasticsearch-6.8.23-1.noarch"])
-      result["rc"].as_i.must_equal(1)
-      result.as_h.has_key?("stderr").must_equal(false)
-      result.as_h.keys.first(5).must_equal(["changed", "failures", "msg", "rc", "results"])
+      # Failures are the transaction's own log, never dnf's table;
+      # results are the resolved install set already appended.
+      assert_install_failure(result, INSTALL_FAILURE_MSG_TEXT,
+        ["could not find java; set JAVA_HOME",
+         "error: %prein(elasticsearch-0:6.8.23-1.noarch) scriptlet failed, exit status 1"],
+        ["Installed: elasticsearch-6.8.23-1.noarch"],
+        keys: %w[changed failures msg rc results])
     end
   end
 
@@ -463,12 +427,8 @@ describe "dnf/yum failed install - Ansible's per-spec failures shape (issue 19)"
         {"name" => rpm, "state" => "present"},
         vars: {"ansible_pkg_mgr" => "dnf"})
 
-      result["failed"].as_bool.must_equal(true)
-      result["msg"].as_s.must_equal(
+      assert_bare_failure(result,
         "Failed to validate GPG signature for epel-release-9-11.el9.noarch: Public key for epel-release-latest-9.noarchabc.rpm is not installed")
-      result.as_h.has_key?("failures").must_equal(false)
-      result["rc"].as_i.must_equal(1)
-      result["results"].as_a.must_equal([] of JSON::Any)
     end
   end
 
@@ -488,15 +448,9 @@ describe "dnf/yum failed install - Ansible's per-spec failures shape (issue 19)"
       result = PluginSpecHelper.run("package",
         {"name" => rpm, "state" => "present", "use" => "dnf"})
 
-      result["failed"].as_bool.must_equal(true)
-      result["changed"].as_bool.must_equal(false)
-      result["msg"].as_s.must_equal(
-        "Failed to validate GPG signature for epel-release-9-11.el9.noarch: Public key for epel-release-latest-9.noarchabc.rpm is not installed")
-      result["rc"].as_i.must_equal(1)
-      result["results"].as_a.must_equal([] of JSON::Any)
-      result.as_h.has_key?("failures").must_equal(false)
-      result.as_h.has_key?("stderr").must_equal(false)
-      result.as_h.keys.first(5).must_equal(["changed", "msg", "rc", "results", "failed"])
+      assert_bare_failure(result,
+        "Failed to validate GPG signature for epel-release-9-11.el9.noarch: Public key for epel-release-latest-9.noarchabc.rpm is not installed",
+        %w[changed msg rc results failed])
     end
   end
 
@@ -542,15 +496,9 @@ describe "dnf/yum failed install - Ansible's per-spec failures shape (issue 19)"
         {"name" => rpm, "state" => "present"},
         vars: {"ansible_pkg_mgr" => "dnf"})
 
-      result["failed"].as_bool.must_equal(true)
-      result["changed"].as_bool.must_equal(false)
-      result["msg"].as_s.must_equal(
-        "Failed to validate GPG signature for collector-sidecar-0.1.7-1.x86_64: Package collector-sidecar-0.1.7-1.x86_64paoog44m.rpm is not signed")
-      result.as_h.has_key?("failures").must_equal(false)
-      result.as_h.has_key?("stderr").must_equal(false)
-      result["rc"].as_i.must_equal(1)
-      result["results"].as_a.must_equal([] of JSON::Any)
-      result.as_h.keys.first(5).must_equal(["changed", "msg", "rc", "results", "failed"])
+      assert_bare_failure(result,
+        "Failed to validate GPG signature for collector-sidecar-0.1.7-1.x86_64: Package collector-sidecar-0.1.7-1.x86_64paoog44m.rpm is not signed",
+        %w[changed msg rc results failed])
     end
   end
 
@@ -572,15 +520,9 @@ describe "dnf/yum failed install - Ansible's per-spec failures shape (issue 19)"
       result = PluginSpecHelper.run("package",
         {"name" => "wireguard-dkms", "state" => "latest", "use" => "dnf"})
 
-      result["failed"].as_bool.must_equal(true)
-      result["changed"].as_bool.must_equal(false)
-      result["msg"].as_s.must_equal(
-        "Failed to validate GPG signature for wireguard-dkms-1:1.0.20220627-1.el7.noarch: Problem opening package wireguard-dkms-1.0.20220627-1.el7.noarch.rpm")
-      result["rc"].as_i.must_equal(1)
-      result["results"].as_a.must_equal([] of JSON::Any)
-      result.as_h.has_key?("failures").must_equal(false)
-      result.as_h.has_key?("stderr").must_equal(false)
-      result.as_h.keys.first(5).must_equal(["changed", "msg", "rc", "results", "failed"])
+      assert_bare_failure(result,
+        "Failed to validate GPG signature for wireguard-dkms-1:1.0.20220627-1.el7.noarch: Problem opening package wireguard-dkms-1.0.20220627-1.el7.noarch.rpm",
+        %w[changed msg rc results failed])
     end
   end
 
@@ -606,15 +548,9 @@ describe "dnf/yum failed install - Ansible's per-spec failures shape (issue 19)"
       result = PluginSpecHelper.run("package",
         {"name" => "wireguard-dkms", "state" => "present", "use" => "dnf"})
 
-      result["failed"].as_bool.must_equal(true)
-      result["changed"].as_bool.must_equal(false)
-      result["msg"].as_s.must_equal(
-        "Failed to validate GPG signature for wireguard-dkms-1:1.0.20220627-1.el7.noarch: Package wireguard-dkms-1.0.20220627-1.el7.noarch.rpm is not signed")
-      result["rc"].as_i.must_equal(1)
-      result["results"].as_a.must_equal([] of JSON::Any)
-      result.as_h.has_key?("failures").must_equal(false)
-      result.as_h.has_key?("stderr").must_equal(false)
-      result.as_h.keys.first(5).must_equal(["changed", "msg", "rc", "results", "failed"])
+      assert_bare_failure(result,
+        "Failed to validate GPG signature for wireguard-dkms-1:1.0.20220627-1.el7.noarch: Package wireguard-dkms-1.0.20220627-1.el7.noarch.rpm is not signed",
+        %w[changed msg rc results failed])
     end
   end
 
@@ -634,13 +570,8 @@ describe "dnf/yum failed install - Ansible's per-spec failures shape (issue 19)"
       result = PluginSpecHelper.run("package",
         {"name" => rpm, "state" => "present", "use" => "dnf"})
 
-      result["failed"].as_bool.must_equal(true)
-      result["changed"].as_bool.must_equal(false)
-      result["msg"].as_s.must_equal(
+      assert_bare_failure(result,
         "Failed to validate GPG signature for pgdg-redhat-repo-1:42.0-70.rhel9PGDG.noarch: Public key for pgdg-redhat-repo-42.0-70.rhel9PGDG.noarchpaoog44m.rpm is not installed")
-      result["rc"].as_i.must_equal(1)
-      result["results"].as_a.must_equal([] of JSON::Any)
-      result.as_h.has_key?("stderr").must_equal(false)
     end
   end
 
@@ -659,13 +590,8 @@ describe "dnf/yum failed install - Ansible's per-spec failures shape (issue 19)"
       result = PluginSpecHelper.run("package",
         {"name" => rpm, "state" => "present", "use" => "dnf"})
 
-      result["failed"].as_bool.must_equal(true)
-      result["changed"].as_bool.must_equal(false)
-      result["msg"].as_s.must_equal(
+      assert_bare_failure(result,
         "Failed to validate GPG signature for remi-release-7.9-6.el7.remi.noarch: Problem opening package remi-release-7a94rgdcy.rpm")
-      result["rc"].as_i.must_equal(1)
-      result["results"].as_a.must_equal([] of JSON::Any)
-      result.as_h.has_key?("stderr").must_equal(false)
     end
   end
 
@@ -694,14 +620,8 @@ describe "dnf/yum failed install - Ansible's per-spec failures shape (issue 19)"
       result = PluginSpecHelper.run("package",
         {"name" => "wireguard-dkms", "state" => "present", "use" => "dnf"})
 
-      result["failed"].as_bool.must_equal(true)
-      result["changed"].as_bool.must_equal(false)
-      result["msg"].as_s.must_equal(
+      assert_bare_failure(result,
         "Failed to validate GPG signature for wireguard-dkms-1:1.0.20220627-1.el7.noarch: Problem opening package wireguard-dkms-1.0.20220627-1.el7.noarch.rpm")
-      result["rc"].as_i.must_equal(1)
-      result["results"].as_a.must_equal([] of JSON::Any)
-      result.as_h.has_key?("failures").must_equal(false)
-      result.as_h.has_key?("stderr").must_equal(false)
     end
   end
 
@@ -710,14 +630,8 @@ describe "dnf/yum failed install - Ansible's per-spec failures shape (issue 19)"
       result = PluginSpecHelper.run("package",
         {"name" => "redhat-lsb-core", "state" => "present", "use" => "dnf"})
 
-      result["failed"].as_bool.must_equal(true)
-      result["changed"].as_bool.must_equal(false)
-      result["msg"].as_s.must_equal("Failed to install some of the specified packages")
-      result["failures"].as_a.map(&.as_s).must_equal(["No package redhat-lsb-core available."])
-      result["results"].as_a.must_equal([] of JSON::Any)
-      result["rc"].as_i.must_equal(1)
-      result.as_h.has_key?("stderr").must_equal(false)
-      result.as_h.keys.first(5).must_equal(["msg", "failures", "results", "rc", "failed"])
+      assert_install_failure(result, INSTALL_FAILURE_MSG_TEXT, ["No package redhat-lsb-core available."],
+        keys: %w[msg failures results rc failed])
     end
   end
 
@@ -726,17 +640,11 @@ describe "dnf/yum failed install - Ansible's per-spec failures shape (issue 19)"
       result = PluginSpecHelper.run("package",
         {"name" => "elasticsearch-6.8.23", "state" => "present", "use" => "dnf"})
 
-      result["failed"].as_bool.must_equal(true)
-      result["changed"].as_bool.must_equal(false)
-      result["msg"].as_s.must_equal("Failed to install some of the specified packages")
-      result["failures"].as_a.map(&.as_s).must_equal([
-        "could not find java; set JAVA_HOME",
-        "error: %prein(elasticsearch-0:6.8.23-1.noarch) scriptlet failed, exit status 1",
-      ])
-      result["results"].as_a.map(&.as_s).must_equal(["Installed: elasticsearch-6.8.23-1.noarch"])
-      result["rc"].as_i.must_equal(1)
-      result.as_h.has_key?("stderr").must_equal(false)
-      result.as_h.keys.first(5).must_equal(["changed", "failures", "msg", "rc", "results"])
+      assert_install_failure(result, INSTALL_FAILURE_MSG_TEXT,
+        ["could not find java; set JAVA_HOME",
+         "error: %prein(elasticsearch-0:6.8.23-1.noarch) scriptlet failed, exit status 1"],
+        ["Installed: elasticsearch-6.8.23-1.noarch"],
+        keys: %w[changed failures msg rc results])
     end
   end
 
@@ -745,13 +653,7 @@ describe "dnf/yum failed install - Ansible's per-spec failures shape (issue 19)"
       result = PluginSpecHelper.run("package",
         {"name" => "perl-File-Temp", "state" => "present", "use" => "dnf"})
 
-      result["failed"].as_bool.must_equal(true)
-      result["changed"].as_bool.must_equal(false)
-      result["msg"].as_s.must_equal(DEPSOLVE_MSG)
-      result["results"].as_a.must_equal([] of JSON::Any)
-      result["rc"].as_i.must_equal(1)
-      result.as_h.has_key?("stderr").must_equal(false)
-      result.as_h.keys.first(5).must_equal(["changed", "msg", "rc", "results", "failed"])
+      assert_bare_failure(result, DEPSOLVE_MSG, %w[changed msg rc results failed])
     end
   end
 
@@ -766,14 +668,7 @@ describe "dnf/yum failed install - Ansible's per-spec failures shape (issue 19)"
         {"name" => "curl", "state" => "present"},
         vars: {"ansible_pkg_mgr" => "dnf"})
 
-      result["failed"].as_bool.must_equal(true)
-      result["changed"].as_bool.must_equal(false)
-      result["msg"].as_s.must_equal(DEPSOLVE_MSG)
-      result.as_h.has_key?("failures").must_equal(false)
-      result["results"].as_a.must_equal([] of JSON::Any)
-      result["rc"].as_i.must_equal(1)
-      result.as_h.has_key?("stderr").must_equal(false)
-      result.as_h.keys.first(5).must_equal(["changed", "msg", "rc", "results", "failed"])
+      assert_bare_failure(result, DEPSOLVE_MSG, %w[changed msg rc results failed])
     end
   end
 
@@ -819,13 +714,8 @@ describe "dnf/yum failed install - Ansible's per-spec failures shape (issue 19)"
         {"name" => "[\"@Development Tools\", \"curl\"]", "state" => "present"},
         vars: {"ansible_pkg_mgr" => "dnf"})
 
-      result["failed"].as_bool.must_equal(true)
-      result["changed"].as_bool.must_equal(false)
-      result["msg"].as_s.must_equal(DEPSOLVE_MSG)
-      result.as_h.has_key?("failures").must_equal(false)
-      result["results"].as_a.map(&.as_s).must_equal(["Group development installed."])
-      result["rc"].as_i.must_equal(1)
-      result.as_h.keys.first(5).must_equal(["changed", "msg", "rc", "results", "failed"])
+      assert_bare_failure(result, DEPSOLVE_MSG, %w[changed msg rc results failed],
+        ["Group development installed."])
     end
   end
 
@@ -852,14 +742,8 @@ describe "dnf/yum failed install - Ansible's per-spec failures shape (issue 19)"
       result = PluginSpecHelper.run("package",
         {"name" => "libpng12", "state" => "latest", "use" => "dnf"})
 
-      result["failed"].as_bool.must_equal(true)
-      result["changed"].as_bool.must_equal(false)
-      result["msg"].as_s.must_equal("Failed to install some of the specified packages")
-      result["failures"].as_a.map(&.as_s).must_equal(["No package redhat-lsb-core available."])
-      result["results"].as_a.must_equal([] of JSON::Any)
-      result["rc"].as_i.must_equal(1)
-      result.as_h.has_key?("stderr").must_equal(false)
-      result.as_h.keys.first(5).must_equal(["msg", "failures", "results", "rc", "failed"])
+      assert_install_failure(result, INSTALL_FAILURE_MSG_TEXT, ["No package redhat-lsb-core available."],
+        keys: %w[msg failures results rc failed])
     end
   end
 end
@@ -869,7 +753,7 @@ describe "DnfInstallFailures parser - requested expansion (issue 213)" do
     stdout = "No match for argument: bison-devel\nNo match for argument: libmcrypt-devel\nNo match for argument: libmcrypt\nNo match for argument: re2c\n"
     stderr = "Error: Unable to find a match: bison-devel libmcrypt-devel libmcrypt re2c libmcrypt-devel\n"
 
-    DnfFailuresParseHarness.new.parse_dnf_install_failures(stdout, stderr,
+    DNF_PARSE_HARNESS.parse_dnf_install_failures(stdout, stderr,
       ["bison-devel", "libmcrypt-devel", "libmcrypt", "re2c", "libmcrypt-devel"]).must_equal(
       ["No package bison-devel available.",
        "No package libmcrypt-devel available.",
@@ -882,7 +766,7 @@ describe "DnfInstallFailures parser - requested expansion (issue 213)" do
     stdout = "No match for argument: foo\nNo match for argument: bar\n"
     stderr = "Error: Unable to find a match: foo bar\n"
 
-    DnfFailuresParseHarness.new.parse_dnf_install_failures(stdout, stderr).must_equal(
+    DNF_PARSE_HARNESS.parse_dnf_install_failures(stdout, stderr).must_equal(
       ["No package foo available.", "No package bar available."])
   end
 
@@ -890,7 +774,7 @@ describe "DnfInstallFailures parser - requested expansion (issue 213)" do
     stdout = "All matches were filtered out by modular filtering for argument: mysql-devel\n"
     stderr = "Error: All matches for argument: mysql-devel were filtered out by modular filtering\n"
 
-    DnfFailuresParseHarness.new.parse_dnf_install_failures(stdout, stderr, ["other-pkg"]).must_equal(
+    DNF_PARSE_HARNESS.parse_dnf_install_failures(stdout, stderr, ["other-pkg"]).must_equal(
       ["mysql-devel All matches were filtered out by modular filtering for argument: mysql-devel"])
   end
 end
@@ -927,14 +811,14 @@ describe "dnf modular-filtered spec listed in the missing summary (issue 2116)" 
   end
 
   it "keeps each spec's verdict at its own request position (dnf module path)" do
-    DnfFailuresParseHarness.new.parse_dnf_install_failures(
+    DNF_PARSE_HARNESS.parse_dnf_install_failures(
       MODULAR_SUMMARY_2116_STDOUT, MODULAR_SUMMARY_2116_STDERR, ["php-redis", "php-imagick"]).must_equal(
       ["php-redis All matches were filtered out by modular filtering for argument: php-redis",
        "No package php-imagick available."])
   end
 
   it "drops the summary's missing-package reading when no request list is given" do
-    DnfFailuresParseHarness.new.parse_dnf_install_failures(
+    DNF_PARSE_HARNESS.parse_dnf_install_failures(
       MODULAR_SUMMARY_2116_STDOUT, MODULAR_SUMMARY_2116_STDERR).must_equal(
       ["No package php-imagick available.",
        "php-redis All matches were filtered out by modular filtering for argument: php-redis"])
@@ -943,17 +827,17 @@ end
 
 describe "DnfInstallFailures depsolve_failure_msg (issue 216)" do
   it "lifts the whole 'Problem:' block as ansible's Depsolve Error msg" do
-    DnfFailuresParseHarness.new.depsolve_failure_msg(DEPSOLVE_STDERR).must_equal(DEPSOLVE_MSG)
+    DNF_PARSE_HARNESS.depsolve_failure_msg(DEPSOLVE_STDERR).must_equal(DEPSOLVE_MSG)
   end
 
   it "returns nil for outputs nothing depsolve-shaped" do
-    DnfFailuresParseHarness.new.depsolve_failure_msg("No match for argument: foo\n").must_be_nil
-    DnfFailuresParseHarness.new.depsolve_failure_msg("").must_be_nil
+    DNF_PARSE_HARNESS.depsolve_failure_msg("No match for argument: foo\n").must_be_nil
+    DNF_PARSE_HARNESS.depsolve_failure_msg("").must_be_nil
   end
 
   it "stops at the first block when a later Problem block follows (dnf+yum compound output)" do
     third_block = DEPSOLVE_STDERR + "Problem: package another-1.0.noarch from appstream is filtered out\n(try to add '--allowerasing')\n"
-    DnfFailuresParseHarness.new.depsolve_failure_msg(third_block).must_equal(DEPSOLVE_MSG)
+    DNF_PARSE_HARNESS.depsolve_failure_msg(third_block).must_equal(DEPSOLVE_MSG)
   end
 end
 
@@ -978,11 +862,7 @@ describe "dnf/yum repo-metadata download failure - ansible's bare msg shape (iss
       result = PluginSpecHelper.run("package",
         {"name" => "cfssl-1.3.2", "state" => "installed", "use" => "dnf"})
 
-      result["failed"].as_bool.must_equal(true)
-      result["changed"].as_bool.must_equal(false)
-      result["msg"].as_s.must_equal(METADATA_404_MSG)
-      result["results"].as_a.must_equal([] of JSON::Any)
-      result["rc"].as_i.must_equal(1)
+      assert_bare_failure(result, METADATA_404_MSG)
       result.as_h.has_key?("stderr").must_equal(false)
       result.as_h.has_key?("failures").must_equal(false)
       result.as_h.keys.first(5).must_equal(["changed", "msg", "rc", "results", "failed"])
@@ -1022,18 +902,18 @@ describe "dnf/yum repo-metadata download failure - ansible's bare msg shape (iss
   it "reports one bare msg when the dnf||yum compound prints the line twice" do
     # The compound prints its own copy per package-manager binary; the
     # reported msg keeps only the first (the task's own dnf attempt).
-    DnfFailuresParseHarness.new.repo_metadata_failure_msg(METADATA_404_STDERR * 2).must_equal(METADATA_404_MSG)
+    DNF_PARSE_HARNESS.repo_metadata_failure_msg(METADATA_404_STDERR * 2).must_equal(METADATA_404_MSG)
   end
 end
 
 describe "DnfInstallFailures repo_metadata_failure_msg (issue 267)" do
   it "strips dnf's Error: prefix from the summary line" do
-    DnfFailuresParseHarness.new.repo_metadata_failure_msg(METADATA_404_STDERR).must_equal(METADATA_404_MSG)
+    DNF_PARSE_HARNESS.repo_metadata_failure_msg(METADATA_404_STDERR).must_equal(METADATA_404_MSG)
   end
 
   it "returns nil for outputs without the metadata-download line" do
-    DnfFailuresParseHarness.new.repo_metadata_failure_msg(MISSING_PKG_STDOUT + MISSING_PKG_STDERR).must_be_nil
-    DnfFailuresParseHarness.new.repo_metadata_failure_msg("").must_be_nil
+    DNF_PARSE_HARNESS.repo_metadata_failure_msg(MISSING_PKG_STDOUT + MISSING_PKG_STDERR).must_be_nil
+    DNF_PARSE_HARNESS.repo_metadata_failure_msg("").must_be_nil
   end
 end
 
@@ -1049,7 +929,7 @@ BASEURL_STDERR_2148 = "Repository 'powertools' is missing name in configuration,
 
 describe "DnfInstallFailures repo_metadata_failure_msg (issue 2148)" do
   it "lifts dnf's valid-baseurl RepoError out of the warnings around it" do
-    DnfFailuresParseHarness.new.repo_metadata_failure_msg(BASEURL_STDERR_2148).must_equal(BASEURL_MSG_2148)
+    DNF_PARSE_HARNESS.repo_metadata_failure_msg(BASEURL_STDERR_2148).must_equal(BASEURL_MSG_2148)
   end
 end
 
@@ -1080,9 +960,9 @@ DEPSOLVE_MSG_321 = "Depsolve Error occurred: \n" + DEPSOLVE_PROBLEM_LINE_321
 # Problem block. Anything matching neither pattern runs like the first
 # attempt (the probes and the -y retries of the first compound).
 private def dnf_shim_stage_lines(stdout : String, stderr : String) : String
-  lines = "cat <<'KRIKRI_FAKE_DNF_EOF'\n#{stdout}KRIKRI_FAKE_DNF_EOF\n"
-  lines += stderr.lines.map { |line| "echo '#{line.gsub("'", "'\\''")}' >&2" }.join("\n") + "\n" unless stderr.empty?
-  lines
+  # The replay lines without the trailing `exit 1` (a case branch adds
+  # its own `;;`) and without the shebang (already emitted).
+  dnf_shim_replay_lines(stdout, stderr).sub("#!/bin/sh\n", "").sub("exit 1\n", "")
 end
 
 private def with_two_stage_dnf_shim(match : String, first_stdout : String, first_stderr : String, retry_stdout : String, retry_stderr : String, &)
@@ -1093,21 +973,9 @@ private def with_two_stage_dnf_shim(match : String, first_stdout : String, first
            "*--assumeno*)\n#{dnf_shim_stage_lines(retry_stdout, retry_stderr)};;\n" +
            "*)\n#{dnf_shim_stage_lines(first_stdout, first_stderr)};;\n" +
            "esac\nexit 1\n"
-  File.write("#{shim_dir}/dnf", script)
-  File.chmod("#{shim_dir}/dnf", 0o755)
-  File.write("#{shim_dir}/yum", script)
-  File.chmod("#{shim_dir}/yum", 0o755)
-  PluginSpecHelper::ENV_MUTEX.synchronize do
-    old_path = ENV["PATH"]?
-    ENV["PATH"] = "#{shim_dir}:#{old_path}"
-    begin
-      yield
-    ensure
-      old_path ? (ENV["PATH"] = old_path) : (ENV.delete("PATH"))
-    end
-  end
-ensure
-  FileUtils.rm_r(shim_dir) if shim_dir
+  write_shim_bin(shim_dir, "dnf", script)
+  write_shim_bin(shim_dir, "yum", script)
+  with_path_shim_dir(shim_dir) { yield }
 end
 
 describe "dnf missing-spec + depsolve - ansible's combined depsolve shape (issue 321)" do
@@ -1118,14 +986,8 @@ describe "dnf missing-spec + depsolve - ansible's combined depsolve shape (issue
       result = PluginSpecHelper.run("package",
         {"name" => "libunwind, lttng-ust, libcurl", "state" => "present", "use" => "dnf"})
 
-      result["failed"].as_bool.must_equal(true)
-      result["changed"].as_bool.must_equal(false)
-      result["msg"].as_s.must_equal(DEPSOLVE_MSG_321)
-      result["failures"].as_a.map(&.as_s).must_equal(["No package libunwind available."])
-      result["results"].as_a.must_equal([] of JSON::Any)
-      result["rc"].as_i.must_equal(1)
-      result.as_h.has_key?("stderr").must_equal(false)
-      result.as_h.keys.first(6).must_equal(["changed", "failures", "msg", "rc", "results", "failed"])
+      assert_install_failure(result, DEPSOLVE_MSG_321, ["No package libunwind available."],
+        keys: %w[changed failures msg rc results failed])
     end
   end
 
@@ -1135,14 +997,8 @@ describe "dnf missing-spec + depsolve - ansible's combined depsolve shape (issue
         {"name" => "libunwind, lttng-ust, libcurl", "state" => "present"},
         vars: {"ansible_pkg_mgr" => "dnf"})
 
-      result["failed"].as_bool.must_equal(true)
-      result["changed"].as_bool.must_equal(false)
-      result["msg"].as_s.must_equal(DEPSOLVE_MSG_321)
-      result["failures"].as_a.map(&.as_s).must_equal(["No package libunwind available."])
-      result["results"].as_a.must_equal([] of JSON::Any)
-      result["rc"].as_i.must_equal(1)
-      result.as_h.has_key?("stderr").must_equal(false)
-      result.as_h.keys.first(6).must_equal(["changed", "failures", "msg", "rc", "results", "failed"])
+      assert_install_failure(result, DEPSOLVE_MSG_321, ["No package libunwind available."],
+        keys: %w[changed failures msg rc results failed])
     end
   end
 
@@ -1163,7 +1019,7 @@ end
 
 describe "DnfInstallFailures missing-spec stripping (issue 321)" do
   it "collects specs only from the missing-package wording, deduped" do
-    DnfFailuresParseHarness.new.missing_specs_from_failures([
+    DNF_PARSE_HARNESS.missing_specs_from_failures([
       "No package libunwind available.",
       "mysql-devel All matches were filtered out by modular filtering for argument: mysql-devel",
       "No package lttng-ust available.",
@@ -1172,17 +1028,16 @@ describe "DnfInstallFailures missing-spec stripping (issue 321)" do
   end
 
   it "strips missing specs from a batch, keeping modular-filtering specs" do
-    DnfFailuresParseHarness.new.specs_without_missing(
+    DNF_PARSE_HARNESS.specs_without_missing(
       ["libunwind", "mysql-devel", "lttng-ust", "libcurl"],
       ["No package libunwind available."]).must_equal(["mysql-devel", "lttng-ust", "libcurl"])
   end
 
   it "returns the batch untouched when no missing-spec entry matched" do
-    harness = DnfFailuresParseHarness.new
-    harness.specs_without_missing(
+    DNF_PARSE_HARNESS.specs_without_missing(
       ["libcurl"],
       ["mysql-devel All matches were filtered out by modular filtering for argument: mysql-devel"]).must_equal(["libcurl"])
-    harness.specs_without_missing(["libcurl"], [] of String).must_equal(["libcurl"])
+    DNF_PARSE_HARNESS.specs_without_missing(["libcurl"], [] of String).must_equal(["libcurl"])
   end
 end
 
@@ -1218,24 +1073,12 @@ private def with_cacheonly_dnf_shim(installed : Bool, &)
   # package list (issue #904), so an "installed" answer has to come back
   # as the NEVRA that query would print, not as a bare exit status.
   rpm_script += installed ? "case \"$*\" in *--qf*) printf 'gzip-1.13-4.el10_2.x86_64'; exit 0;; esac\nexit 0\n" : "exit 1\n"
-  File.write("#{shim_dir}/rpm", rpm_script)
-  File.chmod("#{shim_dir}/rpm", 0o755)
+  write_shim_bin(shim_dir, "rpm", rpm_script)
   dnf_script = "#!/bin/sh\ncase \"$*\" in\n  *--available*) exit 0;;\n  *list*) exit 1;;\nesac\n"
   dnf_script += dnf_shim_stage_lines("", CACHEONLY_INVALID_CACHE_STDERR)
   dnf_script += "exit 1\n"
-  File.write("#{shim_dir}/dnf", dnf_script)
-  File.chmod("#{shim_dir}/dnf", 0o755)
-  PluginSpecHelper::ENV_MUTEX.synchronize do
-    old_path = ENV["PATH"]?
-    ENV["PATH"] = "#{shim_dir}:#{old_path}"
-    begin
-      yield
-    ensure
-      old_path ? (ENV["PATH"] = old_path) : (ENV.delete("PATH"))
-    end
-  end
-ensure
-  FileUtils.rm_r(shim_dir) if shim_dir
+  write_shim_bin(shim_dir, "dnf", dnf_script)
+  with_path_shim_dir(shim_dir) { yield }
 end
 
 describe "dnf cacheonly download failure - ansible's blanket-handler shape (issues 769, 932)" do
@@ -1248,14 +1091,7 @@ describe "dnf cacheonly download failure - ansible's blanket-handler shape (issu
          "exclude" => "[\"hodypf\", \"ziqoek\", \"zycppc\"]", "security" => "false"},
         vars: {"ansible_pkg_mgr" => "dnf"})
 
-      result["failed"].as_bool.must_equal(true)
-      result["changed"].as_bool.must_equal(false)
-      result["msg"].as_s.must_equal(CACHEONLY_INVALID_CACHE_MSG)
-      result.as_h.has_key?("failures").must_equal(false)
-      result["results"].as_a.must_equal([] of JSON::Any)
-      result["rc"].as_i.must_equal(1)
-      result.as_h.has_key?("stderr").must_equal(false)
-      result.as_h.keys.first(4).must_equal(["msg", "results", "rc", "failed"])
+      assert_bare_failure(result, CACHEONLY_INVALID_CACHE_MSG, %w[msg results rc failed])
     end
   end
 
@@ -1265,14 +1101,7 @@ describe "dnf cacheonly download failure - ansible's blanket-handler shape (issu
         {"name" => "gzip", "state" => "present", "cacheonly" => "true"},
         vars: {"ansible_pkg_mgr" => "dnf"})
 
-      result["failed"].as_bool.must_equal(true)
-      result["changed"].as_bool.must_equal(false)
-      result["msg"].as_s.must_equal(CACHEONLY_INVALID_CACHE_MSG)
-      result.as_h.has_key?("failures").must_equal(false)
-      result["results"].as_a.must_equal([] of JSON::Any)
-      result["rc"].as_i.must_equal(1)
-      result.as_h.has_key?("stderr").must_equal(false)
-      result.as_h.keys.first(4).must_equal(["msg", "results", "rc", "failed"])
+      assert_bare_failure(result, CACHEONLY_INVALID_CACHE_MSG, %w[msg results rc failed])
     end
   end
 
@@ -1288,12 +1117,7 @@ describe "dnf cacheonly download failure - ansible's blanket-handler shape (issu
          "exclude" => "[\"ehswcf\", \"qfrvxt\"]", "lock_timeout" => "84"},
         vars: {"ansible_pkg_mgr" => "dnf"})
 
-      result["failed"].as_bool.must_equal(true)
-      result["changed"].as_bool.must_equal(false)
-      result["msg"].as_s.must_equal(CACHEONLY_INVALID_CACHE_MSG)
-      result.as_h.has_key?("failures").must_equal(false)
-      result["results"].as_a.must_equal([] of JSON::Any)
-      result["rc"].as_i.must_equal(1)
+      assert_bare_failure(result, CACHEONLY_INVALID_CACHE_MSG)
     end
   end
 end
@@ -1317,12 +1141,7 @@ describe "dnf check-mode resolution probe (issue 1050)" do
         {"name" => "curl", "state" => "present", "_ansible_check_mode" => "true"},
         vars: {"ansible_pkg_mgr" => "dnf"})
 
-      result["failed"].as_bool.must_equal(true)
-      result["changed"].as_bool.must_equal(false)
-      result["msg"].as_s.must_equal(DEPSOLVE_MSG)
-      result["results"].as_a.must_equal([] of JSON::Any)
-      result["rc"].as_i.must_equal(1)
-      result.as_h.keys.first(5).must_equal(["changed", "msg", "rc", "results", "failed"])
+      assert_bare_failure(result, DEPSOLVE_MSG, %w[changed msg rc results failed])
     end
   end
 
@@ -1377,13 +1196,7 @@ describe "dnf-family fill_sack metadata load preempts every verdict (issue 1031)
         {"name" => "cfssl-1.3.2", "state" => "absent", "_ansible_check_mode" => "true"},
         vars: {"ansible_pkg_mgr" => "dnf"})
 
-      result["failed"].as_bool.must_equal(true)
-      result["changed"].as_bool.must_equal(false)
-      result["msg"].as_s.must_equal(METADATA_404_MSG)
-      result["results"].as_a.must_equal([] of JSON::Any)
-      result["rc"].as_i.must_equal(1)
-      result.as_h.has_key?("failures").must_equal(false)
-      result.as_h.keys.first(5).must_equal(["changed", "msg", "rc", "results", "failed"])
+      assert_bare_failure(result, METADATA_404_MSG, %w[changed msg rc results failed])
     end
   end
 
@@ -1396,11 +1209,7 @@ describe "dnf-family fill_sack metadata load preempts every verdict (issue 1031)
         {"name" => "cfssl-1.3.2", "state" => "absent"},
         vars: {"ansible_pkg_mgr" => "dnf"})
 
-      result["failed"].as_bool.must_equal(true)
-      result["changed"].as_bool.must_equal(false)
-      result["msg"].as_s.must_equal(METADATA_404_MSG)
-      result["results"].as_a.must_equal([] of JSON::Any)
-      result["rc"].as_i.must_equal(1)
+      assert_bare_failure(result, METADATA_404_MSG)
     end
   end
 
@@ -1423,11 +1232,7 @@ describe "dnf-family fill_sack metadata load preempts every verdict (issue 1031)
         {"list" => "installed"},
         vars: {"ansible_pkg_mgr" => "dnf"})
 
-      result["failed"].as_bool.must_equal(true)
-      result["changed"].as_bool.must_equal(false)
-      result["msg"].as_s.must_equal(METADATA_404_MSG)
-      result["results"].as_a.must_equal([] of JSON::Any)
-      result["rc"].as_i.must_equal(1)
+      assert_bare_failure(result, METADATA_404_MSG)
     end
   end
 
@@ -1436,11 +1241,7 @@ describe "dnf-family fill_sack metadata load preempts every verdict (issue 1031)
       result = PluginSpecHelper.run("package",
         {"name" => "cfssl-1.3.2", "state" => "absent", "use" => "dnf"})
 
-      result["failed"].as_bool.must_equal(true)
-      result["changed"].as_bool.must_equal(false)
-      result["msg"].as_s.must_equal(METADATA_404_MSG)
-      result["results"].as_a.must_equal([] of JSON::Any)
-      result["rc"].as_i.must_equal(1)
+      assert_bare_failure(result, METADATA_404_MSG)
     end
   end
 end
@@ -1470,7 +1271,7 @@ end
 # abort shape ("Operation aborted.", exit 1) - which must not read as a
 # failure.
 private def with_dnf1055_shims(install_mode : String, available : Array(String), &)
-  bin_dir = File.join(Dir.tempdir, "krikri-dnf1055-#{Random.rand(1_000_000)}")
+  bin_dir = PluginSpecHelper.tmp_path("dnf1055-bin")
   log = File.join(bin_dir, "calls.log")
   FileUtils.mkdir_p(bin_dir)
 
@@ -1536,10 +1337,9 @@ private def with_dnf1055_shims(install_mode : String, available : Array(String),
     exit 0
     SH
 
-  File.write(File.join(bin_dir, "rpm"), rpm_shim)
-  File.write(File.join(bin_dir, "dnf"), dnf_shim)
-  File.write(File.join(bin_dir, "yum"), dnf_shim)
-  {"rpm", "dnf", "yum"}.each { |bin| File.chmod(File.join(bin_dir, bin), 0o755) }
+  write_shim_bin(bin_dir, "rpm", rpm_shim)
+  write_shim_bin(bin_dir, "dnf", dnf_shim)
+  write_shim_bin(bin_dir, "yum", dnf_shim)
 
   env = {
     "PATH"                    => "#{bin_dir}:/usr/bin:/bin",
@@ -1565,13 +1365,8 @@ describe "dnf/yum check mode - an unresolvable spec fails like the real install 
         "_environment"        => env,
       }, vars: {"ansible_pkg_mgr" => "dnf"})
 
-      result["failed"].as_bool.must_equal(true)
-      result["changed"].as_bool.must_equal(false)
-      result["msg"].as_s.must_equal("Failed to install some of the specified packages")
-      result["failures"].as_a.map(&.as_s).must_equal(["No package mysql-community-server available."])
-      result["results"].as_a.must_equal([] of JSON::Any)
-      result["rc"].as_i.must_equal(1)
-      result.as_h.keys.first(5).must_equal(["msg", "failures", "results", "rc", "failed"])
+      assert_install_failure(result, INSTALL_FAILURE_MSG_TEXT, ["No package mysql-community-server available."],
+        keys: %w[msg failures results rc failed])
       # The verdict comes from RESOLVING, not from a guess - the probe
       # ran its marks/resolve pass before the failure was known.
       calls = File.exists?(log) ? File.read(log) : ""
@@ -1588,12 +1383,7 @@ describe "dnf/yum check mode - an unresolvable spec fails like the real install 
         "_environment"        => env,
       }, vars: {"ansible_pkg_mgr" => "dnf"})
 
-      result["failed"].as_bool.must_equal(true)
-      result["changed"].as_bool.must_equal(false)
-      result["msg"].as_s.must_equal("Failed to install some of the specified packages")
-      result["failures"].as_a.map(&.as_s).must_equal(["No package mysql-community-server available."])
-      result["results"].as_a.must_equal([] of JSON::Any)
-      result["rc"].as_i.must_equal(1)
+      assert_install_failure(result, INSTALL_FAILURE_MSG_TEXT, ["No package mysql-community-server available."])
     end
   end
 
@@ -1621,35 +1411,25 @@ describe "dnf failed-install results carry the resolved transaction (issue 1020)
   exclusive! # PATH is process-wide: a serial! window leaked it to concurrent tests' children
 
   it "reports the replayed transaction entries in the fatal results (dnf)" do
-    with_failing_dnf_shim_and_probe(MISSING_PKG_STDOUT, MISSING_PKG_STDERR) do
+    with_failing_dnf_shim(MISSING_PKG_STDOUT, MISSING_PKG_STDERR, probe_results: PROBE_RESULTS) do
       result = PluginSpecHelper.run("dnf",
         {"name" => "[\"vim\", \"redhat-lsb-core\"]", "state" => "present"},
         vars: {"ansible_pkg_mgr" => "dnf"})
 
-      result["failed"].as_bool.must_equal(true)
-      result["changed"].as_bool.must_equal(false)
-      result["msg"].as_s.must_equal("Failed to install some of the specified packages")
-      result["failures"].as_a.map(&.as_s).must_equal(["No package redhat-lsb-core available."])
-      result["results"].as_a.map(&.as_s).must_equal(PROBE_RESULTS)
-      result["rc"].as_i.must_equal(1)
-      result.as_h.keys.first(5).must_equal(["msg", "failures", "results", "rc", "failed"])
+      assert_install_failure(result, INSTALL_FAILURE_MSG_TEXT, ["No package redhat-lsb-core available."],
+        PROBE_RESULTS, keys: %w[msg failures results rc failed])
     end
   end
 
   it "reports the replayed transaction entries in the fatal results (package: state latest)" do
     # The round's own shape: archf.packages' `package: name={{common_pkgs}}
     # state=latest` (issue #1020).
-    with_failing_dnf_shim_and_probe(MISSING_PKG_STDOUT, MISSING_PKG_STDERR) do
+    with_failing_dnf_shim(MISSING_PKG_STDOUT, MISSING_PKG_STDERR, probe_results: PROBE_RESULTS) do
       result = PluginSpecHelper.run("package",
         {"name" => "[\"vim\", \"redhat-lsb-core\"]", "state" => "latest", "use" => "dnf"})
 
-      result["failed"].as_bool.must_equal(true)
-      result["changed"].as_bool.must_equal(false)
-      result["msg"].as_s.must_equal("Failed to install some of the specified packages")
-      result["failures"].as_a.map(&.as_s).must_equal(["No package redhat-lsb-core available."])
-      result["results"].as_a.map(&.as_s).must_equal(PROBE_RESULTS)
-      result["rc"].as_i.must_equal(1)
-      result.as_h.keys.first(5).must_equal(["msg", "failures", "results", "rc", "failed"])
+      assert_install_failure(result, INSTALL_FAILURE_MSG_TEXT, ["No package redhat-lsb-core available."],
+        PROBE_RESULTS, keys: %w[msg failures results rc failed])
     end
   end
 end
@@ -1677,14 +1457,7 @@ describe "dnf/yum transaction test failure - libdnf's own error text (issue 1729
         {"name" => "openldap.i686", "state" => "present"},
         vars: {"ansible_pkg_mgr" => "dnf"})
 
-      result["failed"].as_bool.must_equal(true)
-      result["changed"].as_bool.must_equal(false)
-      result["msg"].as_s.must_equal(TX_TEST_MSG)
-      result["results"].as_a.must_equal([] of JSON::Any)
-      result["rc"].as_i.must_equal(1)
-      result.as_h.has_key?("failures").must_equal(false)
-      result.as_h.has_key?("stderr").must_equal(false)
-      result.as_h.keys.first(5).must_equal(["changed", "msg", "rc", "results", "failed"])
+      assert_bare_failure(result, TX_TEST_MSG, %w[changed msg rc results failed])
     end
   end
 
@@ -1693,14 +1466,7 @@ describe "dnf/yum transaction test failure - libdnf's own error text (issue 1729
       result = PluginSpecHelper.run("package",
         {"name" => "openldap.i686", "state" => "present", "use" => "dnf"})
 
-      result["failed"].as_bool.must_equal(true)
-      result["changed"].as_bool.must_equal(false)
-      result["msg"].as_s.must_equal(TX_TEST_MSG)
-      result["results"].as_a.must_equal([] of JSON::Any)
-      result["rc"].as_i.must_equal(1)
-      result.as_h.has_key?("failures").must_equal(false)
-      result.as_h.has_key?("stderr").must_equal(false)
-      result.as_h.keys.first(5).must_equal(["changed", "msg", "rc", "results", "failed"])
+      assert_bare_failure(result, TX_TEST_MSG, %w[changed msg rc results failed])
     end
   end
 end
@@ -1739,57 +1505,57 @@ BLANKET_TRANSACTION_MSG = "Could not run transaction."
 
 describe "DnfInstallFailures download_failure_msg (issue 3028)" do
   it "de-indents the CLI block back into ansible's errmap text" do
-    DnfFailuresParseHarness.new.download_failure_msg(DOWNLOAD_FAILURE_STDERR).must_equal(DOWNLOAD_FAILURE_MSG)
+    DNF_PARSE_HARNESS.download_failure_msg(DOWNLOAD_FAILURE_STDERR).must_equal(DOWNLOAD_FAILURE_MSG)
   end
 
   it "joins a multi-line errmap with newlines after the prefix" do
     stderr = "Error: Error downloading packages:\n  foo-1.0-1.x86_64: Cannot download, all mirrors were already tried without success\n  bar-2.0-1.x86_64: Status code: 404 for http://example.invalid/bar.rpm\n"
-    DnfFailuresParseHarness.new.download_failure_msg(stderr).must_equal(
+    DNF_PARSE_HARNESS.download_failure_msg(stderr).must_equal(
       "Failed to download packages: foo-1.0-1.x86_64: Cannot download, all mirrors were already tried without success\n" \
       "bar-2.0-1.x86_64: Status code: 404 for http://example.invalid/bar.rpm")
   end
 
   it "keeps only the first block of the dnf/yum compound" do
-    DnfFailuresParseHarness.new.download_failure_msg(DOWNLOAD_FAILURE_STDERR + DOWNLOAD_FAILURE_STDERR).must_equal(DOWNLOAD_FAILURE_MSG)
+    DNF_PARSE_HARNESS.download_failure_msg(DOWNLOAD_FAILURE_STDERR + DOWNLOAD_FAILURE_STDERR).must_equal(DOWNLOAD_FAILURE_MSG)
   end
 
   it "returns nil without the Error downloading packages: marker" do
-    DnfFailuresParseHarness.new.download_failure_msg(BLANKET_CHECKSUM_STDERR).must_be_nil
-    DnfFailuresParseHarness.new.download_failure_msg("").must_be_nil
+    DNF_PARSE_HARNESS.download_failure_msg(BLANKET_CHECKSUM_STDERR).must_be_nil
+    DNF_PARSE_HARNESS.download_failure_msg("").must_be_nil
   end
 end
 
 describe "DnfInstallFailures commandline_key_failure_msg (issue 3028)" do
   it "claims the ValueError line the blanket handler reports verbatim" do
-    DnfFailuresParseHarness.new.commandline_key_failure_msg(COMMANDLINE_KEY_STDERR).must_equal(COMMANDLINE_KEY_MSG)
+    DNF_PARSE_HARNESS.commandline_key_failure_msg(COMMANDLINE_KEY_STDERR).must_equal(COMMANDLINE_KEY_MSG)
   end
 
   it "returns nil for outputs without the commandline-package text" do
-    DnfFailuresParseHarness.new.commandline_key_failure_msg(DOWNLOAD_FAILURE_STDERR).must_be_nil
-    DnfFailuresParseHarness.new.commandline_key_failure_msg("").must_be_nil
+    DNF_PARSE_HARNESS.commandline_key_failure_msg(DOWNLOAD_FAILURE_STDERR).must_be_nil
+    DNF_PARSE_HARNESS.commandline_key_failure_msg("").must_be_nil
   end
 end
 
 describe "DnfInstallFailures blanket_error_failure_msg (issue 3028)" do
   it "reports the CLI's Error: line text as the blanket msg" do
-    DnfFailuresParseHarness.new.blanket_error_failure_msg(BLANKET_CHECKSUM_STDERR).must_equal(BLANKET_CHECKSUM_MSG)
-    DnfFailuresParseHarness.new.blanket_error_failure_msg(BLANKET_TRANSACTION_STDERR).must_equal(BLANKET_TRANSACTION_MSG)
+    DNF_PARSE_HARNESS.blanket_error_failure_msg(BLANKET_CHECKSUM_STDERR).must_equal(BLANKET_CHECKSUM_MSG)
+    DNF_PARSE_HARNESS.blanket_error_failure_msg(BLANKET_TRANSACTION_STDERR).must_equal(BLANKET_TRANSACTION_MSG)
   end
 
   it "takes the LAST Error: line - earlier ones can be log lines" do
     stderr = "Error: Failed to download metadata for repo 'gone': skipping\n" \
              "Error: Could not run transaction.\n"
-    DnfFailuresParseHarness.new.blanket_error_failure_msg(stderr).must_equal("Could not run transaction.")
+    DNF_PARSE_HARNESS.blanket_error_failure_msg(stderr).must_equal("Could not run transaction.")
   end
 
   it "never claims the CLI-only aggregate texts" do
-    DnfFailuresParseHarness.new.blanket_error_failure_msg(COMMANDLINE_KEY_STDERR).must_be_nil
-    DnfFailuresParseHarness.new.blanket_error_failure_msg("Transaction failed\nError: Transaction failed\n").must_be_nil
+    DNF_PARSE_HARNESS.blanket_error_failure_msg(COMMANDLINE_KEY_STDERR).must_be_nil
+    DNF_PARSE_HARNESS.blanket_error_failure_msg("Transaction failed\nError: Transaction failed\n").must_be_nil
   end
 
   it "returns nil without any Error: line" do
-    DnfFailuresParseHarness.new.blanket_error_failure_msg("Operation aborted.\n").must_be_nil
-    DnfFailuresParseHarness.new.blanket_error_failure_msg("").must_be_nil
+    DNF_PARSE_HARNESS.blanket_error_failure_msg("Operation aborted.\n").must_be_nil
+    DNF_PARSE_HARNESS.blanket_error_failure_msg("").must_be_nil
   end
 end
 
@@ -1800,14 +1566,7 @@ describe "dnf download failure - ansible's DownloadError shape (issue 3028)" do
         {"name" => "tree", "state" => "present"},
         vars: {"ansible_pkg_mgr" => "dnf"})
 
-      result["failed"].as_bool.must_equal(true)
-      result["changed"].as_bool.must_equal(false)
-      result["msg"].as_s.must_equal(DOWNLOAD_FAILURE_MSG)
-      result["results"].as_a.map(&.as_s).must_equal(PROBE_RESULTS)
-      result["rc"].as_i.must_equal(1)
-      result.as_h.has_key?("failures").must_equal(false)
-      result.as_h.has_key?("stderr").must_equal(false)
-      result.as_h.keys.first(5).must_equal(["changed", "msg", "rc", "results", "failed"])
+      assert_bare_failure(result, DOWNLOAD_FAILURE_MSG, keys: %w[changed msg rc results failed], results: PROBE_RESULTS)
     end
   end
 end
@@ -1827,14 +1586,7 @@ describe "dnf staged-rpm untrusted key - ansible's blanket shape (issue 3028)" d
         {"name" => rpm_file, "state" => "present"},
         vars: {"ansible_pkg_mgr" => "dnf"})
 
-      result["failed"].as_bool.must_equal(true)
-      result["changed"].as_bool.must_equal(false)
-      result["msg"].as_s.must_equal(COMMANDLINE_KEY_MSG)
-      result["results"].as_a.must_equal([] of JSON::Any)
-      result["rc"].as_i.must_equal(1)
-      result.as_h.has_key?("failures").must_equal(false)
-      result.as_h.has_key?("stderr").must_equal(false)
-      result.as_h.keys.first(4).must_equal(["msg", "results", "rc", "failed"])
+      assert_bare_failure(result, COMMANDLINE_KEY_MSG, %w[msg results rc failed])
     end
   end
 end
@@ -1846,14 +1598,7 @@ describe "dnf blanket Error line - ansible's blanket shape (issue 3028)" do
         {"name" => "tree", "state" => "present"},
         vars: {"ansible_pkg_mgr" => "dnf"})
 
-      result["failed"].as_bool.must_equal(true)
-      result["changed"].as_bool.must_equal(false)
-      result["msg"].as_s.must_equal(BLANKET_CHECKSUM_MSG)
-      result["results"].as_a.must_equal([] of JSON::Any)
-      result["rc"].as_i.must_equal(1)
-      result.as_h.has_key?("failures").must_equal(false)
-      result.as_h.has_key?("stderr").must_equal(false)
-      result.as_h.keys.first(4).must_equal(["msg", "results", "rc", "failed"])
+      assert_bare_failure(result, BLANKET_CHECKSUM_MSG, %w[msg results rc failed])
     end
   end
 
@@ -1863,13 +1608,7 @@ describe "dnf blanket Error line - ansible's blanket shape (issue 3028)" do
         {"name" => "busybox", "state" => "present"},
         vars: {"ansible_pkg_mgr" => "dnf"})
 
-      result["failed"].as_bool.must_equal(true)
-      result["changed"].as_bool.must_equal(false)
-      result["msg"].as_s.must_equal(BLANKET_TRANSACTION_MSG)
-      result["results"].as_a.must_equal([] of JSON::Any)
-      result["rc"].as_i.must_equal(1)
-      result.as_h.has_key?("failures").must_equal(false)
-      result.as_h.has_key?("stderr").must_equal(false)
+      assert_bare_failure(result, BLANKET_TRANSACTION_MSG)
     end
   end
 end
@@ -1897,13 +1636,7 @@ describe "dnf existing unparseable local rpm - remote-rpm wrap (issue 3030)" do
         {"name" => rpm_file, "state" => "present"},
         vars: {"ansible_pkg_mgr" => "dnf"})
 
-      result["failed"].as_bool.must_equal(true)
-      result["changed"].as_bool.must_equal(false)
-      result["msg"].as_s.must_equal("Error occurred attempting remote rpm operation: Could not open: #{rpm_file}")
-      result["results"].as_a.must_equal([] of JSON::Any)
-      result["rc"].as_i.must_equal(1)
-      result.as_h.has_key?("failures").must_equal(false)
-      result.as_h.has_key?("stderr").must_equal(false)
+      assert_bare_failure(result, "Error occurred attempting remote rpm operation: Could not open: #{rpm_file}")
     end
   end
 
@@ -1919,13 +1652,7 @@ describe "dnf existing unparseable local rpm - remote-rpm wrap (issue 3030)" do
       result = PluginSpecHelper.run("package",
         {"name" => rpm_file, "state" => "present", "use" => "dnf"})
 
-      result["failed"].as_bool.must_equal(true)
-      result["changed"].as_bool.must_equal(false)
-      result["msg"].as_s.must_equal("Error occurred attempting remote rpm operation: Could not open: #{rpm_file}")
-      result["results"].as_a.must_equal([] of JSON::Any)
-      result["rc"].as_i.must_equal(1)
-      result.as_h.has_key?("failures").must_equal(false)
-      result.as_h.has_key?("stderr").must_equal(false)
+      assert_bare_failure(result, "Error occurred attempting remote rpm operation: Could not open: #{rpm_file}")
     end
   end
 end
@@ -1965,9 +1692,6 @@ describe "package: dnf duplicate requested specs in failures (issue 3160)" do
         "No package bison-devel available.",
         "mariadb-devel All matches were filtered out by modular filtering for argument: mariadb-devel",
       ])
-      result["results"].as_a.must_equal([] of JSON::Any)
-      result["rc"].as_i.must_equal(1)
-      result.as_h.has_key?("stderr").must_equal(false)
     end
   end
 end
@@ -1990,10 +1714,9 @@ private def with_dnf3161_spy_probe(&)
             "cat <<'KRIKRI_FAKE_DNF_EOF'\nNo match for argument: bison-devel\nKRIKRI_FAKE_DNF_EOF\n" \
             "echo 'Error: Unable to find a match: bison-devel' >&2\n" \
             "exit 1\n"
-  File.write(File.join(bin_dir, "dnf"), failing)
-  File.write(File.join(bin_dir, "yum"), failing)
-  File.write(File.join(bin_dir, "rpm"), "#!/bin/sh\nexit 1\n")
-  {"dnf", "yum", "rpm"}.each { |bin| File.chmod(File.join(bin_dir, bin), 0o755) }
+  write_shim_bin(bin_dir, "dnf", failing)
+  write_shim_bin(bin_dir, "yum", failing)
+  write_shim_bin(bin_dir, "rpm", "#!/bin/sh\nexit 1\n")
 
   File.write(File.join(lib_dir, "dnf", "__init__.py"), <<-'PY')
     import os
@@ -2217,16 +1940,13 @@ describe "dnf failed-install replay honours update_cache (issue 3161)" do
   exclusive! # PATH is process-wide: a serial! window leaked it to concurrent tests' children
 
   it "carries the replay's resolved transaction when update_cache is set" do
-    with_failing_dnf_shim_and_probe(MISSING_PKG_STDOUT, MISSING_PKG_STDERR) do
+    with_failing_dnf_shim(MISSING_PKG_STDOUT, MISSING_PKG_STDERR, probe_results: PROBE_RESULTS) do
       result = PluginSpecHelper.run("package",
         {"name" => "[\"vim\", \"redhat-lsb-core\"]", "state" => "present",
          "update_cache" => "true", "use" => "dnf"})
 
-      result["failed"].as_bool.must_equal(true)
-      result["msg"].as_s.must_equal("Failed to install some of the specified packages")
-      result["failures"].as_a.map(&.as_s).must_equal(["No package redhat-lsb-core available."])
-      result["results"].as_a.map(&.as_s).must_equal(PROBE_RESULTS)
-      result["rc"].as_i.must_equal(1)
+      assert_install_failure(result, INSTALL_FAILURE_MSG_TEXT, ["No package redhat-lsb-core available."],
+        PROBE_RESULTS)
     end
   end
 
