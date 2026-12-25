@@ -675,8 +675,9 @@ module Krikri
     end
 
     # str.isidentifier(): '_' or an XID_Start character first, then
-    # XID_Continue characters (python_identifier_data.cr).
-    private def self.identifier_name?(name : String) : Bool
+    # XID_Continue characters (python_identifier_data.cr). Shared with
+    # replace's replacement-template parser for its \g<name> check.
+    def self.identifier_name?(name : String) : Bool
       return false if name.empty?
       name.each_char.with_index do |char, index|
         next if char == '_'
