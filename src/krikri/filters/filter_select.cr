@@ -142,11 +142,15 @@ module Krikri
         if (vars = @vars) && (raw_string = attr_value.try(&.raw.as?(String))) &&
            (raw_string.includes?("{{") || raw_string.includes?("{%") || raw_string.includes?("{#")) &&
            !chain_root_unsafe? && !UnsafeValues.verbatim?(raw_string)
+          # One substitutor for either branch (#3299 follow-up): the
+          # two arms are mutually exclusive, so this was never a
+          # double-build per call - but building it once here keeps
+          # the single construction obvious and branch-independent.
+          substitutor = VarSubstitutor.new(vars: vars)
           if test.in?("defined", "undefined")
-            substitutor = VarSubstitutor.new(vars: vars)
             attr_value = nil if substitutor.unresolvable_template?(raw_string)
           else
-            attr_value = JSON::Any.new(VarSubstitutor.new(vars: vars).strict_render(raw_string))
+            attr_value = JSON::Any.new(substitutor.strict_render(raw_string))
           end
         end
 
