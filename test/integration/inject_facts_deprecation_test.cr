@@ -13,21 +13,56 @@ require "socket"
 private PROJECT_ROOT = File.expand_path("../..", __DIR__)
 private BINARY       = File.join(PROJECT_ROOT, "bin", "krikri-playbook")
 
-private def run_playbook(playbook_text : String) : String
-  dir = PluginSpecHelper.tmp_path("inject-facts-#{Random::Secure.hex(4)}")
+# The `<path>:<line>:<col>` Origin ansible reports for *token* on the first
+# line of *file* containing *needle* (issue #3467: derived from the written
+# file so a playbook-text edit shifts the expectation with it, instead of
+# hardcoding line/col/caret columns). `token` defaults to *needle*.
+private def depr_origin(file : String, needle : String, token : String? = nil) : String
+  lines = File.read_lines(file)
+  line = lines.index! { |text| text.includes?(needle) }
+  column = lines[line].index!(token || needle) + 1
+  "#{file}:#{line + 1}:#{column}"
+end
+
+# The bare `:<line>:<col>` suffix of the same Origin, for assertions that
+# only pin the position (the file is already named by a neighbouring check).
+private def depr_origin_pos(file : String, needle : String, token : String? = nil) : String
+  lines = File.read_lines(file)
+  line = lines.index! { |text| text.includes?(needle) }
+  column = lines[line].index!(token || needle) + 1
+  ":#{line + 1}:#{column}"
+end
+
+# The caret line ansible prints under an Origin at *column* on *line_no*:
+# `" " * line_no.to_s.size + " " + " " * (column - 1) + "^ column N"`
+# (SourceContext.from_origin, mirrored by origin_context_block).
+private def depr_caret(line_no : Int32, column : Int32) : String
+  " " * line_no.to_s.size + " " + " " * (column - 1) + "^ column #{column}"
+end
+
+# The full caret line for the Origin depr_origin computes.
+private def depr_caret_at(file : String, needle : String, token : String? = nil) : String
+  lines = File.read_lines(file)
+  line = lines.index! { |text| text.includes?(needle) }
+  column = lines[line].index!(token || needle) + 1
+  depr_caret(line + 1, column)
+end
+
+private def run_playbook(playbook_text : String) : {String, String}
+  dir = PluginSpecHelper.tmp_path("inject-facts")
   FileUtils.mkdir_p(dir)
   playbook = File.join(dir, "play.yml")
   File.write(playbook, playbook_text)
   stdout = IO::Memory.new
   stderr = IO::Memory.new
   Process.run(BINARY, ["-i", "localhost,", playbook], output: stdout, error: stderr, chdir: dir)
-  stderr.to_s
+  {stderr.to_s, playbook}
 end
 
 # Both streams of one local run, for specs that assert on either or both.
 # `check:` adds --check. Returns {stdout, stderr, playbook_path}.
 private def run_playbook_pair(playbook_text : String, check : Bool = false) : {String, String, String}
-  dir = PluginSpecHelper.tmp_path("inject-facts-pair-#{Random::Secure.hex(4)}")
+  dir = PluginSpecHelper.tmp_path("inject-facts-pair")
   FileUtils.mkdir_p(dir)
   playbook = File.join(dir, "play.yml")
   File.write(playbook, playbook_text)
@@ -45,8 +80,8 @@ end
 # failed task's [ERROR] chain to stdout, and real's callback shows the
 # blocks first. A FileDescriptor is handed to the child directly, so there
 # are no copy fibers that could reorder the two streams.
-private def run_playbook_merged(playbook_text : String) : String
-  dir = PluginSpecHelper.tmp_path("inject-facts-merged-#{Random::Secure.hex(4)}")
+private def run_playbook_merged(playbook_text : String) : {String, String}
+  dir = PluginSpecHelper.tmp_path("inject-facts-merged")
   FileUtils.mkdir_p(dir)
   playbook = File.join(dir, "play.yml")
   File.write(playbook, playbook_text)
@@ -54,7 +89,7 @@ private def run_playbook_merged(playbook_text : String) : String
   File.open(transcript, "w") do |io|
     Process.run(BINARY, ["-i", "localhost,", playbook], output: io, error: io, chdir: dir)
   end
-  File.read(transcript)
+  {File.read(transcript), playbook}
 end
 
 # A role whose meta/argument_specs.yml default: reads a top-level fact, run
@@ -62,8 +97,8 @@ end
 # synthesized validation task's args, so the read is Origin'd at the spec
 # file's own `default:` value token, as its own templating operation
 # (robertdebock.prosody, issue #1435, byte-compared vs ansible-core 2.21.6).
-private def run_role_spec_playbook(argument_specs : String, role_defaults : String) : String
-  dir = PluginSpecHelper.tmp_path("inject-facts-spec-#{Random::Secure.hex(4)}")
+private def run_role_spec_playbook(argument_specs : String, role_defaults : String) : {String, String, String}
+  dir = PluginSpecHelper.tmp_path("inject-facts-spec")
   role = File.join(dir, "roles", "specfact")
   FileUtils.mkdir_p(File.join(role, "meta"))
   FileUtils.mkdir_p(File.join(role, "tasks"))
@@ -83,7 +118,7 @@ private def run_role_spec_playbook(argument_specs : String, role_defaults : Stri
   stdout = IO::Memory.new
   stderr = IO::Memory.new
   Process.run(BINARY, ["-i", "localhost,", "--check", playbook], output: stdout, error: stderr, chdir: dir)
-  stderr.to_s
+  {stderr.to_s, File.join(role, "meta", "argument_specs.yml"), File.join(role, "defaults", "main.yml")}
 end
 
 # Batching only engages off the local connection, so the batch-shape cases
@@ -95,16 +130,35 @@ private DEPR_SSHD_PORT = (ENV["KRIKRI_TEST_SSHD_PORT"]? || "2224").to_i
 private DEPR_SSHD_USER = ENV["KRIKRI_TEST_SSHD_USER"]? || "root"
 private DEPR_SSHD_KEY  = ENV["KRIKRI_TEST_SSHD_KEY"]? || "/tmp/kkt-key"
 
-private def depr_sshd_reachable? : Bool
-  return false unless File.exists?(DEPR_SSHD_KEY)
-  TCPSocket.new(DEPR_SSHD_HOST, DEPR_SSHD_PORT, connect_timeout: 1).close
-  true
-rescue
-  false
+# Memoized per process (issue #3467): the 4 sshd specs otherwise each pay a
+# 1s connect_timeout probe, and a bare rescue would swallow real errors.
+private module DeprSshdProbe
+  @@reachable : Bool? = nil
+
+  def self.reachable? : Bool
+    cached = @@reachable
+    return cached unless cached.nil?
+    reachable = begin
+      if File.exists?(DEPR_SSHD_KEY)
+        TCPSocket.new(DEPR_SSHD_HOST, DEPR_SSHD_PORT, connect_timeout: 1).close
+        true
+      else
+        false
+      end
+    rescue Socket::ConnectError | Socket::Addrinfo::Error | IO::TimeoutError | IO::Error
+      false
+    end
+    @@reachable = reachable
+    reachable
+  end
 end
 
-private def run_batched_playbook(playbook_text : String) : {String, String}
-  dir = PluginSpecHelper.tmp_path("inject-facts-batch-#{Random::Secure.hex(4)}")
+private def depr_sshd_reachable? : Bool
+  DeprSshdProbe.reachable?
+end
+
+private def run_batched_playbook(playbook_text : String) : {String, String, String}
+  dir = PluginSpecHelper.tmp_path("inject-facts-batch")
   FileUtils.mkdir_p(dir)
   playbook = File.join(dir, "play.yml")
   File.write(playbook, playbook_text)
@@ -117,13 +171,13 @@ private def run_batched_playbook(playbook_text : String) : {String, String}
   stdout = IO::Memory.new
   stderr = IO::Memory.new
   Process.run(BINARY, ["-i", inventory, playbook], output: stdout, error: stderr, chdir: dir)
-  {stdout.to_s, stderr.to_s}
+  {stdout.to_s, stderr.to_s, playbook}
 end
 
 # Same shape with a role alongside the playbook, so a first_found lookup can
 # chain through the role's own vars/main.yml the way real roles spell it.
 private def run_batched_role_playbook(role_name : String, role_vars : String, role_tasks : String, playbook_text : String) : {String, String, String}
-  dir = PluginSpecHelper.tmp_path("inject-facts-ffrole-#{Random::Secure.hex(4)}")
+  dir = PluginSpecHelper.tmp_path("inject-facts-ffrole")
   role_dir = File.join(dir, "roles", role_name)
   FileUtils.mkdir_p(File.join(role_dir, "vars"))
   FileUtils.mkdir_p(File.join(role_dir, "tasks"))
@@ -145,7 +199,7 @@ end
 
 describe "INJECT_FACTS_AS_VARS deprecation from a when: clause" do
   it "attributes the Origin to the when: value token and prints the help hint" do
-    stderr = run_playbook(<<-PLAYBOOK)
+    stderr, playbook = run_playbook(<<-PLAYBOOK)
       - hosts: localhost
         connection: local
         gather_facts: true
@@ -159,13 +213,12 @@ describe "INJECT_FACTS_AS_VARS deprecation from a when: clause" do
     stderr.must_include("[WARNING]: Deprecation warnings can be disabled by setting `deprecation_warnings=False` in ansible.cfg.")
     stderr.must_include("[DEPRECATION WARNING]: INJECT_FACTS_AS_VARS default to `True` is deprecated, top-level facts will not be auto injected after the change. This feature will be removed from ansible-core version 2.24.")
     # The Origin block: the when: value's first character ('a' of
-    # ansible_os_family) sits at column 13 of line 8 for this playbook
-    # shape, with the two context lines above and the caret under it.
-    stderr.must_include("Origin: ")
-    stderr.must_include(":8:13\n")
+    # ansible_os_family), with the two context lines above and the caret
+    # under it - derived from the written playbook (issue #3467).
+    stderr.must_include("Origin: #{depr_origin(playbook, "when: ansible_os_family | length > 0", "ansible_os_family")}\n")
     stderr.must_include("6       debug:\n")
     stderr.must_include("8       when: ansible_os_family | length > 0\n")
-    stderr.must_include("              ^ column 13")
+    stderr.must_include(depr_caret_at(playbook, "when: ansible_os_family | length > 0", "ansible_os_family"))
     stderr.must_include("Use `ansible_facts[\"fact_name\"]` (no `ansible_` prefix) instead.")
   end
 
@@ -191,9 +244,9 @@ describe "INJECT_FACTS_AS_VARS deprecation from a when: clause" do
 
     # The failed task's [ERROR] block is play output (stdout); the deprecation
     # block, were there one, would be on stderr.
-    stdout.to_s.must_include("Syntax error in expression: No filter named 'match'.")
-    stdout.to_s.includes?("INJECT_FACTS_AS_VARS").must_equal(false)
-    stderr.to_s.includes?("INJECT_FACTS_AS_VARS").must_equal(false)
+    stdout.must_include("Syntax error in expression: No filter named 'match'.")
+    stdout.includes?("INJECT_FACTS_AS_VARS").must_equal(false)
+    stderr.includes?("INJECT_FACTS_AS_VARS").must_equal(false)
   end
 
   # The same compile-first rule covers the WHOLE-TEMPLATE spelling of a
@@ -215,9 +268,9 @@ describe "INJECT_FACTS_AS_VARS deprecation from a when: clause" do
             when: "{{ ansible_os_family | nogone('Debian') }}"
       PLAYBOOK
 
-    stdout.to_s.must_include("Syntax error in template: No filter named 'nogone'.")
-    stdout.to_s.includes?("INJECT_FACTS_AS_VARS").must_equal(false)
-    stderr.to_s.includes?("INJECT_FACTS_AS_VARS").must_equal(false)
+    stdout.must_include("Syntax error in template: No filter named 'nogone'.")
+    stdout.includes?("INJECT_FACTS_AS_VARS").must_equal(false)
+    stderr.includes?("INJECT_FACTS_AS_VARS").must_equal(false)
   end
 
   # assert: evaluates each `that:` item as its own expression, so an item
@@ -239,9 +292,9 @@ describe "INJECT_FACTS_AS_VARS deprecation from a when: clause" do
                 - ansible_distribution_version | nogone('16.04', '<')
       PLAYBOOK
 
-    stdout.to_s.must_include("Syntax error in expression: No filter named 'nogone'.")
-    stderr.to_s.scan("INJECT_FACTS_AS_VARS default").size.must_equal(1)
-    stderr.to_s.must_include(":8:13")
+    stdout.must_include("Syntax error in expression: No filter named 'nogone'.")
+    stderr.scan("INJECT_FACTS_AS_VARS default").size.must_equal(1)
+    stderr.must_include(depr_origin_pos(_playbook, "- ansible_os_family == 'Debian'", "ansible_os_family"))
   end
 
   # Real evaluates the task's conditional BEFORE it re-raises an undefined
@@ -253,7 +306,7 @@ describe "INJECT_FACTS_AS_VARS deprecation from a when: clause" do
   # live-verified against ansible-core 2.21.6: the warning prints before the
   # [ERROR] block, Origin'd at the clause value token).
   it "warns for a when: clause even when the loop source above it is undefined" do
-    stderr = run_playbook(<<-PLAYBOOK)
+    stderr, playbook = run_playbook(<<-PLAYBOOK)
       - hosts: localhost
         connection: local
         gather_facts: true
@@ -266,9 +319,9 @@ describe "INJECT_FACTS_AS_VARS deprecation from a when: clause" do
       PLAYBOOK
 
     stderr.scan(/DEPRECATION WARNING\]: INJECT_FACTS_AS_VARS/).size.must_equal(1)
-    stderr.must_include(":8:13\n")
+    stderr.must_include("#{depr_origin_pos(playbook, "when: ansible_os_family | length > 0", "ansible_os_family")}\n")
     stderr.must_include("8       when: ansible_os_family | length > 0\n")
-    stderr.must_include("              ^ column 13")
+    stderr.must_include(depr_caret_at(playbook, "when: ansible_os_family | length > 0", "ansible_os_family"))
   end
 
   # A block-sequence param value is a set of independent YAML scalars, and
@@ -277,7 +330,7 @@ describe "INJECT_FACTS_AS_VARS deprecation from a when: clause" do
   # live-verified against 2.21.6: 5:9 - the banner item - where this engine
   # reported 3:9, the `msg:` key).
   it "pins a fact read inside a block-sequence param value at its own item" do
-    stderr = run_playbook(<<-PLAYBOOK)
+    stderr, playbook = run_playbook(<<-PLAYBOOK)
       - hosts: localhost
         connection: local
         gather_facts: true
@@ -290,10 +343,10 @@ describe "INJECT_FACTS_AS_VARS deprecation from a when: clause" do
                 - "***************************************"
       PLAYBOOK
 
-    stderr.must_include(":9:13\n")
+    stderr.must_include("#{depr_origin_pos(playbook, "Running for {{ ansible_distribution }}", "\"")}\n")
     stderr.must_include("9           - \"Running for {{ ansible_distribution }}\"\n")
-    stderr.must_include("^ column 13")
-    stderr.includes?(":7:11").must_equal(false)
+    stderr.must_include(depr_caret_at(playbook, "Running for {{ ansible_distribution }}", "\""))
+    stderr.includes?(depr_origin_pos(playbook, "msg:", "msg:")).must_equal(false)
   end
 
   # A module called in its free-form key=value form writes its params inside
@@ -303,7 +356,7 @@ describe "INJECT_FACTS_AS_VARS deprecation from a when: clause" do
   # `fail: msg="... {{ ansible_distribution }} ..."` reported 9:9 (issue
   # #1089, live-verified against 2.21.6).
   it "places a free-form action param's fact read at its key= token" do
-    stderr = run_playbook(<<-PLAYBOOK)
+    stderr, playbook = run_playbook(<<-PLAYBOOK)
       - hosts: localhost
         connection: local
         gather_facts: true
@@ -313,9 +366,9 @@ describe "INJECT_FACTS_AS_VARS deprecation from a when: clause" do
       PLAYBOOK
 
     stderr.must_include("INJECT_FACTS_AS_VARS")
-    stderr.must_include(":6:13\n")
+    stderr.must_include("#{depr_origin_pos(playbook, "fail: msg=", "msg=")}\n")
     stderr.must_include("6       fail: msg=\"Role not compatibility for {{ ansible_distribution }}\"\n")
-    stderr.must_include("              ^ column 13")
+    stderr.must_include(depr_caret_at(playbook, "fail: msg=", "msg="))
   end
 
   # A free-form param spelled `name=` shares its key with the task's own
@@ -326,7 +379,7 @@ describe "INJECT_FACTS_AS_VARS deprecation from a when: clause" do
   # under `- name: Add linux-image-extra package (for AUFS)` reported
   # 3:8 (issue #1993).
   it "places a free-form name= param's fact read at its key= token, not the task name" do
-    stderr = run_playbook(<<-PLAYBOOK)
+    stderr, playbook = run_playbook(<<-PLAYBOOK)
       - hosts: localhost
         connection: local
         gather_facts: true
@@ -336,10 +389,10 @@ describe "INJECT_FACTS_AS_VARS deprecation from a when: clause" do
       PLAYBOOK
 
     stderr.must_include("INJECT_FACTS_AS_VARS")
-    stderr.must_include(":6:14\n")
+    stderr.must_include("#{depr_origin_pos(playbook, "debug: name=", "name=")}\n")
     stderr.must_include("6       debug: name=\"linux-image-extra-{{ ansible_kernel }}\"\n")
-    stderr.must_include("               ^ column 14")
-    stderr.includes?(":5:13").must_equal(false)
+    stderr.must_include(depr_caret_at(playbook, "debug: name=", "name="))
+    stderr.wont_include(depr_origin(playbook, "- name: Add linux-image-extra", "name:"))
   end
 
   # The whole free-form args string is ONE YAML scalar to real, so a read
@@ -351,7 +404,7 @@ describe "INJECT_FACTS_AS_VARS deprecation from a when: clause" do
   # in `regexp=` and again in `line=`, and real Origins both reads at the
   # `dest=` that opens the scalar.
   it "places a later free-form param's fact read at the args scalar's start" do
-    stderr = run_playbook(<<-PLAYBOOK)
+    stderr, playbook = run_playbook(<<-PLAYBOOK)
       - hosts: localhost
         connection: local
         gather_facts: true
@@ -360,8 +413,8 @@ describe "INJECT_FACTS_AS_VARS deprecation from a when: clause" do
       PLAYBOOK
 
     stderr.scan(/INJECT_FACTS_AS_VARS default to `True`/).size.must_equal(1)
-    stderr.must_include(":5:19\n")
-    stderr.must_include("                    ^ column 19")
+    stderr.must_include("#{depr_origin_pos(playbook, "lineinfile: dest=", "dest=")}\n")
+    stderr.must_include(depr_caret_at(playbook, "lineinfile: dest=", "dest="))
   end
 
   it "attributes a role task file's filtered when: Origin to the clause value token" do
@@ -369,7 +422,7 @@ describe "INJECT_FACTS_AS_VARS deprecation from a when: clause" do
     # and filters the fact before comparing, so the Origin must point into
     # that file (line 6, column 9 - where the value's `(` starts) rather
     # than at the playbook that ran the role.
-    dir = PluginSpecHelper.tmp_path("inject-facts-role-#{Random::Secure.hex(4)}")
+    dir = PluginSpecHelper.tmp_path("inject-facts-role")
     tasks_dir = File.join(dir, "roles", "cockpit_like", "tasks")
     FileUtils.mkdir_p(tasks_dir)
     FileUtils.mkdir_p(File.join(dir, "roles", "cockpit_like", "defaults"))
@@ -400,15 +453,17 @@ describe "INJECT_FACTS_AS_VARS deprecation from a when: clause" do
 
     stdout.to_s.must_include("TASK [cockpit_like : Ensure cockpit component is installed")
     stderr.to_s.must_include("Origin: ")
-    stderr.to_s.must_include("/roles/cockpit_like/tasks/main.yml:6:9\n")
+    tasks_file = File.join(tasks_dir, "main.yml")
+    origin = depr_origin(tasks_file, "when: (ansible_os_family", "(")
+    stderr.to_s.must_include("#{origin}\n")
     stderr.to_s.must_include("4     msg: '{{ cockpit_networkmanager_package }}'\n")
     stderr.to_s.must_include("5     verbosity: 0\n")
     stderr.to_s.must_include("6   when: (ansible_os_family | lower) == \"debian\"\n")
-    stderr.to_s.must_include("          ^ column 9")
+    stderr.to_s.must_include(depr_caret_at(tasks_file, "when: (ansible_os_family", "("))
   end
 
   it "prints the warning once for a looped clause, deduped per Origin" do
-    stderr = run_playbook(<<-PLAYBOOK)
+    stderr, _playbook = run_playbook(<<-PLAYBOOK)
       - hosts: localhost
         connection: local
         gather_facts: true
@@ -432,7 +487,7 @@ describe "INJECT_FACTS_AS_VARS deprecation from a when: clause" do
   # hand-rolled operator split never reached the second operand (issue
   # #1225, live-verified against the role on real hosts and locally).
   it "warns for a fact an earlier operand short-circuits, once for the loop" do
-    stderr = run_playbook(<<-PLAYBOOK)
+    stderr, playbook = run_playbook(<<-PLAYBOOK)
       - hosts: localhost
         connection: local
         gather_facts: true
@@ -445,11 +500,11 @@ describe "INJECT_FACTS_AS_VARS deprecation from a when: clause" do
       PLAYBOOK
 
     stderr.scan(/DEPRECATION WARNING\]: INJECT_FACTS_AS_VARS/).size.must_equal(1)
-    stderr.must_include(":9:13\n")
+    stderr.must_include("#{depr_origin_pos(playbook, "when: false and ansible_os_family", "false")}\n")
     stderr.must_include("7         msg: \"{{ item }}\"\n")
     stderr.must_include("8       loop: [testhost, otherhost]\n")
     stderr.must_include("9       when: false and ansible_os_family == \"Debian\"\n")
-    stderr.must_include("              ^ column 13")
+    stderr.must_include(depr_caret_at(playbook, "when: false and ansible_os_family", "false"))
   end
 
   # The eager read and the evaluation's own read of the same clause belong
@@ -457,7 +512,7 @@ describe "INJECT_FACTS_AS_VARS deprecation from a when: clause" do
   # first - two facts named in an `or`, both really read, still print one
   # block (live-verified vs 2.21.6).
   it "prints one block when the eager fact read is reached again by the evaluation" do
-    stderr = run_playbook(<<-PLAYBOOK)
+    stderr, _playbook = run_playbook(<<-PLAYBOOK)
       - hosts: localhost
         connection: local
         gather_facts: true
@@ -477,7 +532,7 @@ describe "INJECT_FACTS_AS_VARS deprecation from a when: clause" do
   # run hitting both printed the hint twice - farynam.mfitbs_openvpn_easyrsa
   # in check mode, issue #1149.
   it "prints the disable hint once when parse-time and executor deprecations share a run" do
-    stderr = run_playbook(<<-PLAYBOOK)
+    stderr, _playbook = run_playbook(<<-PLAYBOOK)
       - hosts: localhost
         connection: local
         gather_facts: true
@@ -501,7 +556,7 @@ describe "INJECT_FACTS_AS_VARS deprecation from a when: clause" do
   end
 
   it "does not warn for a magic ansible_* variable that is not a top-level fact" do
-    stderr = run_playbook(<<-PLAYBOOK)
+    stderr, _playbook = run_playbook(<<-PLAYBOOK)
       - hosts: localhost
         connection: local
         gather_facts: true
@@ -519,7 +574,7 @@ describe "INJECT_FACTS_AS_VARS deprecation from a when: clause" do
     # The is-defined test never goes through the substitutor, so the read
     # produced no deprecation at all (live-verified vs 2.21.6, which prints
     # the whole block Origin'd at the when: value token like any other read).
-    stderr = run_playbook(<<-PLAYBOOK)
+    stderr, playbook = run_playbook(<<-PLAYBOOK)
       - hosts: localhost
         connection: local
         gather_facts: true
@@ -531,14 +586,14 @@ describe "INJECT_FACTS_AS_VARS deprecation from a when: clause" do
       PLAYBOOK
 
     stderr.must_include("[DEPRECATION WARNING]: INJECT_FACTS_AS_VARS default to `True` is deprecated, top-level facts will not be auto injected after the change. This feature will be removed from ansible-core version 2.24.")
-    stderr.must_include(":8:13\n")
+    stderr.must_include("#{depr_origin_pos(playbook, "when: ansible_os_family is defined", "ansible_os_family")}\n")
     stderr.must_include("8       when: ansible_os_family is defined\n")
-    stderr.must_include("              ^ column 13")
+    stderr.must_include(depr_caret_at(playbook, "when: ansible_os_family is defined", "ansible_os_family"))
     stderr.must_include("Use `ansible_facts[\"fact_name\"]` (no `ansible_` prefix) instead.")
   end
 
   it "stays silent for an is defined test on a name that is not a top-level fact" do
-    stderr = run_playbook(<<-PLAYBOOK)
+    stderr, _playbook = run_playbook(<<-PLAYBOOK)
       - hosts: localhost
         connection: local
         gather_facts: true
@@ -560,7 +615,7 @@ describe "INJECT_FACTS_AS_VARS deprecation from a when: clause" do
     # only recognized `ansible_`-prefixed spellings, so no block printed.
     # Real 2.21.6 warns for a bare fact key exactly like the prefixed one,
     # Origin'd at the when: item token (byte-compared).
-    stderr = run_playbook(<<-PLAYBOOK)
+    stderr, playbook = run_playbook(<<-PLAYBOOK)
       - hosts: localhost
         connection: local
         gather_facts: false
@@ -578,9 +633,9 @@ describe "INJECT_FACTS_AS_VARS deprecation from a when: clause" do
 
     fact_text = "INJECT_FACTS_AS_VARS default to `True` is deprecated, top-level facts will not be auto injected after the change. This feature will be removed from ansible-core version 2.24."
     stderr.must_include("[DEPRECATION WARNING]: #{fact_text}\n")
-    stderr.must_include(":13:11\n")
+    stderr.must_include("#{depr_origin_pos(playbook, "- getent_passwd is defined", "getent_passwd")}\n")
     stderr.must_include("13         - getent_passwd is defined\n")
-    stderr.must_include("             ^ column 11")
+    stderr.must_include(depr_caret_at(playbook, "- getent_passwd is defined", "getent_passwd"))
     stderr.must_include("Use `ansible_facts[\"fact_name\"]` (no `ansible_` prefix) instead.")
     stderr.scan(/DEPRECATION WARNING\]: #{Regex.escape(fact_text)}/).size.must_equal(1)
   end
@@ -592,7 +647,7 @@ describe "INJECT_FACTS_AS_VARS deprecation from a when: clause" do
     # tags the deprecation at the first candidate that named a fact, never
     # at the `with_first_found:` keyword line - one block for the task,
     # live-verified against 2.21.6.
-    dir = PluginSpecHelper.tmp_path("inject-facts-loop-#{Random::Secure.hex(4)}")
+    dir = PluginSpecHelper.tmp_path("inject-facts-loop")
     FileUtils.mkdir_p(dir)
     File.write(File.join(dir, "default.yml"), "---\nntp_package: ntp\n")
     playbook = File.join(dir, "play.yml")
@@ -616,11 +671,12 @@ describe "INJECT_FACTS_AS_VARS deprecation from a when: clause" do
 
     # The candidate on line 8 (its opening quote, column 11) is the first
     # element naming a fact, and it is the only block the task gets.
-    stderr.to_s.must_include("Origin: #{playbook}:8:11\n")
+    candidate = depr_origin(playbook, "- '{{ ansible_distribution }}-{{ ansible_distribution_major_version }}.yml'", "'")
+    stderr.to_s.must_include("Origin: #{candidate}\n")
     stderr.to_s.must_include("8         - '{{ ansible_distribution }}-{{ ansible_distribution_major_version }}.yml'\n")
-    stderr.to_s.must_include("            ^ column 11")
+    stderr.to_s.must_include(depr_caret_at(playbook, "- '{{ ansible_distribution }}-{{ ansible_distribution_major_version }}.yml'", "'"))
     stderr.to_s.scan(/DEPRECATION WARNING\]: INJECT_FACTS_AS_VARS/).size.must_equal(1)
-    stderr.to_s.wont_include("Origin: #{playbook}:7:")
+    stderr.to_s.wont_include("Origin: #{playbook}#{depr_origin_pos(playbook, "with_first_found:", "with_first_found:")}")
   end
 
   # A loop source written as one bare `{{ name }}` hands the loop the
@@ -632,7 +688,7 @@ describe "INJECT_FACTS_AS_VARS deprecation from a when: clause" do
   # `with_items: '{{ mariadb_packages }}'` printed no block at all here
   # (issue #1219; the 2.21.6 block is at the client value's opening quote).
   it "attributes a fact read inside a loop item's referenced variable to that value's declaration" do
-    stderr = run_playbook(<<-PLAYBOOK)
+    stderr, playbook = run_playbook(<<-PLAYBOOK)
       - hosts: localhost
         connection: local
         gather_facts: true
@@ -647,9 +703,9 @@ describe "INJECT_FACTS_AS_VARS deprecation from a when: clause" do
       PLAYBOOK
 
     stderr.must_include("Origin: ")
-    stderr.must_include(":5:13\n")
+    stderr.must_include("#{depr_origin_pos(playbook, "client:", "\"")}\n")
     stderr.must_include("5     client: \"{% if ansible_distribution_major_version < '8' %}MySQL-python{% else %}python3-PyMySQL{% endif %}\"\n")
-    stderr.must_include("              ^ column 13")
+    stderr.must_include(depr_caret_at(playbook, "client:", "\""))
     stderr.scan(/DEPRECATION WARNING\]: INJECT_FACTS_AS_VARS/).size.must_equal(1)
   end
 
@@ -661,10 +717,10 @@ describe "INJECT_FACTS_AS_VARS deprecation from a when: clause" do
   it "stays silent for batch members a failed neighbour keeps the play from reaching" do
     skip "no reachable test sshd (see this file's header for the throwaway setup)" unless depr_sshd_reachable?
 
-    template = PluginSpecHelper.tmp_path("inject-facts-batch-#{Random::Secure.hex(4)}.j2")
+    template = PluginSpecHelper.tmp_path("inject-facts-batch.j2")
     File.write(template, "distro {{ ansible_distribution_major_version }}\n")
     begin
-      stdout, stderr = run_batched_playbook(<<-PLAYBOOK)
+      stdout, stderr, _playbook = run_batched_playbook(<<-PLAYBOOK)
         - hosts: target
           gather_facts: true
           tasks:
@@ -693,7 +749,7 @@ describe "INJECT_FACTS_AS_VARS deprecation from a when: clause" do
   it "still warns for a batch member that is reached" do
     skip "no reachable test sshd (see this file's header for the throwaway setup)" unless depr_sshd_reachable?
 
-    stdout, stderr = run_batched_playbook(<<-PLAYBOOK)
+    stdout, stderr, _playbook = run_batched_playbook(<<-PLAYBOOK)
       - hosts: target
         gather_facts: true
         tasks:
@@ -715,7 +771,7 @@ describe "INJECT_FACTS_AS_VARS deprecation from a when: clause" do
   # `when:` key line, and never just one block for the whole list.
   # Live-verified vs 2.21.6.
   it "pins each block-sequence when: item's read at its own item token" do
-    stderr = run_playbook(<<-PLAYBOOK)
+    stderr, playbook = run_playbook(<<-PLAYBOOK)
       - hosts: localhost
         connection: local
         gather_facts: true
@@ -729,11 +785,11 @@ describe "INJECT_FACTS_AS_VARS deprecation from a when: clause" do
       PLAYBOOK
 
     stderr.scan(/DEPRECATION WARNING\]: INJECT_FACTS_AS_VARS/).size.must_equal(2)
-    stderr.must_include(":9:11\n")
+    stderr.must_include("#{depr_origin_pos(playbook, "- ansible_os_family | length > 0", "ansible_os_family")}\n")
     stderr.must_include("8       when:\n")
     stderr.must_include("9         - ansible_os_family | length > 0\n")
-    stderr.must_include("            ^ column 11")
-    stderr.must_include(":10:11\n")
+    stderr.must_include(depr_caret_at(playbook, "- ansible_os_family | length > 0", "ansible_os_family"))
+    stderr.must_include("#{depr_origin_pos(playbook, "- ansible_architecture | length > 0", "ansible_architecture")}\n")
     stderr.must_include("10         - ansible_architecture | length > 0\n")
   end
 
@@ -757,7 +813,7 @@ describe "INJECT_FACTS_AS_VARS deprecation from a when: clause" do
   # option, because a shadowing var reads untagged and silences the
   # deprecation altogether.
   it "prints one block per when: item reading the same fact, each at its own item token" do
-    stderr = run_playbook(<<-PLAYBOOK)
+    stderr, playbook = run_playbook(<<-PLAYBOOK)
       - hosts: localhost
         connection: local
         gather_facts: true
@@ -772,12 +828,12 @@ describe "INJECT_FACTS_AS_VARS deprecation from a when: clause" do
       PLAYBOOK
 
     stderr.scan(/DEPRECATION WARNING\]: INJECT_FACTS_AS_VARS/).size.must_equal(3)
-    stderr.must_include(":9:11\n")
-    stderr.must_include(":10:11\n")
-    stderr.must_include(":11:11\n")
+    stderr.must_include("#{depr_origin_pos(playbook, "- ansible_virtualization_type != \"notdocker\"", "ansible_virtualization_type")}\n")
+    stderr.must_include("#{depr_origin_pos(playbook, "- ansible_virtualization_type != \"notcontainerd\"", "ansible_virtualization_type")}\n")
+    stderr.must_include("#{depr_origin_pos(playbook, "- ansible_virtualization_type != \"notcontainer\"", "ansible_virtualization_type")}\n")
     stderr.must_include("9         - ansible_virtualization_type != \"notdocker\"\n")
     stderr.must_include("11         - ansible_virtualization_type != \"notcontainer\"\n")
-    stderr.must_include("            ^ column 11")
+    stderr.must_include(depr_caret_at(playbook, "- ansible_virtualization_type != \"notdocker\"", "ansible_virtualization_type"))
   end
 
   # YAML lets a block sequence's items sit at their parent key's own
@@ -787,7 +843,7 @@ describe "INJECT_FACTS_AS_VARS deprecation from a when: clause" do
   # ansible-playbook 2.21, issue #1017), where this engine reported the
   # `when:` key line's own value position (18:10) instead.
   it "pins a same-indent block-sequence when: item's read at its own item token" do
-    dir = PluginSpecHelper.tmp_path("inject-facts-same-indent-#{Random::Secure.hex(4)}")
+    dir = PluginSpecHelper.tmp_path("inject-facts-same-indent")
     tasks_dir = File.join(dir, "roles", "c2s_like", "tasks")
     FileUtils.mkdir_p(tasks_dir)
     File.write(File.join(tasks_dir, "main.yml"), <<-YAML)
@@ -815,12 +871,13 @@ describe "INJECT_FACTS_AS_VARS deprecation from a when: clause" do
     Process.run(BINARY, ["-i", "localhost,", playbook], output: stdout, error: stderr, chdir: dir)
 
     stderr.to_s.scan(/DEPRECATION WARNING\]: INJECT_FACTS_AS_VARS/).size.must_equal(1)
-    stderr.to_s.must_include("/roles/c2s_like/tasks/main.yml:9:7\n")
+    c2s_tasks = File.join(tasks_dir, "main.yml")
+    stderr.to_s.must_include("#{depr_origin(c2s_tasks, "- (ansible_virtualization_role", "(")}\n")
     stderr.to_s.must_include("7     - two\n")
     stderr.to_s.must_include("8     when:\n")
     stderr.to_s.must_include("9     - (ansible_virtualization_role != \"guest\" or ansible_virtualization_type != \"docker\")\n")
-    stderr.to_s.must_include("\n        ^ column 7")
-    stderr.to_s.includes?(":8:10").must_equal(false)
+    stderr.to_s.must_include("\n" + depr_caret_at(c2s_tasks, "- (ansible_virtualization_role", "("))
+    stderr.to_s.includes?(depr_origin_pos(c2s_tasks, "when:", "when:")).must_equal(false)
   end
 
   # YAML folds a block-sequence item's wrapped continuation lines into ONE
@@ -831,7 +888,7 @@ describe "INJECT_FACTS_AS_VARS deprecation from a when: clause" do
   # #1965: RedHatOfficial.rhel8_anssi_bp28_high's multi-line bullet).
   # Live-verified vs ansible-core 2.21.6.
   it "pins a wrapped block-sequence when: item's read at the item's own token" do
-    stderr = run_playbook(<<-PLAYBOOK)
+    stderr, playbook = run_playbook(<<-PLAYBOOK)
       - hosts: localhost
         connection: local
         gather_facts: true
@@ -846,12 +903,12 @@ describe "INJECT_FACTS_AS_VARS deprecation from a when: clause" do
       PLAYBOOK
 
     stderr.scan(/DEPRECATION WARNING\]: INJECT_FACTS_AS_VARS/).size.must_equal(2)
-    stderr.must_include(":9:11\n")
+    stderr.must_include("#{depr_origin_pos(playbook, "- ansible_os_family | length > 0", "ansible_os_family")}\n")
     stderr.must_include("9         - ansible_os_family | length > 0\n")
-    stderr.must_include(":10:11\n")
+    stderr.must_include("#{depr_origin_pos(playbook, "- ( \"unused\" in", "(")}\n")
     stderr.must_include("10         - ( \"unused\" in [\"notused\"] ) or ( \"true\" == \"true\" and\n")
-    stderr.must_include("^ column 11")
-    stderr.includes?(":8:12\n").must_equal(false)
+    stderr.must_include(depr_caret_at(playbook, "- ansible_os_family | length > 0", "ansible_os_family"))
+    stderr.includes?(depr_origin_pos(playbook, "when:", "when:")).must_equal(false)
   end
 
   # A dynamic include's loaded tasks inherit the enclosing BLOCK's when:
@@ -861,7 +918,7 @@ describe "INJECT_FACTS_AS_VARS deprecation from a when: clause" do
   # Live-verified vs 2.21.6; the include statement's OWN when: stays silent
   # (issue #974), which is why the clause lives on the block here.
   it "warns for the block when: a dynamic include's tasks inherit" do
-    dir = PluginSpecHelper.tmp_path("inject-facts-block-include-#{Random::Secure.hex(4)}")
+    dir = PluginSpecHelper.tmp_path("inject-facts-block-include")
     FileUtils.mkdir_p(dir)
     File.write(File.join(dir, "inner.yml"), <<-YAML)
       ---
@@ -890,11 +947,11 @@ describe "INJECT_FACTS_AS_VARS deprecation from a when: clause" do
     stdout.to_s.must_include("TASK [inner task]")
     stderr = stderr.to_s
     stderr.scan(/DEPRECATION WARNING\]: INJECT_FACTS_AS_VARS/).size.must_equal(1)
-    stderr.must_include("/play.yml:10:11\n")
+    stderr.must_include("#{depr_origin(playbook, "- ansible_os_family | length > 0", "ansible_os_family")}\n")
     stderr.must_include(" 8           include_tasks: inner.yml\n")
     stderr.must_include(" 9       when:\n")
     stderr.must_include("10         - ansible_os_family | length > 0\n")
-    stderr.must_include("             ^ column 11")
+    stderr.must_include(depr_caret_at(playbook, "- ansible_os_family | length > 0", "ansible_os_family"))
   end
 
   # The skipped half of the same inheritance: a block inside the included
@@ -902,7 +959,7 @@ describe "INJECT_FACTS_AS_VARS deprecation from a when: clause" do
   # each child, and real pins that read at the OUTER block's item - not at
   # the inner block's own `when:` line (issue #990, live-verified vs 2.21.6).
   it "keeps the outer block's Origin for a skipped block inside an include" do
-    dir = PluginSpecHelper.tmp_path("inject-facts-skipped-block-#{Random::Secure.hex(4)}")
+    dir = PluginSpecHelper.tmp_path("inject-facts-skipped-block")
     FileUtils.mkdir_p(dir)
     File.write(File.join(dir, "inner.yml"), <<-YAML)
       ---
@@ -934,8 +991,8 @@ describe "INJECT_FACTS_AS_VARS deprecation from a when: clause" do
     stdout.to_s.must_include("skipping: [localhost]")
     stderr = stderr.to_s
     stderr.scan(/DEPRECATION WARNING\]: INJECT_FACTS_AS_VARS/).size.must_equal(1)
-    stderr.must_include("/play.yml:10:11\n")
-    stderr.includes?("/inner.yml:7:").must_equal(false)
+    stderr.must_include("#{depr_origin(playbook, "- ansible_os_family | length > 0", "ansible_os_family")}\n")
+    stderr.includes?("inner.yml:#{File.read_lines(File.join(dir, "inner.yml")).index! { |text| text.includes?("when: false") } + 1}:").must_equal(false)
   end
 
   # The FAILING half of a dynamic include's own when: clause: real holds the
@@ -949,7 +1006,7 @@ describe "INJECT_FACTS_AS_VARS deprecation from a when: clause" do
   # skip case, and a failed host is in neither the run nor the skip set, so
   # the buffer was dropped.
   it "warns for a dynamic include whose when: clause raises" do
-    dir = PluginSpecHelper.tmp_path("inject-facts-when-error-#{Random::Secure.hex(4)}")
+    dir = PluginSpecHelper.tmp_path("inject-facts-when-error")
     FileUtils.mkdir_p(dir)
     File.write(File.join(dir, "inner.yml"), <<-YAML)
       ---
@@ -976,8 +1033,8 @@ describe "INJECT_FACTS_AS_VARS deprecation from a when: clause" do
     stdout.to_s.includes?("TASK [inner task]").must_equal(false)
     stderr = stderr.to_s
     stderr.scan(/DEPRECATION WARNING\]: INJECT_FACTS_AS_VARS/).size.must_equal(1)
-    stderr.must_include("/play.yml:7:13\n")
-    stderr.must_include("^ column 13")
+    stderr.must_include("#{depr_origin(playbook, "when: ansible_env.KRIKRI_1900_MISSING_KEY", "ansible_env")}\n")
+    stderr.must_include(depr_caret_at(playbook, "when: ansible_env.KRIKRI_1900_MISSING_KEY", "ansible_env"))
     stderr.must_include("Use `ansible_facts[\"fact_name\"]` (no `ansible_` prefix) instead.")
   end
 
@@ -990,7 +1047,7 @@ describe "INJECT_FACTS_AS_VARS deprecation from a when: clause" do
   # #2274, sbaerlocher.qemu-guest-agent's arillso.repositories loop;
   # live-verified vs 2.21.6: one block, at the first leaf).
   it "replays one block for a deferred operation's several leaf reads" do
-    dir = PluginSpecHelper.tmp_path("inject-facts-deferred-op-#{Random::Secure.hex(4)}")
+    dir = PluginSpecHelper.tmp_path("inject-facts-deferred-op")
     FileUtils.mkdir_p(dir)
     File.write(File.join(dir, "inner.yml"), <<-YAML)
       ---
@@ -1023,10 +1080,10 @@ describe "INJECT_FACTS_AS_VARS deprecation from a when: clause" do
     stdout.to_s.includes?("TASK [inner task]").must_equal(false)
     stderr = stderr.to_s
     stderr.scan(/DEPRECATION WARNING\]: INJECT_FACTS_AS_VARS/).size.must_equal(1)
-    stderr.must_include("/play.yml:6:15\n")
-    stderr.must_include("^ column 15")
-    stderr.includes?("/play.yml:7:15").must_equal(false)
-    stderr.includes?("/play.yml:8:15").must_equal(false)
+    stderr.must_include("#{depr_origin(playbook, "repo: '{{ ansible_distribution_release }} one'", "'")}\n")
+    stderr.must_include(depr_caret_at(playbook, "repo: '{{ ansible_distribution_release }} one'", "'"))
+    stderr.includes?(depr_origin(playbook, "repo: '{{ ansible_distribution_release }} two'", "'")).must_equal(false)
+    stderr.includes?(depr_origin(playbook, "repo: '{{ ansible_distribution_release }} three'", "'")).must_equal(false)
   end
 
   # The RUNNING half of the same inheritance: real evaluates the block's
@@ -1037,7 +1094,7 @@ describe "INJECT_FACTS_AS_VARS deprecation from a when: clause" do
   # is what a merged-into-one-string condition produced (live-verified
   # vs 2.21.6: one block, under the first child's banner).
   it "keeps the block's clause Origin for a running block's children" do
-    stderr = run_playbook(<<-PLAYBOOK)
+    stderr, playbook = run_playbook(<<-PLAYBOOK)
       - hosts: localhost
         connection: local
         gather_facts: true
@@ -1062,11 +1119,11 @@ describe "INJECT_FACTS_AS_VARS deprecation from a when: clause" do
     stderr.scan(/DEPRECATION WARNING\]: INJECT_FACTS_AS_VARS/).size.must_equal(1)
     # The outer block's own `when:` value token (line 19, column 13) - not
     # the children's clause tokens at 13:17 / 18:17.
-    stderr.must_include(":19:13\n")
+    stderr.must_include("#{depr_origin_pos(playbook, "when: ansible_os_family | length > 0", "ansible_os_family")}\n")
     stderr.must_include("when: ansible_os_family | length > 0\n")
-    stderr.must_include("              ^ column 13")
-    stderr.includes?(":13:17").must_equal(false)
-    stderr.includes?(":18:17").must_equal(false)
+    stderr.must_include(depr_caret_at(playbook, "when: ansible_os_family | length > 0", "ansible_os_family"))
+    stderr.includes?(depr_origin_pos(playbook, "when: serverless|bool", "serverless")).must_equal(false)
+    stderr.includes?(depr_origin_pos(playbook, "when: helm|bool", "helm")).must_equal(false)
   end
 
   # Issue #995 (roxxers.certbot): the role's tasks/main.yml gates
@@ -1078,7 +1135,7 @@ describe "INJECT_FACTS_AS_VARS deprecation from a when: clause" do
   # silent (the merged condition text exists nowhere in the imported
   # file, so the own-file scan found no clause to label).
   it "attributes a skipped imported block's Origin to the import's when: token" do
-    dir = PluginSpecHelper.tmp_path("inject-facts-import-block-#{Random::Secure.hex(4)}")
+    dir = PluginSpecHelper.tmp_path("inject-facts-import-block")
     tasks_dir = File.join(dir, "roles", "certbot_like", "tasks")
     FileUtils.mkdir_p(tasks_dir)
     File.write(File.join(tasks_dir, "main.yml"), <<-YAML)
@@ -1118,9 +1175,10 @@ describe "INJECT_FACTS_AS_VARS deprecation from a when: clause" do
     stdout.to_s.must_include("TASK [certbot_like : redhat only step]")
     stderr = stderr.to_s
     stderr.scan(/DEPRECATION WARNING\]: INJECT_FACTS_AS_VARS/).size.must_equal(1)
-    stderr.must_include("Origin: #{File.join(tasks_dir, "main.yml")}:3:9\n")
+    main_file = File.join(tasks_dir, "main.yml")
+    stderr.must_include("Origin: #{depr_origin(main_file, "when: ansible_os_family == 'NotARealFamily'", "ansible_os_family")}\n")
     stderr.must_include("3   when: ansible_os_family == 'NotARealFamily'\n")
-    stderr.must_include("          ^ column 9")
+    stderr.must_include(depr_caret_at(main_file, "when: ansible_os_family == 'NotARealFamily'", "ansible_os_family"))
     # Nothing past the False import clause is templated, so the block's
     # own fact reads cannot be labeled.
     stderr.wont_include("setup-RedHat.yml:")
@@ -1130,7 +1188,7 @@ describe "INJECT_FACTS_AS_VARS deprecation from a when: clause" do
   # and the block's own clause then evaluates too, so both deprecate - the
   # import's first, in evaluation order (live-verified vs 2.21.6).
   it "prints one block per evaluated clause, the import's before the block's own" do
-    dir = PluginSpecHelper.tmp_path("inject-facts-import-block-#{Random::Secure.hex(4)}")
+    dir = PluginSpecHelper.tmp_path("inject-facts-import-block")
     tasks_dir = File.join(dir, "roles", "certbot_like", "tasks")
     FileUtils.mkdir_p(tasks_dir)
     File.write(File.join(tasks_dir, "main.yml"), <<-YAML)
@@ -1168,9 +1226,11 @@ describe "INJECT_FACTS_AS_VARS deprecation from a when: clause" do
     stdout.to_s.must_include("TASK [certbot_like : redhat only step]")
     stderr = stderr.to_s
     stderr.scan(/DEPRECATION WARNING\]: INJECT_FACTS_AS_VARS/).size.must_equal(2)
-    stderr.must_include("Origin: #{File.join(tasks_dir, "main.yml")}:3:9\n")
-    stderr.must_include("Origin: #{File.join(tasks_dir, "setup-RedHat.yml")}:8:9\n")
-    (stderr.index!("main.yml:3:9") < stderr.index!("setup-RedHat.yml:8:9")).must_equal(true)
+    main_origin = depr_origin(File.join(tasks_dir, "main.yml"), "when: ansible_os_family != 'NotARealFamily'", "ansible_os_family")
+    setup_origin = depr_origin(File.join(tasks_dir, "setup-RedHat.yml"), "when: ansible_distribution == 'NotARealDistro'", "ansible_distribution")
+    stderr.must_include("Origin: #{main_origin}\n")
+    stderr.must_include("Origin: #{setup_origin}\n")
+    (stderr.index!("Origin: #{main_origin}") < stderr.index!("Origin: #{setup_origin}")).must_equal(true)
   end
 
   # Issue #1099 (brentwg.docker): the same import clause, but the imported
@@ -1180,7 +1240,7 @@ describe "INJECT_FACTS_AS_VARS deprecation from a when: clause" do
   # in normal and --check mode alike). The role's main.yml carries a task
   # before the import, so the Origin is not at line 1.
   it "prints one deprecation for an import clause inherited by plain imported tasks" do
-    dir = PluginSpecHelper.tmp_path("inject-facts-import-plain-#{Random::Secure.hex(4)}")
+    dir = PluginSpecHelper.tmp_path("inject-facts-import-plain")
     tasks_dir = File.join(dir, "roles", "docker_like", "tasks")
     FileUtils.mkdir_p(tasks_dir)
     File.write(File.join(tasks_dir, "main.yml"), <<-YAML)
@@ -1219,10 +1279,11 @@ describe "INJECT_FACTS_AS_VARS deprecation from a when: clause" do
     stdout.to_s.must_include("skipping: [localhost]")
     stderr = stderr.to_s
     stderr.scan(/DEPRECATION WARNING\]: INJECT_FACTS_AS_VARS/).size.must_equal(1)
-    stderr.must_include("Origin: #{File.join(tasks_dir, "main.yml")}:8:9\n")
+    main_file = File.join(tasks_dir, "main.yml")
+    stderr.must_include("Origin: #{depr_origin(main_file, "when: ansible_os_family == 'RedHat'", "ansible_os_family")}\n")
     stderr.must_include("7 - import_tasks: setup-RedHat.yml\n")
     stderr.must_include("8   when: ansible_os_family == 'RedHat'\n")
-    stderr.must_include("          ^ column 9")
+    stderr.must_include(depr_caret_at(main_file, "when: ansible_os_family == 'RedHat'", "ansible_os_family"))
     stderr.wont_include("setup-RedHat.yml:")
   end
 
@@ -1235,7 +1296,7 @@ describe "INJECT_FACTS_AS_VARS deprecation from a when: clause" do
   # fell back to the child's own `when:` line and printed a second block
   # there.
   it "keeps a looped imported task's fact read at the import's when: token" do
-    dir = PluginSpecHelper.tmp_path("inject-facts-import-loop-#{Random::Secure.hex(4)}")
+    dir = PluginSpecHelper.tmp_path("inject-facts-import-loop")
     tasks_dir = File.join(dir, "roles", "repo_like", "tasks")
     FileUtils.mkdir_p(tasks_dir)
     File.write(File.join(tasks_dir, "main.yml"), <<-YAML)
@@ -1271,9 +1332,10 @@ describe "INJECT_FACTS_AS_VARS deprecation from a when: clause" do
     stdout.to_s.must_include("skipping: [localhost]")
     stderr = stderr.to_s
     stderr.scan(/DEPRECATION WARNING\]: INJECT_FACTS_AS_VARS/).size.must_equal(1)
-    stderr.must_include("Origin: #{File.join(tasks_dir, "main.yml")}:3:9\n")
+    main_file = File.join(tasks_dir, "main.yml")
+    stderr.must_include("Origin: #{depr_origin(main_file, "when: ansible_distribution == 'NotARealDistro'", "ansible_distribution")}\n")
     stderr.must_include("3   when: ansible_distribution == 'NotARealDistro'\n")
-    stderr.must_include("          ^ column 9")
+    stderr.must_include(depr_caret_at(main_file, "when: ansible_distribution == 'NotARealDistro'", "ansible_distribution"))
     stderr.wont_include("inner.yml:")
   end
 
@@ -1285,7 +1347,7 @@ describe "INJECT_FACTS_AS_VARS deprecation from a when: clause" do
   # krikri used to hand running children only the merged condition STRING,
   # pinning the read at each child's own when: position.
   it "keeps a running block when:'s fact read at the block's own when: token" do
-    stderr = run_playbook(<<-PLAYBOOK)
+    stderr, playbook = run_playbook(<<-PLAYBOOK)
       - hosts: localhost
         connection: local
         gather_facts: true
@@ -1312,11 +1374,11 @@ describe "INJECT_FACTS_AS_VARS deprecation from a when: clause" do
 
     stderr.scan(/DEPRECATION WARNING\]: INJECT_FACTS_AS_VARS/).size.must_equal(1)
     stderr.must_include("Origin: ")
-    stderr.must_include(":22:13\n")
+    stderr.must_include("#{depr_origin_pos(playbook, "when: ansible_os_family == \"Debian\"", "ansible_os_family")}\n")
     stderr.must_include("22       when: ansible_os_family == \"Debian\"\n")
-    stderr.must_include("               ^ column 13")
-    stderr.includes?(":12:17").must_equal(false)
-    stderr.includes?(":17:17").must_equal(false)
+    stderr.must_include(depr_caret_at(playbook, "when: ansible_os_family == \"Debian\"", "ansible_os_family"))
+    stderr.includes?(depr_origin_pos(playbook, "when: serverless|bool", "serverless")).must_equal(false)
+    stderr.includes?(depr_origin_pos(playbook, "when: helm", "helm")).must_equal(false)
     stderr.includes?("when: serverless|bool").must_equal(false)
   end
 
@@ -1332,7 +1394,7 @@ describe "INJECT_FACTS_AS_VARS deprecation from a when: clause" do
   # own, at its own token, for the import's clause) and the import's first
   # clause printed nothing at all.
   it "labels an inherited import clause at the import line's item, not the child's own when:" do
-    dir = PluginSpecHelper.tmp_path("inject-facts-import-list-#{Random::Secure.hex(4)}")
+    dir = PluginSpecHelper.tmp_path("inject-facts-import-list")
     tasks_dir = File.join(dir, "roles", "rhn_like", "tasks")
     FileUtils.mkdir_p(tasks_dir)
     File.write(File.join(tasks_dir, "main.yml"), <<-YAML)
@@ -1366,9 +1428,10 @@ describe "INJECT_FACTS_AS_VARS deprecation from a when: clause" do
     stdout.to_s.must_include("TASK [rhn_like : one]")
     stderr = stderr.to_s
     stderr.scan(/DEPRECATION WARNING\]: INJECT_FACTS_AS_VARS/).size.must_equal(2)
-    stderr.must_include("Origin: #{File.join(tasks_dir, "main.yml")}:5:7\n")
+    main_file = File.join(tasks_dir, "main.yml")
+    stderr.must_include("Origin: #{depr_origin(main_file, "- ansible_distribution is defined", "ansible_distribution")}\n")
     stderr.must_include("5     - ansible_distribution is defined\n")
-    stderr.must_include("Origin: #{File.join(tasks_dir, "main.yml")}:6:7\n")
+    stderr.must_include("Origin: #{depr_origin(main_file, "- ansible_distribution_major_version | int < 0", "ansible_distribution_major_version")}\n")
     stderr.must_include("6     - ansible_distribution_major_version | int < 0\n")
     # The child's own clause is past the False import clause, so real never
     # templates it - and the import's clauses live in the import's file.
@@ -1382,7 +1445,7 @@ describe "INJECT_FACTS_AS_VARS deprecation from a when: clause" do
   # decide whether the block runs at all, and the is-defined scan fired
   # there too - ahead of the banner, at the block's own when: token.
   it "prints a skipped imported block's read after the child's banner, not at the block's when:" do
-    dir = PluginSpecHelper.tmp_path("inject-facts-import-block-skip-#{Random::Secure.hex(4)}")
+    dir = PluginSpecHelper.tmp_path("inject-facts-import-block-skip")
     tasks_dir = File.join(dir, "roles", "blk_like", "tasks")
     FileUtils.mkdir_p(tasks_dir)
     File.write(File.join(tasks_dir, "main.yml"), <<-YAML)
@@ -1421,7 +1484,8 @@ describe "INJECT_FACTS_AS_VARS deprecation from a when: clause" do
     stdout.to_s.must_include("TASK [blk_like : inner]")
     stderr = stderr.to_s
     stderr.scan(/DEPRECATION WARNING\]: INJECT_FACTS_AS_VARS/).size.must_equal(1)
-    stderr.must_include("Origin: #{File.join(tasks_dir, "main.yml")}:5:7\n")
+    main_file = File.join(tasks_dir, "main.yml")
+    stderr.must_include("Origin: #{depr_origin(main_file, "- ansible_distribution is defined", "ansible_distribution")}\n")
     stderr.wont_include("setup.yml:")
     stderr.wont_include("when: keep_going | bool")
   end
@@ -1451,16 +1515,16 @@ describe "INJECT_FACTS_AS_VARS deprecation from a when: clause" do
             when: ansible_os_family == "Debian"
       PLAYBOOK
 
-    stdout.to_s.must_include("skipping: [localhost]")
-    stderr.to_s.scan(/DEPRECATION WARNING\]: INJECT_FACTS_AS_VARS/).size.must_equal(1)
-    stderr.to_s.must_include(":18:13\n")
-    stderr.to_s.must_include("18       when: ansible_os_family == \"Debian\"\n")
+    stdout.must_include("skipping: [localhost]")
+    stderr.scan(/DEPRECATION WARNING\]: INJECT_FACTS_AS_VARS/).size.must_equal(1)
+    stderr.must_include("#{depr_origin_pos(_playbook, "when: ansible_os_family == \"Debian\"", "ansible_os_family")}\n")
+    stderr.must_include("18       when: ansible_os_family == \"Debian\"\n")
   end
 end
 
 describe "INJECT_FACTS_AS_VARS deprecation from a role's argument_specs.yml default:" do
   it "origins the spec default's read at its value token, before the role default's" do
-    stderr = run_role_spec_playbook(<<-SPECS, <<-DEFAULTS)
+    stderr, spec_file, defaults_file = run_role_spec_playbook(<<-SPECS, <<-DEFAULTS)
       argument_specs:
         main:
           short_description: spec
@@ -1476,11 +1540,13 @@ describe "INJECT_FACTS_AS_VARS deprecation from a role's argument_specs.yml defa
       DEFAULTS
 
     stderr.scan(/DEPRECATION WARNING\]: INJECT_FACTS_AS_VARS/).size.must_equal(2)
-    stderr.must_match(/Origin: .*argument_specs\.yml:7:18\n/)
-    stderr.must_match(/Origin: .*defaults\/main\.yml:3:14\n/)
-    stderr.must_match(/ {19}\^ column 18\n/)
-    spec_at = stderr.index!("argument_specs.yml:7:18")
-    defaults_at = stderr.index!("defaults/main.yml:3:14")
+    stderr.must_include("Origin: #{depr_origin(spec_file, "default:", "\"")}\n")
+    stderr.must_include("Origin: #{depr_origin(defaults_file, "spec_domain:", "\"")}\n")
+    stderr.must_include(depr_caret_at(spec_file, "default:", "\""))
+    spec_pos = depr_origin_pos(spec_file, "default:", "\"")
+    defaults_pos = depr_origin_pos(defaults_file, "spec_domain:", "\"")
+    spec_at = stderr.index!("argument_specs.yml#{spec_pos}")
+    defaults_at = stderr.index!("defaults/main.yml#{defaults_pos}")
     (spec_at < defaults_at).must_equal(true)
   end
 end
@@ -1497,7 +1563,7 @@ describe "INJECT_FACTS_AS_VARS deprecation from a templated action's own render"
   # two skipped `jenkins_jdk8_enable: false` openjdk tasks' blocks as well as
   # the running ones' - issue #1356, live-verified against 2.21.6).
   it "warns for a fact read inside an action template, skipped or not" do
-    stderr = run_playbook(<<-PLAYBOOK)
+    stderr, playbook = run_playbook(<<-PLAYBOOK)
       - hosts: localhost
         connection: local
         gather_facts: true
@@ -1519,10 +1585,10 @@ describe "INJECT_FACTS_AS_VARS deprecation from a templated action's own render"
     # One block per directive, including the loop template real never
     # resolves at strategy time - and no second one for the task that runs.
     stderr.scan(/DEPRECATION WARNING\]: INJECT_FACTS_AS_VARS/).size.must_equal(3)
-    stderr.must_include(":6:15\n")
+    stderr.must_include("#{depr_origin_pos(playbook, "action: \"{{ ansible_pkg_mgr }} name=foo", "\"")}\n")
     stderr.must_include("6       action: \"{{ ansible_pkg_mgr }} name=foo state=present\"\n")
-    stderr.must_include(":10:15\n")
-    stderr.must_include(":16:15\n")
+    stderr.must_include("#{depr_origin_pos(playbook, "action: \"{{ ansible_pkg_mgr }} name={{ item }}", "\"")}\n")
+    stderr.must_include("#{depr_origin_pos(playbook, "action: \"{{ 'debug' }} msg={{ ansible_pkg_mgr }}", "\"")}\n")
   end
 end
 
@@ -1533,7 +1599,7 @@ end
 # `go_arch`, live-verified against 2.21.6).
 describe "INJECT_FACTS_AS_VARS deprecation from a template task's variable scope" do
   private def template_role_dir(name : String) : String
-    dir = PluginSpecHelper.tmp_path("#{name}-#{Random::Secure.hex(4)}")
+    dir = PluginSpecHelper.tmp_path("#{name}")
     FileUtils.mkdir_p(File.join(dir, "roles", "vm_like", "vars"))
     FileUtils.mkdir_p(File.join(dir, "roles", "vm_like", "defaults"))
     FileUtils.mkdir_p(File.join(dir, "roles", "vm_like", "tasks"))
@@ -1597,7 +1663,7 @@ describe "INJECT_FACTS_AS_VARS deprecation from a template task's variable scope
 
     stderr = stderr.to_s
     stderr.scan(/DEPRECATION WARNING\]: INJECT_FACTS_AS_VARS/).size.must_equal(1)
-    stderr.must_include("Origin: #{File.join(dir, "roles", "vm_like", "vars", "main.yml")}:7:10\n")
+    stderr.must_include("Origin: #{depr_origin(File.join(dir, "roles", "vm_like", "vars", "main.yml"), "go_arch:", "\"")}\n")
     stderr.must_include("Use `ansible_facts[\"fact_name\"]` (no `ansible_` prefix) instead.")
   end
 
@@ -1629,7 +1695,7 @@ describe "INJECT_FACTS_AS_VARS deprecation from a template task's variable scope
 
     stderr = stderr.to_s
     stderr.scan(/DEPRECATION WARNING\]: INJECT_FACTS_AS_VARS/).size.must_equal(1)
-    stderr.must_include("Origin: #{File.join(dir, "roles", "vm_like", "defaults", "main.yml")}:3:12\n")
+    stderr.must_include("Origin: #{depr_origin(File.join(dir, "roles", "vm_like", "defaults", "main.yml"), "address:", "\"")}\n")
   end
 
   # Issue #1603 (Anthony25.postfix): a template that BOTH reaches a fact
@@ -1648,7 +1714,7 @@ describe "INJECT_FACTS_AS_VARS deprecation from a template task's variable scope
 
     stderr = stderr.to_s
     stderr.scan(/DEPRECATION WARNING\]: INJECT_FACTS_AS_VARS/).size.must_equal(1)
-    stderr.must_include("Origin: #{File.join(dir, "roles", "vm_like", "defaults", "main.yml")}:4:20\n")
+    stderr.must_include("Origin: #{depr_origin(File.join(dir, "roles", "vm_like", "defaults", "main.yml"), "vm_like_mail_host:", "\"")}\n")
   end
 
   # Issue #1603: an included template renders INSIDE the outer file's
@@ -1686,7 +1752,7 @@ end
 # reads real never reached.
 describe "INJECT_FACTS_AS_VARS deprecation vs a render that dies before a loop frame ran" do
   private def failing_render_playbook_dir(name : String, template_text : String) : String
-    dir = PluginSpecHelper.tmp_path("#{name}-#{Random::Secure.hex(4)}")
+    dir = PluginSpecHelper.tmp_path("#{name}")
     FileUtils.mkdir_p(dir)
     File.write(File.join(dir, "fact.j2"), template_text)
     File.write(File.join(dir, "play.yml"), <<-PLAYBOOK)
@@ -1755,7 +1821,7 @@ end
 # time, before the module ever ran, ahead of the module's [WARNING] line.
 describe "INJECT_FACTS_AS_VARS deprecation vs a module's own warnings" do
   it "displays the module's [WARNING] before the arg-templating [DEPRECATION WARNING] block" do
-    stderr = run_playbook(<<-PLAYBOOK)
+    stderr, _playbook = run_playbook(<<-PLAYBOOK)
       - hosts: localhost
         connection: local
         gather_facts: true
@@ -1780,7 +1846,7 @@ describe "INJECT_FACTS_AS_VARS deprecation vs a module's own warnings" do
   it "does the same for a batched member over ssh" do
     skip "no reachable test sshd (see this file's header for the throwaway setup)" unless depr_sshd_reachable?
 
-    stdout, stderr = run_batched_playbook(<<-PLAYBOOK)
+    stdout, stderr, _playbook = run_batched_playbook(<<-PLAYBOOK)
       - hosts: target
         gather_facts: true
         tasks:
@@ -1807,7 +1873,7 @@ describe "INJECT_FACTS_AS_VARS deprecation vs a module's own warnings" do
   # Krikri emitted them at read time, so every item's blocks led both the
   # module's warnings and the earlier items' own output.
   it "keeps a looped item's arg-templating blocks behind its module warnings" do
-    stderr = run_playbook(<<-PLAYBOOK)
+    stderr, _playbook = run_playbook(<<-PLAYBOOK)
       - hosts: localhost
         connection: local
         gather_facts: true
@@ -1894,7 +1960,7 @@ describe "INJECT_FACTS_AS_VARS deprecation from a first_found lookup's param ren
     # role's vars file (real live-verified vs 2.21.6 on the original role:
     # vars/main.yml:7:20, the `__nsswitch_distro` line - here the same
     # declaration sits at 2:14).
-    stderr.must_include("Origin: #{role_vars_path}:2:14\n")
+    stderr.must_include("Origin: #{depr_origin(role_vars_path, "__ff_distro:", ">-")}\n")
     stderr.must_include("2 __ff_distro: >-\n")
     stderr.scan(/DEPRECATION WARNING\]: INJECT_FACTS_AS_VARS/).size.must_equal(1)
   end
@@ -1913,7 +1979,7 @@ end
 # previously #1097, live-verified against 2.21.6).
 describe "INJECT_FACTS_AS_VARS deprecation and a template's unentered frames" do
   private def run_template_file(template_text : String) : {String, String}
-    dir = PluginSpecHelper.tmp_path("inject-facts-frames-#{Random::Secure.hex(4)}")
+    dir = PluginSpecHelper.tmp_path("inject-facts-frames")
     FileUtils.mkdir_p(dir)
     template = File.join(dir, "t.j2")
     File.write(template, template_text)
@@ -1986,7 +2052,7 @@ describe "INJECT_FACTS_AS_VARS deprecation and a template's unentered frames" do
   # read inside its imported `body_option` macro, issue #1861, live-verified
   # against 2.21.6: Origin points at the value in the vars file).
   it "warns for an imported macro body the outer template calls" do
-    dir = PluginSpecHelper.tmp_path("inject-facts-imported-macro-#{Random::Secure.hex(4)}")
+    dir = PluginSpecHelper.tmp_path("inject-facts-imported-macro")
     FileUtils.mkdir_p(dir)
     File.write(File.join(dir, "defs.yml"), <<-VARS)
       ---
@@ -2022,7 +2088,7 @@ describe "INJECT_FACTS_AS_VARS deprecation and a template's unentered frames" do
 
     stderr = stderr.to_s
     stderr.scan(/DEPRECATION WARNING\]: INJECT_FACTS_AS_VARS/).size.must_equal(1)
-    stderr.must_include("Origin: #{File.join(dir, "defs.yml")}:3:12")
+    stderr.must_include("Origin: #{depr_origin(File.join(dir, "defs.yml"), "os_name:", "\"")}")
   end
 
   it "stays silent for a loop inside a branch that never runs" do
@@ -2054,7 +2120,7 @@ describe "INJECT_FACTS_AS_VARS deprecation and a template's unentered frames" do
   # prints the block at that default's own declaration (issue #1725,
   # live-verified against 2.21.6).
   it "warns at the default's own line for a root-frame read in a branch that never runs" do
-    dir = PluginSpecHelper.tmp_path("inject-facts-default-frame-#{Random::Secure.hex(4)}")
+    dir = PluginSpecHelper.tmp_path("inject-facts-default-frame")
     role = File.join(dir, "roles", "dflt")
     FileUtils.mkdir_p(File.join(role, "defaults"))
     FileUtils.mkdir_p(File.join(role, "tasks"))
@@ -2081,7 +2147,7 @@ describe "INJECT_FACTS_AS_VARS deprecation and a template's unentered frames" do
 
     stderr = stderr.to_s
     stderr.scan(/DEPRECATION WARNING\]: INJECT_FACTS_AS_VARS/).size.must_equal(1)
-    stderr.must_include("Origin: #{File.join(role, "defaults", "main.yml")}:5:14")
+    stderr.must_include("Origin: #{depr_origin(File.join(role, "defaults", "main.yml"), "mail_sender:", "'")}")
   end
 end
 
@@ -2095,7 +2161,7 @@ end
 # loop source's own (live-verified against 2.21.6).
 describe "INJECT_FACTS_AS_VARS deprecation from a loop item that is a fact value" do
   it "warns at the loop source, the task param and the item label" do
-    stderr = run_playbook(<<-PLAYBOOK)
+    stderr, playbook = run_playbook(<<-PLAYBOOK)
       - hosts: localhost
         connection: local
         gather_facts: true
@@ -2110,11 +2176,11 @@ describe "INJECT_FACTS_AS_VARS deprecation from a loop item that is a fact value
 
     stderr.scan(/INJECT_FACTS_AS_VARS default to `True`/).size.must_equal(3)
     # The loop source's own render: the leaf's declaration.
-    stderr.must_match(/:5:20\n/)
+    stderr.must_match(/#{Regex.escape(depr_origin_pos(playbook, "docker_users:", "\""))}\n/)
     # The task param's read of `item`.
-    stderr.must_match(/:9:14\n/)
+    stderr.must_match(/#{Regex.escape(depr_origin_pos(playbook, "msg:", "\""))}\n/)
     stderr.must_include("msg: \"{{ item }}\"")
-    stderr.must_include("^ column 14")
+    stderr.must_include(depr_caret_at(playbook, "msg:", "\""))
     # The label render: the loop variable's NAME is the template, and a
     # default `item` spelling carries no Origin.
     stderr.must_include("[DEPRECATION WARNING]: While processing 'item': INJECT_FACTS_AS_VARS")
@@ -2122,7 +2188,7 @@ describe "INJECT_FACTS_AS_VARS deprecation from a loop item that is a fact value
   end
 
   it "origins the item label block at loop_control.loop_var" do
-    stderr = run_playbook(<<-PLAYBOOK)
+    stderr, playbook = run_playbook(<<-PLAYBOOK)
       - hosts: localhost
         connection: local
         gather_facts: true
@@ -2137,17 +2203,17 @@ describe "INJECT_FACTS_AS_VARS deprecation from a loop item that is a fact value
       PLAYBOOK
 
     stderr.scan(/INJECT_FACTS_AS_VARS default to `True`/).size.must_equal(3)
-    stderr.must_match(/:9:11\n/)
-    stderr.must_match(/:7:14\n/)
+    stderr.must_match(/#{Regex.escape(depr_origin_pos(playbook, "- \"{{ ansible_user_id }}\"", "\""))}\n/)
+    stderr.must_match(/#{Regex.escape(depr_origin_pos(playbook, "msg:", "\""))}\n/)
     # An explicitly named loop variable is a real YAML scalar ansible tags,
     # so the block keeps the plain headline and points at its token.
-    stderr.must_match(/:11:19\n/)
+    stderr.must_match(/#{Regex.escape(depr_origin_pos(playbook, "loop_var: u", "u"))}\n/)
     stderr.must_include("loop_var: u")
     stderr.includes?("While processing 'u'").must_equal(false)
   end
 
   it "warns once for a mixed-text item, which builds a fresh untagged value" do
-    stderr = run_playbook(<<-PLAYBOOK)
+    stderr, playbook = run_playbook(<<-PLAYBOOK)
       - hosts: localhost
         connection: local
         gather_facts: true
@@ -2160,7 +2226,7 @@ describe "INJECT_FACTS_AS_VARS deprecation from a loop item that is a fact value
       PLAYBOOK
 
     stderr.scan(/DEPRECATION WARNING\]: INJECT_FACTS_AS_VARS/).size.must_equal(1)
-    stderr.must_match(/:9:11\n/)
+    stderr.must_match(/#{Regex.escape(depr_origin_pos(playbook, "- \"{{ ansible_user_id }}-x\"", "\""))}\n/)
   end
 
   # Issue #1788, YasuhiroABE.homegw-network: with_items: resolves its source
@@ -2171,7 +2237,7 @@ describe "INJECT_FACTS_AS_VARS deprecation from a loop item that is a fact value
   # source's own (live-verified against 2.21.6). The array-wrapped `loop:`
   # form keeps the container as the item, so it still warns, see above.
   it "warns only at the source for a with_items entry holding a bare list fact" do
-    stderr = run_playbook(<<-PLAYBOOK)
+    stderr, playbook = run_playbook(<<-PLAYBOOK)
       - hosts: localhost
         connection: local
         gather_facts: true
@@ -2185,7 +2251,7 @@ describe "INJECT_FACTS_AS_VARS deprecation from a loop item that is a fact value
 
     stderr.scan(/DEPRECATION WARNING\]: INJECT_FACTS_AS_VARS/).size.must_equal(1)
     # The loop source's own render: the entry's declaration.
-    stderr.must_match(/:9:11\n/)
+    stderr.must_match(/#{Regex.escape(depr_origin_pos(playbook, "- \"{{ ansible_interfaces }}\"", "\""))}\n/)
     stderr.includes?("While processing 'item'").must_equal(false)
   end
 end
@@ -2202,7 +2268,7 @@ end
 # read emitted nothing. Live-verified against 2.21.6.
 describe "INJECT_FACTS_AS_VARS deprecation from a skipped looped include" do
   it "orders the loop source leaf and loop_var blocks and drops a null imported entry" do
-    dir = PluginSpecHelper.tmp_path("inject-facts-include-loop-#{Random::Secure.hex(4)}")
+    dir = PluginSpecHelper.tmp_path("inject-facts-include-loop")
     role = File.join(dir, "roles", "dztest")
     FileUtils.mkdir_p(File.join(role, "tasks"))
     FileUtils.mkdir_p(File.join(role, "defaults"))
@@ -2312,14 +2378,18 @@ describe "INJECT_FACTS_AS_VARS deprecation from a skipped looped include" do
     # The loop source's leaf first (what real templated when it built the
     # items), then the skipped item's loop_var label: that order is the
     # divergence this test guards.
-    output.must_include("Origin: #{defaults}:6:11\n")
-    output.must_include("Origin: #{tasks}:11:15\n")
-    output.must_include("Origin: #{config_runner}:8:7\n")
-    output.must_include("Origin: #{config_runner}:13:15\n")
-    leaf_at = output.index!("Origin: #{defaults}:6:11")
-    skipped_label_at = output.index!("Origin: #{tasks}:11:15")
-    when_at = output.index!("Origin: #{config_runner}:8:7")
-    include_label_at = output.index!("Origin: #{config_runner}:13:15")
+    o1 = depr_origin(defaults, "- name: '{{ ansible_hostname }}'", "'")
+    o2 = depr_origin(tasks, "loop_var: gitlab_runner", "gitlab_runner")
+    o3 = depr_origin(config_runner, "- ('name = \"'", "(")
+    o4 = depr_origin(config_runner, "loop_var: gitlab_runner", "gitlab_runner")
+    output.must_include("Origin: #{o1}\n")
+    output.must_include("Origin: #{o2}\n")
+    output.must_include("Origin: #{o3}\n")
+    output.must_include("Origin: #{o4}\n")
+    leaf_at = output.index!("Origin: #{o1}")
+    skipped_label_at = output.index!("Origin: #{o2}")
+    when_at = output.index!("Origin: #{o3}")
+    include_label_at = output.index!("Origin: #{o4}")
     (leaf_at < skipped_label_at).must_equal(true)
     (skipped_label_at < when_at).must_equal(true)
     (when_at < include_label_at).must_equal(true)
@@ -2361,9 +2431,9 @@ describe "INJECT_FACTS_AS_VARS deprecation from a with_nested: item" do
       PLAYBOOK
 
     stderr.scan(/INJECT_FACTS_AS_VARS default to `True`/).size.must_equal(3)
-    stderr.must_include("Origin: #{playbook}:6:9\n")
+    stderr.must_include("Origin: #{depr_origin(playbook, "- \"{{ ansible_user_id }}\"", "\"")}\n")
     stderr.must_include("6       - \"{{ ansible_user_id }}\"\n")
-    stderr.must_include("Origin: #{playbook}:10:14\n")
+    stderr.must_include("Origin: #{depr_origin(playbook, "msg:", "\"")}\n")
     stderr.must_include("[DEPRECATION WARNING]: While processing 'item': INJECT_FACTS_AS_VARS")
     stderr.must_include("Origin: <unknown>\n\nitem\n")
   end
@@ -2388,8 +2458,8 @@ describe "INJECT_FACTS_AS_VARS deprecation from a with_nested: item" do
       PLAYBOOK
 
     stderr.scan(/INJECT_FACTS_AS_VARS default to `True`/).size.must_equal(3)
-    stderr.must_include("Origin: #{playbook}:6:9\n")
-    stderr.scan(/Origin: #{Regex.escape(playbook)}:9:/).size.must_equal(1)
+    stderr.must_include("Origin: #{depr_origin(playbook, "- \"{{ ansible_user_id }}\"", "\"")}\n")
+    stderr.scan(/Origin: #{Regex.escape(playbook)}:#{File.read_lines(playbook).index! { |text| text.includes?("file: path=") } + 1}:/).size.must_equal(1)
     stderr.must_include("[DEPRECATION WARNING]: While processing 'item': INJECT_FACTS_AS_VARS")
   end
 
@@ -2415,9 +2485,9 @@ describe "INJECT_FACTS_AS_VARS deprecation from a with_nested: item" do
       PLAYBOOK
 
     stderr.scan(/INJECT_FACTS_AS_VARS default to `True`/).size.must_equal(1)
-    stderr.must_include("Origin: #{playbook}:6:9\n")
+    stderr.must_include("Origin: #{depr_origin(playbook, "- \"user-{{ ansible_user_id }}\"", "\"")}\n")
     stderr.includes?("While processing").must_equal(false)
-    stderr.includes?(":10:14").must_equal(false)
+    stderr.includes?(depr_origin_pos(playbook, "msg:", "\"")).must_equal(false)
   end
 end
 
@@ -2430,7 +2500,7 @@ end
 # the read had no placeable Origin and the first block vanished.
 describe "INJECT_FACTS_AS_VARS deprecation from a looped include_vars: item" do
   it "origins the item render at the with_items: entry, ahead of the next task's when:" do
-    dir = PluginSpecHelper.tmp_path("inject-facts-include-vars-#{Random::Secure.hex(4)}")
+    dir = PluginSpecHelper.tmp_path("inject-facts-include-vars")
     FileUtils.mkdir_p(File.join(dir, "vars"))
     File.write(File.join(dir, "vars", "Debian.yml"), "---\ndummy: 1\n")
     playbook = File.join(dir, "play.yml")
@@ -2455,10 +2525,12 @@ describe "INJECT_FACTS_AS_VARS deprecation from a looped include_vars: item" do
     err = stderr.to_s
 
     err.scan(/INJECT_FACTS_AS_VARS default to `True`/).size.must_equal(2)
-    err.must_include("Origin: #{playbook}:8:11\n")
+    item_origin = depr_origin(playbook, "- \"{{ ansible_distribution_file_variety }}.yml\"", "\"")
+    when_origin = depr_origin(playbook, "when: ansible_os_family | length > 0", "ansible_os_family")
+    err.must_include("Origin: #{item_origin}\n")
     err.must_include("8         - \"{{ ansible_distribution_file_variety }}.yml\"")
-    err.must_include("Origin: #{playbook}:13:13\n")
-    (err.index!("Origin: #{playbook}:8:11") < err.index!("Origin: #{playbook}:13:13")).must_equal(true)
+    err.must_include("Origin: #{when_origin}\n")
+    (err.index!("Origin: #{item_origin}") < err.index!("Origin: #{when_origin}")).must_equal(true)
   end
 
   it "origins a literal loop: item the same way (issue #2075)" do
@@ -2469,7 +2541,7 @@ describe "INJECT_FACTS_AS_VARS deprecation from a looped include_vars: item" do
     # keyword, so the item render had no loop-source site and the fact read
     # stayed unplaceable (live-verified against 2.21.6: one block at the
     # entry that named the fact, ahead of the next task's when:).
-    dir = PluginSpecHelper.tmp_path("inject-facts-include-vars-loop-#{Random::Secure.hex(4)}")
+    dir = PluginSpecHelper.tmp_path("inject-facts-include-vars-loop")
     FileUtils.mkdir_p(File.join(dir, "vars"))
     File.write(File.join(dir, "vars", "Debian.yml"), "---\ndummy: 1\n")
     playbook = File.join(dir, "play.yml")
@@ -2494,9 +2566,11 @@ describe "INJECT_FACTS_AS_VARS deprecation from a looped include_vars: item" do
     err = stderr.to_s
 
     err.scan(/INJECT_FACTS_AS_VARS default to `True`/).size.must_equal(2)
-    err.must_include("Origin: #{playbook}:8:11\n")
-    err.must_include("Origin: #{playbook}:13:13\n")
-    (err.index!("Origin: #{playbook}:8:11") < err.index!("Origin: #{playbook}:13:13")).must_equal(true)
+    item_origin = depr_origin(playbook, "- \"{{ ansible_distribution_file_variety }}.yml\"", "\"")
+    when_origin = depr_origin(playbook, "when: ansible_os_family | length > 0", "ansible_os_family")
+    err.must_include("Origin: #{item_origin}\n")
+    err.must_include("Origin: #{when_origin}\n")
+    (err.index!("Origin: #{item_origin}") < err.index!("Origin: #{when_origin}")).must_equal(true)
   end
 end
 
@@ -2506,7 +2580,7 @@ end
 # real prints one at that entry (live-verified against 2.21.6).
 describe "INJECT_FACTS_AS_VARS deprecation from a looped include_tasks: item" do
   it "origins each literal loop keyword's item render at its own entry" do
-    dir = PluginSpecHelper.tmp_path("inject-facts-include-tasks-#{Random::Secure.hex(4)}")
+    dir = PluginSpecHelper.tmp_path("inject-facts-include-tasks")
     FileUtils.mkdir_p(dir)
     File.write(File.join(dir, "inner.yml"), "- debug:\n    msg: inner\n")
     playbook = File.join(dir, "play.yml")
@@ -2531,9 +2605,11 @@ describe "INJECT_FACTS_AS_VARS deprecation from a looped include_tasks: item" do
     err = stderr.to_s
 
     err.scan(/INJECT_FACTS_AS_VARS default to `True`/).size.must_equal(2)
-    err.must_include("Origin: #{playbook}:8:11\n")
-    err.must_include("Origin: #{playbook}:13:11\n")
-    (err.index!("Origin: #{playbook}:8:11") < err.index!("Origin: #{playbook}:13:11")).must_equal(true)
+    loop_origin = depr_origin(playbook, "- \"{{ ansible_distribution_file_variety }}\"", "\"")
+    with_origin = depr_origin(playbook, "- \"{{ ansible_os_family }}\"", "\"")
+    err.must_include("Origin: #{loop_origin}\n")
+    err.must_include("Origin: #{with_origin}\n")
+    (err.index!("Origin: #{loop_origin}") < err.index!("Origin: #{with_origin}")).must_equal(true)
   end
 end
 
@@ -2560,9 +2636,11 @@ describe "INJECT_FACTS_AS_VARS deprecation from an arm and/or never evaluates" d
     err = stderr
 
     err.scan(/INJECT_FACTS_AS_VARS default to `True`/).size.must_equal(2)
-    err.must_include("Origin: #{playbook}:9:16\n")
-    err.must_include("Origin: #{playbook}:10:17\n")
-    (err.index!("Origin: #{playbook}:9:16") < err.index!("Origin: #{playbook}:10:17")).must_equal(true)
+    first_origin = depr_origin(playbook, "first:", "\"")
+    second_origin = depr_origin(playbook, "second:", "\"")
+    err.must_include("Origin: #{first_origin}\n")
+    err.must_include("Origin: #{second_origin}\n")
+    (err.index!("Origin: #{first_origin}") < err.index!("Origin: #{second_origin}")).must_equal(true)
   end
 
   # The read order is the OUTER value's: real templates `os_packages`'
@@ -2589,8 +2667,8 @@ describe "INJECT_FACTS_AS_VARS deprecation from an arm and/or never evaluates" d
     err = stderr
 
     err.scan(/INJECT_FACTS_AS_VARS default to `True`/).size.must_equal(1)
-    err.must_include("Origin: #{playbook}:8:18\n")
-    err.includes?("#{playbook}:6:").must_equal(false)
+    err.must_include("Origin: #{depr_origin(playbook, "os_packages:", "\"")}\n")
+    err.includes?("#{playbook}:#{File.read_lines(playbook).index! { |text| text.includes?("inner_pkgs:") } + 1}:").must_equal(false)
   end
 
   # Issue #1524, cchurch.uwsgi: `when: uwsgi_install != 'pkg' and
@@ -2619,7 +2697,7 @@ describe "INJECT_FACTS_AS_VARS deprecation from an arm and/or never evaluates" d
     err = stderr
 
     err.scan(/INJECT_FACTS_AS_VARS default to `True`/).size.must_equal(1)
-    err.must_include("Origin: #{playbook}:9:17\n")
+    err.must_include("Origin: #{depr_origin(playbook, "user_group:", "\"")}\n")
   end
 
   # The same frame-open read for an EXPRESSION's untaken arm (a ternary,
@@ -2643,7 +2721,7 @@ describe "INJECT_FACTS_AS_VARS deprecation from an arm and/or never evaluates" d
     err = stderr
 
     err.scan(/INJECT_FACTS_AS_VARS default to `True`/).size.must_equal(1)
-    err.must_include("Origin: #{playbook}:8:17\n")
+    err.must_include("Origin: #{depr_origin(playbook, "user_group:", "\"")}\n")
   end
 
   # 2.21 keeps CONTAINER values lazy, so a dict merely mentioned in an
@@ -2683,7 +2761,7 @@ end
 # ansible-core 2.21.6: one block per fact-reading entry, each at its own
 # value token).
 private def run_check_playbook(playbook_text : String) : {String, String}
-  dir = PluginSpecHelper.tmp_path("inject-facts-env-#{Random::Secure.hex(4)}")
+  dir = PluginSpecHelper.tmp_path("inject-facts-env")
   FileUtils.mkdir_p(dir)
   playbook = File.join(dir, "play.yml")
   File.write(playbook, playbook_text)
@@ -2709,9 +2787,9 @@ describe "INJECT_FACTS_AS_VARS deprecation from an environment: value" do
       PLAYBOOK
 
     stderr.scan(/DEPRECATION WARNING\]: INJECT_FACTS_AS_VARS/).size.must_equal(1)
-    stderr.must_include("Origin: #{playbook}:10:15\n")
+    stderr.must_include("Origin: #{depr_origin(playbook, "PATH:", "\"")}\n")
     stderr.must_include("10         PATH: \"{{ ansible_env.PATH }}:/usr/local/bin\"\n")
-    stderr.must_include("                 ^ column 15")
+    stderr.must_include(depr_caret_at(playbook, "PATH:", "\""))
     stderr.must_include("Use `ansible_facts[\"fact_name\"]` (no `ansible_` prefix) instead.")
   end
 
@@ -2731,9 +2809,11 @@ describe "INJECT_FACTS_AS_VARS deprecation from an environment: value" do
       PLAYBOOK
 
     stderr.scan(/DEPRECATION WARNING\]: INJECT_FACTS_AS_VARS/).size.must_equal(2)
-    stderr.must_include("Origin: #{playbook}:10:15\n")
-    stderr.must_include("Origin: #{playbook}:11:16\n")
-    (stderr.index!("Origin: #{playbook}:10:15") < stderr.index!("Origin: #{playbook}:11:16")).must_equal(true)
+    path_origin = depr_origin(playbook, "PATH:", "\"")
+    home_origin = depr_origin(playbook, "HOME2:", "\"")
+    stderr.must_include("Origin: #{path_origin}\n")
+    stderr.must_include("Origin: #{home_origin}\n")
+    (stderr.index!("Origin: #{path_origin}") < stderr.index!("Origin: #{home_origin}")).must_equal(true)
     stderr.includes?("While processing").must_equal(false)
   end
 
@@ -2761,9 +2841,9 @@ describe "INJECT_FACTS_AS_VARS deprecation from an environment: value" do
       PLAYBOOK
 
     stderr.scan(/DEPRECATION WARNING\]: INJECT_FACTS_AS_VARS/).size.must_equal(1)
-    stderr.must_include("Origin: #{playbook}:8:15\n")
+    stderr.must_include("Origin: #{depr_origin(playbook, "PATH:", "'")}\n")
     stderr.must_include("8         PATH: '/opt/pyenv/bin:{{ ansible_env.PATH }}'\n")
-    stderr.must_include("                ^ column 15")
+    stderr.must_include(depr_caret_at(playbook, "PATH:", "'"))
     stderr.must_include("Use `ansible_facts[\"fact_name\"]` (no `ansible_` prefix) instead.")
   end
 
@@ -2786,9 +2866,9 @@ describe "INJECT_FACTS_AS_VARS deprecation from an environment: value" do
       PLAYBOOK
 
     stderr.scan(/DEPRECATION WARNING\]: INJECT_FACTS_AS_VARS/).size.must_equal(1)
-    stderr.must_include("Origin: #{playbook}:5:11\n")
+    stderr.must_include("Origin: #{depr_origin(playbook, "PATH:", "'")}\n")
     stderr.must_include("5     PATH: '/playlevel/bin:{{ ansible_env.PATH }}'\n")
-    stderr.must_include("            ^ column 11")
+    stderr.must_include(depr_caret_at(playbook, "PATH:", "'"))
   end
 end
 
@@ -2801,7 +2881,7 @@ end
 # tasks below - one skipped, one consuming - shows the block belongs to
 # the consuming render only.
 private def run_vars_probe_role_playbook(consume_fact : Bool) : {String, String}
-  dir = PluginSpecHelper.tmp_path("inject-facts-probe-#{Random::Secure.hex(4)}")
+  dir = PluginSpecHelper.tmp_path("inject-facts-probe")
   role = File.join(dir, "roles", "probefact")
   FileUtils.mkdir_p(File.join(role, "defaults"))
   FileUtils.mkdir_p(File.join(role, "tasks"))
@@ -2852,9 +2932,9 @@ describe "INJECT_FACTS_AS_VARS deprecation from the strict-undefined vars probe"
     stderr, defaults = run_vars_probe_role_playbook(consume_fact: true)
 
     stderr.scan(/DEPRECATION WARNING\]: INJECT_FACTS_AS_VARS/).size.must_equal(1)
-    stderr.must_include("Origin: #{defaults}:2:15\n")
+    stderr.must_include("Origin: #{depr_origin(defaults, "fact_default:", "\"")}\n")
     stderr.must_include("2 fact_default: \"{{ ansible_distribution_major_version }}\"\n")
-    stderr.must_include("                ^ column 15")
+    stderr.must_include(depr_caret_at(defaults, "fact_default:", "\""))
   end
 end
 
@@ -2867,7 +2947,7 @@ describe "INJECT_FACTS_AS_VARS deprecation from a fact read inside a loop item's
   # quote), for a hostvars-mediated read exactly as for a bare fact name
   # (live-verified against 2.21.6).
   it "origins a hostvars read at the item's own leaf value token" do
-    stderr = run_playbook(<<-PLAYBOOK)
+    stderr, playbook = run_playbook(<<-PLAYBOOK)
       - hosts: localhost
         connection: local
         gather_facts: true
@@ -2885,13 +2965,13 @@ describe "INJECT_FACTS_AS_VARS deprecation from a fact read inside a loop item's
 
     stderr.scan(/DEPRECATION WARNING\]: INJECT_FACTS_AS_VARS default to `True`/).size.must_equal(2)
     stderr.must_include("Origin: ")
-    stderr.must_include(":11:20\n")
+    stderr.must_include("#{depr_origin_pos(playbook, "baseurl:", "'")}\n")
     stderr.must_include(" 9       - {\n")
     stderr.must_include("11           baseurl: 'https://example/{{ hostvars[inventory_hostname][\"ansible_distribution_major_version\"] }}/x'\n")
-    stderr.must_include("                      ^ column 20")
-    stderr.must_include(":13:13\n")
+    stderr.must_include(depr_caret_at(playbook, "baseurl:", "'"))
+    stderr.must_include("#{depr_origin_pos(playbook, "when: hostvars", "hostvars")}\n")
     stderr.must_include("13       when: hostvars[inventory_hostname][\"ansible_distribution\"] == \"CentOS\"\n")
-    stderr.must_include("               ^ column 13")
+    stderr.must_include(depr_caret_at(playbook, "when: hostvars", "hostvars"))
   end
 
   # Issue #3049, fpiesche.raspi_setup: a block-sequence loop source whose
@@ -2899,7 +2979,7 @@ describe "INJECT_FACTS_AS_VARS deprecation from a fact read inside a loop item's
   # value scalar, so the Origin is the value's first character, not the key
   # after `- ` (live-verified against 2.21.6).
   it "origins a block mapping item's inline value token" do
-    stderr = run_playbook(<<-PLAYBOOK)
+    stderr, playbook = run_playbook(<<-PLAYBOOK)
       - hosts: localhost
         connection: local
         gather_facts: true
@@ -2917,10 +2997,10 @@ describe "INJECT_FACTS_AS_VARS deprecation from a fact read inside a loop item's
 
     stderr.scan(/DEPRECATION WARNING\]: INJECT_FACTS_AS_VARS default to `True`/).size.must_equal(1)
     stderr.must_include("Origin: ")
-    stderr.must_include(":11:17\n")
+    stderr.must_include("#{depr_origin_pos(playbook, "- name: net.ipv6.conf.{{ network_interface", "net.ipv6")}\n")
     stderr.must_include(" 9         - name: net.ipv6.conf.all.disable_ipv6\n")
     stderr.must_include("11         - name: net.ipv6.conf.{{ network_interface | default(ansible_default_ipv4.interface) }}.disable_ipv6\n")
-    stderr.must_include("                   ^ column 17")
+    stderr.must_include(depr_caret_at(playbook, "- name: net.ipv6.conf.{{ network_interface", "net.ipv6"))
   end
 end
 
@@ -2935,7 +3015,7 @@ end
 # only the loop-source block survived.
 describe "INJECT_FACTS_AS_VARS deprecation from a check-mode-skipped loop item" do
   private def run_check_loop_playbook(playbook_text : String) : {String, String, String}
-    dir = PluginSpecHelper.tmp_path("inject-facts-check-#{Random::Secure.hex(4)}")
+    dir = PluginSpecHelper.tmp_path("inject-facts-check")
     FileUtils.mkdir_p(dir)
     playbook = File.join(dir, "play.yml")
     File.write(playbook, playbook_text)
@@ -2961,10 +3041,10 @@ describe "INJECT_FACTS_AS_VARS deprecation from a check-mode-skipped loop item" 
 
     stdout.must_include("skipping: [localhost] => (item=")
     stderr.scan(/INJECT_FACTS_AS_VARS default to `True`/).size.must_equal(3)
-    stderr.must_include("Origin: #{playbook}:6:9\n")
-    stderr.must_include("Origin: #{playbook}:9:16\n")
+    stderr.must_include("Origin: #{depr_origin(playbook, "- \"{{ ansible_fqdn }}\"", "\"")}\n")
+    stderr.must_include("Origin: #{depr_origin(playbook, "command:", "\"")}\n")
     stderr.must_include("9       command: \"echo {{ item }} {{ ansible_domain }}\"\n")
-    stderr.must_include("                 ^ column 16")
+    stderr.must_include(depr_caret_at(playbook, "command:", "\""))
     stderr.must_include("[DEPRECATION WARNING]: While processing 'item': INJECT_FACTS_AS_VARS")
     stderr.must_include("Origin: <unknown>\n\nitem\n")
   end
@@ -2979,7 +3059,7 @@ end
 # against 2.21.6).
 describe "INJECT_FACTS_AS_VARS deprecation from a container value read in assert's that:" do
   it "prints one block at the first fact-naming leaf of the container" do
-    dir = PluginSpecHelper.tmp_path("inject-facts-dict-assert-#{Random::Secure.hex(4)}")
+    dir = PluginSpecHelper.tmp_path("inject-facts-dict-assert")
     role = File.join(dir, "roles", "dictfacts")
     FileUtils.mkdir_p(File.join(role, "defaults"))
     FileUtils.mkdir_p(File.join(role, "vars"))
@@ -3015,8 +3095,8 @@ describe "INJECT_FACTS_AS_VARS deprecation from a container value read in assert
 
     stderr = stderr.to_s
     stderr.scan(/DEPRECATION WARNING\]: INJECT_FACTS_AS_VARS/).size.must_equal(1)
-    stderr.must_include("Origin: #{File.join(role, "defaults", "main.yml")}:2:14")
-    stderr.includes?(":3:14").must_equal(false)
+    stderr.must_include("Origin: #{depr_origin(File.join(role, "defaults", "main.yml"), "node_name:", "\"")}")
+    stderr.includes?(depr_origin_pos(File.join(role, "defaults", "main.yml"), "bind_addr:", "\"")).must_equal(false)
   end
 end
 
@@ -3051,10 +3131,13 @@ describe "INJECT_FACTS_AS_VARS deprecation from a set_fact value a later write n
     err = stderr
 
     err.scan(/INJECT_FACTS_AS_VARS default to `True`/).size.must_equal(3)
-    err.must_include("Origin: #{playbook}:9:13\n")
-    err.must_include("Origin: #{playbook}:13:17\n")
-    err.must_include("Origin: #{playbook}:16:18\n")
-    (err.index!("Origin: #{playbook}:13:17") < err.index!("Origin: #{playbook}:16:18")).must_equal(true)
+    leaf_origin = depr_origin(playbook, "- \"{{ ansible_system | lower }}\"", "\"")
+    rewrite_origin = depr_origin(playbook, "tokens: \"{{ tokens +", "\"")
+    tarball_origin = depr_origin(playbook, "tarball:", "\"")
+    err.must_include("Origin: #{leaf_origin}\n")
+    err.must_include("Origin: #{rewrite_origin}\n")
+    err.must_include("Origin: #{tarball_origin}\n")
+    (err.index!("Origin: #{rewrite_origin}") < err.index!("Origin: #{tarball_origin}")).must_equal(true)
   end
 
   # The other half of the same rule: only the ARM THAT RAN hands its object
@@ -3091,7 +3174,7 @@ describe "INJECT_FACTS_AS_VARS deprecation from a set_fact value a later write n
     err = stderr
 
     err.scan(/INJECT_FACTS_AS_VARS default to `True`/).size.must_equal(1)
-    err.must_include("Origin: #{playbook}:11:13\n")
+    err.must_include("Origin: #{depr_origin(playbook, "- \"{{ 'literal' if true else ansible_system }}\"", "\"")}\n")
   end
 end
 
@@ -3106,7 +3189,7 @@ end
 # where krikri printed neither).
 describe "INJECT_FACTS_AS_VARS deprecation from an is-defined test on a fact-reading value" do
   it "warns at each value's own declaration" do
-    dir = PluginSpecHelper.tmp_path("inject-facts-defined-value-#{Random::Secure.hex(4)}")
+    dir = PluginSpecHelper.tmp_path("inject-facts-defined-value")
     FileUtils.mkdir_p(dir)
     vars_file = File.join(dir, "platform-vars.yml")
     File.write(vars_file, <<-VARS)
@@ -3142,8 +3225,8 @@ describe "INJECT_FACTS_AS_VARS deprecation from an is-defined test on a fact-rea
     err = stderr.to_s
 
     err.scan(/INJECT_FACTS_AS_VARS default to `True`/).size.must_equal(2)
-    err.must_include("Origin: #{vars_file}:7:17\n")
-    err.must_include("Origin: #{vars_file}:8:18\n")
+    err.must_include("Origin: #{depr_origin(vars_file, "pkg_update_cmd:", "'")}\n")
+    err.must_include("Origin: #{depr_origin(vars_file, "pkg_upgrade_cmd:", "'")}\n")
   end
 end
 
@@ -3158,7 +3241,7 @@ end
 # block at all).
 describe "INJECT_FACTS_AS_VARS deprecation from a first_found lookup's params variable" do
   it "warns at the candidate leaf's own declaration" do
-    dir = PluginSpecHelper.tmp_path("inject-facts-ff-params-#{Random::Secure.hex(4)}")
+    dir = PluginSpecHelper.tmp_path("inject-facts-ff-params")
     FileUtils.mkdir_p(dir)
     File.write(File.join(dir, "Linux.yml"), "---\nff_loaded: true\n")
     vars_file = File.join(dir, "role-vars.yml")
@@ -3190,7 +3273,7 @@ describe "INJECT_FACTS_AS_VARS deprecation from a first_found lookup's params va
     stdout.to_s.must_include("TASK [load the OS vars]")
 
     err.scan(/INJECT_FACTS_AS_VARS default to `True`/).size.must_equal(1)
-    err.must_include("Origin: #{vars_file}:4:7\n")
+    err.must_include("Origin: #{depr_origin(vars_file, "- \"{{ ansible_system }}.yml\"", "\"")}\n")
   end
 end
 
@@ -3205,7 +3288,7 @@ end
 # read nothing. Byte-compared against ansible-core 2.21.6.
 describe "INJECT_FACTS_AS_VARS deprecation from a looped include's vars: value" do
   it "warns at the include's vars: token when a loaded task consumes the value" do
-    dir = PluginSpecHelper.tmp_path("inject-facts-include-vars-#{Random::Secure.hex(4)}")
+    dir = PluginSpecHelper.tmp_path("inject-facts-include-vars")
     role = File.join(dir, "roles", "runvars")
     FileUtils.mkdir_p(File.join(role, "tasks"))
     FileUtils.mkdir_p(File.join(role, "defaults"))
@@ -3253,9 +3336,9 @@ describe "INJECT_FACTS_AS_VARS deprecation from a looped include's vars: value" 
     err = stderr.to_s
     err.scan(/INJECT_FACTS_AS_VARS default to `True`/).size.must_equal(2)
     # The loop item's own leaf declaration, while the loop source renders.
-    err.must_include("Origin: #{defaults}:3:11\n")
+    err.must_include("Origin: #{depr_origin(defaults, "- name:", "\"")}\n")
     # Then the include's `vars:` value token, when a loaded task reads it.
-    err.must_include("Origin: #{tasks}:5:18\n")
+    err.must_include("Origin: #{depr_origin(tasks, "runner_name:", "\"")}\n")
   end
 end
 
@@ -3269,7 +3352,7 @@ end
 # clause (byte-compared against ansible-core 2.21.6).
 describe "INJECT_FACTS_AS_VARS deprecation from a tagged loop item's sibling" do
   it "stays silent at a when: that reads only a sibling of the tagged leaf" do
-    dir = PluginSpecHelper.tmp_path("inject-facts-sibling-#{Random::Secure.hex(4)}")
+    dir = PluginSpecHelper.tmp_path("inject-facts-sibling")
     role = File.join(dir, "roles", "regsib")
     FileUtils.mkdir_p(File.join(role, "tasks"))
     FileUtils.mkdir_p(File.join(role, "defaults"))
@@ -3323,12 +3406,12 @@ describe "INJECT_FACTS_AS_VARS deprecation from a tagged loop item's sibling" do
     # The item leaf's own declaration and the skipped item's loop_var
     # label - never the when: clause, whose read renders no member.
     err.scan(/INJECT_FACTS_AS_VARS default to `True`/).size.must_equal(2)
-    err.must_include("Origin: #{defaults}:5:11\n")
+    err.must_include("Origin: #{depr_origin(defaults, "- name:", "\"")}\n")
     err.includes?("runner.token is defined").must_equal(false)
   end
 
   it "prints no block at a task param that reads only a sibling" do
-    stderr = run_playbook(<<-PLAYBOOK)
+    stderr, _playbook = run_playbook(<<-PLAYBOOK)
       - hosts: localhost
         connection: local
         gather_facts: true
@@ -3361,7 +3444,7 @@ end
 # the args).
 describe "INJECT_FACTS_AS_VARS deprecation from a cached container's second leaf" do
   it "warns at each param's own leaf of one defaults dict" do
-    dir = PluginSpecHelper.tmp_path("inject-facts-cached-leaf-#{Random::Secure.hex(4)}")
+    dir = PluginSpecHelper.tmp_path("inject-facts-cached-leaf")
     role = File.join(dir, "roles", "aptrepo")
     FileUtils.mkdir_p(File.join(role, "tasks"))
     FileUtils.mkdir_p(File.join(role, "defaults"))
@@ -3402,8 +3485,8 @@ describe "INJECT_FACTS_AS_VARS deprecation from a cached container's second leaf
     err = stderr.to_s
     stdout.to_s.must_include("ok: [localhost]")
     err.scan(/INJECT_FACTS_AS_VARS default to `True`/).size.must_equal(2)
-    err.must_include("Origin: #{defaults}:5:11\n")
-    err.must_include("Origin: #{defaults}:4:9\n")
+    err.must_include("Origin: #{depr_origin(defaults, "suites:", "icinga-")}\n")
+    err.must_include("Origin: #{depr_origin(defaults, "uris:", "http://")}\n")
   end
 end
 
@@ -3421,7 +3504,7 @@ describe "INJECT_FACTS_AS_VARS deprecation from a registered loop result" do
   SEED_BLOCKS = 3
 
   it "warns at the loop of a task iterating the aggregate the item was echoed into" do
-    err = run_playbook(<<-PLAYBOOK)
+    err, _playbook = run_playbook(<<-PLAYBOOK)
       - hosts: localhost
         connection: local
         gather_facts: true
@@ -3447,7 +3530,7 @@ describe "INJECT_FACTS_AS_VARS deprecation from a registered loop result" do
   end
 
   it "stays silent for a filter that consumes the aggregate without walking it" do
-    err = run_playbook(<<-PLAYBOOK)
+    err, _playbook = run_playbook(<<-PLAYBOOK)
       - hosts: localhost
         connection: local
         gather_facts: true
@@ -3478,7 +3561,7 @@ describe "INJECT_FACTS_AS_VARS deprecation from a registered loop result" do
   # `with_items:` sources reach a tagged aggregate (issue #2376,
   # galaxyproject.pulsar, live-verified against 2.21.6).
   it "warns once, unplaced, for a with_items: source over the aggregate" do
-    err = run_playbook(<<-PLAYBOOK)
+    err, _playbook = run_playbook(<<-PLAYBOOK)
       - hosts: localhost
         connection: local
         gather_facts: true
@@ -3517,7 +3600,7 @@ describe "INJECT_FACTS_AS_VARS deprecation from a registered loop result" do
   # at the label's value token, while one reading a sibling does not (issue
   # #2376, live-verified against 2.21.6).
   it "warns at the label only when it reaches the echoed tagged member" do
-    err = run_playbook(<<-PLAYBOOK)
+    err, playbook = run_playbook(<<-PLAYBOOK)
       - hosts: localhost
         connection: local
         gather_facts: true
@@ -3546,7 +3629,7 @@ describe "INJECT_FACTS_AS_VARS deprecation from a registered loop result" do
               label: "{{ item.changed }}"
       PLAYBOOK
 
-    err.must_include("label: \"{{ item.item }}\"\n                  ^ column 16")
+    err.must_include("label: \"{{ item.item }}\"\n" + depr_caret_at(playbook, "label: \"{{ item.item }}\"", "\""))
     err.wont_include("label: \"{{ item.changed }}\"")
     # The reaching label is the second consumer's one block, on top of the
     # seed's three and the `with_items:` source's unplaced one.
@@ -3593,10 +3676,10 @@ describe "INJECT_FACTS_AS_VARS deprecation from a registered loop result" do
               msg: "{{ lab.results | map(attribute='deprecations', default='NONE') | list }}"
       PLAYBOOK
 
-    out = stdout.to_s
+    out = stdout
     out.wont_include("\"NONE\"")
-    err = stderr.to_s
-    err.must_include("label: \"{{ item.item }}\"\n                  ^ column 16")
+    err = stderr
+    err.must_include("label: \"{{ item.item }}\"\n" + depr_caret_at(_playbook, "label: \"{{ item.item }}\"", "\""))
     # Real's shape for that item: exactly the label's own block.
     out.scan(/"msg": "INJECT_FACTS_AS_VARS default/).size.must_equal(1)
   end
@@ -3629,13 +3712,15 @@ describe "INJECT_FACTS_AS_VARS deprecation from the remote_user: keyword" do
             become_user: "{{ nobody_here.root | default(becomes) }}"
       PLAYBOOK
     err = stderr
-    err.must_include("Origin: #{playbook}:14:20\n")
-    err.must_include("14       remote_user: \"{{ nobody_here.root | default(remote) }}\"\n                      ^ column 20")
-    err.must_include("Origin: #{playbook}:15:20\n")
+    remote_origin = depr_origin(playbook, "remote_user:", "\"")
+    become_origin = depr_origin(playbook, "become_user:", "\"")
+    err.must_include("Origin: #{remote_origin}\n")
+    err.must_include("14       remote_user: \"{{ nobody_here.root | default(remote) }}\"\n" + depr_caret_at(playbook, "remote_user:", "\""))
+    err.must_include("Origin: #{become_origin}\n")
     # PlayContext's field order renders remote_user: first, so its block
     # leads the become_user: one for a task naming a value in both.
-    (err.index!("Origin: #{playbook}:14:20\n") <
-      err.index!("Origin: #{playbook}:15:20\n")).must_equal(true)
+    (err.index!("Origin: #{remote_origin}\n") <
+      err.index!("Origin: #{become_origin}\n")).must_equal(true)
   end
 
   # A host VARIABLE naming the connection user is the one case where real
@@ -3647,7 +3732,7 @@ describe "INJECT_FACTS_AS_VARS deprecation from the remote_user: keyword" do
   # `ansible_user=root`: galaxyproject.pulsar's block-level keyword printed
   # its block after become_user:'s, live-verified against 2.21.6).
   it "prints it after the become_user: one when the inventory names the user" do
-    dir = PluginSpecHelper.tmp_path("inject-facts-remote-user-var-#{Random::Secure.hex(4)}")
+    dir = PluginSpecHelper.tmp_path("inject-facts-remote-user-var")
     FileUtils.mkdir_p(dir)
     playbook = File.join(dir, "play.yml")
     inventory = File.join(dir, "inventory.ini")
@@ -3673,10 +3758,12 @@ describe "INJECT_FACTS_AS_VARS deprecation from the remote_user: keyword" do
     Process.run(BINARY, ["-i", inventory, playbook], output: stdout, error: stderr, chdir: dir)
 
     err = stderr.to_s
-    err.must_include("Origin: #{playbook}:13:20\n")
-    err.must_include("Origin: #{playbook}:14:20\n")
-    (err.index!("Origin: #{playbook}:14:20\n") <
-      err.index!("Origin: #{playbook}:13:20\n")).must_equal(true)
+    remote_origin = depr_origin(playbook, "remote_user:", "\"")
+    become_origin = depr_origin(playbook, "become_user:", "\"")
+    err.must_include("Origin: #{remote_origin}\n")
+    err.must_include("Origin: #{become_origin}\n")
+    (err.index!("Origin: #{become_origin}\n") <
+      err.index!("Origin: #{remote_origin}\n")).must_equal(true)
   end
 end
 
@@ -3689,7 +3776,7 @@ end
 # came out below the chain krikri had already printed).
 describe "INJECT_FACTS_AS_VARS ahead of a task-arg finalization [ERROR] chain" do
   it "prints a solo task's block before the chain" do
-    transcript = run_playbook_merged(<<-PLAYBOOK)
+    transcript, _playbook = run_playbook_merged(<<-PLAYBOOK)
       - hosts: localhost
         connection: local
         gather_facts: true
@@ -3707,7 +3794,7 @@ describe "INJECT_FACTS_AS_VARS ahead of a task-arg finalization [ERROR] chain" d
   it "prints a looped item's label block before the chain" do
     case_playbook = File.expand_path(
       "../fixtures/divergence/2376-galaxyproject-pulsar-group-names/playbook.yml", __DIR__)
-    transcript = run_playbook_merged(File.read(case_playbook))
+    transcript, _playbook = run_playbook_merged(File.read(case_playbook))
 
     label_block = transcript.index!("label: \"{{ item.item }}\"")
     chain = transcript.index!(
@@ -3721,7 +3808,7 @@ describe "INJECT_FACTS_AS_VARS ahead of a task-arg finalization [ERROR] chain" d
   # ahead of the failure even though no output node reached it (issue
   # #2452; live-verified vs 2.21.6 on this exact msg:).
   it "prints the block for a fact read past the undefined name that aborts the render" do
-    transcript = run_playbook_merged(<<-PLAYBOOK)
+    transcript, playbook = run_playbook_merged(<<-PLAYBOOK)
       - hosts: localhost
         connection: local
         gather_facts: true
@@ -3734,7 +3821,7 @@ describe "INJECT_FACTS_AS_VARS ahead of a task-arg finalization [ERROR] chain" d
     transcript.must_include("'nope_var' is undefined")
     transcript.must_include("[DEPRECATION WARNING]: INJECT_FACTS_AS_VARS")
     # The read is pinned at the msg: value token, the operation real tags.
-    transcript.must_match(/INJECT_FACTS_AS_VARS.*\nOrigin: .*:7:14\n/)
+    transcript.must_match(/INJECT_FACTS_AS_VARS.*\nOrigin: .*#{Regex.escape(depr_origin_pos(playbook, "msg:", "\""))}\n/)
     (transcript.index!("[DEPRECATION WARNING]: INJECT_FACTS_AS_VARS") <
       transcript.index!("[ERROR]: Task failed: Finalization of task args")).must_equal(true)
   end
@@ -3751,7 +3838,7 @@ end
 # prints, with it only the dispatch warnings do.
 describe "INJECT_FACTS_AS_VARS deprecation from a skipped loop's item label" do
   it "drops the item-label block when the skip's export dies" do
-    stderr = run_playbook(<<-PLAYBOOK)
+    stderr, _playbook = run_playbook(<<-PLAYBOOK)
       - hosts: localhost
         connection: local
         gather_facts: true
@@ -3773,7 +3860,7 @@ describe "INJECT_FACTS_AS_VARS deprecation from a skipped loop's item label" do
   end
 
   it "keeps the item-label block when the same no_log resolves false" do
-    stderr = run_playbook(<<-PLAYBOOK)
+    stderr, _playbook = run_playbook(<<-PLAYBOOK)
       - hosts: localhost
         connection: local
         gather_facts: true
@@ -3808,8 +3895,8 @@ end
 # the same container through `| to_json`/`| combine({})`, whose result no
 # longer holds the members).
 describe "INJECT_FACTS_AS_VARS deprecation from a filter chain over a role default" do
-  private def run_dict2items_role_playbook(tasks : String) : {String, String}
-    dir = PluginSpecHelper.tmp_path("inject-facts-filter-chain-#{Random::Secure.hex(4)}")
+  private def run_dict2items_role_playbook(tasks : String) : {String, String, String}
+    dir = PluginSpecHelper.tmp_path("inject-facts-filter-chain")
     role = File.join(dir, "roles", "cfsslmini")
     FileUtils.mkdir_p(File.join(role, "tasks"))
     FileUtils.mkdir_p(File.join(role, "defaults"))
@@ -3838,11 +3925,11 @@ describe "INJECT_FACTS_AS_VARS deprecation from a filter chain over a role defau
     stdout = IO::Memory.new
     stderr = IO::Memory.new
     Process.run(BINARY, ["-i", "localhost,", playbook], output: stdout, error: stderr, chdir: dir)
-    {stdout.to_s, stderr.to_s}
+    {stdout.to_s, stderr.to_s, defaults}
   end
 
   it "warns at the leaf a dict2items loop source renders" do
-    stdout, stderr = run_dict2items_role_playbook(<<-YAML)
+    stdout, stderr, defaults_file = run_dict2items_role_playbook(<<-YAML)
       ---
       - name: Show vars directive
         debug:
@@ -3852,7 +3939,7 @@ describe "INJECT_FACTS_AS_VARS deprecation from a filter chain over a role defau
 
     stdout.must_include("ok: [localhost]")
     stderr.scan(/INJECT_FACTS_AS_VARS default to `True`/).size.must_equal(1)
-    stderr.must_include("defaults/main.yml:6:11")
+    stderr.must_include(depr_origin(defaults_file, "path: \"/etc/ssl/node/{{ ansible_hostname }}\"", "\""))
     stderr.must_include(%(path: "/etc/ssl/node/{{ ansible_hostname }}"))
   end
 
@@ -3860,7 +3947,7 @@ describe "INJECT_FACTS_AS_VARS deprecation from a filter chain over a role defau
     # Issue #2988: jaredledvina.sensu_go_ansible's defaults dict nests its
     # fact-reading repo lines under repos.apt.deb, and the set_fact combine
     # that consumes the whole dict makes real finalize every nested leaf.
-    stdout, stderr = run_dict2items_role_playbook(<<-YAML)
+    stdout, stderr, defaults_file = run_dict2items_role_playbook(<<-YAML)
       ---
       - name: Merge the directive
         set_fact:
@@ -3869,12 +3956,12 @@ describe "INJECT_FACTS_AS_VARS deprecation from a filter chain over a role defau
 
     stdout.must_include("ok: [localhost]")
     stderr.scan(/INJECT_FACTS_AS_VARS default to `True`/).size.must_equal(1)
-    stderr.must_include("defaults/main.yml:6:11")
+    stderr.must_include(depr_origin(defaults_file, "path: \"/etc/ssl/node/{{ ansible_hostname }}\"", "\""))
     stderr.must_include(%(path: "/etc/ssl/node/{{ ansible_hostname }}"))
   end
 
   it "stays silent for a chain whose result drops the container's members" do
-    _stdout, stderr = run_dict2items_role_playbook(<<-YAML)
+    _stdout, stderr, _defaults_file = run_dict2items_role_playbook(<<-YAML)
       ---
       - name: Serialize the directive
         debug:
@@ -3892,8 +3979,8 @@ end
 # items printed theirs. The one block the loop SOURCE render made stays
 # pinned at the earliest fact-naming leaf, whichever shape that leaf has.
 describe "INJECT_FACTS_AS_VARS for a dict2items loop whose items carry a fact value" do
-  private def run_tagged_item_role_transcript : String
-    dir = PluginSpecHelper.tmp_path("inject-facts-dict2items-item-#{Random::Secure.hex(4)}")
+  private def run_tagged_item_role_transcript : {String, String, String}
+    dir = PluginSpecHelper.tmp_path("inject-facts-dict2items-item")
     role = File.join(dir, "roles", "taggeditem")
     FileUtils.mkdir_p(File.join(role, "tasks"))
     FileUtils.mkdir_p(File.join(role, "defaults"))
@@ -3926,17 +4013,18 @@ describe "INJECT_FACTS_AS_VARS for a dict2items loop whose items carry a fact va
     File.open(transcript, "w") do |io|
       Process.run(BINARY, ["-i", "localhost,", playbook], output: io, error: io, chdir: dir)
     end
-    File.read(transcript)
+    {File.read(transcript), File.join(role, "defaults", "main.yml"), File.join(role, "tasks", "main.yml")}
   end
 
   it "prints the source's block first and the reading item's own at its line" do
-    transcript = run_tagged_item_role_transcript
+    transcript, defaults_file, tasks_file = run_tagged_item_role_transcript
     transcript.scan(/INJECT_FACTS_AS_VARS default to `True`/).size.must_equal(3)
-    transcript.must_include("defaults/main.yml:7:11")
+    source_origin = depr_origin(defaults_file, "host:", "\"")
+    transcript.must_include(source_origin)
     transcript.must_include("While processing 'item'")
-    transcript.must_include("tasks/main.yml:4:")
+    transcript.must_include("tasks/main.yml:#{File.read_lines(tasks_file).index! { |text| text.includes?("var: item") } + 1}:")
 
-    source_leaf = transcript.index!("defaults/main.yml:7:11")
+    source_leaf = transcript.index!(source_origin)
     plain_item = transcript.index!("'key': 'plain'")
     while_processing = transcript.index!("While processing 'item'")
     tagged_item = transcript.index!("'key': 'tagged'")
@@ -3954,8 +4042,8 @@ end
 # already went through TaskExecutor#emit_loop_item_label_fact_deprecation,
 # which now decides the "does this item carry a tag at all" verdict itself.
 describe "INJECT_FACTS_AS_VARS deprecation from a skipped block's loop item label" do
-  private def run_skipped_block_loop_transcript(item_value : String) : String
-    dir = PluginSpecHelper.tmp_path("inject-facts-skipped-block-label-#{Random::Secure.hex(4)}")
+  private def run_skipped_block_loop_transcript(item_value : String) : {String, String}
+    dir = PluginSpecHelper.tmp_path("inject-facts-skipped-block-label")
     role = File.join(dir, "roles", "sec")
     FileUtils.mkdir_p(File.join(role, "tasks"))
     FileUtils.mkdir_p(File.join(role, "defaults"))
@@ -3992,13 +4080,13 @@ describe "INJECT_FACTS_AS_VARS deprecation from a skipped block's loop item labe
     File.open(transcript, "w") do |io|
       Process.run(BINARY, ["-i", "localhost,", playbook], output: io, error: io, chdir: dir)
     end
-    File.read(transcript)
+    {File.read(transcript), File.join(role, "defaults", "main.yml")}
   end
 
   it "prints the item-label block between the skipped item lines" do
-    transcript = run_skipped_block_loop_transcript("{{ ansible_hostname }}")
+    transcript, defaults_file = run_skipped_block_loop_transcript("{{ ansible_hostname }}")
     transcript.scan(/INJECT_FACTS_AS_VARS default to `True`/).size.must_equal(2)
-    transcript.must_include("defaults/main.yml:6:")
+    transcript.must_include("defaults/main.yml:#{File.read_lines(defaults_file).index! { |text| text.includes?("value: \"{{ ansible_hostname }}\"") } + 1}:")
     transcript.must_include("While processing 'item'")
 
     plain_item = transcript.index!("(item={'name': 'Header set X-Content-Type-Options:'").not_nil!
@@ -4009,7 +4097,7 @@ describe "INJECT_FACTS_AS_VARS deprecation from a skipped block's loop item labe
   end
 
   it "stays silent when no item carries a fact-reading member" do
-    transcript = run_skipped_block_loop_transcript("Prod")
+    transcript, _defaults_file = run_skipped_block_loop_transcript("Prod")
     transcript.scan(/INJECT_FACTS_AS_VARS default to `True`/).empty?.must_equal(true)
   end
 end
@@ -4023,8 +4111,8 @@ end
 # bareos_repository_list, whose second skipped loop replayed the reads the
 # first one cached). Live-verified against 2.21.6.
 describe "INJECT_FACTS_AS_VARS deprecation from a skipped loop's item render" do
-  private def run_skipped_loop_item_render_transcript : String
-    dir = PluginSpecHelper.tmp_path("inject-facts-skipped-loop-render-#{Random::Secure.hex(4)}")
+  private def run_skipped_loop_item_render_transcript : {String, String, String}
+    dir = PluginSpecHelper.tmp_path("inject-facts-skipped-loop-render")
     role = File.join(dir, "roles", "probe")
     FileUtils.mkdir_p(File.join(role, "tasks"))
     FileUtils.mkdir_p(File.join(role, "vars"))
@@ -4069,19 +4157,21 @@ describe "INJECT_FACTS_AS_VARS deprecation from a skipped loop's item render" do
 
     stderr = IO::Memory.new
     Process.run(BINARY, ["-i", "localhost,", playbook], output: Process::Redirect::Close, error: stderr, chdir: dir)
-    stderr.to_s
+    {stderr.to_s, File.join(role, "vars", "main.yml"), File.join(role, "tasks", "main.yml")}
   end
 
   it "keeps one block per templating operation for each skipped loop" do
-    err = run_skipped_loop_item_render_transcript
+    err, vars_file, tasks_file = run_skipped_loop_item_render_transcript
     # probe_url's own declaration, then each task's own when: clause. Neither
     # skipped loop adds a block for the dict leaves its item render walked.
     err.scan(/^Origin: /m).size.must_equal(3)
-    err.must_include("vars/main.yml:5:12")
-    err.must_include("tasks/main.yml:7:7")
-    err.must_include("tasks/main.yml:11:7")
-    err.wont_include("vars/main.yml:3:")
-    err.wont_include("vars/main.yml:4:")
+    err.must_include(depr_origin(vars_file, "probe_url: \"{{ _probe_url", "\""))
+    err.must_include(depr_origin(tasks_file, "- ansible_pkg_mgr == \"no-such-pkg-mgr\"", "ansible_pkg_mgr"))
+    task_lines = File.read_lines(tasks_file)
+    second_when = task_lines.each_index.select { |idx| task_lines[idx].includes?("- ansible_pkg_mgr ==") }.to_a[1]
+    err.must_include("#{tasks_file}:#{second_when + 1}:#{task_lines[second_when].index!("ansible_pkg_mgr") + 1}")
+    err.wont_include("vars/main.yml:#{File.read_lines(vars_file).index! { |text| text.includes?("default:") } + 1}:")
+    err.wont_include("vars/main.yml:#{File.read_lines(vars_file).index! { |text| text.includes?("Other:") } + 1}:")
   end
 end
 
@@ -4101,7 +4191,7 @@ describe "INJECT_FACTS_AS_VARS deprecation from a set_fact's stored tagged value
   WRITE_BLOCKS = 1
 
   it "warns at each read that reaches the stored tagged member" do
-    err = run_playbook(<<-PLAYBOOK)
+    err, _playbook = run_playbook(<<-PLAYBOOK)
       - hosts: localhost
         connection: local
         gather_facts: true
@@ -4130,7 +4220,7 @@ describe "INJECT_FACTS_AS_VARS deprecation from a set_fact's stored tagged value
   end
 
   it "warns at a when: clause subscripting the tagged member only" do
-    err = run_playbook(<<-PLAYBOOK)
+    err, playbook = run_playbook(<<-PLAYBOOK)
       - hosts: localhost
         connection: local
         gather_facts: true
@@ -4160,7 +4250,7 @@ describe "INJECT_FACTS_AS_VARS deprecation from a set_fact's stored tagged value
 
     err.scan(/^Origin: /m).size.must_equal(WRITE_BLOCKS + 1)
     err.must_include("when: compiled[item] is not defined")
-    err.must_include("^ column 13")
+    err.must_include(depr_caret_at(playbook, "when: compiled[item] is not defined", "compiled"))
   end
 end
 
@@ -4176,7 +4266,7 @@ end
 # re-renders a variable's own stored value.
 describe "INJECT_FACTS_AS_VARS deprecation from a span after one that failed" do
   it "prints the block for the later span's fact read, Origin'd at the vars file" do
-    dir = PluginSpecHelper.tmp_path("inject-facts-aborted-#{Random::Secure.hex(4)}")
+    dir = PluginSpecHelper.tmp_path("inject-facts-aborted")
     FileUtils.mkdir_p(dir)
     File.write(File.join(dir, "vars_main.yml"), <<-VARS)
       nc_status: "{{ _nc_status.stdout |from_json }}"
@@ -4210,9 +4300,10 @@ describe "INJECT_FACTS_AS_VARS deprecation from a span after one that failed" do
     # The block is Origin'd at `nc_archive_name`'s own declaration, whose
     # value is the template that reads the fact - not at the task param that
     # merely used the variable.
-    err.must_include("vars_main.yml:2:18")
+    vars_file = File.join(dir, "vars_main.yml")
+    err.must_include(depr_origin(vars_file, "nc_archive_name: >-", ">-"))
     err.must_include("2 nc_archive_name: >-")
-    err.must_include("^ column 18")
+    err.must_include(depr_caret_at(vars_file, "nc_archive_name: >-", ">-"))
     err.must_include("Use `ansible_facts[\"fact_name\"]` (no `ansible_` prefix) instead.")
     # The failing span's own error is still the task's failure - the replayed
     # read must not swallow it.
@@ -4250,20 +4341,20 @@ describe "INJECT_FACTS_AS_VARS deprecation through a filtered loop source" do
   end
 
   it "keeps the declaration block and every item-member read for flatten(1)" do
-    err = run_playbook(filtered_loop_playbook("{{ users | flatten(1) }}"))
+    err, playbook = run_playbook(filtered_loop_playbook("{{ users | flatten(1) }}"))
     err.scan(/INJECT_FACTS_AS_VARS default to `True`/).size.must_equal(4)
-    err.must_include("play.yml:7:15")
-    err.must_include("play.yml:15:16")
-    err.must_include("play.yml:14:16")
-    err.must_include("play.yml:18:19")
+    err.must_include(depr_origin(playbook, "- user:", "\""))
+    err.must_include(depr_origin(playbook, "owner:", "\""))
+    err.must_include(depr_origin(playbook, "group:", "\""))
+    err.must_include(depr_origin(playbook, "loop_var: u", "u"))
   end
 
   it "keeps the declaration block and every item-member read for list" do
-    err = run_playbook(filtered_loop_playbook("{{ users | list }}"))
+    err, playbook = run_playbook(filtered_loop_playbook("{{ users | list }}"))
     err.scan(/INJECT_FACTS_AS_VARS default to `True`/).size.must_equal(4)
-    err.must_include("play.yml:7:15")
-    err.must_include("play.yml:15:16")
-    err.must_include("play.yml:14:16")
-    err.must_include("play.yml:18:19")
+    err.must_include(depr_origin(playbook, "- user:", "\""))
+    err.must_include(depr_origin(playbook, "owner:", "\""))
+    err.must_include(depr_origin(playbook, "group:", "\""))
+    err.must_include(depr_origin(playbook, "loop_var: u", "u"))
   end
 end
