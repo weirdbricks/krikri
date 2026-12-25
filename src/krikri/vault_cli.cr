@@ -2,6 +2,7 @@ require "./vault"
 require "./vault_editor"
 require "./vault_secrets"
 require "./version"
+require "./vault_encrypt_string"
 
 module Krikri
   # VaultCli - `krikri-playbook vault <subcommand> ...` and, run under the
@@ -61,8 +62,11 @@ module Krikri
       "encrypt_string" => [
         "usage: ansible-vault encrypt_string [-h] [--vault-id VAULT_IDS] [-J |",
         "                                    --vault-password-file VAULT_PASSWORD_FILES]",
-        "                                    [-v] [--encrypt-vault-id ENCRYPT_VAULT_ID]",
-        "                                    [--name NAME] [string_to_encrypt ...]",
+        "                                    [-v] [--output OUTPUT_FILE]",
+        "                                    [--encrypt-vault-id ENCRYPT_VAULT_ID] [-p]",
+        "                                    [--show-input] [-n ENCRYPT_STRING_NAMES]",
+        "                                    [--stdin-name ENCRYPT_STRING_STDIN_NAME]",
+        "                                    [string_to_encrypt ...]",
       ],
       "rekey" => [
         "usage: ansible-vault rekey [-h] [--vault-id VAULT_IDS] [-J |",
@@ -92,8 +96,13 @@ module Krikri
       "--encrypt-vault-id"        => {:encrypt_vault_id, true},
       "--new-vault-password-file" => {:new_password_file, true},
       "--new-vault-id"            => {:new_vault_id, true},
+      "-n"                        => {:name, true},
       "--name"                    => {:name, true},
       "--skip-tty-check"          => {:skip_tty_check, false},
+      "-p"                        => {:prompt, false},
+      "--prompt"                  => {:prompt, false},
+      "--show-input"              => {:show_input, false},
+      "--stdin-name"              => {:stdin_name, true},
     }
 
     # The option names argparse prints in its errors (joined as ansible's
@@ -108,8 +117,11 @@ module Krikri
       encrypt_vault_id:  "--encrypt-vault-id",
       new_password_file: "--new-vault-password-file",
       new_vault_id:      "--new-vault-id",
-      name:              "--name",
       skip_tty_check:    "--skip-tty-check",
+      name:              "-n/--name",
+      prompt:            "-p/--prompt",
+      show_input:        "--show-input",
+      stdin_name:        "--stdin-name",
     }
 
     COMMON_KINDS = [:help, :verbose, :ask, :vault_id, :password_file]
@@ -120,7 +132,7 @@ module Krikri
       "encrypt"        => COMMON_KINDS + [:output, :encrypt_vault_id],
       "decrypt"        => COMMON_KINDS + [:output],
       "view"           => COMMON_KINDS,
-      "encrypt_string" => COMMON_KINDS + [:encrypt_vault_id, :name],
+      "encrypt_string" => COMMON_KINDS + [:output, :encrypt_vault_id, :prompt, :show_input, :name, :stdin_name],
       "rekey"          => COMMON_KINDS + [:encrypt_vault_id, :new_password_file, :new_vault_id],
     }
 
@@ -140,8 +152,11 @@ module Krikri
       property output_file : String? = nil
       property new_vault_password_file : String? = nil
       property new_vault_id : String? = nil
-      property name : String? = nil
       property? skip_tty_check = false
+      property names = [] of String
+      property? prompt = false
+      property? show_input = false
+      property stdin_name : String? = nil
       property files = [] of String
     end
 
@@ -295,7 +310,9 @@ module Krikri
         arg = args[index]
         index += 1
 
-        if options_done || arg == "-" || !arg.starts_with?("-")
+        # A negative number is a value, not an option: argparse does that
+        # because no vault option looks like one, so "-5" is a string to encrypt.
+        if options_done || arg == "-" || !arg.starts_with?("-") || arg.matches?(/\A-(\d+|\d*\.\d+)\z/)
           opts.files << arg
           next
         end
@@ -306,7 +323,7 @@ module Krikri
         # -v has no value to store: every subcommand accepts it.
         next if arg.matches?(/\A-v+\z/)
 
-        name, equals, inline = arg.partition('=')
+        name, equals, inline = split_option(arg)
         spec = option_spec(name, equals, kinds)
         unless spec
           unknown << arg
@@ -329,6 +346,22 @@ module Krikri
       opts
     end
 
+    # Splits an option argument into {name, equals, value} the way
+    # argparse reads it. A short option that takes a value also takes it
+    # attached: -nNAME and -n=NAME both give NAME, so the value is returned
+    # with an "=" marker in the equals slot, as "--name=NAME" would be.
+    private def self.split_option(arg : String) : {String, String, String}
+      if arg.size > 2 && arg[0] == '-' && arg[1] != '-'
+        spec = OPTIONS[arg[0, 2]]?
+        if spec && spec[1]
+          value = arg[2..]
+          value = value[1..] if value.starts_with?('=')
+          return {arg[0, 2], "=", value}
+        end
+      end
+      arg.partition('=')
+    end
+
     # The {kind, takes a value} of an option the subcommand accepts, or nil.
     # "--flag=value" is an error for a flag, so it counts as unknown.
     private def self.option_spec(name : String, equals : String, kinds : Array(Symbol)) : {Symbol, Bool}?
@@ -345,7 +378,7 @@ module Krikri
                                   inline : String, args : Array(String), index : Int32) : {String, Int32}
       return {"", index} unless takes_value
       return {inline, index} unless equals.empty?
-      if index < args.size && (args[index] == "-" || !args[index].starts_with?("-"))
+      if index < args.size && (args[index] == "-" || !args[index].starts_with?("-") || args[index].matches?(/\A-(\d+|\d*\.\d+)\z/))
         return {args[index], index + 1}
       end
       argparse_error(sub, "argument #{KIND_NAMES[kind]}: expected one argument")
@@ -361,7 +394,7 @@ module Krikri
       end
     end
 
-    private def self.assign_option(opts : Options, kind : Symbol, text : String) : Nil
+    private def self.assign_option(opts : Options, kind : Symbol, text : String) : Nil # ameba:disable Metrics/CyclomaticComplexity
       case kind
       when :vault_id          then opts.vault_ids << text
       when :password_file     then opts.vault_password_files << text
@@ -370,8 +403,11 @@ module Krikri
       when :encrypt_vault_id  then opts.encrypt_vault_id = text
       when :new_password_file then opts.new_vault_password_file = text
       when :new_vault_id      then opts.new_vault_id = text
-      when :name              then opts.name = text
       when :skip_tty_check    then opts.skip_tty_check = true
+      when :name              then opts.names << text
+      when :prompt            then opts.prompt = true
+      when :show_input        then opts.show_input = true
+      when :stdin_name        then opts.stdin_name = text
       end
     end
 
@@ -432,7 +468,10 @@ module Krikri
     # EOF before a line (Python's getpass raises EOFError there), ""
     # means an empty line. What an empty secret means is the caller's
     # business - fatal for a vault password, "no password" for -k/-K.
-    def self.read_secret(prompt : String) : String?
+    # *io* is where the prompt and the echo's newline go on a terminal:
+    # getpass writes them to the terminal, not stdout, so a caller whose
+    # stdout is a redirected output file passes STDERR.
+    def self.read_secret(prompt : String, io : IO = STDOUT) : String?
       # getpass cannot control the terminal when stdin is a pipe or a
       # file - the CI shape (`echo "$PW" | ... --ask-vault-pass`): it
       # warns, then reads the echoed line from stdin, with the prompt on
@@ -451,8 +490,8 @@ module Krikri
         return line.try(&.chomp)
       end
 
-      print prompt
-      STDOUT.flush
+      io.print prompt
+      io.flush
 
       echo_disabled = begin
         Process.run("stty", ["-echo"], input: Process::Redirect::Inherit, output: Process::Redirect::Inherit, error: Process::Redirect::Inherit).success?
@@ -464,7 +503,7 @@ module Krikri
       # echo couldn't be disabled (no stty), the typed password would be
       # echoed into shell history/CI logs - refuse.
       unless echo_disabled
-        puts
+        io.puts
         STDERR.puts "ERROR! Can't disable terminal echo; refusing to read the vault password insecurely (use --vault-password-file on a non-TTY stdin)"
         exit 1
       end
@@ -477,7 +516,7 @@ module Krikri
         rescue
         end
       end
-      puts
+      io.puts
 
       password
     end
@@ -805,25 +844,7 @@ module Krikri
     private def self.encrypt_string_command(args : Array(String)) : Nil
       opts = parse_args("encrypt_string", args)
       post_process(opts)
-      name = opts.name
-      strings = opts.files
-
-      unless name
-        STDERR.puts "Usage: #{@@program} encrypt_string [--vault-password-file FILE] --name VAR_NAME 'plaintext'"
-        exit 1
-      end
-
-      if strings.empty?
-        STDERR.puts "Usage: #{@@program} encrypt_string [--vault-password-file FILE] --name VAR_NAME 'plaintext'"
-        exit 1
-      end
-
-      secrets = load_secrets(opts, create_new_password: true)
-      chosen = encrypt_secret(secrets, opts)
-      encrypted = Vault.encrypt(strings.join(" "), chosen.password, chosen.label)
-
-      puts "#{name}: !vault |"
-      encrypted.each_line { |line| puts "          #{line}" unless line.empty? }
+      encrypt_string_run(opts)
     end
 
     # rekey decrypts each file with the current secrets and writes it back
