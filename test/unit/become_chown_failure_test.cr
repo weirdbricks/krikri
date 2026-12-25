@@ -6,6 +6,10 @@ require "../../src/krikri/plugin_manager"
 # execute_plugin (the public dispatch that calls it) and the probe
 # script/refusal shapes through source assertions (the remote probe
 # needs a live ssh target, which unit specs cannot dial).
+private def plugin_manager_source : String
+  (["src/krikri/plugin_manager.cr"] + Dir["src/krikri/plugin_manager/*.cr"].sort).map { |f| File.read(f) }.join("\n")
+end
+
 private def chown_local_result(become_user : String, admin_users : Array(String)) : JSON::Any
   host = Krikri::Host.new("localhost", "root", 22)
   host.vars["ansible_connection"] = JSON::Any.new("local")
@@ -67,7 +71,7 @@ describe "Krikri::PluginManager.become_chown_failure_result (become_chown_failur
     # Issue #3487: chown_probe_script is private and its only caller needs
     # a live ssh target; pin the script shape in source (same style as
     # the CHOWN_FAILURE display assertion above).
-    source = File.read("src/krikri/plugin_manager.cr")
+    source = plugin_manager_source
     source.includes?("mktemp").must_equal(true)
     source.includes?(%q{chown #{q} \"$t\"}).must_equal(true)
     source.includes?("exit $rc").must_equal(true)
@@ -146,7 +150,7 @@ describe "Krikri::PluginManager.become_chown_failure_result (become_chown_failur
   it "counts chown's refusal for a missing user as the same refusal" do
     # become_chown_refused? is private (issue #3487); its contract
     # (exit 1 only, 255 is ssh's) is pinned in source.
-    source = File.read("src/krikri/plugin_manager.cr")
+    source = plugin_manager_source
     source.must_match(/def self\.become_chown_refused\?\(exit_code : Int32\) : Bool\s+exit_code == 1/)
   end
 end

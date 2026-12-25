@@ -56,7 +56,7 @@ scripts/jinja_corpus/divergence_report.md
 /testing/ipreuse/key
 /testing/ipreuse/key.pub
 testing/podman-diff/results/
-plugin_manager
+/plugin_manager
 
 # Ad-hoc probe/scratch files used while investigating upstream
 # ansible-lint behavior (parity probes for new lint rules). Local-only
