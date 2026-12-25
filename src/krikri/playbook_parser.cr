@@ -3723,13 +3723,19 @@ module Krikri
       File.file?(File.join(dir, "plugins", kind, "#{leaf}.py"))
     end
 
+    # `<dir>/collections/ansible_collections` - the adjacent-tree root
+    # every collection lookup builds on (issue #3285 dedup).
+    private def self.collections_tree_root(dir : String) : String
+      File.join(dir, "collections", "ansible_collections")
+    end
+
     # `<root>/collections/ansible_collections/<ns>/<coll>` for a two-part
     # collection name, nil when the root is unknown.
     private def self.collection_tree_dir(collection : String, collection_root : String?) : String?
       root = collection_root || return nil
       parts = collection.split('.')
       return nil if parts.size < 2
-      File.join(root, "collections", "ansible_collections", parts[0], parts[1])
+      File.join(collections_tree_root(root), parts[0], parts[1])
     end
 
     # The collection FQCN ansible-core's own ansible_builtin_runtime.yml
@@ -3954,13 +3960,7 @@ module Krikri
       # (live-verified vs 2.19.11: a mapping document renders
       # _AnsibleTaggedDict and shows the file's first source line).
       unless yaml.as_a?
-        type_name = case yaml.raw
-                    when String                     then "ansible.module_utils._internal._datatag._AnsibleTaggedStr"
-                    when Hash(YAML::Any, YAML::Any) then "ansible.module_utils._internal._datatag._AnsibleTaggedDict"
-                    when Int64                      then "ansible.module_utils._internal._datatag._AnsibleTaggedInt"
-                    when Bool                       then "bool"
-                    else                                 "NoneType"
-                    end
+        type_name = datatag_type_name(yaml.raw)
         message = "A playbook must be a list of plays, got a <class '#{type_name}'> instead: #{path}"
         render = String.build do |io|
           io << "[ERROR]: " << message << "\n"
@@ -4181,9 +4181,8 @@ module Krikri
         raise ImportPlaybookEntryError.new(message, render)
       end
       if raw.as_a? || raw.as_h?
-        type_name = raw.as_a? ? "_AnsibleTaggedList" : "_AnsibleTaggedDict"
         message = "The field 'import_playbook' is supposed to be a string type, however the " \
-                  "incoming data structure is a <class 'ansible.module_utils._internal._datatag.#{type_name}'>"
+                  "incoming data structure is a <class '#{datatag_type_name(raw.raw)}'>"
         raise ImportPlaybookEntryError.new(message,
           origin_error_render_at(message, source_file, source_map, value_pos))
       end
@@ -4320,7 +4319,7 @@ module Krikri
     # `ns.coll` for a file below `<entry playbook dir>/collections/
     # ansible_collections/<ns>/<coll>/`, nil anywhere else.
     private def self.collection_name_under_entry_tree(path : String, entry_dir : String) : String?
-      root = File.join(File.expand_path(entry_dir), "collections", "ansible_collections")
+      root = collections_tree_root(File.expand_path(entry_dir))
       expanded = File.expand_path(path)
       return nil unless expanded.starts_with?("#{root}#{File::SEPARATOR}")
       segments = expanded[(root.size + 1)..].split(File::SEPARATOR)
@@ -4374,7 +4373,7 @@ module Krikri
         resource = segments[-1]
         package = segments[0...-1]
       end
-      base = File.join(playbook_dir, "collections", "ansible_collections",
+      base = File.join(collections_tree_root(playbook_dir),
         package[0], package[1], "playbooks")
       base = File.join([base] + package[2..]) unless package.size == 2
       direct = File.join(base, resource)
@@ -5048,8 +5047,34 @@ module Krikri
       play
     end
 
-    private def self.apply_play_ignore_errors(tasks : Array(Task), value : Bool, expr : String?) : Nil
+    # The block/rescue/always child lists every play-level apply walker
+    # recurses through (issue #3285: four near-identical walkers).
+    private def self.each_task_child_list(task : Task, &)
+      [task.block_tasks, task.rescue_tasks, task.always_tasks].each do |children|
+        children.try { |list| yield list }
+      end
+    end
+
+    # Proc-typed (not yield) so the recursion is an ordinary call -
+    # a yielding block would inline-expand forever.
+    private def self.each_task_descendant_list(tasks : Array(Task), &visit : Proc(Task, Nil))
       tasks.each do |task|
+        visit.call(task)
+        each_task_child_list(task) { |list| each_task_descendant_list(list, &visit) }
+      end
+    end
+
+    # Records *origin* under *keyword* in task.inherited_become_origins
+    # (the dup-on-write every play-level walker repeated).
+    private def self.inherit_keyword_origin(task : Task, keyword : String, origin : {String, Int32, Int32}?) : Nil
+      return unless origin
+      origins = (task.inherited_become_origins || Hash(String, {String, Int32, Int32}).new).dup
+      origins[keyword] = origin
+      task.inherited_become_origins = origins
+    end
+
+    private def self.apply_play_ignore_errors(tasks : Array(Task), value : Bool, expr : String?) : Nil
+      each_task_descendant_list(tasks) do |task|
         if task.ignore_errors_explicit?
           unless task.inherited_ignore_errors_set?
             task.inherited_ignore_errors = value
@@ -5060,9 +5085,6 @@ module Krikri
         end
         task.ignore_errors = value
         task.ignore_errors_expr = expr
-        [task.block_tasks, task.rescue_tasks, task.always_tasks].each do |children|
-          children.try { |list| apply_play_ignore_errors(list, value, expr) }
-        end
       end
     end
 
@@ -5074,19 +5096,11 @@ module Krikri
     # scanning the task's own file, and a role task's own file holds no
     # such line to find.
     private def self.apply_play_run_once(tasks : Array(Task), value : Bool, invalid : String?, origin : {String, Int32, Int32}?) : Nil
-      tasks.each do |task|
-        unless task.run_once_explicit?
-          task.run_once = value
-          task.run_once_invalid = invalid
-          if origin
-            origins = (task.inherited_become_origins || Hash(String, {String, Int32, Int32}).new).dup
-            origins["run_once"] = origin
-            task.inherited_become_origins = origins
-          end
-        end
-        [task.block_tasks, task.rescue_tasks, task.always_tasks].each do |children|
-          children.try { |list| apply_play_run_once(list, value, invalid, origin) }
-        end
+      each_task_descendant_list(tasks) do |task|
+        next if task.run_once_explicit?
+        task.run_once = value
+        task.run_once_invalid = invalid
+        inherit_keyword_origin(task, "run_once", origin)
       end
     end
 
@@ -5097,45 +5111,23 @@ module Krikri
     # token, and a role task's own file holds no such line to find.
     private def self.apply_play_any_errors_fatal(tasks : Array(Task), invalid : String?, origin : {String, Int32, Int32}?) : Nil
       return unless invalid
-      tasks.each do |task|
-        unless task.any_errors_fatal_explicit?
-          task.any_errors_fatal_invalid = invalid
-          if origin
-            origins = (task.inherited_become_origins || Hash(String, {String, Int32, Int32}).new).dup
-            origins["any_errors_fatal"] = origin
-            task.inherited_become_origins = origins
-          end
-        end
-        [task.block_tasks, task.rescue_tasks, task.always_tasks].each do |children|
-          children.try { |list| apply_play_any_errors_fatal(list, invalid, origin) }
-        end
+      each_task_descendant_list(tasks) do |task|
+        next if task.any_errors_fatal_explicit?
+        task.any_errors_fatal_invalid = invalid
+        inherit_keyword_origin(task, "any_errors_fatal", origin)
       end
     end
 
     private def self.apply_play_strategy_expr(tasks : Array(Task), keyword : String, expr : String, origin : {String, Int32, Int32}?) : Nil
-      tasks.each do |task|
+      each_task_descendant_list(tasks) do |task|
         if keyword == "run_once"
-          unless task.run_once_explicit?
-            task.run_once_expr = expr
-            if origin
-              origins = (task.inherited_become_origins || Hash(String, {String, Int32, Int32}).new).dup
-              origins["run_once"] = origin
-              task.inherited_become_origins = origins
-            end
-          end
+          next if task.run_once_explicit?
+          task.run_once_expr = expr
         else
-          unless task.any_errors_fatal_explicit?
-            task.any_errors_fatal_expr = expr
-            if origin
-              origins = (task.inherited_become_origins || Hash(String, {String, Int32, Int32}).new).dup
-              origins["any_errors_fatal"] = origin
-              task.inherited_become_origins = origins
-            end
-          end
+          next if task.any_errors_fatal_explicit?
+          task.any_errors_fatal_expr = expr
         end
-        [task.block_tasks, task.rescue_tasks, task.always_tasks].each do |children|
-          children.try { |list| apply_play_strategy_expr(list, keyword, expr, origin) }
-        end
+        inherit_keyword_origin(task, keyword, origin)
       end
     end
 
@@ -6949,7 +6941,7 @@ module Krikri
           if !action_directive_present && module_name.nil? && legacy_conflict_key.nil? &&
              (class_name = unexpected_meta_param_type(value))
             raise MetaActionTypeError.new(origin_error_render(
-              "unexpected parameter type in action: <class '#{class_name}'>",
+              unexpected_parameter_message(class_name),
               source_file, source_map, task_source_prefix(source_prefix, index)))
           end
           legacy_key_first = module_name.nil?
@@ -6993,7 +6985,7 @@ module Krikri
           # BEFORE any later key's conflict can fire.
           if class_name = unexpected_meta_param_type(value)
             raise MetaActionTypeError.new(origin_error_render(
-              "unexpected parameter type in action: <class '#{class_name}'>",
+              unexpected_parameter_message(class_name),
               source_file, source_map, task_source_prefix(source_prefix, index)))
           end
         end
@@ -8098,9 +8090,7 @@ module Krikri
       list.each do |entry|
         next unless hash = entry.as_h?
         next unless hash["files"]?
-        paths = hash["paths"]?
-        return nil unless paths
-        return paths.as_a?.try(&.map(&.as_s)) || [paths.as_s]
+        return first_found_term_paths(hash)
       end
       nil
     end
@@ -8204,6 +8194,33 @@ module Krikri
     @@action_mapping_deprecations = Set(String).new
     ACTION_DEPRECATION_MUTEX = Mutex.new
 
+# The hand-rolled Origin excerpt both mapping-action deprecation
+    # warnings printed (issue #3285): "Origin: <abs>:<line>:<col>", a
+    # blank line, up to two preceding lines plus the target line
+    # (120-col truncation), the caret line, and a trailing blank line.
+    # Returns "" when the position cannot be shown, matching the old
+    # inline guards exactly.
+    private def self.deprecation_origin_excerpt(source_file : String?, lines : Array(String)?, pos : YamlSourceMap::Pos?) : String
+      return "" unless source_file && pos && (ls = lines)
+      line = pos[0]
+      return "" unless line > 0
+      col = pos[1]
+      String.build do |io|
+        io << "Origin: " << File.expand_path(source_file) << ":" << line << ":" << col << "\n"
+        io << "\n"
+        label_width = line.to_s.size
+        max_src_line_len = 120 - label_width - 1
+        start_idx = Math.max(0, (line - 1) - 2)
+        (start_idx..(line - 1)).each do |idx|
+          src = ls[idx].chomp.gsub('\t', ' ')
+          src = src.size > max_src_line_len ? src[0...max_src_line_len - 3] + "..." : src
+          io << (idx + 1).to_s.rjust(label_width) << (src.empty? ? "" : " ") << src << "\n"
+        end
+        io << " " * label_width << " " << " " * (col - 1) << "^ column " << col << "\n"
+        io << "\n"
+      end
+    end
+
     private def self.warn_action_mapping_deprecation(source_file : String?, source_map : YamlSourceMap?, prefix : String, directive_key : String) : Nil
       # DEPRECATION_WARNINGS off silences load-time deprecations too
       # (Display.deprecated drives every one of them).
@@ -8211,24 +8228,7 @@ module Krikri
       text = String.build do |io|
         io << "[DEPRECATION WARNING]: Using a mapping for `action` is deprecated. This feature will be removed from ansible-core version 2.23.\n"
         pos = source_map.try(&.at?("#{prefix}/#{directive_key}"))
-        if sf = source_file
-          if pos && (line = pos[0]) > 0 && File.file?(sf) && (lines = source_lines(sf))
-            col = pos[1]
-            io << "Origin: " << File.expand_path(sf) << ":" << line << ":" << col << "\n"
-            io << "\n"
-            label_width = line.to_s.size
-            max_src_line_len = 120 - label_width - 1
-            start_idx = Math.max(0, (line - 1) - 2)
-            (start_idx..(line - 1)).each do |idx|
-              src = lines[idx].chomp.gsub('\t', ' ')
-              src = src.size > max_src_line_len ? src[0...max_src_line_len - 3] + "..." : src
-              io << (idx + 1).to_s.rjust(label_width) << (src.empty? ? "" : " ") << src << "\n"
-            end
-            io << " " * label_width << " " << " " * (col - 1) << "^ column " << col << "\n"
-            # ansible separates the excerpt from the hint with a blank line
-            io << "\n"
-          end
-        end
+        io << deprecation_origin_excerpt(source_file, source_file.try { |path| File.file?(path) ? source_lines(path) : nil }, pos)
         io << "Use a string value for `action`.\n"
         io << "\n"
       end
@@ -8304,24 +8304,7 @@ module Krikri
       text = String.build do |io|
         io << "[DEPRECATION WARNING]: Merging legacy k=v args (" << kv_args << ") into task args. This feature will be removed from ansible-core version 2.23.\n"
         pos = source_map.try(&.at?(prefix))
-        if sf = source_file
-          if pos && (line = pos[0]) > 0 && File.file?(sf) && (lines = source_lines(sf))
-            col = pos[1]
-            io << "Origin: " << File.expand_path(sf) << ":" << line << ":" << col << "\n"
-            io << "\n"
-            label_width = line.to_s.size
-            max_src_line_len = 120 - label_width - 1
-            start_idx = Math.max(0, (line - 1) - 2)
-            (start_idx..(line - 1)).each do |idx|
-              src = lines[idx].chomp.gsub('\t', ' ')
-              src = src.size > max_src_line_len ? src[0...max_src_line_len - 3] + "..." : src
-              io << (idx + 1).to_s.rjust(label_width) << (src.empty? ? "" : " ") << src << "\n"
-            end
-            io << " " * label_width << " " << " " * (col - 1) << "^ column " << col << "\n"
-            # ansible separates the excerpt from the hint with a blank line
-            io << "\n"
-          end
-        end
+        io << deprecation_origin_excerpt(source_file, source_file.try { |path| File.file?(path) ? source_lines(path) : nil }, pos)
         io << "Include all task args in the task `args` mapping.\n"
         io << "\n"
       end
@@ -8929,33 +8912,12 @@ module Krikri
     # is actually printed, and when the caret's own label would overrun
     # the 120-column budget the text leads and the caret trails the end.
     private def self.reserved_origin_block(path : String, lines : Array(String), line_num : Int, column : Int) : String
-      String.build do |io|
-        io << "Origin: " << File.expand_path(path) << ":" << line_num + 1 << ":" << column << "\n"
-        io << "\n"
-        label_width = (line_num + 1).to_s.size
-        max_src_line_len = 120 - label_width - 1
-        usable_line_len = max_src_line_len
-        start_idx = Math.max(0, (line_num + 1 - 1) - 2)
-        ((start_idx + 1)..(line_num + 1)).each do |print_idx|
-          src = lines[print_idx - 1].chomp('\n').chomp('\r').gsub('\t', ' ')
-          if src.size > max_src_line_len
-            src = src[0...max_src_line_len - 3] + "..."
-            usable_line_len = max_src_line_len - 3
-          end
-          gutter = print_idx.to_s.rjust(label_width)
-          io << gutter << (src.empty? ? "" : " ") << src << "\n"
-          if print_idx == line_num + 1 && column >= 1 && usable_line_len >= column
-            column_marker = "column #{column}"
-            target_col_idx = column - 1
-            if target_col_idx + 2 + column_marker.size > max_src_line_len
-              column_marker = "#{" " * (target_col_idx - column_marker.size - 1)}#{column_marker} ^"
-            else
-              column_marker = "#{" " * target_col_idx}^ #{column_marker}"
-            end
-            io << " " * label_width << " " << column_marker << "\n"
-          end
-        end
-      end
+      # ErrorBlock.origin_context re-reads the file; the callers already
+      # hold its lines, but for every regular file the rendered block is
+      # identical (same 120-col truncation and caret logic, verified
+      # against error_block.cr's annotated_source_lines) apart from the
+      # trailing newline this form always carried.
+      "#{ErrorBlock.origin_context(File.expand_path(path), line_num + 1, column)}\n"
     end
 
     # ansible-core 2.19's loader refuses at LOAD time (rc=4, on STDERR,
@@ -9014,8 +8976,7 @@ module Krikri
         name = key.as_s?
         next unless name && name.starts_with?("with_")
         next if registered_loop_lookup?(name)
-        message = "'#{name}' is not a valid attribute for a #{kind}\n" \
-                  "This error can be suppressed as a warning using the \"invalid_task_attribute_failed\" configuration"
+        message = invalid_attribute_message(name, kind)
         render = include_attribute_render(name, kind, source_file, source_map, task_source_prefix(source_prefix, source_index)) ||
                  origin_error_render_at(message, nil, nil, nil)
         raise InvalidTaskAttributeError.new(message, render)
@@ -9046,9 +9007,7 @@ module Krikri
         return
       end
       return unless task_hash.has_key?("listen")
-      message = "'listen' is not a valid attribute for a #{kind}\n" \
-                "This error can be suppressed as a warning using the " \
-                "\"invalid_task_attribute_failed\" configuration"
+      message = invalid_attribute_message("listen", kind)
       render = include_attribute_render("listen", kind, source_file, source_map, task_source_prefix(source_prefix, source_index)) ||
                origin_error_render_at(message, nil, nil, nil)
       raise InvalidTaskAttributeError.new(message, render)
@@ -9297,9 +9256,9 @@ module Krikri
       # parser raises too (`validate_argument_spec: [a]`).
       if !value.as_h? && !value.as_s? && !value.raw.nil?
         type_name = unexpected_meta_param_type(value) ||
-                    "ansible.module_utils._internal._datatag._AnsibleTaggedDict"
+                    "#{DATATAG_PREFIX}_AnsibleTaggedDict"
         raise MetaActionTypeError.new(origin_error_render(
-          "unexpected parameter type in action: <class '#{type_name}'>",
+          unexpected_parameter_message(type_name),
           source_file, source_map, task_source_prefix(source_prefix, source_index)))
       end
 
@@ -9490,9 +9449,9 @@ module Krikri
         # include_tasks:/include_role: already raise.
         if !value.as_s? && !value.raw.nil?
           type_name = unexpected_meta_param_type(value) ||
-                      "ansible.module_utils._internal._datatag._AnsibleTaggedDict"
+                      "#{DATATAG_PREFIX}_AnsibleTaggedDict"
           raise_include_directive_error(
-            "unexpected parameter type in action: <class '#{type_name}'>",
+            unexpected_parameter_message(type_name),
             true, source_file, source_map, source_prefix, source_index)
         end
         task.include_vars_file = value.as_s?
@@ -9698,7 +9657,7 @@ module Krikri
       # never even builds a task for it.
       if class_name = unexpected_meta_param_type(meta_yaml)
         raise MetaActionTypeError.new(origin_error_render(
-          "unexpected parameter type in action: <class '#{class_name}'>",
+          unexpected_parameter_message(class_name),
           source_file, source_map, task_source_prefix(source_prefix, index)))
       end
 
@@ -9796,12 +9755,45 @@ module Krikri
     # non-mapping free-form meta value (nil for acceptable shapes).
     # Bools ride untagged ("<class 'bool'>"); the other scalars/containers
     # carry 2.19's datatag subclasses.
+    # Ansible's datatag package prefix - every _AnsibleTagged* class name
+    # below is spelled with it (issue #3285 dedup of 5 drifting tables).
+    DATATAG_PREFIX = "ansible.module_utils._internal._datatag."
+
+    # Base._validate_attributes' suppression hint, spelled identically
+    # at every invalid-attribute refusal (issue #3285).
+    INVALID_ATTRIBUTE_SUPPRESSION = "This error can be suppressed as a warning using the \"invalid_task_attribute_failed\" configuration"
+
+    private def self.invalid_attribute_message(key : String, kind : String) : String
+      "'#{key}' is not a valid attribute for a #{kind}\n#{INVALID_ATTRIBUTE_SUPPRESSION}"
+    end
+
+    # The one datatag class-name table (issue #3285): Ansible's Python
+    # type() spelling for a YAML value - tagged subclasses for str/int/
+    # float/list/dict/date, plain "bool"/"NoneType" for the untagged
+    # scalars. Callers that historically only accepted a subset guard
+    # with their own shape check before calling, so this total mapping
+    # is behavior-identical at every site.
+    private def self.datatag_type_name(raw : Nil | Bool | Int64 | Float64 | String | Time | Array(YAML::Any) | Hash(YAML::Any, YAML::Any) | Set(YAML::Any) | Slice(UInt8)) : String
+      case raw
+      when String  then "#{DATATAG_PREFIX}_AnsibleTaggedStr"
+      when Int64   then "#{DATATAG_PREFIX}_AnsibleTaggedInt"
+      when Float64 then "#{DATATAG_PREFIX}_AnsibleTaggedFloat"
+      when Bool    then "bool"
+      when Array(YAML::Any) then "#{DATATAG_PREFIX}_AnsibleTaggedList"
+      when Time    then "#{DATATAG_PREFIX}_AnsibleTaggedDate"
+      when nil     then "NoneType"
+      else              "#{DATATAG_PREFIX}_AnsibleTaggedDict"
+      end
+    end
+
+    private def self.unexpected_parameter_message(type_name : String) : String
+      "unexpected parameter type in action: <class '#{type_name}'>"
+    end
+
     private def self.unexpected_meta_param_type(meta_yaml : YAML::Any) : String?
       case meta_yaml.raw
-      when Int64            then "ansible.module_utils._internal._datatag._AnsibleTaggedInt"
-      when Float64          then "ansible.module_utils._internal._datatag._AnsibleTaggedFloat"
-      when Bool             then "bool"
-      when Array(YAML::Any) then "ansible.module_utils._internal._datatag._AnsibleTaggedList"
+      when Int64, Float64, Bool, Array(YAML::Any)
+        datatag_type_name(meta_yaml.raw)
       end
     end
 
@@ -9811,15 +9803,7 @@ module Krikri
     # and lists ride the tagged subclasses, bools are plain, and an
     # explicit YAML null is NoneType).
     private def self.include_arg_type_name(yaml : YAML::Any) : String
-      case yaml.raw
-      when nil              then "NoneType"
-      when String           then "ansible.module_utils._internal._datatag._AnsibleTaggedStr"
-      when Int64            then "ansible.module_utils._internal._datatag._AnsibleTaggedInt"
-      when Float64          then "ansible.module_utils._internal._datatag._AnsibleTaggedFloat"
-      when Bool             then "bool"
-      when Array(YAML::Any) then "ansible.module_utils._internal._datatag._AnsibleTaggedList"
-      else                       "ansible.module_utils._internal._datatag._AnsibleTaggedDict"
-      end
+      datatag_type_name(yaml.raw)
     end
 
     # The include directive's name exactly as written in the task
@@ -9875,13 +9859,7 @@ module Krikri
         raw.empty? ? {nil, nil} : {raw, nil}
       else
         return {nil, nil} unless include_arg_truthy?(yaml)
-        type_name = case raw
-                    when Int64            then "_AnsibleTaggedInt"
-                    when Float64          then "_AnsibleTaggedFloat"
-                    when Bool             then "bool"
-                    when Array(YAML::Any) then "_AnsibleTaggedList"
-                    else                       "_AnsibleTaggedDict"
-                    end
+        type_name = datatag_type_name(raw).split('.').last
         {nil, type_name}
       end
     end
@@ -10164,14 +10142,11 @@ module Krikri
     # Python's type() of the same document, as the DataLoader tags it -
     # bool is Python's own and carries no _AnsibleTagged subclass.
     private def self.tasks_document_python_class(yaml : YAML::Any) : String
-      case yaml.raw
-      when String  then "ansible.module_utils._internal._datatag._AnsibleTaggedStr"
-      when Bool    then "bool"
-      when Int64   then "ansible.module_utils._internal._datatag._AnsibleTaggedInt"
-      when Float64 then "ansible.module_utils._internal._datatag._AnsibleTaggedFloat"
-      when Time    then "ansible.module_utils._internal._datatag._AnsibleTaggedDate"
-      else              "ansible.module_utils._internal._datatag._AnsibleTaggedDict"
-      end
+      # nil reaches here only via a truthy non-list document, where the
+      # historical else arm named it Dict; keep that spelling for nil
+      # rather than NoneType.
+      return "#{DATATAG_PREFIX}_AnsibleTaggedDict" if yaml.raw.nil?
+      datatag_type_name(yaml.raw)
     end
 
     # A malformed imported task list, as ansible reaches it: the repr and
@@ -10254,7 +10229,7 @@ module Krikri
     private def self.malformed_imported_tasks_render(resolved_path : String?, yaml : YAML::Any, source_map : YamlSourceMap?, source_prefix : String = "") : String
       failure = first_malformed_imported_list(yaml)
       return "[ERROR]: A malformed block was encountered while loading block\n" unless failure
-      class_name = failure.tagged ? "ansible.module_utils._internal._datatag._AnsibleTaggedList" : "list"
+      class_name = failure.tagged ? "#{DATATAG_PREFIX}_AnsibleTaggedList" : "list"
       message = "A malformed block was encountered while loading #{failure.section}: " \
                 "The ds (#{failure.repr}) should be a dict but was a <class '#{class_name}'>"
       if origin_path = failure.origin_path
@@ -10292,12 +10267,10 @@ module Krikri
       end
       return nil unless file_yaml
       type_name = case file_yaml.raw
-                  when Int64   then "_AnsibleTaggedInt"
-                  when Float64 then "_AnsibleTaggedFloat"
-                  when Bool    then "bool"
-                  when Array   then "_AnsibleTaggedList"
-                  when Hash    then "_AnsibleTaggedDict"
-                  else              return nil
+                  when Int64, Float64, Bool, Array(YAML::Any), Hash(YAML::Any, YAML::Any)
+                    datatag_type_name(file_yaml.raw).split('.').last
+                  else
+                    return nil
                   end
       static_import_non_string_file_crash_render(type_name, section)
     end
@@ -10578,7 +10551,7 @@ module Krikri
       unless value.as_h? || value.as_s? || value.raw.nil?
         if type_name = unexpected_meta_param_type(value)
           raise_include_directive_error(
-            "unexpected parameter type in action: <class '#{type_name}'>",
+            unexpected_parameter_message(type_name),
             true, source_file, source_map, source_prefix, source_index)
         end
       end
@@ -10765,15 +10738,9 @@ module Krikri
       {"loop_var", "index_var", "label"}.each do |attr|
         value = loop_control[attr]?
         next unless value
-        python_class = if value.as_a?
-                         "_AnsibleTaggedList"
-                       elsif value.as_h?
-                         "_AnsibleTaggedDict"
-                       else
-                         next
-                       end
+        next unless value.as_a? || value.as_h?
         raise LoopControlError.new(origin_error_render_at(
-          "The field '#{attr}' is supposed to be a string type, however the incoming data structure is a <class 'ansible.module_utils._internal._datatag.#{python_class}'>",
+          "The field '#{attr}' is supposed to be a string type, however the incoming data structure is a <class '#{datatag_type_name(value.raw)}'>",
           source_file, source_map, source_map.try(&.at?("#{prefix}/#{attr}"))))
       end
 
@@ -10926,13 +10893,8 @@ module Krikri
     # issue #2922).
     private def self.validate_name_keyword(hash : Hash(YAML::Any, YAML::Any), source_file : String?, source_map : YamlSourceMap?, prefix : String) : Nil
       return unless name = hash["name"]?
-      python_class = case name.raw
-                     when Array then "_AnsibleTaggedList"
-                     when Hash  then "_AnsibleTaggedDict"
-                     else
-                       return
-                     end
-      message = "The field 'name' is supposed to be a string type, however the incoming data structure is a <class 'ansible.module_utils._internal._datatag.#{python_class}'>"
+      return unless name.raw.is_a?(Array) || name.raw.is_a?(Hash)
+      message = "The field 'name' is supposed to be a string type, however the incoming data structure is a <class '#{datatag_type_name(name.raw)}'>"
       raise KeywordValueTypeError.new(
         origin_error_render_at(message, source_file, source_map, source_map.try(&.at?("#{prefix}/name"))))
     end
@@ -10956,9 +10918,7 @@ module Krikri
     # no source position is known - the exception then renders bare.
     private def self.include_attribute_render(key : String, kind : String, source_file : String?, source_map : YamlSourceMap?, prefix : String) : String?
       return nil unless source_map
-      message = "'#{key}' is not a valid attribute for a #{kind}\n" \
-                "This error can be suppressed as a warning using the " \
-                "\"invalid_task_attribute_failed\" configuration"
+      message = invalid_attribute_message(key, kind)
       pos = source_map.at?("#{prefix}/#{key}")
       return nil unless pos
       pos = key_origin_pos(source_file, pos, key)
@@ -10978,18 +10938,7 @@ module Krikri
     end
 
     private def self.origin_error_render(message : String, path : String?, source_map : YamlSourceMap?, prefix : String) : String
-      String.build do |io|
-        io << "[ERROR]: " << message << "\n"
-        if path && source_map && (pos = source_map.at?(prefix)) && File.file?(path)
-          if json_source_without_positions?(path)
-            io << "Origin: " << File.expand_path(path) << "\n"
-          else
-            line, col = pos
-            io << ErrorBlock.origin_context(File.expand_path(path), line, col) << "\n"
-          end
-        end
-        io << "\n"
-      end
+      origin_error_render_at(message, path, source_map, source_map.try(&.at?(prefix)))
     end
 
     # naturally through parse_tasks -> parse_task -> parse_block_task).
@@ -11005,9 +10954,7 @@ module Krikri
       tasks.each do |child|
         child.block_name_chain = [name] + (child.block_name_chain || [] of String)
         child.block_name_chain_origins = [origin] + (child.block_name_chain_origins || [] of String?)
-        prepend_block_name_to_descendants(child.block_tasks || [] of Task, name, origin)
-        prepend_block_name_to_descendants(child.rescue_tasks || [] of Task, name, origin)
-        prepend_block_name_to_descendants(child.always_tasks || [] of Task, name, origin)
+        each_task_child_list(child) { |list| prepend_block_name_to_descendants(list, name, origin) }
       end
     end
 
@@ -11031,9 +10978,7 @@ module Krikri
         # own children inherit - an inner block that set its own
         # delegate_to: must override the outer one for its subtree.
         effective = child.delegate_to || delegate_to
-        propagate_delegate_to_descendants(child.block_tasks || [] of Task, effective)
-        propagate_delegate_to_descendants(child.rescue_tasks || [] of Task, effective)
-        propagate_delegate_to_descendants(child.always_tasks || [] of Task, effective)
+        each_task_child_list(child) { |list| propagate_delegate_to_descendants(list, effective) }
       end
     end
 
@@ -11080,13 +11025,8 @@ module Krikri
     # ever reaches run time (live-verified vs 2.21.6).
     private def self.validate_play_validate_argspec_type(yaml : YAML::Any, source_file : String?, source_map : YamlSourceMap?, index : Int32) : Nil
       value = yaml["validate_argspec"]? || return
-      class_name = if value.raw.is_a?(Array(YAML::Any))
-                     "ansible.module_utils._internal._datatag._AnsibleTaggedList"
-                   elsif value.raw.is_a?(Hash(YAML::Any, YAML::Any))
-                     "ansible.module_utils._internal._datatag._AnsibleTaggedDict"
-                   else
-                     return
-                   end
+      return unless value.raw.is_a?(Array(YAML::Any)) || value.raw.is_a?(Hash(YAML::Any, YAML::Any))
+      class_name = datatag_type_name(value.raw)
       message = "The field 'validate_argspec' is supposed to be a string type, however the incoming data structure is a <class '#{class_name}'>"
       render = origin_error_render_at(message, source_file, source_map, source_map.try(&.at?("#{index}/validate_argspec")))
       raise InvalidPlayAttributeError.new(message, render)
@@ -11935,7 +11875,7 @@ module Krikri
         # walk has the same rule). The directive's own value is left to the
         # include argument validation.
         if !include_directive && (class_name = unexpected_meta_param_type(value))
-          message = "unexpected parameter type in action: <class '#{class_name}'>"
+          message = unexpected_parameter_message(class_name)
           raise MetaActionTypeError.new(origin_error_render(message, source_file, source_map,
             task_source_prefix(source_prefix, index)))
         end
@@ -11993,14 +11933,8 @@ module Krikri
     private def self.validate_loop_with_type(task_hash : Hash(YAML::Any, YAML::Any), kind : String, source_file : String?, source_map : YamlSourceMap?, task_pos_prefix : String) : Nil
       value = task_hash["loop_with"]?
       return unless value
-      python_class = if value.as_a?
-                       "_AnsibleTaggedList"
-                     elsif value.as_h?
-                       "_AnsibleTaggedDict"
-                     else
-                       return
-                     end
-      message = "The field 'loop_with' is supposed to be a string type, however the incoming data structure is a <class 'ansible.module_utils._internal._datatag.#{python_class}'>"
+      return unless value.as_a? || value.as_h?
+      message = "The field 'loop_with' is supposed to be a string type, however the incoming data structure is a <class '#{datatag_type_name(value.raw)}'>"
       render = nil
       if source_map && (pos = source_map.at?("#{task_pos_prefix}/loop_with"))
         render = origin_error_render_at(message, source_file, source_map, pos)
@@ -12214,9 +12148,9 @@ module Krikri
         end
         args
       else
-        type_name = unexpected_meta_param_type(value) || "ansible.module_utils._internal._datatag._AnsibleTaggedDict"
+        type_name = unexpected_meta_param_type(value) || "#{DATATAG_PREFIX}_AnsibleTaggedDict"
         raise_include_directive_error(
-          "unexpected parameter type in action: <class '#{type_name}'>",
+          unexpected_parameter_message(type_name),
           true, source_file, source_map, source_prefix, source_index)
       end
     end
