@@ -3792,18 +3792,43 @@ module Krikri
       {task, substituted_params, substituted_env, nil}
     end
 
-    private def prepare_batch_step(task : Task, host : Host, vars_context : Hash(String, JSON::Any), shared : VarSubstitutor? = nil, pre_become_flag_done : Bool = false, pre_become_flag_error : Exception? = nil, pre_become_user : String? = nil, pre_become_user_done : Bool = false, pre_become_user_error : Exception? = nil) : JSON::Any | BatchScript::Step
-      substitutor = shared || VarSubstitutor.new(vars: vars_context, host_name: host.name)
+    private record PreArgKeywordState,
+      become_user : String?,
+      become_flags : String?,
+      become_method : String?,
+      environment : Hash(String, String)?,
+      task : Task,
+      params : Hash(String, String)
 
-      # ansible post-validates PlayContext before the task's own keywords,
-      # so a connection keyword failing its strict template is what a
-      # when:-passing batched member reports first (issue #1419).
-      begin
-        check_task_connection_password(task, host, vars_context, substitutor)
-      rescue ex : ConnectionKeywordError
+    private def resolve_become_flags_and_method_or_failure(task : Task, host : Host, vars_context : Hash(String, JSON::Any), substitutor : VarSubstitutor) : {String?, String?} | JSON::Any
+      flags = begin
+        resolve_task_become_flags(task, host, vars_context, substitutor)
+      rescue ex : UndefinedVariableError
         return keyword_failure_json(ex, task)
       end
+      method = begin
+        resolve_task_become_method(task, host, vars_context, substitutor)
+      rescue ex : UndefinedVariableError
+        return keyword_failure_json(ex, task)
+      end
+      {flags, method}
+    end
 
+    private def validate_pre_arg_keywords(
+      task : Task,
+      host : Host,
+      vars_context : Hash(String, JSON::Any),
+      substitutor : VarSubstitutor,
+      pre_become_flag_done : Bool,
+      pre_become_flag_error : Exception?,
+      pre_become_user : String?,
+      pre_become_user_done : Bool,
+      pre_become_user_error : Exception?,
+      resolve_become_extras : Bool = true,
+      notify_cache : Bool = true,
+      fail_unresolvable_directive : Bool = false,
+      resolve_action_name : Bool = false,
+    ) : PreArgKeywordState | JSON::Any
       # become: before become_user: - PlayContext declares them in that
       # order, so an undefined become: wins the keyword error over an
       # undefined become_user:, and a task naming a fact in both prints its
@@ -3814,15 +3839,12 @@ module Krikri
       # (execute_batch_group's pre-render, issue #1427).
       substituted_become_user = resolve_become_user_or_failure(task, host, vars_context, substitutor, pre_become_flag_done, pre_become_flag_error, pre_become_user, pre_become_user_done, pre_become_user_error)
       return substituted_become_user if substituted_become_user.is_a?(JSON::Any)
-      substituted_become_flags = begin
-        resolve_task_become_flags(task, host, vars_context, substitutor)
-      rescue ex : UndefinedVariableError
-        return keyword_failure_json(ex, task)
-      end
-      substituted_become_method = begin
-        resolve_task_become_method(task, host, vars_context, substitutor)
-      rescue ex : UndefinedVariableError
-        return keyword_failure_json(ex, task)
+      substituted_become_flags : String? = nil
+      substituted_become_method : String? = nil
+      if resolve_become_extras
+        extras = resolve_become_flags_and_method_or_failure(task, host, vars_context, substitutor)
+        return extras if extras.is_a?(JSON::Any)
+        substituted_become_flags, substituted_become_method = extras
       end
 
       # Issue #735: ansible post-validates the diff:/check_mode: bool
@@ -3839,17 +3861,59 @@ module Krikri
         return no_log_keyword_failure_json(task, no_log_error)
       end
 
-      # Same notify post-validation render as execute_task_once: the
-      # batched member's own execution raises the deprecation whether or
-      # not it ends up notifying (see #render_notify_post_validate).
-      if notify_failure = notify_post_validate_failure(task, host, vars_context, substitutor)
+      # ansible 2.19.11 resolves an action:/local_action: directive's
+      # module BEFORE templating the task args: observed live with an
+      # undefined variable in the args, the failure is "Cannot resolve
+      # '...' to an action or module." (rc=2), not "Finalization of task
+      # args ... failed" - the undefined variable never surfaces. A
+      # reached task whose directive module is definitively unresolvable
+      # therefore fails HERE, before arg templating. As with the
+      # unavailable-module skip below, a role-private library/ source
+      # still runs (same python_module_source_for condition), and this
+      # failure never registers in reachable_unavailable_modules - it is
+      # the task's own rc=2, not the engine-limit exit-4 accounting (a
+      # when:-false task skips upstream in when_passes? with no
+      # registration either).
+      if fail_unresolvable_directive && task.unresolvable_directive_module? && python_module_source_for(task).nil?
+        return unresolvable_directive_module_failure(task)
+      end
+
+      # Real templates the task's notify list with the task, after the
+      # conditional and before the module runs (see
+      # #render_notify_post_validate), so its fact deprecation is raised
+      # even when the result ends up unchanged or failed.
+      if notify_failure = notify_post_validate_failure(task, host, vars_context, substitutor, cache: notify_cache)
         return notify_failure
       end
 
       emit_directive_module_deprecation(task)
 
-      task, substituted_params, substituted_env, arg_failure = finalize_task_args(task, host, vars_context, substitutor)
+      task, substituted_params, substituted_env, arg_failure = finalize_task_args(task, host, vars_context, substitutor, resolve_action: resolve_action_name)
       return arg_failure if arg_failure
+
+      PreArgKeywordState.new(substituted_become_user, substituted_become_flags, substituted_become_method, substituted_env, task, substituted_params)
+    end
+
+    private def prepare_batch_step(task : Task, host : Host, vars_context : Hash(String, JSON::Any), shared : VarSubstitutor? = nil, pre_become_flag_done : Bool = false, pre_become_flag_error : Exception? = nil, pre_become_user : String? = nil, pre_become_user_done : Bool = false, pre_become_user_error : Exception? = nil) : JSON::Any | BatchScript::Step
+      substitutor = shared || VarSubstitutor.new(vars: vars_context, host_name: host.name)
+
+      # ansible post-validates PlayContext before the task's own keywords,
+      # so a connection keyword failing its strict template is what a
+      # when:-passing batched member reports first (issue #1419).
+      begin
+        check_task_connection_password(task, host, vars_context, substitutor)
+      rescue ex : ConnectionKeywordError
+        return keyword_failure_json(ex, task)
+      end
+
+      state = validate_pre_arg_keywords(task, host, vars_context, substitutor,
+        pre_become_flag_done, pre_become_flag_error, pre_become_user, pre_become_user_done, pre_become_user_error)
+      return state if state.is_a?(JSON::Any)
+      substituted_become_user = state.become_user
+      substituted_become_flags = state.become_flags
+      substituted_become_method = state.become_method
+      substituted_env = state.environment
+      substituted_params = state.params
 
       warn_groupby_storage(task)
       warn_markup_storage(task)
@@ -4641,60 +4705,21 @@ module Krikri
         }.to_json), vars_context, host)
       end
 
-      # become: before become_user: (PlayContext's own field order), which
-      # also fixes the keyword-error precedence and the two blocks'
-      # emission order (live-verified vs 2.21.6).
       # Same keyword-first ordering as prepare_batch_step (see
       # resolve_become_user_or_failure). task.become_user itself is never
       # mutated here, since Task is shared/reused across hosts and loop
       # iterations.
-      substituted_become_user = resolve_become_user_or_failure(task, host, vars_context, substitutor, pre_become_flag_done, pre_become_flag_error, pre_become_user, pre_become_user_done, pre_become_user_error)
-      return substituted_become_user if substituted_become_user.is_a?(JSON::Any)
-
-      # Issue #735: same diff:/check_mode: keyword post-validation as
-      # prepare_batch_step.
-      if error = pre_environment_keyword_invalid_error(task, host, vars_context)
-        return keyword_failure_json(error, task)
-      end
-
-      # The no_log keyword is strictly templated alongside become_user
-      # before any task body runs (issue #317): an undefined reference in
-      # a templated no_log: fails the task here, where the lenient
-      # resolution used to keep it running (and masking) the whole way
-      # through.
-      if no_log_error = no_log_keyword_error(task, vars_context)
-        return no_log_keyword_failure_json(task, no_log_error)
-      end
-
-      # ansible 2.19.11 resolves an action:/local_action: directive's
-      # module BEFORE templating the task args: observed live with an
-      # undefined variable in the args, the failure is "Cannot resolve
-      # '...' to an action or module." (rc=2), not "Finalization of task
-      # args ... failed" - the undefined variable never surfaces. A
-      # reached task whose directive module is definitively unresolvable
-      # therefore fails HERE, before arg templating. As with the
-      # unavailable-module skip below, a role-private library/ source
-      # still runs (same python_module_source_for condition), and this
-      # failure never registers in reachable_unavailable_modules - it is
-      # the task's own rc=2, not the engine-limit exit-4 accounting (a
-      # when:-false task skips upstream in when_passes? with no
-      # registration either).
-      if task.unresolvable_directive_module? && python_module_source_for(task).nil?
-        return unresolvable_directive_module_failure(task)
-      end
-
-      # Real templates the task's notify list with the task, after the
-      # conditional and before the module runs (see
-      # #render_notify_post_validate), so its fact deprecation is raised
-      # even when the result ends up unchanged or failed.
-      if notify_failure = notify_post_validate_failure(task, host, vars_context, substitutor, cache: loop_item.nil? && loop_index.nil?)
-        return notify_failure
-      end
-
-      emit_directive_module_deprecation(task)
-
-      task, substituted_params, substituted_env, arg_failure = finalize_task_args(task, host, vars_context, substitutor, resolve_action: true)
-      return arg_failure if arg_failure
+      state = validate_pre_arg_keywords(task, host, vars_context, substitutor,
+        pre_become_flag_done, pre_become_flag_error, pre_become_user, pre_become_user_done, pre_become_user_error,
+        resolve_become_extras: false,
+        notify_cache: loop_item.nil? && loop_index.nil?,
+        fail_unresolvable_directive: true,
+        resolve_action_name: true)
+      return state if state.is_a?(JSON::Any)
+      substituted_become_user = state.become_user
+      substituted_env = state.environment
+      task = state.task
+      substituted_params = state.params
 
       # A reached task-level import_playbook (issue #762) fails here
       # instead of skipping below: ansible-core's module loader RESOLVES
@@ -5035,16 +5060,9 @@ module Krikri
           return apply_changed_failed_when(task, failed, vars_context, host)
         end
       end
-      substituted_become_flags = begin
-        resolve_task_become_flags(task, host, vars_context, substitutor)
-      rescue ex : UndefinedVariableError
-        return keyword_failure_json(ex, task)
-      end
-      substituted_become_method = begin
-        resolve_task_become_method(task, host, vars_context, substitutor)
-      rescue ex : UndefinedVariableError
-        return keyword_failure_json(ex, task)
-      end
+      extras = resolve_become_flags_and_method_or_failure(task, host, vars_context, substitutor)
+      return extras if extras.is_a?(JSON::Any)
+      substituted_become_flags, substituted_become_method = extras
 
       # raw: with no `_raw_params` never reaches any argument spec at all -
       # real's raw action crashes/skips before any module-side validation
