@@ -6029,7 +6029,7 @@ module Krikri
       # always-convert behavior.
       if key == "mode" && templated_mode_octal_rescue_applies?(module_name)
         stripped = value.strip
-        if stripped.starts_with?("{{") && stripped.ends_with?("}}") && stripped.scan("{{").size == 1
+        if VariableSubstitutor::Rerender.whole_span_exact?(stripped)
           # The structured (memoized) whole-span evaluation first: with
           # native typing, a vars entry like `m_int: "{{ 420 }}"` now
           # resolves to the INT 420 (ansible-core keeps the
