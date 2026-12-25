@@ -9,7 +9,7 @@ require "../../src/krikri/plugin_manager"
 private def chown_local_result(become_user : String, admin_users : Array(String)) : JSON::Any
   host = Krikri::Host.new("localhost", "root", 22)
   host.vars["ansible_connection"] = JSON::Any.new("local")
-  vars = {"ansible_admin_users" => JSON::Any.new(admin_users.map { |u| JSON::Any.new(u) })} of String => JSON::Any
+  vars = {"ansible_admin_users" => JSON::Any.new(admin_users.map { |user| JSON::Any.new(user) })} of String => JSON::Any
   Krikri::PluginManager.execute_plugin("ping", %({"params": {"data": "pong"}}), host, vars, true, become_user, nil, nil, nil, become_method: nil)
 end
 
@@ -129,7 +129,7 @@ describe "Krikri::PluginManager.become_chown_failure_result (become_chown_failur
     local = Krikri::PluginManager.local_username
     skip "no local username on this host" unless local
     skip "the suite is running as an admin user" if Krikri::AdminUsers::DEFAULT.includes?(local)
-    chown_local_result("nosuchuser_xyz_1972", Krikri::AdminUsers::DEFAULT)["msg"].as_s?.try { |m| m.includes?(Krikri::PluginManager::BECOME_CHOWN_FAILURE) }.wont_equal(true)
+    chown_local_result("nosuchuser_xyz_1972", Krikri::AdminUsers::DEFAULT)["msg"].as_s?.try { |msg| msg.includes?(Krikri::PluginManager::BECOME_CHOWN_FAILURE) }.wont_equal(true)
   end
 
   it "does not book a local become to a user that exists" do
@@ -138,7 +138,7 @@ describe "Krikri::PluginManager.become_chown_failure_result (become_chown_failur
     skip "the suite is running as root" if local == "root"
     # root always exists, so the existence gate - not become_needed? - is
     # what keeps this nil.
-    chown_local_result("root", [local])["msg"].as_s?.try { |m| m.includes?(Krikri::PluginManager::BECOME_CHOWN_FAILURE) }.wont_equal(true)
+    chown_local_result("root", [local])["msg"].as_s?.try { |msg| msg.includes?(Krikri::PluginManager::BECOME_CHOWN_FAILURE) }.wont_equal(true)
   end
 
   # chown refuses a missing user exactly like an ownership change it may

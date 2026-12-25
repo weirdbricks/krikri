@@ -2397,7 +2397,9 @@ module Krikri
           # its own consuming render regardless (issue #1573,
           # vbotka.freebsd_ports' skipped debug task: its `msg:` block
           # reads a role default that spells a top-level fact).
-          miss = VarSubstitutor.suppress_eager_scope_deprecations { strict_var_value_miss_message(raw, vars_context) }
+          miss = VarSubstitutor.suppress_eager_scope_deprecations do
+            Krikri::PythonFilterRunner.within_probe_render { strict_var_value_miss_message(raw, vars_context) }
+          end
           vars_context[key] = raw if miss
         end
       end
@@ -2518,7 +2520,9 @@ module Krikri
     # real, so the render walks on past it.
     private def task_var_render_stops_at?(value : JSON::Any, miss_signal : Int32, vars_context : Hash(String, JSON::Any)) : Bool
       return false if KrikriJinja.miss_count == miss_signal
-      !VarSubstitutor.suppress_eager_scope_deprecations { strict_var_value_miss_message(value, vars_context) }.nil?
+      !VarSubstitutor.suppress_eager_scope_deprecations do
+        Krikri::PythonFilterRunner.within_probe_render { strict_var_value_miss_message(value, vars_context) }
+      end.nil?
     end
 
     # A raw value that's EXACTLY one bare `{{ expr }}` span (nothing else
