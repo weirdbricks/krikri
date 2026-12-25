@@ -27,3 +27,7 @@ machine's own tar path.
 
 `expected.out` is `bin/krikri-capture-case`'s capture from ansible-core
 2.21.6.
+
+`umask.txt` pins 002: the archive's directory is 0775, so under a umask of
+022 the extracted copy differs in mode and real ansible reports `changed`
+for the later tasks too.

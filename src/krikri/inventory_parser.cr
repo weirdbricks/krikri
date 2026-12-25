@@ -586,14 +586,21 @@ module Krikri
 
     # Whether *ex* is a failure the inventory input itself can cause:
     # a bare `raise "…"` (bare Exception), an IO failure reading the
-    # file, a YAML/TOML/JSON parse error, a vault failure, or a bad-cast
+    # file, a YAML/TOML/JSON parse error, a vault failure, a constructed or
+    # python plugin refusal, a value out of range, or a bad-cast
     # on a wrong-shaped value. Anything else (a NilAssertionError, a
     # RuntimeError, …) is a programming error and must propagate instead
     # of being dressed up as a bad inventory (issue #3442).
     private def self.inventory_input_error?(ex : Exception) : Bool
-      ex.class == Exception || ex.is_a?(IO::Error) || ex.is_a?(YAML::ParseException) || ex.is_a?(YAML::Error) ||
-        ex.is_a?(Vault::Error) || ex.is_a?(TomlParser::Error) || ex.is_a?(JSON::ParseException) ||
-        ex.is_a?(TypeCastError) || ex.is_a?(KeyError) || ex.is_a?(IndexError)
+      case ex
+      when IO::Error, YAML::Error, Vault::Error, TomlParser::Error, JSON::ParseException,
+           TypeCastError, KeyError, IndexError, ArgumentError, OverflowError,
+           InventoryPlugins::ConstructedError, InventoryPlugins::ConstructedParseError,
+           PythonInventoryRunner::PluginError, PythonInventoryRunner::Unavailable
+        true
+      else
+        ex.class == Exception
+      end
     end
 
     # Parse and MERGE every inventory source, the way ansible-playbook
@@ -726,8 +733,10 @@ module Krikri
             known_groups: known_groups.empty? ? nil : known_groups, existing: partial_target)
           source_notice("Parsed #{source} inventory source with #{plugin} plugin")
           return {inventory, failures}
-        rescue ex : Exception
-          raise ex unless inventory_input_error?(ex) || ex.is_a?(InventorySourceError) || ex.is_a?(PartialInventoryError)
+        rescue ex
+          # Bare by design: real's parse_source loop catches every exception
+          # a plugin raises and reports it as that plugin's failure, whatever
+          # its class (inventory/manager.py).
           attempts << inventory_plugin_failure(plugin, source, ex)
           # Every file plugin leaves whatever it had already declared in
           # the run (see PartialInventoryError) - the ini plugin's own
