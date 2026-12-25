@@ -1461,6 +1461,34 @@ module Krikri
       config_json
     end
 
+    # Shared async poll loop for the local and remote paths (issue #3475):
+    # both slept poll.seconds per tick, printed a POLL line for every
+    # unfinished tick, printed the outcome and returned a wrapped result on
+    # finish, and synthesized a timeout past the async: deadline - with
+    # the wording, ordering and deadline break duplicated in both, so the
+    # two could drift. The paths differ only in how a tick's status is read
+    # (local file vs an ssh cat) and how a finished/timeout result is
+    # built, so those arrive as blocks: the reader yields the finished
+    # status (or nil while still running), the finisher turns it into the
+    # returned result, and the timeout builder synthesizes after deadline.
+    private def poll_async_job(host_name : String, jid : String, poll : Int32, async_seconds : Int32, no_log : Bool, reader : Proc(JSON::Any?), on_finished : Proc(JSON::Any, JSON::Any), build_timeout : Proc(JSON::Any)) : JSON::Any
+      deadline = Time.instant + async_seconds.seconds
+      loop do
+        sleep poll.seconds
+        if status = reader.call
+          print_async_outcome(host_name, jid, async_job_failed?(status), no_log)
+          return on_finished.call(status)
+        end
+        # ansible-playbook's async_status poll loop prints a POLL line for
+        # every tick that finds the job still running, so the ticks are
+        # visible while a long async task runs.
+        puts "ASYNC POLL on #{host_name}: jid=#{jid} started=True finished=False"
+        break if Time.instant >= deadline
+      end
+      print_async_outcome(host_name, jid, true, no_log)
+      build_timeout.call
+    end
+
     private def execute_async(task : Task, exec_host : Host, config_json : String, vars : Hash(String, JSON::Any), substitutor : VarSubstitutor? = nil, substituted_become_user : String? = nil, context_first : Bool = false) : JSON::Any
       config_json = async_config_with_marker(config_json)
       # Same decision execute_plugin makes (issue #677: the host NAME is
@@ -1527,54 +1555,47 @@ module Krikri
         }.to_json)
       end
 
-      deadline = Time.instant + (task.async_seconds || raise "BUG: async_seconds missing").seconds
-      loop do
-        sleep poll.seconds
-        if status = AsyncJobs.read_status(jid)
-          if AsyncJobs.finished?(status)
-            print_async_outcome(exec_host.name, jid, async_job_failed?(status), no_log)
-            wrapped = async_status_wrapped_result(jid, status)
-            AsyncJobs.cleanup(jid)
-            return wrapped
-          end
-        end
-        # ansible-playbook's async_status poll loop prints a POLL line for
-        # every tick that finds the job still running, so the ticks are
-        # visible while a long async task runs.
-        puts "ASYNC POLL on #{exec_host.name}: jid=#{jid} started=True finished=False"
-        break if Time.instant >= deadline
-      end
-
-      # On a local connection ansible's poll loop burns its async budget at
-      # the same instant async_wrapper's own timer would fire, and the
-      # controller's read wins that race: the last poll still sees the launch
-      # stub, so ansible's task_executor synthesizes a failure around a result
-      # it never parsed. That is why 2.21 words a local timeout "async task
-      # produced unparsable results" (live-verified: `async: 2, poll: 1`); the
-      # synthesis has no ErrorSummary behind it, so the registered result
-      # nests the last poll under async_result, carries no exception key and
-      # the callback prints no [ERROR] block.
-      print_async_outcome(exec_host.name, jid, true, no_log)
-      JSON.parse({
-        "failed"       => true,
-        "changed"      => false,
-        "msg"          => "async task produced unparsable results",
-        "async_result" => {
-          "started"        => true,
-          "finished"       => false,
-          "stdout"         => "",
-          "stderr"         => "",
-          "stdout_lines"   => [] of String,
-          "stderr_lines"   => [] of String,
-          "ansible_job_id" => jid,
-          "results_file"   => AsyncJobs.status_path(jid),
-          "changed"        => false,
-          "failed"         => false,
-          "warnings"       => [] of String,
-          "deprecations"   => [] of String,
+      poll_async_job(exec_host.name, jid, poll, (task.async_seconds || raise "BUG: async_seconds missing"), no_log,
+        reader: -> {
+          status = AsyncJobs.read_status(jid)
+          (status && AsyncJobs.finished?(status)) ? status : nil
         },
-        "_ansible_no_exception_backfill" => true,
-      }.to_json)
+        on_finished: ->(status : JSON::Any) {
+          wrapped = async_status_wrapped_result(jid, status)
+          AsyncJobs.cleanup(jid)
+          wrapped
+        },
+        build_timeout: -> {
+          # On a local connection ansible's poll loop burns its async budget at
+          # the same instant async_wrapper's own timer would fire, and the
+          # controller's read wins that race: the last poll still sees the launch
+          # stub, so ansible's task_executor synthesizes a failure around a result
+          # it never parsed. That is why 2.21 words a local timeout "async task
+          # produced unparsable results" (live-verified: `async: 2, poll: 1`); the
+          # synthesis has no ErrorSummary behind it, so the registered result
+          # nests the last poll under async_result, carries no exception key and
+          # the callback prints no [ERROR] block.
+          JSON.parse({
+            "failed"       => true,
+            "changed"      => false,
+            "msg"          => "async task produced unparsable results",
+            "async_result" => {
+              "started"        => true,
+              "finished"       => false,
+              "stdout"         => "",
+              "stderr"         => "",
+              "stdout_lines"   => [] of String,
+              "stderr_lines"   => [] of String,
+              "ansible_job_id" => jid,
+              "results_file"   => AsyncJobs.status_path(jid),
+              "changed"        => false,
+              "failed"         => false,
+              "warnings"       => [] of String,
+              "deprecations"   => [] of String,
+            },
+            "_ansible_no_exception_backfill" => true,
+          }.to_json)
+        })
     end
 
     # Marker the remote async launch script prefixes its copy of the
@@ -1879,71 +1900,63 @@ module Krikri
         }.to_json)
       end
 
-      deadline = Time.instant + (task.async_seconds || raise "BUG: async_seconds missing").seconds
-      loop do
-        sleep poll.seconds
-        check = SSHManager.exec_script(connection_host, user, "cat #{dir}/#{jid} 2>/dev/null", conn.port, identity_file: identity_file, extra_args: extra_args, ssh_executable: conn.ssh_executable, connection: conn)
-        if (output = check[:stdout].strip).size > 0
-          if status = (JSON.parse(output) rescue nil)
-            # The file can still hold the synchronous launch stub
-            # (started: 1, finished: 0) - when the worker dies with the
-            # session or simply outlives a poll tick, that stub is NOT
-            # the job's result. Returning it here reported a
-            # still-running (or dead) job as an ok: task (found via
-            # Aplyca.AnsibleTower's async setup.sh round: Ansible polled
-            # the job to its rc=1 failure while krikri answered with the
-            # stub). Only a finished status is final; keep polling to
-            # the deadline, then the same async-timeout failure
-            # ansible-core reports.
-            if AsyncJobs.finished?(status)
-              print_async_outcome(exec_host.name, jid, async_job_failed?(status), no_log)
-              # The job file holds the module's raw result only - Ansible's
-              # async_status ACTION plugin wraps it in its base dict, which
-              # is what a registered poll>0 result (and the fatal: dump of a
-              # failed one) carries on real ansible.
-              #
-              # The module's stderr sidecar (see the worker's own comment) is
-              # folded in here, once, exactly where async_wrapper folds the
-              # stderr it captured around the module run. It travels base64'd
-              # rather than straight out of the ssh command so its bytes
-              # arrive verbatim: a traceback's newlines and quoting must not
-              # go through the shell's own output handling.
-              raw = SSHManager.exec_script(connection_host, user,
-                "base64 #{dir}/#{jid}.err 2>/dev/null | tr -d '\\n'",
-                conn.port, identity_file: identity_file, extra_args: extra_args,
-                ssh_executable: conn.ssh_executable, connection: conn)[:stdout].strip
-              captured = (Base64.decode_string(raw) rescue "")
-              return async_status_wrapped_result(jid, status, results_file, module_stderr: captured)
-            end
+      poll_async_job(exec_host.name, jid, poll, (task.async_seconds || raise "BUG: async_seconds missing"), no_log,
+        reader: -> {
+          check = SSHManager.exec_script(connection_host, user, "cat #{dir}/#{jid} 2>/dev/null", conn.port, identity_file: identity_file, extra_args: extra_args, ssh_executable: conn.ssh_executable, connection: conn)
+          output = check[:stdout].strip
+          status = (JSON.parse(output) rescue nil) if output.size > 0
+          # The file can still hold the synchronous launch stub
+          # (started: 1, finished: 0) - when the worker dies with the
+          # session or simply outlives a poll tick, that stub is NOT
+          # the job's result. Returning it here reported a
+          # still-running (or dead) job as an ok: task (found via
+          # Aplyca.AnsibleTower's async setup.sh round: Ansible polled
+          # the job to its rc=1 failure while krikri answered with the
+          # stub). Only a finished status is final; keep polling to
+          # the deadline, then the same async-timeout failure
+          # ansible-core reports.
+          (status && AsyncJobs.finished?(status)) ? status : nil
+        },
+        on_finished: ->(status : JSON::Any) {
+          # The job file holds the module's raw result only - Ansible's
+          # async_status ACTION plugin wraps it in its base dict, which
+          # is what a registered poll>0 result (and the fatal: dump of a
+          # failed one) carries on real ansible.
+          #
+          # The module's stderr sidecar (see the worker's own comment) is
+          # folded in here, once, exactly where async_wrapper folds the
+          # stderr it captured around the module run. It travels base64'd
+          # rather than straight out of the ssh command so its bytes
+          # arrive verbatim: a traceback's newlines and quoting must not
+          # go through the shell's own output handling.
+          raw = SSHManager.exec_script(connection_host, user,
+            "base64 #{dir}/#{jid}.err 2>/dev/null | tr -d '\\n'",
+            conn.port, identity_file: identity_file, extra_args: extra_args,
+            ssh_executable: conn.ssh_executable, connection: conn)[:stdout].strip
+          captured = (Base64.decode_string(raw) rescue "")
+          async_status_wrapped_result(jid, status, results_file, module_stderr: captured)
+        },
+        build_timeout: -> {
+          # An ssh round trip pushes the final read past the instant the budget
+          # expires, so here it lands AFTER async_wrapper's own timer wrote its
+          # timeout record: the last poll sees a FINISHED job whose module result
+          # is {"msg": "Timeout exceeded", "failed": true, "child_pid": <pid>},
+          # and the async_status wrapper carries that record plus
+          # started/finished/stdout/stderr (live-verified vs ansible-core 2.21.6
+          # over ssh with `async: 5, poll: 3`).
+          # The wrapper's own record has neither changed nor failed: both are
+          # plain bool fields on ansible's exported result, so the callback dump
+          # and the register still show changed/failed (live-verified).
+          timeout_status = {
+            "msg"     => JSON::Any.new("Timeout exceeded"),
+            "failed"  => JSON::Any.new(true),
+            "changed" => JSON::Any.new(false),
+          } of String => JSON::Any
+          if pid = remote_child_pid
+            timeout_status["child_pid"] = JSON::Any.new(pid)
           end
-        end
-        # ansible-playbook's async_status poll loop prints a POLL line for
-        # every tick that finds the job still running, so the ticks are
-        # visible while a long async task runs.
-        puts "ASYNC POLL on #{exec_host.name}: jid=#{jid} started=True finished=False"
-        break if Time.instant >= deadline
-      end
-
-      # An ssh round trip pushes the final read past the instant the budget
-      # expires, so here it lands AFTER async_wrapper's own timer wrote its
-      # timeout record: the last poll sees a FINISHED job whose module result
-      # is {"msg": "Timeout exceeded", "failed": true, "child_pid": <pid>},
-      # and the async_status wrapper carries that record plus
-      # started/finished/stdout/stderr (live-verified vs ansible-core 2.21.6
-      # over ssh with `async: 5, poll: 3`).
-      print_async_outcome(exec_host.name, jid, true, no_log)
-      # The wrapper's own record has neither changed nor failed: both are
-      # plain bool fields on ansible's exported result, so the callback dump
-      # and the register still show changed/failed (live-verified).
-      timeout_status = {
-        "msg"     => JSON::Any.new("Timeout exceeded"),
-        "failed"  => JSON::Any.new(true),
-        "changed" => JSON::Any.new(false),
-      } of String => JSON::Any
-      if pid = remote_child_pid
-        timeout_status["child_pid"] = JSON::Any.new(pid)
-      end
-      async_status_wrapped_result(jid, JSON::Any.new(timeout_status), results_file)
+          async_status_wrapped_result(jid, JSON::Any.new(timeout_status), results_file)
+        })
     end
 
     # reboot:/group_by: are controller-side action plugins with no
