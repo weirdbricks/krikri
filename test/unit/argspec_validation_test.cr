@@ -29,8 +29,21 @@ describe Krikri::ArgspecValidator do
     base
   end
 
+  # Shorthand for ArgspecValidator.validate under the default local vars
+  # context; the five-argument form forwards its task environment.
+  private def validate(
+    action_name : String,
+    module_name : String,
+    params : Hash(String, String),
+    vars_context : Hash(String, JSON::Any) = vars,
+    task_environment : Hash(String, String)? = nil,
+    user_supplied_keys : Set(String)? = nil,
+  ) : Failure?
+    Krikri::ArgspecValidator.validate(action_name, module_name, params, vars_context, task_environment, user_supplied_keys)
+  end
+
   it "rejects an unknown option with Ansible's exact lineinfile wording (bare spelling)" do
-    failure = Krikri::ArgspecValidator.validate(
+    failure = validate(
       "lineinfile", "ansible.builtin.lineinfile",
       {"path" => "/tmp/x", "bakcrefs" => "true"}, vars)
     failure.wont_be_nil
@@ -44,7 +57,7 @@ describe Krikri::ArgspecValidator do
   end
 
   it "echoes the FQCN spelling the task used, not the resolved one" do
-    failure = Krikri::ArgspecValidator.validate(
+    failure = validate(
       "ansible.builtin.lineinfile", "ansible.builtin.lineinfile",
       {"path" => "/tmp/x", "bakcrefs" => "true"}, vars)
     failure.as(Failure).msg.must_equal(
@@ -59,7 +72,7 @@ describe Krikri::ArgspecValidator do
     # ansible-core 2.21 (krikri's parity target) has get_selinux_context in
     # stat's argspec again, so the supported-parameters list offers it;
     # message captured from a 2.21.6 ad-hoc stat run.
-    failure = Krikri::ArgspecValidator.validate(
+    failure = validate(
       "ansible.builtin.stat", "ansible.builtin.stat",
       {"path" => "/tmp/kpg-work/existing.txt", "follow" => "false",
        "get_attributes" => "true", "get_mime" => "true",
@@ -72,7 +85,7 @@ describe Krikri::ArgspecValidator do
   end
 
   it "validates template against copy's spec under Ansible's ansible.legacy.copy name" do
-    failure = Krikri::ArgspecValidator.validate(
+    failure = validate(
       "template", "ansible.builtin.template",
       {"src" => "t.j2", "dest" => "/tmp/x", "mdoe" => "0644"}, vars)
     failure.as(Failure).msg.must_equal(
@@ -80,14 +93,14 @@ describe Krikri::ArgspecValidator do
   end
 
   it "does not flag template's Jinja-rendering knobs (the action consumes them)" do
-    Krikri::ArgspecValidator.validate(
+    validate(
       "template", "ansible.builtin.template",
       {"src" => "t.j2", "dest" => "/tmp/x", "newline_sequence" => "\\n", "trim_blocks" => "true",
        "output_encoding" => "utf-8"}, vars).must_be_nil
   end
 
   it "names every unsupported key, sorted, for multiple offenders (real wording)" do
-    failure = Krikri::ArgspecValidator.validate(
+    failure = validate(
       "copy", "ansible.builtin.copy",
       {"content" => "hi", "dest" => "/tmp/x", "mdoe" => "0644", "vaildate" => "/bin/true %s"}, vars)
     failure.as(Failure).msg.must_equal(
@@ -95,26 +108,26 @@ describe Krikri::ArgspecValidator do
   end
 
   it "accepts every documented parameter including aliases" do
-    Krikri::ArgspecValidator.validate(
+    validate(
       "file", "ansible.builtin.file",
       {"path" => "/tmp/x", "state" => "touch", "attr" => "i", "name" => "/tmp/x"}, vars).must_be_nil
   end
 
   it "ignores engine-internal markers on the remote-dispatch param wire" do
-    Krikri::ArgspecValidator.validate(
+    validate(
       "file", "ansible.builtin.file",
       {"path" => "/tmp/x", "state" => "touch", "__krikri_remote_tty" => "1",
        "__raw_pty_term" => "xterm", "_ansible_check_mode" => "false"}, vars).must_be_nil
   end
 
   it "reports missing required arguments ahead of unsupported params (real priority)" do
-    failure = Krikri::ArgspecValidator.validate(
+    failure = validate(
       "file", "ansible.builtin.file", {"boguss" => "1"}, vars)
     failure.as(Failure).msg.must_equal("missing required arguments: path")
   end
 
   it "lists multiple missing required arguments sorted" do
-    failure = Krikri::ArgspecValidator.validate(
+    failure = validate(
       "dpkg_selections", "ansible.builtin.dpkg_selections", {"zz" => "1"}, vars)
     failure.as(Failure).msg.must_equal("missing required arguments: name, selection")
   end
@@ -124,7 +137,7 @@ describe Krikri::ArgspecValidator do
   # required key wins over a typo'd top-level parameter (live-verified vs
   # 2.21.6 + community.docker 5.2.1, issue #1338).
   it "reports a dict sub-spec's missing required key ahead of unsupported top-level params" do
-    failure = Krikri::ArgspecValidator.validate(
+    failure = validate(
       "docker_image", "community.docker.docker_image",
       {"name" => "busybox:latest", "source" => "pull", "build" => "{}",
        "client_cert_bogus" => "/tmp/x", "force_atg" => "true"}, vars)
@@ -132,7 +145,7 @@ describe Krikri::ArgspecValidator do
   end
 
   it "reports a list-of-dicts sub-spec's missing required key with the found-in suffix" do
-    failure = Krikri::ArgspecValidator.validate(
+    failure = validate(
       "docker_container", "community.docker.docker_container",
       {"name" => "c1", "networks" => "[{}]"}, vars)
     failure.as(Failure).msg.must_equal("missing required arguments: name found in networks")
@@ -145,7 +158,7 @@ describe Krikri::ArgspecValidator do
   # module body's privatekey_path check (live-verified vs 2.21.6, issue
   # #1832).
   it "reports a list-of-dicts sub-spec's required_one_of with the found-in suffix" do
-    failure = Krikri::ArgspecValidator.validate(
+    failure = validate(
       "community.crypto.openssl_csr", "community.crypto.openssl_csr",
       {"path" => "/tmp/x", "privatekey_content" => "yvluus",
        "crl_distribution_points" => "[{}]"}, vars)
@@ -155,7 +168,7 @@ describe Krikri::ArgspecValidator do
   end
 
   it "reports a sub-spec's mutually_exclusive violation with the found-in suffix" do
-    failure = Krikri::ArgspecValidator.validate(
+    failure = validate(
       "community.crypto.openssl_csr", "community.crypto.openssl_csr",
       {"path" => "/tmp/x", "privatekey_content" => "yvluus",
        "crl_distribution_points" => "[{\"full_name\":[\"URI:http://x\"],\"relative_name\":[\"CN=a\"]}]"},
@@ -165,19 +178,18 @@ describe Krikri::ArgspecValidator do
   end
 
   it "accepts a sub-spec element that satisfies the parent's groups" do
-    failure = Krikri::ArgspecValidator.validate(
+    validate(
       "community.crypto.openssl_csr", "community.crypto.openssl_csr",
       {"path" => "/tmp/x", "privatekey_content" => "yvluus",
        "crl_distribution_points" => "[{\"crl_issuer\":[\"URI:http://x\"]}]"},
-      vars)
-    failure.must_be_nil
+      vars).must_be_nil
   end
 
   # With a dozen unrelated options present, the parent option's
   # required_one_of still wins over the module body's own
   # state/privatekey_path check (#1833).
   it "applies crl_distribution_points required_one_of with the issue's full option set" do
-    failure = Krikri::ArgspecValidator.validate(
+    failure = validate(
       "community.crypto.openssl_csr", "community.crypto.openssl_csr",
       {"authority_key_identifier" => "ipoijk", "basic_constraints_critical" => "false",
        "create_subject_key_identifier" => "false", "crl_distribution_points" => "[{}]",
@@ -196,12 +208,11 @@ describe Krikri::ArgspecValidator do
   end
 
   it "leaves a satisfied dict sub-spec to the top-level unsupported-params error" do
-    failure = Krikri::ArgspecValidator.validate(
+    failure = validate(
       "docker_image", "community.docker.docker_image",
       {"name" => "busybox:latest", "source" => "build", "build" => "{\"path\":\"/tmp\"}",
        "bogus_thing" => "1"}, vars)
-    failure.as(Failure).msg.starts_with?(
-      "Unsupported parameters for (community.docker.docker_image) module: bogus_thing. ")
+    failure.as(Failure).msg.must_match(/\AUnsupported parameters for \(docker_image\) module: bogus_thing\. /)
   end
 
   # Issue #2553: _handle_aliases runs before every check and a present
@@ -210,20 +221,19 @@ describe Krikri::ArgspecValidator do
   # ansible-core 2.21.6 (dnf5 `{expire-cache: true, update_cache: nope}`
   # passes the bool check; the reverse fails on 'nope').
   it "type-checks the last dotted alias spelling over its canonical option" do
-    Krikri::ArgspecValidator.validate(
+    validate(
       "ansible.builtin.dnf5", "ansible.builtin.dnf5",
       {"expire-cache" => "true", "update_cache" => "nope",
        "_ansible_check_mode" => "false"}, vars).must_be_nil
-    failure = Krikri::ArgspecValidator.validate(
+    failure = validate(
       "ansible.builtin.dnf5", "ansible.builtin.dnf5",
       {"expire-cache" => "nope", "update_cache" => "true",
        "_ansible_check_mode" => "false"}, vars)
-    failure.as(Failure).msg.starts_with?(
-      "argument 'update_cache' is of type str and we were unable to convert to bool: ")
+    failure.as(Failure).msg.must_match(/\Aargument 'update_cache' is of type str and we were unable to convert to bool: /)
   end
 
   it "emits Ansible's exact bool-conversion failure wording" do
-    failure = Krikri::ArgspecValidator.validate(
+    failure = validate(
       "lineinfile", "ansible.builtin.lineinfile",
       {"path" => "/tmp/x", "create" => "notabool"}, vars)
     failure.as(Failure).msg.must_equal(
@@ -238,7 +248,7 @@ describe Krikri::ArgspecValidator do
   # so its plugin-side choices check was the only gate and answered first
   # (live-verified vs ansible-core 2.21.6, which reports the bool).
   it "reports docker_compose_v2_pull's type error before its choices error" do
-    failure = Krikri::ArgspecValidator.validate(
+    failure = validate(
       "docker_compose_v2_pull", "community.docker.docker_compose_v2_pull",
       {"project_src" => "/tmp", "check_files_existing" => "ubwley",
        "ignore_buildable" => "false", "include_deps" => "false",
@@ -256,7 +266,7 @@ describe Krikri::ArgspecValidator do
   # LAST, so it never shows (live-verified vs ansible-core 2.21.6 +
   # community.general 12.5.0).
   it "reports composer's type error before its unsupported option" do
-    failure = Krikri::ArgspecValidator.validate(
+    failure = validate(
       "composer", "community.general.composer",
       {"command" => "lnofpj", "global_command" => "true", "no_dev" => "xfudnw",
        "executable_bogus" => "/tmp/x"}, vars)
@@ -267,7 +277,7 @@ describe Krikri::ArgspecValidator do
   end
 
   it "names composer's supported parameters in the unsupported-option message" do
-    failure = Krikri::ArgspecValidator.validate(
+    failure = validate(
       "community.general.composer", "community.general.composer",
       {"command" => "lnofpj", "global_command" => "true", "executable_bogus" => "/tmp/x"}, vars)
     failure.as(Failure).msg.must_equal(
@@ -282,15 +292,14 @@ describe Krikri::ArgspecValidator do
   # table entry and print the spelling the task wrote - the bare name as
   # "(composer)", the builtin one in full (live-verified vs 2.21.6 + 12.5.0).
   it "validates composer's redirect spelling under the written name" do
-    failure = Krikri::ArgspecValidator.validate(
+    failure = validate(
       "ansible.builtin.composer", "ansible.builtin.composer",
       {"command" => "lnofpj", "global_command" => "true", "executable_bogus" => "/tmp/x"}, vars)
-    failure.as(Failure).msg.starts_with?(
-      "Unsupported parameters for (ansible.builtin.composer) module: executable_bogus. ")
+    failure.as(Failure).msg.must_match(/\AUnsupported parameters for \(ansible\.builtin\.composer\) module: executable_bogus\. /)
   end
 
   it "emits Ansible's exact int-conversion failure wording" do
-    failure = Krikri::ArgspecValidator.validate(
+    failure = validate(
       "apt", "ansible.builtin.apt",
       {"name" => "x", "lock_timeout" => "abc"}, vars)
     failure.as(Failure).msg.must_equal(
@@ -299,10 +308,10 @@ describe Krikri::ArgspecValidator do
   end
 
   it "accepts integer-looking strings and fractional zeros for int options" do
-    Krikri::ArgspecValidator.validate(
+    validate(
       "apt", "ansible.builtin.apt", {"name" => "x", "lock_timeout" => "60"}, vars
     ).must_be_nil
-    Krikri::ArgspecValidator.validate(
+    validate(
       "apt", "ansible.builtin.apt", {"name" => "x", "lock_timeout" => "1.0"}, vars
     ).must_be_nil
   end
@@ -313,16 +322,16 @@ describe Krikri::ArgspecValidator do
   # truncated, and is still a Python int to real's width-free conversion
   # (issue #1979).
   it "converts an integral native float and a marked bigint for int options" do
-    Krikri::ArgspecValidator.validate(
+    validate(
       "apt", "ansible.builtin.apt",
       {"name" => "x", "lock_timeout" => Krikri::NON_STRING_PARAM_PREFIX + JSON::Any.new(60.0).to_json}, vars
     ).must_be_nil
-    Krikri::ArgspecValidator.validate(
+    validate(
       "apt", "ansible.builtin.apt",
       {"name" => "x", "lock_timeout" => Krikri.bigint_sentinel("999999999999999999999999")}, vars
     ).must_be_nil
 
-    failure = Krikri::ArgspecValidator.validate(
+    failure = validate(
       "apt", "ansible.builtin.apt",
       {"name" => "x", "lock_timeout" => Krikri::NON_STRING_PARAM_PREFIX + JSON::Any.new(1.5).to_json}, vars
     )
@@ -338,28 +347,26 @@ describe Krikri::ArgspecValidator do
   it "names a marked bigint's class int and prints its digits in non-int messages" do
     bigint = Krikri.bigint_sentinel("999999999999999999999999")
 
-    failure = Krikri::ArgspecValidator.validate(
+    failure = validate(
       "apt", "ansible.builtin.apt",
       {"name" => "x", "update_cache" => bigint}, vars)
     failure.as(Failure).msg.wont_include("bigint:")
-    failure.as(Failure).msg.starts_with?(
-      "argument 'update_cache' is of type int and we were unable to convert to bool: " \
-      "The value '999999999999999999999999' is not a valid boolean. ").must_equal(true)
+    failure.as(Failure).msg.must_match(/\Aargument 'update_cache' is of type int and we were unable to convert to bool: The value '999999999999999999999999' is not a valid boolean\. /)
 
-    failure = Krikri::ArgspecValidator.validate(
+    failure = validate(
       "debug", "ansible.builtin.debug", {"var" => bigint}, vars)
     failure.as(Failure).msg.must_equal(
       "argument 'var' is of type int and we were unable to convert to _check_type_str_no_conversion: " \
       "'999999999999999999999999' is not a string and conversion is not allowed")
 
-    failure = Krikri::ArgspecValidator.validate(
+    failure = validate(
       "apt", "ansible.builtin.apt",
       {"name" => "x", "state" => bigint}, vars)
     failure.as(Failure).msg.must_equal(
       "value of state must be one of: absent, build-dep, fixed, latest, present, " \
       "got: 999999999999999999999999")
 
-    failure = Krikri::ArgspecValidator.validate(
+    failure = validate(
       "uri", "ansible.builtin.uri",
       {"url" => "http://127.0.0.1:1/", "headers" => bigint}, vars)
     failure.as(Failure).msg.must_equal(
@@ -372,9 +379,9 @@ describe Krikri::ArgspecValidator do
   # an int as [str(int)], so apt's name list accepts it).
   it "accepts a marked bigint for int and list typed options" do
     bigint = Krikri.bigint_sentinel("999999999999999999999999")
-    Krikri::ArgspecValidator.validate(
+    validate(
       "apt", "ansible.builtin.apt", {"name" => bigint}, vars).must_be_nil
-    Krikri::ArgspecValidator.validate(
+    validate(
       "apt", "ansible.builtin.apt", {"name" => "x", "lock_timeout" => bigint}, vars).must_be_nil
   end
 
@@ -384,40 +391,37 @@ describe Krikri::ArgspecValidator do
   # selinux's update_kernel_param, issue #2572).
   it "accepts native 0/1 ints and 0.0/1.0 floats for bool options, rejects 2" do
     native = ->(value : JSON::Any) { Krikri::NON_STRING_PARAM_PREFIX + value.to_json }
-    Krikri::ArgspecValidator.validate(
+    validate(
       "ansible.posix.selinux", "ansible.posix.selinux",
       {"state" => "enforcing", "policy" => "targeted", "update_kernel_param" => native.call(JSON::Any.new(0))}, vars
     ).must_be_nil
-    Krikri::ArgspecValidator.validate(
+    validate(
       "ansible.posix.selinux", "ansible.posix.selinux",
       {"state" => "enforcing", "policy" => "targeted", "update_kernel_param" => native.call(JSON::Any.new(1))}, vars
     ).must_be_nil
-    Krikri::ArgspecValidator.validate(
+    validate(
       "ansible.posix.selinux", "ansible.posix.selinux",
       {"state" => "enforcing", "policy" => "targeted", "update_kernel_param" => native.call(JSON::Any.new(1.0))}, vars
     ).must_be_nil
 
-    failure = Krikri::ArgspecValidator.validate(
+    failure = validate(
       "ansible.posix.selinux", "ansible.posix.selinux",
       {"state" => "enforcing", "policy" => "targeted", "update_kernel_param" => native.call(JSON::Any.new(2))}, vars)
-    failure.as(Failure).msg.starts_with?(
-      "argument 'update_kernel_param' is of type int and we were unable to convert to bool: " \
-      "The value '2' is not a valid boolean. ").must_equal(true)
+    failure.as(Failure).msg.must_match(/\Aargument 'update_kernel_param' is of type int and we were unable to convert to bool: The value '2' is not a valid boolean\. /)
 
-    failure = Krikri::ArgspecValidator.validate(
+    failure = validate(
       "ansible.posix.selinux", "ansible.posix.selinux",
       {"state" => "enforcing", "policy" => "targeted", "update_kernel_param" => Krikri.bigint_sentinel("999999999999999999999999")}, vars)
-    failure.as(Failure).msg.starts_with?(
-      "argument 'update_kernel_param' is of type int and we were unable to convert to bool: ").must_equal(true)
+    failure.as(Failure).msg.must_match(/\Aargument 'update_kernel_param' is of type int and we were unable to convert to bool: /)
   end
 
   it "emits Ansible's exact invalid-choices wording, in the spec's own order" do
-    failure = Krikri::ArgspecValidator.validate(
+    failure = validate(
       "lineinfile", "ansible.builtin.lineinfile",
       {"path" => "/tmp/x", "state" => "bogus"}, vars)
     failure.as(Failure).msg.must_equal("value of state must be one of: absent, present, got: bogus")
 
-    failure = Krikri::ArgspecValidator.validate(
+    failure = validate(
       "async_status", "ansible.builtin.async_status",
       {"jid" => "123", "mode" => "bogus"}, vars)
     failure.as(Failure).msg.must_equal("value of mode must be one of: status, cleanup, got: bogus")
@@ -428,7 +432,7 @@ describe Krikri::ArgspecValidator do
   # spelling while the bare spelling keeps the short name - live-verified
   # vs 2.21.6 both ways (issue #942).
   it "prints async_status's resolved action-plugin path for the FQCN spelling only" do
-    failure = Krikri::ArgspecValidator.validate(
+    failure = validate(
       "ansible.builtin.async_status", "ansible.builtin.async_status",
       {"jid" => "19", "mode" => "status", "mode_bogus" => "status"}, vars)
     failure.as(Failure).msg.must_equal(
@@ -436,7 +440,7 @@ describe Krikri::ArgspecValidator do
       "(ansible_collections.ansible.builtin.plugins.action.async_status) module: mode_bogus. " \
       "Supported parameters include: jid, mode.")
 
-    Krikri::ArgspecValidator.validate(
+    validate(
       "async_status", "ansible.builtin.async_status",
       {"jid" => "19", "mode" => "status", "mode_bogus" => "status"}, vars)
       .as(Failure).msg.must_equal(
@@ -445,7 +449,7 @@ describe Krikri::ArgspecValidator do
   end
 
   it "enforces mutually exclusive options with Ansible's pipe-joined wording" do
-    failure = Krikri::ArgspecValidator.validate(
+    failure = validate(
       "lineinfile", "ansible.builtin.lineinfile",
       {"path" => "/tmp/x", "insertbefore" => "a", "insertafter" => "b", "line" => "x"}, vars)
     failure.as(Failure).msg.must_equal("parameters are mutually exclusive: insertbefore|insertafter")
@@ -457,21 +461,20 @@ describe Krikri::ArgspecValidator do
   # rejects `platform` as unsupported, and only after any earlier failure such
   # as an invalid `state` choice, since unsupported parameters render last.
   it "rejects podman_image's platform as unsupported at the pinned release" do
-    failure = Krikri::ArgspecValidator.validate(
+    failure = validate(
       "containers.podman.podman_image", "containers.podman.podman_image",
       {"name" => "krikri/img", "arch" => "amd64", "platform" => "linux/amd64"}, vars)
-    failure.as(Failure).msg.starts_with?(
-      "Unsupported parameters for (containers.podman.podman_image) module: platform. ").must_equal(true)
+    failure.as(Failure).msg.must_match(/\AUnsupported parameters for \(containers\.podman\.podman_image\) module: platform\. /)
   end
 
   it "enforces required_one_of with Ansible's wording" do
-    failure = Krikri::ArgspecValidator.validate(
+    failure = validate(
       "pip", "ansible.builtin.pip", {"zz" => "1"}, vars)
     failure.as(Failure).msg.must_equal("one of the following is required: name, requirements")
   end
 
   it "enforces required_if against spec defaults with Ansible's wording" do
-    failure = Krikri::ArgspecValidator.validate(
+    failure = validate(
       "iptables", "ansible.builtin.iptables", {"zz" => "1"}, vars)
     failure.as(Failure).msg.must_equal(
       "flush is False but all of the following are missing: chain")
@@ -481,7 +484,7 @@ describe Krikri::ArgspecValidator do
   # old 'append' without 'groups' deprecation warning became a hard
   # spec failure (live-verified vs 2.21.6).
   it "enforces user's 2.21 append-requires-groups required_if" do
-    failure = Krikri::ArgspecValidator.validate(
+    failure = validate(
       "user", "ansible.builtin.user",
       {"name" => "root", "state" => "present", "append" => "true"}, vars)
     failure.as(Failure).msg.must_equal(
@@ -495,7 +498,7 @@ describe Krikri::ArgspecValidator do
   # spelling matches, and the required_if beats a typo'd param
   # (issue #928: the Unsupported-parameters error won instead).
   it "matches a required_if bool trigger on the demoted native-bool wire text" do
-    failure = Krikri::ArgspecValidator.validate(
+    failure = validate(
       "user", "ansible.builtin.user",
       {"name" => "root", "state" => "present",
        "append" => Krikri::NON_STRING_PARAM_PREFIX + "true"}, vars)
@@ -504,13 +507,13 @@ describe Krikri::ArgspecValidator do
   end
 
   it "treats an explicit null as present-but-skipped for optional options" do
-    Krikri::ArgspecValidator.validate(
+    validate(
       "lineinfile", "ansible.builtin.lineinfile",
       {"path" => "/tmp/x", "line" => Krikri::NONE_SENTINEL}, vars).must_be_nil
   end
 
   it "skips engine-internal wire keys entirely" do
-    Krikri::ArgspecValidator.validate(
+    validate(
       "lineinfile", "ansible.builtin.lineinfile",
       {"path" => "/tmp/x", "_environment" => "{}", "__original_src_basename" => "x",
        "_ansible_check_mode" => "false"}, vars).must_be_nil
@@ -521,11 +524,10 @@ describe Krikri::ArgspecValidator do
     # mark the copy plugin to clean up its remote scratch src: with these
     # engine-internal wire keys; the copy module never sees them as task
     # args, so they must not trip Unsupported-parameters validation.
-    failure = Krikri::ArgspecValidator.validate(
+    validate(
       "copy", "ansible.builtin.copy",
       {"src" => "/tmp/.krikri-playbook-copy-scratch", "dest" => "/tmp/x",
-       "__cleanup_after_copy" => "true", "__cleanup_after_copy_dir" => "true"}, vars)
-    failure.must_be_nil
+       "__cleanup_after_copy" => "true", "__cleanup_after_copy_dir" => "true"}, vars).must_be_nil
   end
 
   it "skips the checksum-first precomputed-match markers the copy fast path injects" do
@@ -533,40 +535,38 @@ describe Krikri::ArgspecValidator do
     # these wire keys when the destination already holds identical
     # content; engine-internal bookkeeping the module never sees as
     # task args, so they must not trip validation.
-    failure = Krikri::ArgspecValidator.validate(
+    validate(
       "copy", "ansible.builtin.copy",
       {"src" => "/tmp/some-local-file", "dest" => "/tmp/x",
        "__precomputed_match" => "true",
        "__precomputed_checksum" => "1f05d3cc1f208461cc132d0d20a909932d3a32f8",
-       "__original_src_basename" => "some-local-file"}, vars)
-    failure.must_be_nil
+       "__original_src_basename" => "some-local-file"}, vars).must_be_nil
   end
 
   it "consumes package's use: instead of forwarding it to the backend module" do
     # Ansible's package action plugin deletes `use` from the args it
     # forwards (package.py:89-91): it names the backend, it is not in
     # the backend's argument_spec.
-    Krikri::ArgspecValidator.validate(
+    validate(
       "package", "ansible.builtin.package",
       {"name" => "curl", "state" => "present", "use" => "auto"},
       vars({"ansible_pkg_mgr" => JSON::Any.new("apt")})).must_be_nil
-    Krikri::ArgspecValidator.validate(
+    validate(
       "package", "ansible.builtin.package",
       {"name" => "curl", "state" => "present", "use" => "apt"},
       vars({"ansible_pkg_mgr" => JSON::Any.new("apt")})).must_be_nil
   end
 
   it "still reports a typo'd package option under the backend's ansible.legacy name" do
-    failure = Krikri::ArgspecValidator.validate(
+    failure = validate(
       "package", "ansible.builtin.package",
       {"name" => "curl", "state" => "present", "use" => "auto", "gropu" => "x"},
       vars({"ansible_pkg_mgr" => JSON::Any.new("apt")}))
-    failure.as(Failure).msg.starts_with?(
-      "Unsupported parameters for (ansible.legacy.apt) module: gropu.").must_equal(true)
+    failure.as(Failure).msg.must_match(/\AUnsupported parameters for \(ansible\.legacy\.apt\) module: gropu\./)
   end
 
   it "fails an unknown package use: manager before the backend validates anything" do
-    failure = Krikri::ArgspecValidator.validate(
+    failure = validate(
       "package", "ansible.builtin.package",
       {"name" => "curl", "use" => "no-such-mgr"},
       vars({"ansible_pkg_mgr" => JSON::Any.new("apt")}))
@@ -582,7 +582,7 @@ describe Krikri::ArgspecValidator do
     # same message on any host). krikri ran the install instead and failed
     # with dnf's own "Failed to install some of the specified packages"
     # (issue #1642).
-    failure = Krikri::ArgspecValidator.validate(
+    failure = validate(
       "package", "ansible.builtin.package",
       {"name" => "arpwatch", "state" => "present", "install_recommends" => "false"},
       vars({"ansible_pkg_mgr" => JSON::Any.new("dnf")}))
@@ -602,16 +602,15 @@ describe Krikri::ArgspecValidator do
     # issue #1642's `package: {use: dnf, install_recommends: false}` passed
     # on a Debian controller (the empty-fact fallback found apt-get) while
     # real ansible printed the dnf rejection.
-    failure = Krikri::ArgspecValidator.validate(
+    failure = validate(
       "package", "ansible.builtin.package",
       {"name" => "arpwatch", "state" => "present", "use" => "dnf", "install_recommends" => "false"},
       vars({"ansible_pkg_mgr" => JSON::Any.new("apt")}))
-    failure.as(Failure).msg.starts_with?(
-      "Unsupported parameters for (ansible.legacy.dnf) module: install_recommends.").must_equal(true)
+    failure.as(Failure).msg.must_match(/\AUnsupported parameters for \(ansible\.legacy\.dnf\) module: install_recommends\./)
   end
 
   it "validates action-only directives with Ansible's action-level wording" do
-    failure = Krikri::ArgspecValidator.validate(
+    failure = validate(
       "debug", "ansible.builtin.debug", {"zz" => "1"}, vars)
     failure.as(Failure).msg.must_equal(
       "Unsupported parameters for (debug) module: zz. " \
@@ -621,48 +620,48 @@ describe Krikri::ArgspecValidator do
   end
 
   it "uses Ansible's Invalid-options wording for fail/group_by/wait_for_connection" do
-    failure = Krikri::ArgspecValidator.validate(
+    failure = validate(
       "fail", "ansible.builtin.fail", {"zz" => "1"}, vars)
     failure.as(Failure).msg.must_equal("Invalid options for fail: zz")
     failure.as(Failure).action_level?.must_equal(true)
   end
 
   it "accepts the options fail/group_by/wait_for_connection really take and lists only the unknown ones" do
-    # verified vs ansible-core 2.19.11: valid names are never in the list
-    Krikri::ArgspecValidator.validate(
+    # Valid names are never in the unsupported list.
+    validate(
       "fail", "ansible.builtin.fail", {"msg" => "x"}, vars).must_be_nil
-    Krikri::ArgspecValidator.validate(
+    validate(
       "group_by", "ansible.builtin.group_by", {"key" => "x", "parents" => "y"}, vars).must_be_nil
-    Krikri::ArgspecValidator.validate(
+    validate(
       "wait_for_connection", "ansible.builtin.wait_for_connection",
       {"connect_timeout" => "1", "delay" => "0", "sleep" => "1", "timeout" => "2"}, vars).must_be_nil
 
-    failure = Krikri::ArgspecValidator.validate(
+    failure = validate(
       "fail", "ansible.builtin.fail", {"msg" => "x", "bogus" => "1", "aaa" => "2"}, vars)
     failure.as(Failure).msg.must_equal("Invalid options for fail: aaa,bogus")
   end
 
   it "uses the same Invalid-options wording for set_stats' typo'd options (issue #897)" do
-    # live-verified vs 2.19.11: a typo'd set_stats option is a MODULE-level
+    # A typo'd set_stats option is a MODULE-level
     # fatal (unlike fail/group_by, whose checks live in the action plugin),
     # but the observed chain is the same bare "Invalid options for <name>"
     # one - no "Module failed." middle segment - with the name spelled as
     # the task spelled it.
-    failure = Krikri::ArgspecValidator.validate(
+    failure = validate(
       "ansible.builtin.set_stats", "ansible.builtin.set_stats",
       {"aggregate" => "true", "data" => "{}", "per_hots" => "true"}, vars)
     failure.as(Failure).msg.must_equal("Invalid options for ansible.builtin.set_stats: per_hots")
     failure.as(Failure).action_level?.must_equal(true)
-    Krikri::ArgspecValidator.validate(
+    validate(
       "set_stats", "ansible.builtin.set_stats",
       {"data" => "{}", "zz" => "1"}, vars).as(Failure).msg.must_equal("Invalid options for set_stats: zz")
-    Krikri::ArgspecValidator.validate(
+    validate(
       "ansible.builtin.set_stats", "ansible.builtin.set_stats",
       {"aggregate" => "true", "data" => "{}", "per_host" => "true"}, vars).must_be_nil
   end
 
   it "runs script's action-plugin spec including its required_one_of" do
-    failure = Krikri::ArgspecValidator.validate(
+    failure = validate(
       "script", "ansible.builtin.script", {"zz" => "1"}, vars)
     failure.as(Failure).msg.must_equal("one of the following is required: _raw_params, cmd")
     failure.as(Failure).action_level?.must_equal(true)
@@ -671,12 +670,12 @@ describe Krikri::ArgspecValidator do
   it "runs sysvinit's required_one_of [state, enabled] (issue #900: the task is a module failure, not a skip)" do
     # Real runs the module and its AnsibleModule init fails on the
     # required_one_of check the moment a task passes only name:.
-    failure = Krikri::ArgspecValidator.validate(
+    failure = validate(
       "sysvinit", "ansible.builtin.sysvinit", {"name" => "cron"}, vars)
     failure.as(Failure).msg.must_equal("one of the following is required: state, enabled")
     failure.as(Failure).action_level?.must_equal(false)
     # Either option satisfies the check; the name: alias satisfies it too.
-    Krikri::ArgspecValidator.validate(
+    validate(
       "sysvinit", "ansible.builtin.sysvinit", {"service" => "cron", "enabled" => "true"}, vars).must_be_nil
   end
 
@@ -684,7 +683,7 @@ describe Krikri::ArgspecValidator do
     # `naem: cron` plus `state: started` (#902): unsupported-params is
     # collected LAST in AnsibleModule's validation, so real reports the
     # missing required name ("missing required arguments: name").
-    failure = Krikri::ArgspecValidator.validate(
+    failure = validate(
       "sysvinit", "ansible.builtin.sysvinit",
       {"state" => "started", "naem" => "cron"}, vars)
     failure.as(Failure).msg.must_equal("missing required arguments: name")
@@ -696,7 +695,7 @@ describe Krikri::ArgspecValidator do
     # check. choices sits between the type checks and required_one_of,
     # so a present-but-invalid state still reports the BadChoice, not
     # the required_one_of.
-    failure = Krikri::ArgspecValidator.validate(
+    failure = validate(
       "sysvinit", "ansible.builtin.sysvinit",
       {"name" => "cron", "state" => "stopped_x"}, vars)
     failure.as(Failure).msg.must_equal(
@@ -704,14 +703,14 @@ describe Krikri::ArgspecValidator do
     failure.as(Failure).action_level?.must_equal(false)
     # Every real choice passes.
     %w[started stopped restarted reloaded].each do |choice|
-      Krikri::ArgspecValidator.validate(
+      validate(
         "sysvinit", "ansible.builtin.sysvinit",
         {"name" => "cron", "state" => choice, "enabled" => "true"}, vars).must_be_nil
     end
   end
 
   it "delegates service validation to the service_mgr module's spec" do
-    failure = Krikri::ArgspecValidator.validate(
+    failure = validate(
       "service", "ansible.builtin.service",
       {"name" => "ssh", "state" => "reloaded", "zz" => "1"},
       vars({"ansible_service_mgr" => JSON::Any.new("systemd")}))
@@ -722,21 +721,21 @@ describe Krikri::ArgspecValidator do
   end
 
   it "validates service against its own spec for a non-systemd manager (real gathers the fact on demand)" do
-    failure = Krikri::ArgspecValidator.validate(
+    failure = validate(
       "service", "ansible.builtin.service", {"name" => "ssh", "state" => "started", "zz" => "1"},
       {"ansible_service_mgr" => JSON::Any.new("sysvinit")})
-    failure.as(Failure).msg.starts_with?("Unsupported parameters for (ansible.legacy.service) module: zz.").must_equal(true)
+    failure.as(Failure).msg.must_match(/\AUnsupported parameters for \(ansible\.legacy\.service\) module: zz\./)
   end
 
   it "strips service's action-consumed use: from the delegated manager spec" do
-    Krikri::ArgspecValidator.validate(
+    validate(
       "service", "ansible.builtin.service",
       {"use" => "systemd", "name" => "docker", "enabled" => "true"},
       vars({"ansible_service_mgr" => JSON::Any.new("systemd")})).must_be_nil
   end
 
   it "strips systemd's UNUSED_PARAMS from service args instead of failing" do
-    Krikri::ArgspecValidator.validate(
+    validate(
       "service", "ansible.builtin.service",
       {"name" => "ntp", "state" => "started", "pattern" => "ntpd*"},
       vars({"ansible_service_mgr" => JSON::Any.new("systemd")})).must_be_nil
@@ -746,9 +745,9 @@ describe Krikri::ArgspecValidator do
     # Ansible's service action plugin resolves `use` before the fact: an
     # explicit use: names the module whose spec validates the task, so a
     # `use: service` task on a systemd host is checked against the generic
-    # service module's own argspec (live-verified vs 2.19.11: `force` is
+    # service module's own argspec (`force` is
     # rejected as a service option, `arguments` is accepted).
-    failure = Krikri::ArgspecValidator.validate(
+    failure = validate(
       "service", "ansible.builtin.service",
       {"use" => "service", "name" => "systemd-journald", "state" => "started", "force" => "true"},
       vars({"ansible_service_mgr" => JSON::Any.new("systemd")}))
@@ -757,7 +756,7 @@ describe Krikri::ArgspecValidator do
       "Supported parameters include: arguments, enabled, name, pattern, runlevel, " \
       "sleep, state (args).")
 
-    Krikri::ArgspecValidator.validate(
+    validate(
       "service", "ansible.builtin.service",
       {"use" => "service", "name" => "systemd-journald", "state" => "started",
        "arguments" => "--test-arg", "sleep" => "5", "pattern" => "journald"},
@@ -765,7 +764,7 @@ describe Krikri::ArgspecValidator do
   end
 
   it "rewrites a bool value to a choices option's single boolean overlap (apt upgrade: true)" do
-    Krikri::ArgspecValidator.validate(
+    validate(
       "apt", "ansible.builtin.apt",
       {"upgrade" => "true", "update_cache" => "true"},
       vars).must_be_nil
@@ -776,11 +775,11 @@ describe Krikri::ArgspecValidator do
   # BOOLEANS_FALSE themselves, so the rewrite lands on the bool choice
   # rather than failing the single-overlap rule.
   it "rewrites a bool value to a native True/False choice (docker_container pull: yes)" do
-    Krikri::ArgspecValidator.validate(
+    validate(
       "docker_container", "community.docker.docker_container",
       {"name" => "telegraf", "image" => "telegraf:latest", "pull" => "true"},
       vars).must_be_nil
-    Krikri::ArgspecValidator.validate(
+    validate(
       "docker_container", "community.docker.docker_container",
       {"name" => "telegraf", "image" => "telegraf:latest", "pull" => "false"},
       vars).must_be_nil
@@ -791,7 +790,7 @@ describe Krikri::ArgspecValidator do
   # docker_host|cli_context group before the compose module_utils pairs),
   # and errors.msg reports that first error only (#1319).
   it "reports all failing mutually-exclusive groups for docker_compose_v2 in spec order" do
-    failure = Krikri::ArgspecValidator.validate(
+    failure = validate(
       "docker_compose_v2", "community.docker.docker_compose_v2",
       {"docker_host" => "cofxhf", "cli_context" => "lvuejy",
        "definition" => "/opt/kpg-fixtures/compose.yml",
@@ -810,7 +809,7 @@ describe Krikri::ArgspecValidator do
   # never counts - git's separate_git_dir: passes beside bare's 'no'
   # default, live-verified vs 2.21.6 for both shapes.
   it "fails docker_compose_v2_pull cli_context with DOCKER_HOST in the task environment" do
-    failure = Krikri::ArgspecValidator.validate(
+    failure = validate(
       "docker_compose_v2_pull", "community.docker.docker_compose_v2_pull",
       {"cli_context" => "default", "project_src" => "/tmp"},
       vars, {"DOCKER_HOST" => "unix:///run/user/1000/podman/podman.sock"})
@@ -820,14 +819,14 @@ describe Krikri::ArgspecValidator do
   end
 
   it "passes git separate_git_dir beside bare's default (defaults never count for ME)" do
-    Krikri::ArgspecValidator.validate(
+    validate(
       "git", "ansible.builtin.git",
       {"repo" => "/tmp", "dest" => "/tmp/x", "separate_git_dir" => "/tmp/y"},
       vars).must_be_nil
   end
 
   it "passes debug var beside msg's default (defaults never count for ME)" do
-    Krikri::ArgspecValidator.validate(
+    validate(
       "debug", "ansible.builtin.debug",
       {"var" => "somename"}, vars).must_be_nil
   end
@@ -840,12 +839,12 @@ describe Krikri::ArgspecValidator do
      "ansible.builtin.dnf"       => {"name" => "x", "zz" => "1"},
      "ansible.builtin.py_module" => {"zz" => "1"},
     }.each do |module_name, params|
-      Krikri::ArgspecValidator.validate(module_name, module_name, params, vars).must_be_nil
+      validate(module_name, module_name, params, vars).must_be_nil
     end
   end
 
   it "returns nil for modules with no spec entry at all" do
-    Krikri::ArgspecValidator.validate(
+    validate(
       "some_library_module", "some_library_module", {"zz" => "1"}, vars
     ).must_be_nil
   end
@@ -855,10 +854,10 @@ describe Krikri::ArgspecValidator do
   # a dict-shaped option WITH suboptions that can't be parsed as a dict
   # raises check_type_dict's bare TypeError, and its text is the module
   # failure msg verbatim (no "argument 'x' is of type" wrapping).
-  # Captured live from ansible-playbook 2.19.11 with
+  # Captured live from ansible-playbook with
   # community.general.ini_file's section_has_values: ["fwtaiy"].
   it "fails a non-dict string element of a dict-elements option with check_type_dict's bare message" do
-    failure = Krikri::ArgspecValidator.validate(
+    failure = validate(
       "community.general.ini_file", "community.general.ini_file",
       {"path" => "/tmp/x", "section_has_values" => %(["fwtaiy"])}, vars)
     failure.wont_be_nil
@@ -867,18 +866,18 @@ describe Krikri::ArgspecValidator do
   end
 
   it "lets dict-shaped string elements of a dict-elements option through" do
-    Krikri::ArgspecValidator.validate(
+    validate(
       "community.general.ini_file", "community.general.ini_file",
       {"path" => "/tmp/x", "section_has_values" => %([{"option": "AllowedIps", "value": "10.4.0.11/32"}])}, vars
     ).must_be_nil
-    Krikri::ArgspecValidator.validate(
+    validate(
       "community.general.ini_file", "community.general.ini_file",
       {"path" => "/tmp/x", "section_has_values" => %(["option=AllowedIps"])}, vars
     ).must_be_nil
   end
 
   it "reports a non-string non-dict element with Ansible's own (format-swapped) wording" do
-    failure = Krikri::ArgspecValidator.validate(
+    failure = validate(
       "community.general.ini_file", "community.general.ini_file",
       {"path" => "/tmp/x", "section_has_values" => %([5])}, vars)
     failure.as(Failure).msg.must_equal(
@@ -886,7 +885,7 @@ describe Krikri::ArgspecValidator do
   end
 
   it "runs the no_log walk before every other check (bare dict error beats mutual exclusion)" do
-    failure = Krikri::ArgspecValidator.validate(
+    failure = validate(
       "community.general.ini_file", "community.general.ini_file",
       {"path" => "/tmp/x", "section_has_values" => %(["fwtaiy"]), "value" => "a", "values" => %(["b"])}, vars)
     failure.as(Failure).msg.must_equal("dictionary requested, could not parse JSON or key=value")
@@ -903,7 +902,7 @@ describe Krikri::ArgspecValidator do
   # #2192). The params wire demotes a native literal back to its plain
   # text, so the type comes from the parser's own marker.
   it "crashes on a native bool given to a dict-typed option's sub-spec (docker_image pull:)" do
-    failure = Krikri::ArgspecValidator.validate(
+    failure = validate(
       "docker_image", "community.docker.docker_image",
       {"name" => "grafana/grafana", "pull" => Krikri::NON_STRING_PARAM_PREFIX + "true"}, vars)
     failure.wont_be_nil
@@ -916,7 +915,7 @@ describe Krikri::ArgspecValidator do
   # a list of natives still reaches the walk element by element and the
   # first non-dict element crashes (live-verified vs 2.21.6).
   it "crashes on a native element of a list given to a dict-typed option" do
-    failure = Krikri::ArgspecValidator.validate(
+    failure = validate(
       "docker_image", "community.docker.docker_image",
       {"name" => "grafana/grafana", "pull" => Krikri::NON_STRING_MEMBER_PREFIX + "1"}, vars)
     failure.wont_be_nil
@@ -927,7 +926,7 @@ describe Krikri::ArgspecValidator do
   # the crash can sit one level down (live-verified vs 2.21.6:
   # `docker_image: {build: {container_limits: true}}`).
   it "crashes on a nested dict option's native scalar (build container_limits)" do
-    failure = Krikri::ArgspecValidator.validate(
+    failure = validate(
       "docker_image", "community.docker.docker_image",
       {"name" => "grafana/grafana", "build" => %({"container_limits":true,"path":"/tmp"})}, vars)
     failure.wont_be_nil
@@ -942,7 +941,7 @@ describe Krikri::ArgspecValidator do
   # password_expire_******** (issue #1622). Both messages live-captured
   # from ansible-playbook 2.21.6.
   it "censors provided no_log option values in a spec failure message (mysql_user)" do
-    failure = Krikri::ArgspecValidator.validate(
+    failure = validate(
       "ansible.mysql.mysql_user", "ansible.mysql.mysql_user",
       {"name" => "ugmgey", "password" => "kpg-pass-1",
        "password_expire" => "interval", "password_expire_interval" => "bybgql"}, vars)
@@ -951,7 +950,7 @@ describe Krikri::ArgspecValidator do
       "argument 'password_expire_********' is of type str and we were unable to convert to int: " \
       "\"'********'\" cannot be converted to an int")
 
-    Krikri::ArgspecValidator.validate(
+    validate(
       "ansible.mysql.mysql_user", "ansible.mysql.mysql_user",
       {"name" => "ugmgey", "password_expire_interval" => "bybgql"}, vars
     ).as(Failure).msg.must_equal(
@@ -963,10 +962,10 @@ describe Krikri::ArgspecValidator do
   # subject_ordered) escape the no_log walk and fail later, in the types
   # pass - wrapped as "Elements value for option ..." - which still beats
   # required_together (both are AnsibleModule init checks; live-diffed vs
-  # 2.19.11: subject_ordered ["str", "str"] plus a half-filled
+  # subject_ordered ["str", "str"] plus a half-filled
   # required_together pair fails with the Elements message).
   it "fails a suboption-less dict-elements option with the Elements wrapper (beats required_together)" do
-    failure = Krikri::ArgspecValidator.validate(
+    failure = validate(
       "openssl_csr", "community.crypto.openssl_csr",
       {"path" => "/tmp/x", "subject_ordered" => %(["kfscvy", "odrplk"]),
        "authority_cert_serial_number" => "24"}, vars)
@@ -977,7 +976,7 @@ describe Krikri::ArgspecValidator do
   end
 
   it "reports an int element of a dict-elements option with the class-converted wording" do
-    failure = Krikri::ArgspecValidator.validate(
+    failure = validate(
       "openssl_csr", "community.crypto.openssl_csr",
       {"path" => "/tmp/x", "subject_ordered" => %([24])}, vars)
     failure.as(Failure).msg.must_equal(
@@ -988,7 +987,7 @@ describe Krikri::ArgspecValidator do
   # Issue #3422: the merged python_class_name is parameters.py's
   # native_type_name for every value shape (live-verified vs 2.21.6).
   it "names a dict element of a dict-elements option as dict, not list" do
-    failure = Krikri::ArgspecValidator.validate(
+    failure = validate(
       "openssl_csr", "community.crypto.openssl_csr",
       {"path" => "/tmp/x", "subject_ordered" => %([[1]])}, vars)
     failure.as(Failure).msg.must_equal(
@@ -1001,7 +1000,7 @@ describe Krikri::ArgspecValidator do
   # int (live-verified vs 2.21.6), and the typed crash flag rides along.
   it "crashes a bigint-marked dict sub-spec value as not iterable" do
     marked = Krikri.bigint_sentinel("9999999999999999999")
-    failure = Krikri::ArgspecValidator.validate(
+    failure = validate(
       "iptables", "ansible.builtin.iptables",
       {"tcp_flags" => marked}, vars)
     failure.as(Failure).module_crash?.must_equal(true)
@@ -1010,7 +1009,7 @@ describe Krikri::ArgspecValidator do
   end
 
   it "reports a debug var dict via the merged class name helper" do
-    failure = Krikri::ArgspecValidator.validate(
+    failure = validate(
       "debug", "ansible.builtin.debug", {"var" => "{\"a\": 1}"}, vars)
     failure.as(Failure).msg.must_equal(
       "argument 'var' is of type dict and we were unable to convert to _check_type_str_no_conversion: " \
@@ -1018,7 +1017,7 @@ describe Krikri::ArgspecValidator do
   end
 
   it "lets key=value string elements of a suboption-less dict-elements option through" do
-    failure = Krikri::ArgspecValidator.validate(
+    failure = validate(
       "openssl_csr", "community.crypto.openssl_csr",
       {"path" => "/tmp/x", "subject_ordered" => %(["country_name=DE"]),
        "authority_cert_serial_number" => "24"}, vars)
@@ -1029,13 +1028,13 @@ describe Krikri::ArgspecValidator do
     # check_type_dict falls back to ast.literal_eval when the "{"-prefixed
     # string isn't JSON, so validation must accept a Python dict literal
     # instead of failing with "unable to evaluate string as dictionary".
-    Krikri::ArgspecValidator.validate(
+    validate(
       "get_url", "ansible.builtin.get_url",
       {"url" => "http://x/", "dest" => "/tmp/x", "headers" => "{'X-Custom': 'v'}"}, vars).must_be_nil
   end
 
   it "fails a key=value dict string with a field missing '='" do
-    failure = Krikri::ArgspecValidator.validate(
+    failure = validate(
       "get_url", "ansible.builtin.get_url",
       {"url" => "http://x/", "dest" => "/tmp/x", "headers" => "a=b, c"}, vars)
     failure.as(Failure).msg.must_equal(
@@ -1046,16 +1045,16 @@ describe Krikri::ArgspecValidator do
   it "fails assemble's missing src/dest at the action level, not the module spec" do
     # Ansible's assemble action plugin checks src/dest presence before the
     # remote_src staging and before the module validates anything
-    # (live-verified vs 2.19.11: a typo'd src with remote_src: true
+    # (a typo'd src with remote_src: true
     # reports the action-level "src and dest are required", never the
     # module's "missing required arguments: src").
-    failure = Krikri::ArgspecValidator.validate(
+    failure = validate(
       "assemble", "ansible.builtin.assemble",
       {"dest" => "/tmp/x", "rsc" => "/tmp/src", "remote_src" => "true"}, vars)
     failure.as(Failure).msg.must_equal("src and dest are required")
     failure.as(Failure).action_level?.must_equal(true)
 
-    failure = Krikri::ArgspecValidator.validate(
+    failure = validate(
       "assemble", "ansible.builtin.assemble",
       {"src" => "/tmp/src", "edst" => "/tmp/x"}, vars)
     failure.as(Failure).msg.must_equal("src and dest are required")
@@ -1066,16 +1065,16 @@ describe Krikri::ArgspecValidator do
     # Once the template action has run, src is consumed into the rendered
     # content - the post-action spec pass must fall through to the
     # unsupported-params check (Ansible's copy module rejects the leftover
-    # template-only params there, live-verified vs 2.19.11), while the
+    # template-only params there), while the
     # pre-action pass with the ORIGINAL params still enforces presence.
-    failure = Krikri::ArgspecValidator.validate(
+    failure = validate(
       "template", "ansible.builtin.template",
       {"dest" => "/tmp/x", "content" => "rendered\n", "outupt_encoding" => "utf-8"}, vars)
     failure.as(Failure).msg.must_equal(
       "Unsupported parameters for (ansible.legacy.copy) module: outupt_encoding. #{COPY_SUPPORTED_PARAMS}")
     failure.as(Failure).action_level?.must_equal(false)
 
-    failure = Krikri::ArgspecValidator.validate(
+    failure = validate(
       "template", "ansible.builtin.template",
       {"dest" => "/tmp/x", "ownre" => "root", "src_bogus" => "t.j2", "trim_blocks_bogus" => "true"}, vars)
     failure.as(Failure).msg.must_equal("src and dest are required")
@@ -1086,11 +1085,11 @@ describe Krikri::ArgspecValidator do
     # Ansible's assert action validates types (its own str_or_list_of_str
     # callable) BEFORE the unsupported-params error is appended, so a
     # wrong-type fail_msg wins over a typo'd key (live-verified vs
-    # 2.19.11 with fail_msg: 75 + that_bogus:). The wire carries the
+    # fail_msg: 75 + that_bogus:). The wire carries the
     # parser's non-string-literal marker; the demoted "75" text would
     # wrongly pass as a str.
     marked = Krikri::NON_STRING_PARAM_PREFIX + "75"
-    failure = Krikri::ArgspecValidator.validate(
+    failure = validate(
       "ansible.builtin.assert", "ansible.builtin.assert",
       {"fail_msg" => marked, "quiet" => "true", "that" => "true", "that_bogus" => "true"}, vars)
     failure.as(Failure).msg.must_equal(
@@ -1099,7 +1098,7 @@ describe Krikri::ArgspecValidator do
     failure.as(Failure).action_level?.must_equal(true)
 
     # Only the wrong type: same message shape, native bool this time.
-    failure = Krikri::ArgspecValidator.validate(
+    failure = validate(
       "ansible.builtin.assert", "ansible.builtin.assert",
       {"fail_msg" => Krikri::NON_STRING_PARAM_PREFIX + "true", "that" => "true"}, vars)
     failure.as(Failure).msg.must_equal(
@@ -1107,7 +1106,7 @@ describe Krikri::ArgspecValidator do
       "str_or_list_of_str: a string or list of strings is required")
 
     # Only the unsupported param: the unsupported error still fires.
-    failure = Krikri::ArgspecValidator.validate(
+    failure = validate(
       "ansible.builtin.assert", "ansible.builtin.assert",
       {"fail_msg" => "boom", "that" => "true", "that_bogus" => "true"}, vars)
     failure.as(Failure).msg.must_equal(
@@ -1115,7 +1114,7 @@ describe Krikri::ArgspecValidator do
       "module: that_bogus. Supported parameters include: fail_msg, quiet, success_msg, that (msg).")
 
     # A JSON-encoded list of strings passes Ansible's callable.
-    Krikri::ArgspecValidator.validate(
+    validate(
       "assert", "ansible.builtin.assert",
       {"fail_msg" => %(["a", "b"]), "that" => "true"}, vars
     ).must_be_nil
@@ -1185,11 +1184,11 @@ describe Krikri::ArgspecValidator do
   it "reports type errors in the module's own argument_spec order, not alphabetically" do
     # Ansible's _validate_argument_types walks argument_spec.items() in
     # DECLARATION order and the module fails on errors[0] - live-verified
-    # vs 2.19.11 with apt (which declares update_cache_retry_max_delay
+    # with apt (which declares update_cache_retry_max_delay
     # 4th, force 11th, allow_downgrade 22nd, lock_timeout 24th): a
     # wrong-typed int/bool pair reports whichever fails FIRST in that
     # order, so an alphabetical walk picks the wrong argument.
-    failure = Krikri::ArgspecValidator.validate(
+    failure = validate(
       "apt", "ansible.builtin.apt",
       {"name" => "x", "force" => "teoqdi", "update_cache_retry_max_delay" => "phxszz"}, vars)
     failure.as(Failure).msg.must_equal(
@@ -1198,7 +1197,7 @@ describe Krikri::ArgspecValidator do
 
     # Two wrong bools: spec order (force 11th) beats alphabetical order
     # (allow_downgrade sorts 2nd).
-    failure = Krikri::ArgspecValidator.validate(
+    failure = validate(
       "apt", "ansible.builtin.apt",
       {"name" => "x", "allow_downgrade" => "zz", "force" => "yy"}, vars)
     failure.as(Failure).msg.must_equal(
@@ -1211,8 +1210,8 @@ describe Krikri::ArgspecValidator do
     # Ansible's pause action validates its own spec (validate_argument_spec):
     # mutually exclusive, then types in declaration order, unsupported
     # params LAST - so a wrong-typed seconds beats a typo'd param
-    # (live-verified vs 2.19.11 with seconds: lraeca + miuntes: mngkxw).
-    failure = Krikri::ArgspecValidator.validate(
+    # (with seconds: lraeca + miuntes: mngkxw).
+    failure = validate(
       "pause", "ansible.builtin.pause",
       {"seconds" => "lraeca", "miuntes" => "mngkxw"}, vars)
     failure.as(Failure).msg.must_equal(
@@ -1224,27 +1223,27 @@ describe Krikri::ArgspecValidator do
     # quoted float string goes through int(str) directly and fails with
     # int()'s raw ValueError (live-verified: seconds: '1.5'), while a
     # native float truncates (int(1.5) == 1) and a native bool passes.
-    failure = Krikri::ArgspecValidator.validate(
+    failure = validate(
       "pause", "ansible.builtin.pause", {"seconds" => "1.5"}, vars)
     failure.as(Failure).msg.must_equal(
       "argument 'seconds' is of type str and we were unable to convert to int: " \
       "invalid literal for int() with base 10: '1.5'")
-    Krikri::ArgspecValidator.validate(
+    validate(
       "pause", "ansible.builtin.pause",
       {"seconds" => Krikri::NON_STRING_PARAM_PREFIX + "1.5"}, vars).must_be_nil
-    Krikri::ArgspecValidator.validate(
+    validate(
       "pause", "ansible.builtin.pause",
       {"seconds" => Krikri::NON_STRING_PARAM_PREFIX + "true"}, vars).must_be_nil
 
     # mutually exclusive still beats the type errors (real appends it
     # first), in Ansible's own "a|b" join.
-    failure = Krikri::ArgspecValidator.validate(
+    failure = validate(
       "pause", "ansible.builtin.pause",
       {"minutes" => "aa", "seconds" => "bb"}, vars)
     failure.as(Failure).msg.must_equal("parameters are mutually exclusive: minutes|seconds")
 
     # and the unsupported-params shape is unchanged
-    failure = Krikri::ArgspecValidator.validate(
+    failure = validate(
       "pause", "ansible.builtin.pause",
       {"prompt" => "uxpvfh", "prompt_bogus" => "uxpvfh"}, vars)
     failure.as(Failure).msg.must_equal(
@@ -1256,10 +1255,10 @@ describe Krikri::ArgspecValidator do
   # debug.py:40), which runs the same shared ArgumentSpecValidator before
   # the task does anything else - so Ansible reports errors[0] out of
   # mutually_exclusive -> types in declaration order (msg, var,
-  # verbosity) -> unsupported LAST. All live-verified vs 2.19.11.
+  # verbosity) -> unsupported LAST.
   it "validates debug's own spec before its unsupported-parameter error" do
     # A wrong-typed verbosity beats a typo'd key (msg_bogus) ...
-    failure = Krikri::ArgspecValidator.validate(
+    failure = validate(
       "debug", "ansible.builtin.debug",
       {"msg" => "gddznp", "verbosity" => "epdfma", "msg_bogus" => "gddznp"}, vars)
     failure.as(Failure).msg.must_equal(
@@ -1270,13 +1269,13 @@ describe Krikri::ArgspecValidator do
     failure.as(Failure).omit_changed?.must_equal(true)
 
     # ... while a msg+var pair beats both the type error and the typo.
-    failure = Krikri::ArgspecValidator.validate(
+    failure = validate(
       "debug", "ansible.builtin.debug",
       {"msg" => "hi", "var" => "ansible_hostname", "verbosity" => "zzz", "msg_bogus" => "x"}, vars)
     failure.as(Failure).msg.must_equal("parameters are mutually exclusive: msg|var")
 
     # A present-but-null msg is still "present" for that check.
-    failure = Krikri::ArgspecValidator.validate(
+    failure = validate(
       "debug", "ansible.builtin.debug",
       {"msg" => Krikri::NONE_SENTINEL, "var" => "ansible_hostname"}, vars)
     failure.as(Failure).msg.must_equal("parameters are mutually exclusive: msg|var")
@@ -1284,14 +1283,14 @@ describe Krikri::ArgspecValidator do
     # The unsupported-params error is Ansible's LAST, unchanged in wording
     # (and real echoes the FQCN the task was spelled with - the resolved
     # action-plugin path only for the ansible.builtin.debug spelling).
-    failure = Krikri::ArgspecValidator.validate(
+    failure = validate(
       "ansible.builtin.debug", "ansible.builtin.debug",
       {"var" => "nosuchvar_zz", "zz_bogus" => "1"}, vars)
     failure.as(Failure).msg.must_equal(
       "Unsupported parameters for (ansible_collections.ansible.builtin.plugins.action.debug) " \
       "module: zz_bogus. Supported parameters include: msg, var, verbosity.")
     failure.as(Failure).omit_changed?.must_equal(true)
-    Krikri::ArgspecValidator.validate(
+    validate(
       "debug", "ansible.builtin.debug",
       {"var" => "nosuchvar_zz", "zz_bogus" => "1"}, vars).as(Failure).msg.must_equal(
       "Unsupported parameters for (debug) module: zz_bogus. " \
@@ -1316,7 +1315,7 @@ describe Krikri::ArgspecValidator do
       "{\"a\": 1}"                                  => "argument 'verbosity' is of type dict and we were unable to convert to int: \"{'a': 1}\" cannot be converted to an int",
       Krikri::NONE_SENTINEL                         => "argument 'verbosity' is of type NoneType and we were unable to convert to int: \"None\" cannot be converted to an int",
     }.each do |value, expected|
-      failure = Krikri::ArgspecValidator.validate(
+      failure = validate(
         "debug", "ansible.builtin.debug", {"msg" => "hi", "verbosity" => value}, vars)
       if expected
         failure.as(Failure).msg.must_equal(expected)
@@ -1339,7 +1338,7 @@ describe Krikri::ArgspecValidator do
       Krikri::NONE_SENTINEL => nil,
       "playbook_dir"        => nil,
     }.each do |value, expected|
-      failure = Krikri::ArgspecValidator.validate(
+      failure = validate(
         "debug", "ansible.builtin.debug", {"var" => value}, vars)
       if expected
         failure.as(Failure).msg.must_equal(expected)
@@ -1349,7 +1348,7 @@ describe Krikri::ArgspecValidator do
     end
 
     # var is declared before verbosity, so its error wins when both fail.
-    failure = Krikri::ArgspecValidator.validate(
+    failure = validate(
       "debug", "ansible.builtin.debug",
       {"var" => Krikri::NON_STRING_PARAM_PREFIX + "5", "verbosity" => "qqq"}, vars)
     failure.as(Failure).msg.must_include("argument 'var' is of type int")
@@ -1359,17 +1358,17 @@ describe Krikri::ArgspecValidator do
   # boolean(strict=False) and hand the copy MODULE the coerced boolean, so
   # a spelling Ansible would reject never reaches that module's spec - except
   # on copy's remote_src branch, which passes the raw args (live-verified
-  # vs 2.19.11).
+  # ).
   it "never type-checks copy/template's follow the way their action plugin reads it" do
     template = {"src" => "/tmp/s.j2", "dest" => "/tmp/d", "follow" => "hcsjhk"}
     # template: the bad follow is coerced to False by the action plugin, so
     # a typo'd key is the only thing left to fail on.
-    failure = Krikri::ArgspecValidator.validate(
+    failure = validate(
       "template", "ansible.builtin.template", template.merge({"gropu" => "root"}), vars)
     failure.as(Failure).msg.must_equal(
       "Unsupported parameters for (ansible.legacy.copy) module: gropu. #{COPY_SUPPORTED_PARAMS}")
     # ... and a wrong-typed option alongside it is reported instead.
-    failure = Krikri::ArgspecValidator.validate(
+    failure = validate(
       "template", "ansible.builtin.template", template.merge({"backup" => "notabool"}), vars)
     failure.as(Failure).msg.must_equal(
       "argument 'backup' is of type str and we were unable to convert to bool: " \
@@ -1377,9 +1376,9 @@ describe Krikri::ArgspecValidator do
       "#{Krikri::PluginHelpers::BoolConversion.booleans_repr.join(", ")}")
     # copy: same on its controller-side path - which copy.py:422 picks with
     # the SAME boolean(strict=False), so 'no' and the string "false" are
-    # falsy there too (live-verified vs 2.19.11).
+    # falsy there too.
     {"no", "false", Krikri::NON_STRING_PARAM_PREFIX + "false"}.each do |remote_src|
-      failure = Krikri::ArgspecValidator.validate(
+      failure = validate(
         "copy", "ansible.builtin.copy",
         template.merge({"gorup" => "root", "remote_src" => remote_src}), vars)
       failure.as(Failure).msg.must_include("module: gorup.")
@@ -1388,7 +1387,7 @@ describe Krikri::ArgspecValidator do
     # ... but with a truthy remote_src the raw args go to the module, where
     # the strict spec does reject it - ahead of the typo'd key.
     {"true", "yes"}.each do |remote_src|
-      failure = Krikri::ArgspecValidator.validate(
+      failure = validate(
         "copy", "ansible.builtin.copy",
         template.merge({"gorup" => "root", "remote_src" => remote_src}), vars)
       failure.as(Failure).msg.must_include("argument 'follow' is of type str")
@@ -1398,19 +1397,19 @@ describe Krikri::ArgspecValidator do
   it "keeps template's own action-level checks ahead of the copy spec" do
     # `state` is a None check in Ansible's action plugin, so a `state:` with no
     # value passes it and only the typo'd key is reported.
-    failure = Krikri::ArgspecValidator.validate(
+    failure = validate(
       "template", "ansible.builtin.template",
       {"src" => "/tmp/s.j2", "dest" => "/tmp/d", "state" => "present", "gropu" => "root"}, vars)
     failure.as(Failure).msg.must_equal("'state' cannot be specified on a template")
     failure.as(Failure).action_level?.must_equal(true)
-    failure = Krikri::ArgspecValidator.validate(
+    failure = validate(
       "template", "ansible.builtin.template",
       {"src" => "/tmp/s.j2", "dest" => "/tmp/d", "state" => Krikri::NONE_SENTINEL, "gropu" => "root"}, vars)
     failure.as(Failure).msg.must_include("Unsupported parameters for (ansible.legacy.copy) module: gropu")
 
     # `decrypt` is action-only: copy's action plugin drops it (and content)
     # from the module args, so it is never an unsupported parameter.
-    failure = Krikri::ArgspecValidator.validate(
+    failure = validate(
       "template", "ansible.builtin.template",
       {"src" => "/tmp/s.j2", "dest" => "/tmp/d", "decrypt" => "notabool", "gropu" => "root"}, vars)
     failure.as(Failure).msg.must_equal(
@@ -1423,7 +1422,7 @@ describe Krikri::ArgspecValidator do
   # choices check, and every spec check precedes the unsupported-params
   # report.
   it "reports assert's first failing option in declaration order (success_msg before quiet)" do
-    failure = Krikri::ArgspecValidator.validate(
+    failure = validate(
       "assert", "ansible.builtin.assert",
       {"fail_msg" => "kpg failed", "quiet" => "desbfi",
        "success_msg" => Krikri::NON_STRING_PARAM_PREFIX + "14", "that" => "qbtoxp"}, vars)
@@ -1434,7 +1433,7 @@ describe Krikri::ArgspecValidator do
   end
 
   it "reports assert's quiet bool error when no earlier option fails" do
-    failure = Krikri::ArgspecValidator.validate(
+    failure = validate(
       "assert", "ansible.builtin.assert",
       {"quiet" => "desbfi", "that" => "qbtoxp"}, vars)
     failure.as(Failure).msg.must_equal(
@@ -1455,7 +1454,7 @@ describe Krikri::ArgspecValidator do
       {"status_code" => "200,abc", "timeout" => "notanint"}   => "#{elements}: \"'abc'\" cannot be converted to an int",
       {"timeout" => "notanint", "follow_redirects" => "56"}   => "argument 'timeout' is of type str and we were unable to convert to int: \"'notanint'\" cannot be converted to an int",
     }.each do |params, expected|
-      failure = Krikri::ArgspecValidator.validate(
+      failure = validate(
         "uri", "ansible.builtin.uri", params.merge({"url" => "jhbslx"}), vars)
       failure.as(Failure).msg.must_equal(expected)
     end
@@ -1464,11 +1463,11 @@ describe Krikri::ArgspecValidator do
   # uri's controller-side action plugin runs
   # BEFORE the module, so both of its checks surface as action-level
   # failures here - ahead of the module's own mutually_exclusive check.
-  # Messages live-verified against ansible-core 2.19.11.
+  # Messages.
   describe "uri's controller-side action plugin" do
     it "fails a src: the controller cannot see, with _find_needle's own message" do
       missing = File.join(Dir.tempdir, "uri-action-src-#{Random::Secure.hex(4)}.txt")
-      failure = Krikri::ArgspecValidator.validate(
+      failure = validate(
         "uri", "ansible.builtin.uri", {"url" => "http://127.0.0.1:1/x", "src" => missing}, vars)
       failure.as(Failure).msg.must_equal(
         "Task failed: Could not find or access '#{missing}' on the Ansible Controller.\n" \
@@ -1478,7 +1477,7 @@ describe Krikri::ArgspecValidator do
 
     it "reports the controller-side src: failure ahead of the module's mutual exclusion" do
       missing = File.join(Dir.tempdir, "uri-action-src-#{Random::Secure.hex(4)}.txt")
-      failure = Krikri::ArgspecValidator.validate(
+      failure = validate(
         "uri", "ansible.builtin.uri",
         {"url" => "http://127.0.0.1:1/x", "src" => missing, "body" => "hello"}, vars)
       failure.as(Failure).msg.must_include("on the Ansible Controller")
@@ -1486,12 +1485,11 @@ describe Krikri::ArgspecValidator do
 
     it "skips the controller-side src: check when remote_src is truthy" do
       missing = File.join(Dir.tempdir, "uri-action-src-#{Random::Secure.hex(4)}.txt")
-      failure = Krikri::ArgspecValidator.validate(
+      validate(
         "uri", "ansible.builtin.uri",
-        {"url" => "http://127.0.0.1:1/x", "src" => missing, "remote_src" => "true"}, vars)
-      failure.must_be_nil
+        {"url" => "http://127.0.0.1:1/x", "src" => missing, "remote_src" => "true"}, vars).must_be_nil
       # ... and a truthy native src: takes the same short-circuit.
-      Krikri::ArgspecValidator.validate(
+      validate(
         "uri", "ansible.builtin.uri",
         {"url" => "http://127.0.0.1:1/x", "src" => Krikri::NON_STRING_PARAM_PREFIX + "44",
          "remote_src" => "true"}, vars
@@ -1511,7 +1509,7 @@ describe Krikri::ArgspecValidator do
         Krikri::NON_STRING_MEMBER_PREFIX + "1," + Krikri::NON_STRING_MEMBER_PREFIX + "2" => "_AnsibleTaggedList",
         Krikri::NON_STRING_PARAM_PREFIX + %([1, 2])                                      => "_AnsibleTaggedList",
       }.each do |src, class_name|
-        failure = Krikri::ArgspecValidator.validate(
+        failure = validate(
           "uri", "ansible.builtin.uri", {"url" => "http://127.0.0.1:1/x", "src" => src}, vars)
         failure.as(Failure).msg.must_equal(
           "Task failed: '#{class_name}' object has no attribute 'split'")
@@ -1527,11 +1525,11 @@ describe Krikri::ArgspecValidator do
       [Krikri::NON_STRING_PARAM_PREFIX + "0",
        Krikri::NON_STRING_PARAM_PREFIX + "0.0",
        Krikri::NON_STRING_PARAM_PREFIX + "false"].each do |src|
-        Krikri::ArgspecValidator.validate(
+        validate(
           "uri", "ansible.builtin.uri", {"url" => "http://127.0.0.1:1/x", "src" => src}, vars
         ).must_be_nil
       end
-      failure = Krikri::ArgspecValidator.validate(
+      failure = validate(
         "uri", "ansible.builtin.uri",
         {"url" => "http://127.0.0.1:1/x", "src" => Krikri::NON_STRING_PARAM_PREFIX + "0",
          "body_format" => "form-multipart", "body" => "hello"}, vars)
@@ -1541,7 +1539,7 @@ describe Krikri::ArgspecValidator do
     # A whole-span `{{ }}` rendering to TEXT rides the wire behind the same
     # marker, but ansible sees a str and reports the ordinary not-found.
     it "keeps a str-typed marked src: on the controller-side existence check" do
-      failure = Krikri::ArgspecValidator.validate(
+      failure = validate(
         "uri", "ansible.builtin.uri",
         {"url" => "http://127.0.0.1:1/x", "src" => Krikri::NON_STRING_PARAM_PREFIX + "[]".to_json}, vars)
       failure.as(Failure).msg.must_include("Could not find or access '[]' on the Ansible Controller")
@@ -1555,7 +1553,7 @@ describe Krikri::ArgspecValidator do
         Krikri::NON_STRING_PARAM_PREFIX + "1.5" => "_AnsibleTaggedFloat",
         %(["1", "2"])                           => "_AnsibleTaggedList",
       }.each do |body, class_name|
-        failure = Krikri::ArgspecValidator.validate(
+        failure = validate(
           "uri", "ansible.builtin.uri",
           {"url" => "http://127.0.0.1:1/x", "body_format" => "form-multipart", "body" => body}, vars)
         failure.as(Failure).msg.must_equal("body must be mapping, cannot be type #{class_name}")
@@ -1564,25 +1562,25 @@ describe Krikri::ArgspecValidator do
     end
 
     it "reports a missing form-multipart body as NoneType" do
-      failure = Krikri::ArgspecValidator.validate(
+      failure = validate(
         "uri", "ansible.builtin.uri",
         {"url" => "http://127.0.0.1:1/x", "body_format" => "form-multipart"}, vars)
       failure.as(Failure).msg.must_equal("body must be mapping, cannot be type NoneType")
     end
 
     it "leaves a mapping body and a non-multipart body_format alone" do
-      Krikri::ArgspecValidator.validate(
+      validate(
         "uri", "ansible.builtin.uri",
         {"url" => "http://127.0.0.1:1/x", "body_format" => "form-multipart", "body" => %({"a":"b"})}, vars
       ).must_be_nil
-      Krikri::ArgspecValidator.validate(
+      validate(
         "uri", "ansible.builtin.uri",
         {"url" => "http://127.0.0.1:1/x", "body_format" => "form-urlencoded", "body" => "asgaub"}, vars
       ).must_be_nil
     end
 
     it "reports the body failure ahead of the module's method check" do
-      failure = Krikri::ArgspecValidator.validate(
+      failure = validate(
         "uri", "ansible.builtin.uri",
         {"url" => "http://127.0.0.1:1/x", "method" => "bad method",
          "body_format" => "form-multipart", "body" => "asgaub"}, vars)
@@ -1598,7 +1596,7 @@ describe Krikri::ArgspecValidator do
       {"status_code" => "1.0"} => nil,
       {"status_code" => "200"} => nil,
     }.each do |params, expected|
-      failure = Krikri::ArgspecValidator.validate(
+      failure = validate(
         "uri", "ansible.builtin.uri", params.merge({"url" => "jhbslx"}), vars)
       if expected
         failure.as(Failure).msg.must_equal(
