@@ -443,9 +443,9 @@ module Krikri
 
         # meta: (task.meta?) is another pseudo-module ("_meta", no
         # corresponding plugin binary) alongside the others already
-        # excluded here - real crash found benchmarking robertdebock's
-        # own roles over a genuine remote SSH host (round 18): every
-        # prior use of `meta: clear_facts` in this engine's own specs
+        # excluded here - found via robertdebock's own roles over a genuine
+        # remote SSH host: every prior use of `meta: clear_facts` in this
+        # engine's own specs
         # ran against `localhost`, which skips this whole pre-upload
         # path entirely (remote_hosts stays empty), so "_meta" being
         # added to required_plugins here never actually got looked up
@@ -468,9 +468,9 @@ module Krikri
         # when_passes?, so pre-uploading it would crash the same way the
         # pseudo-modules above used to: get_local_plugin_path would raise
         # "Plugin binary not found" for a module this engine never built
-        # (found live benchmarking round171's robertdebock.php - apache2_
-        # module - right after unavailable_module started keeping these
-        # tasks instead of dropping them at parse time).
+        # (found via robertdebock.php's apache2_ module right after
+        # unavailable_module started keeping these tasks instead of
+        # dropping them at parse time).
         next if task.unavailable_module
 
         # templated_action (Task's own doc; set when a dict-form
@@ -483,8 +483,8 @@ module Krikri
         # text. Same crash shape as unavailable_module above:
         # get_local_plugin_path("{{ ansible_pkg_mgr }}") raised outright
         # ("Plugin binary not found: {{ ansible_pkg_mgr }}"), crashing
-        # the whole run before a single task executed - found live via
-        # cchurch.admin-users (round 811129), whose "ensure sudo package
+        # the whole run before a single task executed - found via
+        # cchurch.admin-users, whose "ensure sudo package
         # is installed" task dispatches to whichever of apt:/dnf:/yum:
         # ansible_pkg_mgr resolves to per host.
         next if task.templated_action

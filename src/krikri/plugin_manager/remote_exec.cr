@@ -135,8 +135,8 @@ module Krikri
     # dial: real's `_remove_tmp_path` reuses the connection its module just
     # used, so it never authenticates a second time. `ControlPath=none`
     # re-dials instead, which turns a module that merely closed the host to
-    # NEW logins into an UNREACHABLE the module never produced - live
-    # benchmark round 29905183, SoInteractive.sshd (#1086): its
+    # NEW logins into an UNREACHABLE the module never produced -
+    # SoInteractive.sshd (#1086): its
     # `PermitRootLogin no` sshd_config + `restart sshd` handler leaves the
     # established session perfectly usable (real runs the whole role to
     # rc 0), while the forced re-dial got `root@host: Permission denied`.

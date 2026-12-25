@@ -1,4 +1,5 @@
 require "json"
+require "./py_dump"
 
 module Krikri
   # A JMESPath query engine backing the `json_query` filter (Ansible's own filter from `community.general`, commonly reachable as
@@ -128,8 +129,12 @@ module Krikri
     struct Token
       getter kind : TokenKind
       getter text : String
+      getter start : Int32
+      getter jmes_type : String
+      getter jmes_value : String
 
-      def initialize(@kind : TokenKind, @text : String); end
+      def initialize(@kind : TokenKind, @text : String, @start : Int32,
+                     @jmes_type : String, @jmes_value : String); end
     end
 
     class Tokenizer
@@ -143,53 +148,69 @@ module Krikri
           char = chars[i]
           case char
           when .whitespace? then i += 1
-          when '.'          then tokens << Token.new(TokenKind::Dot, "."); i += 1
-          when '*'          then tokens << Token.new(TokenKind::Star, "*"); i += 1
-          when '['          then tokens << Token.new(TokenKind::LBracket, "["); i += 1
-          when ']'          then tokens << Token.new(TokenKind::RBracket, "]"); i += 1
-          when '{'          then tokens << Token.new(TokenKind::LBrace, "{"); i += 1
-          when '}'          then tokens << Token.new(TokenKind::RBrace, "}"); i += 1
-          when '('          then tokens << Token.new(TokenKind::LParen, "("); i += 1
-          when ')'          then tokens << Token.new(TokenKind::RParen, ")"); i += 1
-          when ','          then tokens << Token.new(TokenKind::Comma, ","); i += 1
-          when ':'          then tokens << Token.new(TokenKind::Colon, ":"); i += 1
-          when '@'          then tokens << Token.new(TokenKind::At, "@"); i += 1
-          when '?'          then tokens << Token.new(TokenKind::Question, "?"); i += 1
+          when '.'          then emit(tokens, TokenKind::Dot, ".", i, "dot"); i += 1
+          when '*'          then emit(tokens, TokenKind::Star, "*", i, "star"); i += 1
+          when '['
+            next_char = i + 1 < chars.size ? chars[i + 1] : nil
+            jtype, jvalue = case next_char
+                            when ']' then {"flatten", "[]"}
+                            when '?' then {"filter", "[?"}
+                            else          {"lbracket", "["}
+                            end
+            emit(tokens, TokenKind::LBracket, "[", i, jtype, jvalue)
+            i += 1
+          when ']' then emit(tokens, TokenKind::RBracket, "]", i, "rbracket"); i += 1
+          when '{' then emit(tokens, TokenKind::LBrace, "{", i, "lbrace"); i += 1
+          when '}' then emit(tokens, TokenKind::RBrace, "}", i, "rbrace"); i += 1
+          when '(' then emit(tokens, TokenKind::LParen, "(", i, "lparen"); i += 1
+          when ')' then emit(tokens, TokenKind::RParen, ")", i, "rparen"); i += 1
+          when ',' then emit(tokens, TokenKind::Comma, ",", i, "comma"); i += 1
+          when ':' then emit(tokens, TokenKind::Colon, ":", i, "colon"); i += 1
+          when '@' then emit(tokens, TokenKind::At, "@", i, "current"); i += 1
+          when '?'
+            # jmespath.py's lexer only knows '?' as the second character of
+            # its '[?' filter token; a standalone '?' is an unknown token.
+            if i > 0 && chars[i - 1] == '['
+              emit(tokens, TokenKind::Question, "?", i, "filter")
+              i += 1
+            else
+              raise lexer_error(i, "?", "Unknown token ?")
+            end
           when '<'
             if i + 1 < chars.size && chars[i + 1] == '='
-              tokens << Token.new(TokenKind::Le, "<="); i += 2
+              emit(tokens, TokenKind::Le, "<=", i, "lte"); i += 2
             else
-              tokens << Token.new(TokenKind::Lt, "<"); i += 1
+              emit(tokens, TokenKind::Lt, "<", i, "lt"); i += 1
             end
           when '>'
             if i + 1 < chars.size && chars[i + 1] == '='
-              tokens << Token.new(TokenKind::Ge, ">="); i += 2
+              emit(tokens, TokenKind::Ge, ">=", i, "gte"); i += 2
             else
-              tokens << Token.new(TokenKind::Gt, ">"); i += 1
+              emit(tokens, TokenKind::Gt, ">", i, "gt"); i += 1
             end
           when '!'
             if i + 1 < chars.size && chars[i + 1] == '='
-              tokens << Token.new(TokenKind::Ne, "!="); i += 2
+              emit(tokens, TokenKind::Ne, "!=", i, "ne"); i += 2
             else
-              tokens << Token.new(TokenKind::Bang, "!"); i += 1
+              emit(tokens, TokenKind::Bang, "!", i, "not"); i += 1
             end
           when '='
             if i + 1 < chars.size && chars[i + 1] == '='
-              tokens << Token.new(TokenKind::Eq, "=="); i += 2
+              emit(tokens, TokenKind::Eq, "==", i, "eq"); i += 2
             else
-              raise Error.new("Invalid jmespath expression: unexpected single '=' at #{i}")
+              raise lexer_error(i, "=", "Unknown token '='")
             end
           when '|'
             if i + 1 < chars.size && chars[i + 1] == '|'
-              tokens << Token.new(TokenKind::PipePipe, "||"); i += 2
+              emit(tokens, TokenKind::PipePipe, "||", i, "or"); i += 2
             else
-              tokens << Token.new(TokenKind::Pipe, "|"); i += 1
+              emit(tokens, TokenKind::Pipe, "|", i, "pipe"); i += 1
             end
           when '&'
             if i + 1 < chars.size && chars[i + 1] == '&'
-              tokens << Token.new(TokenKind::AndAnd, "&&"); i += 2
+              emit(tokens, TokenKind::AndAnd, "&&", i, "and"); i += 2
             else
-              tokens << Token.new(TokenKind::Amp, "&"); i += 1
+              emit(tokens, TokenKind::Amp, "&", i, "expref"); i += 1
             end
           when '\'', '"'
             string, next_i = read_quoted(chars, i)
@@ -197,15 +218,19 @@ module Krikri
             # (`contains(@, 'ell')`), double-quoted is a QUOTED
             # IDENTIFIER (`"weird-key"` names a field) - different token
             # kinds, different parse results.
-            tokens << Token.new(char == '\'' ? TokenKind::StringLit : TokenKind::QuotedIdent, string)
+            if char == '\''
+              emit(tokens, TokenKind::StringLit, string, i, "literal", string)
+            else
+              emit(tokens, TokenKind::QuotedIdent, string, i, "quoted_identifier", string)
+            end
             i = next_i
           when '`'
             raw, next_i = read_raw(chars, i)
-            tokens << Token.new(TokenKind::RawLit, raw)
+            emit(tokens, TokenKind::RawLit, raw, i, "literal", literal_token_value(raw))
             i = next_i
           when '-', '0'..'9'
             number, next_i = read_number(chars, i)
-            tokens << Token.new(TokenKind::Number, number)
+            emit(tokens, TokenKind::Number, number, i, "number", normalize_int_token(number))
             i = next_i
           else
             if char.ascii_letter? || char == '_'
@@ -213,51 +238,128 @@ module Krikri
               while i < chars.size && (chars[i].ascii_alphanumeric? || chars[i] == '_')
                 i += 1
               end
-              tokens << Token.new(TokenKind::Identifier, chars[start...i].join)
+              text = chars[start...i].join
+              emit(tokens, TokenKind::Identifier, text, start, "unquoted_identifier", text)
             else
-              raise Error.new("Invalid jmespath expression: unexpected character '#{char}' at #{i}")
+              raise lexer_error(i, char.to_s, "Unknown token #{char}")
             end
           end
         end
-        tokens << Token.new(TokenKind::Eof, "")
+        tokens << Token.new(TokenKind::Eof, "", chars.size, "eof", "")
         tokens
+      end
+
+      private def emit(tokens : Array(Token), kind : TokenKind, text : String, start : Int32,
+                       jmes_type : String, jmes_value : String = text) : Nil
+        tokens << Token.new(kind, text, start, jmes_type, jmes_value)
+      end
+
+      private def lexer_error(position : Int32, _value : String, message : String) : PlainError
+        PlainError.new("Bad jmespath expression: #{message}:\n#{@input}\n#{" " * position}^")
       end
 
       private def read_quoted(chars, start) : {String, Int32}
         quote = chars[start]
         i = start + 1
         result = String::Builder.new
-        while i < chars.size && chars[i] != quote
-          if chars[i] == '\\' && i + 1 < chars.size
-            result << chars[i + 1]
-            i += 2
-          else
-            result << chars[i]
-            i += 1
+        if quote == '\''
+          # jmespath.py's raw string literal only unescapes \' - every other
+          # backslash stays as written.
+          while i < chars.size && chars[i] != '\''
+            if chars[i] == '\\'
+              if i + 1 >= chars.size
+                raise lexer_error(start, @input[start..], "Unclosed ' delimiter")
+              end
+              if chars[i + 1] == '\''
+                result << '\''
+              else
+                result << '\\' << chars[i + 1]
+              end
+              i += 2
+            else
+              result << chars[i]
+              i += 1
+            end
+          end
+          raise lexer_error(start, @input[start..], "Unclosed ' delimiter") if i >= chars.size
+          {result.to_s, i + 1}
+        else
+          while i < chars.size
+            if chars[i] == '\\'
+              i += 2
+            elsif chars[i] == '"'
+              break
+            else
+              i += 1
+            end
+          end
+          raise lexer_error(start, @input[start..], "Unclosed \" delimiter") if i >= chars.size
+          raw = chars[start..i].join
+          begin
+            {JSON.parse(raw).as_s, i + 1}
+          rescue JSON::ParseException
+            raise lexer_error(start, @input[start..], "Invalid \\escape")
           end
         end
-        raise Error.new("Invalid jmespath expression: unterminated string") if i >= chars.size
-        {result.to_s, i + 1}
       end
 
       private def read_raw(chars, start) : {String, Int32}
         i = start + 1
         result = String::Builder.new
         while i < chars.size && chars[i] != '`'
-          result << chars[i]
-          i += 1
+          if chars[i] == '\\'
+            if i + 1 >= chars.size
+              raise lexer_error(start, @input[start..], "Unclosed ` delimiter")
+            end
+            if chars[i + 1] == '`'
+              result << '`'
+            else
+              result << '\\' << chars[i + 1]
+            end
+            i += 2
+          else
+            result << chars[i]
+            i += 1
+          end
         end
-        raise Error.new("Invalid jmespath expression: unterminated raw literal") if i >= chars.size
+        raise lexer_error(start, @input[start..], "Unclosed ` delimiter") if i >= chars.size
         {result.to_s.strip, i + 1}
       end
 
       private def read_number(chars, start) : {String, Int32}
         i = start
-        i += 1 if chars[i] == '-'
-        while i < chars.size && (chars[i].ascii_number? || chars[i] == '.')
+        if chars[i] == '-'
+          unless i + 1 < chars.size && chars[i + 1].ascii_number?
+            raise lexer_error(i, "-", "Unknown token '-'")
+          end
+          i += 1
+        end
+        while i < chars.size && chars[i].ascii_number?
           i += 1
         end
         {chars[start...i].join, i}
+      end
+
+      private def normalize_int_token(text : String) : String
+        negative = text.starts_with?('-')
+        digits = negative ? text[1..] : text
+        digits = digits.lstrip('0')
+        digits = "0" if digits.empty?
+        negative && digits != "0" ? "-#{digits}" : digits
+      end
+
+      private def literal_token_value(text : String) : String
+        parsed = begin
+          JSON.parse(text)
+        rescue JSON::ParseException
+          JSON.parse(text.to_json)
+        end
+        case v = parsed.raw
+        when Nil    then "None"
+        when Bool   then v ? "True" : "False"
+        when String then v
+        else             parsed.to_json
+        end
       end
     end
 
@@ -382,13 +484,17 @@ module Krikri
       end
 
       def expect_end : Nil
-        unless peek.kind == TokenKind::Eof
-          raise Error.new("Invalid jmespath expression: unexpected token '#{peek.text}' in #{@source.inspect}")
-        end
+        return if peek.kind == TokenKind::Eof
+        token = peek
+        parse_error_at(token, "Unexpected token: #{token.jmes_value}")
       end
 
       private def peek : Token
         @tokens[0]
+      end
+
+      private def peek_at(offset : Int32) : Token
+        @tokens[offset]? || @tokens.last
       end
 
       private def advance : Token
@@ -401,25 +507,26 @@ module Krikri
         advance
       end
 
-      private def expect(kind : TokenKind, what : String) : Token
+      private def expect(kind : TokenKind, jmes_type : String) : Token
         token = peek
         unless token.kind == kind
-          raise_unexpected("expected #{what}, got '#{token.text}'")
+          incomplete_error if token.kind == TokenKind::Eof
+          parse_error_at(token, "Expecting: #{jmes_type}, got: #{token.jmes_type}")
         end
         advance
         token
       end
 
-      # The EOF token's text is the empty string, so a message naming ''
-      # means the expression ended mid-way - jmespath.py reports those as
-      # an incomplete expression (see incomplete_expression_detail), which
-      # gets its own type rather than a text sniff.
-      private def raise_unexpected(message : String) : NoReturn
-        message = "Invalid jmespath expression: #{message} in #{@source.inspect}"
-        if peek.kind == TokenKind::Eof
-          raise IncompleteExpressionError.new(message)
-        end
-        raise Error.new(message)
+      private def incomplete_error : NoReturn
+        raise IncompleteExpressionError.new(JMESPath.incomplete_expression_detail(@source))
+      end
+
+      private def parse_error_at(token : Token, reason : String) : NoReturn
+        parse_error_at(token.start, token.jmes_value, token.jmes_type, reason)
+      end
+
+      private def parse_error_at(position : Int32, value : String, jmes_type : String, reason : String) : NoReturn
+        raise PlainError.new("#{reason}: Parse error at column #{position}, token \"#{value}\" (#{jmes_type.upcase}), for expression:\n\"#{@source}\"\n#{" " * (position + 1)}^")
       end
 
       private def parse_pipe : Node
@@ -488,19 +595,34 @@ module Krikri
             elsif peek.kind == TokenKind::LBrace
               node = parse_multiselect_hash(node)
             elsif peek.kind == TokenKind::LBracket
+              bracket = peek
+              if bracket.jmes_type == "flatten" || bracket.jmes_type == "filter"
+                parse_error_at(bracket, "Expecting: ['quoted_identifier', 'unquoted_identifier', 'lbracket', 'lbrace'], got: #{bracket.jmes_type}")
+              end
               node = parse_multiselect_list(node)
             else
-              token = expect_ident_or_string("field name after '.'")
-              if token.kind == TokenKind::Identifier && peek.kind == TokenKind::LParen
-                # jmespath.py parses `expr.join('/', @)` as a chained
-                # function call: the '(' after a plain identifier turns
-                # it into a function name, and the left expression only
-                # supplies the value the function's `@` sees (ansible's
-                # json_query accepts this form; the JMESPath spec does
-                # not cover it).
-                node = SubExpression.new(node, FunctionCall.new(token.text, parse_function_args))
+              token = peek
+              case token.kind
+              when TokenKind::Identifier, TokenKind::QuotedIdent
+                advance
+                if token.kind == TokenKind::QuotedIdent && peek.kind == TokenKind::LParen
+                  parse_error_at(0, "(", "lparen", "Quoted identifier not allowed for function names.")
+                end
+                if token.kind == TokenKind::Identifier && peek.kind == TokenKind::LParen
+                  # jmespath.py parses `expr.join('/', @)` as a chained
+                  # function call: the '(' after a plain identifier turns
+                  # it into a function name, and the left expression only
+                  # supplies the value the function's `@` sees (ansible's
+                  # json_query accepts this form; the JMESPath spec does
+                  # not cover it).
+                  node = SubExpression.new(node, FunctionCall.new(token.text, parse_function_args))
+                else
+                  node = SubExpression.new(node, Field.new(token.text))
+                end
               else
-                node = SubExpression.new(node, Field.new(token.text))
+                # jmespath.py reports EOF here as a ParseError (dot RHS),
+                # not an IncompleteExpressionError.
+                parse_error_at(token, "Expecting: ['quoted_identifier', 'unquoted_identifier', 'lbracket', 'lbrace'], got: #{token.jmes_type}")
               end
             end
           elsif peek.kind == TokenKind::LBracket
@@ -513,7 +635,8 @@ module Krikri
       end
 
       private def parse_primary : Node
-        case peek.kind
+        token = peek
+        case token.kind
         when TokenKind::At
           advance
           Current.new
@@ -525,39 +648,10 @@ module Krikri
         when TokenKind::LParen
           advance
           node = parse_expression
-          expect(TokenKind::RParen, "')'")
+          expect(TokenKind::RParen, "rparen")
           node
         when TokenKind::LBracket
-          # Expression-initial '[': a multi-select list when it has
-          # comma-separated items, but an index/slice directly on the
-          # current node when it holds a single number (`[1]`, `[:2]`).
-          # `[]`/`[*]`/`[?...]` at expression start are the wildcard,
-          # flatten and filter forms applied to the current node.
-          advance
-          case peek.kind
-          when TokenKind::RBracket
-            advance
-            return Flatten.new(Current.new)
-          when TokenKind::Star
-            advance
-            expect(TokenKind::RBracket, "']'")
-            return Wildcard.new(Current.new)
-          when TokenKind::Question
-            advance
-            condition = parse_expression
-            expect(TokenKind::RBracket, "']'")
-            return Filter.new(Current.new, condition)
-          when TokenKind::Number, TokenKind::Colon
-            return parse_slice_or_index(Current.new)
-          else
-            # fall through to the multi-select list below
-          end
-          items = [parse_expression]
-          while accept(TokenKind::Comma)
-            items << parse_expression
-          end
-          expect(TokenKind::RBracket, "']'")
-          MultiSelectList.new(nil, items)
+          parse_primary_bracket
         when TokenKind::LBrace
           parse_multiselect_hash(nil)
         when TokenKind::Identifier
@@ -573,37 +667,80 @@ module Krikri
           # IDENTIFIER (below) - the two tokenize differently.
           Literal.new(JSON::Any.new(advance.text))
         when TokenKind::QuotedIdent
-          Field.new(advance.text)
+          name = advance.text
+          if peek.kind == TokenKind::LParen
+            parse_error_at(0, "(", "lparen", "Quoted identifier not allowed for function names.")
+          end
+          Field.new(name)
         when TokenKind::Number
-          Literal.new(JSON.parse(advance.text))
+          # jmespath.py has no nud for a number token: a bare `1` outside
+          # an index/slice is a parse error, not a JSON literal.
+          parse_error_at(token, "invalid token")
         else
-          raise_unexpected("unexpected token '#{peek.text}'")
+          incomplete_error if token.kind == TokenKind::Eof
+          parse_error_at(token, "invalid token")
+        end
+      end
+
+      # Expression-initial '[': `[]`/`[*]`/`[?...]` are the flatten, wildcard
+      # and filter forms applied to the current node; an index/slice applies
+      # to the current node; anything else is a multi-select list.
+      private def parse_primary_bracket : Node
+        open = expect(TokenKind::LBracket, "lbracket")
+        if open.jmes_type == "flatten"
+          expect(TokenKind::RBracket, "rbracket")
+          return Flatten.new(Current.new)
+        elsif open.jmes_type == "filter"
+          advance if peek.kind == TokenKind::Question
+          condition = parse_expression
+          expect(TokenKind::RBracket, "rbracket")
+          return Filter.new(Current.new, condition)
+        end
+        case peek.kind
+        when TokenKind::Number, TokenKind::Colon
+          parse_slice_or_index(Current.new)
+        when TokenKind::Star
+          advance
+          expect(TokenKind::RBracket, "rbracket")
+          Wildcard.new(Current.new)
+        else
+          items = [] of Node
+          items << parse_expression
+          while peek.kind != TokenKind::RBracket
+            expect(TokenKind::Comma, "comma")
+            items << parse_expression
+          end
+          expect(TokenKind::RBracket, "rbracket")
+          MultiSelectList.new(nil, items)
         end
       end
 
       # Parses everything a postfix `[` can introduce.
       private def parse_bracket(left : Node) : Node
-        expect(TokenKind::LBracket, "'['")
-        case peek.kind
-        when TokenKind::RBracket
-          advance
-          Flatten.new(left)
-        when TokenKind::Star
-          advance
-          expect(TokenKind::RBracket, "']'")
-          Wildcard.new(left)
-        when TokenKind::Question
-          advance
+        open = expect(TokenKind::LBracket, "lbracket")
+        if open.jmes_type == "flatten"
+          expect(TokenKind::RBracket, "rbracket")
+          return Flatten.new(left)
+        elsif open.jmes_type == "filter"
+          advance if peek.kind == TokenKind::Question
           condition = parse_expression
-          expect(TokenKind::RBracket, "']'")
-          Filter.new(left, condition)
+          expect(TokenKind::RBracket, "rbracket")
+          return Filter.new(left, condition)
+        end
+        case peek.kind
         when TokenKind::Number, TokenKind::Colon
           parse_slice_or_index(left)
+        when TokenKind::Star
+          advance
+          expect(TokenKind::RBracket, "rbracket")
+          Wildcard.new(left)
         else
-          # jmespath.py rejects a bare multi-select list here (`foo[a, b]`
-          # is a parse error); only a dot puts one after an expression -
-          # see parse_multiselect_list.
-          raise_unexpected("expected index, slice, wildcard, flatten or filter after '[', got '#{peek.text}'")
+          # jmespath.py's led_lbracket matches a star here, so a bare
+          # multi-select list after an expression (`foo[a, b]`) is a parse
+          # error; only a dot puts one after an expression.
+          token = peek
+          incomplete_error if token.kind == TokenKind::Eof
+          parse_error_at(token, "Expecting: star, got: #{token.jmes_type}")
         end
       end
 
@@ -612,30 +749,43 @@ module Krikri
       # projection form (found by the hax0rbana_adam.firefox_geckodriver
       # round, issue #9).
       private def parse_multiselect_hash(left : Node?) : Node
-        expect(TokenKind::LBrace, "'{'")
+        expect(TokenKind::LBrace, "lbrace")
         entries = [] of Tuple(String, Node)
         loop do
-          key_token = expect_ident_or_string("hash key")
-          expect(TokenKind::Colon, "':'")
+          key_token = expect_hash_key
+          expect(TokenKind::Colon, "colon")
           entries << {key_token.text, parse_expression}
-          break unless accept(TokenKind::Comma)
+          if peek.kind == TokenKind::Comma
+            advance
+          else
+            break
+          end
         end
-        expect(TokenKind::RBrace, "'}'")
+        expect(TokenKind::RBrace, "rbrace")
         MultiSelectHash.new(left, entries)
+      end
+
+      private def expect_hash_key : Token
+        token = peek
+        case token.kind
+        when TokenKind::Identifier, TokenKind::QuotedIdent
+          advance
+        else
+          incomplete_error if token.kind == TokenKind::Eof
+          parse_error_at(token, "Expecting: ['quoted_identifier', 'unquoted_identifier'], got: #{token.jmes_type}")
+        end
       end
 
       # Parses `(expr, expr, ...)` after a function name - shared by the
       # expression-initial and chained (`expr.join('/', @)`) forms.
       private def parse_function_args : Array(Node)
-        expect(TokenKind::LParen, "'('")
+        expect(TokenKind::LParen, "lparen")
         args = [] of Node
-        unless peek.kind == TokenKind::RParen
+        while peek.kind != TokenKind::RParen
           args << parse_expression
-          while accept(TokenKind::Comma)
-            args << parse_expression
-          end
+          advance if peek.kind == TokenKind::Comma
         end
-        expect(TokenKind::RParen, "')'")
+        expect(TokenKind::RParen, "rparen")
         args
       end
 
@@ -643,53 +793,50 @@ module Krikri
       # (`foo.[a, b]`); jmespath.py rejects `.[]`, `.[0]` and `.[?...]`
       # there - those need a field between the dot and the bracket.
       private def parse_multiselect_list(left : Node?) : Node
-        expect(TokenKind::LBracket, "'['")
-        items = [parse_expression]
-        while accept(TokenKind::Comma)
+        expect(TokenKind::LBracket, "lbracket")
+        items = [] of Node
+        loop do
           items << parse_expression
+          if peek.kind == TokenKind::RBracket
+            break
+          else
+            expect(TokenKind::Comma, "comma")
+          end
         end
-        expect(TokenKind::RBracket, "']'")
+        expect(TokenKind::RBracket, "rbracket")
         MultiSelectList.new(left, items)
       end
 
       private def parse_slice_or_index(left : Node) : Node
-        start = nil
-        step : Int64? = nil
-
-        if token = accept(TokenKind::Number)
-          start = parse_number(token)
-        end
-
-        if accept(TokenKind::Colon)
-          stop = accept(TokenKind::Number).try { |number_token| parse_number(number_token) }
-          if accept(TokenKind::Colon)
-            step_token = accept(TokenKind::Number)
-            raise Error.new("Invalid jmespath expression: slice step is required after second ':'") unless step_token
-            step = parse_number(step_token)
+        if peek.kind == TokenKind::Colon || peek_at(1).kind == TokenKind::Colon
+          parts = [nil, nil, nil] of Int64?
+          index = 0
+          current = peek
+          while current.kind != TokenKind::RBracket && index < 3
+            if current.kind == TokenKind::Colon
+              index += 1
+              parse_error_at(current, "syntax error") if index == 3
+              advance
+            elsif current.kind == TokenKind::Number
+              parts[index] = parse_number(current)
+              advance
+            else
+              parse_error_at(current, "syntax error")
+            end
+            current = peek
           end
-          expect(TokenKind::RBracket, "']'")
-          Slice.new(left, start, stop, step || 1i64)
+          expect(TokenKind::RBracket, "rbracket")
+          Slice.new(left, parts[0], parts[1], parts[2] || 1_i64)
         else
-          raise Error.new("Invalid jmespath expression: missing index") unless start
-          expect(TokenKind::RBracket, "']'")
-          Index.new(left, start)
+          token = expect(TokenKind::Number, "number")
+          index = parse_number(token)
+          expect(TokenKind::RBracket, "rbracket")
+          Index.new(left, index)
         end
       end
 
-      # A number token's text can still be no integer (`[1.5]` - the
-      # tokenizer accepts dots); jmespath.py rejects that at parse time.
       private def parse_number(token : Token) : Int64
-        token.text.to_i64? ||
-          raise Error.new("Invalid jmespath expression: invalid number '#{token.text}' in #{@source.inspect}")
-      end
-
-      private def expect_ident_or_string(what : String) : Token
-        case peek.kind
-        when TokenKind::Identifier, TokenKind::QuotedIdent
-          advance
-        else
-          raise_unexpected("expected #{what}, got '#{peek.text}'")
-        end
+        token.text.to_i64? || parse_error_at(token, "invalid token")
       end
 
       private def parse_raw_literal(text : String) : JSON::Any
@@ -1096,6 +1243,7 @@ module Krikri
       end
 
       private def describe(raw) : String
+        return "number" if raw.is_a?(String) && Krikri.bigint_digits(raw)
         case raw
         when Nil            then "null"
         when Bool           then "boolean"
@@ -1143,12 +1291,20 @@ module Krikri
                   found = args.find { |arg| !arg.raw.nil? }
                   found || NULL
                 when "to_string"
-                  raw = args[0]?.try(&.raw)
-                  JSON::Any.new(raw.is_a?(String) ? raw : args[0].to_json)
+                  arg = args[0]? || NULL
+                  raw = arg.raw
+                  if raw.is_a?(String) && !Krikri.bigint_digits(raw)
+                    JSON::Any.new(raw)
+                  else
+                    # jmespath.py: json.dumps(arg, separators=(',', ':'), default=str)
+                    # with Python's default ensure_ascii=True.
+                    JSON::Any.new(Krikri::PyDump.json(arg, compact: true))
+                  end
                 when "to_number"
                   to_number_value(args[0]?)
                 when "to_array"
-                  JSON::Any.new([args[0]? || NULL])
+                  arg = args[0]? || NULL
+                  arg.raw.is_a?(Array) ? arg : JSON::Any.new([arg])
                 when "abs"
                   raw = args[0]?.try(&.raw)
                   if raw.is_a?(Int64)
@@ -1526,8 +1682,10 @@ module Krikri
         return NULL unless value
         case raw = value.raw
         when Int64, Float64 then value
-        when String         then python_number(raw) || NULL
-        else                     NULL
+        when String
+          return value if Krikri.bigint_digits(raw)
+          python_number(raw) || NULL
+        else NULL
         end
       end
 
@@ -1540,17 +1698,27 @@ module Krikri
         return nil unless is_int || is_float
         cleaned = stripped.gsub("_", "")
         if is_int
-          begin
-            return JSON::Any.new(cleaned.to_i64)
-          rescue ArgumentError
-            return JSON::Any.new(cleaned.to_f64)
+          digits = normalize_decimal_digits(cleaned)
+          if parsed = digits.to_i64?
+            return JSON::Any.new(parsed)
           end
+          return JSON::Any.new(Krikri.bigint_sentinel(digits))
         end
         begin
           JSON::Any.new(cleaned.to_f64)
         rescue ArgumentError
           nil
         end
+      end
+
+      # Python int()'s canonical decimal spelling: optional sign, leading
+      # zeros dropped, zero without a sign.
+      private def normalize_decimal_digits(text : String) : String
+        negative = text.starts_with?('-')
+        digits = text.lstrip("+-")
+        digits = digits.lstrip('0')
+        digits = "0" if digits.empty?
+        negative && digits != "0" ? "-#{digits}" : digits
       end
 
       # jmespath.py's string-argument type check: a non-string argument is

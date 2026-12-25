@@ -380,6 +380,32 @@ describe Krikri::JMESPath do
       error.message.must_equal(%(Error in jmespath.search in json_query filter plugin:\n'int' object is not iterable))
     end
 
+    it "returns arrays unchanged from to_array and serializes like json.dumps" do
+      arr = Krikri::JMESPath.evaluate("to_array(`[1, 2]`)", j(%({})))
+      arr.as_a.map(&.as_i).must_equal([1, 2])
+      Krikri::JMESPath.evaluate("to_array(`1`)", j(%({}))).as_a.map(&.as_i).must_equal([1])
+      Krikri::JMESPath.evaluate("to_array(`null`)", j(%({}))).as_a.map(&.raw).must_equal([nil])
+      # json.dumps uses compact separators and ensure_ascii=True.
+      Krikri::JMESPath.evaluate(%(to_string(`["é"]`)), j(%({}))).as_s.must_equal(%(["\\u00e9"]))
+      Krikri::JMESPath.evaluate(%(to_string(`{"a": 1, "b": true}`)), j(%({}))).as_s.must_equal(%({"a":1,"b":true}))
+      Krikri::JMESPath.evaluate(%(to_string(`"é"`)), j(%({}))).as_s.must_equal("é")
+    end
+
+    it "keeps to_number's wide integer as an arbitrary-precision int" do
+      result = Krikri::JMESPath.evaluate_json_query(%(to_number(`"123456789012345678901234567890"`)), j(%({})))
+      Krikri.bigint_digits(result).must_equal("123456789012345678901234567890")
+      Krikri::JMESPath.evaluate(%(type(`"123456789012345678901234567890"`)), j(%({}))).as_s.must_equal("string")
+      Krikri::JMESPath.evaluate(%(type(to_number(`"123456789012345678901234567890"`))), j(%({}))).as_s.must_equal("number")
+      Krikri::JMESPath.evaluate(%(to_number(`"-012"`)), j(%({}))).as_i.must_equal(-12)
+    end
+
+    it "accepts slices with omitted bounds and step like jmespath.py" do
+      data = j(%({"foo": [1, 2, 3, 4, 5]}))
+      Krikri::JMESPath.evaluate("foo[1:2:]", data).as_a.map(&.as_i).must_equal([2])
+      Krikri::JMESPath.evaluate("foo[::]", data).as_a.map(&.as_i).must_equal([1, 2, 3, 4, 5])
+      Krikri::JMESPath.evaluate("foo[::2]", data).as_a.map(&.as_i).must_equal([1, 3, 5])
+    end
+
     it "handles empty avg and preserves sum's number type" do
       Krikri::JMESPath.evaluate("avg(`[]`)", j(%({}))).raw.must_be_nil
       Krikri::JMESPath.evaluate("sum(`[1.0, 2]`)", j(%({}))).as_f.must_equal(3.0)
@@ -403,13 +429,13 @@ describe Krikri::JMESPath do
   end
 
   it "raises JMESPath::Error (not a crash) on a non-integer index or slice number" do
-    # jmespath.py rejects `[1.5]` at parse time ("Expecting: rbracket, got:
-    # dot"); the tokenizer accepts dots, so the old `.to_i64` here escaped
-    # as an uncaught ArgumentError instead of a json_query task failure.
+    # jmespath.py tokenizes `1.5` as NUMBER DOT NUMBER, so the parse fails at
+    # the dot with its own ParseError wording, not an ArgumentError.
     error = assert_raises(Krikri::JMESPath::QueryError) do
       Krikri::JMESPath.evaluate_json_query("foo[1.5]", j(%({"foo": [1, 2]})))
     end
-    (error.message || "").must_include("Invalid jmespath expression: invalid number '1.5'")
+    (error.message || "").must_equal(
+      %(JMESPathError in json_query filter plugin:\nExpecting: rbracket, got: dot: Parse error at column 5, token "." (DOT), for expression:\n"foo[1.5]"\n      ^))
   end
 
   it "raises JMESPath::Error (not a crash) on a non-string function argument" do
@@ -479,14 +505,34 @@ describe "json_query filter (FilterEngine / the Jinja engine)" do
       Krikri::JMESPath.evaluate_json_query("[", JSON.parse("{}"))
     end
     err.message.must_equal(%(JMESPathError in json_query filter plugin:\nInvalid jmespath expression: Incomplete expression:\n"["\n  ^))
+    # A dot right-hand side reports EOF as a ParseError, not an incomplete
+    # expression, matching jmespath.py's _parse_dot_rhs.
     dot = assert_raises(Krikri::JMESPath::QueryError) do
       Krikri::JMESPath.evaluate_json_query("foo.", JSON.parse("{}"))
     end
-    dot.message.must_equal(%(JMESPathError in json_query filter plugin:\nInvalid jmespath expression: Incomplete expression:\n"foo."\n     ^))
+    dot.message.must_equal(%(JMESPathError in json_query filter plugin:\nExpecting: ['quoted_identifier', 'unquoted_identifier', 'lbracket', 'lbrace'], got: eof: Parse error at column 4, token "" (EOF), for expression:\n"foo."\n     ^))
     empty = assert_raises(Krikri::JMESPath::QueryError) do
       Krikri::JMESPath.evaluate_json_query("", JSON.parse("{}"))
     end
     empty.message.must_equal(%(JMESPathError in json_query filter plugin:\nInvalid JMESPath expression: cannot be empty.))
+  end
+
+  it "words lexer and parser failures like jmespath.py" do
+    prefix = "JMESPathError in json_query filter plugin:\n"
+    check = ->(expr : String, expected : String) do
+      err = assert_raises(Krikri::JMESPath::QueryError) do
+        Krikri::JMESPath.evaluate_json_query(expr, JSON.parse("{}"))
+      end
+      err.message.must_equal(prefix + expected)
+    end
+    check.call("foo..", %{Expecting: ['quoted_identifier', 'unquoted_identifier', 'lbracket', 'lbrace'], got: dot: Parse error at column 4, token "." (DOT), for expression:\n"foo.."\n     ^})
+    check.call("foo)", %{Unexpected token: ): Parse error at column 3, token ")" (RPAREN), for expression:\n"foo)"\n    ^})
+    check.call("1", %{invalid token: Parse error at column 0, token "1" (NUMBER), for expression:\n"1"\n ^})
+    check.call("a b", %{Unexpected token: b: Parse error at column 2, token "b" (UNQUOTED_IDENTIFIER), for expression:\n"a b"\n   ^})
+    check.call("foo[?]", %{invalid token: Parse error at column 5, token "]" (RBRACKET), for expression:\n"foo[?]"\n      ^})
+    check.call("foo[1:2:3:4]", %{syntax error: Parse error at column 9, token ":" (COLON), for expression:\n"foo[1:2:3:4]"\n          ^})
+    check.call("=", %{Bad jmespath expression: Unknown token '=':\n=\n^})
+    check.call("\"unterminated", %{Bad jmespath expression: Unclosed " delimiter:\n"unterminated\n^})
   end
 
   it "attributes a failing json_query to community.general" do

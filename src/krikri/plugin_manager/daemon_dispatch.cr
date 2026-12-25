@@ -2,10 +2,9 @@ require "../plugin_manager"
 
 module Krikri
   class PluginManager
-    # Perf items 1-3 - opt-in only, set
-    # by `--persistent-daemon` on the CLI (krikri-playbook.cr). Default
-    # `false` means #execute_remote_plugin's behavior is byte-for-byte
-    # unchanged from before this item landed - nothing here is reached
+    # Persistent daemon path - opt-in only, set by `--persistent-daemon` on
+    # the CLI (krikri-playbook.cr). Default `false` keeps
+    # #execute_remote_plugin's one-shot behavior; nothing here is reached
     # unless a user explicitly asks for it.
     @@daemon_enabled = false
 
@@ -136,7 +135,7 @@ module Krikri
       # second(s)" after 37 s). The exec itself is still bounded.
       started = task_timeout_applies?(task_timeout) ? Time.instant : nil
 
-      # Perf items 1-3: the daemon leg first - see #try_daemon_dispatch
+      # The daemon leg first - see #try_daemon_dispatch
       # for the full reasoning (fallback contract, spawn path, keying).
       # daemon_scope rides along so a delegate is reached through one
       # daemon per DELEGATING host: without it every delegating fiber
@@ -237,7 +236,7 @@ module Krikri
       interpreted
     end
 
-    # Perf items 1-3: the persistent daemon connection's own dispatch leg
+    # The persistent daemon connection's own dispatch leg
     # of #execute_remote_plugin_transport, extracted so the post-recovery
     # retry (issue #1158) can take the exact same leg after a missing
     # plugin binary has been re-uploaded. Returns the module's own JSON
@@ -275,7 +274,7 @@ module Krikri
     # the same host reuses the cached process without re-touching this
     # argument at all.
     #
-    # Perf item 1: a `become:` task uses a daemon of its own, spawned as
+    # A `become:` task uses a daemon of its own, spawned as
     # become_user - so the daemon_user here is the become_user for a
     # privileged task and nil for an unprivileged one, which is exactly
     # SSHManager's daemon key. `become_user` has already been validated

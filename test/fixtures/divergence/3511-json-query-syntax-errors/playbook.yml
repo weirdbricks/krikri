@@ -1,0 +1,97 @@
+---
+# Issue #3511: json_query syntax/lexer errors and the UnknownFunctionError
+# cause stanza. community.general's json_query runs jmespath.search and wraps
+# its JMESPathError text verbatim under "JMESPathError in json_query filter
+# plugin:", so jmespath.py's own ParseError/LexerError wording (column, token
+# value/type, expression, caret) and the extra Origin-less
+# "<<< caused by >>>" stanza for an unknown function must show up here too.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    d:
+      foo: [1, 2, 3, 4, 5, 6, 7, 8, 9]
+  tasks:
+    - name: dot RHS sees another dot
+      debug:
+        msg: >-
+          {{ d | community.general.json_query("foo..") }}
+      ignore_errors: true
+
+    - name: fractional index tokenizes as dot
+      debug:
+        msg: >-
+          {{ d | community.general.json_query("foo[1.5]") }}
+      ignore_errors: true
+
+    - name: bare multi-select list after bracket
+      debug:
+        msg: >-
+          {{ d | community.general.json_query("foo[a, b]") }}
+      ignore_errors: true
+
+    - name: dot RHS at EOF is a parse error
+      debug:
+        msg: >-
+          {{ d | community.general.json_query("foo.") }}
+      ignore_errors: true
+
+    - name: stray closing paren
+      debug:
+        msg: >-
+          {{ d | community.general.json_query("foo)") }}
+      ignore_errors: true
+
+    - name: single equals is a lexer error
+      debug:
+        msg: >-
+          {{ d | community.general.json_query("=") }}
+      ignore_errors: true
+
+    - name: unclosed quoted identifier
+      debug:
+        msg: >-
+          {{ d | community.general.json_query("\"unterminated") }}
+      ignore_errors: true
+
+    - name: trailing token after an expression
+      debug:
+        msg: >-
+          {{ d | community.general.json_query("a b") }}
+      ignore_errors: true
+
+    - name: empty filter condition
+      debug:
+        msg: >-
+          {{ d | community.general.json_query("foo[?]") }}
+      ignore_errors: true
+
+    - name: fourth slice colon
+      debug:
+        msg: >-
+          {{ d | community.general.json_query("foo[1:2:3:4]") }}
+      ignore_errors: true
+
+    - name: bare number is invalid token
+      debug:
+        msg: >-
+          {{ d | community.general.json_query("1") }}
+      ignore_errors: true
+
+    - name: double star inside bracket
+      debug:
+        msg: >-
+          {{ d | community.general.json_query("foo[**]") }}
+      ignore_errors: true
+
+    - name: unknown function chains its own stanza
+      debug:
+        msg: >-
+          {{ d | community.general.json_query("foo(s)") }}
+      ignore_errors: true
+
+    - name: incomplete expression
+      debug:
+        msg: >-
+          {{ d | community.general.json_query("[") }}
+      ignore_errors: true

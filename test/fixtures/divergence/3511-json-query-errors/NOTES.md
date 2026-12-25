@@ -52,18 +52,27 @@ real fails some of them on tagged ints, and krikri runs them.
 
 ## Not covered here
 
-- Parser syntax errors (`foo..`) still print krikri's own wording; jmespath.py
-  lists the expected tokens and the column there, which krikri's parser does
-  not model.
-- An unknown function (`foo(s)`) makes real ansible print a second
-  `<<< caused by >>>` block that repeats `Unknown function: foo()` after the
-  Origin stanza. The chain rendering that decides this is outside the
-  jmespath evaluator, so the case leaves that task out; the unit tests pin
-  the message itself.
+Parser/lexer error wording and the unknown-function cause stanza are pinned
+by `3511-json-query-syntax-errors`; the to_array/to_string/to_number and
+slice edges by `3511-json-query-value-edges`. These tag-provenance limits
+remain:
+
 - Sort and by-function failures on vars data (real: `sort(l)`, `max(l)`,
-  `sort_by`, `max_by`, `min_by` on tagged ints or dicts) are not matched; krikri
-  runs them. See the from-json case for the queries that must succeed.
+  `sum`, `avg`, `abs`, `sort_by`, `max_by`, `min_by` on tagged ints or dicts)
+  are not matched; krikri runs them. A mixed list that fails on both sides
+  still differs in wording: real names `_AnsibleTaggedInt`, krikri `int`.
+  See the from-json case for the queries that must succeed.
 - A values()/keys()/length()/contains() error on a value that real ansible
   leaves plain (a from_json, register or literal scalar) is worded "unknown"
   because the input is treated as vars data; real says "number" or "string"
   for those. The pass/fail is the same.
+
+The tag limits are architectural in krikri's JSON::Any value model: Ansible's
+community.general plugin patches jmespath's type map to accept
+`_AnsibleTaggedStr`/`_AnsibleLazyTemplateList`/`_AnsibleLazyTemplateDict`
+containers, so only tagged numeric scalars still fail jmespath's type checks
+(`_AnsibleTaggedInt`/`_AnsibleTaggedFloat`). krikri discards that per-value
+tag at the variable-load boundary, and the same JSON::Any shape represents
+both a YAML-loaded var (tagged) and a from_json/register/literal value
+(untagged), so no tag rule can be applied without carrying provenance
+through the whole evaluator and template engine.

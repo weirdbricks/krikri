@@ -72,16 +72,14 @@ module Krikri
         # daemon never came up). Fall through to the one-shot local path
         # below, unchanged, for this one task.
         return nil
-      rescue ex
-        # run_io_with_timeout raises a bare Exception for its own deadline
-        # (local_plugin_daemon.cr), and its timeout leg gives the fiber no
-        # chance to report whether the frame reached the daemon - but the
-        # send() write leg re-raises its timeout undispatched (only a
-        # response loss becomes DaemonDispatchUnknownError, rescued
-        # above), so this timeout takes the same fallback. Anything else
-        # (a programming error in the daemon client) stays loud.
-        return nil if ex.message.to_s.includes?("daemon request timed out")
-        raise ex
+      rescue LocalPluginDaemon::RequestTimeoutError
+        # The timeout leg gives the fiber no chance to report whether the
+        # frame reached the daemon - but the send() write leg re-raises its
+        # timeout undispatched (only a response loss becomes
+        # DaemonDispatchUnknownError, rescued above), so this timeout takes
+        # the same fallback. Anything else (a programming error in the
+        # daemon client) stays loud.
+        return nil
       end
 
       # Same failed/changed backfill + warnings/deprecations reordering

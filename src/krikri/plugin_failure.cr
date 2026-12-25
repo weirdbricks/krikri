@@ -35,6 +35,19 @@ module Krikri
         cause.starts_with?("Invalid value for epoch value (")
     end
 
+    JSON_QUERY_PREFIX = "JMESPathError in json_query filter plugin:\n"
+
+    # json_query's UnknownFunctionError is raised inside jmespath.py's
+    # `except KeyError` block, so Ansible's exception chain carries one more
+    # Origin-less stanza repeating it after the filter wrapper's own message
+    # (live-verified vs 2.21.6, issue #3511). The wrapper text itself stays
+    # intact - only the extra stanza is chained.
+    def self.json_query_unknown_function_cause(cause : String) : String?
+      return nil unless cause.starts_with?(JSON_QUERY_PREFIX)
+      detail = cause[JSON_QUERY_PREFIX.size..]
+      detail.starts_with?("Unknown function: ") ? detail : nil
+    end
+
     ARGUMENT_MUST_BE_ITERABLE_PREFIX = "argument must be iterable: "
 
     # Ansible's reverse filter raises "argument must be iterable" from the
@@ -58,6 +71,9 @@ module Krikri
       cause = match[2]
       if inner = argument_must_be_iterable_cause(cause)
         return {"#{match[1]}: argument must be iterable", inner}
+      end
+      if inner = json_query_unknown_function_cause(cause)
+        return {text, inner}
       end
       return {text, nil} unless chained_cause?(cause)
       {"#{match[1]}.", cause}

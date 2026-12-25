@@ -163,28 +163,22 @@ module Krikri
     # Cache of plugins already uploaded to remote hosts
     @@uploaded_plugins = Hash(String, Set(String)).new
 
-    # Perf item 6a - the safe half of "an
-    # agent that outlives the run".
+    # Verified-md5 cache: skip re-listing remote plugin files on warm runs.
     #
-    # A warm run's bootstrap is two round trips before any real work:
-    # one `exec_script` listing the remote `.md5` files to decide what
-    # needs uploading, and one fact gather. Measured with item 0's
-    # profile across ten real roles, that bootstrap is 4.9% of a
-    # 15-second run but **59-74% of a sub-second one** - it dominates
-    # exactly the small roles that items 1-3 cannot help, because they
-    # have too few tasks to batch.
+    # A warm run's bootstrap is two round trips before any real work: one
+    # `exec_script` listing the remote `.md5` files to decide what needs
+    # uploading, and one fact gather. Measured across ten real roles, that
+    # bootstrap is 4.9% of a 15-second run but **59-74% of a sub-second
+    # one** - it dominates small roles with too few tasks to batch.
     #
-    # This removes the first of those two. The remote binaries already
-    # persist between runs (the staging dirs are under /var/tmp), so the
-    # listing round trip is pure re-verification of something that was
-    # true when we last looked. Recording the verified md5 set on the
+    # The remote binaries already persist between runs (the staging dirs
+    # are under /var/tmp), so the listing round trip only re-verifies what
+    # was true when we last looked. Recording the verified md5 set on the
     # CONTROLLER lets a later run skip it.
     #
-    # Deliberately NOT the systemd unit the plan describes: that would
-    # install a persistent service on every managed host, which is a
-    # real operational and security imposition that no amount of speed
-    # justifies doing by default. Fact caching is not here either: it
-    # cannot be made airtight.
+    # Deliberately NOT a persistent systemd service on managed hosts (an
+    # operational and security imposition no speed gain justifies), and no
+    # fact caching (it cannot be made airtight).
     #
     # Safety rests entirely on the recovery path: if the remote binary
     # turns out to be missing after all (a /var/tmp sweep, a rebuilt

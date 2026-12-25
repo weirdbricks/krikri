@@ -1,0 +1,566 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [dot RHS sees another dot] ************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'community.general.json_query' failed: JMESPathError in json_query filter plugin:
+Expecting: ['quoted_identifier', 'unquoted_identifier', 'lbracket', 'lbrace'], got: dot: Parse error at column 4, token "." (DOT), for expression:
+"foo.."
+     ^
+
+Task failed.
+Origin: <WORK>/playbook.yml:15:7
+
+13       foo: [1, 2, 3, 4, 5, 6, 7, 8, 9]
+14   tasks:
+15     - name: dot RHS sees another dot
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:16:7
+
+14   tasks:
+15     - name: dot RHS sees another dot
+16       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The filter plugin 'community.general.json_query' failed: JMESPathError in json_query filter plugin:
+Expecting: ['quoted_identifier', 'unquoted_identifier', 'lbracket', 'lbrace'], got: dot: Parse error at column 4, token "." (DOT), for expression:
+"foo.."
+     ^
+Origin: <WORK>/playbook.yml:17:14
+
+15     - name: dot RHS sees another dot
+16       debug:
+17         msg: >-
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'community.general.json_query' failed: JMESPathError in json_query filter plugin:\nExpecting: ['quoted_identifier', 'unquoted_identifier', 'lbracket', 'lbrace'], got: dot: Parse error at column 4, token \".\" (DOT), for expression:\n\"foo..\"\n     ^"}
+...ignoring
+
+TASK [fractional index tokenizes as dot] ***************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'community.general.json_query' failed: JMESPathError in json_query filter plugin:
+Expecting: rbracket, got: dot: Parse error at column 5, token "." (DOT), for expression:
+"foo[1.5]"
+      ^
+
+Task failed.
+Origin: <WORK>/playbook.yml:21:7
+
+19       ignore_errors: true
+20
+21     - name: fractional index tokenizes as dot
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:22:7
+
+20
+21     - name: fractional index tokenizes as dot
+22       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The filter plugin 'community.general.json_query' failed: JMESPathError in json_query filter plugin:
+Expecting: rbracket, got: dot: Parse error at column 5, token "." (DOT), for expression:
+"foo[1.5]"
+      ^
+Origin: <WORK>/playbook.yml:23:14
+
+21     - name: fractional index tokenizes as dot
+22       debug:
+23         msg: >-
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'community.general.json_query' failed: JMESPathError in json_query filter plugin:\nExpecting: rbracket, got: dot: Parse error at column 5, token \".\" (DOT), for expression:\n\"foo[1.5]\"\n      ^"}
+...ignoring
+
+TASK [bare multi-select list after bracket] ************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'community.general.json_query' failed: JMESPathError in json_query filter plugin:
+Expecting: star, got: unquoted_identifier: Parse error at column 4, token "a" (UNQUOTED_IDENTIFIER), for expression:
+"foo[a, b]"
+     ^
+
+Task failed.
+Origin: <WORK>/playbook.yml:27:7
+
+25       ignore_errors: true
+26
+27     - name: bare multi-select list after bracket
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:28:7
+
+26
+27     - name: bare multi-select list after bracket
+28       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The filter plugin 'community.general.json_query' failed: JMESPathError in json_query filter plugin:
+Expecting: star, got: unquoted_identifier: Parse error at column 4, token "a" (UNQUOTED_IDENTIFIER), for expression:
+"foo[a, b]"
+     ^
+Origin: <WORK>/playbook.yml:29:14
+
+27     - name: bare multi-select list after bracket
+28       debug:
+29         msg: >-
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'community.general.json_query' failed: JMESPathError in json_query filter plugin:\nExpecting: star, got: unquoted_identifier: Parse error at column 4, token \"a\" (UNQUOTED_IDENTIFIER), for expression:\n\"foo[a, b]\"\n     ^"}
+...ignoring
+
+TASK [dot RHS at EOF is a parse error] *****************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'community.general.json_query' failed: JMESPathError in json_query filter plugin:
+Expecting: ['quoted_identifier', 'unquoted_identifier', 'lbracket', 'lbrace'], got: eof: Parse error at column 4, token "" (EOF), for expression:
+"foo."
+     ^
+
+Task failed.
+Origin: <WORK>/playbook.yml:33:7
+
+31       ignore_errors: true
+32
+33     - name: dot RHS at EOF is a parse error
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:34:7
+
+32
+33     - name: dot RHS at EOF is a parse error
+34       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The filter plugin 'community.general.json_query' failed: JMESPathError in json_query filter plugin:
+Expecting: ['quoted_identifier', 'unquoted_identifier', 'lbracket', 'lbrace'], got: eof: Parse error at column 4, token "" (EOF), for expression:
+"foo."
+     ^
+Origin: <WORK>/playbook.yml:35:14
+
+33     - name: dot RHS at EOF is a parse error
+34       debug:
+35         msg: >-
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'community.general.json_query' failed: JMESPathError in json_query filter plugin:\nExpecting: ['quoted_identifier', 'unquoted_identifier', 'lbracket', 'lbrace'], got: eof: Parse error at column 4, token \"\" (EOF), for expression:\n\"foo.\"\n     ^"}
+...ignoring
+
+TASK [stray closing paren] *****************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'community.general.json_query' failed: JMESPathError in json_query filter plugin:
+Unexpected token: ): Parse error at column 3, token ")" (RPAREN), for expression:
+"foo)"
+    ^
+
+Task failed.
+Origin: <WORK>/playbook.yml:39:7
+
+37       ignore_errors: true
+38
+39     - name: stray closing paren
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:40:7
+
+38
+39     - name: stray closing paren
+40       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The filter plugin 'community.general.json_query' failed: JMESPathError in json_query filter plugin:
+Unexpected token: ): Parse error at column 3, token ")" (RPAREN), for expression:
+"foo)"
+    ^
+Origin: <WORK>/playbook.yml:41:14
+
+39     - name: stray closing paren
+40       debug:
+41         msg: >-
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'community.general.json_query' failed: JMESPathError in json_query filter plugin:\nUnexpected token: ): Parse error at column 3, token \")\" (RPAREN), for expression:\n\"foo)\"\n    ^"}
+...ignoring
+
+TASK [single equals is a lexer error] ******************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'community.general.json_query' failed: JMESPathError in json_query filter plugin:
+Bad jmespath expression: Unknown token '=':
+=
+^
+
+Task failed.
+Origin: <WORK>/playbook.yml:45:7
+
+43       ignore_errors: true
+44
+45     - name: single equals is a lexer error
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:46:7
+
+44
+45     - name: single equals is a lexer error
+46       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The filter plugin 'community.general.json_query' failed: JMESPathError in json_query filter plugin:
+Bad jmespath expression: Unknown token '=':
+=
+^
+Origin: <WORK>/playbook.yml:47:14
+
+45     - name: single equals is a lexer error
+46       debug:
+47         msg: >-
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'community.general.json_query' failed: JMESPathError in json_query filter plugin:\nBad jmespath expression: Unknown token '=':\n=\n^"}
+...ignoring
+
+TASK [unclosed quoted identifier] **********************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'community.general.json_query' failed: JMESPathError in json_query filter plugin:
+Bad jmespath expression: Unknown token \:
+\"unterminated
+^
+
+Task failed.
+Origin: <WORK>/playbook.yml:51:7
+
+49       ignore_errors: true
+50
+51     - name: unclosed quoted identifier
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:52:7
+
+50
+51     - name: unclosed quoted identifier
+52       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The filter plugin 'community.general.json_query' failed: JMESPathError in json_query filter plugin:
+Bad jmespath expression: Unknown token \:
+\"unterminated
+^
+Origin: <WORK>/playbook.yml:53:14
+
+51     - name: unclosed quoted identifier
+52       debug:
+53         msg: >-
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'community.general.json_query' failed: JMESPathError in json_query filter plugin:\nBad jmespath expression: Unknown token \\:\n\\\"unterminated\n^"}
+...ignoring
+
+TASK [trailing token after an expression] **************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'community.general.json_query' failed: JMESPathError in json_query filter plugin:
+Unexpected token: b: Parse error at column 2, token "b" (UNQUOTED_IDENTIFIER), for expression:
+"a b"
+   ^
+
+Task failed.
+Origin: <WORK>/playbook.yml:57:7
+
+55       ignore_errors: true
+56
+57     - name: trailing token after an expression
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:58:7
+
+56
+57     - name: trailing token after an expression
+58       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The filter plugin 'community.general.json_query' failed: JMESPathError in json_query filter plugin:
+Unexpected token: b: Parse error at column 2, token "b" (UNQUOTED_IDENTIFIER), for expression:
+"a b"
+   ^
+Origin: <WORK>/playbook.yml:59:14
+
+57     - name: trailing token after an expression
+58       debug:
+59         msg: >-
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'community.general.json_query' failed: JMESPathError in json_query filter plugin:\nUnexpected token: b: Parse error at column 2, token \"b\" (UNQUOTED_IDENTIFIER), for expression:\n\"a b\"\n   ^"}
+...ignoring
+
+TASK [empty filter condition] **************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'community.general.json_query' failed: JMESPathError in json_query filter plugin:
+invalid token: Parse error at column 5, token "]" (RBRACKET), for expression:
+"foo[?]"
+      ^
+
+Task failed.
+Origin: <WORK>/playbook.yml:63:7
+
+61       ignore_errors: true
+62
+63     - name: empty filter condition
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:64:7
+
+62
+63     - name: empty filter condition
+64       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The filter plugin 'community.general.json_query' failed: JMESPathError in json_query filter plugin:
+invalid token: Parse error at column 5, token "]" (RBRACKET), for expression:
+"foo[?]"
+      ^
+Origin: <WORK>/playbook.yml:65:14
+
+63     - name: empty filter condition
+64       debug:
+65         msg: >-
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'community.general.json_query' failed: JMESPathError in json_query filter plugin:\ninvalid token: Parse error at column 5, token \"]\" (RBRACKET), for expression:\n\"foo[?]\"\n      ^"}
+...ignoring
+
+TASK [fourth slice colon] ******************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'community.general.json_query' failed: JMESPathError in json_query filter plugin:
+syntax error: Parse error at column 9, token ":" (COLON), for expression:
+"foo[1:2:3:4]"
+          ^
+
+Task failed.
+Origin: <WORK>/playbook.yml:69:7
+
+67       ignore_errors: true
+68
+69     - name: fourth slice colon
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:70:7
+
+68
+69     - name: fourth slice colon
+70       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The filter plugin 'community.general.json_query' failed: JMESPathError in json_query filter plugin:
+syntax error: Parse error at column 9, token ":" (COLON), for expression:
+"foo[1:2:3:4]"
+          ^
+Origin: <WORK>/playbook.yml:71:14
+
+69     - name: fourth slice colon
+70       debug:
+71         msg: >-
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'community.general.json_query' failed: JMESPathError in json_query filter plugin:\nsyntax error: Parse error at column 9, token \":\" (COLON), for expression:\n\"foo[1:2:3:4]\"\n          ^"}
+...ignoring
+
+TASK [bare number is invalid token] ********************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'community.general.json_query' failed: JMESPathError in json_query filter plugin:
+invalid token: Parse error at column 0, token "1" (NUMBER), for expression:
+"1"
+ ^
+
+Task failed.
+Origin: <WORK>/playbook.yml:75:7
+
+73       ignore_errors: true
+74
+75     - name: bare number is invalid token
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:76:7
+
+74
+75     - name: bare number is invalid token
+76       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The filter plugin 'community.general.json_query' failed: JMESPathError in json_query filter plugin:
+invalid token: Parse error at column 0, token "1" (NUMBER), for expression:
+"1"
+ ^
+Origin: <WORK>/playbook.yml:77:14
+
+75     - name: bare number is invalid token
+76       debug:
+77         msg: >-
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'community.general.json_query' failed: JMESPathError in json_query filter plugin:\ninvalid token: Parse error at column 0, token \"1\" (NUMBER), for expression:\n\"1\"\n ^"}
+...ignoring
+
+TASK [double star inside bracket] **********************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'community.general.json_query' failed: JMESPathError in json_query filter plugin:
+Expecting: rbracket, got: star: Parse error at column 5, token "*" (STAR), for expression:
+"foo[**]"
+      ^
+
+Task failed.
+Origin: <WORK>/playbook.yml:81:7
+
+79       ignore_errors: true
+80
+81     - name: double star inside bracket
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:82:7
+
+80
+81     - name: double star inside bracket
+82       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The filter plugin 'community.general.json_query' failed: JMESPathError in json_query filter plugin:
+Expecting: rbracket, got: star: Parse error at column 5, token "*" (STAR), for expression:
+"foo[**]"
+      ^
+Origin: <WORK>/playbook.yml:83:14
+
+81     - name: double star inside bracket
+82       debug:
+83         msg: >-
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'community.general.json_query' failed: JMESPathError in json_query filter plugin:\nExpecting: rbracket, got: star: Parse error at column 5, token \"*\" (STAR), for expression:\n\"foo[**]\"\n      ^"}
+...ignoring
+
+TASK [unknown function chains its own stanza] **********************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'community.general.json_query' failed: JMESPathError in json_query filter plugin:
+Unknown function: foo()
+
+Task failed.
+Origin: <WORK>/playbook.yml:87:7
+
+85       ignore_errors: true
+86
+87     - name: unknown function chains its own stanza
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:88:7
+
+86
+87     - name: unknown function chains its own stanza
+88       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The filter plugin 'community.general.json_query' failed: JMESPathError in json_query filter plugin:
+Unknown function: foo()
+Origin: <WORK>/playbook.yml:89:14
+
+87     - name: unknown function chains its own stanza
+88       debug:
+89         msg: >-
+                ^ column 14
+
+<<< caused by >>>
+
+Unknown function: foo()
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'community.general.json_query' failed: JMESPathError in json_query filter plugin:\nUnknown function: foo()"}
+...ignoring
+
+TASK [incomplete expression] ***************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'community.general.json_query' failed: JMESPathError in json_query filter plugin:
+Invalid jmespath expression: Incomplete expression:
+"["
+  ^
+
+Task failed.
+Origin: <WORK>/playbook.yml:93:7
+
+91       ignore_errors: true
+92
+93     - name: incomplete expression
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:94:7
+
+92
+93     - name: incomplete expression
+94       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The filter plugin 'community.general.json_query' failed: JMESPathError in json_query filter plugin:
+Invalid jmespath expression: Incomplete expression:
+"["
+  ^
+Origin: <WORK>/playbook.yml:95:14
+
+93     - name: incomplete expression
+94       debug:
+95         msg: >-
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'community.general.json_query' failed: JMESPathError in json_query filter plugin:\nInvalid jmespath expression: Incomplete expression:\n\"[\"\n  ^"}
+...ignoring
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=14   changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=14  
+
