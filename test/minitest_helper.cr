@@ -630,6 +630,23 @@ def falsey?(value) : Bool
   value.nil? || value == false
 end
 
+# Replaces `falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)`:
+# a result with no "failed" key, or "failed" false, is not failed; on
+# failure the message names the result's own "msg" (when present) so the
+# failing line reads clearly instead of `Expected true but got false`.
+# `file`/`line` default to the caller's line (Crystal fills __FILE__/
+# __LINE__ at the call site for default args), so failures point at the
+# test line, not this helper.
+def assert_not_failed(result : JSON::Any, file = __FILE__, line = __LINE__) : Bool
+  failed = result["failed"]?.try(&.as_bool)
+  return true if falsey?(failed)
+
+  msg = result["msg"]?.try(&.as_s)
+  raise Minitest::Assertion.new(
+    "expected result not to be failed, got failed=#{failed.inspect} msg=#{msg.inspect} result=#{result.inspect}",
+    __minitest_file: file, __minitest_line: line)
+end
+
 def str_starts_with?(actual, prefix) : Bool
   actual.starts_with?(prefix)
 end
