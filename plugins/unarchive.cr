@@ -1052,6 +1052,9 @@ module Krikri
     @zipinfo_prefix : {String, String}? = nil
 
     private record ZipInspection, changed : Bool, diff : String, excludes : Array(String), failure : PluginResult?
+    private record ZipMember, path : String, dest_path : String, perms : String, ztype : Char, ftype : Char, size : Int64, timestamp : Int64
+    private record ZipOwnership, run_uid : Int64, run_gid : Int64, run_owner : String, run_group : String, desired_uid : Int64, desired_gid : Int64, desired_owner : String, desired_group : String, groups : Array(Int64)
+    private record ZipMemberOutcome, changed : Bool, line : String?, failure : PluginResult?
     private alias ZipStat = NamedTuple(size: Int64, uid: Int64, gid: Int64, mode: Int32, mtime: Int64, kind: Char)
 
     private def zip_effective_excludes : Array(String)
@@ -1071,8 +1074,39 @@ module Krikri
 
     # unarchive.py's ZipArchive#is_unarchived, including its itemized
     # "--diff"-style `diff` string and its keep_newer excludes mutation.
-    private def inspect_zip(src : String, dest : String, exclude : Array(String), include_files : Array(String), keep_newer : Bool) : ZipInspection # ameba:disable Metrics/CyclomaticComplexity
+    private def inspect_zip(src : String, dest : String, exclude : Array(String), include_files : Array(String), keep_newer : Bool) : ZipInspection
       excludes = exclude.dup
+      listing = zip_inspection_listing(src, exclude, include_files)
+      changed = listing[:exit_code] != 0
+      diff = String::Builder.new
+      ownership = zip_ownership_context
+      members = zip_listing_members(listing[:stdout], dest)
+      dest_paths = members.map(&.dest_path)
+      dest_paths.uniq!
+      stats = zip_member_stats(dest_paths)
+      content_members = zip_content_candidates(members, stats, excludes)
+      member_paths = content_members.map(&.path)
+      member_paths.uniq!
+      content_dest_paths = content_members.map(&.dest_path)
+      content_dest_paths.uniq!
+      archive_hashes = zip_archive_checksums(src, member_paths)
+      dest_hashes = zip_dest_checksums(content_dest_paths)
+      members.each do |member|
+        next if excludes.includes?(member.path)
+        stat = stats[member.dest_path]?
+        outcome = zip_inspect_member(member, stat, archive_hashes[member.path]?, dest_hashes[member.dest_path]?, excludes, keep_newer, ownership)
+        if failure = outcome.failure
+          return ZipInspection.new(changed: true, diff: "", excludes: excludes, failure: failure)
+        end
+        changed = true if outcome.changed
+        if line = outcome.line
+          diff << line << '\n'
+        end
+      end
+      ZipInspection.new(changed: changed, diff: diff.to_s, excludes: excludes, failure: nil)
+    end
+
+    private def zip_inspection_listing(src : String, exclude : Array(String), include_files : Array(String)) : NamedTuple(exit_code: Int32, stdout: String, stderr: String)
       bin, flag = zipinfo_prefix
       argv = [bin]
       argv << flag unless flag.empty?
@@ -1082,9 +1116,56 @@ module Krikri
         argv.concat(exclude)
       end
       argv.concat(include_files) unless include_files.empty?
-      listing = remote_exec(argv.map { |part| shell_single_quote(part) }.join(" "))
-      changed = listing[:exit_code] != 0
-      diff = String::Builder.new
+      remote_exec(argv.map { |part| shell_single_quote(part) }.join(" "))
+    end
+
+    private def zip_listing_members(stdout : String, dest : String) : Array(ZipMember)
+      members = [] of ZipMember
+      stdout.each_line do |line|
+        if member = zip_listing_member(line, dest)
+          members << member
+        end
+      end
+      members
+    end
+
+    private def zip_listing_member(line : String, dest : String) : ZipMember?
+      pcs = line.lstrip.split(/\s+/, 8)
+      return nil unless pcs.size == 8
+      perms = pcs[0]
+      return nil unless perms.size.in?(7, 8, 10)
+      return nil unless "dl-?".includes?(perms[0]) && perms[1..].chars.all? { |perm_char| "rwxstah-".includes?(perm_char) }
+      return nil unless pcs[6].size == 15
+      path = pcs[7]
+      ftype = zip_member_ftype(path, perms[0]) || return nil
+      dest_path = contained_member_path(dest, path) || return nil
+      ZipMember.new(
+        path: path,
+        dest_path: dest_path,
+        perms: perms,
+        ztype: perms[0],
+        ftype: ftype,
+        size: pcs[3].to_i64,
+        timestamp: ansible_zip_epoch(pcs[6])
+      )
+    end
+
+    private def zip_member_ftype(path : String, ztype : Char) : Char?
+      return 'd' if path.ends_with?('/')
+      return 'L' if ztype == 'l'
+      return 'f' if ztype == '-' || ztype == '?'
+      nil
+    end
+
+    private def zip_content_candidates(members : Array(ZipMember), stats : Hash(String, ZipStat), excludes : Array(String)) : Array(ZipMember)
+      members.select do |member|
+        next false if member.ftype != 'f' || excludes.includes?(member.path)
+        stat = stats[member.dest_path]?
+        !stat.nil? && stat[:kind] == 'f'
+      end
+    end
+
+    private def zip_ownership_context : ZipOwnership
       run_uid = LibC.getuid.to_i64
       run_gid = LibC.getgid.to_i64
       run_owner = zip_username_for_uid(run_uid)
@@ -1093,106 +1174,101 @@ module Krikri
       desired_owner = zip_username_for_uid(desired_uid)
       desired_group = zip_groupname_for_gid(desired_gid)
       groups = zip_run_groups
-      listing[:stdout].each_line do |line|
-        pcs = line.lstrip.split(/\s+/, 8)
-        next unless pcs.size == 8
-        perms = pcs[0]
-        next unless perms.size.in?(7, 8, 10)
-        next unless "dl-?".includes?(perms[0]) && perms[1..].chars.all? { |perm_char| "rwxstah-".includes?(perm_char) }
-        next unless pcs[6].size == 15
-        ztype = perms[0]
-        path = pcs[7]
-        size = pcs[3].to_i64
-        timestamp = ansible_zip_epoch(pcs[6])
-        next if excludes.includes?(path)
-        ftype = if path.ends_with?('/')
-                  'd'
-                elsif ztype == 'l'
-                  'L'
-                elsif ztype == '-' || ztype == '?'
-                  'f'
-                else
-                  next
-                end
-        dest_path = contained_member_path(dest, path)
-        next if dest_path.nil?
-        stat = zip_member_lstat(dest_path)
-        unless stat
-          changed = true
-          diff << ">#{ftype}++++++.?? #{path}\n"
-          next
-        end
-        if ftype == 'd' && stat[:kind] != 'd'
-          changed = true
-          diff << "c#{ftype}++++++.?? #{path}\n"
-          next
-        end
-        if ftype == 'f' && stat[:kind] != 'f'
-          changed = true
-          diff << "c#{ftype}++++++.?? #{path}\n"
-          next
-        end
-        if ftype == 'L' && stat[:kind] != 'l'
-          changed = true
-          diff << "c#{ftype}++++++.?? #{path}\n"
-          next
-        end
-        itemized = ".#{ftype}.......??".chars
-        change = false
-        if stat[:kind] == 'f'
-          if keep_newer
-            if timestamp > stat[:mtime]
-              change = true
-              itemized[4] = 't'
-            elsif timestamp < stat[:mtime]
-              excludes << path
-              next
-            end
-          elsif timestamp != stat[:mtime]
-            change = true
-            itemized[4] = 't'
-          end
-          if size != stat[:size]
-            change = true
-            itemized[3] = 's'
-          end
-          if zip_content_changed?(src, dest_path, path)
-            change = true
-            itemized[2] = 'c'
-          end
-        end
-        if ftype != 'L'
-          target_mode = zip_inspect_target_mode(perms, ztype, path, stat[:mode])
-          if target_mode.is_a?(PluginResult)
-            return ZipInspection.new(changed: true, diff: "", excludes: excludes, failure: target_mode)
-          end
-          if target_mode != stat[:mode]
-            change = true
-            itemized[5] = 'p'
-          end
-        end
-        if run_uid != 0 && (desired_owner != run_owner || desired_uid != run_uid)
-          return ZipInspection.new(changed: true, diff: "", excludes: excludes,
-            failure: PluginResult.module_crash("Cannot change ownership of #{path} to #{desired_owner}, as user #{run_owner}"))
-        end
-        if stat[:uid] != desired_uid
+      ZipOwnership.new(
+        run_uid: run_uid,
+        run_gid: run_gid,
+        run_owner: run_owner,
+        run_group: run_group,
+        desired_uid: desired_uid,
+        desired_gid: desired_gid,
+        desired_owner: desired_owner,
+        desired_group: desired_group,
+        groups: groups
+      )
+    end
+
+    private def zip_inspect_member(member : ZipMember, stat : ZipStat?, archive_hash : String?, dest_hash : String?, excludes : Array(String), keep_newer : Bool, ownership : ZipOwnership) : ZipMemberOutcome
+      unless stat
+        return ZipMemberOutcome.new(true, ">#{member.ftype}++++++.?? #{member.path}", nil)
+      end
+      if zip_kind_mismatch?(member.ftype, stat[:kind])
+        return ZipMemberOutcome.new(true, "c#{member.ftype}++++++.?? #{member.path}", nil)
+      end
+      itemized = ".#{member.ftype}.......??".chars
+      change = false
+      if stat[:kind] == 'f'
+        file_result = zip_compare_mtime_and_size(member, stat, keep_newer, excludes, itemized)
+        return ZipMemberOutcome.new(false, nil, nil) if file_result[:skip]
+        change = file_result[:changed]
+        if archive_hash != dest_hash
           change = true
-          itemized[6] = 'o'
-        end
-        if run_uid != 0 && (desired_group != run_group || desired_gid != run_gid) && !groups.includes?(desired_gid)
-          return ZipInspection.new(changed: true, diff: "", excludes: excludes,
-            failure: PluginResult.module_crash("Cannot change group ownership of #{path} to #{desired_group}, as user #{run_owner}"))
-        end
-        if stat[:gid] != desired_gid
-          change = true
-          itemized[6] = 'g'
-        end
-        if change
-          changed = true
-          diff << itemized.join << ' ' << path << '\n'
+          itemized[2] = 'c'
         end
       end
-      ZipInspection.new(changed: changed, diff: diff.to_s, excludes: excludes, failure: nil)
+      mode_result = zip_apply_mode_change(member, stat, itemized)
+      return ZipMemberOutcome.new(true, nil, mode_result[:failure]) if mode_result[:failure]
+      change = true if mode_result[:changed]
+      if ownership_failure = zip_apply_ownership_change(member, stat, ownership, itemized)
+        return ZipMemberOutcome.new(true, nil, ownership_failure)
+      end
+      change = true if itemized[6] != '.'
+      return ZipMemberOutcome.new(false, nil, nil) unless change
+      ZipMemberOutcome.new(true, itemized.join + " " + member.path, nil)
+    end
+
+    private def zip_kind_mismatch?(ftype : Char, kind : Char) : Bool
+      kind != (ftype == 'L' ? 'l' : ftype)
+    end
+
+    private def zip_compare_mtime_and_size(member : ZipMember, stat : ZipStat, keep_newer : Bool, excludes : Array(String), itemized : Array(Char)) : NamedTuple(changed: Bool, skip: Bool)
+      change = false
+      if keep_newer
+        if member.timestamp > stat[:mtime]
+          change = true
+          itemized[4] = 't'
+        elsif member.timestamp < stat[:mtime]
+          excludes << member.path
+          return {changed: false, skip: true}
+        end
+      elsif member.timestamp != stat[:mtime]
+        change = true
+        itemized[4] = 't'
+      end
+      if member.size != stat[:size]
+        change = true
+        itemized[3] = 's'
+      end
+      {changed: change, skip: false}
+    end
+
+    private def zip_apply_mode_change(member : ZipMember, stat : ZipStat, itemized : Array(Char)) : NamedTuple(changed: Bool, failure: PluginResult?)
+      return {changed: false, failure: nil} if member.ftype == 'L'
+      target_mode = zip_inspect_target_mode(member.perms, member.ztype, member.path, stat[:mode])
+      if target_mode.is_a?(PluginResult)
+        return {changed: false, failure: target_mode}
+      end
+      changed = target_mode != stat[:mode]
+      itemized[5] = 'p' if changed
+      {changed: changed, failure: nil}
+    end
+
+    private def zip_apply_ownership_change(member : ZipMember, stat : ZipStat, ownership : ZipOwnership, itemized : Array(Char)) : PluginResult?
+      if failure = zip_ownership_failure(member, ownership)
+        return failure
+      end
+      itemized[6] = 'o' if stat[:uid] != ownership.desired_uid
+      itemized[6] = 'g' if stat[:gid] != ownership.desired_gid
+      nil
+    end
+
+    private def zip_ownership_failure(member : ZipMember, ownership : ZipOwnership) : PluginResult?
+      if ownership.run_uid != 0 && (ownership.desired_owner != ownership.run_owner || ownership.desired_uid != ownership.run_uid)
+        return PluginResult.module_crash("Cannot change ownership of #{member.path} to #{ownership.desired_owner}, as user #{ownership.run_owner}")
+      end
+      if ownership.run_uid != 0 && (ownership.desired_group != ownership.run_group || ownership.desired_gid != ownership.run_gid) && !ownership.groups.includes?(ownership.desired_gid)
+        return PluginResult.module_crash("Cannot change group ownership of #{member.path} to #{ownership.desired_group}, as user #{ownership.run_owner}")
+      end
+      nil
     end
 
     private def zip_inspect_target_mode(perms : String, ztype : Char, path : String, current : Int32) : Int32 | PluginResult
@@ -1244,25 +1320,35 @@ module Krikri
       nil
     end
 
-    private def zip_member_lstat(path : String) : ZipStat?
-      result = remote_exec("stat -c '%s|%u|%g|%a|%Y|%f' #{shell_single_quote(path)} 2>/dev/null")
-      fields = result[:stdout].strip.split("|")
-      return nil unless result[:exit_code] == 0 && fields.size == 6
-      raw_mode = fields[5].to_i?(16) || 0
-      kind = case raw_mode & 0xF000
-             when 0x4000 then 'd'
-             when 0x8000 then 'f'
-             when 0xA000 then 'l'
-             else             'o'
-             end
-      {
-        size:  fields[0].to_i64,
-        uid:   fields[1].to_i64,
-        gid:   fields[2].to_i64,
-        mode:  fields[3].to_i(8),
-        mtime: fields[4].to_i64,
-        kind:  kind,
-      }
+    private def zip_member_stats(paths : Array(String)) : Hash(String, ZipStat)
+      stats = {} of String => ZipStat
+      return stats if paths.empty?
+      quoted = paths.map { |path| shell_single_quote(path) }.join(" ")
+      output = remote_exec("stat -c '%s|%u|%g|%a|%Y|%f|%n' -- #{quoted} 2>/dev/null")
+      output[:stdout].each_line do |line|
+        pcs = line.split('|')
+        next unless pcs.size >= 7
+        raw_mode = pcs[5].to_i?(16) || 0
+        path = pcs[6..].join('|')
+        stats[path] = {
+          size:  pcs[0].to_i64,
+          uid:   pcs[1].to_i64,
+          gid:   pcs[2].to_i64,
+          mode:  pcs[3].to_i(8),
+          mtime: pcs[4].to_i64,
+          kind:  zip_stat_kind(raw_mode),
+        }
+      end
+      stats
+    end
+
+    private def zip_stat_kind(raw_mode : Int32) : Char
+      case raw_mode & 0xF000
+      when 0x4000 then 'd'
+      when 0x8000 then 'f'
+      when 0xA000 then 'l'
+      else             'o'
+      end
     end
 
     private def zip_username_for_uid(uid : Int64) : String
@@ -1285,10 +1371,38 @@ module Krikri
       remote_exec("id -G 2>/dev/null")[:stdout].split.compact_map { |value| value.to_i64? }
     end
 
-    private def zip_content_changed?(src : String, dest_path : String, member : String) : Bool
-      archive_checksum = remote_exec("unzip -p #{shell_single_quote(src)} #{shell_single_quote(member)} 2>/dev/null | md5sum")[:stdout].strip
-      dest_checksum = remote_exec("md5sum < #{shell_single_quote(dest_path)} 2>/dev/null")[:stdout].strip
-      archive_checksum.split(" ").first? != dest_checksum.split(" ").first?
+    private def zip_archive_checksums(src : String, members : Array(String)) : Hash(String, String)
+      checksums = {} of String => String
+      return checksums if members.empty?
+      parts = ["src=#{shell_single_quote(src)}"]
+      members.each_with_index do |member, index|
+        parts << "printf '#{index}|'"
+        parts << "unzip -p \"$src\" #{shell_single_quote(member)} 2>/dev/null | md5sum"
+        parts << "printf '\\n'"
+      end
+      remote_exec(parts.join("; "))[:stdout].each_line do |line|
+        pcs = line.split('|')
+        next unless pcs.size >= 2
+        next unless index = pcs[0].to_i?
+        next unless index < members.size
+        if checksum = pcs[1].split(" ").first?
+          checksums[members[index]] = checksum unless checksum.empty?
+        end
+      end
+      checksums
+    end
+
+    private def zip_dest_checksums(paths : Array(String)) : Hash(String, String)
+      checksums = {} of String => String
+      return checksums if paths.empty?
+      quoted = paths.map { |path| shell_single_quote(path) }.join(" ")
+      output = remote_exec("md5sum -z -- #{quoted} 2>/dev/null")
+      output[:stdout].split('\0').each do |record|
+        next unless record.size >= 35
+        next unless record[32, 2] == "  "
+        checksums[record[34..]] = record[0, 32]
+      end
+      checksums
     end
 
     # The ownership real compares every member against: the task's own
