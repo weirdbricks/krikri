@@ -331,9 +331,10 @@ module Krikri
           separator_value = kwargs["sep"]? || positional[0]?
           separator = if separator_value.nil? || separator_value.raw.nil?
                         nil
+                      elsif (text = separator_value.as_s?) && !Krikri.bigint_digits(text)
+                        text
                       else
-                        separator_value.as_s? ||
-                          raise "must be str or None, not #{python_arg_type_name(separator_value)}"
+                        raise "must be str or None, not #{split_separator_type_name(separator_value)}"
                       end
           maxsplit_value = kwargs["maxsplit"]? || positional[1]?
           maxsplit = if maxsplit_value.nil? || maxsplit_value.raw.nil?
@@ -345,8 +346,11 @@ module Krikri
                      else
                        raise "'#{python_arg_type_name(maxsplit_value)}' object cannot be interpreted as an integer"
                      end
-          text = value.as_s? ||
-                 raise "descriptor 'split' for 'str' objects doesn't apply to a '#{lazy_python_type_name(value)}' object"
+          text = if (raw_text = value.as_s?) && !Krikri.bigint_digits(raw_text)
+                   raw_text
+                 else
+                   raise "descriptor 'split' for 'str' objects doesn't apply to a '#{lazy_python_type_name(value)}' object"
+                 end
           JSON::Any.new(FilterCore.split_string(text, separator, maxsplit).map { |part| JSON::Any.new(part) })
         when "sort"
           # Jinja2's do_sort(value, reverse=False, case_sensitive=False,
@@ -361,8 +365,18 @@ module Krikri
           end
           reverse = truthy?(positional[0]? || kwargs["reverse"]? || JSON::Any.new(false))
           case_sensitive = truthy?(positional[1]? || kwargs["case_sensitive"]? || JSON::Any.new(false))
-          attribute = (positional[2]? || kwargs["attribute"]?).try do |arg|
-            arg.raw.as?(String) || raise "attribute name must be string, not '#{python_arg_type_name(arg)}'"
+          attribute_arg = positional[2]? || kwargs["attribute"]?
+          attribute = nil
+          if attribute_arg && !attribute_arg.raw.nil?
+            if (text = attribute_arg.raw.as?(String)) && !Krikri.bigint_digits(text)
+              attribute = text
+            else
+              items = python_iterable_items(value)
+              if (first = items.first?)
+                word = sort_attribute_wording_json(attribute_arg)
+                raise "object of type '#{sort_type_name(first)}' has no attribute #{word}"
+              end
+            end
           end
           JSON::Any.new(sort_json(python_iterable_items(value), reverse: reverse,
             case_sensitive: case_sensitive, attribute: attribute))

@@ -2862,6 +2862,116 @@ describe Krikri::VariableSubstitutor::ExpressionEvaluator do
     end
   end
 
+  describe "marked bigint arithmetic (issue #3529)" do
+    private def evaluator
+      v = Hash(String, JSON::Any).new
+      v["big"] = JSON::Any.new(Krikri.bigint_sentinel("999999999999999999999999"))
+      Krikri::VariableSubstitutor::ExpressionEvaluator.new(v)
+    end
+
+    it "keeps int arithmetic exact instead of routing through float" do
+      evaluator.evaluate("big + 1").must_equal("1000000000000000000000000")
+      evaluator.evaluate("1 + big").must_equal("1000000000000000000000000")
+      evaluator.evaluate("big - 1").must_equal("999999999999999999999998")
+      evaluator.evaluate("1 - big").must_equal("-999999999999999999999998")
+      evaluator.evaluate("big * 2").must_equal("1999999999999999999999998")
+      evaluator.evaluate("big + big").must_equal("1999999999999999999999998")
+      evaluator.evaluate("big // 2").must_equal("499999999999999999999999")
+      evaluator.evaluate("big % 7").must_equal("0")
+      evaluator.evaluate("-big").must_equal("-999999999999999999999999")
+    end
+
+    it "promotes through float when a float participates, in either operand order" do
+      evaluator.evaluate("big + 1.5").must_equal("1e+24")
+      evaluator.evaluate("1.5 + big").must_equal("1e+24")
+      evaluator.evaluate("big - 1.5").must_equal("1e+24")
+      evaluator.evaluate("1.5 - big").must_equal("-1e+24")
+      evaluator.evaluate("big * 1.5").must_equal("1.5e+24")
+      evaluator.evaluate("big / 2").must_equal("5e+23")
+      evaluator.evaluate("2 / big").must_equal("2.0000000000000002e-24")
+      evaluator.evaluate("big // 2.0").must_equal("5e+23")
+      evaluator.evaluate("1.5 // big").must_equal("0.0")
+      evaluator.evaluate("big % 2.5").must_equal("1.5")
+      evaluator.evaluate("5.5 % big").must_equal("5.5")
+    end
+
+    it "keeps bool arithmetic on the plain int path (true + 1 is 2, not 2.0)" do
+      evaluator.evaluate("true + 1").must_equal("2")
+      evaluator.evaluate("big + true").must_equal("1000000000000000000000000")
+      evaluator.evaluate("true + big").must_equal("1000000000000000000000000")
+      evaluator.evaluate("7 % 3").must_equal("1")
+      evaluator.evaluate("-7 // 3").must_equal("-3")
+      evaluator.evaluate("-7 % 3").must_equal("2")
+    end
+
+    it "names the tagged int class in plus/minus failures (live-verified vs 2.21.6)" do
+      assert_raises_message(Krikri::PlusMinusOperandError,
+        "unsupported operand type(s) for +: '_AnsibleTaggedInt' and 'str'") do
+        evaluator.evaluate("big + 'x'")
+      end
+      assert_raises_message(Krikri::PlusMinusOperandError,
+        "unsupported operand type(s) for -: '_AnsibleTaggedInt' and 'str'") do
+        evaluator.evaluate("big - 'x'")
+      end
+      assert_raises_message(Krikri::PlusMinusOperandError,
+        %(can only concatenate str (not "_AnsibleTaggedInt") to str)) do
+        evaluator.evaluate("'x' + big")
+      end
+      assert_raises_message(Krikri::PlusMinusOperandError,
+        "unsupported operand type(s) for +: '_AnsibleTaggedInt' and 'NoneType'") do
+        evaluator.evaluate("big + none")
+      end
+      assert_raises_message(Krikri::PlusMinusOperandError,
+        "unsupported operand type(s) for *: '_AnsibleTaggedInt' and 'NoneType'") do
+        evaluator.evaluate("big * none")
+      end
+    end
+
+    it "words a wide repeat count as CPython's index overflow, either order" do
+      assert_raises_message(Krikri::PlusMinusOperandError,
+        "cannot fit '_AnsibleTaggedInt' into an index-sized integer") do
+        evaluator.evaluate("big * 'x'")
+      end
+      assert_raises_message(Krikri::PlusMinusOperandError,
+        "cannot fit '_AnsibleTaggedInt' into an index-sized integer") do
+        evaluator.evaluate("'x' * big")
+      end
+      assert_raises_message(Krikri::PlusMinusOperandError,
+        "cannot fit '_AnsibleTaggedInt' into an index-sized integer") do
+        evaluator.evaluate("[1] * big")
+      end
+    end
+
+    it "words zero divisors like Python for bigint operands" do
+      assert_raises_message(Krikri::PlusMinusOperandError, "division by zero") do
+        evaluator.evaluate("big / 0")
+      end
+      assert_raises_message(Krikri::PlusMinusOperandError, "float division by zero") do
+        evaluator.evaluate("big / 0.0")
+      end
+      assert_raises_message(Krikri::PlusMinusOperandError, "integer division or modulo by zero") do
+        evaluator.evaluate("big // 0")
+      end
+      assert_raises_message(Krikri::PlusMinusOperandError, "integer modulo by zero") do
+        evaluator.evaluate("big % 0")
+      end
+    end
+
+    it "fails default() boolean validation, together, split and sort(attribute=) with real wording" do
+      ex = assert_raises(Exception) { evaluator.evaluate("missing | default('x', big)") }
+      ex.message.to_s.must_include("The 'boolean' argument must be of type 'bool', not 'int'")
+      ex.message.to_s.includes?("BigIntValue").must_equal(false)
+      ex = assert_raises(Exception) { evaluator.evaluate("lookup('together', big)") }
+      ex.message.to_s.must_include("'_AnsibleTaggedInt' object is not iterable")
+      ex = assert_raises(Exception) { evaluator.evaluate("'a,b' | split(big)") }
+      ex.message.to_s.must_include("must be str or None, not _AnsibleTaggedInt")
+      ex = assert_raises(Exception) { evaluator.evaluate("[1, 2] | sort(attribute=big)") }
+      ex.message.to_s.must_include("object of type 'int' has no attribute 999999999999999999999999")
+      evaluator.evaluate("[] | sort(attribute=big)").must_equal("[]")
+      evaluator.evaluate("'x' * 3").must_equal("xxx")
+    end
+  end
+
   # Python's `+` keeps a tuple a tuple and refuses to mix it with any other
   # sequence class, and ansible inherits both (live-verified vs 2.21.6,
   # issue #2917). This evaluator's JSON store can only carry a tuple as the

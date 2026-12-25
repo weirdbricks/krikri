@@ -1,0 +1,79 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [bigint plus float promotes] **********************************************
+ok: [localhost] => {
+    "msg": 1e+24
+}
+
+TASK [bigint plus int stays exact] *********************************************
+ok: [localhost] => {
+    "msg": 1000000000000000000000000
+}
+
+TASK [bigint minus int stays exact] ********************************************
+ok: [localhost] => {
+    "msg": 999999999999999999999998
+}
+
+TASK [bigint times int stays exact] ********************************************
+ok: [localhost] => {
+    "msg": 1999999999999999999999998
+}
+
+TASK [bigint floordiv int stays exact] *****************************************
+ok: [localhost] => {
+    "msg": 499999999999999999999999
+}
+
+TASK [bigint modulo int stays exact] *******************************************
+ok: [localhost] => {
+    "msg": 0
+}
+
+TASK [bool plus int stays int] *************************************************
+ok: [localhost] => {
+    "msg": 2
+}
+
+TASK [bigint floor division by float promotes] *********************************
+ok: [localhost] => {
+    "msg": 5e+23
+}
+
+TASK [bigint plus string fails as tagged int] **********************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': Error rendering template: unsupported operand type(s) for +: '_AnsibleTaggedInt' and 'str'
+
+Task failed.
+Origin: <WORK>/playbook.yml:31:7
+
+29       ansible.builtin.debug:
+30         msg: "{{ big // 2.0 }}"
+31     - name: bigint plus string fails as tagged int
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:32:7
+
+30         msg: "{{ big // 2.0 }}"
+31     - name: bigint plus string fails as tagged int
+32       ansible.builtin.debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': Error rendering template: unsupported operand type(s) for +: '_AnsibleTaggedInt' and 'str'
+Origin: <WORK>/playbook.yml:33:14
+
+31     - name: bigint plus string fails as tagged int
+32       ansible.builtin.debug:
+33         msg: "{{ big + 'x' }}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': Error rendering template: unsupported operand type(s) for +: '_AnsibleTaggedInt' and 'str'"}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=8    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+

@@ -1,0 +1,33 @@
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    big: 999999999999999999999999
+  tasks:
+    - name: bigint plus float promotes
+      ansible.builtin.debug:
+        msg: "{{ big + 1.5 }}"
+    - name: bigint plus int stays exact
+      ansible.builtin.debug:
+        msg: "{{ big + 1 }}"
+    - name: bigint minus int stays exact
+      ansible.builtin.debug:
+        msg: "{{ big - 1 }}"
+    - name: bigint times int stays exact
+      ansible.builtin.debug:
+        msg: "{{ big * 2 }}"
+    - name: bigint floordiv int stays exact
+      ansible.builtin.debug:
+        msg: "{{ big // 2 }}"
+    - name: bigint modulo int stays exact
+      ansible.builtin.debug:
+        msg: "{{ big % 7 }}"
+    - name: bool plus int stays int
+      ansible.builtin.debug:
+        msg: "{{ true + 1 }}"
+    - name: bigint floor division by float promotes
+      ansible.builtin.debug:
+        msg: "{{ big // 2.0 }}"
+    - name: bigint plus string fails as tagged int
+      ansible.builtin.debug:
+        msg: "{{ big + 'x' }}"

@@ -467,16 +467,10 @@ module Krikri
       # The `__name__` of the Python type a term would have: what
       # together/nested's "object is not iterable" TypeError prints.
       private def lookup_python_type_name(value : JSON::Any) : String
-        case value.raw
-        when String  then "str"
-        when Int64   then "int"
-        when Float64 then "float"
-        when Bool    then "bool"
-        when Nil     then "NoneType"
-        when Array   then "list"
-        when Hash    then "dict"
-        else              "object"
+        if (text = value.as_s?) && Krikri.bigint_digits(text)
+          return "_AnsibleTaggedInt"
         end
+        Krikri.python_type_name(value)
       end
 
       private def lookup_lines(parts : Array(String), kwargs : Array(String) = [] of String, query_mode : Bool = false) : String

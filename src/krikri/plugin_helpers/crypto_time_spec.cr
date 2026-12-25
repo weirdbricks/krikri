@@ -111,6 +111,9 @@ module Krikri
     # interpolates: the module args arrive as JSON, so the Python type the
     # module would see is the JSON value's class.
     def self.python_type_name(value : JSON::Any) : String
+      if (text = value.raw.as?(String)) && Krikri.bigint_digits(text)
+        return "<class 'int'>"
+      end
       case value.raw
       when Int64, Int32
         "<class 'int'>"
