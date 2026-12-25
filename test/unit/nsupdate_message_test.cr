@@ -177,6 +177,21 @@ describe Krikri::PluginHelpers::NsupdateMessage do
       parsed.rcode.must_equal(5)
       Krikri::PluginHelpers::NsupdateMessage.rcode_to_text(parsed.rcode).must_equal("REFUSED")
     end
+
+    it "reads an answer TTL with the high bit set as zero, like dnspython" do
+      io = IO::Memory.new
+      io.write_bytes(0x1234u16, IO::ByteFormat::NetworkEndian)
+      io.write_bytes(0x8400u16, IO::ByteFormat::NetworkEndian)
+      io.write(Bytes[0, 0, 0, 1, 0, 0, 0, 0]) # QDCOUNT=0, ANCOUNT=1
+      io.write_byte(0u8) # root owner name
+      io.write_bytes(1u16, IO::ByteFormat::NetworkEndian)
+      io.write_bytes(1u16, IO::ByteFormat::NetworkEndian)
+      io.write_bytes(3_000_000_000u32, IO::ByteFormat::NetworkEndian)
+      io.write_bytes(4u16, IO::ByteFormat::NetworkEndian)
+      io.write(Bytes[10, 0, 0, 1])
+      parsed = Krikri::PluginHelpers::NsupdateMessage.parse_response(io.to_slice)
+      parsed.answer.first.ttl.must_equal(0_i64)
+    end
   end
 
   describe ".build_update" do
@@ -203,6 +218,20 @@ describe Krikri::PluginHelpers::NsupdateMessage do
       prereq.class_code.must_equal(255)
       prereq.ttl.must_equal(0)
       prereq.rdata.size.must_equal(0)
+    end
+
+    it "packs an update TTL above Int32::MAX as an unsigned 32-bit field" do
+      update = Krikri::PluginHelpers::NsupdateMessage.update_add("host.example.com.", 1, 4_294_967_295_i64,
+        Krikri::PluginHelpers::NsupdateMessage.encode_rdata("A", "192.0.2.7"))
+      msg = Krikri::PluginHelpers::NsupdateMessage.build_update(0x00ffu16, "example.com.", [] of Krikri::PluginHelpers::NsupdateMessage::RR, [update], nil)
+
+      pos = 12
+      _, pos = Krikri::PluginHelpers::NsupdateMessage.decode_name(msg, pos)
+      pos += 4 # zone section type + class
+      _, pos = Krikri::PluginHelpers::NsupdateMessage.decode_name(msg, pos)
+      ttl = ((msg[pos + 4].to_u32 << 24) | (msg[pos + 5].to_u32 << 16) |
+             (msg[pos + 6].to_u32 << 8) | msg[pos + 7].to_u32).to_i64
+      ttl.must_equal(4_294_967_295_i64)
     end
 
     it "absolutizes relative owner names against the zone" do

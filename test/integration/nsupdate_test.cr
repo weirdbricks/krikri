@@ -8,7 +8,7 @@ require "../../src/krikri/plugin_helpers/nsupdate_message"
 # probe with NOERROR (or NXRRSET when the stand-in's zone has no such record),
 # and answers the TTL query with the record - so a spec's expected result only
 # holds when the message layout dnspython produces is what goes on the wire.
-private def start_nsupdate_server(zone : String, host : String, ttl : Int32, value_present : Bool = true, exists : Bool = true) : {TCPServer, Int32}
+private def start_nsupdate_server(zone : String, host : String, ttl : Int64, value_present : Bool = true, exists : Bool = true) : {TCPServer, Int32}
   listener = TCPServer.new("127.0.0.1", 0)
   port = listener.local_address.port
   spawn do
@@ -79,7 +79,7 @@ private def nsupdate_test_rr_rcode(message : Bytes, pos : Int32, zone : String,
   {0, pos + 10 + rdlength}
 end
 
-private def nsupdate_test_response(message : Bytes, zone : String, host : String, ttl : Int32, value_present : Bool, exists : Bool) : Bytes
+private def nsupdate_test_response(message : Bytes, zone : String, host : String, ttl : Int64, value_present : Bool, exists : Bool) : Bytes
   io = IO::Memory.new
   flags = ((message[2].to_u16 << 8) | message[3].to_u16) & 0x7800
   opcode = (flags >> 11).to_i32
@@ -228,7 +228,7 @@ describe "nsupdate plugin" do
     # A value fails as "Invalid/malformed value", not with the probe's
     # rcode (kpg issue 1964: the generated playbook pointed at a server
     # that answered NXRRSET).
-    listener, port = start_nsupdate_server("example.com.", "host", 68, exists: false)
+    listener, port = start_nsupdate_server("example.com.", "host", 68_i64, exists: false)
     begin
       result = PluginSpecHelper.run("nsupdate", {
         "server" => "127.0.0.1", "port" => port.to_s,
@@ -249,7 +249,7 @@ describe "nsupdate plugin" do
     # Bind9 answered the old messages FORMERR (zone section without
     # ZTYPE/ZCLASS, class-IN probe) or NOTZONE (bare "host." owner names),
     # failing tasks where Ansible succeeded.
-    listener, port = start_nsupdate_server("example.com.", "host", 68)
+    listener, port = start_nsupdate_server("example.com.", "host", 68_i64)
     begin
       result = PluginSpecHelper.run("nsupdate", {
         "server" => "127.0.0.1", "port" => port.to_s,
@@ -260,7 +260,7 @@ describe "nsupdate plugin" do
       listener.close rescue nil
     end
 
-    result["failed"]?.must_be_nil
+    result["failed"].as_bool.must_equal(false)
     result["changed"].as_bool.must_equal(false)
     result["msg"]?.must_be_nil
   end
@@ -269,7 +269,7 @@ describe "nsupdate plugin" do
     # The modify path sends a class-ANY RRset delete; the old class-NONE
     # empty-rdata form is a malformed individual delete and Bind9 answered
     # FORMERR where Ansible's update succeeded.
-    listener, port = start_nsupdate_server("example.com.", "host", 68, value_present: false)
+    listener, port = start_nsupdate_server("example.com.", "host", 68_i64, value_present: false)
     begin
       result = PluginSpecHelper.run("nsupdate", {
         "server" => "127.0.0.1", "port" => port.to_s,
@@ -280,13 +280,13 @@ describe "nsupdate plugin" do
       listener.close rescue nil
     end
 
-    result["failed"]?.must_be_nil
+    result["failed"].as_bool.must_equal(false)
     result["changed"].as_bool.must_equal(true)
     result["msg"]?.must_be_nil
   end
 
   it "removes the RRset with a class-ANY delete" do
-    listener, port = start_nsupdate_server("example.com.", "host", 68)
+    listener, port = start_nsupdate_server("example.com.", "host", 68_i64)
     begin
       result = PluginSpecHelper.run("nsupdate", {
         "server" => "127.0.0.1", "port" => port.to_s,
@@ -297,8 +297,75 @@ describe "nsupdate plugin" do
       listener.close rescue nil
     end
 
-    result["failed"]?.must_be_nil
+    result["failed"].as_bool.must_equal(false)
     result["changed"].as_bool.must_equal(true)
     result["msg"]?.must_be_nil
+  end
+
+  it "reads a high-bit answer TTL as zero and reports a TTL above Int32::MAX" do
+    listener, port = start_nsupdate_server("example.com.", "host", 3_000_000_000_i64)
+    begin
+      result = PluginSpecHelper.run("nsupdate", {
+        "server" => "127.0.0.1", "port" => port.to_s,
+        "record" => "host", "zone" => "example.com.", "type" => "A",
+        "ttl" => "3000000000", "value" => "10.0.0.1",
+      })
+    ensure
+      listener.close rescue nil
+    end
+
+    result["failed"].as_bool.must_equal(false)
+    result["changed"].as_bool.must_equal(true)
+    result["record"].as_h["ttl"].as_i64.must_equal(3_000_000_000_i64)
+  end
+
+  it "treats a high-bit answer TTL as matching ttl 0" do
+    listener, port = start_nsupdate_server("example.com.", "host", 3_000_000_000_i64)
+    begin
+      result = PluginSpecHelper.run("nsupdate", {
+        "server" => "127.0.0.1", "port" => port.to_s,
+        "record" => "host", "zone" => "example.com.", "type" => "A",
+        "ttl" => "0", "value" => "10.0.0.1",
+      })
+    ensure
+      listener.close rescue nil
+    end
+
+    result["failed"].as_bool.must_equal(false)
+    result["changed"].as_bool.must_equal(false)
+    result["record"].as_h["ttl"].as_i64.must_equal(0_i64)
+  end
+
+  it "reports the maximum unsigned TTL" do
+    listener, port = start_nsupdate_server("example.com.", "host", 68_i64)
+    begin
+      result = PluginSpecHelper.run("nsupdate", {
+        "server" => "127.0.0.1", "port" => port.to_s,
+        "record" => "host", "zone" => "example.com.", "type" => "A",
+        "ttl" => "4294967295", "value" => "10.0.0.2",
+      })
+    ensure
+      listener.close rescue nil
+    end
+
+    result["failed"].as_bool.must_equal(false)
+    result["changed"].as_bool.must_equal(true)
+    result["record"].as_h["ttl"].as_i64.must_equal(4_294_967_295_i64)
+  end
+
+  it "crashes on a TTL above uint32 before sending the update" do
+    listener, port = start_nsupdate_server("example.com.", "host", 68_i64, exists: false)
+    begin
+      result = PluginSpecHelper.run("nsupdate", {
+        "server" => "127.0.0.1", "port" => port.to_s,
+        "record" => "host", "zone" => "example.com.", "type" => "A",
+        "ttl" => "4294967296", "value" => "10.0.0.1",
+      })
+    ensure
+      listener.close rescue nil
+    end
+
+    result["failed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_equal("Task failed: Module failed: 'I' format requires 0 <= number <= 4294967295")
   end
 end

@@ -12,14 +12,6 @@ module Krikri
     # Pure byte plumbing + response parsing so it is unit-testable
     # without a DNS server; the plugin executes the network I/O.
     module NsupdateMessage
-      TYPES = {
-        "A" => 1, "NS" => 2, "CNAME" => 5, "SOA" => 6, "PTR" => 12,
-        "MX" => 15, "TXT" => 16, "AAAA" => 28, "SRV" => 33, "ANY" => 255,
-      }
-      TYPE_NAMES = {
-        1 => "A", 2 => "NS", 5 => "CNAME", 6 => "SOA", 12 => "PTR",
-        15 => "MX", 16 => "TXT", 28 => "AAAA", 33 => "SRV", 255 => "ANY",
-      }
       CLASS_IN   =   1
       CLASS_NONE = 254
       CLASS_ANY  = 255
@@ -86,7 +78,7 @@ module Krikri
       record Tsig, key_name : String, secret : Slice(UInt8), algorithm : String
 
       # One resource record, generic enough for build and parse.
-      record RR, name : String, type_code : Int32, class_code : Int32, ttl : Int32, rdata : Slice(UInt8)
+      record RR, name : String, type_code : Int32, class_code : Int32, ttl : Int64, rdata : Slice(UInt8)
 
       class WireError < Exception
       end
@@ -270,8 +262,6 @@ module Krikri
 
       def self.encode_rdata(type_name : String, value : String) : Bytes
         case type_name.upcase
-        when "TYPE65"
-          encode_svcb("HTTPS", value)
         when "A"
           ipv4_bytes(value)
         when "AAAA"
@@ -320,8 +310,8 @@ module Krikri
           buf.to_slice
         when "CAA"
           encode_caa(value)
-        when "SVCB", "HTTPS"
-          encode_svcb(type_name.upcase, value)
+        when "SVCB", "HTTPS", "TYPE65"
+          encode_svcb(value)
         when "NULL"
           generic_rdata(value)
         when "TLSA", "SMIMEA"
@@ -561,7 +551,7 @@ module Krikri
         buf.to_slice
       end
 
-      def self.encode_svcb(type_name : String, value : String) : Bytes
+      def self.encode_svcb(value : String) : Bytes
         prio_text, rest = value.split(/\s+/, 2)
         raise MalformedValueError.new if rest.nil?
         prio = prio_text.to_i?
@@ -810,7 +800,7 @@ module Krikri
         RR.new(name, type_code, CLASS_IN, 0, rdata)
       end
 
-      def self.update_add(name : String, type_code : Int32, ttl : Int32, rdata : Bytes) : RR
+      def self.update_add(name : String, type_code : Int32, ttl : Int64, rdata : Bytes) : RR
         RR.new(name, type_code, CLASS_IN, ttl, rdata)
       end
 
@@ -921,7 +911,10 @@ module Krikri
           raise WireError.new("truncated RR") if p + 10 > message.size
           type_code = ((message[p].to_u16 << 8) | message[p + 1]).to_i32
           class_code = ((message[p + 2].to_u16 << 8) | message[p + 3]).to_i32
-          ttl = ((message[p + 4].to_u32 << 24) | (message[p + 5].to_u32 << 16) | (message[p + 6].to_u32 << 8) | message[p + 7].to_u32).to_i32
+          raw_ttl = (message[p + 4].to_u32 << 24) | (message[p + 5].to_u32 << 16) | (message[p + 6].to_u32 << 8) | message[p + 7].to_u32
+          # dnspython's wire reader treats a TTL with the high bit set as 0
+          # (RFC 2181), which is what the module's ttl_changed compares.
+          ttl = raw_ttl > 0x7FFFFFFF ? 0_i64 : raw_ttl.to_i64
           rdlength = (message[p + 8].to_u16 << 8) | message[p + 9].to_u16
           data_start = p + 10
           raise WireError.new("truncated rdata") if data_start + rdlength > message.size

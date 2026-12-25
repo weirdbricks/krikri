@@ -1,0 +1,63 @@
+---
+# Issue #3391: community.general.nsupdate's TTL is a Python int packed into
+# the DNS RR's unsigned 32-bit TTL field. A TTL above Int32::MAX must reach
+# the wire unchanged and be returned unchanged in the record dict.
+#
+# fake-dns.py models only the DNS exchange the module needs: both existence
+# probes answer NOERROR, the TTL query returns host.example.com A with raw
+# TTL 3000000000 (which dnspython reads as 0 per RFC 2181's high-bit rule),
+# and an update's added RR must carry either 3000000000 or 4294967295 - a
+# clamped Int32 TTL is answered REFUSED.
+- name: 'Repro issue 3391: community.general.nsupdate uint32 TTL'
+  hosts: local
+  gather_facts: false
+  tasks:
+    - name: serve the fake DNS responder
+      ansible.builtin.shell: |
+        setsid python3 {{ playbook_dir }}/fake-dns.py {{ playbook_dir }}/fake-dns.port >/dev/null 2>&1 </dev/null &
+        for i in $(seq 1 200); do [ -s {{ playbook_dir }}/fake-dns.port ] && break; sleep 0.05; done
+        cat {{ playbook_dir }}/fake-dns.port
+      changed_when: false
+      register: served
+
+    - name: TTL above Int32::MAX reaches the wire and is reported
+      community.general.nsupdate:
+        server: "127.0.0.1"
+        port: "{{ served.stdout | trim }}"
+        record: "host"
+        zone: "example.com."
+        type: "A"
+        ttl: 3000000000
+        value: "10.0.0.1"
+      register: r1
+      ignore_errors: true
+    - ansible.builtin.debug:
+        msg: "{{ r1 | to_json }}"
+
+    - name: maximum uint32 TTL is placed on the wire and reported
+      community.general.nsupdate:
+        server: "127.0.0.1"
+        port: "{{ served.stdout | trim }}"
+        record: "host"
+        zone: "example.com."
+        type: "A"
+        ttl: 4294967295
+        value: "10.0.0.2"
+      register: r2
+      ignore_errors: true
+    - ansible.builtin.debug:
+        msg: "{{ r2 | to_json }}"
+
+    - name: a high-bit TTL answer reads as zero and matches ttl 0
+      community.general.nsupdate:
+        server: "127.0.0.1"
+        port: "{{ served.stdout | trim }}"
+        record: "host"
+        zone: "example.com."
+        type: "A"
+        ttl: 0
+        value: "10.0.0.3"
+      register: r3
+      ignore_errors: true
+    - ansible.builtin.debug:
+        msg: "{{ r3 | to_json }}"

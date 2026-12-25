@@ -1,0 +1,33 @@
+
+PLAY [Repro issue 3391: community.general.nsupdate uint32 TTL] *****************
+
+TASK [serve the fake DNS responder] ********************************************
+ok: [localhost]
+
+TASK [TTL above Int32::MAX reaches the wire and is reported] *******************
+changed: [localhost]
+
+TASK [ansible.builtin.debug] ***************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": true, \"failed\": false, \"dns_rc\": 0, \"dns_rc_str\": \"NOERROR\", \"record\": {\"zone\": \"example.com.\", \"record\": \"host\", \"type\": \"A\", \"ttl\": 3000000000, \"value\": [\"10.0.0.1\"]}}"
+}
+
+TASK [maximum uint32 TTL is placed on the wire and reported] *******************
+changed: [localhost]
+
+TASK [ansible.builtin.debug] ***************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": true, \"failed\": false, \"dns_rc\": 0, \"dns_rc_str\": \"NOERROR\", \"record\": {\"zone\": \"example.com.\", \"record\": \"host\", \"type\": \"A\", \"ttl\": 4294967295, \"value\": [\"10.0.0.2\"]}}"
+}
+
+TASK [a high-bit TTL answer reads as zero and matches ttl 0] *******************
+ok: [localhost]
+
+TASK [ansible.builtin.debug] ***************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": false, \"dns_rc\": 0, \"dns_rc_str\": \"NOERROR\", \"record\": {\"zone\": \"example.com.\", \"record\": \"host\", \"type\": \"A\", \"ttl\": 0, \"value\": [\"10.0.0.3\"]}}"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=7    changed=2    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+

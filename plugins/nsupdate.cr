@@ -2,7 +2,6 @@
 
 require "json"
 require "socket"
-require "base64"
 require "../src/krikri/base_plugin"
 require "../src/krikri/plugin_helpers/nsupdate_message"
 require "../src/krikri/plugin_helpers/socket_connect"
@@ -43,9 +42,10 @@ module Krikri
   # explicit message), version_by_spec-style response TSIG
   # verification (responses are trusted by message ID alone, a spoofed
   # response could make a change look unnecessary - the Ansible module
-  # verifies the MAC), and the s3-style breadth of dnspython's rdata
-  # grammars (A/AAAA/NS/CNAME/PTR/TXT/MX/SRV are wired; other types
-  # fail with the Ansible module's "Invalid/malformed value" shape).
+  # verifies the MAC), and the full breadth of dnspython's rdata
+  # grammars (the common record types and the RFC 3597 \# generic form
+  # are wired; the rest fail with the Ansible module's
+  # "Invalid/malformed value" shape).
   class NsupdatePlugin < BasePlugin
     @tsig : PluginHelpers::NsupdateMessage::Tsig?
     @dns_rc = 0
@@ -53,7 +53,7 @@ module Krikri
     @server_ips = [] of String
     @server_fqdn_supported = true
     @timeout_supported = false
-    @ttl_i64 : Int64 = 3600
+    @ttl : Int64 = 3600
     @check_mode_exit = false
 
     def execute : PluginResult
@@ -87,12 +87,11 @@ module Krikri
       if error = int_conversion_error("port")
         return PluginResult.new(changed: false, failed: true, msg: error)
       end
-      port = int_param_value("port", 53)
+      port = int_param_value("port", 53).clamp(Int32::MIN.to_i64, Int32::MAX.to_i64).to_i32
       if error = int_conversion_error("ttl")
         return PluginResult.new(changed: false, failed: true, msg: error)
       end
-      ttl = int_param_value("ttl", 3600)
-      @ttl_i64 = ttl_i64_value
+      @ttl = int_param_value("ttl", 3600)
 
       state = @params["state"]? || "present"
       return PluginResult.new(changed: false, failed: true,
@@ -179,7 +178,7 @@ module Krikri
       end
       type_code = parsed_type.as(Int32)
 
-      result = state == "absent" ? remove_record(port, protocol, zone.as(String), record, type_code) : create_or_update_record(port, protocol, zone.as(String), record, fqdn, type_code, ttl, values)
+      result = state == "absent" ? remove_record(port, protocol, zone.as(String), record, type_code) : create_or_update_record(port, protocol, zone.as(String), record, fqdn, type_code, @ttl, values)
       return result if result.is_a?(PluginResult)
       return PluginResult.new(changed: true, failed: false) if @check_mode_exit
 
@@ -199,7 +198,8 @@ module Krikri
       }
       PluginResult.new(changed: changed, failed: false,
         dns_rc: @dns_rc, dns_rc_str: PluginHelpers::NsupdateMessage.rcode_to_text(@dns_rc),
-        record: result_obj.to_json)
+        record: result_obj, failed_flag: true,
+        key_order: ["changed", "failed", "dns_rc", "dns_rc_str", "record"])
     end
 
     private def failed_msg(state : String) : String
@@ -215,8 +215,7 @@ module Krikri
     @exists_was = 0
 
     private def ttl_result : JSON::Any
-      return JSON::Any.new(nil) if explicit_null_param?("ttl")
-      JSON::Any.new(int_param_value("ttl", 3600).to_i64)
+      JSON::Any.new(@ttl)
     end
 
     private def values_result(values : Array(String)?) : JSON::Any
@@ -258,35 +257,27 @@ module Krikri
       "argument '#{name}' is of type str and we were unable to convert to int: \"'#{raw}'\" cannot be converted to an int"
     end
 
-    private def int_param_value(name : String, default : Int32) : Int32
-      if explicit_null_param?(name)
-        return default
-      end
+    private def int_param_value(name : String, default : Int64) : Int64
       if native = non_string_param(name)
         case v = native.raw
-        when Bool    then return v ? 1 : 0
-        when Int64   then return v > Int32::MAX ? Int32::MAX : (v < Int32::MIN ? Int32::MIN : v.to_i32)
-        when Float64 then return v.to_i32
+        when Bool  then return v ? 1_i64 : 0_i64
+        when Int64 then return v
+        when Float64
+          return Int64::MAX if v >= Int64::MAX.to_f
+          return Int64::MIN if v <= Int64::MIN.to_f
+          return v.to_i64
         end
       end
-      text = @params[name]? || default.to_s
+      return default if explicit_null_param?(name)
+      text = @params[name]?
+      return default unless text
       if parsed = text.to_i64?
-        return parsed > Int32::MAX ? Int32::MAX : (parsed < Int32::MIN ? Int32::MIN : parsed.to_i32)
+        return parsed
       end
-      default
-    end
-
-    private def ttl_i64_value : Int64
-      if native = non_string_param("ttl")
-        case v = native.raw
-        when Bool    then return v ? 1_i64 : 0_i64
-        when Int64   then return v
-        when Float64 then return v.to_i64
-        end
-      end
-      text = @params["ttl"]?
-      return 3600_i64 unless text
-      text.to_i64? || 3600_i64
+      return default unless text.matches?(/\A-?\d+\z/)
+      # an integer literal beyond Int64 saturates; the caller's range
+      # checks distinguish it from any valid value
+      text.starts_with?('-') ? Int64::MIN : Int64::MAX
     end
 
     private def timeout_conversion_error : String?
@@ -442,10 +433,10 @@ module Krikri
         socket.connect(nameserver, 53)
         socket.read_timeout = timeout
         socket.write_timeout = timeout
+        buffer = Bytes.new(65535)
         loop do
           socket.write(message)
           socket.flush
-          buffer = Bytes.new(65535)
           received = socket.read(buffer)
           next if received < 2
           # A reply minted for another question is dropped by dnspython's
@@ -574,27 +565,18 @@ module Krikri
       return PluginResult.new(changed: false, failed: true,
         msg: "Missing key_secret") unless key_secret
 
-      # Real nsupdate.py decodes the secret with Python's base64.b64decode
-      # (validate=False: characters outside the base64 alphabet are
-      # silently DISCARDED first, then the remaining data characters are
-      # checked - a count of 1 mod 4 is binascii's "cannot be 1 more than
-      # a multiple of 4" error, anything else padding-short decodes as
-      # "Incorrect padding"). Crystal's Base64 raises its own generic
-      # "base64 decoding failed" for all of these (found via the N8 case).
-      if error = python_base64_error(key_secret)
+      # dnspython's TSIG key setup decodes the secret with Python's
+      # base64.decodebytes(secret.encode()), so an undecodable secret fails
+      # with binascii's wording inside "TSIG key error: ..." (podman-diff
+      # case N8).
+      secret = python_base64_decode(key_secret)
+      if error = secret.as?(String)
         return PluginResult.new(changed: false, failed: true,
           msg: "TSIG key error: #{error}")
       end
 
-      begin
-        secret = Base64.decode(key_secret)
-      rescue Base64::Error
-        return PluginResult.new(changed: false, failed: true,
-          msg: "TSIG key error: Incorrect padding")
-      end
-
       algorithm = key_algorithm == "hmac-md5" ? "HMAC-MD5.SIG-ALG.REG.INT" : key_algorithm
-      PluginHelpers::NsupdateMessage::Tsig.new(key_name, secret.to_slice, algorithm)
+      PluginHelpers::NsupdateMessage::Tsig.new(key_name, secret.as(Bytes), algorithm)
     end
 
     # Real's dnspython gate wording, or nil when the target interpreter can
@@ -720,18 +702,60 @@ module Krikri
       end
     end
 
-    # Python's binascii.a2b_base64 (what base64.b64decode and dnspython's
-    # TSIG key setup end up in) validates the DATA-CHARACTER count after
-    # discarding everything outside the base64 alphabet - its two error
-    # wordings are what Ansible's "TSIG key error: ..." wraps.
-    private def python_base64_error(secret : String) : String?
-      data_chars = secret.chars.count do |char|
-        char.alphanumeric? || char == '+' || char == '/'
+    # Python's binascii.a2b_base64 as dnspython reaches it via
+    # base64.decodebytes(secret.encode()): bytes outside the base64
+    # alphabet (including every non-ASCII UTF-8 byte) are discarded, data
+    # characters clear pending padding, and the final partial quad needs
+    # enough '='. Its two error wordings are what Ansible's "TSIG key
+    # error: ..." wraps.
+    private def python_base64_decode(secret : String) : Bytes | String
+      out = IO::Memory.new
+      quad_pos = 0
+      leftchar = 0_u32
+      pads = 0
+      data_chars = 0
+      secret.each_byte do |byte|
+        if byte == '='.ord.to_u8
+          pads += 1 if quad_pos >= 2
+          next
+        end
+        value = case byte
+                when 'A'.ord.to_u8..'Z'.ord.to_u8 then (byte - 'A'.ord.to_u8).to_u32
+                when 'a'.ord.to_u8..'z'.ord.to_u8 then (byte - 'a'.ord.to_u8 + 26_u8).to_u32
+                when '0'.ord.to_u8..'9'.ord.to_u8 then (byte - '0'.ord.to_u8 + 52_u8).to_u32
+                when '+'.ord.to_u8                 then 62_u32
+                when '/'.ord.to_u8                 then 63_u32
+                else                                    next
+                end
+        pads = 0
+        data_chars += 1
+        case quad_pos
+        when 0
+          quad_pos = 1
+          leftchar = value
+        when 1
+          quad_pos = 2
+          out.write_byte((((leftchar << 2) | (value >> 4)) & 0xFF).to_u8)
+          leftchar = value & 0x0F
+        when 2
+          quad_pos = 3
+          out.write_byte((((leftchar << 4) | (value >> 2)) & 0xFF).to_u8)
+          leftchar = value & 0x03
+        else
+          quad_pos = 0
+          out.write_byte((((leftchar << 6) | value) & 0xFF).to_u8)
+          leftchar = 0_u32
+        end
       end
-      remainder = data_chars % 4
-      return "Invalid base64-encoded string: number of data characters (#{data_chars}) cannot be 1 more than a multiple of 4" if remainder == 1
-      return "Incorrect padding" if remainder == 2 || remainder == 3
-      nil
+      case quad_pos
+      when 1
+        return "Invalid base64-encoded string: number of data characters (#{data_chars}) cannot be 1 more than a multiple of 4"
+      when 2
+        return "Incorrect padding" if pads < 2
+      when 3
+        return "Incorrect padding" if pads < 1
+      end
+      out.to_slice
     end
 
     # Real nsupdate.py surfaces dnspython's exceptions, whose str() is
@@ -901,17 +925,12 @@ module Krikri
 
       response = @last_response.not_nil!
       current_ttl = response.answer.first?.try(&.ttl) || response.authority.first?.try(&.ttl) || 0
-      current_ttl != (@ttl_value || 3600)
+      current_ttl != @ttl
     end
-
-    # The TTL create_or_update_record is about to apply; ttl_changed
-    # compares the existing RRset's TTL against it.
-    @ttl_value : Int32?
 
     private def create_or_update_record(port : Int32, protocol : String,
                                         zone : String, record : String, fqdn : String,
-                                        type_code : Int32, ttl : Int32, values : Array(String)?) : (Tuple(Bool, Bool) | PluginResult)
-      @ttl_value = ttl
+                                        type_code : Int32, ttl : Int64, values : Array(String)?) : (Tuple(Bool, Bool) | PluginResult)
       @type_name = (@params["type"]? || "A").upcase
 
       exists = record_exists(port, protocol, zone, record, type_code, values)
@@ -947,11 +966,11 @@ module Krikri
     end
 
     private def require_ttl_in_range : PluginResult?
-      return nil if @ttl_i64 >= 0 && @ttl_i64 <= 4294967295_i64
+      return nil if @ttl >= 0 && @ttl <= 4294967295_i64
       PluginResult.module_crash("'I' format requires 0 <= number <= 4294967295")
     end
 
-    private def encode_values(record : String, type_code : Int32, ttl : Int32, values : Array(String)) : (Array(PluginHelpers::NsupdateMessage::RR) | PluginResult)
+    private def encode_values(record : String, type_code : Int32, ttl : Int64, values : Array(String)) : (Array(PluginHelpers::NsupdateMessage::RR) | PluginResult)
       rrs = [] of PluginHelpers::NsupdateMessage::RR
       values.each do |entry|
         begin
@@ -962,13 +981,11 @@ module Krikri
         rrs << PluginHelpers::NsupdateMessage.update_add(record, type_code, ttl, rdata)
       end
       rrs
-    rescue PluginHelpers::NsupdateMessage::WireError
-      PluginResult.new(changed: false, failed: true, msg: "Invalid/malformed value")
     end
 
     private def create_record(port : Int32, protocol : String,
                               zone : String, record : String, type_code : Int32,
-                              ttl : Int32, values : Array(String)) : (Int32 | PluginResult)
+                              ttl : Int64, values : Array(String)) : (Int32 | PluginResult)
       # an unparseable value fails the task where it is encoded: the
       # module's create_record turns dnspython's add() SyntaxError into
       # "Invalid/malformed value" before it sends the update, so the
@@ -983,7 +1000,7 @@ module Krikri
 
     private def modify_record(port : Int32, protocol : String,
                               zone : String, record : String, type_code : Int32,
-                              ttl : Int32, values : Array(String)) : (Int32 | PluginResult)
+                              ttl : Int64, values : Array(String)) : (Int32 | PluginResult)
       updates = [] of PluginHelpers::NsupdateMessage::RR
 
       if @type_name == "NS"
