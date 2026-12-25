@@ -3,11 +3,11 @@ require "file_utils"
 require "../../src/krikri/plugin_manager"
 
 # These specs drive the compiled `bin/krikri-playbook` binary against the
-# example playbooks in testing/*.yml. The "`--check` mode" describe below
-# runs them with an inventory that defines no hosts, so only the implicit
-# localhost plays execute and check-mode-skipped modules change nothing on
-# disk; the later describes run the same fixtures for real against local
-# inventories. Either way no SSH target is needed.
+# example playbooks in testing/*.yml. Most run for real against local
+# inventories and exercise real filesystem/daemon behavior; the check-mode
+# smoke runs pass `--check` with an inventory that defines no hosts, so only
+# implicit localhost plays execute and check-mode-skipped modules change
+# nothing on disk. Either way no SSH target is needed.
 
 private PROJECT_ROOT                 = File.expand_path("../..", __DIR__)
 private BINARY                       = File.join(PROJECT_ROOT, "bin", "krikri-playbook")
