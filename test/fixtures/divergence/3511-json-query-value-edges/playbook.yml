@@ -1,0 +1,48 @@
+---
+# Issue #3511: jmespath.py value edges in to_array/to_string/to_number and
+# slices: to_array returns an existing array unchanged, to_string serializes
+# with json.dumps' compact separators and ensure_ascii=True, to_number keeps
+# an arbitrary-precision integer as a number (not a Float64), and a slice
+# may omit its bounds and/or its step.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    d:
+      foo: [1, 2, 3, 4, 5]
+  tasks:
+    - name: to_array of a list literal stays the list
+      debug:
+        msg: "{{ d | community.general.json_query('to_array(`[1, 2]`)') }}"
+
+    - name: to_array of a scalar wraps it
+      debug:
+        msg: "{{ d | community.general.json_query('to_array(`1`)') }}"
+
+    - name: to_string escapes non-ASCII like json.dumps
+      debug:
+        msg: "{{ d | community.general.json_query('to_string(`[\"é\"]`)') }}"
+
+    - name: to_string of an object is compact
+      debug:
+        msg: "{{ d | community.general.json_query('to_string(`{\"a\": 1, \"b\": true}`)') }}"
+
+    - name: to_number keeps a wide integer as an int
+      debug:
+        msg: "{{ d | community.general.json_query('to_number(`\"123456789012345678901234567890\"`)') }}"
+
+    - name: to_number normalizes a signed leading-zero int
+      debug:
+        msg: "{{ d | community.general.json_query('to_number(`\"-012\"`)') }}"
+
+    - name: slice with empty step
+      debug:
+        msg: "{{ d | community.general.json_query('foo[1:2:]') }}"
+
+    - name: slice with all bounds omitted
+      debug:
+        msg: "{{ d | community.general.json_query('foo[::]') }}"
+
+    - name: slice with step only
+      debug:
+        msg: "{{ d | community.general.json_query('foo[::2]') }}"

@@ -7532,6 +7532,8 @@ module Krikri
         if inner = PluginFailure.argument_must_be_iterable_cause(m[2])
           l3 = "#{m[1]}: argument must be iterable"
           plugin_cause = inner
+        elsif inner = PluginFailure.json_query_unknown_function_cause(m[2])
+          plugin_cause = inner
         elsif PluginFailure.chained_cause?(m[2])
           l3 = m[1] + "."
           plugin_cause = m[2]
