@@ -4742,15 +4742,22 @@ module Krikri
       # plugins were all written against `params`.
       typed_args = PluginManager.runtime_plugin?(task.module_name) ? typed_plugin_params(task, final_params, vars_context) : nil
 
-      # Only debug:/assert: actually read the vars context inside the
-      # plugin process (BasePlugin itself only ever pulls the connection
-      # keys out of it - see PluginManager::WIRE_VAR_KEYS, which is also
-      # the list this pruning walks). Everyone else gets just that
-      # handful of keys instead of the full context, which
-      # for a typical templating-heavy task is tens to hundreds of KB of
+      # Every dispatched plugin reads only this handful of keys (BasePlugin
+      # itself only ever pulls the connection keys out of the vars context
+      # - see PluginManager::WIRE_VAR_KEYS, which is also the list this
+      # pruning walks), never the full context: for a typical
+      # templating-heavy task the full context is tens to hundreds of KB of
       # JSON (up to ~570 KB seen after a package_facts: task) that would
       # otherwise be base64'd over SSH and immediately discarded by the
-      # plugin that receives it. `ansible_ssh_common_args`/
+      # plugin that receives it. The two plugins that historically read
+      # the full context (`debug`/`assert`, issue #3470) are
+      # controller-side action plugins
+      # (ActionPluginManager::CONTROLLER_ONLY_MODULES) that return
+      # `ActionResult.final` before this config is ever built - on every
+      # dispatch path (task, batch, handler, templated action) - and
+      # neither has a target-side module in ansible-core 2.21.6, so no
+      # full-vars branch survives here; `plugins/debug.cr`/`assert.cr`
+      # remain only for direct manual invocation. `ansible_ssh_common_args`/
       # `ansible_ssh_extra_args` are in that handful because a
       # controller-only plugin's own ssh (fetch, wait_for_connection -
       # issue #2) resolves its connection from exactly this payload.
@@ -4766,53 +4773,49 @@ module Krikri
       # task runs through (round 5310001) - resolves its backend dispatch
       # from the pkg_mgr fact, so the plugin binary needs that one plainly,
       # not the whole context.
-      wire_vars = if PluginManager.needs_full_vars?(task.module_name)
-                    vars_context
-                  else
-                    pruned = Hash(String, JSON::Any).new
-                    PluginManager::WIRE_VAR_KEYS.each do |key|
-                      if v = vars_context[key]?
-                        pruned[key] = v
-                      end
-                    end
-                    # The dnf-family backend resolution and its result-fact
-                    # attach mirror the dnf ACTION plugin's own
-                    # `ansible_facts.pkg_mgr` resolve - the NESTED spelling
-                    # (RpmPackage#pkg_mgr_fact): a fact ANOTHER task's
-                    # result ansible_facts merged into the host answers it,
-                    # so real skips its on-demand `setup` fetch and attaches
-                    # no `{"pkg_mgr": ...}` to that task's result (issue
-                    # #3107). The flat `ansible_pkg_mgr` injection above
-                    # misses exactly that merge, so the nested value rides
-                    # beside it - the single key only, never the whole
-                    # facts dict the pruned payload deliberately withholds.
-                    if merged_facts = vars_context["ansible_facts"]?.try(&.as_h?)
-                      extracted = Hash(String, JSON::Any).new
-                      if merged_pkg = merged_facts["pkg_mgr"]?
-                        extracted["pkg_mgr"] = merged_pkg
-                      end
-                      if merged_svc = merged_facts["service_mgr"]?
-                        extracted["service_mgr"] = merged_svc
-                      end
-                      pruned["ansible_facts"] = JSON::Any.new(extracted) unless extracted.empty?
-                    end
-                    # A controller-only plugin (fetch:) opens its own SSM
-                    # session back to the target, so it needs the same
-                    # connection options this task resolved.
-                    PluginManager::SSM_WIRE_VAR_KEYS.each do |key|
-                      if v = vars_context[key]?
-                        pruned[key] = v
-                      end
-                    end
-                    if PluginManager.controller_only?(task.module_name)
-                      PluginManager::SSM_CREDENTIAL_WIRE_VAR_KEYS.each do |key|
-                        if v = vars_context[key]?
-                          pruned[key] = v
-                        end
-                      end
-                    end
-                    pruned
-                  end
+      pruned = Hash(String, JSON::Any).new
+      PluginManager::WIRE_VAR_KEYS.each do |key|
+        if v = vars_context[key]?
+          pruned[key] = v
+        end
+      end
+      # The dnf-family backend resolution and its result-fact
+      # attach mirror the dnf ACTION plugin's own
+      # `ansible_facts.pkg_mgr` resolve - the NESTED spelling
+      # (RpmPackage#pkg_mgr_fact): a fact ANOTHER task's
+      # result ansible_facts merged into the host answers it,
+      # so real skips its on-demand `setup` fetch and attaches
+      # no `{"pkg_mgr": ...}` to that task's result (issue
+      # #3107). The flat `ansible_pkg_mgr` injection above
+      # misses exactly that merge, so the nested value rides
+      # beside it - the single key only, never the whole
+      # facts dict the pruned payload deliberately withholds.
+      if merged_facts = vars_context["ansible_facts"]?.try(&.as_h?)
+        extracted = Hash(String, JSON::Any).new
+        if merged_pkg = merged_facts["pkg_mgr"]?
+          extracted["pkg_mgr"] = merged_pkg
+        end
+        if merged_svc = merged_facts["service_mgr"]?
+          extracted["service_mgr"] = merged_svc
+        end
+        pruned["ansible_facts"] = JSON::Any.new(extracted) unless extracted.empty?
+      end
+      # A controller-only plugin (fetch:) opens its own SSM
+      # session back to the target, so it needs the same
+      # connection options this task resolved.
+      PluginManager::SSM_WIRE_VAR_KEYS.each do |key|
+        if v = vars_context[key]?
+          pruned[key] = v
+        end
+      end
+      if PluginManager.controller_only?(task.module_name)
+        PluginManager::SSM_CREDENTIAL_WIRE_VAR_KEYS.each do |key|
+          if v = vars_context[key]?
+            pruned[key] = v
+          end
+        end
+      end
+      wire_vars = pruned
 
       # The host entry carries the task's EFFECTIVE connection settings:
       # a controller-side plugin (fetch:) or any plugin that dials back
@@ -4858,27 +4861,25 @@ module Krikri
         "become_method" => become_method,
       }
 
-      # The per-host unsafe-name registry, serialized only for the plugins
-      # whose binary actually reads the vars context (debug:/assert: - the
-      # same set that pays for full `vars` above): an `async:` task runs
-      # its module in a DETACHED process (`__async_run`, or the uploaded
-      # binary on a remote target) whose own VarSubstitutor/UnsafeValues
-      # registries start empty, so without this snapshot that process's
-      # re-render gates are blind and a hostile module result could be
-      # re-templated there. VarSubstitutor.hydrate_unsafe_registry_from_
-      # config rebuilds both registries from it before the plugin runs.
-      if PluginManager.needs_full_vars?(task.module_name)
-        config_hash = Krikri.plugin_config_any(config).as_h
-        config_hash["unsafe_registry"] = JSON::Any.new({
-          "host"  => JSON::Any.new(host.name),
-          "hosts" => JSON::Any.new(VarSubstitutor.resolved_names_snapshot.transform_values do |names|
-            JSON::Any.new(names.map { |name| JSON::Any.new(name) })
-          end),
-        })
-        Krikri.plugin_config_json(JSON::Any.new(config_hash))
-      else
-        Krikri.plugin_config_json(config)
-      end
+      # The per-host unsafe-name registry rides every config: an `async:`
+      # task runs its module in a DETACHED process (`__async_run`, or the
+      # uploaded binary on a remote target) whose own
+      # VarSubstitutor/UnsafeValues registries start empty, so without
+      # this snapshot that process's re-render gates are blind and a
+      # hostile module result could be re-templated there.
+      # VarSubstitutor.hydrate_unsafe_registry_from_config rebuilds both
+      # registries from it before the plugin runs. (It used to ride only
+      # the removed full-vars branch - issue #3470 - which no dispatched
+      # plugin could reach, so the detached-process gate was blind for
+      # every module that actually dispatched.)
+      config_hash = Krikri.plugin_config_any(config).as_h
+      config_hash["unsafe_registry"] = JSON::Any.new({
+        "host"  => JSON::Any.new(host.name),
+        "hosts" => JSON::Any.new(VarSubstitutor.resolved_names_snapshot.transform_values do |names|
+          JSON::Any.new(names.map { |name| JSON::Any.new(name) })
+        end),
+      })
+      Krikri.plugin_config_json(JSON::Any.new(config_hash))
     end
 
     # The typed counterpart of an external plugin's `params` (issue
