@@ -650,8 +650,8 @@ module Krikri
     # An lstat that misses (ENOENT) - not a path hidden behind an
     # unreadable or non-directory ancestor.
     private def missing_path?(path : String) : Bool
-      stat = uninitialized LibC::Stat
-      LibC.lstat(path, pointerof(stat)) != 0 && Errno.value == Errno::ENOENT
+      errno = raw_stat(path, follow: false)[1]
+      !errno.nil? && errno == Errno::ENOENT
     end
 
     # Handle state=directory
@@ -1122,13 +1122,27 @@ module Krikri
       PluginResult.new(changed: false, failed: true, msg: msg, path: path)
     end
 
-    private def dir_empty?(path : String) : Bool
-      Dir.each_child(path) do |_entry|
-        return false
-      end
-      true
+    # The one place File::Error is swallowed for a probe: callers that
+    # classify a path/entry they cannot fully read (an unreadable
+    # directory, an unprobeable walk entry, an utime that cannot land)
+    # keep going with `fallback` instead of failing the task - each
+    # call site's own comment names the Ansible behaviour (os.walk's
+    # onerror=None, entry.is_dir()'s rescue, a best-effort utime) that
+    # makes that the right policy there. Routing every such swallow
+    # through here keeps the policy auditable in one place.
+    private def probe_or(default : T, &) forall T
+      yield
     rescue File::Error
-      true
+      default
+    end
+
+    private def dir_empty?(path : String) : Bool
+      probe_or(true) do
+        Dir.each_child(path) do |_entry|
+          return false
+        end
+        true
+      end
     end
 
     # ensure_symlink's atomic replacement: the new link is created under a
@@ -1469,14 +1483,7 @@ module Krikri
     # two-name "src -> temp" text a failed os.link inside the replacement
     # reports.
     private def hard_link_unlink_failure(path : String, ex : File::Error) : PluginResult
-      errno = ex.os_error.try(&.value)
-      detail = errno ? oserror_text(errno, path) : (ex.message || "OSError")
-      PluginResult.new(
-        changed: false,
-        failed: true,
-        msg: "Error while replacing: #{detail}",
-        path: path
-      )
+      link_failure_result("Error while replacing", path, oserror_detail(ex, path))
     end
 
     # ensure_hardlink's prev_state switch up to (not including) the
@@ -1756,19 +1763,24 @@ module Krikri
       resolved_link_target(path) || path
     end
 
-    # The raw stat errno of a followed path, nil when it stats.
-    private def stat_follow_errno(path : String) : Errno?
+    # The raw-stat plumbing every stat variant shares: one LibC block
+    # returning {stat, errno} (errno nil on success), so stat/lstat and
+    # stat_follow_errno/lstat_raw_errno are thin projections of it
+    # rather than near-identical copies discarding half the result.
+    private def raw_stat(path : String, follow : Bool) : {LibC::Stat?, Errno?}
       stat = LibC::Stat.new
-      return nil if LibC.stat(path, pointerof(stat)) == 0
-      Errno.value
+      result = follow ? LibC.stat(path, pointerof(stat)) : LibC.lstat(path, pointerof(stat))
+      result == 0 ? {stat, nil} : {nil, Errno.value}
     end
 
-    # The raw lstat errno, ENOENT included (lstat_errno above folds it into
+    # The raw stat errno: ENOENT included (lstat_errno above folds it into
     # "no error" for the EACCES warning).
+    private def stat_follow_errno(path : String) : Errno?
+      raw_stat(path, follow: true)[1]
+    end
+
     private def lstat_raw_errno(path : String) : Errno?
-      stat = LibC::Stat.new
-      return nil if LibC.lstat(path, pointerof(stat)) == 0
-      Errno.value
+      raw_stat(path, follow: false)[1]
     end
 
     # execute_touch's timestamps are "now" unless told otherwise, so only a
@@ -1951,14 +1963,11 @@ module Krikri
     end
 
     private def walk_path_content(path : String, directories : Array(JSON::Any), files : Array(JSON::Any)) : Nil
-      entries = begin
-        Dir.children(path)
-      rescue File::Error
-        # os.walk's default onerror=None drops a directory it cannot
-        # scandir at all (the directory itself was already listed by its
-        # parent).
-        return
-      end
+      # os.walk's default onerror=None drops a directory it cannot
+      # scandir at all (the directory itself was already listed by its
+      # parent): an empty answer walks nothing, exactly like a truly
+      # empty directory.
+      entries = probe_or([] of String) { Dir.children(path) }
 
       subdirs = [] of String
       entries.each do |entry|
@@ -1979,17 +1988,13 @@ module Krikri
     end
 
     private def directory_entry?(path : String) : Bool
-      Dir.exists?(path)
-    rescue File::Error
-      false
+      probe_or(false) { Dir.exists?(path) }
     end
 
     private def symlink_entry?(path : String) : Bool
-      File.symlink?(path)
-    rescue File::Error
       # os.walk's followlinks=False guard never recurses; treating an
       # unprobeable entry as a link keeps that guarantee.
-      true
+      probe_or(true) { File.symlink?(path) }
     end
 
     # `recurse: true`'s own `changed` check - walks the whole tree
@@ -2259,7 +2264,7 @@ module Krikri
       walk_apply_attributes(target, seen_targets) if (target_stat.st_mode & LibC::S_IFMT) == LibC::S_IFDIR
     end
 
-    private def apply_single_file_attributes(path : String, follow : Bool? = nil) : Nil
+    private def apply_single_file_attributes(path : String, follow : Bool? = nil) : Nil # ameba:disable Metrics/CyclomaticComplexity
       # SELinux context runs FIRST, matching the order of Ansible's
       # set_fs_attributes_if_different (set_context_if_different ->
       # owner -> group -> mode -> attributes).
@@ -2269,6 +2274,25 @@ module Krikri
       # walk_apply_attributes): basic.py's per-entry setters lstat/lchown the
       # entry itself, symlink or not.
       follow = follow_symlinks? if follow.nil?
+      # One compare stat, fetched lazily and reused across the owner,
+      # group and mode compares below instead of re-statting per setter
+      # (the hot path on a large recurse: tree). A chown moves the
+      # owner's uid to the requested value, so the cached stat is
+      # invalidated after the owner chown runs - stale bits would
+      # otherwise make the group compare/chown decisions backwards.
+      # Setter ORDER is untouched (secontext -> owner -> group -> mode):
+      # the group is still resolved only after the owner chown completes
+      # (issue #1166), it just reads stat_id(cached) rather than a fresh
+      # stat when the owner step left the path alone.
+      current_stat : LibC::Stat? = nil
+      stat_fetched = false
+      fetch_stat = -> {
+        unless stat_fetched
+          stat_fetched = true
+          current_stat = follow ? stat_follow(path) : lstat(path)
+        end
+        current_stat
+      }
       # A requested owner:/group: must resolve to a real user/group, or
       # fail the task ("chown failed: failed to look up user/group <name>")
       # before any chown syscall, matching basic.py. A name is looked up
@@ -2290,9 +2314,11 @@ module Krikri
         # authorised keys" diverged: real skipped the chown on the
         # already root-owned file and died in the mode step instead
         # (issue #2237, cold and warm).
-        if current_uid(path, follow) != uid
+        if stat_id(fetch_stat.call, gid: false) != uid
           begin
             File.chown(path, uid: uid, gid: -1, follow_symlinks: follow)
+            stat_fetched = false
+            current_stat = nil
           rescue ex : File::Error
             raise AttributeSyscallError.new(FileAttrs::Attr::Owner, path, follow, ex)
           end
@@ -2301,7 +2327,7 @@ module Krikri
 
       if group = requested_attr("group")
         gid = resolve_gid(group)
-        if current_gid(path, follow) != gid
+        if stat_id(fetch_stat.call, gid: true) != gid
           begin
             File.chown(path, uid: -1, gid: gid, follow_symlinks: follow)
           rescue ex : File::Error
@@ -2330,7 +2356,7 @@ module Krikri
       # is mostly re-raised by basic.py (see chmod_error_ignored?, #2237).
 
       if mode = @params["mode"]?
-        if mode_apply_needed?(path, mode, follow)
+        if mode_apply_needed?(path, mode, follow, fetch_stat.call)
           begin
             apply_mode(path, mode)
           rescue ex : File::Error
@@ -2465,20 +2491,29 @@ module Krikri
       FileAttrs.os_error_text(errno, path)
     end
 
+    # The detail half of an OSError message: Python's two-name
+    # "<strerror>: '<src>' -> b'<other>'" when the exception carries an
+    # errno, the bare exception text otherwise. Shared by the link,
+    # replacement and unlink failure formatters below - only the msg
+    # prefix and the second name differ between them.
+    private def oserror_detail(ex : File::Error, src : String, other : String? = nil) : String
+      errno = ex.os_error.try(&.value)
+      return ex.message || "OSError" unless errno
+      text = oserror_text(errno, src)
+      other ? "#{text} -> b'#{other}'" : text
+    end
+
+    private def link_failure_result(msg_prefix : String, path : String, detail : String) : PluginResult
+      PluginResult.new(changed: false, failed: true, msg: "#{msg_prefix}: #{detail}", path: path)
+    end
+
     # file.py's fail_json(msg=f"Error while linking: {to_native(e)}",
     # path=path), shared by ensure_symlink and ensure_hardlink. The OSError
     # it formats carries Python's b'' repr of TWO names - src first, then
     # the dest path - and the failed result holds no stderr key (the raw
     # strerror text lives only inside msg).
     private def link_creation_failure(path : String, src : String, ex : File::Error) : PluginResult
-      errno = ex.os_error.try(&.value)
-      detail = errno ? "#{oserror_text(errno, src)} -> b'#{path}'" : (ex.message || "OSError")
-      PluginResult.new(
-        changed: false,
-        failed: true,
-        msg: "Error while linking: #{detail}",
-        path: path
-      )
+      link_failure_result("Error while linking", path, oserror_detail(ex, src, path))
     end
 
     # ensure_symlink/ensure_hardlink's atomic replacement: a temporary name
@@ -2490,14 +2525,7 @@ module Krikri
     # "Error while replacing: <OSError>" - the temp link's own two-name
     # pair, unlike the create path's "Error while linking".
     private def replacement_failure(temporary : String, path : String, src : String, ex : File::Error) : PluginResult
-      errno = ex.os_error.try(&.value)
-      detail = errno ? "#{oserror_text(errno, src)} -> b'#{temporary}'" : (ex.message || "OSError")
-      PluginResult.new(
-        changed: false,
-        failed: true,
-        msg: "Error while replacing: #{detail}",
-        path: path
-      )
+      link_failure_result("Error while replacing", path, oserror_detail(ex, src, temporary))
     end
 
     # Ansible's check mode still resolves owner:/group: through
@@ -2582,18 +2610,18 @@ module Krikri
     # follow: is true (load_file_common_arguments realpaths the dest first,
     # so the setters' own os.lstat then sees the target) and the entry
     # itself otherwise.
-    private def current_uid(path : String, follow : Bool) : Int32?
-      (follow ? stat_follow(path) : lstat(path)).try { |stat| stat.st_uid.to_i }
-    end
-
-    private def current_gid(path : String, follow : Bool) : Int32?
-      (follow ? stat_follow(path) : lstat(path)).try { |stat| stat.st_gid.to_i }
+    # The uid/gid projection of an already-fetched stat (see
+    # apply_single_file_attributes, which fetches once and reuses it for
+    # every compare instead of re-statting per setter).
+    private def stat_id(stat : LibC::Stat?, gid : Bool) : Int32?
+      return nil unless stat
+      (gid ? stat.st_gid : stat.st_uid).to_i
     end
 
     # A symbolic mode compares unequal to the int bits in basic.py's
     # set_mode_if_different, so real always chmods one; only a numeric
     # mode can already match and skip the syscall.
-    private def mode_apply_needed?(path : String, mode : String, follow : Bool) : Bool
+    private def mode_apply_needed?(path : String, mode : String, follow : Bool, current : LibC::Stat?) : Bool
       # basic.py chmods a symlink path following to its target and then
       # RESTORES the target's previous mode (basic.py:899-912), so applying
       # the mode here would leave the target changed where real leaves it
@@ -2602,7 +2630,6 @@ module Krikri
       return false if !follow && File.symlink?(path)
       numeric = parse_numeric_mode(mode)
       return true unless numeric
-      current = follow ? stat_follow(path) : lstat(path)
       return true unless current
       (current.st_mode.to_i & 0o7777) != numeric
     end
@@ -2667,6 +2694,10 @@ module Krikri
     # "now"/"preserve" are matched EXACTLY (get_timestamp_for_time's own
     # comparisons), so "NOW" is a format failure, not a keyword.
     private def update_times(path : String, default_now : Bool = false) : Bool
+      probe_or(false) { update_times_inner(path, default_now) }
+    end
+
+    private def update_times_inner(path : String, default_now : Bool) : Bool
       mtime = timestamp_setting(@params["modification_time"]?, modification_time_format, default_now)
       atime = timestamp_setting(@params["access_time"]?, access_time_format, default_now)
       return false if mtime.nil? && atime.nil?
@@ -2689,8 +2720,6 @@ module Krikri
 
       File.utime(unix_time(new_atime), unix_time(new_mtime), path) unless @check_mode
       true
-    rescue File::Error
-      false
     end
 
     # get_timestamp_for_time's three answers: nil for "preserve", the :now
@@ -2893,9 +2922,7 @@ module Krikri
     FULL_WEEKDAY_NAMES = %w[monday tuesday wednesday thursday friday saturday sunday]
 
     private def lstat(path : String) : LibC::Stat?
-      stat = uninitialized LibC::Stat
-      result = LibC.lstat(path, pointerof(stat))
-      result == 0 ? stat : nil
+      raw_stat(path, follow: false)[0]
     end
 
     # Companion to lstat: stat() (not lstat()) - follows symlinks and
@@ -2904,9 +2931,7 @@ module Krikri
     # reads/compares the target's owner/group/mode, not the link's own
     # (devsec.hardening.mysql_hardening's `Protect my.cnf` symlink).
     private def stat_follow(path : String) : LibC::Stat?
-      stat = uninitialized LibC::Stat
-      result = LibC.stat(path, pointerof(stat))
-      result == 0 ? stat : nil
+      raw_stat(path, follow: true)[0]
     end
 
     private def try_readlink(path : String) : String?
