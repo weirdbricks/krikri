@@ -3404,6 +3404,9 @@ module Krikri
     # RAW: Ansible never templates a register: value, so
     # `register: '{{ var }}'` is rejected whatever var resolves to
     # (webbylab.sources, round 900914).
+    REGISTER_NAME_RULES = "Variable names must be strings starting with a letter or underscore character, " \
+                          "and contain only letters, numbers and underscores."
+
     def self.validate_register_name(value : String, source_file : String? = nil, source_map : YamlSourceMap? = nil, prefix : String = "", native : YAML::Any? = nil) : Nil
       # A register: dict is Ansible's projection form (`register: {foo:
       # bar}` binds foo to bar's lookup); its KEYS are validated by
@@ -3441,9 +3444,7 @@ module Krikri
       # (live-verified vs 2.21.6 for every type).
       type_name, display = register_name_type(native, value)
       invalid = Krikri.invalid_variable_name_text(display, type_name, ->(text : String) { ResultDisplay.python_repr_string(text) })
-      message = "Invalid 'register' specified: #{invalid} " \
-                "Variable names must be strings starting with a letter or underscore character, " \
-                "and contain only letters, numbers and underscores."
+      message = "Invalid 'register' specified: #{invalid} #{REGISTER_NAME_RULES}"
       # Ansible prints the Origin of the register VALUE (the opening
       # quote), not the task's own mapping, with a caused-by chain: the
       # task-level "Invalid 'register' specified." refusal causing the
@@ -3453,18 +3454,17 @@ module Krikri
       render = nil
       if source_file && source_map && (pos = source_map.at?("#{prefix}/register"))
         origin = ErrorBlock.origin_context(File.expand_path(source_file), pos[0], pos[1])
-        help = "Variable names must be strings starting with a letter or underscore character, " \
-               "and contain only letters, numbers and underscores."
+        help = REGISTER_NAME_RULES
         cause_node = case type_name
                      when "bool"
-                       ErrorBlock::Node.new(invalid, source_context: "Origin: <unknown>\n\n#{display}", help_text: help)
+                       ErrorBlock::Node.new(invalid, source_context: unknown_origin_excerpt(display), help_text: help)
                      when "NoneType"
                        ErrorBlock::Node.new("#{invalid} #{help}")
                      else
                        ErrorBlock::Node.new(invalid, source_context: origin, help_text: help)
                      end
         node = if type_name == "bool"
-                 ErrorBlock::Node.new("Invalid 'register' specified.", source_context: "Origin: <unknown>\n\n#{display}")
+                 ErrorBlock::Node.new("Invalid 'register' specified.", source_context: unknown_origin_excerpt(display))
                else
                  ErrorBlock::Node.new("Invalid 'register' specified.", source_context: origin)
                end
@@ -3480,7 +3480,7 @@ module Krikri
     # refuses by type).
     private def self.register_key_text(key : YAML::Any) : String
       case raw = key.raw
-      when Bool then raw ? "True" : "False"
+      when Bool then python_bool_text(raw)
       when Nil  then "None"
       else           key.to_s
       end
@@ -3497,7 +3497,7 @@ module Krikri
       case raw = native.raw
       when Int64, Int32 then {"int", raw.to_s}
       when Float64      then {"float", PyDump.py_float_repr(raw).downcase}
-      when Bool         then {"bool", raw ? "True" : "False"}
+      when Bool         then {"bool", python_bool_text(raw)}
       when Nil          then {"NoneType", "None"}
       when Time
         # A bare date renders date-only through Python's str(); any
@@ -3656,6 +3656,16 @@ module Krikri
       nil
     end
 
+    # ansible.builtin/ansible.legacy are the fallback resolution path, not
+    # playbook-adjacent collection trees.
+    private def self.builtin_or_legacy_collection?(collection : String) : Bool
+      collection == "ansible.builtin" || collection == "ansible.legacy"
+    end
+
+    private def self.builtin_or_legacy_collection?(parts : Array(String)) : Bool
+      parts.size >= 2 && parts[0] == "ansible" && (parts[1] == "builtin" || parts[1] == "legacy")
+    end
+
     # Whether one of the task's scoped collections answers the bare module
     # name *raw*, and the module name to run for it.
     #
@@ -3672,7 +3682,7 @@ module Krikri
         next if parts.size < 2
         # ansible.builtin/ansible.legacy ARE the fallback path, and no
         # playbook-adjacent tree sits under those names.
-        next if parts[0] == "ansible" && {"builtin", "legacy"}.includes?(parts[1])
+        next if builtin_or_legacy_collection?(parts)
         qualified = "#{collection}.#{raw}"
         return {true, qualified} if RuntimePluginRegistry.registered?(qualified) ||
                                     AVAILABLE_PLUGINS.includes?(qualified)
@@ -3693,7 +3703,7 @@ module Krikri
       collections.any? do |collection|
         parts = collection.split('.')
         next false if parts.size < 2
-        next false if parts[0] == "ansible" && {"builtin", "legacy"}.includes?(parts[1])
+        next false if builtin_or_legacy_collection?(parts)
         collection_ships_plugin?(collection, raw, collection_root, "action")
       end
     end
@@ -3744,7 +3754,7 @@ module Krikri
     private def self.builtin_runtime_redirect_target(raw : String) : String?
       parts = raw.split('.')
       return nil unless parts.size >= 3 && parts[0] == "ansible"
-      return nil unless parts[1] == "builtin" || parts[1] == "legacy"
+      return nil unless builtin_or_legacy_collection?(parts)
       redirect_chain_plugin_target(raw)
     end
 
@@ -4194,10 +4204,29 @@ module Krikri
     # 'string' validation applies to an import_playbook value.
     private def self.python_text(raw : YAML::Any) : String
       case value = raw.raw
-      when Bool then value ? "True" : "False"
+      when Bool then python_bool_text(value)
       when Nil  then ""
       else           value.to_s
       end
+    end
+
+    # Python's str() spelling of a bool ("True"/"False"), shared by every
+    # parser site that renders a YAML bool as Python text.
+    private def self.python_bool_text(value : Bool) : String
+      value ? "True" : "False"
+    end
+
+    # SourceContext.from_value for a value that carries no Origin tag:
+    # real prints "Origin: <unknown>" plus the value's repr.
+    private def self.unknown_origin_excerpt(text : String) : String
+      "Origin: <unknown>\n\n#{text}"
+    end
+
+    # SourceContext.from_value for an untagged bool: the loader's bool
+    # singletons carry no Origin tag, so real prints "Origin: <unknown>"
+    # plus the value's Python repr.
+    private def self.unknown_bool_origin(value : Bool) : String
+      unknown_origin_excerpt(python_bool_text(value))
     end
 
     # AnsibleCollectionConfig.default_collection for ONE ansible-playbook
@@ -5344,9 +5373,8 @@ module Krikri
     # dir, and the role-relative "tasks/..." prefix then lands exactly
     # on <role>/tasks/restart_unbound.yml.
     private def self.role_root_from_tasks_dir(file_dir : String) : String?
-      parts = file_dir.split(File::SEPARATOR)
-      tasks_index = parts.rindex { |part| part == "tasks" || part == "handlers" }
-      return nil unless tasks_index
+      split = role_tree_parts(file_dir) || return nil
+      parts, tasks_index = split
       parts[0...tasks_index].join(File::SEPARATOR)
     end
 
@@ -5356,10 +5384,16 @@ module Krikri
     # source), so the raw form of a nested file's include is anchored at
     # that top, not at the including file's own subdirectory.
     private def self.role_task_tree_root(file_dir : String) : String
+      split = role_tree_parts(file_dir) || return file_dir
+      parts, tasks_index = split
+      parts[0..tasks_index].join(File::SEPARATOR)
+    end
+
+    private def self.role_tree_parts(file_dir : String) : {Array(String), Int32}?
       parts = file_dir.split(File::SEPARATOR)
       tasks_index = parts.rindex { |part| part == "tasks" || part == "handlers" }
-      return file_dir unless tasks_index
-      parts[0..tasks_index].join(File::SEPARATOR)
+      return nil unless tasks_index
+      {parts, tasks_index}
     end
 
     private def self.try_parse_import_tasks(yaml : YAML::Any, play : Play, file_dir : String, known_vars : Hash(String, JSON::Any)? = nil, role_path : String? = nil, playbook_dir : String? = nil, source_file : String? = nil, source_map : YamlSourceMap? = nil, source_prefix : String = "", source_index : Int32 = 0, handler : Bool = false) : Array(Task)?
@@ -6567,7 +6601,7 @@ module Krikri
         # ansible.builtin candidate when the scope names it first) is an
         # untagged string rebuilt from parts (live-verified vs 2.21.6).
         first_builtin = task_collections.find do |scope_collection|
-          scope_collection == "ansible.builtin" || scope_collection == "ansible.legacy"
+          builtin_or_legacy_collection?(scope_collection)
         end
         spelling = first_builtin == "ansible.builtin" ? "ansible.builtin.#{bare_name}" : bare_name
         {spelling, spelling}
@@ -7255,7 +7289,7 @@ module Krikri
           if !deprecated
             nil
           elsif excerpt = positionless_excerpt
-            "Origin: <unknown>\n\n#{excerpt}"
+            unknown_origin_excerpt(excerpt)
           else
             deprecation_pos =
               if action_directive_form
@@ -8418,10 +8452,18 @@ module Krikri
       emit_reserved_warning(register, sf, lines, found, task)
     end
 
+    # A reserved-key scan stops at the next task/section entry ("- " at
+    # column 0-ish) so a later, unrelated same-named key never steals the
+    # position.
+    private def self.task_entry_boundary?(line : String, idx : Int32, from_line : Int32) : Bool
+      idx > (from_line - 1) && !line.strip.empty? &&
+        line.strip.starts_with?("- ") && line.size - line.lstrip.size < 4
+    end
+
     private def self.locate_reserved_register(lines : Array(String), from_line : Int32) : Tuple(Int32, Int32)?
       ((from_line - 1)...lines.size).each do |idx|
         line = lines[idx]
-        break if idx > (from_line - 1) && line.strip.empty? == false && line.strip.starts_with?("- ") && line.size - line.lstrip.size < 4
+        break if task_entry_boundary?(line, idx, from_line)
         if m = line.match(/^(\s*)register:(\s*)(\S)/)
           return {idx, m[1].size + "register:".size + m[2].size + 1}
         end
@@ -8440,7 +8482,7 @@ module Krikri
       start = from_line - 1
       ((from_line - 1)...lines.size).each do |idx|
         line = lines[idx]
-        break if idx > (from_line - 1) && line.strip.empty? == false && line.strip.starts_with?("- ") && line.size - line.lstrip.size < 4
+        break if task_entry_boundary?(line, idx, from_line)
         if line =~ /^\s*(- )?vars:\s*$/
           start = idx + 1
           break
@@ -8448,7 +8490,7 @@ module Krikri
       end
       (start...lines.size).each do |idx|
         line = lines[idx]
-        break if idx > (from_line - 1) && line.strip.empty? == false && line.strip.starts_with?("- ") && line.size - line.lstrip.size < 4
+        break if task_entry_boundary?(line, idx, from_line)
         if (m = line.match(needle)) && (line.size - line.lstrip.size) >= 4
           return {idx, m[1].size + 1}
         end
@@ -8572,7 +8614,7 @@ module Krikri
       message = "Invalid variable file contents."
       raw = node.raw
       if raw.is_a?(Bool)
-        return "[ERROR]: #{message}\nOrigin: <unknown>\n\n#{raw ? "True" : "False"}\n\nVariable files must contain either a dictionary of variables, or a list of dictionaries.\n\n"
+        return "[ERROR]: #{message}\n#{unknown_bool_origin(raw)}\n\nVariable files must contain either a dictionary of variables, or a list of dictionaries.\n\n"
       end
       if raw.is_a?(Int64) || raw.is_a?(Float64)
         return "[ERROR]: #{message}\nOrigin: #{File.expand_path(path)}\n\nVariable files must contain either a dictionary of variables, or a list of dictionaries.\n\n"
@@ -8765,7 +8807,7 @@ module Krikri
       best_col = -1
       ((from_line - 1)...lines.size).each do |idx|
         line = lines[idx]
-        break if idx > (from_line - 1) && line.strip.empty? == false && line.strip.starts_with?("- ") && line.size - line.lstrip.size < 4
+        break if task_entry_boundary?(line, idx, from_line)
         search = 0
         while (at = line.index("name:", search))
           search = at + "name:".size
@@ -10054,7 +10096,7 @@ module Krikri
     def self.tasks_document_not_list_render(message : String, resolved_path : String, yaml : YAML::Any, source_map : YamlSourceMap?) : String
       case raw = yaml.raw
       when Bool
-        "[ERROR]: #{message}\nOrigin: <unknown>\n\n#{raw ? "True" : "False"}\n\n"
+        "[ERROR]: #{message}\n#{unknown_bool_origin(raw)}\n\n"
       when Int64, Float64
         "[ERROR]: #{message}\nOrigin: #{File.expand_path(resolved_path)}\n\n"
       else
@@ -10082,7 +10124,7 @@ module Krikri
     private def self.tasks_document_str(yaml : YAML::Any) : String
       case raw = yaml.raw
       when String         then raw
-      when Bool           then raw ? "True" : "False"
+      when Bool           then python_bool_text(raw)
       when Int64, Float64 then raw.to_s
       when Time           then raw.to_s("%Y-%m-%d")
       else                     RoleBoolKeywords.python_repr(yaml)
@@ -10186,7 +10228,7 @@ module Krikri
         key = source_prefix.empty? ? origin_path : "#{source_prefix}/#{origin_path}"
         origin_error_render_at(message, resolved_path, source_map, source_map.try(&.at?(key)))
       else
-        "[ERROR]: #{message}\nOrigin: <unknown>\n\n#{failure.repr}\n\n"
+        "[ERROR]: #{message}\n#{unknown_origin_excerpt(failure.repr)}\n\n"
       end
     end
 
@@ -10547,7 +10589,7 @@ module Krikri
       when String  then raw
       when Int64   then raw.to_s
       when Float64 then raw.to_s
-      when Bool    then raw ? "True" : "False"
+      when Bool    then python_bool_text(raw)
       end
     end
 
@@ -10592,7 +10634,7 @@ module Krikri
       raw = entry.raw
       return "[ERROR]: Invalid role definition.\n" if raw.nil?
       if raw.is_a?(Bool)
-        return "[ERROR]: Invalid role definition.\nOrigin: <unknown>\n\n#{raw ? "True" : "False"}\n\n"
+        return "[ERROR]: Invalid role definition.\n#{unknown_bool_origin(raw)}\n\n"
       end
       if prefix && source_map && (pos = source_map.at?(prefix))
         return origin_error_render_at("Invalid role definition.", path, source_map, pos)
@@ -10600,7 +10642,7 @@ module Krikri
       if path && File.file?(path) && json_source_without_positions?(path)
         return "[ERROR]: Invalid role definition.\nOrigin: #{File.expand_path(path)}\n\n"
       end
-      "[ERROR]: Invalid role definition.\nOrigin: <unknown>\n\n#{include_role_bad_name_repr(entry)}\n\n"
+      "[ERROR]: Invalid role definition.\n#{unknown_origin_excerpt(include_role_bad_name_repr(entry))}\n\n"
     end
 
     # ansible-core's own from_yaml (parsing/utils/yaml.py) tries
@@ -10772,7 +10814,7 @@ module Krikri
       return unless collections
       return if action.empty? || action.includes?('.')
       effective = collections.dup
-      unless effective.includes?("ansible.builtin") || effective.includes?("ansible.legacy")
+      unless effective.any? { |collection| builtin_or_legacy_collection?(collection) }
         effective << "ansible.legacy"
       end
       effective.each do |collection|
@@ -10829,7 +10871,7 @@ module Krikri
                  # The loader's bool singletons carry no Origin either, so
                  # real prints "Origin: <unknown>" plus the value's repr.
                  "[ERROR]: " + ErrorBlock.format_event(ErrorBlock::Node.new(message,
-                   source_context: "Origin: <unknown>\n\n#{raw ? "True" : "False"}"))
+                   source_context: unknown_bool_origin(raw)))
                else
                  origin_error_render_at(message, source_file, source_map, source_map.try(&.at?("#{prefix}/tags")))
                end
@@ -11118,11 +11160,11 @@ module Krikri
     private def self.set_validate_argspec_failure(play : Play, message : String, value_yaml : YAML::Any, source_file : String?, source_map : YamlSourceMap?, index : Int32, inner_context : String? = nil) : Nil
       raw = value_yaml.raw
       outer_context = if raw.is_a?(Bool)
-                        "Origin: <unknown>\n\n#{raw ? "True" : "False"}"
+                        unknown_bool_origin(raw)
                       elsif source_file && (pos = source_map.try(&.at?("#{index}/validate_argspec")))
                         ErrorBlock.origin_context(File.expand_path(source_file), pos[0], pos[1])
                       else
-                        "Origin: <unknown>\n\n#{RoleBoolKeywords.python_repr(value_yaml)}"
+                        unknown_origin_excerpt(RoleBoolKeywords.python_repr(value_yaml))
                       end
       inner_context ||= begin
         if source_file && (pos = source_map.try(&.at?(index.to_s)))
@@ -12190,7 +12232,7 @@ module Krikri
       case raw = yaml.raw
       when nil              then "None"
       when Int64, Float64   then raw.to_s
-      when Bool             then raw ? "True" : "False"
+      when Bool             then python_bool_text(raw)
       when String           then "'#{raw}'"
       when Array(YAML::Any) then "[" + raw.map { |item| include_role_bad_name_repr(item) }.join(", ") + "]"
       else
@@ -12330,7 +12372,7 @@ module Krikri
           # live-verified vs 2.21.6); every other bad shape points at
           # the value token.
           if bad_name_yaml.raw.is_a?(Bool)
-            render = "[ERROR]: Invalid role definition.\nOrigin: <unknown>\n\n#{bad_name_yaml.raw ? "True" : "False"}\n\n"
+            render = "[ERROR]: Invalid role definition.\n#{unknown_bool_origin(bad_name_yaml.raw.as(Bool))}\n\n"
             raise IncludeDirectiveError.new(render)
           end
           bad_name_pos = source_map.try(&.at?("#{directive_prefix}/#{name_key}")) || source_map.try(&.at?(directive_prefix))
@@ -12700,7 +12742,7 @@ module Krikri
       when String  then value.as_s
       when Int64   then value.as_i64.to_s
       when Float64 then value.as_f.to_s
-      when Bool    then value.as_bool ? "True" : "False"
+      when Bool    then python_bool_text(value.as_bool)
       when Nil     then ""
       else              value.to_json
       end
@@ -14926,7 +14968,7 @@ module Krikri
         # finalization puts on the wire for a str-typed option carrying a
         # native bool (see non_string_param_text's comment).
         begin
-          yaml.as_bool ? "True" : "False"
+          python_bool_text(yaml.as_bool)
         rescue
           yaml.raw.to_s
         end
