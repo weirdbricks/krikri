@@ -8,7 +8,9 @@ require "../../src/krikri/rsync_upload"
 # child), and any failure returns false so the plugin manager keeps its scp
 # fallback.
 describe "SSHManager in-process rsync upload (issue #3519)" do
-  serial! # pins ENV["PATH"]
+  # exclusive!, not serial!: PATH is replaced outright, so a non-serial test
+  # spawning a tool meanwhile found nothing (`iconv` in TextFileIO's tests).
+  exclusive!
   it "returns false without raising when no ssh/rsync/which exists on PATH" do
     dir = PluginSpecHelper.tmp_path("rsync-absent-#{Random::Secure.hex(4)}")
     FileUtils.mkdir_p(dir)

@@ -56,10 +56,11 @@ describe Krikri::PythonEnvironmentProbe do
   end
 
   describe "run" do
-    # The probe spawns `python3` from PATH, and these examples change PATH for
-    # the whole suite process, so they serialize with every other ENV user.
+    # The probe spawns `python3` from PATH, and these examples replace PATH
+    # for the whole suite process, so no other test may run meanwhile: one that
+    # spawns a tool would not find it.
     describe "with a fake python3 on PATH" do
-      serial!
+      exclusive!
 
       private def run_with_path(path : String) : {Hash(String, String), String?}
         previous = ENV["PATH"]?
