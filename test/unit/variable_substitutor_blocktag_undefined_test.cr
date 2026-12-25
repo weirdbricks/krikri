@@ -167,19 +167,16 @@ describe "Krikri::VarSubstitutor (variable_substitutor_blocktag_undefined_test.c
       ).must_equal("Bearer s3cr3t")
     end
 
-    it "still raises for `false and undefined_var` (no is-defined guard, out of scope for the same-clause fix)" do
-      # Deliberate limit, not an oversight: the same-clause guard unioning
-      # only covers a leading `X is defined` conjunct that the and-chain
-      # has PROVEN true by the time a later clause runs. A bare literal
-      # conjunct like `false and github_token` proves nothing about
-      # github_token's definedness, so this scan still raises - matching
-      # the deliberate no-literal-value-analysis scope of
-      # block_tag_defined_guards itself.
+    it "does not raise for `false and undefined_var` (literal decider, #3449)" do
+      # Jinja/Python `and` short-circuits on a literal false first
+      # conjunct exactly as on a falsy variable: real ansible-core
+      # 2.21.6 renders the else branch without evaluating the second
+      # operand. (Supersedes the earlier deliberate-limit test, which
+      # pinned the scan's no-literal-analysis scope; #3449 extends the
+      # decided-outcome proof to literal operands.)
       v = {} of String => JSON::Any
       sub = Krikri::VarSubstitutor.new(vars: v)
-      assert_raises_message(Krikri::UndefinedVariableError, /'github_token' is undefined/) do
-        sub.substitute("{% if false and github_token %}yes{% else %}no{% endif %}", strict: true)
-      end
+      sub.substitute("{% if false and github_token %}yes{% else %}no{% endif %}", strict: true).must_equal("no")
     end
 
     it "does not false-positive on a for-loop variable referenced inside a nested {% set %} tag (round 813222, pluggero.burpsuite)" do
@@ -508,6 +505,53 @@ describe "Krikri::VarSubstitutor strict short-circuit precedence (3449 review)" 
     assert_raises_message(Krikri::UndefinedVariableError, /'missing' is undefined/) do
       sub.substitute("{% if missing is string and y is defined %}yes{% else %}no{% endif %}", strict: true)
     end
+  end
+end
+
+describe "Krikri::VarSubstitutor strict short-circuit literal deciders (3449 leftover)" do
+  def literal_decider_sub
+    Krikri::VarSubstitutor.new(vars: {
+      "t" => JSON::Any.new(true),
+      "f" => JSON::Any.new(false),
+    } of String => JSON::Any)
+  end
+
+  it "renders falsy literal and-conjuncts without evaluating missing" do
+    sub = literal_decider_sub
+    sub.substitute("{% if 0 and missing %}Y{% else %}N{% endif %}", strict: true).must_equal("N")
+    sub.substitute("{% if '' and missing %}Y{% else %}N{% endif %}", strict: true).must_equal("N")
+    sub.substitute("{% if [] and missing %}Y{% else %}N{% endif %}", strict: true).must_equal("N")
+    sub.substitute("{% if {} and missing %}Y{% else %}N{% endif %}", strict: true).must_equal("N")
+    sub.substitute("{% if none and missing %}Y{% else %}N{% endif %}", strict: true).must_equal("N")
+    sub.substitute("{% if 0.0 and missing %}Y{% else %}N{% endif %}", strict: true).must_equal("N")
+  end
+
+  it "renders truthy literal or-conjuncts without evaluating missing" do
+    sub = literal_decider_sub
+    sub.substitute("{% if 1 or missing %}Y{% else %}N{% endif %}", strict: true).must_equal("Y")
+    sub.substitute("{% if -1 or missing %}Y{% else %}N{% endif %}", strict: true).must_equal("Y")
+    sub.substitute("{% if 'x' or missing %}Y{% else %}N{% endif %}", strict: true).must_equal("Y")
+    sub.substitute("{% if [1] or missing %}Y{% else %}N{% endif %}", strict: true).must_equal("Y")
+    sub.substitute("{% if true or missing %}Y{% else %}N{% endif %}", strict: true).must_equal("Y")
+  end
+
+  it "still raises for a reached missing name after a non-deciding literal" do
+    sub = literal_decider_sub
+    assert_raises_message(Krikri::UndefinedVariableError, /'missing' is undefined/) do
+      sub.substitute("{% if 0 or missing %}Y{% else %}N{% endif %}", strict: true)
+    end
+    assert_raises_message(Krikri::UndefinedVariableError, /'missing' is undefined/) do
+      sub.substitute("{% if true and missing %}Y{% else %}N{% endif %}", strict: true)
+    end
+    assert_raises_message(Krikri::UndefinedVariableError, /'missing' is undefined/) do
+      sub.substitute("{% if [missing] or alsomissing %}Y{% else %}N{% endif %}", strict: true)
+    end
+  end
+
+  it "renders nested literal deciders without evaluating missing" do
+    sub = literal_decider_sub
+    sub.substitute("{% if not (0 and missing) %}Y{% else %}N{% endif %}", strict: true).must_equal("Y")
+    sub.substitute("{% if (1 or missing) and t %}Y{% else %}N{% endif %}", strict: true).must_equal("Y")
   end
 end
 

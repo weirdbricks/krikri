@@ -1,0 +1,46 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [zero and short-circuits] *************************************************
+ok: [localhost] => {
+    "msg": "no"
+}
+
+TASK [empty string and short-circuits] *****************************************
+ok: [localhost] => {
+    "msg": "no"
+}
+
+TASK [empty list and short-circuits] *******************************************
+ok: [localhost] => {
+    "msg": "no"
+}
+
+TASK [empty dict and short-circuits] *******************************************
+ok: [localhost] => {
+    "msg": "no"
+}
+
+TASK [none and short-circuits] *************************************************
+ok: [localhost] => {
+    "msg": "no"
+}
+
+TASK [one or short-circuits] ***************************************************
+ok: [localhost] => {
+    "msg": "yes"
+}
+
+TASK [string or short-circuits] ************************************************
+ok: [localhost] => {
+    "msg": "yes"
+}
+
+TASK [false and short-circuits] ************************************************
+ok: [localhost] => {
+    "msg": "no"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=8    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+

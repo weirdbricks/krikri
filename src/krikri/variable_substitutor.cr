@@ -2566,7 +2566,8 @@ module Krikri
     end
     unique = candidates.uniq
     unique.size == 1 ? unique[0] : nil
-  rescue
+  rescue e : KrikriJinja::TemplateError | UndefinedVariableError | Krikri::FilterPluginError | Krikri::TestPluginError | Krikri::LookupPluginError | Krikri::FirstFoundLookupError | Krikri::PipeLookupError | RenderExpressionError | VariableSubstitutor::UnknownTestError | VariableSubstitutor::FilterEngine::UnknownFilterError | VariableSubstitutor::TemplateSyntaxError | VariableSubstitutor::JinjaDelegationDepthError
+    VariableSubstitutor::Rerender.re_raise_recursion(e)
     nil
   end
 
@@ -7827,14 +7828,14 @@ module Krikri
       end
     end
 
-    private def scan_block_tag_refs(cond_no_strings : String, loop_var : String?, active_guarantee : Set(String) = Set(String).new, active_loop_vars : Set(String) = Set(String).new, branch_skipped : Bool = false, set_targets : Set(String) = Set(String).new) : Nil
+    private def scan_block_tag_refs(cond_no_strings : String, loop_var : String?, active_guarantee : Set(String) = Set(String).new, active_loop_vars : Set(String) = Set(String).new, branch_skipped : Bool = false, set_targets : Set(String) = Set(String).new, cond_original : String? = nil) : Nil
       # Jinja never renders a branch an enclosing loop's statically decided
       # iterable rules out (an empty iterable's body, or a non-empty one's
       # `{% else %}`), so a reference that only that branch would evaluate
       # is never undefined in real ansible-playbook - do not raise for it
       # (issue #1205).
       return if branch_skipped
-      short_circuited = short_circuited_ref_spans(cond_no_strings)
+      short_circuited = short_circuited_ref_spans(cond_no_strings, cond_original)
       cond_no_strings.scan(SCAN_STRICT_BLOCK_TAG_REF) do |mat|
         ident = mat[0]
         root = block_tag_ref_root(ident)
@@ -7896,50 +7897,58 @@ module Krikri
     # leaves its level fully scannable, exactly as before. So does a shape
     # the operand split below cannot read: an inline `x if y else z`, which
     # binds looser than `or`, and an operator with no space beside it.
-    private def short_circuited_ref_spans(cond : String) : Array({Int32, Int32})
+    private def short_circuited_ref_spans(cond : String, original : String? = nil) : Array({Int32, Int32})
       spans = [] of {Int32, Int32}
       return spans if cond.matches?(SHORT_CIRCUIT_UNREADABLE)
       # One space per whitespace character keeps every offset valid.
-      short_circuit_level(cond.gsub(/\s/, ' '), 0, cond.size, spans)
+      # *original* is the same condition with string literals intact, at
+      # the same offsets (#strip_string_literals blanks in place), so a
+      # literal decider reads its truthiness there.
+      orig = original && original.size == cond.size ? original.gsub(/\s/, ' ') : cond.gsub(/\s/, ' ')
+      short_circuit_level(cond.gsub(/\s/, ' '), 0, cond.size, spans, orig)
       spans
     end
 
-    private def short_circuit_level(text : String, from : Int32, stop : Int32, spans : Array({Int32, Int32})) : Nil
-      seg = text[from...stop]
-      trimmed_from = from + (seg.size - seg.lstrip.size)
-      trimmed_stop = stop - (seg.size - seg.rstrip.size)
-      return if trimmed_from >= trimmed_stop
+    private def short_circuit_level(text : String, from : Int32, stop : Int32, spans : Array({Int32, Int32}), original : String? = nil) : Nil
+      original ||= text
+      # Trim bounds come from the ORIGINAL: a leading string literal
+      # blanks to spaces in *text*, and trimming those would eat the
+      # separator after it (`'' and missing` read as just `and missing`).
+      orig_seg = original[from...stop]
+      trimmed_from = from + (orig_seg.size - orig_seg.lstrip.size)
+      trimmed_stop = stop - (orig_seg.size - orig_seg.rstrip.size)
+      return if trimmed_from >= trimmed_stop && !orig_seg.strip.empty?
       if fully_parenthesized_span?(text, trimmed_from, trimmed_stop)
-        short_circuit_level(text, trimmed_from + 1, trimmed_stop - 1, spans)
+        short_circuit_level(text, trimmed_from + 1, trimmed_stop - 1, spans, original)
         return
       end
       or_parts = split_top_level(text, trimmed_from, trimmed_stop, " or ")
       if or_parts.size > 1
-        or_parts.each { |(seg_from, seg_stop)| short_circuit_level(text, seg_from, seg_stop, spans) }
+        or_parts.each { |(seg_from, seg_stop)| short_circuit_level(text, seg_from, seg_stop, spans, original) }
         decided = false
         or_parts.each do |(seg_from, seg_stop)|
           if decided
             spans << {seg_from, seg_stop}
             next
           end
-          decided = true if static_logical_outcome(text, seg_from, seg_stop) == true
+          decided = true if static_logical_outcome(text, seg_from, seg_stop, original) == true
         end
         return
       end
       and_parts = split_top_level(text, trimmed_from, trimmed_stop, " and ")
       if and_parts.size > 1
-        and_parts.each { |(seg_from, seg_stop)| short_circuit_level(text, seg_from, seg_stop, spans) }
+        and_parts.each { |(seg_from, seg_stop)| short_circuit_level(text, seg_from, seg_stop, spans, original) }
         decided = false
         and_parts.each do |(seg_from, seg_stop)|
           if decided
             spans << {seg_from, seg_stop}
             next
           end
-          decided = true if static_logical_outcome(text, seg_from, seg_stop) == false
+          decided = true if static_logical_outcome(text, seg_from, seg_stop, original) == false
         end
         return
       end
-      recurse_parenthesized_groups(text, trimmed_from, trimmed_stop, spans)
+      recurse_parenthesized_groups(text, trimmed_from, trimmed_stop, spans, original)
     end
 
     # True when text[from...stop].strip is ONE parenthesized group: it
@@ -7961,7 +7970,7 @@ module Krikri
       depth == 0
     end
 
-    private def recurse_parenthesized_groups(text : String, from : Int32, stop : Int32, spans : Array({Int32, Int32})) : Nil
+    private def recurse_parenthesized_groups(text : String, from : Int32, stop : Int32, spans : Array({Int32, Int32}), original : String? = nil) : Nil
       i = from
       while i < stop
         if text[i] == '('
@@ -7973,7 +7982,7 @@ module Krikri
             break if depth == 0
             j += 1
           end
-          short_circuit_level(text, i + 1, j, spans) if j < stop && depth == 0
+          short_circuit_level(text, i + 1, j, spans, original) if j < stop && depth == 0
           i = j
         end
         i += 1
@@ -8010,35 +8019,98 @@ module Krikri
     end
 
     # The static truthiness of one operand, or nil when this scan cannot
-    # prove it: a defined/undefined guard test, a bare defined variable
-    # (its stored truthiness), a `not` around either, or a parenthesized
-    # operand whose own level decides. A bare UNDEFINED name proves
-    # nothing - evaluating it is exactly the failure being scanned for.
+    # prove it: a literal (true/false/none, a number, a quoted string, a
+    # list/dict literal with no reference inside it), a defined/undefined
+    # guard test, a bare defined variable (its stored truthiness), a `not`
+    # around either, or a parenthesized operand whose own level decides. A
+    # bare UNDEFINED name proves nothing - evaluating it is exactly the
+    # failure being scanned for. *original* is the same operand with its
+    # string literals intact (the scan text has them stripped, offsets
+    # aside), for the literal arm only.
     private def static_logical_outcome(text : String, from : Int32, stop : Int32) : Bool?
+      static_logical_outcome(text, from, stop, text)
+    end
+
+    private def static_logical_outcome(text : String, from : Int32, stop : Int32, original : String) : Bool?
       segment = text[from...stop].strip
-      return nil if segment.empty?
+      orig_segment = original[from...stop].strip
+      # A quoted-string operand blanks to nothing in the scan text; only
+      # an operand empty in the original too proves nothing.
+      return nil if orig_segment.empty?
+      return static_literal_truthy?(orig_segment) if segment.empty?
       negated = false
       loop do
         while segment.starts_with?("not ")
           negated = !negated
           segment = segment[4..].strip
+          orig_segment = orig_segment[4..].strip if orig_segment.starts_with?("not ")
         end
         break unless fully_parenthesized?(segment)
         segment = segment[1...-1].strip
+        orig_segment = orig_segment[1...-1].strip if fully_parenthesized?(orig_segment)
         return nil if segment.empty?
       end
-      outcome = nil
       if split_top_level(segment, 0, segment.size, " or ").size > 1 ||
          split_top_level(segment, 0, segment.size, " and ").size > 1
-        outcome = static_logical_level_outcome(segment, 0, segment.size)
+        outcome = static_logical_level_outcome(segment, 0, segment.size, orig_segment)
       elsif (m = segment.match(TERNARY_DEFINED_GUARD))
         outcome = @vars.has_key?(block_tag_ref_root(m[1])) && Krikri.dict_attribute_miss_name(m[1], @vars).nil?
       elsif (m = segment.match(TERNARY_UNDEFINED_GUARD))
         outcome = !@vars.has_key?(block_tag_ref_root(m[1])) || !Krikri.dict_attribute_miss_name(m[1], @vars).nil?
       elsif segment.matches?(/\A[A-Za-z_][A-Za-z0-9_]*\z/) && (value = @vars[segment]?)
         outcome = static_var_truthy?(value)
+      else
+        outcome = static_literal_truthy?(orig_segment)
       end
       outcome.nil? ? nil : (negated ? !outcome : outcome)
+    end
+
+    # The truthiness of a literal operand, or nil when it is not a plain
+    # literal or its truthiness would need evaluating a reference inside
+    # a container literal (a `[missing]` operand still decides the level
+    # it sits in, but never proves anything itself - evaluating its
+    # elements is the question being asked). A quoted string literal
+    # reaches here only via its unstripped original: the scan text blanks
+    # it, and a bare `''` operand must not read as one.
+    private def static_literal_truthy?(segment : String) : Bool?
+      case segment
+      when "true", "True"                   then true
+      when "false", "False", "none", "None" then false
+      else
+        if segment.matches?(/\A-?(?:\d[\d_]*\.?\d*|\.\d+)(?:[eE][+-]?\d+)?\z/)
+          return segment.gsub("_", "").to_f? != 0.0
+        end
+        if segment.size >= 2 && ((segment[0] == '\'' && segment[-1] == '\'') || (segment[0] == '"' && segment[-1] == '"'))
+          body = segment[1...-1]
+          i = 0
+          while i < body.size
+            if body[i] == '\\'
+              i += 2
+              next
+            end
+            return nil if body[i] == segment[0]
+            i += 1
+          end
+          return !segment[1...-1].empty?
+        end
+        if segment.size >= 2 && segment[0] == '[' && segment[-1] == ']'
+          return nil unless quoted_string_only?(segment[1...-1])
+          return !segment[1...-1].strip.empty?
+        end
+        if segment.size >= 2 && segment[0] == '{' && segment[-1] == '}'
+          return nil unless quoted_string_only?(segment[1...-1])
+          return !segment[1...-1].strip.empty?
+        end
+        nil
+      end
+    end
+
+    # Whether every alphabetic character in *segment* sits inside a
+    # quoted literal (so a dict/list literal's bare identifiers are
+    # real references, not string contents).
+    private def quoted_string_only?(segment : String) : Bool
+      stripped = strip_string_literals(segment)
+      !stripped.matches?(/[A-Za-z_]/)
     end
 
     # The stored truthiness of a defined variable, for
@@ -8064,12 +8136,13 @@ module Krikri
     # chain false without evaluating later operands. An operand whose
     # outcome is unprovable (nil) proves nothing past itself, unless an
     # earlier operand already decided its level.
-    private def static_logical_level_outcome(text : String, from : Int32, stop : Int32) : Bool?
+    private def static_logical_level_outcome(text : String, from : Int32, stop : Int32, original : String? = nil) : Bool?
+      original ||= text
       or_parts = split_top_level(text, from, stop, " or ")
       if or_parts.size > 1
         saw_unknown = false
         or_parts.each do |(seg_from, seg_stop)|
-          outcome = static_logical_outcome(text, seg_from, seg_stop)
+          outcome = static_logical_outcome(text, seg_from, seg_stop, original)
           return true if outcome == true
           saw_unknown = true if outcome.nil?
         end
@@ -8079,7 +8152,7 @@ module Krikri
       if and_parts.size > 1
         saw_unknown = false
         and_parts.each do |(seg_from, seg_stop)|
-          outcome = static_logical_outcome(text, seg_from, seg_stop)
+          outcome = static_logical_outcome(text, seg_from, seg_stop, original)
           return false if outcome == false
           saw_unknown = true if outcome.nil?
         end
@@ -8719,7 +8792,7 @@ module Krikri
         # was missing the same-clause case.
         own_guards = block_tag_defined_guards(cond_no_strings)
         scan_block_tag_refs(cond_no_strings, loop_var, active_guarantee | own_guards, active_loop_vars,
-          stack.any?(&.branch_skipped?), set_roots)
+          stack.any?(&.branch_skipped?), set_roots, cond)
         # After scanning a set tag's RHS, its target(s) bind for the rest
         # of the text (issue #1685) - including this set tag's own later
         # siblings and anything nested inside them.
@@ -8831,6 +8904,10 @@ module Krikri
     # regression covered, and the alternative (writing a Jinja2 lexer)
     # is far heavier than this fix needs.
     private def strip_string_literals(text : String) : String
+      # Blanks (one space per character) rather than deletes literal text,
+      # so every offset in the result still names the same character in
+      # the original condition - the short-circuit operand scan reads its
+      # literal operands out of the original at those offsets (#3449).
       String.build(text.size) do |io|
         i = 0
         while i < text.size
@@ -8855,6 +8932,7 @@ module Krikri
             j += 1
           end
           if closed
+            (j - i + 1).times { io << ' ' }
             i = j + 1
           else
             io << char

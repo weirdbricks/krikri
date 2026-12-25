@@ -1,0 +1,40 @@
+# Issue #3449 leftover: literal deciders (0, '', [], {}, none, true/1/'x')
+# short-circuit in real ansible-core 2.21.6 but the strict scan raised
+# "'missing_var' is undefined" on the never-evaluated operand.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    lit0_and: "{% if 0 and missing_var %}yes{% else %}no{% endif %}"
+    lit_emptystr_and: "{% if '' and missing_var %}yes{% else %}no{% endif %}"
+    lit_emptylist_and: "{% if [] and missing_var %}yes{% else %}no{% endif %}"
+    lit_emptydict_and: "{% if {} and missing_var %}yes{% else %}no{% endif %}"
+    lit_none_and: "{% if none and missing_var %}yes{% else %}no{% endif %}"
+    lit1_or: "{% if 1 or missing_var %}yes{% else %}no{% endif %}"
+    litstr_or: "{% if 'x' or missing_var %}yes{% else %}no{% endif %}"
+    litfalse_and: "{% if false and missing_var %}yes{% else %}no{% endif %}"
+  tasks:
+    - name: zero and short-circuits
+      ansible.builtin.debug:
+        msg: "{{ lit0_and }}"
+    - name: empty string and short-circuits
+      ansible.builtin.debug:
+        msg: "{{ lit_emptystr_and }}"
+    - name: empty list and short-circuits
+      ansible.builtin.debug:
+        msg: "{{ lit_emptylist_and }}"
+    - name: empty dict and short-circuits
+      ansible.builtin.debug:
+        msg: "{{ lit_emptydict_and }}"
+    - name: none and short-circuits
+      ansible.builtin.debug:
+        msg: "{{ lit_none_and }}"
+    - name: one or short-circuits
+      ansible.builtin.debug:
+        msg: "{{ lit1_or }}"
+    - name: string or short-circuits
+      ansible.builtin.debug:
+        msg: "{{ litstr_or }}"
+    - name: false and short-circuits
+      ansible.builtin.debug:
+        msg: "{{ litfalse_and }}"
