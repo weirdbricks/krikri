@@ -332,12 +332,13 @@ module Krikri
       raise_static_throttle_failure(value)
       expr = value.expr || return
       hosts.each do |host|
-        # Deliberately broad: any failure building this host's context
-        # skips its throttle check - the task's own execution path
-        # reports the underlying error.
         vars = begin
           build_vars_context(task, host)
-        rescue
+        rescue ex
+          # A template/render failure in this host's context is reported by
+          # the task's own execution path, so skip only its throttle check.
+          # Anything else is a krikri bug and must propagate.
+          raise ex unless render_failure?(ex)
           next
         end
         check_rendered_throttle(value, expr, vars, host)
@@ -351,16 +352,20 @@ module Krikri
       expr = keyword == "run_once" ? task.run_once_expr : task.any_errors_fatal_expr
       return unless expr
       hosts.each do |host|
-        # Deliberately broad (see validate_throttle!): the execution
-        # path reports any build/render failure for this host.
         vars = begin
           build_vars_context(task, host)
-        rescue
+        rescue ex
+          # See validate_throttle!: the execution path reports a template
+          # failure for this host; anything else propagates.
+          raise ex unless render_failure?(ex)
           next
         end
         rendered = begin
           VarSubstitutor.new(vars: vars, host_name: host.name).substitute(expr, strict: true)
-        rescue
+        rescue ex
+          # The execution path reports the template failure; only expected
+          # render failures skip this strategy-keyword check.
+          raise ex unless render_failure?(ex)
           next
         end
         next unless rendered == Krikri::OMIT_SENTINEL
@@ -390,10 +395,12 @@ module Krikri
       raise_static_throttle_failure(value)
       expr = value.expr || return
       hosts.each do |host|
-        # Deliberately broad (see validate_throttle!).
         vars = begin
           gather_connection_var_layers(host).first
-        rescue
+        rescue ex
+          # See validate_throttle!: only an expected render failure skips
+          # this host's gather-throttle check; bugs propagate.
+          raise ex unless render_failure?(ex)
           next
         end
         check_rendered_throttle(value, expr, vars, host)
@@ -3483,9 +3490,25 @@ module Krikri
         # non-idempotent module twice.
         unknown = PluginManager.daemon_dispatch_unknown_result(ex, SSHUnreachableMsg.pipelining_enabled?(vars), conn.conn_host)
         steps.each_index.each_with_object(Hash(Int32, JSON::Any).new) { |idx, failed| failed[idx] = unknown }
-      rescue
-        # Any other daemon failure falls back to the script transport.
+      rescue ex : SSHManager::SshTransportFailureError | IO::Error | JSON::ParseException
+        # The daemon never served the request: the ssh spawn/pipe failed,
+        # the handshake was unreadable, or the transport died. Fall back
+        # to the script transport for this group.
         nil
+      rescue ex
+        # SSHManager's timeout and PluginDaemon's handshake legs raise
+        # plain Exceptions, not transport classes; those are "daemon
+        # unavailable", not daemon bugs, so keep the script fallback for
+        # their exact messages and let anything else propagate.
+        message = ex.message.to_s
+        if message.includes?("daemon request timed out") ||
+           message.starts_with?("daemon greeting was not 'ready'") ||
+           message.starts_with?("daemon did not greet within") ||
+           message.includes?("frame too large")
+          nil
+        else
+          raise ex
+        end
       end
     end
 
@@ -4188,20 +4211,24 @@ module Krikri
       return unless raw && host
       vars_context = begin
         build_vars_context(task, host)
-      rescue
+      rescue ex
         # A task whose own `vars:` cannot render fails at execution; the
         # strategy render only ever contributes a deprecation, never a
-        # verdict, so nothing is lost by leaving the failure to that path.
+        # verdict, so nothing is lost by leaving a render failure to that
+        # path. Anything else is a bug and must propagate.
+        raise ex unless render_failure?(ex)
         return
       end
       substitutor = VarSubstitutor.new(vars: vars_context, host_name: host.name)
       with_templated_action_param_site(task, raw) do
         begin
           substitutor.substitute(raw)
-        rescue
+        rescue ex
           # real's `except AnsibleUndefinedVariable: pass`: a loop-dependent
           # action template never resolves here, but every fact read made
-          # before the failure already printed its block.
+          # before the failure already printed its block. Other render
+          # failures are left to the execution path; bugs propagate.
+          raise ex unless render_failure?(ex)
         end
       end
     end
@@ -4446,7 +4473,7 @@ module Krikri
       ) || PythonModuleRunner.collection_source(unavailable, task.collection_scope, source_root) || return nil
       source = begin
         File.read(path)
-      rescue
+      rescue IO::Error
         return nil
       end
       PythonModuleRunner.shebang_launch_text(source, vars_context)
@@ -5456,7 +5483,10 @@ module Krikri
       if seconds.nil? && (raw = task.async_raw)
         begin
           seconds = substitute_async_value(VarSubstitutor.new(vars: vars_context).substitute(raw))
-        rescue
+        rescue ex
+          # An unresolvable async value is left to the async dispatch,
+          # which reports it; only a template failure is answered here.
+          raise ex unless render_failure?(ex)
           return nil
         end
       end
@@ -5768,7 +5798,8 @@ module Krikri
     private def bigint_structured_eval(raw : String, vars : Hash(String, JSON::Any)) : JSON::Any?
       VariableSubstitutor::ExpressionEvaluator.new(vars)
         .evaluate_structured(VarSubstitutor.whole_span_expression(raw))
-    rescue
+    rescue ex
+      raise ex unless structured_evaluate_failure?(ex)
       nil
     end
 
