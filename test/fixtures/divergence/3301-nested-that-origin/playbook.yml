@@ -1,0 +1,15 @@
+# Issue #3301: an assert `that:` item's Origin must come from the task's own
+# that: key, not a deeper-indented mapping entry earlier in the same task that
+# happens to carry the same expression text.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    ansible_distribution_version: "7"
+    os_min_supported_version: "6.4"
+  tasks:
+    - vars:
+        d:
+          that: "ansible_distribution_version >= '{{ os_min_supported_version }}'"
+      ansible.builtin.assert:
+        that: "ansible_distribution_version >= '{{ os_min_supported_version }}'"

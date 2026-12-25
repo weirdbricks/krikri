@@ -2618,6 +2618,7 @@ module Krikri
       # arrives as '_raw_params' (issue #230).
       key = free_form_call?(task) ? "_raw_params" : (task.include_vars_kw.dir ? "dir" : "file")
       ex = UndefinedVariableError.new("Error while resolving value for '#{key}': #{message}")
+      ex.value_resolution_wrapped = true
       emit_finalization_error_block(task, ex, host)
       finalization_failure_json(ex, task)
     end
@@ -3979,6 +3980,7 @@ module Krikri
       # _raw_params - the same key convention the include_vars path's
       # undefined branch uses.
       wrapped = UndefinedVariableError.new("Error while resolving value for '_raw_params': #{ex.message}")
+      wrapped.value_resolution_wrapped = true
       emit_finalization_error_block(task, wrapped, host)
       result = finalization_failure_json(wrapped, task)
       if register_name = task.register
@@ -4375,7 +4377,7 @@ module Krikri
         rescue e : UndefinedVariableError
           # An arg whose own variable value fails is already wrapped with
           # that value's param context; keep it.
-          return e if e.message.try(&.starts_with?("Error while resolving value for"))
+          return e if e.value_resolution_wrapped?
           detail = e.is_a?(PlusMinusOperandError) ? e.template_text : e.message.to_s
           return resolving_value_error(key, detail, e)
         rescue e : VariableSubstitutor::FilterEngine::FilterFailureError

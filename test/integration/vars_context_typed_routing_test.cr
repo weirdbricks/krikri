@@ -249,4 +249,26 @@ describe "vars: typed error routing (#3301)" do
       FileUtils.rm_rf(dir)
     end
   end
+
+  it "keeps an already param-wrapped failure from being wrapped a second time" do
+    dir = File.tempname("vars-value-resolution-wrap-once")
+    begin
+      status, text = run_playbook(dir, <<-YAML)
+        - hosts: localhost
+          connection: local
+          gather_facts: false
+          tasks:
+            - name: consume
+              ansible.builtin.set_fact:
+                pname: "x_{{ cur_version }}"
+              vars:
+                cur_version: "{{ lookup('file', '/nonexistent/PKGBUILD') }}"
+        YAML
+      status.success?.must_equal(false)
+      text.must_include("Error while resolving value for 'pname':")
+      text.wont_include("Error while resolving value for 'pname': Error while resolving value for")
+    ensure
+      FileUtils.rm_rf(dir)
+    end
+  end
 end

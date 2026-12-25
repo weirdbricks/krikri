@@ -1,0 +1,22 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [ansible.builtin.assert] **************************************************
+ok: [localhost] => {
+    "changed": false,
+    "msg": "All assertions passed"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=1    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+
+[WARNING]: Jinja constant strings should not contain embedded templates. This feature will be disabled by default in ansible-core 2.23.
+Origin: <WORK>/playbook.yml:15:15
+
+13           that: "ansible_distribution_version >= '{{ os_min_supported_version }}'"
+14       ansible.builtin.assert:
+15         that: "ansible_distribution_version >= '{{ os_min_supported_version }}'"
+                 ^ column 15
+
+Use inline expressions, for example: `when: "{{ a_var }}" == 42` becomes `when: a_var == 42`
+
