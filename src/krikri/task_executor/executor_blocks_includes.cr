@@ -518,6 +518,26 @@ module Krikri
       end
     end
 
+    # The "myrole : " prefix Ansible puts on a role-sourced task's
+    # own TASK banner (verified live against ansible-core 2.19.12:
+    # `TASK [myrole : Install packages]`, and a NAMELESS role task gets
+    # it too, e.g. `TASK [myrole : debug]` - matching the already-fixed
+    # action-derived fallback name from KNOWN_MISSING.md's "Generic
+    # TASK [Task 1] label" entry). Display-only: task.name itself stays
+    # bare (this helper is deliberately NOT folded into
+    # #render_task_name_for_display, which HandlerRunner also uses as
+    # its own name_resolver for notify: MATCHING bookkeeping, not just
+    # display - prefixing that shared function would make a plain
+    # `notify: my handler` stop matching a role handler's now-prefixed
+    # rendered_name; see handler_runner.cr's own separate, matching-
+    # safe prefix-at-print-time fix for the HANDLER banner).
+    #
+    # `include_role:`/`import_role:` tasks are the one documented
+    # exception - Ansible never prefixes the include/import task
+    # itself with its OWN enclosing role's name (only what it expands
+    # INTO inherits the new role's prefix): verified live, a NAMED
+    # `include_role:` task inside "myrole" showed just its own name,
+    # no "myrole :" prefix at all.
     private def task_role_prefix(task : Task) : String
       role_name = task.role_name
       return "" unless role_name
