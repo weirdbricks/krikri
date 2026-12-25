@@ -31,6 +31,38 @@ private def mode_bits(path : String) : Int32
   (File.info(path, follow_symlinks: false).permissions.value & 0o7777).to_i
 end
 
+# Unknown-name fixtures shared by the owner:/group: lookup tests below:
+# a check-mode name that resolves nowhere, and the real-mode variants.
+private UNKNOWN_USER734   = "nosuchuser734"
+private UNKNOWN_GROUP734  = "nosuchgroup734"
+private NONEXISTENT_USER  = "nonexistent_user_xyz_abc"
+private NONEXISTENT_GROUP = "nonexistent_group_xyz_abc"
+
+private def check_mode_lookup_warnings(user : String = UNKNOWN_USER734, group : String = UNKNOWN_GROUP734) : Array(String)
+  [
+    "failed to look up user #{user}. Create user up to this point in real play",
+    "failed to look up group #{group}. Create group up to this point in real play",
+  ]
+end
+
+private def chown_lookup_failure(user : String = UNKNOWN_USER734) : String
+  "chown failed: failed to look up user #{user}"
+end
+
+private def chgrp_lookup_failure(group : String = UNKNOWN_GROUP734) : String
+  "chgrp failed: failed to look up group #{group}"
+end
+
+# Assert one side of a _ansible_diff payload equals `expected` exactly
+# (keys and values); string/int values convert to the JSON the plugin emits.
+private def assert_diff_side(result : JSON::Any, side : String, expected : Hash(String, String | Int32))
+  want = {} of String => JSON::Any
+  expected.each do |key, value|
+    want[key] = value.is_a?(String) ? JSON::Any.new(value) : JSON::Any.new(value.to_i64)
+  end
+  result["diff"][side].as_h.must_equal(want)
+end
+
 private NSS_SHIM_USER  = "nssonly2461"
 private NSS_SHIM_GROUP = "nssonlygrp2461"
 private NSS_SHIM_UID   = "42424"
@@ -106,11 +138,8 @@ describe "file plugin" do
       result = PluginSpecHelper.run("file", {"path" => path, "state" => "directory", "mode" => "0700", "_ansible_check_mode" => "true", "_ansible_diff" => "true"})
 
       result["changed"].as_bool.must_equal(true)
-      result["diff"]["before"].as_h.keys.must_equal(["path", "state"])
-      result["diff"]["before"]["path"].as_s.must_equal(path)
-      result["diff"]["before"]["state"].as_s.must_equal("absent")
-      result["diff"]["after"].as_h.keys.must_equal(["path", "state"])
-      result["diff"]["after"]["state"].as_s.must_equal("directory")
+      assert_diff_side(result, "before", {"path" => path, "state" => "absent"})
+      assert_diff_side(result, "after", {"path" => path, "state" => "directory"})
     end
 
     # A real (non-check) creation records each newly created directory's
@@ -121,10 +150,8 @@ describe "file plugin" do
       result = PluginSpecHelper.run("file", {"path" => path, "state" => "directory", "mode" => "0700", "_ansible_diff" => "true"}, umask: 0o022)
 
       result["changed"].as_bool.must_equal(true)
-      result["diff"]["before"]["state"].as_s.must_equal("absent")
-      result["diff"]["after"]["state"].as_s.must_equal("directory")
-      result["diff"]["before"]["mode"].as_s.must_equal("0755")
-      result["diff"]["after"]["mode"].as_s.must_equal("0700")
+      assert_diff_side(result, "before", {"path" => path, "state" => "absent", "mode" => "0755"})
+      assert_diff_side(result, "after", {"path" => path, "state" => "directory", "mode" => "0700"})
     end
 
     it "diffs an existing directory's mode change (issue #1482)" do
@@ -135,9 +162,8 @@ describe "file plugin" do
       result = PluginSpecHelper.run("file", {"path" => path, "state" => "directory", "mode" => "0700", "_ansible_check_mode" => "true", "_ansible_diff" => "true"})
 
       result["changed"].as_bool.must_equal(true)
-      result["diff"]["before"].as_h.keys.must_equal(["path", "mode"])
-      result["diff"]["before"]["mode"].as_s.must_equal("0755")
-      result["diff"]["after"]["mode"].as_s.must_equal("0700")
+      assert_diff_side(result, "before", {"path" => path, "mode" => "0755"})
+      assert_diff_side(result, "after", {"path" => path, "mode" => "0700"})
     end
 
     # recursive_set_attributes calls set_fs_attributes_if_different with no
@@ -157,21 +183,18 @@ describe "file plugin" do
       result = PluginSpecHelper.run("file", {"path" => path, "state" => "directory", "mode" => "0755", "recurse" => "yes", "_ansible_check_mode" => "true", "_ansible_diff" => "true"})
 
       result["changed"].as_bool.must_equal(true)
-      result["diff"]["before"].as_h.keys.must_equal(["path"])
-      result["diff"]["after"].as_h.keys.must_equal(["path"])
+      assert_diff_side(result, "before", {"path" => path})
+      assert_diff_side(result, "after", {"path" => path})
     end
 
     it "warns instead of failing in check mode when owner:/group: name an unknown user/group" do
       # ansible-core 2.19 check mode resolves the names and warns
       # "failed to look up user X. Create user up to this point in real play".
       path = tmp_path("checkmode-unknown-owner")
-      result = PluginSpecHelper.run("file", {"path" => path, "state" => "directory", "owner" => "nosuchuser734", "group" => "nosuchgroup734", "_ansible_check_mode" => "true"})
+      result = PluginSpecHelper.run("file", {"path" => path, "state" => "directory", "owner" => UNKNOWN_USER734, "group" => UNKNOWN_GROUP734, "_ansible_check_mode" => "true"})
 
       result["changed"].as_bool.must_equal(true)
-      result["warnings"].as_a.map(&.as_s).must_equal([
-        "failed to look up user nosuchuser734. Create user up to this point in real play",
-        "failed to look up group nosuchgroup734. Create group up to this point in real play",
-      ])
+      result["warnings"].as_a.map(&.as_s).must_equal(check_mode_lookup_warnings)
       Dir.exists?(path).must_equal(false)
     end
 
@@ -350,10 +373,8 @@ describe "file plugin" do
     it "diffs the empty path's absent -> directory transition in check mode (issue #1798)" do
       result = PluginSpecHelper.run("file", {"path" => "", "state" => "directory", "_ansible_check_mode" => "true", "_ansible_diff" => "true"})
 
-      result["diff"]["before"]["path"].as_s.must_equal("")
-      result["diff"]["before"]["state"].as_s.must_equal("absent")
-      result["diff"]["after"]["path"].as_s.must_equal("")
-      result["diff"]["after"]["state"].as_s.must_equal("directory")
+      assert_diff_side(result, "before", {"path" => "", "state" => "absent"})
+      assert_diff_side(result, "after", {"path" => "", "state" => "directory"})
     end
 
     # execute_touch likewise returns changed:true for an absent path in
@@ -462,9 +483,10 @@ describe "file plugin" do
       File.symlink(target, link)
 
       result = PluginSpecHelper.run("file", {"path" => link, "state" => "file", "mode" => "0600"})
+      real_target = File.realpath(target)
 
       falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
-      result["path"].as_s.must_equal(File.realpath(target))
+      result["path"].as_s.must_equal(real_target)
       result["mode"].as_s.must_equal("0600")
       result["state"].as_s.must_equal("file")
       result["size"].as_i64.must_equal(1)
@@ -479,8 +501,9 @@ describe "file plugin" do
       result = PluginSpecHelper.run("file", {"path" => link, "state" => "file"})
 
       result["failed"].as_bool.must_equal(true)
-      result["msg"].as_s.must_equal("file (#{File.realpath(target)}) is directory, cannot continue")
-      result["path"].as_s.must_equal(File.realpath(target))
+      real_target = File.realpath(target)
+      result["msg"].as_s.must_equal("file (#{real_target}) is directory, cannot continue")
+      result["path"].as_s.must_equal(real_target)
     end
 
     it "applies modification_time:/access_time: to a converged file (update_timestamp_for_file is unconditional)" do
@@ -1083,8 +1106,8 @@ describe "file plugin" do
 
       result = PluginSpecHelper.run("file", {"path" => path, "src" => target, "state" => "link", "_ansible_diff" => "true"})
 
-      result["diff"]["before"].as_h.must_equal({"path" => JSON::Any.new(path), "state" => JSON::Any.new("absent")})
-      result["diff"]["after"].as_h.must_equal({"path" => JSON::Any.new(path), "state" => JSON::Any.new("link")})
+      assert_diff_side(result, "before", {"path" => path, "state" => "absent"})
+      assert_diff_side(result, "after", {"path" => path, "state" => "link"})
     end
 
     it "diffs a re-pointed link as before/after src only" do
@@ -1097,8 +1120,8 @@ describe "file plugin" do
 
       result = PluginSpecHelper.run("file", {"path" => path, "src" => target_b, "state" => "link", "_ansible_diff" => "true"})
 
-      result["diff"]["before"].as_h.must_equal({"path" => JSON::Any.new(path), "src" => JSON::Any.new(target_a)})
-      result["diff"]["after"].as_h.must_equal({"path" => JSON::Any.new(path), "src" => JSON::Any.new(target_b)})
+      assert_diff_side(result, "before", {"path" => path, "src" => target_a})
+      assert_diff_side(result, "after", {"path" => path, "src" => target_b})
     end
 
     it "applies modification_time: to a link (following it like real's load_file_common_arguments)" do
@@ -1419,10 +1442,10 @@ describe "file plugin" do
       # An unknown owner name fails the lookup; it must not silently
       # create the directory as the current user.
       path = tmp_path("nonexistent-owner-dir")
-      result = PluginSpecHelper.run("file", {"path" => path, "state" => "directory", "owner" => "nonexistent_user_xyz_abc"})
+      result = PluginSpecHelper.run("file", {"path" => path, "state" => "directory", "owner" => NONEXISTENT_USER})
 
       result["failed"].as_bool.must_equal(true)
-      result["msg"].as_s.must_include("chown failed: failed to look up user nonexistent_user_xyz_abc")
+      result["msg"].as_s.must_include(chown_lookup_failure(NONEXISTENT_USER))
     end
 
     it "reports the first created ancestor, with its stat fields, when a nested new path fails the owner lookup" do
@@ -1430,7 +1453,7 @@ describe "file plugin" do
       # (and add_path_info's stat) is that ancestor, not the missing leaf
       # (gavika.aws_cloudwatchagent, issue #57).
       top = tmp_path("nonexistent-owner-nested")
-      result = PluginSpecHelper.run("file", {"path" => "#{top}/a/b", "state" => "directory", "owner" => "nonexistent_user_xyz_abc"})
+      result = PluginSpecHelper.run("file", {"path" => "#{top}/a/b", "state" => "directory", "owner" => NONEXISTENT_USER})
 
       result["failed"].as_bool.must_equal(true)
       result["path"].as_s.must_equal(top)
@@ -1444,7 +1467,7 @@ describe "file plugin" do
       # Ansible's fail_json(path=...) runs add_path_info, and the leaf
       # directory already exists by the time the chown lookup fails.
       path = tmp_path("nonexistent-owner-stat-dir")
-      result = PluginSpecHelper.run("file", {"path" => path, "state" => "directory", "owner" => "nonexistent_user_xyz_abc"})
+      result = PluginSpecHelper.run("file", {"path" => path, "state" => "directory", "owner" => NONEXISTENT_USER})
 
       result["failed"].as_bool.must_equal(true)
       result["path"].as_s.must_equal(path)
@@ -1454,11 +1477,11 @@ describe "file plugin" do
 
     it "fails when group: names a nonexistent group" do
       path = tmp_path("nonexistent-group-dir")
-      result = PluginSpecHelper.run("file", {"path" => path, "state" => "directory", "group" => "nonexistent_group_xyz_abc"})
+      result = PluginSpecHelper.run("file", {"path" => path, "state" => "directory", "group" => NONEXISTENT_GROUP})
 
       result["failed"].as_bool.must_equal(true)
       # Group lookup failures say "chgrp failed", owner failures "chown failed".
-      result["msg"].as_s.must_include("chgrp failed: failed to look up group nonexistent_group_xyz_abc")
+      result["msg"].as_s.must_include(chgrp_lookup_failure(NONEXISTENT_GROUP))
     end
 
     it "skips a chown whose owner/group already match and fails in the mode step like Ansible (issue #2237)" do
@@ -1531,10 +1554,10 @@ describe "file plugin" do
       skip "must run as root for the owner chown to actually apply" unless PluginSpecHelper.running_as_root?
       nobody = System::User.find_by?(name: "nobody") || skip("no nobody user on this host")
       path = tmp_path("group-lookup-failure-after-chown")
-      result = PluginSpecHelper.run("file", {"path" => path, "state" => "directory", "owner" => "nobody", "group" => "nonexistent_group_xyz_abc"})
+      result = PluginSpecHelper.run("file", {"path" => path, "state" => "directory", "owner" => "nobody", "group" => NONEXISTENT_GROUP})
 
       result["failed"].as_bool.must_equal(true)
-      result["msg"].as_s.must_include("chgrp failed: failed to look up group nonexistent_group_xyz_abc")
+      result["msg"].as_s.must_include(chgrp_lookup_failure(NONEXISTENT_GROUP))
       result["uid"].as_i64.must_equal(nobody.id.to_i64)
       result["owner"].as_s.must_equal("nobody")
     end
@@ -1543,46 +1566,43 @@ describe "file plugin" do
       # Check mode skips the owner lookup only for absent paths (#1041).
       path = tmp_path("checkmode-existing-unknown-owner")
       Dir.mkdir_p(path)
-      result = PluginSpecHelper.run("file", {"path" => path, "state" => "directory", "owner" => "nosuchuser734", "group" => "nosuchgroup734", "_ansible_check_mode" => "true"})
+      result = PluginSpecHelper.run("file", {"path" => path, "state" => "directory", "owner" => UNKNOWN_USER734, "group" => UNKNOWN_GROUP734, "_ansible_check_mode" => "true"})
 
       result["failed"].as_bool.must_equal(true)
       result["changed"].as_bool.must_equal(false)
-      result["msg"].as_s.must_equal("chown failed: failed to look up user nosuchuser734")
+      result["msg"].as_s.must_equal(chown_lookup_failure)
       result["path"].as_s.must_equal(path)
-      result["warnings"].as_a.map(&.as_s).must_equal([
-        "failed to look up user nosuchuser734. Create user up to this point in real play",
-        "failed to look up group nosuchgroup734. Create group up to this point in real play",
-      ])
+      result["warnings"].as_a.map(&.as_s).must_equal(check_mode_lookup_warnings)
     end
 
     it "fails the group lookup with Ansible's 'chgrp failed' wording in check mode on an existing path" do
       path = tmp_path("checkmode-existing-unknown-group")
       Dir.mkdir_p(path)
       me = current_username
-      result = PluginSpecHelper.run("file", {"path" => path, "state" => "directory", "owner" => me, "group" => "nosuchgroup734", "_ansible_check_mode" => "true"})
+      result = PluginSpecHelper.run("file", {"path" => path, "state" => "directory", "owner" => me, "group" => UNKNOWN_GROUP734, "_ansible_check_mode" => "true"})
 
       result["failed"].as_bool.must_equal(true)
-      result["msg"].as_s.must_equal("chgrp failed: failed to look up group nosuchgroup734")
+      result["msg"].as_s.must_equal(chgrp_lookup_failure)
       result["path"].as_s.must_equal(path)
     end
 
     it "fails the owner lookup in check mode for state=touch on an existing file" do
       path = tmp_path("checkmode-touch-existing-unknown-owner")
       File.write(path, "x")
-      result = PluginSpecHelper.run("file", {"path" => path, "state" => "touch", "owner" => "nosuchuser734", "_ansible_check_mode" => "true"})
+      result = PluginSpecHelper.run("file", {"path" => path, "state" => "touch", "owner" => UNKNOWN_USER734, "_ansible_check_mode" => "true"})
 
       result["failed"].as_bool.must_equal(true)
-      result["msg"].as_s.must_equal("chown failed: failed to look up user nosuchuser734")
+      result["msg"].as_s.must_equal(chown_lookup_failure)
       result["path"].as_s.must_equal(path)
     end
 
     it "removes the file it created when a real state=touch then fails on an unknown owner" do
       # A failed touch of a just-created file removes it again (#1870).
       path = tmp_path("touch-failed-owner-cleanup")
-      result = PluginSpecHelper.run("file", {"path" => path, "state" => "touch", "owner" => "nosuchuser734"})
+      result = PluginSpecHelper.run("file", {"path" => path, "state" => "touch", "owner" => UNKNOWN_USER734})
 
       result["failed"].as_bool.must_equal(true)
-      result["msg"].as_s.must_equal("chown failed: failed to look up user nosuchuser734")
+      result["msg"].as_s.must_equal(chown_lookup_failure)
       # The failure still carries the stat block of the file that existed when
       # Ansible's fail_json ran - its removal happens afterwards.
       result["path"].as_s.must_equal(path)
@@ -1595,7 +1615,7 @@ describe "file plugin" do
       # of a file that was already there must not delete it.
       path = tmp_path("touch-failed-owner-kept")
       File.write(path, "x")
-      result = PluginSpecHelper.run("file", {"path" => path, "state" => "touch", "owner" => "nosuchuser734"})
+      result = PluginSpecHelper.run("file", {"path" => path, "state" => "touch", "owner" => UNKNOWN_USER734})
 
       result["failed"].as_bool.must_equal(true)
       File.exists?(path).must_equal(true)
@@ -1606,10 +1626,10 @@ describe "file plugin" do
       dest = tmp_path("checkmode-hard-dest")
       File.write(src, "x")
       File.link(src, dest)
-      result = PluginSpecHelper.run("file", {"path" => dest, "state" => "hard", "src" => src, "owner" => "nosuchuser734", "_ansible_check_mode" => "true"})
+      result = PluginSpecHelper.run("file", {"path" => dest, "state" => "hard", "src" => src, "owner" => UNKNOWN_USER734, "_ansible_check_mode" => "true"})
 
       result["failed"].as_bool.must_equal(true)
-      result["msg"].as_s.must_equal("chown failed: failed to look up user nosuchuser734")
+      result["msg"].as_s.must_equal(chown_lookup_failure)
       result["path"].as_s.must_equal(dest)
     end
 
@@ -1621,10 +1641,10 @@ describe "file plugin" do
       link = tmp_path("checkmode-link")
       File.write(target, "x")
       File.symlink(target, link)
-      result = PluginSpecHelper.run("file", {"path" => link, "state" => "link", "src" => target, "owner" => "nosuchuser734", "_ansible_check_mode" => "true"})
+      result = PluginSpecHelper.run("file", {"path" => link, "state" => "link", "src" => target, "owner" => UNKNOWN_USER734, "_ansible_check_mode" => "true"})
 
       result["failed"].as_bool.must_equal(true)
-      result["msg"].as_s.must_equal("chown failed: failed to look up user nosuchuser734")
+      result["msg"].as_s.must_equal(chown_lookup_failure)
       result["path"].as_s.must_equal(target)
     end
 
@@ -2006,12 +2026,8 @@ describe "file plugin" do
       result = PluginSpecHelper.run("file", {"path" => path, "mode" => "0640", "_ansible_check_mode" => "true", "_ansible_diff" => "true"})
 
       result["changed"].as_bool.must_equal(true)
-      result["diff"]["before"].as_h.keys.must_equal(["path", "mode"])
-      result["diff"]["before"]["path"].as_s.must_equal(path)
-      result["diff"]["before"]["mode"].as_s.must_equal("0664")
-      result["diff"]["after"].as_h.keys.must_equal(["path", "mode"])
-      result["diff"]["after"]["path"].as_s.must_equal(path)
-      result["diff"]["after"]["mode"].as_s.must_equal("0640")
+      assert_diff_side(result, "before", {"path" => path, "mode" => "0664"})
+      assert_diff_side(result, "after", {"path" => path, "mode" => "0640"})
     end
 
     # A task `mode: "640"` diffs against the RESOLVED target ("0640"),
@@ -2041,8 +2057,8 @@ describe "file plugin" do
       result = PluginSpecHelper.run("file", {"path" => path, "mode" => "0640", "owner" => own_uid.to_s, "group" => own_gid.to_s, "_ansible_check_mode" => "true", "_ansible_diff" => "true"})
 
       result["changed"].as_bool.must_equal(true)
-      result["diff"]["before"].as_h.keys.must_equal(["path", "mode"])
-      result["diff"]["after"].as_h.keys.must_equal(["path", "mode"])
+      assert_diff_side(result, "before", {"path" => path, "mode" => "0664"})
+      assert_diff_side(result, "after", {"path" => path, "mode" => "0640"})
     end
 
     it "diffs a changed owner as the raw numeric uid, not the name" do
@@ -2060,9 +2076,8 @@ describe "file plugin" do
       result = PluginSpecHelper.run("file", {"path" => path, "owner" => other_uid.to_s, "_ansible_check_mode" => "true", "_ansible_diff" => "true"})
 
       result["changed"].as_bool.must_equal(true)
-      result["diff"]["before"]["owner"].as_i.must_equal(own_uid.to_i)
-      result["diff"]["after"]["owner"].as_i.must_equal(other_uid)
-      result["diff"]["before"].as_h.keys.must_equal(["path", "owner"])
+      assert_diff_side(result, "before", {"path" => path, "owner" => own_uid})
+      assert_diff_side(result, "after", {"path" => path, "owner" => other_uid})
     end
   end
 end
