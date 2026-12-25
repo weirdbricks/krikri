@@ -110,6 +110,15 @@ module Krikri
         delegate_to_jinja { jinja_renderer.evaluate_value!(expr) }
       end
 
+      # Formats the raw engine result through this codebase's own JSON-compact
+      # formatter, keeping the "undefined" sentinel for a nil result - shared
+      # by every engine-first construct that falls back to hand-rolled code on
+      # a TemplateError.
+      private def render_via_jinja_formatted(expr : String) : String
+        value = render_via_jinja_value(expr)
+        value ? @lookup.format_value(value) : "undefined"
+      end
+
       # The shared depth guard around one delegation into the Jinja engine.
       private def delegate_to_jinja(& : -> T) : T forall T
         raise "jinja delegation depth exceeded" if @@jinja_delegation_depth >= MAX_JINJA_DELEGATION_DEPTH
@@ -758,6 +767,19 @@ module Krikri
           evaluate_bare_dict_call(expr)
       end
 
+      # A `default=undef()` env lookup that stayed undefined is a strict
+      # failure only when the span is strict and the consuming shape does not
+      # tolerate an undefined - a leading default()/d()/type_debug or an
+      # is-defined test consumes the sentinel like ansible's undefined marker.
+      private def enforce_strict_lookup_undefined(tolerant : Bool = false) : Nil
+        undef_var = @lookup_undef_default
+        return unless undef_var
+        @lookup_undef_default = nil
+        if !tolerant && VarSubstitutor.strict_span_active?
+          raise UndefinedVariableError.new("The environment variable '#{undef_var}' is not set.")
+        end
+      end
+
       # `lookup('first_found', ffparams)` - Ansible's lookup()
       # function call syntax (distinct from a `|` filter chain), used
       # pervasively across linux-system-roles to pick an OS-version-
@@ -784,12 +806,7 @@ module Krikri
         # strict span - the `| default(...)`-guarded shape is decided at
         # #evaluate_with_filter_fallback instead, where the consuming
         # filter is visible.
-        if undef_var = @lookup_undef_default
-          @lookup_undef_default = nil
-          if VarSubstitutor.strict_span_active?
-            raise UndefinedVariableError.new("The environment variable '#{undef_var}' is not set.")
-          end
-        end
+        enforce_strict_lookup_undefined
         # A scalar lookup() whose result ansible-core could not ",".join
         # (a non-string element - an int, or a BIGINT_SENTINEL_PREFIX-
         # marked wide int) keeps the real LIST (issue #695), and since
@@ -845,12 +862,7 @@ module Krikri
         # Same strict-undefined raise as the bare call above: a chained
         # `.method()` call consumes the value just as strictly in ansible
         # (an attribute/method access on an undefined value raises there).
-        if undef_var = @lookup_undef_default
-          @lookup_undef_default = nil
-          if VarSubstitutor.strict_span_active?
-            raise UndefinedVariableError.new("The environment variable '#{undef_var}' is not set.")
-          end
-        end
+        enforce_strict_lookup_undefined
         result = parse_rendered(lookup_rendered)
         result = @lookup.apply_method_suffix(result, suffix) || result
         result.raw.is_a?(String) ? result.as_s : result.to_json
@@ -918,8 +930,7 @@ module Krikri
         # #render_via_jinja_value pattern as the literal array/dict
         # cases above.
         begin
-          value = render_via_jinja_value(expr)
-          value ? @lookup.format_value(value) : "undefined"
+          render_via_jinja_formatted(expr)
         rescue ex : Krikri::FilterPluginError | Krikri::TestPluginError
           raise ex
         rescue KrikriJinja::TemplateError
@@ -955,8 +966,7 @@ module Krikri
         # `range()` above, `evaluate_dict_call` unchanged as the
         # fallback.
         begin
-          value = render_via_jinja_value(expr)
-          value ? @lookup.format_value(value) : "undefined"
+          render_via_jinja_formatted(expr)
         rescue ex : Krikri::FilterPluginError | Krikri::TestPluginError
           raise ex
         rescue KrikriJinja::TemplateError
@@ -1126,8 +1136,7 @@ module Krikri
         if minus = split_top_level_minus(expr)
           left_expr, right_expr = minus
           return begin
-            value = render_via_jinja_value(expr)
-            value ? @lookup.format_value(value) : "undefined"
+            render_via_jinja_formatted(expr)
           rescue ex : Krikri::FilterPluginError | Krikri::TestPluginError
             raise ex
           rescue KrikriJinja::TemplateError
@@ -1179,8 +1188,7 @@ module Krikri
           # through `format_value`'s JSON-compact form, not the engine's
           # Python-repr Finalizer.
           return begin
-            value = render_via_jinja_value(expr)
-            value ? @lookup.format_value(value) : "undefined"
+            render_via_jinja_formatted(expr)
           rescue ex : Krikri::FilterPluginError | Krikri::TestPluginError
             raise ex
           rescue KrikriJinja::TemplateError
@@ -1481,17 +1489,12 @@ module Krikri
           # other call sites depend on). Falls back to the original
           # hand-rolled `parse_literal_array` on any failure.
           return begin
-            value = render_via_jinja_value(expr)
-            value ? @lookup.format_value(value) : "undefined"
+            render_via_jinja_formatted(expr)
           rescue e : KrikriJinja::TemplateError
             # Same out-of-range propagation as the general bracket path,
             # surfaced as this evaluator's own strict bracket-index error.
-            if e.message.try(&.includes?("has no element"))
-              raise UndefinedVariableError.new(bracket_index_failure(expr) || e.message.not_nil!)
-            end
-            if e.kind == KrikriJinja::ErrorKind::Undefined &&
-               (raw = e.raw_message) && raw.includes?("has no attribute")
-              raise UndefinedVariableError.new(Krikri.jinja_attribute_miss_wording(raw))
+            if failure = strict_undefined_from_template_error(e, expr)
+              raise failure
             end
             @lookup.format_value(parse_literal_array(expr))
           end
@@ -1514,8 +1517,7 @@ module Krikri
           # verified matching `ArraySlicer#slice`'s own output across both-bounds/
           # single-bound/negative-index slices via the raw-value path.
           return begin
-            value = render_via_jinja_value(expr)
-            value ? @lookup.format_value(value) : "undefined"
+            render_via_jinja_formatted(expr)
           rescue ex : Krikri::FilterPluginError | Krikri::TestPluginError
             raise ex
           rescue KrikriJinja::TemplateError
@@ -1537,18 +1539,14 @@ module Krikri
         begin
           value = render_via_jinja_value(expr)
         rescue e : KrikriJinja::TemplateError
-          if e.message.try(&.includes?("has no element"))
-            raise UndefinedVariableError.new(bracket_index_failure(expr) || e.message.not_nil!)
+          if failure = strict_undefined_from_template_error(e, expr)
+            raise failure
           end
           # A strict dict-subscript miss on an integer key (`{'1': 'x'}[1]`,
           # TF-030): the engine keeps a literal numeric string key distinct
           # from the int key and words the miss as a strict attribute miss.
           # Falling back to the hand-rolled VariableLookup here matched the
           # plain string key "1" instead, silently returning the wrong value.
-          if e.kind == KrikriJinja::ErrorKind::Undefined &&
-             (raw = e.raw_message) && raw.includes?("has no attribute")
-            raise UndefinedVariableError.new(Krikri.jinja_attribute_miss_wording(raw))
-          end
           # A chain's `.method(...)` step reaching an index-0 miss on an
           # empty list fails as "is not callable", not as the lazy list's
           # own element error: the lenient engine hands the miss to a
@@ -1588,12 +1586,10 @@ module Krikri
         if literal_dict_expr?(expr)
           # Same rationale and pattern as the literal-array case above.
           return begin
-            value = render_via_jinja_value(expr)
-            value ? @lookup.format_value(value) : "undefined"
+            render_via_jinja_formatted(expr)
           rescue ex : KrikriJinja::TemplateError
-            if ex.kind == KrikriJinja::ErrorKind::Undefined &&
-               (raw = ex.raw_message) && raw.includes?("has no attribute")
-              raise UndefinedVariableError.new(Krikri.jinja_attribute_miss_wording(raw))
+            if failure = strict_undefined_from_template_error(ex, expr, attribute_only: true)
+              raise failure
             end
             evaluate_dict_literal(expr)
           rescue ex : Krikri::FilterPluginError | Krikri::TestPluginError
@@ -3207,12 +3203,8 @@ module Krikri
           # UndefinedVariableError type and krikri message convention the
           # plain-bracket path raises) instead of degrading to the lenient
           # hand-rolled fallback.
-          if e.message.try(&.includes?("has no element"))
-            raise UndefinedVariableError.new(bracket_index_failure(expr) || e.message.not_nil!)
-          end
-          if e.kind == KrikriJinja::ErrorKind::Undefined &&
-             (raw = e.raw_message) && raw.includes?("has no attribute")
-            raise UndefinedVariableError.new(Krikri.jinja_attribute_miss_wording(raw))
+          if failure = strict_undefined_from_template_error(e, expr)
+            raise failure
           end
           # A converting filter that consumed a false else-less inline
           # conditional is real's filter-plugin failure, not a gap the
@@ -3237,6 +3229,22 @@ module Krikri
         end
         return undefined_render(expr) unless value
         @lookup.format_value(value)
+      end
+
+      # The engine's out-of-range subscript ("has no element") and strict
+      # dict-attribute miss ("has no attribute") are real task failures, not
+      # engine-capability gaps - return this evaluator's own strict error, or
+      # nil when the raise is a fallback shape. `attribute_only: true` keeps
+      # the dict-literal branch's narrower historical check.
+      private def strict_undefined_from_template_error(error : KrikriJinja::TemplateError, expr : String, attribute_only : Bool = false) : UndefinedVariableError?
+        if !attribute_only && error.message.try(&.includes?("has no element"))
+          return UndefinedVariableError.new(bracket_index_failure(expr) || error.message.not_nil!)
+        end
+        if error.kind == KrikriJinja::ErrorKind::Undefined &&
+           (raw = error.raw_message) && raw.includes?("has no attribute")
+          return UndefinedVariableError.new(Krikri.jinja_attribute_miss_wording(raw))
+        end
+        nil
       end
 
       # Krikri.bracket_index_failure_message for this expression, with any
@@ -3730,16 +3738,13 @@ module Krikri
         # leading default()/d() (or an is-defined test) consumes the
         # sentinel exactly like ansible's undefined marker and renders
         # the fallback instead, so the sentinel keeps flowing there.
-        if undef_var = @lookup_undef_default
-          @lookup_undef_default = nil
+        if @lookup_undef_default
           first_filter = segments[1]?.try(&.strip)
           filter_name = first_filter.try(&.split('(').first).try(&.strip.downcase)
           tolerant = !first_filter.nil? &&
                      (filter_name.in?("default", "d", "type_debug") ||
                       first_filter.matches?(/\Ais\s+(not\s+)?defined\b/))
-          if VarSubstitutor.strict_span_active? && !tolerant
-            raise UndefinedVariableError.new("The environment variable '#{undef_var}' is not set.")
-          end
+          enforce_strict_lookup_undefined(tolerant)
         end
 
         root = VarSubstitutor.expression_root(var_expr)
