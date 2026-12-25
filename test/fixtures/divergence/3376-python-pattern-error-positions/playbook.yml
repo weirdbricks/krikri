@@ -1,0 +1,70 @@
+# Issue #3376: PythonPattern's PCRE2 error-position mapping and syntax edge cases.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: create the target file
+      ansible.builtin.copy:
+        dest: "{{ playbook_dir }}/target.txt"
+        content: "A\nabc\n"
+
+    - name: a class rewrite still maps a later error position to source
+      ansible.builtin.replace:
+        path: "{{ playbook_dir }}/target.txt"
+        regexp: '[:x:])'
+        replace: 'P'
+      ignore_errors: true
+
+    - name: a scoped unicode flag rewrite maps a later error position to source
+      ansible.builtin.replace:
+        path: "{{ playbook_dir }}/target.txt"
+        regexp: '(?u:abc))'
+        replace: 'P'
+      ignore_errors: true
+
+    - name: an octal escape rewrite maps a later error position to source
+      ansible.builtin.replace:
+        path: "{{ playbook_dir }}/target.txt"
+        regexp: '\101)'
+        replace: 'P'
+      ignore_errors: true
+
+    - name: a unicode escape rewrite maps a later error position to source
+      ansible.builtin.replace:
+        path: "{{ playbook_dir }}/target.txt"
+        regexp: '\u0041)'
+        replace: 'P'
+      ignore_errors: true
+
+    - name: a comment before global inline flags is accepted
+      ansible.builtin.replace:
+        path: "{{ playbook_dir }}/target.txt"
+        regexp: '(?#x)(?i)A'
+        replace: 'P'
+
+    - name: an atomic group inside a look-behind has a measurable fixed width
+      ansible.builtin.replace:
+        path: "{{ playbook_dir }}/target.txt"
+        regexp: '(?<=(?>ab))c'
+        replace: 'Q'
+
+    - name: a truncated named character escape is worded as re words it
+      ansible.builtin.replace:
+        path: "{{ playbook_dir }}/target.txt"
+        regexp: '\N{'
+        replace: 'R'
+      ignore_errors: true
+
+    - name: a truncated named group is worded as re words it
+      ansible.builtin.replace:
+        path: "{{ playbook_dir }}/target.txt"
+        regexp: '(?P<'
+        replace: 'S'
+      ignore_errors: true
+
+    - name: a truncated named backreference is worded as re words it
+      ansible.builtin.replace:
+        path: "{{ playbook_dir }}/target.txt"
+        regexp: '(?P='
+        replace: 'T'
+      ignore_errors: true
