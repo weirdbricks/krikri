@@ -16,6 +16,15 @@ module Krikri
     UNSETTABLE_FLAGS     = "auL"
     HEX_DIGITS           = "0123456789abcdefABCDEF"
     MULTILINE_LINE_START = "(?:(?<=\\n)|\\A)"
+    # CPython's re._parser raises OverflowError("the repetition number is
+    # too large") for a {m}/{m,n}/{,n} bound >= this (_sre.MAXREPEAT); the
+    # bound is checked before any PCRE2 compile, so the scan error carries
+    # Python's wording instead of PCRE2's "number too big" (>65535).
+    MAXREPEAT = 4_294_967_295_i64
+    # CPython's re._compiler raises "looks too much behind" when a
+    # look-behind's fixed width exceeds MAXCODE ((1 << _CODEBITS) - 1,
+    # 32-bit codes here, so the same value as MAXREPEAT).
+    MAXCODE = 4_294_967_295_i64
 
     # The scan result: the PCRE2-ready pattern, the first Python-re
     # error the scan can state exactly (nil when none), the innermost
@@ -29,6 +38,10 @@ module Krikri
       unclosed_paren : Int32?, open_class_start : Int32?,
       rewrites : Array({Int32, Int32, Int32, Int32})?,
       named_groups : Hash(String, Int32) = Hash(String, Int32).new
+
+    # OverflowError text Python raises for a {m,n} bound >= MAXREPEAT;
+    # carried as the scan error so callers surface it unchanged.
+    REPEAT_OVERFLOW_ERROR = "the repetition number is too large"
 
     # Mutable scan cursor: the tokenizer is a single left-to-right pass
     # whose branches all advance the same cursor and append to the same
@@ -159,7 +172,7 @@ module Krikri
 
     # One character outside any character class: escapes, class open,
     # group open/close, plain copy.
-    private def self.scan_code_char(ctx : Context)
+    private def self.scan_code_char(ctx : Context) # ameba:disable Metrics/CyclomaticComplexity
       chars = ctx.chars
       i = ctx.index
       case chars[i]
@@ -186,6 +199,14 @@ module Krikri
         end
         ctx.append(')')
         ctx.index += 1
+      when '{'
+        ctx.at_start = false
+        if overflow = brace_repeat_overflow(chars, i)
+          ctx.error = overflow
+          return
+        end
+        ctx.append(chars[i])
+        ctx.index += 1
       when '^'
         ctx.at_start = false
         if ctx.multiline_anchors?
@@ -199,6 +220,78 @@ module Krikri
         ctx.append(chars[i])
         ctx.index += 1
       end
+    end
+
+    # The repetition-too-large error for the brace quantifier starting at
+    # chars[open], or nil when it is not a well-formed {m}/{m,n}/{,n} form
+    # with a bound >= MAXREPEAT. Mirrors re._parser: a leading comma means
+    # min 0, an absent hi means MAXREPEAT and is never itself checked, and
+    # each present bound is checked >= MAXREPEAT before min>max. A '{' not
+    # forming a quantifier (no '}', non-digit junk) is a literal.
+    private def self.brace_repeat_overflow(chars : Array(Char), open : Int32) : String? # ameba:disable Metrics/CyclomaticComplexity
+      size = chars.size
+      lo_start = open + 1
+      return nil if lo_start >= size
+      j = lo_start
+      while j < size && chars[j].ascii_number?
+        j += 1
+      end
+      lo_digits = chars[lo_start...j]
+      hi_digits : Array(Char)? = nil
+      if j < size && chars[j] == ','
+        j += 1
+        hi_start = j
+        while j < size && chars[j].ascii_number?
+          j += 1
+        end
+        hi_digits = chars[hi_start...j]
+      elsif !lo_digits.empty?
+        hi_digits = lo_digits
+      end
+      return nil unless j < size && chars[j] == '}'
+      return nil if lo_digits.empty? && hi_digits.nil?
+      return nil if lo_digits.empty? && hi_digits && hi_digits.empty?
+
+      lo_overflow = !lo_digits.empty? && repeat_bound_atleast?(lo_digits, MAXREPEAT)
+      hi_overflow = hi_digits && !hi_digits.empty? && repeat_bound_atleast?(hi_digits, MAXREPEAT)
+      (lo_overflow || hi_overflow) ? REPEAT_OVERFLOW_ERROR : nil
+    end
+
+    # Whether the decimal digit run is >= limit, without allocating an
+    # Int64 that could overflow on an arbitrarily long digit string.
+    private def self.repeat_bound_atleast?(digits : Array(Char), limit : Int64) : Bool
+      first = 0
+      while first < digits.size && digits[first] == '0'
+        first += 1
+      end
+      return false if first == digits.size
+      limit_digits = limit.to_s
+      significant = digits.size - first
+      return true if significant > limit_digits.size
+      return false if significant < limit_digits.size
+
+      digits[first...digits.size].join >= limit_digits
+    end
+
+    # Parse a decimal digit run as Int64, saturating at 1<<62 - widths
+    # only need to compare against MAXREPEAT/MAXCODE, never exact values
+    # beyond them.
+    private def self.repeat_bound_value(digits : Array(Char)) : Int64
+      value = 0_i64
+      digits.each do |digit|
+        value = value * 10 + (digit - '0').to_i64
+        return (1_i64 << 62) if value > (1_i64 << 62)
+      end
+      value
+    end
+
+    # Saturating width multiply: repeats near MAXREPEAT must not wrap
+    # Int64 on absurd products (e.g. nested groups each repeating).
+    private def self.saturating_width_mul(a : Int64, b : Int64) : Int64
+      return 0_i64 if a.zero? || b.zero?
+      return (1_i64 << 62) if a > (1_i64 << 62) / b
+
+      a * b
     end
 
     # Python's re.MULTILINE `^` - the only anchor whose Python and PCRE2
@@ -888,7 +981,7 @@ module Krikri
     # accepts bounded variable look-behinds and alternations of differing
     # widths. Compute each look-behind body's min/max width over the
     # original pattern and reject non-fixed ones with Python's message.
-    private def self.validate_lookbehinds(chars : Array(Char)) : String?
+    private def self.validate_lookbehinds(chars : Array(Char)) : String? # ameba:disable Metrics/CyclomaticComplexity
       size = chars.size
       i = 0
       while i < size
@@ -910,6 +1003,7 @@ module Krikri
             min_w, max_w = regex_width(body)
             if max = max_w
               return "look-behind requires fixed-width pattern" if min_w != max
+              return "looks too much behind" if min_w > MAXCODE
             else
               return "look-behind requires fixed-width pattern"
             end
@@ -979,7 +1073,7 @@ module Krikri
       nil
     end
 
-    private def self.regex_width(chars : Array(Char)) : {Int32, Int32?}
+    private def self.regex_width(chars : Array(Char)) : {Int64, Int64?}
       branches = split_alternation(chars)
       return regex_width_sequence(chars) if branches.size <= 1
       alternation_width(branches)
@@ -987,9 +1081,9 @@ module Krikri
 
     # The narrowest and widest of the branches of one alternation (nil
     # widest when any branch is unbounded).
-    private def self.alternation_width(branches : Array(Array(Char))) : {Int32, Int32?}
-      min_w = Int32::MAX
-      max_w : Int32? = 0
+    private def self.alternation_width(branches : Array(Array(Char))) : {Int64, Int64?}
+      min_w = Int64::MAX
+      max_w : Int64? = 0_i64
       branches.each do |branch|
         bmin, bmax = regex_width_sequence(branch)
         min_w = bmin if bmin < min_w
@@ -1034,10 +1128,10 @@ module Krikri
       parts
     end
 
-    private def self.regex_width_sequence(chars : Array(Char)) : {Int32, Int32?}
+    private def self.regex_width_sequence(chars : Array(Char)) : {Int64, Int64?}
       size = chars.size
-      min_sum = 0
-      max_sum : Int32? = 0
+      min_sum = 0_i64
+      max_sum : Int64? = 0_i64
       i = 0
       while i < size
         atom_min, atom_max, i = regex_atom_width(chars, i)
@@ -1060,15 +1154,15 @@ module Krikri
       {min_sum, max_sum}
     end
 
-    private def self.regex_atom_width(chars : Array(Char), i : Int32) : {Int32, Int32?, Int32} # ameba:disable Metrics/CyclomaticComplexity
+    private def self.regex_atom_width(chars : Array(Char), i : Int32) : {Int64, Int64?, Int32} # ameba:disable Metrics/CyclomaticComplexity
       size = chars.size
       c = chars[i]
       case c
       when '('
         close = matching_paren(chars, i)
-        return {0, 0, i + 1} unless close
+        return {0_i64, 0_i64, i + 1} unless close
         if i + 1 < size && chars[i + 1] == '?'
-          return {0, 0, close + 1} if i + 2 >= size
+          return {0_i64, 0_i64, close + 1} if i + 2 >= size
           case chars[i + 2]
           when ':', 'P', 'i', 'L', 'm', 's', 'x', 'a', 'u', '-'
             if chars[i + 2] == 'P'
@@ -1081,7 +1175,7 @@ module Krikri
                 mn, mx = regex_width(body)
                 return {mn, mx, close + 1}
               else
-                return {0, 0, close + 1}
+                return {0_i64, 0_i64, close + 1}
               end
             elsif chars[i + 2].in?('i', 'L', 'm', 's', 'x', 'a', 'u', '-')
               j = i + 2
@@ -1092,13 +1186,13 @@ module Krikri
                 mn, mx = regex_width(chars[(j + 1)...close])
                 return {mn, mx, close + 1}
               end
-              return {0, 0, close + 1}
+              return {0_i64, 0_i64, close + 1}
             else
               mn, mx = regex_width(chars[(i + 3)...close])
               return {mn, mx, close + 1}
             end
           when '=', '!', '<', '#'
-            return {0, 0, close + 1}
+            return {0_i64, 0_i64, close + 1}
           when '>'
             mn, mx = regex_width(chars[(i + 3)...close])
             return {mn, mx, close + 1}
@@ -1114,18 +1208,18 @@ module Krikri
             mn, mx = alternation_width(arms)
             return {mn, mx, close + 1}
           else
-            return {0, nil, close + 1}
+            return {0_i64, nil, close + 1}
           end
         end
         mn, mx = regex_width(chars[(i + 1)...close])
         {mn, mx, close + 1}
       when '['
-        {1, 1, skip_class(chars, i)}
+        {1_i64, 1_i64, skip_class(chars, i)}
       when '\\'
-        return {1, 1, i + 1} if i + 1 >= size
+        return {1_i64, 1_i64, i + 1} if i + 1 >= size
         esc = chars[i + 1]
         if "bBAZ".includes?(esc)
-          return {0, 0, i + 2}
+          return {0_i64, 0_i64, i + 2}
         end
         consumed = case esc
                    when 'x' then 2 + hex_run(chars, i + 2, 2).size
@@ -1143,48 +1237,54 @@ module Krikri
                      end
                    else 2
                    end
-        {1, 1, i + consumed}
+        {1_i64, 1_i64, i + consumed}
       when '^', '$'
-        {0, 0, i + 1}
+        {0_i64, 0_i64, i + 1}
       else
-        {1, 1, i + 1}
+        {1_i64, 1_i64, i + 1}
       end
     end
 
-    private def self.regex_quantifier_width(chars : Array(Char), i : Int32, atom_min : Int32, atom_max : Int32?) : {Int32, Int32?, Int32} # ameba:disable Metrics/CyclomaticComplexity
+    private def self.regex_quantifier_width(chars : Array(Char), i : Int32, atom_min : Int64, atom_max : Int64?) : {Int64, Int64?, Int32} # ameba:disable Metrics/CyclomaticComplexity
       size = chars.size
       c = chars[i]
       case c
       when '*'
-        {0, nil, i + 1}
+        {0_i64, nil, i + 1}
       when '+'
         if atom_max == 0
-          {0, 0, i + 1}
+          {0_i64, 0_i64, i + 1}
         else
           {atom_min, nil, i + 1}
         end
       when '?'
-        {0, atom_max, i + 1}
+        {0_i64, atom_max, i + 1}
       when '{'
         j = i + 1
+        lo_start = j
         while j < size && chars[j].ascii_number?
           j += 1
         end
-        return {atom_min, atom_max, i} if j == i + 1
-        min_repeat = chars[(i + 1)...j].join.to_i
-        max_repeat : Int32? = min_repeat
-        if j < size && chars[j] == ','
+        has_comma = j < size && chars[j] == ','
+        return {atom_min, atom_max, i} if j == lo_start && !has_comma
+        min_repeat : Int64 = 0_i64
+        max_repeat : Int64?
+        if has_comma
+          min_repeat = repeat_bound_value(chars[lo_start...j]) unless j == lo_start
           j += 1
           max_start = j
           while j < size && chars[j].ascii_number?
             j += 1
           end
-          max_repeat = max_start == j ? nil : chars[max_start...j].join.to_i
+          max_repeat = max_start == j ? nil : repeat_bound_value(chars[max_start...j])
+        else
+          min_repeat = repeat_bound_value(chars[lo_start...j])
+          max_repeat = min_repeat
         end
         return {atom_min, atom_max, i} unless j < size && chars[j] == '}'
-        new_min = atom_min * min_repeat
+        new_min = saturating_width_mul(atom_min, min_repeat)
         new_max = if atom_max && max_repeat
-                    atom_max * max_repeat
+                    saturating_width_mul(atom_max, max_repeat)
                   end
         {new_min, new_max, j + 1}
       else
@@ -1397,6 +1497,7 @@ module Krikri
       when "unrecognized character follows \\"            then bad_escape_error(scan, char_offset)
       when "\\ at end of pattern"                         then end_of_pattern_escape_error(scan, char_offset)
       when "numbers out of order in {} quantifier"        then min_repeat_error(scan, char_offset)
+      when "number too big in {} quantifier"              then REPEAT_OVERFLOW_ERROR
       when "length of lookbehind assertion is not limited",
            "lookbehind assertion is not fixed length" then "look-behind requires fixed-width pattern"
       else pcre_message

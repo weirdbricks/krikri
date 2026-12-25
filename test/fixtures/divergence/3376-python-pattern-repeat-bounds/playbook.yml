@@ -1,0 +1,58 @@
+# Issue #3376: PythonPattern quantifier bounds vs CPython (MAXREPEAT
+# overflow, {,n} forms, look-behind width caps).
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: create the target file
+      ansible.builtin.copy:
+        dest: "{{ playbook_dir }}/target.txt"
+        content: "A\nabc\n"
+
+    - name: a bound at MAXREPEAT is too large
+      ansible.builtin.replace:
+        path: "{{ playbook_dir }}/target.txt"
+        regexp: 'a{4294967295}'
+        replace: 'P'
+      ignore_errors: true
+
+    - name: an over-long bound is too large
+      ansible.builtin.replace:
+        path: "{{ playbook_dir }}/target.txt"
+        regexp: 'a{999999999999999999999}'
+        replace: 'P'
+      ignore_errors: true
+
+    - name: a comma-form bound at MAXREPEAT is too large
+      ansible.builtin.replace:
+        path: "{{ playbook_dir }}/target.txt"
+        regexp: 'a{,4294967295}'
+        replace: 'P'
+      ignore_errors: true
+
+    - name: an open-ended bound at MAXREPEAT is too large
+      ansible.builtin.replace:
+        path: "{{ playbook_dir }}/target.txt"
+        regexp: 'a{4294967295,}'
+        replace: 'P'
+      ignore_errors: true
+
+    - name: a look-behind past the width cap looks too much behind
+      ansible.builtin.replace:
+        path: "{{ playbook_dir }}/target.txt"
+        regexp: '(?<=a{2147483648}a{2147483648})x'
+        replace: 'P'
+      ignore_errors: true
+
+    - name: a comma-form repeat in a look-behind is not fixed width
+      ansible.builtin.replace:
+        path: "{{ playbook_dir }}/target.txt"
+        regexp: '(?<=A{,2})A'
+        replace: 'P'
+      ignore_errors: true
+
+    - name: a comma-form repeat outside a look-behind is accepted
+      ansible.builtin.replace:
+        path: "{{ playbook_dir }}/target.txt"
+        regexp: 'A{,2}'
+        replace: 'P'
