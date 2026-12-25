@@ -96,11 +96,7 @@ module Krikri
     # a role-private `library/<name>.py` module (module_name above keeps
     # the raw requested name, e.g. "sr_fingerprint", whose source
     # PythonModuleRunner will find at run time), OR a plain unimplemented
-    # module (0.9.1050, reversing 0.9.903's parse-time hard-stop - round
-    # 811000: the unconditional raise aborted whole plays for tasks
-    # Ansible would simply skip, e.g. robertdebock.podman's
-    # containers.podman.podman_container behind `when: podman_containers
-    # is defined`, false on the role's own defaults). Either way the task
+    # module. Either way the task
     # can't dispatch to a native plugin binary: with a library/ source it
     # RUNS through the py_module runner (see executor_run_loop.cr);
     # without one it takes the graceful per-task skip (task marked
@@ -1552,7 +1548,6 @@ module Krikri
     end
   end
 
-  # Represents a play (collection of tasks for specific hosts)
   # The strategies this engine implements. host_pinned is accepted and
   # behaves as free: its only difference is worker affinity, which this
   # engine has no equivalent of. `debug` is Ansible's interactive
@@ -1776,9 +1771,7 @@ module Krikri
     property source_map : YamlSourceMap? = nil
     # `any_errors_fatal:` - one host failing aborts the play for ALL of
     # them. `max_fail_percentage:` - abort once the share of failed hosts
-    # is STRICTLY GREATER than this (verified: 1 of 3 hosts, i.e. 33.3%,
-    # aborts at 33 but not at 34; 0 aborts on any failure; 100 never
-    # does). Both are per serial: batch.
+    # is strictly greater than this (both per serial: batch).
     # `module_defaults:` - per-module default arguments, keyed by module
     # name. Applies at play, block and task scope, nearest wins, and an
     # argument the task sets itself always wins over a default.
@@ -1942,7 +1935,6 @@ module Krikri
     end
   end
 
-  # Represents an entire playbook
   # A YAML syntax error in a playbook, carrying enough structure to be
   # rendered the way ansible-playbook renders one (see #render).
   # Previously this was a bare `raise "Invalid YAML in ..."`, which lost
@@ -2126,11 +2118,10 @@ module Krikri
           # line AFTER the last one).
           io << TRUNCATED_NOTE << "\n"
         else
-          # One line of leading context, when there is one - Ansible
-          # prints the preceding source line before the offending one.
+          # Up to two lines of leading context, when there is one -
+          # Ansible's SourceContext shows the two lines before the
+          # offending one.
           gutter = @line.to_s.size
-          # Ansible prints up to TWO leading context lines (ansible-core's
-          # SourceContext shows the two lines before the offending one).
           if @line > 2
             ((Math.max(1, @line - 2))..(@line - 1)).each do |ctx|
               ctx_line = echo(lines[ctx - 1])
@@ -2942,8 +2933,7 @@ module Krikri
     include TypedRefusal
   end
 
-  # A tombstoned-removed module name (REMOVED_MODULE_TOMBSTONES) - the
-  # only thing that raises this anymore.
+  # A tombstoned-removed module name (REMOVED_MODULE_TOMBSTONES).
   #
   # Raised at PARSE time ONLY for a tombstoned-removed module name
   # (REMOVED_MODULE_TOMBSTONES): ansible-playbook refuses to even
@@ -3268,7 +3258,8 @@ module Krikri
     # Whether real's load-time loader would refuse this module/action name
     # as a tombstoned removal - the as-written or resolved spelling, or (for
     # a name krikri does not resolve natively) the builtin-runtime redirect
-    # target. Same conditions as raise_unresolvable_module_error's raises;
+    # target. Same verdict as raise_unresolvable_module_error (modulo its
+    # early returns for templated names and registered bare plugins);
     # that one needs the removal NAME to pick its message, this one only the
     # verdict, for callers that must not raise (a legacy action:/
     # local_action: directive is never resolved at load, see
@@ -4036,8 +4027,6 @@ module Krikri
               path, source_map, index)
             playbook.plays.concat(imported.plays)
           rescue ex : TypedRefusal
-            # Bypasses the graceful degradation below: a parse-time refusal
-            # real ansible makes (see TypedRefusal), not a soft warning.
             raise ex
           rescue ex : TypeCastError
             raise ex
@@ -4051,8 +4040,6 @@ module Krikri
           play = parse_play(play_yaml, index, playbook_dir, File.expand_path(path), source_map, default_become, default_become_user, default_collection)
           playbook.plays << play
         rescue ex : TypedRefusal
-          # Bypasses the graceful degradation below: a parse-time refusal
-          # real ansible makes (see TypedRefusal), not a soft warning.
           raise ex
         rescue ex : TypeCastError
           raise ex
@@ -4592,7 +4579,6 @@ module Krikri
       validate_tags_keyword(yaml.as_h, source_file, source_map, index.to_s)
       validate_name_keyword(yaml.as_h, source_file, source_map, index.to_s)
 
-      # Get play name
       # `name:` present but empty (nil) must behave like a MISSING name,
       # not raise - YAML::Any#[]? returns a value for a null-valued key,
       # so the plain as_s here raised "Cast from Nil to String failed"
@@ -5219,8 +5205,6 @@ module Krikri
             tasks << task
           end
         rescue ex : TypedRefusal
-          # Bypasses the graceful degradation below: a parse-time refusal
-          # real ansible makes (see TypedRefusal), not a soft warning.
           raise ex
         rescue ex : TypeCastError
           raise ex
@@ -5238,9 +5222,9 @@ module Krikri
     # Per ansible-doc: "Most keywords, including loops and conditionals,
     # only apply to the imported tasks, not to this statement itself" - so
     # the import's own when:/tags: are applied to EACH imported task
-    # individually. loop: is not supported on import_tasks (use
-    # include_tasks instead) and is simply ignored here. Returns nil when
-    # the YAML node isn't an import_tasks: entry at all.
+    # individually. A loop: on import_tasks: is refused below with
+    # StaticImportLoopError. Returns nil when the YAML node isn't an
+    # import_tasks: entry at all.
     # Resolves an include_tasks:/import_tasks: file path, trying the
     # direct interpretation first (relative to *file_dir*, the
     # including file's own directory) and falling back to stripping a
@@ -7673,18 +7657,9 @@ module Krikri
       end
 
       # args: - a sibling keyword (not nested inside the module's own
-      # key) for extra params on a free-form module, Ansible's own
-      # idiom for command/shell's own stdin:/chdir:/creates:/etc when
-      # the module's own value is a bare command string rather than a
-      # dict (`command: "wg pubkey"` / `args: {stdin: "{{ key }}"}`).
-      # Previously not in special_keys at all (risking being misread as
-      # the module name itself if it happened to sort first) and never
-      # merged into task.params regardless - githubixx.ansible_role_
-      # wireguard's own public-key derivation feeds the private key via
-      # exactly this pattern; without the merge, `wg pubkey` always ran
-      # with empty stdin, always "Key is not the correct length or
-      # format" - a confusing failure with no evident tie back to args:
-      # never being read.
+      # key) for extra params on a free-form module (Ansible's idiom for
+      # command/shell's stdin:/chdir:/creates:/etc on a bare-string
+      # module value); merged into task.params like inline params.
       if args_yaml = task_hash["args"]?.try(&.as_h?)
         args_params = parse_module_params(YAML::Any.new(args_yaml), module_name)
         args_params.each do |key, value|
@@ -7696,19 +7671,9 @@ module Krikri
         end
       end
 
-      # raw: is an ACTION plugin (ansible/plugins/action/raw.py) that reads
-      # only `_raw_params` and `executable` out of the task's args and
-      # silently ignores every other key - which is why the legacy
-      # `args: {warn: no}` idiom (from before command/shell/raw lost their
-      # `warn` parameter in 2.11) still appears on raw: tasks in published
-      # roles and costs real ansible nothing. This engine dispatches raw:
-      # through the shell plugin, whose argspec REFUSES `warn`, so
-      # amtega.python's own gather raw task failed with "Unsupported
-      # parameters for (ansible.legacy.command) module: warn" and no
-      # stdout - and the set_fact reading `python_os_result.stdout` then
-      # died on the missing key where real failed much later at the
-      # version test (issue #2416, live-verified vs 2.21.6: raw with
-      # `args: {warn: no}` runs and registers stdout normally).
+      # raw: is an ACTION plugin that reads only `_raw_params` and
+      # `executable` and silently ignores every other key (issue #2416,
+      # live-verified vs 2.21.6), so only those survive here.
       if raw_action_name?(as_written_module_name)
         # `cmd` is this engine's own wire name for a BARE-STRING raw's
         # command text (parse_module_params' RAW_COMMAND_MODULES branch),
@@ -7799,7 +7764,6 @@ module Krikri
       task.inherited_environment = play.environment_layers
       task.inherited_environment_origins = play.environment_layer_origins
 
-      # Parse tags
       # Parse loop / with_* (checked in this priority order; first match wins,
       # matching how Ansible only honors one loop source per task)
       #
@@ -7942,8 +7906,6 @@ module Krikri
       task
     end
 
-    # Parse a block: task - block:/rescue:/always: are each an array of
-    # nested tasks (which may themselves be blocks, so this recurses
     # import_tasks:/include_tasks:/include_role:/include_vars:/meta: are
     # Ansible *modules*, so a playbook may spell them either bare or
     # fully qualified (`ansible.builtin.import_tasks:`). Collection-style
@@ -8116,23 +8078,6 @@ module Krikri
       paths.as_a?.try(&.map(&.as_s)) || [paths.as_s]
     end
 
-    # include_vars: - a controller-side pseudo-module ("_include_vars").
-    # It reads a YAML file from the *controller* and merges it into the
-    # variable context, so there is no plugin binary and nothing runs on
-    # the target. Accepts the bare-string form (`include_vars: x.yml`) and
-    # the dict form with `file:`/`name:`.
-    # The task-attribute subset EVERY task-parsing branch shares - used
-    # to be an identical ~10-line block copy-pasted into five separate
-    # parsers (parse_task, parse_include_vars_task, parse_block_task,
-    # parse_include_tasks, parse_include_role), and each branch's copy
-    # accumulated its own silent-failure bugs over the rounds: a fix
-    # landed in one branch's block had to be re-discovered in the others
-    # (several of those re-discoveries are still visible as "same gap
-    # <branch> had" comments on the branches' own module-specific
-    # parsing below). One shared implementation now; each caller adds
-    # only its own module-specific parsing on top. tags: accepts a bare
-    # string as well as a list (Ansible's own parser does; only
-    # include_vars's copy of this block used to honor that).
     # ansible-core's reserved variable names (the Ansible module's
     # get_reserved_names, live-verified from 2.19.11's own list - the
     # `with_` PREFIX entry excluded: a vars: entry named `with_items`
@@ -8973,6 +8918,12 @@ module Krikri
       raise YamlSyntaxError.new(path, content, pos[0], pos[1], YamlSyntaxError::QUOTING_MESSAGE)
     end
 
+    # ansible-core's load_list_of_tasks warns (plain, uncolored) when a
+    # statically imported file parses to nothing, naming the resolved path.
+    def self.warn_empty_import(path : String, io : IO = STDERR) : Nil
+      io << "[WARNING]: file #{path} is empty and had no tasks to include\n"
+    end
+
     # ansible-core 2.19 (constructor.py construct_mapping) prints, at LOAD
     # time and before any PLAY output, one warning per duplicate
     # mapping-key occurrence, with the Origin at the DUPLICATE (second)
@@ -8985,12 +8936,6 @@ module Krikri
     # The warning is cosmetic - the last value still wins. Public because
     # role_loader warns the same way for the vars/task files it loads
     # through the same YamlSourceMap scan. *io* exists for tests.
-    # ansible-core's load_list_of_tasks warns (plain, uncolored) when a
-    # statically imported file parses to nothing, naming the resolved path.
-    def self.warn_empty_import(path : String, io : IO = STDERR) : Nil
-      io << "[WARNING]: file #{path} is empty and had no tasks to include\n"
-    end
-
     def self.warn_duplicate_map_keys(path : String, source_map : YamlSourceMap, io : IO = STDERR) : Nil
       return if source_map.duplicate_keys.empty?
       return unless File.file?(path)
@@ -9384,6 +9329,11 @@ module Krikri
       task
     end
 
+    # include_vars: - a controller-side pseudo-module ("_include_vars").
+    # It reads a YAML file from the *controller* and merges it into the
+    # variable context, so there is no plugin binary and nothing runs on
+    # the target. Accepts the bare-string form (`include_vars: x.yml`) and
+    # the dict form with `file:`/`name:`.
     private def self.parse_include_vars_task(name : String, task_hash : Hash(YAML::Any, YAML::Any), value : YAML::Any, source_file : String? = nil, source_map : YamlSourceMap? = nil, source_prefix : String = "", source_index : Int32 = 0, play : Play? = nil, handler : Bool = false) : Task
       task = Task.new(name, "_include_vars")
 
@@ -12011,15 +11961,6 @@ module Krikri
     # Parse an include_tasks: task - unlike import_tasks (spliced into the
     # task list at parse time), this is resolved at EXECUTION time: the
     # file path may be templated, when:/tags:/loop: apply to the include
-    # statement itself (once, or once per loop item) rather than each
-    # included task individually, and the executor evaluates it via
-    # TaskExecutor#execute_include_tasks.
-    # include_tasks:'s file path has already been validated and extracted
-    # by validate_task_include_options at the parse_task call site (Ansible's TaskInclude.check_options runs at playbook-load time for
-    # include_tasks: too - a bad option, a missing file path or a bad
-    # apply: aborts the whole run with rc=4 before any play banner,
-    # live-verified vs 2.19.11 - even though the file itself is only read
-    # at run time).
     # Parses an include directive's `apply:` mapping into the include
     # statement's include_apply_* fields. The mapping's own shape (a dict,
     # valid keys, include_tasks-only) has already been validated by
@@ -13516,22 +13457,17 @@ module Krikri
           # Real bug found benchmarking geerlingguy.firewall's own
           # "Flush iptables the first time playbook runs." task:
           # `command: > iptables -F creates=/etc/firewall.bash` -
-          # Ansible's command:/shell: modules recognize a handful of
-          # trailing key=value params (creates:, removes:, chdir:,
-          # executable:) written inline this way, same as any other
-          # module's free-form syntax, stripping them out of the actual
-          # command text before running it. Previously the ENTIRE
+          # Ansible's command:/shell: modules recognize their special
+          # params (creates/removes/chdir/executable/warn/stdin/
+          # stdin_add_newline/strip_empty_ends) inline, at ANY position
+          # (extract_command_special_params), stripping them out of the
+          # actual command text before running it. Previously the ENTIRE
           # string (options text included) was dumped verbatim into
           # cmd, so `iptables -F creates=/etc/firewall.bash` ran
           # literally - iptables tried to interpret "creates=..." as an
           # option/chain name and failed outright ("No chain/target/
-          # match by that name"). Only strips from the *trailing end*
-          # (repeatedly, for multiple such params) rather than
-          # re-tokenizing the whole string, so a command containing its
-          # own unrelated "=" text (`VAR=1 somecommand`, the general
-          # case this class's own free-form key=value parsing
-          # deliberately avoids for command:/shell:) is left untouched.
-          # The line-continuation strip runs BEFORE the trailing-special
+          # match by that name").
+          # The line-continuation strip runs BEFORE the special
           # extraction - Ansible's split_args also runs before
           # parse_kv's own key=value scan, so `foo \ creates=/x` extracts
           # `creates` from the post-strip text, same as here.
@@ -13759,17 +13695,6 @@ module Krikri
 
     # Parses Ansible's free-form inline `key=value key2="quoted
     # value" key3='{{ a_template }}'` task-arg syntax into individual
-    # params. Tokenizes on whitespace *outside* single/double quotes
-    # (so a quoted value may itself contain spaces - `msg="hello
-    # world"`, or a `{{ }}` expression with its own internal spaces),
-    # splits each token on its first `=` (a value may legitimately
-    # contain further `=` characters, e.g. base64 padding - only the
-    # first one is the key/value separator), and strips one layer of
-    # matching quotes from the value. A token with no `=` at all (a
-    # malformed fragment, or the whole string is actually a bare
-    # free-form value with no key=value pairs anywhere) is skipped, not
-    # raised on - callers already fall back to `_raw_params` for that
-    # case.
     # Public entry point for the executor's runtime re-parse of a
     # templated action:/local_action: free-form string (see
     # Task#templated_action / TaskExecutor#resolve_templated_action):
@@ -13923,6 +13848,17 @@ module Krikri
       nil
     end
 
+    # params. Tokenizes on whitespace *outside* single/double quotes
+    # (so a quoted value may itself contain spaces - `msg="hello
+    # world"`, or a `{{ }}` expression with its own internal spaces),
+    # splits each token on its first `=` (a value may legitimately
+    # contain further `=` characters, e.g. base64 padding - only the
+    # first one is the key/value separator), and strips one layer of
+    # matching quotes from the value. A token with no `=` at all (a
+    # malformed fragment, or the whole string is actually a bare
+    # free-form value with no key=value pairs anywhere) is skipped, not
+    # raised on - callers already fall back to `_raw_params` for that
+    # case.
     # Returns each whitespace-delimited token alongside its END offset
     # (exclusive, chars index) in *s* - callers that only need to strip
     # a bounded number of trailing tokens (extract_command_special_params)
@@ -14340,8 +14276,6 @@ module Krikri
       count
     end
 
-    # Helper: Safely convert any YAML value to string
-    # This handles cases where YAML values might be booleans, integers, etc.
     # when:/changed_when:/failed_when: may each be given as a *list*, which
     # Ansible ANDs together - it is the idiomatic way to write a
     # multi-clause condition and is used throughout widely-deployed roles
@@ -14402,7 +14336,6 @@ module Krikri
     # vanish from the condition and run the task real fails (issue #2171,
     # RedHatOfficial.rhel7_stig's "Gather list of packages"). An explicit
     # YAML null is different - real treats it as no clause at all and runs
-    # the task (live-verified vs 2.21.6 for `when: [~]`).
     # the task (live-verified vs 2.21.6 for `when: [~]`).
     def self.condition_to_list(yaml : YAML::Any) : Array(String)?
       items = condition_list_items(yaml)
@@ -15000,7 +14933,6 @@ module Krikri
       end
     end
 
-    # Convert YAML value to string (used for module parameters)
     # A YAML scalar a set_fact value can carry a meaningful native type
     # for: any non-container whose raw parse produced String/Int/Float/
     # Bool/Nil. A String only counts when it is NOT a template - a quoted
