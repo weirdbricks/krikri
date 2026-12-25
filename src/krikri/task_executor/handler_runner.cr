@@ -368,7 +368,7 @@ module Krikri
       setting = handler.debugger || debugger
       # TASK_DEBUGGER_IGNORE_ERRORS defaults true: a handler whose own
       # ignore_errors: caught the failure never opens the prompt.
-      global = setting.nil? && debug_strategy && !handler.ignore_errors?
+      global = setting.nil? && debug_strategy && !handler.ignore_errors_kw.value?
       return unless global ? TaskDebugger.globally_triggered?(result) : TaskDebugger.triggered?(setting, result)
 
       current = result
@@ -379,7 +379,7 @@ module Krikri
           return
         in TaskDebugger::Outcome::Redo
           current = execute_callback.call(handler, host)
-          ResultDisplay.display_result(host, current, diff_mode, ignore_errors: handler.ignore_errors?,
+          ResultDisplay.display_result(host, current, diff_mode, ignore_errors: handler.ignore_errors_kw.value?,
             no_log: handler_no_log?(handler, host), module_name: handler.module_name, source_task: handler)
           triggered = global ? TaskDebugger.globally_triggered?(current) : TaskDebugger.triggered?(setting, current)
           return unless triggered
@@ -448,7 +448,7 @@ module Krikri
       if resolver = ignore_errors_resolver
         resolver.call(handler, host)
       else
-        handler.ignore_errors?
+        handler.ignore_errors_kw.value?
       end
     end
 

@@ -93,7 +93,7 @@ describe Krikri::TaskBatcher do
     # by the time b/c run, result_a is already known controller-side -
     # no reason to split b/c apart from each other.
     a = task("a", register: "result_a")
-    a.loop_items = [JSON::Any.new("x")]
+    a.loop_kw.items = [JSON::Any.new("x")]
     b = task("b")
     b.when_condition = "result_a.changed"
     c = task("c")
@@ -184,7 +184,7 @@ describe Krikri::TaskBatcher do
   it "ends the run at an include_role: task" do
     a = task("a")
     b = Krikri::Task.new("b", "_include_role")
-    b.include_role_name = "x"
+    b.include_role_kw.name = "x"
     c = task("c")
     tasks = [a, b, c]
 
@@ -196,7 +196,7 @@ describe Krikri::TaskBatcher do
   it "ends the run at a looped task (loop_items)" do
     a = task("a")
     b = task("b")
-    b.loop_items = [JSON::Any.new("x"), JSON::Any.new("y")]
+    b.loop_kw.items = [JSON::Any.new("x"), JSON::Any.new("y")]
     c = task("c")
     tasks = [a, b, c]
 
@@ -674,7 +674,7 @@ describe Krikri::TaskBatcher do
     # indirect register fails the task exactly like an arg does.
     it "sees the dependency through a keyword batch-build post-validates" do
       user = Krikri::Task.new("user", "ansible.builtin.command")
-      user.become_user = "{{ service_user }}"
+      user.become_kw.user = "{{ service_user }}"
       env = Krikri::Task.new("env", "ansible.builtin.command")
       env.environment = {"PATH" => "{{ install_root }}/bin"}
       context = indirect_vars(service_user: "{{ account.out | trim }}", install_root: "/opt/{{ account.out | trim }}")

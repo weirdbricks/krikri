@@ -12,7 +12,7 @@ module Krikri
 
     private def self.port_keyword_in_tasks?(tasks : Array(Task)) : Bool
       tasks.any? do |task|
-        !task.port.nil? || !task.port_expr.nil? || !task.port_invalid.nil? ||
+        !task.port_kw.value.nil? || !task.port_kw.expr.nil? || !task.port_kw.invalid.nil? ||
           port_keyword_in_tasks?(task.block_tasks || [] of Task) ||
           port_keyword_in_tasks?(task.rescue_tasks || [] of Task) ||
           port_keyword_in_tasks?(task.always_tasks || [] of Task)

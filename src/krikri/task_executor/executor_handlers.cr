@@ -88,7 +88,7 @@ module Krikri
     # probe; include_item_display_label censors a resolving no_log itself.
     # The sites still keep their own dump choice (see #3499).
     private def handler_skipped_item(handler : Task, vars_context : Hash(String, JSON::Any), host : Host, index : Int32? = nil, censored_label : Bool = true) : NamedTuple(item: JSON::Any?, shown: String?, index: Int32?, suffix: String)
-      item = vars_context[handler.loop_var || "item"]?
+      item = vars_context[handler.loop_kw.var || "item"]?
       shown : String? = nil
       if item
         shown = (censored_label ? skipped_loop_item_censored_label(handler, vars_context) : nil) ||
@@ -105,7 +105,7 @@ module Krikri
     # ansible_loop_var magic var and, when loop_control.index_var is
     # set, that var and its magic twin.
     private def bind_loop_item(vars_context : Hash(String, JSON::Any), handler : Task, item : JSON::Any, idx : Int32) : Nil
-      loop_var = handler.loop_var
+      loop_var = handler.loop_kw.var
       if loop_var
         vars_context[loop_var] = item
       else
@@ -705,7 +705,7 @@ module Krikri
     ) : JSON::Any
       # *loop_items* arrive already strictly rendered and with_items:-
       # flattened from prepare_loop_items in #execute_handler_internal.
-      loop_var = handler.loop_var
+      loop_var = handler.loop_kw.var
       index_var = handler.index_var
       any_changed = false
       any_failed = false
@@ -925,8 +925,8 @@ module Krikri
       end
 
       inherited = Play.new("", "")
-      inherited.become = handler.become?
-      inherited.become_user = handler.become_user
+      inherited.become = handler.become_kw.value?
+      inherited.become_user = handler.become_kw.user
       inherited.no_log_scope = handler.no_log_parent_scope
       included_tasks = PlaybookParser.parse_tasks(yaml.as_a, inherited, "task in included #{resolved_path}", File.dirname(resolved_path), role_path: handler.role_path, playbook_dir: @playbook_dir, source_file: File.expand_path(resolved_path), source_map: YamlSourceMap.scan(text), handler: true)
       # Handlers - and everything a handler pulls in - are exempt from
@@ -1012,7 +1012,7 @@ module Krikri
         # included: line bare (live-verified vs 2.19.11; same callback as
         # the include_tasks lines).
         item_label = include_item_display_label(handler, item, vars_context, host)
-        label_obj = handler.loop_label ? JSON::Any.new(item_label) : item
+        label_obj = handler.loop_kw.label ? JSON::Any.new(item_label) : item
         suffix = Krikri.python_falsy?(label_obj) ? "" : " => (item=#{item_label})"
         puts "included: #{resolved_path} for #{host.name}#{suffix}".colorize(:cyan)
         @results[host.name]["ok"] += 1
@@ -1323,7 +1323,7 @@ module Krikri
       # remote_user: renders ahead of both (see
       # TaskExecutor#render_task_remote_user).
       render_task_remote_user(handler, host, substitutor)
-      if handler.become_expr
+      if handler.become_kw.expr
         begin
           resolve_task_become_flag(handler, host, vars_context, substitutor)
         rescue ex : UndefinedVariableError
@@ -1710,7 +1710,7 @@ module Krikri
       # The per-item skip dump carries loop_control.index_var's pair too;
       # this path has no loop counter of its own, so read the binding the
       # iteration left in vars_context.
-      puts Krikri::Oneline.skip_line(host.name, "#{skipped[:suffix]}#{Krikri::ResultDisplay.skip_result_suffix(result, skipped[:item], handler.loop_var, handler.index_var, skipped[:index], module_name: handler.module_name, no_log: resolve_task_no_log(handler, vars_context))}").colorize(:cyan)
+      puts Krikri::Oneline.skip_line(host.name, "#{skipped[:suffix]}#{Krikri::ResultDisplay.skip_result_suffix(result, skipped[:item], handler.loop_kw.var, handler.index_var, skipped[:index], module_name: handler.module_name, no_log: resolve_task_no_log(handler, vars_context))}").colorize(:cyan)
     end
   end
 end

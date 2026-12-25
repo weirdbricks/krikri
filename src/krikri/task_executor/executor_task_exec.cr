@@ -345,7 +345,7 @@ module Krikri
       handled, vars_context, options, substitutor = validate_args_guard_phase(task, host)
       return if handled
 
-      inline_source = task.validate_argument_spec_inline? ? inline_spec_source(task) : nil
+      inline_source = task.validate_argument_spec_kw.c_inline? ? inline_spec_source(task) : nil
       spec_handled, options = validate_args_render_spec_phase(task, host, substitutor, options, vars_context, inline_source)
       return if spec_handled
 
@@ -393,14 +393,14 @@ module Krikri
         return {true, vars_context, {} of String => JSON::Any, VarSubstitutor.new(vars: vars_context, host_name: host.name)}
       end
 
-      options = task.validate_argument_spec_options || Hash(String, JSON::Any).new
+      options = task.validate_argument_spec_kw.c_options || Hash(String, JSON::Any).new
       substitutor = VarSubstitutor.new(vars: vars_context, host_name: host.name)
 
       # Real's action plugin raises for a task with no `argument_spec` arg at
       # all ('"argument_spec" arg is required in args: ...') before its type
       # checks; the message carries the FINALIZED task args, whose keys this
       # engine captured at parse time (keywords excluded).
-      if missing_args = task.validate_argument_spec_missing_args
+      if missing_args = task.validate_argument_spec_kw.c_missing_args
         if rendered_args = render_validate_args_missing_args(task, host, substitutor, missing_args)
           validate_args_action_failure(task, host, rendered_args)
           return {true, vars_context, options, substitutor}
@@ -416,7 +416,7 @@ module Krikri
       # chain at the task's own Origin, fatal msg "Task failed: <msg>".
       # The parser captures the literal-value shapes' class name; the
       # string shapes are decided here.
-      if inline_type = task.validate_argument_spec_non_dict_type
+      if inline_type = task.validate_argument_spec_kw.c_non_dict_type
         validate_args_spec_type_failure(task, host, inline_type)
         return {true, vars_context, options, substitutor}
       end
@@ -428,7 +428,7 @@ module Krikri
     # of execute_validate_argument_spec (issue #3445). Returns {handled, options}.
     private def validate_args_render_spec_phase(task : Task, host : Host, substitutor : VarSubstitutor, options : Hash(String, JSON::Any), vars_context : Hash(String, JSON::Any), inline_source) : {Bool, Hash(String, JSON::Any)}
       rendered_options : Hash(String, JSON::Any)? = nil
-      if raw_spec = task.validate_argument_spec_raw_options
+      if raw_spec = task.validate_argument_spec_kw.c_raw_options
         # The real-world idiom
         # `"{{ (lookup('ansible.builtin.file', role_path ~
         # '/meta/argument_specs.yml') | from_yaml).argument_specs.main.options }}"`
@@ -463,7 +463,7 @@ module Krikri
           validate_args_spec_type_failure(task, host, datatag_class_name(parsed))
           return {true, options}
         end
-      elsif task.validate_argument_spec_inline?
+      elsif task.validate_argument_spec_kw.c_inline?
         # A literal `argument_spec:` dict: finalization renders it in place.
         failed_inline_spec_leaf : {String, String, Array(String)}? = nil
         inline_spec_resolutions = Hash(String, JSON::Any).new
@@ -485,7 +485,7 @@ module Krikri
         # through RoleLoader.argument_spec_file so the origin lines name
         # the real spec file, whatever extension it ships. A play-level
         # validate_argspec: task carries the playbook meta path directly.
-        spec_file = task.validate_argument_spec_spec_file || task.role_path.try { |dir| RoleLoader.argument_spec_file(dir) }
+        spec_file = task.validate_argument_spec_kw.c_spec_file || task.role_path.try { |dir| RoleLoader.argument_spec_file(dir) }
         if spec_file.is_a?(String) && File.file?(spec_file)
           spec_lines = File.read_lines(spec_file)
           failed_role_spec_leaf : {String, String}? = nil
@@ -513,8 +513,8 @@ module Krikri
     # validate_argument_spec's provided_arguments phase, moved verbatim
     # out of execute_validate_argument_spec (issue #3445). Returns {handled, provided}.
     private def validate_args_provided_phase(task : Task, host : Host, substitutor : VarSubstitutor, vars_context : Hash(String, JSON::Any), inline_source) : {Bool, Hash(String, JSON::Any)?}
-      provided = task.validate_argument_spec_provided
-      if provided_type = task.validate_argument_spec_non_dict_provided_type
+      provided = task.validate_argument_spec_kw.c_provided
+      if provided_type = task.validate_argument_spec_kw.c_non_dict_provided_type
         validate_args_spec_type_failure(task, host, provided_type, "provided_arguments")
         return {true, provided}
       end
@@ -527,7 +527,7 @@ module Krikri
       # stays a tagged str and fails (live-verified vs 2.21.6). An
       # undefined name fails in the finalization shape, like every other
       # task arg.
-      if raw_provided = task.validate_argument_spec_raw_provided
+      if raw_provided = task.validate_argument_spec_kw.c_raw_provided
         unless raw_provided.includes?("{{") || raw_provided.includes?("{%")
           validate_args_spec_type_failure(task, host, "ansible.module_utils._internal._datatag._AnsibleTaggedStr", "provided_arguments")
           return {true, provided}
@@ -546,7 +546,7 @@ module Krikri
           validate_args_spec_type_failure(task, host, datatag_class_name(resolved), "provided_arguments")
           return {true, provided}
         end
-      elsif provided && task.validate_argument_spec_inline?
+      elsif provided && task.validate_argument_spec_kw.c_inline?
         # A literal `provided_arguments:` dict is finalized too - its
         # values are templated before the action plugin runs, so a failing
         # value fails the task in the finalization shape with the failing
@@ -719,7 +719,7 @@ module Krikri
         # for the role-synthesized task (the failure carries no
         # source location of its own), the task's own source
         # location for the inline form (live-captured 2.21.6).
-        if task.validate_argument_spec_inline?
+        if task.validate_argument_spec_kw.c_inline?
           emit_validate_args_inline_failure_block(task, "Action failed: #{message}")
         else
           emit_validate_args_spec_failure_block(task, "Action failed: #{message}", options)
@@ -1257,7 +1257,7 @@ module Krikri
     @@validate_args_error_blocks_seen = Set(String).new
 
     private def emit_validate_args_error_block(task : Task, message : String, options : Hash(String, JSON::Any), value_origin : String? = nil) : Nil
-      inline_origin = task.validate_argument_spec_inline? ? validate_args_task_origin_block(task) : nil
+      inline_origin = task.validate_argument_spec_kw.c_inline? ? validate_args_task_origin_block(task) : nil
       text = String.build do |io|
         io << "[ERROR]: Task failed: " << message << "\n"
         io << "\nTask failed.\n"
@@ -1416,7 +1416,7 @@ module Krikri
     # context is {} for the inline (user-written) form - real injects the
     # role context into the SYNTHESIZED task's args only.
     private def validate_args_action_repr(task : Task, options : Hash(String, JSON::Any)) : String
-      if task.validate_argument_spec_play?
+      if task.validate_argument_spec_kw.c_play?
         return ResultDisplay.python_repr(JSON::Any.new({
           "name"   => JSON::Any.new(task.name),
           "action" => JSON::Any.new("ansible.builtin.validate_argument_spec"),
@@ -1430,7 +1430,7 @@ module Krikri
         "action" => JSON::Any.new("ansible.builtin.validate_argument_spec"),
         "args"   => JSON::Any.new({
           "argument_spec"         => JSON::Any.new(options),
-          "provided_arguments"    => JSON::Any.new(task.validate_argument_spec_provided || {} of String => JSON::Any),
+          "provided_arguments"    => JSON::Any.new(task.validate_argument_spec_kw.c_provided || {} of String => JSON::Any),
           "validate_args_context" => JSON::Any.new(validate_args_context_hash(task)),
         } of String => JSON::Any),
       } of String => JSON::Any))
@@ -1441,9 +1441,9 @@ module Krikri
     # the inline form (real's action reads it from the task args, which
     # only the play iterator or role invocation populates).
     private def validate_args_context_hash(task : Task) : Hash(String, JSON::Any)
-      if task.validate_argument_spec_inline?
+      if task.validate_argument_spec_kw.c_inline?
         {} of String => JSON::Any
-      elsif context = task.validate_argument_spec_context
+      elsif context = task.validate_argument_spec_kw.c_context
         context
       else
         {
@@ -2570,7 +2570,7 @@ module Krikri
       # A looped meta: is the exception - real ignores its loop on the
       # skip path entirely and prints the single meta skip line (or
       # nothing at all for the actions that reject a when: outright).
-      looped_child = task_has_loop?(nested_task) && nested_task.module_name != "_meta"
+      looped_child = task_has_loop?(nested_task) && nested_task.module_name != Task::META_MODULE
       # Real templates a task's loop source BEFORE the task's own
       # conditional (task_executor.py's run(): _get_loop_items, then
       # _run_loop/_execute), so a top-level fact read reached from a loop
@@ -2586,7 +2586,7 @@ module Krikri
       # a when:-false block) prints its "skipping:" line but is NOT
       # counted in the PLAY RECAP - ansible-core ignores meta
       # tasks in stats entirely.
-      unless nested_task.module_name == "_meta"
+      unless nested_task.module_name == Task::META_MODULE
         @results[host.name]["skipped"] += 1
         register_skip_result(nested_task, host) unless outcome.registered?
       end
@@ -2606,26 +2606,26 @@ module Krikri
       # time, so each prints its own skipping: line. Load them
       # (discarding bodies, like print_skipped_tasks' other paths)
       # and print each under the same inherited clause.
-      if (rname = nested_task.include_role_name)
+      if (rname = nested_task.include_role_kw.name)
         begin
           stamp_block_context_onto_static_imports(block_task, [nested_task]) if block_task
           loaded_tasks, _h = RoleLoader.load_single_role(
             rname,
-            nested_task.include_role_vars || Hash(String, JSON::Any).new,
+            nested_task.include_role_kw.vars || Hash(String, JSON::Any).new,
             nested_task.tags,
             include_inherited_play(nested_task),
-            nested_task.include_role_dir.as(String),
-            nested_task.include_role_tasks_from,
+            nested_task.include_role_kw.dir.as(String),
+            nested_task.include_role_kw.tasks_from,
             (nested_task.role_parent_names || [] of String) + (nested_task.role_name ? [nested_task.role_name.as(String)] : [] of String),
             (nested_task.role_parent_paths || [] of String) + (nested_task.role_path ? [nested_task.role_path.as(String)] : [] of String),
             nested_task.role_defaults || Hash(String, JSON::Any).new,
             nested_task.role_default_origins,
             Hash(String, VarOrigin).new,
-            nested_task.include_role_vars_from,
-            nested_task.include_role_defaults_from,
-            nested_task.include_role_handlers_from,
-            public: nested_task.include_role_public,
-            allow_duplicates: nested_task.include_role_allow_duplicates,
+            nested_task.include_role_kw.vars_from,
+            nested_task.include_role_kw.defaults_from,
+            nested_task.include_role_kw.handlers_from,
+            public: nested_task.include_role_kw.public,
+            allow_duplicates: nested_task.include_role_kw.allow_duplicates,
             dedup_via_play: true
           )
           print_skipped_tasks(loaded_tasks, host, inherited_when, block_task)
@@ -2652,7 +2652,7 @@ module Krikri
         # unrenderable source keeps the flat conditional-skip register
         # below (live-verified vs 2.21.6, issue #1733).
         return outcome
-      elsif nested_task.module_name == "_meta"
+      elsif nested_task.module_name == Task::META_MODULE
         # Real aborts on an unrecognized meta action before its own
         # conditional handling, so the block's false condition never
         # turns it into a skip line (see validate_meta_action).
@@ -2838,7 +2838,7 @@ module Krikri
       # collapses to the bare "No items in the list" skip line (issue
       # #306, live-verified: with_items: ["{{ a | default([]) }}"] under a
       # when:-false block prints ONE bare skipping: line).
-      if task.loop_items_needs_flatten?
+      if task.loop_kw.items_needs_flatten?
         rendered_items, tagged_item_paths = flatten_with_aligned_item_tags(rendered_items, tagged_item_paths)
         if rendered_items.empty?
           puts Krikri::Oneline.skip_line(connection_host, Krikri::ResultDisplay.skip_line_suffix_empty_loop(no_log: task_skipped_no_log, has_changed: !debug_module?(task))).colorize(:cyan)
@@ -2861,7 +2861,7 @@ module Krikri
       on_conditional.try &.call
       # Only a loop_control.label needs the (expensive) per-item context;
       # without one the label is just the item's own Python repr.
-      label_base_context = task.loop_label ? build_vars_context(task, host) : nil
+      label_base_context = task.loop_kw.label ? build_vars_context(task, host) : nil
       # Real templates the skipped member's no_log: even when nothing shows
       # its label, so a deprecation that templating raises still prints
       # (the per-item label helper re-resolves it, but a zero-item loop
@@ -2952,12 +2952,12 @@ module Krikri
       if no_log
         return Krikri::ResultDisplay.no_log_censored_suffix(debug_module?(task) ? nil : false)
       end
-      if task.module_name == "_meta"
+      if task.module_name == Task::META_MODULE
         meta_skip_dump(task, host)
       elsif debug_module?(task)
         Krikri::ResultDisplay.skip_line_suffix(inherited_when, item)
       else
-        Krikri::ResultDisplay.skip_result_suffix(Krikri::ResultDisplay.skipped_result_dump(inherited_when), item, task.loop_var, index_var_name, index)
+        Krikri::ResultDisplay.skip_result_suffix(Krikri::ResultDisplay.skipped_result_dump(inherited_when), item, task.loop_kw.var, index_var_name, index)
       end
     end
 
@@ -3113,9 +3113,9 @@ module Krikri
         return Krikri::ResultDisplay.no_log_censored_suffix(debug_module?(task) ? nil : false)
       end
       if debug_module?(task)
-        Krikri::ResultDisplay.skip_line_suffix_debug(when_text, item, idx, task.loop_var, task.index_var)
+        Krikri::ResultDisplay.skip_line_suffix_debug(when_text, item, idx, task.loop_kw.var, task.index_var)
       else
-        Krikri::ResultDisplay.skip_result_suffix(JSON::Any.new(loop_item_skip_result(task, item, idx, when_text)), item, task.loop_var)
+        Krikri::ResultDisplay.skip_result_suffix(JSON::Any.new(loop_item_skip_result(task, item, idx, when_text)), item, task.loop_kw.var)
       end
     end
 
@@ -3151,7 +3151,7 @@ module Krikri
       # Ansible marks every lookup result unsafe, so they are data, never
       # template text: rendering them ran `{{ lookup('pipe', ...) }}` that
       # a with_lines command merely printed.
-      return true if task.loop_lookup_plugin
+      return true if task.loop_kw.lookup_plugin
       referenced = Set(String).new
       loop_source_expressions(task).each do |source|
         next unless inner = direct_reference_expression(source)
@@ -3170,21 +3170,24 @@ module Krikri
     # yields items that are already-rendered unsafe data.
     private def loop_source_expressions(task : Task) : Array(String)
       sources = [] of String
-      if loop_template = task.loop_template
+      if loop_template = task.loop_kw.template
         sources << loop_template
       end
-      {% for field in %w[loop_fileglob loop_file loop_first_found loop_first_found_paths
-                        loop_nested_sources loop_together_sources loop_filetree] %}
-        task.{{ field.id }}.try(&.each { |source| sources << source })
-      {% end %}
+      task.loop_kw.fileglob.try(&.each { |source| sources << source })
+      task.loop_kw.file.try(&.each { |source| sources << source })
+      task.loop_kw.first_found.try(&.each { |source| sources << source })
+      task.loop_kw.first_found_paths.try(&.each { |source| sources << source })
+      task.loop_kw.nested_sources.try(&.each { |source| sources << source })
+      task.loop_kw.together_sources.try(&.each { |source| sources << source })
+      task.loop_kw.filetree.try(&.each { |source| sources << source })
       # loop_flattened's sources keep their YAML shape; only the string
       # ones are template source (a literal nested list is data).
-      task.loop_flattened.try(&.each do |source|
+      task.loop_kw.flattened.try(&.each do |source|
         if str = source.as_s?
           sources << str
         end
       end)
-      if subelements_list = task.loop_subelements_list
+      if subelements_list = task.loop_kw.subelements_list
         sources << subelements_list
       end
       sources
@@ -4917,11 +4920,11 @@ module Krikri
       host : Host,
       params : Hash(String, String),
       vars_context : Hash(String, JSON::Any),
-      become_user : String? = task.become_user,
+      become_user : String? = task.become_kw.user,
       substituted_env : Hash(String, String)? = nil,
       become_flag : Bool? = nil,
-      become_flags : String? = task.become_flags,
-      become_method : String? = task.become_method,
+      become_flags : String? = task.become_kw.flags,
+      become_method : String? = task.become_kw.method,
     ) : String
       final_params = params.dup
       plugin_config_base_params(task, vars_context, final_params)
@@ -4982,7 +4985,7 @@ module Krikri
         # top-level config fields (not nested under "params") so this
         # round-trips through async:'s job file (written verbatim from this
         # same config) without __async_run needing any extra plumbing.
-        "become"      => (become_flag.nil? ? task.become? : become_flag).to_s,
+        "become"      => (become_flag.nil? ? task.become_kw.value? : become_flag).to_s,
         "become_user" => become_user,
         # Same audience as become/become_user above (PluginManager, not the
         # plugin binary) - carried so the async job-file path (__async_run

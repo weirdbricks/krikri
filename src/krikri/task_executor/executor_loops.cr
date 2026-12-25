@@ -18,11 +18,11 @@ module Krikri
     # the linear dispatcher routes it to the one-shot include path (issue
     # #2920).
     private def task_has_loop?(task : Task) : Bool
-      !task.loop_items.nil? || !task.loop_fileglob.nil? || !task.loop_first_found.nil? ||
-        !task.loop_template.nil? || !task.loop_flattened.nil? || !task.loop_subelements_list.nil? ||
-        !task.loop_nested_sources.nil? || !task.loop_together_sources.nil? || !task.loop_filetree.nil? ||
-        !task.loop_lookup_plugin.nil? || !task.loop_sequence_terms.nil? || !task.loop_sequence_type_error.nil? ||
-        !task.loop_file.nil? || !task.loop_dict_terms.nil?
+      !task.loop_kw.items.nil? || !task.loop_kw.fileglob.nil? || !task.loop_kw.first_found.nil? ||
+        !task.loop_kw.template.nil? || !task.loop_kw.flattened.nil? || !task.loop_kw.subelements_list.nil? ||
+        !task.loop_kw.nested_sources.nil? || !task.loop_kw.together_sources.nil? || !task.loop_kw.filetree.nil? ||
+        !task.loop_kw.lookup_plugin.nil? || !task.loop_kw.sequence_terms.nil? || !task.loop_kw.sequence_type_error.nil? ||
+        !task.loop_kw.file.nil? || !task.loop_kw.dict_terms.nil?
     end
 
     # with_sequence: is a query() over the sequence lookup, resolved per
@@ -32,8 +32,8 @@ module Krikri
     # [ERROR] block (issue #2804), never the playbook at parse time.
     private def resolve_loop_sequence(task : Task, vars_context : Hash(String, JSON::Any)) : Array(JSON::Any)
       items = [] of JSON::Any
-      scalar = task.loop_sequence_scalar?
-      (task.loop_sequence_terms || [] of String).each do |term|
+      scalar = task.loop_kw.sequence_scalar?
+      (task.loop_kw.sequence_terms || [] of String).each do |term|
         expand_sequence_term(term, vars_context, scalar).each do |text|
           begin
             items.concat(LoopResolver.with_sequence(text))
@@ -46,7 +46,7 @@ module Krikri
       # (after any earlier term ran). The wrapper composes real's two-part
       # block: the headline names the plugin failure and the inner
       # TypeError, then the caused-by record repeats the inner message.
-      if typed = task.loop_sequence_type_error
+      if typed = task.loop_kw.sequence_type_error
         raise sequence_typed_lookup_error(typed)
       end
       items
@@ -230,7 +230,7 @@ module Krikri
     end
 
     private def resolve_with_file(task : Task, host : Host, vars_context : Hash(String, JSON::Any), shared : VarSubstitutor? = nil) : Array(JSON::Any)?
-      entries = task.loop_file
+      entries = task.loop_kw.file
       return nil unless entries
 
       substitutor = shared || VarSubstitutor.new(vars: vars_context, host_name: host.name)
@@ -315,7 +315,7 @@ module Krikri
     end
 
     private def resolve_loop_template(task : Task, vars_context : Hash(String, JSON::Any)) : Array(JSON::Any)?
-      kind = task.loop_template_kind
+      kind = task.loop_kw.template_kind
       return nil unless kind
 
       # with_sequence: has no loop_template string: its term list (or the
@@ -324,7 +324,7 @@ module Krikri
         return resolve_loop_sequence(task, vars_context)
       end
 
-      template = task.loop_template
+      template = task.loop_kw.template
       return nil unless template
 
       # with_items:'s implicit one-level flatten must splice a nested-list
@@ -337,7 +337,7 @@ module Krikri
       # renders its items first (each with its own established
       # strictness), then applies flatten_with_items_one_level on the
       # rendered values.
-      task.loop_items_needs_flatten = true if kind == "with_items"
+      task.loop_kw.items_needs_flatten = true if kind == "with_items"
 
       # A BARE (no {{ }}) scalar loop: source is LITERAL text to real's
       # templar (no templating markers -> no evaluation -> "strongswan"
@@ -386,13 +386,13 @@ module Krikri
       # iterates NOTHING (task skipped) rather than failing - live-verified
       # vs 2.21.6 for loop:, with_items: and with_list:.
       if value.try(&.as_s?) == Krikri::OMIT_SENTINEL
-        return [] of JSON::Any if task.loop_template_array_wrapped?
+        return [] of JSON::Any if task.loop_kw.template_array_wrapped?
         raise LoopOmitError.new("A template was resolved to an Omit scalar.")
       end
       # A one-element-array source around a bare fact reference resolves to
       # that fact's own (deprecated) value, which the single iteration then
       # re-reads later - ansible tags the value, not the name (issue #1221).
-      VarSubstitutor.mark_loop_source_fact_tether(template, vars_context) if value && task.loop_template_array_wrapped?
+      VarSubstitutor.mark_loop_source_fact_tether(template, vars_context) if value && task.loop_kw.template_array_wrapped?
 
       # A complex template - `with_items: "{{ some_list | default([]) |
       # map(attribute='path') | difference(another | list) }}"` (used by
@@ -491,7 +491,7 @@ module Krikri
         # ARRAY-WRAPPED element that resolves to omit is obliterated
         # instead (see the direct path's comment), leaving zero items.
         if result == Krikri::OMIT_SENTINEL
-          return [] of JSON::Any if task.loop_template_array_wrapped?
+          return [] of JSON::Any if task.loop_kw.template_array_wrapped?
           raise LoopOmitError.new("A template was resolved to an Omit scalar.")
         end
 
@@ -531,7 +531,7 @@ module Krikri
             # itself ONE term, so the whole list is refused as a
             # non-Mapping (live-verified vs 2.21.6: `with_dict: - "{{
             # 'a,b'.split(',') }}"` refuses ['a', 'b']).
-            if (list_result = term.as_a?) && !task.loop_template_array_wrapped?
+            if (list_result = term.as_a?) && !task.loop_kw.template_array_wrapped?
               return dict_lookup_terms(list_result)
             end
             # Every other non-dictionary resolution (a scalar, a null, a
@@ -559,7 +559,7 @@ module Krikri
           # source array, so loop:/with_list: keep it as ONE iteration whose
           # item is that list - the same rule the direct-resolution path
           # below applies (`loop: ["{{ bl | sort }}"]` really is one item).
-          return [JSON::Any.new(parsed)] if task.loop_template_array_wrapped? && (kind == "loop" || kind == "with_list")
+          return [JSON::Any.new(parsed)] if task.loop_kw.template_array_wrapped? && (kind == "loop" || kind == "with_list")
           return parsed
         end
         # A filtered single-element array source (`with_items: ["{{ x |
@@ -570,7 +570,7 @@ module Krikri
         # undefined") where Ansible flattens the one-element array
         # one level and iterates ONCE with the scalar as `item`. Same
         # array-wrapped fallback the direct-resolution path below applies.
-        return [filter_chain_loop_item(result, bare, vars_context)] if task.loop_template_array_wrapped?
+        return [filter_chain_loop_item(result, bare, vars_context)] if task.loop_kw.template_array_wrapped?
         # A complex `loop:` source that resolved to a non-list scalar
         # gets the same hard type error the direct scalar form already
         # raises (live-verified matrix vs 2.19.11:
@@ -706,8 +706,8 @@ module Krikri
         # isn't really an "undefined variable" here, just a convenient
         # existing raise-and-get-rescued channel.
         if list = value.as_a?
-          task.loop_template_array_wrapped? ? [value] : list
-        elsif kind == "with_list" || task.loop_template_array_wrapped?
+          task.loop_kw.template_array_wrapped? ? [value] : list
+        elsif kind == "with_list" || task.loop_kw.template_array_wrapped?
           [value]
         else
           # LoopTypeError (not UndefinedVariableError) - see the
@@ -729,7 +729,7 @@ module Krikri
           # branch / resolve_loop_dict_terms). An empty resolution is zero
           # terms, zero items, task "skipping" (round 180's
           # buluma.rsyslog empty-default shape).
-          if (arr = value.as_a?) && !task.loop_template_array_wrapped?
+          if (arr = value.as_a?) && !task.loop_kw.template_array_wrapped?
             return dict_lookup_terms(arr)
           end
           # Every other non-Mapping resolution - a DEFINED null (round
@@ -800,8 +800,8 @@ module Krikri
     # text cannot break the argument split. Returns nil when the task has
     # no generic lookup source at all.
     private def resolve_loop_lookup(task : Task, vars_context : Hash(String, JSON::Any)) : Array(JSON::Any)?
-      plugin = task.loop_lookup_plugin
-      raw_terms = task.loop_lookup_terms
+      plugin = task.loop_kw.lookup_plugin
+      raw_terms = task.loop_kw.lookup_terms
       # An empty term list still runs the lookup: real passes it on as an
       # empty terms sequence, which zero-items most plugins (the task then
       # skips) but refuses for some (cartesian's "requires at least one
@@ -827,7 +827,7 @@ module Krikri
       # `with_x: "{{ some_list }}"` IS the term list; the same template as a
       # sequence element is one list term, which is what random_choice picks
       # whole and cartesian multiplies (issue #2754).
-      terms = terms.first.as_a? || terms if task.loop_lookup_scalar?
+      terms = terms.first.as_a? || terms if task.loop_kw.lookup_scalar?
 
       term_context = vars_context.dup
       arguments = terms.map_with_index do |term, index|
@@ -917,7 +917,7 @@ module Krikri
     # "undefined"/"" directory - os.walk of a nonexistent path is empty,
     # never an error, and the sentinel strings are never real paths.
     private def resolve_loop_filetree(task : Task, host : Host, vars_context : Hash(String, JSON::Any), shared : VarSubstitutor? = nil) : Array(JSON::Any)?
-      sources = task.loop_filetree
+      sources = task.loop_kw.filetree
       return nil unless sources
 
       substitutor = shared || VarSubstitutor.new(vars: vars_context, host_name: host.name)
@@ -952,10 +952,10 @@ module Krikri
     # plugin's two terms, but `"{{ parents }}"` is one list term and is
     # refused, even though both resolve to a list.
     private def resolve_loop_subelements(task : Task, vars_context : Hash(String, JSON::Any)) : Array(JSON::Any)?
-      raw_terms = task.loop_subelements_terms
+      raw_terms = task.loop_kw.subelements_terms
       return nil unless raw_terms
 
-      terms = if task.loop_subelements_scalar?
+      terms = if task.loop_kw.subelements_scalar?
                 value = subelements_term_value(raw_terms[0], vars_context)
                 value.as_a? || [value]
               else
@@ -1005,7 +1005,7 @@ module Krikri
     # Returns the collected items, or nil when the task has no flattened
     # source at all.
     private def resolve_loop_flattened(task : Task, vars_context : Hash(String, JSON::Any), host_name : String = "localhost") : Array(JSON::Any)?
-      sources = task.loop_flattened
+      sources = task.loop_kw.flattened
       return nil unless sources
 
       # Flatten one level at the CALL SITES, after each item is rendered -
@@ -1017,7 +1017,7 @@ module Krikri
       # consumer of this resolver renders its items first (each with its
       # own established strictness), then applies
       # flatten_with_items_one_level on the rendered values.
-      task.loop_items_needs_flatten = true
+      task.loop_kw.items_needs_flatten = true
 
       substitutor = VarSubstitutor.new(vars: vars_context, host_name: host_name)
       result = [] of JSON::Any
@@ -1210,7 +1210,7 @@ module Krikri
     # the "undefined" sentinel raises, and both flow through
     # resolve_loop_items_or_raise like every other loop-source failure).
     private def resolve_loop_nested(task : Task, vars_context : Hash(String, JSON::Any), host_name : String = "localhost") : Array(JSON::Any)?
-      sources = task.loop_nested_sources
+      sources = task.loop_kw.nested_sources
       return nil unless sources
 
       LoopResolver.with_nested(nested_together_source_lists(sources, vars_context, host_name))
@@ -1336,7 +1336,7 @@ module Krikri
     # lookup's terms, validated here where the LoopLookupError channel
     # (bodyless Origin: <unknown> block, bare registered msg) lives.
     private def resolve_loop_dict_terms(task : Task) : Array(JSON::Any)?
-      terms = task.loop_dict_terms
+      terms = task.loop_kw.dict_terms
       return nil unless terms && (arr = terms.as_a?)
       dict_lookup_terms(arr)
     end
@@ -1359,7 +1359,7 @@ module Krikri
     # LoopResolver.with_together instead of the cartesian product
     # resolve_loop_nested takes.
     private def resolve_loop_together(task : Task, vars_context : Hash(String, JSON::Any), host_name : String = "localhost") : Array(JSON::Any)?
-      sources = task.loop_together_sources
+      sources = task.loop_kw.together_sources
       return nil unless sources
 
       LoopResolver.with_together(nested_together_source_lists(sources, vars_context, host_name))
@@ -1404,15 +1404,15 @@ module Krikri
     # best-effort Origin convention (see emit_jinja_const_template_warning)
     # rather than a wrong needle line is the fallback.
     private def loop_source_keyword(task : Task) : String?
-      task.loop_template_kind || task.loop_literal_kind ||
-        (task.loop_first_found ? "with_first_found" : nil) ||
-        (task.loop_fileglob ? "with_fileglob" : nil) ||
-        (task.loop_file ? "with_file" : nil) ||
-        (task.loop_subelements_list ? "with_subelements" : nil) ||
-        (task.loop_nested_sources ? "with_nested" : nil) ||
-        (task.loop_together_sources ? "with_together" : nil) ||
-        (task.loop_filetree ? "with_community.general.filetree" : nil) ||
-        task.loop_lookup_plugin.try { |plugin| plugin.includes?(".") ? nil : "with_#{plugin}" }
+      task.loop_kw.template_kind || task.loop_kw.literal_kind ||
+        (task.loop_kw.first_found ? "with_first_found" : nil) ||
+        (task.loop_kw.fileglob ? "with_fileglob" : nil) ||
+        (task.loop_kw.file ? "with_file" : nil) ||
+        (task.loop_kw.subelements_list ? "with_subelements" : nil) ||
+        (task.loop_kw.nested_sources ? "with_nested" : nil) ||
+        (task.loop_kw.together_sources ? "with_together" : nil) ||
+        (task.loop_kw.filetree ? "with_community.general.filetree" : nil) ||
+        task.loop_kw.lookup_plugin.try { |plugin| plugin.includes?(".") ? nil : "with_#{plugin}" }
     end
 
     # Pushes the loop SOURCE's own file position for the duration of the
@@ -1470,7 +1470,7 @@ module Krikri
       loop_key = loop_source_keyword(task)
       loop_param_registered = false
       if loop_key && task.source_file
-        VarSubstitutor.set_current_task_param(task.source_file, task.source_line, loop_key, task.loop_template)
+        VarSubstitutor.set_current_task_param(task.source_file, task.source_line, loop_key, task.loop_kw.template)
         VarSubstitutor.push_loop_source_site(task.source_file, task.source_line, loop_key)
         loop_param_registered = true
       end
@@ -1813,11 +1813,11 @@ module Krikri
       # with_flattened can't ride along: both spellings share one field, so
       # the written key line can't be derived from the task alone.
       kind =
-        task.loop_template_kind || task.loop_literal_kind ||
-          (task.loop_subelements_list ? "with_subelements" : nil) ||
-          (task.loop_nested_sources ? "with_nested" : nil) ||
-          (task.loop_together_sources ? "with_together" : nil) ||
-          (task.loop_filetree ? "with_community.general.filetree" : nil) ||
+        task.loop_kw.template_kind || task.loop_kw.literal_kind ||
+          (task.loop_kw.subelements_list ? "with_subelements" : nil) ||
+          (task.loop_kw.nested_sources ? "with_nested" : nil) ||
+          (task.loop_kw.together_sources ? "with_together" : nil) ||
+          (task.loop_kw.filetree ? "with_community.general.filetree" : nil) ||
           "loop"
       from_idx =
         if base = locate_name_line(lines, task)
@@ -2060,7 +2060,7 @@ module Krikri
     private def seed_stored_tagged_item_paths(task : Task, vars_context : Hash(String, JSON::Any), host_name : String,
                                               items : Array(JSON::Any),
                                               tagged_item_paths : Array(Array(Array(String)))) : Nil
-      return unless template = task.loop_template
+      return unless template = task.loop_kw.template
       return unless name = VarSubstitutor.bare_reference_name(template)
       paths = VarSubstitutor.stored_tagged_value_paths(host_name, name)
       return if paths.empty?
@@ -2169,8 +2169,8 @@ module Krikri
         # at that leaf's declaration exactly as it does for loop:. Only its
         # string sources name a container; a literal nested list has no
         # variable to register.
-        flattened_containers = task.loop_flattened.try(&.compact_map(&.as_s?))
-        nested_containers = task.loop_nested_sources || task.loop_together_sources ||
+        flattened_containers = task.loop_kw.flattened.try(&.compact_map(&.as_s?))
+        nested_containers = task.loop_kw.nested_sources || task.loop_kw.together_sources ||
                             flattened_containers || [] of String
         # with_flattened:'s keyword has no locatable position (its two
         # spellings collapse into one task field), so its item render pass
@@ -2179,14 +2179,14 @@ module Krikri
         # deprecate tag keeps only the first fact access, so a list whose
         # several leaves read the same fact warns once (live-verified vs
         # 2.21.6), not once per item.
-        pass_op = task.loop_flattened ? "loop-items:#{task.source_file}:#{task.source_line}:#{task.object_id}" : nil
+        pass_op = task.loop_kw.flattened ? "loop-items:#{task.source_file}:#{task.source_line}:#{task.object_id}" : nil
         # Which element's own render raised, so the failure's cause stanza
         # can point at that element instead of the loop keyword's first one
         # (issue #2001).
         failing_item_index : Int32? = nil
         rendered_items = VarSubstitutor.with_loop_item_render_op(pass_op) do
           VarSubstitutor.with_preparing_loop_source_containers(nested_containers, vars_context, host_name) do
-            VarSubstitutor.with_preparing_loop_source_container(task.loop_template, vars_context, host_name) do
+            VarSubstitutor.with_preparing_loop_source_container(task.loop_kw.template, vars_context, host_name) do
               if unsafe_items
                 loop_items.each { tagged_item_paths << (source_tether ? [WHOLE_ITEM_PATH] : [] of Array(String)) }
                 loop_items
@@ -2291,9 +2291,9 @@ module Krikri
       vars_context : Hash(String, JSON::Any),
       enclosing_conditional_false : Bool = false,
     ) : Array(JSON::Any)?
-      loop_shared_sub = task.loop_fileglob || task.loop_file ? VarSubstitutor.new(vars: vars_context, host_name: host.name) : nil
+      loop_shared_sub = task.loop_kw.fileglob || task.loop_kw.file ? VarSubstitutor.new(vars: vars_context, host_name: host.name) : nil
       resolve_loop_items_or_raise(task, host, vars_context, enclosing_conditional_false: enclosing_conditional_false) do
-        task.loop_items || resolve_loop_dict_terms(task) ||
+        task.loop_kw.items || resolve_loop_dict_terms(task) ||
           resolve_first_found(task, host, vars_context) ||
           resolve_fileglob(task, host, vars_context, shared: loop_shared_sub) ||
           resolve_with_file(task, host, vars_context, shared: loop_shared_sub) ||
@@ -2385,7 +2385,7 @@ module Krikri
       if rendered_items.nil?
         return PreparedLoopItems.new(tagged_item_paths: tagged_item_paths, item_render_skipped: true)
       end
-      if task.loop_items_needs_flatten?
+      if task.loop_kw.items_needs_flatten?
         rendered_items, tagged_item_paths = flatten_with_aligned_item_tags(rendered_items, tagged_item_paths)
       end
       PreparedLoopItems.new(items: rendered_items, tagged_item_paths: tagged_item_paths)
@@ -2419,7 +2419,7 @@ module Krikri
     # keyword (with_items included - it IS the items lookup) rather than
     # `loop:`/its with_list alias. See loop_item_plugin_failure.
     private def loop_source_is_lookup_keyword?(task : Task) : Bool
-      {task.loop_template_kind, task.loop_literal_kind}.any? { |kind| kind.try(&.starts_with?("with_")) }
+      {task.loop_kw.template_kind, task.loop_kw.literal_kind}.any? { |kind| kind.try(&.starts_with?("with_")) }
     end
 
     # task_executor.py (`run()` -> `_run_loop` -> `_check_loop_control`,
@@ -2445,7 +2445,7 @@ module Krikri
     # unchanged from the 2.19 shape.
     private def warn_loop_var_collision(task : Task, vars_context : Hash(String, JSON::Any), loop_items : Array(JSON::Any)) : Nil
       return if loop_items.empty?
-      loop_var = task.loop_var || "item"
+      loop_var = task.loop_kw.var || "item"
       return unless vars_context.has_key?(loop_var)
       Krikri::ResultDisplay.emit_display_warning(
         "The variable '#{loop_var}' is already in use.\n" \
@@ -2466,7 +2466,7 @@ module Krikri
     # the loop's own names never clobber the fresh binding (an included
     # task inherits its outer loop's item under the same key).
     private def bind_loop_item_vars(task : Task, host : Host, vars_context : Hash(String, JSON::Any), item : JSON::Any, idx : Int32, all_items : Array(JSON::Any), set_fact_keys : Set(String)?) : Nil
-      loop_var = task.loop_var
+      loop_var = task.loop_kw.var
       index_var = task.index_var
       vars_context["item"] = item unless loop_var
       vars_context[loop_var] = item if loop_var
@@ -2475,7 +2475,7 @@ module Krikri
         vars_context[index_var] = JSON::Any.new(idx.to_i64)
         vars_context["ansible_index_var"] = JSON::Any.new(index_var)
       end
-      vars_context["ansible_loop"] = ansible_loop_vars(all_items, idx) if task.loop_extended?
+      vars_context["ansible_loop"] = ansible_loop_vars(all_items, idx) if task.loop_kw.extended?
       task.vars.each do |key, raw_value|
         next if (key == "item" && loop_var.nil?) || key == loop_var || key == index_var || key == "ansible_loop_var" || key == "ansible_index_var"
         next if set_fact_keys.try(&.includes?(key)) || set_fact_outranks_task_var?(host.name, key)
@@ -2545,7 +2545,7 @@ module Krikri
       # this fiber, in iteration order, so the per-item fact state below can
       # ride one frame whose flag is set per item (see
       # VarSubstitutor#emit_loop_item_fact_deprecation).
-      VarSubstitutor.push_loop_item_fact_state(task.loop_var || "item")
+      VarSubstitutor.push_loop_item_fact_state(task.loop_kw.var || "item")
       # Deprecation blocks raised while the iterations template their own
       # when:/args. Real's worker runs each item in its own
       # DeferredWarningContext, so those blocks ride the item's result and
@@ -2572,7 +2572,7 @@ module Krikri
       # so the item can be displayed before the next one starts.
       item_deprecation_ranges = Array(Tuple(Int32, Int32)?).new(rendered_items.size, nil)
       state = LoopFinishState.new
-      label_base_context = task.loop_label ? (base_vars_context || build_vars_context(task, host)) : nil
+      label_base_context = task.loop_kw.label ? (base_vars_context || build_vars_context(task, host)) : nil
       batched = loop_batch_eligible?(task, host, exec_host, base_vars_context)
       item_results = Array(JSON::Any?).new(rendered_items.size, nil)
       # One shared task-vars `ansible_facts` namespace for the whole pass (see
@@ -2925,7 +2925,7 @@ module Krikri
       # back to the one-at-a-time path, whose per-item dispatch carries
       # the deadline (execute_task_once -> PluginManager.execute_plugin,
       # remote kill included).
-      return false if task.timeout || task.timeout_expr
+      return false if task.timeout_kw.value || task.timeout_kw.expr
       # An `async:` item is a DETACHED job the controller then polls, so each
       # iteration owns an ASYNC POLL/OK/FAILED line and a result carrying
       # ansible_job_id/results_file/started/finished. A batched loop runs
@@ -3137,7 +3137,7 @@ module Krikri
     # The REGISTER name a loop source reads as a bare aggregate reference
     # `"{{ <name>.results }}"` (see #loop_item_tagged_paths).
     private def registered_loop_source_name(task : Task) : String?
-      template = task.loop_template
+      template = task.loop_kw.template
       return nil unless template
       template.strip.match(/\A\{\{\s*([A-Za-z_][A-Za-z0-9_]*)\.results\s*\}\}\z/).try(&.[1])
     end
@@ -3226,14 +3226,14 @@ module Krikri
     private def emit_loop_item_label_fact_deprecation(task : Task, tagged : Array(Array(String)),
                                                       vars_context : Hash(String, JSON::Any)) : Nil
       return if tagged.empty?
-      loop_var = task.loop_var || "item"
-      if label = task.loop_label
+      loop_var = task.loop_kw.var || "item"
+      if label = task.loop_kw.label
         return unless label_reads_tagged_path?(label, loop_var, tagged, vars_context)
         origin = ResultDisplay.param_value_origin(task.source_file, task.source_line, "label", text: label)
         VarSubstitutor.emit_fact_deprecation(origin)
         return
       end
-      if task.loop_var && (origin = ResultDisplay.param_value_origin(task.source_file, task.source_line, "loop_var", text: task.loop_var))
+      if task.loop_kw.var && (origin = ResultDisplay.param_value_origin(task.source_file, task.source_line, "loop_var", text: task.loop_kw.var))
         VarSubstitutor.emit_fact_deprecation(origin)
       else
         ResultDisplay.emit_unplaced_top_level_fact_deprecation(loop_var)
@@ -3292,11 +3292,11 @@ module Krikri
       # failed and the item line printed `(item=None)` where real shows the
       # rendered label (issue #2201, round29936569).
       item_context["item"] = item
-      if loop_var = task.loop_var
+      if loop_var = task.loop_kw.var
         item_context[loop_var] = item
       end
-      item_context["ansible_loop_var"] = JSON::Any.new(task.loop_var || "item")
-      item_context["ansible_loop"] = ansible_loop_vars(loop_items, idx) if task.loop_extended?
+      item_context["ansible_loop_var"] = JSON::Any.new(task.loop_kw.var || "item")
+      item_context["ansible_loop"] = ansible_loop_vars(loop_items, idx) if task.loop_kw.extended?
       # loop_control.index_var is bound during execution -
       # a label referencing it (`label: "LBL-{{ i }}"`)
       # rendered as "LBL-undefined" without the binding
@@ -3313,7 +3313,7 @@ module Krikri
       # loop_var real never binds `item`, so the task's own definition must
       # land here (issue #2201 above).
       task.vars.each do |key, raw_value|
-        next if (key == "item" && task.loop_var.nil?) || key == task.loop_var || key == task.index_var || key == "ansible_loop_var" || key == "ansible_index_var"
+        next if (key == "item" && task.loop_kw.var.nil?) || key == task.loop_kw.var || key == task.index_var || key == "ansible_loop_var" || key == "ansible_index_var"
         next if set_fact_outranks_task_var?(host.name, key)
         item_context[key] = raw_value
       end
@@ -3462,7 +3462,7 @@ module Krikri
         item_no_log = resolve_loop_item_no_log(task, item, idx, loop_items, base_vars_context, host)
         item_shown = item_no_log ? "(censored due to no_log)" : item_label
         unless Krikri::Oneline.enabled?
-          puts "skipping: [#{connection_host}] => (item=#{item_shown}) #{Krikri::ResultDisplay.skip_result_suffix(result, loop_items[idx]?, task.loop_var, module_name: task.module_name, no_log: item_no_log)}".colorize(:cyan)
+          puts "skipping: [#{connection_host}] => (item=#{item_shown}) #{Krikri::ResultDisplay.skip_result_suffix(result, loop_items[idx]?, task.loop_kw.var, module_name: task.module_name, no_log: item_no_log)}".colorize(:cyan)
         end
       else
         state.executed_count += 1
@@ -3534,7 +3534,7 @@ module Krikri
           ))
           host_label = delegate_target ? "#{host.name} -> #{delegate_target}" : host.name
           dump = JSON::Any.new({
-            "ansible_loop_var" => JSON::Any.new(task.loop_var || "item"),
+            "ansible_loop_var" => JSON::Any.new(task.loop_kw.var || "item"),
             "changed"          => JSON::Any.new(changed),
             "msg"              => JSON::Any.new(unreachable_msg),
             "unreachable"      => JSON::Any.new(true),
@@ -3597,7 +3597,7 @@ module Krikri
         # stash_finalization_error_block) - print it in iteration order,
         # just before this item's failed line, where Ansible puts it.
         TaskExecutor.flush_deferred_finalization_error_block(result)
-        ResultDisplay.display_result(host, result, resolve_task_diff_mode(task, base_vars_context), item_label: item_label, ignore_errors: resolve_failure_ignore_errors(task, result, base_vars_context), no_log: resolve_loop_item_no_log(task, item, idx, loop_items, base_vars_context, host), module_name: task.module_name, delegate_target: delegate_target, source_task: task, loop_item: item, loop_var_name: task.loop_var, loop_index_var: task.index_var, loop_index: idx)
+        ResultDisplay.display_result(host, result, resolve_task_diff_mode(task, base_vars_context), item_label: item_label, ignore_errors: resolve_failure_ignore_errors(task, result, base_vars_context), no_log: resolve_loop_item_no_log(task, item, idx, loop_items, base_vars_context, host), module_name: task.module_name, delegate_target: delegate_target, source_task: task, loop_item: item, loop_var_name: task.loop_kw.var, loop_index_var: task.index_var, loop_index: idx)
       end
 
       result_hash = result.as_h.dup
@@ -3624,7 +3624,7 @@ module Krikri
     # stats/halt bookkeeping stays byte-identical regardless of which
     # transport produced the results.
     private def finish_looped_task(task : Task, host : Host, loop_items : Array(JSON::Any), item_results : Array(JSON::Any?), fact_hosts : Array(Host)? = nil, base_vars_context : Hash(String, JSON::Any)? = nil, delegate_hosts : Array(Host)? = nil, skipped_items : Hash(Int32, SkippedLoopItem) = Hash(Int32, SkippedLoopItem).new, tagged_item_paths : Array(Array(Array(String)))? = nil, item_deprecations : Array(ResultDisplay::PendingDeprecation) = [] of ResultDisplay::PendingDeprecation, item_deprecation_ranges : Array(Tuple(Int32, Int32)?) = [] of Tuple(Int32, Int32)?, state : LoopFinishState = LoopFinishState.new, items_already_processed : Bool = false, label_base_context : Hash(String, JSON::Any)? = nil) : Nil
-      label_base_context ||= task.loop_label ? (base_vars_context || build_vars_context(task, host)) : nil
+      label_base_context ||= task.loop_kw.label ? (base_vars_context || build_vars_context(task, host)) : nil
       # The blocks each iteration raised (see execute_looped_task's capture
       # window) display with THAT item's own result, after its module
       # warnings - real runs every iteration in its own
@@ -3930,7 +3930,7 @@ module Krikri
           # so a later read of the aggregate trips the block again (see
           # VarSubstitutor#record_loop_result_tagged_paths).
           VarSubstitutor.record_loop_result_tagged_paths(host.name, register_name,
-            task.loop_var || "item", tagged_item_paths || [] of Array(Array(String)))
+            task.loop_kw.var || "item", tagged_item_paths || [] of Array(Array(String)))
           @hv_generation += 1
         end
       end
@@ -4057,13 +4057,13 @@ module Krikri
       # item contributes no loop-var key at all - only ansible_loop_var
       # survives (see ResultDisplay.merge_loop_item_bindings).
       unless item.raw.nil?
-        if loop_var = task.loop_var
+        if loop_var = task.loop_kw.var
           entry[loop_var] = item
         else
           entry["item"] = item
         end
       end
-      entry["ansible_loop_var"] = JSON::Any.new(task.loop_var || "item")
+      entry["ansible_loop_var"] = JSON::Any.new(task.loop_kw.var || "item")
       if index_var = task.index_var
         entry[index_var] = JSON::Any.new(idx.to_i64)
         entry["ansible_index_var"] = JSON::Any.new(index_var)

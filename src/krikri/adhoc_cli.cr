@@ -480,8 +480,8 @@ module Krikri::AdhocCli
     raw_action = Krikri::PlaybookParser::RAW_ACTION_MODULES.includes?(module_name)
     task.module_args_string_form = true if raw_action
     task.params = Krikri::PlaybookParser.parse_adhoc_params(resolved_module, module_args)
-    task.become = become
-    task.become_user = become_user
+    task.become_kw.value = become
+    task.become_kw.user = become_user
     # -B/--background: real ad-hoc mode turns this into `async: SECONDS` on
     # the single generated task (verified against ansible-core 2.19.4's
     # cli/adhoc.py _play_ds). The engine already implements task-level async

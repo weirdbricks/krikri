@@ -244,9 +244,9 @@ describe Krikri::PlaybookParser do
         YAML
 
       tasks = playbook.plays[0].tasks
-      tasks[0].ignore_errors?.must_equal(true)
-      tasks[1].ignore_errors?.must_equal(false)
-      tasks[2].block_tasks.try(&.[0].ignore_errors?).must_equal(true)
+      tasks[0].ignore_errors_kw.value?.must_equal(true)
+      tasks[1].ignore_errors_kw.value?.must_equal(false)
+      tasks[2].block_tasks.try(&.[0].ignore_errors_kw.value?).must_equal(true)
     end
 
     it "parses the play-level connection: keyword (issue #684)" do
@@ -444,11 +444,11 @@ describe Krikri::PlaybookParser do
         YAML
 
       tasks = playbook.plays[0].tasks
-      tasks[0].become_method.must_equal("su")
+      tasks[0].become_kw.method.must_equal("su")
       block_tasks = tasks[1].block_tasks || [] of Krikri::Task
       block_tasks.size.must_equal(1)
-      block_tasks[0].become_method.must_equal("doas")
-      tasks[2].become_method.must_equal("su")
+      block_tasks[0].become_kw.method.must_equal("doas")
+      tasks[2].become_kw.method.must_equal("su")
     end
 
     it "merges args: (a sibling keyword) into a free-form module's params" do
@@ -490,7 +490,7 @@ describe Krikri::PlaybookParser do
         YAML
 
       task.name.must_equal("t")
-      task.become?.must_equal(true)
+      task.become_kw.value?.must_equal(true)
     end
 
     it "still parses a literal become: boolean normally" do
@@ -501,7 +501,7 @@ describe Krikri::PlaybookParser do
             msg: hi
         YAML
 
-      task.become?.must_equal(false)
+      task.become_kw.value?.must_equal(false)
     end
 
     it "lets a task's explicit become: false override a play-level become: true" do
@@ -524,8 +524,8 @@ describe Krikri::PlaybookParser do
       )
 
       tasks = playbook.plays[0].tasks
-      tasks[0].become?.must_equal(false)
-      tasks[1].become?.must_equal(true)
+      tasks[0].become_kw.value?.must_equal(false)
+      tasks[1].become_kw.value?.must_equal(true)
     end
 
     it "applies the command line's -b/--become-user as the base default for plays, blocks and tasks" do
@@ -558,18 +558,18 @@ describe Krikri::PlaybookParser do
       plain = playbook.plays[0]
       plain.become?.must_equal(true)
       plain.become_user.must_equal("nobody")
-      plain.tasks[0].become?.must_equal(true)
-      plain.tasks[0].become_user.must_equal("nobody")
-      plain.tasks[1].become?.must_equal(false)
-      plain.tasks[1].become_user.must_equal("root")
+      plain.tasks[0].become_kw.value?.must_equal(true)
+      plain.tasks[0].become_kw.user.must_equal("nobody")
+      plain.tasks[1].become_kw.value?.must_equal(false)
+      plain.tasks[1].become_kw.user.must_equal("root")
       block_child = plain.tasks[2].block_tasks.try(&.first) || raise "block child missing"
-      block_child.become?.must_equal(true)
-      block_child.become_user.must_equal("nobody")
+      block_child.become_kw.value?.must_equal(true)
+      block_child.become_kw.user.must_equal("nobody")
 
       explicit = playbook.plays[1]
       explicit.become?.must_equal(false)
-      explicit.tasks[0].become?.must_equal(false)
-      explicit.tasks[0].become_user.must_equal("nobody")
+      explicit.tasks[0].become_kw.value?.must_equal(false)
+      explicit.tasks[0].become_kw.user.must_equal("nobody")
     end
 
     it "orders pre_tasks:, roles:, tasks:, and post_tasks: correctly, matching Ansible" do
@@ -1525,7 +1525,7 @@ describe Krikri::PlaybookParser do
           loop: [a, b, c]
         YAML
 
-      task.loop_items.try(&.map(&.as_s)).must_equal(["a", "b", "c"])
+      task.loop_kw.items.try(&.map(&.as_s)).must_equal(["a", "b", "c"])
     end
 
     it "parses with_items: into loop_items (same as loop:)" do
@@ -1536,7 +1536,7 @@ describe Krikri::PlaybookParser do
           with_items: [a, b, c]
         YAML
 
-      task.loop_items.try(&.map(&.as_s)).must_equal(["a", "b", "c"])
+      task.loop_kw.items.try(&.map(&.as_s)).must_equal(["a", "b", "c"])
     end
 
     it "parses a single-element-array with_items holding a template as a loop template" do
@@ -1554,9 +1554,9 @@ describe Krikri::PlaybookParser do
             - "{{ my_list | default([]) | map(attribute='path') | list }}"
         YAML
 
-      task.loop_items.must_be_nil
-      task.loop_template_kind.must_equal("with_items")
-      task.loop_template.must_equal("{{ my_list | default([]) | map(attribute='path') | list }}")
+      task.loop_kw.items.must_be_nil
+      task.loop_kw.template_kind.must_equal("with_items")
+      task.loop_kw.template.must_equal("{{ my_list | default([]) | map(attribute='path') | list }}")
     end
 
     it "parses a single-element-array with_items whose item merely embeds a template as a literal loop_items entry, not a loop template" do
@@ -1571,9 +1571,9 @@ describe Krikri::PlaybookParser do
             - "DELETE FROM mysql.user WHERE User='{{ mysql_root_username }}' AND Host NOT IN ('localhost')"
         YAML
 
-      task.loop_template_kind.must_be_nil
-      task.loop_items.try(&.size).must_equal(1)
-      task.loop_items.try(&.first.as_s).must_equal(
+      task.loop_kw.template_kind.must_be_nil
+      task.loop_kw.items.try(&.size).must_equal(1)
+      task.loop_kw.items.try(&.first.as_s).must_equal(
         "DELETE FROM mysql.user WHERE User='{{ mysql_root_username }}' AND Host NOT IN ('localhost')"
       )
     end
@@ -1590,8 +1590,8 @@ describe Krikri::PlaybookParser do
           with_list: [a, b, c]
         YAML
 
-      task.loop_items.try(&.map(&.as_s)).must_equal(["a", "b", "c"])
-      task.loop_items_needs_flatten?.must_equal(false)
+      task.loop_kw.items.try(&.map(&.as_s)).must_equal(["a", "b", "c"])
+      task.loop_kw.items_needs_flatten?.must_equal(false)
     end
 
     it "parses a scalar with_list: literal as a single loop item" do
@@ -1602,7 +1602,7 @@ describe Krikri::PlaybookParser do
           with_list: foo
         YAML
 
-      task.loop_items.try(&.map(&.as_s)).must_equal(["foo"])
+      task.loop_kw.items.try(&.map(&.as_s)).must_equal(["foo"])
     end
 
     it "parses a single-element-array with_list: holding a template as a loop template" do
@@ -1614,10 +1614,10 @@ describe Krikri::PlaybookParser do
             - "{{ my_list }}"
         YAML
 
-      task.loop_items.must_be_nil
-      task.loop_template_kind.must_equal("with_list")
-      task.loop_template.must_equal("{{ my_list }}")
-      task.loop_template_array_wrapped?.must_equal(true)
+      task.loop_kw.items.must_be_nil
+      task.loop_kw.template_kind.must_equal("with_list")
+      task.loop_kw.template.must_equal("{{ my_list }}")
+      task.loop_kw.template_array_wrapped?.must_equal(true)
     end
 
     it "defers a one-element-array with_nested: source to runtime instead of reading it as a list-producing template" do
@@ -1632,9 +1632,9 @@ describe Krikri::PlaybookParser do
             - "{{ users }}"
         YAML
 
-      task.loop_template_kind.must_be_nil
-      task.loop_items.must_be_nil
-      task.loop_nested_sources.must_equal(["{{ users }}"])
+      task.loop_kw.template_kind.must_be_nil
+      task.loop_kw.items.must_be_nil
+      task.loop_kw.nested_sources.must_equal(["{{ users }}"])
     end
 
     it "defers a one-element-array with_together: source to runtime instead of reading it as a list-producing template" do
@@ -1648,9 +1648,9 @@ describe Krikri::PlaybookParser do
             - "{{ users }}"
         YAML
 
-      task.loop_template_kind.must_be_nil
-      task.loop_items.must_be_nil
-      task.loop_together_sources.must_equal(["{{ users }}"])
+      task.loop_kw.template_kind.must_be_nil
+      task.loop_kw.items.must_be_nil
+      task.loop_kw.together_sources.must_equal(["{{ users }}"])
     end
 
     it "parses loop_control.loop_var onto the task" do
@@ -1663,7 +1663,7 @@ describe Krikri::PlaybookParser do
             - { path: /boot }
         YAML
 
-      task.loop_var.must_equal("mount")
+      task.loop_kw.var.must_equal("mount")
     end
 
     it "leaves loop_var nil when no loop_control is given (defaults to item)" do
@@ -1674,7 +1674,7 @@ describe Krikri::PlaybookParser do
           loop: [a, b]
         YAML
 
-      task.loop_var.must_be_nil
+      task.loop_kw.var.must_be_nil
     end
 
     it "parses with_dict: into key/value loop_items" do
@@ -1687,7 +1687,7 @@ describe Krikri::PlaybookParser do
             two: "2"
         YAML
 
-      items = task.loop_items.as(Array(JSON::Any))
+      items = task.loop_kw.items.as(Array(JSON::Any))
       items.size.must_equal(2)
       items.map(&.["key"].as_s).must_equal(["one", "two"])
     end
@@ -1704,7 +1704,7 @@ describe Krikri::PlaybookParser do
             - timezone: "y"
         YAML
 
-      items = task.loop_items.as(Array(JSON::Any))
+      items = task.loop_kw.items.as(Array(JSON::Any))
       items.map(&.["key"].as_s).must_equal(["name", "timezone"])
       items.map(&.["value"].as_s).must_equal(["x", "y"])
     end
@@ -1722,8 +1722,8 @@ describe Krikri::PlaybookParser do
             - scalar
         YAML
 
-      task.loop_items.must_be_nil
-      terms = task.loop_dict_terms.as(JSON::Any).as_a
+      task.loop_kw.items.must_be_nil
+      terms = task.loop_kw.dict_terms.as(JSON::Any).as_a
       terms.size.must_equal(2)
       terms[1].as_s.must_equal("scalar")
     end
@@ -1738,7 +1738,7 @@ describe Krikri::PlaybookParser do
             - [x, y]
         YAML
 
-      items = task.loop_items.as(Array(JSON::Any))
+      items = task.loop_kw.items.as(Array(JSON::Any))
       items.map(&.as_a.map(&.as_s)).must_equal([["a", "x"], ["a", "y"], ["b", "x"], ["b", "y"]])
     end
 
@@ -1755,8 +1755,8 @@ describe Krikri::PlaybookParser do
             - "{{ groups }}"
         YAML
 
-      task.loop_items.must_be_nil
-      task.loop_nested_sources.must_equal(["{{ users }}", "{{ groups }}"])
+      task.loop_kw.items.must_be_nil
+      task.loop_kw.nested_sources.must_equal(["{{ users }}", "{{ groups }}"])
     end
 
     it "parses with_together: into an elementwise-zip loop" do
@@ -1769,7 +1769,7 @@ describe Krikri::PlaybookParser do
             - [x, y]
         YAML
 
-      items = task.loop_items.as(Array(JSON::Any))
+      items = task.loop_kw.items.as(Array(JSON::Any))
       items.map(&.as_a.map(&.as_s)).must_equal([["a", "x"], ["b", "y"]])
     end
 
@@ -1787,8 +1787,8 @@ describe Krikri::PlaybookParser do
             - "{{ groups }}"
         YAML
 
-      task.loop_items.must_be_nil
-      task.loop_together_sources.must_equal(["{{ users }}", "{{ groups }}"])
+      task.loop_kw.items.must_be_nil
+      task.loop_kw.together_sources.must_equal(["{{ users }}", "{{ groups }}"])
     end
 
     it "parses with_sequence: into a numeric range" do
@@ -1799,7 +1799,7 @@ describe Krikri::PlaybookParser do
           with_sequence: "start=1 end=3"
         YAML
 
-      task.loop_items.try(&.map(&.as_s)).must_equal(["1", "2", "3"])
+      task.loop_kw.items.try(&.map(&.as_s)).must_equal(["1", "2", "3"])
     end
 
     it "parses with_sequence: in the plugin's shortcut form" do
@@ -1810,7 +1810,7 @@ describe Krikri::PlaybookParser do
           with_sequence: "2-10/2"
         YAML
 
-      task.loop_items.try(&.map(&.as_s)).must_equal(["2", "4", "6", "8", "10"])
+      task.loop_kw.items.try(&.map(&.as_s)).must_equal(["2", "4", "6", "8", "10"])
     end
 
     it "defers a templated with_sequence: to runtime instead of dropping the task" do
@@ -1823,9 +1823,9 @@ describe Krikri::PlaybookParser do
           with_sequence: start=0 end="{{ n | int - 1 }}" format=e%d
         YAML
 
-      task.loop_items.must_be_nil
-      task.loop_template_kind.must_equal("with_sequence")
-      task.loop_sequence_terms.must_equal([%(start=0 end="{{ n | int - 1 }}" format=e%d)])
+      task.loop_kw.items.must_be_nil
+      task.loop_kw.template_kind.must_equal("with_sequence")
+      task.loop_kw.sequence_terms.must_equal([%(start=0 end="{{ n | int - 1 }}" format=e%d)])
     end
 
     it "defers an unquoted numeric with_sequence: as the plugin's typed-term failure" do
@@ -1839,9 +1839,9 @@ describe Krikri::PlaybookParser do
           with_sequence: 3
         YAML
 
-      task.loop_items.must_be_nil
-      task.loop_template_kind.must_equal("with_sequence")
-      task.loop_sequence_type_error.must_equal(
+      task.loop_kw.items.must_be_nil
+      task.loop_kw.template_kind.must_equal("with_sequence")
+      task.loop_kw.sequence_type_error.must_equal(
         "unknown error parsing with_sequence arguments: 3. " \
         "Error was: expected string or bytes-like object, got '_AnsibleTaggedInt'")
     end
@@ -1857,9 +1857,9 @@ describe Krikri::PlaybookParser do
           with_sequence: "0x10-12"
         YAML
 
-      task.loop_items.must_be_nil
-      task.loop_template_kind.must_equal("with_sequence")
-      task.loop_sequence_terms.must_equal(["0x10-12"])
+      task.loop_kw.items.must_be_nil
+      task.loop_kw.template_kind.must_equal("with_sequence")
+      task.loop_kw.sequence_terms.must_equal(["0x10-12"])
     end
 
     it "parses with_indexed_items: into [index, value] pairs" do
@@ -1870,7 +1870,7 @@ describe Krikri::PlaybookParser do
           with_indexed_items: [x, y]
         YAML
 
-      items = task.loop_items.as(Array(JSON::Any))
+      items = task.loop_kw.items.as(Array(JSON::Any))
       # Int index - Python enumerate() semantics.
       items.map(&.as_a.map(&.raw)).must_equal([[0, "x"], [1, "y"]])
     end
@@ -1883,7 +1883,7 @@ describe Krikri::PlaybookParser do
           with_nested: cd
         YAML
 
-      items = task.loop_items.as(Array(JSON::Any))
+      items = task.loop_kw.items.as(Array(JSON::Any))
       # One literal lookup term whose characters each form a one-element
       # product.
       items.map(&.as_a.map(&.as_s)).must_equal([["c"], ["d"]])
@@ -1897,7 +1897,7 @@ describe Krikri::PlaybookParser do
           with_together: cd
         YAML
 
-      items = task.loop_items.as(Array(JSON::Any))
+      items = task.loop_kw.items.as(Array(JSON::Any))
       items.map(&.as_a.map(&.as_s)).must_equal([["c"], ["d"]])
     end
 
@@ -1909,7 +1909,7 @@ describe Krikri::PlaybookParser do
           with_indexed_items: my_list
         YAML
 
-      items = task.loop_items.as(Array(JSON::Any))
+      items = task.loop_kw.items.as(Array(JSON::Any))
       # The scalar is ONE term, so enumerate() yields exactly one pair.
       items.map(&.as_a.map(&.raw)).must_equal([[0, "my_list"]])
     end
@@ -1922,8 +1922,8 @@ describe Krikri::PlaybookParser do
           with_fileglob: "/etc/*.conf"
         YAML
 
-      task.loop_fileglob.must_equal(["/etc/*.conf"])
-      task.loop_items.must_be_nil
+      task.loop_kw.fileglob.must_equal(["/etc/*.conf"])
+      task.loop_kw.items.must_be_nil
     end
 
     it "stashes a variable-referenced loop: as a template for the executor to resolve" do
@@ -1934,9 +1934,9 @@ describe Krikri::PlaybookParser do
           loop: "{{ colors }}"
         YAML
 
-      task.loop_items.must_be_nil
-      task.loop_template_kind.must_equal("loop")
-      task.loop_template.must_equal("{{ colors }}")
+      task.loop_kw.items.must_be_nil
+      task.loop_kw.template_kind.must_equal("loop")
+      task.loop_kw.template.must_equal("{{ colors }}")
     end
 
     it "stashes a variable-referenced with_dict: as a template for the executor to resolve" do
@@ -1947,9 +1947,9 @@ describe Krikri::PlaybookParser do
           with_dict: "{{ some_dict }}"
         YAML
 
-      task.loop_items.must_be_nil
-      task.loop_template_kind.must_equal("with_dict")
-      task.loop_template.must_equal("{{ some_dict }}")
+      task.loop_kw.items.must_be_nil
+      task.loop_kw.template_kind.must_equal("with_dict")
+      task.loop_kw.template.must_equal("{{ some_dict }}")
     end
 
     it "leaves loop_items nil for a task without any loop source" do
@@ -1959,8 +1959,8 @@ describe Krikri::PlaybookParser do
             msg: hello
         YAML
 
-      task.loop_items.must_be_nil
-      task.loop_fileglob.must_be_nil
+      task.loop_kw.items.must_be_nil
+      task.loop_kw.fileglob.must_be_nil
     end
   end
 
@@ -2318,8 +2318,8 @@ describe Krikri::PlaybookParser do
         YAML
 
       inner = task.block_tasks.as(Array(Krikri::Task)).first
-      inner.become?.must_equal(true)
-      inner.become_user.must_equal("dockeruser")
+      inner.become_kw.value?.must_equal(true)
+      inner.become_kw.user.must_equal("dockeruser")
     end
 
     it "lets a child task's own become:/become_user: override the enclosing block's" do
@@ -2335,8 +2335,8 @@ describe Krikri::PlaybookParser do
         YAML
 
       inner = task.block_tasks.as(Array(Krikri::Task)).first
-      inner.become?.must_equal(true)
-      inner.become_user.must_equal("someoneelse")
+      inner.become_kw.value?.must_equal(true)
+      inner.become_kw.user.must_equal("someoneelse")
     end
 
     # Issue #89: delegate_to: set at the BLOCK level is inherited into every
@@ -2419,7 +2419,7 @@ describe Krikri::PlaybookParser do
         YAML
 
       task.when_condition.must_equal(%(some_var == "yes"))
-      task.ignore_errors?.must_equal(true)
+      task.ignore_errors_kw.value?.must_equal(true)
       task.tags.must_equal(["risky"])
     end
 
@@ -2434,7 +2434,7 @@ describe Krikri::PlaybookParser do
           ignore_errors: "{{ some_var }}"
         YAML
 
-      task.ignore_errors?.must_equal(true)
+      task.ignore_errors_kw.value?.must_equal(true)
     end
 
     it "supports nested blocks inside a block" do
@@ -2975,10 +2975,10 @@ describe Krikri::PlaybookParser do
         YAML
       tasks = import_tasks_playbook("import_tasks_become_spec", common,
         "      become: true\n      become_user: somebody\n")
-      tasks[0].become?.must_equal(true)
-      tasks[0].become_user.must_equal("somebody")
-      tasks[1].become?.must_equal(true)
-      tasks[1].become_user.must_equal("somebody")
+      tasks[0].become_kw.value?.must_equal(true)
+      tasks[0].become_kw.user.must_equal("somebody")
+      tasks[1].become_kw.value?.must_equal(true)
+      tasks[1].become_kw.user.must_equal("somebody")
     end
 
     it "lets an imported task's own become:/become_user: override the import line's" do
@@ -2997,10 +2997,10 @@ describe Krikri::PlaybookParser do
         YAML
       tasks = import_tasks_playbook("import_tasks_become_child_override_spec", common,
         "      become: true\n      become_user: somebody\n")
-      tasks[0].become?.must_equal(true)
-      tasks[0].become_user.must_equal("somebody")
-      tasks[1].become?.must_equal(false)
-      tasks[1].become_user.must_equal("otheruser")
+      tasks[0].become_kw.value?.must_equal(true)
+      tasks[0].become_kw.user.must_equal("somebody")
+      tasks[1].become_kw.value?.must_equal(false)
+      tasks[1].become_kw.user.must_equal("otheruser")
     end
 
     it "does not leak the import line's become into sibling tasks parsed after it" do
@@ -3024,8 +3024,8 @@ describe Krikri::PlaybookParser do
         YAML
 
       sibling = playbook.plays[0].tasks[1]
-      sibling.become?.must_equal(false)
-      sibling.become_user.must_be_nil
+      sibling.become_kw.value?.must_equal(false)
+      sibling.become_kw.user.must_be_nil
     end
 
     it "resolves a nested import_tasks: relative to the file that contains it, not the top-level playbook" do
@@ -3422,7 +3422,7 @@ describe Krikri::PlaybookParser do
 
       task.when_condition.must_equal(%(some_var == "yes"))
       task.tags.must_equal(["dynamic"])
-      task.loop_items.try(&.map(&.as_s)).must_equal(["a", "b", "c"])
+      task.loop_kw.items.try(&.map(&.as_s)).must_equal(["a", "b", "c"])
     end
 
     it "parses with_first_found: on the include statement itself" do
@@ -3436,7 +3436,7 @@ describe Krikri::PlaybookParser do
             - "setup-default.yml"
         YAML
 
-      task.loop_first_found.must_equal(["setup-{{ ansible_facts['distribution'] }}.yml", "setup-default.yml"])
+      task.loop_kw.first_found.must_equal(["setup-{{ ansible_facts['distribution'] }}.yml", "setup-default.yml"])
     end
 
     it "parses with_subelements: on the include statement itself without rejecting it as an invalid TaskInclude attribute" do
@@ -3452,8 +3452,8 @@ describe Krikri::PlaybookParser do
         YAML
 
       task.include_tasks?.must_equal(true)
-      task.loop_subelements_list.must_equal("{{ apps }}")
-      task.loop_subelements_key.must_equal("pin")
+      task.loop_kw.subelements_list.must_equal("{{ apps }}")
+      task.loop_kw.subelements_key.must_equal("pin")
     end
 
     it "keeps a with_subelements: inline list first term as its parsed container" do
@@ -3470,8 +3470,8 @@ describe Krikri::PlaybookParser do
             - keys
         YAML
 
-      task.loop_subelements_key.must_equal("keys")
-      entries = task.loop_subelements_literal.as(JSON::Any).as_a
+      task.loop_kw.subelements_key.must_equal("keys")
+      entries = task.loop_kw.subelements_literal.as(JSON::Any).as_a
       entries.size.must_equal(1)
       entries.first.as_h["name"].as_s.must_equal("alice")
     end
@@ -3485,8 +3485,8 @@ describe Krikri::PlaybookParser do
             - keys
         YAML
 
-      task.loop_subelements_list.must_equal("my_list")
-      task.loop_subelements_literal.must_be_nil
+      task.loop_kw.subelements_list.must_equal("my_list")
+      task.loop_kw.subelements_literal.must_be_nil
     end
 
     it "does not recurse into the included file's tasks at parse time (dynamic, unlike import_tasks)" do
@@ -3499,7 +3499,7 @@ describe Krikri::PlaybookParser do
       task.include_tasks?.must_equal(true)
     end
 
-    it "puts vars: into BOTH task.vars (the include's own loop:/when: scope) and task.include_vars (propagated to the included file)" do
+    it "puts vars: into BOTH task.vars (the include's own loop:/when: scope) and task.statement_vars (propagated to the included file)" do
       # task.vars: on the include_tasks: task itself must reach the vars
       # context used to resolve the include's own loop (e.g.
       # `loop: "{{ query('first_found', _params) }}"`).
@@ -3515,7 +3515,7 @@ describe Krikri::PlaybookParser do
         YAML
 
       task.vars["_params"]?.wont_be_nil
-      task.include_vars.try(&.["_params"]?).wont_be_nil
+      task.statement_vars.try(&.["_params"]?).wont_be_nil
     end
   end
 
@@ -3528,7 +3528,7 @@ describe Krikri::PlaybookParser do
 
       task.include_role?.must_equal(true)
       task.module_name.must_equal("_include_role")
-      task.include_role_name.must_equal("greeter")
+      task.include_role_kw.name.must_equal("greeter")
     end
 
     it "refuses the whole playbook (Ansible's IncludeRole.load, rc=4) for an include_role: with no name:" do
@@ -3559,8 +3559,8 @@ describe Krikri::PlaybookParser do
         YAML
 
       task.include_role?.must_equal(true)
-      task.include_role_name.must_be_nil
-      task.include_role_nonstring_name.try(&.as_i).must_equal(50)
+      task.include_role_kw.name.must_be_nil
+      task.include_role_kw.nonstring_name.try(&.as_i).must_equal(50)
     end
 
     it "refuses the whole playbook (Ansible's RoleInclude.load, rc=4) for a static import_role: with a non-string name:" do
@@ -3587,8 +3587,8 @@ describe Krikri::PlaybookParser do
             target: krikri-playbook
         YAML
 
-      task.include_role_vars.wont_be_nil
-      task.include_role_vars.as(Hash(String, JSON::Any))["target"].as_s.must_equal("krikri-playbook")
+      task.include_role_kw.vars.wont_be_nil
+      task.include_role_kw.vars.as(Hash(String, JSON::Any))["target"].as_s.must_equal("krikri-playbook")
     end
 
     it "parses when:, tags:, and loop: on the include_role statement itself" do
@@ -3602,7 +3602,7 @@ describe Krikri::PlaybookParser do
 
       task.when_condition.must_equal(%(some_var == "yes"))
       task.tags.must_equal(["dynamic"])
-      task.loop_items.try(&.map(&.as_s)).must_equal(["a", "b"])
+      task.loop_kw.items.try(&.map(&.as_s)).must_equal(["a", "b"])
     end
   end
 
@@ -4336,7 +4336,7 @@ describe Krikri::PlaybookParser do
           when: item.state == 'directory'
         YAML
 
-      task.loop_filetree.must_equal(["{{ role_path }}/templates/config/", "templates/config/"])
+      task.loop_kw.filetree.must_equal(["{{ role_path }}/templates/config/", "templates/config/"])
     end
 
     it "parses a single scalar source into a one-element loop_filetree" do
@@ -4348,7 +4348,7 @@ describe Krikri::PlaybookParser do
           with_community.general.filetree: "{{ role_path }}/templates/config/"
         YAML
 
-      task.loop_filetree.must_equal(["{{ role_path }}/templates/config/"])
+      task.loop_kw.filetree.must_equal(["{{ role_path }}/templates/config/"])
     end
 
     it "marks a task with a filetree loop as having a loop source" do
@@ -4361,7 +4361,7 @@ describe Krikri::PlaybookParser do
             - templates/config/
         YAML
 
-      task.loop_filetree.wont_be_nil
+      task.loop_kw.filetree.wont_be_nil
     end
   end
 
@@ -4378,7 +4378,7 @@ describe Krikri::PlaybookParser do
           when: item.state == 'directory'
         YAML
 
-      task.loop_filetree.must_equal(["{{ role_path }}/templates/etc/xymon"])
+      task.loop_kw.filetree.must_equal(["{{ role_path }}/templates/etc/xymon"])
     end
   end
 

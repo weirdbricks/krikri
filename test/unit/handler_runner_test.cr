@@ -322,7 +322,7 @@ describe Krikri::HandlerRunner do
     # and the recap counted failed=1 where ansible counts ok + ignored.
     host = make_host
     handler = make_handler("failing handler")
-    handler.ignore_errors = true
+    handler.ignore_errors_kw.value = true
     runner = Krikri::HandlerRunner.new([handler], [host])
     runner.notify(host, "failing handler")
 
@@ -345,8 +345,8 @@ describe Krikri::HandlerRunner do
     # the run's real mode, and the recording step must obey it.
     host = make_host
     handler = make_handler("failing handler")
-    handler.ignore_errors_expr = "{{ ansible_check_mode }}"
-    handler.ignore_errors = true
+    handler.ignore_errors_kw.expr = "{{ ansible_check_mode }}"
+    handler.ignore_errors_kw.value = true
     runner = Krikri::HandlerRunner.new([handler], [host])
     runner.notify(host, "failing handler")
 

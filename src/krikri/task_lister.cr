@@ -42,7 +42,7 @@ module Krikri
         puts "    tasks:"
 
         TagFilter.apply(expand_static_imports(play.tasks, play, File.dirname(playbook.path)), only, skip).each do |task|
-          next if task.validate_argument_spec_play?
+          next if task.validate_argument_spec_kw.c_play?
           emit(task, play.tags)
         end
       end
@@ -67,7 +67,7 @@ module Krikri
         # Without --tags/--skip-tags real lists every tag, `never` included.
         selected = only.empty? && skip.empty? ? selected : TagFilter.apply(selected, only, skip)
         selected.each do |task|
-          next if task.validate_argument_spec_play?
+          next if task.validate_argument_spec_kw.c_play?
           collect_tags(task, play.tags, tags)
         end
         puts "      TASK TAGS: [#{tags.uniq.sort!.join(", ")}]"
@@ -146,7 +146,7 @@ module Krikri
     end
 
     private def self.expand_one_import(task : Task, play : Play, playbook_dir : String, seen_roles : Array(String)) : Array(Task)
-      raw_name = task.include_role_name
+      raw_name = task.include_role_kw.name
       return [task] unless raw_name
 
       role_name = resolve_import_role_name(raw_name, play)
@@ -156,7 +156,7 @@ module Krikri
       loaded = load_imported_role_tasks(task, play, role_name, playbook_dir)
       return [task] unless loaded
 
-      expand_static_imports(loaded, play, task.include_role_dir || playbook_dir, seen_roles + [role_name])
+      expand_static_imports(loaded, play, task.include_role_kw.dir || playbook_dir, seen_roles + [role_name])
     end
 
     # The parser validated a templated import_role: name against the
@@ -194,7 +194,7 @@ module Krikri
       child_parent_paths = (task.role_parent_paths || [] of String) + (task.role_path ? [task.role_path.as(String)] : [] of String)
       child_parent_defaults = task.role_defaults || Hash(String, JSON::Any).new
 
-      tasks_from = task.include_role_tasks_from
+      tasks_from = task.include_role_kw.tasks_from
       if tasks_from && tasks_from.includes?("{{")
         tasks_from = (VarSubstitutor.new(vars: play.vars).substitute(tasks_from) rescue tasks_from)
       end
@@ -203,19 +203,19 @@ module Krikri
       # #128 - the key was parsed but never used, so vars/<name> was
       # never loaded). defaults_from:/handlers_from: resolve like it
       # (issue #2566).
-      vars_from = render_role_arg(task.include_role_vars_from, play)
-      defaults_from = render_role_arg(task.include_role_defaults_from, play)
-      handlers_from = render_role_arg(task.include_role_handlers_from, play)
+      vars_from = render_role_arg(task.include_role_kw.vars_from, play)
+      defaults_from = render_role_arg(task.include_role_kw.defaults_from, play)
+      handlers_from = render_role_arg(task.include_role_kw.handlers_from, play)
 
       begin
         RoleLoader.load_single_role(
           role_name,
-          task.include_role_vars || Hash(String, JSON::Any).new,
+          task.include_role_kw.vars || Hash(String, JSON::Any).new,
           # Only a STATIC import pushes its own tags onto the loaded tasks
           # (same rule the runtime executor applies).
           task.tags,
           play,
-          task.include_role_dir || playbook_dir,
+          task.include_role_kw.dir || playbook_dir,
           tasks_from,
           child_parent_names,
           child_parent_paths,

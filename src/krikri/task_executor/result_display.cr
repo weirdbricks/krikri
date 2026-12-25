@@ -1631,7 +1631,7 @@ module Krikri
       # that task (live-verified vs 2.19.11: `diff: true` shows the file
       # diff without --diff, `diff: false` suppresses it under --diff),
       # so the display resolves the task's own keyword first.
-      if source_task && (task_diff = source_task.diff_mode?)
+      if source_task && (task_diff = source_task.diff_mode_kw.value?)
         diff_mode = task_diff
       end
       TimingProfile.measure("display.result", "display") do
@@ -3024,9 +3024,9 @@ module Krikri
     # a flow list, or a flattening with_items returns nil and the chain
     # keeps its two-record shape rather than guessing.
     private def self.failing_loop_item_origin(task : Task, missing : String, loop_item : JSON::Any?) : String?
-      kind = task.loop_literal_kind || return nil
+      kind = task.loop_kw.literal_kind || return nil
       return nil unless kind == "loop" || kind == "with_items"
-      items = task.loop
+      items = task.loop_kw.items
       return nil unless items && !items.empty?
       return nil if kind == "with_items" && items.any?(&.as_a?)
       item_index = if loop_item && (text = loop_item.as_s?)
@@ -3263,7 +3263,7 @@ module Krikri
     # collapsed shape rather than pointing at a wrong position.
     def self.include_vars_arg_cause_origin(task : Task, msg : String) : String?
       short = task.module_name.try { |name| name.split(".").last }
-      return nil unless short && ["_include_vars", "include_vars"].includes?(short)
+      return nil unless short && [Task::INCLUDE_VARS_MODULE, "include_vars"].includes?(short)
       if match = msg.match(/\A(.+) is not a valid option in include_vars\z/)
         return mapping_key_origin(task, match[1])
       end

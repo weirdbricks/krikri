@@ -21,7 +21,7 @@ describe "Krikri::PlaybookParser include loop keywords (issue #2920)" do
       - include_tasks: a.yml
         with_dict: {a: b, c: d}
       YAML
-    (task.loop_items || [] of JSON::Any).map(&.to_json).must_equal([
+    (task.loop_kw.items || [] of JSON::Any).map(&.to_json).must_equal([
       %({"key":"a","value":"b"}),
       %({"key":"c","value":"d"}),
     ])
@@ -32,7 +32,7 @@ describe "Krikri::PlaybookParser include loop keywords (issue #2920)" do
       - include_tasks: a.yml
         with_file: /tmp/one.txt
       YAML
-    task.loop_file.must_equal(["/tmp/one.txt"])
+    task.loop_kw.file.must_equal(["/tmp/one.txt"])
   end
 
   it "keeps with_fileglob on include_tasks" do
@@ -40,7 +40,7 @@ describe "Krikri::PlaybookParser include loop keywords (issue #2920)" do
       - include_tasks: a.yml
         with_fileglob: /tmp/*.txt
       YAML
-    task.loop_fileglob.must_equal(["/tmp/*.txt"])
+    task.loop_kw.fileglob.must_equal(["/tmp/*.txt"])
   end
 
   it "loops include_tasks over with_together" do
@@ -50,7 +50,7 @@ describe "Krikri::PlaybookParser include loop keywords (issue #2920)" do
           - [1, 2]
           - [3, 4]
       YAML
-    (task.loop_items || [] of JSON::Any).map(&.to_json).must_equal(["[1,3]", "[2,4]"])
+    (task.loop_kw.items || [] of JSON::Any).map(&.to_json).must_equal(["[1,3]", "[2,4]"])
   end
 
   it "keeps with_flattened sources on include_tasks" do
@@ -60,7 +60,7 @@ describe "Krikri::PlaybookParser include loop keywords (issue #2920)" do
           - [1, 2]
           - [3]
       YAML
-    (task.loop_flattened || [] of JSON::Any).map(&.to_json).must_equal(["[1,2]", "[3]"])
+    (task.loop_kw.flattened || [] of JSON::Any).map(&.to_json).must_equal(["[1,2]", "[3]"])
   end
 
   it "keeps with_filetree on include_tasks" do
@@ -68,7 +68,7 @@ describe "Krikri::PlaybookParser include loop keywords (issue #2920)" do
       - include_tasks: a.yml
         with_filetree: /tmp/tree
       YAML
-    task.loop_filetree.must_equal(["/tmp/tree"])
+    task.loop_kw.filetree.must_equal(["/tmp/tree"])
   end
 
   it "loops include_role over with_dict" do
@@ -77,7 +77,7 @@ describe "Krikri::PlaybookParser include loop keywords (issue #2920)" do
           name: r1
         with_dict: {a: b}
       YAML
-    (task.loop_items || [] of JSON::Any).map(&.to_json).must_equal([%({"key":"a","value":"b"})])
+    (task.loop_kw.items || [] of JSON::Any).map(&.to_json).must_equal([%({"key":"a","value":"b"})])
   end
 
   it "keeps with_first_found on include_role" do
@@ -87,7 +87,7 @@ describe "Krikri::PlaybookParser include loop keywords (issue #2920)" do
         with_first_found:
           - a.yml
       YAML
-    task.loop_first_found.must_equal(["a.yml"])
+    task.loop_kw.first_found.must_equal(["a.yml"])
   end
 
   # The dict form WITHOUT its list wrapper (issue #3003's audit): real's
@@ -103,12 +103,12 @@ describe "Krikri::PlaybookParser include loop keywords (issue #2920)" do
           paths:
             - distribution
       YAML
-    task.loop_first_found.must_equal(["one.yml"])
-    task.loop_first_found_paths.must_equal(["distribution"])
+    task.loop_kw.first_found.must_equal(["one.yml"])
+    task.loop_kw.first_found_paths.must_equal(["distribution"])
     # The strict-render scalar form is its own spelling - the dict must not
     # inherit it.
-    task.loop_first_found_string_form?.must_equal(false)
-    task.loop_first_found_skip?.must_equal(false)
+    task.loop_kw.first_found_string_form?.must_equal(false)
+    task.loop_kw.first_found_skip?.must_equal(false)
   end
 
   it "reads skip: from a wrapper-less with_first_found dict" do
@@ -119,9 +119,9 @@ describe "Krikri::PlaybookParser include loop keywords (issue #2920)" do
             - one.yml
           skip: true
       YAML
-    task.loop_first_found.must_equal(["one.yml"])
-    task.loop_first_found_skip?.must_equal(true)
-    task.loop_first_found_paths.must_be_nil
+    task.loop_kw.first_found.must_equal(["one.yml"])
+    task.loop_kw.first_found_skip?.must_equal(true)
+    task.loop_kw.first_found_paths.must_be_nil
   end
 
   it "keeps the scalar with_first_found string form flagged" do
@@ -129,7 +129,7 @@ describe "Krikri::PlaybookParser include loop keywords (issue #2920)" do
       - include_vars: "{{ item }}"
         with_first_found: "{{ candidates }}"
       YAML
-    task.loop_first_found.must_equal(["{{ candidates }}"])
-    task.loop_first_found_string_form?.must_equal(true)
+    task.loop_kw.first_found.must_equal(["{{ candidates }}"])
+    task.loop_kw.first_found_string_form?.must_equal(true)
   end
 end
