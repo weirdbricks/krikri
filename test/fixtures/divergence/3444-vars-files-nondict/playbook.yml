@@ -1,0 +1,12 @@
+---
+# Issue #3444 (remaining scope): a vars_files entry whose top level is
+# neither a mapping nor a list of mappings refuses the whole run at
+# play finalization (rc=4, no PLAY banner) - it used to be silently
+# skipped, leaving every name it defines undefined. The assemble task
+# pins the sibling item: dest ./out.txt assembles fine, while the bare
+# dest out.txt is ansible's [Errno 2] ... b'' failure.
+- hosts: localhost
+  gather_facts: false
+  vars_files: [list.yml]
+  tasks:
+    - debug: msg="marker={{ marker | default('UNSET') }}"
