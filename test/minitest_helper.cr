@@ -647,6 +647,16 @@ def assert_not_failed(result : JSON::Any, file = __FILE__, line = __LINE__) : Bo
     __minitest_file: file, __minitest_line: line)
 end
 
+def assert_failed(result : JSON::Any, file = __FILE__, line = __LINE__) : Bool
+  failed = result["failed"]?.try(&.as_bool)
+  return true if failed == true
+
+  msg = result["msg"]?.try(&.as_s)
+  raise Minitest::Assertion.new(
+    "expected result to be failed, got failed=#{failed.inspect} msg=#{msg.inspect} result=#{result.inspect}",
+    __minitest_file: file, __minitest_line: line)
+end
+
 def str_starts_with?(actual, prefix) : Bool
   actual.starts_with?(prefix)
 end
