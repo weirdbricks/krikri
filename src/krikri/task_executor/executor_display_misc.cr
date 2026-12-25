@@ -20,7 +20,7 @@ module Krikri
     # (CallbackBase.host_label), so the fatal line reads
     # `fatal: [origin -> delegate]: UNREACHABLE!` even though the stats
     # are booked on the origin host alone.
-    # With print: false the report text is buffered instead (see
+    # With emit: false the report text is buffered instead (see
     # flush_pending_unreachable): run_task_batch books unreachable hosts
     # BEFORE its abort/halt decisions but must print the report under
     # the task banner, which is decided afterwards.
@@ -28,7 +28,7 @@ module Krikri
     # (su's become handshake names its own reason and collected streams);
     # every ssh-shaped unreachable leaves it nil and gets the
     # "Failed to connect to the host via ssh: ..." lead derived below.
-    private def report_unreachable(task : Task?, host : Host, ssh_error : String? = nil, no_log : Bool = false, print : Bool = true, delegate_target : String? = nil, delegate_host : Host? = nil, ignore : Bool = false, msg_override : String? = nil) : Nil
+    private def report_unreachable(task : Task?, host : Host, ssh_error : String? = nil, no_log : Bool = false, emit : Bool = true, delegate_target : String? = nil, delegate_host : Host? = nil, ignore : Bool = false, msg_override : String? = nil) : Nil
       ignored = ignore || task.try(&.ignore_unreachable?) == true
       # A delegated task's transport failure is reported against the host
       # ansible actually dialled: its msg embeds the DELEGATE's connection
@@ -67,7 +67,7 @@ module Krikri
           # The delegated label rides the host slot the same way the
           # default callback's fatal line carries it.
           host_label = delegate_target ? "#{host.name} -> #{delegate_target}" : host.name
-          detail_msg = no_log ? "" : SSHUnreachableMsg.unreachable_msg(detail, msg_host.vars, msg_host)
+          detail_msg = no_log ? "" : inner
           io << "#{host_label} | UNREACHABLE!: #{detail_msg}".colorize(:red)
           io << "\n"
         else
@@ -101,7 +101,7 @@ module Krikri
         report += "#{"...ignoring".colorize(:red)}\n"
       end
 
-      if print
+      if emit
         print report
       else
         @pending_unreachable_output << report
@@ -119,7 +119,7 @@ module Krikri
       end
     end
 
-    # Buffered unreachable reports from report_unreachable(print: false).
+    # Buffered unreachable reports from report_unreachable(emit: false).
     @pending_unreachable_output : Array(String) = [] of String
 
     # Prints the unreachable reports buffered by run_task_batch's
@@ -319,6 +319,17 @@ module Krikri
     # numbering.
     private MAX_NAME_MARKER_DEPTH = 8
 
+    private def strip_quoted_literals(span : String) : String
+      span.gsub(/'[^']*'/, " ").gsub(/"[^"]*"/, " ")
+    end
+
+    private def render_child_context(raw : String, origin : VarOrigin?, substitutor : VarSubstitutor, vars_context : Hash(String, JSON::Any), task : Task, host : Host, state : NameTemplateErrorState, depth : Int32) : String
+      child = NameTemplateContext.new
+      child.origin = origin
+      child_out = marker_render_chunks(raw, substitutor, vars_context, task, host, child, state, depth + 1, nil)
+      complete_name_context(child, state, child_out)
+    end
+
     private def marker_render_chunks(text : String, substitutor : VarSubstitutor, vars_context : Hash(String, JSON::Any), task : Task, host : Host, ctx : NameTemplateContext, state : NameTemplateErrorState, depth : Int32, error_origin : VarOrigin?) : String
       text = strip_jinja_whitespace_control(text)
       # A nested variable value is compiled as one template too (issue
@@ -393,18 +404,12 @@ module Krikri
             # marker text it leaves behind is consumed LENIENTLY by the
             # enclosing template - p17: the outer name's literals
             # survive and the outer run adds no truncation of its own.
-            child = NameTemplateContext.new
-            child.origin = origin
-            child_out = marker_render_chunks(raw_template, substitutor, vars_context, task, host, child, state, depth + 1, nil)
-            return complete_name_context(child, state, child_out)
+            return render_child_context(raw_template, origin, substitutor, vars_context, task, host, state, depth)
           end
           # A multi-part value (`"{{ a }} {{ b }}"`) renders chunk-wise
           # with each failing span annotated individually; the enclosing
           # template continues with the marker text inline (p7/p21).
-          child = NameTemplateContext.new
-          child.origin = origin
-          child_out = marker_render_chunks(raw_template, substitutor, vars_context, task, host, child, state, depth + 1, nil)
-          return complete_name_context(child, state, child_out)
+          return render_child_context(raw_template, origin, substitutor, vars_context, task, host, state, depth)
         end
         # A value carrying `{%`/`{#` tags renders as its own SEGMENTED
         # run (block_marker_render_value): ansible keeps the partial
@@ -467,7 +472,7 @@ module Krikri
 
       # Quoted segments are literals, not references - strip them before
       # scanning so `{{ 'badvar' ~ x }}` does not pre-render badvar.
-      scan_text = span.gsub(/'[^']*'/, " ").gsub(/"[^"]*"/, " ")
+      scan_text = strip_quoted_literals(span)
       scan_text.scan(/[A-Za-z_][A-Za-z0-9_]*/).map(&.[0]).uniq!.each do |ident|
         raw = span_vars[ident]?.try(&.as_s?) || next
         next unless raw.includes?("{{") && !raw.includes?("{%") && !raw.includes?("{#")
@@ -496,11 +501,8 @@ module Krikri
             next
           end
         end
-        child = NameTemplateContext.new
-        child.origin = origin
         counter_before = state.counter
-        child_out = marker_render_chunks(raw, active_substitutor, span_vars, task, host, child, state, depth + 1, nil)
-        finalized = complete_name_context(child, state, child_out)
+        finalized = render_child_context(raw, origin, active_substitutor, span_vars, task, host, state, depth)
         # A referenced SINGLE expression that fails on its own - directly, or
         # through a variable it reads (`a: "{{ b }}"`, `b` failing) - fails the
         # whole span in ansible-core 2.19: `{{ ', '.join(base_list) }}` banners
@@ -688,7 +690,7 @@ module Krikri
     # is defined and 'k' in b else c }}` warns only 'c' with no
     # truncation when the else arm fails).
     private def name_span_combines_operands?(span : String) : Bool
-      scan_text = span.gsub(/'[^']*'/, " ").gsub(/"[^"]*"/, " ")
+      scan_text = strip_quoted_literals(span)
       conditional_condition_segments(span).each do |cond|
         scan_text = scan_text.sub(cond, " ") unless cond.empty?
       end
@@ -705,7 +707,7 @@ module Krikri
     # expression (a `... else b if c2 else d` chain yields both `c` and
     # `c2`, since either condition's failure truncates).
     private def conditional_condition_segments(span : String) : Array(String)
-      stripped = span.gsub(/'[^']*'/, " ").gsub(/"[^"]*"/, " ")
+      stripped = strip_quoted_literals(span)
       segments = [] of String
       while (m = stripped.match(/(^|\s)if\s/))
         rest = stripped[m.end(0)..]
@@ -755,7 +757,7 @@ module Krikri
     # non-template leaves - the caller then attributes the error to the
     # span's own origin).
     private def dotted_leaf_failure(span : String, vars_context : Hash(String, JSON::Any), msg : String, task : Task, host : Host) : VarOrigin?
-      scan_text = span.gsub(/'[^']*'/, " ").gsub(/"[^"]*"/, " ")
+      scan_text = strip_quoted_literals(span)
       scan_text.scan(/[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)+/).map(&.[0]).uniq!.each do |path_str|
         parts = path_str.split('.')
         node = vars_context[parts[0]]?

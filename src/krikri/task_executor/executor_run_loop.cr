@@ -763,7 +763,7 @@ module Krikri
           end
           pending_probe_output << {probe_capture, held}
 
-          report_unreachable(task, host, @unreachable_ssh_errors[host.name]?, no_log: resolve_task_no_log(task, build_vars_context(task, host)), print: false)
+          report_unreachable(task, host, @unreachable_ssh_errors[host.name]?, no_log: resolve_task_no_log(task, build_vars_context(task, host)), emit: false)
           pending_unreachable << host
           pending_unreachable_names << host.name
           ignored_unreachable << host if task.ignore_unreachable?
