@@ -65,13 +65,19 @@ module Krikri
       !Krikri.lenient_boolean_true?(params["remote_src"]?)
     end
 
-    # convert_bool.py's boolean literals and BOOLEANS repr - owned by
-    # PluginHelpers::BoolConversion, the same owner every module-side
-    # plugin routes its bool wording through.
-    # Re-exported for the argspec unit tests' boolean-wording assertions.
-    BOOLEANS_REPR = PluginHelpers::BoolConversion::BOOLEANS_REPR
-    REAL_TRUE     = PluginHelpers::BoolConversion::TRUE_STRINGS
-    REAL_FALSE    = PluginHelpers::BoolConversion::FALSE_STRINGS
+    # AnsibleModule.fail_json's no_log censor literals: remove_values
+    # replaces a whole-value secret with the VALUE_SPECIFIED... sentinel
+    # and any embedded occurrence with the eight-asterisk mask.
+    NO_LOG_MASK           = "********"
+    NO_LOG_WHOLE_VALUE    = "VALUE_SPECIFIED_IN_NO_LOG_PARAMETER"
+
+    # Ansible's _AnsibleTagged*.__name__ spellings for uri's controller-side
+    # checks: the action plugin sees templated values whose Python types
+    # are the tagged subclasses, so its failures name those classes.
+    TAGGED_INT_CLASS   = "_AnsibleTaggedInt"
+    TAGGED_FLOAT_CLASS = "_AnsibleTaggedFloat"
+    TAGGED_LIST_CLASS  = "_AnsibleTaggedList"
+    TAGGED_STR_CLASS   = "_AnsibleTaggedStr"
 
     # The param wire is strings-only; an explicit YAML null rides as
     # NONE_SENTINEL and {{ omit }} removes the key entirely upstream.
@@ -706,7 +712,7 @@ module Krikri
         return ActionOutcome.new(nil, true) unless (src = params["src"]?) && Dir.exists?(src)
         if copy_entry = table["ansible.builtin.copy"]?
           delegated = params.reject { |key, _| ASSEMBLE_ACTION_CONSUMED.includes?(key) }
-          return ActionOutcome.new(validate_spec_entry("ansible.builtin.copy", "ansible.builtin.copy", delegated,
+          return ActionOutcome.new(validate_delegated_spec_entry("ansible.builtin.copy", "ansible.builtin.copy", delegated,
             copy_entry, non_string_natives, non_string_lists, vars_context, nil, user_supplied_keys), true)
         end
       end
@@ -810,17 +816,17 @@ module Krikri
     # FALSY non-string, which the caller must not run the existence check on.
     private def uri_non_string_src_outcome(non_string_natives : Hash(String, JSON::Any),
                                            non_string_lists : Hash(String, JSON::Any)) : {Failure?, Bool}
-      return {uri_split_failure("_AnsibleTaggedList"), false} if non_string_lists.has_key?("src")
+      return {uri_split_failure(TAGGED_LIST_CLASS), false} if non_string_lists.has_key?("src")
 
       case raw = non_string_natives["src"]?.try(&.raw)
       when Bool
         {raw ? uri_split_failure("bool") : nil, !raw}
       when Int64
-        {raw == 0 ? nil : uri_split_failure("_AnsibleTaggedInt"), raw == 0}
+        {raw == 0 ? nil : uri_split_failure(TAGGED_INT_CLASS), raw == 0}
       when Float64
-        {raw == 0.0 ? nil : uri_split_failure("_AnsibleTaggedFloat"), raw == 0.0}
+        {raw == 0.0 ? nil : uri_split_failure(TAGGED_FLOAT_CLASS), raw == 0.0}
       when Array
-        {uri_split_failure("_AnsibleTaggedList"), false}
+        {uri_split_failure(TAGGED_LIST_CLASS), false}
       else
         # No native mark at all, or a String one: a plain str.
         {nil, false}
@@ -838,7 +844,7 @@ module Krikri
     # arrives as text, where a value that parses as JSON is a container
     # (list), and text that does not parse is a plain string.
     private def uri_multipart_body_type_name(params : Hash(String, String), non_string_natives : Hash(String, JSON::Any), non_string_lists : Hash(String, JSON::Any)) : String?
-      return "_AnsibleTaggedList" if non_string_lists.has_key?("body")
+      return TAGGED_LIST_CLASS if non_string_lists.has_key?("body")
 
       raw = params["body"]?
       return "NoneType" if raw.nil? || raw == Krikri::NONE_SENTINEL
@@ -855,16 +861,16 @@ module Krikri
       rescue JSON::ParseException
         nil
       end
-      return "_AnsibleTaggedStr" if parsed.nil?
+      return TAGGED_STR_CLASS if parsed.nil?
 
       # A JSON object is a Mapping, the one shape that passes the check;
       # no `else` arm, because that is exactly the nil this returns.
       case parsed
       when Bool    then "bool"
-      when Int64   then "_AnsibleTaggedInt"
-      when Float64 then "_AnsibleTaggedFloat"
-      when String  then "_AnsibleTaggedStr"
-      when Array   then "_AnsibleTaggedList"
+      when Int64   then TAGGED_INT_CLASS
+      when Float64 then TAGGED_FLOAT_CLASS
+      when String  then TAGGED_STR_CLASS
+      when Array   then TAGGED_LIST_CLASS
       end
     end
 
@@ -875,9 +881,9 @@ module Krikri
       return nil unless native
       case native.raw
       when Bool    then "bool"
-      when Int64   then "_AnsibleTaggedInt"
-      when Float64 then "_AnsibleTaggedFloat"
-      when Array   then "_AnsibleTaggedList"
+      when Int64   then TAGGED_INT_CLASS
+      when Float64 then TAGGED_FLOAT_CLASS
+      when Array   then TAGGED_LIST_CLASS
       when Nil     then "NoneType"
       end
     end
@@ -973,32 +979,10 @@ module Krikri
 
     # Whether unarchive's own dest-is-a-directory check (below its
     # arg-shape checks) settles the task instead of the module.
-    private def defers_to_unarchive_action?(module_name : String, params : Hash(String, String)) : Bool # ameba:disable Metrics/CyclomaticComplexity
+    private def defers_to_unarchive_action?(module_name : String, params : Hash(String, String)) : Bool
       return false unless module_name == "ansible.builtin.unarchive"
-      if creates = params["creates"]?
-        if creates != Krikri::NONE_SENTINEL && !creates.empty?
-          expanded = creates
-          if creates.starts_with?("~/")
-            home = ENV["HOME"]?
-            expanded = "#{home}#{creates[1..]}" if home
-          end
-          exists = begin
-            File.exists?(expanded) || Dir.exists?(expanded)
-          rescue File::Error | IO::Error
-            false
-          end
-          return true if exists
-        end
-      end
-      src = params["src"]?
-      if src && src != Krikri::NONE_SENTINEL && src.includes?("://")
-        effective_remote_src = if params.has_key?("copy")
-                                 !Krikri.lenient_boolean_true?(params["copy"]?)
-                               else
-                                 Krikri.lenient_boolean_true?(params["remote_src"]?)
-                               end
-        return true unless effective_remote_src
-      end
+      return true if unarchive_creates_exists?(params)
+      return true if unarchive_remote_src_defers?(params)
       dest = params["dest"]?
       return false if dest.nil?
       # Controller-side stand-in for real's target-side `stat(dest)`:
@@ -1015,10 +999,40 @@ module Krikri
       !exists
     end
 
+    # unarchive's `creates:` short-circuit: a non-empty, non-null creates
+    # path that exists (with ~/ expanded against $HOME when present).
+    private def unarchive_creates_exists?(params : Hash(String, String)) : Bool
+      creates = params["creates"]?
+      return false unless creates && creates != Krikri::NONE_SENTINEL && !creates.empty?
+      expanded = creates
+      if creates.starts_with?("~/")
+        home = ENV["HOME"]?
+        expanded = "#{home}#{creates[1..]}" if home
+      end
+      begin
+        File.exists?(expanded) || Dir.exists?(expanded)
+      rescue File::Error | IO::Error
+        false
+      end
+    end
+
+    # unarchive's URL-src guard: a `src:` with a scheme and no effective
+    # remote_src settles in the action plugin instead of the module.
+    private def unarchive_remote_src_defers?(params : Hash(String, String)) : Bool
+      src = params["src"]?
+      return false unless src && src != Krikri::NONE_SENTINEL && src.includes?("://")
+      effective_remote_src = if params.has_key?("copy")
+                               !Krikri.lenient_boolean_true?(params["copy"]?)
+                             else
+                               Krikri.lenient_boolean_true?(params["remote_src"]?)
+                             end
+      !effective_remote_src
+    end
+
     # The spec-check tail shared by the direct path and the assemble ->
     # copy delegation above: fact-delegated/print-name resolution, then
     # the check chain and the Unsupported-parameters failure.
-    private def validate_spec_entry(
+    private def validate_delegated_spec_entry(
       action_name : String,
       module_name : String,
       params : Hash(String, String),
@@ -1117,8 +1131,8 @@ module Krikri
       # another is never partially replaced first.
       secrets.uniq.sort_by! { |secret| -secret.bytesize }
       secrets.each do |secret|
-        return "VALUE_SPECIFIED_IN_NO_LOG_PARAMETER" if msg == secret
-        msg = msg.gsub(secret) { "********" }
+        return NO_LOG_WHOLE_VALUE if msg == secret
+        msg = msg.gsub(secret) { NO_LOG_MASK }
       end
       msg
     end
@@ -1244,8 +1258,8 @@ module Krikri
     # alone rather than failing here).
     private def convert_invocation_bool(raw : String) : JSON::Any
       down = raw.downcase
-      return JSON::Any.new(true) if REAL_TRUE.includes?(down)
-      return JSON::Any.new(false) if REAL_FALSE.includes?(down)
+      return JSON::Any.new(true) if PluginHelpers::BoolConversion::TRUE_STRINGS.includes?(down)
+      return JSON::Any.new(false) if PluginHelpers::BoolConversion::FALSE_STRINGS.includes?(down)
       JSON::Any.new(raw)
     end
 
@@ -1560,58 +1574,12 @@ module Krikri
 
     # The fact-delegating half of resolve_entry, or nil for a spec that
     # isn't fact-delegated at all.
-    private def resolve_fact_delegate(action_name : String, module_name : String, entry : JSON::Any, params : Hash(String, String), vars_context : Hash(String, JSON::Any)) : {String, JSON::Any?, String}? # ameba:disable Metrics/CyclomaticComplexity
+    private def resolve_fact_delegate(action_name : String, module_name : String, entry : JSON::Any, params : Hash(String, String), vars_context : Hash(String, JSON::Any)) : {String, JSON::Any?, String}?
       fact_delegate = entry["fact_delegate"]?
       return nil unless fact_delegate
 
-      # An explicit `use:` names the backend module itself and wins over
-      # the fact in Ansible's action plugin (service.py resolves `use`
-      # first and only gathers ansible_service_mgr when it is "auto"). A
-      # use: value with no spec-table entry of its own (openrc, upstart,
-      # ...) falls back to the generic module behind the delegating
-      # action, whose spec is the delegating entry's own. Live-verified vs
-      # ansible-core 2.19.11: `service: {use: service, force: true}` fails
-      # with "Unsupported parameters for (ansible.legacy.service) module:
-      # force. Supported parameters include: arguments, enabled, name,
-      # pattern, runlevel, sleep, state (args)."
       if (use = params["use"]?.try(&.downcase)) && use != "auto"
-        generic_name = module_name.split(".").last
-        # Ansible's has_plugin() accepts both a short name and an FQCN; an
-        # empty use: names no module at all (`not module`). Only the
-        # service action's manager modules have the special systemd/
-        # systemd_service/sysvinit spelling rules; every other
-        # fact-delegated action (package) resolves the named backend.
-        unless use.empty?
-          short = use.split(".").last
-          if generic_name == "service"
-            target = case short
-                     when "systemd", "systemd_service" then "ansible.builtin.systemd"
-                     when "sysvinit"                   then "ansible.builtin.sysvinit"
-                     when "service"                    then module_name
-                     end
-            if target && (target_entry = table[target]?)
-              print_name = if use.includes?('.')
-                             use
-                           elsif short.in?("systemd", "sysvinit", "service")
-                             "ansible.legacy.#{short}"
-                           else
-                             short
-                           end
-              return {print_name, merge_consumed_keys(entry, target_entry), target}
-            end
-          else
-            target = short == generic_name ? module_name : "ansible.builtin.#{short}"
-            if target_entry = table[target]?
-              return {"ansible.legacy.#{short}", merge_consumed_keys(entry, target_entry), target}
-            end
-            # A package: use: naming a backend with no captured spec
-            # (zypper redirects to community.general.zypper) must not
-            # validate against the empty generic package entry; defer to
-            # the plugin, which reproduces that backend's surface.
-            return {"ansible.legacy.#{short}", nil, module_name}
-          end
-        end
-        return {"ansible.legacy.#{generic_name}", entry, module_name}
+        return resolve_fact_delegate_use(module_name, entry, use)
       end
 
       fact = fact_delegate["fact"].as_s
@@ -1647,6 +1615,56 @@ module Krikri
       return {action_name, nil, module_name} unless fact == "ansible_service_mgr"
 
       {"ansible.legacy.#{module_name.split(".").last}", entry, module_name}
+    end
+
+    # The explicit-`use:` half of #resolve_fact_delegate: use: names the
+    # backend module itself and wins over the fact in Ansible's action
+    # plugin (service.py resolves `use` first and only gathers
+    # ansible_service_mgr when it is "auto"). A use: value with no
+    # spec-table entry of its own (openrc, upstart, ...) falls back to
+    # the generic module behind the delegating action, whose spec is the
+    # delegating entry's own. Live-verified vs ansible-core 2.19.11:
+    # `service: {use: service, force: true}` fails with "Unsupported
+    # parameters for (ansible.legacy.service) module: force. Supported
+    # parameters include: arguments, enabled, name, pattern, runlevel,
+    # sleep, state (args)." Ansible's has_plugin() accepts both a short
+    # name and an FQCN; an empty use: names no module at all (`not
+    # module`). Only the service action's manager modules have the
+    # special systemd/systemd_service/sysvinit spelling rules; every
+    # other fact-delegated action (package) resolves the named backend.
+    private def resolve_fact_delegate_use(module_name : String, entry : JSON::Any, use : String) : {String, JSON::Any?, String}
+      generic_name = module_name.split(".").last
+      unless use.empty?
+        short = use.split(".").last
+        if generic_name == "service"
+          target = case short
+                   when "systemd", "systemd_service" then "ansible.builtin.systemd"
+                   when "sysvinit"                   then "ansible.builtin.sysvinit"
+                   when "service"                    then module_name
+                   end
+          if target && (target_entry = table[target]?)
+            print_name = if use.includes?('.')
+                           use
+                         elsif short.in?("systemd", "sysvinit", "service")
+                           "ansible.legacy.#{short}"
+                         else
+                           short
+                         end
+            return {print_name, merge_consumed_keys(entry, target_entry), target}
+          end
+        else
+          target = short == generic_name ? module_name : "ansible.builtin.#{short}"
+          if target_entry = table[target]?
+            return {"ansible.legacy.#{short}", merge_consumed_keys(entry, target_entry), target}
+          end
+          # A package: use: naming a backend with no captured spec
+          # (zypper redirects to community.general.zypper) must not
+          # validate against the empty generic package entry; defer to
+          # the plugin, which reproduces that backend's surface.
+          return {"ansible.legacy.#{short}", nil, module_name}
+        end
+      end
+      {"ansible.legacy.#{generic_name}", entry, module_name}
     end
 
     # A fact-delegate swap (service -> systemd) replaces the delegating
@@ -2691,7 +2709,37 @@ module Krikri
       s.matches?(/\A[0-9]+(\.[0-9]+)?\s*[KMGTPE](i)?B?\z/i)
     end
 
-    private def check_choices(options : Hash(String, JSON::Any), provided : Hash(String, String), non_string_natives : Hash(String, JSON::Any) = {} of String => JSON::Any, non_string_lists : Hash(String, JSON::Any) = {} of String => JSON::Any, order : Array(String)? = nil) : String? # ameba:disable Metrics/CyclomaticComplexity
+    # The native-container branches of #check_choices: resolves the member
+    # list a natively-typed value contributes (when the option is
+    # list-typed), or the scalar-repr failure a native container/list
+    # under a non-list (or JSON-list) option produces. Returns
+    # {failure, members}: exactly one is set, or neither on the plain
+    # scalar path.
+    private def native_choices_outcome(name : String, spec : JSON::Any, raw : String, allowed : Array(String), native : JSON::Any?, native_list : JSON::Any?, json : JSON::Any?, members : Array(JSON::Any) | Array(String) | Nil) : {String?, Array(JSON::Any) | Array(String) | Nil}
+      spec_type = spec["type"]?.try(&.as_s?)
+      if native_container = native
+        if (arr = native_container.as_a?) && spec_type == "list"
+          members = arr
+        elsif native_container.raw.is_a?(Hash) || native_container.raw.is_a?(Array)
+          val = python_repr(native_container.raw.is_a?(Hash) ? :dict : :list, native_container.to_json, strict_quoting: true)
+          return {"value of #{name} must be one of: #{allowed.join(", ")}, got: #{val}", members} unless allowed.includes?(val)
+        end
+      end
+      if native_list
+        if spec_type == "list"
+          members = native_list.as_a? || members
+        else
+          val = python_repr(:list, native_list.to_json, strict_quoting: true)
+          return {"value of #{name} must be one of: #{allowed.join(", ")}, got: #{val}", members} unless allowed.includes?(val)
+        end
+      elsif json.try(&.as_a?) && spec_type != "list"
+        val = python_repr(:list, raw, strict_quoting: true)
+        return {"value of #{name} must be one of: #{allowed.join(", ")}, got: #{val}", members} unless allowed.includes?(val)
+      end
+      {nil, members}
+    end
+
+    private def check_choices(options : Hash(String, JSON::Any), provided : Hash(String, String), non_string_natives : Hash(String, JSON::Any) = {} of String => JSON::Any, non_string_lists : Hash(String, JSON::Any) = {} of String => JSON::Any, order : Array(String)? = nil) : String?
       ordered_option_pairs(options, order).each do |name, spec|
         raw = provided[name]?
         next unless raw
@@ -2730,25 +2778,8 @@ module Krikri
         # reaches check_choices for the plain-string-list gap, so a marked
         # whole-value container (NON_STRING_PARAM_PREFIX, caught in
         # non_string_natives) arrives here as its JSON text - repr it.
-        if native_container = native
-          if (arr = native_container.as_a?) && spec["type"]?.try(&.as_s?) == "list"
-            members = arr
-          elsif native_container.raw.is_a?(Hash) || native_container.raw.is_a?(Array)
-            val = python_repr(native_container.raw.is_a?(Hash) ? :dict : :list, native_container.to_json, strict_quoting: true)
-            return "value of #{name} must be one of: #{allowed.join(", ")}, got: #{val}" unless allowed.includes?(val)
-          end
-        end
-        if native_list = non_string_lists[name]?
-          if spec["type"]?.try(&.as_s?) == "list"
-            members = native_list.as_a? || members
-          else
-            val = python_repr(:list, native_list.to_json, strict_quoting: true)
-            return "value of #{name} must be one of: #{allowed.join(", ")}, got: #{val}" unless allowed.includes?(val)
-          end
-        elsif json.try(&.as_a?) && spec["type"]?.try(&.as_s?) != "list"
-          val = python_repr(:list, raw, strict_quoting: true)
-          return "value of #{name} must be one of: #{allowed.join(", ")}, got: #{val}" unless allowed.includes?(val)
-        end
+        native_failure, members = native_choices_outcome(name, spec, raw, allowed, native, non_string_lists[name]?, json, members)
+        return native_failure if native_failure
         if members
           missing = members.map { |item| bigint_text(item.to_s) }.reject { |item| allowed.includes?(item) }
           unless missing.empty?

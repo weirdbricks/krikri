@@ -5520,7 +5520,7 @@ module Krikri
       # Valid exactly when strict_boolean_value can convert it (below):
       # Bool always; Int64/Float64 only 1/0 (strict_boolean_value maps
       # any other number to false via `raw == 1`, so reject those here
-      # by type); String only via the REAL_TRUE/REAL_FALSE sets.
+      # by type); String only via the TRUE_STRINGS/FALSE_STRINGS sets.
       case raw = native.raw
       when Bool
         nil
@@ -5557,8 +5557,8 @@ module Krikri
 
     private def strict_boolean_string(raw : String) : Bool?
       normalized = raw.downcase.strip
-      return true if ArgspecValidator::REAL_TRUE.includes?(normalized)
-      return false if ArgspecValidator::REAL_FALSE.includes?(normalized)
+      return true if PluginHelpers::BoolConversion::TRUE_STRINGS.includes?(normalized)
+      return false if PluginHelpers::BoolConversion::FALSE_STRINGS.includes?(normalized)
       nil
     end
 

@@ -157,7 +157,7 @@ module Krikri
       when Bool    then raw
       when Int64   then raw == 1
       when Float64 then raw == 1.0
-      else              ArgspecValidator::REAL_TRUE.includes?(native.as_s.strip.downcase)
+      else              PluginHelpers::BoolConversion::TRUE_STRINGS.includes?(native.as_s.strip.downcase)
       end
     end
 
@@ -199,8 +199,8 @@ module Krikri
         value_error(native)
       when String
         normalized = raw.downcase.strip
-        return nil if ArgspecValidator::REAL_TRUE.includes?(normalized)
-        return nil if ArgspecValidator::REAL_FALSE.includes?(normalized)
+        return nil if PluginHelpers::BoolConversion::TRUE_STRINGS.includes?(normalized)
+        return nil if PluginHelpers::BoolConversion::FALSE_STRINGS.includes?(normalized)
         value_error(native)
       else
         value_error(native)
