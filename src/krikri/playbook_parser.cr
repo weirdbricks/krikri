@@ -6946,16 +6946,8 @@ module Krikri
       task.poll_seconds = task.poll_raw.try(&.to_i?)
     end
 
-    # import_tasks:/include_tasks:/include_role:/include_vars:/meta: are
-    # Ansible *modules*, so a playbook may spell them either bare or
-    # fully qualified (`ansible.builtin.import_tasks:`). Collection-style
-    # FQCN is the modern convention and some widely-used roles - notably
-    # dev-sec's os_hardening - use it exclusively, so matching only the
-    # bare key silently skipped every one of their imports.
-    #
-    # block:/rescue:/always: are deliberately absent: those are playbook
-    # *keywords*, not modules, and Ansible does not accept an
-    # `ansible.builtin.` prefix on them either.
+    # Propagates a block's ignore_errors: through block:/rescue:/always:
+    # children recursively; a child's own explicit ignore_errors: wins.
     private def self.inherit_ignore_errors(block : Task) : Nil
       [block.block_tasks, block.rescue_tasks, block.always_tasks].each do |children|
         children.try &.each do |child|
@@ -7003,6 +6995,12 @@ module Krikri
       raise InvalidTaskAttributeError.new(message, origin_error_render(message, source_file, source_map, prefix))
     end
 
+    # import_tasks:/include_tasks:/include_role:/include_vars:/meta: are
+    # Ansible *modules*, so a playbook may spell them either bare or
+    # fully qualified (`ansible.builtin.import_tasks:`, `ansible.legacy.*`).
+    # block:/rescue:/always: are deliberately absent: those are playbook
+    # *keywords*, not modules, and Ansible does not accept an
+    # `ansible.builtin.` prefix on them either.
     private def self.directive(task_hash : Hash(YAML::Any, YAML::Any), name : String) : YAML::Any?
       task_hash[name]? || task_hash["ansible.builtin.#{name}"]? || task_hash["ansible.legacy.#{name}"]?
     end
@@ -10482,9 +10480,6 @@ module Krikri
       raise InvalidIncludeAttributeError.new("loop_with", kind, render, message)
     end
 
-    # Parse an include_tasks: task - unlike import_tasks (spliced into the
-    # task list at parse time), this is resolved at EXECUTION time: the
-    # file path may be templated, when:/tags:/loop: apply to the include
     # Parses an include directive's `apply:` mapping into the include
     # statement's include_apply_* fields. The mapping's own shape (a dict,
     # valid keys, include_tasks-only) has already been validated by
@@ -10582,6 +10577,10 @@ module Krikri
       end
     end
 
+    # Parse an include_tasks: task - unlike import_tasks (spliced into the
+    # task list at parse time), this is resolved at EXECUTION time: the
+    # file path may be templated, and when:/tags:/loop: apply to the include
+    # statement itself.
     private def self.parse_include_tasks(name : String, task_hash : Hash(YAML::Any, YAML::Any), file_rel : String, play : Play, file_dir : String, include_file_native : JSON::Any? = nil, ctx : ParseContext? = nil, merged_args : Hash(String, YAML::Any)? = nil) : Task
       ctx ||= ParseContext.new(play: play, file_dir: file_dir)
       source_file = ctx.source_file
@@ -12034,8 +12033,6 @@ module Krikri
       text.includes?("{{") || text.includes?("{%") || text.includes?("{#")
     end
 
-    # Parses Ansible's free-form inline `key=value key2="quoted
-    # value" key3='{{ a_template }}'` task-arg syntax into individual
     # Public entry point for the executor's runtime re-parse of a
     # templated action:/local_action: free-form string (see
     # Task#templated_action / TaskExecutor#resolve_templated_action):
