@@ -9,8 +9,8 @@
 # jmespath.py as a TypeError, which the plugin prints under "Error in
 # jmespath.search". Every task is a failure that ignore_errors keeps going
 # past, so the transcript shows each message. Sort and by-function errors
-# on vars data are not here: real fails some of those on tagged ints, and
-# krikri never fails a query on a tag (see the from-json case).
+# on vars data now live in 3511-json-query-tag-provenance (tagged values
+# switch numeric/sort/by-function failures and plain classes in that case).
 - hosts: localhost
   connection: local
   gather_facts: false

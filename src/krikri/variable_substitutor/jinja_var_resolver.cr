@@ -1,6 +1,7 @@
 require "json"
 require "krikri-jinja/krikri_jinja"
 require "./jinja_renderer"
+require "../ansible_value_tags"
 
 module Krikri
   module VariableSubstitutor
@@ -15,6 +16,24 @@ module Krikri
     # the `omit` sentinel; anything else is left to the engine's globals and
     # then its undefined value.
     class JinjaVarResolver < KrikriJinja::VariableResolver
+      # Magic variables ansible builds from plain Python values/facts rather
+      # than YAML scalars; the rest of the scope's names came from YAML/CLI.
+      MAGIC_PLAIN_VARS = %w[
+        inventory_hostname inventory_hostname_short group_names ansible_host
+        role_name ansible_role_name ansible_parent_role_names ansible_play_role_names
+        role_names ansible_role_names role_uuid ansible_playbook_python
+        ansible_collection_name ansible_dependent_role_names ansible_config_file
+        role_path ansible_search_path ansible_facts hostvars groups
+        ansible_play_hosts_all ansible_play_hosts ansible_play_batch play_hosts
+        ansible_version ansible_failed_hosts ansible_module_compression
+        ansible_check_mode ansible_diff_mode ansible_verbosity
+        ansible_inventory_sources ansible_run_tags ansible_skip_tags ansible_forks
+        environment vars omit playbook_dir inventory_file inventory_dir
+        ansible_connection ansible_ssh_host ansible_port ansible_ssh_port
+        ansible_user ansible_ssh_user ansible_private_key_file ansible_ssh_private_key_file
+        ansible_delegated_vars
+      ]
+
       @cache = {} of String => KrikriJinja::AnyValue
       # A container prepared under a subscript (`p[chosen]`) renders only the
       # reached members (issue #3007); these record WHICH paths that cached
@@ -151,10 +170,33 @@ module Krikri
         VarSubstitutor.note_prepared_value(@substitutor.host_name, name, raw, prepared)
         # The Python object real's templar would hand this read (a tuple from
         # dictsort, a Markup from safe) when the JSON store could not keep it.
-        if (boxed = boxed_cell.first?)
-          return boxed
+        value = if (boxed = boxed_cell.first?)
+                  boxed
+                else
+                  JinjaRenderer.engine_value_from_json(prepared)
+                end
+        AnsibleValueTags.mark(value, yaml_tagged_variable?(name, value))
+        value
+      end
+
+      # Whether a resolved variable's value reaches a filter as an
+      # ansible-tagged Python object. Static YAML/CLI/layer values are tagged
+      # recursively; register/fact/magic values are plain; set_fact scalar
+      # results are tagged when finalized, while a container built through
+      # from_json keeps plain leaves (issue #3511).
+      private def yaml_tagged_variable?(name : String, value : KrikriJinja::AnyValue) : Bool
+        host = @substitutor.host_name
+        if VarSubstitutor.set_fact_var_name?(host, name)
+          text = VarSubstitutor.set_fact_value_text(host, name)
+          if (value.raw.is_a?(Array) || value.raw.is_a?(Hash) || value.raw.is_a?(KrikriJinja::TupleValue)) &&
+             text && text.includes?("from_json")
+            return false
+          end
+          return true
         end
-        JinjaRenderer.engine_value_from_json(prepared)
+        return false if VarSubstitutor.resolved_var_name?(host, name)
+        return false if MAGIC_PLAIN_VARS.includes?(name)
+        true
       end
 
       # The subscript paths a container is first prepared through, or nil

@@ -1,0 +1,900 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [abs() of a vars int] *****************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'community.general.json_query' failed: JMESPathError in json_query filter plugin:
+In function abs(), invalid type for value: 12, expected one of: ['number'], received: "unknown"
+
+Task failed.
+Origin: <WORK>/playbook.yml:24:7
+
+22         - {name: a, age: 1}
+23   tasks:
+24     - name: abs() of a vars int
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:25:7
+
+23   tasks:
+24     - name: abs() of a vars int
+25       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The filter plugin 'community.general.json_query' failed: JMESPathError in json_query filter plugin:
+In function abs(), invalid type for value: 12, expected one of: ['number'], received: "unknown"
+Origin: <WORK>/playbook.yml:26:14
+
+24     - name: abs() of a vars int
+25       debug:
+26         msg: "{{ d | community.general.json_query('abs(n)') }}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'community.general.json_query' failed: JMESPathError in json_query filter plugin:\nIn function abs(), invalid type for value: 12, expected one of: ['number'], received: \"unknown\""}
+...ignoring
+
+TASK [ceil() of a vars float] **************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'community.general.json_query' failed: JMESPathError in json_query filter plugin:
+In function ceil(), invalid type for value: 1.5, expected one of: ['number'], received: "unknown"
+
+Task failed.
+Origin: <WORK>/playbook.yml:29:7
+
+27       ignore_errors: true
+28
+29     - name: ceil() of a vars float
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:30:7
+
+28
+29     - name: ceil() of a vars float
+30       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The filter plugin 'community.general.json_query' failed: JMESPathError in json_query filter plugin:
+In function ceil(), invalid type for value: 1.5, expected one of: ['number'], received: "unknown"
+Origin: <WORK>/playbook.yml:31:14
+
+29     - name: ceil() of a vars float
+30       debug:
+31         msg: "{{ d | community.general.json_query('ceil(f)') }}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'community.general.json_query' failed: JMESPathError in json_query filter plugin:\nIn function ceil(), invalid type for value: 1.5, expected one of: ['number'], received: \"unknown\""}
+...ignoring
+
+TASK [floor() of a vars int] ***************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'community.general.json_query' failed: JMESPathError in json_query filter plugin:
+In function floor(), invalid type for value: 12, expected one of: ['number'], received: "unknown"
+
+Task failed.
+Origin: <WORK>/playbook.yml:34:7
+
+32       ignore_errors: true
+33
+34     - name: floor() of a vars int
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:35:7
+
+33
+34     - name: floor() of a vars int
+35       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The filter plugin 'community.general.json_query' failed: JMESPathError in json_query filter plugin:
+In function floor(), invalid type for value: 12, expected one of: ['number'], received: "unknown"
+Origin: <WORK>/playbook.yml:36:14
+
+34     - name: floor() of a vars int
+35       debug:
+36         msg: "{{ d | community.general.json_query('floor(n)') }}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'community.general.json_query' failed: JMESPathError in json_query filter plugin:\nIn function floor(), invalid type for value: 12, expected one of: ['number'], received: \"unknown\""}
+...ignoring
+
+TASK [sum() of a vars int list] ************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'community.general.json_query' failed: JMESPathError in json_query filter plugin:
+In function sum(), invalid type for value: 1, expected one of: ['array-number'], received: "_AnsibleTaggedInt"
+
+Task failed.
+Origin: <WORK>/playbook.yml:39:7
+
+37       ignore_errors: true
+38
+39     - name: sum() of a vars int list
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:40:7
+
+38
+39     - name: sum() of a vars int list
+40       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The filter plugin 'community.general.json_query' failed: JMESPathError in json_query filter plugin:
+In function sum(), invalid type for value: 1, expected one of: ['array-number'], received: "_AnsibleTaggedInt"
+Origin: <WORK>/playbook.yml:41:14
+
+39     - name: sum() of a vars int list
+40       debug:
+41         msg: "{{ d | community.general.json_query('sum(l)') }}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'community.general.json_query' failed: JMESPathError in json_query filter plugin:\nIn function sum(), invalid type for value: 1, expected one of: ['array-number'], received: \"_AnsibleTaggedInt\""}
+...ignoring
+
+TASK [avg() of a vars int list] ************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'community.general.json_query' failed: JMESPathError in json_query filter plugin:
+In function avg(), invalid type for value: 1, expected one of: ['array-number'], received: "_AnsibleTaggedInt"
+
+Task failed.
+Origin: <WORK>/playbook.yml:44:7
+
+42       ignore_errors: true
+43
+44     - name: avg() of a vars int list
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:45:7
+
+43
+44     - name: avg() of a vars int list
+45       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The filter plugin 'community.general.json_query' failed: JMESPathError in json_query filter plugin:
+In function avg(), invalid type for value: 1, expected one of: ['array-number'], received: "_AnsibleTaggedInt"
+Origin: <WORK>/playbook.yml:46:14
+
+44     - name: avg() of a vars int list
+45       debug:
+46         msg: "{{ d | community.general.json_query('avg(l)') }}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'community.general.json_query' failed: JMESPathError in json_query filter plugin:\nIn function avg(), invalid type for value: 1, expected one of: ['array-number'], received: \"_AnsibleTaggedInt\""}
+...ignoring
+
+TASK [max() of a vars int list] ************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'community.general.json_query' failed: JMESPathError in json_query filter plugin:
+In function max(), invalid type for value: 1, expected one of: ['array-number', 'array-string'], received: "_AnsibleTaggedInt"
+
+Task failed.
+Origin: <WORK>/playbook.yml:49:7
+
+47       ignore_errors: true
+48
+49     - name: max() of a vars int list
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:50:7
+
+48
+49     - name: max() of a vars int list
+50       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The filter plugin 'community.general.json_query' failed: JMESPathError in json_query filter plugin:
+In function max(), invalid type for value: 1, expected one of: ['array-number', 'array-string'], received: "_AnsibleTaggedInt"
+Origin: <WORK>/playbook.yml:51:14
+
+49     - name: max() of a vars int list
+50       debug:
+51         msg: "{{ d | community.general.json_query('max(l)') }}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'community.general.json_query' failed: JMESPathError in json_query filter plugin:\nIn function max(), invalid type for value: 1, expected one of: ['array-number', 'array-string'], received: \"_AnsibleTaggedInt\""}
+...ignoring
+
+TASK [min() of a vars int list] ************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'community.general.json_query' failed: JMESPathError in json_query filter plugin:
+In function min(), invalid type for value: 1, expected one of: ['array-number', 'array-string'], received: "_AnsibleTaggedInt"
+
+Task failed.
+Origin: <WORK>/playbook.yml:54:7
+
+52       ignore_errors: true
+53
+54     - name: min() of a vars int list
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:55:7
+
+53
+54     - name: min() of a vars int list
+55       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The filter plugin 'community.general.json_query' failed: JMESPathError in json_query filter plugin:
+In function min(), invalid type for value: 1, expected one of: ['array-number', 'array-string'], received: "_AnsibleTaggedInt"
+Origin: <WORK>/playbook.yml:56:14
+
+54     - name: min() of a vars int list
+55       debug:
+56         msg: "{{ d | community.general.json_query('min(l)') }}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'community.general.json_query' failed: JMESPathError in json_query filter plugin:\nIn function min(), invalid type for value: 1, expected one of: ['array-number', 'array-string'], received: \"_AnsibleTaggedInt\""}
+...ignoring
+
+TASK [sort() of a vars int list] ***********************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'community.general.json_query' failed: JMESPathError in json_query filter plugin:
+In function sort(), invalid type for value: 1, expected one of: ['array-string', 'array-number'], received: "_AnsibleTaggedInt"
+
+Task failed.
+Origin: <WORK>/playbook.yml:59:7
+
+57       ignore_errors: true
+58
+59     - name: sort() of a vars int list
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:60:7
+
+58
+59     - name: sort() of a vars int list
+60       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The filter plugin 'community.general.json_query' failed: JMESPathError in json_query filter plugin:
+In function sort(), invalid type for value: 1, expected one of: ['array-string', 'array-number'], received: "_AnsibleTaggedInt"
+Origin: <WORK>/playbook.yml:61:14
+
+59     - name: sort() of a vars int list
+60       debug:
+61         msg: "{{ d | community.general.json_query('sort(l)') }}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'community.general.json_query' failed: JMESPathError in json_query filter plugin:\nIn function sort(), invalid type for value: 1, expected one of: ['array-string', 'array-number'], received: \"_AnsibleTaggedInt\""}
+...ignoring
+
+TASK [sort() of a vars mixed list] *********************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'community.general.json_query' failed: JMESPathError in json_query filter plugin:
+In function sort(), invalid type for value: 1, expected one of: ['array-string', 'array-number'], received: "_AnsibleTaggedInt"
+
+Task failed.
+Origin: <WORK>/playbook.yml:64:7
+
+62       ignore_errors: true
+63
+64     - name: sort() of a vars mixed list
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:65:7
+
+63
+64     - name: sort() of a vars mixed list
+65       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The filter plugin 'community.general.json_query' failed: JMESPathError in json_query filter plugin:
+In function sort(), invalid type for value: 1, expected one of: ['array-string', 'array-number'], received: "_AnsibleTaggedInt"
+Origin: <WORK>/playbook.yml:66:14
+
+64     - name: sort() of a vars mixed list
+65       debug:
+66         msg: "{{ d | community.general.json_query('sort(mixed)') }}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'community.general.json_query' failed: JMESPathError in json_query filter plugin:\nIn function sort(), invalid type for value: 1, expected one of: ['array-string', 'array-number'], received: \"_AnsibleTaggedInt\""}
+...ignoring
+
+TASK [sort_by() of a vars number key] ******************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'community.general.json_query' failed: JMESPathError in json_query filter plugin:
+In function sort_by(), invalid type for value: {'name': 'b', 'age': 2}, expected one of: ['string', 'number'], received: "unknown"
+
+Task failed.
+Origin: <WORK>/playbook.yml:69:7
+
+67       ignore_errors: true
+68
+69     - name: sort_by() of a vars number key
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:70:7
+
+68
+69     - name: sort_by() of a vars number key
+70       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The filter plugin 'community.general.json_query' failed: JMESPathError in json_query filter plugin:
+In function sort_by(), invalid type for value: {'name': 'b', 'age': 2}, expected one of: ['string', 'number'], received: "unknown"
+Origin: <WORK>/playbook.yml:71:14
+
+69     - name: sort_by() of a vars number key
+70       debug:
+71         msg: "{{ d | community.general.json_query('sort_by(people, &age)') }}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'community.general.json_query' failed: JMESPathError in json_query filter plugin:\nIn function sort_by(), invalid type for value: {'name': 'b', 'age': 2}, expected one of: ['string', 'number'], received: \"unknown\""}
+...ignoring
+
+TASK [sort_by() of a vars string key] ******************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'community.general.json_query' failed: JMESPathError in json_query filter plugin:
+In function sort_by(), invalid type for value: {'name': 'b', 'age': 2}, expected one of: ['string', 'number'], received: "unknown"
+
+Task failed.
+Origin: <WORK>/playbook.yml:74:7
+
+72       ignore_errors: true
+73
+74     - name: sort_by() of a vars string key
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:75:7
+
+73
+74     - name: sort_by() of a vars string key
+75       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The filter plugin 'community.general.json_query' failed: JMESPathError in json_query filter plugin:
+In function sort_by(), invalid type for value: {'name': 'b', 'age': 2}, expected one of: ['string', 'number'], received: "unknown"
+Origin: <WORK>/playbook.yml:76:14
+
+74     - name: sort_by() of a vars string key
+75       debug:
+76         msg: "{{ d | community.general.json_query('sort_by(people, &name)') }}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'community.general.json_query' failed: JMESPathError in json_query filter plugin:\nIn function sort_by(), invalid type for value: {'name': 'b', 'age': 2}, expected one of: ['string', 'number'], received: \"unknown\""}
+...ignoring
+
+TASK [max_by() of a vars number key] *******************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'community.general.json_query' failed: JMESPathError in json_query filter plugin:
+In function max_by(), invalid type for value: 2, expected one of: ['number', 'string'], received: "unknown"
+
+Task failed.
+Origin: <WORK>/playbook.yml:79:7
+
+77       ignore_errors: true
+78
+79     - name: max_by() of a vars number key
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:80:7
+
+78
+79     - name: max_by() of a vars number key
+80       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The filter plugin 'community.general.json_query' failed: JMESPathError in json_query filter plugin:
+In function max_by(), invalid type for value: 2, expected one of: ['number', 'string'], received: "unknown"
+Origin: <WORK>/playbook.yml:81:14
+
+79     - name: max_by() of a vars number key
+80       debug:
+81         msg: "{{ d | community.general.json_query('max_by(people, &age)') }}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'community.general.json_query' failed: JMESPathError in json_query filter plugin:\nIn function max_by(), invalid type for value: 2, expected one of: ['number', 'string'], received: \"unknown\""}
+...ignoring
+
+TASK [max_by() of a vars object key] *******************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'community.general.json_query' failed: JMESPathError in json_query filter plugin:
+In function max_by(), invalid type for value: {'name': 'b', 'age': 2}, expected one of: ['number', 'string'], received: "unknown"
+
+Task failed.
+Origin: <WORK>/playbook.yml:84:7
+
+82       ignore_errors: true
+83
+84     - name: max_by() of a vars object key
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:85:7
+
+83
+84     - name: max_by() of a vars object key
+85       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The filter plugin 'community.general.json_query' failed: JMESPathError in json_query filter plugin:
+In function max_by(), invalid type for value: {'name': 'b', 'age': 2}, expected one of: ['number', 'string'], received: "unknown"
+Origin: <WORK>/playbook.yml:86:14
+
+84     - name: max_by() of a vars object key
+85       debug:
+86         msg: "{{ d | community.general.json_query('max_by(people, &@)') }}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'community.general.json_query' failed: JMESPathError in json_query filter plugin:\nIn function max_by(), invalid type for value: {'name': 'b', 'age': 2}, expected one of: ['number', 'string'], received: \"unknown\""}
+...ignoring
+
+TASK [min_by() of a vars string key] *******************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'community.general.json_query' failed: JMESPathError in json_query filter plugin:
+In function min_by(), invalid type for value: b, expected one of: ['number', 'string'], received: "unknown"
+
+Task failed.
+Origin: <WORK>/playbook.yml:89:7
+
+87       ignore_errors: true
+88
+89     - name: min_by() of a vars string key
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:90:7
+
+88
+89     - name: min_by() of a vars string key
+90       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The filter plugin 'community.general.json_query' failed: JMESPathError in json_query filter plugin:
+In function min_by(), invalid type for value: b, expected one of: ['number', 'string'], received: "unknown"
+Origin: <WORK>/playbook.yml:91:14
+
+89     - name: min_by() of a vars string key
+90       debug:
+91         msg: "{{ d | community.general.json_query('min_by(people, &name)') }}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'community.general.json_query' failed: JMESPathError in json_query filter plugin:\nIn function min_by(), invalid type for value: b, expected one of: ['number', 'string'], received: \"unknown\""}
+...ignoring
+
+TASK [sort() accepts a tagged string list] *************************************
+ok: [localhost] => {
+    "msg": [
+        "a",
+        "b"
+    ]
+}
+
+TASK [max() accepts a tagged string list] **************************************
+ok: [localhost] => {
+    "msg": "b"
+}
+
+TASK [join() accepts tagged strings] *******************************************
+ok: [localhost] => {
+    "msg": "b,a"
+}
+
+TASK [sort() of a from_json int list] ******************************************
+ok: [localhost] => {
+    "msg": [
+        1,
+        2
+    ]
+}
+
+TASK [max() of a from_json int list] *******************************************
+ok: [localhost] => {
+    "msg": 2
+}
+
+TASK [abs() of a from_json int] ************************************************
+ok: [localhost] => {
+    "msg": 12
+}
+
+TASK [sum() of a from_json int list] *******************************************
+ok: [localhost] => {
+    "msg": 3
+}
+
+TASK [sort_by() of from_json people] *******************************************
+ok: [localhost] => {
+    "msg": [
+        {
+            "age": 1,
+            "name": "a"
+        },
+        {
+            "age": 2,
+            "name": "b"
+        }
+    ]
+}
+
+TASK [sort() of a from_json mixed list] ****************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'community.general.json_query' failed: JMESPathError in json_query filter plugin:
+In function sort(), invalid type for value: 1, expected one of: ['array-string', 'array-number'], received: "int"
+
+Task failed.
+Origin: <WORK>/playbook.yml:126:7
+
+124         msg: "{{ (d | to_json | from_json) | community.general.json_query('sort_by(people, &age)') }}"
+125
+126     - name: sort() of a from_json mixed list
+          ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:127:7
+
+125
+126     - name: sort() of a from_json mixed list
+127       debug:
+          ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The filter plugin 'community.general.json_query' failed: JMESPathError in json_query filter plugin:
+In function sort(), invalid type for value: 1, expected one of: ['array-string', 'array-number'], received: "int"
+Origin: <WORK>/playbook.yml:128:14
+
+126     - name: sort() of a from_json mixed list
+127       debug:
+128         msg: "{{ (d | to_json | from_json).mixed | community.general.json_query('sort(@)') }}"
+                 ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'community.general.json_query' failed: JMESPathError in json_query filter plugin:\nIn function sort(), invalid type for value: 1, expected one of: ['array-string', 'array-number'], received: \"int\""}
+...ignoring
+
+TASK [length() of a from_json int] *********************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'community.general.json_query' failed: JMESPathError in json_query filter plugin:
+In function length(), invalid type for value: 12, expected one of: ['string', 'array', 'object'], received: "number"
+
+Task failed.
+Origin: <WORK>/playbook.yml:131:7
+
+129       ignore_errors: true
+130
+131     - name: length() of a from_json int
+          ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:132:7
+
+130
+131     - name: length() of a from_json int
+132       debug:
+          ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The filter plugin 'community.general.json_query' failed: JMESPathError in json_query filter plugin:
+In function length(), invalid type for value: 12, expected one of: ['string', 'array', 'object'], received: "number"
+Origin: <WORK>/playbook.yml:133:14
+
+131     - name: length() of a from_json int
+132       debug:
+133         msg: "{{ (d | to_json | from_json).n | community.general.json_query('length(@)') }}"
+                 ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'community.general.json_query' failed: JMESPathError in json_query filter plugin:\nIn function length(), invalid type for value: 12, expected one of: ['string', 'array', 'object'], received: \"number\""}
+...ignoring
+
+TASK [values() of a from_json string] ******************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'community.general.json_query' failed: JMESPathError in json_query filter plugin:
+In function values(), invalid type for value: hello, expected one of: ['object'], received: "string"
+
+Task failed.
+Origin: <WORK>/playbook.yml:136:7
+
+134       ignore_errors: true
+135
+136     - name: values() of a from_json string
+          ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:137:7
+
+135
+136     - name: values() of a from_json string
+137       debug:
+          ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The filter plugin 'community.general.json_query' failed: JMESPathError in json_query filter plugin:
+In function values(), invalid type for value: hello, expected one of: ['object'], received: "string"
+Origin: <WORK>/playbook.yml:138:14
+
+136     - name: values() of a from_json string
+137       debug:
+138         msg: "{{ (d | to_json | from_json).s | community.general.json_query('values(@)') }}"
+                 ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'community.general.json_query' failed: JMESPathError in json_query filter plugin:\nIn function values(), invalid type for value: hello, expected one of: ['object'], received: \"string\""}
+...ignoring
+
+TASK [length() of a literal scalar] ********************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'community.general.json_query' failed: JMESPathError in json_query filter plugin:
+In function length(), invalid type for value: 12, expected one of: ['string', 'array', 'object'], received: "number"
+
+Task failed.
+Origin: <WORK>/playbook.yml:141:7
+
+139       ignore_errors: true
+140
+141     - name: length() of a literal scalar
+          ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:142:7
+
+140
+141     - name: length() of a literal scalar
+142       debug:
+          ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The filter plugin 'community.general.json_query' failed: JMESPathError in json_query filter plugin:
+In function length(), invalid type for value: 12, expected one of: ['string', 'array', 'object'], received: "number"
+Origin: <WORK>/playbook.yml:143:14
+
+141     - name: length() of a literal scalar
+142       debug:
+143         msg: "{{ 12 | community.general.json_query('length(@)') }}"
+                 ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'community.general.json_query' failed: JMESPathError in json_query filter plugin:\nIn function length(), invalid type for value: 12, expected one of: ['string', 'array', 'object'], received: \"number\""}
+...ignoring
+
+TASK [values() of a literal string] ********************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'community.general.json_query' failed: JMESPathError in json_query filter plugin:
+In function values(), invalid type for value: hello, expected one of: ['object'], received: "string"
+
+Task failed.
+Origin: <WORK>/playbook.yml:146:7
+
+144       ignore_errors: true
+145
+146     - name: values() of a literal string
+          ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:147:7
+
+145
+146     - name: values() of a literal string
+147       debug:
+          ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The filter plugin 'community.general.json_query' failed: JMESPathError in json_query filter plugin:
+In function values(), invalid type for value: hello, expected one of: ['object'], received: "string"
+Origin: <WORK>/playbook.yml:148:14
+
+146     - name: values() of a literal string
+147       debug:
+148         msg: "{{ 'hello' | community.general.json_query('values(@)') }}"
+                 ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'community.general.json_query' failed: JMESPathError in json_query filter plugin:\nIn function values(), invalid type for value: hello, expected one of: ['object'], received: \"string\""}
+...ignoring
+
+TASK [set_fact tagged and untagged values] *************************************
+ok: [localhost]
+
+TASK [length() of a set_fact literal scalar] ***********************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'community.general.json_query' failed: JMESPathError in json_query filter plugin:
+In function length(), invalid type for value: 12, expected one of: ['string', 'array', 'object'], received: "unknown"
+
+Task failed.
+Origin: <WORK>/playbook.yml:157:7
+
+155         sf_fj: "{{ d | to_json | from_json }}"
+156
+157     - name: length() of a set_fact literal scalar
+          ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:158:7
+
+156
+157     - name: length() of a set_fact literal scalar
+158       debug:
+          ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The filter plugin 'community.general.json_query' failed: JMESPathError in json_query filter plugin:
+In function length(), invalid type for value: 12, expected one of: ['string', 'array', 'object'], received: "unknown"
+Origin: <WORK>/playbook.yml:159:14
+
+157     - name: length() of a set_fact literal scalar
+158       debug:
+159         msg: "{{ sf_n | community.general.json_query('length(@)') }}"
+                 ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'community.general.json_query' failed: JMESPathError in json_query filter plugin:\nIn function length(), invalid type for value: 12, expected one of: ['string', 'array', 'object'], received: \"unknown\""}
+...ignoring
+
+TASK [sort() of a set_fact copy list] ******************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'community.general.json_query' failed: JMESPathError in json_query filter plugin:
+In function sort(), invalid type for value: 1, expected one of: ['array-string', 'array-number'], received: "_AnsibleTaggedInt"
+
+Task failed.
+Origin: <WORK>/playbook.yml:162:7
+
+160       ignore_errors: true
+161
+162     - name: sort() of a set_fact copy list
+          ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:163:7
+
+161
+162     - name: sort() of a set_fact copy list
+163       debug:
+          ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The filter plugin 'community.general.json_query' failed: JMESPathError in json_query filter plugin:
+In function sort(), invalid type for value: 1, expected one of: ['array-string', 'array-number'], received: "_AnsibleTaggedInt"
+Origin: <WORK>/playbook.yml:164:14
+
+162     - name: sort() of a set_fact copy list
+163       debug:
+164         msg: "{{ sf_l | community.general.json_query('sort(@)') }}"
+                 ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'community.general.json_query' failed: JMESPathError in json_query filter plugin:\nIn function sort(), invalid type for value: 1, expected one of: ['array-string', 'array-number'], received: \"_AnsibleTaggedInt\""}
+...ignoring
+
+TASK [sort() of a set_fact from_json list] *************************************
+ok: [localhost] => {
+    "msg": [
+        1,
+        2
+    ]
+}
+
+TASK [sort_by() of a to_string() tagged string key] ****************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'community.general.json_query' failed: JMESPathError in json_query filter plugin:
+In function sort_by(), invalid type for value: {'name': 'b', 'age': 2}, expected one of: ['string', 'number'], received: "unknown"
+
+Task failed.
+Origin: <WORK>/playbook.yml:171:7
+
+169         msg: "{{ sf_fj.l | community.general.json_query('sort(@)') }}"
+170
+171     - name: sort_by() of a to_string() tagged string key
+          ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:172:7
+
+170
+171     - name: sort_by() of a to_string() tagged string key
+172       debug:
+          ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The filter plugin 'community.general.json_query' failed: JMESPathError in json_query filter plugin:
+In function sort_by(), invalid type for value: {'name': 'b', 'age': 2}, expected one of: ['string', 'number'], received: "unknown"
+Origin: <WORK>/playbook.yml:173:14
+
+171     - name: sort_by() of a to_string() tagged string key
+172       debug:
+173         msg: "{{ d.people | community.general.json_query('sort_by(@, &to_string(name))') }}"
+                 ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'community.general.json_query' failed: JMESPathError in json_query filter plugin:\nIn function sort_by(), invalid type for value: {'name': 'b', 'age': 2}, expected one of: ['string', 'number'], received: \"unknown\""}
+...ignoring
+
+TASK [sort_by() of keys() from a vars dict] ************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'community.general.json_query' failed: JMESPathError in json_query filter plugin:
+In function sort_by(), invalid type for value: name, expected one of: ['string', 'number'], received: "unknown"
+
+Task failed.
+Origin: <WORK>/playbook.yml:176:7
+
+174       ignore_errors: true
+175
+176     - name: sort_by() of keys() from a vars dict
+          ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:177:7
+
+175
+176     - name: sort_by() of keys() from a vars dict
+177       debug:
+          ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The filter plugin 'community.general.json_query' failed: JMESPathError in json_query filter plugin:
+In function sort_by(), invalid type for value: name, expected one of: ['string', 'number'], received: "unknown"
+Origin: <WORK>/playbook.yml:178:14
+
+176     - name: sort_by() of keys() from a vars dict
+177       debug:
+178         msg: "{{ d.people[0] | community.general.json_query('sort_by(keys(@), &@)') }}"
+                 ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'community.general.json_query' failed: JMESPathError in json_query filter plugin:\nIn function sort_by(), invalid type for value: name, expected one of: ['string', 'number'], received: \"unknown\""}
+...ignoring
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=33   changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=23  
+

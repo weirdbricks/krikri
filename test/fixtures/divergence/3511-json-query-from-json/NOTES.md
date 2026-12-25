@@ -16,5 +16,4 @@ broke valid playbooks; this case keeps them passing.
 
 `expected.out` was captured from real ansible-core 2.21.6 with
 `bin/krikri-capture-case`. The vars-data sort and by-function errors that
-real ansible raises are not in this case, because krikri does not fail on a
-tag (see `3511-json-query-errors` for the wording it does match).
+real ansible raises are covered by `3511-json-query-tag-provenance`.

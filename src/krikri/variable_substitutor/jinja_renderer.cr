@@ -12,6 +12,7 @@ require "./jinja_var_resolver"
 require "./tuple_plus_rewrite"
 require "../krikri_jinja_filters"
 require "../unknown_filter"
+require "../ansible_value_tags"
 
 module Krikri
   # A container member whose own template bottoms out at an unset name
@@ -415,13 +416,19 @@ module Krikri
         when Krikri::DeferredUndefined
           KrikriJinja::AnyValue.new(raw.raw_template)
         when Array
-          KrikriJinja::AnyValue.new(raw.map { |item| restore_deferred_members(item) })
+          restored = KrikriJinja::AnyValue.new(raw.map { |item| restore_deferred_members(item) })
+          AnsibleValueTags.copy_tag(value, restored)
+          restored
         when KrikriJinja::TupleValue
-          KrikriJinja::AnyValue.new(KrikriJinja::TupleValue.new(raw.items.map { |item| restore_deferred_members(item) }))
+          restored = KrikriJinja::AnyValue.new(KrikriJinja::TupleValue.new(raw.items.map { |item| restore_deferred_members(item) }))
+          AnsibleValueTags.copy_tag(value, restored)
+          restored
         when Hash
           hash = {} of String => KrikriJinja::AnyValue
           raw.each { |key, item| hash[key] = restore_deferred_members(item) }
-          KrikriJinja::AnyValue.new(hash)
+          restored = KrikriJinja::AnyValue.new(hash)
+          AnsibleValueTags.copy_tag(value, restored)
+          restored
         else
           value
         end
