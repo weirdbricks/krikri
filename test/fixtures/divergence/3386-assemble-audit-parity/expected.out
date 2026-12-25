@@ -1,0 +1,99 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [create fragment directory] ***********************************************
+changed: [localhost]
+
+TASK [first fragment] **********************************************************
+changed: [localhost]
+
+TASK [second fragment] *********************************************************
+changed: [localhost]
+
+TASK [delegated falsy non-string delimiter is ignored] *************************
+changed: [localhost]
+
+TASK [show falsy delimiter content] ********************************************
+ok: [localhost] => {
+    "msg": "one\ntwo"
+}
+
+TASK [module path expands $VAR in src and dest] ********************************
+changed: [localhost]
+
+TASK [show module env path content] ********************************************
+ok: [localhost] => {
+    "msg": "one\ntwo"
+}
+
+TASK [module path expands ~ in src and dest] ***********************************
+changed: [localhost]
+
+TASK [show module tilde content] ***********************************************
+ok: [localhost] => {
+    "msg": "tilde"
+}
+
+TASK [delegated local path resolves ~ src and expands $VAR dest] ***************
+changed: [localhost]
+
+TASK [show delegated tilde src content] ****************************************
+ok: [localhost] => {
+    "msg": "tilde"
+}
+
+TASK [validate percent-format error uses Python's wording] *********************
+[ERROR]: Task failed: Module failed: %c requires int or char
+Origin: <WORK>/playbook.yml:70:7
+
+68         msg: "{{ lookup('file', playbook_dir ~ '/krikri-assemble-delegated-out.txt') }}"
+69
+70     - name: validate percent-format error uses Python's wording
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Module failed: %c requires int or char"}
+...ignoring
+
+TASK [scaffold symlink target] *************************************************
+changed: [localhost]
+
+TASK [scaffold symlink dest] ***************************************************
+changed: [localhost]
+
+TASK [assemble replaces an existing symlink dest] ******************************
+changed: [localhost]
+
+TASK [inspect replaced symlink dest] *******************************************
+ok: [localhost]
+
+TASK [show symlink replacement result] *****************************************
+ok: [localhost] => {
+    "msg": "islnk=False content=one\ntwo"
+}
+
+TASK [create procfs fragment directory] ****************************************
+changed: [localhost]
+
+TASK [create procfs fragment] **************************************************
+changed: [localhost]
+
+TASK [refused chmod crashes like basic.py] *************************************
+[ERROR]: Task failed: Module failed: [Errno 1] Operation not permitted: b'/proc/sys/kernel/ostype'
+Origin: <WORK>/playbook.yml:112:7
+
+110         dest: "{{ playbook_dir }}/linux-frags/00-ostype"
+111
+112     - name: refused chmod crashes like basic.py
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Module failed: [Errno 1] Operation not permitted: b'/proc/sys/kernel/ostype'"}
+...ignoring
+
+TASK [show chmod failure] ******************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"Task failed: Module failed: [Errno 1] Operation not permitted: b'/proc/sys/kernel/ostype'\"}"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=21   changed=12   unreachable=0    failed=0    skipped=0    rescued=0    ignored=2   
+

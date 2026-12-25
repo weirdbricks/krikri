@@ -4381,6 +4381,7 @@ module Krikri
       # runs on the target for an ssh connection, where ~ is a different
       # home). See assemble.cr's own comment (issue #1536).
       resolved = params.dup
+      resolved["src"] = src
       resolved["__assemble_staged_path"] = Krikri::LocalTmp.staged_file
       return resolved if PluginManager.local_connection?(host, vars_context, context_first: context_first)
 

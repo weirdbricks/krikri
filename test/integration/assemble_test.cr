@@ -596,4 +596,134 @@ describe "assemble plugin" do
     result["msg"].as_s.must_equal("mode must be in octal or symbolic form")
     result["details"].as_s.must_equal("bad symbolic permission for mode: bogusmode")
   end
+
+  it "replaces an existing symlink dest atomically instead of writing through it" do
+    src = as_path("assemble_src_symlink")
+    target = as_path("assemble_symlink_target.conf")
+    dest = as_path("assemble_symlink_dest.conf")
+    FileUtils.rm_rf(src)
+    File.delete(dest) if File.symlink?(dest) || File.exists?(dest)
+    Dir.mkdir_p(src)
+    File.write(File.join(src, "a"), "new\n")
+    File.write(target, "old\n")
+    File.symlink(target, dest)
+
+    result = PluginSpecHelper.run("assemble", {"src" => src, "dest" => dest})
+
+    result["changed"].as_bool.must_equal(true)
+    File.symlink?(dest).must_equal(false)
+    File.read(dest).must_equal("new\n")
+    File.read(target).must_equal("old\n")
+  end
+
+  it "expands $VARS in module-path src and dest" do
+    dir = as_path("assemble_env_paths")
+    src = File.join(dir, "src")
+    dest = File.join(dir, "out.txt")
+    FileUtils.rm_rf(dir)
+    Dir.mkdir_p(src)
+    File.write(File.join(src, "a"), "env\n")
+
+    result = PluginSpecHelper.run("assemble",
+      {"src" => "$KRIKRI_ASSEMBLE_SPEC_DIR/src", "dest" => "$KRIKRI_ASSEMBLE_SPEC_DIR/out.txt"},
+      env: {"KRIKRI_ASSEMBLE_SPEC_DIR" => dir})
+
+    result["failed"]?.must_be_nil
+    result["src"].as_s.must_equal(src)
+    result["dest"].as_s.must_equal(dest)
+    File.read(dest).must_equal("env\n")
+  end
+
+  it "expands ~ in module-path src and dest" do
+    home = as_path("assemble_home")
+    src = File.join(home, "frags")
+    dest = File.join(home, "out.txt")
+    FileUtils.rm_rf(home)
+    Dir.mkdir_p(src)
+    File.write(File.join(src, "a"), "tilde\n")
+
+    result = PluginSpecHelper.run("assemble",
+      {"src" => "~/frags", "dest" => "~/out.txt"}, env: {"HOME" => home})
+
+    result["failed"]?.must_be_nil
+    File.read(dest).must_equal("tilde\n")
+  end
+
+  it "ignores a falsy non-string delimiter on the delegated branch" do
+    src = as_path("assemble_src_falsy_delim")
+    dest = as_path("assemble_falsy_delim.conf")
+    FileUtils.rm_rf(src)
+    Dir.mkdir_p(src)
+    File.write(File.join(src, "a"), "one\n")
+    File.write(File.join(src, "b"), "two\n")
+
+    result = PluginSpecHelper.run("assemble",
+      {"src" => src, "dest" => dest, "remote_src" => "false",
+       "delimiter" => Krikri::NON_STRING_PARAM_PREFIX + "false"})
+
+    result["failed"]?.must_be_nil
+    File.read(dest).must_equal("one\ntwo\n")
+  end
+
+  it "fails a truthy non-string delegated delimiter once a second fragment is reached" do
+    src = as_path("assemble_src_truthy_delim")
+    dest = as_path("assemble_truthy_delim.conf")
+    FileUtils.rm_rf(src)
+    Dir.mkdir_p(src)
+    File.write(File.join(src, "a"), "one\n")
+    File.write(File.join(src, "b"), "two\n")
+
+    result = PluginSpecHelper.run("assemble",
+      {"src" => src, "dest" => dest, "remote_src" => "false",
+       "delimiter" => Krikri::NON_STRING_PARAM_PREFIX + "50"})
+
+    result["failed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_equal("Task failed: a bytes-like object is required, not '_AnsibleTaggedInt'")
+    File.exists?(dest).must_equal(false)
+  end
+
+  it "reports Python's %-format wording for a bad validate:" do
+    src = as_path("assemble_src_validate_pct")
+    dest = as_path("assemble_validate_pct.conf")
+    FileUtils.rm_rf(src)
+    Dir.mkdir_p(src)
+    File.write(File.join(src, "a"), "x\n")
+
+    result = PluginSpecHelper.run("assemble",
+      {"src" => src, "dest" => dest, "validate" => "true %c %s"})
+
+    result["failed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_equal("Task failed: Module failed: %c requires int or char")
+  end
+
+  it "removes a staged src tree even when the task fails" do
+    src = as_path("assemble_staged_cleanup")
+    dest = as_path("assemble_staged_cleanup_dest")
+    FileUtils.rm_rf(src)
+    FileUtils.rm_rf(dest)
+    Dir.mkdir_p(src)
+    Dir.mkdir_p(dest)
+    File.write(File.join(src, "a"), "x\n")
+
+    result = PluginSpecHelper.run("assemble",
+      {"src" => src, "dest" => dest, "__cleanup_after_assemble" => "true"})
+
+    result["failed"].as_bool.must_equal(true)
+    Dir.exists?(src).must_equal(false)
+  end
+
+  it "crashes the module on a refused chmod like basic.py" do
+    skip "chmod on procfs always succeeds when running as root" if PluginSpecHelper.running_as_root?
+    skip "procfs fixture unavailable" unless File.exists?("/proc/sys/kernel/ostype")
+    src = as_path("assemble_src_chmod_probe")
+    FileUtils.rm_rf(src)
+    Dir.mkdir_p(src)
+    File.write(File.join(src, "a"), "Linux\n")
+
+    result = PluginSpecHelper.run("assemble",
+      {"src" => src, "dest" => "/proc/sys/kernel/ostype", "mode" => "0600"})
+
+    result["failed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_equal("Task failed: Module failed: [Errno 1] Operation not permitted: b'/proc/sys/kernel/ostype'")
+  end
 end

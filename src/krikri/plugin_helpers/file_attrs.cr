@@ -259,23 +259,30 @@ module Krikri
         nil
       end
 
+      # basic.py's user_and_group and set_mode_if_different stat with
+      # os.lstat (the path itself, not a symlink target).
       def before_uid(path : String) : Int32?
-        raw_stat(path).try { |stat| stat.st_uid.to_i }
+        raw_lstat(path).try { |stat| stat.st_uid.to_i }
       end
 
       def before_gid(path : String) : Int32?
-        raw_stat(path).try { |stat| stat.st_gid.to_i }
+        raw_lstat(path).try { |stat| stat.st_gid.to_i }
       end
 
       def before_mode(path : String) : Int32?
-        raw_stat(path).try { |stat| (stat.st_mode & 0o7777).to_i }
+        raw_lstat(path).try { |stat| (stat.st_mode & 0o7777).to_i }
       end
 
+      def raw_lstat(path : String) : LibC::Stat?
+        s = uninitialized LibC::Stat
+        LibC.lstat(path, pointerof(s)) == 0 ? s : nil
+      end
+
+      # Follows symlinks; used by callers that need os.stat semantics
+      # (deploy_helper's release ctimes, assemble's atomic replace).
       def raw_stat(path : String) : LibC::Stat?
         s = uninitialized LibC::Stat
         LibC.stat(path, pointerof(s)) == 0 ? s : nil
-      rescue
-        nil
       end
 
       # Each returns nil on success and the failure Ansible reports
