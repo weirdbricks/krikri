@@ -1,0 +1,122 @@
+# Issue #3386 - code-quality audit of plugins/assemble.cr turned up these
+# parity bugs: a delegated falsy non-string delimiter was inserted as its
+# Python str, module-path src/dest did not expand ~/$VAR, delegated local
+# src was not resolved before the plugin ran, validate: %-format errors used
+# a private drifted formatter, an existing symlink dest was written through
+# instead of replaced, and a refused chmod was swallowed instead of crashing
+# the module like basic.py's set_mode_if_different.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  environment:
+    KRIKRI_ASSEMBLE_DIR: "{{ playbook_dir }}"
+  tasks:
+    - name: create fragment directory
+      ansible.builtin.file:
+        path: "{{ playbook_dir }}/frags"
+        state: directory
+
+    - name: first fragment
+      ansible.builtin.copy:
+        content: "one\n"
+        dest: "{{ playbook_dir }}/frags/10-one"
+
+    - name: second fragment
+      ansible.builtin.copy:
+        content: "two\n"
+        dest: "{{ playbook_dir }}/frags/20-two"
+
+    - name: delegated falsy non-string delimiter is ignored
+      ansible.builtin.assemble:
+        src: "{{ playbook_dir }}/frags"
+        dest: "{{ playbook_dir }}/falsy-delimiter.txt"
+        remote_src: false
+        delimiter: false
+
+    - name: show falsy delimiter content
+      ansible.builtin.debug:
+        msg: "{{ lookup('file', playbook_dir ~ '/falsy-delimiter.txt') }}"
+
+    - name: module path expands $VAR in src and dest
+      ansible.builtin.assemble:
+        src: "$KRIKRI_ASSEMBLE_DIR/frags"
+        dest: "$KRIKRI_ASSEMBLE_DIR/module-env.txt"
+
+    - name: show module env path content
+      ansible.builtin.debug:
+        msg: "{{ lookup('file', playbook_dir ~ '/module-env.txt') }}"
+
+    - name: module path expands ~ in src and dest
+      ansible.builtin.assemble:
+        src: "~/frags"
+        dest: "~/krikri-assemble-module-out.txt"
+      environment:
+        HOME: "{{ playbook_dir }}/home"
+
+    - name: show module tilde content
+      ansible.builtin.debug:
+        msg: "{{ lookup('file', playbook_dir ~ '/home/krikri-assemble-module-out.txt') }}"
+
+    - name: delegated local path resolves ~ src and expands $VAR dest
+      ansible.builtin.assemble:
+        src: "~/frags"
+        dest: "$KRIKRI_ASSEMBLE_DIR/krikri-assemble-delegated-out.txt"
+        remote_src: false
+
+    - name: show delegated tilde src content
+      ansible.builtin.debug:
+        msg: "{{ lookup('file', playbook_dir ~ '/krikri-assemble-delegated-out.txt') }}"
+
+    - name: validate percent-format error uses Python's wording
+      ansible.builtin.assemble:
+        src: "{{ playbook_dir }}/frags"
+        dest: "{{ playbook_dir }}/validate-format.txt"
+        validate: "true %c %s"
+      ignore_errors: true
+
+    - name: scaffold symlink target
+      ansible.builtin.copy:
+        content: "old\n"
+        dest: "{{ playbook_dir }}/link-target.txt"
+
+    - name: scaffold symlink dest
+      ansible.builtin.file:
+        src: "{{ playbook_dir }}/link-target.txt"
+        dest: "{{ playbook_dir }}/link-dest.txt"
+        state: link
+
+    - name: assemble replaces an existing symlink dest
+      ansible.builtin.assemble:
+        src: "{{ playbook_dir }}/frags"
+        dest: "{{ playbook_dir }}/link-dest.txt"
+
+    - name: inspect replaced symlink dest
+      ansible.builtin.stat:
+        path: "{{ playbook_dir }}/link-dest.txt"
+      register: link_stat
+
+    - name: show symlink replacement result
+      ansible.builtin.debug:
+        msg: "islnk={{ link_stat.stat.islnk }} content={{ lookup('file', playbook_dir ~ '/link-dest.txt') }}"
+
+    - name: create procfs fragment directory
+      ansible.builtin.file:
+        path: "{{ playbook_dir }}/linux-frags"
+        state: directory
+
+    - name: create procfs fragment
+      ansible.builtin.copy:
+        content: "Linux\n"
+        dest: "{{ playbook_dir }}/linux-frags/00-ostype"
+
+    - name: refused chmod crashes like basic.py
+      ansible.builtin.assemble:
+        src: "{{ playbook_dir }}/linux-frags"
+        dest: /proc/sys/kernel/ostype
+        mode: "0600"
+      register: chmod_failed
+      ignore_errors: true
+
+    - name: show chmod failure
+      ansible.builtin.debug:
+        msg: "{{ chmod_failed | to_json }}"
