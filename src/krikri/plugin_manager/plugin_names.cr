@@ -105,7 +105,7 @@ module Krikri
     # means many DIFFERENT plugin names now resolve to the SAME
     # underlying file (hardlinked, see build_fat_plugin's own comment in
     # build.sh) - a naive per-path cache still re-hashes that one file
-    # once per name (measured: 81 `md5sum` calls against the same ~15 MB
+    # once per name (measured: dozens of `md5sum` calls against the same ~15 MB
     # fat binary took ~1.6s real time - real, avoidable cost before any
     # SSH round trip even starts). `File.same?` (a cheap stat-based
     # device+inode comparison, no file content read) checks the small

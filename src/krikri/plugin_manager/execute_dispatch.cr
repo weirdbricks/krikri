@@ -59,6 +59,19 @@ module Krikri
       !task_timeout.nil? && task_timeout > 0
     end
 
+    private def self.plugin_unavailable_result(ex : PluginUnavailableError) : JSON::Any
+      JSON.parse({"changed" => false, "failed" => true, "msg" => ex.message.to_s}.to_json)
+    end
+
+    private def self.ssh_not_executable_result(ex : SshCommandNotExecutableError) : JSON::Any
+      JSON.parse({
+        "changed"                     => false,
+        "failed"                      => true,
+        "msg"                         => ex.task_failure_msg,
+        "_ansible_no_module_executed" => true,
+      }.to_json)
+    end
+
     # The budget every dispatch path below works from: nil when no
     # deadline applies (see #task_timeout_applies?), so a raw 0/negative
     # from a caller bypassing the executor's validation cannot leak
@@ -170,7 +183,6 @@ module Krikri
 
     # Execute plugin locally
     private def self.execute_local_plugin(plugin_name : String, config : String, host : Host, become : Bool, become_user : String?, become_password : String? = nil, task_timeout : Int64? = nil, become_flags : String? = nil, daemon_scope : String? = nil, admin_users : Array(String) = AdminUsers::DEFAULT, *, stderr_capture : IO? = nil, become_method : String? = nil) : JSON::Any
-      task_timeout = normalize_task_timeout(task_timeout)
       # ansible fails the task inside its action plugin, before the module
       # payload is even copied, when the escalation it would need cannot be
       # set up (see become_chown_failure_local); nothing may be dispatched
@@ -209,7 +221,7 @@ module Krikri
       # rescue because a built-in plugin's binary is always there while an
       # external one (issue #1755) may be a per-platform build only, and
       # then a local run has nothing to exec.
-      JSON.parse({"changed" => false, "failed" => true, "msg" => ex.message.to_s}.to_json)
+      plugin_unavailable_result(ex)
     end
   end
 end

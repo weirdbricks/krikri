@@ -186,7 +186,7 @@ module Krikri
 
       interpreted = interpret_remote_result(result[:exit_code], result[:stdout], result[:stderr])
 
-      # Item 6a's safety net. Skipping the verification round trip means
+      # The safety net for that skip. Skipping the verification round trip means
       # trusting that a binary recorded as present still IS present. It
       # might not be: /var/tmp gets swept, a host gets rebuilt behind
       # the same address, or a hardening role remounts /tmp mid-play
@@ -267,8 +267,8 @@ module Krikri
     # chasing a real regression this exact mistake caused (every daemon
     # start failed against a nonexistent remote path, paying a wasted
     # SSH attempt on top of the normal per-task fallback on EVERY call).
-    # Once started, the SAME daemon process can dispatch ANY of the 81
-    # fat-plugin modules regardless of which hardlink name launched it -
+    # Once started, the SAME daemon process can dispatch ANY
+    # fat-plugin module (build.sh's FAT_PLUGINS list) regardless of which hardlink name launched it -
     # the dispatch table is compiled into the binary itself, not read
     # off the filesystem - so this path only matters the very first time
     # a host needs a daemon; every later call for a DIFFERENT module on
@@ -312,12 +312,13 @@ module Krikri
                       SSHManager.connection_sig(conn.identity_file, extra_args, SSHManager.password_for(conn.conn_host, conn.user, conn.port), conn.ssh_executable), daemon_scope)
 
       begin
+        simple_name = simple_plugin_name(plugin_name)
         SSHManager.daemon_send(
           conn.conn_host,
           conn.user,
           conn.port,
-          "#{remote_plugin_dir(conn.staging_user)}/#{simple_plugin_name(plugin_name)}",
-          simple_plugin_name(plugin_name),
+          "#{remote_plugin_dir(conn.staging_user)}/#{simple_name}",
+          simple_name,
           JSON.parse(config),
           identity_file: conn.identity_file,
           become_user: daemon_user,

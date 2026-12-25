@@ -124,6 +124,8 @@ module Krikri
         # for such a play and let every task's lazy upload carry the port.
         next if play_uses_port_keyword?(play)
 
+        play_has_connection_override = play_tasks_have_connection_override?(play.tasks) ||
+                                       play_tasks_have_connection_override?(play.handlers)
         hosts.each do |host|
           role_default_conn = play.all_role_defaults["ansible_connection"]?.try(&.as_s?)
           # Skip localhost. Checked against the HOST's own inventory
@@ -234,8 +236,7 @@ module Krikri
             spec_conns[host_key] = conn
             spec_contributions[host_key] = [] of {String, Bool}
           end
-          spec_contributions[host_key] << {host.name,
-                                           play_tasks_have_connection_override?(play.tasks) || play_tasks_have_connection_override?(play.handlers)}
+          spec_contributions[host_key] << {host.name, play_has_connection_override}
           (spec_plugins[host_key] ||= Set(String).new).concat(play_plugins[play_index])
         end
       end
@@ -301,9 +302,8 @@ module Krikri
             # Captured rather than left to propagate: an exception
             # escaping a spawned fiber takes the whole process down with
             # an "Unhandled exception in spawn" trace, and *which* host
-            # reported first would depend on scheduling. Re-raised below
-            # in deterministic order instead, so this still fails the run
-            # exactly as the old serial loop did.
+            # reported first would depend on scheduling. Failures are
+            # collected per-spec and mapped to unreachable hosts below.
             failures[entry[:conn].spec_key] = ex
           ensure
             OutputRouting.clear_current_fiber_redirect
@@ -488,18 +488,10 @@ module Krikri
         # ansible_pkg_mgr resolves to per host.
         next if task.templated_action
 
-        # ansible.builtin.reboot has no plugin binary at all (see
-        # TaskExecutor#execute_reboot's own comment - it can't run ON
-        # the target, since the target is about to reboot). Same crash
-        # shape as the "_meta"/"_include_tasks" pseudo-modules above if
-        # left in required_plugins: get_local_plugin_path("reboot") would
-        # raise outright the first time a real remote host used it.
-        next if task.module_name == "ansible.builtin.reboot"
-
         # group_by:/set_stats: have no plugin binary at all - both are
         # handled entirely controller-side (group_by: mutates the shared
-        # Inventory, set_stats: writes the final-recap accumulator), the
-        # same category as reboot: above. Same crash shape if left in
+        # Inventory, set_stats: writes the final-recap accumulator). Same
+        # crash shape if left in
         # required_plugins: get_local_plugin_path would raise "Plugin
         # binary not found" the first time a non-local host used either.
         next if task.module_name == "ansible.builtin.group_by" ||
@@ -593,7 +585,7 @@ module Krikri
       candidates = plugin_names.reject { |name| @@uploaded_plugins[host_key].includes?(name) }
       return if candidates.empty?
 
-      # Item 6a: a previous run already verified these exact binaries on
+      # A previous run already verified these exact binaries on
       # this host, so skip the listing round trip entirely. If that
       # belief turns out to be wrong, #recover_missing_plugin! catches
       # it at dispatch time and re-uploads - which is what makes this an
@@ -714,12 +706,13 @@ module Krikri
       plugins_to_upload = candidates.select do |plugin_name|
         remote_md5s[plugin_name]? != local_md5s[plugin_name]
       end
-      (candidates - plugins_to_upload).each { |name| @@uploaded_plugins[host_key].add(name) }
+      already_present = candidates - plugins_to_upload
+      already_present.each { |name| @@uploaded_plugins[host_key].add(name) }
 
       # Everything we just confirmed present is worth remembering for
       # the next run, whether or not anything needed uploading.
       verified = Hash(String, String).new
-      (candidates - plugins_to_upload).each { |name| verified[name] = local_md5s[name] }
+      already_present.each { |name| verified[name] = local_md5s[name] }
       record_host_state(host_key, verified, target_arch) unless verified.empty?
 
       return if plugins_to_upload.empty?
@@ -844,7 +837,7 @@ module Krikri
 
       plugins_to_upload.each { |name| @@uploaded_plugins[host_key].add(name) }
 
-      # Item 6a: freshly uploaded binaries are verified-by-construction,
+      # Freshly uploaded binaries are verified-by-construction,
       # so record them too - otherwise the run after a version bump
       # would still pay the listing round trip.
       just_uploaded = Hash(String, String).new
