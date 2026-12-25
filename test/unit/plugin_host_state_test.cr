@@ -32,12 +32,20 @@ describe "plugin host-state cache (item 6a)" do
   it "puts its cache under XDG_CACHE_HOME when that is set" do
     # Never in the repo, never in /tmp where another user could plant it.
     previous = ENV["XDG_CACHE_HOME"]?
+    dir = File.tempname("host-state-xdg-spec")
     begin
-      ENV["XDG_CACHE_HOME"] = "/some/cache/root"
-      Krikri::PluginManager.host_state_path
-        .must_equal("/some/cache/root/krikri-playbook/plugin-state.json")
+      ENV["XDG_CACHE_HOME"] = dir
+      # Issue #3487: host_state_path is private; pin its shape via the
+      # public flush (clear_cache + record + flush writes that path).
+      Krikri::PluginManager.clear_cache
+      Krikri::PluginManager.record_host_state_for_spec("root@example:22", {"command" => "abc"}, nil)
+      Krikri::PluginManager.flush_host_state
+      path = File.join(dir, "krikri-playbook", "plugin-state.json")
+      File.exists?(path).must_equal(true)
+      File.read(path).must_match(/root@example:22/)
     ensure
       previous ? (ENV["XDG_CACHE_HOME"] = previous) : ENV.delete("XDG_CACHE_HOME")
+      FileUtils.rm_rf(dir)
     end
   end
 
@@ -53,7 +61,7 @@ describe "plugin host-state cache (item 6a)" do
       Krikri::PluginManager.clear_cache
 
       # Reading it must not raise; the flush path must also survive.
-      Krikri::PluginManager.invalidate_host_state("root@example:22")
+      Krikri::PluginManager.drop_stale_plugin_beliefs(Krikri::ConnectionSettings.resolve(Krikri::Host.new("example", "root", 22), {} of String => JSON::Any), ["command"])
       Krikri::PluginManager.flush_host_state
     ensure
       previous ? (ENV["XDG_CACHE_HOME"] = previous) : ENV.delete("XDG_CACHE_HOME")

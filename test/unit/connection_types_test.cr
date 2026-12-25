@@ -63,7 +63,7 @@ describe Krikri::ConnectionTypes do
       Krikri::ConnectionTypes.builtin?(name).must_equal(true)
       Krikri::ConnectionTypes.not_found?(name).must_equal(false)
       Krikri::ConnectionTypes.unsupported?(name).must_equal(true)
-      Krikri::PluginManager.connection_plugin_transport(name).must_be_nil
+      Krikri::ConnectionTypes.transport(name).must_be_nil
       Krikri::PluginManager.connection_plugin_not_found?(name).must_equal(false)
       Krikri::PluginManager.connection_plugin_unsupported?(name).must_equal(true)
     end
@@ -123,7 +123,7 @@ describe Krikri::ConnectionTypes do
       with_env_values({"ANSIBLE_COLLECTIONS_PATH" => root}) do
         Krikri::ConnectionTypes::SSM_CONNECTION_TYPES.each do |name|
           Krikri::ConnectionTypes.transport(name, root).must_equal("ssm")
-          Krikri::PluginManager.connection_plugin_transport(name, root).must_equal("ssm")
+          Krikri::ConnectionTypes.transport(name, root).must_equal("ssm")
           Krikri::PluginManager.connection_plugin_unsupported?(name, root).must_equal(false)
         end
       end

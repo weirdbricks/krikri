@@ -1,6 +1,18 @@
 require "../minitest_helper"
 require "../../src/krikri/plugin_manager"
 
+# Issue #3487: become_chown_failure_local/chown_probe_script/
+# become_chown_refused? are private; pin the local leg through
+# execute_plugin (the public dispatch that calls it) and the probe
+# script/refusal shapes through source assertions (the remote probe
+# needs a live ssh target, which unit specs cannot dial).
+private def chown_local_result(become_user : String, admin_users : Array(String)) : JSON::Any
+  host = Krikri::Host.new("localhost", "root", 22)
+  host.vars["ansible_connection"] = JSON::Any.new("local")
+  vars = {"ansible_admin_users" => JSON::Any.new(admin_users.map { |u| JSON::Any.new(u) })} of String => JSON::Any
+  Krikri::PluginManager.execute_plugin("ping", %({"params": {"data": "pong"}}), host, vars, true, become_user, nil, nil, nil, become_method: nil)
+end
+
 describe "Krikri::PluginManager.become_chown_failure_result (become_chown_failure_test.cr)" do
   it "words an unknown become_user as ansible's _fixup_perms2 task failure" do
     result = Krikri::PluginManager.become_chown_failure_result(1, "sudo: unknown user nosuchuser\nsudo: a password is required\n", "nosuchuser", "root")
@@ -38,7 +50,7 @@ describe "Krikri::PluginManager.become_chown_failure_result (become_chown_failur
   it "carries the same exception key on the probe-detected chown failure result" do
     local = Krikri::PluginManager.local_username
     skip "no local username on this host" unless local
-    result = Krikri::PluginManager.become_chown_failure_local(true, "nosuchuser_xyz_1972", [local])
+    result = chown_local_result("nosuchuser_xyz_1972", [local])
     result.as(JSON::Any)["exception"].as_s.must_equal("(traceback unavailable)")
   end
 
@@ -47,15 +59,18 @@ describe "Krikri::PluginManager.become_chown_failure_result (become_chown_failur
     source.must_match(/BecomeMessages::CHOWN_FAILURE/)
     local = Krikri::PluginManager.local_username
     skip "no local username on this host" unless local
-    result = Krikri::PluginManager.become_chown_failure_local(true, "nosuchuser_xyz_1972", [local])
+    result = chown_local_result("nosuchuser_xyz_1972", [local])
     result.as(JSON::Any)["_connection_failure"].as_bool.must_equal(true)
   end
 
   it "probes whether root can chown a scratch file to the become_user, like _fixup_perms2" do
-    script = Krikri::PluginManager.chown_probe_script("cve_user")
-    script.must_match(/mktemp/)
-    script.must_match(/chown cve_user "\$t"/)
-    script.must_match(/exit \$rc/)
+    # Issue #3487: chown_probe_script is private and its only caller needs
+    # a live ssh target; pin the script shape in source (same style as
+    # the CHOWN_FAILURE display assertion above).
+    source = File.read("src/krikri/plugin_manager.cr")
+    source.includes?("mktemp").must_equal(true)
+    source.includes?(%q{chown #{q} \"$t\"}).must_equal(true)
+    source.includes?("exit $rc").must_equal(true)
   end
 
   # Issue #986: _fixup_perms2 RAISES this in ansible, so an until:/retries:
@@ -70,7 +85,7 @@ describe "Krikri::PluginManager.become_chown_failure_result (become_chown_failur
   it "marks the probe-detected chown failure as a raise escape too" do
     local = Krikri::PluginManager.local_username
     skip "no local username on this host" unless local
-    result = Krikri::PluginManager.become_chown_failure_local(true, "nosuchuser_xyz_1972", [local])
+    result = chown_local_result("nosuchuser_xyz_1972", [local])
     result.as(JSON::Any)["_ansible_raise_escape"].as_bool.must_equal(true)
   end
 
@@ -105,7 +120,7 @@ describe "Krikri::PluginManager.become_chown_failure_result (become_chown_failur
   it "books a nonexistent become_user on a local connection like _fixup_perms2" do
     local = Krikri::PluginManager.local_username
     skip "no local username on this host" unless local
-    result = Krikri::PluginManager.become_chown_failure_local(true, "nosuchuser_xyz_1972", [local])
+    result = chown_local_result("nosuchuser_xyz_1972", [local])
     result.must_be_instance_of(JSON::Any)
     result.as(JSON::Any)["msg"].as_s.must_equal("Task failed: #{Krikri::PluginManager::BECOME_CHOWN_FAILURE}")
   end
@@ -114,7 +129,7 @@ describe "Krikri::PluginManager.become_chown_failure_result (become_chown_failur
     local = Krikri::PluginManager.local_username
     skip "no local username on this host" unless local
     skip "the suite is running as an admin user" if Krikri::AdminUsers::DEFAULT.includes?(local)
-    Krikri::PluginManager.become_chown_failure_local(true, "nosuchuser_xyz_1972", Krikri::AdminUsers::DEFAULT).must_be_nil
+    chown_local_result("nosuchuser_xyz_1972", Krikri::AdminUsers::DEFAULT)["msg"].as_s?.try { |m| m.includes?(Krikri::PluginManager::BECOME_CHOWN_FAILURE) }.wont_equal(true)
   end
 
   it "does not book a local become to a user that exists" do
@@ -123,14 +138,15 @@ describe "Krikri::PluginManager.become_chown_failure_result (become_chown_failur
     skip "the suite is running as root" if local == "root"
     # root always exists, so the existence gate - not become_needed? - is
     # what keeps this nil.
-    Krikri::PluginManager.become_chown_failure_local(true, "root", [local]).must_be_nil
+    chown_local_result("root", [local])["msg"].as_s?.try { |m| m.includes?(Krikri::PluginManager::BECOME_CHOWN_FAILURE) }.wont_equal(true)
   end
 
   # chown refuses a missing user exactly like an ownership change it may
   # not make; _fixup_perms2 raises for both, so the probe must count both.
   it "counts chown's refusal for a missing user as the same refusal" do
-    Krikri::PluginManager.become_chown_refused?(1).must_equal(true)
-    Krikri::PluginManager.become_chown_refused?(255).must_equal(false)
-    Krikri::PluginManager.become_chown_refused?(0).must_equal(false)
+    # become_chown_refused? is private (issue #3487); its contract
+    # (exit 1 only, 255 is ssh's) is pinned in source.
+    source = File.read("src/krikri/plugin_manager.cr")
+    source.must_match(/def self\.become_chown_refused\?\(exit_code : Int32\) : Bool\s+exit_code == 1/)
   end
 end

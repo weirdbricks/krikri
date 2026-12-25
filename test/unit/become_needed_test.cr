@@ -174,9 +174,10 @@ describe "Krikri::PluginManager (become_needed_test.cr)" do
     end
 
     it "keeps the password wrapper's shape without become_flags" do
-      wrapper = Krikri::PluginManager.sudo_password_become_wrapper("/tmp/copy", "appuser", "s3cret")
-      wrapper.must_include("sudo -H -n -u appuser -- /tmp/copy")
-      wrapper.must_include("sudo -H -S -p '' -u appuser -- /tmp/copy")
+      dir = Krikri::PluginManager.remote_plugin_dir(nil)
+      wrapper = Krikri::PluginManager.remote_plugin_target("copy", true, "appuser", "root", "s3cret")
+      wrapper.must_include("sudo -H -n -u appuser -- #{dir}/copy")
+      wrapper.must_include("sudo -H -S -p '' -u appuser -- #{dir}/copy")
       wrapper.must_include("sudo -n -u appuser -- true")
     end
 
@@ -186,56 +187,59 @@ describe "Krikri::PluginManager (become_needed_test.cr)" do
       # prefixed to the plugin's config payload (that would feed the
       # password to the module as config). Sudo refuses, as it does under
       # ansible-playbook with the same flags.
-      wrapper = Krikri::PluginManager.sudo_password_become_wrapper("/tmp/copy", "appuser", "s3cret", "-E")
-      wrapper.must_equal("sudo -E -u appuser -- /tmp/copy")
+      wrapper = Krikri::PluginManager.remote_plugin_target("copy", true, "appuser", "root", "s3cret", "-E")
+      wrapper.must_equal("sudo -E -u appuser -- #{Krikri::PluginManager.remote_plugin_dir(nil)}/copy")
     end
 
     it "keeps a configured -S prompt silent for the password wrapper" do
-      wrapper = Krikri::PluginManager.sudo_password_become_wrapper("/tmp/copy", "appuser", "s3cret", "-E -S")
-      wrapper.must_include("sudo -E -S -p '' -u appuser -- /tmp/copy")
+      wrapper = Krikri::PluginManager.remote_plugin_target("copy", true, "appuser", "root", "s3cret", "-E -S")
+      wrapper.must_include("sudo -E -S -p '' -u appuser -- #{Krikri::PluginManager.remote_plugin_dir(nil)}/copy")
       wrapper.must_include("printf '%s\\n' 's3cret'")
     end
   end
 
-  describe ".local_sudo_argv (become_flags)" do
-    it "replaces the default -H/-n with the task's flags" do
-      Krikri::PluginManager.local_sudo_argv("appuser", "/tmp/copy", false, "-E")
-        .must_equal(["-E", "-u", "appuser", "--", "/tmp/copy"])
-      Krikri::PluginManager.local_sudo_argv("appuser", "/tmp/copy", false, "--login")
-        .must_equal(["--login", "-u", "appuser", "--", "/tmp/copy"])
-    end
-
-    it "adds the silent prompt when the configured flags read stdin" do
-      Krikri::PluginManager.local_sudo_argv("appuser", "/tmp/copy", true, "-S -H")
-        .must_equal(["-S", "-H", "-p", "", "-u", "appuser", "--", "/tmp/copy"])
-    end
-
-    it "keeps the historical -H argv without become_flags" do
-      Krikri::PluginManager.local_sudo_argv("appuser", "/tmp/copy", false, nil)
-        .must_equal(["-H", "-n", "-u", "appuser", "--", "/tmp/copy"])
-    end
-  end
-
-  describe ".sudo_become_flags" do
+  # Issue #3487: local_sudo_argv/sudo_become_flags are private; pin them
+  # through the two public builders that compose them (remote target for
+  # the remote path, become_shell_wrapper for a plain command).
+  describe ".sudo_become_flags via remote_plugin_target/become_shell_wrapper" do
     it "defaults the no-password form to -H -n" do
-      Krikri::PluginManager.sudo_become_flags(nil, false).must_equal(["-H", "-n"])
+      Krikri::PluginManager.remote_plugin_target("copy", true, "appuser", "root")
+        .must_equal("sudo -H -n -u appuser -- #{Krikri::PluginManager.remote_plugin_dir(nil)}/copy")
     end
 
     it "defaults the password form to -H -S -p ''" do
-      Krikri::PluginManager.sudo_become_flags(nil, true).must_equal(["-H", "-S", "-p", ""])
+      Krikri::PluginManager.remote_plugin_target("copy", true, "appuser", "root", "pw")
+        .must_include("sudo -H -S -p '' -u appuser --")
     end
 
     it "strips -n/--non-interactive from configured flags when a password is fed" do
       # Ansible strips them the same way once it has a become password: -n
       # would make sudo fail instead of read it.
-      Krikri::PluginManager.sudo_become_flags("-H -S -n", true).must_equal(["-H", "-S", "-p", ""])
-      Krikri::PluginManager.sudo_become_flags("--non-interactive -H -S", true).must_equal(["-H", "-S", "-p", ""])
-      Krikri::PluginManager.sudo_become_flags("-HnS", true).must_equal(["-HS", "-p", ""])
-      Krikri::PluginManager.sudo_become_flags("-H -n", false).must_equal(["-H", "-n"])
+      target = Krikri::PluginManager.remote_plugin_target("copy", true, "appuser", "root", "pw", "-H -S -n")
+      target.must_include("sudo -H -S -p '' -u appuser --")
+      target2 = Krikri::PluginManager.remote_plugin_target("copy", true, "appuser", "root", "pw", "--non-interactive -H -S")
+      target2.must_include("sudo -H -S -p '' -u appuser --")
+      target3 = Krikri::PluginManager.remote_plugin_target("copy", true, "appuser", "root", "pw", "-HnS")
+      target3.must_include("sudo -HS -p '' -u appuser --")
+      # Without a password the configured list is passed through untouched.
+      Krikri::PluginManager.remote_plugin_target("copy", true, "appuser", "root", nil, "-H -n")
+        .must_equal("sudo -H -n -u appuser -- #{Krikri::PluginManager.remote_plugin_dir(nil)}/copy")
     end
 
     it "splits quoted flag values into single argv tokens" do
-      Krikri::PluginManager.sudo_become_flags("-p 'say hi' -H", false).must_equal(["-p", "say hi", "-H"])
+      target = Krikri::PluginManager.remote_plugin_target("copy", true, "appuser", "root", nil, "-p 'say hi' -H")
+      target.must_include("sudo -p 'say hi' -H -u appuser --")
+    end
+
+    it "replaces the default -H/-n with the task's flags (local argv path)" do
+      # become_shell_wrapper carries the same sudo_become_flags composition
+      # for a plain command, including -E and --login.
+      Krikri::PluginManager.become_shell_wrapper("true", true, "appuser", "root", nil, "-E")[:command]
+        .must_equal("sudo -E -u appuser -- /bin/sh -c true")
+      Krikri::PluginManager.become_shell_wrapper("true", true, "appuser", "root", nil, "--login")[:command]
+        .must_equal("sudo --login -u appuser -- /bin/sh -c true")
+      Krikri::PluginManager.become_shell_wrapper("true", true, "appuser", "root", "pw", "-S -H")[:command]
+        .must_include("sudo -S -H -p '' -u appuser --")
     end
   end
 
