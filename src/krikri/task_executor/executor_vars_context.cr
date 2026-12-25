@@ -3338,73 +3338,95 @@ module Krikri
       # 'list', not 'str'" instead of the single-item list
       # Ansible produces from with_items:'s own scalar-wrapping.
       if raw.includes?("{%") || raw.includes?("{#")
-        # Ansible's native templating types a rendered template by
-        # RUNTIME output chunks, not by static AST: when the taken
-        # branch contributes exactly ONE `{{ }}` expression chunk and
-        # no text of its own, that chunk keeps its native type (a
-        # `{% if %}{{ a_real_list }}{% else %}['dummy']{% endif %}`
-        # over a present fact iterates as a list - HanXHX.debian_
-        # bootstrap's warm phase); literal text - including the
-        # `['dummy']` else-branch of that same template - finalizes
-        # as a plain STRING however list-looking it reads (the cold
-        # phase then hard-fails "The `loop` value must resolve to a
-        # 'list', not 'str'."; live-verified vs 2.19.11, issue #379).
-        # Re-parsing the rendered text unconditionally (the old
-        # behavior) silently iterated the cold case.
-        renderer = VariableSubstitutor::JinjaRenderer.new(vars_context)
-        rendered = renderer.render(raw)
-        value = VariableSubstitutor::Rerender.rendered_value(raw, rendered)
-        raw.scan(/\{\{(.*?)\}\}/m) do |span_match|
-          span = span_match[1].strip
-          next if span.empty?
-          # The span's alone-rendered display equals the whole
-          # template's render iff that expression was the only output
-          # chunk the taken path emitted (literal text or untrimmed
-          # whitespace around it would make the two differ - exactly
-          # ansible's multi-chunk finalization staying a string).
-          next unless renderer.render("{{ #{span} }}") == rendered
-          typed = begin
-            VariableSubstitutor::JinjaRenderer.evaluate_structured(span, vars_context)
-          rescue ex
-            raise ex unless structured_evaluate_failure?(ex)
-            nil
-          end
-          if typed
-            value = typed
-            break
-          end
-        end
-        value
+        retemplated_loop_block_tag_value(raw, vars_context)
       else
-        evaluate_bare_mustache_preserving_type(raw, vars_context) || begin
-          inner = raw.strip
-          if VariableSubstitutor::Rerender.whole_span_top_level?(inner)
-            # Strict, like ansible's own loop-source templating: an undefined
-            # name inside the expression (`[user_name] + extra_list`) fails the
-            # task with "'user_name' is undefined" - the lenient evaluator
-            # turned it into a None item and the task ran (issue #210).
-            rendered = VarSubstitutor.new(vars: vars_context).substitute(raw.strip, strict: true)
-            Krikri.parse_json_or_python_literal(rendered)
-          else
-            # MIXED literal-plus-expression text (`mixed: "a-{{
-            # lookup('env', 'HOME') }}-b"`, relayed via
-            # `with_items: "{{ mixed }}"`): stripping the outer braces
-            # of such a value's FIRST and LAST span and evaluating the
-            # leftovers as ONE expression turned "a-{{ x }}-b" into the
-            # garbage fragment "a- x -b" (live-verified against
-            # ansible-playbook 2.19.11, which iterates the RENDERED
-            # string `a-/home/labros-b` as the single item - this
-            # engine produced the literal "undefined" sentinel instead)
-            # - a two-span value like "a-{{ x }}-b-{{ y }}" mangles the
-            # same way even though a single {{ }} wrapper "protects" a
-            # one-span value. Render through the full substitute path
-            # (the same templating task params get) so literal text is
-            # kept and every embedded span evaluates.
-            rendered = VarSubstitutor.new(vars: vars_context).substitute(inner, strict: true)
-            Krikri.parse_json_or_python_literal(rendered)
-          end
+        evaluate_bare_mustache_preserving_type(raw, vars_context) || retemplated_loop_single_span_value(raw, vars_context)
+      end
+    end
+
+    # retemplated_loop_source_value's pure block-tag branch (issue
+    # 3295 leftover): extracted verbatim; the renderer construction,
+    # whole-template render and single-chunk typed-value scan are
+    # unchanged, only relocated.
+    private def retemplated_loop_block_tag_value(raw : String, vars_context : Hash(String, JSON::Any)) : JSON::Any
+      # Ansible's native templating types a rendered template by
+      # RUNTIME output chunks, not by static AST: when the taken
+      # branch contributes exactly ONE `{{ }}` expression chunk and
+      # no text of its own, that chunk keeps its native type (a
+      # `{% if %}{{ a_real_list }}{% else %}['dummy']{% endif %}`
+      # over a present fact iterates as a list - HanXHX.debian_
+      # bootstrap's warm phase); literal text - including the
+      # `['dummy']` else-branch of that same template - finalizes
+      # as a plain STRING however list-looking it reads (the cold
+      # phase then hard-fails "The `loop` value must resolve to a
+      # 'list', not 'str'."; live-verified vs 2.19.11, issue #379).
+      # Re-parsing the rendered text unconditionally (the old
+      # behavior) silently iterated the cold case.
+      renderer = VariableSubstitutor::JinjaRenderer.new(vars_context)
+      rendered = renderer.render(raw)
+      value = VariableSubstitutor::Rerender.rendered_value(raw, rendered)
+      raw.scan(/\{\{(.*?)\}\}/m) do |span_match|
+        span = span_match[1].strip
+        next if span.empty?
+        # The span's alone-rendered display equals the whole
+        # template's render iff that expression was the only output
+        # chunk the taken path emitted (literal text or untrimmed
+        # whitespace around it would make the two differ - exactly
+        # ansible's multi-chunk finalization staying a string).
+        next unless renderer.render("{{ #{span} }}") == rendered
+        typed = begin
+          VariableSubstitutor::JinjaRenderer.evaluate_structured(span, vars_context)
+        rescue ex
+          raise ex unless structured_evaluate_failure?(ex)
+          nil
+        end
+        if typed
+          value = typed
+          break
         end
       end
+      value
+    end
+
+    # retemplated_loop_source_value's non-block-tag fallback (issue
+    # 3295 leftover): extracted verbatim; the bare-mustache probe has
+    # already returned nil at the sole call site, so the strict
+    # whole-span / mixed-text substitute below runs exactly as before.
+    private def retemplated_loop_single_span_value(raw : String, vars_context : Hash(String, JSON::Any)) : JSON::Any?
+      inner = raw.strip
+      if VariableSubstitutor::Rerender.whole_span_top_level?(inner)
+        # Strict, like ansible's own loop-source templating: an undefined
+        # name inside the expression (`[user_name] + extra_list`) fails the
+        # task with "'user_name' is undefined" - the lenient evaluator
+        # turned it into a None item and the task ran (issue #210).
+        rendered = VarSubstitutor.new(vars: vars_context).substitute(raw.strip, strict: true)
+        Krikri.parse_json_or_python_literal(rendered)
+      else
+        retemplated_loop_mixed_value(inner, vars_context)
+      end
+    end
+
+    # retemplated_loop_source_value's mixed literal-plus-expression
+    # branch (issue 3295 leftover): extracted verbatim; renders
+    # through the full substitute path so literal text is kept. The
+    # long rationale comment lives in the body below.
+    private def retemplated_loop_mixed_value(inner : String, vars_context : Hash(String, JSON::Any)) : JSON::Any?
+      # MIXED literal-plus-expression text (`mixed: "a-{{
+      # lookup('env', 'HOME') }}-b"`, relayed via
+      # `with_items: "{{ mixed }}"`): stripping the outer braces
+      # of such a value's FIRST and LAST span and evaluating the
+      # leftovers as ONE expression turned "a-{{ x }}-b" into the
+      # garbage fragment "a- x -b" (live-verified against
+      # ansible-playbook 2.19.11, which iterates the RENDERED
+      # string `a-/home/labros-b` as the single item - this
+      # engine produced the literal "undefined" sentinel instead)
+      # - a two-span value like "a-{{ x }}-b-{{ y }}" mangles the
+      # same way even though a single {{ }} wrapper "protects" a
+      # one-span value. Render through the full substitute path
+      # (the same templating task params get) so literal text is
+      # kept and every embedded span evaluates.
+      rendered = VarSubstitutor.new(vars: vars_context).substitute(inner, strict: true)
+      Krikri.parse_json_or_python_literal(rendered)
     end
 
     # Raised by `when_passes?` when evaluating a `when:` condition itself
