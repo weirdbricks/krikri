@@ -12932,6 +12932,14 @@ module Krikri
     # the generic comma-joined wire, because a comma inside one element
     # is meaningful there - see #parse_module_params.
     DOCKER_CONTAINER_LIST_PARAMS = {"docker_container"}
+    DOCKER_CONTAINER_LIST_KEYS   = %w[
+      command entrypoint volumes ports published_ports env labels tmpfs
+      exposed_ports expose exposed capabilities cap_drop devices dns_servers
+      dns_opts dns_search_domains groups links security_opts ulimits
+      volumes_from device_cgroup_rules env_file sysctls storage_opts etc_hosts
+      log_options log_opt mounts networks device_read_bps device_write_bps
+      device_read_iops device_write_iops device_requests
+    ]
     # containers.podman.podman_container's list-typed options (plus the raw
     # `command:`) keep their YAML list shape under the whole-value literal
     # marker: the generic comma-joined wire would fuse an argv/volume/env
@@ -13115,6 +13123,448 @@ module Krikri
       payload.to_json
     end
 
+    # Per-(module, key) parameter wire strategies (issue #3417): the ~35-way
+    # ladder that used to live inline in #parse_module_params, keyed by the
+    # normalized module short name and the parameter key. A strategy returns
+    # the wire text for a value shape it owns, or nil to fall through to the
+    # next matching strategy / the generic value-shape wire below. Exact
+    # (module, key) entries win over module-wide entries (set_fact, and the
+    # deploy_helper/dnf_config_manager JSON-string guard).
+    private enum ParamWireStrategy
+      AssertThat
+      AssertMessage
+      SetFact
+      DebugMsg
+      NonStringHashOrArray
+      NonStringRawContainer
+      NonStringArray
+      SetStatsData
+      MysqlDbName
+      MarkedListJson
+      MysqlQuery
+      MysqlQueryBoundArgs
+      SudoersCommands
+      IniFileValues
+      IniFileSectionHasValues
+      DebconfValue
+      DockerContainerList
+      RawCommandArgv
+      XmlChildren
+      FindListOption
+      FindMode
+      DeployHelperAny
+      JsonContainerStringAny
+      PostgresqlQueryContainer
+      AptListOrString
+    end
+
+    private PARAM_WIRE_DISPATCH = begin
+      dispatch = Hash({String, String}, ParamWireStrategy).new
+      {
+        {"assert", "that"}                   => ParamWireStrategy::AssertThat,
+        {"assert", "fail_msg"}               => ParamWireStrategy::AssertMessage,
+        {"assert", "msg"}                    => ParamWireStrategy::AssertMessage,
+        {"assert", "success_msg"}            => ParamWireStrategy::AssertMessage,
+        {"debug", "msg"}                     => ParamWireStrategy::DebugMsg,
+        {"fail", "msg"}                      => ParamWireStrategy::NonStringRawContainer,
+        {"uri", "body"}                      => ParamWireStrategy::NonStringHashOrArray,
+        {"copy", "content"}                  => ParamWireStrategy::NonStringHashOrArray,
+        {"fetch", "src"}                     => ParamWireStrategy::NonStringHashOrArray,
+        {"fetch", "dest"}                    => ParamWireStrategy::NonStringHashOrArray,
+        {"set_stats", "data"}                => ParamWireStrategy::SetStatsData,
+        {"mysql_db", "name"}                 => ParamWireStrategy::MysqlDbName,
+        {"mysql_user", "priv"}               => ParamWireStrategy::NonStringHashOrArray,
+        {"mysql_query", "query"}             => ParamWireStrategy::MysqlQuery,
+        {"mysql_info", "filter"}             => ParamWireStrategy::MarkedListJson,
+        {"mysql_info", "exclude_fields"}     => ParamWireStrategy::MarkedListJson,
+        {"mysql_query", "positional_args"}   => ParamWireStrategy::MysqlQueryBoundArgs,
+        {"mysql_query", "named_args"}        => ParamWireStrategy::MysqlQueryBoundArgs,
+        {"mysql_query", "session_vars"}      => ParamWireStrategy::MysqlQueryBoundArgs,
+        {"sudoers", "commands"}              => ParamWireStrategy::SudoersCommands,
+        {"ini_file", "values"}               => ParamWireStrategy::IniFileValues,
+        {"ini_file", "section_has_values"}   => ParamWireStrategy::IniFileSectionHasValues,
+        {"debconf", "value"}                 => ParamWireStrategy::DebconfValue,
+        {"debconf", "answer"}                => ParamWireStrategy::DebconfValue,
+        {"dconf", "value"}                   => ParamWireStrategy::NonStringHashOrArray,
+        {"xml", "set_children"}              => ParamWireStrategy::XmlChildren,
+        {"xml", "add_children"}              => ParamWireStrategy::XmlChildren,
+        {"find", "mode"}                     => ParamWireStrategy::FindMode,
+        {"dnf_config_manager", "name"}       => ParamWireStrategy::NonStringHashOrArray,
+        {"dnf_config_manager", "state"}      => ParamWireStrategy::NonStringHashOrArray,
+        {"apt", "name"}                      => ParamWireStrategy::AptListOrString,
+        {"apt", "package"}                   => ParamWireStrategy::AptListOrString,
+        {"apt", "pkg"}                       => ParamWireStrategy::AptListOrString,
+        {"yum_repository", "baseurl"}        => ParamWireStrategy::NonStringArray,
+        {"yum_repository", "gpgkey"}         => ParamWireStrategy::NonStringArray,
+        {"yum_repository", "exclude"}        => ParamWireStrategy::NonStringArray,
+        {"yum_repository", "includepkgs"}    => ParamWireStrategy::NonStringArray,
+        {"yum_repository", "password"}       => ParamWireStrategy::NonStringHashOrArray,
+        {"yum_repository", "proxy_password"} => ParamWireStrategy::NonStringHashOrArray,
+      }.each { |pair, strategy| dispatch[pair] = strategy }
+
+      {"package", "zypper"}.each do |mod|
+        {"name", "pkg"}.each { |key| dispatch[{mod, key}] = ParamWireStrategy::NonStringRawContainer }
+      end
+      {"dnf", "dnf5", "yum", "dnf_versionlock", "yum_versionlock"}.each do |mod|
+        {"name", "pkg", "state"}.each { |key| dispatch[{mod, key}] = ParamWireStrategy::NonStringRawContainer }
+      end
+      {"name", "use"}.each { |key| dispatch[{"hostname", key}] = ParamWireStrategy::NonStringRawContainer }
+      {"name", "hostname", "host"}.each { |key| dispatch[{"add_host", key}] = ParamWireStrategy::NonStringRawContainer }
+      {"groupname", "groups", "group"}.each { |key| dispatch[{"add_host", key}] = ParamWireStrategy::NonStringArray }
+      {"name", "remote", "method", "state", "executable", "no_dependencies"}.each do |key|
+        dispatch[{"flatpak", key}] = ParamWireStrategy::NonStringRawContainer
+      end
+      {"paths", "name", "path", "patterns", "pattern", "excludes", "exclude"}.each do |key|
+        dispatch[{"find", key}] = ParamWireStrategy::FindListOption
+      end
+      {"query", "positional_args", "named_args", "search_path"}.each do |key|
+        dispatch[{"postgresql_query", key}] = ParamWireStrategy::PostgresqlQueryContainer
+      end
+      PODMAN_CONTAINER_LIST_PARAMS.each do |mod|
+        PODMAN_CONTAINER_LIST_KEYS.each { |key| dispatch[{mod, key}] = ParamWireStrategy::NonStringArray }
+      end
+      DOCKER_CONTAINER_LIST_PARAMS.each do |mod|
+        DOCKER_CONTAINER_LIST_KEYS.each { |key| dispatch[{mod, key}] = ParamWireStrategy::DockerContainerList }
+      end
+      RAW_COMMAND_MODULES.each do |mod|
+        next if mod.includes?('.')
+        dispatch[{mod, "argv"}] = ParamWireStrategy::RawCommandArgv
+      end
+      dispatch
+    end
+
+    private PARAM_WIRE_MODULE_DISPATCH = {
+      "set_fact"           => ParamWireStrategy::SetFact,
+      "deploy_helper"      => ParamWireStrategy::DeployHelperAny,
+      "dnf_config_manager" => ParamWireStrategy::JsonContainerStringAny,
+    }
+
+    # Applies the table/strategy dispatch for one module parameter, returning
+    # the wire text or nil when no module-specific strategy claims the value.
+    private def self.module_param_wire(module_short : String, key_text : String, value : YAML::Any) : String?
+      if strategy = PARAM_WIRE_DISPATCH[{module_short, key_text}]?
+        wire = apply_param_wire_strategy(strategy, value)
+        return wire if wire
+      end
+      if strategy = PARAM_WIRE_MODULE_DISPATCH[module_short]?
+        wire = apply_param_wire_strategy(strategy, value)
+        return wire if wire
+      end
+      nil
+    end
+
+    private def self.apply_param_wire_strategy(strategy : ParamWireStrategy, value : YAML::Any) : String?
+      case strategy
+      when ParamWireStrategy::AssertThat
+        # `that:` is a list of independent condition strings (or, per
+        # Ansible, a single bare string) - stringify_value's own Array
+        # handling joins with a comma, which would corrupt any condition
+        # that itself contains one (e.g. a list literal like `x in [1, 2,
+        # 3]`), so this is JSON-encoded instead and decoded back into an
+        # Array(String) on the plugin side. A non-string item keeps its
+        # YAML type under the member marker (live-verified vs 2.21.6:
+        # `that: [123]`, `[null]` and `[{a: 1}]` fail "Conditional
+        # expressions must be strings."/the empty-conditional wording,
+        # while a bare bool item is a real bool whose false form reports
+        # assertion: false); a plain string item stays bare text, so a
+        # quoted "123"/"false" keeps the string shape real keeps.
+        conditions = value.as_a?.try(&.map { |item| marked_list_member(item) }) ||
+                     [value.raw.is_a?(String) ? stringify_value(value) : Krikri::NON_STRING_MEMBER_PREFIX + value.to_json]
+        conditions.to_json
+      when ParamWireStrategy::AssertMessage
+        # assert's fail_msg/msg/success_msg (spec type str_or_list_of_str)
+        # keep a LIST native the same way debug's msg container does:
+        # Ansible's assert action assigns `result['msg'] = fail_msg`
+        # verbatim, so a list-valued one fails with {"msg": ["a", "b"]}
+        # and the [ERROR] chain reprs it "['a', 'b']" (live-verified vs
+        # 2.21.6 on linux-system-roles.mssql's own EULA assert, issue
+        # #1184 - the generic comma-join fused the lines into one string).
+        # NATIVE_TYPED_PREFIX rather than bare JSON text so a literal
+        # STRING that merely looks like a list ('["a"]') stays the string
+        # Ansible keeps. Templated WHOLE values are never marked here - the
+        # executor's whole-span structural evaluation owns their type.
+        if value.as_a? || value.as_h? || value.raw.nil?
+          Krikri::NATIVE_TYPED_PREFIX + Krikri.encode_native_wire_json(Vault.yaml_value_to_json(value))
+        end
+      when ParamWireStrategy::SetFact
+        # A literal list/dict-valued fact (`set_fact: my_list: ["a", "b"]`,
+        # not a `{{ }}`-templated one) hits the exact same comma-joining
+        # problem "assert.that" works around - stringify_value's Array case
+        # comma-joins a list of scalars ("a,b"), indistinguishable from a
+        # single string containing a comma. JSON-encoding here (like
+        # "that:") gives SetFactPlugin#coerce's leading-bracket check
+        # something real to detect. The nested mapping keys keep their
+        # Python types (an int sub-key stays an int for dict2items/to_yaml,
+        # issue #2801) - plain `to_json` stringifies every key and crashes
+        # on a bool/null one anyway.
+        if value.as_a? || value.as_h?
+          Vault.yaml_value_to_json(value, typed_keys: true).to_json
+        elsif fact_literal_scalar?(value)
+          # A literal (non-templated) YAML SCALAR set_fact value keeps its
+          # YAML type across the strings-only param wire the same way a
+          # whole-span `{{ expr }}` one already does (NATIVE_TYPED_PREFIX):
+          # `a: "5"` stayed the str its YAML quoting says it is, `5` int,
+          # `0644` the YAML-1.1 octal int 420, `yes`/`no` bools, `~`
+          # None (live-verified vs 2.19.11). Templated values are NOT
+          # prefixed - they stay raw template text for the executor's own
+          # whole-span structural evaluation.
+          fact_literal_wire_value(value)
+        end
+      when ParamWireStrategy::DebugMsg
+        # debug: msg: 1 / true / 1.5 prints the native YAML scalar (real
+        # templates msg through the native-typing Templar); the
+        # strings-only wire would otherwise turn it into "1"/"true".
+        if value.raw.is_a?(Int64) || value.raw.is_a?(Int32) || value.raw.is_a?(Float64) || value.raw.is_a?(Bool)
+          fact_literal_wire_value(value)
+        elsif value.raw.is_a?(Hash) || value.raw.is_a?(Array)
+          # debug: msg: <list-or-dict> keeps the container native the same
+          # way the scalar branch does: Ansible's debug action puts the
+          # task arg into result['msg'] verbatim, so a YAML list msg
+          # prints/registers as a real list (issue #7 - the generic
+          # comma-join fused the items into one string). The
+          # NATIVE_TYPED_PREFIX payload carries the leaves' `{{ }}`
+          # templates intact; substitute_task_params renders them per-leaf
+          # before the action plugin decodes the container. Templated
+          # WHOLE values are never marked here.
+          Krikri::NATIVE_TYPED_PREFIX + Krikri.encode_native_wire_json(Vault.yaml_value_to_json(value))
+        end
+      when ParamWireStrategy::NonStringHashOrArray
+        # A YAML mapping/list under a container-aware option rides
+        # NON_STRING_PARAM_PREFIX so the plugin can still tell it from a
+        # user-authored string after demotion (issues #1489, #1959,
+        # #2537, #2538, #2575, #2630, #2653).
+        if value.as_h? || value.as_a?
+          Krikri::NON_STRING_PARAM_PREFIX + value.to_json
+        end
+      when ParamWireStrategy::NonStringRawContainer
+        # Same NON_STRING_PARAM_PREFIX seam for the branches whose guard
+        # tested raw Hash/Array (fail, package/zypper, dnf family,
+        # hostname, add_host name, flatpak).
+        if value.raw.is_a?(Hash) || value.raw.is_a?(Array)
+          Krikri::NON_STRING_PARAM_PREFIX + value.to_json
+        end
+      when ParamWireStrategy::NonStringArray
+        # Same marker for options whose native shape matters only for a
+        # YAML list (add_host groups, podman_container list options,
+        # sudoers commands, yum_repository list options).
+        if value.as_a?
+          Krikri::NON_STRING_PARAM_PREFIX + value.to_json
+        end
+      when ParamWireStrategy::SetStatsData
+        # set_stats is a controller-side ACTION plugin, and its `data` is
+        # templated natively before the dict-shape check: a YAML mapping
+        # succeeds while a STRING that merely looks like JSON fails with
+        # "The 'data' option needs to be a dictionary/hash" (issue #1242).
+        # The mapping rides NATIVE_TYPED_PREFIX, with non-string sub-key
+        # types recorded in the suffix (issue #2673); the recursive
+        # converter avoids to_json crashing on a bool/null sub-key.
+        if value.as_h?
+          Krikri::NATIVE_TYPED_PREFIX + Krikri.encode_native_wire_json(Vault.yaml_value_to_json(value)) + Krikri::DATA_KEY_TYPES_SUFFIX + stats_data_key_types_json(value)
+        end
+      when ParamWireStrategy::MysqlDbName
+        # `name:` is `type='list', elements='str'` in Ansible's mysql_db
+        # (a multi-database run is a single task), so the generic
+        # comma-join would fuse the names into one string. JSON-encoded
+        # here; MysqlDbPlugin#parse_name_list decodes it back.
+        if list = value.as_a?
+          list.map { |item| stringify_value(item) }.to_json
+        end
+      when ParamWireStrategy::MarkedListJson
+        # mysql_query's list `query:` and mysql_info's filter lists:
+        # JSON-encoded with non-string members keeping their YAML type
+        # under the member marker so the plugin applies its own
+        # elements='str' check.
+        if list = value.as_a?
+          list.map { |item| marked_list_member(item) }.to_json
+        end
+      when ParamWireStrategy::MysqlQuery
+        # `query:` as a list of independent SQL statements avoids
+        # comma-joining hazard; a mapping is rejected by mysql_query.py's
+        # own type check, so it rides the whole-value marker instead.
+        if list = value.as_a?
+          list.map { |item| marked_list_member(item) }.to_json
+        elsif value.as_h?
+          Krikri::NON_STRING_PARAM_PREFIX + value.to_json
+        end
+      when ParamWireStrategy::MysqlQueryBoundArgs
+        # `positional_args:` (list), `named_args:`/`session_vars:` (dict)
+        # are pymysql's client-side bound parameters - the same JSON wire
+        # as `query:` above, with members keeping native YAML types.
+        if list = value.as_a?
+          list.map { |item| marked_list_member(item) }.to_json
+        elsif value.as_h?
+          value.as_h.each_with_object(Hash(String, String).new) do |pair, encoded|
+            encoded[pair[0].to_s] = marked_list_member(pair[1])
+          end.to_json
+        end
+      when ParamWireStrategy::SudoersCommands
+        # `commands:` is type=list, elements=str - keep the native list
+        # JSON so the plugin can split only scalar strings; a scalar
+        # string (even JSON-looking) stays a marked string instead of
+        # being parsed as JSON.
+        if value.as_a?
+          Krikri::NON_STRING_PARAM_PREFIX + value.to_json
+        elsif (text = value.as_s?) && !text.includes?("{{") && !text.includes?("{%") && !text.includes?("{#")
+          Krikri::NON_STRING_PARAM_PREFIX + JSON::Any.new(text).to_json
+        end
+      when ParamWireStrategy::IniFileValues
+        # `values:` list has the same comma-joining hazard (and an empty
+        # string element would vanish into a leading comma), so it is
+        # marked JSON; a scalar string is split on commas by Ansible's
+        # type=list and must stay a marked string.
+        if list = value.as_a?
+          entries = list.map { |item| stringify_value(item) }
+          Krikri::NON_STRING_PARAM_PREFIX + entries.to_json
+        elsif (text = value.as_s?) && !text.includes?("{{") && !text.includes?("{%") && !text.includes?("{#")
+          Krikri::NON_STRING_PARAM_PREFIX + JSON::Any.new(text).to_json
+        end
+      when ParamWireStrategy::IniFileSectionHasValues
+        # A list of string section conditions is a list of dicts to
+        # Ansible's argspec (check_type_dict converts each member); the
+        # generic comma-join would pass one bare string and reject it
+        # before the module runs. JSON-encode only the nonempty all-string
+        # list shape.
+        if (list = value.as_a?) && !list.empty? && list.all? { |item| item.raw.is_a?(String) }
+          list.map { |item| item.as_s }.to_json
+        end
+      when ParamWireStrategy::DebconfValue
+        # debconf's `value:` is type raw and, after 2.17, a list under
+        # `vtype: multiselect` reaches the module natively (sorted and
+        # joined with ", "). JSON-encoded here; DebconfPlugin's
+        # #value_array_param decodes it back.
+        value.to_json if value.as_a?
+      when ParamWireStrategy::DockerContainerList
+        # community.docker's docker_container list-typed options (and the
+        # list form of its dict-typed env/labels) travel JSON-encoded so
+        # commas inside elements stay inside their element; nested members
+        # keep their native JSON shape (issue #2529).
+        if list = value.as_a?
+          docker_container_list_wire(list)
+        end
+      when ParamWireStrategy::RawCommandArgv
+        # `argv:` (command:'s list form) avoids shell quoting; JSON-encoded
+        # so commas/spaces inside an argument stay one element.
+        if list = value.as_a?
+          list.map { |item| stringify_value(item) }.to_json
+        end
+      when ParamWireStrategy::XmlChildren
+        # community.general.xml's set_children/add_children are
+        # type=list, elements=raw: Ansible's check_type_list hands the
+        # module a REAL list whose members keep their YAML types. The
+        # native container rides the whole-value literal marker and
+        # XmlPlugin#children_param decodes it back.
+        if value.as_a?
+          Krikri::NON_STRING_PARAM_PREFIX + Vault.yaml_value_to_json(value).to_json
+        end
+      when ParamWireStrategy::FindListOption
+        # find's list options keep their native shape (a comma inside a
+        # list member is one member; a quoted string that looks like a
+        # bracketed list is still that literal string).
+        if value.as_a? || value.as_h? || value.raw.is_a?(Int64 | Int32 | Float64 | Bool) ||
+           ((str = value.as_s?) && str.strip.starts_with?('[') && str.strip.ends_with?(']'))
+          Krikri::NON_STRING_PARAM_PREFIX + value.to_json
+        end
+      when ParamWireStrategy::FindMode
+        # find.py's mode guard rejects a truthy non-string (including an
+        # unquoted YAML octal-looking int like 0644) and treats a falsy
+        # non-string (0/false) as no mode; the permission modules'
+        # int-to-octal rescue below must not turn that int into a string.
+        if !value.raw.nil? && !value.as_s?
+          Krikri::NON_STRING_PARAM_PREFIX + value.to_json
+        end
+      when ParamWireStrategy::DeployHelperAny
+        # deploy_helper's keep_releases: is type:int; a literal empty list
+        # is a list to check_type_int, so keep the empty container marked.
+        if value.as_a?.try(&.empty?)
+          Krikri::NON_STRING_PARAM_PREFIX + "[]"
+        elsif (text = value.as_s?) && json_container_string?(text)
+          # A quoted string that merely looks like a JSON object/array is
+          # a Python str to check_type_str/list, not a container.
+          Krikri::NON_STRING_PARAM_PREFIX + text.to_json
+        end
+      when ParamWireStrategy::JsonContainerStringAny
+        # Same quoted-JSON-string guard for dnf_config_manager's options
+        # whose argspec type is list/str rather than raw.
+        if (text = value.as_s?) && json_container_string?(text)
+          Krikri::NON_STRING_PARAM_PREFIX + text.to_json
+        end
+      when ParamWireStrategy::PostgresqlQueryContainer
+        # postgresql_query's query/positional_args/named_args/search_path
+        # are raw/list/dict options whose elements can contain SQL commas,
+        # template text or native non-string members; keep the container
+        # JSON behind the non-string marker (same wire as mysql_query).
+        if value.as_a? || value.as_h?
+          Krikri::NON_STRING_PARAM_PREFIX + Vault.yaml_value_to_json(value).to_json
+        end
+      when ParamWireStrategy::AptListOrString
+        # apt's `name:` is type=list, elements=str: a YAML list stays a
+        # native container, while a quoted string is a Python str that
+        # check_type_list comma-splits - even one that looks like JSON
+        # ("[]" is one package name, not an empty list).
+        if value.as_a?
+          Krikri::NON_STRING_PARAM_PREFIX + value.to_json
+        elsif (text = value.as_s?) && !text.includes?("{{") && !text.includes?("{%") && !text.includes?("{#")
+          Krikri::NON_STRING_PARAM_PREFIX + JSON::Any.new(text).to_json
+        end
+      end
+    end
+
+    # The value-shape fallback wire for parameters with no module-specific
+    # strategy: generic empty lists, scalar-option containers, container vs
+    # scalar lists, the YAML-octal mode rescue, null/scalar/native containers
+    # and the plain stringified default.
+    private def self.generic_param_wire(module_name : String, key_text : String, value : YAML::Any) : String
+      if value.as_a?.try(&.empty?)
+        # A literal empty-list param value (any module, any key - Ansible
+        # keeps a literal YAML `[]` a natively-typed empty container) must
+        # stay distinguishable from an empty STRING on the strings-only
+        # plugin wire. "[]" is the same wire text the templated whole-span
+        # path already renders an empty container to.
+        "[]"
+      elsif (scalar_container_wire = scalar_option_container_wire(module_name, key_text, value))
+        # A non-string YAML container given to an option whose argspec
+        # type is scalar: str/path keep Python str() text, rejecting
+        # types carry it natively under NON_STRING_PARAM_PREFIX.
+        scalar_container_wire
+      elsif (list = value.as_a?) && list.any? { |item| item.raw.is_a?(Hash) || item.raw.is_a?(Array) }
+        # A literal list carrying dict or nested-list members keeps every
+        # member natively typed under the whole-value marker (group_by,
+        # add_host groups); the executor templates its leaves one by one.
+        Krikri::NON_STRING_PARAM_PREFIX + value.to_json
+      elsif (list = value.as_a?)
+        # A literal non-empty YAML list without dict members - the generic
+        # comma-joined wire form every list param already travels as.
+        # Non-string scalar members keep their YAML type under the member
+        # marker; every demotion site reduces them back to the member text
+        # stringify_value always produced.
+        list.map { |item| marked_list_member(item) }.join(",")
+      elsif key_text.in?({"mode", "directory_mode"}) && (raw = value.raw).is_a?(Int64 | Int32) && mode_octal_rescue_applies?(module_name, key_text)
+        # `mode: 0770` (unquoted) is ambiguous YAML: Crystal resolves it to
+        # decimal 504, and file.cr's octal parser would corrupt it a second
+        # time. Re-derive the original octal digit text and prepend "0" for
+        # template.cr/copy.cr's octal-vs-decimal branch. Only permission-
+        # style modules whose mode is type raw take this rescue.
+        "0" + raw.to_s(8)
+      elsif value.raw.nil?
+        # A literal YAML null param value is Python None in ansible-core -
+        # NOT an empty string. Ride NONE_SENTINEL like whole-span null.
+        NONE_SENTINEL
+      elsif value.raw.is_a?(Int64 | Int32 | Float64 | Bool)
+        # A non-string scalar literal keeps its YAML type across the
+        # strings-only wire under NON_STRING_PARAM_PREFIX; BasePlugin
+        # demotes it back to stringify_value's exact string while retaining
+        # the native value for type-checking plugins.
+        Krikri::NON_STRING_PARAM_PREFIX + value.to_json
+      elsif value.as_h?
+        # A literal mapping arg with no special wire of its own travels as
+        # the whole-value marker carrying its leaf-typed JSON so the
+        # executor can render leaves and re-encode (issue #2882).
+        Krikri::NON_STRING_PARAM_PREFIX + Vault.maybe_decrypt(value.to_json)
+      else
+        Vault.maybe_decrypt(stringify_value(value))
+      end
+    end
+
     private def self.parse_module_params(yaml : YAML::Any, module_name : String) : Hash(String, String)
       params = Hash(String, String).new
       module_short = module_name.split('.').last
@@ -13135,682 +13585,9 @@ module Krikri
           # finalization sorts keys across types and crashes
           # nondeterministically there, a shape no validate call names.
           param_key = param_wire_key(key, module_short)
-          if module_short == "assert" && key.to_s == "that"
-            # `that:` is a list of independent condition strings (or, per
-            # Ansible, a single bare string) - stringify_value's own
-            # Array handling joins with a comma, which would corrupt any
-            # condition that itself contains one (e.g. a list literal like
-            # `x in [1, 2, 3]`), so this is JSON-encoded instead and
-            # decoded back into an Array(String) on the plugin side.
-            # A non-string item keeps its YAML type under the member
-            # marker (live-verified vs 2.21.6: `that: [123]`, `[null]` and
-            # `[{a: 1}]` fail "Conditional expressions must be strings."/
-            # the empty-conditional wording, while a bare bool item is a
-            # real bool whose false form reports assertion: false); a
-            # plain string item stays bare text, so a quoted "123"/"false"
-            # keeps the string shape real keeps.
-            conditions = value.as_a?.try(&.map { |item| marked_list_member(item) }) ||
-                         [value.raw.is_a?(String) ? stringify_value(value) : Krikri::NON_STRING_MEMBER_PREFIX + value.to_json]
-            params[param_key] = conditions.to_json
-          elsif module_short == "set_fact" && (value.as_a? || value.as_h?)
-            # A literal list/dict-valued fact (`set_fact: my_list: ["a",
-            # "b"]`, not a `{{ }}`-templated one) hits the exact same
-            # comma-joining problem "assert.that" above already works
-            # around - stringify_value's Array case comma-joins a list of
-            # scalars ("a,b"), which is indistinguishable from a single
-            # string containing a comma and has no leading `[`/`{` for
-            # SetFactPlugin#coerce's own JSON-detection to catch. The
-            # fact silently became a flat comma-joined String instead of
-            # a real array - invisible until something reads it back as
-            # a list, e.g. a later `loop: "{{ my_list }}"`, which then
-            # saw a String (not an Array), failed to resolve any loop
-            # items at all, and ran the task once with `item` undefined.
-            # JSON-encoding here (like "that:") gives coerce's existing
-            # leading-bracket check something real to detect. The nested
-            # mapping keys keep their Python types (an int sub-key stays an
-            # int for dict2items/to_yaml, issue #2801) - plain `to_json`
-            # stringifies every key and crashes on a bool/null one anyway.
-            params[param_key] = Vault.yaml_value_to_json(value, typed_keys: true).to_json
-          elsif module_short == "debug" && key.to_s == "msg" && (value.raw.is_a?(Int64) || value.raw.is_a?(Int32) || value.raw.is_a?(Float64) || value.raw.is_a?(Bool))
-            # debug: msg: 1 / true / 1.5 prints the native YAML scalar (real
-            # templates msg through the native-typing Templar); the strings-only
-            # wire would otherwise turn it into "1"/"true"
-            params[param_key] = fact_literal_wire_value(value)
-          elsif module_short == "debug" && key.to_s == "msg" && (value.raw.is_a?(Hash) || value.raw.is_a?(Array))
-            # debug: msg: <list-or-dict> keeps the container native the same
-            # way the scalar branch above does: Ansible's debug action puts
-            # the task arg into result['msg'] verbatim, so a YAML list msg
-            # prints/registers as a real list (zhan9san.java round, issue #7
-            # - the generic comma-join below fused the items into one
-            # string). The NATIVE_TYPED_PREFIX payload carries the leaves'
-            # `{{ }}` templates intact; substitute_task_params renders them
-            # per-leaf before the action plugin decodes the container.
-            # Templated WHOLE values (`msg: "{{ list_var }}"`) are never
-            # marked here - the executor's whole-span structural evaluation
-            # owns their type, as for every other module.
-            params[param_key] = Krikri::NATIVE_TYPED_PREFIX + Krikri.encode_native_wire_json(Vault.yaml_value_to_json(value))
-          elsif module_short == "assert" && key.to_s.in?({"fail_msg", "msg", "success_msg"}) && (value.as_a? || value.as_h? || value.raw.nil?)
-            # assert's fail_msg/msg/success_msg (spec type
-            # str_or_list_of_str) keep a LIST native the same way debug's
-            # msg container above does: Ansible's assert action assigns
-            # `result['msg'] = fail_msg` verbatim, so a list-valued one
-            # fails with {"msg": ["a", "b"]} and the [ERROR] chain reprs
-            # it "['a', 'b']" (live-verified vs 2.21.6 on
-            # linux-system-roles.mssql's own EULA assert, issue #1184 -
-            # the generic comma-join below fused the lines into one
-            # string). NATIVE_TYPED_PREFIX rather than bare JSON text so
-            # a literal STRING that merely looks like a list ('["a"]')
-            # stays the string Ansible keeps. Templated WHOLE values are
-            # never marked here - the executor's whole-span structural
-            # evaluation owns their type, as for debug's msg.
-            params[param_key] = Krikri::NATIVE_TYPED_PREFIX + Krikri.encode_native_wire_json(Vault.yaml_value_to_json(value))
-          elsif module_short == "fail" && key.to_s == "msg" && (value.raw.is_a?(Hash) || value.raw.is_a?(Array))
-            # fail: msg keeps CONTAINER literals native too: Ansible's fail
-            # action puts the task arg into result['msg'] verbatim, so
-            # `fail: {msg: [1, 'a']}` fails with {"msg": [1, "a"]} and
-            # `msg: {a: 1}` with {"msg": {"a": 1}} (live-verified vs
-            # 2.19.11). The generic container wires would erase that: a
-            # scalar list comma-joins (indistinguishable from the STRING
-            # "1,a"), a dict/JSON-bearing list renders as bare JSON text
-            # (indistinguishable from a string that looks like JSON), and
-            # an empty list collapses to "[]". The whole-value
-            # NON_STRING_PARAM_PREFIX marker keeps the native JSON payload
-            # reachable (FailActionPlugin/fail.cr decode it back) while
-            # every demotion site reduces it to plain text for anything
-            # that never asks. Placed ahead of the generic
-            # empty-list/dict-member-list/JSON branches so every fail msg
-            # container takes this wire. Templated values are never marked.
-            params[param_key] = Krikri::NON_STRING_PARAM_PREFIX + value.to_json
-          elsif module_short == "uri" && key.to_s == "body" && (value.as_h? || value.as_a?)
-            # uri.py hands a non-string body to json.dumps and only takes a
-            # str verbatim, but the generic wire below flattens a mapping
-            # to compact JSON text - the same text a user-authored JSON
-            # STRING body arrives as - so the plugin cannot tell them
-            # apart and re-serialize the mapping the way ansible does
-            # (spaced separators, ensure_ascii escapes, native leaf
-            # types). NON_STRING_PARAM_PREFIX keeps the container
-            # reachable for plugins/uri.cr while every other body_format
-            # (and the argspec checks) still sees the previous plain JSON
-            # text (issue #1489).
-            params[param_key] = Krikri::NON_STRING_PARAM_PREFIX + value.to_json
-          elsif module_short == "copy" && key.to_s == "content" && (value.as_h? || value.as_a?)
-            # ansible-core's copy ACTION plugin json.dumps'es a dict/list
-            # content before anything writes it (copy.py's `isinstance(
-            # content, dict) or isinstance(content, list)` branch), so the
-            # file gets json's default ", "/": " separators and no trailing
-            # newline. The generic wire below flattens a mapping to compact
-            # JSON text and a scalar list to "a,b" - the same text a
-            # user-authored STRING content arrives as, so the plugin could
-            # not tell a container from a string.
-            # NON_STRING_PARAM_PREFIX keeps it reachable for
-            # plugins/copy.cr while the argspec checks still see the
-            # previous plain text (issue #1959).
-            params[param_key] = Krikri::NON_STRING_PARAM_PREFIX + value.to_json
-          elsif module_short == "fetch" && key.to_s.in?({"src", "dest"}) &&
-                (value.as_h? || value.as_a?)
-            # fetch's action plugin isinstance-checks src/dest as str
-            # before any module runs, so a YAML list/dict there fails with
-            # "Invalid type supplied for source/dest option, it must be a
-            # string" (live-verified vs 2.21.6). The generic wires below
-            # comma-join a scalar list and emit a dict's JSON text - both
-            # indistinguishable from a user-authored path - so the native
-            # container rides NON_STRING_PARAM_PREFIX for
-            # FetchPlugin#non_string_param.
-            params[param_key] = Krikri::NON_STRING_PARAM_PREFIX + value.to_json
-          elsif module_short == "set_stats" && key.to_s == "data" && value.as_h?
-            # set_stats is a controller-side ACTION plugin, and its `data`
-            # is templated natively before the dict-shape check: a YAML
-            # mapping succeeds while a STRING that merely looks like JSON
-            # (`data: '{"a": 1}'`) fails with "The 'data' option needs to
-            # be a dictionary/hash". The generic wire below stringifies
-            # both shapes to the same JSON text, so the mapping rides
-            # NATIVE_TYPED_PREFIX - the marker the executor's
-            # #execute_set_stats decodes (issue #1242).
-            # value.to_json would crash on a bool/null sub-key ("Can't
-            # convert Bool to a JSON object key") and drop the whole
-            # task; the recursive converter stringifies sub-keys instead
-            # (issue #2673) - the native sub-key types ride the suffix.
-            params[param_key] = Krikri::NATIVE_TYPED_PREFIX + Krikri.encode_native_wire_json(Vault.yaml_value_to_json(value)) + Krikri::DATA_KEY_TYPES_SUFFIX + stats_data_key_types_json(value)
-          elsif (module_short == "package" || module_short == "zypper") &&
-                key.to_s.in?({"name", "pkg"}) && (value.raw.is_a?(Hash) || value.raw.is_a?(Array))
-            # package's name:/pkg: are forwarded verbatim to the backend
-            # module, where dnf's type:list keeps a native YAML list and
-            # treats a literal "[]" string as one package spec. Keep the
-            # container marked so the plugin can make the same distinction.
-            # community.general.zypper's name:/pkg: is the same type:list
-            # (elements:str) option, with the same empty-list vs literal
-            # "[]" and comma-in-member distinction.
-            params[param_key] = Krikri::NON_STRING_PARAM_PREFIX + value.to_json
-          elsif (module_short.in?({"dnf", "dnf5", "yum", "dnf_versionlock", "yum_versionlock"}) && key.to_s.in?({"name", "pkg", "state"}) && (value.raw.is_a?(Hash) || value.raw.is_a?(Array)))
-            # dnf/dnf5/yum's name: is type:list and state: carries
-            # choices over the raw value, so a YAML mapping/list there
-            # fails argspec with the container's type/repr
-            # (live-verified vs 2.21.6, issue #2538: `name: {a: b}` ->
-            # "argument 'name' is of type dict ... cannot be converted
-            # to a list"; `state: [present]` -> "got: ['present']").
-            # community.general.dnf_versionlock's and yum_versionlock's
-            # name: are the same type:list/elements:str option, and
-            # their module bodies apply check_type_list's exact rules
-            # (a list keeps its members verbatim, an "" is ONE empty
-            # spec, a string is comma-split with no trimming) - the
-            # generic comma-join/JSON wires erase which shape the
-            # playbook wrote, so the native container rides here too
-            # (issues #2619, #2607).
-            # The generic wires below (a scalar list comma-joins, a dict
-            # renders bare JSON text) hand the plugin a plain string
-            # indistinguishable from a user-authored one, so the
-            # failure vanished. NON_STRING_PARAM_PREFIX keeps the native
-            # container reachable for the plugin's argspec checks while
-            # every demotion site reduces it to the same plain text
-            # anything else saw - the hostname seam above.
-            params[param_key] = Krikri::NON_STRING_PARAM_PREFIX + value.to_json
-          elsif module_short == "hostname" && key.to_s.in?({"name", "use"}) && (value.raw.is_a?(Hash) || value.raw.is_a?(Array))
-            # hostname's name:/use: are type:str in its argument_spec, so
-            # Ansible's check_type_str converts a YAML mapping/list with
-            # Python str() - the repr "{'a': 'b'}"/"['a', 'b']" - where
-            # the generic wire below would hand the plugin compact JSON
-            # text ("{\"a\":\"b\"}") or a comma-join ("a,b") that no
-            # demotion can tell from a user-authored string (live-verified
-            # vs 2.21.6, issue #2537). NON_STRING_PARAM_PREFIX keeps the
-            # native container reachable for the plugin's python_str_param
-            # while every demotion site reduces it to the same plain text
-            # anything else saw - the same seam add_host's name uses below.
-            params[param_key] = Krikri::NON_STRING_PARAM_PREFIX + value.to_json
-          elsif module_short == "add_host" && key.to_s.in?({"name", "hostname", "host"}) && (value.raw.is_a?(Hash) || value.raw.is_a?(Array))
-            # A dict/list-valued add_host name: Ansible's AddHost result
-            # field validation rejects it as non-str, but the generic
-            # container wires below (a scalar list comma-joins into "a,b",
-            # a dict renders as bare JSON text) hand the executor a plain
-            # STRING that looks like a host name, so the failure vanished.
-            # The marker keeps the native container reachable for
-            # add_host_literal_type_failure (live-verified vs 2.21.6:
-            # `name: {a: b}` / `name: [a, b]` fail with
-            # _AnsibleTaggedDict/_AnsibleTaggedList) while every demotion
-            # site reduces it to the same plain text anything else saw.
-            params[param_key] = Krikri::NON_STRING_PARAM_PREFIX + value.to_json
-          elsif module_short == "add_host" && key.to_s.in?({"groupname", "groups", "group"}) && value.as_a?
-            # add_host iterates the LIST it is given as-is and only
-            # comma-splits a plain STRING (add_host.py's `if
-            # isinstance(groups, list) ... elif isinstance(groups, str)`)
-            # - so a list like ["a,b"] is ONE group there, where the
-            # generic comma-join below makes it two, and `groups: [""]`
-            # collapses onto the empty STRING that means "no groups at
-            # all" instead of reaching inventory's "Invalid empty/false
-            # group name provided:". NON_STRING_PARAM_PREFIX keeps the
-            # native list reachable for
-            # add_host_literal_type_failure (a non-string MEMBER crashes
-            # its strip()) and for the action plugin's own group parse,
-            # while every demotion site still reduces it to the same
-            # comma-joined text (live-verified vs 2.21.6, issue #2630).
-            params[param_key] = Krikri::NON_STRING_PARAM_PREFIX + value.to_json
-          elsif module_short == "flatpak" && key.to_s.in?({"name", "remote", "method", "state", "executable", "no_dependencies"}) && (value.raw.is_a?(Hash) || value.raw.is_a?(Array))
-            # flatpak's name: is type:list (elements:str) and its
-            # remote/method/state/executable options are type:str, so a YAML
-            # mapping/list there fails argspec as a type error - "argument
-            # 'name' is of type dict and we were unable to convert to list:
-            # ..." - or is converted with Python's str() and echoed as the
-            # repr "{'a': 'b'}"/"['a', 'b']" in the choices message and the
-            # executed command ("Executable '{'a': 'b'}' was not found on
-            # the system."). The generic wires below hand the plugin bare
-            # JSON text ("{\"a\":\"b\"}"), indistinguishable from a
-            # user-authored string, so both shapes diverged (live-verified
-            # vs 2.21.6, issue #2653). NON_STRING_PARAM_PREFIX keeps the
-            # native container reachable for FlatpakPlugin's own checks
-            # while every demotion site reduces it to the same plain text
-            # anything else saw - the hostname/dnf seam above.
-            params[param_key] = Krikri::NON_STRING_PARAM_PREFIX + value.to_json
-          elsif module_short == "set_fact" && fact_literal_scalar?(value)
-            # A literal (non-templated) YAML SCALAR set_fact value keeps its
-            # YAML type across the strings-only param wire the same way a
-            # whole-span `{{ expr }}` one already does (NATIVE_TYPED_PREFIX):
-            # Task#params is Hash(String, String), so stringify_value erases
-            # the type at parse time and SetFactPlugin#coerce's legacy
-            # string-shape coercion re-infers one from the text - `a: "5"`
-            # became the int 5, `a: "true"` the bool true and a quoted
-            # `"[1, 2]"` a real array, where ansible-core keeps every
-            # one of them the str its YAML quoting says it is (live-verified
-            # vs 2.19.11). Prefixing the JSON encoding of the parsed YAML
-            # value here makes the plugin's existing NATIVE_TYPED_PREFIX
-            # decode keep the exact YAML type: `"5"` str, `5` int, `0644`
-            # the YAML-1.1 octal int 420 (Crystal's YAML parser resolves it
-            # the same PyYAML way), `yes`/`no` the YAML-1.1 bools, `5.0`
-            # float, `~` None, and a quoted `"true"`/`"[1, 2]"` a plain
-            # string. Templated values (any `{{`/`{%`/`{#` marker) are NOT
-            # prefixed - they stay raw template text for the executor's own
-            # whole-span structural evaluation, which owns their type.
-            params[param_key] = fact_literal_wire_value(value)
-          elsif module_short == "mysql_db" && key.to_s == "name" && value.as_a?
-            # `name:` is `type='list', elements='str'` in Ansible's
-            # mysql_db (a multi-database run is a single task), so the
-            # generic comma-join would fuse the names into one string -
-            # and Ansible's own result echoes BOTH shapes (`db`, the names
-            # joined by a space, and `db_list`, the list itself).
-            # JSON-encoded here; MysqlDbPlugin#parse_name_list decodes it
-            # back into an Array(String) on the plugin side, the same
-            # wire mysql_query's own `query:` list uses.
-            names = value.as_a.map { |item| stringify_value(item) }
-            params[param_key] = names.to_json
-          elsif module_short == "mysql_user" &&
-                key.to_s == "priv" && (value.as_a? || value.as_h?)
-            # `priv:` is `type='raw'`; mysql_user.py converts a dict to
-            # "db.table:PRIV/..." before connecting and fails any other
-            # non-string type outright ("priv parameter must be str or
-            # dict but <class 'list'> was passed") - both BEFORE the driver
-            # gate, so the container's native shape has to survive the
-            # generic comma-join/JSON demotion (issue #2575). The marker
-            # is the same one mysql_query's mapping `query:` rides.
-            params[param_key] = Krikri::NON_STRING_PARAM_PREFIX + value.to_json
-          elsif module_short == "mysql_query" && key.to_s == "query" && value.as_a?
-            # `query:` as a list of independent SQL statements (dev-sec
-            # mysql_hardening's own "Ensure that there are no users
-            # without password" task) has the identical comma-joining
-            # hazard "assert.that" already works around - a statement
-            # legitimately containing a comma (very common in SQL) would
-            # be indistinguishable from a statement boundary. JSON-
-            # encoded here; MysqlQueryPlugin#parse_statements decodes it
-            # back into an Array(String) on the plugin side. A non-string
-            # member keeps its YAML type under the same member marker the
-            # generic comma-joined list uses, so the plugin can fail with
-            # real ansible's "the elements in query list must be strings"
-            # (mysql_query.py's own pre-connection check) instead of
-            # stringifying the member and running it as SQL.
-            statements = value.as_a.map { |item| marked_list_member(item) }
-            params[param_key] = statements.to_json
-          elsif module_short == "mysql_query" && key.to_s == "query" && value.as_h?
-            # A mapping `query:` is rejected by mysql_query.py's own type
-            # check ("the query option value must be a string or list,
-            # passed <class 'dict'>") before it connects; the generic dict
-            # wire below would hand the plugin bare JSON text that looks
-            # exactly like a user-written SQL string, so the container
-            # rides the whole-value marker instead (live-verified
-            # ansible-core 2.21.6 + ansible.mysql 5.2.0).
-            params[param_key] = Krikri::NON_STRING_PARAM_PREFIX + value.to_json
-          elsif module_short == "mysql_info" &&
-                key.to_s.in?({"filter", "exclude_fields"}) && value.as_a?
-            # Both are type='list', elements='str', and mysql_info.py
-            # strips each ELEMENT (`[f.strip() for f in filter]`) before
-            # matching it against its subset names - so a list member
-            # that itself contains a comma ("version,databases") is ONE
-            # unknown name to real, while the generic comma-join would
-            # silently turn it into two known ones. JSON-encoded here;
-            # MysqlInfoPlugin#parse_filter decodes the members back. A
-            # non-string member keeps its YAML type under the same member
-            # marker the generic list wire uses, so parse_filter can
-            # apply elements='str' to it.
-            params[param_key] = value.as_a.map { |item| marked_list_member(item) }.to_json
-          elsif module_short == "mysql_query" &&
-                (key.to_s == "positional_args" || key.to_s == "named_args" || key.to_s == "session_vars") &&
-                (value.as_a? || value.as_h?)
-            # `positional_args:` (a list), `named_args:` (a dict) and
-            # `session_vars:` (a dict) are pymysql's client-side bound
-            # parameters - the same JSON wire as `query:` above, because the
-            # generic comma-join is even more lossy here: claranet.mariadb's
-            # `positional_args: ['']` (a single EMPTY binding, secure
-            # -installation.yml "Get list of hosts for the anonymous
-            # user.") comma-joins to exactly "", which the plugin-side
-            # JSON decode could not tell apart from an unset parameter
-            # and failed the task with "positional_args must be a list"
-            # before ever reaching the server (real ansible fails later,
-            # at the connection, live-verified). A multi-element list
-            # would equally fuse on every comma inside an SQL-bound
-            # value. JSON-encoded here; MysqlQueryPlugin#prepare_arguments
-            # decodes it back on the plugin side. Each member keeps its
-            # native YAML type under the member marker, because pymysql
-            # escapes an int as `1` and a string as `'1'` - the difference
-            # is visible in executed_queries and in the queried value.
-            params[param_key] =
-              if list = value.as_a?
-                list.map { |item| marked_list_member(item) }.to_json
-              else
-                value.as_h.each_with_object(Hash(String, String).new) do |pair, encoded|
-                  encoded[pair[0].to_s] = marked_list_member(pair[1])
-                end.to_json
-              end
-          elsif module_short == "sudoers" && key.to_s == "commands" && value.as_a?
-            # `commands:` is type=list, elements=str - a list member may
-            # itself contain a comma, which the generic comma-join would
-            # split into extra commands. Keep the native list JSON so the
-            # plugin can split only scalar strings the way check_type_list
-            # does.
-            params[param_key] = Krikri::NON_STRING_PARAM_PREFIX + value.to_json
-          elsif module_short == "sudoers" && key.to_s == "commands" &&
-                (text = value.as_s?) && !text.includes?("{{") && !text.includes?("{%") && !text.includes?("{#")
-            # A scalar string commands value (even one that looks like a
-            # JSON array) is comma-split by check_type_list, not parsed as
-            # JSON; mark it as a string so the plugin can tell it apart
-            # from the JSON-encoded list wire above.
-            params[param_key] = Krikri::NON_STRING_PARAM_PREFIX + JSON::Any.new(text).to_json
-          elsif module_short == "ini_file" && key.to_s == "values" && value.as_a?
-            # `values:` (community.general.ini_file's list form of
-            # `value:`, Ansible module's do_ini) has the same comma-joining
-            # hazard assert.that/mysql_query already work around - and a
-            # worse one specific to this param: an EMPTY STRING element
-            # (RedHatOfficial.rhel9_cui round900703's `values: ['', ...]`,
-            # which must produce a bare `ExecStart=` line) comma-joins
-            # into an indistinguishable leading comma and silently
-            # vanishes. JSON-encoded here;
-            # IniFilePlugin#parse_values_list decodes it back into an
-            # Array(String) on the plugin side.
-            entries = value.as_a.map { |item| stringify_value(item) }
-            params[param_key] = Krikri::NON_STRING_PARAM_PREFIX + entries.to_json
-          elsif module_short == "ini_file" &&
-                key.to_s == "values" && (text = value.as_s?) &&
-                !text.includes?("{{") && !text.includes?("{%") && !text.includes?("{#")
-            # A scalar string `values:` (even one that looks like JSON,
-            # `values: '["a"]'`) is split on commas by Ansible's type=list,
-            # not parsed as JSON; mark it as a scalar so the plugin can
-            # tell it apart from the parser's JSON-encoded list wire above.
-            params[param_key] = Krikri::NON_STRING_PARAM_PREFIX + JSON::Any.new(text).to_json
-          elsif module_short == "ini_file" &&
-                key.to_s == "section_has_values" && (list = value.as_a?) &&
-                !list.empty? && list.all? { |item| item.raw.is_a?(String) }
-            # A list of string section conditions (`- option=AllowedIps`
-            # or a JSON/dict-shaped string) is a list of dicts to Ansible's
-            # argspec (check_type_dict converts each member); the generic
-            # comma-join below would pass one bare string and reject it
-            # before the module ever runs. JSON-encode the list so the
-            # argspec sees its list shape; each string member is parsed as
-            # a condition dict plugin-side.
-            params[param_key] = list.map { |item| item.as_s }.to_json
-          elsif module_short == "debconf" &&
-                key.to_s.in?({"value", "answer"}) && value.as_a?
-            # debconf's `value:` is type raw and, after 2.17, a list under
-            # `vtype: multiselect` reaches the module natively: real sorts
-            # and compares the members and writes them joined with ", ".
-            # The generic comma-join below erases the list shape, so
-            # krikri wrote "a,b" and re-seeded an already matching
-            # question as changed. JSON-encoded here; DebconfPlugin's
-            # #value_array_param decodes it back.
-            params[param_key] = value.to_json
-          elsif module_short == "dconf" &&
-                key.to_s == "value" && (value.as_a? || value.as_h?)
-            # dconf's `value:` is type raw: a YAML list/dict reaches the
-            # Python module as a real container and is written through
-            # Python's str() (`['a', 'b']`, `{'a': 1}` - quotes and spaces
-            # included). The generic comma-join below would erase the list
-            # shape for an all-string list ("a,b"), indistinguishable from
-            # a user-authored string, and the bare JSON text for a dict
-            # would be mistaken for the user's own GVariant text. Ride the
-            # whole-value literal marker so DconfPlugin sees the native
-            # container and python-reprs it.
-            params[param_key] = Krikri::NON_STRING_PARAM_PREFIX + value.to_json
-          elsif PODMAN_CONTAINER_LIST_PARAMS.includes?(module_short) &&
-                PODMAN_CONTAINER_LIST_KEYS.includes?(key.to_s) && value.as_a?
-            params[param_key] = Krikri::NON_STRING_PARAM_PREFIX + value.to_json
-          elsif DOCKER_CONTAINER_LIST_PARAMS.includes?(module_short) &&
-                {"command", "entrypoint", "volumes", "ports", "published_ports", "env", "labels", "tmpfs", "exposed_ports", "expose", "exposed", "capabilities", "cap_drop", "devices", "dns_servers", "dns_opts", "dns_search_domains", "groups", "links", "security_opts", "ulimits", "volumes_from", "device_cgroup_rules", "env_file", "sysctls", "storage_opts", "etc_hosts", "log_options", "log_opt", "mounts", "networks", "device_read_bps", "device_write_bps", "device_read_iops", "device_write_iops", "device_requests"}.includes?(key.to_s) && value.as_a?
-            # community.docker's docker_container takes `command` as an
-            # ansible-type `raw` option (a list reaches the daemon as
-            # the argv list verbatim; `entrypoint`, `volumes` and
-            # `ports` are list-typed too, and `env`/`labels` are
-            # dict-typed options Ansible also accepts written as a
-            # list of `KEY=VALUE` strings) - the generic comma-joined
-            # Array wire below would fuse `command: [sh, -c, "echo hello
-            # world"]` into one string and then, plugin-side, into ONE
-            # argv element (live-verified vs 2.19.11 + community.docker
-            # 5.2.1: Ansible runs it, krikri failed to exec "sleep,30"), and
-            # would equally fuse an `env:`/`labels:`/`volumes:` element
-            # containing a comma into two.
-            # JSON-encoded here; DockerContainerPlugin's own
-            # #literal_list_param decodes it back into an Array(String).
-            params[param_key] = docker_container_list_wire(value.as_a)
-          elsif RAW_COMMAND_MODULES.includes?(module_short) && key.to_s == "argv" && value.as_a?
-            # `argv:` (command:'s list form, Ansible's own way to
-            # avoid shell quoting entirely) has the identical comma-
-            # joining hazard "assert.that"/mysql_query's own `query:`
-            # already work around - an argv element containing a comma,
-            # or a space (`-subj /CN=my common name/`, kyl191.openvpn's
-            # own CA-cert generation), would be indistinguishable from
-            # an argument boundary once comma-joined by the generic
-            # Array branch below. JSON-encoded here; command.cr's own
-            # #parse_argv_list decodes it back into an Array(String).
-            argv_items = value.as_a.map { |item| stringify_value(item) }
-            params[param_key] = argv_items.to_json
-          elsif module_short == "xml" && key.to_s.in?({"set_children", "add_children"}) && value.as_a?
-            # community.general.xml's `set_children:`/`add_children:` are
-            # `type='list', elements='raw'`: Ansible's check_type_list
-            # hands the module body a REAL list whose members keep their
-            # YAML types (a dict member is a nested element spec, a
-            # non-string member fails "Invalid child type: <class 'int'>.
-            # Children must be either strings or hashes."), and ONE member
-            # containing a comma stays ONE child (live-verified vs 2.21.6:
-            # `add_children: ["a,b"]` fails "Invalid tag name 'a,b'" while
-            # `add_children: "c1,c2"` creates two elements - the string arg
-            # is comma-split by check_type_list, the list member is not).
-            # The generic wires below erase both axes (a scalar list
-            # comma-joins into the very text a string arg arrives as), so
-            # the native container rides the whole-value literal marker -
-            # the same wire `fail: msg:`'s container takes - and
-            # XmlPlugin#children_param decodes it back with check_type_list's
-            # own rules.
-            params[param_key] = Krikri::NON_STRING_PARAM_PREFIX + Vault.yaml_value_to_json(value).to_json
-          elsif module_short == "find" &&
-                key.to_s.in?({"paths", "name", "path", "patterns", "pattern", "excludes", "exclude"}) &&
-                (value.as_a? || value.as_h? || value.raw.is_a?(Int64 | Int32 | Float64 | Bool) ||
-                ((str = value.as_s?) && str.strip.starts_with?('[') && str.strip.ends_with?(']')))
-            # find's list options keep their native shape (a comma inside a
-            # list member is one member; a quoted string that looks like a
-            # bracketed list is still that literal string).
-            params[param_key] = Krikri::NON_STRING_PARAM_PREFIX + value.to_json
-          elsif key.to_s == "mode" && module_short == "find" && !value.raw.nil? && !value.as_s?
-            # find.py's mode guard rejects a truthy non-string (including an
-            # unquoted YAML octal-looking int like 0644) and treats a falsy
-            # non-string (0/false) as no mode; the permission modules'
-            # int-to-octal rescue below must not turn that int into a string.
-            params[param_key] = Krikri::NON_STRING_PARAM_PREFIX + value.to_json
-          elsif module_short == "dnf_config_manager" &&
-                key.to_s.in?({"name", "state"}) && (value.as_a? || value.as_h?)
-            # dnf_config_manager's name: is type:list, elements:str and
-            # state: is type:str with choices. The generic comma-join would
-            # fuse a list member containing a comma into two repo ids, and
-            # the empty-list wire ("[]") could not be told from a quoted
-            # "[]" string (which check_type_list treats as ONE repo id).
-            # Carry the container natively so the plugin's check_type_list
-            # applies the exact conversion.
-            params[param_key] = Krikri::NON_STRING_PARAM_PREFIX + value.to_json
-          elsif module_short == "deploy_helper" &&
-                value.as_a?.try(&.empty?)
-            # deploy_helper's keep_releases: is type:int; a literal empty
-            # list is a list to check_type_int (native [] fails as list,
-            # not as the string "[]"), so keep the empty container marked
-            # for the plugin and argspec validator.
-            params[param_key] = Krikri::NON_STRING_PARAM_PREFIX + "[]"
-          elsif module_short.in?({"deploy_helper", "dnf_config_manager"}) &&
-                (text = value.as_s?) && json_container_string?(text)
-            # A quoted string that merely looks like a JSON object/array is
-            # a Python str to Ansible's check_type_str/check_type_list (a
-            # comma-split for list options, a plain value for str options),
-            # not a container. Mark it as the native string it is so the
-            # controller's JSON-shape heuristics and the plugin do not
-            # reclassify it.
-            params[param_key] = Krikri::NON_STRING_PARAM_PREFIX + text.to_json
-          elsif (module_short == "postgresql_query") &&
-                key.to_s.in?({"query", "positional_args", "named_args", "search_path"}) &&
-                (value.as_a? || value.as_h?)
-            # postgresql_query's query/positional_args/named_args/search_path
-            # are raw/list/dict options whose elements can contain SQL commas,
-            # template text or native non-string members (a positional list
-            # like [1, 2, 3] becomes a PostgreSQL array, named args keep
-            # their JSON types). The generic comma-join would fuse them and
-            # lose the member types; keep the container JSON behind the
-            # non-string marker, which BasePlugin demotes back to JSON text
-            # for the plugin's own decoders while still rendering template
-            # leaves first (same wire the mysql_query cases use).
-            params[param_key] = Krikri::NON_STRING_PARAM_PREFIX + Vault.yaml_value_to_json(value).to_json
-          elsif module_short == "apt" && key.to_s.in?({"name", "package", "pkg"}) &&
-                (value.as_a? || ((text = value.as_s?) && !text.includes?("{{") && !text.includes?("{%") && !text.includes?("{#")))
-            # apt's `name:` is type=list, elements=str: a YAML list stays a
-            # native container (including the empty list), while a quoted
-            # string is a Python str that check_type_list comma-splits -
-            # even one that looks like JSON ("[]" is one package name, not an
-            # empty list). Keep both distinguishable for the plugin.
-            params[param_key] = if value.as_a?
-                                  Krikri::NON_STRING_PARAM_PREFIX + value.to_json
-                                else
-                                  Krikri::NON_STRING_PARAM_PREFIX + JSON::Any.new(value.as_s).to_json
-                                end
-          elsif (module_short == "yum_repository") &&
-                key.to_s.in?({"baseurl", "gpgkey", "exclude", "includepkgs"}) && value.as_a?
-            params[param_key] = Krikri::NON_STRING_PARAM_PREFIX + value.to_json
-          elsif (module_short == "yum_repository") &&
-                key.to_s.in?({"password", "proxy_password"}) && (value.as_a? || value.as_h?)
-            params[param_key] = Krikri::NON_STRING_PARAM_PREFIX + value.to_json
-          elsif value.as_a?.try(&.empty?)
-            # A literal empty-list param value (any module, any key -
-            # Ansible keeps a literal YAML `[]` a natively-typed
-            # empty container wherever it appears, live-verified vs
-            # ansible-playbook 2.19.11: `debug: msg: []` prints a real
-            # empty list, `apt: {name: []}` is "no packages") must stay
-            # distinguishable from an empty STRING on the String-valued
-            # plugin wire. The generic Array branch's comma-join erases
-            # the difference - both stringify to "" - and Ansible
-            # does NOT treat them the same (same live verification in
-            # check mode): `apt: {name: []}` is "no packages" (cache
-            # update only, changed from the refresh), while `apt:
-            # {name: ""}` treats the empty string as ONE (invalid)
-            # package name and hard-fails with "No package matching ''
-            # is available" - found live benchmarking
-            # inverse_inc.gitlab_buildpkg_tools, whose `name: "{{
-            # lookup('env', 'DEB_PACKAGES_NAME') }}"` renders to "" when
-            # the env var is unset, and silently no-op'd here where
-            # Ansible fails the task. "[]" is the same wire text the
-            # templated whole-span path already renders an empty
-            # container to (VariableLookup#format_value_output /
-            # substitute_task_params's whole-single-span form), so
-            # literal and templated empty containers arrive
-            # indistinguishable - and each plugin's own leading-bracket
-            # JSON branch decodes both to no elements.
-            params[param_key] = "[]"
-          elsif (scalar_container_wire = scalar_option_container_wire(module_name, key.to_s, value))
-            # A non-string YAML container given to an option whose argspec
-            # type is a scalar one - see #scalar_option_container_wire for
-            # why str/path keep it as Python str() text and the rejecting
-            # types carry it natively under NON_STRING_PARAM_PREFIX. Ahead of
-            # the generic list branches below, whose comma-join/JSON wires
-            # both erase the container shape the checkers report on.
-            params[param_key] = scalar_container_wire
-          elsif (list = value.as_a?) && list.any? { |item| item.raw.is_a?(Hash) || item.raw.is_a?(Array) }
-            # A literal list carrying dict or nested-list members:
-            # Ansible keeps every member natively typed (group_by's
-            # parents/add_host's groups crash on a non-string member with
-            # '_AnsibleTaggedDict'/'_AnsibleTaggedList'), and a
-            # comma-joined wire could neither carry the container shape
-            # nor keep the member types - so this is the JSON wire the
-            # dict-member case already took, now extended to nested-list
-            # members (previously flattened away by stringify_value's
-            # join). The whole-value NON_STRING_PARAM_PREFIX marker tells
-            # the executor this payload is a CONTAINER whose leaves it
-            # templates one by one (see #render_json_container_leaves);
-            # every demotion site still reduces it to this same JSON text
-            # for the plugins.
-            params[param_key] = Krikri::NON_STRING_PARAM_PREFIX + value.to_json
-          elsif (list = value.as_a?) && !list.any? { |item| item.raw.is_a?(Hash) || item.raw.is_a?(Array) }
-            # A literal non-empty YAML list without dict members - the
-            # generic comma-joined wire form every list param already
-            # travels as. Non-string SCALAR members (ints, floats, bools,
-            # nils) keep their YAML type under the MEMBER counterpart of
-            # the whole-value literal marker (NON_STRING_MEMBER_PREFIX -
-            # a separate prefix so a single-element `parents: [7]` stays
-            # distinguishable from the scalar `parents: 7` real crashes
-            # on differently); every demotion site (BasePlugin's param
-            # parse, the executor's strip_non_string_param_markers,
-            # action-plugin param prep) reduces them back to the exact
-            # member text stringify_value always produced, so no plugin
-            # that never asks changes behavior - while the executor-side
-            # hooks mirroring Ansible's member-iterating action plugins
-            # (group_by's parents/`replace`, add_host's groups/`strip`)
-            # can still see the native member type and crash where real
-            # crashes. A nested-list member takes the JSON branch below
-            # (its JSON payload would carry commas and break the
-            # comma-join invariant) and keeps its native type there;
-            # dict members do the same.
-            params[param_key] = list.map { |item| marked_list_member(item) }.join(",")
-          elsif key.to_s.in?({"mode", "directory_mode"}) && (raw = value.raw).is_a?(Int64 | Int32) && mode_octal_rescue_applies?(module_name, key.to_s)
-            # `mode: 0770` (unquoted, no string quotes - the way most
-            # real playbooks write it) is genuinely ambiguous YAML: 1.1's
-            # spec treats a leading-zero unquoted scalar as octal
-            # notation, and Crystal's own YAML parser follows that,
-            # silently resolving "0770" to the *decimal* value 504
-            # (verified: `YAML.parse("mode: 0770")["mode"].raw` is the
-            # Int64 504, not the string "0770"). #stringify_value's
-            # normal Int64 handling (`yaml.as_i.to_s`) then produces the
-            # literal string "504", which file.cr's own octal parser
-            # (`mode.to_i(8)`) - expecting the *digit text* a user typed,
-            # like Ansible's own YAML loader preserves - reinterprets
-            # as MORE octal digits, corrupting it a second time (504 -> a
-            # chmod of 0o504 instead of the intended 0o770). Found
-            # benchmarking cloudalchemy.prometheus's own directory/file
-            # tasks, several of which use exactly this unquoted-mode
-            # style and all silently got the wrong permissions - in one
-            # case restrictive enough that the prometheus service user
-            # couldn't even read its own config file at all.
-            #
-            # `raw.to_s(8)` re-derives the original octal digit text from
-            # the (already-decimal-converted) integer value - the two
-            # are bit-for-bit equivalent (504 decimal has the exact same
-            # bit pattern as 0o770), so formatting it back through base 8
-            # recovers "770", which file.cr's `to_i(8)` then parses back
-            # to the same 504 - correctly, this time, since it's actually
-            # being asked to parse octal digit text now.
-            #
-            # A leading "0" is prepended unconditionally - `Int#to_s(8)`
-            # never includes one, but two of the three plugins that read
-            # mode: (copy.cr, template.cr) branch on `mode.starts_with?
-            # ("0")` to decide octal-vs-decimal (only file.cr's own
-            # regex-based parse_numeric_mode treats the leading zero as
-            # always-optional). Without it, "640" reached template.cr's
-            # own parser as a bare *decimal* 640, chmod'ing prometheus's
-            # own config file to an unreadable 1200 instead of 0640 -
-            # found immediately after the fix above, on the very next
-            # task in the same real-host round.
-            params[param_key] = "0" + raw.to_s(8)
-          elsif value.raw.nil?
-            # A literal YAML null param value (`key:` with no value) is
-            # Python None in ansible-core - NOT an empty string. The
-            # strings-only param wire collapses the two, so the literal
-            # rides the same sentinel a whole-span null template already
-            # uses (NONE_SENTINEL): BasePlugin demotes it to "" while
-            # recording it as an explicit null param (exactly like the
-            # templated case), and the executor-side readers that mirror
-            # Ansible's falsy/None checks treat it accordingly. Templated
-            # values are never touched here.
-            params[param_key] = NONE_SENTINEL
-          elsif value.raw.is_a?(Int64 | Int32 | Float64 | Bool)
-            # A non-string scalar literal (`dest: 89`, `follow: true`,
-            # `ratio: 1.5`) keeps its YAML type across the strings-only
-            # param wire the same way set_fact's literal scalars already
-            # do - but under its own marker, NOT NATIVE_TYPED_PREFIX:
-            # BasePlugin would then strip it for EVERY module and break
-            # set_fact's own plugin-side decode. The marker rides to the
-            # plugin binary, where BasePlugin demotes it back to the
-            # exact string stringify_value produced (so every plugin that
-            # never asks is behavior-identical) while recording the native
-            # value for the plugins that mirror Ansible's Python type
-            # checking (copy/fetch/template - see NON_STRING_PARAM_PREFIX).
-            # Templated values are never marked; the mode: octal branch
-            # above keeps precedence, since those plugins need the original
-            # digit text, not the pre-resolved int.
-            params[param_key] = Krikri::NON_STRING_PARAM_PREFIX + value.to_json
-          elsif value.as_h?
-            # A literal mapping arg for a module with no special wire of
-            # its own (community.docker's compose `definition:`, a
-            # docker_* module's `labels:`, ...): ansible-core templates
-            # such an argument VALUE BY VALUE, and each leaf keeps its own
-            # native type. The whole-value marker carries the container so
-            # the executor can render its leaves and re-encode, instead of
-            # running the JSON text through one flat template pass - a
-            # leaf whose rendered text holds a quote or a newline was then
-            # pasted into the JSON unescaped, the plugin saw an
-            # undecodable str and reported "argument 'definition' is of
-            # type str and we were unable to convert to dict"
-            # (ageres210784.ansible_gitlab's compose definition with a
-            # multi-line GITLAB_OMNIBUS_CONFIG, issue #2882). Every
-            # demotion site reduces the marker to this same JSON text, so
-            # a plugin that never asks sees exactly what it saw before.
-            params[param_key] = Krikri::NON_STRING_PARAM_PREFIX + Vault.maybe_decrypt(value.to_json)
-          else
-            params[param_key] = Vault.maybe_decrypt(stringify_value(value))
-          end
+          params[param_key] =
+            module_param_wire(module_short, key.to_s, value) ||
+              generic_param_wire(module_name, key.to_s, value)
         end
       elsif yaml.as_s?
         # String format: single argument. Two real shapes: a raw command
