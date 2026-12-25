@@ -229,7 +229,7 @@ describe "file plugin" do
       Dir.exists?(path).must_equal(false)
     end
 
-    it "carries no msg when the directory's attributes already match (round900902 juju4.adduser)" do
+    it "carries no msg when the directory's attributes already match (juju4.adduser)" do
       # No msg key on an unchanged directory: just the stat fields.
       path = tmp_path("unchanged_msg_dir")
       mkdir0755(path)
@@ -340,7 +340,7 @@ describe "file plugin" do
     end
   end
 
-  describe "present-but-empty path (round900912 rolehippie.storage)" do
+  describe "present-but-empty path (rolehippie.storage)" do
     # A path param that is present but resolves to '' fails - never a
     # silent create. The
     # message is state-specific, and the directory msg interpolates the
@@ -652,7 +652,7 @@ describe "file plugin" do
     end
 
     # The three symbolic-setgid cases share setup/run/assert; table-drive
-    # them (compile-time loop, same three `it`s and expectations as before).
+    # them in one compile-time loop.
     # row = {name, tmp file, mode, expected "changed" per run, final mode?}
     {% begin %}
       {% cases = [
@@ -1345,9 +1345,8 @@ describe "file plugin" do
     end
 
     # Ansible's ensure_absent fails the task ("Unlinking failed.") when
-    # os.unlink refuses; krikri used to swallow the error through
-    # FileUtils.rm_rf and report changed over an untouched path (issue
-    # #1485), so the play never converged.
+    # os.unlink refuses; swallowing the error would report changed over an
+    # untouched path (issue #1485).
     it "fails with Unlinking failed. when the file cannot be unlinked" do
       # Root unlinks through a read-only parent, so this needs a real lockout.
       skip "root unlinks inside a 0555 parent" if PluginSpecHelper.running_as_root?
@@ -1565,7 +1564,7 @@ describe "file plugin" do
       # the group up, so a task with a resolvable owner and an unresolvable
       # group name fails with the chown already on disk - fail_json's
       # exit-time add_path_info then reports the NEW owner
-      # (basserselim.upstart, round29908311: real reports owner nobody /
+      # (basserselim.upstart: real reports owner nobody /
       # uid 65534; resolving both names up front left the failure reporting
       # the pre-chown root / uid 0). The chown to nobody only mutates as
       # root, hence the gate.
