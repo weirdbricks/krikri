@@ -173,13 +173,42 @@ module Krikri
     # Set one CLI-derived connection variable on every inventory host (-u's
     # friends: --private-key, --become-method, --connection-password-file,
     # -k). Call sites needing per-host bookkeeping (the -c default marker,
-    # the become-password registry) keep their own loops.
+    # the connection-password and become-password registries) run through
+    # apply_to_hosts instead.
     # The one ANSIBLE_GATHERING / --gathering value set; both the env
     # fallback and the flag validate against it.
     GATHERING_MODES = {"implicit", "explicit", "smart"}
 
     def self.apply_host_var(inventory : Krikri::Inventory, key : String, value : String) : Nil
       inventory.hosts.each_value { |host| host.vars[key] = JSON::Any.new(value) }
+    end
+
+    def self.apply_to_hosts(inventory : Krikri::Inventory, &block : Krikri::Host -> _) : Nil
+      inventory.hosts.each_value { |host| block.call(host) }
+    end
+
+    def self.register_cli_become_password(inventory : Krikri::Inventory, password : String) : Nil
+      apply_to_hosts(inventory) { |host| Krikri::Passwords.register_cli_become_password(host.name, password) }
+    end
+
+    def self.resolve_limit_names(inventory : Krikri::Inventory, limit_hosts : String) : Set(String)
+      limit_hosts.empty? ? Set(String).new : limit_host_names(inventory, limit_hosts)
+    end
+
+    def self.filter_by_limit(hosts : Array(Krikri::Host), limit_names : Set(String), limit_hosts : String) : Array(Krikri::Host)
+      limit_hosts.empty? ? hosts : hosts.select { |host| limit_names.includes?(host.name) }
+    end
+
+    def self.warn_skipping_callback_plugin(callback : String) : Nil
+      STDERR.puts "[WARNING]: Skipping callback plugin '#{callback}', unable to load"
+    end
+
+    def self.print_stats(title : String, stats : Hash(String, Int32), labels : Hash(String, String)) : Nil
+      puts "#{title}:".colorize(:green).bold
+      labels.each do |key, label|
+        puts "  #{label}: #{stats[key]}".colorize(:white)
+      end
+      puts ""
     end
 
     # First executable `cmd` on PATH, or nil. Pure Crystal: spawning
@@ -988,12 +1017,7 @@ module Krikri
         end
 
         if verbose && verbose_extras
-          stats = Krikri::InventoryParser.stats(inventory)
-          puts "Inventory Statistics:".colorize(:green).bold
-          puts "  Hosts: #{stats["hosts"]}".colorize(:white)
-          puts "  Groups: #{stats["groups"]}".colorize(:white)
-          puts "  Variables: #{stats["vars"]}".colorize(:white)
-          puts ""
+          print_stats("Inventory Statistics", Krikri::InventoryParser.stats(inventory), {"hosts" => "Hosts", "groups" => "Groups", "vars" => "Variables"})
         end
 
         # Show inventory warnings (Ansible emits these on stderr as
@@ -1110,13 +1134,7 @@ module Krikri
         # warnings in these modes too (verified against 2.19.11), before the
         # listing, so the dispatch sits below the inventory block.
         if verbose && verbose_extras
-          stats = Krikri::PlaybookParser.stats(playbook)
-          puts "Playbook Statistics:".colorize(:green).bold
-          puts "  Plays: #{stats["plays"]}".colorize(:white)
-          puts "  Tasks: #{stats["tasks"]}".colorize(:white)
-          puts "  Handlers: #{stats["handlers"]}".colorize(:white)
-          puts "  Modules used: #{stats["modules_used"]}".colorize(:white)
-          puts ""
+          print_stats("Playbook Statistics", Krikri::PlaybookParser.stats(playbook), {"plays" => "Plays", "tasks" => "Tasks", "handlers" => "Handlers", "modules_used" => "Modules used"})
         end
 
         # A module with no plugin binary behind it is skipped rather than
@@ -1356,7 +1374,7 @@ module Krikri
         # that selects nothing aborts ahead of any listing output - and ahead of
         # the play-pattern warnings below - exactly as a real run does, so
         # --list-hosts can never show hosts a limited run would not touch.
-        limit_names = limit_hosts.empty? ? Set(String).new : limit_host_names(inventory, limit_hosts)
+        limit_names = resolve_limit_names(inventory, limit_hosts)
         listing_playbook = playbook || raise "BUG: playbook not parsed"
         listing_playbook.path = playbook_display_path
         playbook.plays.each do |play|
@@ -1377,8 +1395,7 @@ module Krikri
         else
           Krikri::TaskLister.list_hosts(listing_playbook) do |play|
             matched = inventory.get_hosts(play.hosts.to_s)
-            matched = matched.select { |host| limit_names.includes?(host.name) } unless limit_hosts.empty?
-            matched.map(&.name)
+            filter_by_limit(matched, limit_names, limit_hosts).map(&.name)
           end
         end
         exit 0
@@ -1407,12 +1424,12 @@ module Krikri
           if profile_tasks_loadable?(callback, playbook_dir)
             Krikri::ProfileTasks.enable unless Krikri::ProfileTasks.enabled?
           else
-            STDERR.puts "[WARNING]: Skipping callback plugin '#{callback}', unable to load"
+            warn_skipping_callback_plugin(callback)
           end
         elsif Krikri::CallbackPluginLoader.find_source(callback, playbook_dir)
           STDERR.puts "[WARNING]: Callback plugin '#{callback}' cannot be executed by krikri-playbook and is ignored."
         else
-          STDERR.puts "[WARNING]: Skipping callback plugin '#{callback}', unable to load"
+          warn_skipping_callback_plugin(callback)
         end
       end
 
@@ -1436,7 +1453,7 @@ module Krikri
         # host vars here turned every pinned-ssh delegate into a local dispatch
         # (issue #1688's corpus case is the first inventory that needs the pin to
         # survive).
-        inventory.hosts.each_value do |host|
+        apply_to_hosts(inventory) do |host|
           next if host.vars["ansible_connection"]?
           host.vars["ansible_connection"] = JSON::Any.new(conn)
           # A default, not the host's own variable: real adds it only to the task
@@ -1465,7 +1482,7 @@ module Krikri
       end
       if become_pw_file = become_password_file
         become_pw = File.read(become_pw_file).strip
-        inventory.hosts.each_value { |host| Krikri::Passwords.register_cli_become_password(host.name, become_pw) }
+        register_cli_become_password(inventory, become_pw)
       end
 
       ssh_password_answer : String? = nil
@@ -1482,7 +1499,7 @@ module Krikri
         # become layer through the registry, never as a host var - the CLI
         # become password must stay out of the template namespace (issue #1690).
         password = ssh_password_answer if password.empty? && ssh_password_answer
-        inventory.hosts.each_value { |host| Krikri::Passwords.register_cli_become_password(host.name, password) }
+        register_cli_become_password(inventory, password)
       end
 
       # Register every host's connection password with the SSH layer, keyed on
@@ -1494,7 +1511,7 @@ module Krikri
       # without an installed sshpass is not an error - SSHManager delivers it
       # through sshpass when available and through the SSH_ASKPASS fallback
       # when it is not.
-      inventory.hosts.each_value do |reg_host|
+      apply_to_hosts(inventory) do |reg_host|
         conn_pw = Krikri::Passwords.connection(reg_host.vars, reg_host)
         next unless conn_pw
         ssh_user = reg_host.user || Krikri::ConnectionSettings.default_connection_user
@@ -1594,7 +1611,7 @@ module Krikri
       # A --limit that matches nothing in the whole inventory aborts before any
       # play: one warning per unmatched pattern, then the no-hosts error, rc 1
       # (see limit_host_names, shared with the listing modes).
-      limit_names = limit_hosts.empty? ? Set(String).new : limit_host_names(inventory, limit_hosts)
+      limit_names = resolve_limit_names(inventory, limit_hosts)
 
       # The oneline stdout callback's own startup deprecation (2.21-behavior
       # parity, not a krikri deprecation). Real loads the stdout callback when
@@ -1638,9 +1655,7 @@ module Krikri
         # `-l`/`--limit`. Previously parsed into `limit_hosts` but never
         # actually applied anywhere, so it silently ran every play against
         # its full hosts: pattern regardless of --limit.
-        unless limit_hosts.empty?
-          matched_hosts = matched_hosts.select { |host| limit_names.includes?(host.name) }
-        end
+        matched_hosts = filter_by_limit(matched_hosts, limit_names, limit_hosts)
 
         hosts = matched_hosts.reject { |host| permanently_failed_hosts.includes?(host.name) }
 
