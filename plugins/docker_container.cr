@@ -1358,7 +1358,7 @@ module Krikri
 
     # ---- actual container values (real's get_value) ----
 
-    private def actual_values(container_raw : JSON::Any, image_json : JSON::Any?) : Hash(String, JSON::Any)
+    private def actual_values(container_raw : JSON::Any, image_json : JSON::Any?) : Hash(String, JSON::Any) # ameba:disable Metrics/CyclomaticComplexity
       config = container_raw["Config"]?.try(&.as_h?) || {} of String => JSON::Any
       hc = container_raw["HostConfig"]?.try(&.as_h?) || {} of String => JSON::Any
       result = {} of String => JSON::Any
@@ -2247,7 +2247,7 @@ module Krikri
       {params, networks_map}
     end
 
-    private def update_parameters : Hash(String, JSON::Any) # ameba:disable Metrics/CyclomaticComplexity
+    private def update_parameters : Hash(String, JSON::Any)
       result = {} of String => JSON::Any
       Opts::OPTIONS_ORDER.each do |field|
         spec = Opts::FIELDS[field]?
