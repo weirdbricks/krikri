@@ -210,7 +210,8 @@ Ansible, which made the choices it made for good reasons of its own.
 is measured against and tries to be worthy of.
 
 This project was built with the help of AI coding assistants (Claude Code)
-and other AI models: DeepSeek V4.1 Flash, GLM 5.3, and MiMo V2.6 Pro.
+and other AI models: DeepSeek V4.1 Flash, GLM 5.3 Flash, MiMo V2.6 Pro,
+and Meta's Ember 1.1.
 
 Thanks also to:
 
