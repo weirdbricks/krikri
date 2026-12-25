@@ -1,4 +1,5 @@
 require "../plugin_manager"
+require "../rsync_upload"
 
 module Krikri
   class PluginManager

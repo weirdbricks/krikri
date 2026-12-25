@@ -1703,7 +1703,9 @@ because anyone intends to fix them.
     two incompatible meanings.
   * `--scp-extra-args` extends the scp command lines in `SSHManager#upload_file`/`#download_file`,
     alongside `--ssh-common-args` (which real applies to scp as well - only `--ssh-extra-args` is
-    ssh-only). `PluginManager` also falls back to scp for the plugin-binary push when rsync is missing.
+    ssh-only). `PluginManager` pushes plugin binaries in-process through
+    `openrsync-crystal-core`/`openrsync-crystal-ssh` (no local `rsync` binary) and falls back to scp
+    when the target has no remote `rsync --server` or the in-process transfer fails.
   * `--sftp-extra-args` is accepted and inert (nothing here ever invokes `sftp`). `--flush-cache` is
     behavioral in both CLIs: it deletes the implicit `localhost` entry explicitly (that name is not
     in the inventory host map) and then every inventory host's persisted fact-cache entry, before the

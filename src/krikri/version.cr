@@ -2,7 +2,7 @@ require "yaml"
 require "colorize"
 
 module Krikri
-  VERSION = "0.9.4192"
+  VERSION = "0.9.4193"
 
   # The ansible-core release krikri's output is verified against, byte for
   # byte (see README "Compatibility target"). Also the value of the
@@ -119,8 +119,10 @@ module Krikri
   # krikri's own original libbz2 binding (modeled on naqvis/xz.cr), not
   # derived from an existing bz2 shard (issue #1754). `ssm-pipe-bridge` is
   # krikri's own SSM byte-pipe bridge, extracted from krikri itself (see
-  # OPENRSYNC_PLAN.md's Phase 6), so it is not a fork either.
-  OWN_SHARDS = %w[krikri-jinja krikri-xml krikri-aws-signer krikri-aws-ssm bz2 ssm-pipe-bridge]
+  # OPENRSYNC_PLAN.md's Phase 6), so it is not a fork either. The openrsync
+  # shards are krikri's own Crystal ports of openrsync, not forks of an
+  # existing Crystal library (issue #3519).
+  OWN_SHARDS = %w[krikri-jinja krikri-xml krikri-aws-signer krikri-aws-ssm bz2 ssm-pipe-bridge openrsync-crystal-core openrsync-crystal-ssh]
 
   RUNTIME_DEPENDENCY_FORK_NOTES = begin
     notes = {} of String => String

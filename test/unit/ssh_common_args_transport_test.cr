@@ -2,6 +2,7 @@ require "../minitest_helper"
 require "../../src/krikri/connection_settings"
 require "../../src/krikri/plugin_manager"
 require "../../src/krikri/ssh_manager"
+require "../../src/krikri/rsync_upload"
 require "../../src/krikri/plugin_helpers/synchronize_rsync"
 
 # Issue #2: with a populated ssh-agent, the inventory's
@@ -71,15 +72,15 @@ describe "ssh common args reach every transport argv (issue #2)" do
     argv.includes?("ServerAliveInterval=15").must_equal(true)
   end
 
-  it "carries them in the rsync -e ssh command the upload prefers" do
+  it "carries them in the ssh options the in-process rsync upload prefers" do
     conn = Krikri::ConnectionSettings.resolve(issue_host, issue_host.vars)
-    command = Krikri::SSHManager.rsync_ssh_command(
+    ssh = Krikri::SSHManager.rsync_upload_ssh_options(
       "/tmp/.krikri-playbook-ssh/cp", conn.identity_file, conn.port, nil,
       conn.ssh_extra_options
     )
-    command.includes?("IdentitiesOnly=yes").must_equal(true)
-    command.includes?("ServerAliveInterval=15").must_equal(true)
-    command.includes?(%(IdentityFile="/keys/id_ed25519")).must_equal(true)
+    ssh.extra_args.includes?("IdentitiesOnly=yes").must_equal(true)
+    ssh.extra_args.includes?("ServerAliveInterval=15").must_equal(true)
+    ssh.extra_args.includes?(%(IdentityFile="/keys/id_ed25519")).must_equal(true)
   end
 
   it "keeps the args in the pruned wire vars a controller-only plugin process resolves from" do
@@ -157,10 +158,10 @@ describe "ssh common args reach every transport argv (issue #2)" do
     index = scp.index!("-S")
     scp[index + 1].must_equal("/opt/wrap/ssh")
 
-    rsync = Krikri::SSHManager.rsync_ssh_command(
+    rsync = Krikri::SSHManager.rsync_upload_ssh_options(
       "/tmp/.krikri-playbook-ssh/cp", conn.identity_file, conn.port, nil,
       conn.ssh_extra_options, conn.ssh_executable
     )
-    rsync.starts_with?(Krikri::Shell.single_quote("/opt/wrap/ssh")).must_equal(true)
+    rsync.program.must_equal("/opt/wrap/ssh")
   end
 end

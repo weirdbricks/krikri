@@ -21,6 +21,17 @@ YELLOW='\033[1;33m'
 BLUE='\033[0;34m'
 NC='\033[0m' # No Color
 
+# openrsync-crystal-core links -lzstd via @[Link("zstd")]. Hosts without the
+# libzstd-dev symlink still have the versioned runtime library; point the
+# linker at it so a plain build works there too (CI installs libzstd-dev).
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+if [ -f "$SCRIPT_DIR/scripts/libzstd_link_dir.sh" ]; then
+    ZSTD_LINK_DIR=$(sh "$SCRIPT_DIR/scripts/libzstd_link_dir.sh" 2>/dev/null || true)
+    if [ -n "$ZSTD_LINK_DIR" ]; then
+        export LIBRARY_PATH="$ZSTD_LINK_DIR${LIBRARY_PATH:+:$LIBRARY_PATH}"
+    fi
+fi
+
 # Configuration
 OUTPUT_DIR="bin"
 PLUGINS_DIR="$OUTPUT_DIR/plugins"
@@ -292,7 +303,7 @@ if [ "$STATIC_PODMAN" = true ]; then
     # gmp-static is required: Alpine's gmp-dev ships no libgmp.a and the
     # link fails with 'cannot find -lgmp' without it (Crystal's Big*
     # types link libgmp).
-    CONTAINER_SH="apk add --no-cache bash pcre2-dev pcre2-static openssl-dev openssl-libs-static zlib-static bzip2-static xz-static yaml-static gmp-dev gmp-static libevent-static && ./build.sh $INNER_ARGS"
+    CONTAINER_SH="apk add --no-cache bash pcre2-dev pcre2-static openssl-dev openssl-libs-static zlib-static bzip2-static xz-static yaml-static zstd-dev zstd-static gmp-dev gmp-static libevent-static && ./build.sh $INNER_ARGS"
     # Outer shell must be busybox sh - the bare Alpine Crystal image
     # ships no bash; `apk add bash` below installs it for build.sh
     # itself (which needs bashisms and runs via its own shebang).
