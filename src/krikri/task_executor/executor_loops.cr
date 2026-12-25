@@ -3498,7 +3498,7 @@ module Krikri
       # ResultDisplay.skip_result_displayed?) never gets this block - the
       # shared verdict is asked once here and reused by the line below
       # (issue #2384). An executed item always displays.
-      item_displayed = skipped.nil? || Krikri::ResultDisplay.skip_result_displayed?(task, item_level: true, vars_context: base_vars_context)
+      item_displayed = skipped.nil? || skipped_result_displayed?(task, item_level: true, vars_context: base_vars_context)
       if item_displayed
         emit_loop_item_label_fact_deprecation(task, loop_item_tagged_paths(task, host, idx, tagged_item_paths), label_base_context || base_vars_context || {} of String => JSON::Any)
       end

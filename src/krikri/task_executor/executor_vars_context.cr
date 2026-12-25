@@ -74,6 +74,51 @@ module Krikri
         ex.is_a?(Krikri::PythonLookupRunner::LookupError) || ex.is_a?(Krikri::LookupPluginError)
     end
 
+    # The outcome of one keyword-template render. Strict rendering is the
+    # primary form so a value is evaluated once even when both a lenient
+    # resolver and a strict undefined probe consult the same keyword;
+    # #lenient_value restores substitute()'s old lenient sentinel for the
+    # strict-undefined shape.
+    private struct KeywordRenderResult
+      getter rendered : String?
+      getter error : Exception?
+
+      def initialize(@rendered : String? = nil, @error : Exception? = nil)
+      end
+
+      def value : String
+        @rendered || raise "keyword render produced neither a value nor an error"
+      end
+
+      def lenient_value : String
+        if failure = @error
+          return "undefined" if failure.is_a?(UndefinedVariableError)
+          raise failure
+        end
+        value
+      end
+    end
+
+    private record KeywordRenderKey,
+      task : Task,
+      keyword : String,
+      expr : String,
+      vars_id : UInt64,
+      host_name : String?,
+      alias_free : Bool,
+      site : Bool,
+      origin_override : {String, Int32, Int32}?
+
+    private struct KeywordRenderEntry
+      getter result : KeywordRenderResult
+      getter vars_context : Hash(String, JSON::Any)
+
+      def initialize(@result : KeywordRenderResult, @vars_context : Hash(String, JSON::Any))
+      end
+    end
+
+    @keyword_render_cache = Hash(KeywordRenderKey, KeywordRenderEntry).new
+
     # ansible_config_file is one answer for the whole run (it depends only
     # on $ANSIBLE_CONFIG and the four well-known paths), so it is resolved
     # once instead of stat-ing the candidates on every task.
@@ -768,7 +813,7 @@ module Krikri
     # a known host here - the name is only known after templating, on
     # the delegate-resolution sites that run per task/item afterwards.
     private def delegate_to_templated?(delegate_to : String) : Bool
-      delegate_to.includes?("{{") || delegate_to.includes?("{%")
+      template_marker?(delegate_to)
     end
 
     private def delegate_connection_from(delegate_name : String) : String
@@ -3427,35 +3472,47 @@ module Krikri
     # never left to propagate uncaught (that crashed the whole process
     # before 40671ba).
     private def resolve_task_check_mode(task : Task, vars_context : Hash(String, JSON::Any)? = nil) : Bool
-      if (expr = task.check_mode_expr) && (vars = vars_context)
-        rendered = begin
-          VarSubstitutor.new(vars: vars).substitute(expr)
-        rescue ex
-          raise ex unless render_failure?(ex)
-          return @check_mode
-        end
-        # Same strict boolean() conversion real applies to the rendered
-        # keyword (issue #735): a rendered "1"/"0"/"t"/"f" now decides
-        # where ConditionalEvaluator's leniency used to guess, and a
-        # rendered non-bool falls back to the CLI flag (the pre-execution
-        # boolean_keyword_invalid_error probe fails the task first on the
-        # paths that carry the task's real vars context).
-        return resolve_inherited_check_mode(task, vars) if rendered == Krikri::OMIT_SENTINEL
-        decided = ansible_become_string_boolean(rendered)
-        return decided unless decided.nil?
-        return @check_mode
+      resolve_task_bool_mode(task, "check_mode", task.check_mode_expr, task.check_mode?, @check_mode, vars_context) do |vars|
+        resolve_inherited_bool_mode(task, "check_mode", task.inherited_check_mode_expr, task.inherited_check_mode, @check_mode, vars)
       end
-
-      value = task.check_mode?
-      value.nil? ? @check_mode : value
     end
 
-    # Real's Base.post_validate_attribute resets an attribute whose template
-    # resolved to omit back to its inherited/default value.
     private def resolve_inherited_check_mode(task : Task, vars : Hash(String, JSON::Any)) : Bool
-      if expr = task.inherited_check_mode_expr
+      resolve_inherited_bool_mode(task, "check_mode", task.inherited_check_mode_expr, task.inherited_check_mode, @check_mode, vars)
+    end
+
+    # The deferred-evaluation shape check_mode:/diff: share: a templated
+    # keyword resolves against live vars, a rendered omit resets to the
+    # inherited value, and a strict boolean() conversion decides (issue
+    # #735). A render failure or unconvertible value degrades to the CLI
+    # flag.
+    private def resolve_task_bool_mode(task : Task, keyword : String, expr : String?, literal : Bool?,
+                                       default : Bool, vars_context : Hash(String, JSON::Any)?,
+                                       &inherited : Hash(String, JSON::Any) -> Bool) : Bool
+      if expr && (vars = vars_context)
         rendered = begin
-          VarSubstitutor.new(vars: vars).substitute(expr)
+          render_keyword_template(task, keyword, expr, vars, site: false).lenient_value
+        rescue ex
+          raise ex unless render_failure?(ex)
+          return default
+        end
+        return inherited.call(vars) if rendered == Krikri::OMIT_SENTINEL
+        decided = ansible_become_string_boolean(rendered)
+        return decided unless decided.nil?
+        return default
+      end
+
+      literal.nil? ? default : literal
+    end
+
+    # A templated check_mode:/diff: that resolved to omit resets to its
+    # inherited value/default (Base.post_validate_attribute's
+    # AnsibleValueOmittedError path, issue #3292).
+    private def resolve_inherited_bool_mode(task : Task, keyword : String, expr : String?, literal : Bool?,
+                                            default : Bool, vars : Hash(String, JSON::Any)) : Bool
+      if expr
+        rendered = begin
+          render_keyword_template(task, keyword, expr, vars, site: false).lenient_value
         rescue ex
           raise ex unless render_failure?(ex)
           nil
@@ -3465,8 +3522,7 @@ module Krikri
           return decided unless decided.nil?
         end
       end
-      value = task.inherited_check_mode
-      value.nil? ? @check_mode : value
+      literal.nil? ? default : literal
     end
 
     # Runtime resolution of a task's effective diff mode, the same
@@ -3484,44 +3540,16 @@ module Krikri
     # walks the parent chain (block/play) for diff just as it does for
     # check_mode (live-verified vs 2.21.6, issue #3292).
     private def resolve_task_diff_mode(task : Task, vars_context : Hash(String, JSON::Any)? = nil) : Bool
-      if (expr = task.diff_mode_expr) && (vars = vars_context)
-        rendered = begin
-          VarSubstitutor.new(vars: vars).substitute(expr)
-        rescue ex
-          raise ex unless render_failure?(ex)
-          return @diff_mode
-        end
-        # Same strict boolean() conversion resolve_task_check_mode now
-        # applies (issue #735): a rendered "1"/"0"/"t"/"f" decides, a
-        # rendered non-bool falls back to the CLI flag.
-        return resolve_inherited_diff_mode(task, vars) if rendered == Krikri::OMIT_SENTINEL
-        decided = ansible_become_string_boolean(rendered)
-        return decided unless decided.nil?
-        return @diff_mode
+      resolve_task_bool_mode(task, "diff", task.diff_mode_expr, task.diff_mode?, @diff_mode, vars_context) do |vars|
+        resolve_inherited_diff_mode(task, vars)
       end
-
-      value = task.diff_mode?
-      value.nil? ? @diff_mode : value
     end
 
     # Real's Base.post_validate_attribute resets a diff: attribute whose
     # template resolved to omit back to its inherited/default value, the
     # same path resolve_inherited_check_mode mirrors.
     private def resolve_inherited_diff_mode(task : Task, vars : Hash(String, JSON::Any)) : Bool
-      if expr = task.inherited_diff_mode_expr
-        rendered = begin
-          VarSubstitutor.new(vars: vars).substitute(expr)
-        rescue ex
-          raise ex unless render_failure?(ex)
-          nil
-        end
-        if rendered && rendered != Krikri::OMIT_SENTINEL
-          decided = ansible_become_string_boolean(rendered)
-          return decided unless decided.nil?
-        end
-      end
-      value = task.inherited_diff_mode
-      value.nil? ? @diff_mode : value
+      resolve_inherited_bool_mode(task, "diff", task.inherited_diff_mode_expr, task.inherited_diff_mode, @diff_mode, vars)
     end
 
     # Issue #735: ansible post-validates the diff:/check_mode: keywords
@@ -3561,10 +3589,10 @@ module Krikri
       end
       # Templated check_mode:/diff: failures are PlayContext post-validation
       # too, so they keep that slot ahead of the Task attributes below.
-      if (expr = task.check_mode_expr) && (error = templated_bool_keyword_error("check_mode", expr, vars_context))
+      if (expr = task.check_mode_expr) && (error = templated_bool_keyword_error(task, "check_mode", expr, vars_context))
         return error
       end
-      if (expr = task.diff_mode_expr) && (error = templated_bool_keyword_error("diff", expr, vars_context))
+      if (expr = task.diff_mode_expr) && (error = templated_bool_keyword_error(task, "diff", expr, vars_context))
         return error
       end
       # become: is post-validated on the PlayContext, which real finalizes
@@ -3748,13 +3776,68 @@ module Krikri
       task.become?
     end
 
+    # One predicate for "does this text carry Jinja delimiters": a value a
+    # render loop could leave raw because it could not render. Every
+    # keyword/setting gate below shares it so `{#`-only values are
+    # templates everywhere instead of literals in some paths.
+    private def template_marker?(text : String) : Bool
+      text.includes?("{{") || text.includes?("{%") || text.includes?("{#")
+    end
+
     # A setting still carrying template markers could not be rendered here
     # (the render loop leaves a failing template raw): real reports that
     # render failure, so a value this engine cannot read must not be
     # validated as if it were a literal.
     private def templated_setting?(value : JSON::Any) : Bool
       text = value.as_s?
-      !text.nil? && (text.includes?("{{") || text.includes?("{%"))
+      !text.nil? && template_marker?(text)
+    end
+
+    # The one keyword-template renderer every deferred keyword resolver
+    # below goes through. Renders strictly once per (task, keyword,
+    # expression, vars context) and memoizes the outcome, so the several
+    # consumers of one keyword in a task - lenient resolver, strict
+    # undefined probe, warning path, inherited fallback - no longer run a
+    # side-effecting template again and again. Strict rendering is the
+    # superset: on success it produces the lenient path's same text, and
+    # an UndefinedVariableError maps back to lenient substitute()'s
+    # "undefined" sentinel through #lenient_value.
+    private def render_keyword_template(task : Task, keyword : String, expr : String,
+                                        vars_context : Hash(String, JSON::Any),
+                                        site : Bool = true,
+                                        origin_override : {String, Int32, Int32}? = nil,
+                                        alias_free : Bool = false,
+                                        host : Host? = nil,
+                                        substitutor : VarSubstitutor? = nil) : KeywordRenderResult
+      host_name = substitutor.try(&.host_name) || host.try(&.name)
+      key = KeywordRenderKey.new(task, keyword, expr, vars_context.object_id,
+        host_name, alias_free, site, origin_override)
+      if cached = @keyword_render_cache[key]?
+        return cached.result
+      end
+      sub = if alias_free && (h = host)
+              become_keyword_substitutor(task, h, vars_context,
+                substitutor || VarSubstitutor.new(vars: vars_context, host_name: h.name))
+            elsif provided = substitutor
+              provided
+            else
+              VarSubstitutor.new(vars: vars_context)
+            end
+      result = begin
+        rendered = if site
+                     with_keyword_template_site(task, keyword, expr, origin_override) do
+                       sub.substitute(expr, strict: true)
+                     end
+                   else
+                     sub.substitute(expr, strict: true)
+                   end
+        KeywordRenderResult.new(rendered: rendered)
+      rescue ex
+        KeywordRenderResult.new(error: ex)
+      end
+      @keyword_render_cache.clear if @keyword_render_cache.size >= 256
+      @keyword_render_cache[key] = KeywordRenderEntry.new(result, vars_context)
+      result
     end
 
     # The method _set_become_plugin would load: the ansible_become_method
@@ -3766,7 +3849,7 @@ module Krikri
         return ansible_become_var_string(raw, substitutor)
       end
       if written = task.become_method
-        return nil if written.includes?("{{") || written.includes?("{%")
+        return nil if template_marker?(written)
         return substitutor.substitute(written)
       end
       nil
@@ -3849,13 +3932,13 @@ module Krikri
       JSON::Any.new(VarSubstitutor.new(vars: vars_context).substitute(expr, strict: true))
     end
 
-    private def templated_bool_keyword_error(keyword : String, expr : String, vars_context : Hash(String, JSON::Any)) : KeywordBooleanError?
-      rendered = begin
-        VarSubstitutor.new(vars: vars_context).substitute(expr, strict: true)
-      rescue ex
+    private def templated_bool_keyword_error(task : Task, keyword : String, expr : String, vars_context : Hash(String, JSON::Any)) : KeywordBooleanError?
+      result = render_keyword_template(task, keyword, expr, vars_context, site: false)
+      if ex = result.error
         raise ex unless render_failure?(ex)
         return nil
       end
+      rendered = result.value
       # The lenient "undefined" sentinel (a non-bare reference to an
       # unresolvable name) is not a real rendered value - degrading to the
       # CLI flag beats failing on a string the task never actually had.
@@ -3916,11 +3999,11 @@ module Krikri
     private def render_task_remote_user(task : Task, host : Host, substitutor : VarSubstitutor, late : Bool = false) : Nil
       raw = task.remote_user
       return unless raw
-      return unless raw.includes?("{{") || raw.includes?("{%")
+      return unless template_marker?(raw)
       return if late != remote_user_from_connection_var?(host)
-      begin
-        with_keyword_template_site(task, "remote_user", raw) { substitutor.substitute(raw) }
-      rescue ex
+      result = render_keyword_template(task, "remote_user", raw, substitutor.vars,
+        site: true, substitutor: substitutor)
+      if ex = result.error
         raise ex unless render_failure?(ex)
       end
     end
@@ -4027,7 +4110,7 @@ module Krikri
     # a Jinja delimiter; a literal password must never be rendered (or
     # echoed) through the evaluator.
     private def connection_password_template?(text : String) : Bool
-      text.includes?("{{") || text.includes?("{%") || text.includes?("{#")
+      template_marker?(text)
     end
 
     # The `Origin:` block for a variable's defining site, in the shape an
@@ -4096,11 +4179,13 @@ module Krikri
       # on (issue #1845). Without the registration the read has no
       # placeable Origin here and the block vanishes.
       rendered = begin
-        with_keyword_template_site(task, "become", expr) do
-          become_keyword_substitutor(task, host, vars_context, substitutor).substitute(expr, strict: true)
+        result = render_keyword_template(task, "become", expr, vars_context,
+          site: true, alias_free: true, host: host, substitutor: substitutor)
+        if ex = result.error
+          raise TaskKeywordError.new("become", ex.message) if ex.is_a?(UndefinedVariableError)
+          raise ex
         end
-      rescue e : UndefinedVariableError
-        raise TaskKeywordError.new("become", e.message)
+        result.value
       end
       return resolve_inherited_become_flag(task, host, vars_context, substitutor) if rendered == Krikri::OMIT_SENTINEL
       decided = ansible_become_string_boolean(rendered)
@@ -4115,15 +4200,15 @@ module Krikri
     # inherited play/block/role value or the false default.
     private def resolve_inherited_become_flag(task : Task, host : Host, vars_context : Hash(String, JSON::Any), substitutor : VarSubstitutor) : Bool
       if expr = task.inherited_become_expr
-        rendered = begin
-          become_keyword_substitutor(task, host, vars_context, substitutor).substitute(expr, strict: true)
-        rescue ex
+        result = render_keyword_template(task, "become", expr, vars_context,
+          site: false, alias_free: true, host: host, substitutor: substitutor)
+        if ex = result.error
           raise ex unless render_failure?(ex)
-          nil
-        end
-        if rendered && rendered != Krikri::OMIT_SENTINEL
-          decided = ansible_become_string_boolean(rendered)
-          return decided unless decided.nil?
+        elsif rendered = result.rendered
+          if rendered != Krikri::OMIT_SENTINEL
+            decided = ansible_become_string_boolean(rendered)
+            return decided unless decided.nil?
+          end
         end
       end
       task.inherited_become?
@@ -4136,39 +4221,8 @@ module Krikri
     # keyword, which falls back to nil (the caller defaults to "root").
     private def resolve_task_become_user(task : Task, host : Host, vars_context : Hash(String, JSON::Any), substitutor : VarSubstitutor) : String?
       render_task_remote_user(task, host, substitutor)
-      if raw = vars_context["ansible_become_user"]?
-        if user = ansible_become_var_string(raw, substitutor)
-          return user
-        end
-      end
-      # The become_user KEYWORD strict-fails on an undefined variable like
-      # any other templated task keyword in ansible-core 2.19 ("Task
-      # failed: Error processing keyword 'become_user': 'x' is undefined")
-      # - the lenient substitution here used to render "undefined" and run
-      # `sudo -u undefined` instead of failing the task (issue #31). The
-      # ansible_become_user var path above stays lenient: that is a plain
-      # variable, not keyword templating, and its lenient degradation is
-      # the rule the become-var tests rely on. The keyword template itself
-      # renders against the alias-free snapshot (see
-      # #become_keyword_vars_context) - ansible-core 2.19 does not see the
-      # `ansible_ssh_user` legacy alias here, direct or routed through a
-      # role default (issue #420).
-      task.become_user.try do |raw_user|
-        rendered = begin
-          # Registered like become:'s own render above: a top-level fact
-          # read inside the keyword prints its INJECT_FACTS_AS_VARS block
-          # Origin'd at this value token. PlayContext templates become:
-          # and become_user: as two separate operations, so a task naming
-          # a fact in both prints one block per keyword (live-verified
-          # against 2.21.6, issue #2107).
-          with_keyword_template_site(task, "become_user", raw_user) do
-            become_keyword_substitutor(task, host, vars_context, substitutor).substitute(raw_user, strict: true)
-          end
-        rescue e : UndefinedVariableError
-          raise TaskKeywordError.new("become_user", e.message)
-        end
-        rendered == Krikri::OMIT_SENTINEL ? render_inherited_become_string(task, host, vars_context, substitutor, task.inherited_become_user) : rendered
-      end
+      resolve_become_string_keyword(task, host, vars_context, substitutor,
+        "become_user", "ansible_become_user", task.become_user, task.inherited_become_user, site: true)
     end
 
     # The effective become_flags, with the same var-over-keyword origin
@@ -4179,19 +4233,8 @@ module Krikri
     # only the resolution precedence is mirrored here - the flags text
     # is interpreted by the sudo wrappers that build the command.
     private def resolve_task_become_flags(task : Task, host : Host, vars_context : Hash(String, JSON::Any), substitutor : VarSubstitutor) : String?
-      if raw = vars_context["ansible_become_flags"]?
-        if flags = ansible_become_var_string(raw, substitutor)
-          return flags
-        end
-      end
-      task.become_flags.try do |raw_flags|
-        rendered = begin
-          become_keyword_substitutor(task, host, vars_context, substitutor).substitute(raw_flags, strict: true)
-        rescue e : UndefinedVariableError
-          raise TaskKeywordError.new("become_flags", e.message)
-        end
-        rendered == Krikri::OMIT_SENTINEL ? render_inherited_become_string(task, host, vars_context, substitutor, task.inherited_become_flags) : rendered
-      end
+      resolve_become_string_keyword(task, host, vars_context, substitutor,
+        "become_flags", "ansible_become_flags", task.become_flags, task.inherited_become_flags, site: false)
     end
 
     # The effective become_method, with the same var-over-keyword origin
@@ -4203,29 +4246,54 @@ module Krikri
     # #2509: aalaesar.backup_nextcloud's `become_flags: -s /bin/sh`, valid
     # for su only, ran as `sudo -s /bin/sh -u www-data -- ...`).
     private def resolve_task_become_method(task : Task, host : Host, vars_context : Hash(String, JSON::Any), substitutor : VarSubstitutor) : String?
-      if raw = vars_context["ansible_become_method"]?
-        if method = ansible_become_var_string(raw, substitutor)
-          return method
-        end
-      end
-      task.become_method.try do |raw_method|
-        rendered = begin
-          become_keyword_substitutor(task, host, vars_context, substitutor).substitute(raw_method, strict: true)
-        rescue e : UndefinedVariableError
-          raise TaskKeywordError.new("become_method", e.message)
-        end
-        rendered == Krikri::OMIT_SENTINEL ? render_inherited_become_string(task, host, vars_context, substitutor, task.inherited_become_method) : rendered
-      end
+      resolve_become_string_keyword(task, host, vars_context, substitutor,
+        "become_method", "ansible_become_method", task.become_method, task.inherited_become_method, site: false)
     end
 
-    private def render_inherited_become_string(task : Task, host : Host, vars_context : Hash(String, JSON::Any), substitutor : VarSubstitutor, fallback : String?) : String?
+    # The become_user/flags/method var-over-keyword ladder: the magic var
+    # wins when it renders non-empty, otherwise the keyword is templated
+    # strictly against the alias-free become context and an omit resets to
+    # the inherited play/block/role value.
+    private def resolve_become_string_keyword(task : Task, host : Host, vars_context : Hash(String, JSON::Any),
+                                              substitutor : VarSubstitutor, keyword : String, var_name : String,
+                                              raw : String?, inherited : String?, site : Bool) : String?
+      if var_raw = vars_context[var_name]?
+        if value = ansible_become_var_string(var_raw, substitutor)
+          return value
+        end
+      end
+      return nil unless raw
+      # The become_user KEYWORD strict-fails on an undefined variable like
+      # any other templated task keyword in ansible-core 2.19 ("Task
+      # failed: Error processing keyword 'become_user': 'x' is undefined") - the
+      # lenient substitution here used to render "undefined" and run
+      # `sudo -u undefined` instead of failing the task (issue #31). The
+      # ansible_become_user var path above stays lenient: that is a plain
+      # variable, not keyword templating. The keyword template itself
+      # renders against the alias-free snapshot (see
+      # #become_keyword_vars_context) - ansible-core 2.19 does not see the
+      # `ansible_ssh_user` legacy alias here, direct or routed through a
+      # role default (issue #420).
+      result = render_keyword_template(task, keyword, raw, vars_context,
+        site: site, alias_free: true, host: host, substitutor: substitutor)
+      if ex = result.error
+        raise TaskKeywordError.new(keyword, ex.message) if ex.is_a?(UndefinedVariableError)
+        raise ex
+      end
+      rendered = result.value
+      rendered == Krikri::OMIT_SENTINEL ? render_inherited_become_string(task, host, vars_context, substitutor, keyword, inherited) : rendered
+    end
+
+    private def render_inherited_become_string(task : Task, host : Host, vars_context : Hash(String, JSON::Any),
+                                               substitutor : VarSubstitutor, keyword : String, fallback : String?) : String?
       return nil unless fallback
-      rendered = begin
-        become_keyword_substitutor(task, host, vars_context, substitutor).substitute(fallback, strict: true)
-      rescue ex
+      result = render_keyword_template(task, keyword, fallback, vars_context,
+        site: false, alias_free: true, host: host, substitutor: substitutor)
+      if ex = result.error
         raise ex unless render_failure?(ex)
         return fallback
       end
+      rendered = result.value
       rendered == Krikri::OMIT_SENTINEL ? nil : rendered
     end
 
@@ -4234,7 +4302,7 @@ module Krikri
     # caller falls back to the keyword ladder instead of guessing.
     private def ansible_become_var_boolean(raw : JSON::Any, substitutor : VarSubstitutor) : Bool?
       value = raw.raw
-      value = substitutor.substitute(value) if value.is_a?(String) && (value.includes?("{{") || value.includes?("{%"))
+      value = substitutor.substitute(value) if value.is_a?(String) && template_marker?(value)
       return value if value.is_a?(Bool)
       return value != 0 if value.is_a?(Int)
       return nil unless value.is_a?(String)
@@ -4295,8 +4363,7 @@ module Krikri
       # block's failure and kept executing tasks on a host Ansible had
       # already halted (exphost.create_user's block, round 5250000).
       vars = vars_context || (host ? build_vars_context(task, host) : {"ansible_check_mode" => JSON::Any.new(@check_mode)} of String => JSON::Any)
-      substitutor = VarSubstitutor.new(vars: vars)
-      rendered = with_keyword_template_site(task, "ignore_errors", expr) { substitutor.substitute(expr) }
+      rendered = render_keyword_template(task, "ignore_errors", expr, vars, site: true).lenient_value
       # A reference the given *vars* can't resolve (an expression
       # touching more than the minimal ansible_check_mode-only fallback
       # some call sites pass) renders as the lenient-substitution
@@ -4322,7 +4389,7 @@ module Krikri
     private def resolve_inherited_ignore_errors(task : Task, vars : Hash(String, JSON::Any)) : Bool
       if expr = task.inherited_ignore_errors_expr
         rendered = begin
-          VarSubstitutor.new(vars: vars).substitute(expr)
+          render_keyword_template(task, "ignore_errors", expr, vars, site: false).lenient_value
         rescue ex
           raise ex unless render_failure?(ex)
           nil
@@ -4362,8 +4429,7 @@ module Krikri
       return task.no_log? unless expr
 
       vars = vars_context || {"ansible_check_mode" => JSON::Any.new(@check_mode)} of String => JSON::Any
-      substitutor = VarSubstitutor.new(vars: vars)
-      rendered = with_keyword_template_site(task, "no_log", expr) { substitutor.substitute(expr) }
+      rendered = render_keyword_template(task, "no_log", expr, vars, site: true).lenient_value
       return resolve_inherited_no_log(task, vars) if rendered == Krikri::OMIT_SENTINEL
       return task.no_log? if rendered == "undefined"
       begin
@@ -4380,9 +4446,8 @@ module Krikri
       if scope = task.no_log_parent_scope
         if expr = scope.expr
           rendered = begin
-            with_keyword_template_site(task, "no_log", expr, scope.origin) do
-              VarSubstitutor.new(vars: vars).substitute(expr)
-            end
+            render_keyword_template(task, "no_log", expr, vars,
+              site: true, origin_override: scope.origin).lenient_value
           rescue ex
             raise ex unless render_failure?(ex)
             nil
@@ -4450,9 +4515,22 @@ module Krikri
     # `no_log:` expression is re-rendered against live vars, so
     # `{{ item.no_log | default(omit) }}` reaches `omit` through the undefined
     # item it is given on a when:-false skip.
+    private def no_log_renders_omit?(task : Task?, vars_context : Hash(String, JSON::Any)? = nil) : Bool
+      expr = task.try(&.no_log_expr)
+      return false unless expr && task
+      vars = vars_context || {"ansible_check_mode" => JSON::Any.new(@check_mode)} of String => JSON::Any
+      render_keyword_template(task, "no_log", expr, vars, site: true).lenient_value == Krikri::OMIT_SENTINEL
+    end
+
+    private def skipped_result_displayed?(task : Task?, item_level : Bool, vars_context : Hash(String, JSON::Any)? = nil) : Bool
+      return true unless no_log_renders_omit?(task, vars_context)
+      Krikri::ResultDisplay.emit_callback_dispatch_failure(item_level ? "v2_runner_item_on_skipped" : "v2_runner_on_skipped")
+      false
+    end
+
     private def skipped_result_callback_dropped?(task : Task, item_level : Bool, vars_context : Hash(String, JSON::Any)? = nil) : Bool
       vars = vars_context || {"ansible_check_mode" => JSON::Any.new(@check_mode)} of String => JSON::Any
-      !Krikri::ResultDisplay.skip_result_displayed?(task, item_level, vars)
+      !skipped_result_displayed?(task, item_level, vars)
     end
 
     # ── issue #317: a templated no_log: whose variable is UNDEFINED ──
@@ -4539,14 +4617,11 @@ module Krikri
     # pre-existing lenient continuation - real's wording for those was
     # never replicated here.
     private def keyword_template_undefined_error(task : Task, keyword : String, expr : String, vars_context : Hash(String, JSON::Any)) : TaskKeywordError?
-      with_keyword_template_site(task, keyword, expr) do
-        VarSubstitutor.new(vars: vars_context).substitute(expr, strict: true)
+      result = render_keyword_template(task, keyword, expr, vars_context, site: true)
+      if ex = result.error
+        return TaskKeywordError.new(keyword, ex.message) if ex.is_a?(UndefinedVariableError)
+        raise ex unless render_failure?(ex)
       end
-      nil
-    rescue e : UndefinedVariableError
-      TaskKeywordError.new(keyword, e.message)
-    rescue ex
-      raise ex unless render_failure?(ex)
       nil
     end
 
@@ -9635,7 +9710,7 @@ module Krikri
       # Only a templated value can read a fact, and building the child's
       # vars context is not free - a literal `become_user: root` has no
       # block to print.
-      become_user_templated = task.become_user.try { |raw| raw.includes?("{{") || raw.includes?("{%") } || false
+      become_user_templated = task.become_user.try { |raw| template_marker?(raw) } || false
       return unless task.become_expr || become_user_templated
 
       vars_context = begin

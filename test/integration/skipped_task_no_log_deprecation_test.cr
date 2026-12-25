@@ -92,4 +92,25 @@ describe "when:-skipped task still templates no_log (deprecation side effect)" d
     output.must_include("skipping: [localhost]")
     output.includes?("bool` filter coerced").must_equal(false)
   end
+
+  it "evaluates a side-effecting no_log template once for a skipped task" do
+    marker = PluginSpecHelper.tmp_path("skipped_no_log_side_effect")
+    status, output = run_playbook(<<-YAML)
+      - name: repro
+        hosts: localhost
+        gather_facts: false
+        tasks:
+          - name: skipped task with side-effecting no_log
+            ansible.builtin.debug:
+              msg: "hello"
+            no_log: "{{ lookup('pipe', 'echo ran >> #{marker}; echo false') | bool }}"
+            when: false
+      YAML
+
+    status.success?.must_equal(true, output)
+    output.must_include("skipping: [localhost]")
+    File.read_lines(marker).size.must_equal(1)
+  ensure
+    File.delete(marker) if marker && File.exists?(marker)
+  end
 end
