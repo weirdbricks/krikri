@@ -343,7 +343,7 @@ module Krikri
       # templar (no templating markers -> no evaluation -> "strongswan"
       # itself), and the typing check then fails it:
       # "The `loop` value must resolve to a 'list', not 'str'."
-      # (probed vs 2.19.11 2026-10-10). The variable-resolution path
+      # The variable-resolution path
       # below would wrongly look the word up as a variable.
       if kind == "loop" && !template.includes?("{{")
         raise LoopTypeError.new("The `loop` value must resolve to a 'list', not 'str'.")
@@ -429,8 +429,8 @@ module Krikri
         # coerced the missing value into an empty hash/list, so the task
         # silently produced zero items instead of failing. Raising the
         # same UndefinedVariableError here hands it to
-        # resolve_loop_items_or_raise, so the round174 skip-vs-fail-by-
-        # when: matrix applies unchanged.
+        # resolve_loop_items_or_raise, so the skip-vs-fail-by-when:
+        # matrix applies unchanged.
         if undefined_name = Krikri.undefined_filter_chain_source(bare, vars_context)
           # `undefined | mandatory` is not a plain undefined variable here:
           # ansible hands the undefined value to the mandatory FILTER
@@ -474,16 +474,15 @@ module Krikri
         # The strict-undefined probe (see Krikri.strict_undefined_probe_
         # message): a loop source whose expression CONSUMED a missing
         # attribute (`d.missing == 'x'`, `(d | default({})).y`, a ternary
-        # over one) fails the task in ansible-core 2.19 with the
-        # attribute-shaped error, before any loop typing is considered
-        # (live-verified matrix vs 2.19.11).
+        # over one) fails the task with the attribute-shaped error,
+        # before any loop typing is considered.
         if (probe = Krikri.consumed_miss_failure(bare, vars_context, signal_before))
           raise UndefinedVariableError.new(probe.message, probe.blamed_name)
         end
 
         # A whole-source omit resolution fails the loop before any typing
         # is considered - ansible-core: "A template was resolved to an
-        # Omit scalar." (live-verified matrix vs 2.19.11/2.21.6,
+        # Omit scalar." (verified vs 2.21.6,
         # `loop: "{{ d.missing | default(omit) }}"`). LoopOmitError keeps
         # it in the keyword-finalization class instead of the
         # when:-evaluation chain, whose "Task failed:" prefix and
@@ -497,11 +496,11 @@ module Krikri
 
         # A whole-source template whose expression ultimately renders to the
         # "undefined" sentinel is strictly fatal for loop:/with_items: (the
-        # round174 matrix), and the message follows the same dict-miss
-        # refinement as everywhere else (live-verified against 2.19.4: a
-        # single-element array-wrapped source `loop: ["{{ d['missing'] }}"]`
-        # fails with "object of type 'dict' has no attribute 'missing'", body
-        # referencing item or not - 2.19 templates the whole loop list
+        # undefined-source matrix), and the message follows the same
+        # dict-miss refinement as everywhere else (a single-element
+        # array-wrapped source `loop: ["{{ d['missing'] }}"]` fails with
+        # "object of type 'dict' has no attribute 'missing'", body
+        # referencing item or not - the whole loop list is templated
         # up-front). Without this, the array-wrapped fallback below turned
         # the sentinel into ONE loop item equal to the literal string
         # "undefined" and ran the task with it.
@@ -514,8 +513,8 @@ module Krikri
           # tasks: `sysctl_config | combine(...) | combine(...)`) renders
           # to JSON object text via VariableLookup#format_value, not an
           # array - parse_list_result's as_a? would reject it outright
-          # (a plain filter-chain gap here used to make the whole loop
-          # resolve to nil, running the task once with `item` undefined).
+          # (a plain filter-chain gap here would otherwise make the whole
+          # loop resolve to nil, running the task once with `item` undefined).
           hash_result = try_parse_json_object(result)
           unless hash_result
             # The chain's resolved TERM. The rendered TEXT loses Python's
@@ -548,10 +547,8 @@ module Krikri
           # level - a filter chain like `results | map(attribute='stdout_
           # lines') | list | unique` produces a list of one-element lists,
           # and ansible-playbook iterates the bare inner scalars, not
-          # the nested lists. Found via round 813350 (RedHatOfficial.
-          # rhel9_hipaa), whose `rpm --restore '{{ item }}'` task broke
-          # because item stayed a nested list where Ansible had
-          # already flattened it to a scalar package name.
+          # the nested lists (a task whose `item` stays a nested list
+          # instead of the already-flattened scalar package name breaks).
           parsed = flatten_with_items_one_level(parsed)
         end
         if parsed
@@ -563,7 +560,7 @@ module Krikri
           return parsed
         end
         # A filtered single-element array source (`with_items: ["{{ x |
-        # dirname }}"]`, Oefenweb.ssh_keys, round 196) evaluates to a
+        # dirname }}"]`) evaluates to a
         # SCALAR - parse_list_result only recognizes list shapes, so it
         # returned nil here and the function bailed with no loop items at
         # all: the task ran once with `item` unbound ("'item' is
@@ -573,9 +570,9 @@ module Krikri
         return [filter_chain_loop_item(result, bare, vars_context)] if task.loop_kw.template_array_wrapped?
         # A complex `loop:` source that resolved to a non-list scalar
         # gets the same hard type error the direct scalar form already
-        # raises (live-verified matrix vs 2.19.11:
-        # `loop: "{{ d.missing is defined }}"` → "The `loop` value must
-        # resolve to a 'list', not 'bool'."). with_list: is the lookup-
+        # raises (e.g. `loop: "{{ d.missing is defined }}"` → "The `loop`
+        # value must resolve to a 'list', not 'bool'."). with_list: is the
+        # lookup-
         # based legacy spelling instead, so its non-list term follows the
         # lookup convention below; with_items: keeps its own
         # scalar-wrapping convention (see the direct path's comment).
@@ -585,24 +582,23 @@ module Krikri
           # LoopTypeError (not UndefinedVariableError): a defined source
           # resolving to a non-list is real's task-finalization TypeError
           # - never when:-shielded, bare registered msg, own [ERROR]
-          # block (see emit_loop_source_error_block) - round 5410000
-          # badsectorlabs.ludus_vulhub, live-verified vs 2.19.11.
+          # block (see emit_loop_source_error_block).
           raise LoopTypeError.new(
             "The `loop` value must resolve to a 'list', not '#{python_type_name(resolved)}'.")
         end
         # with_items:/with_list: scalar-wrap a non-list filter-chain
         # resolution exactly like the direct path above (`with_items: "{{
-        # myscalar }}"` iterates ONCE with the scalar as item, live-verified
-        # vs 2.19.11) - a filter-chain source (`{{ xclip_packages |
-        # default('xclip') }}`, nephelaiio.xclip) used to fall through to
-        # `return nil` and run the task ONCE with `item` unbound ("'item' is
+        # myscalar }}"` iterates ONCE with the scalar as item) - without
+        # this the filter-chain source (`{{ xclip_packages |
+        # default('xclip') }}`, nephelaiio.xclip) falls through to
+        # `return nil` and runs the task ONCE with `item` unbound ("'item' is
         # undefined") instead of looping once with the scalar. with_list:
         # wraps too: ansible listifies every lookup term, so a DEFINED null
         # behind a filter chain (`with_list: "{{ pkgs | default([]) }}"`,
         # andiveloper.hadoop - `default` only replaces undefined names)
         # iterates once with `item=None` and the task's own `when:` skips it,
         # where this raised "not 'NoneType'" and failed the play (issue
-        # #1390, live-verified vs ansible-core 2.21.6 local).
+        # #1390).
         if kind == "with_items" || kind == "with_list"
           return [filter_chain_loop_item(result, bare, vars_context)]
         end
@@ -616,24 +612,18 @@ module Krikri
         # into a single-item iteration, whether the source was written
         # array-wrapped (`with_items: ["{{ var }}"]`) or as a DIRECT
         # scalar template (`with_items: "{{ var }}"`, no square
-        # brackets at all) - verified live against ansible-core
-        # 2.19.12: `with_items: "{{ myscalar }}"` (myscalar: "ruby")
-        # succeeds with exactly one iteration, `item=ruby`, no error.
-        # Found via diodonfrost.amazon_codedeploy's own
-        # `with_items: "{{ package_requirements }}"` (package_
-        # requirements itself a `{%- if -%}...{%- endif -%}` block-tag
-        # expression resolving to a plain scalar), which used to hit
-        # this codebase's own `loop:`-only strict-fail branch below
-        # instead ("The `loop` value must resolve to a 'list', not
-        # 'str'.") - previously combined into one `when "loop",
-        # "with_items"` case that (incorrectly, per this fresh live
-        # check) assumed both directives shared the same strict-fail
-        # rule for a non-array-wrapped scalar source.
+        # brackets at all): `with_items: "{{ myscalar }}"` (myscalar:
+        # "ruby") succeeds with exactly one iteration, `item=ruby`, no
+        # error. A block-tag expression resolving to a plain scalar (a
+        # `{%- if -%}...{%- endif -%}` package_requirements value) would
+        # otherwise hit the `loop:`-only strict-fail branch below ("The
+        # `loop` value must resolve to a 'list', not 'str'.") - the two
+        # directives do not share that strict-fail rule for a
+        # non-array-wrapped scalar source.
         #
         # Same one-level flatten as the filter-chain path above:
         # Ansible's with_items: splices any nested-list ELEMENT of the
-        # resolved list into the outer iteration (round 813350,
-        # RedHatOfficial.rhel9_hipaa's `rpm --restore '{{ item }}'`).
+        # resolved list into the outer iteration.
         # Only applies when the resolution is an actual array - the
         # scalar-wrapping fallback stays untouched (a scalar
         # `with_items: "{{ myscalar }}"` still iterates once as-is).
@@ -677,29 +667,23 @@ module Krikri
         # list)`: the source LIST is the item list, so a one-element
         # array whose element templates to a list stays exactly ONE
         # iteration whose item is that whole list - never its elements.
-        # Live-verified against ansible-core 2.19.11 (found on a real
-        # konstruktoid.hardening round, whose
-        # `loop: ["{{ suid_sgid_blocklist }}"]` runs over a 411-element
-        # list): `loop: ["{{ bl }}"]` is one item `['a','b','c']`, while
+        # `loop: ["{{ bl }}"]` is one item `['a','b','c']`, while
         # the DIRECT scalar form (`loop: "{{ bl }}"`, no square brackets
         # in the YAML at all) really does iterate the list - there the
         # templated value IS the item list.
         #
         # with_list: is loop: under its legacy name (Ansible
         # rewrites it to the same `loop:` machinery), with exactly one
-        # difference: it tolerates a scalar in EITHER shape - live-
-        # verified against 2.19.11, `with_list: "{{ myscalar }}"` runs
-        # once with that scalar as `item`, where loop: hard-fails (see
-        # the raise below).
+        # difference: it tolerates a scalar in EITHER shape -
+        # `with_list: "{{ myscalar }}"` runs once with that scalar as
+        # `item`, where loop: hard-fails (see the raise below).
         #
         # The array-wrapped leniency that strict-fails is only real for
-        # the loop: form above - task.loop_template_array_wrapped is
+        # the loop: form above - task.loop_kw.template_array_wrapped? is
         # false for the DIRECT scalar form, and there Ansible hard-
-        # fails a non-list resolution instead: round174 differential
-        # matrix scenarios 11a (`null`) / 11c (a scalar string),
-        # live-verified against ansible-core 2.19.12 -
-        # `The \`loop\` value must resolve to a 'list', not 'NoneType'.`
-        # / `...not 'str'.`. Reuses UndefinedVariableError (not a new
+        # fails a non-list resolution instead: a `null` or scalar-string
+        # source fails with `The `loop` value must resolve to a 'list',
+        # not 'NoneType'.` / `...not 'str'.`. Reuses UndefinedVariableError (not a new
         # exception type) purely so it flows through the exact same
         # resolve_loop_items_or_raise -> WhenEvaluationError rescue
         # plumbing every other loop-source failure already does - it
@@ -713,8 +697,7 @@ module Krikri
           # LoopTypeError (not UndefinedVariableError) - see the
           # filter-chain path's own comment above: a defined source
           # resolving to a non-list is real's task-finalization
-          # TypeError, never when:-shielded (round 174's existing
-          # wording, round 5410000's NoneType verdict).
+          # TypeError, never when:-shielded.
           raise LoopTypeError.new(
             "The `loop` value must resolve to a 'list', not '#{python_type_name(value)}'.")
         end
@@ -727,8 +710,7 @@ module Krikri
           # non-dictionary element fails at the lookup's own refusal - the
           # same semantics the literal list form gets (see the parse-time
           # branch / resolve_loop_dict_terms). An empty resolution is zero
-          # terms, zero items, task "skipping" (round 180's
-          # buluma.rsyslog empty-default shape).
+          # terms, zero items, task "skipping".
           if (arr = value.as_a?) && !task.loop_kw.template_array_wrapped?
             return dict_lookup_terms(arr)
           end
@@ -750,8 +732,8 @@ module Krikri
         # parser. LoopResolver.source_terms splits the rendered source into
         # lookup TERMS, and each term is itself the sequence that gets
         # iterated (see LoopResolver.source_term_elements): a string term
-        # contributes one element per CHARACTER, live-verified against
-        # ansible-core 2.19.11 (`with_nested: "{{ combos }}"` and
+        # contributes one element per CHARACTER
+        # (`with_nested: "{{ combos }}"` and
         # `with_together: "{{ combos }}"` over ["cd", [1]] yield [c,1]/[d,1]
         # and [c,1]/[d,None], same as the literal array form), and a mapping
         # term contributes its keys (issue #2884).
@@ -851,9 +833,9 @@ module Krikri
         # fails the TASK like Ansible - and unlike an undefined TERM
         # variable it is never when:-shielded: real runs the with_
         # keyword's lookup before any conditional, so a failing lookup
-        # fatals even behind a false when: (live-verified vs 2.19.11,
-        # dilerous.vxflex_createcluster's with_ini: over a missing
-        # conf.txt). LoopLookupError (not UndefinedVariableError) keeps
+        # fatals even behind a false when: (dilerous.vxflex_createcluster's
+        # with_ini: over a missing conf.txt). LoopLookupError (not
+        # UndefinedVariableError) keeps
         # the failure out of resolve_loop_items_or_raise's undefined-
         # loop-source when-gate and rides the bodyless Origin: <unknown>
         # + invoke_lookup() [ERROR] block the with_<lookup>: machinery
@@ -1063,12 +1045,11 @@ module Krikri
         if !value && stripped.starts_with?("{{") && stripped.ends_with?("}}")
           bare = VarSubstitutor.whole_span_expression(stripped)
           rendered = expression_evaluator_for(vars_context).evaluate(bare)
-          # Real bug found benchmarking devsec.hardening.mysql_hardening
-          # (round 24 role 2): the source `{{ mysql_users_wo_passwords
-          # .query_result }}` (no `| default(...)` filter - this source's
-          # `when:` clause skipped its task on modern MariaDB so the
-          # register was never set) renders through the bare-variable
-          # path to the literal string `"undefined"`. parse_list_result
+          # A source whose `when:` clause skipped its registering task
+          # renders through the bare-variable path to the literal string
+          # `"undefined"` (e.g. `{{ mysql_users_wo_passwords.query_result }}`
+          # with no `| default(...)` filter and the register never set).
+          # parse_list_result
           # correctly returns nil on "undefined" (it isn't valid JSON),
           # but then the code falls through to the literal-source branch
           # below and pushes the substituted raw template as ONE loop
@@ -1267,9 +1248,9 @@ module Krikri
             # The whole-string "undefined" sentinel keeps the old one-item
             # shape (the engine-has-no-value sentinel resolve_loop_flattened
             # also skips); a literal that substituted to a plain STRING term
-            # is iterated per CHARACTER, same as the parse-time literal path
-            # (live-verified against ansible-core 2.19.11: with x=12,
-            # `with_nested: ["a-{{ x }}-b", [1]]` iterates a,-,1,2,-,b).
+            # is iterated per CHARACTER, same as the parse-time literal
+            # path (with x=12, `with_nested: ["a-{{ x }}-b", [1]]`
+            # iterates a,-,1,2,-,b).
             if substituted == "undefined"
               [JSON::Any.new(substituted)]
             else
@@ -1486,11 +1467,11 @@ module Krikri
     rescue ex : VariableSubstitutor::FilterEngine::UnknownFilterError
       # Same degrade-to-failed-task treatment as the UndefinedVariableError
       # case below - a loop: source referencing a filter this engine
-      # doesn't implement (oasis_roles.system_repositories's own
-      # role-local filter_plugins/exclude.py, which krikri can't execute
-      # at all - a real, understood scope limit) previously propagated
-      # as an unrescued exception all the way out of #run and crashed the
-      # ENTIRE krikri-playbook process instead of just failing this one
+      # doesn't implement (a role-local filter_plugins/ module krikri
+      # can't execute at all - a real, understood scope limit) would
+      # otherwise propagate as an unrescued exception all the way out of
+      # #run and crash the ENTIRE krikri-playbook process instead of just
+      # failing this one
       # task, losing every other host/task the run would otherwise have
       # completed. ansible-core 2.19 reports the unknown filter as a
       # template syntax error pinned at the loop keyword's VALUE token
@@ -1567,8 +1548,7 @@ module Krikri
     # The registered task result for a loop-source typing/lookup failure
     # (LoopTypeError / LoopLookupError): real's registered fatal msg is
     # the BARE error - NO "Task failed:" prefix and NO "Module failed:"
-    # middle (live-verified vs 2.19.11, round 5410000
-    # badsectorlabs.ludus_vulhub). Whether the fatal dump carries
+    # middle. Whether the fatal dump carries
     # changed is MODULE-KEYED exactly like when_error_result's: every
     # module but debug: dumps it ("fatal: [host]: FAILED! =>
     # {"changed": false, "msg": "The lookup plugin 'first_found'
@@ -1617,8 +1597,7 @@ module Krikri
     #
     #     The Origin's column is the loop keyword's VALUE start (the quote
     #     of `"{{ x }}"`), NOT the task's name key and NOT the `loop:` key
-    #     itself - live-verified vs 2.19.11 at several indents/task shapes
-    #     (round 5410000: tasks/main.yml:45:9). The two-line-lookback
+    #     itself. The two-line-lookback
     #     excerpt + caret is the same SourceContext layout
     #     origin_context_block already renders byte-identically.
     #   b) LoopLookupError - a with_<lookup>: type refusal:
@@ -1629,7 +1608,7 @@ module Krikri
     #     invoke_lookup()
     #     (blank)
     #
-    #     (live-verified vs 2.19.11: a with_dict over a defined null).
+    #     (a with_dict over a defined null).
     #   c) LoopLookupError with origin_known (a lookup that failed INSIDE
     #   the loop source's own template - `loop: "{{ query('first_found',
     #   'nope.yml') }}"`, issue #12):
@@ -1645,8 +1624,8 @@ module Krikri
     #     bodyless shape: the with_<lookup>: keyword machinery invokes the
     #     lookup through helpers that carry no source position, so real
     #     prints `Origin: <unknown>` + the bare `invoke_lookup()` frame
-    #     line (live-verified vs 2.19.11 for with_first_found: on a
-    #     module task, on include_tasks: and on include_vars:, issue #12).
+    #     line (with_first_found: on a module task, on include_tasks: and
+    #     on include_vars:, issue #12).
     # Deduped by full text like every other block (Display._deduplicate) -
     # the Origin's file:line:col makes it task-unique.
     private def emit_loop_source_error_block(task : Task, ex : WhenEvaluationError) : Nil
@@ -1807,7 +1786,7 @@ module Krikri
     # is where ansible's per-element Templar call reports it (issue #2001).
     private def locate_loop_source_line(lines : Array(String), task : Task, missing : String? = nil, element_index : Int32? = nil) : {Int32, Int32}?
       # Dedicated with_* branches record their sources in their own task
-      # fields (never loop_template_kind/loop_literal_kind), so the kind
+      # fields (never loop_kw.template_kind/literal_kind), so the kind
       # comes from those fields; ansible pins the caused-by Origin at that
       # keyword's VALUE token whatever with_* spelling carries it (#291).
       # with_flattened can't ride along: both spellings share one field, so
@@ -1890,8 +1869,8 @@ module Krikri
                 # the dash line the way a scalar element does: ansible
                 # pins the caused-by Origin at the failing INNER scalar's
                 # value token, the opening quote of a quoted value or the
-                # first character of a plain one (live-verified vs
-                # 2.19.11, issue #314: `value: "{{ install_dir }}"` reports
+                # first character of a plain one (issue #314:
+                # `value: "{{ install_dir }}"` reports
                 # the `value:` line at the quote's column, and even an
                 # inline `- key: "{{ install_dir }}"` is pinned at that
                 # quote, not at the element start). Scan the element's own
@@ -2159,12 +2138,12 @@ module Krikri
         # VarSubstitutor#emit_loop_item_fact_deprecation). Its own first
         # render is the block at the item's declaration.
         # with_nested:/with_together: carry their bare `{{ var }}` sources
-        # as independent term lists (task.loop_template is nil), so each
+        # as independent term lists (task.loop_kw.template is nil), so each
         # one's container is registered for the item render too - otherwise
         # the fact read inside a nested item leaf has no placeable Origin
         # and the INJECT_FACTS_AS_VARS block vanishes (issue #1223).
         # with_flattened: has the same shape (its sources live in
-        # task.loop_flattened, never loop_template), so a leaf of the list
+        # task.loop_kw.flattened, never loop_kw.template), so a leaf of the list
         # it iterates is equally unplaceable without this - and real warns
         # at that leaf's declaration exactly as it does for loop:. Only its
         # string sources name a container; a literal nested list has no
@@ -2495,11 +2474,10 @@ module Krikri
       # An empty loop means the task skips cleanly - Ansible resolves
       # a looped task's module per-item inside _execute_internal, so with
       # zero items the module name is NEVER resolved and an unimplemented
-      # module here is never reported (live-verified against ansible-core
-      # 2.19.11: a looped missing-module task over an empty list is a
-      # plain `skipping:`, rc=0; telekom_mms.grafana's zero-iteration
-      # grafana_datasource/grafana_folder/etc. loops previously drove a
-      # bogus rc=4 "unavailable modules" exit on an otherwise-green run).
+      # module here is never reported (a looped missing-module task over
+      # an empty list is a plain `skipping:`, rc=0; zero-iteration loops
+      # would otherwise drive a bogus rc=4 "unavailable modules" exit on
+      # an otherwise-green run).
       # A NON-empty loop's registration still happens per-item inside
       # when_passes?.
       #
@@ -2534,7 +2512,7 @@ module Krikri
       # skips in order inside execute_task_once.
       # Per-item `when:`-failure [ERROR] chains print immediately before
       # THAT item's failed line in iteration order (ansible interleaves
-      # block and failed line per item, live-verified vs 2.19.11), so
+      # block and failed line per item), so
       # both loop paths defer the emission to finish_looped_task's
       # in-order display instead of printing at their catch sites - the
       # batch-prep loop runs before any item displays, and the
@@ -2723,13 +2701,11 @@ module Krikri
                 # module resolves, per item, so an undefined
                 # variable in the args is a failed item ("Task
                 # failed: Finalization of task args ... failed"),
-                # not a silent skip (round 5460184, CiscoUcs.ucs:
-                # every looped ucs_timezone/ucs_ntp_server task
-                # carries `hostname: "{{ ucs_hostname }}"` with
-                # that var undefined - real fails the first such
-                # task and halts the host, krikri skipped every
-                # one and only died later on a genuinely
-                # unresolvable module name in a deeper role).
+                # not a silent skip (e.g. a looped task whose args
+                # reference an undefined hostname: real fails the first
+                # such task and halts the host, where skipping would
+                # only die later on a genuinely unresolvable module
+                # name in a deeper role).
                 # execute_task_once re-evaluates the when: with the
                 # same defer and owns both the finalization and
                 # the skip.
@@ -2757,11 +2733,10 @@ module Krikri
             # each print their FAILED - RETRYING lines and carry
             # the attempts key in check mode).
             result = if plan = retry_plan(task)
-                       # Ansible retries each loop item
-                       # independently under until:/retries: - the
-                       # loop_items branch used to return before the
-                       # until branch in execute_task, silently
-                       # dropping retries for looped tasks.
+                       # Ansible retries each loop item independently
+                       # under until:/retries:, so the loop_items branch
+                       # must reach the until branch rather than return
+                       # early and drop retries for looped tasks.
                        run_until_retries(task, host, vars_context, plan[0], item_exec_host, defer_loop_stats: true, item_label: item_label,
                          retry_attempts: plan[1], retry_delay: plan[2])
                      else
@@ -2805,7 +2780,7 @@ module Krikri
       rescue ex : Exception
         # An exception escaping the whole pass (a when:/args failure the
         # caller degrades to one failed result) never reaches a display
-        # point, so replay the blocks where they used to print instead of
+        # point, so replay the blocks before re-raising instead of
         # dropping them.
         ResultDisplay.flush_task_deprecation_capture_for_display
         raise ex
@@ -2941,8 +2916,8 @@ module Krikri
       # dispatched by a batch script (there is no plugin binary to upload),
       # and the batched path's per-item when:-pre-check must not silently
       # skip a when:-passing item before its args are finalized - Ansible
-      # fails such an item at "Finalization of task args" (round 5460184,
-      # CiscoUcs.ucs's looped ucs_timezone with an undefined ucs_hostname).
+      # fails such an item at "Finalization of task args" (a looped task
+      # with an undefined arg variable).
       # Route these to the one-at-a-time path, which finalizes args per item.
       return false if task.unavailable_module && python_module_source_for(task).nil?
       return false if PluginManager.local_connection?(exec_host, vars_context, context_first: true)
@@ -2983,9 +2958,9 @@ module Krikri
         vars_context = base_vars_context.dup
         VarSubstitutor.loop_item_fact_tagged_paths = (tagged_item_paths[idx]? || [] of Array(String))
         VarSubstitutor.loop_item_fact_index = idx
-        # Binding + per-item vars: re-render (aisbergg.beats round 90007:
-        # build_vars_context rendered the task's vars: once, before
-        # "item" existed). A batched loop never carries a set_fact
+        # Binding + per-item vars: re-render (build_vars_context rendered
+        # the task's vars: once, before "item" existed). A batched loop
+        # never carries a set_fact
         # accumulation (loop_batch_eligible? refuses set_fact:), so
         # there is no per-loop set_fact key set to skip here - that
         # difference from the sequential path is inherent, not drift.
@@ -3290,7 +3265,7 @@ module Krikri
       # }}"`, its label reading `item.filename`: keeping the raw loop value
       # under "item" left `.filename` read off an Integer, so the label
       # failed and the item line printed `(item=None)` where real shows the
-      # rendered label (issue #2201, round29936569).
+      # rendered label (issue #2201).
       item_context["item"] = item
       if loop_var = task.loop_kw.var
         item_context[loop_var] = item
@@ -3300,8 +3275,7 @@ module Krikri
       # loop_control.index_var is bound during execution -
       # a label referencing it (`label: "LBL-{{ i }}"`)
       # rendered as "LBL-undefined" without the binding
-      # here (live-verified vs 2.19.11: the label sees the
-      # index).
+      # here (the label sees the index).
       if index_var = task.index_var
         item_context[index_var] = JSON::Any.new(idx.to_i64)
         item_context["ansible_index_var"] = JSON::Any.new(index_var)
@@ -3390,7 +3364,7 @@ module Krikri
         # Same module-keyed -v dump rule the skipped-block printer uses
         # (see skipped_loop_item_suffix_for): debug shows the short
         # {false_condition, item} dump, everything else the full cleaned
-        # per-item skip result (live-verified vs 2.19.11).
+        # per-item skip result.
         # Under the oneline stdout callback the per-item skip lines are
         # not rendered at all - the loop's single aggregate line carries
         # the skipped items in its results array. Real's callback also
@@ -3442,9 +3416,7 @@ module Krikri
       # instead prints each individually-skipped item as its own
       # "skipping: [host] => (item=...)" line (cyan) and leaves it out
       # of the executed set entirely - only the items that actually
-      # ran decide the task's ok=/changed= recap bucket. Found via
-      # jahrik.nerd_fonts round 813005 plus a live repro against
-      # ansible-playbook (ansible-core 2.19).
+      # ran decide the task's ok=/changed= recap bucket.
       if result["skipped"]?.try(&.as_bool) || false
         # Real displays a result's captured deprecations with that
         # result, ahead of its own status line - a check-mode-skipped
@@ -3488,7 +3460,7 @@ module Krikri
 
         # An SSH-level unreachable loop item displays as ansible's own
         # per-item `failed:` line (the result carries no `failed` flag,
-        # so the generic display below used to show it as bare `ok:` -
+        # so the generic display below would show it as bare `ok:` -
         # issue #275's looped unreachable-delegate repro). Real instead
         # prints the item's [ERROR]/"Task failed." connection block
         # right before its `failed:` line (identical repeats dedup at
@@ -3565,12 +3537,11 @@ module Krikri
         end
 
         # A when:-evaluation failure's [ERROR] chain prints immediately
-        # before THIS item's failed line, once per failing item
-        # (ansible interleaves block and failed line per item,
-        # live-verified vs 2.19.11: two failing items each print their
-        # own block - the per-item lineage origin in the msg makes the
-        # texts distinct, so the chain's Display-level dedup only
-        # collapses identical repeats). The looped paths defer the
+        # before THIS item's failed line, once per failing item (two
+        # failing items each print their own block - the per-item lineage
+        # origin in the msg makes the texts distinct, so the chain's
+        # Display-level dedup only collapses identical repeats). The
+        # looped paths defer the
         # emission here from their catch sites (a solo task emits at
         # its own catch, before its fatal line); the msg is already
         # decorated with the failing item's own origin, so the chain
@@ -3765,16 +3736,13 @@ module Krikri
         # bare trailing `skipping: [host]` line: the empty case printed
         # nothing at all otherwise, and the all-items-skipped case needs
         # it IN ADDITION to its own per-item `skipping: => (item=...)`
-        # lines above - verified live against ansible-playbook 2.19
-        # (found via jahrik.nerd_fonts round 813005): Ansible emits
-        # the bare line in BOTH shapes, so both share this same
-        # executed_count == 0 condition.
+        # lines above: Ansible emits the bare line in BOTH shapes, so
+        # both share this same executed_count == 0 condition.
         connection_host = host.name
         # Real -v distinguishes the two shapes: an empty loop's trailing
         # line stays bare, while a loop whose every item was skipped
         # (by when: or by a check-mode/plugin-side skip) carries
-        # {"changed": false, "msg": "All items skipped"} (live-verified
-        # vs 2.19.11).
+        # {"changed": false, "msg": "All items skipped"}.
         all_skipped = !skipped_items.empty? ||
                       item_results.any? { |res| res.try { |entry| entry["skipped"]?.try(&.as_bool) == true } }
         # Real's trailing dump is module-keyed too (see skip_line_suffix_
@@ -3782,7 +3750,7 @@ module Krikri
         # {"msg": "All items skipped"}, every other module's adds
         # "changed": false. An empty loop source (0 items, so nothing was
         # ever skipped by condition) gets the distinct "No items in the
-        # list" dump instead (live-verified vs 2.19.11).
+        # list" dump instead.
         trailing_no_log = skipped_no_log?(task, base_vars_context)
         trailing_suffix = if all_skipped
                             Krikri::ResultDisplay.skip_line_suffix_all_skipped(changed: !debug_module?(task), no_log: trailing_no_log)
@@ -3962,9 +3930,8 @@ module Krikri
     # {{ item }}"` notifies one rendered handler name per executed item.
     # Rendering it once against the task-level context - which has no
     # `item` - rendered "Restart undefined" and aborted the whole run
-    # with HandlerNotFoundError where real 2.19.11 notified the per-item
-    # names fine (buluma.beats, round 5460338). Live-verified vs
-    # 2.19.11:
+    # with HandlerNotFoundError where real notified the per-item names
+    # fine:
     # - only EXECUTED items contribute: a when:-false item's early return
     #   carries no `_ansible_notify` (skipped_items covers both loop
     #   paths' when:-false bookkeeping);
@@ -4011,8 +3978,8 @@ module Krikri
     # (`dict(changed=False, skipped=True, skip_reason='Conditional
     # result was False') | result_context`, the conditional's own
     # false_condition landing last) with this item's loop bindings appended
-    # - live-verified against 2.19.11 for the all-skipped and mixed loops
-    # alike, so the key order here is fixed by real, not chosen.
+    # - for the all-skipped and mixed loops alike, so the key order here is
+    # fixed by real, not chosen.
     #
     # *deprecations* are the blocks the item's own clause read raised; on
     # 2.21 they are declared fields, so real exports them right after
@@ -4039,16 +4006,14 @@ module Krikri
 
     # The loop bindings real appends to EVERY registered per-item result -
     # the item under its loop variable, then `ansible_loop_var`, then the
-    # index pair - in that order (live-verified against 2.19.11: an
-    # executed `debug` item reads msg/failed/changed/item/
-    # ansible_loop_var, with index_var's `i`/`ansible_index_var` after
-    # them when loop_control sets one).
+    # index pair - in that order (an executed `debug` item reads
+    # msg/failed/changed/item/ansible_loop_var, with index_var's
+    # `i`/`ansible_index_var` after them when loop_control sets one).
     #
     # loop_control.loop_var REPLACES "item" - ansible-core's
     # registered per-item result carries the CUSTOM key only (plus
-    # ansible_loop_var), never "item" (live-verified against 2.19.11:
-    # out.results[0].keys() with loop_var: p is
-    # ['msg', 'failed', 'changed', 'p', 'ansible_loop_var']).
+    # ansible_loop_var), never "item" (out.results[0].keys() with
+    # loop_var: p is ['msg', 'failed', 'changed', 'p', 'ansible_loop_var']).
     # Found benchmarking githubixx.containerd's own "Set
     # modprobe_location" (`loop_control: { loop_var: path }` +
     # `modprobe_locations.results | ... | map(attribute='path')`).
@@ -4327,7 +4292,7 @@ module Krikri
         # exception handler OUTSIDE the for-attempt loop - so it is never
         # retried, never evaluated against until:, and never gets the loop's
         # attempts key. The first result is the final one, exactly as the
-        # plugin produced it (issue #131, live-verified vs 2.19.11).
+        # plugin produced it (issue #131).
         # An arg-finalization failure is the other escape shape: ansible
         # raises it before the module runs, outside the attempt loop as
         # well, so the until:/retries: task is never retried either (issue
@@ -4337,14 +4302,13 @@ module Krikri
         # is a RETURNED dict, not a raise - real's attempt loop calls
         # handler.run() directly, and the action-context error raise for a
         # returned dict happens in _execute(), OUTSIDE this loop - so it
-        # retries normally (live-verified vs 2.19.11: "FAILED - RETRYING"
-        # still prints and the final result keeps the attempts key, while
-        # the [ERROR] block still reads "Action failed:").
+        # retries normally ("FAILED - RETRYING" still prints and the
+        # final result keeps the attempts key, while the [ERROR] block
+        # still reads "Action failed:").
         # yum/dnf get the same exemption: real's dnf action plugin RETURNS
         # its backend-resolution failure (`result.update({'failed': True,
         # ...})` in dnf.py) instead of raising, so the attempt loop treats
-        # it as an ordinary failed result and retries it (live-verified vs
-        # 2.19.11).
+        # it as an ordinary failed result and retries it.
         if result_hash = result.as_h?
           action_plugin_name = task.action_name || task.module_name
           # script's action-level results split two ways (both marked by
@@ -4512,7 +4476,7 @@ module Krikri
         sleep(delay.seconds)
       end
 
-      # Ansible's post-loop shape, live-verified vs 2.19.11: the registered
+      # Ansible's post-loop shape: the registered
       # result of an until task carries an attempts int - the successful
       # attempt's 1-based number, or the retries value when the loop ran
       # out (real sets attempts = total_runs - 1 there even though
@@ -4650,8 +4614,7 @@ module Krikri
     # The failed result for a retries:/delay: keyword-templating failure,
     # registered the way the attempt loop's own escapes register their
     # results - real books the keyword failure against the task's register
-    # too (live-verified vs 2.19.11: the follow-up task sees the var as
-    # defined).
+    # too (the follow-up task sees the var as defined).
     private def retry_keyword_failure_result(task : Task, host : Host, vars_context : Hash(String, JSON::Any), ex : UndefinedVariableError) : JSON::Any
       result = keyword_failure_json(ex, task)
       if register_name = task.register
@@ -4737,9 +4700,7 @@ module Krikri
         # executor_task_exec's display_result call): this until:/retries:
         # path displayed its result WITHOUT `-> <target>`, printing
         # `ok: [host]` where ansible-playbook prints `ok: [host ->
-        # localhost]` (dockpack.base_goss's own "Get goss binary" -
-        # delegate_to: localhost plus until: network_access is success,
-        # round 1500188).
+        # localhost]` (a delegate_to: localhost task with until:).
         ResultDisplay.display_result(host, result, resolve_task_diff_mode(task, vars_context), ignore_errors: ignore_errors, no_log: resolve_task_no_log(task, vars_context), source_task: task, module_name: task.module_name, delegate_target: exec_host && exec_host != host ? exec_host.name : nil)
       end
       ResultDisplay.update_stats(@results[host.name], result, ignore_errors)
