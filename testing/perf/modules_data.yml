@@ -4,7 +4,7 @@
 # Companion to modules_files.yml (files), modules_packages.yml
 # (packages/services), modules_security.yml (users/security/crypto) and
 # modules_systems.yml (system state/transport). The engine's two Jinja2
-# evaluators (hand-rolled {{ }} substitution and vendored Crinja for
+# evaluators (hand-rolled {{ }} substitution and vendored the Jinja engine for
 # .j2 files) meet every filter/lookup/loop idiom in this playbook, so
 # every render lands in a byte-diff artifact:
 #   include_vars, set_fact, assert, debug, template (3 torture .j2

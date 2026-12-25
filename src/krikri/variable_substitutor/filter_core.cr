@@ -17,7 +17,7 @@ module Krikri
   module VariableSubstitutor
     # Shared pure implementations for the string/path/filter family that
     # used to exist as TWO independently-maintained copies - one on
-    # Crinja::Value (jinja_filters.cr, the `{%`/`{#` block-tag evaluator)
+    # KrikriJinja::AnyValue (jinja_filters.cr, the `{%`/`{#` block-tag evaluator)
     # and one on JSON::Any (variable_substitutor/filter_engine.cr, the
     # hand-rolled `{{ }}` evaluator). Same drift class this project has
     # hit repeatedly (rerender_if_templated, shell_single_quote,
@@ -63,7 +63,7 @@ module Krikri
       # backreferences AND `\g<name>` named ones, both substituted from the
       # matched capture groups (a non-participating group renders as
       # empty). This is the hand-rolled evaluator's implementation - the
-      # Crinja copy used Crystal's native gsub(pattern, replacement)
+      # the Jinja engine copy used Crystal's native gsub(pattern, replacement)
       # backref expansion, which differs in corner cases (missing-group and
       # multi-digit handling); one implementation now, so both evaluators
       # answer identically.
@@ -1208,7 +1208,7 @@ module Krikri
       # Python str() rendering of a JSON::Any - map_format's `%s`
       # substitution uses the same conventions as FilterEngine#as_string
       # (capitalized True/False, Python-style dict/list repr via JSON),
-      # kept here so the Crinja side shares one implementation.
+      # kept here so the Jinja engine side shares one implementation.
       def self.py_str(value : JSON::Any) : String
         case raw = value.raw
         when Nil
@@ -1242,7 +1242,7 @@ module Krikri
       # iff it was a string (real: getattr's message quotes str attrs,
       # leaves int attrs bare - verified both ways). Both Jinja
       # evaluators call this core: FilterEngine's `extract` case (which
-      # also serves map()'s per-item path) directly, and the Crinja
+      # also serves map()'s per-item path) directly, and the Jinja engine
       # registration (jinja_filters.cr) after converting its container
       # to JSON::Any. *hostvars_label*, supplied by the caller, is the
       # wrapper type name Ansible reports
@@ -1259,7 +1259,7 @@ module Krikri
       end
 
       # The walk continuation: same semantics, but starting from a node
-      # already resolved. The Crinja registration hands over here once
+      # already resolved. The Jinja engine registration hands over here once
       # its native dict-shaped walk leaves dict-land (see its comment
       # for why the first dict levels stay native there).
       def self.extract_walk(node : JSON::Any, keys : Array(JSON::Any), hostvars_label : String? = nil) : JSON::Any
@@ -1324,7 +1324,7 @@ module Krikri
       end
 
       # --- Ansible collection/dict filters formerly implemented only on
-      # Crinja::Value (jinja_filters.cr), ported to JSON::Any so both
+      # KrikriJinja::AnyValue (jinja_filters.cr), ported to JSON::Any so both
       # evaluators share one implementation. ---
 
       # Real's merge_hash reports a bad operand pair by class name, and the

@@ -1,8 +1,8 @@
 require "../minitest_helper"
 require "../../src/krikri/variable_substitutor"
 # The round-812045 specs below evaluate a real `regex_search` filter chain
-# through the Crinja-first delegation path - without jinja_filters's own
-# require-time `Crinja.filter` registration, Crinja raises
+# through the engine-first delegation path - without jinja_filters's own
+# require-time `register_default_filter` registration, the Jinja engine raises
 # UnknownFeatureError and the evaluator silently falls back to its
 # hand-rolled path (the same bare-env gap filter_batch2_spec.cr documents).
 require "../../src/krikri/krikri_jinja_filters"
@@ -227,9 +227,9 @@ describe "Krikri::VarSubstitutor (undefined_variable_error_test.cr)" do
     end
 
     it "still extracts the captured group when the regex genuinely matches" do
-      # This leading-paren shape delegates to Crinja internally
-      # (`evaluate_leading_paren_crinja_first`), which re-encodes the
-      # expression's string literals so Crinja's lexer-level escape
+      # This leading-paren shape delegates to the Jinja engine internally
+      # (`evaluate_leading_paren_jinja_first`), which re-encodes the
+      # expression's string literals so the engine's lexer-level escape
       # decoding (crystal-play-0.9.52+) round-trips back to the original
       # text: ansible-playbook 2.19.11 does NOT decode string
       # escapes in inline YAML templating (live-verified - a single
@@ -244,13 +244,13 @@ describe "Krikri::VarSubstitutor (undefined_variable_error_test.cr)" do
       sub.substitute(%({{ (cmd_out.stdout | regex_search('Version:\\ ([\\d\\.]{2,})', '\\1', multiline=True))[0] }}), strict: true).must_equal("2.11.9")
     end
 
-    it "keeps backslash escapes undecoded across the leading-paren Crinja delegation" do
+    it "keeps backslash escapes undecoded across the leading-paren engine delegation" do
       # Narrow for-else-of-the-bug guard, same live-verified real-Ansible
-      # wording: `{{ ('x\ny' | b64encode) }}` with parens (Crinja
+      # wording: `{{ ('x\ny' | b64encode) }}` with parens (the Jinja engine
       # delegation) must render the backslash verbatim, exactly like
       # ansible-playbook 2.19.11 inline ("eFxueQ==" - the b64 of
       # the 4 characters x\ny, NOT the b64 of a real newline, "eAp5").
-      # Before the delegation re-encoded string literals, Crinja decoded
+      # Before the delegation re-encoded string literals, the Jinja engine decoded
       # `\n` into a real newline here.
       sub = Krikri::VarSubstitutor.new(vars: Hash(String, JSON::Any).new, host_name: "h1")
       sub.substitute("{{ ('x\\ny' | b64encode) }}", strict: true).must_equal("eFxueQ==")

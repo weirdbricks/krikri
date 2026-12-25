@@ -14,7 +14,7 @@ require "../../src/krikri/krikri_jinja_filters"
 # Both of this codebase's independent evaluators were reachable (see
 # AGENTS.md): the hand-rolled FilterEngine path via
 # ExpressionEvaluator's filter-chain head re-render, and the vendored
-# Crinja path via JinjaRenderer's own context conversion - both
+# Jinja engine path via JinjaRenderer's own context conversion - both
 # converge on rerender_nested_templates/rerender_string_value, which
 # used to render nested leaves LENIENTLY. Every expectation below was
 # verified against ansible-core running the equivalent playbook.
@@ -32,9 +32,9 @@ describe "an undefined variable nested inside a dict/list value fed through a fi
     end
   end
 
-  it "raises through the full substitute pipeline for to_nice_yaml (a Crinja-dispatched filter)" do
+  it "raises through the full substitute pipeline for to_nice_yaml (the Jinja engine-dispatched filter)" do
     # to_nice_yaml is NOT in FilterEngine::KNOWN_FILTER_NAMES - the chain
-    # dispatch first tries Crinja (whose context conversion now raises),
+    # dispatch first tries the Jinja engine (whose context conversion now raises),
     # falls back to the hand-rolled chain head (whose re-render raises
     # the same way), so the task fails like Ansible instead of
     # serializing the sentinel text. JinjaRenderer#render's own direct

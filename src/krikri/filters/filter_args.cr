@@ -646,7 +646,7 @@ module Krikri
       # argument parsing.
       # Recursively sorts a JSON object's keys - the JSON counterpart of
       # #sort_yaml_keys-style helpers already used for to_nice_yaml's own
-      # Crinja copy, needed here for to_nice_json's sort_keys= default.
+      # the Jinja engine copy, needed here for to_nice_json's sort_keys= default.
       # Mirrors Python's os.path.normpath: collapses `.`/`..`/redundant
       # `/` segments without ever making a relative path absolute.
       # Interpolated regex literals are recompiled on every call (Crystal

@@ -92,7 +92,7 @@ describe "nested undefined chains" do
     end
   end
 
-  describe "the Crinja side treats such a chain as really Undefined" do
+  describe "the Jinja engine side treats such a chain as really Undefined" do
     it "lets default() fire, instead of returning the sentinel text" do
       vars = {"pw" => JSON::Any.new("{{ mysql_root_password }}")}
       sub = Krikri::VarSubstitutor.new(vars: vars, host_name: "h1")
@@ -115,7 +115,7 @@ describe "nested undefined chains" do
     end
   end
 
-  describe "ConditionalEvaluator agrees with the Crinja side" do
+  describe "ConditionalEvaluator agrees with the Jinja engine side" do
     # The two Jinja evaluators in this codebase share no implementation
     # (see AGENTS.md), so this same bug class has to be fixed - and
     # regression-tested - independently in each.

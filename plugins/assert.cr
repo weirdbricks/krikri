@@ -5,16 +5,16 @@ require "../src/krikri/base_plugin"
 require "../src/krikri/conditional_evaluator"
 require "../src/krikri/variable_substitutor"
 require "../src/krikri/param_sentinels"
-# jinja_filters.cr registers Crinja's custom test/filter library
-# (`regex`, `version`, etc, via `Crinja.test`/`Crinja.filter` at
-# top-level require time) into the process-wide Crinja default
+# jinja_filters.cr registers the engine's custom test/filter library
+# (`regex`, `version`, etc, via `the Jinja engine.test`/`the Jinja engine.filter` at
+# top-level require time) into the process-wide the Jinja engine default
 # library. The main engine binary pulls this in transitively via
 # template_action_plugin.cr, so `when:`/`changed_when:`/etc conditions
 # (evaluated inside that same process) see every registered test - but
 # `assert:` compiles as its OWN standalone plugin binary (per this
 # codebase's one-binary-per-module architecture) and evaluates its
 # `that:` conditions through the exact same ConditionalEvaluator ->
-# Crinja-delegation fallback WITHOUT ever linking this file in, so an
+# engine delegation fallback WITHOUT ever linking this file in, so an
 # `is regex(...)`/`is version(...)`/etc test inside `that:` silently
 # rendered to something other than the literal "True" and the
 # assertion failed even for a condition that was actually true. Found

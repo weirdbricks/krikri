@@ -1,7 +1,7 @@
 require "../minitest_helper"
 
 # Runs the compiled binary against a real .j2 template file (the
-# vendored-Crinja rendering path, separate from the hand-rolled {{ }}
+# krikri-jinja rendering path, separate from the hand-rolled {{ }}
 # evaluator that test/unit/conditional_evaluator_test.cr already covers
 # for the same bug shape).
 private PROJECT_ROOT = File.expand_path("../..", __DIR__)
@@ -16,12 +16,12 @@ describe "in <string> with an undefined left operand in a real .j2 template" do
     # argument to itself be a str, so the Undefined marker (Jinja2
     # defers the undefined raise to force time) hits Python's own
     # TypeError: "'in <string>' requires string as left operand, not
-    # UndefinedMarker". The vendored crinja fork previously stringified
+    # UndefinedMarker". The krikri-jinja fork previously stringified
     # the marker to "" (a substring of everything) instead, silently
     # returning true under the default lenient mode. Fixed in the fork
-    # (weirdbricks/crinja, tag crystal-play-0.9.30).
-    src = File.tempname("crinja-in-undef-src", ".j2")
-    playbook = File.tempname("crinja-in-undef", ".yml")
+    # (weirdbricks/jinja, tag crystal-play-0.9.30).
+    src = File.tempname("jinja-in-undef-src", ".j2")
+    playbook = File.tempname("jinja-in-undef", ".yml")
     File.write(src, %({% if node_1 in "some-string-value" %}yes{% else %}no{% endif %}\n))
 
     File.write(playbook, <<-YAML)
@@ -32,7 +32,7 @@ describe "in <string> with an undefined left operand in a real .j2 template" do
           - name: render
             ansible.builtin.template:
               src: #{src}
-              dest: /tmp/crinja-in-undef-dest-#{Random.rand(1_000_000)}
+              dest: /tmp/jinja-in-undef-dest-#{Random.rand(1_000_000)}
       YAML
 
     output = IO::Memory.new
@@ -53,9 +53,9 @@ describe "in <string> with an undefined left operand in a real .j2 template" do
     # old lenient "membership reports False" behavior only holds for the
     # LENIENT undefined (the hand-rolled {{ }} path's sentinel), not for
     # the strict-undefined environment real template rendering uses.
-    src = File.tempname("crinja-in-list-src", ".j2")
-    dest = File.tempname("crinja-in-list-dest")
-    playbook = File.tempname("crinja-in-list", ".yml")
+    src = File.tempname("jinja-in-list-src", ".j2")
+    dest = File.tempname("jinja-in-list-dest")
+    playbook = File.tempname("jinja-in-list", ".yml")
     File.write(src, "{% if node_1 in ['a', 'b'] %}yes{% else %}no{% endif %}\n")
 
     File.write(playbook, <<-YAML)

@@ -8,10 +8,10 @@ require "../../src/krikri/variable_substitutor"
 # every bare identifier in EXPR against `@vars`. A Jinja2 global
 # function CALL like `namespace(...)` matched "namespace" as a bare
 # identifier, wasn't in `@vars` (it's a function, not a variable), and
-# raised "'namespace' is undefined" - even though Crinja itself
+# raised "'namespace' is undefined" - even though the Jinja engine itself
 # resolves `namespace()` (and any other builtin global function, or a
 # user-defined `{% macro %}`) just fine once actually rendered; this
-# strict pre-check crashed before Crinja ever got the chance.
+# strict pre-check crashed before the Jinja engine ever got the chance.
 describe "strict block-tag scan: a called identifier is never a bare variable ref" do
   it "does not flag namespace(...) as an undefined variable inside {% set %}" do
     sub = Krikri::VarSubstitutor.new(vars: Hash(String, JSON::Any).new, host_name: "h")

@@ -7,7 +7,7 @@ private PROJECT_ROOT = File.expand_path("../..", __DIR__)
 private BINARY       = File.join(PROJECT_ROOT, "bin", "krikri-playbook")
 private INVENTORY    = File.join(PROJECT_ROOT, "test", "fixtures", "inventory-explicit-localhost.ini")
 
-# Round 5460382 (rolehippie.prometheus): the Crinja-era text rewrite
+# Round 5460382 (rolehippie.prometheus): the Jinja engine-era text rewrite
 # turned every inline ternary `{{ A if C else B }}` into `C | ternary(A,
 # B)`, whose filter arguments are evaluated EAGERLY - so an untaken
 # branch containing an invalid expression failed the whole render.

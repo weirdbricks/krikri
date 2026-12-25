@@ -687,7 +687,7 @@ module Krikri
         if part == "splitlines()"
           # Python `str.splitlines()` semantics: empty input -> [], one
           # trailing newline adds no final empty element. This plain
-          # `{{ }}` path needs it explicitly; Crinja handles block-tag
+          # `{{ }}` path needs it explicitly; the Jinja engine handles block-tag
           # rendering (prometheus.prometheus.node_exporter, round 22).
           lines = text.empty? ? [] of String : text.split("\n")
           lines.pop if lines.last?.try(&.empty?)

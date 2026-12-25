@@ -11,18 +11,18 @@ require "../../src/krikri/variable_substitutor/jinja_renderer"
 #   pass - NOT truthiness: "yes", 1, [] must all fail them).
 # - `falsy` is !truthy (null, false, 0, "", empty list/dict).
 # - `uri`/`url` URL-shape tests; `abs`-as-test; `isnan`/`nan`.
-# - `filter`/`test` meta-tests: registry lookups (Crinja path only -
+# - `filter`/`test` meta-tests: registry lookups (Jinja engine path only -
 #   documented parity difference: the hand-rolled evaluator has no
 #   filter-registry notion, and P2.7 is explicitly low priority).
 #
-# JSON::Any vars work with pure Crinja only after its JSON shim is
-# loaded (defines Crinja.value(JSON::Any) + Crinja::Object support).
+# JSON::Any vars work with pure Jinja engine only after its JSON shim is
+# loaded (defines KrikriJinja.from_json_any(JSON::Any) + KrikriJinja::Object support).
 
 # Parity contract: every value-level test is exercised through BOTH the
-# hand-rolled ConditionalEvaluator AND a pure Crinja render.
-# Pure Crinja renders take native Crystal containers, not JSON::Any -
+# hand-rolled ConditionalEvaluator AND a pure Jinja engine render.
+# Pure Jinja engine renders take native Crystal containers, not JSON::Any -
 # convert the fixture vars so the same data feeds both engines.
-private def crinja_render(tpl : String, vars : NamedTuple | Hash(String, JSON::Any) | Nil = nil) : String
+private def jinja_render(tpl : String, vars : NamedTuple | Hash(String, JSON::Any) | Nil = nil) : String
   krikri_jinja_render(tpl, vars)
 end
 
@@ -122,41 +122,41 @@ describe "boolean-identity / URL / NaN / meta tests (P2.4-P2.7)" do
     end
   end
 
-  # ---- Cross-engine parity: pure Crinja render ----
-  describe "parity with pure Crinja render" do
+  # ---- Cross-engine parity: pure Jinja engine render ----
+  describe "parity with pure Jinja engine render" do
     it "true/false agree with the hand-rolled evaluator (identity semantics)" do
-      crinja_render("{{ flag_true is true }}", vars).must_equal("True")
-      crinja_render("{{ yes_str is true }}", vars).must_equal("False")
-      crinja_render("{{ flag_false is false }}", vars).must_equal("True")
-      crinja_render("{{ num_zero is false }}", vars).must_equal("False")
+      jinja_render("{{ flag_true is true }}", vars).must_equal("True")
+      jinja_render("{{ yes_str is true }}", vars).must_equal("False")
+      jinja_render("{{ flag_false is false }}", vars).must_equal("True")
+      jinja_render("{{ num_zero is false }}", vars).must_equal("False")
     end
 
     it "falsy agrees with the hand-rolled evaluator" do
-      crinja_render("{{ empty_list is falsy }}", vars).must_equal("True")
-      crinja_render("{{ num_one is falsy }}", vars).must_equal("False")
+      jinja_render("{{ empty_list is falsy }}", vars).must_equal("True")
+      jinja_render("{{ num_one is falsy }}", vars).must_equal("False")
     end
 
     it "uri/url agree with the hand-rolled evaluator" do
-      crinja_render("{{ url_str is uri }}", vars).must_equal("True")
-      crinja_render("{{ not_url is url }}", vars).must_equal("False")
+      jinja_render("{{ url_str is uri }}", vars).must_equal("True")
+      jinja_render("{{ not_url is url }}", vars).must_equal("False")
     end
 
     it "abs/isnan agree with the hand-rolled evaluator" do
-      crinja_render("{{ '/etc' is abs }}", vars).must_equal("True")
-      crinja_render("{{ float_nan is isnan }}", vars).must_equal("True")
-      crinja_render("{{ float_num is isnan }}", vars).must_equal("False")
+      jinja_render("{{ '/etc' is abs }}", vars).must_equal("True")
+      jinja_render("{{ float_nan is isnan }}", vars).must_equal("True")
+      jinja_render("{{ float_num is isnan }}", vars).must_equal("False")
     end
 
     it "filter/test meta-tests resolve against the combined registry" do
       # The name is the tested value (`'upper' is filter`, live-verified
       # against ansible-core 2.19; `x is filter('upper')` fails there).
       # 'upper' is a Jinja built-in; 'ternary'/'version' are Ansible's.
-      crinja_render("{{ 'upper' is filter }}").must_equal("True")
-      crinja_render("{{ 'ternary' is filter }}").must_equal("True")
-      crinja_render("{{ 'no_such_filter' is filter }}").must_equal("False")
-      crinja_render("{{ 'defined' is test }}").must_equal("True")
-      crinja_render("{{ 'version' is test }}").must_equal("True")
-      crinja_render("{{ 'no_such_test' is test }}").must_equal("False")
+      jinja_render("{{ 'upper' is filter }}").must_equal("True")
+      jinja_render("{{ 'ternary' is filter }}").must_equal("True")
+      jinja_render("{{ 'no_such_filter' is filter }}").must_equal("False")
+      jinja_render("{{ 'defined' is test }}").must_equal("True")
+      jinja_render("{{ 'version' is test }}").must_equal("True")
+      jinja_render("{{ 'no_such_test' is test }}").must_equal("False")
     end
   end
 

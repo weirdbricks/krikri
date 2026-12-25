@@ -154,7 +154,7 @@ module Krikri
     CONTROLLER_ROWS = [
       Row.new("controller.templating", "templating / substitution"),
       Row.new("controller.conditionals", "conditional evaluation"),
-      Row.new("controller.crinja", "crinja render", 1),
+      Row.new("controller.jinja", "jinja render", 1),
       Row.new("display.result", "result display"),
     ]
 

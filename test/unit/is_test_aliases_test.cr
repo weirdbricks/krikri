@@ -13,10 +13,10 @@ require "../../src/krikri/variable_substitutor/jinja_renderer"
 # render with "no test with name ... registered".
 #
 # Parity contract (spec requirements): every alias is exercised through
-# BOTH the hand-rolled ConditionalEvaluator path AND a pure-Crinja
-# render (`Crinja.new.render`), since this project's history is
+# BOTH the hand-rolled ConditionalEvaluator path AND a pure-Jinja-engine
+# render (`KrikriJinja.render`), since this project's history is
 # divergence between the two engines.
-private def crinja_render(tpl : String, vars) : String
+private def jinja_render(tpl : String, vars) : String
   krikri_jinja_render(tpl, vars)
 end
 
@@ -127,30 +127,30 @@ describe "is* test aliases (P2.1-P2.3)" do
     end
   end
 
-  # ---- Cross-engine parity: same expressions through a pure Crinja render ----
-  describe "parity with pure Crinja render" do
+  # ---- Cross-engine parity: same expressions through a pure Jinja engine render ----
+  describe "parity with pure Jinja engine render" do
     it "issubset/issuperset agree with the hand-rolled evaluator" do
       sets = {"small" => ["a", "b"], "big" => ["a", "b", "c"]}
-      crinja_render("{{ small is issubset(big) }}", sets).must_equal("True")
-      crinja_render("{{ big is issubset(small) }}", sets).must_equal("False")
-      crinja_render("{{ big is issuperset(small) }}", sets).must_equal("True")
-      crinja_render("{{ small is issuperset(big) }}", sets).must_equal("False")
+      jinja_render("{{ small is issubset(big) }}", sets).must_equal("True")
+      jinja_render("{{ big is issubset(small) }}", sets).must_equal("False")
+      jinja_render("{{ big is issuperset(small) }}", sets).must_equal("True")
+      jinja_render("{{ small is issuperset(big) }}", sets).must_equal("False")
     end
 
     it "is_dir/is_file/is_link/is_abs agree with the hand-rolled evaluator" do
-      crinja_render("{{ p is is_file }}", {"p" => REAL_FILE}).must_equal("True")
-      crinja_render("{{ p is is_dir }}", {"p" => REAL_DIR}).must_equal("True")
-      crinja_render("{{ p is is_link }}", {"p" => LINK_FILE}).must_equal("True")
-      crinja_render("{{ p is is_abs }}", {"p" => "/etc/hosts"}).must_equal("True")
-      crinja_render("{{ p is is_abs }}", {"p" => "etc/hosts"}).must_equal("False")
+      jinja_render("{{ p is is_file }}", {"p" => REAL_FILE}).must_equal("True")
+      jinja_render("{{ p is is_dir }}", {"p" => REAL_DIR}).must_equal("True")
+      jinja_render("{{ p is is_link }}", {"p" => LINK_FILE}).must_equal("True")
+      jinja_render("{{ p is is_abs }}", {"p" => "/etc/hosts"}).must_equal("True")
+      jinja_render("{{ p is is_abs }}", {"p" => "etc/hosts"}).must_equal("False")
     end
 
     it "is_same_file agrees with the hand-rolled evaluator" do
       hard_file = File.join(TMPDIR, "hard2.conf")
       File.delete(hard_file) if File.exists?(hard_file)
       File.link(REAL_FILE, hard_file)
-      crinja_render("{{ a is is_same_file(b) }}", {"a" => REAL_FILE, "b" => hard_file}).must_equal("True")
-      crinja_render("{{ a is is_same_file(b) }}", {"a" => REAL_FILE, "b" => REAL_DIR}).must_equal("False")
+      jinja_render("{{ a is is_same_file(b) }}", {"a" => REAL_FILE, "b" => hard_file}).must_equal("True")
+      jinja_render("{{ a is is_same_file(b) }}", {"a" => REAL_FILE, "b" => REAL_DIR}).must_equal("False")
     end
   end
 

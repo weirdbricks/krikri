@@ -1,9 +1,9 @@
 require "../minitest_helper"
 require "../../src/krikri/variable_substitutor"
 require "../../src/krikri/conditional_evaluator"
-# The P2 registrations live in the GLOBAL Crinja default library, but this
+# The P2 registrations live in the GLOBAL KrikriJinja default library, but this
 # file is only pulled in by the template action plugin - a spec that requires
-# only variable_substitutor sees a BARE Crinja env, so both "engines" would
+# only variable_substitutor sees a BARE KrikriJinja env, so both "engines" would
 # error identically and any parity assertion would be vacuously true. Load
 # the registrations explicitly so the pure side sees the real feature set.
 require "../../src/krikri/krikri_jinja_filters"
@@ -11,12 +11,12 @@ require "../../src/krikri/krikri_jinja_filters"
 # P2.16 (FINDINGS_CHECKLIST.md) - the cross-engine parity matrix.
 #
 # One table driving EVERY feature the Pattern-2 batches registered into
-# Crinja's global default library through ALL of the engines this codebase
+# the engine's global default library through ALL of the engines this codebase
 # can reach it with:
 #
-#   1. a PURE `Crinja.new` environment (what a plain template render sees),
+#   1. a PURE `KrikriJinja.render` environment (what a plain template render sees),
 #   2. krikri-playbook's real render path (`VarSubstitutor#substitute`, the
-#      hand-rolled ExpressionEvaluator + FilterEngine with its Crinja
+#      hand-rolled ExpressionEvaluator + FilterEngine with its Jinja-engine
 #      delegation),
 #   3. the hand-rolled `ConditionalEvaluator` (`when:`/`assert:` conditions),
 #      for the test spellings that path can reach.
@@ -68,14 +68,14 @@ private def parity_vars : Hash(String, JSON::Any)
 end
 
 # The fork's `Template#render(bindings)` wraps each value in
-# `Crinja::Value.new` directly and JSON::Any is not a supported raw type, so
+# `KrikriJinja::AnyValue.new` directly and JSON::Any is not a supported raw type, so
 # the pure side gets the vars through the SAME converter the engine's own
-# context uses (`JinjaRenderer.json_any_to_crinja_value`) - that way both
+# context uses (`JinjaRenderer.json_any_to_jinja_value`) - that way both
 # engines see byte-identical data, which is the parity this file exists to
 # assert.
 # The template engine a real `.j2` render uses: the shared krikri-jinja
 # engine with krikri's Ansible registrations.
-private def pure_crinja(tpl : String) : String
+private def pure_jinja(tpl : String) : String
   KrikriJinja.render(tpl, parity_vars.transform_values { |json| KrikriJinja.from_json_any(json) })
 rescue e
   "ERR: #{e.message}"
@@ -135,7 +135,7 @@ describe "P2.16 cross-engine parity matrix" do
     # first argument), so the old `ts | to_datetime | strftime('%H:%M')`
     # idiom now FAILS upstream ("Invalid value for epoch value",
     # live-verified against 2.19.11). The two engines' error CHANNELS
-    # format that failure differently (pure Crinja appends its template
+    # format that failure differently (pure Jinja engine appends its template
     # excerpt), so a byte-equality matrix entry can't hold; the 2.19
     # semantics are pinned in filter_batch2_spec's strftime block
     # instead.
@@ -150,9 +150,9 @@ describe "P2.16 cross-engine parity matrix" do
   # method, so the rows can't be registered from a runtime loop like
   # crystal spec's closure-based `it` could.
   {% for label, value in MATRIX %}
-    {% cname = label.id.stringify + ": pure Crinja == engine substitute == expected" %}
+    {% cname = label.id.stringify + ": pure Jinja engine == engine substitute == expected" %}
     it {{ cname }} do
-      pure = pure_crinja({{ value[0] }})
+      pure = pure_jinja({{ value[0] }})
       engine = engine_substitute({{ value[0] }})
       # The parity assertion itself: the two engines must agree.
       engine.must_equal(pure)
@@ -165,7 +165,7 @@ describe "P2.16 cross-engine parity matrix" do
 
   # The hand-rolled ConditionalEvaluator is the engine's OTHER Jinja
   # implementation (`when:`/`assert:` conditions) - every test spelling
-  # above that a condition can express must agree with pure Crinja there
+  # above that a condition can express must agree with pure Jinja engine there
   # too, and answer real booleans rather than strings.
   CONDITIONALS = {
     "issubset"   => "small is issubset(big)",
@@ -183,7 +183,7 @@ describe "P2.16 cross-engine parity matrix" do
     {% tpl = "{{ " + expr.id.stringify + " }}" %}
     {% cname = "conditional evaluator agrees on '" + label.id.stringify + "'" %}
     it {{ cname }} do
-      expected = pure_crinja({{ tpl }}) == "True"
+      expected = pure_jinja({{ tpl }}) == "True"
       Krikri::ConditionalEvaluator.evaluate({{ expr }}, parity_vars).must_equal(expected)
     end
   {% end %}
@@ -198,8 +198,8 @@ describe "P2.16 cross-engine parity matrix" do
       engine_substitute("{{ flag is true }}").must_equal("False")
     end
 
-    it "a string \"true\" fails `is true` in pure Crinja" do
-      pure_crinja("{{ flag is true }}").must_equal("False")
+    it "a string \"true\" fails `is true` in pure Jinja engine" do
+      pure_jinja("{{ flag is true }}").must_equal("False")
     end
 
     it "a string \"true\" fails `is true` in the conditional evaluator" do
@@ -208,7 +208,7 @@ describe "P2.16 cross-engine parity matrix" do
 
     it "a real Bool passes `is true` in all three engines" do
       engine_substitute("{{ bool_flag is true }}").must_equal("True")
-      pure_crinja("{{ bool_flag is true }}").must_equal("True")
+      pure_jinja("{{ bool_flag is true }}").must_equal("True")
       Krikri::ConditionalEvaluator.evaluate("bool_flag is true", parity_vars).must_equal(true)
     end
   end

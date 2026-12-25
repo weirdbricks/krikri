@@ -65,8 +65,8 @@ describe "role-local lookup_plugins/*.py custom lookups" do
     output.must_include("x-c", output)
   end
 
-  it "resolves query() inside a Jinja for-loop block (the {{ }}-path's Crinja renderer)" do
-    root = File.tempname("lookup-plugins-crinja-block")
+  it "resolves query() inside a Jinja for-loop block (the {{ }}-path's Jinja engine renderer)" do
+    root = File.tempname("lookup-plugins-jinja-block")
     write_role_with_lookup(root)
     dest = File.join(root, "out.txt")
     File.write(File.join(root, "roles", "myrole", "tasks", "main.yml"), <<-YAML)
@@ -94,8 +94,8 @@ describe "role-local lookup_plugins/*.py custom lookups" do
     body.wont_include("{%", body)
   end
 
-  it "resolves lookup() in a real .j2 template file (the template action's own fresh Crinja environment)" do
-    root = File.tempname("lookup-plugins-crinja-template")
+  it "resolves lookup() in a real .j2 template file (the template action's own fresh Jinja engine environment)" do
+    root = File.tempname("lookup-plugins-jinja-template")
     write_role_with_lookup(root)
     Dir.mkdir_p(File.join(root, "roles", "myrole", "templates"))
     dest = File.join(root, "out.conf")

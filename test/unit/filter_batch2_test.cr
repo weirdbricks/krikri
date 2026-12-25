@@ -8,8 +8,8 @@ require "../../src/krikri/variable_substitutor/jinja_renderer"
 #
 # P2.15 VERIFICATION RESULT (2026-08-30): flatten(levels=...), urlsplit,
 # log, pow, regex_search and regex_findall were already registered in
-# jinja_filters.cr and DO reach Crinja's env - every one renders through
-# a PURE Crinja render below (the `P2.15 verification` block). No fix
+# jinja_filters.cr and DO reach the engine's env - every one renders through
+# a PURE the Jinja engine render below (the `P2.15 verification` block). No fix
 # was needed; the specs are kept as the permanent canary.
 #
 # New in this batch: strftime (documented directive subset in
@@ -17,11 +17,11 @@ require "../../src/krikri/variable_substitutor/jinja_renderer"
 # items/root (d aliases `default`, per Jinja2 semantics - see the
 # comment at the registration site for the checklist's "dict" wording).
 #
-# Parity contract: every filter is exercised through BOTH a pure-Crinja
+# Parity contract: every filter is exercised through BOTH a pure-Jinja-engine
 # render AND krikri-playbook's own JinjaRenderer (the path the
 # template: action plugin uses); a divergence between the two is a
 # failing test.
-private def filter_batch2_crinja_render(tpl : String, vars = nil) : String
+private def filter_batch2_jinja_render(tpl : String, vars = nil) : String
   krikri_jinja_render(tpl, vars)
 rescue e
   "ERR: #{e.message}"
@@ -34,40 +34,40 @@ rescue e
 end
 
 describe "filter batch 2 (P2.8-P2.14, P2.15 verification)" do
-  describe "P2.15 verification: pre-existing registrations reach pure Crinja env" do
+  describe "P2.15 verification: pre-existing registrations reach pure Jinja engine env" do
     it "flatten with and without levels= resolves" do
-      filter_batch2_crinja_render("{{ [1, [2, [3]]] | flatten }}").must_equal("[1, 2, 3]")
-      filter_batch2_crinja_render("{{ [1, [2, [3]]] | flatten(levels=1) }}").must_equal("[1, 2, [3]]")
+      filter_batch2_jinja_render("{{ [1, [2, [3]]] | flatten }}").must_equal("[1, 2, 3]")
+      filter_batch2_jinja_render("{{ [1, [2, [3]]] | flatten(levels=1) }}").must_equal("[1, 2, [3]]")
     end
 
     it "urlsplit with and without a component argument resolves" do
-      filter_batch2_crinja_render("{{ 'http://h:8080/p?a=1#f' | urlsplit('query') }}").must_equal("a=1")
-      parts = filter_batch2_crinja_render("{{ 'http://h:8080/p' | urlsplit }}")
+      filter_batch2_jinja_render("{{ 'http://h:8080/p?a=1#f' | urlsplit('query') }}").must_equal("a=1")
+      parts = filter_batch2_jinja_render("{{ 'http://h:8080/p' | urlsplit }}")
       parts.must_include("scheme")
       parts.must_include("http")
     end
 
     it "log with and without a base argument resolves" do
-      filter_batch2_crinja_render("{{ 8 | log(2) }}").must_equal("3.0")
-      filter_batch2_crinja_render("{{ 8 | log }}").wont_include("ERR")
+      filter_batch2_jinja_render("{{ 8 | log(2) }}").must_equal("3.0")
+      filter_batch2_jinja_render("{{ 8 | log }}").wont_include("ERR")
     end
 
     it "pow resolves" do
-      filter_batch2_crinja_render("{{ 2 | pow(10) }}").must_equal("1024.0")
+      filter_batch2_jinja_render("{{ 2 | pow(10) }}").must_equal("1024.0")
     end
 
     it "regex_search with group and regex_findall resolve" do
-      filter_batch2_crinja_render("{{ 'hello world' | regex_search('w(or)ld') }}").must_equal("world")
-      filter_batch2_crinja_render("{{ 'a1b2' | regex_findall('[0-9]') }}").must_equal("['1', '2']")
+      filter_batch2_jinja_render("{{ 'hello world' | regex_search('w(or)ld') }}").must_equal("world")
+      filter_batch2_jinja_render("{{ 'a1b2' | regex_findall('[0-9]') }}").must_equal("['1', '2']")
     end
 
     it "regex_findall with exactly ONE capture group returns a flat list of scalars, not one-element arrays" do
       # Same MatchData#size-off-by-one bug as filter_engine_spec.cr's
       # own copy of this fix (see there for the full lean_delivery.java
-      # repro) - this pins the Crinja-side `Crinja.filter(:regex_findall)`
+      # repro) - this pins the Jinja-engine side `KrikriJinja.filter(:regex_findall)`
       # in jinja_filters.cr, the SEPARATE implementation a real `{{ }}`
       # filter chain actually goes through.
-      filter_batch2_crinja_render("{{ ('Ready for use: >JDK 26<' | regex_findall('Ready for use:.*>JDK ([\\d]+)<') | first) }}").must_equal("26")
+      filter_batch2_jinja_render("{{ ('Ready for use: >JDK 26<' | regex_findall('Ready for use:.*>JDK ([\\d]+)<') | first) }}").must_equal("26")
     end
   end
 
@@ -81,25 +81,25 @@ describe "filter batch 2 (P2.8-P2.14, P2.15 verification)" do
     # the argument - now FAILS upstream ("Invalid value for epoch
     # value"); these specs pin the 2.19 shape, including that failure.
     it "formats epoch 0 in UTC with the format piped" do
-      filter_batch2_crinja_render("{{ '%Y-%m-%d %H:%M:%S' | strftime(0, 'UTC') }}").must_equal("1970-01-01 00:00:00")
+      filter_batch2_jinja_render("{{ '%Y-%m-%d %H:%M:%S' | strftime(0, 'UTC') }}").must_equal("1970-01-01 00:00:00")
     end
 
     it "formats an epoch integer and an epoch string" do
-      filter_batch2_crinja_render("{{ '%Y-%m-%d' | strftime(1700000000) }}").must_equal("2023-11-14")
-      filter_batch2_crinja_render("{{ '%Y-%m-%d' | strftime('1700000000') }}").must_equal("2023-11-14")
+      filter_batch2_jinja_render("{{ '%Y-%m-%d' | strftime(1700000000) }}").must_equal("2023-11-14")
+      filter_batch2_jinja_render("{{ '%Y-%m-%d' | strftime('1700000000') }}").must_equal("2023-11-14")
     end
 
     it "rejects a non-string piped value (the old to_datetime idiom)" do
-      result = filter_batch2_crinja_render("{{ '2024-03-05 07:08:09' | to_datetime | strftime('%H:%M') }}")
+      result = filter_batch2_jinja_render("{{ '2024-03-05 07:08:09' | to_datetime | strftime('%H:%M') }}")
       # This error-path example failed intermittently in CI before the
-      # Crinja removal and was never reproduced since. If it ever fails
+      # the Jinja engine removal and was never reproduced since. If it ever fails
       # again, show the actual render output so the failing engine layer
       # is visible, instead of a bare contains() mismatch.
       flunk("render did not fail as expected; output was #{result.inspect}") unless result.includes?("ERR")
     end
 
     it "rejects a non-numeric epoch argument" do
-      result = filter_batch2_crinja_render("{{ '%Y' | strftime('not-an-epoch') }}")
+      result = filter_batch2_jinja_render("{{ '%Y' | strftime('not-an-epoch') }}")
       flunk("render did not fail as expected; output was #{result.inspect}") unless result.includes?("ERR")
     end
   end
@@ -112,8 +112,8 @@ describe "filter batch 2 (P2.8-P2.14, P2.15 verification)" do
       ]))}
     end
 
-    it "produces [element, subelement] pairs for loop usage (pure Crinja)" do
-      filter_batch2_crinja_render("{{ users | subelements('keys') }}", users).must_equal(
+    it "produces [element, subelement] pairs for loop usage (pure Jinja engine)" do
+      filter_batch2_jinja_render("{{ users | subelements('keys') }}", users).must_equal(
         "[[{'name': 'root', 'keys': ['k1', 'k2']}, 'k1'], [{'name': 'root', 'keys': ['k1', 'k2']}, 'k2'], [{'name': 'bob', 'keys': ['k3']}, 'k3']]"
       )
     end
@@ -122,7 +122,7 @@ describe "filter batch 2 (P2.8-P2.14, P2.15 verification)" do
       nested = {"roles" => JSON.parse(%([
         {"name": "web", "users": [{"who": "alice", "shells": ["bash", "zsh"]}, {"who": "bob", "shells": ["sh"]}]}
       ]))}
-      result = filter_batch2_crinja_render("{{ roles | subelements(['users', 'shells']) }}", nested)
+      result = filter_batch2_jinja_render("{{ roles | subelements(['users', 'shells']) }}", nested)
       result.must_include("'bash'")
       result.must_include("'zsh'")
       result.must_include("'alice'")
@@ -133,50 +133,50 @@ describe "filter batch 2 (P2.8-P2.14, P2.15 verification)" do
         {"name": "root", "keys": ["k1"]},
         {"name": "keyless"}
       ]))}
-      filter_batch2_crinja_render("{{ users | subelements('keys', skip_missing=true) }}", partial).must_equal(
+      filter_batch2_jinja_render("{{ users | subelements('keys', skip_missing=true) }}", partial).must_equal(
         "[[{'name': 'root', 'keys': ['k1']}, 'k1']]"
       )
     end
 
     it "raises for a missing key without skip_missing" do
       partial = {"users" => JSON.parse(%([{"name": "keyless"}]))}
-      filter_batch2_crinja_render("{{ users | subelements('keys') }}", partial).must_include("ERR")
+      filter_batch2_jinja_render("{{ users | subelements('keys') }}", partial).must_include("ERR")
     end
   end
 
   describe "trivial aliases (P2.13)" do
     it "count behaves as length" do
-      filter_batch2_crinja_render("{{ 'abc' | count }}").must_equal("3")
-      filter_batch2_crinja_render("{{ [1, 2, 3, 4] | count }}").must_equal("4")
+      filter_batch2_jinja_render("{{ 'abc' | count }}").must_equal("3")
+      filter_batch2_jinja_render("{{ [1, 2, 3, 4] | count }}").must_equal("4")
     end
 
     it "d behaves as default (Jinja2 semantics, not dict)" do
-      filter_batch2_crinja_render("{{ missing | d(5) }}").must_equal("5")
+      filter_batch2_jinja_render("{{ missing | d(5) }}").must_equal("5")
       # A defined None is not undefined: ansible-core keeps it (and a
       # None renders as empty text), live-verified `a{{ x | d(5) }}b` -> "ab".
-      filter_batch2_crinja_render("{{ x | d(5) }}", {"x" => nil}).must_equal("")
-      filter_batch2_crinja_render("{{ x | d(5) }}", {"x" => 7}).must_equal("7")
+      filter_batch2_jinja_render("{{ x | d(5) }}", {"x" => nil}).must_equal("")
+      filter_batch2_jinja_render("{{ x | d(5) }}", {"x" => 7}).must_equal("7")
     end
 
     it "e behaves as escape" do
-      filter_batch2_crinja_render("{{ '<b>' | e }}").must_equal("&lt;b&gt;")
+      filter_batch2_jinja_render("{{ '<b>' | e }}").must_equal("&lt;b&gt;")
     end
 
     it "items yields (key, value) pairs, like Jinja2's own items filter" do
       # Live-verified against ansible-core 2.19: `{{ {'a': 1} | items | list }}`
-      # is [["a", 1]] (Crinja's dict2items-style alias was not real).
-      filter_batch2_crinja_render("{{ {'a': 1} | items | list }}").must_equal("[['a', 1]]")
+      # is [["a", 1]] (the engine's dict2items-style alias was not real).
+      filter_batch2_jinja_render("{{ {'a': 1} | items | list }}").must_equal("[['a', 1]]")
     end
 
     it "root is the square root of a number, not a path helper" do
-      filter_batch2_crinja_render("{{ 4 | root }}").must_equal("2.0")
+      filter_batch2_jinja_render("{{ 4 | root }}").must_equal("2.0")
     end
   end
 
-  # ---- Cross-engine parity: pure Crinja vs krikri-playbook's JinjaRenderer ----
-  describe "parity: pure Crinja render vs JinjaRenderer" do
+  # ---- Cross-engine parity: pure Jinja engine vs krikri-playbook's JinjaRenderer ----
+  describe "parity: pure Jinja engine render vs JinjaRenderer" do
     it "strftime agrees between engines" do
-      filter_batch2_crinja_render("{{ '%Y-%m-%d %H:%M:%S' | strftime(0, 'UTC') }}")
+      filter_batch2_jinja_render("{{ '%Y-%m-%d %H:%M:%S' | strftime(0, 'UTC') }}")
         .must_equal(renderer_render("{{ '%Y-%m-%d %H:%M:%S' | strftime(0, 'UTC') }}", Hash(String, JSON::Any).new))
     end
 
@@ -186,7 +186,7 @@ describe "filter batch 2 (P2.8-P2.14, P2.15 verification)" do
         {"name": "root", "keys": ["k1", "k2"]},
         {"name": "bob", "keys": ["k3"]}
       ]))
-      filter_batch2_crinja_render("{{ users | subelements('keys') | length }}", v)
+      filter_batch2_jinja_render("{{ users | subelements('keys') | length }}", v)
         .must_equal(renderer_render("{{ users | subelements('keys') | length }}", v))
     end
 
@@ -194,8 +194,8 @@ describe "filter batch 2 (P2.8-P2.14, P2.15 verification)" do
       v = Hash(String, JSON::Any).new
       v["l"] = JSON.parse(%([1, 2, 3]))
       v["p"] = JSON::Any.new(4_i64)
-      filter_batch2_crinja_render("{{ l | count }}", v).must_equal(renderer_render("{{ l | count }}", v))
-      filter_batch2_crinja_render("{{ p | root }}", v).must_equal(renderer_render("{{ p | root }}", v))
+      filter_batch2_jinja_render("{{ l | count }}", v).must_equal(renderer_render("{{ l | count }}", v))
+      filter_batch2_jinja_render("{{ p | root }}", v).must_equal(renderer_render("{{ p | root }}", v))
     end
   end
 

@@ -388,7 +388,7 @@ describe Krikri::JMESPath do
   end
 end
 
-describe "json_query filter (FilterEngine / Crinja)" do
+describe "json_query filter (FilterEngine / the Jinja engine)" do
   private def engine
     Krikri::VariableSubstitutor::FilterEngine.new
   end

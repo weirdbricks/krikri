@@ -10,7 +10,7 @@ require "../../src/krikri/variable_substitutor"
 # undefined `openjdk_app` inside the `{% if %}` comparison (the `==`
 # propagates the UndefinedError), aborting the task with rc=2 at
 # "Finalization of task args for 'ansible.builtin.stat' failed:
-# 'openjdk_app' is undefined". Crystal's Crinja-based render used to
+# 'openjdk_app' is undefined". Crystal's the Jinja engine-based render used to
 # be lenient there - undefined == \"jre\" was falsy, the value
 # rendered to the non-jre path, the stat succeeded, the block ran,
 # and two more tasks failed with the same undefined (round-194
@@ -19,7 +19,7 @@ require "../../src/krikri/variable_substitutor"
 # The strict {% %}-block scan (scan_strict_block_tags_for_undefined
 # in variable_substitutor.cr) now raises on an undefined bare ref
 # inside a {% if %}/{% elif %}/{% for %}/{% set %} condition before
-# Crinja is invoked. Loop-variables, `is defined`/`is failed` tests,
+# the Jinja engine is invoked. Loop-variables, `is defined`/`is failed` tests,
 # filter names, and string literals are all carved out so normal
 # playbooks don't false-positive.
 describe "Krikri::VarSubstitutor (variable_substitutor_blocktag_undefined_test.cr)" do
@@ -144,7 +144,7 @@ describe "Krikri::VarSubstitutor (variable_substitutor_blocktag_undefined_test.c
       # genuinely undefined. ansible-playbook renders "None" - `and`
       # short-circuits left-to-right, so the `is defined` clause being
       # false means the later `github_token | length` clause never runs.
-      # Crinja's own `and` operator already does this correctly; the strict
+      # the engine's own `and` operator already does this correctly; the strict
       # pre-scan raised "'github_token' is undefined" because it only fed
       # a condition's guard set to NESTED tags, never to the condition's
       # own same-clause references.

@@ -24,7 +24,7 @@ describe "loop: source is an inline ternary whose chosen branch is a filter chai
     # Real bug found via RedHatOfficial.rhel8_pci_dss's own "Set
     # gpgcheck=1 for each yum repo" task: `loop: "{{ x | regex_findall
     # (...) if y is not skipped else [] }}"`. ExpressionEvaluator#evaluate
-    # delegated the whole ternary to Crinja's plain #render! (Python-repr
+    # delegated the whole ternary to the engine's plain #render! (Python-repr
     # stringification, e.g. "[['a.repo', 'sec1']]", single-quoted - not
     # valid JSON), so #resolve_loop_template's own `JSON.parse` of the
     # result failed and the array-wrapped fallback turned the WHOLE

@@ -8,7 +8,7 @@ require "../../src/krikri/krikri_jinja_filters"
 # inline task-param `{{ }}` templating keeps them literal (Ansible's
 # AnsibleLexer doubles backslashes inline). The regression this locks: a
 # method-call argument (`.split('\n')`) or a `~` concat operand resolved
-# through the conditional evaluator's Crinja delegation rendered against the
+# through the conditional evaluator's engine delegation rendered against the
 # inline verbatim environment, so `'\n'` stayed a literal backslash-n and
 # `.split('\n')` matched nothing / `~ '\n'` appended two characters. Found
 # live via the modules_data.yml benchmark's lineinfile-staged / slurped-bytes

@@ -14,9 +14,9 @@ require "../../src/krikri/variable_substitutor"
 #      @vars key, so ANY `{% if %}` using ordinary attribute access on a
 #      defined dict was "undefined" under strict - and
 #      `JinjaRenderer.convert_var`'s `unresolvable_template?` probe turned
-#      that into a real Crinja::Undefined for the whole variable.
+#      that into a real KrikriJinja::Undefined for the whole variable.
 #   2. `rerender_string_value` only re-rendered values containing `{{`, so
-#      a pure `{% %}`-block value reached Crinja's context raw - invisible
+#      a pure `{% %}`-block value reached the engine's context raw - invisible
 #      to a bare `{{ v }}` (the outer re-pass loop saved that shape) but
 #      fatal as a FILTER-CHAIN HEAD (`upper` mangled the tag keywords so no
 #      later pass could parse them) and as a `default()` argument.

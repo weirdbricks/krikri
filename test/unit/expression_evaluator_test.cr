@@ -2,9 +2,9 @@ require "../minitest_helper"
 require "file_utils"
 require "../../src/krikri/variable_substitutor/expression_evaluator"
 require "../../src/krikri/variable_substitutor/jinja_renderer"
-# Pull in the Ansible-specific Crinja filter registrations (to_datetime
+# Pull in the Ansible-specific the Jinja engine filter registrations (to_datetime
 # etc.), as template_action_plugin.cr does for every real template-rendering
-# binary - without this the ExpressionEvaluator's Crinja env has none of them.
+# binary - without this the ExpressionEvaluator's Jinja engine env has none of them.
 require "../../src/krikri/krikri_jinja_filters"
 
 describe Krikri::VariableSubstitutor::ExpressionEvaluator do
@@ -36,7 +36,7 @@ describe Krikri::VariableSubstitutor::ExpressionEvaluator do
     # name `"...for python {{ ansible_python_version[0] }}"`) still
     # rendered "undefined" - the hand-rolled VariableLookup#index_into
     # handled String indexing fine, but the evaluate_bracket_expr
-    # dispatch is Crinja-first, and the vendored Crinja resolved a
+    # dispatch is engine-first, and the Jinja engine resolved a
     # String integer-subscript to Undefined (its indexable? check no
     # longer recognized String on modern Crystal) without ever falling
     # back. `passlib_package` then keyed on the literal "undefined".
@@ -1732,7 +1732,7 @@ describe Krikri::VariableSubstitutor::ExpressionEvaluator do
   it "renders a ternary whose CHOSEN branch is undefined as the undefined sentinel, not the empty string" do
     # Differential-fuzz fix: `{{ missing_var if bool_true else 'x' }}`
     # rendered "" through the krikri-jinja render finalization (the
-    # Crinja-first path's render! of a top-level Undefined) but the
+    # engine-first path's render! of a top-level Undefined) but the
     # "undefined" sentinel through JinjaRenderer#evaluate_value! (the
     # delegation path) - two wrong answers disagreeing with each other
     # (Ansible's StrictUndefined fails the task in either shape).
@@ -1754,7 +1754,7 @@ describe Krikri::VariableSubstitutor::ExpressionEvaluator do
     # repo_grep_results.stdout | regex_findall('(.+\.repo):\[(.+)\]\n?')
     # if repo_grep_results is not skipped else [] }}"`. The chosen
     # branch is a filter chain, not a scalar literal - #evaluate used
-    # to stringify it through Crinja's own Python-repr Finalizer
+    # to stringify it through the engine's own Python-repr Finalizer
     # (single-quoted, e.g. "[['a.repo', 'sec1']]") instead of this
     # codebase's JSON-compact round-trip format, so
     # resolve_loop_template's own JSON.parse of the result failed and
@@ -1911,7 +1911,7 @@ describe Krikri::VariableSubstitutor::ExpressionEvaluator do
     # `//` operator step's own skip-ahead return value, splitting `//`
     # twice (parts ["10", "", "0"], ops ["//", "/"]) - the phantom empty
     # operand combined to null, silently papering over every `//` the
-    # Crinja-first attempt didn't handle.
+    # engine-first attempt didn't handle.
     v = Hash(String, JSON::Any).new
     v["str_plain"] = JSON::Any.new("ab")
     v["list_ints"] = JSON.parse(%([3, 1]))
@@ -2037,9 +2037,9 @@ describe Krikri::VariableSubstitutor::ExpressionEvaluator do
     # fell through to the string-concat fallback ("TrueFalseFalse") and
     # the assert failed before any real work ran. Fixed in BOTH
     # evaluators: the hand-rolled +/- combines (this file) and the
-    # vendored Crinja fork's Value#number?/as_number
-    # (crinja_bool_arithmetic.cr - the parenthesized shape routes
-    # through ExpressionEvaluator's Crinja-first leading-paren path).
+    # vendored the Jinja engine fork's Value#number?/as_number
+    # (jinja_bool_arithmetic.cr - the parenthesized shape routes
+    # through ExpressionEvaluator's engine-first leading-paren path).
     v = Hash(String, JSON::Any).new
     v["galaxy_manage_clone"] = JSON::Any.new(true)
     v["galaxy_manage_download"] = JSON::Any.new(false)
@@ -2057,7 +2057,7 @@ describe Krikri::VariableSubstitutor::ExpressionEvaluator do
 
   it "passes the exact galaxyproject.galaxy mutual-exclusion assert shape" do
     # The role's own defaults/vars shape, evaluated both the way the
-    # role writes it (parenthesized, via the Crinja-first leading-paren
+    # role writes it (parenthesized, via the engine-first leading-paren
     # path) and as a bare when:/assert: condition (ConditionalEvaluator).
     v = Hash(String, JSON::Any).new
     v["galaxy_manage_clone"] = JSON::Any.new(true)
@@ -2253,8 +2253,8 @@ describe Krikri::VariableSubstitutor::ExpressionEvaluator do
     evaluator.evaluate(%(dict({'x': 'y'}))).must_equal(%({"x":"y"}))
   end
 
-  it "renders to_datetime(...) subtraction's .days attribute through Crinja" do
-    # A leading-paren expression routes to Crinja first, where Time
+  it "renders to_datetime(...) subtraction's .days attribute through the Jinja engine" do
+    # A leading-paren expression routes to the Jinja engine first, where Time
     # arithmetic plus the Ansible-specific to_datetime filter yields
     # .days, matching `(a | to_datetime - b | to_datetime).days`.
     v = Hash(String, JSON::Any).new
@@ -2269,7 +2269,7 @@ describe Krikri::VariableSubstitutor::ExpressionEvaluator do
     # tasks/main.yml computes `mariadb_version.major`/`.minor`/`.build`
     # via `( item | regex_findall(_regex_ver_components) ).0.0` (and
     # `.0.1`/`.0.2`) - Ansible resolves "10"/"6"/"12" from a
-    # version string like "10.6.12-MariaDB". Crinja handles a SINGLE
+    # version string like "10.6.12-MariaDB". the Jinja engine handles a SINGLE
     # dotted level on a paren-wrapped result natively, but raises on
     # `regex_findall` (a filter it doesn't implement), forcing the
     # whole leading-paren expression into ExpressionEvaluator's own
@@ -2342,7 +2342,7 @@ describe Krikri::VariableSubstitutor::ExpressionEvaluator do
 
   it "routes a slice with both bounds present to ArraySlicer, not just an empty-bound slice" do
     # Real bug found probing whether the `[`-dispatch branch was safe to
-    # converge to Crinja-first as part of the dual-evaluator convergence: the slice-detection
+    # converge to engine-first as part of the dual-evaluator convergence: the slice-detection
     # check was `expr.includes?("[:") || expr.includes?(":]")`, which
     # only matches an EMPTY start or end (`items[:3]`, `items[2:]`) -
     # `items[1:3]` (both bounds present) has neither literal substring
@@ -2358,7 +2358,7 @@ describe Krikri::VariableSubstitutor::ExpressionEvaluator do
     evaluator.evaluate("items[2:]").must_equal(%(["c","d"]))
   end
 
-  it "re-templates a dotted-access BASE whose Crinja lookup returns nil (not just on a Crinja exception)" do
+  it "re-templates a dotted-access BASE whose the Jinja engine lookup returns nil (not just on the Jinja engine exception)" do
     # Real bug found benchmarking robertdebock.spamassassin: `vars/
     # main.yml`'s own `spamassassin_service: "{{ _spamassassin_service[
     # ansible_facts['os_family'] ~ '-' ~ ansible_facts[
@@ -2369,10 +2369,10 @@ describe Krikri::VariableSubstitutor::ExpressionEvaluator do
     # VariableSubstitutor#substitute catches a bare leftover "{{"), but
     # `{{ spamassassin_service.name }}` resolved to the literal string
     # "undefined" instead of "spamassassin". Root cause: the dotted-
-    # access dispatch tries Crinja first, and Crinja's own vars are
+    # access dispatch tries the Jinja engine first, and the engine's own vars are
     # never re-templated - attribute access on the raw `{{ }}` string
-    # fails to Crinja's Undefined (not an exception), so `render_via_
-    # crinja_value` returned a quiet `nil` - the fallback to `@lookup.
+    # fails to the engine's Undefined (not an exception), so `render_via_
+    # jinja_value` returned a quiet `nil` - the fallback to `@lookup.
     # nested` (which already had the correct re-templating fix) only
     # ever ran on an actual *exception*, never on this quiet nil.
     v = Hash(String, JSON::Any).new
@@ -2646,10 +2646,10 @@ describe Krikri::VariableSubstitutor::ExpressionEvaluator do
       end
     end
 
-    it "raises through the Crinja-first path too (the strict gate runs before Crinja)" do
-      # Crinja itself is lenient on every class above (it stringifies
+    it "raises through the engine-first path too (the strict gate runs before the Jinja engine)" do
+      # the Jinja engine itself is lenient on every class above (it stringifies
       # Undefined as "", None as its repr, and APPENDS for list + int) -
-      # only the pre-Crinja strict gate makes these fail.
+      # only the pre-the Jinja engine strict gate makes these fail.
       assert_raises(Krikri::PlusMinusOperandError) do
         evaluator.evaluate("host + null_var")
       end
@@ -2907,7 +2907,7 @@ describe Krikri::VariableSubstitutor::ExpressionEvaluator do
   # parser.py 3.1.6): `a ~ b + c` is `(a ~ b) + c`. The dispatch splits the
   # `+`/`-` first, so each operand may itself carry a top-level `~` - that
   # operand has to resolve as the concatenation, not raise a bogus
-  # PlusMinusOperandError from the pre-Crinja strict gate.
+  # PlusMinusOperandError from the pre-the Jinja engine strict gate.
   describe "`~` binds tighter than `+`/`-`" do
     private def evaluator
       v = Hash(String, JSON::Any).new
@@ -2952,8 +2952,8 @@ describe Krikri::VariableSubstitutor::ExpressionEvaluator do
   end
 
   # Jinja2/Python evaluate `a - b - c` left-associatively as `(a - b) - c`.
-  # The Crinja-first attempt handles plain numerics; this pins the hand-rolled
-  # fallback (exercised when Crinja raises), whose split formerly cut at the
+  # The engine-first attempt handles plain numerics; this pins the hand-rolled
+  # fallback (exercised when the Jinja engine raises), whose split formerly cut at the
   # FIRST `-`, giving `a - (b - c)` and reporting the wrong operand class.
   describe "subtraction is left-associative in the fallback" do
     private def evaluator

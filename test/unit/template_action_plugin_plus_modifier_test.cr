@@ -6,14 +6,14 @@ require "../../src/krikri/task_executor/error_block"
 
 # Regression: gzevd.docuum's docuum.service.j2 uses `{%+ if ... +%}`
 # around its optional service directives. A previous renderer workaround
-# pre-stripped the `+` markers (`{%+`/`+%}` -> `{%`/`%}`) because Crinja
+# pre-stripped the `+` markers (`{%+`/`+%}` -> `{%`/`%}`) because the Jinja engine
 # 0.9.0 couldn't parse them at all; with trim_blocks on (the default
 # here) that ate the newline the `+%}` was there to preserve, rendering
 # `ExecStart=... StandardOutput=syslog` on ONE line - systemd then fed
 # "StandardOutput=syslog" to docuum as a CLI argument, the service
 # exited instantly and crash-looped into the start-limit `failed` state,
 # and the WARM rerun's `systemd: state=started` failed outright while
-# Ansible reported ok. The vendored Crinja fork now parses `+`
+# Ansible reported ok. The vendored the Jinja engine fork now parses `+`
 # natively, so the workaround is strictly a regression - this spec pins
 # the full plugin path (template: action, real file, trim_blocks on) to
 # the correct newline-preserving behavior.

@@ -1,9 +1,9 @@
 require "../minitest_helper"
 require "../../src/krikri/plugin_helpers/facts_gatherer"
 require "../../src/krikri/variable_substitutor/expression_evaluator"
-# Pull in the Ansible-specific Crinja filter registrations, as
+# Pull in the Ansible-specific the Jinja engine filter registrations, as
 # expression_evaluator_spec.cr does - without this the ExpressionEvaluator's
-# Crinja env has none of them.
+# Jinja engine env has none of them.
 require "../../src/krikri/krikri_jinja_filters"
 
 # Round 214 - ricsanfre.dnsmasq on a real Ubuntu 24.04 Kata host failed its

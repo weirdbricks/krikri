@@ -477,9 +477,9 @@ describe Krikri::VariableSubstitutor::JinjaRenderer do
   it "renders lookup('env', ...) in a real .j2 template" do
     renderer = empty_renderer
 
-    ENV["CRYSTAL_ANSIBLE_SPEC_CRINJA_LOOKUP_ENV"] = "hello"
-    renderer.render(%({{ lookup('env', 'CRYSTAL_ANSIBLE_SPEC_CRINJA_LOOKUP_ENV') }})).must_equal("hello")
-    ENV.delete("CRYSTAL_ANSIBLE_SPEC_CRINJA_LOOKUP_ENV")
+    ENV["CRYSTAL_ANSIBLE_SPEC_JINJA_LOOKUP_ENV"] = "hello"
+    renderer.render(%({{ lookup('env', 'CRYSTAL_ANSIBLE_SPEC_JINJA_LOOKUP_ENV') }})).must_equal("hello")
+    ENV.delete("CRYSTAL_ANSIBLE_SPEC_JINJA_LOOKUP_ENV")
   end
 
   it "renders lookup('vars', name) as an indirect variable lookup" do
@@ -492,7 +492,7 @@ describe Krikri::VariableSubstitutor::JinjaRenderer do
   end
 
   it "renders lookup('file', path) reading a controller-side file" do
-    path = PluginSpecHelper.tmp_path("crinja_lookup_file_test.txt")
+    path = PluginSpecHelper.tmp_path("jinja_lookup_file_test.txt")
     Dir.mkdir_p(File.dirname(path))
     File.write(path, "secret-content\n")
 
@@ -506,7 +506,7 @@ describe Krikri::VariableSubstitutor::JinjaRenderer do
     # a var whose value is itself a template. The generic errors='ignore'
     # mode carries on with None instead.
     renderer = empty_renderer
-    missing = PluginSpecHelper.tmp_path("crinja_lookup_file_missing_spec.pub")
+    missing = PluginSpecHelper.tmp_path("jinja_lookup_file_missing_spec.pub")
 
     assert_raises_message(Krikri::PythonLookupRunner::LookupError, "The lookup plugin 'file' failed: Unable to access the file '#{missing}': File not found. Use -vvvvv to see paths searched.") do
       renderer.render(%({{ lookup('file', '#{missing}') }}))
@@ -596,7 +596,7 @@ describe Krikri::VariableSubstitutor::JinjaRenderer do
   end
 
   it "renders lookup('template', path) rendering a local .j2 file against the calling template's own vars" do
-    path = PluginSpecHelper.tmp_path("crinja_lookup_template_test.j2")
+    path = PluginSpecHelper.tmp_path("jinja_lookup_template_test.j2")
     Dir.mkdir_p(File.dirname(path))
     File.write(path, "value is {{ my_var }}\n")
 
@@ -610,7 +610,7 @@ describe Krikri::VariableSubstitutor::JinjaRenderer do
   # engine, so a file reading a variable nothing defines fails the task
   # (issue #1512) instead of rendering the empty value.
   it "fails lookup('template', path) when the file reads an undefined variable" do
-    path = PluginSpecHelper.tmp_path("crinja_lookup_template_undefined_spec.j2")
+    path = PluginSpecHelper.tmp_path("jinja_lookup_template_undefined_spec.j2")
     Dir.mkdir_p(File.dirname(path))
     File.write(path, %(cors_origin_whitelist: "{{ no_such_var }}"\n))
 
@@ -621,16 +621,16 @@ describe Krikri::VariableSubstitutor::JinjaRenderer do
     error.message.must_equal("'no_such_var' is undefined")
     error.template_path.must_equal(path)
 
-    guarded = PluginSpecHelper.tmp_path("crinja_lookup_template_default_spec.j2")
+    guarded = PluginSpecHelper.tmp_path("jinja_lookup_template_default_spec.j2")
     File.write(guarded, %(cors_origin_whitelist: "{{ no_such_var | default('') }}"\n))
     renderer.render(%({{ lookup('template', '#{guarded}') }})).must_equal(%(cors_origin_whitelist: ""\n))
   end
 
   it "renders lookup('template', path) as None when the render emits no output" do
-    none_path = PluginSpecHelper.tmp_path("crinja_lookup_template_none_spec.j2")
+    none_path = PluginSpecHelper.tmp_path("jinja_lookup_template_none_spec.j2")
     Dir.mkdir_p(File.dirname(none_path))
     File.write(none_path, "{% if false %}x{% endif %}\n")
-    empty_expr_path = PluginSpecHelper.tmp_path("crinja_lookup_template_empty_expr_spec.j2")
+    empty_expr_path = PluginSpecHelper.tmp_path("jinja_lookup_template_empty_expr_spec.j2")
     Dir.mkdir_p(File.dirname(empty_expr_path))
     File.write(empty_expr_path, "{{ '' }}\n")
 
@@ -643,7 +643,7 @@ describe Krikri::VariableSubstitutor::JinjaRenderer do
   # a RELATIVE lookup term resolves against the role's templates/ dir
   # first, then files/, then the role root (hifis.redis).
   it "resolves a relative lookup('template', ...) term against the role's templates/ dir first" do
-    role_dir = PluginSpecHelper.tmp_path("crinja_lookup_template_role_spec")
+    role_dir = PluginSpecHelper.tmp_path("jinja_lookup_template_role_spec")
     Dir.mkdir_p(File.join(role_dir, "templates"))
     Dir.mkdir_p(File.join(role_dir, "files"))
     File.write(File.join(role_dir, "templates", "redis.conf.j2"), "from templates dir\n")
@@ -656,7 +656,7 @@ describe Krikri::VariableSubstitutor::JinjaRenderer do
   end
 
   it "falls back to the role's files/ dir and role root for a relative lookup('template', ...) term" do
-    role_dir = PluginSpecHelper.tmp_path("crinja_lookup_template_role_fallback_spec")
+    role_dir = PluginSpecHelper.tmp_path("jinja_lookup_template_role_fallback_spec")
     Dir.mkdir_p(File.join(role_dir, "files"))
     File.write(File.join(role_dir, "files", "plain.txt"), "from files dir\n")
     File.write(File.join(role_dir, "root.txt"), "from role root\n")
@@ -672,7 +672,7 @@ describe Krikri::VariableSubstitutor::JinjaRenderer do
     # Ansible's template lookup plugin merges template_vars=dict(...) into
     # the rendered template's vars, on top of the calling context's own
     # vars (bimdata.ferm). The native lookup path must honor the kwarg.
-    path = PluginSpecHelper.tmp_path("crinja_lookup_template_vars_test.j2")
+    path = PluginSpecHelper.tmp_path("jinja_lookup_template_vars_test.j2")
     Dir.mkdir_p(File.dirname(path))
     File.write(path, "{{ app_name }}-{{ var_type }}\n")
 
@@ -681,7 +681,7 @@ describe Krikri::VariableSubstitutor::JinjaRenderer do
   end
 
   it "strips a #jinja2: directive line from lookup('template', ...) output, same as the template: module" do
-    path = PluginSpecHelper.tmp_path("crinja_lookup_template_directive_test.j2")
+    path = PluginSpecHelper.tmp_path("jinja_lookup_template_directive_test.j2")
     Dir.mkdir_p(File.dirname(path))
     File.write(path, "#jinja2: lstrip_blocks: True\nvalue is {{ my_var }}\n")
 
@@ -696,7 +696,7 @@ describe Krikri::VariableSubstitutor::JinjaRenderer do
     # template_vars=dict(...)) | from_json }}"` accumulates a result list
     # via `{% set ns = namespace(items=[]) %}` + `ns.items.append(...)`
     # inside a `{% for %}`, then emits `{{ ns.items | to_json }}`.
-    path = PluginSpecHelper.tmp_path("crinja_namespace_lookup_template_test.j2")
+    path = PluginSpecHelper.tmp_path("jinja_namespace_lookup_template_test.j2")
     Dir.mkdir_p(File.dirname(path))
     File.write(path, <<-J2)
       {% set ns = namespace(items=[]) %}
@@ -766,7 +766,7 @@ describe Krikri::VariableSubstitutor::JinjaRenderer do
   end
 
   it "renders lookup('password', path) generating and persisting a password across renders" do
-    path = PluginSpecHelper.tmp_path("crinja_lookup_password_test.txt")
+    path = PluginSpecHelper.tmp_path("jinja_lookup_password_test.txt")
     File.delete(path) if File.exists?(path)
 
     renderer = empty_renderer
@@ -812,7 +812,7 @@ describe Krikri::VariableSubstitutor::JinjaRenderer do
   end
 
   it "renders lookup('first_found', {...}) picking the first existing files: entry under paths:" do
-    role_dir = PluginSpecHelper.tmp_path("crinja_first_found_role_spec")
+    role_dir = PluginSpecHelper.tmp_path("jinja_first_found_role_spec")
     Dir.mkdir_p(File.join(role_dir, "vars"))
     File.write(File.join(role_dir, "vars", "Debian.yml"), "found: debian\n")
 
@@ -828,7 +828,7 @@ describe Krikri::VariableSubstitutor::JinjaRenderer do
   it "accepts a fully-qualified lookup plugin name, not just the bare one" do
     # Same FQCN gap as ExpressionEvaluator's path (juju4.*): this engine's
     # lookup dispatch must strip the collection prefix too.
-    role_dir = PluginSpecHelper.tmp_path("crinja_first_found_fqcn_spec")
+    role_dir = PluginSpecHelper.tmp_path("jinja_first_found_fqcn_spec")
     Dir.mkdir_p(File.join(role_dir, "vars"))
     File.write(File.join(role_dir, "vars", "Debian.yml"), "found: debian\n")
 
@@ -841,7 +841,7 @@ describe Krikri::VariableSubstitutor::JinjaRenderer do
   end
 
   it "renders lookup('first_found', {...}) with a default paths: search order when omitted" do
-    role_dir = PluginSpecHelper.tmp_path("crinja_first_found_default_paths_spec")
+    role_dir = PluginSpecHelper.tmp_path("jinja_first_found_default_paths_spec")
     Dir.mkdir_p(File.join(role_dir, "vars"))
     File.write(File.join(role_dir, "vars", "main.yml"), "found: default\n")
 
@@ -857,7 +857,7 @@ describe Krikri::VariableSubstitutor::JinjaRenderer do
     # perdu.nagios's `{{ role_path }}/vars/...` candidate list (issue #1847):
     # an absolute candidate is checked against the filesystem itself,
     # not joined under a search root.
-    role_dir = PluginSpecHelper.tmp_path("crinja_first_found_absolute_spec")
+    role_dir = PluginSpecHelper.tmp_path("jinja_first_found_absolute_spec")
     Dir.mkdir_p(File.join(role_dir, "vars"))
     File.write(File.join(role_dir, "vars", "main.yml"), "found: absolute\n")
 
@@ -948,9 +948,9 @@ describe Krikri::VariableSubstitutor::JinjaRenderer do
   end
 
   it "renders is exists/file/directory/link/link_exists/same_file, all against the CONTROLLER's filesystem" do
-    file_path = PluginSpecHelper.tmp_path("crinja_path_test.txt")
-    dir_path = PluginSpecHelper.tmp_path("crinja_path_test_dir")
-    link_path = PluginSpecHelper.tmp_path("crinja_path_test_link")
+    file_path = PluginSpecHelper.tmp_path("jinja_path_test.txt")
+    dir_path = PluginSpecHelper.tmp_path("jinja_path_test_dir")
+    link_path = PluginSpecHelper.tmp_path("jinja_path_test_link")
     File.write(file_path, "content")
     Dir.mkdir_p(dir_path)
     File.delete(link_path) if File.exists?(link_path) || File.symlink?(link_path)
@@ -988,10 +988,10 @@ describe Krikri::VariableSubstitutor::JinjaRenderer do
       ENV["HOME"] = "/home/testuser"
       begin
         renderer.render(%({{ "~/foo" | expanduser }})).must_equal("/home/testuser/foo")
-        ENV["CRYSTAL_ANSIBLE_SPEC_CRINJA_EXPANDVAR"] = "hello"
-        renderer.render(%({{ "v=$CRYSTAL_ANSIBLE_SPEC_CRINJA_EXPANDVAR" | expandvars }})).must_equal("v=hello")
+        ENV["CRYSTAL_ANSIBLE_SPEC_JINJA_EXPANDVAR"] = "hello"
+        renderer.render(%({{ "v=$CRYSTAL_ANSIBLE_SPEC_JINJA_EXPANDVAR" | expandvars }})).must_equal("v=hello")
       ensure
-        ENV.delete("CRYSTAL_ANSIBLE_SPEC_CRINJA_EXPANDVAR")
+        ENV.delete("CRYSTAL_ANSIBLE_SPEC_JINJA_EXPANDVAR")
         original_home ? (ENV["HOME"] = original_home) : ENV.delete("HOME")
       end
     end
@@ -1309,7 +1309,7 @@ describe Krikri::VariableSubstitutor::JinjaRenderer do
     # lookup() unwraps to the pair itself (issue #698).
     renderer.render(%({{ lookup('subelements', users, 'groups')[1] }})).must_equal("a")
 
-    csv_path = PluginSpecHelper.tmp_path("crinja_lookup_csvfile_test.csv")
+    csv_path = PluginSpecHelper.tmp_path("jinja_lookup_csvfile_test.csv")
     File.write(csv_path, "bob,designer\n")
     renderer.render(%({{ lookup('csvfile', 'bob file=#{csv_path} delimiter=, col=1') }})).must_equal("designer")
     # TAB by default, one value per term, keycol/default honoured
@@ -1319,7 +1319,7 @@ describe Krikri::VariableSubstitutor::JinjaRenderer do
     renderer.render(%({{ lookup('csvfile', 'zz file=#{csv_path} delimiter=, default=none') }})).must_equal("none")
     renderer.render(%({{ lookup('csvfile', 'designer file=#{csv_path} delimiter=, keycol=1 col=0') }})).must_equal("bob")
 
-    ini_path = PluginSpecHelper.tmp_path("crinja_lookup_ini_test.ini")
+    ini_path = PluginSpecHelper.tmp_path("jinja_lookup_ini_test.ini")
     File.write(ini_path, "[db]\nport = 5432\n")
     renderer.render(%({{ lookup('ini', 'port section=db file=#{ini_path}') }})).must_equal("5432")
     renderer.render(%({{ lookup('ini', 'PORT section=db file=#{ini_path}') }})).must_equal("5432")
@@ -1328,7 +1328,7 @@ describe Krikri::VariableSubstitutor::JinjaRenderer do
       renderer.evaluate_value!("lookup('ini', 'port section=nope file=#{ini_path}')")
     end
 
-    unvault_path = PluginSpecHelper.tmp_path("crinja_lookup_unvault_test.txt")
+    unvault_path = PluginSpecHelper.tmp_path("jinja_lookup_unvault_test.txt")
     with_vault do
       File.write(unvault_path, Krikri::Vault.encrypt("hidden", "pw123"))
       Krikri::Vault.password = "pw123"

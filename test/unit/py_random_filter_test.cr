@@ -14,7 +14,7 @@ private def s(value : String) : JSON::Any
   JSON::Any.new(value)
 end
 
-private def crinja_render(tpl : String, vars = nil) : String
+private def jinja_render(tpl : String, vars = nil) : String
   krikri_jinja_render(tpl, vars)
 rescue e
   "ERR: #{e.message}"
@@ -165,21 +165,21 @@ describe "Krikri::VariableSubstitutor::FilterEngine (py_random_filter_test.cr)" 
     end
   end
 
-  describe "Crinja side (.j2 templates / {% %} blocks)" do
-    it "random with a seed matches Ansible through a pure Crinja render" do
-      crinja_render("{{ 65534 | random(seed='host1') }}").must_equal("31863")
-      crinja_render("{{ n | random(seed=host) }}", {"n" => 65534, "host" => "host1"}).must_equal("31863")
+  describe "Jinja engine side (.j2 templates / {% %} blocks)" do
+    it "random with a seed matches Ansible through a pure Jinja engine render" do
+      jinja_render("{{ 65534 | random(seed='host1') }}").must_equal("31863")
+      jinja_render("{{ n | random(seed=host) }}", {"n" => 65534, "host" => "host1"}).must_equal("31863")
     end
 
     it "random picks a list element deterministically per seed" do
       hosts = ["es1.example.com", "es2.example.com", "es3.example.com"]
-      first = crinja_render("{{ hosts | random(seed='host1') }}", {"hosts" => hosts})
+      first = jinja_render("{{ hosts | random(seed='host1') }}", {"hosts" => hosts})
       first.must_equal("es2.example.com")
-      crinja_render("{{ hosts | random(seed='host1') }}", {"hosts" => hosts}).must_equal(first)
+      jinja_render("{{ hosts | random(seed='host1') }}", {"hosts" => hosts}).must_equal(first)
     end
 
-    it "map_format reaches the Crinja env via the role's map('map_format', ...) shape" do
-      crinja_render(
+    it "map_format reaches the Jinja engine env via the role's map('map_format', ...) shape" do
+      jinja_render(
         "{{ hosts | map('map_format', '%s:9200') | join(',') }}",
         {"hosts" => ["es1", "es2"]}
       ).must_equal("es1:9200,es2:9200")

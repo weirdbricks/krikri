@@ -1290,7 +1290,7 @@ describe Krikri::ConditionalEvaluator do
       Krikri::ConditionalEvaluator.evaluate("odd_n is divisibleby 2", v).must_equal(false)
     end
 
-    it "falls back to Crinja for a bare function-call condition (lookup(...), query(...), etc)" do
+    it "falls back to the Jinja engine for a bare function-call condition (lookup(...), query(...), etc)" do
       # A bare function-call condition (lookup(...), query(...), etc.)
       # delegates to krikri-jinja (devsec.hardening.os_hardening's
       # varnames lookup).

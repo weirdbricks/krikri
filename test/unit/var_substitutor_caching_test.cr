@@ -1,8 +1,8 @@
 require "../minitest_helper"
 require "../../src/krikri/variable_substitutor"
 
-# Regression cover for the 0.9.79 performance work: the Crinja environment
-# is now shared process-wide, the JSON::Any -> Crinja::Value conversion is
+# Regression cover for the 0.9.79 performance work: the Jinja engine environment
+# is now shared process-wide, the JSON::Any -> KrikriJinja::AnyValue conversion is
 # memoized per renderer, and VarSubstitutor builds its evaluator/renderer
 # lazily. All three are only safe if nothing leaks between renders or
 # survives a set_variable, which is what these assert.
@@ -13,7 +13,7 @@ private def vars_of(pairs : Hash(String, String)) : Hash(String, JSON::Any)
 end
 
 describe "Krikri::VarSubstitutor (var_substitutor_caching_test.cr)" do
-  describe "shared Crinja environment" do
+  describe "shared Jinja engine environment" do
     it "keeps two substitutors with different variable sets independent" do
       first = Krikri::VarSubstitutor.new(vars: vars_of({"name" => "alpha"}), host_name: "h1")
       second = Krikri::VarSubstitutor.new(vars: vars_of({"name" => "beta"}), host_name: "h2")
@@ -32,7 +32,7 @@ describe "Krikri::VarSubstitutor (var_substitutor_caching_test.cr)" do
 
       subject.substitute("{% set leaked = 'yes' %}{{ base }}").must_equal("x")
       # `leaked` was only ever bound in the previous render's scope.
-      # (Note the `{{ }}`: substitute only reaches the Crinja path at all
+      # (Note the `{{ }}`: substitute only reaches the Jinja engine path at all
       # for text containing one, so the else-branch carries it.)
       subject.substitute("{% if leaked is defined %}LEAK{% else %}{{ base }}{% endif %}").must_equal("x")
     end
@@ -89,7 +89,7 @@ describe "Krikri::VarSubstitutor (var_substitutor_caching_test.cr)" do
   end
 
   describe "re-templating a value that is itself more Jinja" do
-    it "re-renders a variable's own value through the full Crinja pipeline when it contains block tags, not just {{ }}" do
+    it "re-renders a variable's own value through the full the Jinja engine pipeline when it contains block tags, not just {{ }}" do
       # Real bug found benchmarking githubixx.ansible_role_wireguard:
       # `wireguard_remote_directory`'s own default value is a multi-line
       # `{%- if ... -%}...{%- elif ... -%}...{%- endif -%}` block (no
@@ -124,12 +124,12 @@ describe "Krikri::VarSubstitutor (var_substitutor_caching_test.cr)" do
       # %}-rpi{% endif %}{{ (grafana_version != 'latest') |
       # ternary('=' ~ grafana_version, '') }}"` (vars/debian.yml -
       # unconditional role vars, not a default). JinjaRenderer#
-      # prepare_crinja_vars pre-renders any `{{`-containing value via a
+      # prepare_var pre-renders any `{{`-containing value via a
       # *fresh* VarSubstitutor (documented there as safe since it "can't
       # recurse back into this same render" - true only when the value
       # contains `{{` alone). A value with BOTH `{{` and a block tag
       # escalates straight to renderer.render, which calls
-      # prepare_crinja_vars again on the same @vars, building *another*
+      # prepare_var again on the same @vars, building *another*
       # fresh VarSubstitutor for the same still-unrendered value,
       # forever - crashed the whole engine with a stack overflow instead
       # of failing one task.
@@ -167,7 +167,7 @@ describe "Krikri::VarSubstitutor (var_substitutor_caching_test.cr)" do
       # that's pure block-tag Jinja with the {{ }} interpolation nested
       # inside (only reachable via a variable lookup returning this raw
       # text, not visible at the outer text's own top level) short-
-      # circuited immediately, never reaching Crinja at all.
+      # circuited immediately, never reaching the Jinja engine at all.
       subject = Krikri::VarSubstitutor.new(vars: vars_of({"pkg_mgr" => "apt"}), host_name: "h")
 
       subject.substitute("x={% if pkg_mgr == 'apt' %}YES{% else %}NO{% endif %}").must_equal("x=YES")
@@ -212,7 +212,7 @@ describe "Krikri::VarSubstitutor (var_substitutor_caching_test.cr)" do
   describe "expression-tag whitespace-trim markers" do
     it "strips a trailing '-' trim marker instead of corrupting the expression into a dangling operator" do
       # Real bug: `{{ 'x' -}}` (no surrounding {% %} block tags, so this
-      # goes through the plain mustache-span scanner, not Crinja) passed
+      # goes through the plain mustache-span scanner, not the Jinja engine) passed
       # the trim marker straight into the expression body as literal
       # text ("'x'-"), which then evaluated as a dangling arithmetic
       # minus operator, rendering "undefined" instead of "x".

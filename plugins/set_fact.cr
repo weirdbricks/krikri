@@ -95,7 +95,7 @@ module Krikri
       # whole-span `{{ }}` (NATIVE_TYPED_PREFIX above) or a literal
       # YAML scalar is natively typed. See issue #469.
       if leading_zero_number?(value)
-        # Real bug found live-verifying the Crinja templating convergence
+        # Real bug found live-verifying the Jinja engine templating convergence
         # work against dev-sec os_hardening: `.to_i64?` happily
         # parses "0755" as decimal 755 - Crystal's decimal integer
         # parsing simply ignores leading zeros, the same way `"0755".

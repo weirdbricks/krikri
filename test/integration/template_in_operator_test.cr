@@ -16,7 +16,7 @@ describe "a Jinja2 `in` test inside {% if %} against a variable-bound list" do
     # `[...]` literal or a `(...)` tuple as the container - a bare
     # variable/dotted-path reference (`ansible_facts.processor`, far
     # more common in real roles than an inline literal list) fell
-    # through unrewritten, leaving Crinja's own unsupported infix `in`
+    # through unrewritten, leaving the engine's own unsupported infix `in`
     # operator untouched and failing the whole template render outright
     # ("Expected RIGHT_PAREN, got IDENTIFIER").
     src = File.tempname("in-operator-src", ".j2")

@@ -348,7 +348,7 @@
 0.43	Krikri::PythonLookupRunner#test_reports_a_plugin_file_with_a_syntax_error_as_a_plugin_error_not_an_unknown_lookup
 0.43	Krikri::VariableSubstitutor::ExpressionEvaluator::lookup() with non-string results keeps the list (issue #695)#test_keeps_a_small_int_result_a_list_on_the_hand_rolled_path
 0.43	openssl_privatekey plugin#test_removes_the_key_for_state_absent_and_reports_no_change_when_already_gone
-0.43	role-local lookup_plugins/*.py custom lookups#test_resolves_lookup_in_a_real_j2_template_file_the_template_action_s_own_fresh_Crinja_environment_
+0.43	role-local lookup_plugins/*.py custom lookups#test_resolves_lookup_in_a_real_j2_template_file_the_template_action_s_own_fresh_Jinja_environment_
 0.43	role-local test_plugins/*.py custom tests#test_resolves_a_custom_test_in_a_real_j2_template_the_Aisbergg_networkmanager_shape_
 0.43	x509_certificate_info plugin#test_feeds_the_role_s_valid_at_conditionals_end_to_end_direct_when_and_with_nested_item_0
 0.43	x509_certificate_info: wide integers#test_compares_a_wide_integer_in_when_and_on_both_operand_sides
@@ -393,7 +393,7 @@
 0.39	openssl_csr plugin#test_regenerates_when_only_the_criticality_of_an_extension_changes
 0.39	openssl_privatekey plugin#test_returns_the_key_content_only_when_asked
 0.39	role-local filter_plugins file that fails to import#test_keeps_template_less_and_filter_less_plays_silent_and_the_first_filter_using_one_loud_binary_issue_307_shape_
-0.39	role-local lookup_plugins/*.py custom lookups#test_resolves_query_inside_a_Jinja_for_loop_block_the_path_s_Crinja_renderer_
+0.39	role-local lookup_plugins/*.py custom lookups#test_resolves_query_inside_a_Jinja_for_loop_block_the_path_s_Jinja_renderer_
 0.39	x509_certificate_info plugin#test_reports_subject_issuer_validity_serial_and_version_for_a_self_signed_cert
 0.39	x509_certificate_info: valid_at invocation echo#test_echoes_a_relative_timespec_resolved_to_the_absolute_datetime_it_was_evaluated_against
 0.38	environment: key validation (command injection regression)#test_rejects_a_key_with_shell_metacharacters_without_executing_it
@@ -642,7 +642,7 @@
 0.25	package_facts plugin#test_returns_ansible_facts_packages_keyed_by_package_name
 0.25	profile_tasks callback emulation::enabled display#test_prints_an_80_column_timestamp_line_under_every_task_banner
 0.25	raw: result streams#test_keep_their_trailing_newline_on_a_non_zero_rc_the_strip_empty_ends_default_does_not_apply_to_raw
-0.25	role-local filter_plugins/*.py custom filters#test_resolves_a_custom_filter_in_a_real_j2_template_vendored_Crinja_path_separate_environment_from_the_path_
+0.25	role-local filter_plugins/*.py custom filters#test_resolves_a_custom_filter_in_a_real_j2_template_krikri_jinja_path_separate_environment_from_the_path_
 0.25	round 994002 kop_misc2 registered key order::community.libvirt.virt_net failure msgs match real (round 995005)#test_maps_a_missing_network_on_get_xml_to_Ansible_s_network_NAME_not_found_
 0.25	round 994002 kop_misc2 registered key order::community.libvirt.virt_net state: msg carries Ansible's libvirt rc (round 996005)#test_registers_state_absent_with_msg_0_Ansible_s_undefine_return_
 0.25	until retries exhausted on a successful module#test_registers_attempts_without_the_controller_exception_placeholder
@@ -905,7 +905,7 @@
 0.2	INJECT_FACTS_AS_VARS deprecation#test_warns_once_per_distinct_block_when_Origin
 0.2	Krikri::VariableSubstitutor::FilterEngine#test_password_hash_defaults_to_sha512_with_no_argument
 0.2	Krikri::VariableSubstitutor::FilterEngine#test_password_hash_produces_a_real_crypt_3_hash_not_the_plaintext_passthrough
-0.2	Python %-formatting in the Crinja engine (the `str % args` operator)#test_collapses_and_leaves_numeric_modulo_unchanged
+0.2	Python %-formatting in the Jinja engine (the `str % args` operator)#test_collapses_and_leaves_numeric_modulo_unchanged
 0.2	apt plugin - parameter coverage::policy_rc_d file lifecycle (real filesystem via the _policy_rc_d_path spec seam)#test_never_touches_policy_rc_d_when_policy_rc_d_is_not_given
 0.2	apt plugin - parameter coverage::policy_rc_d file lifecycle (real filesystem via the _policy_rc_d_path spec seam)#test_still_restores_the_original_policy_rc_d_when_the_apt_operation_fails
 0.2	apt plugin deb: URL download-then-install#test_carries_stdout_lines_stderr_lines_on_the_dpkg_failure_result_like_Ansible_s_fail_json
@@ -1421,7 +1421,7 @@
 0.15	--force-handlers#test_runs_the_handler_anyway_when_asked_without_changing_failed_rc
 0.15	Krikri::ControllerPython#test_leaves_an_interpreter_the_host_already_defines_alone
 0.15	Krikri::PluginManager (plugin_manager_local_connection_test.cr)::play-level connection: local end to end (issue #684)#test_still_gathers_facts_locally_under_the_play_keyword_on_the_same_host
-0.15	Python %-formatting in the Crinja engine (the `str % args` operator)#test_renders_the_common_conversions_with_the_same_output_as_Jinja2
+0.15	Python %-formatting in the Jinja engine (the `str % args` operator)#test_renders_the_common_conversions_with_the_same_output_as_Jinja2
 0.15	a Jinja2 `in` test inside {% if %} against a variable-bound list#test_works_against_a_dotted_path_container_not_just_a_literal_list
 0.15	a bare {% if undefined_var %} condition in a real .j2 template#test_treats_bare_True_False_literals_inside_a_block_tag_as_literals
 0.15	a template: task written as a handler (handlers/main.yml, not tasks/)#test_runs_the_controller_side_render_step_matching_what_a_regular_template_task_already_gets
@@ -1566,7 +1566,7 @@
 0.14	Krikri::VarSubstitutor::FilterCore.password_hash (libxcrypt)#test_does_the_same_for_sha256
 0.14	PLAY RECAP tallying for implicit facts and ignored failures#test_a_failed_and_ignored_command_task_counts_ok_ignored_never_failed_and_facts_add_ok_1
 0.14	PluginManager.drop_stale_plugin_beliefs (issue #1158)#test_invalidates_the_controller_side_plugin_state_record_for_the_host
-0.14	Python %-formatting in the Crinja engine (the `str % args` operator)#test_renders_the_coredns_service_j2_idiom_dns_port_d_port_
+0.14	Python %-formatting in the Jinja engine (the `str % args` operator)#test_renders_the_coredns_service_j2_idiom_dns_port_d_port_
 0.14	a .j2 reading a role var whose value uses an unknown filter (#709)#test_crashes_like_ansible_with_the_chain_Origin_at_the_template_read_var_s_definition
 0.14	a .j2 template rendered through the template action plugin#test_renders_jinja2_s_format_filter_against_keyword_arguments
 0.14	a .j2 template rendered through the template action plugin#test_resolves_the_omit_global_comparison_and_bare_reference_
@@ -3091,7 +3091,7 @@
 0.08	Krikri::PythonModuleRunner#test_shim_deprecates_the_ansible_module_utils_text_imports_like_ansible_core_2_21
 0.08	Krikri::TaskExecutor::shell plugin __raw_pty_merge capture#test_captures_a_merge_marked_command_on_a_real_pty_with_CRLF_stdout_empty_stderr_and_the_real_pty_marker
 0.08	Krikri::TaskExecutor::shell plugin __raw_pty_merge capture#test_keeps_the_plain_two_stream_capture_for_a_shell_run_without_the_merge_marker
-0.08	Python %-formatting in the Crinja engine (the `str % args` operator)#test_crashes_like_atomic_move_when_the_final_rename_onto_dest_fails
+0.08	Python %-formatting in the Jinja engine (the `str % args` operator)#test_crashes_like_atomic_move_when_the_final_rename_onto_dest_fails
 0.08	SynchronizeActionPlugin delegate_to localhost munging#test_runs_a_plain_remote_pull_no_delegate_to_from_the_controller_not_on_the_target
 0.08	TASK banner name whitespace stripping (issue #87)#test_strips_a_templated_name_whose_variable_renders_empty_at_the_end
 0.08	TASK banner names of tasks inside a looped include_tasks:#test_does_not_regress_a_non_looped_task_s_own_templated_name_inside_or_outside_the_include
@@ -3620,7 +3620,7 @@
 0.07	assemble plugin#test_writes_a_timestamped_backup_when_backup_true_and_dest_changes
 0.07	assemble's action-branch remote_src semantics (boolean(strict=False), not a falsy-spelling list)#test_fails_a_missing_delegated_src_with_Ansible_s_find_needle_text_before_the_isdir_check
 0.07	assert plugin#test_never_reports_changed
-0.07	assert plugin#test_passes_an_is_regex_test_Crinja_s_custom_test_filter_library_must_be_linked_into_this_plugin_s_own_binary
+0.07	assert plugin#test_passes_an_is_regex_test_Jinja_s_custom_test_filter_library_must_be_linked_into_this_plugin_s_own_binary
 0.07	assert plugin#test_passes_when_every_condition_is_true_with_the_default_success_message
 0.07	assert plugin#test_uses_a_custom_fail_msg
 0.07	async_status plugin - not-found result surface (kpg34)#test_carries_results_file_and_the_empty_stdout_stderr_pairs_like_real

@@ -84,11 +84,8 @@ module Krikri
       # constructing entirely new objects, so no single instance's own
       # state could ever detect the cycle. A process-wide depth counter
       # (not a per-instance one, since every recursion level IS a new
-      # instance), same shape as
-      # `VarSubstitutor`'s own pre-existing `@@block_tag_escalation_
-      # depth` guard - see that class's own comment for the fuller
-      # rationale (cloudalchemy.grafana's `grafana_package:` stack
-      # overflow, round 3).
+      # instance), same shape as `VarSubstitutor`'s own
+      # `@@block_tag_escalation_depth` guard.
       @@jinja_delegation_depth = 0
       MAX_JINJA_DELEGATION_DEPTH = 20
 
@@ -132,7 +129,7 @@ module Krikri
 
       # Structured (raw JSON::Any) evaluation of a full expression, for
       # callers outside this class - Krikri.bracket_index_failure_message's
-      # strict-probe use (round 812045, pluggero.bibata_cursor), which must
+      # strict-probe use, which must
       # see a JSON-null result as a real None value, not as the
       # "undefined"-sentinel string the String-returning #evaluate collapses
       # it to. Deliberately does NOT rescue: the caller decides what a
@@ -194,7 +191,7 @@ module Krikri
       # in either shape under StrictUndefined). The else-less ternary
       # (`TRUTHY if COND` with a FALSE cond) passes false and keeps the
       # Finalizer's "": there the empty render is load-bearing for real
-      # roles (ansible-community.ansible-vault's `{{ '+ent' if
+      # roles (`{{ '+ent' if
       # vault_enterprise }}{{ '.hsm' if vault_enterprise_hsm }}` suffix
       # concatenation must NOT grow a literal "undefined" text).
       private def render_via_jinja_container_safe(expr : String, undefined_sentinel : Bool = true) : String
@@ -275,7 +272,7 @@ module Krikri
         return true if stripped.starts_with?("lookup(") && stripped.matches?(/wantlist\s*=\s*(True|true)/)
         # The config lookup returns a NATIVE list for pathspec-typed options
         # (DEFAULT_ROLES_PATH) even without wantlist=True - ansible-core 2.19
-        # renders buluma.multi's embedded
+        # renders a role's embedded
         # "These are the configured role paths: {{ lookup('config',
         # 'DEFAULT_ROLES_PATH') }}" as Python list repr, not the JSON-compact
         # form. Scalar config lookups (COLOR_OK etc.) never reach this
@@ -394,7 +391,7 @@ module Krikri
       # shape (`structured_container` saw a JSON TEXT string, not a
       # dict, so a mixed-text `parent={{ l.0.0 }}` rendered
       # `{"name":"s1"}` where Ansible renders Python repr
-      # `{'name': 's1'}` - live-verified vs 2.19.11). VariableLookup's
+      # `{'name': 's1'}`
       # apply_dotted_parts owns the Array-vs-Hash-key decision.
       REGEX_PLAIN_REFERENCE = /\A[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*|\.[0-9]+|\[(?:-?\d+|'[^']*'|"[^"]*")\])*\z/
 
@@ -412,21 +409,10 @@ module Krikri
         return evaluate_nested_test(expr) if nested_test?(expr)
 
         if ternary = split_ternary(expr)
-          # engine-first delegation, ternary construct (after boolean_logic?
-          # below): Jinja2's inline ternary is right-associative
-          # (`a if b else c if d else e` chains) and its condition can
-          # itself be any expression, including one this hand-rolled
-          # evaluator's OWN #split_ternary/#evaluate_ternary don't fully
-          # agree on (they recurse back into #evaluate for the chosen
-          # branch, which happens to make simple right-associative
-          # chaining work, but the split is still a string heuristic,
-          # not a real parse). `omit` and the `is failed`/etc.
-          # register-result tests - the two things that had to be ported
-          # to the engine before the first construct (boolean_logic? below)
-          # could safely swap - are already available here for free,
-          # since they're bound in `JinjaRenderer`'s own shared vars
-          # context, not specific to that branch. See
-          # #render_via_jinja_container_safe's own comment for why a
+          # Engine-first delegation for a ternary: Jinja2's inline ternary is
+          # right-associative and its condition can be any expression, which
+          # the string-heuristic #split_ternary/#evaluate_ternary only
+          # approximates. See #render_via_jinja_container_safe for why a
           # ternary needs it instead of plain #render_via_jinja.
           begin
             render_via_jinja_container_safe(expr)
@@ -451,52 +437,33 @@ module Krikri
           # or a `{{ }}` substitution, but this evaluator (the "plain"
           # one used for {{ }} spans) had no concept of any of the
           # three; only ConditionalEvaluator (used for bare when:/
-          # failed_when:/assert conditions) did. Real bug found
-          # benchmarking ansible-community.ansible-vault's own
-          # `installation_required: "{{ vault_installation is failed or
-          # installed_vault_version.stdout != vault_version~(...) }}"` -
-          # `is failed` alone rendered "undefined", and the whole `or`
-          # expression fell through to a plain (always-undefined)
-          # variable lookup on the literal text, formatting as "True"
-          # (self.class of bug as the other bare-boolean-literal fixes
-          # nearby - a non-empty string is truthy) regardless of the
-          # real installed version, forcing every run to redundantly
-          # reinstall the package.
+          # failed_when:/assert conditions) did. Without engine delegation
+          # here a bare boolean expression fell through to a plain variable
+          # lookup on the literal text.
           #
           # BUT: Jinja2's `or`/`and` are value-selectors, not pure
           # boolean operators - `X or Y` evaluates to X itself (not
           # "True") when X is truthy, only falling through to Y when X
           # isn't. `ConditionalEvaluator.evaluate(...) ? "True" :
           # "False"` is only correct when every operand is ALREADY a
-          # boolean condition (comparisons/is-tests, as in the vault
-          # example above) - it's wrong the moment an operand is a plain
-          # value expression, e.g. robertdebock.users' own `groups: "{{
-          # user.groups | default([]) | join(',') or omit }}"`, which
-          # must resolve to the joined string (or the omit sentinel),
+          # boolean condition (comparisons/is-tests) - it's wrong the moment an operand is a plain
+          # value expression, e.g. `groups | default([]) | join(',') or omit`,
+          # which must resolve to the joined string (or the omit sentinel),
           # not the literal text "True"/"False". #evaluate_value_or_and
           # only engages for that plain-value shape (single top-level
           # `or`, neither side looking like a real boolean condition)
           # and returns nil otherwise, leaving the boolean-coercion
           # fallback below untouched for genuine conditions.
           #
-          # Dual-evaluator convergence: this branch is the first,
-          # deliberately narrow, piece of that convergence
-          # - `or`/`and`/`is` is the highest historical bug density part
-          # of this file (this very comment documents one), and the engine's
-          # real recursive-descent parser gets precedence right BY
-          # CONSTRUCTION, unlike the string-heuristic dispatch the rest
-          # of this class is built from. Tries the engine first (`render!`,
-          # which raises instead of `JinjaRenderer#render`'s own
-          # "give back the original text" failure mode - actively wrong
-          # here, since a caller of #evaluate always wants a real
-          # value); falls back to the ORIGINAL hand-rolled path on ANY
-          # failure, so a construct the engine doesn't yet support degrades
-          # to exactly today's behavior rather than a regression.
-          # `is failed`/`changed`/`skipped`/`succeeded`/`success` (Ansible register-result tests) and the `omit` magic variable
-          # both needed porting to the engine's own registry/context first
-          # (see jinja_filters.cr's `result_field` tests and
-          # JinjaRenderer#prepare_var's own `omit` binding) -
-          # without those this swap would have silently regressed both.
+          # Engine-first: the engine's recursive-descent parser gets
+          # precedence right by construction, unlike string-heuristic
+          # dispatch. Tries the engine first (`render!`, which raises
+          # instead of `JinjaRenderer#render`'s give-back-the-text
+          # failure mode); falls back to the hand-rolled path on any
+          # failure. `is failed`/`changed`/`skipped`/`succeeded`/
+          # `success` and the `omit` magic variable are bound in the
+          # engine's context (see jinja_filters.cr's `result_field`
+          # tests and JinjaRenderer#prepare_var's `omit` binding).
           begin
             render_via_jinja(expr)
           rescue ex : Krikri::FilterPluginError | Krikri::TestPluginError
@@ -654,29 +621,12 @@ module Krikri
         # opposed to a quoted string one - Ansible/Jinja2 accepts
         # both spellings as literals. Checked before anything else falls
         # through to a plain variable lookup on the literal identifier
-        # text itself (always undefined). Real bug found benchmarking
-        # ansible-community.ansible-vault's own `vault_tls_copy_keys:
-        # "{{ false if (vault_install_hashi_repo) else true }}"` - the
-        # ternary's own branch-resolution in #evaluate_ternary re-enters
-        # #evaluate on whichever bare literal branch was chosen, which
-        # previously always came back "undefined" (a non-empty string,
-        # so `| bool` downstream treated it as truthy regardless of the
-        # actual condition).
+        # text itself (always undefined).
         #
-        # engine-first delegation, "bare literals" construct (first
-        # #evaluate_expr sub-piece): tries the engine first, same
-        # render_via_jinja/rescue pattern as constructs 1-3. Found a
-        # latent inconsistency doing this: the old unconditional
-        # `expr.downcase` returned lowercase "true"/"false" here, at odds
-        # with every other boolean-producing path in this codebase
-        # (ConditionalEvaluator, ComparisonEvaluator's own construct-3
-        # convergence, VariableLookup) which all produce capitalized
-        # "True"/"False" (real Python/Jinja2 `str(bool)` convention) -
-        # this branch was simply never reached with the engine unavailable
-        # for a bare literal, since the engine renders `{{ true }}`/
-        # `{{ false }}` as "True"/"False" like Ansible does, so the
-        # divergence never showed up in practice. Kept as the fallback
-        # (unchanged) for the case the engine itself is ever unavailable.
+        # Engine-first: the engine renders `{{ true }}`/`{{ false }}` as
+        # "True"/"False" (Python/Jinja2 `str(bool)`), matching every other
+        # boolean-producing path here; the fallback keeps the lowercase
+        # form for when the engine is unavailable.
         if expr == "true" || expr == "false" || expr == "True" || expr == "False"
           return begin
             render_via_jinja(expr)
@@ -692,14 +642,10 @@ module Krikri
         # as an *operand* inside a `+`/`-`/`*`/`/` expression, via
         # #resolve_plus_operand's own identical check), so it fell all
         # the way through to a plain variable-name lookup on the literal
-        # digit text itself, always undefined. Found chasing geerlingguy.
-        # swap's own check-size.yml after fixing `*`/`/` arithmetic and
-        # the `int` filter's own float handling - a literal float/int
-        # piped straight into a filter with no variable or arithmetic
-        # involved at all (`{{ 256.0 | int }}`) hit this same gap.
+        # digit text itself, always undefined - e.g. a literal float/int
+        # piped straight into a filter (`{{ 256.0 | int }}`).
         if literal = numeric_literal(expr)
-          # engine-first delegation, "bare literals" construct: try-engine-first, same
-          # pattern as above. the engine's own number-literal grammar is
+          # Engine-first, same pattern as above. The engine's number-literal grammar is
           # stricter than Crystal's `to_i64?`/`to_f64?` (rejects
           # scientific notation like `1e10`, underscore separators like
           # `1_000`, hex like `0x1F` - all of which Crystal's own parse
@@ -731,13 +677,10 @@ module Krikri
         # ends with `'`, so the plain check wrongly swallowed the whole
         # `+` chain as one "literal", stripping just the outer quotes
         # and leaving the middle ` + var + ` as literal garbage text.
-        # Real regression introduced fixing the bug above, caught
-        # immediately after via cloudalchemy.prometheus's own
-        # `lookup('url', 'https://...v' + prometheus_version + '/...',
-        # wantlist=True)` - the URL argument is built exactly this way.
+        # (A URL argument built as `'https://...v' + version + '/...'`
+        # is exactly this shape.)
         if literal = sole_quoted_literal?(expr)
-          # engine-first delegation, "bare literals" construct: try-engine-first, same
-          # pattern as above. `sole_quoted_literal?` itself never
+          # Engine-first, same pattern as above. `sole_quoted_literal?` itself never
           # unescapes anything (a literal `\'` inside the string comes
           # back with the backslash still attached) - the engine's real
           # string-literal parsing does unescape, so a successful engine
@@ -782,8 +725,8 @@ module Krikri
 
       # `lookup('first_found', ffparams)` - Ansible's lookup()
       # function call syntax (distinct from a `|` filter chain), used
-      # pervasively across linux-system-roles to pick an OS-version-
-      # specific vars file: `include_vars: "{{ lookup('first_found',
+      # to pick an OS-version-specific vars file:
+      # `include_vars: "{{ lookup('first_found',
       # ffparams) }}"` where ffparams is `{files: [...], paths: [...]}`.
       # Checked first (function-call syntax, not an operator) since
       # nothing else in this dispatch chain understands `name(args)` at
@@ -796,7 +739,7 @@ module Krikri
         # A `default=undef()` env lookup on a missing variable is
         # genuinely undefined in ansible-core, with the plugin's own hint
         # as the failure message ("The environment variable 'X' is not
-        # set.", live-verified vs 2.19.11): a strict consumer must fail
+        # set."): a strict consumer must fail
         # the task and an `is defined` guard must answer False (the
         # guard's unresolvable-template probe renders this same span
         # strictly and turns the raise into the False verdict), never
@@ -842,7 +785,7 @@ module Krikri
       # false once a method call like `.splitlines()` follows it, so
       # this bare-mustache shape fell through to a plain variable-name
       # lookup on the whole literal text and always resolved
-      # "undefined" - round 199, bodsch.tomcat).
+      # "undefined").
       private def evaluate_bare_lookup_chained_call(expr : String) : String?
         return nil if !expr.starts_with?("lookup(") || top_level_pipe?(expr)
         return nil unless close_idx = matching_close_paren_index(expr, 6)
@@ -878,14 +821,7 @@ module Krikri
       # file to include, one candidate per iteration). Previously
       # entirely unrecognized - `bare_call?` only ever matched
       # "lookup(", so this fell through to a plain variable-name
-      # lookup on the literal text "query('first_found', _params)",
-      # always "undefined" - #resolve_loop_template's `loop:` then ran
-      # once with a bogus `_loop_var`, so `include_vars: "{{ _loop_var
-      # }}"` failed with "file not found: undefined" instead of the
-      # real per-OS vars file. Found live benchmarking buluma.confluence
-      # (round 165): ansible-playbook resolved the loop to the
-      # real candidate (`ubuntu-22.04.yml`) and continued; crystal
-      # failed at the very first real task.
+      # lookup on the literal text, always "undefined".
       private def evaluate_bare_query_call(expr : String) : String?
         # evaluate_query does not reset @lookup_list_form the way
         # evaluate_lookup does (lookup_dispatch.cr), and its
@@ -893,14 +829,9 @@ module Krikri
         # does not retread; it clears @lookup_undef_default after the
         # call (below) so a later lookup in this evaluator never reads
         # this call's provenance.
-        # `q(...)` - Ansible's documented short alias for `query(...)`
-        # (same lookup-plugin dispatch, always the list form). Previously
-        # unrecognized - this fell through to a plain variable-name lookup
-        # on the literal text `q('first_found', include_files, ...)`,
-        # always "undefined" - found live benchmarking nephelaiio.devtools.
-        # No prefix collision with `query(` itself ("query(" does not start
-        # with "q(") nor with any other builtin (`quote(` etc. lack the
-        # paren right after the q).
+        # `q(...)` is Ansible's documented short alias for `query(...)`
+        # (same dispatch, always the list form); no prefix collision with
+        # `query(` or other builtins (`quote(` etc. lack the paren).
         result = if bare_call?(expr, "query(")
                    evaluate_query(expr[6..-2])
                  elsif bare_call?(expr, "q(")
@@ -922,13 +853,9 @@ module Krikri
       private def evaluate_bare_range_call(expr : String) : String?
         return nil unless bare_call?(expr, "range(")
 
-        # engine-first delegation, general filter-chain-dispatch
-        # construct (continued): unlike `dict()` just below,
-        # `range()`'s raw-value output matches
-        # the hand-rolled path exactly (probed across positive/
-        # negative step, variable arguments) - safe via the same
-        # #render_via_jinja_value pattern as the literal array/dict
-        # cases above.
+        # Engine-first via #render_via_jinja_value: `range()`'s raw-value
+        # Unlike `dict()` just below, `range()`'s raw-value output matches
+        # the hand-rolled path.
         begin
           render_via_jinja_formatted(expr)
         rescue ex : Krikri::FilterPluginError | Krikri::TestPluginError
@@ -941,30 +868,19 @@ module Krikri
       # `dict(iterable)` - Ansible's Templar exposes actual
       # Python's `dict` builtin (not Jinja2's own `**kwargs`-only
       # `dict` global), which also accepts a single positional
-      # argument: an iterable of [key, value] pairs. Real bug found
-      # live-verifying prometheus.prometheus.node_exporter: its own
-      # _common role builds a checksum-filename lookup with `dict(raw
-      # .splitlines() | map('regex_findall', ...) | map('flatten') |
-      # map('reverse'))` - a positional iterable, not keyword args -
-      # entirely unhandled here before (fell through to a plain
-      # variable lookup on the literal text "dict(...)", always
-      # undefined). Only the single-positional-arg form is
-      # implemented, the only one any real role seen so far uses;
-      # `dict(a=1, b=2)` keyword form is engine-only (the engine's
-      # `dict` global), reached only once escalated to the full engine
-      # renderer.
+      # argument: an iterable of [key, value] pairs (e.g. a checksum
+      # lookup built with `dict(raw.splitlines() | map(...) | ...)`).
+      # Only the single-positional-arg form is implemented here;
+      # `dict(a=1, b=2)` keyword form is the engine's `dict` global,
+      # reached via the full engine renderer.
       private def evaluate_bare_dict_call(expr : String) : String?
         return nil unless bare_call?(expr, "dict(")
 
-        # Dual-evaluator convergence: converged 2026-08-14 (0.9.340). The blocker
-        # documented below (the engine's own `dict()` reading only kwargs
-        # and silently producing an EMPTY dict for a positional arg)
-        # is fixed engine-side: the single positional-iterable
-        # form (mapping, or list/tuple of 2-element pairs) now builds a
-        # real dict and raises a clean `Arguments::Error` for anything
-        # else - the same `render_via_jinja_value`/rescue pattern as
-        # `range()` above, `evaluate_dict_call` unchanged as the
-        # fallback.
+        # Engine-first: the engine's `dict()` builds the single
+        # positional-iterable form (mapping, or list/tuple of 2-element
+        # pairs) and raises cleanly otherwise - same
+        # `render_via_jinja_value`/rescue pattern as `range()` above,
+        # `evaluate_dict_call` unchanged as the fallback.
         begin
           render_via_jinja_formatted(expr)
         rescue ex : Krikri::FilterPluginError | Krikri::TestPluginError
@@ -978,12 +894,11 @@ module Krikri
       # level `{{ other_var }}` indirection (no filters, no dotted/
       # bracket access) - the exact shape KNOWN_MISSING.md's "native
       # typing" gap documents as the one that actually diverges in
-      # practice (found live in robertdebock.java/buluma.java's own
-      # `java_version == 8` gate). This engine's `{{ }}` substitution
+      # practice in real roles. This engine's `{{ }}` substitution
       # deliberately preserves the SOURCE type as a string through such
       # an indirection rather than re-inferring a scalar type from
       # rendered text (see jinja_renderer.cr's own `rerender_string_
-      # value` comment on why - protecting `buluma.bind`'s `(
+      # value` comment on why - protecting a bind role's `(
       # bind_python_version == '3')` idiom, which needs the opposite
       # behavior) - correct for Ansible's OWN pre-2.19 templating
       # model, but ansible-core 2.19 made native types the default, so
@@ -1041,21 +956,11 @@ module Krikri
       private def evaluate_expr_operator(expr : String) : String?
         # Check for comparison operators FIRST (before filters)
         if has_comparison?(expr)
-          # engine-first delegation, comparison construct: same try-engine-first,
-          # fall-back-to-the-exact-previous-code pattern as the
-          # boolean_logic?/ternary swaps above. `@comparison.evaluate`
-          # returns Crystal's own lowercase "true"/"false" (`Bool#to_s`)
-          # rather than real Python/Jinja2's capitalized "True"/"False" -
-          # already the SAME inconsistency the ternary swap's spec fix
-          # above found and corrected elsewhere, so this is intentional,
-          # not a regression. Confirmed safe before swapping: the one
-          # in-class consumer of a rendered comparison result
-          # (#truthy_string?, a few lines below) checks only the
-          # capitalized "False" (rendered booleans are capitalized);
-          # no other call site
-          # in this codebase pattern-matches a bare lowercase "true"/
-          # "false" against something this specific method could have
-          # produced.
+          # Engine-first, falling back to @comparison. `@comparison.evaluate`
+          # returns lowercase "true"/"false" (`Bool#to_s`); the engine
+          # renders Python/Jinja2's capitalized "True"/"False", and the
+          # fallback is capitalized via #capitalize_bool_text. The
+          # in-class consumer #truthy_string? checks only "False".
           #
           # EXCEPT when type_sensitive_comparison? - there, the engine is
           # skipped entirely in favor of @comparison (ComparisonEvaluator),
@@ -1077,9 +982,8 @@ module Krikri
             # missing on a registered result, a name nothing defines): real
             # Jinja2 raises at that READ - "object of type 'dict' has no
             # attribute 'stdout'", "'missing_var' is undefined" - and
-            # ansible fails the task with that wording (live-verified vs
-            # 2.21.6 on pgkehle.nodejs' `{{ results_cap.stdout.find('differs')
-            # >= 1 }}`, issue #1732). The hand-rolled fallback below never
+            # ansible fails the task with that wording (#1732). The
+            # hand-rolled fallback below never
             # reaches the read: it resolves the operand to JSON null, so the
             # task died with Python's NoneType ordering TypeError instead.
             # Only the strict probe can recover the wording real produces; it
@@ -1104,35 +1008,23 @@ module Krikri
         end
 
         # Check for top-level `-` subtraction - specifically datetime
-        # subtraction (dev-sec os_hardening's own `to_datetime(...) -
-        # to_datetime(...)`, producing a timedelta `.days` can then read)
+        # subtraction (`to_datetime(...) - to_datetime(...)`, whose
+        # timedelta `.days` can then be read)
         # and plain numeric subtraction. Which literal `-`s actually
         # count as the operator is #binary_minus_at?'s question: real
         # ansible (issue #338) showed Jinja's lexer never required
         # spacing for it - `{{ python3-pkgs }}` arrives as the
         # subtraction `python3 - pkgs` and its strict templar fails the
-        # task with "'python3' is undefined", so this evaluator keeping
-        # the old spaces-only rule let the unknown-variable sentinel
-        # through as, in that role's case, an apt package name. Like
-        # `+`, must come before the filter check: `|` binds tighter than
+        # task with "'python3' is undefined". Like `+`, must come
+        # before the filter check: `|` binds tighter than
         # `-`, so each side may still carry its own filter chain
         # evaluated independently.
         #
-        # engine-first delegation, arithmetic `-` construct: same
-        # try-engine-first, fall-back-to-the-exact-previous-code pattern
-        # as the other converged constructs (mult/div, `~`, filter
-        # chains). Probed across numeric int/float/bool mixes, every
-        # non-numeric operand class (strings, lists, null, undefined),
-        # and bare datetime subtraction - every non-numeric class raises
-        # in the engine and falls back identically, and undefined operands
-        # match. The one divergence (bare `(a | to_datetime) - (b |
-        # to_datetime)` with no `.days` suffix) produces a real
-        # structured timedelta where the hand-rolled path silently
-        # produced "" - see issue #3318's sub-issues. Uses the raw-value
-        # path, not #render_via_jinja: a datetime result converts back
-        # as a structured Hash, and #render_via_jinja's the engine-side
-        # stringification would Python-repr it instead of going through
-        # this codebase's own `format_value`.
+        # Engine-first via the raw-value path, not #render_via_jinja:
+        # a datetime result converts back as a structured Hash, and
+        # #render_via_jinja's stringification would Python-repr it
+        # instead of going through `format_value`. Non-numeric operands
+        # raise in the engine and fall back to #evaluate_minus.
         if minus = split_top_level_minus(expr)
           left_expr, right_expr = minus
           return begin
@@ -1146,8 +1038,7 @@ module Krikri
 
         # Check for top-level `+` concatenation (list/string/number), e.g.
         # `mountpoints_list + ['/dev', '/dev/shm', '/run', '/tmp']`, or
-        # `acc | default([]) + [item]` (dev-sec os_hardening's own
-        # account-list accumulator pattern) - a common Jinja2 idiom for a
+        # `acc | default([]) + [item]` - a common Jinja2 idiom for a
         # self-referential set_fact appending literal entries onto a
         # list. Must come before both the filter check below (Jinja
         # binds `|` tightly to its immediate left operand only - `acc |
@@ -1172,21 +1063,12 @@ module Krikri
           # entirely - same second-execution guard
           # Krikri.bracket_index_failure_message applies.
           validate_plus_operands_strictly(expr, segments)
-          # engine-first delegation, arithmetic `+` construct: same
-          # try-engine-first, fall-back-to-the-exact-previous-code
-          # pattern as the `-` swap above. Probed across string
-          # concatenation (the dominant real-role shape), numeric
-          # int/float/bool mixes, list concatenation, dict/array-literal
-          # operands, recursive re-templating of operand values, and
-          # every non-numeric operand class - all matched except the
-          # divergences documented in CRINJA_PHASE2_REPORT.md (notably
-          # int + float, which Jinja adds numerically and the
-          # hand-rolled path below string-concatenates). Uses the
-          # raw-value path (like the filter-chain construct, NOT the
-          # scalar-only #render_via_jinja): a `+` chain can produce a
-          # container (`list1 + list2`), whose result must format
-          # through `format_value`'s JSON-compact form, not the engine's
-          # Python-repr Finalizer.
+          # Engine-first via the raw-value path, not the scalar-only
+          # #render_via_jinja: a `+` chain can produce a container
+          # (`list1 + list2`), whose result must format through
+          # `format_value`'s JSON-compact form, not the engine's
+          # Python-repr Finalizer. (int + float: Jinja adds numerically;
+          # the hand-rolled fallback below string-concatenates.)
           return begin
             render_via_jinja_formatted(expr)
           rescue ex : Krikri::FilterPluginError | Krikri::TestPluginError
@@ -1200,12 +1082,8 @@ module Krikri
         # before (neither this dispatch nor #resolve_plus_operand's own
         # `+`/`-`-operand resolution recognized them at all), so even a
         # bare `{{ 10 / 2 }}` rendered the literal string "undefined".
-        # Found via geerlingguy.swap's own check-size.yml: `(swap_file_
-        # check.stat.size / 1024 / 1024) | int` (converting a stat'd
-        # byte count to MB) - the whole division chain resolved
-        # undefined, so the file-size comparison this feeds always
-        # differed, deleting and recreating the swap file on every
-        # single run instead of converging. Checked after both `-` and
+        # (e.g. `(file_size / 1024 / 1024) | int` converting bytes to MB.)
+        # Checked after both `-` and
         # `+` (so `2 + 3 * 4` still splits on `+` first, each side
         # separately reaching this check via #resolve_plus_operand,
         # matching Jinja2's normal precedence - `*`/`/` bind
@@ -1218,31 +1096,13 @@ module Krikri
 
         # Jinja2's `~` string-concatenation operator (distinct from `+`,
         # which errors on mismatched operand types - `~` always
-        # stringifies both sides first) - real bug found benchmarking
-        # ansible-community.ansible-vault's own `installed_vault_version.
-        # stdout != vault_version~('+ent' if vault_enterprise)`.
-        # Entirely unimplemented before (no `~` handling anywhere in the
-        # engine) - fell through everywhere else to a plain variable
-        # lookup on the whole literal text, always "undefined", so the
-        # role's own version-comparison logic always concluded a
-        # (re-)install was needed regardless of what was actually
-        # installed.
+        # stringifies both sides first). Without `~` handling a tilde
+        # expression fell through to a plain variable lookup on the
+        # whole literal text, always "undefined".
         if segments = split_top_level_tilde(expr)
-          # engine-first delegation, general filter-chain-dispatch
-          # construct (tilde-concat): try-engine-first, same pattern
-          # as the other constructs. the engine natively
-          # supports `~` ; probing it
-          # against this hand-rolled path first (empirically, across
-          # strings/numbers/undefined/multi-segment chains, all
-          # matching) surfaced a REAL bug in the fork itself before this
-          # swap could be trusted: `~`'s (and `+`'s identical fallback
-          # branch's) string-fallback used `Value#to_s`, bypassing
-          # `Finalizer` - a Bool operand rendered lowercase "true"/
-          # "false" instead of Python-parity "True"/"False", and an
-          # Array/Hash operand leaked its raw value
-          # wrapper inspect text instead of a real stringified list/dict.
-          # Fixed engine-side before converging this construct, not worked
-          # around here.
+          # Engine-first: the engine natively supports `~` with
+          # Python-parity stringification (Bool as "True"/"False",
+          # containers as Python-repr list/dict text).
           return begin
             render_via_jinja(expr)
           rescue ex : Krikri::FilterPluginError | Krikri::TestPluginError
@@ -1258,9 +1118,10 @@ module Krikri
       private def evaluate_expr_access(expr : String) : String
         # A leading parenthesized sub-expression, optionally followed by
         # dotted/indexed access on its result (`( a | to_datetime(...) -
-        # b | to_datetime(...) ).days` - dev-sec os_hardening's own
-        # password-ageing day-count assert). Recurses into the inner
-        # expression (which may itself contain `-`/`+`/filters/anything
+        # b | to_datetime(...) ).days` - e.g.
+        # password-ageing day-count assert in one observed role).
+        # Recurses into the inner expression (which may itself contain
+        # `-`/`+`/filters/anything
         # else `evaluate` understands) and, once resolved, walks any
         # trailing `.attr`/`[index]` suffix against the *result* rather
         # than against @vars - VariableLookup#walk exists for exactly
@@ -1273,30 +1134,22 @@ module Krikri
         # to unwrap a leading-paren operand. Left first, this check's own
         # evaluate_leading_paren blindly treated *any* non-empty text
         # after the closing paren as a `.attr`/`[idx]`/`|filter` walk
-        # suffix - `(ternary_returning_int) + '-'` (linux-system-roles/
-        # logging's rsyslog subrole, building a config filename) had its
-        # trailing ` + '-'` handed to VariableLookup#walk, which
-        # recognizes neither `.` nor `[` as its first char and returns
-        # nil - collapsing the whole expression to "undefined" instead of
-        # concatenating. A bare `(x)` or `(x).attr` with no top-level
+        # suffix - `(ternary_returning_int) + '-'` had its trailing
+        # ` + '-'` handed to VariableLookup#walk, which recognizes
+        # neither `.` nor `[` and returns nil, collapsing the whole
+        # expression to "undefined" instead of concatenating. A bare
+        # `(x)` or `(x).attr` with no top-level
         # operator at all still reaches this unchanged, since split_top_
         # level_plus/minus return nil for those and fall through here.
         if paren = split_leading_paren(expr)
-          # engine-first delegation, final construct: leading-paren
-          # wrapper (`(expr).attr[idx] | filter`) - try the engine first on
-          # the FULL original expr text via the raw-value path, same
-          # pattern as the rest of `#evaluate_expr`. Probed matching
-          # exactly across arithmetic/filter/dotted/indexed suffix
-          # combinations. Falls back to the existing
-          # `#evaluate_leading_paren` (which itself already recurses
-          # through `#evaluate`, so still benefits from every other
-          # converged construct even on the fallback path).
+          # Engine-first on the FULL original expr text via the
+          # raw-value path. Falls back to `#evaluate_leading_paren`
+          # (which recurses through `#evaluate`).
           return evaluate_leading_paren_via_jinja(expr, paren)
         end
 
         # Check for filters (|) - depth-aware: a `|` nested inside a
         # `[...]` index (`rsyslog_weight_map[inner_item.type | d('rules')]`
-        # - linux-system-roles/logging's rsyslog subrole again, this time
         # a filter chain used as a dict index rather than a ternary
         # branch) belongs to the index expression, not a top-level filter
         # chain on the whole thing. A naive substring check routed the
@@ -1319,8 +1172,7 @@ module Krikri
         # `resolve_plus_operand` already special-cases this for a `+`
         # operand via parse_literal_array, but the general dispatch here
         # had no equivalent, so the same literal used anywhere else (a
-        # ternary branch: linux-system-roles/logging's rsyslog subrole
-        # `__rsyslog_tls_packages if (...) else []`) fell through to the
+        # ternary branch (`__rsyslog_tls_packages if (...) else []`) fell through to the
         # generic `[` dict/list-access check below, which treats the
         # bracketed text as *indexing syntax* on the (empty, since there's
         # no variable name before the bracket) prefix - always failing and
@@ -1425,21 +1277,15 @@ module Krikri
       # #evaluate_expr_access purely to keep that method's own branch
       # count under ameba's cyclomatic-complexity threshold.
       private def evaluate_expr_dotted(expr : String) : String
-        # engine-first delegation, general filter-chain-dispatch
-        # construct (dotted variable/attribute access) - try the engine first via the
-        # raw-value path, same pattern and rationale as the literal
-        # array/dict and range() cases above. Probed extensively
-        # (nested dict/array traversal, `.get(key, default)`, Python
-        # string methods, `hostvars[...]`, a missing key/attribute) -
-        # all matched `@lookup.nested`'s own output exactly.
+        # Engine-first via the raw-value path, same pattern as the
+        # literal array/dict and range() cases above.
         value = render_via_jinja_value(expr)
         # A `nil` result here isn't necessarily a genuinely undefined
         # value - the engine's own vars are prepared once and never
         # re-templated, so a dotted base whose STORED value is
         # itself unrendered `{{ }}` text (a role default like
-        # `spamassassin_service: "{{ _spamassassin_service[...] |
-        # default(...) }}"`, robertdebock.spamassassin's own vars/
-        # main.yml) fails attribute access on the raw string outright
+        # `svc: "{{ _svc[...] | default(...) }}"`) fails attribute
+        # access on the raw string outright
         # (the engine's Undefined, not an exception) instead of first
         # re-resolving it - `@lookup.nested` already has the
         # `rerender_if_templated` handling for exactly this, but
@@ -1466,8 +1312,7 @@ module Krikri
       # evaluate_expr). A literal Jinja array (`[]`, `['x']`, `[item]`)
       # standing alone must be checked first: `resolve_plus_operand`
       # already special-cases this for a `+` operand via
-      # parse_literal_array, but a ternary branch (linux-system-roles/
-      # logging's rsyslog subrole: `__rsyslog_tls_packages if (...) else
+      # parse_literal_array, but a ternary branch (`__rsyslog_tls_packages if (...) else
       # []`) reaches this general dispatch instead - without this check it
       # fell through to the indexed-access branch, which treats the
       # bracketed text as *indexing syntax* on the (empty, since there's
@@ -1478,9 +1323,7 @@ module Krikri
       # can't misfire on real indexing/slicing.
       private def evaluate_bracket_expr(expr : String) : String
         if literal_array_expr?(expr)
-          # engine-first delegation, general filter-chain-dispatch
-          # construct (literal array/dict expressions) - try
-          # the engine first via the raw-value path (#render_via_jinja_
+          # Engine-first via the raw-value path (#render_via_jinja_
           # value), which preserves this codebase's own JSON-compact
           # `format_value` output instead of the engine's Python-repr
           # `Finalizer` style - see that method's own comment for why
@@ -1499,23 +1342,14 @@ module Krikri
             @lookup.format_value(parse_literal_array(expr))
           end
         end
-        # Real bug found probing whether this branch was safe to converge
-        # to engine-first as part of the general filter-chain-dispatch
-        # construct: `expr.includes?("[:") || expr.includes?
-        # (":]")` only catches a slice with an EMPTY start or end
-        # (`items[:3]`, `items[2:]`) - a slice with BOTH bounds present
-        # (`items[1:3]`) has neither literal substring (there's a digit
-        # between the `[`/`:` and between the `:`/`]`), so it fell
-        # through to `@lookup.indexed` below, which has no slice
-        # handling at all, always resolving to "undefined". Broadened to
-        # the same top-level-bracket-contains-a-colon check
-        # `ArraySlicer#slice` itself already implicitly requires via its
-        # own `/^([^\[]+)\[([^:]*):([^\]]*)\]/` regex.
+        # A slice with BOTH bounds (`items[1:3]`) has neither `[:` nor
+        # `:]` as a substring, so a substring check would miss it and
+        # `@lookup.indexed` (which has no slice handling) would resolve
+        # it to "undefined". A top-level bracket containing a colon is
+        # the slice check (see `ArraySlicer#slice`'s regex).
         if expr.matches?(/\[[^\[\]]*:[^\[\]]*\]/)
-          # engine-first delegation, general filter-chain-dispatch
-          # construct (Python slice syntax) - the fork already has real support for it
-          # verified matching `ArraySlicer#slice`'s own output across both-bounds/
-          # single-bound/negative-index slices via the raw-value path.
+          # Engine-first (Python slice syntax) via the raw-value path;
+          # falls back to `ArraySlicer#slice`.
           return begin
             render_via_jinja_formatted(expr)
           rescue ex : Krikri::FilterPluginError | Krikri::TestPluginError
@@ -1525,11 +1359,9 @@ module Krikri
           end
         end
 
-        # engine-first delegation, general filter-chain-dispatch
-        # construct (general indexed access: `var[key]`, `var[0]`, `var[-1]`) - same
-        # pattern as the dotted-access/simple-lookup cases above.
-        #
-        # The engine (krikri-jinja v0.4.20) now hard-fails an out-of-range
+        # Engine-first for general indexed access (`var[key]`, `var[0]`),
+        # same pattern as dotted access above. The engine hard-fails an
+        # out-of-range
         # list/tuple subscript with Jinja2's "list object has no
         # element N" strict undefined - that raise must propagate (Ansible fails the task), not fall into the lenient plain-lookup
         # fallback below, which would render the "undefined" sentinel.
@@ -1563,7 +1395,7 @@ module Krikri
           return @lookup.indexed(expr)
         end
 
-        # Round 812045 (pluggero.bibata_cursor): same strict bracket-index
+        # Strict bracket-index
         # check as the leading-paren path above - a plain `none_var[0]`
         # (JSON-null base) or `short_list[5]` (past the end) must fail the
         # task the way Ansible does, not render "undefined". A
@@ -1603,7 +1435,7 @@ module Krikri
         # contain `[...]` indexing) previously always routed to indexed-
         # access handling regardless of nesting - same class of bug as
         # VariableLookup#resolve's own identical fix, see there for the
-        # full rationale (prometheus.prometheus.node_exporter's own
+        # full rationale (e.g. a node_exporter role's own
         # `_node_exporter_go_ansible_arch`). Only a top-level `[` that
         # comes BEFORE any top-level `(` means "this whole expression is
         # itself indexed" - a `(` appearing first means a method/filter
@@ -1665,11 +1497,9 @@ module Krikri
       # - Jinja2's else-less inline-if (`TRUTHY if COND`), which
       # renders as an empty string when COND is false (Jinja evaluates the
       # missing else branch to Undefined, whose default __str__ is "").
-      # Real bug found benchmarking ansible-community.ansible-vault's own
-      # `vault_version_release_site_suffix: "{{ '+ent' if vault_enterprise
-      # }}{{ '.hsm' if vault_enterprise_hsm }}"` - previously fell through
-      # to #evaluate_expr on the literal text `'+ent' if vault_enterprise`,
-      # always resolving to the string "undefined" instead of "".
+      # Without this, `'+ent' if vault_enterprise` fell through to
+      # #evaluate_expr on the literal text, always resolving to
+      # "undefined" instead of "".
       private def split_ternary_no_else(expr : String) : {String, String}?
         return @@split_ternary_no_else_cache[expr] if @@split_ternary_no_else_cache.has_key?(expr)
 
@@ -1732,7 +1562,7 @@ module Krikri
       # level* - depth/quote-aware, like top_level_keyword_index and the
       # +/- splitters below, rather than a plain substring search. A naive
       # substring check fires on an operator nested inside a paren'd sub-
-      # expression too (linux-system-roles/logging's own rsyslog subrole:
+      # expression too:
       # `a + (b if (cond_len > 0) else []) + (c | flatten)`, where the `>`
       # belongs to the ternary's own condition, not a top-level comparison
       # of the whole plus-expression) - routing the *entire* expression
@@ -1920,18 +1750,10 @@ module Krikri
       # `%` keeps int for an int pair (float if either side is float) and
       # floors like Python's own modulo rather than Crystal's remainder.
       private def evaluate_mult_div(expr : String, parts : Array(String), ops : Array(String)) : String
-        # engine-first delegation, general filter-chain-dispatch
-        # construct (mult/div): try-engine-first, same pattern as the
-        # other constructs. Probed extensively
-        # against the hand-rolled path below (int/float mixes, chained
-        # `*`, both directions of negative floor division, division by
-        # zero) - matched in every case the engine itself didn't cleanly
-        # raise (mismatched-type operands, `//` by zero), which the
-        # fallback below already handles identically. One real crash bug
-        # found along the way (not a convergence regression, pre-existing
-        # and unrelated to whether this construct is converged or not):
-        # `10 // 0` overflowed converting `Float64::INFINITY.floor` to
-        # `Int64` - fixed directly in `#combine_mult_div` below.
+        # Engine-first, same pattern as elsewhere. Mismatched-type
+        # operands and `//` by zero raise in the engine and fall back
+        # to the hand-rolled path below (which handles `10 // 0`
+        # without overflowing `Float64::INFINITY` to Int64).
 
         render_via_jinja(expr)
       rescue e : Krikri::FilterPluginError | Krikri::TestPluginError | Krikri::PlusMinusOperandError
@@ -1947,10 +1769,8 @@ module Krikri
         # `'%02d' % (opencast_version_major | int)` turned the undefined
         # into `int(None)` -> 0 and failed as Python's operand TypeError
         # ("unsupported operand type(s) for %: 'str' and 'int'") where
-        # ansible reports the undefined name itself
-        # (elan.opencast_opensearch, issue #2512). Same division shape,
-        # live-verified vs 2.21.6: `{{ missing_var / 2 }}` reports
-        # "'missing_var' is undefined".
+        # ansible reports the undefined name itself (issue #2512):
+        # `{{ missing_var / 2 }}` reports "'missing_var' is undefined".
         #
         # The strict probe (the comparison path's own gate) decides and
         # supplies the wording: it declines for evaluator gaps and for the
@@ -2083,8 +1903,7 @@ module Krikri
       # Python-equivalent numeric value of *value* for the +/- arithmetic
       # combines: a Bool coerces to its int subclass value (True == 1,
       # False == 0), an Int64/Float64 passes through, anything else is
-      # nil (not arithmetic at all). Found via galaxyproject.galaxy's own
-      # first task, `(galaxy_manage_clone + galaxy_manage_download +
+      # nil (not arithmetic at all).       # first task, `(galaxy_manage_clone + galaxy_manage_download +
       # galaxy_manage_existing) <= 1` with three boolean defaults -
       # Python sums those to 1 and the assert passes; here the Bools
       # fell through to the string-concat fallback ("TrueFalseFalse")
@@ -2143,7 +1962,7 @@ module Krikri
       # with another tuple (`(1, 2) + (3, 4)` is the single tuple
       # `(1, 2, 3, 4)`), and a tuple meeting anything else raises the
       # concatenation TypeError Python words after the LEFT operand.
-      # Ansible behaves the same way (live-verified vs 2.21.6: `((1, 2)) +
+      # Ansible behaves the same way) +
       # ['z']` fails the task), which is why a stray pair of parentheses
       # changes what `+` means. The tuple-ness has to come from the
       # operand's SOURCE shape: this evaluator's JSON store can only carry
@@ -2205,8 +2024,7 @@ module Krikri
       # Jinja/Python evaluates `+`/`-` operands left to right, but a
       # bare-undefined operand only errors when the operator itself is
       # applied - so a LATER operand whose own evaluation already fails
-      # raises first. Found via geerlingguy.moodle's
-      # `moodle_instance: "{{ moodle_web_domain + ('' if moodle_web_path
+      # raises first.       # `moodle_instance: "{{ moodle_web_domain + ('' if moodle_web_path
       # == '' else '-' + moodle_web_path) }}"` with both vars undefined:
       # Ansible fails with "'moodle_web_path' is undefined" while the
       # old first-raise-wins map named `moodle_web_domain` (issue #512).
@@ -2275,7 +2093,7 @@ module Krikri
         value = resolve_plus_operand_recursive(expr)
         return value if value
 
-        # Strict +/- mode (only the `+`/`-` constructs pass strict: true;
+        # Strict +/- mode (only `+`/`-` pass strict: true;
         # `~` and mult/div's operand fallback keep the lenient default):
         # the `omit` keyword and a `none` literal resolve to their real
         # values here so the combine-time strict check can see them as the
@@ -2290,27 +2108,20 @@ module Krikri
 
         resolved = @lookup.resolve(expr)
 
-        # Ansible's recursive re-templating - the fifth (and, so
-        # far, last) independent plain-lookup fallback in this engine
-        # found needing this exact fix, alongside ConditionalEvaluator's
-        # bare when:, ExpressionEvaluator's filter-chain head,
-        # FilterEngine's default() argument, and ComparisonEvaluator's
-        # bare comparison operand. Found via cloudalchemy.prometheus's
-        # own `go_arch: "{{ go_arch_map[ansible_architecture] | default(
-        # ansible_architecture) }}"` (role vars/main.yml, not defaults/)
-        # used as a bare `+`-operand inside `('linux-' + go_arch +
-        # '.tar.gz') in item` - `{{ go_arch }}` alone rendered correctly
-        # elsewhere (a different, already-fixed code path), but this
-        # plain-lookup fallback for a bare `+`/`~` operand returned the
-        # raw, unrendered template text, so the "in" check against every
-        # real checksum-file line always came back false.
+        # Ansible's recursive re-templating: a bare `+`/`~` operand whose
+        # stored value is itself unrendered `{{ }}` text must be
+        # re-rendered here, as the other plain-lookup fallbacks
+        # (ConditionalEvaluator, filter-chain head, FilterEngine's
+        # `default()` argument, ComparisonEvaluator) already do - e.g.
+        # `go_arch` defined via `{{ map[arch] | default(arch) }}` used
+        # inside `('linux-' + go_arch + '.tar.gz')`.
         if value = retemplated_lookup_value(resolved, expr)
           return value
         end
 
         # Strict +/- mode, genuinely-missing operand: Ansible hard-
         # fails the task on `missing_var + 'x'` ("'missing_var' is
-        # undefined", live-verified against 2.19.11) - the old lenient
+        # undefined") - the old lenient
         # null-collapse here made krikri silently produce the right-hand
         # side instead. Deliberately gated on the same conservative
         # bare-reference shape the strict: substitution path uses
@@ -2319,8 +2130,8 @@ module Krikri
         # call, a engine-only filter chain) - failing THOSE would turn an
         # evaluator gap into a spurious task failure.
         # An out-of-range (or None-base) integer bracket index is a real
-        # task failure in Ansible for EVERY construct, lenient or
-        # strict - the engine (krikri-jinja v0.4.20) raises the same way,
+        # task failure in Ansible for every shape, lenient or
+        # strict - the engine raises the same way,
         # and bracket_index_failure_message diagnoses the shape with
         # Ansible's own message. nil for every shape it can't pin down
         # (missing bare references stay on the strict/lenient gates
@@ -2364,8 +2175,7 @@ module Krikri
         return parse_literal_array(expr) if expr.starts_with?('[') && expr.ends_with?(']')
 
         # A dict-literal operand (`{'name': item['name'], 'home': item[
-        # 'home']}` inside `acc | default([]) + [{...}]` - diodonfrost.
-        # p10k's own user-info accumulator, round 601558) needs the same
+        # 'home']}` inside `acc | default([]) + [{...}]`) needs the same
         # treatment the array-literal case above already gets: without
         # it the raw `{...}` text fell through to a plain variable-name
         # lookup, which cannot resolve it, so every accumulated element
@@ -2418,16 +2228,13 @@ module Krikri
           # the engine FIRST, as a typed structured value: `|`
           # binds tighter than `+`, so a filter-chain operand's own result
           # type is what `combine_plus` must see - `v|string` on a float
-          # var is the STRING "4.0", not the float the old
-          # stringify-then-`JSON.parse` round trip below turned it into
-          # (mrlesmithjr.mongodb round 981080: `'https://x/server-' +
-          # v|string + '.asc'` hard-failed "can only concatenate str
-          # (not "float") to str" where Ansible concatenated). A
+          # var is the STRING "4.0", not the float a
+          # stringify-then-`JSON.parse` round trip would produce. A
           # stringly-typed re-parse cannot distinguish a str that merely
           # LOOKS numeric from a real number; only the structured engine
           # result can. nil (engine-undefined) deliberately falls through
           # to the old path so strict-undefined operand handling is
-          # untouched. Side-effecting lookups skip the the engine attempt:
+          # untouched. Side-effecting lookups skip the engine attempt:
           # a failure here would fall back to #evaluate below and run
           # the lookup a second time.
           unless side_effecting_call?(expr)
@@ -2496,30 +2303,19 @@ module Krikri
 
         # An Array/Hash resolved value can hold nested String elements
         # that are STILL unrendered `{{ }}` text one level down - the
-        # same class of gap `JinjaRenderer.rerender_nested_templates`
-        # exists for (already shared process-wide for the the engine
-        # context-conversion path), just never reached from THIS
-        # plain-lookup fallback before. Found live via jtyr.motd's own
-        # `motd_info: "{{ motd_info__default + motd_info__custom }}"`:
-        # `motd_info__default`'s own list items are dicts whose VALUES
-        # are each a further `{{ ansible_facts.fqdn }}`-style
-        # indirection - resolving the bare `+`-operand `motd_info__
-        # default` here returned the raw, un-re-rendered array, so the
-        # rendered MOTD showed literal `{{ ansible_facts.fqdn }}` text
-        # instead of the real hostname (confirmed live against a real
-        # host). Delegates to the exact same recursive helper the
-        # the engine path already uses, rather than a second, separately-
-        # maintained copy.
+        # Same class of gap `JinjaRenderer.rerender_nested_templates`
+        # exists for: a container whose leaf values are still
+        # unrendered `{{ }}` text (e.g. a list of dicts whose values
+        # reference `ansible_facts.fqdn`) must be re-rendered here, via
+        # the same recursive helper the engine path uses.
         raw = resolved.raw
         if raw.is_a?(Array) || raw.is_a?(Hash)
           # defer_unresolved: Jinja2/Ansible templates a container's
           # values lazily, on access - a filter chain over a list of dicts
           # (`mylist | selectattr('state', ...)`) that only ever reads ONE
           # field must not fail on a SIBLING field whose own template
-          # references an intentionally-undefined caller variable
-          # (stackhpc.libvirt-vm's default libvirt_vms list, round 952484:
-          # `name: "{{ libvirt_vm_name }}"` next to a `when:` that only
-          # filters on `state`). The eager whole-structure render below is
+          # references an intentionally-undefined caller variable.
+          # The eager whole-structure render below is
           # kept (it feeds every full-structure consumer: sort/join/combine/
           # to_json...), but a leaf that bottoms out at an undefined name is
           # left raw so the chain behaves like Jinja's lazy containers;
@@ -2531,7 +2327,7 @@ module Krikri
           # The container is registered as the value this fiber is templating
           # for the walk's duration: real templates the variable itself, so a
           # top-level fact read inside one of its leaves warns at THAT leaf's
-          # declaration (entercloudsuite.ansible_cfssl's
+          # declaration (e.g. a cfssl role's
           # `with_items: "{{ certificate_directive | dict2items }}"`, issue
           # #2430). Without the registration the read reached no preparing
           # value, so the block vanished.
@@ -2552,15 +2348,14 @@ module Krikri
         if raw.includes?("{%") || raw.includes?("{#")
           # Block tags need the full engine renderer, not this plain
           # `{{ }}`-only evaluator - see variable_lookup.cr's identical
-          # fix for the full rationale (found via prometheus.prometheus's
-          # own _common role's `_common_dependencies` default).
+          # fix for the full rationale .
           rendered = JinjaRenderer.new(render_vars, @decode).render(raw)
           return Rerender.rendered_value(raw, rendered) if Rerender.zero_output_blank?(raw, rendered)
           return parse_rendered(rendered)
         end
 
         return nil unless raw.includes?("{{")
-        # Strict-span parity (live-verified vs 2.19.11, p12 probe): a
+        # Strict-span parity: a
         # whole-single-span templated value read through this plain-lookup
         # fallback under an active strict span re-renders STRICTLY - a
         # `vars:` value of `{{ undefined_deep }}` consumed by
@@ -2598,11 +2393,7 @@ module Krikri
         # fed such raw text to evaluate() as if it were an expression, and
         # a value like `{{ playbook_dir }}/groups/{{ item }}/graylog` got
         # its literal `/` characters parsed as division operators
-        # (`unsupported operand type(s) for /: 'dict' and 'NoneType'`;
-        # round 5250000, opsta.graylog's accumulated
-        # `graylog_search_config_paths + [graylog_search_config_path]`
-        # set_fact, where the operand var's own value is exactly this
-        # multi-span shape).
+        # (`unsupported operand type(s) for /: 'dict' and 'NoneType'`).
         rendered = VarSubstitutor.new(vars: render_vars).substitute(raw)
         parse_rendered(rendered)
       end
@@ -2614,7 +2405,7 @@ module Krikri
       # value treated it as an EMPTY sequence: `v | join(',')` rendered ""
       # and `v | first` reported "No first item, sequence was empty."
       # where real 2.21.6 fails both with "'NoneType' object is not
-      # iterable" (issue #2892, live-verified). Only a render that came
+      # iterable" (issue #2892). Only a render that came
       # out EMPTY is re-checked - every other shape keeps the
       # render-then-retype behavior of the paths above byte-identical -
       # and the structured probe is skipped for a value whose own template
@@ -2765,12 +2556,9 @@ module Krikri
       # matches `prefix`'s own opening one (depth/quote-aware) and
       # confirms it's the expression's last character; if there's
       # trailing content after it (like " | default(...)"), this isn't
-      # a bare call at all. Real bug found benchmarking ansible-
-      # community.ansible-vault's own `lookup('env', 'VAULT_VERSION') |
-      # default('2.0.3', true)`: the naive check swallowed the entire
-      # string (filter chain included) into evaluate_lookup as one
-      # garbled, unbalanced argument, never reaching top_level_pipe?/
-      # evaluate_with_filter at all.
+      # a bare call at all. A naive starts/ends check would swallow a
+      # trailing filter chain (`lookup(...) | default(...)`) into
+      # evaluate_lookup as one garbled argument.
       # Returns the index of the closing paren that matches the opening
       # paren at *open_index*, depth/quote-aware - unlike #bare_call?,
       # doesn't require that close to be the expression's last
@@ -2921,7 +2709,7 @@ module Krikri
 
       # A literal Jinja list (`['/dev', '/dev/shm']`, or `[item]` - a
       # single-element array wrapping a *variable* reference, dev-sec
-      # os_hardening's own `acc | default([]) + [item]` accumulator
+      # an accumulator's `acc | default([]) + [item]`
       # pattern) - each element is resolved the same way any other `+`
       # operand is (literal, or a variable/dotted/indexed lookup),
       # rather than requiring the whole thing to already be valid JSON
@@ -2991,7 +2779,7 @@ module Krikri
         # literals (and call argument lists), yielding no extra element - the
         # final buffered part is empty exactly then, and keeping it made each
         # element parser see a bogus empty operand (`['a', 'b', ]` evaluated
-        # a variable named ''; round 5250000, cans.package-install).
+        # a variable named '';, cans.package-install).
         state.parts << final unless final.empty? && !state.parts.empty?
         state.parts
       end
@@ -3148,9 +2936,7 @@ module Krikri
       # is not part of any identifier - `python3-pkgs` tokenises as the
       # subtraction `python3 - pkgs` and ansible's strict templar fails
       # the task with "'python3' is undefined", while this evaluator's
-      # old spaces-only rule left the unknown-variable sentinel flowing
-      # onward as a real value (literally, as an apt package name). The
-      # unspaced extension is deliberately token-shape evidence only -
+      #       # unspaced extension is deliberately token-shape evidence only -
       # what sits immediately beside the dash - so the split stays a
       # pure string question: the strictness verdict itself stays inside
       # #evaluate_minus, which re-raises ansible's strict-undefined
@@ -3281,7 +3067,7 @@ module Krikri
         # `@lookup.walk` does no trimming of its own, so that trailing
         # blank made it look up the dict key "versions " and return nil,
         # collapsing the whole expression to "undefined". Same
-        # diodonfrost.vagrant shape as the the engine-side unknown-filter
+        # diodonfrost.vagrant shape as the engine-side unknown-filter
         # gate in `JinjaRenderer#evaluate_value!` - this is that
         # branch's hand-rolled fallback path, which a non-the engine filter
         # name (one only FilterEngine implements) still reaches.
@@ -3305,7 +3091,7 @@ module Krikri
       # A leading-paren suffix (`(expr).foo[0] | bar(...)`) can carry a
       # dotted/indexed access portion, a `|`-chained filter pipeline, or
       # both - `@lookup.walk` only understands the former, so a suffix
-      # that's a pure filter chain (dev-sec os_hardening's own
+      # that's a pure filter chain (e.g.
       # `((sysctl_config | combine(...)) | combine(...)) | combine(...)`,
       # where the leading-paren's own suffix is another `| combine(...)`)
       # previously went straight into `walk`, which had no `.attr`/`[idx]`
@@ -3456,28 +3242,12 @@ module Krikri
       # into `join`, not a JSON-encoded string `sort` had no choice but to
       # return before.
       private def evaluate_with_filter(expr : String) : String
-        # engine-first delegation, filter-chain construct: `|`-filter chains -
-        # try the engine first via the raw-value path, same pattern as the
-        # rest of #evaluate_expr's now-converged constructs. Safe because
-        # of (a) a filter-coverage audit that already established every
-        # `FilterEngine` filter/test has a
-        # the engine/`jinja_filters.cr` equivalent bar `to_datetime`, and
-        # (b) extensive empirical probing across real chain shapes used
-        # throughout this codebase's own history (`combine`, `selectattr`
-        # + `list` + `first`, nested `(...)` heads, `default()`,
-        # `to_json`, `regex_replace`/`regex_search`, `hash`/
-        # `password_hash`, register-result tests like `is changed`,
-        # recursive re-templating via a `{{`/`{%`-containing head value) -
-        # all matched exactly. `lookup(...)`-headed chains correctly fall
-        # back (the engine has no `lookup()` equivalent, so it raises
-        # cleanly rather than silently misrendering); a `to_datetime`
-        # head falls back the same way. Also found (not a regression -
-        # the engine is MORE correct here): the hand-rolled `FilterEngine`
-        # has no `round` filter at all (silently passes the value through
-        # unchanged rather than rounding) - a real, pre-existing gap this
-        # convergence fixes for free on the engine-success path, and
-        # leaves exactly as broken as before on the (should-be-rare)
-        # fallback path.
+        # Engine-first via the raw-value path. `lookup(...)`-headed
+        # chains fall back (the engine has no `lookup()` equivalent, so
+        # it raises cleanly); a `to_datetime` head falls back the same
+        # way. The hand-rolled `FilterEngine` has no `round` filter
+        # (passes the value through unchanged); the engine-success path
+        # rounds correctly, the fallback keeps the old behavior.
         value = render_via_jinja_value(expr)
         value ? @lookup.format_value(value) : undefined_render(expr)
       rescue ex : KrikriJinja::TemplateError
@@ -3490,7 +3260,7 @@ module Krikri
         # unsupported for variable storage." with its repr as the innermost
         # record. The hand-rolled chain knows neither object, so the fallback
         # below reported "No filter named 'attr'." (or "'undef' is
-        # undefined") instead (live-verified vs 2.21.6).
+        # undefined") instead.
         if ex.is_a?(Krikri::VariableStorageError)
           error = UndefinedVariableError.new("Error rendering template: #{ex.raw_message}")
           error.storage_refusal_repr = ex.repr
@@ -3502,11 +3272,9 @@ module Krikri
         # it must NOT fall back to the hand-rolled chain: that path resolves
         # a filter ARGUMENT by name (see #evaluate_with_filter_fallback),
         # so the failing lookup silently became nil and the chain answered
-        # a different branch - live-verified with
+        # a different branch - verified with
         # `{{ true | ternary(lookup('file', <missing>), 'B') }}`: real
-        # fails on the lookup, the fallback printed "B" (issue #2240's
-        # role reaches the same shape through its own
-        # `(x == 'file') | ternary(lookup('file', src), src)` var).
+        # fails on the lookup, the fallback printed "B" (issue #2240).
         if detail = Krikri::LookupPluginError.executed_detail(ex.message)
           error = Krikri::LookupPluginError.new(detail)
           error.cause_record = Krikri::MergeVariablesLookup.config_cause_record(detail)
@@ -3549,8 +3317,7 @@ module Krikri
           # dispatcher wraps that as the filter plugin's own failure (the
           # raw base Undefined is not an ansible marker, so it is not
           # routed like an unresolved name) - name the filter that
-          # consumed it (issue #2916, live-verified vs ansible-core
-          # 2.21.6).
+          # consumed it (issue #2916).
           if failure = no_else_undefined_filter_failure(expr, ex)
             raise failure
           end
@@ -3569,7 +3336,7 @@ module Krikri
         # hand-rolled chain there re-resolves the head leniently (a
         # first_found errors='ignore' no-match renders as "") and
         # silently answers 0, skipping a task real ansible fails
-        # (lotusnoir.apps_consul_exporter round 5210000). Only that
+        # (lotusnoir.apps_consul_exporter). Only that
         # TypeError class re-raises here (wrapped in Ansible's filter-
         # plugin wording, NoneType spelled Python's way); every other
         # engine failure keeps the existing hand-rolled fallback.
@@ -3670,9 +3437,7 @@ module Krikri
         # bare variable reference), so the failing lookup silently became
         # `nil` and the chain answered a DIFFERENT branch - live-verified
         # with `{{ true | ternary(lookup('file', <missing>), 'B') }}`:
-        # real fails on the lookup, this path printed "B" (issue #2240's
-        # role reaches the same shape through its own
-        # `(x == 'file') | ternary(lookup('file', src), src)` var).
+        # real fails on the lookup, this path printed "B" (issue #2240).
         raise ex
       end
 
@@ -3778,7 +3543,7 @@ module Krikri
       end
 
       # A parenthesized sub-expression as the chain's head -
-      # dev-sec os_hardening's sysctl merge nests filter chains
+      # a sysctl merge nests filter chains
       # this way: `((sysctl_config | combine(...)) |
       # combine(...)) | combine(...)`. Recursing (stripping the
       # outer pair) resolves each layer instead of treating the
@@ -3825,8 +3590,7 @@ module Krikri
       #
       # A bare trailing method call chained directly onto the
       # lookup with no `|` in between (`lookup("file", "{{ a }}/
-      # {{ b }}").splitlines() | select(...) | list`, bodsch.
-      # tomcat round 199) also satisfies ends_with(')') - its own
+      # {{ b }}").splitlines() | select(...) | list`) also satisfies ends_with(')') - its own
       # closing paren, not lookup(...)'s - so var_expr[7..-2]
       # sliced a garbled, unbalanced argument string ("...".
       # splitlines(" minus its last char). Locate lookup(...)'s
@@ -3867,14 +3631,9 @@ module Krikri
           # A bare numeric literal as the chain's head (`{{ 5.7 |
           # int }}`, `{{ 256.0 | int }}`) - same gap as the
           # quoted-string-literal case just above, one level
-          # deeper: found via geerlingguy.swap's own check-
-          # size.yml (`(stat.size / 1024 / 1024) | int` - the
-          # parenthesized form recurses through #evaluate_expr's
-          # own now-fixed bare-numeric-literal check, but a
-          # *literal* head with no parens at all, as in this
-          # simplified repro, never reached any numeric check
-          # here and fell to the plain-lookup else branch,
-          # always undefined).
+          # deeper: a *literal* head with no parens reaches no
+          # numeric check here and would fall to the plain-lookup
+          # else branch, always undefined.
           return literal
         end
         if literal = bool_literal(var_expr)
@@ -3918,7 +3677,7 @@ module Krikri
         # Ansible's recursive re-templating: a variable
         # whose own raw value is itself unrendered Jinja (a
         # role default defined in terms of another default,
-        # e.g. ansible-community.ansible-vault's own
+        # e.g. a vault role's own
         # `vault_tls_gossip: "{{ lookup('env',
         # 'VAULT_TLS_GOSSIP') | default(false, true) }}"`) must
         # be rendered before a filter chain sees it - otherwise

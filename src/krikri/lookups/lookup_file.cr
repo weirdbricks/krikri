@@ -175,7 +175,7 @@ module Krikri
 
       private def lookup_template(parts : Array(String), kwargs : Array(String)) : String
         # lookup('template', path[, template_vars=dict(...)]) - renders
-        # a local (controller-side) `.j2` file through the same Crinja
+        # a local (controller-side) `.j2` file through the same the Jinja engine
         # pipeline `template:` tasks use, against this expression's own
         # vars, and returns the rendered text with the template's own
         # trailing newlines kept (Ansible's template lookup keeps them;

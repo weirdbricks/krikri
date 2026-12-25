@@ -13,7 +13,7 @@ require "../../src/krikri/conditional_evaluator"
 # named 'list'.", while here the first clause was already False, the
 # short-circuit never reached the invalid clause, and the role ran 6
 # tasks deep before failing elsewhere. Previously the error, when it
-# WAS reached, was also mislabeled - Crinja's unknown-TEST error was
+# WAS reached, was also mislabeled - the engine's unknown-TEST error was
 # mapped onto the filter wording as "No filter named 'unknown'."
 describe "unknown test names hard-fail like Jinja2/Ansible" do
   private def vars
@@ -52,8 +52,8 @@ describe "unknown test names hard-fail like Jinja2/Ansible" do
     end
   end
 
-  it "raises for an unknown test through the lenient Crinja render path too" do
-    # Previously mislabeled "No filter named 'unknown'." - Crinja's
+  it "raises for an unknown test through the lenient the Jinja engine render path too" do
+    # Previously mislabeled "No filter named 'unknown'." - the engine's
     # unknown-TEST error wording wasn't recognized, so it fell into the
     # generic unknown-filter mapping with a discarded name.
     renderer = Krikri::VariableSubstitutor::JinjaRenderer.new(vars)

@@ -1,7 +1,7 @@
 require "../minitest_helper"
 require "../../src/krikri/variable_substitutor/expression_evaluator"
 require "../../src/krikri/variable_substitutor/jinja_renderer"
-# Pull in the Ansible-specific Crinja filter registrations (to_datetime
+# Pull in the Ansible-specific the Jinja engine filter registrations (to_datetime
 # etc.), as template_action_plugin.cr does for every real template-rendering
 # binary - without this the JinjaRenderer's env has none of them.
 require "../../src/krikri/krikri_jinja_filters"

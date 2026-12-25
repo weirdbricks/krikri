@@ -57,7 +57,7 @@ describe "ConditionalEvaluator compile-time filter-name validation" do
     Krikri::ConditionalEvaluator.evaluate(%(flag and (missing | ansible.builtin.default('fallback') == 'fallback')), v).must_equal(false)
   end
 
-  it "accepts a Crinja-native filter name the hand-rolled engine lacks" do
+  it "accepts the Jinja engine-native filter name the hand-rolled engine lacks" do
     v = vars({"items" => [] of JSON::Any, "flag" => false})
     Krikri::ConditionalEvaluator.evaluate(%(flag and items|map('totally_bogus_inner')|list == []), v).must_equal(false)
   end

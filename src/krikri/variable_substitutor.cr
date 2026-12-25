@@ -1008,7 +1008,7 @@ module Krikri
   end
 
   # Bare Jinja2/Python boolean/null literal spellings, in both
-  # capitalizations Jinja2 accepts (the vendored Crinja lexer's own
+  # capitalizations Jinja2 accepts (the Jinja engine lexer's own
   # SPECIAL_CONSTANTS maps the camelcase forms too). The strict-undefined
   # probes below match these against REGEX_BARE_VAR_REF as if they were
   # variable NAMES - `{{ true }}` and, one shape over, `{{ true | bool }}`
@@ -1828,7 +1828,7 @@ module Krikri
   # Walks the TRAILING top-level integer-index brackets off *expr*
   # (so a `| default(...)` guard after the index, which Ansible
   # answers leniently, never reaches the check), structurally evaluates
-  # the remaining base via Crinja, and returns Ansible's own message
+  # the remaining base via the Jinja engine, and returns Ansible's own message
   # for the first failing index. nil for every shape this can't pin down
   # (undefined base - the generic "'x' is undefined" probe already owns
   # that; non-integer index; dict-key miss, lenient by long-standing
@@ -2668,7 +2668,7 @@ module Krikri
     # form is still a String containing Jinja markers. Algorithm:
     # - nil/untouched values pass through unchanged (also when *vars* is
     #   nil - FilterEngine's optional-context case).
-    # - `{%`/`{#` block tags or comments go through the FULL Crinja
+    # - `{%`/`{#` block tags or comments go through the FULL Jinja engine
     #   renderer (ExpressionEvaluator has no concept of block tags).
     # - exactly one `{{ }}` span spanning the WHOLE string goes through
     #   ExpressionEvaluator directly - the only path that preserves a
@@ -6709,13 +6709,13 @@ module Krikri
     @renderer : VariableSubstitutor::JinjaRenderer?
 
     # Guards the `{%`/`{#` escalation in #substitute against genuine
-    # infinite recursion: JinjaRenderer#prepare_crinja_vars pre-renders
+    # infinite recursion: JinjaRenderer#prepare_var pre-renders
     # any `{{`-containing variable value via a *fresh* VarSubstitutor
     # (see that method's own comment - "no risk of this recursing back
     # into this same render", which held only for a value containing
     # `{{` alone). A value containing BOTH `{{` AND a block tag (`{%`/
     # `{#`) escalates straight to `renderer.render` here, which calls
-    # prepare_crinja_vars again on the *same* @vars, which builds
+    # prepare_var again on the *same* @vars, which builds
     # *another* fresh VarSubstitutor for the same still-unrendered
     # value, forever - real bug found benchmarking cloudalchemy.
     # grafana's own `grafana_package: "grafana{% if ... %}-rpi{% endif
@@ -7381,7 +7381,7 @@ module Krikri
     private def render_block_tag_text(text : String, strict : Bool, renderer, capture_chunks : Bool = false) : String
       return text if @@block_tag_escalation_depth >= MAX_BLOCK_TAG_ESCALATION_DEPTH
       # strict: pre-render scan for undefined bare references inside
-      # `{% %}` block conditions. Crinja's lenient default
+      # `{% %}` block conditions. The engine's lenient default
       # `Undefined` makes `undefined == "jre"` quietly return
       # false in `{% if openjdk_app == "jre" %}`, so the block
       # renders to the false branch instead of raising - which is
@@ -7392,11 +7392,11 @@ module Krikri
       # stat' failed: 'openjdk_app' is undefined"). The scan
       # itself is narrow (bare-identifier-class references only,
       # with Jinja keywords/filter names/loop-vars/string-literal
-      # contents all carved out) and runs BEFORE Crinja is
+      # contents all carved out) and runs BEFORE the Jinja engine is
       # invoked, so the renderer never sees the bad input. See
       # scan_strict_block_tags_for_undefined's own comment for
       # why this isn't solved by passing a strict undefined class
-      # to Crinja instead.
+      # to the Jinja engine instead.
       scan_strict_block_tags_for_undefined(text) if strict
       if strict && (stray = renderer.stray_end_tag_message(text) || Krikri::TemplateDoTagScanner.do_tag_error(text))
         raise VariableSubstitutor::TemplateSyntaxError.new(TemplateSyntaxErrorText.wrap(stray))
@@ -7614,7 +7614,7 @@ module Krikri
       # re-scans only when a variable lookup resolves to a string that is
       # itself a template; re-expanding only that span keeps recursion
       # bounded by the shared Rerender depth guard and lets a `{%`/`{#`
-      # value reach the full Crinja renderer, while resolved/unsafe values
+      # value reach the full Jinja engine renderer, while resolved/unsafe values
       # and literal-origin brace text stay verbatim.
       sole_span = self.class.single_top_level_span?(text)
       result = expand_mustache_spans(text) do |inner|
@@ -7691,7 +7691,7 @@ module Krikri
             # own, so this re-pass IS the recursion (the Oefenweb.apt list
             # case). When the span's evaluation already rendered - its
             # output differs from the raw value - that path (the
-            # Crinja-first bare-reference conversion, prepare_var's
+            # engine-first bare-reference conversion, prepare_var's
             # rerender_nested_templates) recursed to full depth by
             # construction, and a second pass would re-scan FINISHED
             # output: Ansible renders `{{ esc }}` where esc's own
@@ -7817,7 +7817,7 @@ module Krikri
         # scopes the loop variable to that loop's whole body, so a
         # nested `{% set y = ext.name %}` / `{% if 'priority' in ext %}`
         # legitimately sees it even though it only ever exists as a
-        # Crinja for-loop binding, never as a real substitutor variable
+        # the Jinja engine for-loop binding, never as a real substitutor variable
         # (round 813222, pluggero.burpsuite).
         next if active_loop_vars.includes?(root)
         # Bound by a {% set %} earlier in the SAME template text: Jinja
@@ -8050,7 +8050,7 @@ module Krikri
     # `{% if %}` condition using ordinary attribute access on a defined
     # dict/list was reported undefined under strict - which
     # `JinjaRenderer.convert_var`'s `unresolvable_template?` probe then
-    # turned into a real `Crinja::Undefined` for the WHOLE variable, so a
+    # turned into a real `KrikriJinja::Undefined` for the WHOLE variable, so a
     # bare `{{ var_with_block_tag_value }}` rendered the literal sentinel
     # text instead of its value (round 200, andrewrothstein.traefik:
     # `traefik_install_ver: '{% if traefik_ver.major | int >= 2 %}2{% else
@@ -8059,7 +8059,7 @@ module Krikri
     # "vundefined.yml"). Verified against ansible-core 2.19.4:
     # `{% if d.attr == 'x' %}` with `d` defined does NOT raise there (a
     # MISSING attribute is a different error class - "has no attribute" - and
-    # Crinja's own lenient Undefined already covers the non-strict shape, so
+    # the engine's own lenient Undefined already covers the non-strict shape, so
     # this scan deliberately does not try to resolve intermediate segments).
     private def block_tag_ref_root(ident : String) : String
       if cut = ident.index('.') || ident.index('[')
@@ -8232,7 +8232,7 @@ module Krikri
     # plain variable/expression) treated the whole RHS the same way an
     # `{% if %}` condition is scanned, matched "namespace" as a bare
     # identifier not in `@vars`, and raised "'namespace' is undefined" -
-    # even though Crinja itself resolves `namespace()` (and every other
+    # even though the Jinja engine itself resolves `namespace()` (and every other
     # builtin global function) just fine once actually rendered; this
     # strict pre-check never gave it the chance.
     private def block_tag_ref_is_function_call(cond_no_strings : String, match_end : Int32) : Bool
@@ -8577,7 +8577,7 @@ module Krikri
     # path is owned by raise_if_strict_undefined; this bridge keeps the
     # same identifier shape as REGEX_BARE_VAR_REF, strips string literals
     # first so a `== "jre"` RHS is not flagged, and skips a `for X in Y`
-    # loop variable via the `loop_var` carve-out. Runs before Crinja so the
+    # loop variable via the `loop_var` carve-out. Runs before the Jinja engine so the
     # lenient renderer never silently treats an undefined as false.
     private def scan_strict_block_tags_for_undefined(text : String) : Nil
       stack = [] of BlockTagFrame
@@ -8668,7 +8668,7 @@ module Krikri
         # `github_token is defined and github_token | length` (round 900944,
         # noobient.github_release's headers:) raised "'github_token' is
         # undefined" where ansible-playbook renders the else branch -
-        # Crinja's own `and` operator already short-circuits correctly, so
+        # the engine's own `and` operator already short-circuits correctly, so
         # only this pre-scan's inherited-from-outer-frames-only guarantee
         # was missing the same-clause case.
         own_guards = block_tag_defined_guards(cond_no_strings)
@@ -9142,10 +9142,10 @@ module Krikri
       end
     end
 
-    # Public form of the same probe, for the Crinja-context conversion
+    # Public form of the same probe, for the Jinja engine-context conversion
     # side (`JinjaRenderer.convert_var`) - see its call site for why
     # that path needs to ASK rather than raise: it hands the answer to
-    # Crinja as a real `Undefined`, whose own `default()`/`is defined`
+    # the Jinja engine as a real `Undefined`, whose own `default()`/`is defined`
     # semantics are what a lenient caller wants, instead of failing a
     # task the lenient caller never wanted failed.
     def unresolvable_template?(raw : String) : Bool
@@ -9575,7 +9575,7 @@ module Krikri
       # Invalidate rather than eagerly rebuild - same semantics, and the
       # next `substitute` rebuilds only whichever component it actually
       # needs. Nulling the renderer is what drops its memoized
-      # JSON::Any -> Crinja::Value conversion of the old variable set,
+      # JSON::Any -> KrikriJinja::AnyValue conversion of the old variable set,
       # so this must stay in step with JinjaRenderer's @template_vars.
       @evaluator = nil
       @renderer = nil
