@@ -1,0 +1,20 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [start the fake docker daemon] ********************************************
+ok: [localhost]
+
+TASK [existing container, info fails] ******************************************
+[ERROR]: Task failed: Module failed: An unexpected requests error occurred when trying to talk to the Docker daemon: Expecting value: line 1 column 1 (char 0)
+Origin: <WORK>/playbook.yml:13:7
+
+11       check_mode: false
+12
+13     - name: existing container, info fails
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "An unexpected requests error occurred when trying to talk to the Docker daemon: Expecting value: line 1 column 1 (char 0)"}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=1    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+

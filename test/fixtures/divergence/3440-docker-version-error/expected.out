@@ -1,0 +1,20 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [start the fake docker daemon] ********************************************
+ok: [localhost]
+
+TASK [version probe fails] *****************************************************
+[ERROR]: Task failed: Module failed: Error connecting: Error while fetching server API version: 500 Server Error for http+docker://localhost/version: Internal Server Error ("version broke")
+Origin: <WORK>/playbook.yml:13:7
+
+11       check_mode: false
+12
+13     - name: version probe fails
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Error connecting: Error while fetching server API version: 500 Server Error for http+docker://localhost/version: Internal Server Error (\"version broke\")"}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=1    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+

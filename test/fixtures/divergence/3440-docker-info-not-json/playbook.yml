@@ -1,0 +1,20 @@
+# Issue #3440: a /info body that is not JSON fails with requests wording
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: start the fake docker daemon
+      ansible.builtin.command: ./start-daemon
+      environment:
+        FAKE_DOCKER_PROFILE: info-notjson
+      changed_when: false
+      check_mode: false
+
+    - name: existing container, info fails
+      community.docker.docker_container:
+        name: ddf-web
+        image: busybox
+        state: started
+        pull: never
+        platform: linux
+        docker_host: "unix://{{ playbook_dir }}/d.sock"
