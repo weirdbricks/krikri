@@ -7328,7 +7328,7 @@ module Krikri
          (vault_origin = vault_value_failure_origin(task, m[1], host))
         l3 = "Error while resolving value for '#{m[1]}': Error rendering template."
         vault_cause = m[2] + "\n" +
-                      origin_context_block(vault_origin.path, File.read_lines(vault_origin.path), vault_origin.line, vault_origin.column)
+                      origin_context_block(vault_origin.path, cached_file_lines(vault_origin.path), vault_origin.line, vault_origin.column)
       end
 
       # A bound method or a function (a bare `undef`) reaching variable
