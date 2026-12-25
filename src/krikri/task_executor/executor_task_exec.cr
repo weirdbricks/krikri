@@ -323,6 +323,25 @@ module Krikri
     end
 
     private def execute_validate_argument_spec(task : Task, host : Host) : Nil
+      handled, vars_context, options, substitutor = validate_args_guard_phase(task, host)
+      return if handled
+
+      inline_source = task.validate_argument_spec_inline? ? inline_spec_source(task) : nil
+      spec_handled, options = validate_args_render_spec_phase(task, host, substitutor, options, vars_context, inline_source)
+      return if spec_handled
+
+      provided_handled, provided = validate_args_provided_phase(task, host, substitutor, vars_context, inline_source)
+      return if provided_handled
+
+      validate_args_finish_phase(task, host, substitutor, vars_context, options, provided)
+    end
+
+    # validate_argument_spec guards (when:, keyword post-validation,
+    # missing-args and non-mapping-spec checks), moved verbatim out of
+    # execute_validate_argument_spec (issue #3445). Returns
+    # {handled, vars_context, options, substitutor}; handled=true means
+    # the task already finished and the caller must return.
+    private def validate_args_guard_phase(task : Task, host : Host)
       vars_context = build_vars_context(task, host)
 
       # Real ansible runs a validate_argument_spec task's `when:` like any
@@ -338,11 +357,11 @@ module Krikri
           # later `when: <reg> is not skipped` sees the var, not an
           # undefined-name error.
           register_skip_result(task, host)
-          return
+          return {true, vars_context, {} of String => JSON::Any, VarSubstitutor.new(vars: vars_context, host_name: host.name)}
         end
       rescue ex : WhenEvaluationError
         swallow_when_error(task, host, ex)
-        return
+          return {true, vars_context, {} of String => JSON::Any, VarSubstitutor.new(vars: vars_context, host_name: host.name)}
       end
 
       # validate_argument_spec: is an ordinary action in real, so its
@@ -352,7 +371,7 @@ module Krikri
       if error = boolean_keyword_invalid_error(task, host, vars_context)
         finish_single_task(task, host, keyword_failure_json(error, task), vars_context: vars_context,
           delegate_target: delegate_display_target(task, host, vars_context))
-        return
+          return {true, vars_context, {} of String => JSON::Any, VarSubstitutor.new(vars: vars_context, host_name: host.name)}
       end
 
       options = task.validate_argument_spec_options || Hash(String, JSON::Any).new
@@ -364,11 +383,12 @@ module Krikri
       # engine captured at parse time (keywords excluded).
       if missing_args = task.validate_argument_spec_missing_args
         if rendered_args = render_validate_args_missing_args(task, host, substitutor, missing_args)
-          return validate_args_action_failure(task, host, rendered_args)
+          validate_args_action_failure(task, host, rendered_args)
+          return {true, vars_context, options, substitutor}
         end
         # The args' own templating failed first, in the finalization shape -
         # that failure already finished the task.
-        return
+        return {true, vars_context, options, substitutor}
       end
 
       # Real's action plugin raises an AnsibleError for a non-mapping
@@ -378,22 +398,17 @@ module Krikri
       # The parser captures the literal-value shapes' class name; the
       # string shapes are decided here.
       if inline_type = task.validate_argument_spec_non_dict_type
-        return validate_args_spec_type_failure(task, host, inline_type)
+        validate_args_spec_type_failure(task, host, inline_type)
+        return {true, vars_context, options, substitutor}
       end
 
-      # Real templates the task's argument_spec during task-arg
-      # FINALIZATION - the ROLE form's whole spec tree out of
-      # meta/argument_specs.yml, the INLINE form's literal dict (every
-      # string leaf, nested dicts/lists and `default:` expressions alike),
-      # or the whole value when `argument_spec:` is a Jinja string. The
-      # validator then runs on the rendered spec, and argument_spec_data /
-      # the [ERROR] repr carry rendered values too (dborisov.zookeeper's
-      # `default: "apache-zookeeper-{{ zookeeper_version }}-bin.tar.gz"`,
-      # issue #2510). An undefined name here is a finalization failure with
-      # Origins in the spec file (role form, issue #270) or in the playbook
-      # (inline form).
+      {false, vars_context, options, substitutor}
+    end
+
+    # validate_argument_spec's spec rendering phase, moved verbatim out
+    # of execute_validate_argument_spec (issue #3445). Returns {handled, options}.
+    private def validate_args_render_spec_phase(task : Task, host : Host, substitutor : VarSubstitutor, options : Hash(String, JSON::Any), vars_context : Hash(String, JSON::Any), inline_source) : {Bool, Hash(String, JSON::Any)}
       rendered_options : Hash(String, JSON::Any)? = nil
-      inline_source = task.validate_argument_spec_inline? ? inline_spec_source(task) : nil
       if raw_spec = task.validate_argument_spec_raw_options
         # The real-world idiom
         # `"{{ (lookup('ansible.builtin.file', role_path ~
@@ -404,12 +419,14 @@ module Krikri
         # (`'{"a": {...}}'`) stays a tagged str and fails the dict check
         # (live-verified vs 2.21.6).
         unless raw_spec.includes?("{{") || raw_spec.includes?("{%")
-          return validate_args_spec_type_failure(task, host, "ansible.module_utils._internal._datatag._AnsibleTaggedStr")
+          validate_args_spec_type_failure(task, host, "ansible.module_utils._internal._datatag._AnsibleTaggedStr")
+          return {true, options}
         end
         begin
           rendered = substitutor.substitute(raw_spec, strict: true)
         rescue ex : UndefinedVariableError
-          return validate_args_inline_finalization_value_failure(task, host, "argument_spec", ex.message || "", inline_source)
+          validate_args_inline_finalization_value_failure(task, host, "argument_spec", ex.message || "", inline_source)
+          return {true, options}
         end
         parsed = if rendered.empty?
                    VariableSubstitutor::Rerender.whole_span_structured(vars_context, raw_spec) ||
@@ -424,7 +441,8 @@ module Krikri
           # class follows the RESOLVED type (a `{{ spec }}` resolving to
           # a string fails as _AnsibleTaggedStr, null as NoneType -
           # live-verified vs 2.21.6).
-          return validate_args_spec_type_failure(task, host, datatag_class_name(parsed))
+          validate_args_spec_type_failure(task, host, datatag_class_name(parsed))
+          return {true, options}
         end
       elsif task.validate_argument_spec_inline?
         # A literal `argument_spec:` dict: finalization renders it in place.
@@ -439,7 +457,8 @@ module Krikri
           end
         end
         if failure = failed_inline_spec_leaf
-          return validate_args_inline_finalization_dict_failure(task, host, "argument_spec", failure[1], failure[0], inline_source)
+          validate_args_inline_finalization_dict_failure(task, host, "argument_spec", failure[1], failure[0], inline_source)
+          return {true, options}
         end
         rendered_options = inline_spec_resolutions
       else
@@ -461,27 +480,24 @@ module Krikri
             end
           end
           if failure = failed_role_spec_leaf
-            return validate_args_spec_finalization_failure(task, host, failure[1], options, spec_file, spec_lines, failure[0])
+            validate_args_spec_finalization_failure(task, host, failure[1], options, spec_file, spec_lines, failure[0])
+            return {true, options}
           end
           rendered_options = role_spec_resolutions
         end
       end
       options = rendered_options if rendered_options
 
-      # The action plugin validates combine_vars(args_from_task_vars,
-      # provided_arguments) in BOTH forms (2.21.6 source + live: an
-      # inline task's required option is satisfied by a play var of the
-      # same name) - the inline task's own `provided_arguments:` dict
-      # merely wins over same-named vars.
-      #
-      # Before any of that, real rejects a non-mapping provided_arguments
-      # exactly like a non-mapping argument_spec (2.21.6 plugin source:
-      # the argument_spec check first, then provided_arguments'), so a
-      # bare `provided_arguments: 49` fails the task instead of silently
-      # validating the vars context alone.
+      {false, options}
+    end
+
+    # validate_argument_spec's provided_arguments phase, moved verbatim
+    # out of execute_validate_argument_spec (issue #3445). Returns {handled, provided}.
+    private def validate_args_provided_phase(task : Task, host : Host, substitutor : VarSubstitutor, vars_context : Hash(String, JSON::Any), inline_source) : {Bool, Hash(String, JSON::Any)?}
       provided = task.validate_argument_spec_provided
       if provided_type = task.validate_argument_spec_non_dict_provided_type
-        return validate_args_spec_type_failure(task, host, provided_type, "provided_arguments")
+        validate_args_spec_type_failure(task, host, provided_type, "provided_arguments")
+        return {true, provided}
       end
       # A Jinja-string provided_arguments is resolved during task-arg
       # finalization in real; the dict check then runs against the
@@ -494,19 +510,22 @@ module Krikri
       # task arg.
       if raw_provided = task.validate_argument_spec_raw_provided
         unless raw_provided.includes?("{{") || raw_provided.includes?("{%")
-          return validate_args_spec_type_failure(task, host, "ansible.module_utils._internal._datatag._AnsibleTaggedStr", "provided_arguments")
+          validate_args_spec_type_failure(task, host, "ansible.module_utils._internal._datatag._AnsibleTaggedStr", "provided_arguments")
+          return {true, provided}
         end
         begin
           substitutor.substitute(raw_provided, strict: true)
           resolved = VariableSubstitutor::Rerender.if_templated(vars_context, JSON::Any.new(raw_provided)) || JSON::Any.new(raw_provided)
         rescue ex : UndefinedVariableError
-          return validate_args_inline_finalization_value_failure(task, host, "provided_arguments", ex.message || "", inline_source)
+          validate_args_inline_finalization_value_failure(task, host, "provided_arguments", ex.message || "", inline_source)
+          return {true, provided}
         end
         if provided_hash = resolved.as_h?
           provided = Hash(String, JSON::Any).new
           provided_hash.each { |option_name, value| provided[option_name] = value }
         else
-          return validate_args_spec_type_failure(task, host, datatag_class_name(resolved), "provided_arguments")
+          validate_args_spec_type_failure(task, host, datatag_class_name(resolved), "provided_arguments")
+          return {true, provided}
         end
       elsif provided && task.validate_argument_spec_inline?
         # A literal `provided_arguments:` dict is finalized too - its
@@ -524,12 +543,19 @@ module Krikri
           end
         end
         if failure = failed_provided
-          return validate_args_inline_finalization_dict_failure(task, host, "provided_arguments", failure[1], failure[0], inline_source)
+          validate_args_inline_finalization_dict_failure(task, host, "provided_arguments", failure[1], failure[0], inline_source)
+          return {true, provided}
         end
         provided = rendered_provided
       end
 
-      # get_args_from_task_vars collects only the spec's own option names
+      {false, provided}
+    end
+
+    # validate_argument_spec's parameters build, in-plugin templating,
+    # validation and result display/registration, moved verbatim out
+    # of execute_validate_argument_spec (issue #3445).
+    private def validate_args_finish_phase(task : Task, host : Host, substitutor : VarSubstitutor, vars_context : Hash(String, JSON::Any), options : Hash(String, JSON::Any), provided) : Nil
       # that task_vars defines; provided_arguments then overrides/extends
       # that dict (combine_vars). Every other var in the context is
       # invisible to the validator - it must not turn into an unsupported
@@ -684,6 +710,7 @@ module Krikri
         end
       end
     end
+
 
     # The failure shape for a validate-args var-value templating failure
     # (real's get_args_from_task_vars raises inside the action plugin, so
@@ -1942,6 +1969,91 @@ module Krikri
       # registered check-mode reboot (issue #2556, live-verified).
       return JSON.parse({"changed" => true, "elapsed" => 0, "rebooted" => true}.to_json) if check_mode
 
+      reboot_cfg = reboot_params(params)
+      reboot_timeout = reboot_cfg[:reboot_timeout]
+      connect_timeout = reboot_cfg[:connect_timeout]
+      pre_reboot_delay = reboot_cfg[:pre_reboot_delay]
+      post_reboot_delay = reboot_cfg[:post_reboot_delay]
+      test_command = reboot_cfg[:test_command]
+      reboot_command = reboot_cfg[:reboot_command]
+      boot_time_command = reboot_cfg[:boot_time_command]
+      connection_host = PluginManager.get_connection_host(exec_host, vars_context)
+      conn = ConnectionSettings.resolve(exec_host, vars_context)
+      become_failure, become, become_user, become_flags, become_method, become_password = reboot_become_phase(task, substitutor, origin_host, exec_host, vars_context)
+      return become_failure.as(JSON::Any) if become_failure
+      user = conn.user
+      identity_file = conn.identity_file
+      # nil means "no answer yet": while a host reboots any connection attempt
+      # may fail in any way, and the wait below just tries again.
+      run_remote = ->(command : String, timeout : Int32) : NamedTuple(exit_code: Int32, stdout: String, stderr: String)? do
+        wrapper = PluginManager.become_shell_wrapper(command, become, become_user, conn.become_baseline_user, become_password, become_flags, become_method)
+        if wrapper[:via_stdin]
+          SSHManager.exec_script(connection_host, user, wrapper[:command], conn.port, timeout: timeout, identity_file: identity_file, extra_args: conn.ssh_extra_options, ssh_executable: conn.ssh_executable, connection: conn) rescue nil
+        else
+          SSHManager.exec(connection_host, user, wrapper[:command], conn.port, timeout: timeout, identity_file: identity_file, extra_args: conn.ssh_extra_options, ssh_executable: conn.ssh_executable, connection: conn) rescue nil
+        end
+      end
+      previous_boot_time_result = reboot_boot_time_phase(run_remote, boot_time_command, connect_timeout, task)
+      return previous_boot_time_result if previous_boot_time_result.is_a?(JSON::Any)
+      previous_boot_time = previous_boot_time_result.as(String)
+      sleep pre_reboot_delay.seconds if pre_reboot_delay > 0
+      # Ansible runs the shutdown command through the connection and reads
+      # its exit status (a transport-level failure - the command killing
+      # its own SSH session mid-response - counts as issued; only a clean
+      # non-zero exit from the remote shell is a failed reboot). This used
+      # to be backgrounded with its stderr discarded, so a rejected
+      # `systemctl reboot` (no privileges, an absent systemd, ...) could
+      # never be reported at all (issue #1305).
+      issue_result = run_remote.call(reboot_command, 15)
+      # Ansible stamps its elapsed clock the moment the shutdown command
+      # returns (result['start'] in the action plugin) and reports elapsed as
+      # integer seconds on EVERY path after that point - including when the
+      # wait itself times out - so a registered rv.elapsed is always readable.
+      # The failure dict of a rejected shutdown command is perform_reboot's
+      # own result, which ALSO carries that `start` stamp (a UTC ISO
+      # datetime; the controller's result printer drops it from the fatal
+      # line but register: keeps it - live-verified vs 2.21.6, issue
+      # #2556). Validate-reboot paths replace the dict wholesale, so only
+      # this branch stamps it - every returned dict below keeps exactly
+      # real's keys.
+      reboot_started_at = Time.instant
+      reboot_start_stamp = Time.utc.to_s("%Y-%m-%dT%H:%M:%S.%6N+00:00")
+      if issue_result && issue_result[:exit_code] != 0 && issue_result[:exit_code] != SSH_CONNECTION_FAILURE_CODE
+        return JSON.parse({
+          "changed"  => false,
+          "elapsed"  => (Time.instant - reboot_started_at).total_seconds.to_i,
+          "failed"   => true,
+          "msg"      => "Reboot command failed. Error was: '#{issue_result[:stdout].strip}, #{issue_result[:stderr].strip}'",
+          "rebooted" => false,
+          "start"    => reboot_start_stamp,
+        }.to_json)
+      end
+
+      sleep post_reboot_delay.seconds if post_reboot_delay > 0
+
+      boot_time_changed, last_result, last_attempt_timed_out = reboot_wait_boot_time_changed(run_remote, boot_time_command, connect_timeout, reboot_timeout, previous_boot_time)
+      unless boot_time_changed
+        return reboot_wait_timeout_result(last_result, last_attempt_timed_out, connection_host, conn.port, reboot_started_at, reboot_timeout, "Timed out waiting for last boot time check")
+      end
+      reconnected, last_result, last_attempt_timed_out = reboot_wait_test_command(run_remote, test_command, connect_timeout, reboot_timeout, last_result, last_attempt_timed_out)
+      unless reconnected
+        return reboot_wait_timeout_result(last_result, last_attempt_timed_out, connection_host, conn.port, reboot_started_at, reboot_timeout, "Timed out waiting for post-reboot test command")
+      end
+      # post_reboot_delay already elapsed above, inside Ansible's elapsed
+      # window (its action plugin sleeps before validating, both after
+      # start). Real's validate_reboot result is exactly
+      # {rebooted, changed} (+ elapsed stamped by run()) - no msg key at
+      # all (issue #2556, live-verified); the old invented
+      # "Reboot complete" msg diverged on every successful reboot.
+      JSON.parse({
+        "changed"  => true,
+        "elapsed"  => (Time.instant - reboot_started_at).total_seconds.to_i,
+        "rebooted" => true,
+      }.to_json)
+    end
+
+    # reboot's numeric/command params, moved verbatim out of execute_reboot (issue #3445).
+    private def reboot_params(params : Hash(String, String))
       # An unquoted YAML number (`reboot_timeout: 2`) reaches this
       # strings-only params wire carrying the parser's non-string marker,
       # so read the native scalar first - every unquoted value here used
@@ -1984,11 +2096,12 @@ module Krikri
       reboot_command = params["reboot_command"]?.try { |v| v == Krikri::NONE_SENTINEL || v.empty? ? nil : v } || "systemctl reboot"
       boot_time_command = params["boot_time_command"]?.try { |v| v == Krikri::NONE_SENTINEL || v.empty? ? nil : v } || "cat /proc/sys/kernel/random/boot_id"
 
-      connection_host = PluginManager.get_connection_host(exec_host, vars_context)
-      conn = ConnectionSettings.resolve(exec_host, vars_context)
-      user = conn.user
-      identity_file = conn.identity_file
+      {reboot_timeout: reboot_timeout, connect_timeout: connect_timeout, pre_reboot_delay: pre_reboot_delay, post_reboot_delay: post_reboot_delay, test_command: test_command, reboot_command: reboot_command, boot_time_command: boot_time_command}
+    end
 
+    # reboot's become resolution, moved verbatim out of execute_reboot (issue #3445).
+    # Returns {failure, become, become_user, become_flags, become_method, become_password}.
+    private def reboot_become_phase(task : Task?, substitutor : VarSubstitutor?, origin_host : Host?, exec_host : Host, vars_context : Hash(String, JSON::Any))
       # Ansible's reboot action runs every command it issues through
       # `_low_level_execute_command(..., sudoable=True)`, so a `become:`
       # task's shutdown command is escalated exactly like a module's -
@@ -2008,32 +2121,26 @@ module Krikri
             candidate = resolve_task_become_user(t, resolve_host, vars_context, sub)
             become_user = (candidate.nil? || candidate.empty?) ? "root" : candidate
             unless PluginManager.valid_become_user?(become_user)
-              return JSON.parse({
+              return {JSON.parse({
                 "changed" => false,
                 "failed"  => true,
                 "msg"     => "become_user #{become_user.inspect} is not a valid username",
-              }.to_json)
+              }.to_json), false, nil, nil, nil, nil}
             end
           end
           become_flags = resolve_task_become_flags(t, resolve_host, vars_context, sub)
           become_method = resolve_task_become_method(t, resolve_host, vars_context, sub)
           become_password = Passwords.become(vars_context, exec_host)
         rescue ex : UndefinedVariableError
-          return keyword_failure_json(ex, t)
+          return {keyword_failure_json(ex, t), false, nil, nil, nil, nil}
         end
       end
+      {nil, become, become_user, become_flags, become_method, become_password}
+    end
 
-      # nil means "no answer yet": while a host reboots any connection attempt
-      # may fail in any way, and the wait below just tries again.
-      run_remote = ->(command : String, timeout : Int32) : NamedTuple(exit_code: Int32, stdout: String, stderr: String)? do
-        wrapper = PluginManager.become_shell_wrapper(command, become, become_user, conn.become_baseline_user, become_password, become_flags, become_method)
-        if wrapper[:via_stdin]
-          SSHManager.exec_script(connection_host, user, wrapper[:command], conn.port, timeout: timeout, identity_file: identity_file, extra_args: conn.ssh_extra_options, ssh_executable: conn.ssh_executable, connection: conn) rescue nil
-        else
-          SSHManager.exec(connection_host, user, wrapper[:command], conn.port, timeout: timeout, identity_file: identity_file, extra_args: conn.ssh_extra_options, ssh_executable: conn.ssh_executable, connection: conn) rescue nil
-        end
-      end
-
+    # reboot's pre-reboot boot-time capture, moved verbatim out of execute_reboot (issue #3445).
+    # Returns the previous boot time string, or a failure JSON::Any.
+    private def reboot_boot_time_phase(run_remote : Proc(String, Int32, NamedTuple(exit_code: Int32, stdout: String, stderr: String)?), boot_time_command : String, connect_timeout : Int32, task : Task?) : String | JSON::Any
       # Ansible captures the boot time BEFORE rebooting and fails the task
       # when that read fails. It is also what the wait below compares
       # against: a host that never actually went down keeps reporting the
@@ -2060,44 +2167,11 @@ module Krikri
           "reboot"  => false,
         }.to_json)
       end
-      previous_boot_time = boot_time_before[:stdout].strip
+      boot_time_before[:stdout].strip
+    end
 
-      sleep pre_reboot_delay.seconds if pre_reboot_delay > 0
-
-      # Ansible runs the shutdown command through the connection and reads
-      # its exit status (a transport-level failure - the command killing
-      # its own SSH session mid-response - counts as issued; only a clean
-      # non-zero exit from the remote shell is a failed reboot). This used
-      # to be backgrounded with its stderr discarded, so a rejected
-      # `systemctl reboot` (no privileges, an absent systemd, ...) could
-      # never be reported at all (issue #1305).
-      issue_result = run_remote.call(reboot_command, 15)
-      # Ansible stamps its elapsed clock the moment the shutdown command
-      # returns (result['start'] in the action plugin) and reports elapsed as
-      # integer seconds on EVERY path after that point - including when the
-      # wait itself times out - so a registered rv.elapsed is always readable.
-      # The failure dict of a rejected shutdown command is perform_reboot's
-      # own result, which ALSO carries that `start` stamp (a UTC ISO
-      # datetime; the controller's result printer drops it from the fatal
-      # line but register: keeps it - live-verified vs 2.21.6, issue
-      # #2556). Validate-reboot paths replace the dict wholesale, so only
-      # this branch stamps it - every returned dict below keeps exactly
-      # real's keys.
-      reboot_started_at = Time.instant
-      reboot_start_stamp = Time.utc.to_s("%Y-%m-%dT%H:%M:%S.%6N+00:00")
-      if issue_result && issue_result[:exit_code] != 0 && issue_result[:exit_code] != SSH_CONNECTION_FAILURE_CODE
-        return JSON.parse({
-          "changed"  => false,
-          "elapsed"  => (Time.instant - reboot_started_at).total_seconds.to_i,
-          "failed"   => true,
-          "msg"      => "Reboot command failed. Error was: '#{issue_result[:stdout].strip}, #{issue_result[:stderr].strip}'",
-          "rebooted" => false,
-          "start"    => reboot_start_stamp,
-        }.to_json)
-      end
-
-      sleep post_reboot_delay.seconds if post_reboot_delay > 0
-
+    # reboot's boot-time-change wait loop, moved verbatim out of execute_reboot (issue #3445).
+    private def reboot_wait_boot_time_changed(run_remote : Proc(String, Int32, NamedTuple(exit_code: Int32, stdout: String, stderr: String)?), boot_time_command : String, connect_timeout : Int32, reboot_timeout : Int32, previous_boot_time : String) : {Bool, NamedTuple(exit_code: Int32, stdout: String, stderr: String)?, Bool}
       # Phase one is Ansible's "last boot time check": poll the boot time
       # until it differs from the pre-reboot value. A reachable host that
       # answers with the SAME boot id has not rebooted, so it keeps
@@ -2127,40 +2201,11 @@ module Krikri
         sleep Math.min(connect_timeout, 5).seconds
       end
 
-      unless boot_time_changed
-        # Ansible's reboot action runs the task-end tmpdir cleanup (the
-        # `rm -f -r <tmpdir>` over ssh) AFTER the wait loop - so when the
-        # wait times out on a host that never came back, that cleanup is
-        # what fails at the transport level, and the raised
-        # AnsibleConnectionFailure out of the executor's finally is what
-        # ansible-playbook reports: UNREACHABLE (exit 4, unreachable=1
-        # failed=0) carrying the ssh error, never its own timeout
-        # message. A wait that timed out with the host still reachable
-        # over ssh (the boot id simply never changed) keeps the cleanup
-        # working and reports FAILED with the timeout message - that path
-        # below stays as it always was.
-        if ssh_error = TaskExecutor.reboot_wait_unreachable_error(last_result, last_attempt_timed_out, connection_host, conn.port)
-          # The plain lead even under pipelining (SSHUnreachableMsg's other
-          # shape): the failure stands in for ansible's task-end tmpdir
-          # cleanup exec, which carries no pipelined stdin, so its 255
-          # exits through _handle_error's plain raise.
-          timed_out_unreachable = {
-            "changed"     => false,
-            "unreachable" => true,
-            "msg"         => "Failed to connect to the host via ssh: #{ssh_error}",
-            "stderr"      => ssh_error,
-          }
-          return JSON.parse(timed_out_unreachable.to_json)
-        end
-        return JSON.parse({
-          "changed"  => false,
-          "elapsed"  => (Time.instant - reboot_started_at).total_seconds.to_i,
-          "failed"   => true,
-          "msg"      => "Timed out waiting for last boot time check (timeout=#{reboot_timeout})",
-          "rebooted" => true,
-        }.to_json)
-      end
+      {boot_time_changed, last_result, last_attempt_timed_out}
+    end
 
+    # reboot's post-reboot test-command wait loop, moved verbatim out of execute_reboot (issue #3445).
+    private def reboot_wait_test_command(run_remote : Proc(String, Int32, NamedTuple(exit_code: Int32, stdout: String, stderr: String)?), test_command : String, connect_timeout : Int32, reboot_timeout : Int32, last_result : NamedTuple(exit_code: Int32, stdout: String, stderr: String)?, last_attempt_timed_out : Bool) : {Bool, NamedTuple(exit_code: Int32, stdout: String, stderr: String)?, Bool}
       # Phase two is Ansible's post-reboot test command, with its own full
       # timeout (each stage of the action plugin's
       # do_until_success_or_timeout starts a fresh deadline).
@@ -2177,8 +2222,27 @@ module Krikri
         sleep Math.min(connect_timeout, 5).seconds
       end
 
-      unless reconnected
-        if ssh_error = TaskExecutor.reboot_wait_unreachable_error(last_result, last_attempt_timed_out, connection_host, conn.port)
+      {reconnected, last_result, last_attempt_timed_out}
+    end
+
+    # reboot's wait-timeout result, moved verbatim out of execute_reboot (issue #3445).
+    private def reboot_wait_timeout_result(last_result : NamedTuple(exit_code: Int32, stdout: String, stderr: String)?, last_attempt_timed_out : Bool, connection_host : String, port : Int32?, reboot_started_at, reboot_timeout : Int32, msg_tail : String) : JSON::Any
+        # Ansible's reboot action runs the task-end tmpdir cleanup (the
+        # `rm -f -r <tmpdir>` over ssh) AFTER the wait loop - so when the
+        # wait times out on a host that never came back, that cleanup is
+        # what fails at the transport level, and the raised
+        # AnsibleConnectionFailure out of the executor's finally is what
+        # ansible-playbook reports: UNREACHABLE (exit 4, unreachable=1
+        # failed=0) carrying the ssh error, never its own timeout
+        # message. A wait that timed out with the host still reachable
+        # over ssh (the boot id simply never changed) keeps the cleanup
+        # working and reports FAILED with the timeout message - that path
+        # below stays as it always was.
+        if ssh_error = TaskExecutor.reboot_wait_unreachable_error(last_result, last_attempt_timed_out, connection_host, port)
+          # The plain lead even under pipelining (SSHUnreachableMsg's other
+          # shape): the failure stands in for ansible's task-end tmpdir
+          # cleanup exec, which carries no pipelined stdin, so its 255
+          # exits through _handle_error's plain raise.
           timed_out_unreachable = {
             "changed"     => false,
             "unreachable" => true,
@@ -2191,23 +2255,11 @@ module Krikri
           "changed"  => false,
           "elapsed"  => (Time.instant - reboot_started_at).total_seconds.to_i,
           "failed"   => true,
-          "msg"      => "Timed out waiting for post-reboot test command (timeout=#{reboot_timeout})",
+            "msg"      => "#{msg_tail} (timeout=#{reboot_timeout})",
           "rebooted" => true,
         }.to_json)
-      end
-
-      # post_reboot_delay already elapsed above, inside Ansible's elapsed
-      # window (its action plugin sleeps before validating, both after
-      # start). Real's validate_reboot result is exactly
-      # {rebooted, changed} (+ elapsed stamped by run()) - no msg key at
-      # all (issue #2556, live-verified); the old invented
-      # "Reboot complete" msg diverged on every successful reboot.
-      JSON.parse({
-        "changed"  => true,
-        "elapsed"  => (Time.instant - reboot_started_at).total_seconds.to_i,
-        "rebooted" => true,
-      }.to_json)
     end
+
 
     # The reboot wait loop's UNREACHABLE-vs-FAILED decision, kept pure and
     # public so the exit-137 / empty-stderr case (a probe killed by the
@@ -4813,7 +4865,104 @@ module Krikri
       # Spec seam (never set by real playbooks): specs that drive the
       # real binary against shim binaries thread the dnf bindings
       # verdict through the environment - mirroring the plugin-side
-      # `_dnf_probe` param the binary-level specs pass - so a
+      plugin_config_spec_seam_params(final_params)
+      plugin_config_facts_params(task, host, params, vars_context, final_params)
+      plugin_config_family_params(task, vars_context, final_params, substituted_env)
+      # Binary (invalid-UTF-8) param values - a slurp+b64decode'd authkey
+      # templated into `copy: content:` (bloxberg.corosync_pacemaker, issue
+      # #835) - cannot ride the JSON wire raw: the plugin process's
+      # JSON.parse mangles invalid byte sequences into U+FFFD-substituted
+      # text, so the plugin's own content-vs-dest checksum comparison saw
+      # different bytes than the file held and every run reported changed.
+      # Base64-wrapping the affected values under BINARY_WIRE_PREFIX keeps
+      # the wire pure ASCII (lossless through this config's own to_json,
+      # the unsafe-registry re-serialization below, the remote transport's
+      # base64 envelope, AND the plugin-side parse); BasePlugin demotes
+      # them back to the exact original bytes. Valid-UTF-8 values - the
+      # overwhelming majority - pass through untouched.
+      final_params.transform_values! do |value|
+        Krikri.encode_binary_wire_value(value)
+      end
+
+      # The typed counterpart of `params` for an externally supplied
+      # plugin (issue #1758): the same arguments with the JSON types the
+      # playbook wrote, so a plugin taking a bool/number/list/dict - or a
+      # string that merely looks like one - does not have to
+      # reverse-engineer the flattened strings-only wire. protocol: 1
+      # promises unknown keys are ignored, so adding one is compatible.
+      # nil (no key typed) for krikri's own compiled plugins, whose
+      # plugins were all written against `params`.
+      typed_args = PluginManager.runtime_plugin?(task.module_name) ? typed_plugin_params(task, final_params, vars_context) : nil
+      wire_vars = plugin_config_wire_vars(task, vars_context)
+
+      # The host entry carries the task's EFFECTIVE connection settings:
+      # a controller-side plugin (fetch:) or any plugin that dials back
+      # out over SSH must connect the way this task's connection vars
+      # say, not the inventory's. remote transport dispatch resolves its
+      # own settings from the full vars; this only has to agree.
+      task_conn = ConnectionSettings.resolve(host, vars_context)
+      config = {
+        "host" => {
+          "name" => host.name,
+          "user" => task_conn.user,
+          "port" => task_conn.port,
+        },
+        "params" => final_params,
+        "args"   => typed_args,
+        "vars"   => wire_vars,
+        # Read by the plugin binary (BasePlugin#resolved_collection_version):
+        # the pinned release whose module source this task's name resolves
+        # to, from krikri's OWN baked per-module release pins
+        # (collection_runtime_data.cr) - not from whatever collections this
+        # controller has. Plugins that model release-dependent module
+        # behavior (the ansible.posix 2.1.x-vs-2.2.x deprecation surface,
+        # issue #1060) decide from this; null when no release is pinned
+        # (ansible-core's own modules, role-private library/ sources, a
+        # captured release without a MANIFEST.json).
+        "collection_version" => CollectionIndex.module_provider_version(task.module_name, @playbook_dir),
+        # Read by PluginManager, not by the plugin binary itself - become:
+        # wraps the *whole* plugin process (local spawn or the remote SSH
+        # command) in `sudo -n -u <user> --`, rather than being something
+        # each plugin has to know about individually. Carried as plain
+        # top-level config fields (not nested under "params") so this
+        # round-trips through async:'s job file (written verbatim from this
+        # same config) without __async_run needing any extra plumbing.
+        "become"      => (become_flag.nil? ? task.become? : become_flag).to_s,
+        "become_user" => become_user,
+        # Same audience as become/become_user above (PluginManager, not the
+        # plugin binary) - carried so the async job-file path (__async_run
+        # reads become back out of the serialized config) can also resolve
+        # the become_flags the sudo wrapper needs (issue #716) and the
+        # become_method that picks the escalation command line (issue
+        # #2509).
+        "become_flags"  => become_flags,
+        "become_method" => become_method,
+      }
+
+      # The per-host unsafe-name registry rides every config: an `async:`
+      # task runs its module in a DETACHED process (`__async_run`, or the
+      # uploaded binary on a remote target) whose own
+      # VarSubstitutor/UnsafeValues registries start empty, so without
+      # this snapshot that process's re-render gates are blind and a
+      # hostile module result could be re-templated there.
+      # VarSubstitutor.hydrate_unsafe_registry_from_config rebuilds both
+      # registries from it before the plugin runs. (It used to ride only
+      # the removed full-vars branch - issue #3470 - which no dispatched
+      # plugin could reach, so the detached-process gate was blind for
+      # every module that actually dispatched.)
+      config_hash = Krikri.plugin_config_any(config).as_h
+      config_hash["unsafe_registry"] = JSON::Any.new({
+        "host"  => JSON::Any.new(host.name),
+        "hosts" => JSON::Any.new(VarSubstitutor.resolved_names_snapshot.transform_values do |names|
+          JSON::Any.new(names.map { |name| JSON::Any.new(name) })
+        end),
+      })
+      Krikri.plugin_config_json(JSON::Any.new(config_hash))
+    end
+
+    # Spec seam (never set by real playbooks): see the block moved
+    # verbatim out of build_plugin_config (issue #3445).
+    private def plugin_config_spec_seam_params(final_params : Hash(String, String)) : Nil
       # python3-dnf-less spec host can model a dnf-capable target
       # (issue #2538). Absent env means the real probe runs.
       if seam = ENV["KRIKRI_DNF_PROBE"]?
@@ -4823,6 +4972,11 @@ module Krikri
         final_params["_libdnf5_probe"] = seam
       end
 
+    end
+
+    # setup:/gather_facts: params for build_plugin_config, moved verbatim
+    # out of it (issue #3445).
+    private def plugin_config_facts_params(task : Task, host : Host, params : Hash(String, String), vars_context : Hash(String, JSON::Any), final_params : Hash(String, String)) : Nil
       # setup:'s discovered_interpreter_python stamp - Ansible emits
       # it on the host's FIRST module invocation that runs interpreter
       # discovery, never after (see first_gather_for_host?); the gate is
@@ -4878,6 +5032,11 @@ module Krikri
       # the equivalent `export K=V; ...` - applies uniformly to every
       # plugin that shells out (command/shell/apt/systemctl/...) rather
       # than needing separate wiring per plugin.
+    end
+
+    # environment:/dnf/async_status params for build_plugin_config, moved
+    # verbatim out of it (issue #3445).
+    private def plugin_config_family_params(task : Task, vars_context : Hash(String, JSON::Any), final_params : Hash(String, String), substituted_env : Hash(String, String)?) : Nil
       final_params["_environment"] = substituted_env.to_json if substituted_env
       # Real's dnf ACTION plugin stamps the pkg_mgr fact it fetched onto
       # the task result only when the task is not delegated, or was
@@ -4905,33 +5064,11 @@ module Krikri
          !async_dir_var.empty?
         final_params["_async_dir"] = async_dir_var
       end
+    end
 
-      # Binary (invalid-UTF-8) param values - a slurp+b64decode'd authkey
-      # templated into `copy: content:` (bloxberg.corosync_pacemaker, issue
-      # #835) - cannot ride the JSON wire raw: the plugin process's
-      # JSON.parse mangles invalid byte sequences into U+FFFD-substituted
-      # text, so the plugin's own content-vs-dest checksum comparison saw
-      # different bytes than the file held and every run reported changed.
-      # Base64-wrapping the affected values under BINARY_WIRE_PREFIX keeps
-      # the wire pure ASCII (lossless through this config's own to_json,
-      # the unsafe-registry re-serialization below, the remote transport's
-      # base64 envelope, AND the plugin-side parse); BasePlugin demotes
-      # them back to the exact original bytes. Valid-UTF-8 values - the
-      # overwhelming majority - pass through untouched.
-      final_params.transform_values! do |value|
-        Krikri.encode_binary_wire_value(value)
-      end
-
-      # The typed counterpart of `params` for an externally supplied
-      # plugin (issue #1758): the same arguments with the JSON types the
-      # playbook wrote, so a plugin taking a bool/number/list/dict - or a
-      # string that merely looks like one - does not have to
-      # reverse-engineer the flattened strings-only wire. protocol: 1
-      # promises unknown keys are ignored, so adding one is compatible.
-      # nil (no key typed) for krikri's own compiled plugins, whose
-      # plugins were all written against `params`.
-      typed_args = PluginManager.runtime_plugin?(task.module_name) ? typed_plugin_params(task, final_params, vars_context) : nil
-
+    # The pruned wire vars for build_plugin_config, moved verbatim out
+    # of it (issue #3445).
+    private def plugin_config_wire_vars(task : Task, vars_context : Hash(String, JSON::Any)) : Hash(String, JSON::Any)
       # Every dispatched plugin reads only this handful of keys (BasePlugin
       # itself only ever pulls the connection keys out of the vars context
       # - see PluginManager::WIRE_VAR_KEYS, which is also the list this
@@ -5005,72 +5142,9 @@ module Krikri
           end
         end
       end
-      wire_vars = pruned
-
-      # The host entry carries the task's EFFECTIVE connection settings:
-      # a controller-side plugin (fetch:) or any plugin that dials back
-      # out over SSH must connect the way this task's connection vars
-      # say, not the inventory's. remote transport dispatch resolves its
-      # own settings from the full vars; this only has to agree.
-      task_conn = ConnectionSettings.resolve(host, vars_context)
-      config = {
-        "host" => {
-          "name" => host.name,
-          "user" => task_conn.user,
-          "port" => task_conn.port,
-        },
-        "params" => final_params,
-        "args"   => typed_args,
-        "vars"   => wire_vars,
-        # Read by the plugin binary (BasePlugin#resolved_collection_version):
-        # the pinned release whose module source this task's name resolves
-        # to, from krikri's OWN baked per-module release pins
-        # (collection_runtime_data.cr) - not from whatever collections this
-        # controller has. Plugins that model release-dependent module
-        # behavior (the ansible.posix 2.1.x-vs-2.2.x deprecation surface,
-        # issue #1060) decide from this; null when no release is pinned
-        # (ansible-core's own modules, role-private library/ sources, a
-        # captured release without a MANIFEST.json).
-        "collection_version" => CollectionIndex.module_provider_version(task.module_name, @playbook_dir),
-        # Read by PluginManager, not by the plugin binary itself - become:
-        # wraps the *whole* plugin process (local spawn or the remote SSH
-        # command) in `sudo -n -u <user> --`, rather than being something
-        # each plugin has to know about individually. Carried as plain
-        # top-level config fields (not nested under "params") so this
-        # round-trips through async:'s job file (written verbatim from this
-        # same config) without __async_run needing any extra plumbing.
-        "become"      => (become_flag.nil? ? task.become? : become_flag).to_s,
-        "become_user" => become_user,
-        # Same audience as become/become_user above (PluginManager, not the
-        # plugin binary) - carried so the async job-file path (__async_run
-        # reads become back out of the serialized config) can also resolve
-        # the become_flags the sudo wrapper needs (issue #716) and the
-        # become_method that picks the escalation command line (issue
-        # #2509).
-        "become_flags"  => become_flags,
-        "become_method" => become_method,
-      }
-
-      # The per-host unsafe-name registry rides every config: an `async:`
-      # task runs its module in a DETACHED process (`__async_run`, or the
-      # uploaded binary on a remote target) whose own
-      # VarSubstitutor/UnsafeValues registries start empty, so without
-      # this snapshot that process's re-render gates are blind and a
-      # hostile module result could be re-templated there.
-      # VarSubstitutor.hydrate_unsafe_registry_from_config rebuilds both
-      # registries from it before the plugin runs. (It used to ride only
-      # the removed full-vars branch - issue #3470 - which no dispatched
-      # plugin could reach, so the detached-process gate was blind for
-      # every module that actually dispatched.)
-      config_hash = Krikri.plugin_config_any(config).as_h
-      config_hash["unsafe_registry"] = JSON::Any.new({
-        "host"  => JSON::Any.new(host.name),
-        "hosts" => JSON::Any.new(VarSubstitutor.resolved_names_snapshot.transform_values do |names|
-          JSON::Any.new(names.map { |name| JSON::Any.new(name) })
-        end),
-      })
-      Krikri.plugin_config_json(JSON::Any.new(config_hash))
+      pruned
     end
+
 
     # The typed counterpart of an external plugin's `params` (issue
     # #1758): one entry per argument, with the JSON type the playbook
