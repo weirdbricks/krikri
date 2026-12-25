@@ -939,6 +939,47 @@ describe "assemble's action-branch remote_src semantics (boolean(strict=False), 
     output.to_s.wont_include("\u{E000}")
   end
 
+  it "crashes on a non-string src at find_needle's split and join TypeError" do
+    output, _scratch = run_playbook(<<-YAML)
+          - assemble:
+              dest: /tmp/krikri-nonstring-assemble-src1.cfg
+              remote_src: false
+              src: 89
+            ignore_errors: true
+          - assemble:
+              dest: /tmp/krikri-nonstring-assemble-src2.cfg
+              remote_src: false
+              src: true
+            ignore_errors: true
+          - assemble:
+              dest: /tmp/krikri-nonstring-assemble-src3.cfg
+              remote_src: false
+              src: 1.5
+            ignore_errors: true
+          - assemble:
+              dest: /tmp/krikri-nonstring-assemble-src4.cfg
+              remote_src: false
+              src: 0
+            ignore_errors: true
+          - assemble:
+              dest: /tmp/krikri-nonstring-assemble-src5.cfg
+              remote_src: false
+              src: false
+            ignore_errors: true
+    YAML
+
+    # ansible-core 2.21.6: path_dwim_relative_stack does source.split('/')
+    # first, so a truthy non-string reports AttributeError split; a falsy
+    # one skips the absolute check and os.path.join raises its TypeError
+    # (live-verified vs 2.21.6).
+    output.must_include(%("msg": "Task failed: '_AnsibleTaggedInt' object has no attribute 'split'"))
+    output.must_include(%("msg": "Task failed: 'bool' object has no attribute 'split'"))
+    output.must_include(%("msg": "Task failed: '_AnsibleTaggedFloat' object has no attribute 'split'"))
+    output.must_include(%("msg": "Task failed: join() argument must be str, bytes, or os.PathLike object, not '_AnsibleTaggedInt'"))
+    output.must_include(%("msg": "Task failed: join() argument must be str, bytes, or os.PathLike object, not 'bool'"))
+    output.wont_include("\u{E000}")
+  end
+
   it "fails a missing delegated src with Ansible's _find_needle text, before the isdir check" do
     output, _scratch = run_playbook(<<-YAML)
           - assemble:
