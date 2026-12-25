@@ -1,0 +1,28 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [start the fake docker daemon] ********************************************
+ok: [localhost]
+
+TASK [three options naming one missing target] *********************************
+--- before
++++ after
+@@ -1,3 +1,3 @@
+ {
+-    "exists": false
++    "exists": true
+ }
+
+changed: [localhost]
+
+TASK [ansible.builtin.debug] ***************************************************
+ok: [localhost] => {
+    "r.warnings": [
+        "Cannot find a container with name or ID \"nosuch\""
+    ]
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=3    changed=1    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+
+[WARNING]: Cannot find a container with name or ID "nosuch"

@@ -1,0 +1,8 @@
+# Issue #3460: range() on none names NoneType
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: range over none
+      ansible.builtin.debug:
+        msg: "{{ range(none) | list }}"

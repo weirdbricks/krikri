@@ -1,0 +1,22 @@
+# Issue #3441: state=absent resolves no container name and warns about none
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: start the fake docker daemon
+      ansible.builtin.command: ./start-daemon
+      environment:
+        FAKE_DOCKER_PROFILE: empty-list
+      changed_when: false
+      check_mode: false
+
+    - name: absent warns about nothing
+      community.docker.docker_container:
+        name: ddf-new
+        image: busybox
+        state: absent
+        pull: never
+        docker_host: "unix://{{ playbook_dir }}/d.sock"
+        ipc_mode: "container:nosuch"
+      register: r
+    - ansible.builtin.debug: {var: r.warnings}

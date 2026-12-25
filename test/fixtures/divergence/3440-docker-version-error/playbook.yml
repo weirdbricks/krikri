@@ -1,0 +1,19 @@
+# Issue #3440: a failed /version probe fails instead of assuming API 1.41
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: start the fake docker daemon
+      ansible.builtin.command: ./start-daemon
+      environment:
+        FAKE_DOCKER_PROFILE: version-500
+      changed_when: false
+      check_mode: false
+
+    - name: version probe fails
+      community.docker.docker_container:
+        name: ddf-web
+        image: busybox
+        state: started
+        pull: never
+        docker_host: "unix://{{ playbook_dir }}/d.sock"
