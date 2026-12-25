@@ -165,19 +165,18 @@ module Krikri
       @vars_files_cache[cache_key] = merged
       @vars_files_origins_cache[cache_key] = merged_origins
       # Only a host's CURRENT generation entry is ever looked up (the key
-      # embeds the generation, which only ever increases), so older
-      # entries for this host are unreachable garbage. Every register:/
-      # fact write bumps the generation - without this sweep the cache
-      # grows one full vars_files set per bump for the whole run. Other
-      # hosts' latest entries are kept; they still serve if their own
-      # generation hasn't moved.
-      prefix = "#{host.name}\u0000"
-      @vars_files_cache.keys.each do |key|
-        @vars_files_cache.delete(key) if key.starts_with?(prefix) && key != cache_key
+      # embeds the generation, which only ever increases), so the host's
+      # previous entry is unreachable garbage. Every register:/fact write
+      # bumps the generation - without this eviction the cache grows one
+      # full vars_files set per bump for the whole run. The previous key
+      # is tracked per host, so eviction stays O(1) instead of sweeping
+      # every cache key on every load. Other hosts' latest entries are
+      # kept; they still serve if their own generation hasn't moved.
+      if previous_key = @vars_files_cache_keys[host.name]?
+        @vars_files_cache.delete(previous_key)
+        @vars_files_origins_cache.delete(previous_key)
       end
-      @vars_files_origins_cache.keys.each do |key|
-        @vars_files_origins_cache.delete(key) if key.starts_with?(prefix) && key != cache_key
-      end
+      @vars_files_cache_keys[host.name] = cache_key
       merged
     end
 
@@ -1449,7 +1448,7 @@ module Krikri
       when Array
         "[" + value.as_a.map { |item| python_repr(item) }.join(", ") + "]"
       when Hash
-        "{" + value.as_h.map { |key, item| "#{python_repr(JSON::Any.new(key))}: #{python_repr(item)}" }.join(", ") + "}"
+        "{" + value.as_h.map { |key, item| "#{ResultDisplay.python_repr_string(key)}: #{python_repr(item)}" }.join(", ") + "}"
       else
         raw.to_s
       end
@@ -3559,7 +3558,7 @@ module Krikri
     private def stage_large_copy_source(params : Hash(String, String), src : String, host : Host, vars_context : Hash(String, JSON::Any)) : Hash(String, String)
       conn = ConnectionSettings.resolve(host, vars_context)
 
-      if match = precomputed_copy_match(params, src, host, vars_context)
+      if match = precomputed_copy_match(params, src, host, vars_context, conn)
         return match
       end
 
@@ -3623,7 +3622,7 @@ module Krikri
     # `nil` when they don't (or the match couldn't be determined),
     # telling the caller to fall through to its normal unconditional
     # upload path unchanged.
-    private def precomputed_copy_match(params : Hash(String, String), src : String, host : Host, vars_context : Hash(String, JSON::Any)) : Hash(String, String)?
+    private def precomputed_copy_match(params : Hash(String, String), src : String, host : Host, vars_context : Hash(String, JSON::Any), conn : ConnectionSettings? = nil) : Hash(String, String)?
       # force: false's own "dest exists at all -> unchanged, no
       # checksum involved" short-circuit lives entirely in copy.cr and
       # doesn't need src staged either way - simplest to just leave that
@@ -3647,7 +3646,7 @@ module Krikri
         if [ -f "$p" ]; then sha1sum "$p" | cut -d' ' -f1; else echo NOFILE; fi
         SCRIPT
 
-      conn = ConnectionSettings.resolve(host, vars_context)
+      conn ||= ConnectionSettings.resolve(host, vars_context)
       result = SSHManager.exec_script(
         conn.conn_host,
         conn.user,

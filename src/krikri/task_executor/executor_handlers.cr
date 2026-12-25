@@ -435,6 +435,7 @@ module Krikri
     # #load_vars_files in executor_task_exec.cr, the only consumer).
     @vars_files_cache = Hash(String, Hash(String, JSON::Any)).new
     @vars_files_origins_cache = Hash(String, Hash(String, VarOrigin)).new
+    @vars_files_cache_keys = Hash(String, String).new
 
     private def flatten_handler_blocks(handlers : Array(Task)) : Array(Task)
       handlers.flat_map do |handler|
