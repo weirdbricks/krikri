@@ -748,8 +748,8 @@ module Krikri
       gather_async = if parallel_var && !parallel_var.raw.nil?
                        # nil is the conversion FAILURE, distinct from a
                        # converted false (which just picks the serial form).
-                       if (converted = strict_boolean_value(parallel_var)).nil?
-                         message = boolean_value_error(parallel_var)
+                       if (converted = PluginHelpers::BoolConversion.strict_value(parallel_var)).nil?
+                         message = PluginHelpers::BoolConversion.strict_detail(parallel_var)
                          @facts_parallel_failures[host.name] = message
                          return {false, message, false}
                        end

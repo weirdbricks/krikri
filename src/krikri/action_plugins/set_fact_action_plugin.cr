@@ -1,5 +1,6 @@
 require "json"
 require "../base_action_plugin"
+require "../plugin_helpers/bool_conversion"
 
 module Krikri
   # set_fact: (ansible.builtin.set_fact) as a controller-side action
@@ -27,7 +28,7 @@ module Krikri
       cacheable = false
       if raw = @params["cacheable"]?
         native = cacheable_native(raw)
-        if error = strict_boolean_error(native)
+        if error = PluginHelpers::BoolConversion.strict_value_error(native)
           return ActionResult.final(Krikri.mark_failed_key_order(
             ActionResult.plugin_result_json(false, true, "Task failed: #{error}"), FAILED_KEY_ORDER_EXCEPTION_FIRST))
         end
@@ -150,15 +151,10 @@ module Krikri
         ActionResult.plugin_result_json(false, true, "Task failed: #{invalid}", extra), FAILED_KEY_ORDER_EXCEPTION_FIRST)))
     end
 
-    # boolean(..., strict=True)'s verdict for a value #strict_boolean_error
+    # boolean(..., strict=True)'s verdict for a value #cacheable_native
     # accepted: convert_bool's own true spellings plus the numbers 1/1.0.
     private def truthy_native?(native : JSON::Any) : Bool
-      case raw = native.raw
-      when Bool    then raw
-      when Int64   then raw == 1
-      when Float64 then raw == 1.0
-      else              ArgspecValidator::REAL_TRUE.includes?(native.as_s.strip.downcase)
-      end
+      PluginHelpers::BoolConversion.strict_value(native) || false
     end
 
     # The executor marks every set_fact param value with
@@ -178,59 +174,6 @@ module Krikri
         JSON::Any.new(nil)
       else
         JSON::Any.new(raw)
-      end
-    end
-
-    # convert_bool.boolean(strict=True) over the value's native type:
-    # the boolean spellings Ansible accepts case-insensitively after strip,
-    # plus the ints 1/0 and floats 1.0/0.0 (Ansible's BOOLEANS set holds
-    # them as numbers - a quoted "1.0" STRING is NOT valid there, but a
-    # demoted literal is text this wire cannot distinguish; the native
-    # form is the common one).
-    private def strict_boolean_error(native : JSON::Any) : String?
-      case raw = native.raw
-      when Bool
-        nil
-      when Int64
-        return nil if raw == 1 || raw == 0
-        value_error(native)
-      when Float64
-        return nil if raw == 1.0 || raw == 0.0
-        value_error(native)
-      when String
-        normalized = raw.downcase.strip
-        return nil if ArgspecValidator::REAL_TRUE.includes?(normalized)
-        return nil if ArgspecValidator::REAL_FALSE.includes?(normalized)
-        value_error(native)
-      else
-        value_error(native)
-      end
-    end
-
-    private def value_error(native : JSON::Any) : String
-      "The value '#{python_value_text(native)}' is not a valid boolean. Valid booleans include: #{PluginHelpers::BoolConversion.booleans_repr.join(", ")}"
-    end
-
-    # to_text(value) for the error message: scalars match Ansible's str()
-    # directly; JSON-shaped containers get Ansible's Python str() spacing
-    # (", " between items).
-    private def python_value_text(native : JSON::Any) : String
-      case raw = native.raw
-      when Nil            then "None"
-      when Bool           then raw ? "True" : "False"
-      when Int64, Float64 then raw.to_s
-      when Array          then "[" + native.as_a.map { |item| python_scalar_repr(item) }.join(", ") + "]"
-      when Hash           then "{" + native.as_h.map { |key, value| "'#{key}': #{python_scalar_repr(value)}" }.join(", ") + "}"
-      else                     native.as_s
-      end
-    end
-
-    private def python_scalar_repr(value : JSON::Any) : String
-      case raw = value.raw
-      when Bool   then raw ? "True" : "False"
-      when String then "'#{raw}'"
-      when Nil    then "None"
-      else             value.to_s
       end
     end
 

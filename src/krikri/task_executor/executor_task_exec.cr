@@ -11,6 +11,8 @@ require "../plugin_helpers/script_command_line"
 require "../plugin_helpers/interpreter_probe"
 require "../plugin_helpers/python_pattern"
 require "../argument_spec_validation"
+require "../plugin_helpers/bool_conversion"
+require "../py_dump"
 
 module Krikri
   class TaskExecutor
@@ -1447,31 +1449,13 @@ module Krikri
       origin_context_block(path, lines, name_idx + 1, name_col)
     end
 
-    # Mirrors Python's repr() for the shapes an argument-spec value can
-    # take: ansible interpolates the offending value into a conversion
-    # failure reason through repr(), so strings surface quoted the way
-    # Python would quote them (single quotes preferred, doubles only when
-    # the text itself contains a single quote and no double quote).
+    # Delegates to ResultDisplay.python_repr - the one shared Python repr()
+    # (issue #3443): delegating here instead of a local copy is what gives
+    # this path PyDump.py_float_str floats (1e-05, not Crystal's 1.0e-5),
+    # bare bigint digits and key_marker bare-scalar keys, all live-verified
+    # vs ansible-core 2.21.6 (see the 3443 corpus case).
     private def python_repr(value : JSON::Any) : String
-      raw = value.raw
-      case raw
-      when Nil
-        "None"
-      when Bool
-        raw ? "True" : "False"
-      when Int64, Float64
-        raw.to_s
-      when String
-        # Python's repr escapes control characters, so a raw newline in
-        # an offending container value stays escaped text in the reason.
-        ResultDisplay.python_repr_string(raw)
-      when Array
-        "[" + value.as_a.map { |item| python_repr(item) }.join(", ") + "]"
-      when Hash
-        "{" + value.as_h.map { |key, item| "#{python_repr(JSON::Any.new(key))}: #{python_repr(item)}" }.join(", ") + "}"
-      else
-        raw.to_s
-      end
+      ResultDisplay.python_repr(value)
     end
 
     # Python's own str() of a resolved value, for the lookup-plugin and
@@ -1485,8 +1469,8 @@ module Krikri
       when Nil     then "None"
       when Bool    then raw ? "True" : "False"
       when Int64   then raw.to_s
-      when Float64 then raw.to_s
-      when String  then raw
+      when Float64 then Krikri::PyDump.py_float_str(raw)
+      when String  then Krikri.bigint_digits(raw) || raw
       else              python_repr(value)
       end
     end
@@ -4692,9 +4676,9 @@ module Krikri
         final_params["_facts_action_call"] = "true"
         if entries && !entries_error
           final_params["_facts_modules"] = entries.to_json
-          final_params["_ansible_gather_async"] = gather_async_param(params, vars_context, entries)
+          final_params["_ansible_gather_async"] = gather_async_param(task, params, vars_context, entries)
         else
-          final_params["_ansible_gather_async"] = gather_async_param(params, vars_context)
+          final_params["_ansible_gather_async"] = gather_async_param(task, params, vars_context)
         end
       end
 
@@ -5453,13 +5437,13 @@ module Krikri
       native = if var = vars_context["ansible_facts_parallel"]?
                  var
                else
-                 parallel_arg_native(params)
+                 parallel_arg_native(task, params, vars_context)
                end
       # Neither set, or an explicit Python None (YAML `parallel:`, a
       # templated null): the action's `parallel is None` branch picks the
       # module-count default and never reaches the conversion.
       return nil if native.nil? || native.raw.nil?
-      return nil unless error = strict_boolean_error(native)
+      return nil unless error = PluginHelpers::BoolConversion.strict_value_error(native)
       Krikri.mark_raised_action_exception(Krikri.mark_failed_key_order(JSON.parse({
         "changed" => false,
         "failed"  => true,
@@ -5495,7 +5479,7 @@ module Krikri
     # `cacheable:` (same three wire shapes: the literal-null sentinel, the
     # parser's non-string-literal marker, and the whole-span templated
     # expression's native-type prefix). nil when the task arg is absent.
-    private def parallel_arg_native(params : Hash(String, String)) : JSON::Any?
+    private def parallel_arg_native(task : Task, params : Hash(String, String), vars_context : Hash(String, JSON::Any)) : JSON::Any?
       raw = params["parallel"]? || return nil
       if raw == Krikri::NONE_SENTINEL
         JSON::Any.new(nil)
@@ -5507,59 +5491,16 @@ module Krikri
         end
       elsif native = Krikri.non_string_scalar(raw)
         native
+      elsif task.literal_params.try(&.["parallel"]?)
+        # A literal container/scalar the playbook wrote keeps its YAML
+        # type in LiteralParam, but the flat wire comma-joins a scalar
+        # list (issue #3443) - typed_plugin_param recovers the native
+        # value (with its wire-staleness guard) so boolean() sees the
+        # list real sees, not flattened text.
+        typed_plugin_param(task, "parallel", raw, vars_context)
       else
         JSON::Any.new(raw)
       end
-    end
-
-    # convert_bool.boolean(strict=True) over the value's native type - the
-    # same matrix Ansible's gather_facts `parallel:` conversion runs, kept
-    # in step with SetFactActionPlugin#strict_boolean_error (mirrored rather
-    # than shared because the two live in different binaries).
-    private def strict_boolean_error(native : JSON::Any) : String?
-      # Valid exactly when strict_boolean_value can convert it (below):
-      # Bool always; Int64/Float64 only 1/0 (strict_boolean_value maps
-      # any other number to false via `raw == 1`, so reject those here
-      # by type); String only via the REAL_TRUE/REAL_FALSE sets.
-      case raw = native.raw
-      when Bool
-        nil
-      when Int64
-        (raw == 1 || raw == 0) ? nil : boolean_value_error(native)
-      when Float64
-        (raw == 1.0 || raw == 0.0) ? nil : boolean_value_error(native)
-      when String
-        strict_boolean_string(raw).nil? ? boolean_value_error(native) : nil
-      else
-        boolean_value_error(native)
-      end
-    end
-
-    private def boolean_value_error(native : JSON::Any) : String
-      "The value '#{python_value_text(native)}' is not a valid boolean. Valid booleans include: #{PluginHelpers::BoolConversion.booleans_repr.join(", ")}"
-    end
-
-    # convert_bool.boolean(strict=True)'s VALUE for a `parallel:` that
-    # already passed strict_boolean_error - nil when the value is not in
-    # Ansible's BOOLEANS sets after all.
-    private def strict_boolean_value(native : JSON::Any) : Bool?
-      case raw = native.raw
-      when Bool
-        raw
-      when Int64
-        raw == 1
-      when Float64
-        raw == 1.0
-      when String
-        strict_boolean_string(raw)
-      end
-    end
-
-    private def strict_boolean_string(raw : String) : Bool?
-      normalized = raw.downcase.strip
-      return true if ArgspecValidator::REAL_TRUE.includes?(normalized)
-      return false if ArgspecValidator::REAL_FALSE.includes?(normalized)
-      nil
     end
 
     # The `_ansible_gather_async` wire value a gather_facts: task carries
@@ -5571,12 +5512,12 @@ module Krikri
     # the action's module-count default, which is a single setup module
     # here, i.e. serial. An invalid value never reaches this: the strict
     # conversion failed the task first (gather_facts_parallel_failure).
-    private def gather_async_param(params : Hash(String, String), vars_context : Hash(String, JSON::Any), entries : JSON::Any? = nil) : String
-      native = vars_context["ansible_facts_parallel"]? || parallel_arg_native(params)
+    private def gather_async_param(task : Task, params : Hash(String, String), vars_context : Hash(String, JSON::Any), entries : JSON::Any? = nil) : String
+      native = vars_context["ansible_facts_parallel"]? || parallel_arg_native(task, params, vars_context)
       # Unset, the action defaults `parallel` to True for more than one
       # FACTS_MODULES entry and False for one (gather_facts.py's run()).
       return ((entries.try(&.as_a?).try(&.size) || 0) > 1).to_s if native.nil? || native.raw.nil?
-      (strict_boolean_value(native) || false).to_s
+      (PluginHelpers::BoolConversion.strict_value(native) || false).to_s
     end
 
     # The task's wire-string params as native values - the shape the
@@ -5597,29 +5538,6 @@ module Krikri
                       end
       end
       native
-    end
-
-    # to_text(value) for the error message: scalars match Ansible's str()
-    # directly; JSON-shaped containers get Ansible's Python str() spacing
-    # (", " between items) - mirrored from SetFactActionPlugin.
-    private def python_value_text(native : JSON::Any) : String
-      case raw = native.raw
-      when Nil            then "None"
-      when Bool           then raw ? "True" : "False"
-      when Int64, Float64 then raw.to_s
-      when Array          then "[" + native.as_a.map { |item| python_scalar_repr(item) }.join(", ") + "]"
-      when Hash           then "{" + native.as_h.map { |key, value| "'#{key}': #{python_scalar_repr(value)}" }.join(", ") + "}"
-      else                     native.as_s
-      end
-    end
-
-    private def python_scalar_repr(value : JSON::Any) : String
-      case raw = value.raw
-      when Bool   then raw ? "True" : "False"
-      when String then "'#{raw}'"
-      when Nil    then "None"
-      else             value.to_s
-      end
     end
 
     # Ansible's group_by/add_host action plugins iterate a YAML list arg's
