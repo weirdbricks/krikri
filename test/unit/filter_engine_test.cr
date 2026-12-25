@@ -8,7 +8,6 @@ private def s(value : String) : JSON::Any
 end
 
 describe Krikri::VariableSubstitutor::FilterEngine do
-  serial! # mutates process-global state (ENV / engine settings)
 
   private def engine
     Krikri::VariableSubstitutor::FilterEngine.new
@@ -51,9 +50,7 @@ describe Krikri::VariableSubstitutor::FilterEngine do
     engine.apply(null_value, "default(0)").as_i.must_equal(0)
   end
 
-  # jinja2's escape()/markupsafe mapping, on the hand-rolled fallback path
-  # (the `lookup(...) | escape` on a set_fact value that reached it failed
-  # with "No filter named 'escape'" - issue #2455).
+  # jinja2's escape()/markupsafe mapping (issue #2455).
   it "escapes HTML entities like jinja2's escape filter" do
     engine.apply(s(%(a<b"c'd&e)), "escape").as_s.must_equal("a&lt;b&#34;c&#39;d&amp;e")
     engine.apply(JSON::Any.new(5_i64), "e").as_s.must_equal("5")
@@ -62,14 +59,8 @@ describe Krikri::VariableSubstitutor::FilterEngine do
   end
 
   it "default(a ~ b ~ c) evaluates a Jinja2 `~`-concatenation argument, not just `+`/`-`" do
-    # Real bug found benchmarking weareinteractive.users' own `user.home
-    # | default(users_home ~ '/' ~ user.username)` (building a user's
-    # home path from two variables). The existing `+`/`-`-concatenation
-    # default() delegation to ExpressionEvaluator never checked for `~`
-    # (Jinja2's own distinct string-concat operator), so a `~`-only
-    # default argument fell through to a plain #resolve_expression call
-    # with no `~` concept at all, resolving to nil - the whole home path
-    # collapsed to an empty string.
+    # A `~`-concatenated default() argument is evaluated as Jinja2's
+    # string-concatenation operator, not left as unparsed text.
     scoped_engine = engine_named(users_home: JSON::Any.new("/home"), username: JSON::Any.new("alice"))
 
     scoped_engine.apply(null_value, %(default(users_home ~ '/' ~ username))).as_s.must_equal("/home/alice")
@@ -91,14 +82,9 @@ describe Krikri::VariableSubstitutor::FilterEngine do
   end
 
   it "default(fallback, true) also replaces a real, defined-but-falsy value" do
-    # Real bug found benchmarking geerlingguy.php: `pm.max_requests = {{
-    # item.pool_pm_max_requests | default(500, true) }}` where the real
-    # value is the int 0 (a legitimate, deliberately-set value meaning
-    # "unlimited", not a mistake) - defined and non-nil, so `undefined?`
-    # alone never caught it, always leaving the real 0 instead of the
-    # role's own intended fallback of 500. The 2-arg boolean form must
-    # also replace any falsy value (0, false, empty array/hash), not
-    # just nil/empty-string.
+    # `default(500, true)` also replaces a defined-but-falsy value:
+    # the 2-arg boolean form replaces any falsy value (0, false, empty
+    # array/hash), not just nil/empty-string.
     engine.apply(JSON::Any.new(0_i64), "default(500, true)").as_i.must_equal(500)
     engine.apply(JSON::Any.new(false), "default('yes', true)").as_s.must_equal("yes")
   end
@@ -130,15 +116,9 @@ describe Krikri::VariableSubstitutor::FilterEngine do
   end
 
   it "treats the engine's own internal \"undefined\" sentinel text as undefined for default()" do
-    # Real bug found benchmarking robertdebock.bootstrap (round 18):
-    # `_bootstrap_packages[key] | default(_bootstrap_packages[other_key])
-    # | default(_bootstrap_packages[os_family])` - a missing dict key
-    # resolves (via VariableLookup and several ExpressionEvaluator call
-    # sites) to the literal string "undefined" rather than a real
-    # Undefined type, but `undefined?` only ever recognized nil/empty
-    # string, so a non-empty "undefined" string sailed straight through
-    # default() unreplaced - the whole chain resolved to the literal
-    # package name "undefined", which then failed to install.
+    # The engine's internal "undefined" sentinel text counts as
+    # undefined for default(), so a missing dict key in a default()
+    # chain is replaced instead of passing the literal string through.
     engine.apply(s("undefined"), %(default('fallback'))).as_s.must_equal("fallback")
   end
 
@@ -181,31 +161,15 @@ describe Krikri::VariableSubstitutor::FilterEngine do
   end
 
   it "strips a regex-matched prefix with regex_replace and a backreference" do
-    # Real bug found benchmarking geerlingguy.node_exporter's own
-    # `_github_release.json.tag_name | regex_replace('^v?([0-9\.]+)$',
-    # '\1')` (stripping a GitHub release tag's leading "v", e.g.
-    # "v1.12.1" -> "1.12.1") - regex_replace was entirely missing from
-    # this plain `{{ }}` evaluator (Crinja's own separate pipeline
-    # already had one, but a bare `{{ tag | regex_replace(...) }}` span
-    # never reaches Crinja at all), so it fell through to the
-    # unknown-filter passthrough, returning the value completely
-    # unchanged - the still-"v"-prefixed version then built a download
-    # URL with a doubled "v" that doesn't exist as a real release.
+    # regex_replace strips a regex-matched prefix and honours the
+    # `\1` backreference ("v1.12.1" -> "1.12.1").
     result = engine.apply(s("v1.12.1"), %(regex_replace('^v?([0-9.]+)$', '\\1')))
     result.as_s.must_equal("1.12.1")
   end
 
   it "evaluates a `~`-concatenated regex_replace pattern argument, not just a literal one" do
-    # Real bug found benchmarking prometheus.prometheus._common's own
-    # `regex_replace(ansible_collection_name ~ '.', '')` (stripping a
-    # role's own collection-namespace prefix off its FQCN) -
-    # resolve_expression (the general filter-ARGUMENT resolver) never
-    # had the same `~`-concatenation delegation resolve_default_arg
-    # already has for default()'s own argument, so the pattern stayed
-    # the literal unparsed text "ansible_collection_name ~ '.'" instead
-    # of the real computed "prometheus.prometheus." - nothing ever
-    # matched, and the full FQCN was used verbatim as a systemd service
-    # name/template filename that doesn't exist under that name.
+    # A `~`-concatenated regex_replace pattern argument evaluates to
+    # the computed string, like any other filter argument.
     scoped_engine = engine_with("ansible_collection_name", JSON::Any.new("prometheus.prometheus"))
 
     result = scoped_engine.apply(s("prometheus.prometheus.node_exporter"), %(regex_replace(ansible_collection_name ~ '.', '')))
@@ -241,11 +205,7 @@ describe Krikri::VariableSubstitutor::FilterEngine do
   end
 
   it "hashes with the default sha1 algorithm when no argument is given" do
-    # Real bug found benchmarking geerlingguy.supervisor's own
-    # supervisord.conf.j2: `{SHA}{{ supervisor_password|hash('sha1') }}`
-    # (rendered via Crinja, not this evaluator, but the plain `{{ }}`
-    # evaluator had no `hash` filter at all either - checked both per
-    # this codebase's usual rule). Value verified against Python's own
+    # The default sha1 digest matches Python's
     # `hashlib.sha1(b'mysecret').hexdigest()`.
     engine.apply(s("mysecret"), "hash").as_s.must_equal("e9fe51f94eadabf54dbf2fbbd57188b9abee436e")
   end
@@ -255,11 +215,8 @@ describe Krikri::VariableSubstitutor::FilterEngine do
   end
 
   it "password_hash produces a real crypt(3) hash, not the plaintext passthrough" do
-    # Real bug found benchmarking robertdebock.users: `password: "{{
-    # 'secret' | password_hash('sha512') }}"` (the standard way any
-    # role sets a user's password) was entirely unimplemented - the
-    # plaintext string passed straight through unfiltered and landed
-    # verbatim in /etc/shadow instead of a salted hash.
+    # `'secret' | password_hash('sha512')` produces a salted crypt(3)
+    # hash, never the plaintext.
     result = engine.apply(s("AlicePass123!"), %(password_hash('sha512'))).as_s
     expect(str_starts_with?(result, "$6$")).must_equal(true)
     result.wont_include("AlicePass123!")
@@ -345,23 +302,15 @@ describe Krikri::VariableSubstitutor::FilterEngine do
   end
 
   it "split with no argument splits on whitespace runs, matching Python's str.split()" do
-    # Real bug found benchmarking geerlingguy.nfs: `split` with no
-    # delimiter argument (`nfs_exports | map('split')`) passed an EMPTY
-    # STRING delimiter to Crystal's own String#split, which splits into
-    # individual *characters* for an empty-string arg - not the same as
-    # Crystal's own no-arg String#split overload, which already matches
-    # Python/Jinja2's whitespace-run default.
+    # `split` with no delimiter splits on whitespace runs, matching
+    # Python's str.split() (an empty-string delimiter is not used).
     result = engine.apply(s("/srv/nfs/share  *(ro,sync)"), "split").as_a.map(&.as_s)
     result.must_equal(["/srv/nfs/share", "*(ro,sync)"])
   end
 
   it "map('split') applies the filter-name form, not just map(attribute=...)" do
-    # Real bug found benchmarking geerlingguy.nfs's own "Ensure
-    # directories to export exist" task: `nfs_exports | map('split') |
-    # map('first') | unique` (pulling the directory-path column out of
-    # each raw export line). Only map(attribute='x') was implemented -
-    # the filter-name positional form silently no-op'd, so the whole
-    # export line (options text included) got used as a directory path.
+    # `map('split')` applies the filter-name positional form, not
+    # just map(attribute='x').
     list = JSON::Any.new(["a,b,c", "d,e,f"].map { |str| JSON::Any.new(str) })
     result = engine.apply(list, %(map('split', ','))).as_a.map { |item| item.as_a.map(&.as_s) }
     result.must_equal([["a", "b", "c"], ["d", "e", "f"]])
@@ -410,11 +359,8 @@ describe Krikri::VariableSubstitutor::FilterEngine do
   end
 
   it "raises for an unknown collection-qualified filter WITH arguments, naming the filter alone" do
-    # nephelaiio.pip / nephelaiio.gitlab's own
-    # `pip_packages_default | nephelaiio.plugins.sorted_get(overrides)`:
-    # the name regex previously only matched \w+, so a dotted unknown
-    # filter with arguments raised with the whole "name(args)" text as
-    # the "filter name" instead of the filter name Ansible reports.
+    # The name of a dotted unknown filter is reported alone, not as
+    # the whole "name(args)" text.
     assert_raises_message(Krikri::VariableSubstitutor::FilterEngine::UnknownFilterError,
       "No filter named 'nephelaiio.plugins.sorted_get'.") do
       engine.apply(s("hello"), "nephelaiio.plugins.sorted_get(overrides)")
@@ -541,15 +487,8 @@ describe Krikri::VariableSubstitutor::FilterEngine do
   end
 
   it "int filter truncates a native Float64 directly, matching Python's int()" do
-    # Real bug found benchmarking geerlingguy.swap's own check-size.yml
-    # (`(stat.size / 1024 / 1024) | int`) once division itself was
-    # fixed - a division result is always a float in Jinja2. The
-    # old implementation always went through #as_string first, turning
-    # a Float64 into its own decimal-point STRING repr ("256.0"), and
-    # Crystal's strict String#to_i64? rejects any decimal point
-    # outright, always falling to the 0 default - `{{ 256.0 | int }}`
-    # rendered "0" instead of "256", for ANY float, not just one
-    # arriving via division.
+    # A float operand goes through Python's int() directly (256.0 ->
+    # 256), not through its decimal-string repr.
     engine.apply(JSON::Any.new(256.0), "int").as_i64.must_equal(256)
     engine.apply(JSON::Any.new(5.7), "int").as_i64.must_equal(5)
     engine.apply(JSON::Any.new(-5.7), "int").as_i64.must_equal(-5)
@@ -565,16 +504,9 @@ describe Krikri::VariableSubstitutor::FilterEngine do
   end
 
   it "raises on a numeric or bool `length` operand, like Python's len()" do
-    # Real bug found via srsp.oracle-java (nested dep of
-    # wcm_io_devops.aem_cms): `when: java_version > 8 and
-    # java_subversion | length == 0` where java_subversion holds a
-    # native YAML float (0.1). ansible-core fails the task outright
-    # ("object of type '_AnsibleTaggedFloat' has no len()" on 2.19);
-    # this engine's old `else` coercion took the decimal string repr's
-    # length (3) instead, so the task silently skipped/ran and krikri
-    # executed ~40 more tasks before dying on a phantom downstream
-    # error, diverging the whole recap (ok=15/skipped=41 vs ok=8/
-    # skipped=7). Same Python-parity class as the NoneType raise above.
+    # `length` on a numeric or bool operand raises like Python's
+    # len() ("object of type 'float' has no len()"); ansible-core
+    # fails the task outright on the same operand.
     assert_raises_message(Exception, "object of type 'float' has no len()") do
       engine.apply(JSON::Any.new(0.1), "length")
     end
@@ -591,15 +523,10 @@ describe Krikri::VariableSubstitutor::FilterEngine do
   end
 
   it "bool filter only recognizes Ansible's own keyword set, not general truthiness" do
-    # Real bug found benchmarking geerlingguy.gitlab's own "restart
-    # gitlab" handler: `failed_when: gitlab_restart_handler_failed_when
-    # | bool`, whose default value is the arbitrary expression STRING
-    # 'gitlab_restart.rc != 0' (not a recognized true/false keyword).
-    # Previously reused the generic (correct-for-`when:`) #truthy?
-    # helper, so any non-empty, non-"0"/"false" string came out true
-    # here - verified directly against ansible-playbook (`{{
-    # 'gitlab_restart.rc != 0' | bool }}` renders "false") that an
-    # unrecognized string must render false, not true.
+    # The `bool` filter only recognizes Ansible's own keyword set:
+    # an unrecognized string such as 'gitlab_restart.rc != 0'
+    # renders false, not general truthiness (verified directly
+    # against ansible-playbook).
     engine.apply(s("gitlab_restart.rc != 0"), "bool").as_bool.must_equal(false)
     engine.apply(s("some random text"), "bool").as_bool.must_equal(false)
   end
@@ -628,18 +555,12 @@ describe Krikri::VariableSubstitutor::FilterEngine do
   end
 
   it "raises a clean error for first/last on a genuinely empty sequence, matching Jinja2's do_first/do_last" do
-    # Real bug found benchmarking robertdebock.mount_options (round
-    # 140): `ansible_mounts | selectattr(...) | first` on an empty match
-    # used to silently return nil, letting a corrupted value flow
-    # through undetected and fail much LATER in an unrelated task with a
-    # confusing message - ansible-playbook hard-fails immediately
-    # at the source with "No first item, sequence was empty."
+    # first/last on an empty sequence raise Jinja2's do_first/do_last
+    # wording instead of silently returning nil.
+    # FilterFailureError: the filter was found and ran, it failed -
+    # the typed class routes the failure through Ansible's wording
+    # channels (issue #548).
     empty = JSON.parse("[]")
-    # FilterFailureError (not a bare Exception): the filter was found and
-    # ran, it failed - the typed class is what routes the failure through
-    # Ansible's own wording channels (task-arg finalization chain,
-    # when:/loop clean task failure) instead of an untyped crash (issue
-    # #548, lean_delivery.jmeter).
     assert_raises_message(Krikri::VariableSubstitutor::FilterEngine::FilterFailureError, "No first item, sequence was empty.") { engine.apply(empty, "first") }
     assert_raises_message(Krikri::VariableSubstitutor::FilterEngine::FilterFailureError, "No last item, sequence was empty.") { engine.apply(empty, "last") }
 
@@ -744,13 +665,7 @@ describe Krikri::VariableSubstitutor::FilterEngine do
   end
 
   it "strips the last path component with dirname, and keeps only it with basename" do
-    # Real bug found benchmarking geerlingguy.mysql: entirely
-    # unimplemented before, so `path | dirname` fell through to the
-    # unknown-filter passthrough (the full path unchanged) - a `file:
-    # {path: "{{ mysql_log_error | dirname }}", state: directory}` task
-    # then created a directory at the *full* log-error path itself
-    # instead of its parent, so mysqld found a directory where it
-    # expected to open its error log file and failed to start.
+    # dirname/basename split a path the way Python's os.path does.
     engine.apply(s("/var/log/mysql/mysql.err"), "dirname").as_s.must_equal("/var/log/mysql")
     engine.apply(s("/var/log/mysql/mysql.err"), "basename").as_s.must_equal("mysql.err")
   end
@@ -796,16 +711,9 @@ describe Krikri::VariableSubstitutor::FilterEngine do
   end
 
   it "re-templates a selectattr()-compared attribute that's itself an unrendered template string" do
-    # Real bug found benchmarking openstack.ansible-hardening's own
-    # package install/removal: `stig_packages_rhel7 | selectattr(
-    # 'enabled') | selectattr('state', 'equalto', item) | sum(attribute
-    # ='packages', start=[])`, where every entry's `state:` is given as
-    # `"{{ security_package_state }}"` rather than a literal "present"/
-    # "absent" (Ansible's usual recursive value re-templating).
-    # Comparing that raw, still-`{{ }}`-bearing text against a real
-    # "present" value never matched, so `selectattr('state', 'equalto',
-    # 'present')` always excluded every such entry - chrony (gated
-    # exactly this way) was silently never installed.
+    # A selectattr()-compared attribute that is itself an unrendered
+    # template string is re-templated before comparison (Ansible's
+    # recursive value re-templating), so it can match a literal.
     engine_with_vars = engine_with("security_package_state", JSON::Any.new("present"))
     value = JSON.parse(%([{"packages": ["chrony"], "state": "{{ security_package_state }}", "enabled": true}]))
 
@@ -814,16 +722,9 @@ describe Krikri::VariableSubstitutor::FilterEngine do
   end
 
   it "selectattr() accepts a dotted path into a nested dict, Jinja2's own behavior" do
-    # Real bug found benchmarking githubixx.containerd's own "Set
-    # modprobe_location": `modprobe_locations.results | selectattr(
-    # 'stat.exists', '==', True) | map(attribute='path') | first`, over
-    # a real stat: loop's registered results (each a dict with a nested
-    # `stat: {exists: true/false, ...}`). A single `item[attr]?` lookup
-    # treated "stat.exists" as one literal top-level key, which never
-    # exists on the result dict - always nil, excluding every item
-    # regardless of the real nested value, so the whole loop's `first`
-    # then raised on an always-empty list even though 2 of 3 stat
-    # results genuinely had exists: true.
+    # selectattr() accepts a dotted path into a nested dict
+    # ('stat.exists' on a stat: result), following Jinja2's
+    # make_attrgetter rather than treating it as one literal key.
     engine = engine_with
     value = JSON.parse(%([
       {"path": "/a", "stat": {"exists": false}},
@@ -836,14 +737,9 @@ describe Krikri::VariableSubstitutor::FilterEngine do
   end
 
   it "rejectattr() is selectattr()'s inverse, same dotted-attribute path support" do
-    # Real bug found via round 813028 (volker-raschek.certificate_authority,
-    # its shared concatenate.yml helper): `_concat_stat.results |
-    # rejectattr('stat.exists') | list | length == 0` gating a task to run
-    # only when EVERY result of a preceding looped stat: says the file
-    # exists. rejectattr was entirely unrecognized (UnknownFilterError),
-    # so the when: never ran the task at all - ansible-playbook
-    # evaluates the length == 0 condition true when no stat result is
-    # missing, and runs the task.
+    # rejectattr() is selectattr()'s inverse, with the same
+    # dotted-attribute path support: it keeps the entries whose
+    # 'stat.exists' is false.
     engine = engine_with
     value = JSON.parse(%([
       {"path": "/a", "stat": {"exists": false}},
@@ -896,27 +792,15 @@ describe Krikri::VariableSubstitutor::FilterEngine do
   end
 
   it "unescapes a real Python/Jinja2 string literal's own backslash escapes when used as a filter argument" do
-    # Real bug found benchmarking prometheus.prometheus._common's own
-    # preflight.yml: `reject('match', '.+:\d+$')`, written inside a
-    # YAML `>-` folded scalar (not a double-quoted YAML string, so YAML
-    # itself does no backslash processing at all) - the regex pattern
-    # arrived as the two RAW characters `\\d` instead of the single
-    # escaped backslash + digit-class `\d` a real Python/Jinja string
-    # literal's own unescaping produces, so the regex matched a literal
-    # "\d" substring instead of a digit run and never matched real
-    # host:port text.
+    # Filter arguments are unescaped as Python/Jinja2 string literals:
+    # a `\\d` in the literal arrives as the digit-class `\d`, not a
+    # literal backslash-d.
     engine.apply(JSON.parse(%(["0.0.0.0:9100"])), %(reject('match', '.+:\\\\d+$'))).as_a.must_be_empty
   end
 
-  it "select()/reject() test bare list elements directly, entirely unimplemented before" do
-    # Real bug found benchmarking prometheus.prometheus._common's own
-    # preflight.yml: `[_common_web_listen_address] | flatten | reject(
-    # 'match', '.+:\d+$') | list | length == 0` (asserting a listen
-    # address is host:port shaped) - select/reject (as opposed to
-    # selectattr/rejectattr, which already existed) were entirely
-    # unrecognized filter names, falling through to the unknown-filter
-    # passthrough and silently returning the list UNCHANGED regardless
-    # of the test - reject never actually rejected anything.
+  it "select()/reject() test bare list elements directly" do
+    # select()/reject() test bare list elements directly (unlike
+    # selectattr()/rejectattr()), applying the named test per item.
     engine.apply(JSON.parse(%(["0.0.0.0:9100"])), %(reject('match', '.+:\\d+$'))).as_a.must_be_empty
     engine.apply(JSON.parse(%([":9100"])), %(reject('match', '.+:\\d+$'))).as_a.must_equal([JSON::Any.new(":9100")])
     engine.apply(JSON.parse(%(["0.0.0.0:9100"])), %(select('match', '.+:\\d+$'))).as_a.must_equal([JSON::Any.new("0.0.0.0:9100")])
@@ -933,12 +817,9 @@ describe Krikri::VariableSubstitutor::FilterEngine do
   end
 
   it "sums a selected list's own attribute values (list concatenation, not just numeric addition)" do
-    # Real bug found alongside the selectattr fix above: `sum(attribute
-    # ='packages', start=[])` was entirely unimplemented (fell through to
-    # the unknown-filter passthrough, returning the selected items
-    # themselves unchanged instead of concatenating their `packages`
-    # attribute). With a list-valued start:, Jinja2's sum()
-    # concatenates rather than numerically adds.
+    # `sum(attribute='packages', start=[])` concatenates: with a
+    # list-valued start:, Jinja2's sum() concatenates rather than
+    # numerically adds.
     engine_with_vars = engine_with
     value = JSON.parse(%([{"packages": ["foo", "bar"]}, {"packages": ["baz"]}]))
 
@@ -947,13 +828,8 @@ describe Krikri::VariableSubstitutor::FilterEngine do
   end
 
   it "resolves a parenthesized ternary as a default() argument" do
-    # Real bug found benchmarking ansible-community.ansible-vault's own
-    # `vault_tls_certs_path: "{{ lookup('env', 'VAULT_TLS_DIR') | default(
-    # ('/opt/vault/tls' if (vault_install_hashi_repo) else '/etc/vault/
-    # tls'), true) }}"` - the outer parens around the ternary put its own
-    # " if "/" else " one level deep, so the plain ternary splitter never
-    # matched and the whole parenthesized text fell through to an
-    # (always-undefined) plain variable lookup, silently resolving to "".
+    # A parenthesized ternary as a default() argument resolves:
+    # the outer parens put the " if "/" else " one level deep.
     engine = engine_with("vault_install_hashi_repo", JSON::Any.new(false))
 
     result = engine.apply(JSON::Any.new(""), %(default(('/opt/vault/tls' if (vault_install_hashi_repo) else '/etc/vault/tls'), true)))
@@ -961,27 +837,18 @@ describe Krikri::VariableSubstitutor::FilterEngine do
   end
 
   it "resolves a bare boolean literal as default()'s own fallback argument" do
-    # Real bug found benchmarking ansible-community.ansible-vault's own
-    # `vault_tls_gossip: "{{ lookup('env', 'VAULT_TLS_GOSSIP') | default(
-    # false, true) }}"` - the bare `false` fallback (not a quoted string)
-    # fell through resolve_base_expression to a plain (always-undefined)
-    # variable lookup on the literal identifier "false", resolving the
-    # whole default() call to JSON null - which stringifies to "" - not
-    # the literal false it was supposed to substitute.
+    # A bare boolean literal as default()'s fallback argument
+    # resolves to the literal, not a variable lookup on "false".
     engine = engine_with
     engine.apply(JSON::Any.new(""), "default(false, true)").as_bool.must_equal(false)
     engine.apply(JSON::Any.new(""), "default(true, true)").as_bool.must_equal(true)
   end
 
   it "re-templates default()'s own fallback variable when its raw value is unrendered Jinja" do
-    # Proactive audit (2026-08-11): resolve_base_expression's plain-
-    # lookup fallback (default()'s first/fallback argument, when it's a
-    # bare variable reference) had no re-render guard - found by
-    # grepping every remaining VariableLookup#resolve call site in the
-    # engine after rounds 2-3 turned up 5 independent copies of this
-    # bug class. resolve_default_expression (selectattr/sum's own
-    # argument resolver, a DIFFERENT function in this same file) had the
-    # identical gap.
+    # A variable whose own raw value is unrendered Jinja is
+    # re-rendered when used as default()'s fallback (and as
+    # selectattr/sum's argument): the plain-lookup fallback has a
+    # re-render guard.
     engine = engine_named(fallback_var: JSON::Any.new("{{ real_val }}"), real_val: JSON::Any.new("resolved"))
     engine.apply(null_value, "default(fallback_var)").as_s.must_equal("resolved")
   end
@@ -994,17 +861,9 @@ describe Krikri::VariableSubstitutor::FilterEngine do
   end
 
   it "regex_findall with exactly ONE capture group returns a flat list of scalars, not one-element arrays" do
-    # Real bug found in a 150-role overnight round (lean_delivery.java):
-    # MatchData#size counts group 0 (the whole match) too, so a pattern
-    # with exactly one real capture group already has size == 2 - the
-    # old `mat.size > 1` check wrongly took the "multiple groups"
-    # branch there, wrapping the single group in a one-element array.
-    # `regex_findall('Ready for use:.*>JDK ([\d]+)<') | first` turned
-    # java_major_version into the array `[26]` instead of the scalar
-    # `26`, which then rendered into a download URL as the literal text
-    # "[26]" and 404'd every subsequent fetch. Real Python re.findall
-    # with exactly one group returns a flat list of strings, matching
-    # the fix here.
+    # Exactly one capture group returns a flat list of scalars
+    # (Python re.findall): MatchData#size counts group 0 too, so one
+    # real group already has size == 2.
     engine = engine_with
     result = engine.apply(s("Ready for use: >JDK 26<"), %(regex_findall('Ready for use:.*>JDK ([\\d]+)<'))).as_a
     result.map(&.as_s).must_equal(["26"])
@@ -1019,12 +878,7 @@ describe Krikri::VariableSubstitutor::FilterEngine do
   it "flatten over a dict operand iterates to its keys, never its values" do
     # Verified vs ansible-playbook 2.19.11: core.py's `for element in
     # mylist` on a dict iterates to its KEYS, and a dict nested INSIDE
-    # the input (a Sequence check fails for mappings) stays an ordinary
-    # item. The `vars` magic var is always a dict, so kaos2oak.java's
-    # loop `{{ vars | flatten(levels=1) | select('match',
-    # '^default_java_') | list }}` (round 5300002) collapsed to nothing
-    # in krikri: the task skipped and the play failed downstream on the
-    # variable it would have set.
+    # the input stays an ordinary item.
     v = JSON.parse(%({"extra_thing": ["A", "B"], "plain": "x", "nested_dict": {"deep": 1}}))
     engine = engine_with
     engine.apply(v, "flatten(levels=1)").as_a.map(&.as_s).must_equal(["extra_thing", "plain", "nested_dict"])
@@ -1040,17 +894,9 @@ describe Krikri::VariableSubstitutor::FilterEngine do
   end
 
   it "map('regex_findall', pattern) preserves the pattern's quoting instead of mangling it into an empty match, real bug found live-verifying prometheus.prometheus.node_exporter" do
-    # prometheus.prometheus._common's own checksum-file parsing chain -
-    # `raw.splitlines() | map('regex_findall', '^([a-fA-F0-9]+)\\s+
-    # (.+)$') | map('flatten') | map('reverse')` - is exactly this
-    # shape: map()'s filter-name form previously rebuilt its inner
-    # filter call via parse_filter_args, which destructively strips
-    # quote characters (needed for a BARE value like a variable name,
-    # wrong for a string-literal argument that gets RE-PARSED as an
-    # expression) - an unquoted regex pattern full of its own parens
-    # was misread as a bare expression instead of a string literal,
-    # silently degrading to an effectively empty pattern that matched
-    # the empty string at every position instead of the real groups.
+    # map()'s filter-name form preserves the pattern's quoting: a
+    # string-literal argument is re-parsed as an expression without
+    # stripping its quote characters.
     v = JSON::Any.new(["abc123  file1.tar.gz", "def456  file2.tar.gz"].map { |str| JSON::Any.new(str) })
     engine = engine_with
     result = engine.apply(v, %(map('regex_findall', '^([a-fA-F0-9]+)\\s+(.+)$'))).as_a
@@ -1079,9 +925,8 @@ describe Krikri::VariableSubstitutor::FilterEngine do
   it "dict2items honors custom key_name and value_name kwargs" do
     # Ansible accepts `dict2items(key_name='k', value_name='v')`
     # for callers that want the field names to be something other
-    # than the defaults (prometheus's _common role uses a
-    # 'label'/'value' pair elsewhere; the kwarg name itself is the
-    # caller's choice, not hardcoded).
+    # than the defaults - the kwarg name itself is the caller's
+    # choice, not hardcoded.
     input = JSON.parse(%({"x": "foo", "y": "bar"}))
     result = engine.apply(input, %(dict2items(key_name='name', value_name='data'))).as_a
     result.size.must_equal(2)
@@ -1123,11 +968,9 @@ describe Krikri::VariableSubstitutor::FilterEngine do
   end
 
   it "items2dict on later-list-wins semantics for key collisions (matches combine()'s precedence)" do
-    # Ansible's items2dict uses the same later-wins precedence
-    # as combine() - if two list elements claim the same key_name, the
-    # later one overwrites the earlier. Found this by reading the
-    # ansible-core source; a role that depends on first-wins would be
-    # a real bug to flag.
+    # If two list elements claim the same key_name, the later one
+    # overwrites the earlier - Ansible's items2dict uses the same
+    # later-wins precedence as combine().
     input = JSON.parse(%([{"key": "a", "value": 1}, {"key": "a", "value": 2}]))
     result = engine.apply(input, "items2dict").as_h
     result["a"].as_i.must_equal(2)
@@ -1161,10 +1004,10 @@ describe Krikri::VariableSubstitutor::FilterEngine do
   end
 
   it "items2dict raises on a null input" do
-    # Same slice: ansible-core 2.19.11 fails `null | items2dict`
-    # ("items2dict requires a list, got <class 'NoneType'> instead");
-    # the deleted hand-rolled copy silently returned {}. The delegated
-    # path raises instead of inventing an empty dict.
+    # Ansible's items2dict raises on a null input: ansible-core
+    # 2.19.11 fails `null | items2dict` ("items2dict requires a
+    # list, got <class 'NoneType'> instead.") rather than returning
+    # an empty dict.
     input = JSON.parse(%(null))
     assert_raises(Exception) do
       engine.apply(input, "items2dict")
@@ -1382,11 +1225,23 @@ describe Krikri::VariableSubstitutor::FilterEngine do
     end
   end
 
-  it "expandvars expands $VAR/${VAR} from the controller's environment" do
-    ENV["CRYSTAL_ANSIBLE_SPEC_EXPANDVAR"] = "hello"
-    engine.apply(s("value=$CRYSTAL_ANSIBLE_SPEC_EXPANDVAR"), "expandvars").as_s.must_equal("value=hello")
-    engine.apply(s("value=${CRYSTAL_ANSIBLE_SPEC_EXPANDVAR}!"), "expandvars").as_s.must_equal("value=hello!")
-    ENV.delete("CRYSTAL_ANSIBLE_SPEC_EXPANDVAR")
+  # The expandvars test below mutates ENV, so it holds STATE_MUTEX
+  # (serial!) for its window; it restores the variable in an ensure
+  # so a failure cannot leak it to other tests. The expanduser
+  # describe above stays exclusive! because it substitutes HOME,
+  # which non-serial tests keep reading (issue #1191).
+  describe "expandvars from a substituted environment" do
+    serial!
+
+    it "expandvars expands $VAR/${VAR} from the controller's environment" do
+      ENV["CRYSTAL_ANSIBLE_SPEC_EXPANDVAR"] = "hello"
+      begin
+        engine.apply(s("value=$CRYSTAL_ANSIBLE_SPEC_EXPANDVAR"), "expandvars").as_s.must_equal("value=hello")
+        engine.apply(s("value=${CRYSTAL_ANSIBLE_SPEC_EXPANDVAR}!"), "expandvars").as_s.must_equal("value=hello!")
+      ensure
+        ENV.delete("CRYSTAL_ANSIBLE_SPEC_EXPANDVAR")
+      end
+    end
   end
 
   it "normpath collapses . and .. without absolutizing" do
@@ -1640,13 +1495,9 @@ describe Krikri::VariableSubstitutor::FilterEngine do
 
   it "regex_search returns one list element per group_ref argument, not just the first" do
     # Ansible's regex_search takes `*args` group refs and returns one
-    # capture PER argument (ansible-core 2.21's own filter/core.py, and
-    # the issue-1111 repro against 2.21.5: '\\g<epoch>', '\\g<major>',
-    # ... is [null, "7", "84", "6"] while '\\2', '\\3' is ["7", "84"]).
-    # Only the first ref arg used to be read, so the datadog.dd agent's
-    # parse-version.yml (six refs on one call) got a one-element list
-    # back and computed an empty package version from it. A group that
-    # did not participate still yields nil in its own slot.
+    # capture PER argument (ansible-core 2.21's own filter/core.py;
+    # issue #1111, live-verified against 2.21.5). A group that did
+    # not participate still yields nil in its own slot.
     result = engine.apply(s("7.84.6"), %(regex_search('(?:(?<epoch>[0-9]+):)?(?<major>[0-9]+)\\.(?<minor>[0-9]+)\\.(?<bugfix>[0-9]+)', '\\g<epoch>', '\\g<major>', '\\g<minor>', '\\g<bugfix>')))
     result.as_a.size.must_equal(4)
     result.as_a[0].raw.must_be_nil
@@ -1677,8 +1528,7 @@ describe Krikri::VariableSubstitutor::FilterEngine do
 
   it "regex_search honors the ignorecase/multiline kwargs Ansible accepts" do
     # Ansible (2.19.11): regex_search takes ignorecase=/multiline=
-    # kwargs; neither old copy supported them (the kwarg text leaked
-    # into the group_ref slot on the hand-rolled side).
+    # kwargs, which are honoured rather than read as group refs.
     engine.apply(s("HELLO"), %(regex_search('hello', ignorecase=True))).as_s.must_equal("HELLO")
     result = engine.apply(s("x\nend: 42"), %(regex_search('^end: (\\d+)', '\\1', multiline=True)))
     result.as_a.map(&.as_s).must_equal(["42"])
@@ -1686,9 +1536,8 @@ describe Krikri::VariableSubstitutor::FilterEngine do
 
   it "regex_findall honors named multiline/ignorecase kwargs, not just positional" do
     # Ansible's regex_findall(value, regex, multiline, ignorecase)
-    # accepts named kwargs too. The old hand-rolled copy only read
-    # positional args, so `regex_findall('[a-z][0-9]', ignorecase=True)`
-    # misparsed "ignorecase=True" as the multiline slot and returned [].
+    # accepts named kwargs: `regex_findall('[a-z][0-9]',
+    # ignorecase=True)` matches case-insensitively.
     result = engine.apply(s("A1B2"), %(regex_findall('[a-z][0-9]', ignorecase=True)))
     result.as_a.map(&.as_s).must_equal(["A1", "B2"])
     result = engine.apply(s("A1\nb2"), %(regex_findall('^b(\\d)', multiline=True)))
@@ -1702,7 +1551,7 @@ describe Krikri::VariableSubstitutor::FilterEngine do
     # (Ruby semantics), so a `Version:\ .*:` pattern swallowed everything
     # through the next line's colon and captured "1.1.4" from an
     # unrelated later line instead of the version on the Version: line
-    # itself (pluggero.openssh, round 981024).
+    # itself (verified against ansible-core 2.21.6).
     text = "Version: 1:8.9p1-3ubuntu0.10\n compat:1.1.4 notes"
     result = engine.apply(s(text), %(regex_search('Version:\\ .*:([\\d\\.]{2,})', '\\1', multiline=True)))
     result.as_a.map(&.as_s).must_equal(["8.9"])
@@ -1717,11 +1566,9 @@ describe Krikri::VariableSubstitutor::FilterEngine do
   end
 
   it "formats positionally and against keyword arguments as a mapping" do
-    # jinja2's own `format` (the name Ansible exposes it under): the
-    # plain-{{ }} evaluator never had it, so manala.ngrok's unarchive
-    # `src: "...ngrok-%(version)s..." | format(version=...)` failed with
-    # "No filter named 'format'." while ansible-playbook 2.19.11
-    # rendered the URL (live-verified).
+    # jinja2's own `format` (the name Ansible exposes it under):
+    # positional and mapping forms both render (live-verified
+    # against ansible-playbook 2.19.11).
     engine.apply(s("ngrok-%(version)s-linux-amd64.tar.gz"), %(format(version='2.6.0')))
       .as_s.must_equal("ngrok-2.6.0-linux-amd64.tar.gz")
     engine.apply(s("%s-%s"), %(format('a', 'b'))).as_s.must_equal("a-b")
@@ -1748,7 +1595,7 @@ describe Krikri::VariableSubstitutor::FilterEngine do
 
   it "regex_replace honors the ignorecase/multiline kwargs Ansible accepts" do
     # Ansible's regex_replace(value, pattern, replacement,
-    # ignorecase, multiline) - the flags were previously dropped entirely.
+    # ignorecase, multiline) honours both flags.
     result = engine.apply(s("a1\nb2"), %(regex_replace('^b(\\d)', 'X\\1', multiline=True)))
     result.as_s.must_equal("a1\nX2")
     # re.M is NOT dotall: a dot-span across the newline must not match.
