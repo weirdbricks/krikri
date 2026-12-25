@@ -1616,6 +1616,22 @@ module Krikri
     # result JSON (a failed result, not a raise, when `key:` is absent).
     private def execute_group_by(params : Hash(String, String), host : Host) : JSON::Any
       key = params["key"]?
+      unless key
+        return group_by_missing_key_phase(params) || JSON.parse("{}")
+      end
+      inventory = group_by_inventory_phase
+      return inventory if inventory.is_a?(JSON::Any)
+      inventory = inventory.as(Inventory)
+      literal_result, marked_parents = group_by_literal_crash_phase(params, key)
+      return literal_result.as(JSON::Any) if literal_result
+      group_by_empty_key_abort_phase(key)
+      add_group_name, parent_names = group_by_link_names_phase(params, key, marked_parents)
+      group_by_membership_phase(inventory, key, parent_names, host, add_group_name)
+    end
+    # group_by's missing-key failure, moved verbatim out of
+    # execute_group_by (issue #3445).
+    private def group_by_missing_key_phase(params : Hash(String, String)) : JSON::Any?
+      key = params["key"]?
       if key.nil?
         # Real group_by.py returns a failed RESULT for a missing key (no
         # raise): the fatal dump's msg stays bare while the [ERROR] chain
@@ -1633,12 +1649,23 @@ module Krikri
         Krikri.mark_failed_key_order(JSON::Any.new(failure), FAILED_KEY_ORDER_DEFAULT)
         return JSON.parse(failure.to_json)
       end
+      nil
+    end
 
+    # group_by's inventory availability check, moved verbatim out of
+    # execute_group_by (issue #3445).
+    private def group_by_inventory_phase : Inventory? | JSON::Any
       inventory = @inventory
       unless inventory
         return JSON.parse({"changed" => false, "failed" => true, "msg" => "group_by: no inventory available in this context"}.to_json)
       end
+      inventory
+    end
 
+    # group_by's non-string literal crash checks, moved verbatim out
+    # of execute_group_by (issue #3445). Returns {crash_result,
+    # marked_parents}; crash_result is non-nil when the task fails.
+    private def group_by_literal_crash_phase(params : Hash(String, String), key : String) : {JSON::Any?, Array(String)?}
       # Ansible's group_by action crashes on non-string YAML literal args
       # (the parser marks those; see NON_STRING_PARAM_PREFIX) while
       # building its result dict: key hits `group_name.replace(' ', '-')`
@@ -1651,15 +1678,15 @@ module Krikri
       # NONE_SENTINEL - included); the key crash precedes the parents
       # crash (add_group is assigned first).
       if key == Krikri::NONE_SENTINEL
-        return literal_crash_result("'NoneType' object has no attribute 'replace'")
+        return {literal_crash_result("'NoneType' object has no attribute 'replace'"), nil}
       end
       if native = Krikri.non_string_scalar(key)
-        return literal_attribute_crash_result(native, "replace")
+        return {literal_attribute_crash_result(native, "replace"), nil}
       end
       marked_parents : Array(String)? = nil
       if parents_raw = params["parents"]?
         if parents_raw == Krikri::NONE_SENTINEL
-          return literal_crash_result("'NoneType' object is not iterable")
+          return {literal_crash_result("'NoneType' object is not iterable"), nil}
         end
         if native = Krikri.non_string_scalar(parents_raw)
           # A marked LIST literal (a list with dict/nested-list members
@@ -1671,12 +1698,12 @@ module Krikri
           if items = native.as_a?
             items.each do |item|
               unless item.as_s?
-                return literal_crash_result("'#{Krikri.python_value_type_name(item)}' object has no attribute 'replace'")
+                return {literal_crash_result("'#{Krikri.python_value_type_name(item)}' object has no attribute 'replace'"), nil}
               end
             end
             marked_parents = items.map(&.as_s)
           else
-            return literal_crash_result("'#{Krikri.python_scalar_type_name(native)}' object is not iterable")
+            return {literal_crash_result("'#{Krikri.python_scalar_type_name(native)}' object is not iterable"), nil}
           end
         end
         # A LIST parents arg whose MEMBERS aren't all strings crashes the
@@ -1685,10 +1712,15 @@ module Krikri
         # only after this: real builds the whole result dict before the
         # executor's add_group processing touches the inventory.)
         if bare = list_member_attribute_crash(parents_raw, "replace")
-          return literal_crash_result(bare)
+          return {literal_crash_result(bare), nil}
         end
       end
+      {nil, marked_parents}
+    end
 
+    # group_by's empty-key whole-run abort, moved verbatim out of
+    # execute_group_by (issue #3445).
+    private def group_by_empty_key_abort_phase(key : String) : Nil
       # An empty-string key passes the action's checks and aborts the
       # whole run in the executor's add_group processing - Ansible's
       # inventory layer, rc 1, no recap, no further output (same stage
@@ -1699,7 +1731,11 @@ module Krikri
         STDERR.flush
         Process.exit(1)
       end
+    end
 
+    # group_by's reported-name/link-name derivation, moved verbatim
+    # out of execute_group_by (issue #3445).
+    private def group_by_link_names_phase(params : Hash(String, String), key : String, marked_parents : Array(String)?) : {String, Array(String)}
       # Ansible's group_by.py: the key is ONE group name (never split on
       # commas) and parents defaults to ["all"]; its result is exactly
       # {changed, add_group, parent_groups}, with spaces dashed in those
@@ -1713,6 +1749,12 @@ module Krikri
       explicit_parents = marked_parents || params["parents"]?.try(&.split(",").map(&.strip).reject(&.empty?))
       parent_names = (explicit_parents || ["all"]).map(&.gsub(' ', '-'))
 
+      {add_group_name, parent_names}
+    end
+
+    # group_by's group/parent creation, linking and host membership,
+    # moved verbatim out of execute_group_by (issue #3445).
+    private def group_by_membership_phase(inventory : Inventory, key : String, parent_names : Array(String), host : Host, add_group_name : String) : JSON::Any
       changed = false
       group_name = key
       unless inventory.groups.has_key?(group_name)
@@ -1768,6 +1810,7 @@ module Krikri
 
       JSON.parse({"changed" => changed, "add_group" => add_group_name, "parent_groups" => parent_names, "failed" => false}.to_json)
     end
+
 
     # ansible-core's INVALID_VARIABLE_NAMES (`^[\d\W]|[^\w]`, with
     # Python's Unicode-aware \w, hence UCP) and the two
@@ -2209,7 +2252,22 @@ module Krikri
                                    loop_var_name : String? = nil, defer_stats : Bool = false,
                                    delegate_target : String? = nil,
                                    loop_index_var : String? = nil, loop_index : Int32? = nil) : Nil
+      finish_single_pre_phase(task, fact_host, result)
+      result = finish_single_attach_phase(task, result)
+      finish_single_register_phase(task, host, result)
+      return if finish_single_unreachable_phase(task, host, result, vars_context, exec_host)
+      return if finish_single_skipped_phase(task, host, result, vars_context)
+      finish_single_display_phase(task, host, result, vars_context, exec_host, item_label, loop_item, loop_var_name, defer_stats, delegate_target, loop_index_var, loop_index)
+    end
+
+    # finish_single_task's facts merge, moved verbatim out of it (issue #3445).
+    private def finish_single_pre_phase(task : Task, fact_host : Host, result : JSON::Any) : Nil
       merge_ansible_facts(fact_host, result, task.module_name.ends_with?("set_fact"), task)
+    end
+
+    # finish_single_task's deprecation/shadow attachment, moved verbatim
+    # out of it (issue #3445).
+    private def finish_single_attach_phase(task : Task, result : JSON::Any) : JSON::Any
       # Real's TaskExecutor puts every controller-side deprecation the task
       # raised on the result itself (a when: clause reading a top-level
       # fact, issue #1351), so `register:` sees it - the console block is
@@ -2222,11 +2280,19 @@ module Krikri
       # SHADOWS ansible-core's for the module a task in it runs - see
       # attach_role_module_utils_shadow_deprecations.
       result = attach_role_module_utils_shadow_deprecations(task, result)
+      result
+    end
 
+    # finish_single_task's register booking, moved verbatim out of it (issue #3445).
+    private def finish_single_register_phase(task : Task, host : Host, result : JSON::Any) : Nil
       if register_name = task.register
         register_result(host, register_name, result) unless register_name.empty?
       end
+    end
 
+    # finish_single_task's unreachable booking, moved verbatim out of it
+    # (issue #3445). Returns true when handled (caller must return).
+    private def finish_single_unreachable_phase(task : Task, host : Host, result : JSON::Any, vars_context : Hash(String, JSON::Any)?, exec_host : Host?) : Bool
       # An SSH-transport-level failure (the result's own `unreachable`
       # marker, set by PluginManager.interpret_remote_result when the
       # stderr names ssh itself) is Ansible's UNREACHABLE, not a
@@ -2239,8 +2305,8 @@ module Krikri
       # host the cold run's reboot had killed: ansible-playbook
       # recap'd `unreachable=1 failed=0` and halted the host at
       # Gathering Facts, this engine booked `failed=2` and ran on.
-      if unreachable_task_result?(result)
-        # A held deprecation window (a batch member's, seeded at
+      return false unless unreachable_task_result?(result)
+      # A held deprecation window (a batch member's, seeded at
         # consumption - issue #1138) must not leak into a later task's
         # display: real shows the blocks with this result, ahead of the
         # UNREACHABLE line. A solo window was already replayed at
@@ -2263,9 +2329,13 @@ module Krikri
         # Ansible, so it must not be pinned into the never-retry set.
         @unreachable_hosts << host.name unless task.ignore_unreachable?
         debug_if_requested(task, host, result)
-        return
-      end
+        return true
+    end
 
+    # finish_single_task's plugin-reported skipped booking, moved
+    # verbatim out of it (issue #3445). Returns true when handled.
+    private def finish_single_skipped_phase(task : Task, host : Host, result : JSON::Any, vars_context : Hash(String, JSON::Any)?) : Bool
+      return false unless result["skipped"]?.try(&.as_bool) == true
       # A plugin can voluntarily report itself skipped via a "skipped"
       # key in its own result JSON (currently only debug.cr's own
       # verbosity: gate: `verbosity: 2` with a run below that level).
@@ -2281,7 +2351,6 @@ module Krikri
       # verbosity: 2` tasks (a standard verbosity-gated debug idiom) -
       # Ansible correctly shows these as `skipping:` and counts
       # them under `skipped=`, not `ok=`.
-      if result["skipped"]?.try(&.as_bool) == true
         # Same early-output cleanup as the unreachable branch above: real
         # shows the module's own warnings ahead of the skip line (a
         # check-mode `command:`'s remote_tmp fallback under a become_user
@@ -2292,9 +2361,12 @@ module Krikri
         puts Krikri::Oneline.skip_line(host.name, Krikri::ResultDisplay.skip_result_suffix(result, module_name: task.module_name, no_log: resolve_task_no_log(task, vars_context))).colorize(:cyan)
         @results[host.name]["skipped"] += 1
         debug_if_requested(task, host, result)
-        return
-      end
+        return true
+    end
 
+    # finish_single_task's notify/display/stats tail, moved verbatim
+    # out of it (issue #3445).
+    private def finish_single_display_phase(task : Task, host : Host, result : JSON::Any, vars_context : Hash(String, JSON::Any)?, exec_host : Host?, item_label : String?, loop_item : JSON::Any?, loop_var_name : String?, defer_stats : Bool, delegate_target : String?, loop_index_var : String?, loop_index : Int32?) : Nil
       # A completed non-skipped result (ok/changed/failed/ignored - the
       # skip cases all returned above) marks the dependency identity "ran"
       # for this host in the run-time dedup tally (issue #320): real's
@@ -2346,6 +2418,7 @@ module Krikri
       halt_if_failed(task, host, failed, result, ignore_errors: ignore_errors)
     end
 
+
     # Marks `host` as halted (no further tasks in this play run for it)
     # when `failed` and the task didn't opt out via ignore_errors:.
     #
@@ -2355,6 +2428,12 @@ module Krikri
     # when:-false skip (live-verified vs 2.21.6).
     private def print_skipped_tasks(tasks : Array(Task), host : Host, inherited_when : String? = nil, block_task : Task? = nil) : Nil
       tasks.each do |nested_task|
+        print_skipped_one_task_phase(nested_task, host, inherited_when, block_task)
+      end
+    end
+
+    # One child of print_skipped_tasks, moved verbatim out of it (issue #3445).
+    private def print_skipped_one_task_phase(nested_task : Task, host : Host, inherited_when : String?, block_task : Task?) : Nil
         # Real reaches every child of a when:-false block (each one's
         # VariableManager.get_vars runs, then its conditional evaluates
         # False), so a reserved register:/vars: name inside it still
@@ -2368,7 +2447,7 @@ module Krikri
         if nested_task.block?
           print_skipped_tasks(nested_task.block_tasks || [] of Task, host, inherited_when, block_task)
           print_skipped_tasks(nested_task.always_tasks || [] of Task, host, inherited_when, block_task)
-          next
+          return
         end
 
         connection_host = host.name
@@ -2413,7 +2492,7 @@ module Krikri
               # behaviour - the running path reports it properly.
             end
           end
-          next
+          return
         end
 
         emit_action_plugin_import_deprecations(nested_task)
@@ -2472,7 +2551,7 @@ module Krikri
           # there (failed stat, no skip, no register skip result), so
           # this method's skipped bookkeeping below must not run for it.
           outcome = print_skipped_looped_task(nested_task, host, inherited_when, inherited_when_deprecation)
-          next if outcome.failed?
+          return if outcome.failed?
           # A loop source that RESOLVED to a list (even an empty one)
           # registers real's loop aggregate there; only an undefined or
           # unrenderable source keeps the flat conditional-skip register
@@ -2518,8 +2597,8 @@ module Krikri
           @results[host.name]["skipped"] += 1
           register_skip_result(nested_task, host) unless aggregate_registered
         end
-      end
     end
+
 
     # What a skipped looped task inside a when:-false block still owes:
     # real resolves the loop source and registers a per-item loop
@@ -2566,6 +2645,16 @@ module Krikri
     # skip straight from _get_loop_items) and a loop keyword whose
     # templating RAISED (the type error, also from _get_loop_items).
     private def print_skipped_looped_task(task : Task, host : Host, inherited_when : String?, on_conditional : (-> Nil)? = nil) : SkippedLoopedOutcome
+      outcome, loop_items, vars_context, loop_vars_context, task_skipped_no_log = skipped_looped_source_phase(task, host, inherited_when, on_conditional)
+      return outcome.as(SkippedLoopedOutcome) if outcome
+      outcome, rendered_items, tagged_item_paths = skipped_looped_render_phase(task, host, inherited_when, on_conditional, loop_items.as(Array(JSON::Any)), loop_vars_context, task_skipped_no_log)
+      return outcome.as(SkippedLoopedOutcome) if outcome
+      skipped_looped_items_phase(task, host, inherited_when, on_conditional, vars_context, task_skipped_no_log, rendered_items.as(Array(JSON::Any)), tagged_item_paths)
+    end
+
+    # print_skipped_looped_task's loop-source resolution, moved verbatim
+    # out of it (issue #3445).
+    private def skipped_looped_source_phase(task : Task, host : Host, inherited_when : String?, on_conditional : (-> Nil)?) : {SkippedLoopedOutcome?, Array(JSON::Any)?, Hash(String, JSON::Any), Hash(String, JSON::Any), Bool}
       connection_host = host.name
       begin
         vars_context = build_vars_context(task, host, loop_lenient_vars: true)
@@ -2576,7 +2665,7 @@ module Krikri
         # skipped - one line, like a non-looped child.
         on_conditional.try &.call
         puts Krikri::Oneline.skip_line(connection_host, skipped_line_suffix_for(task, host, inherited_when, no_log: skipped_no_log?(task))).colorize(:cyan)
-        return SkippedLoopedOutcome::FlatSkip
+        return {SkippedLoopedOutcome::FlatSkip, nil, {} of String => JSON::Any, {} of String => JSON::Any, false}
       end
       loop_vars_context = loop_source_vars_context(task, host, vars_context)
       task_skipped_no_log = skipped_no_log?(task, vars_context)
@@ -2597,26 +2686,33 @@ module Krikri
         # One clean failed task, banner already printed by the caller.
         emit_loop_source_error_block(task, ex)
         finish_single_task(task, host, loop_source_error_result(ex, task), vars_context: vars_context)
-        return SkippedLoopedOutcome::Failed
+        return {SkippedLoopedOutcome::Failed, nil, vars_context, loop_vars_context, task_skipped_no_log}
       rescue
         # Display-only pass: any other failure of the loop source is left to
         # the executed path, which raises and reports it for real.
         nil
       end
 
+      {nil, loop_items, vars_context, loop_vars_context, task_skipped_no_log}
+    end
+
+    # print_skipped_looped_task's nil/empty/render/flatten collapses, moved
+    # verbatim out of it (issue #3445).
+    private def skipped_looped_render_phase(task : Task, host : Host, inherited_when : String?, on_conditional : (-> Nil)?, loop_items : Array(JSON::Any), loop_vars_context : Hash(String, JSON::Any), task_skipped_no_log : Bool) : {SkippedLoopedOutcome?, Array(JSON::Any)?, Array(Array(Array(String)))}
+      connection_host = host.name
       if loop_items.nil?
         # An undefined source leaves real's items None, so run() falls
         # through to _execute() and the conditional IS evaluated - then the
         # deferred loop error is dropped because the when: verdict is False.
         on_conditional.try &.call
         puts Krikri::Oneline.skip_line(connection_host, skipped_line_suffix_for(task, host, inherited_when, no_log: task_skipped_no_log)).colorize(:cyan)
-        return SkippedLoopedOutcome::FlatSkip
+        return {SkippedLoopedOutcome::FlatSkip, nil, [] of Array(Array(String))}
       end
 
       if loop_items.empty?
         puts Krikri::Oneline.skip_line(connection_host, Krikri::ResultDisplay.skip_line_suffix_empty_loop(no_log: task_skipped_no_log, has_changed: !debug_module?(task))).colorize(:cyan)
         register_skipped_loop_aggregate(task, host, [] of JSON::Any, inherited_when)
-        return SkippedLoopedOutcome::Registered
+        return {SkippedLoopedOutcome::Registered, nil, [] of Array(Array(String))}
       end
 
       # The item render's fact-read probe, kept so the per-item label block
@@ -2646,7 +2742,7 @@ module Krikri
       if rendered_items.nil?
         on_conditional.try &.call
         puts Krikri::Oneline.skip_line(connection_host, skipped_line_suffix_for(task, host, inherited_when, no_log: task_skipped_no_log)).colorize(:cyan)
-        return SkippedLoopedOutcome::FlatSkip
+        return {SkippedLoopedOutcome::FlatSkip, nil, [] of Array(Array(String))}
       end
       # Same one-level flatten the executed loop applies (executor_loops).
       # Real never shows an unflattened element as an (item=...) label on
@@ -2659,10 +2755,19 @@ module Krikri
         if rendered_items.empty?
           puts Krikri::Oneline.skip_line(connection_host, Krikri::ResultDisplay.skip_line_suffix_empty_loop(no_log: task_skipped_no_log, has_changed: !debug_module?(task))).colorize(:cyan)
           register_skipped_loop_aggregate(task, host, [] of JSON::Any, inherited_when)
-          return SkippedLoopedOutcome::Registered
+        return {SkippedLoopedOutcome::Registered, nil, tagged_item_paths}
         end
       end
 
+      # Real evaluates the inherited condition now - per item, before that
+      # item's label - so its own block prints after the loop source's.
+      {nil, rendered_items, tagged_item_paths}
+    end
+
+    # print_skipped_looped_task's per-item skip lines, moved verbatim
+    # out of it (issue #3445).
+    private def skipped_looped_items_phase(task : Task, host : Host, inherited_when : String?, on_conditional : (-> Nil)?, vars_context : Hash(String, JSON::Any), task_skipped_no_log : Bool, rendered_items : Array(JSON::Any), tagged_item_paths : Array(Array(Array(String)))) : SkippedLoopedOutcome
+      connection_host = host.name
       # Real evaluates the inherited condition now - per item, before that
       # item's label - so its own block prints after the loop source's.
       on_conditional.try &.call
@@ -2709,6 +2814,7 @@ module Krikri
       register_skipped_loop_aggregate(task, host, rendered_items, inherited_when)
       SkippedLoopedOutcome::Registered
     end
+
 
     # The registered result of a looped task a when:-false BLOCK skipped
     # once its loop source resolved: real records EVERY item in the loop
@@ -3020,6 +3126,18 @@ module Krikri
       return item if depth > 10
       case raw = item.raw
       when Hash
+        deep_render_hash_phase(raw, vars_context, host_name, strict, path)
+      when Array
+        deep_render_array_phase(raw, vars_context, host_name, strict, path)
+      when String
+        deep_render_string_phase(item, raw, vars_context, host_name, depth, strict, path)
+      else
+        item
+      end
+    end
+
+    # deep_render_item's Hash branch, moved verbatim out of it (issue #3445).
+    private def deep_render_hash_phase(raw : Hash, vars_context : Hash(String, JSON::Any), host_name : String, strict : Bool, path : Array(String)) : JSON::Any
         rendered = raw.each_with_object({} of String => JSON::Any) do |(key, value), acc|
           rendered_value = deep_render_item(value, vars_context, host_name, strict: strict, path: path + [key])
           # Ansible drops a loop item's key whose value is omit (issue
@@ -3030,7 +3148,10 @@ module Krikri
           acc[key] = rendered_value
         end
         JSON::Any.new(rendered)
-      when Array
+    end
+
+    # deep_render_item's Array branch, moved verbatim out of it (issue #3445).
+    private def deep_render_array_phase(raw : Array, vars_context : Hash(String, JSON::Any), host_name : String, strict : Bool, path : Array(String)) : JSON::Any
         # Same finalization rule as the Hash branch above: an Omit member
         # drops out of the list holding it, so a nested list item loses it
         # too (live-verified vs ansible-core 2.21.6: `loop: [["{{ 'a' if
@@ -3042,7 +3163,10 @@ module Krikri
           rendered_members << rendered_member
         end
         JSON::Any.new(rendered_members)
-      when String
+    end
+
+    # deep_render_item's String branch, moved verbatim out of it (issue #3445).
+    private def deep_render_string_phase(item : JSON::Any, raw : String, vars_context : Hash(String, JSON::Any), host_name : String, depth : Int32, strict : Bool, path : Array(String)) : JSON::Any
         return UnsafeValues.with_native_type(item) if UnsafeValues.verbatim?(raw)
         # A block-tag-only item (`"{% if x %}a{% else %}[]{% endif %}"`,
         # wangsha.ansible_role_lynis) is templated by Ansible like any
@@ -3200,10 +3324,8 @@ module Krikri
         # text, no `{{ }}` spans - renders to None in real ansible, not "";
         # span-sourced emptiness (`{{ '' }}{{ '' }}`) stays the string "".
         return VariableSubstitutor::Rerender.rendered_value(raw, rendered_item)
-      else
-        item
-      end
     end
+
 
     # Renders the value a loop item's bare `{{ name }}` reference resolved
     # to (see #deep_render_item), keeping its native type.
@@ -3257,16 +3379,6 @@ module Krikri
     # Substitute variables in task parameters
     private def inline_copy_source_content(task : Task, params : Hash(String, String), host : Host, vars_context : Hash(String, JSON::Any), context_first : Bool = false) : Hash(String, String) | JSON::Any
       return params unless task.module_name == "ansible.builtin.copy"
-      # A truthy remote_src (in ANY boolean(strict=False) spelling or its
-      # marked non-string literal form) hands the whole task to the copy
-      # MODULE on the target (copy.py:466) - no controller-side src
-      # resolution happens at all, not even a relative one: the module's
-      # own missing-src failure ("Source <src> not found") is the whole
-      # story. Previously only the four plain spellings matched here, so
-      # a YAML-bool `remote_src: true` (wired as a marked non-string
-      # literal) fell through to the controller lookup and reported
-      # "Could not find or access" with the internal non-string marker
-      # leaked into the searched paths, where Ansible fails on the target.
       return params if remote_src_param?(params)
 
       # An explicit None content (`content:` with no value, or a whole-span
@@ -3276,16 +3388,26 @@ module Krikri
       # content would silently turn the task into a content copy. An
       # ABSENT content keeps inlining (the small-src optimization).
       return params if (inline_content = params["content"]?) && inline_content == Krikri::NONE_SENTINEL
+      src_value = params["src"]?
+      src_value = "" if src_value == Krikri::NONE_SENTINEL
+      return params unless src_value && Krikri.python_param_truthy?(src_value)
+      src = src_value
+      resolve_result, params, src, local_connection = inline_copy_resolve_phase(task, params, src, host, vars_context, context_first)
+      return resolve_result if resolve_result
+      exist_result, is_directory = inline_copy_existence_phase(params, src, host, vars_context, local_connection)
+      return exist_result if exist_result
+      return params if is_directory && local_connection
+      return stage_directory_copy_source(params, src, host, vars_context) if is_directory
+      size = inline_copy_size_phase(src)
+      return controller_missing_copy_result(src, [] of String) unless size
+      vault_result = inline_copy_vault_phase(params, src, host, vars_context, size)
+      return vault_result if vault_result
+      inline_copy_plain_phase(params, src, size, host, vars_context)
+    end
 
-      src = params["src"]?
-      # A falsy non-string literal src (false/0/0.0 - the parser marks
-      # those) is ignored by Ansible's copy action plugin (`not source`),
-      # exactly like an absent or empty one - and so is a None one (a
-      # YAML `src:` with no value, wired as NONE_SENTINEL, same as a
-      # whole-span null template).
-      src = "" if src == Krikri::NONE_SENTINEL
-      return params unless src && Krikri.python_param_truthy?(src)
-
+    # inline_copy_source_content's src resolution, moved verbatim out
+    # of it (issue #3445). Returns {early_result, params, src, local_connection}.
+    private def inline_copy_resolve_phase(task : Task, params : Hash(String, String), src : String, host : Host, vars_context : Hash(String, JSON::Any), context_first : Bool) : {(Hash(String, String) | JSON::Any)?, Hash(String, String), String, Bool}
       # Ansible's copy action plugin resolves a relative src through
       # _find_needle (the role/task/playbook dwim stack, see
       # NeedleLookup). krikri only ever looked at absolute paths
@@ -3323,7 +3445,7 @@ module Krikri
         else
           # Ansible's _find_needle miss on the controller - a relative src,
           # so the failure carries the full Searched-in list.
-          return controller_missing_copy_result(lookup.src, lookup.candidates)
+          return {controller_missing_copy_result(lookup.src, lookup.candidates), params, src, local_connection}
         end
       elsif found_src = lookup.resolved
         if src.starts_with?('~')
@@ -3331,16 +3453,22 @@ module Krikri
           params = params.dup
           params["src"] = src
         end
-        return params if local_connection
+        return {params, params, src, local_connection} if local_connection
       elsif local_connection
         # Absolute src on a local connection: the controller-side
         # existence check IS the whole story (same filesystem), so a
         # miss fails here with Ansible's wording instead of reaching the
         # plugin binary. An absolute src builds no searched-paths list
         # in real (its absolute lookup branch never populates one).
-        return controller_missing_copy_result(lookup.src, [] of String)
+        return {controller_missing_copy_result(lookup.src, [] of String), params, src, local_connection}
       end
 
+      {nil, params, src, local_connection}
+    end
+
+    # inline_copy_source_content's existence/directory probe, moved
+    # verbatim out of it (issue #3445).
+    private def inline_copy_existence_phase(params : Hash(String, String), src : String, host : Host, vars_context : Hash(String, JSON::Any), local_connection : Bool) : {(Hash(String, String) | JSON::Any)?, Bool}
       # Ansible's copy action plugin fails the task on the
       # CONTROLLER before anything runs when src: names a file that
       # doesn't exist there ("Could not find or access '<src>' on the
@@ -3366,16 +3494,23 @@ module Krikri
       # localhost:22 accepted TCP but never completed the handshake
       # (issue #2827); --check must not stage either, since real returns
       # changed without transferring anything there.
-      return params if is_directory && local_connection
-      return stage_directory_copy_source(params, src, host, vars_context) if is_directory
+      return {params, is_directory} if is_directory && local_connection
+      {nil, is_directory}
+    end
 
+    # inline_copy_source_content's size probe, moved verbatim out of it (issue #3445).
+    private def inline_copy_size_phase(src : String) : Int64?
       size = begin
         File.size(src)
       rescue File::Error | ArgumentError
         nil
       end
-      return controller_missing_copy_result(src, [] of String) unless size
+      size
+    end
 
+    # inline_copy_source_content's vault handling, moved verbatim out
+    # of it (issue #3445). Returns nil to fall through to the plain path.
+    private def inline_copy_vault_phase(params : Hash(String, String), src : String, host : Host, vars_context : Hash(String, JSON::Any), size : Int64) : Hash(String, String) | JSON::Any?
       # Ansible's `copy:` auto-decrypts a vault-armored src on the
       # CONTROLLER before transfer (decrypt: true is the default;
       # decrypt: false keeps the ciphertext) - without this the
@@ -3432,7 +3567,12 @@ module Krikri
         resolved["__original_src_path"] = src
         return resolved
       end
+      nil
+    end
 
+    # inline_copy_source_content's oversized/plain inlining, moved
+    # verbatim out of it (issue #3445).
+    private def inline_copy_plain_phase(params : Hash(String, String), src : String, size : Int64, host : Host, vars_context : Hash(String, JSON::Any)) : Hash(String, String) | JSON::Any
       if size > INLINE_COPY_MAX_BYTES
         return stage_large_copy_source(params, src, host, vars_context)
       end
@@ -3472,6 +3612,7 @@ module Krikri
       resolved["__original_src_path"] = src
       resolved
     end
+
 
     # Ansible's own failure text for a controller-side src: miss (copy action
     # plugin). NeedleLookup owns the wording, its action-level prefix and the
@@ -4023,9 +4164,24 @@ module Krikri
     # source path.
     private def stage_script_src(task : Task, params : Hash(String, String), host : Host, vars_context : Hash(String, JSON::Any), context_first : Bool = false) : Hash(String, String) | JSON::Any
       return params unless task.module_name == "ansible.builtin.script"
+      parsed = stage_script_parse_phase(params)
+      return parsed if parsed.is_a?(JSON::Any)
+      return params if parsed.nil?
+      raw_cmd, local_path = parsed.as({String, String})
+      lookup_result = stage_script_lookup_phase(task, local_path, raw_cmd, params)
+      return lookup_result if lookup_result.is_a?(JSON::Any)
+      resolved_local = lookup_result
+      if PluginManager.local_connection?(host, vars_context, context_first: context_first)
+        return stage_script_local_phase(params, raw_cmd, local_path, resolved_local, host, vars_context, context_first)
+      end
+      stage_script_remote_phase(params, raw_cmd, local_path, resolved_local, host, vars_context)
+    end
 
+    # stage_script_src's cmd parsing, moved verbatim out of it (issue #3445).
+    # Returns nil for no cmd/path, a failure result, or {raw_cmd, local_path}.
+    private def stage_script_parse_phase(params : Hash(String, String)) : {String, String} | JSON::Any?
       cmd = params["cmd"]? || params["_raw_params"]?
-      return params unless cmd
+      return nil unless cmd
       # Ansible's script action plugin runs the task args through
       # validate_argument_spec (type str) before the _find_needle lookup,
       # so a non-string YAML literal (the parser marks those; see
@@ -4054,8 +4210,13 @@ module Krikri
         }.to_json), FAILED_KEY_ORDER_MSG_FIRST))
       end
       local_path = parts[0]?
-      return params if local_path.nil? || local_path.empty?
+      return nil if local_path.nil? || local_path.empty?
 
+      {raw_cmd, local_path}
+    end
+
+    # stage_script_src's needle lookup, moved verbatim out of it (issue #3445).
+    private def stage_script_lookup_phase(task : Task, local_path : String, raw_cmd : String, params : Hash(String, String)) : String | JSON::Any
       lookup = controller_src_lookup(task, local_path, cwd_fallback: true)
       resolved_local = lookup.resolved
       unless resolved_local
@@ -4084,6 +4245,11 @@ module Krikri
         }.to_json))
       end
 
+      resolved_local
+    end
+
+    # stage_script_src's local-connection staging, moved verbatim out of it (issue #3445).
+    private def stage_script_local_phase(params : Hash(String, String), raw_cmd : String, local_path : String, resolved_local : String, host : Host, vars_context : Hash(String, JSON::Any), context_first : Bool) : Hash(String, String) | JSON::Any
       if PluginManager.local_connection?(host, vars_context, context_first: context_first)
         # An unreadable source is the controller's read error, not a reason
         # to run the source in place (which would only fail in the shell).
@@ -4106,7 +4272,11 @@ module Krikri
         resolved["cmd"] = PluginHelpers::ScriptCommandLine.replace_path(raw_cmd, local_path, resolved_local)
         return resolved
       end
+      params
+    end
 
+    # stage_script_src's remote staging, moved verbatim out of it (issue #3445).
+    private def stage_script_remote_phase(params : Hash(String, String), raw_cmd : String, local_path : String, resolved_local : String, host : Host, vars_context : Hash(String, JSON::Any)) : Hash(String, String) | JSON::Any
       conn = ConnectionSettings.resolve(host, vars_context)
 
       # Real grounds the transfer in its own per-task tmp dir
@@ -4186,6 +4356,7 @@ module Krikri
       resolved["__cleanup_after_script"] = "true"
       resolved
     end
+
 
     # The local-connection twin of the remote staging above (issue
     # #1016): real's script action makes its per-task tmp dir through the
@@ -5689,6 +5860,17 @@ module Krikri
       check_mode : Bool = false,
       task_environment : Hash(String, String)? = nil,
     ) : JSON::Any?
+      if handled = argspec_guard_phase(task, params, vars_context, action_level_only, check_mode)
+        return handled
+      end
+      failure = argspec_filter_phase(task, params, vars_context, action_level_only, check_mode, task_environment)
+      return nil unless failure
+      argspec_build_failure_phase(task, params, action_level_only, failure)
+    end
+
+    # argspec_validation_result's action-level guards, moved verbatim
+    # out of it (issue #3445). Returns a failure result when one fires.
+    private def argspec_guard_phase(task : Task, params : Hash(String, String), vars_context : Hash(String, JSON::Any), action_level_only : Bool, check_mode : Bool) : JSON::Any?
       # Role-private library/ modules and the py_module runner run real
       # Python whose spec we don't know - nothing to validate against.
       return nil if task.unavailable_module
@@ -5768,6 +5950,13 @@ module Krikri
           return action_failure_result(error)
         end
       end
+      nil
+    end
+
+    # argspec_validation_result's post-validate filtering, moved
+    # verbatim out of it (issue #3445). Returns the surviving failure.
+    private def argspec_filter_phase(task : Task, params : Hash(String, String), vars_context : Hash(String, JSON::Any), action_level_only : Bool, check_mode : Bool, task_environment : Hash(String, String)?) : ArgspecValidator::Failure?
+      action_name = task.action_name || task.module_name
       failure = ArgspecValidator.validate(action_name, task.module_name, params, vars_context, task_environment, task.args_supplied_keys)
       return nil unless failure
       # The pre-action hook (action_level_only) takes only the
@@ -5797,7 +5986,12 @@ module Krikri
       # ... and outside check mode the copy MODULE only runs when the
       # bytes actually have to move. See copy_module_never_runs?.
       return nil if !action_level_only && copy_module_never_runs?(task, params, check_mode)
+      failure
+    end
 
+    # argspec_validation_result's failure-result construction, moved
+    # verbatim out of it (issue #3445).
+    private def argspec_build_failure_phase(task : Task, params : Hash(String, String), action_level_only : Bool, failure : ArgspecValidator::Failure) : JSON::Any
       # Ansible's fail_json shape for an argument-spec rejection: the
       # module's own kwargs lead (a copy module's always-present diff:[],
       # then failed+msg), then the controller backfills changed and
@@ -5879,6 +6073,7 @@ module Krikri
       Krikri.mark_raised_action_exception(built) if failure.action_level?
       built
     end
+
 
     # Ansible-core 2.21's deprecated ansible.module_utils import warnings for
     # one module, nil when it imports none - for this release line or at all
