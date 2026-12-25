@@ -66,4 +66,30 @@ describe Krikri::PluginHelpers::DockerContainerOptions do
       result.not_nil!["Test"].as_a.map(&.as_s).must_equal(["NONE"]) # ameba:disable Lint/NotNil
     end
   end
+
+  describe ".FIELDS mappings" do
+    it "maps every comparable field to a Config/HostConfig key or a special case" do
+      unmapped = [] of String
+      invalid = [] of String
+      Opts::FIELDS.each do |field, spec|
+        if spec.direct?
+          key = spec.key
+          unless spec.section.in?("Config", "HostConfig") && key && !key.empty?
+            invalid << field
+          end
+        elsif !Opts::SPECIAL_FIELDS.includes?(field)
+          unmapped << field
+        end
+      end
+      unmapped.must_equal([] of String)
+      invalid.must_equal([] of String)
+      Opts::SPECIAL_FIELDS.reject { |field| Opts::FIELDS.has_key?(field) }.to_a.sort.must_equal([] of String)
+      Opts::SPECIAL_FIELDS.size.must_equal(Opts::FIELDS.count { |_, spec| !spec.direct? })
+    end
+
+    it "keeps direct Config/HostConfig mappings one-to-one" do
+      paths = Opts::FIELDS.compact_map { |_, spec| spec.direct? ? "#{spec.section}.#{spec.key}" : nil }
+      paths.uniq.size.must_equal(paths.size)
+    end
+  end
 end
