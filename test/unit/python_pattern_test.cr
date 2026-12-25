@@ -165,6 +165,44 @@ describe PythonPattern do
     PythonPattern.python_error("(?<=a(?>b))c").must_be_nil
   end
 
+  describe "quantifier bounds (issue #3376)" do
+    it "rejects bounds at or over MAXREPEAT the way re's parser does" do
+      PythonPattern.python_error("a{4294967295}").must_equal("the repetition number is too large")
+      PythonPattern.python_error("a{999999999999999999999}").must_equal("the repetition number is too large")
+      PythonPattern.python_error("a{,4294967295}").must_equal("the repetition number is too large")
+      PythonPattern.python_error("a{0,4294967295}").must_equal("the repetition number is too large")
+      PythonPattern.python_error("a{4294967295,}").must_equal("the repetition number is too large")
+      PythonPattern.scan("a{4294967295}").error.must_equal("the repetition number is too large")
+    end
+
+    it "accepts Python-valid bounds PCRE2 rejects over 65535, worded as OverflowError" do
+      # CPython accepts these; PCRE2 caps at 65535, so python_error can
+      # only offer the too-large wording (the scan itself stays clean).
+      PythonPattern.scan("a{65536}").error.must_be_nil
+      PythonPattern.python_error("a{65536}").must_equal("the repetition number is too large")
+      PythonPattern.python_error("a{4294967294}").must_equal("the repetition number is too large")
+    end
+
+    it "treats {,n} as {0,n} outside and inside look-behinds, as re does" do
+      PythonPattern.python_error("a{,5}").must_be_nil
+      PythonPattern.python_error("a{,}").must_be_nil
+      PythonPattern.python_error("(?<=a{,5})x").must_equal("look-behind requires fixed-width pattern")
+      PythonPattern.python_error("(?<=a{,})x").must_equal("look-behind requires fixed-width pattern")
+    end
+
+    it "words a look-behind wider than MAXCODE the way re's compiler does" do
+      PythonPattern.python_error("(?<=a{2147483648}a{2147483648})x").must_equal("looks too much behind")
+      PythonPattern.python_error("(?<=a{4294967294})x").must_equal("the repetition number is too large")
+      # Width exactly at the cap is fixed-width in Python; PCRE2 still
+      # refuses the >65535 repeat, which surfaces as the too-large text.
+      PythonPattern.scan("(?<=a{2147483647}a{2147483648})x").error.must_be_nil
+    end
+
+    it "does not crash on bounds past Int32 in a look-behind" do
+      PythonPattern.python_error("(?<=a{3000000000})x").must_equal("the repetition number is too large")
+    end
+  end
+
   describe "comment text is not pattern text (issue #3504)" do
     it "ignores a comment inside a look-behind's alternation, as re does" do
       PythonPattern.python_error("(?<=a(?#|x)|b)c").must_be_nil

@@ -1,0 +1,84 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [create the target file] **************************************************
+changed: [localhost]
+
+TASK [a bound at MAXREPEAT is too large] ***************************************
+[ERROR]: Task failed: Module failed: the repetition number is too large
+Origin: <WORK>/playbook.yml:12:7
+
+10         content: "A\nabc\n"
+11
+12     - name: a bound at MAXREPEAT is too large
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Module failed: the repetition number is too large"}
+...ignoring
+
+TASK [an over-long bound is too large] *****************************************
+[ERROR]: Task failed: Module failed: the repetition number is too large
+Origin: <WORK>/playbook.yml:19:7
+
+17       ignore_errors: true
+18
+19     - name: an over-long bound is too large
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Module failed: the repetition number is too large"}
+...ignoring
+
+TASK [a comma-form bound at MAXREPEAT is too large] ****************************
+[ERROR]: Task failed: Module failed: the repetition number is too large
+Origin: <WORK>/playbook.yml:26:7
+
+24       ignore_errors: true
+25
+26     - name: a comma-form bound at MAXREPEAT is too large
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Module failed: the repetition number is too large"}
+...ignoring
+
+TASK [an open-ended bound at MAXREPEAT is too large] ***************************
+[ERROR]: Task failed: Module failed: the repetition number is too large
+Origin: <WORK>/playbook.yml:33:7
+
+31       ignore_errors: true
+32
+33     - name: an open-ended bound at MAXREPEAT is too large
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Module failed: the repetition number is too large"}
+...ignoring
+
+TASK [a look-behind past the width cap looks too much behind] ******************
+[ERROR]: Task failed: Module failed: looks too much behind
+Origin: <WORK>/playbook.yml:40:7
+
+38       ignore_errors: true
+39
+40     - name: a look-behind past the width cap looks too much behind
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Module failed: looks too much behind"}
+...ignoring
+
+TASK [a comma-form repeat in a look-behind is not fixed width] *****************
+[ERROR]: Task failed: Module failed: look-behind requires fixed-width pattern
+Origin: <WORK>/playbook.yml:47:7
+
+45       ignore_errors: true
+46
+47     - name: a comma-form repeat in a look-behind is not fixed width
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Module failed: look-behind requires fixed-width pattern"}
+...ignoring
+
+TASK [a comma-form repeat outside a look-behind is accepted] *******************
+changed: [localhost]
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=8    changed=2    unreachable=0    failed=0    skipped=0    rescued=0    ignored=6   
+
