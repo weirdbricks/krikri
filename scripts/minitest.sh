@@ -54,6 +54,15 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
+# openrsync-crystal-core links -lzstd via @[Link("zstd")]; use the runtime
+# soname when the host has no libzstd-dev linker symlink (see build.sh).
+if [ -f "$ROOT/scripts/libzstd_link_dir.sh" ]; then
+  zstd_link_dir=$(sh "$ROOT/scripts/libzstd_link_dir.sh" 2>/dev/null || true)
+  if [ -n "$zstd_link_dir" ]; then
+    export LIBRARY_PATH="$zstd_link_dir${LIBRARY_PATH:+:$LIBRARY_PATH}"
+  fi
+fi
+
 # The Crimson Knight fork defaults to its Mica regex engine, where lookaround
 # patterns (krikri-jinja's bigmath) do not compile; the project's engine is
 # PCRE2, so a fork run pins what build.sh pins. CRYSTAL_OPTS is what the

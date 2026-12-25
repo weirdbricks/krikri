@@ -3,6 +3,7 @@ require "file_utils"
 require "../../src/krikri/ansible_config"
 require "../../src/krikri/connection_settings"
 require "../../src/krikri/ssh_manager"
+require "../../src/krikri/rsync_upload"
 
 # Issue #1682: host key checking was not configurable - every ssh/scp/
 # rsync dial hardcoded `-o StrictHostKeyChecking=accept-new` and ignored
@@ -74,10 +75,10 @@ describe "host key checking resolution" do
       with_host_key_cfg("[defaults]\n") do
         ssh = Krikri::SSHManager.ssh_argv("/cp", nil, 22, "root", "h", ["true"])
         scp = Krikri::SSHManager.scp_argv("/cp", nil, 22, "root", "h", ["a", "b"])
-        rsync = Krikri::SSHManager.rsync_ssh_command("/cp", nil, 22)
+        rsync = Krikri::SSHManager.rsync_upload_ssh_args("/cp", nil, 22)
         strict_value(ssh).must_be_nil
         strict_value(scp).must_be_nil
-        rsync.wont_include("StrictHostKeyChecking")
+        strict_value(rsync).must_be_nil
       end
     end
   end

@@ -1,5 +1,6 @@
 require "../minitest_helper"
 require "../../src/krikri/ssh_manager"
+require "../../src/krikri/rsync_upload"
 require "../../src/krikri/passwords"
 require "../../src/krikri/plugin_helpers/synchronize_rsync"
 
@@ -87,53 +88,36 @@ describe "SSHManager sshpass wrapping (sshpass_wrapping_test.cr)" do
     end
   end
 
-  describe ".rsync_upload_argv" do
+  describe ".rsync_upload_options" do
     it "never preserves controller uid/gid on the target (--no-o --no-g)" do
-      argv = Krikri::SSHManager.rsync_upload_argv(
-        "/tmp/cp", nil, 22, "root", "192.0.2.1", ["/l/plugin"], "/var/tmp/d"
-      )
-      argv.first.must_equal("rsync")
-      argv.includes?("--no-o").must_equal(true)
-      argv.includes?("--no-g").must_equal(true)
-      argv.includes?("--chmod=755").must_equal(true)
-      argv.last.must_equal("root@192.0.2.1:/var/tmp/d/")
+      options = Krikri::SSHManager.rsync_upload_options(0o755)
+      options.preserve_uids.must_equal(false)
+      options.preserve_gids.must_equal(false)
+      options.recursive.must_equal(true)
+      options.preserve_perms.must_equal(true)
+      options.preserve_times.must_equal(true)
+      options.compress.must_equal(true)
+      options.chmod.try(&.text).must_equal("755")
     end
 
     it "keeps the mode flag configurable" do
-      argv = Krikri::SSHManager.rsync_upload_argv(
-        "/tmp/cp", nil, nil, "root", "192.0.2.1", ["/l/plugin"], "/var/tmp/d", mode: 0o644
-      )
-      argv.includes?("--chmod=644").must_equal(true)
+      options = Krikri::SSHManager.rsync_upload_options(0o644)
+      options.chmod.try(&.text).must_equal("644")
     end
   end
 
-  describe ".rsync_ssh_command" do
-    it "wraps the -e ssh command in sshpass -e when a password is set" do
-      plain = Krikri::SSHManager.rsync_ssh_command("/tmp/cp", nil, nil)
-      plain.starts_with?("ssh -C -o ControlMaster=auto").must_equal(true)
-      plain.includes?("sshpass").must_equal(false)
+  describe ".rsync_upload_ssh_options" do
+    it "builds the ssh transport with no sshpass wrapper and no password on argv" do
+      plain = Krikri::SSHManager.rsync_upload_ssh_options("/tmp/cp", nil, nil)
+      plain.program.must_equal("ssh")
+      plain.extra_args.first.must_equal("-C")
+      plain.extra_args.includes?("ControlMaster=auto").must_equal(true)
+      plain.extra_args.includes?("sshpass").must_equal(false)
 
-      Krikri::SSHManager.sshpass_available_for_spec = true
-      begin
-        wrapped = Krikri::SSHManager.rsync_ssh_command("/tmp/cp", nil, nil, "pw123")
-        wrapped.starts_with?("sshpass -e ssh -C -o ControlMaster=auto").must_equal(true)
-        wrapped.includes?("pw123").must_equal(false)
-      ensure
-        Krikri::SSHManager.sshpass_available_for_spec = nil
-      end
-    end
-
-    it "leaves the -e ssh command unwrapped with the askpass option when a password is set but sshpass is missing" do
-      Krikri::SSHManager.sshpass_available_for_spec = false
-      begin
-        wrapped = Krikri::SSHManager.rsync_ssh_command("/tmp/cp", nil, nil, "pw123")
-        wrapped.starts_with?("ssh -C -o ControlMaster=auto").must_equal(true)
-        wrapped.includes?("NumberOfPasswordPrompts=1").must_equal(true)
-        wrapped.includes?("sshpass").must_equal(false)
-        wrapped.includes?("pw123").must_equal(false)
-      ensure
-        Krikri::SSHManager.sshpass_available_for_spec = nil
-      end
+      wrapped = Krikri::SSHManager.rsync_upload_ssh_options("/tmp/cp", nil, nil, "pw123")
+      wrapped.extra_args.includes?("sshpass").must_equal(false)
+      wrapped.extra_args.any?(&.includes?("pw123")).must_equal(false)
+      wrapped.extra_args.includes?("NumberOfPasswordPrompts=1").must_equal(true)
     end
   end
 
