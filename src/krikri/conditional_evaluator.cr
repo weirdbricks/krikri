@@ -3835,7 +3835,7 @@ module Krikri
           name, after = matched
           unless VariableSubstitutor::JinjaRenderer.known_test?(name) ||
                  KrikriJinjaFilters.ensure_shared_python_test(name, vars)
-            raise VariableSubstitutor::UnknownTestError.new("No test named '#{name}'.")
+            raise VariableSubstitutor::UnknownTestError.new("No test named '#{name}'.", name)
           end
           i = after
         end

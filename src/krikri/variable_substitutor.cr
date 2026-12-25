@@ -76,6 +76,18 @@ module Krikri
   class UndefinedVariableError < Exception
     include TemplatedOriginSpan
 
+    # The name ansible's strict-undefined failure blames (a missing root
+    # variable, missing dict key, or unset subscript key), when the raise
+    # site knows it structurally. Callers that classify a failure against
+    # an expression (the task-name marker's conditional check, dotted-leaf
+    # attribution) compare this instead of re-parsing the message text
+    # (#3476).
+    property blamed_name : String?
+
+    def initialize(message : String, @blamed_name : String? = nil)
+      super(message)
+    end
+
     # The template FILE a `lookup('template', ...)` render was reading
     # when it consumed the undefined value, set on the param-level wrapper
     # (see Executor#resolving_value_error) so the finalization chain's
@@ -319,6 +331,14 @@ module Krikri
   # and the task-NAME marker shows the bare message. Separate from
   # UndefinedVariableError so the boundaries can prefix it differently.
   class RenderExpressionError < Exception
+    # The token whose failure the expression rendered (see
+    # UndefinedVariableError#blamed_name); nil when the engine does not
+    # expose one (#3476).
+    property blamed_name : String?
+
+    def initialize(message : String, @blamed_name : String? = nil)
+      super(message)
+    end
   end
 
   # The strict +/- operand failure: raised by ExpressionEvaluator's `+`/
@@ -1560,30 +1580,43 @@ module Krikri
     nil
   end
 
-  # The innermost missing-name message of a plain chain whose terminal
+  # One structured strict-undefined verdict: ansible's wording plus the
+  # name it blames, carried on the exception so callers never have to
+  # re-parse message text (#3476).
+  struct StrictUndefinedFailure
+    getter message : String
+    getter blamed_name : String?
+
+    def initialize(@message : String, @blamed_name : String? = nil)
+    end
+  end
+
+  # The innermost missing-name failure of a plain chain whose terminal
   # member the lazy container walk deferred (see JinjaRenderer
   # #mark_deferred_undefined_leaf), or nil when the chain does not land
   # on one.
-  private def self.deferred_leaf_chain_message(expr : String, vars : Hash(String, JSON::Any)) : String?
+  private def self.deferred_leaf_chain_failure(expr : String, vars : Hash(String, JSON::Any)) : StrictUndefinedFailure?
     return nil unless VarSubstitutor.deferred_leaf_scope_active?
     text = expr.strip
     return nil unless text.matches?(/\A[A-Za-z_][A-Za-z0-9_.\[\]"']*\z/)
     value = VariableSubstitutor::VariableLookup.new(vars).resolve(text)
     raw = value.try(&.as_s?)
-    raw ? VarSubstitutor.deferred_leaf_message(raw) : nil
+    info = raw ? VarSubstitutor.deferred_leaf_info(raw) : nil
+    info ? StrictUndefinedFailure.new(info[0], info[1]) : nil
   rescue
     nil
   end
 
-  # The full strict-undefined error message for a failed lookup: a
-  # dict-subscript miss on a resolvable chain gets Ansible's
-  # attribute-error wording, everything else the classic "'x' is undefined".
-  def self.strict_undefined_message(expr : String, vars : Hash(String, JSON::Any)) : String
+  # The full strict-undefined failure for a failed lookup: a dict-subscript
+  # miss on a resolvable chain gets Ansible's attribute-error wording,
+  # everything else the classic "'x' is undefined". The blamed name rides
+  # along so the task-name marker can attribute it without string sniffing.
+  def self.strict_undefined_failure(expr : String, vars : Hash(String, JSON::Any)) : StrictUndefinedFailure
     # A chain that lands on a DEFERRED container member reports the leaf's
     # own missing-name message (its template bottoms out there), not the
     # root variable the chain merely resolved through (issue #3075).
-    if message = deferred_leaf_chain_message(expr, vars)
-      return message
+    if failure = deferred_leaf_chain_failure(expr, vars)
+      return failure
     end
     # A subscript whose KEY names an unset variable fails while that key
     # sub-expression renders, before the subscript itself happens, so real
@@ -1593,10 +1626,10 @@ module Krikri
     # leniently: `d[undef_idx ~ 'x']` renders the key to "x" and reports a
     # dict miss on 'x' that never happened.
     if key_root = undefined_subscript_key_name(expr, vars)
-      return "'#{key_root}' is undefined"
+      return StrictUndefinedFailure.new("'#{key_root}' is undefined", key_root)
     end
     if missing_key = dict_attribute_miss_name(expr, vars)
-      return dict_attribute_miss_message(missing_key, @@miss_type)
+      return StrictUndefinedFailure.new(dict_attribute_miss_message(missing_key, @@miss_type), missing_key)
     end
     # Ansible evaluates each bracket subscript's KEY as its own
     # sub-expression first - the chain inside the key renders before the
@@ -1620,7 +1653,7 @@ module Krikri
         piece = piece.strip
         next unless piece.matches?(PLAIN_CHAIN_SHAPE)
         if missing_key = dict_attribute_miss_name(piece, vars)
-          return dict_attribute_miss_message(missing_key, @@miss_type)
+          return StrictUndefinedFailure.new(dict_attribute_miss_message(missing_key, @@miss_type), missing_key)
         end
       end
     end
@@ -1631,12 +1664,22 @@ module Krikri
     # 2.19.11 fails such an arg with before settling for the generic
     # root name.
     if msg = bracket_index_failure_message(expr, vars)
-      return msg
+      return StrictUndefinedFailure.new(msg, nil)
     end
     # Real names the chain's ROOT variable, never the whole expression
     # ("'missing' is undefined", not "'missing['key']' is undefined" -
     # live-verified vs 2.19.11 for both dotted and bracket chains).
-    "'#{expr.split(/[\.\[]/, 2)[0]}' is undefined"
+    root = expr.split(/[\.\[]/, 2)[0]
+    StrictUndefinedFailure.new("'#{root}' is undefined", root)
+  end
+
+  def self.strict_undefined_message(expr : String, vars : Hash(String, JSON::Any)) : String
+    strict_undefined_failure(expr, vars).message
+  end
+
+  def self.strict_undefined_error(expr : String, vars : Hash(String, JSON::Any)) : UndefinedVariableError
+    failure = strict_undefined_failure(expr, vars)
+    UndefinedVariableError.new(failure.message, failure.blamed_name)
   end
 
   # The unset variable a subscript KEY names, when that is what fails the
@@ -2320,7 +2363,7 @@ module Krikri
   # every non-undefined engine failure (unknown construct, syntax gap):
   # the probe must never turn an evaluator capability gap into a task
   # failure - the lenient pipeline stays the fallback for those.
-  def self.strict_undefined_probe_message(expr : String, vars : Hash(String, JSON::Any)) : String?
+  def self.strict_undefined_probe_failure(expr : String, vars : Hash(String, JSON::Any)) : StrictUndefinedFailure?
     # A compile-time-invalid filter/test name declines the probe: ansible-core
     # COMPILES the whole template before evaluating any operand, so real fails
     # such an expression with the Syntax error wording no matter which clause
@@ -2375,7 +2418,7 @@ module Krikri
     # expression its wording wins; anything it declines (undefined key
     # expression, non-plain-chain shape) keeps the engine's rewording.
     if msg.includes?("has no attribute") && (missing_key = Krikri.dict_attribute_miss_name(expr, vars))
-      return Krikri.dict_attribute_miss_message(missing_key, Krikri.miss_type)
+      return StrictUndefinedFailure.new(Krikri.dict_attribute_miss_message(missing_key, Krikri.miss_type), missing_key)
     end
     # The engine words a dict/list SUBSCRIPT miss with its plain container
     # type ("list object has no element 9"), which ansible rewrites from the
@@ -2399,7 +2442,7 @@ module Krikri
     if msg.includes?("has no attribute") && (blamed = msg.match(/has no attribute '([^']+)'\z/))
       plain_chain_operands(expr).each do |cand|
         if (missing_key = Krikri.dict_attribute_miss_name(cand, vars)) && missing_key == blamed[1]
-          return Krikri.dict_attribute_miss_message(missing_key, Krikri.miss_type)
+          return StrictUndefinedFailure.new(Krikri.dict_attribute_miss_message(missing_key, Krikri.miss_type), missing_key)
         end
       end
     end
@@ -2419,9 +2462,16 @@ module Krikri
     # live-verified vs 2.19.11, arg-finalization p12 probe and the
     # handler-name warning), so follow the chain into the value before
     # settling for the outer name.
-    chain_failure_message(msg, vars) || msg
+    if chain = chain_failure_failure(msg, vars)
+      return chain
+    end
+    StrictUndefinedFailure.new(msg, undefined_fallback_blamed_name(expr, vars))
   rescue
     nil
+  end
+
+  def self.strict_undefined_probe_message(expr : String, vars : Hash(String, JSON::Any)) : String?
+    strict_undefined_probe_failure(expr, vars).try(&.message)
   end
 
   # The ONE answer to "did this expression's lenient evaluation consume a
@@ -2440,7 +2490,7 @@ module Krikri
   # without moving that counter, so strict_probe_candidate? is ORed in. The
   # probe stays the sole authority - a miss signal is only a hint - and a
   # side-effecting lookup(...)/query(...) is never evaluated twice.
-  def self.consumed_miss_message(expr : String, vars : Hash(String, JSON::Any), signal_before : Int32) : String?
+  def self.consumed_miss_failure(expr : String, vars : Hash(String, JSON::Any), signal_before : Int32) : StrictUndefinedFailure?
     return nil unless KrikriJinja.miss_count > signal_before || strict_probe_candidate?(expr, vars)
     return nil if probe_has_side_effecting_call?(expr)
 
@@ -2459,17 +2509,58 @@ module Krikri
     # the depth, so owning it here is safe.
     VarSubstitutor.enter_strict_span
     begin
-      strict_undefined_probe_message(expr, vars)
+      strict_undefined_probe_failure(expr, vars)
     ensure
       VarSubstitutor.exit_strict_span
     end
   end
 
-  # The innermost strict-failure message of the templated value owned by
-  # the name a strict probe blamed, or nil when the name's value renders
-  # fine (the outer message was a genuine miss) or the name is not a
-  # plain `{{ }}` template at all.
-  def self.chain_failure_message(msg : String, vars : Hash(String, JSON::Any)) : String?
+  def self.consumed_miss_message(expr : String, vars : Hash(String, JSON::Any), signal_before : Int32) : String?
+    consumed_miss_failure(expr, vars, signal_before).try(&.message)
+  end
+
+  # The structural blamed name behind a strict-undefined failure when the
+  # engine only handed back a message (probe paths): the first missing
+  # plain-chain operand or bare identifier, skipping keywords, filter/test
+  # names, and quoted literals.
+  def self.undefined_fallback_blamed_name(expr : String, vars : Hash(String, JSON::Any)) : String?
+    text = expr.strip
+    return nil if text.empty?
+    candidates = [] of String
+    plain_chain_operands(text).each do |cand|
+      if missing_key = dict_attribute_miss_name(cand, vars)
+        candidates << missing_key
+        next
+      end
+      root = cand.split(/[\.\[]/, 2)[0]
+      unless vars.has_key?(root) || NON_VAR_ROOT_NAMES.includes?(root) || JINJA_LITERAL_BAREWORDS.includes?(root)
+        candidates << root
+      end
+    end
+    stripped = text.gsub(/'[^']*'/, " ").gsub(/"[^"]*"/, " ")
+    skipped = Set{"if", "else", "elif", "for", "in", "is", "defined", "undefined", "recursive", "loop"}
+    stripped.scan(/[A-Za-z_][A-Za-z0-9_]*/) do |match|
+      token = match[0]
+      at = match.begin(0)
+      next if at > 0 && stripped[at - 1] == '.'
+      after = at + token.size
+      next if after < stripped.size && stripped[after] == '('
+      before = stripped[0...at].rstrip
+      next if before.ends_with?('|') || before.ends_with?(" is") || before.ends_with?(" is not")
+      next if skipped.includes?(token) || JINJA_LITERAL_BAREWORDS.includes?(token) || NON_VAR_ROOT_NAMES.includes?(token)
+      candidates << token unless vars.has_key?(token)
+    end
+    unique = candidates.uniq
+    unique.size == 1 ? unique[0] : nil
+  rescue
+    nil
+  end
+
+  # The innermost strict-failure of the templated value owned by the name
+  # a strict probe blamed, or nil when the name's value renders fine (the
+  # outer message was a genuine miss) or the name is not a plain `{{ }}`
+  # template at all.
+  def self.chain_failure_failure(msg : String, vars : Hash(String, JSON::Any)) : StrictUndefinedFailure?
     m = msg.match(/\A'([A-Za-z_][A-Za-z0-9_]*)' is undefined\z/)
     return nil unless m
     raw = vars[m[1]]?.try(&.as_s?)
@@ -2479,8 +2570,12 @@ module Krikri
       VarSubstitutor.new(vars: vars).substitute(raw, strict: true)
       nil
     rescue e : UndefinedVariableError
-      e.message
+      StrictUndefinedFailure.new(e.message.to_s, e.blamed_name)
     end
+  end
+
+  def self.chain_failure_message(msg : String, vars : Hash(String, JSON::Any)) : String?
+    chain_failure_failure(msg, vars).try(&.message)
   end
 
   # Whether *expr* references any variable whose stored value is itself
@@ -2846,7 +2941,7 @@ module Krikri
           # matrix vs 2.19.11). The probe runs BEFORE the memo write so a
           # raising evaluation is never cached as a value.
           if VarSubstitutor.strict_span_active? &&
-             (msg = Krikri.consumed_miss_message(inner_expr, vars, signal_before))
+             (failure = Krikri.consumed_miss_failure(inner_expr, vars, signal_before))
             # ansible-core 2.19 words a nested value whose own template is
             # an undefined-source chain piped FIRST through mandatory with
             # the mandatory filter-plugin wrapper, not the plain undefined
@@ -2867,7 +2962,7 @@ module Krikri
                Krikri.chain_first_filter?(inner_expr, "mandatory")
               raise Krikri.mandatory_filter_error(inner_expr, vars)
             end
-            raise UndefinedVariableError.new(msg)
+            raise UndefinedVariableError.new(failure.message, failure.blamed_name)
           end
           if typed
             any = typed[0]
@@ -3285,14 +3380,14 @@ module Krikri
     # `n: {a: "{{ nosuch }}"}`), while a span that never reads it
     # (`{{ n.ok }}` next to the undefined `a`) stays raw-text-free and
     # succeeds. One scope layer per strict span / structured evaluation.
-    @@deferred_leaf_scopes = {} of Fiber => Array(Hash(String, String))
+    @@deferred_leaf_scopes = {} of Fiber => Array(Hash(String, {String, String?}))
     @@deferred_leaf_expressions = {} of Fiber => Array(String?)
 
     # *expression* is the template text the operation evaluates, when the
     # caller has it: see #deferred_leaf_message.
     def self.enter_deferred_leaf_scope(expression : String? = nil) : Nil
       fiber = Fiber.current
-      (@@deferred_leaf_scopes[fiber] ||= Array(Hash(String, String)).new) << Hash(String, String).new
+      (@@deferred_leaf_scopes[fiber] ||= Array(Hash(String, {String, String?})).new) << Hash(String, {String, String?}).new
       (@@deferred_leaf_expressions[fiber] ||= Array(String?).new) << expression
     end
 
@@ -3308,26 +3403,32 @@ module Krikri
       end
     end
 
-    def self.record_deferred_leaf(raw : String, message : String) : Nil
+    def self.record_deferred_leaf(raw : String, message : String, blamed_name : String? = nil) : Nil
       return unless stack = @@deferred_leaf_scopes[Fiber.current]?
-      stack.last[raw] = message
+      stack.last[raw] = {message, blamed_name}
     end
 
-    # The recorded message of the leaf the current templating operation
-    # left unrendered as *raw*, or nil when *raw* is ordinary text.
-    # Innermost scope wins so a nested operation's own deferral shadows
-    # an outer one's.
-    def self.deferred_leaf_message(raw : String) : String?
+    # The recorded message and blamed name of the leaf the current
+    # templating operation left unrendered as *raw*, or nil when *raw* is
+    # ordinary text. Innermost scope wins so a nested operation's own
+    # deferral shadows an outer one's.
+    def self.deferred_leaf_info(raw : String) : {String, String?}?
       return nil unless stack = @@deferred_leaf_scopes[Fiber.current]?
       stack.reverse_each do |scope|
-        next unless message = scope[raw]?
+        next unless info = scope[raw]?
         # A `'{{ nope }}'` literal the expression writes reads the same as the
         # deferred leaf; only the leaf's own String object is then the leaf
         # (#2965).
         return nil if literal_in_scope?(raw) && !scope.each_key.any?(&.same?(raw))
-        return message
+        return info
       end
       nil
+    end
+
+    # The recorded message of the leaf the current templating operation
+    # left unrendered as *raw*, or nil when *raw* is ordinary text.
+    def self.deferred_leaf_message(raw : String) : String?
+      deferred_leaf_info(raw).try(&.[0])
     end
 
     private def self.literal_in_scope?(raw : String) : Bool
@@ -3381,14 +3482,14 @@ module Krikri
     def self.deferred_leaf_leak(rendered : String, expression : String) : String?
       return nil unless stack = @@deferred_leaf_scopes[Fiber.current]?
       return nil unless rendered.includes?("{{") || rendered.includes?("{%") || rendered.includes?("{#")
-      stack.last.each do |raw, message|
+      stack.last.each do |raw, info|
         next if quoted_literal_of?(expression, raw)
         search_from = 0
         while idx = rendered.index(raw, search_from)
           before = idx > 0 ? rendered[idx - 1] : nil
           after = rendered[idx + raw.size]?
           quoted = (before == '"' || before == '\'') && (after == '"' || after == '\'')
-          return message unless quoted && stored_value_render?
+          return info[0] unless quoted && stored_value_render?
           search_from = idx + raw.size
         end
       end
@@ -6719,8 +6820,8 @@ module Krikri
          NoElseUndefined.marker?(VariableSubstitutor::JinjaRenderer.new(@vars).evaluate_undefined!(expr))
         raise undefined_storage_refusal
       end
-      if (msg = Krikri.consumed_miss_message(expr, @vars, signal_before))
-        raise UndefinedVariableError.new(msg)
+      if (failure = Krikri.consumed_miss_failure(expr, @vars, signal_before))
+        raise UndefinedVariableError.new(failure.message, failure.blamed_name)
       end
       # A strict whole-expression evaluation that read a DEFERRED container
       # leaf carries the leaf's raw template text into its result, which is
@@ -7099,15 +7200,15 @@ module Krikri
             # reaches below for a chain that does NOT raise - the signal
             # gate keeps a genuine empty-sequence failure (no miss anywhere
             # in the span) worded exactly as before.
-            if (msg = Krikri.consumed_miss_message(stripped, @vars, signal_before))
-              raise UndefinedVariableError.new(msg)
+            if (failure = Krikri.consumed_miss_failure(stripped, @vars, signal_before))
+              raise UndefinedVariableError.new(failure.message, failure.blamed_name)
             end
             raise e
           ensure
             self.class.exit_strict_span
           end
-          if (msg = Krikri.consumed_miss_message(stripped, @vars, signal_before))
-            raise UndefinedVariableError.new(msg)
+          if (failure = Krikri.consumed_miss_failure(stripped, @vars, signal_before))
+            raise UndefinedVariableError.new(failure.message, failure.blamed_name)
           end
           # A strict whole-template span that resolves to a false else-less
           # inline conditional is the one shape ansible refuses to store
@@ -8812,7 +8913,7 @@ module Krikri
           if Krikri.chain_first_filter?(inner, "mandatory")
             raise Krikri.mandatory_filter_error(inner, @vars)
           end
-          raise UndefinedVariableError.new(Krikri.strict_undefined_message(undefined_name, @vars))
+          raise Krikri.strict_undefined_error(undefined_name, @vars)
         end
         # A chained-subscript/dot expression whose actual lookup would
         # fail - `pkg_upgrade_update_cmds[ansible_distribution_major_
@@ -8862,7 +8963,7 @@ module Krikri
            !inner.includes?('(') && !inner.includes?('|') &&
            !inner.matches?(/\s(if|else)\s/) &&
            Krikri.expression_resolves_to_undefined?(inner, @vars)
-          raise UndefinedVariableError.new(Krikri.strict_undefined_message(inner, @vars))
+          raise Krikri.strict_undefined_error(inner, @vars)
         end
         # Same strictness for an undefined root that is immediately
         # ACCESSED - `root.split(':') | map(...) | list` (round 0.9.879,
@@ -8885,7 +8986,7 @@ module Krikri
         # leading `root.attr` is only one arm, and ansible reports whichever
         # arm the guard reads, so the root must not be blamed up front.
         if !inner.matches?(/\s(if|else)\s/) && (undefined_name = Krikri.undefined_access_chain_source(inner, @vars))
-          raise UndefinedVariableError.new(Krikri.strict_undefined_message(undefined_name, @vars)) unless Krikri.undefined_tolerant_first_filter?(inner)
+          raise Krikri.strict_undefined_error(undefined_name, @vars) unless Krikri.undefined_tolerant_first_filter?(inner)
         end
         # A filter chain's head inside its own parens - `(r.content |
         # from_json).tag_name` - starts with `(` and so escapes every probe
@@ -8965,10 +9066,10 @@ module Krikri
         # "'x' is undefined" whenever the miss is one this probe can pin
         # down. nil (undefined base, non-integer index, dict miss) falls
         # back to the generic message exactly as before.
-        raise UndefinedVariableError.new(
-          Krikri.bracket_index_failure_message(inner, @vars) ||
-          Krikri.strict_undefined_message(inner, @vars)
-        )
+        if index_msg = Krikri.bracket_index_failure_message(inner, @vars)
+          raise UndefinedVariableError.new(index_msg)
+        end
+        raise Krikri.strict_undefined_error(inner, @vars)
       end
       # Resolved-value carve-out (same gap as the re-pass gate
       # in #re_template_resolved_value): for a name published as

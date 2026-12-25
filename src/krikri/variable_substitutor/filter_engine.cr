@@ -47,6 +47,14 @@ module Krikri
       # which fails the task.
       class UnknownFilterError < Exception
         include TemplatedOriginSpan
+
+        # The unresolved filter name, when the raise site knows it
+        # structurally (see UndefinedVariableError#blamed_name, #3476).
+        property blamed_name : String?
+
+        def initialize(message : String, @blamed_name : String? = nil)
+          super(message)
+        end
       end
 
       # Raised when a role-local `filter_plugins/*.py` filter WAS found
