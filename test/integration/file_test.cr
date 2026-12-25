@@ -63,6 +63,14 @@ private def assert_diff_side(result : JSON::Any, side : String, expected : Hash(
   result["diff"][side].as_h.must_equal(want)
 end
 
+# Shared setup of the three symbolic-setgid tests below: a fresh file
+# at 0o2750. Done ONCE per test (not per run) so a second run observes
+# the state the first run left - the convergence case depends on it.
+private def setgid_fixture(path : String) : Nil
+  File.write(path, "x")
+  File.chmod(path, 0o2750)
+end
+
 private NSS_SHIM_USER  = "nssonly2461"
 private NSS_SHIM_GROUP = "nssonlygrp2461"
 private NSS_SHIM_UID   = "42424"
@@ -110,7 +118,7 @@ describe "file plugin" do
       result = PluginSpecHelper.run("file", {"path" => path, "state" => "directory", "mode" => "0750"})
 
       result["changed"].as_bool.must_equal(true)
-      falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
+      assert_not_failed(result)
       Dir.exists?(path).must_equal(true)
       mode_bits(path).must_equal(0o750)
     end
@@ -289,7 +297,7 @@ describe "file plugin" do
       result = PluginSpecHelper.run("file", {"path" => link, "state" => "directory", "mode" => "0750"})
 
       result["changed"].as_bool.must_equal(true)
-      falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
+      assert_not_failed(result)
       Dir.exists?(target).must_equal(true)
       mode_bits(target).must_equal(0o750)
       File.symlink?(link).must_equal(true)
@@ -345,7 +353,7 @@ describe "file plugin" do
     it "is a no-op ok for state=absent (Ansible's empty-path absent)" do
       result = PluginSpecHelper.run("file", {"path" => "", "state" => "absent"})
 
-      falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
+      assert_not_failed(result)
       result["changed"].as_bool.must_equal(false)
     end
 
@@ -362,7 +370,7 @@ describe "file plugin" do
       result = PluginSpecHelper.run("file", {"path" => "", "state" => "directory", "mode" => "0755", "_ansible_check_mode" => "true"})
 
       result["changed"].as_bool.must_equal(true)
-      falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
+      assert_not_failed(result)
       result["path"].as_s.must_equal("")
       result["msg"]?.must_be_nil
       result["state"]?.must_be_nil
@@ -384,7 +392,7 @@ describe "file plugin" do
       result = PluginSpecHelper.run("file", {"path" => "", "state" => "touch", "_ansible_check_mode" => "true"})
 
       result["changed"].as_bool.must_equal(true)
-      falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
+      assert_not_failed(result)
       result["dest"].as_s.must_equal("")
       result["msg"]?.must_be_nil
     end
@@ -422,7 +430,7 @@ describe "file plugin" do
         env: {"HOME" => home})
 
       result["changed"].as_bool.must_equal(true)
-      falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
+      assert_not_failed(result)
       File.exists?(File.join(home, "tilde_touched.txt")).must_equal(true)
     end
   end
@@ -443,7 +451,7 @@ describe "file plugin" do
 
       result = PluginSpecHelper.run("file", {"path" => path, "mode" => "0700"})
 
-      falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
+      assert_not_failed(result)
       result["changed"].as_bool.must_equal(true)
       mode_bits(path).must_equal(0o700)
     end
@@ -485,7 +493,7 @@ describe "file plugin" do
       result = PluginSpecHelper.run("file", {"path" => link, "state" => "file", "mode" => "0600"})
       real_target = File.realpath(target)
 
-      falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
+      assert_not_failed(result)
       result["path"].as_s.must_equal(real_target)
       result["mode"].as_s.must_equal("0600")
       result["state"].as_s.must_equal("file")
@@ -514,7 +522,7 @@ describe "file plugin" do
 
       result = PluginSpecHelper.run("file", {"path" => path, "modification_time" => "now"})
 
-      falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
+      assert_not_failed(result)
       result["changed"].as_bool.must_equal(true)
       (File.info(path).modification_time > BACKDATED_EPOCH).must_equal(true)
       file_atime(path).must_equal(BACKDATED_EPOCH)
@@ -528,7 +536,7 @@ describe "file plugin" do
 
       result = PluginSpecHelper.run("file", params)
 
-      falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
+      assert_not_failed(result)
       result["changed"].as_bool.must_equal(false)
     end
 
@@ -574,7 +582,7 @@ describe "file plugin" do
         own_gid = File.info(path, follow_symlinks: false).group_id.to_s
         result = PluginSpecHelper.run("file", {"path" => path, "state" => "file", "group" => own_gid})
 
-        falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
+        assert_not_failed(result)
       ensure
         server.close
         File.delete(path) if File.exists?(path)
@@ -601,7 +609,7 @@ describe "file plugin" do
 
       result = PluginSpecHelper.run("file", {"path" => path, "state" => "file", "mode" => "u+x"})
 
-      falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
+      assert_not_failed(result)
       (File.info(path, follow_symlinks: false).permissions.value & 0o100).must_equal(0o100)
     end
 
@@ -624,38 +632,32 @@ describe "file plugin" do
       result["changed"].as_bool.must_equal(false)
     end
 
-    it "a '=' symbolic assignment clears the setgid bit of its class, as Ansible does" do
-      path = tmp_path("eq-clears-setgid.txt")
-      File.write(path, "x")
-      File.chmod(path, 0o2750)
-
-      result = PluginSpecHelper.run("file", {"path" => path, "state" => "file", "mode" => "u=rwX,g=rX,o="})
-
-      result["changed"].as_bool.must_equal(true)
-      mode_bits(path).must_equal(0o750)
-    end
-
-    it "a '=' symbolic mode converges on a setgid file (second run reports no change)" do
-      path = tmp_path("eq-setgid-converge.txt")
-      File.write(path, "x")
-      File.chmod(path, 0o2750)
-
-      result = PluginSpecHelper.run("file", {"path" => path, "state" => "file", "mode" => "u=rwX,g=rX,o="})
-      result["changed"].as_bool.must_equal(true)
-
-      result = PluginSpecHelper.run("file", {"path" => path, "state" => "file", "mode" => "u=rwX,g=rX,o="})
-      result["changed"].as_bool.must_equal(false)
-    end
-
-    it "a '+' symbolic clause keeps the setgid bit" do
-      path = tmp_path("plus-keeps-setgid.txt")
-      File.write(path, "x")
-      File.chmod(path, 0o2750)
-
-      result = PluginSpecHelper.run("file", {"path" => path, "state" => "file", "mode" => "g+rX"})
-
-      result["changed"].as_bool.must_equal(false)
-    end
+    # The three symbolic-setgid cases share setup/run/assert; table-drive
+    # them (compile-time loop, same three `it`s and expectations as before).
+    # row = {name, tmp file, mode, expected "changed" per run, final mode?}
+    {% begin %}
+      {% cases = [
+           {"a '=' symbolic assignment clears the setgid bit of its class, as Ansible does",
+            "eq-clears-setgid.txt", "u=rwX,g=rX,o=", [true], 0o750},
+           {"a '=' symbolic mode converges on a setgid file (second run reports no change)",
+            "eq-setgid-converge.txt", "u=rwX,g=rX,o=", [true, false], nil},
+           {"a '+' symbolic clause keeps the setgid bit",
+            "plus-keeps-setgid.txt", "g+rX", [false], nil},
+         ] %}
+      {% for row in cases %}
+        it {{ row[0].id.stringify }} do
+          path = tmp_path({{ row[1].id.stringify }})
+          setgid_fixture(path)
+          {{ row[3] }}.each_with_index do |expected_changed, run_index|
+            result = PluginSpecHelper.run("file", {"path" => path, "state" => "file", "mode" => {{ row[2].id.stringify }}})
+            result["changed"].as_bool.must_equal(expected_changed, "run #{run_index + 1} with mode " + {{ row[2].id.stringify }})
+          end
+          {% if row[4].stringify != "nil" %}
+            mode_bits(path).must_equal({{ row[4] }})
+          {% end %}
+        end
+      {% end %}
+    {% end %}
   end
 
   describe "default state resolution (no state:)" do
@@ -665,7 +667,7 @@ describe "file plugin" do
       path = tmp_path("missing/recurse-default-dir")
       result = PluginSpecHelper.run("file", {"path" => path, "mode" => "0750", "recurse" => "yes"})
 
-      falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
+      assert_not_failed(result)
       result["changed"].as_bool.must_equal(true)
       Dir.exists?(path).must_equal(true)
       result["state"].as_s.must_equal("directory")
@@ -708,7 +710,7 @@ describe "file plugin" do
 
       result = PluginSpecHelper.run("file", {"path" => path, "mode" => "0600"})
 
-      falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
+      assert_not_failed(result)
       mode_bits(path).must_equal(0o600)
     end
 
@@ -740,7 +742,7 @@ describe "file plugin" do
 
       result = PluginSpecHelper.run("file", {"path" => path, "mode" => "0750", "recurse" => "yes"})
 
-      falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
+      assert_not_failed(result)
       result["changed"].as_bool.must_equal(true)
       result["state"].as_s.must_equal("directory")
     end
@@ -756,7 +758,7 @@ describe "file plugin" do
 
       result = PluginSpecHelper.run("file", {"path" => path, "mode" => "0755", "recurse" => "yes"})
 
-      falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
+      assert_not_failed(result)
       result["changed"].as_bool.must_equal(true)
       mode_bits(nested).must_equal(0o755)
     end
@@ -774,11 +776,11 @@ describe "file plugin" do
       File.symlink("nested.txt", link)
 
       check = PluginSpecHelper.run("file", {"path" => path, "state" => "directory", "mode" => "0755", "recurse" => "yes", "_ansible_check_mode" => "true"})
-      falsey?(check["failed"]?.try(&.as_bool)).must_equal(true)
+      assert_not_failed(check)
       check["changed"].as_bool.must_equal(true)
 
       real = PluginSpecHelper.run("file", {"path" => path, "state" => "directory", "mode" => "0755", "recurse" => "yes"})
-      falsey?(real["failed"]?.try(&.as_bool)).must_equal(true)
+      assert_not_failed(real)
       real["changed"].as_bool.must_equal(false)
       mode_bits(link).must_equal(0o777)
     end
@@ -817,7 +819,7 @@ describe "file plugin" do
 
       result = PluginSpecHelper.run("file", {"path" => link, "src" => target_b, "state" => "link"})
       result["changed"].as_bool.must_equal(true)
-      falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
+      assert_not_failed(result)
       File.readlink(link).must_equal(target_b)
     end
 
@@ -860,7 +862,7 @@ describe "file plugin" do
 
       result = PluginSpecHelper.run("file", {"path" => link, "src" => target, "state" => "link", "force" => "yes"})
 
-      falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
+      assert_not_failed(result)
       File.symlink?(link).must_equal(true)
       File.readlink(link).must_equal(target)
     end
@@ -875,7 +877,7 @@ describe "file plugin" do
 
       result = PluginSpecHelper.run("file", {"path" => link})
 
-      falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
+      assert_not_failed(result)
       result["changed"].as_bool.must_equal(false)
       result["src"].as_s.must_equal(target)
       File.readlink(link).must_equal(target)
@@ -891,7 +893,7 @@ describe "file plugin" do
 
       result = PluginSpecHelper.run("file", {"path" => link, "follow" => "false"})
 
-      falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
+      assert_not_failed(result)
       result["changed"].as_bool.must_equal(false)
       result["src"].raw.must_be_nil
       File.readlink(link).must_equal(target)
@@ -933,7 +935,7 @@ describe "file plugin" do
 
       result = PluginSpecHelper.run("file", {"path" => path, "src" => target, "state" => "hard", "mode" => "0640"})
 
-      falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
+      assert_not_failed(result)
       result["changed"].as_bool.must_equal(true)
       mode_bits(path).must_equal(0o640)
 
@@ -965,7 +967,7 @@ describe "file plugin" do
 
       result = PluginSpecHelper.run("file", {"path" => path, "state" => "hard"})
 
-      falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
+      assert_not_failed(result)
       result["changed"].as_bool.must_equal(false)
       result["src"].raw.must_be_nil
       result["dest"].as_s.must_equal(path)
@@ -999,7 +1001,7 @@ describe "file plugin" do
 
       result = PluginSpecHelper.run("file", {"path" => path, "state" => "directory", "modification_time" => "now"})
 
-      falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
+      assert_not_failed(result)
       result["changed"].as_bool.must_equal(true)
       (File.info(path).modification_time > BACKDATED_EPOCH).must_equal(true)
     end
@@ -1018,7 +1020,7 @@ describe "file plugin" do
 
       result = PluginSpecHelper.run("file", {"path" => path, "state" => "directory", "modification_time" => "202401011200.00"})
 
-      falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
+      assert_not_failed(result)
       File.info(path).modification_time.must_equal(Time.local(2024, 1, 1, 12, 0, 0))
     end
   end
@@ -1060,7 +1062,7 @@ describe "file plugin" do
 
       result = PluginSpecHelper.run("file", {"path" => path, "src" => target, "state" => "link", "force" => "yes"})
 
-      falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
+      assert_not_failed(result)
       result["changed"].as_bool.must_equal(true)
       File.symlink?(path).must_equal(true)
       File.readlink(path).must_equal(target)
@@ -1133,7 +1135,7 @@ describe "file plugin" do
 
       result = PluginSpecHelper.run("file", {"path" => path, "state" => "link", "modification_time" => "now"})
 
-      falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
+      assert_not_failed(result)
       result["changed"].as_bool.must_equal(true)
       (File.info(target).modification_time > BACKDATED_EPOCH).must_equal(true)
     end
@@ -1191,7 +1193,7 @@ describe "file plugin" do
 
       result = PluginSpecHelper.run("file", {"path" => path, "mode" => "0600"})
 
-      falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
+      assert_not_failed(result)
       result["changed"].as_bool.must_equal(true)
       result["state"].as_s.must_equal("hard")
       result["src"].raw.must_be_nil
@@ -1225,7 +1227,7 @@ describe "file plugin" do
     it "reports changed: false when already absent" do
       result = PluginSpecHelper.run("file", {"path" => tmp_path("never-existed"), "state" => "absent"})
       result["changed"].as_bool.must_equal(false)
-      falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
+      assert_not_failed(result)
     end
 
     # file.py's ensure_absent never calls get_timestamp_for_time, so a
@@ -1246,7 +1248,7 @@ describe "file plugin" do
           "access_time"       => "banana",
         })
 
-        falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
+        assert_not_failed(result)
         result["changed"].as_bool.must_equal(true)
         File.exists?(path).must_equal(false)
       end
@@ -1262,7 +1264,7 @@ describe "file plugin" do
           "modification_time_format" => "%Q",
         })
 
-        falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
+        assert_not_failed(result)
         result["changed"].as_bool.must_equal(true)
         Dir.exists?(path).must_equal(false)
       end
@@ -1278,7 +1280,7 @@ describe "file plugin" do
           "_ansible_check_mode" => "true",
         })
 
-        falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
+        assert_not_failed(result)
         result["changed"].as_bool.must_equal(true)
         File.exists?(path).must_equal(true)
       end
@@ -1290,7 +1292,7 @@ describe "file plugin" do
           "modification_time" => "banana",
         })
 
-        falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
+        assert_not_failed(result)
         result["changed"].as_bool.must_equal(false)
       end
     end
@@ -1318,7 +1320,7 @@ describe "file plugin" do
           params["_ansible_check_mode"] = check_mode if check_mode
           result = PluginSpecHelper.run("file", params)
 
-          falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
+          assert_not_failed(result)
           result["changed"].as_bool.must_equal(false)
           result["warnings"].as_a.map(&.as_s).must_include(
             "Insufficient permissions to access #{child}. Treating as absent")
@@ -1434,7 +1436,7 @@ describe "file plugin" do
       my_gid = `id -g`.strip
 
       result = PluginSpecHelper.run("file", {"path" => path, "state" => "file", "owner" => my_uid, "group" => my_gid})
-      falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
+      assert_not_failed(result)
       result["changed"].as_bool.must_equal(false)
     end
 
@@ -1655,7 +1657,7 @@ describe "file plugin" do
       path = tmp_path("checkmode-numeric-unknown-uid")
       result = PluginSpecHelper.run("file", {"path" => path, "state" => "directory", "owner" => "402402", "_ansible_check_mode" => "true"})
 
-      falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
+      assert_not_failed(result)
       result["changed"].as_bool.must_equal(true)
       result["warnings"].as_a.map(&.as_s).must_equal([
         "failed to look up user with uid 402402. Create user up to this point in real play",
@@ -1683,7 +1685,7 @@ describe "file plugin" do
         {"path" => path, "state" => "directory", "owner" => NSS_SHIM_USER, "group" => NSS_SHIM_GROUP, "_ansible_check_mode" => "true"},
         env: nss_getent_shim_env)
 
-      falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
+      assert_not_failed(result)
       result["changed"].as_bool.must_equal(true)
       result.as_h.has_key?("warnings").must_equal(false)
     end
@@ -1694,7 +1696,7 @@ describe "file plugin" do
         {"path" => path, "state" => "directory", "owner" => NSS_SHIM_USER, "group" => NSS_SHIM_GROUP, "_ansible_check_mode" => "true"},
         env: nss_getent_shim_env)
 
-      falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
+      assert_not_failed(result)
       result["changed"].as_bool.must_equal(true)
       result.as_h.has_key?("warnings").must_equal(false)
     end
@@ -1711,7 +1713,7 @@ describe "file plugin" do
         {"path" => path, "state" => "directory", "owner" => NSS_SHIM_USER, "group" => NSS_SHIM_GROUP},
         env: nss_getent_shim_env)
 
-      falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
+      assert_not_failed(result)
       result["changed"].as_bool.must_equal(true)
       result["owner"].as_s.must_equal(NSS_SHIM_USER)
       result["group"].as_s.must_equal(NSS_SHIM_GROUP)
@@ -1785,7 +1787,7 @@ describe "file plugin" do
 
       result = PluginSpecHelper.run("file", {"path" => path, "attr" => "-i"})
       result["changed"].as_bool.must_equal(true)
-      falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
+      assert_not_failed(result)
 
       # Warm rerun - still changed, this task never converges in
       # Ansible either.
@@ -1799,7 +1801,7 @@ describe "file plugin" do
 
       result = PluginSpecHelper.run("file", {"path" => path, "attr" => "-i", "_ansible_check_mode" => "true"})
       result["changed"].as_bool.must_equal(true)
-      falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
+      assert_not_failed(result)
     end
 
     it "reports changed when the requested flags differ from the current lsattr flags" do
@@ -1812,7 +1814,7 @@ describe "file plugin" do
 
       result = PluginSpecHelper.run("file", {"path" => path, "attr" => "i", "_ansible_check_mode" => "true"})
       result["changed"].as_bool.must_equal(true)
-      falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
+      assert_not_failed(result)
     end
 
     it "reports ok, not a failure, when chattr is not installed" do
@@ -1822,7 +1824,7 @@ describe "file plugin" do
 
       env = {"PATH" => "/nonexistent/2174-no-chattr-bin"}
       result = PluginSpecHelper.run("file", {"path" => path, "attr" => "-i"}, env: env)
-      falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
+      assert_not_failed(result)
       result["changed"].as_bool.must_equal(false)
       result["msg"]?.must_be_nil
 
@@ -1830,7 +1832,7 @@ describe "file plugin" do
       # pending either (its `if attrcmd:` gate sits before the check-mode
       # branch).
       check = PluginSpecHelper.run("file", {"path" => path, "attr" => "-i", "_ansible_check_mode" => "true"}, env: env)
-      falsey?(check["failed"]?.try(&.as_bool)).must_equal(true)
+      assert_not_failed(check)
       check["changed"].as_bool.must_equal(false)
     end
 
@@ -1854,7 +1856,7 @@ describe "file plugin" do
         "access_time"       => "202401011200.00",
       })
 
-      falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
+      assert_not_failed(result)
       File.info(path).modification_time.must_equal(Time.local(2024, 1, 1, 12, 0, 0))
       file_atime(path).must_equal(Time.local(2024, 1, 1, 12, 0, 0))
     end
@@ -1869,7 +1871,7 @@ describe "file plugin" do
         "access_time_format" => "%Y-%m-%d %H:%M",
       })
 
-      falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
+      assert_not_failed(result)
       file_atime(path).must_equal(Time.local(2024, 1, 1, 12, 0, 0))
     end
 
@@ -1932,7 +1934,7 @@ describe "file plugin" do
         "modification_time_format" => "%y-%m-%d %I %M %p",
       })
 
-      falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
+      assert_not_failed(result)
       # Python strptime's own %y mapping: 00-68 -> 20xx
       File.info(path).modification_time.must_equal(Time.local(2068, 1, 1, 23, 30, 0))
     end
@@ -1950,7 +1952,7 @@ describe "file plugin" do
         "_ansible_diff"            => "true",
       })
 
-      falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
+      assert_not_failed(result)
       result["diff"]["before"]["mtime"].as_f.must_equal(0.0)
       result["diff"]["after"]["mtime"].as_f.must_equal(Time.local(1900, 1, 30, 0, 0, 0).to_unix_f)
     end
@@ -1971,7 +1973,7 @@ describe "file plugin" do
         "selevel" => "s0",
       })
 
-      falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
+      assert_not_failed(result)
       result["changed"].as_bool.must_equal(false)
       result.as_h.has_key?("secontext").must_equal(false)
       File.exists?(path).must_equal(true)
@@ -1988,7 +1990,7 @@ describe "file plugin" do
         "setype" => "httpd_sys_content_t",
       })
 
-      falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
+      assert_not_failed(result)
       result["changed"].as_bool.must_equal(true)
       mode_bits(path).must_equal(0o600)
     end
@@ -2001,7 +2003,7 @@ describe "file plugin" do
       path = tmp_path("unsafe_writes.txt")
       result = PluginSpecHelper.run("file", {"path" => path, "state" => "touch", "unsafe_writes" => "true"})
 
-      falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
+      assert_not_failed(result)
       result["changed"].as_bool.must_equal(true)
       File.exists?(path).must_equal(true)
     end
@@ -2011,7 +2013,7 @@ describe "file plugin" do
       PluginSpecHelper.run("file", {"path" => path, "state" => "touch", "unsafe_writes" => "true"})
       result = PluginSpecHelper.run("file", {"path" => path, "unsafe_writes" => "true"})
 
-      falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
+      assert_not_failed(result)
       result["changed"].as_bool.must_equal(false)
     end
   end
