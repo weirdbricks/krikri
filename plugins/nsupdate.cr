@@ -53,9 +53,7 @@ module Krikri
     @server_ips = [] of String
     @server_fqdn_supported = true
     @timeout_supported = false
-    @ttl_native : JSON::Any?
     @ttl_i64 : Int64 = 3600
-    @port_native : JSON::Any?
     @check_mode_exit = false
 
     def execute : PluginResult
@@ -171,14 +169,13 @@ module Krikri
       # TSIG/zone setup, before any network traffic)
       parsed_type = PluginHelpers::NsupdateMessage.parse_record_type(record_type)
       if parsed_type.is_a?(String)
-        # The out-of-range TYPE<n> error is NOT an UnknownRdatatype:
-        # dnspython raises it outside the module's except clause, so
-        # it crashes uncaught instead of failing as a Record error.
-        if parsed_type.as(String).starts_with?("type must be")
-          return PluginResult.module_crash(parsed_type.as(String))
-        end
-        return PluginResult.new(changed: false, failed: true,
-          msg: "Record error: #{parsed_type}")
+        detail = parsed_type.as(String)
+        # An out-of-range TYPE<n> is not an UnknownRdatatype: dnspython
+        # raises it outside the module's except clause, so it crashes
+        # uncaught instead of failing as a Record error. parse_record_type
+        # prefixes exactly that case with "type must be".
+        return PluginResult.module_crash(detail) if detail.starts_with?("type must be")
+        return PluginResult.new(changed: false, failed: true, msg: "Record error: #{detail}")
       end
       type_code = parsed_type.as(Int32)
 
@@ -194,7 +191,7 @@ module Krikri
       end
 
       result_obj = {
-        "zone"   => JSON::Any.new(zone_text(zone.as(String))),
+        "zone"   => JSON::Any.new(zone.as(String)),
         "record" => JSON::Any.new(record),
         "type"   => JSON::Any.new(record_type),
         "ttl"    => ttl_result,
@@ -217,21 +214,8 @@ module Krikri
 
     @exists_was = 0
 
-    # exit_json() with no record dict: the module's check-mode exits
-    # and only the controller-added dns_rc keys ride along on a
-    # normal-mode check completion - here the check exits carry
-    # neither (the module exits before adding them).
-    private def zone_text(zone : String) : String
-      zone
-    end
-
     private def ttl_result : JSON::Any
-      if explicit_null_param?("ttl")
-        return JSON::Any.new(nil)
-      end
-      if native = @ttl_native
-        return native
-      end
+      return JSON::Any.new(nil) if explicit_null_param?("ttl")
       JSON::Any.new(int_param_value("ttl", 3600).to_i64)
     end
 
@@ -356,14 +340,16 @@ module Krikri
       absolute = server.ends_with?(".") ? server : "#{server}."
       # dns.name.from_text runs before the resolver exists: a name
       # dnspython cannot parse is its own DNSException text, wrapped
-      # by the module - never a wire query.
+      # by the module - never a wire query. dnspython_name_text raises
+      # WireError on the same parse failures and normalizes the name
+      # (escaped bytes become \DDD form), which is what the queries
+      # must carry - dnspython's resolver works on the parsed name.
       begin
-        PluginHelpers::NsupdateMessage.dnspython_labels(absolute)
+        absolute = PluginHelpers::NsupdateMessage.dnspython_name_text(absolute)
       rescue e : PluginHelpers::NsupdateMessage::WireError
         return PluginResult.new(changed: false, failed: true,
           msg: "DNS resolution error for server '#{server}': #{e.message}")
       end
-      absolute = PluginHelpers::NsupdateMessage.dnspython_name_text(absolute) rescue absolute
       addresses = [] of String
       # Per-rdtype outcomes in AAAA, A order, for the failure below when
       # neither yields an address: a suppressed NXDOMAIN/NoAnswer alone
@@ -475,6 +461,7 @@ module Krikri
     # The nameserver addresses dnspython's Resolver() takes from
     # /etc/resolv.conf (its default: a file that names none yields an
     # empty list, whose resolves raise NoNameservers immediately).
+    # An unreadable file behaves like an empty one.
     private def resolver_nameservers : Array(String)
       servers = [] of String
       begin
@@ -482,11 +469,9 @@ module Krikri
           fields = line.split("#", 2).first.split(";").first.split
           servers << fields[1] if fields.size >= 2 && fields[0] == "nameserver"
         end
-      rescue
+      rescue File::Error
       end
       servers
-    rescue
-      [] of String
     end
 
     private def format_rdata_address(qtype : Int32, rdata : Bytes) : String?
@@ -600,7 +585,7 @@ module Krikri
 
       begin
         secret = Base64.decode(key_secret)
-      rescue
+      rescue Base64::Error
         return PluginResult.new(changed: false, failed: true,
           msg: "TSIG key error: Incorrect padding")
       end
@@ -613,7 +598,9 @@ module Krikri
     # import the six modules the module's own deps.declare block imports.
     # No ImportError detail: real hands fail_json a traceback STRING as
     # `exception`, which its display never folds into the [ERROR] header
-    # (issue #2909's shape), so the message stands alone.
+    # (issue #2909's shape), so the message stands alone. A probe failure
+    # is treated as "library present" (bare rescue) so a broken probe
+    # never blocks a task real ansible would have let through.
     private def dnspython_missing_message : String?
       if failure = Krikri.missing_python_library("dnspython",
            "dns.message, dns.query, dns.rdtypes.ANY.TKEY, dns.resolver, dns.tsigkeyring, dns.update",
@@ -648,7 +635,7 @@ module Krikri
         parsed = JSON.parse(raw)
         return parsed.as_a.map(&.as_s) if parsed.as_a?
         return [parsed.as_s] if parsed.as_s? && !parsed.as_s.empty?
-      rescue
+      rescue JSON::ParseException | JSON::Error
       end
 
       return [] of String if raw.empty?
@@ -826,6 +813,15 @@ module Krikri
     # Record operations (the Ansible module's methods, same rc bookkeeping)
     # ------------------------------------------------------------------
 
+    # The values must be present and non-empty before an update may be
+    # sent: an absent value crashes the module (None not iterable), an
+    # empty list is its "Invalid/malformed value" failure.
+    private def require_values(values : Array(String)?) : PluginResult?
+      return PluginResult.module_crash("'NoneType' object is not iterable") unless values
+      return PluginResult.new(changed: false, failed: true, msg: "Invalid/malformed value") if values.empty?
+      nil
+    end
+
     private def send_update(port : Int32, protocol : String, zone : String,
                             prerequisites : Array(PluginHelpers::NsupdateMessage::RR),
                             updates : Array(PluginHelpers::NsupdateMessage::RR)) : PluginResult?
@@ -886,6 +882,8 @@ module Krikri
       2
     end
 
+    # The record-type name record_exists encodes prerequisites with;
+    # set by create_or_update_record from the type parameter.
     @type_name = "A"
 
     private def type_name : String
@@ -911,6 +909,8 @@ module Krikri
       current_ttl != (@ttl_value || 3600)
     end
 
+    # The TTL create_or_update_record is about to apply; ttl_changed
+    # compares the existing RRset's TTL against it.
     @ttl_value : Int32?
 
     private def create_or_update_record(port : Int32, protocol : String,
@@ -933,37 +933,27 @@ module Krikri
         return {true, false}
       end
 
-      if exists == 0
-        unless values
-          return PluginResult.module_crash("'NoneType' object is not iterable")
-        end
-        if values.empty?
-          return PluginResult.new(changed: false, failed: true,
-            msg: "Invalid/malformed value")
-        end
-        if @ttl_i64 < 0 || @ttl_i64 > 4294967295_i64
-          return PluginResult.module_crash("'I' format requires 0 <= number <= 4294967295")
-        end
-        rcode = create_record(port, protocol, zone, record, type_code, ttl, values.not_nil!)
-        return rcode if rcode.is_a?(PluginResult)
-        return {false, true} if rcode != 0
-      elsif exists == 2
-        unless values
-          return PluginResult.module_crash("'NoneType' object is not iterable")
-        end
-        if values.empty?
-          return PluginResult.new(changed: false, failed: true,
-            msg: "Invalid/malformed value")
-        end
-        if @ttl_i64 < 0 || @ttl_i64 > 4294967295_i64
-          return PluginResult.module_crash("'I' format requires 0 <= number <= 4294967295")
-        end
-        rcode = modify_record(port, protocol, zone, record, type_code, ttl, values.not_nil!)
-        return rcode if rcode.is_a?(PluginResult)
-        return {false, true} if rcode != 0
+      # Once values are required, both the create (0) and modify (2)
+      # paths send the same shape; only the update builder differs.
+      if (error = require_values(values)) || (error = require_ttl_in_range)
+        return error
       end
+      rcode = if exists == 0
+                create_record(port, protocol, zone, record, type_code, ttl, values.not_nil!)
+              elsif exists == 2
+                modify_record(port, protocol, zone, record, type_code, ttl, values.not_nil!)
+              else
+                0
+              end
+      return rcode if rcode.is_a?(PluginResult)
+      return {false, true} if rcode != 0
 
       {true, false}
+    end
+
+    private def require_ttl_in_range : PluginResult?
+      return nil if @ttl_i64 >= 0 && @ttl_i64 <= 4294967295_i64
+      PluginResult.module_crash("'I' format requires 0 <= number <= 4294967295")
     end
 
     private def encode_values(record : String, type_code : Int32, ttl : Int32, values : Array(String)) : (Array(PluginHelpers::NsupdateMessage::RR) | PluginResult)
@@ -1050,6 +1040,10 @@ module Krikri
 
     # Decodes an RR's rdata back into the textual form values are
     # compared with (only the NS-record stale-entry path needs this).
+    # A malformed rdata decodes to no values (the stale-entry
+    # comparison then treats it as deletable); the bare rescues are
+    # deliberate - any decode failure means "no usable values", never
+    # a task failure.
     private def decode_rr_values(rr : PluginHelpers::NsupdateMessage::RR, type : String) : Array(String)
       data = rr.rdata
       case type
