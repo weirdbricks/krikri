@@ -421,7 +421,7 @@ module Krikri
       # "finished" key is the FINAL module result (Ansible's own
       # async_wrapper writes started/finished around the module result;
       # the mv'd module output legitimately carries no such key). Only
-      # the explicit stub ({"started": 1, "finished": 0, ...} written
+      # the explicit stub ({"started": true, "finished": false, ...} written
       # synchronously at launch) means "still running". Both keys
       # present reads bool(finished) with Python truthiness, so a
       # stub-shaped "0" string or 0.0 float still counts as running
