@@ -276,9 +276,9 @@ module Krikri
     # The STRUCTURED value of a complex loop source, for the type names
     # the loop/with_dict error messages report - the rendered text loses
     # Python's None (renders ""), which misreported `d.get('missing')` as
-    # a 'str' loop source where ansible-core 2.19 says 'NoneType'
-    # (live-verified matrix). nil when the structured evaluation itself
-    # fails (the caller falls back to parsing the rendered text).
+    # a 'str' loop source instead of 'NoneType'. nil when the structured
+    # evaluation itself fails (the caller falls back to parsing the
+    # rendered text).
     private def structured_loop_source_value(bare : String, vars_context : Hash(String, JSON::Any)) : JSON::Any?
       expression_evaluator_for(vars_context).evaluate_structured(bare)
     rescue Exception
@@ -714,8 +714,8 @@ module Krikri
           if (arr = value.as_a?) && !task.loop_kw.template_array_wrapped?
             return dict_lookup_terms(arr)
           end
-          # Every other non-Mapping resolution - a DEFINED null (round
-          # 5410000's `vulhub_envs:`), a scalar, or a list under the
+          # Every other non-Mapping resolution - a DEFINED null (e.g.
+          # `vulhub_envs:`), a scalar, or a list under the
           # array-wrapped shape - is the dict lookup's own type refusal,
           # refused before the task ever runs (it never skips). The
           # array-wrapped shape's explicit YAML list is itself ONE lookup
@@ -852,12 +852,19 @@ module Krikri
         if msg.starts_with?("The lookup plugin '")
           raise LoopLookupError.new(msg)
         end
-        raise UndefinedVariableError.new(msg.empty? ? "The lookup plugin '#{plugin}' failed" : msg)
+        if msg.empty?
+          raise UndefinedVariableError.new("The lookup plugin '#{plugin}' failed")
+        end
+        raise UndefinedVariableError.new(msg, Krikri.undefined_message_blamed_name(msg))
       rescue ex
         # A lookup plugin's own failure (unreadable file, HTTP error)
         # fails the TASK, like Ansible - it must never escape as an
         # unhandled exception that kills the whole controller run.
-        raise UndefinedVariableError.new(ex.message || "The lookup plugin '#{plugin}' failed")
+        blamed = case ex
+                 when ConditionalEvaluator::UndefinedVariableError then ex.blamed_name
+                 end
+        blamed ||= Krikri.undefined_message_blamed_name(ex.message)
+        raise UndefinedVariableError.new(ex.message || "The lookup plugin '#{plugin}' failed", blamed)
       end
       if result.nil? || result.raw.nil?
         raise UndefinedVariableError.new(
@@ -1460,8 +1467,8 @@ module Krikri
       # A filter that EXISTS but failed while running keeps the generic
       # "Task failed:" shape below - FilterFailureError subclasses
       # UnknownFilterError, so without this narrower rescue first it
-      # would be mislabeled a template syntax error. ansible-core 2.19
-      # only reports "Syntax error in template: No filter named 'x'."
+      # would be mislabeled a template syntax error. ansible-core only
+      # reports "Syntax error in template: No filter named 'x'."
       # for a filter name it cannot resolve at all (issue #119).
       raise WhenEvaluationError.new(ex.message)
     rescue ex : VariableSubstitutor::FilterEngine::UnknownFilterError
@@ -1473,7 +1480,7 @@ module Krikri
       # #run and crash the ENTIRE krikri-playbook process instead of just
       # failing this one
       # task, losing every other host/task the run would otherwise have
-      # completed. ansible-core 2.19 reports the unknown filter as a
+      # completed. ansible-core reports the unknown filter as a
       # template syntax error pinned at the loop keyword's VALUE token
       # with a BARE registered msg (no "Task failed:" prefix) - the same
       # LoopLookupError(origin_known: true) shape the FirstFoundLookupError
@@ -1494,10 +1501,10 @@ module Krikri
       # Any OTHER lookup plugin failing inside the loop source's own
       # template (`loop: "{{ query('ini', 'k file=/missing.ini') }}"`)
       # fails the task the same way, also never when:-shielded - real
-      # runs the loop source's lookup before any conditional (live-
-      # verified vs 2.19.11: the fatal's Origin pins the loop keyword's
-      # VALUE token, no invoke_lookup() frame - dilerous.vxflex_
-      # createcluster's missing conf.txt, issue #774).
+      # runs the loop source's lookup before any conditional (the fatal's
+      # Origin pins the loop keyword's VALUE token, no invoke_lookup()
+      # frame - dilerous.vxflex_createcluster's missing conf.txt, issue
+      # #774).
       raise LoopLookupError.new(ex.message || "lookup failed", origin_known: true)
     rescue ex : UndefinedVariableError
       # Real templates delegate_to: before when:, so a failing delegate
@@ -1553,8 +1560,7 @@ module Krikri
     # module but debug: dumps it ("fatal: [host]: FAILED! =>
     # {"changed": false, "msg": "The lookup plugin 'first_found'
     # failed: ..."}" - live-verified vs 2.21.6, issue #987
-    # eggermontrob.mailserver; every such shape was keyless on 2.19.11,
-    # where these were originally pinned), while debug: dumps msg alone
+    # eggermontrob.mailserver), while debug: dumps msg alone
     # (Ansible's callback _clean_results keeps only msg for a debug:
     # result that has one).
     # _ansible_loop_source_error is what suppresses ResultDisplay's own
@@ -1575,7 +1581,7 @@ module Krikri
 
     @@loop_source_error_seen = Set(String).new
 
-    # The [ERROR] block ansible-core 2.19.11 prints before the fatal line
+    # The [ERROR] block ansible-core prints before the fatal line
     # for a loop-source typing/lookup failure - NOT the "Task failed."
     # chain block a module failure gets:
     #
@@ -2101,9 +2107,9 @@ module Krikri
     # Ansible's when:-before-loop ordering on failure: a task-level
     # `when:` that evaluates False leniently (including the `when: item is
     # defined` idiom with `item` unbound) means the task is SKIPPED before
-    # any item would ever have been templated (live-verified against
-    # 2.19.4: `when: false` + undefined loop item → skipping, never an
-    # error; `when: true` + undefined item → task failed). Returns nil for
+    # any item would ever have been templated (live-verified: `when:
+    # false` + undefined loop item → skipping, never an error; `when:
+    # true` + undefined item → task failed). Returns nil for
     # that skip case; raises WhenEvaluationError for the genuine failure
     # (the execute_looped_task call site turns it into one clean failed
     # task, same as a loop-source resolution failure).
@@ -2196,8 +2202,8 @@ module Krikri
         seed_stored_tagged_item_paths(task, vars_context, host_name, rendered_items, tagged_item_paths)
         rendered_items
       rescue ex : UndefinedVariableError
-        # Same A/B/C scoping as resolve_loop_items_or_raise above (round
-        # 701114/821007, redhat_sap.sap_hana_hsr): this is the rescue the
+        # Same A/B/C scoping as resolve_loop_items_or_raise above
+        # (redhat_sap.sap_hana_hsr): this is the rescue the
         # user's exact case shape flows through - a LITERAL loop: list whose
         # entries embed an undefined `{{ }}` template never fails at
         # loop-source resolution (the literal list resolves fine), only
@@ -2420,8 +2426,8 @@ module Krikri
     # would have raised (issue #2336).
     #
     # Its msg names the VARIABLE, not the loop: Display.warning(msg:
-    # f"The variable {var_value!r} is {conflict}."), help text and obj
-    # unchanged from the 2.19 shape.
+    # f"The variable {var_value!r} is {conflict}."), with the same help
+    # text and obj.
     private def warn_loop_var_collision(task : Task, vars_context : Hash(String, JSON::Any), loop_items : Array(JSON::Any)) : Nil
       return if loop_items.empty?
       loop_var = task.loop_kw.var || "item"
@@ -2893,9 +2899,9 @@ module Krikri
       return false if TaskBatcher.raw_task?(task)
       # A `timeout:` task's deadline is per ITEM in real: its SIGALRM
       # wraps each iteration's own handler.run (_run_loop calls _execute
-      # per item, so every item gets a fresh full budget - Atlantic round
-      # 3100000 diverged here: the batched loop let a `sleep 30` item run
-      # to completion and print `changed` under `timeout: 4`). One shared
+      # per item, so every item gets a fresh full budget: a real-host
+      # round diverged here, the batched loop letting a `sleep 30` item
+      # run to completion and print `changed` under `timeout: 4`). One shared
       # SSH round trip cannot enforce a per-item deadline, so these fall
       # back to the one-at-a-time path, whose per-item dispatch carries
       # the deadline (execute_task_once -> PluginManager.execute_plugin,
@@ -3088,7 +3094,7 @@ module Krikri
           # Same invocation.module_args attach the one-at-a-time path does
           # inside execute_task_once - the batched path's per-item results
           # silently lacked it (pre-strict templates read `item.invocation`
-          # as undefined, 2.19-parity strictness fails the task: Turgon37.
+          # as undefined, strict-undefined templating fails the task: Turgon37.
           # ssh_server's own `{{ ... | union([item.invocation.module_args.
           # creates]) }}` set_fact over the registered results).
           interpreted = attach_batch_step_invocation(task, steps[step_pos], interpreted, InvocationInjection.enabled?(vars_context))
@@ -3713,9 +3719,9 @@ module Krikri
         end
         aggregate["deprecations"] = JSON::Any.new(aggregate_deprecations) unless aggregate_deprecations.empty?
         # 2.21's UnifiedTaskResult exports `skipped` only when true
-        # (`result or None`): a successful loop's aggregate carries no
-        # `skipped` key where 2.19 emitted skipped: false (live-verified
-        # TOPLOOP shape). `changed`/`failed` stay bool-always.
+        # (`result or None`), so a successful loop's aggregate carries no
+        # `skipped` key (live-verified TOPLOOP shape). `changed`/`failed`
+        # stay bool-always.
         aggregate["skipped"] = JSON::Any.new(true) if all_items_skipped
         aggregate["changed"] = JSON::Any.new(true) if any_changed
         if any_failed
@@ -4060,8 +4066,8 @@ module Krikri
 
     # Render a loop item for display purposes (Ansible shows `(item=...)`).
     # loop_control.extended - Ansible's `ansible_loop` dict for the
-    # current iteration. Keys and semantics verified against ansible-core
-    # 2.19.4 over a 3-item loop: index is 1-based, revindex counts down
+    # current iteration. Keys and semantics over a 3-item loop: index is
+    # 1-based, revindex counts down
     # from length, and nextitem/previtem are ABSENT (not null) at the
     # ends, so `| default(...)` is what a playbook uses there.
     private def ansible_loop_vars(items : Array(JSON::Any), idx : Int32) : JSON::Any
@@ -4482,9 +4488,8 @@ module Krikri
       # out (real sets attempts = total_runs - 1 there even though
       # total_runs runs actually happened), and marks the result
       # failed: true (the fatal display + ...ignoring/recap follow from
-      # the ordinary failure pipeline below). 2.21 dropped the exhausted
-      # result's controller-projected exception:
-      # "(traceback unavailable)" that 2.19 appended after attempts
+      # the ordinary failure pipeline below). 2.21 drops the exhausted
+      # result's controller-projected "(traceback unavailable)" exception
       # (live-verified vs 2.21.6: a retries-exhausted loop item reads
       # changed,failed,msg,attempts,ansible_loop_var,item with no
       # exception), so the exhausted branch only marks failed now. A
@@ -4590,7 +4595,7 @@ module Krikri
       rendered = begin
         VarSubstitutor.new(vars: vars_context, host_name: host.name).substitute(raw, strict: true)
       rescue e : UndefinedVariableError
-        raise TaskKeywordError.new("delay", e.message)
+        raise TaskKeywordError.new("delay", e.message, blamed_name: e.blamed_name)
       rescue Exception
         return fallback
       end
@@ -4602,7 +4607,7 @@ module Krikri
       rendered = begin
         VarSubstitutor.new(vars: vars_context, host_name: host.name).substitute(raw, strict: true)
       rescue e : UndefinedVariableError
-        raise TaskKeywordError.new(keyword, e.message)
+        raise TaskKeywordError.new(keyword, e.message, blamed_name: e.blamed_name)
       rescue Exception
         return fallback
       end

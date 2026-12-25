@@ -117,9 +117,15 @@ describe "loop item binding and when-probe rescues (issue 3471)" do
     Krikri::TaskExecutor::WhenEvaluationError.detail_kind_for(
       Krikri::ConditionalEvaluator::UntrustedExpressionError.new("x")
     ).must_equal(Krikri::TaskExecutor::WhenEvaluationError::DetailKind::UntrustedExpression)
-    undef = Krikri::ConditionalEvaluator::UndefinedVariableError.new(QueryMessage3471.undefined)
+    undef = Krikri::ConditionalEvaluator::UndefinedVariableError.new(QueryMessage3471.undefined, "nosuchvar3471")
     Krikri::TaskExecutor::WhenEvaluationError.detail_kind_for(undef).must_equal(Krikri::TaskExecutor::WhenEvaluationError::DetailKind::UndefinedName)
     Krikri::TaskExecutor::WhenEvaluationError.undefined_name_for(undef).must_equal("nosuchvar3471")
+    Krikri::TaskExecutor::WhenEvaluationError.undefined_name_for(
+      Krikri::ConditionalEvaluator::UndefinedVariableError.new("object of type 'dict' has no attribute 'missing'", "missing")
+    ).must_equal("missing")
+    Krikri::TaskExecutor::WhenEvaluationError.undefined_name_for(
+      Krikri::ConditionalEvaluator::UndefinedVariableError.new(QueryMessage3471.undefined)
+    ).must_be_nil
     Krikri::TaskExecutor::WhenEvaluationError.detail_kind_for(RuntimeError.new("boom")).must_be_nil
   end
 end

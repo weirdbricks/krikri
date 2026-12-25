@@ -232,6 +232,14 @@ module Krikri
     # sentinel for unrelated reasons. *raise_undefined* is independent of
     # *strict* (the final-result type check).
     class UndefinedVariableError < Exception
+      # The name the failure blames (missing root, attribute or subscript
+      # key), carried structurally so WhenEvaluationError classifies it
+      # without parsing the rendered message (#3471).
+      property blamed_name : String?
+
+      def initialize(message : String? = nil, @blamed_name : String? = nil)
+        super(message)
+      end
     end
 
     # An ordering comparison between a string and a number: Python raises
@@ -523,7 +531,8 @@ module Krikri
         # conditional"; the lenient (strict: false) caller skips the host.
         if raise_undefined
           name = inner.match(/\A\s*([A-Za-z_][A-Za-z0-9_]*)/).try(&.[1]) || inner
-          raise UndefinedVariableError.new("'#{name}' is undefined")
+          blamed = Krikri.undefined_fallback_blamed_name(inner, vars) || name
+          raise UndefinedVariableError.new("'#{name}' is undefined", blamed)
         end
         return false
       end
@@ -951,8 +960,8 @@ module Krikri
       # side-effecting lookup) the evaluation below proceeds unchanged.
       if raise_undefined && !Krikri.probe_has_side_effecting_call?(condition) &&
          !whole_condition_is_defined_test?(condition) &&
-         (msg = Krikri.strict_undefined_probe_message(condition, vars))
-        raise UndefinedVariableError.new(msg)
+         (failure = Krikri.strict_undefined_probe_failure(condition, vars))
+        raise UndefinedVariableError.new(failure.message, failure.blamed_name)
       end
       # A Python list-method call's runtime failure (".index('z') is not
       # in list") - the hand-rolled evaluator swallows it into the
@@ -1539,7 +1548,11 @@ module Krikri
       VariableSubstitutor::JinjaRenderer.evaluate_structured(expr, vars, strict: true)
     rescue e : KrikriJinja::TemplateError
       message = TestPrecedence.python_type_error(e.raw_message)
-      raise UndefinedVariableError.new(message) if e.kind == KrikriJinja::ErrorKind::Undefined
+      if e.kind == KrikriJinja::ErrorKind::Undefined
+        blamed = Krikri.undefined_fallback_blamed_name(expr, vars) ||
+                 Krikri.undefined_message_blamed_name(e.raw_message)
+        raise UndefinedVariableError.new(message, blamed)
+      end
       raise RenderExpressionError.new(message)
     end
 
@@ -2531,8 +2544,8 @@ module Krikri
     # changed_when:/until: keep skipping.
     private def self.raise_consumed_undefined!(operand : String, vars : Hash(String, JSON::Any), resolved : Bool) : Nil
       return if resolved
-      if msg = Krikri.consumed_undefined_message(operand, vars)
-        raise UndefinedVariableError.new(msg)
+      if failure = Krikri.consumed_undefined_failure(operand, vars)
+        raise UndefinedVariableError.new(failure.message, failure.blamed_name)
       end
     end
 
@@ -3826,23 +3839,27 @@ module Krikri
     # dotted miss on an existing dict is "object of type 'dict' has no
     # attribute 'diff'" - naming the dict tells the author only the
     # attribute is missing.
-    private def self.undefined_reference_message(expr : String, vars : Hash(String, JSON::Any)) : String
+    private def self.undefined_reference_failure(expr : String, vars : Hash(String, JSON::Any)) : StrictUndefinedFailure
       # Ask the shared chain walker first (it types hostvars misses as
       # HostVarsVars, not plain dict); where it fully resolves, decline so
       # existing shapes keep their wording.
       if (missing_key = Krikri.dict_attribute_miss_name(expr, vars))
-        return Krikri.dict_attribute_miss_message(missing_key, Krikri.miss_type)
+        return StrictUndefinedFailure.new(
+          Krikri.dict_attribute_miss_message(missing_key, Krikri.miss_type), missing_key, true)
       end
       if (idx = expr.rindex('.')) && idx > 0 && idx < expr.size - 1
         attr = expr[(idx + 1)..]
         if attr.matches?(/\A\w+\z/)
           parent = VariableSubstitutor::VariableLookup.new(vars).resolve(expr[0...idx])
-          return Krikri::AttributeMissWording.attribute_miss_wording("dict", attr) if parent && parent.as_h?
+          if parent && parent.as_h?
+            return StrictUndefinedFailure.new(
+              Krikri::AttributeMissWording.attribute_miss_wording("dict", attr), attr, true)
+          end
         end
       end
       # The shared walker extends the same wording to bracket forms
       # (`d['missing']`, dynamic keys) this dot-only check never covered.
-      Krikri.strict_undefined_message(expr, vars)
+      Krikri.strict_undefined_failure(expr, vars)
     end
 
     # Evaluate a value (variable lookup or literal)
@@ -3891,7 +3908,7 @@ module Krikri
         # `when:`/`assert:` exactly as a bare reference is; `| default(...)` stays
         # lenient. Same allowlist check the templating/loop entry points use.
         if raise_undefined && (undefined_name = Krikri.undefined_filter_chain_source(expr, vars))
-          raise UndefinedVariableError.new("'#{undefined_name}' is undefined")
+          raise UndefinedVariableError.new("'#{undefined_name}' is undefined", undefined_name)
         end
 
         # A defined head whose raw value bottoms out at an unset name renders
@@ -4005,7 +4022,10 @@ module Krikri
             resolved = rerender_container_templated(vars, resolved, raise_undefined, expr)
           end
           return json_any_to_value(resolved) if resolved
-          raise UndefinedVariableError.new(undefined_reference_message(expr, vars)) if raise_undefined
+          if raise_undefined
+            failure = undefined_reference_failure(expr, vars)
+            raise UndefinedVariableError.new(failure.message, failure.blamed_name)
+          end
           return nil
         end
       end
@@ -4075,7 +4095,9 @@ module Krikri
         # UndefinedVariableError above) when this evaluate_value call
         # ultimately traces back to a task-level `when:` (raise_undefined
         # true); every other caller keeps the long-standing lenient nil.
-        raise UndefinedVariableError.new("'#{expr}' is undefined") if raise_undefined
+        if raise_undefined
+          raise UndefinedVariableError.new("'#{expr}' is undefined", expr.split(/[\.\[]/, 2)[0])
+        end
         nil
       end
     end
@@ -4173,7 +4195,7 @@ module Krikri
         root = segment.split(/[.\[]/, 2)[0]
         next if Krikri::NON_VAR_ROOT_NAMES.includes?(root)
         next if vars.has_key?(root)
-        raise UndefinedVariableError.new("'#{root}' is undefined")
+        raise UndefinedVariableError.new("'#{root}' is undefined", root)
       end
     end
 

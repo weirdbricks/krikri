@@ -24,8 +24,9 @@ module Krikri
   # rest of the pipeline relies on (issue #3075).
   class DeferredUndefined < KrikriJinja::StrictUndefined
     getter raw_template : String
+    getter blamed_name : String?
 
-    def initialize(@raw_template : String, hint : String)
+    def initialize(@raw_template : String, hint : String, @blamed_name : String? = nil)
       super(nil, chainable: true)
       self.hint = hint
     end
@@ -390,9 +391,9 @@ module Krikri
       def self.engine_value_from_json(value : JSON::Any) : KrikriJinja::AnyValue
         case raw = value.raw
         when String
-          if message = VarSubstitutor.deferred_leaf_message(raw)
+          if info = VarSubstitutor.deferred_leaf_info(raw)
             KrikriJinja.note_miss
-            KrikriJinja::AnyValue.new(Krikri::DeferredUndefined.new(raw, message))
+            KrikriJinja::AnyValue.new(Krikri::DeferredUndefined.new(raw, info[0], info[1]))
           else
             KrikriJinja.from_json_any(value)
           end
@@ -470,8 +471,15 @@ module Krikri
       # Krikri.strict_undefined_probe_message, which this complements for
       # MIXED-text/container values an expression probe cannot parse.
       def self.strict_render_undefined_message(text : String, vars : Hash(String, JSON::Any)) : String?
-        miss, slice_swallowed = strict_render_probe_verdict(text, vars)
-        return miss if miss
+        strict_render_undefined_failure(text, vars).try(&.message)
+      end
+
+      # The structured verdict behind #strict_render_undefined_message:
+      # wording plus the blamed name/attribute-miss flag raise sites carry
+      # on UndefinedVariableError without re-parsing messages later.
+      def self.strict_render_undefined_failure(text : String, vars : Hash(String, JSON::Any)) : Krikri::StrictUndefinedFailure?
+        failure, slice_swallowed = strict_render_probe_verdict(text, vars)
+        return failure if failure
         # A slice consumed the missing attribute (the engine's slice
         # evaluation raises a bare "cannot slice" that drops the
         # undefined's own hint), so the first probe could not name the
@@ -486,16 +494,16 @@ module Krikri
         return nil unless slice_swallowed
         rewritten = text.gsub(/\[[^\[\]'"]*\]/) { |bracket| bracket.includes?(':') ? "[0]" : bracket }
         return nil unless rewritten != text
-        miss2, _ = strict_render_probe_verdict(rewritten, vars)
-        miss2
+        failure2, _ = strict_render_probe_verdict(rewritten, vars)
+        failure2
       end
 
-      # One strict render of *text*; {ansible's message, nil} for an
+      # One strict render of *text*; {structured failure, nil} for an
       # undefined consumption / clean render, and whether the render
       # failed on a SLICE applied to an undefined value instead (the
       # engine reports that as a kind=Runtime "cannot slice ..." without
       # the hint, so the caller can run its hint-recovering second pass).
-      private def self.strict_render_probe_verdict(text : String, vars : Hash(String, JSON::Any)) : {String?, Bool}
+      private def self.strict_render_probe_verdict(text : String, vars : Hash(String, JSON::Any)) : {Krikri::StrictUndefinedFailure?, Bool}
         new(vars).render_strict_probe(text)
         {nil, false}
       rescue e : KrikriJinja::TemplateError
@@ -515,7 +523,9 @@ module Krikri
         # The engine's attribute-miss wording -> ansible-core's, empty
         # string key included (the lazy-dict shape, see
         # Krikri.dict_attribute_miss_message).
-        {Krikri.jinja_attribute_miss_wording(msg), false}
+        wording = Krikri.jinja_attribute_miss_wording(msg)
+        blamed = Krikri.undefined_message_blamed_name(msg)
+        {Krikri::StrictUndefinedFailure.new(wording, blamed, wording.includes?("has no attribute")), false}
       rescue e
         Rerender.re_raise_recursion(e)
         {nil, false}
@@ -1819,7 +1829,8 @@ module Krikri
           # that never reads this leaf succeeds (issue #422), and record
           # it so a strict span that DOES see the text in its output can
           # fail on the read (VarSubstitutor#deferred_leaf_leak).
-          VarSubstitutor.record_deferred_leaf(raw, message, e.blamed_name)
+          blamed = e.blamed_name || Krikri.undefined_message_blamed_name(message)
+          VarSubstitutor.record_deferred_leaf(raw, message, blamed)
           return value
         end
         deferred_leaves[raw] = message

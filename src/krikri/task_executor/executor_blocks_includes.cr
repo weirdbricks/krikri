@@ -1232,7 +1232,7 @@ module Krikri
         finish_single_task(task, host, loop_source_error_result(ex, task), vars_context: vars_context)
         return
       rescue ex : WhenEvaluationError
-        finish_include_vars_failure(task, host, ex.message || "is undefined")
+        finish_include_vars_failure(task, host, ex.message || "is undefined", blamed_name: ex.undefined_name)
         return
       end
 
@@ -1658,7 +1658,7 @@ module Krikri
         # there (the conditional's own message is shown only at -v), the
         # same precedence resolve_loop_items_or_raise's case B encodes.
         if deferred = deferred_undef_error
-          finish_include_vars_failure(task, host, deferred.message || "is undefined")
+          finish_include_vars_failure(task, host, deferred.message || "is undefined", blamed_name: deferred.blamed_name)
           return
         end
         swallow_when_error(task, host, ex)
@@ -1667,7 +1667,7 @@ module Krikri
       # Only a False when: stops real from raising the saved loop error -
       # a passing verdict reaches the raise.
       if deferred = deferred_undef_error
-        finish_include_vars_failure(task, host, deferred.message || "is undefined")
+        finish_include_vars_failure(task, host, deferred.message || "is undefined", blamed_name: deferred.blamed_name)
         return
       end
 
@@ -1713,7 +1713,8 @@ module Krikri
         # "file not found: undefined". Cause text only - the wrapper is
         # the same presentation-layer text every module's undefined-arg
         # failure drops.
-        finish_include_vars_failure(task, host, ex.message || "is undefined")
+        finish_include_vars_failure(task, host, ex.message || "is undefined",
+          blamed_name: ex.is_a?(UndefinedVariableError) ? ex.blamed_name : nil)
         return
       end
       # Ansible's scope assignment crashes on a truthy unhashable `name:`
@@ -1862,7 +1863,7 @@ module Krikri
       candidate = begin
         render_include_vars_path(substitutor, task, task.include_vars_kw.origin_key, raw_dir)
       rescue ex : UndefinedVariableError
-        finish_include_vars_failure(task, host, ex.message || "is undefined")
+        finish_include_vars_failure(task, host, ex.message || "is undefined", blamed_name: ex.blamed_name)
         return
       end
       # Real's _set_dir_defaults files the bare-string `ignore_files:`
@@ -2331,9 +2332,10 @@ module Krikri
     # clause can rescue it (live-verified: an undefined path still fails
     # under failed_when: false).
     private def finish_include_vars_failure(task : Task, host : Host, message : String,
-                                            included_files : Array(String) = [] of String) : Nil
+                                            included_files : Array(String) = [] of String,
+                                            blamed_name : String? = nil) : Nil
       action_failure = message == "include_vars: null file" || include_vars_action_failure?(message)
-      result = build_include_vars_failure_result(task, host, message, included_files)
+      result = build_include_vars_failure_result(task, host, message, included_files, blamed_name)
       if action_failure
         result = apply_include_vars_changed_failed_when(task, host, result)
         unless Krikri.result_failed_flag(result)
@@ -2604,7 +2606,8 @@ module Krikri
     # calling), and the undefined-var finalization path must keep its own
     # shape - Ansible's args templating fails before the action ever runs.
     private def build_include_vars_failure_result(task : Task, host : Host, message : String,
-                                                  included_files : Array(String) = [] of String) : JSON::Any
+                                                  included_files : Array(String) = [] of String,
+                                                  blamed_name : String? = nil) : JSON::Any
       if message == "include_vars: null file" || include_vars_action_failure?(message)
         return include_vars_action_failure_result(task, message, included_files)
       end
@@ -2617,7 +2620,7 @@ module Krikri
       # key), the file: form 'file', and only the free-form path
       # arrives as '_raw_params' (issue #230).
       key = free_form_call?(task) ? "_raw_params" : (task.include_vars_kw.dir ? "dir" : "file")
-      ex = UndefinedVariableError.new("Error while resolving value for '#{key}': #{message}")
+      ex = UndefinedVariableError.new("Error while resolving value for '#{key}': #{message}", blamed_name)
       ex.value_resolution_wrapped = true
       emit_finalization_error_block(task, ex, host)
       finalization_failure_json(ex, task)
@@ -3979,7 +3982,7 @@ module Krikri
       # include_tasks is free-form, so its failing arg is always
       # _raw_params - the same key convention the include_vars path's
       # undefined branch uses.
-      wrapped = UndefinedVariableError.new("Error while resolving value for '_raw_params': #{ex.message}")
+      wrapped = UndefinedVariableError.new("Error while resolving value for '_raw_params': #{ex.message}", ex.blamed_name)
       wrapped.value_resolution_wrapped = true
       emit_finalization_error_block(task, wrapped, host)
       result = finalization_failure_json(wrapped, task)

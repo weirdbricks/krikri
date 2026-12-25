@@ -1619,13 +1619,18 @@ module Krikri
             pending = begin
               KrikriJinja.evaluate_expression_value(morekeys_arg, @vars || Hash(String, JSON::Any).new)
             rescue e : KrikriJinja::TemplateError
-              raise UndefinedVariableError.new(e.raw_message) if e.kind == KrikriJinja::ErrorKind::Undefined
+              if e.kind == KrikriJinja::ErrorKind::Undefined
+                blamed = Krikri.undefined_fallback_blamed_name(morekeys_arg, @vars || Hash(String, JSON::Any).new) ||
+                         Krikri.undefined_message_blamed_name(e.raw_message)
+                raise UndefinedVariableError.new(e.raw_message, blamed)
+              end
               nil
             end
             pending_items = pending.try { |any| any.raw.as?(Array) || [any] } || [] of KrikriJinja::AnyValue
             pending_items.each do |item|
               if (undef = item.raw.as?(KrikriJinja::Undefined))
-                raise UndefinedVariableError.new(KrikriJinja.undefined_message(undef))
+                blamed = Krikri.undefined_blamed_name(undef, fallback_name: "missing")
+                raise UndefinedVariableError.new(KrikriJinja.undefined_message(undef), blamed)
               end
             end
             morekeys = resolve_expression(morekeys_arg)

@@ -181,8 +181,8 @@ module Krikri
         when Hash
           raw.each_value { |item| raise_deferred_member(item) }
         when String
-          if message = VarSubstitutor.deferred_leaf_message(raw)
-            raise Krikri::UndefinedVariableError.new(message)
+          if info = VarSubstitutor.deferred_leaf_info(raw)
+            raise Krikri::UndefinedVariableError.new(info[0], info[1])
           end
         end
       end
