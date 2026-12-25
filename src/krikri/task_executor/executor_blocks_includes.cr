@@ -3623,7 +3623,7 @@ module Krikri
           # the dispatch warning when the export dies, and everything real
           # only produces while RENDERING the line hangs off the same
           # answer - including the label block below.
-          displayed = Krikri::ResultDisplay.skip_result_displayed?(task, item_level: !item_label.nil?, vars_context: vars_context)
+          displayed = skipped_result_displayed?(task, item_level: !item_label.nil?, vars_context: vars_context)
           # Real labels the skipped item by resolving the loop variable's
           # name as a fresh template, so an item that IS a deprecated
           # fact's value trips that block again right before its skip line

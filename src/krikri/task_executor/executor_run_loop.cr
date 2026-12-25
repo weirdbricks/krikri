@@ -2635,7 +2635,7 @@ module Krikri
         # Decided on the same minimal-fallback vars the skip path uses (see
         # #skipped_result_callback_dropped?): this funnel holds no live vars.
         dropped = item_label.nil? && !Krikri::Oneline.enabled? &&
-                  Krikri::ResultDisplay.no_log_renders_omit?(task)
+                  no_log_renders_omit?(task)
         # no_log is a task-level security control: the conditional's
         # error text embeds the rendered condition, which can quote
         # variable values the task asked to keep out of the output.
@@ -3028,7 +3028,7 @@ module Krikri
             # (see ResultDisplay.mark_callback_export).
             member_result = Krikri::ResultDisplay.mark_callback_export(
               when_error_result(ex, task, host, pre_keyword_failure: true),
-              Krikri::ResultDisplay.no_log_renders_omit?(task, vars_context))
+              no_log_renders_omit?(task, vars_context))
             cache[task] = {member_result, vars_context}
             # A member whose when: RAISED is a failed task, not a skipped
             # one, and Ansible aborts the play at it - so the group's
@@ -4632,7 +4632,7 @@ module Krikri
           # export failure's dispatch warning - no chain, no FAILED! line,
           # and none of the clause's own deprecations either (issue #2378).
           # The pipeline display (ResultDisplay) prints that warning.
-          unless Krikri::ResultDisplay.no_log_renders_omit?(task, vars_context)
+          unless no_log_renders_omit?(task, vars_context)
             # The clause's own fact reads print before the [ERROR] chain -
             # real's exception rendering follows the deprecations.
             ResultDisplay.replay_open_task_deprecation_capture
@@ -4645,7 +4645,7 @@ module Krikri
         # callback (see ResultDisplay.mark_callback_export). A looped
         # caller's per-item display is not this path (defer_when_chain).
         unless defer_when_chain
-          return Krikri::ResultDisplay.mark_callback_export(result, Krikri::ResultDisplay.no_log_renders_omit?(task, vars_context))
+          return Krikri::ResultDisplay.mark_callback_export(result, no_log_renders_omit?(task, vars_context))
         end
         return result
       end
