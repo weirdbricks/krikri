@@ -1,0 +1,76 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [<< error 1 - Syntax error in template: No filter named 'nosuchfilter'. >>] ***
+ok: [localhost] => {
+    "msg": "hi"
+}
+
+TASK [<< error 1 - Syntax error in template: No test named 'nosuchtest'. >>] ***
+ok: [localhost] => {
+    "msg": "hi"
+}
+
+TASK [<< error 1 - Syntax error in template: expected token 'end of print statement', got 'b' >>] ***
+ok: [localhost] => {
+    "msg": "hi"
+}
+
+TASK [<< error 1 - Syntax error in template: expected token 'end of print statement', got 'end' >>] ***
+ok: [localhost] => {
+    "msg": "hi"
+}
+
+TASK [<< error 1 - Syntax error in template: No filter named 'nosuchfilter'. >>] ***
+ok: [localhost] => {
+    "msg": "hi"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=5    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+
+[WARNING]: Encountered 1 template error.
+error 1 - Syntax error in template: No filter named 'nosuchfilter'.
+Origin: <WORK>/playbook.yml:5:13
+
+3   connection: local
+4   tasks:
+5     - name: "restart {{ 'x' | nosuchfilter }} end"
+              ^ column 13
+
+[WARNING]: Encountered 1 template error.
+error 1 - Syntax error in template: No test named 'nosuchtest'.
+Origin: <WORK>/playbook.yml:7:13
+
+5     - name: "restart {{ 'x' | nosuchfilter }} end"
+6       debug: msg=hi
+7     - name: "restart {{ true is nosuchtest }} end"
+              ^ column 13
+
+[WARNING]: Encountered 1 template error.
+error 1 - Syntax error in template: expected token 'end of print statement', got 'b'
+Origin: <WORK>/playbook.yml:9:13
+
+7     - name: "restart {{ true is nosuchtest }} end"
+8       debug: msg=hi
+9     - name: "restart {{ a b }} end"
+              ^ column 13
+
+[WARNING]: Encountered 1 template error.
+error 1 - Syntax error in template: expected token 'end of print statement', got 'end'
+Origin: <WORK>/playbook.yml:11:13
+
+ 9     - name: "restart {{ a b }} end"
+10       debug: msg=hi
+11     - name: "restart {{ x end"
+               ^ column 13
+
+[WARNING]: Encountered 1 template error.
+error 1 - Syntax error in template: No filter named 'nosuchfilter'.
+Origin: <WORK>/playbook.yml:13:13
+
+11     - name: "restart {{ x end"
+12       debug: msg=hi
+13     - name: "restart {{ undef1 }} and {{ 'x' | nosuchfilter }} end"
+               ^ column 13
+

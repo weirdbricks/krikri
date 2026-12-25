@@ -1,0 +1,14 @@
+- hosts: localhost
+  gather_facts: false
+  connection: local
+  vars:
+    bad_filter: "{{ 'x' | nosuchfilter }}"
+    bad_runtime: "{{ 'x' | from_json }}"
+    bad_syntax: "{{ a b }}"
+  tasks:
+    - name: "restart {{ bad_filter }} end"
+      debug: msg=hi
+    - name: "restart {{ bad_runtime }} end"
+      debug: msg=hi
+    - name: "restart {{ bad_syntax }} end"
+      debug: msg=hi

@@ -1,0 +1,40 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [restart << error 1 - 'nosuchvar' is undefined >><< error 2 - template potentially truncated >>] ***
+ok: [localhost] => {
+    "msg": "hi"
+}
+
+TASK [<< error 1 - Syntax error in template: expected token 'end of statement block', got 'b' >>] ***
+ok: [localhost] => {
+    "msg": "hi"
+}
+
+TASK [restart YES end] *********************************************************
+ok: [localhost] => {
+    "msg": "hi"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=3    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+
+[WARNING]: Encountered 2 template errors.
+error 1 - 'nosuchvar' is undefined
+error 2 - template potentially truncated
+Origin: <WORK>/playbook.yml:5:13
+
+3   connection: local
+4   tasks:
+5     - name: "restart {% if nosuchvar %}YES{% endif %} end"
+              ^ column 13
+
+[WARNING]: Encountered 1 template error.
+error 1 - Syntax error in template: expected token 'end of statement block', got 'b'
+Origin: <WORK>/playbook.yml:7:13
+
+5     - name: "restart {% if nosuchvar %}YES{% endif %} end"
+6       debug: msg=hi
+7     - name: "restart {% if a b %}YES{% endif %} end"
+              ^ column 13
+

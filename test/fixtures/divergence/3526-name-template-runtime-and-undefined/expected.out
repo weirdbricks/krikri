@@ -1,0 +1,49 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [restart << error 1 - The filter plugin 'ansible.builtin.from_json' failed: Expecting value: line 1 column 1 (char 0) >> end] ***
+ok: [localhost] => {
+    "msg": "hi"
+}
+
+TASK [restart << error 1 - 'nosuchvar' is undefined >> end] ********************
+ok: [localhost] => {
+    "msg": "hi"
+}
+
+TASK [restart << error 1 - 'undef1' is undefined >> and << error 2 - 'undef2' is undefined >> end] ***
+ok: [localhost] => {
+    "msg": "hi"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=3    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+
+[WARNING]: Encountered 1 template error.
+error 1 - The filter plugin 'ansible.builtin.from_json' failed: Expecting value: line 1 column 1 (char 0)
+Origin: <WORK>/playbook.yml:5:13
+
+3   connection: local
+4   tasks:
+5     - name: "restart {{ 'x' | from_json }} end"
+              ^ column 13
+
+[WARNING]: Encountered 1 template error.
+error 1 - 'nosuchvar' is undefined
+Origin: <WORK>/playbook.yml:7:13
+
+5     - name: "restart {{ 'x' | from_json }} end"
+6       debug: msg=hi
+7     - name: "restart {{ nosuchvar }} end"
+              ^ column 13
+
+[WARNING]: Encountered 2 template errors.
+error 1 - 'undef1' is undefined
+error 2 - 'undef2' is undefined
+Origin: <WORK>/playbook.yml:9:13
+
+7     - name: "restart {{ nosuchvar }} end"
+8       debug: msg=hi
+9     - name: "restart {{ undef1 }} and {{ undef2 }} end"
+              ^ column 13
+

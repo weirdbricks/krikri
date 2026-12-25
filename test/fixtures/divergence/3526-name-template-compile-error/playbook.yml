@@ -1,0 +1,14 @@
+- hosts: localhost
+  gather_facts: false
+  connection: local
+  tasks:
+    - name: "restart {{ 'x' | nosuchfilter }} end"
+      debug: msg=hi
+    - name: "restart {{ true is nosuchtest }} end"
+      debug: msg=hi
+    - name: "restart {{ a b }} end"
+      debug: msg=hi
+    - name: "restart {{ x end"
+      debug: msg=hi
+    - name: "restart {{ undef1 }} and {{ 'x' | nosuchfilter }} end"
+      debug: msg=hi

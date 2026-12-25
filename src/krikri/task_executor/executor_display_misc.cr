@@ -259,6 +259,7 @@ module Krikri
       # task's `name:` from YAML templates normally. Must also skip the
       # lenient `{%`/`{#` path below.
       return task.name if task.validate_argument_spec_auto_name?
+      return name_template_with_blocks(task, host) if (task.name.includes?("{%") || task.name.includes?("{#")) && !task.name.includes?("{{")
       return task.name unless task.name.includes?("{{")
       # An unnamed task's header is its action spelling verbatim: real
       # prints `TASK [{{ pm }}]` for `action: "{{ pm }} ..."`, it never
@@ -271,7 +272,7 @@ module Krikri
       # }}"` banners the literal template, live-verified vs 2.19.11).
       # Only an explicit task-level `name:` renders.
       return task.name if task.include_role? && !task.has_explicit_name?
-      return lenient_task_name(task, host) if task.name.includes?("{%") || task.name.includes?("{#")
+      return name_template_with_blocks(task, host) if task.name.includes?("{%") || task.name.includes?("{#")
 
       # Name templating, like loop-source resolution, runs before Ansible's
       # `ansible_ssh_user`/`_host`/`_port` alias synthesis: hannseman.raspbian's
@@ -284,6 +285,14 @@ module Krikri
       state = NameTemplateErrorState.new
       top = NameTemplateContext.new
       top.origin = name_value_origin(task)
+      # Ansible compiles the WHOLE name template before rendering a byte
+      # (issue #3526): a compile failure replaces the entire name with
+      # one marker and no surrounding text. Checked before any chunk
+      # renders, so no partial errors precede it.
+      if (compile_msg = name_template_compile_error(task.name, vars_context))
+        idx = top.push(compile_msg, top.origin)
+        return complete_name_context(top, state, state.marker(idx))
+      end
       # A gathered fact's top-level alias read from the name: deprecates
       # with the name VALUE token as its Origin (live-verified against
       # 2.21.6: `- name: "task for {{ ansible_os_family }}"` points at
@@ -312,6 +321,14 @@ module Krikri
 
     private def marker_render_chunks(text : String, substitutor : VarSubstitutor, vars_context : Hash(String, JSON::Any), task : Task, host : Host, ctx : NameTemplateContext, state : NameTemplateErrorState, depth : Int32, error_origin : VarOrigin?) : String
       text = strip_jinja_whitespace_control(text)
+      # A nested variable value is compiled as one template too (issue
+      # #3526): its compile failure is a single marker replacing the
+      # VALUE, while the enclosing name's literals survive. Runtime
+      # failures keep the chunk-wise render below.
+      if (compile_msg = name_template_compile_error(text, vars_context))
+        idx = ctx.push(compile_msg, ctx.origin)
+        return state.marker(idx)
+      end
       pieces = [] of String
       pos = 0
       aborted = false
@@ -345,7 +362,16 @@ module Krikri
         # (issue #86: `name: install {{ pkg_list }}` prints
         # `TASK [install ['ntp']]`). Same for the other substitute calls
         # below that produce displayed name text.
-        return substitutor.substitute(span, strict: true, output: true)
+        strict_out = substitutor.substitute(span, strict: true, output: true)
+        # A clean strict render can still hide a failing nested value:
+        # `{{ v }}` with v = "pre {{ 'x' | from_json }} post" substitutes
+        # leniently to the raw template. Render the raw value through
+        # the marker chunks instead (issue #3526).
+        if (raw_value = bare_var_raw_template(span, vars_context)) && depth < MAX_NAME_MARKER_DEPTH &&
+           (rendered_raw = nested_value_marker_render(raw_value, substitutor, vars_context, task, host, name))
+          return rendered_raw
+        end
+        return strict_out
       rescue e : UndefinedVariableError
         raw_template = depth < MAX_NAME_MARKER_DEPTH ? bare_var_raw_template(span, vars_context) : nil
         if raw_template
@@ -395,9 +421,27 @@ module Krikri
         end
         idx = ctx.push(e.message.to_s, error_origin || ctx.origin)
         return state.marker(idx)
+      rescue e : VariableSubstitutor::FilterEngine::FilterFailureError
+        # A variable whose own stored template fails at runtime (the
+        # strict substitute surfaces the plugin failure here): render
+        # the raw value chunk-wise so the marker carries the failure
+        # in place (issue #3526).
+        if (raw_value = bare_var_raw_template(span, vars_context)) && depth < MAX_NAME_MARKER_DEPTH &&
+           (rendered_raw = nested_value_marker_render(raw_value, substitutor, vars_context, task, host, name))
+          return rendered_raw
+        end
+        idx = ctx.push(e.message.to_s, ctx.origin)
+        return state.marker(idx)
       rescue
         # A non-undefined span failure (bad filter, syntax) is not a
         # Marker in real either - keep the old lenient render for it.
+        # The exception: a variable whose own stored value fails to
+        # compile (its strict substitute surfaces the value's failure
+        # here) renders through the marker chunks (issue #3526).
+        if (raw_value = bare_var_raw_template(span, vars_context)) && depth < MAX_NAME_MARKER_DEPTH &&
+           (rendered_raw = nested_value_marker_render(raw_value, substitutor, vars_context, task, host, name))
+          return rendered_raw
+        end
         # Bare by design: any evaluator class can reach here (#3476).
         return (substitutor.substitute(span, output: true) rescue span)
       end
@@ -547,8 +591,41 @@ module Krikri
             ctx.push("Error rendering template: #{e.message}", error_origin || ctx.origin)
             abort = true
           end
+        rescue e : VariableSubstitutor::FilterEngine::UnknownFilterError
+          msg = e.message.to_s
+          detail = UnknownFilter.name_from_detail(msg) || UnknownFilter.name_from_message(msg)
+          conditional = conditional_condition_failure?(span, msg)
+          if detail && !conditional && !msg.starts_with?("Error rendering template:")
+            ctx.push(TemplateSyntaxErrorText.wrap(UnknownFilter.detail(detail)), error_origin || ctx.origin)
+          elsif detail && conditional
+            ctx.push(UnknownFilter.render_wording(detail), error_origin || ctx.origin)
+          else
+            ctx.push(msg.starts_with?("Error rendering template:") ? msg : "Error rendering template: #{msg}", error_origin || ctx.origin)
+          end
+          abort = true
+        rescue e : VariableSubstitutor::UnknownTestError
+          msg = e.message.to_s
+          if msg.starts_with?("Error rendering template:")
+            ctx.push(msg, error_origin || ctx.origin)
+          elsif conditional_condition_failure?(span, msg) && (test_name = msg[/No test named '([^']+)'/, 1]?)
+            ctx.push("Error rendering template: No test named '#{test_name}' found.", error_origin || ctx.origin)
+          else
+            ctx.push(TemplateSyntaxErrorText.prefixed?(msg) ? msg : TemplateSyntaxErrorText.wrap(msg), error_origin || ctx.origin)
+          end
+          abort = true
+        rescue e : VariableSubstitutor::TemplateSyntaxError
+          # Already compiler-worded (or a parse detail straight from the
+          # engine with no known translation): it aborts like every
+          # compile failure past this span check. The "Error rendering
+          # template:" wrap below is ONLY for genuine runtime failures.
+          msg = e.message.to_s
+          ctx.push(TemplateSyntaxErrorText.prefixed?(msg) ? msg : TemplateSyntaxErrorText.wrap(msg), error_origin || ctx.origin)
+          abort = true
+        rescue e : KrikriJinja::TemplateError
+          ctx.push(name_template_runtime_message(e.raw_message, span), error_origin || ctx.origin)
+          abort = true
         rescue e
-          # Bare by design: unknown-filter, syntax and other evaluator classes land here; the per-class wording is not modelled yet (#3476).
+          # Bare by design: other evaluator classes land here (#3476).
           ctx.push("Error rendering template: #{e.message}", error_origin || ctx.origin)
           abort = true
         end
@@ -559,6 +636,33 @@ module Krikri
       else
         {state.markers(err_start...ctx.errors.size), false}
       end
+    end
+
+    # A bare reference whose strict render succeeded leniently but whose
+    # stored value is itself unrendered template text: render that value
+    # chunk-wise as its own context (issue #3526). Returns nil when the
+    # value renders cleanly - the caller's strict result stands.
+    private def nested_value_marker_render(raw : String, substitutor : VarSubstitutor, vars_context : Hash(String, JSON::Any), task : Task, host : Host, name : String) : String?
+      return nil unless raw.includes?("{{") && !raw.includes?("{%") && !raw.includes?("{#")
+      child = NameTemplateContext.new
+      child.origin = var_origin_for(task, host, name)
+      state = NameTemplateErrorState.new
+      child_out = marker_render_chunks(raw, substitutor, vars_context, task, host, child, state, 1, nil)
+      return nil if child.errors.empty?
+      # A runtime filter-plugin failure inside the value splices inline
+      # in real (its marker is consumed by the output node, no
+      # truncation); every other failure class keeps the child run's
+      # own truncation. Drop the trailing truncation error when the
+      # child's only failure is a plugin runtime failure.
+      if child.errors.size == 2 && child.errors[1][0] == "template potentially truncated" &&
+         child.errors[0][0].starts_with?("The filter plugin '")
+        child.errors.pop
+        child_out = child_out.gsub(state.marker(1), "")
+      end
+      # The strict substitute for a single-bare-reference chain raises
+      # UndefinedVariableError, routed through the caller's own context;
+      # a multi-part or single-complex value keeps its own (as here).
+      complete_name_context(child, state, child_out)
     end
 
     # The message strict substitution of a single referenced value raises
@@ -900,6 +1004,33 @@ module Krikri
     end
 
     private def block_tag_condition(cond : String, vars_context : Hash(String, JSON::Any), ctx : NameTemplateContext, state : NameTemplateErrorState, pieces : Array(String)) : BlockTagVerdict
+      # An unknown filter/test name in an if condition is a soft-frame
+      # RENDER failure in real (issue #3526): the condition's error plus
+      # the truncation marker, aborting the run.
+      begin
+        VariableSubstitutor::JinjaRenderer.new(vars_context).render_strict!("{{ #{cond} }}")
+      rescue e : VariableSubstitutor::FilterEngine::UnknownFilterError
+        unless e.is_a?(VariableSubstitutor::FilterEngine::FilterFailureError)
+          msg = e.message.to_s
+          err_start = ctx.errors.size
+          detail = UnknownFilter.name_from_detail(msg)
+          wording = msg.starts_with?("Error rendering template:") ? msg : (detail ? "Error rendering template: No filter named '#{detail}' found." : "Error rendering template: #{msg}")
+          ctx.push(wording, ctx.origin)
+          ctx.push("template potentially truncated", ctx.origin)
+          pieces << state.markers(err_start...ctx.errors.size)
+          return BlockTagVerdict::Aborted
+        end
+      rescue e : VariableSubstitutor::UnknownTestError
+        msg = e.message.to_s
+        err_start = ctx.errors.size
+        wording = msg.starts_with?("Error rendering template:") ? msg : "Error rendering template: #{msg.sub(/\.\z/, "")} found."
+        ctx.push(wording, ctx.origin)
+        ctx.push("template potentially truncated", ctx.origin)
+        pieces << state.markers(err_start...ctx.errors.size)
+        return BlockTagVerdict::Aborted
+      rescue
+        nil
+      end
       if probe = Krikri.strict_undefined_probe_message(cond, vars_context)
         err_start = ctx.errors.size
         ctx.push(probe, ctx.origin)
@@ -924,9 +1055,9 @@ module Krikri
         ctx.errors[errors_before..].any? { |err| err[0] == "template potentially truncated" }
     end
 
-    # The old lenient whole-name substitution - still used for names
-    # carrying `{%`/`{#` block tags, where Ansible's marker behavior is not
-    # reproduced here.
+    # The old lenient whole-name substitution - still used when the
+    # marker render cannot decide a block-tagged name (see
+    # name_template_with_blocks).
     private def lenient_task_name(task : Task, host : Host) : String
       vars_context = build_vars_context(task, host)
       # output: true - same final-display reasoning as
@@ -936,6 +1067,277 @@ module Krikri
     rescue
       # Bare by design: a name never fails its task, and any evaluator class can reach here (#3476).
       task.name
+    end
+
+    # A name carrying `{%`/`{#` tags (issue #3526): one whole template
+    # to ansible too, so a compile failure replaces it wholesale and a
+    # render failure truncates at the failure point. The segmented
+    # marker render decides what it can (if chains, comments, `{{ }}`
+    # spans); anything it cannot (`{% for %}`, `{% set %}` ...) falls
+    # back to the lenient whole-name substitution, which renders those
+    # correctly and carries no error in the cases real reports none.
+    private def name_template_with_blocks(task : Task, host : Host) : String
+      vars_context = build_vars_context(task, host, include_legacy_ssh_aliases: false)
+      substitutor = VarSubstitutor.new(vars: vars_context, host_name: host.name)
+      state = NameTemplateErrorState.new
+      top = NameTemplateContext.new
+      top.origin = name_value_origin(task)
+      if (compile_msg = name_template_compile_error(task.name, vars_context))
+        idx = top.push(compile_msg, top.origin)
+        return complete_name_context(top, state, state.marker(idx))
+      end
+      VarSubstitutor.set_current_task_param(task.source_file, task.source_line, "name", task.name)
+      begin
+        rendered = block_marker_render_value(task.name, substitutor, vars_context, task, host, top, state, 0)
+      ensure
+        VarSubstitutor.pop_current_task_param
+      end
+      return lenient_task_name(task, host) if rendered.nil?
+      complete_name_context(top, state, rendered)
+    rescue
+      task.name
+    end
+
+    # The compile failure of *text* as a whole template, in ansible's
+    # wording, or nil when it compiles. Jinja parses the template
+    # first (a parse failure outranks every filter-name failure) and
+    # resolves every non-soft-frame filter/test name at compile time.
+    # Decided by exception TYPE: the park `{%`-only texts the engine
+    # parser refuses raise KrikriJinja::TemplateError from the parse;
+    # unknown names on the render probes raise the unknown-name
+    # exceptions; a runtime plugin failure (a FilterFailureError)
+    # returns nil because it is not a compile failure at all.
+    private def name_template_compile_error(text : String, vars_context : Hash(String, JSON::Any)) : String?
+      plain = strip_jinja_whitespace_control(text)
+      node = begin
+        KrikriJinja::Parser.parse(plain, KrikriJinja::LexerOptions.new(trim_blocks: true, lstrip_blocks: false, verbatim_expression_strings: true))
+      rescue e : KrikriJinja::TemplateError
+        return name_template_parse_message(e.raw_message, plain)
+      end
+      # Only compile-frame names fail compilation; a name in a soft
+      # frame (if branch, conditional) is a render-time failure real
+      # reports mid-stream, so it stays with the chunk render. The
+      # engine render probe below is reached only when every name the
+      # compile collector holds is known - an unknown compile-frame
+      # name outranks a soft-frame one the probe would trip first.
+      compile_filters = PythonFilterRunner.collect_compile_time_filter_calls(node)
+      if (unknown = compile_filters.find { |(fname, _line)| !VariableSubstitutor::JinjaRenderer.known_filter?(fname) })
+        return TemplateSyntaxErrorText.wrap("No filter named '#{unknown[0]}'.")
+      end
+      compile_tests = name_template_compile_time_test_names(plain)
+      if (unknown_test = compile_tests.find { |tname| !VariableSubstitutor::JinjaRenderer.known_test?(tname) })
+        return TemplateSyntaxErrorText.wrap("No test named '#{unknown_test}'.")
+      end
+      # A role-local filter may still resolve a name the engine does
+      # not know yet, and only the direct names of THIS template fail
+      # its compile - a referenced variable's own failing value is
+      # that value's compile, handled chunk-wise below. The last-chance
+      # plugin load is the strict path's retry; the probe here renders
+      # only the direct filter names, never variable values.
+      if (unknown = direct_unknown_filter_name(plain, vars_context))
+        return TemplateSyntaxErrorText.wrap("No filter named '#{unknown}'.")
+      end
+      nil
+    end
+
+    # The first compile-frame filter name of *text* itself (not of any
+    # variable it references) that no plugin resolves - nil when every
+    # direct name resolves. Scan side-effect free: names are matched
+    # against the registered set, then the role-local loader gets its
+    # one chance per name (the same load the strict render performs).
+    private def direct_unknown_filter_name(text : String, vars_context : Hash(String, JSON::Any)) : String?
+      node = begin
+        KrikriJinja::Parser.parse(text, KrikriJinja::LexerOptions.new(trim_blocks: true, lstrip_blocks: false, verbatim_expression_strings: true))
+      rescue
+        return nil
+      end
+      PythonFilterRunner.collect_compile_time_filter_calls(node).each do |(fname, _line)|
+        next if VariableSubstitutor::JinjaRenderer.known_filter?(fname)
+        return fname unless UnknownFilter.ensure_shared_python_filter(fname, vars_context)
+        return nil if VariableSubstitutor::JinjaRenderer.known_filter?(fname)
+      end
+      nil
+    end
+
+    # The `is <test>` names a template resolves at COMPILE time: every
+    # test name outside a conditional expression (a soft frame defers
+    # it to a render failure real words with the "found." suffix).
+    # Parsed from the engine AST, so names inside string literals and
+    # dead `{% if %}` branches keep Jinja's frame rule.
+    private def name_template_compile_time_test_names(text : String) : Array(String)
+      node = begin
+        KrikriJinja::Parser.parse(text, KrikriJinja::LexerOptions.new(trim_blocks: true, lstrip_blocks: false, verbatim_expression_strings: true))
+      rescue
+        return [] of String
+      end
+      names = [] of String
+      collect_compile_time_test_names(node, false, names)
+      names
+    end
+
+    private def collect_compile_time_test_names(node : KrikriJinja::Nodes::Node, soft : Bool, names : Array(String)) : Nil
+      case node
+      when KrikriJinja::Nodes::TemplateNode
+        node.body.each { |child| collect_compile_time_test_names(child, soft, names) }
+      when KrikriJinja::Nodes::OutputNode
+        collect_compile_time_test_names_expr(node.expr, soft, names)
+      when KrikriJinja::Nodes::IfNode
+        # An if frame is soft for its test, branches and else body.
+        node.branches.each { |(_, body)| body.each { |child| collect_compile_time_test_names(child, true, names) } }
+        node.orelse.try(&.each { |child| collect_compile_time_test_names(child, true, names) })
+        node.branches.each { |(cond, _)| collect_compile_time_test_names_expr(cond, true, names) }
+      when KrikriJinja::Nodes::ForNode
+        collect_compile_time_test_names_expr(node.iter, soft, names)
+        collect_compile_time_test_names_expr(node.test, false, names) if node.test
+        node.body.each { |child| collect_compile_time_test_names(child, false, names) }
+        node.orelse.try(&.each { |child| collect_compile_time_test_names(child, false, names) })
+      else
+        # Other block constructs build inner (hard) frames; their bodies
+        # and headers re-enter through the generic walk in the expr
+        # collector via the node walkers below.
+        collect_compile_time_test_names_generic(node, names)
+      end
+    end
+
+    private def collect_compile_time_test_names_generic(node : KrikriJinja::Nodes::Node, names : Array(String)) : Nil
+      case node
+      when KrikriJinja::Nodes::SetNode
+        collect_compile_time_test_names_expr(node.expr, false, names) if node.expr
+        node.body.try(&.each { |child| collect_compile_time_test_names(child, false, names) })
+      when KrikriJinja::Nodes::FilterBlockNode
+        collect_compile_time_test_names_expr(node.filter, false, names)
+        node.body.each { |child| collect_compile_time_test_names(child, false, names) }
+      when KrikriJinja::Nodes::BlockNode
+        node.body.each { |child| collect_compile_time_test_names(child, false, names) }
+      when KrikriJinja::Nodes::MacroNode
+        node.body.each { |child| collect_compile_time_test_names(child, false, names) }
+      when KrikriJinja::Nodes::CallNode
+        collect_compile_time_test_names_expr(node.macro_expr, false, names)
+        node.body.try(&.each { |child| collect_compile_time_test_names(child, false, names) })
+      when KrikriJinja::Nodes::WithNode
+        node.bindings.each { |(_, value)| collect_compile_time_test_names_expr(value, false, names) }
+        node.body.each { |child| collect_compile_time_test_names(child, false, names) }
+      end
+    end
+
+    private def collect_compile_time_test_names_expr(expr : KrikriJinja::Nodes::ExprNode?, soft : Bool, names : Array(String)) : Nil
+      return unless expr
+      return if soft
+      case expr
+      when KrikriJinja::Nodes::CondExprNode
+        nil
+      when KrikriJinja::Nodes::TestNode
+        names << expr.name
+        collect_compile_time_test_names_expr(expr.target, false, names)
+        expr.args.each { |arg| collect_compile_time_test_names_expr(arg, false, names) }
+        expr.kwargs.each { |(_, value)| collect_compile_time_test_names_expr(value, false, names) }
+      when KrikriJinja::Nodes::FilterNode
+        collect_compile_time_test_names_expr(expr.target, false, names)
+        expr.args.each { |arg| collect_compile_time_test_names_expr(arg, false, names) }
+        expr.kwargs.each { |(_, value)| collect_compile_time_test_names_expr(value, false, names) }
+      when KrikriJinja::Nodes::BinOpNode
+        collect_compile_time_test_names_expr(expr.left, false, names)
+        collect_compile_time_test_names_expr(expr.right, false, names)
+      when KrikriJinja::Nodes::UnaryOpNode
+        collect_compile_time_test_names_expr(expr.operand, false, names)
+      when KrikriJinja::Nodes::CompareNode
+        collect_compile_time_test_names_expr(expr.left, false, names)
+        expr.comparators.each { |operand| collect_compile_time_test_names_expr(operand, false, names) }
+      when KrikriJinja::Nodes::GetattrNode
+        collect_compile_time_test_names_expr(expr.obj, false, names)
+      when KrikriJinja::Nodes::GetitemNode
+        collect_compile_time_test_names_expr(expr.obj, false, names)
+        collect_compile_time_test_names_expr(expr.key, false, names)
+      when KrikriJinja::Nodes::SliceNode
+        collect_compile_time_test_names_expr(expr.obj, false, names)
+        collect_compile_time_test_names_expr(expr.start, false, names)
+        collect_compile_time_test_names_expr(expr.stop, false, names)
+        collect_compile_time_test_names_expr(expr.step, false, names)
+      when KrikriJinja::Nodes::ListExprNode, KrikriJinja::Nodes::TupleExprNode
+        expr.items.each { |item| collect_compile_time_test_names_expr(item, false, names) }
+      when KrikriJinja::Nodes::DictExprNode
+        expr.keys.each { |key| collect_compile_time_test_names_expr(key, false, names) }
+        expr.values.each { |value| collect_compile_time_test_names_expr(value, false, names) }
+      when KrikriJinja::Nodes::CallExprNode
+        collect_compile_time_test_names_expr(expr.func, false, names)
+        expr.args.each { |arg| collect_compile_time_test_names_expr(arg, false, names) }
+        expr.kwargs.each { |(_, value)| collect_compile_time_test_names_expr(value, false, names) }
+      when KrikriJinja::Nodes::ConcatNode
+        expr.parts.each { |part| collect_compile_time_test_names_expr(part, false, names) }
+      end
+    end
+
+    # Ansible's compile-failure wording for a parse error the
+    # krikri-jinja parser raised, or nil when the message is not one of
+    # the known parse shapes (the caller then keeps today's behavior).
+    private def name_template_parse_message(raw : String, source : String) : String?
+      if (detail = TemplateSyntaxErrorText.template_parse_detail(raw, source))
+        return TemplateSyntaxErrorText.wrap(detail)
+      end
+      if raw.starts_with?("expected }end of expression") ||
+         raw.starts_with?("expected end of expression")
+        if (token = trailing_token_before_close(source))
+          return TemplateSyntaxErrorText.wrap("expected token 'end of print statement', got '#{token}'")
+        end
+        return TemplateSyntaxErrorText.wrap("unexpected 'end of print statement'")
+      end
+      if raw == "unclosed \"{{\" tag" || raw.starts_with?("unclosed")
+        if (token = unclosed_span_trailing_token(source))
+          return TemplateSyntaxErrorText.wrap("expected token 'end of print statement', got '#{token}'")
+        end
+        return TemplateSyntaxErrorText.wrap("unexpected end of template, expected 'end of print statement'.")
+      end
+      if (m = raw.match(/\Aexpected end of tag, got "(.*)"\z/m))
+        return TemplateSyntaxErrorText.wrap("expected token 'end of statement block', got '#{m[1]}'")
+      end
+      nil
+    end
+
+    # The token Jinja names where a print statement should have ended:
+    # the last bare word before the span's `}}` (`{{ a b }}` -> 'b').
+    private def trailing_token_before_close(source : String) : String?
+      pos = 0
+      while (open = source.index("{{", pos))
+        close = source.index("}}", open) || return nil
+        inner = source[(open + 2)...close]
+        words = inner.scan(/[A-Za-z_][A-Za-z0-9_]*/).map(&.[0])
+        # A well-formed span ends after one expression; anything past
+        # its first complete operand that is another bare word is the
+        # token Jinja names (second word of `a b x` is 'b').
+        return words[1] if words.size > 1 && !inner.includes?("|") && !inner.includes?("(") &&
+                           !inner.includes?("[") && !inner.matches?(/\b(if|else|is|in|and|or|not)\b/)
+        pos = close + 2
+      end
+      nil
+    end
+
+    # The trailing bare token of an unclosed `{{` span (`{{ x end` reads
+    # Jinja's "expected token 'end of print statement', got 'end'").
+    private def unclosed_span_trailing_token(source : String) : String?
+      start = source.rindex("{{") || return nil
+      return nil if source.index("}}", start)
+      tail = source[(start + 2)..].strip
+      token = tail[/[A-Za-z_][A-Za-z0-9_]*\s*\z/]?.try(&.strip)
+      token && token.size > 1 ? token : nil
+    end
+
+    # The marker message for a runtime failure inside a span: real
+    # words a captured exception "Error rendering template: <cause>.",
+    # with unknown filter/test names in soft frames carrying the
+    # "found." suffix.
+    private def name_template_runtime_message(raw : String, span : String) : String
+      msg = raw.sub(/\Aline \d+: /, "")
+      if (fname = UnknownFilter.name_from_engine_error(KrikriJinja::TemplateError.new(msg, 0)))
+        prefix = msg.sub("unknown filter #{fname.inspect}", "").strip
+        return UnknownFilter.render_wording(fname) if prefix.empty? || prefix == "line 1:"
+      end
+      if (m = msg.match(/\Aunknown filter "([^"]+)"\z/))
+        return UnknownFilter.render_wording(m[1])
+      end
+      if (m = msg.match(/\Aunknown test "([^"]+)"\z/))
+        return "Error rendering template: No test named '#{m[1]}' found."
+      end
+      "Error rendering template: #{msg}"
     end
 
     # A context's exit: number its collected errors from the shared
