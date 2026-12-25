@@ -328,6 +328,11 @@ module Krikri
     def self.mark_value(value : JSON::Any) : Nil
       case raw = value.raw
       when String
+        # Already-recorded text: re-adding to both sets is a no-op, and
+        # `build_vars_context` sweeps the same stores once per task, so
+        # skip the set inserts for text already known hostile
+        # (issue #3299). The scan below stays the gate for new text.
+        return if @@execution_texts.includes?(raw)
         if raw.includes?("{{") || raw.includes?("{%") || raw.includes?("{#")
           @@texts.add(raw)
           @@execution_texts.add(raw)

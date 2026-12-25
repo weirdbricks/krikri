@@ -79,6 +79,35 @@ module Krikri
     # once instead of stat-ing the candidates on every task.
     @ansible_config_file_magic_var : JSON::Any?
 
+    # The alias-free vars snapshot #loop_source_vars_context rebuilds
+    # (issue #3299): cached per (task identity, host name, generation),
+    # the same keying the base-context caches use, so the loop-source /
+    # become-keyword paths ask for it once per task resolution instead of
+    # up to a handful of times. Callers receive a dup - a caller that
+    # adds loop bindings (see #become_keyword_vars_context) must not
+    # pollute the shared snapshot.
+    @alias_free_context_cache : Hash(String, JSON::Any)? = nil
+    @alias_free_context_key : String? = nil
+    # The VarSubstitutor over that snapshot, cached alongside it, so the
+    # become/become_user/become_method/... keyword renders of one task
+    # resolution share one substitutor instead of allocating one per
+    # keyword per task.
+    @alias_free_substitutor_cache : VarSubstitutor? = nil
+    @alias_free_substitutor_key : String? = nil
+    # The delegate's fully-assembled variable set (see #delegated_vars_for),
+    # cached per (origin host, delegate name, task identity, generation)
+    # like the base-context caches. The cached hash is never handed out
+    # directly - #delegated_vars_for returns a dup - because real hands
+    # this very dict to PlayContext.set_task_and_variable_override, which
+    # mutates it in place, and callers embed it under
+    # `ansible_delegated_vars` in the origin's own context.
+    @delegated_vars_cache : Hash(String, Hash(String, JSON::Any))? = nil
+    # The run-level `-i` path's dir/file answers for #apply_path_magic_vars:
+    # the fallback is host-independent, so it is resolved once per run
+    # instead of re-statting (and, for a directory inventory, re-listing)
+    # the path once per host per task.
+    @inventory_path_magic : Hash(String, JSON::Any)? = nil
+
     # The play's own static role names (see #play_role_names) and the role
     # uuids real hands out (see #role_uuid_for), both memoized for the play.
     @play_role_names : Array(String)?
@@ -164,10 +193,10 @@ module Krikri
       end
 
       # vars_files overwrite the whole baseA but lose to the role-var and
-      # task-var layers.
-      cache_key = vars_files_cache_key(host)
+      # task-var layers. The cache key string is built only inside the
+      # `has_key?` branch that needs it (issue #3299).
       if (vf = load_vars_files(host)) && vf.has_key?(name)
-        set.call(@vars_files_origins_cache[cache_key]?.try(&.[name]?))
+        set.call(@vars_files_origins_cache[vars_files_cache_key(host)]?.try(&.[name]?))
       end
 
       # Role vars in real's order (2.21.6, #3294): exports (play-wide)
@@ -553,6 +582,14 @@ module Krikri
       @registered_vars[host.name].each_value { |value| UnsafeValues.mark_value(value) }
       @set_facts[host.name]?.try(&.each_value { |value| UnsafeValues.mark_value(value) })
       @facts[host.name].each_value { |value| UnsafeValues.mark_value(value) }
+      # The pre-task-vars publish below is the only one needed before the
+      # render: the post-layers publish at the end of this method
+      # overwrites this host's set with the final names, and the render
+      # between them is the only reader of the intermediate state. The
+      # set is built once here and once at the end, not twice over the
+      # same inputs - a dedicated intermediate build is the only extra
+      # cost, and it is the minimum that preserves the ordering the
+      # comment above this block documents.
       VarSubstitutor.set_resolved_var_names(host.name, resolved_var_names_for(host, registered, vars_context))
 
       # Publish where each name's own stored value is defined, for the
@@ -917,21 +954,27 @@ module Krikri
     private def play_role_names : Array(String)
       @play_role_names ||= begin
         names = [] of String
-        collect_play_role_names(@tasks, names)
-        collect_play_role_names(@handlers, names)
+        seen = Set(String).new
+        collect_play_role_names(@tasks, names, seen)
+        collect_play_role_names(@handlers, names, seen)
         names
       end
     end
 
-    private def collect_play_role_names(tasks : Array(Task), names : Array(String)) : Nil
+    # *seen* is the membership set for *names*: the old `names.includes?`
+    # made role collection O(n^2) in the number of distinct role names
+    # (issue #3299). Order is unchanged - first sighting wins, as before.
+    private def collect_play_role_names(tasks : Array(Task), names : Array(String), seen : Set(String)) : Nil
       tasks.each do |task|
         if (role_name = task.role_name) && task.role_invocation_id.nil? &&
            task.role_parent_names.try(&.empty?) != false
-          names << role_name unless names.includes?(role_name)
+          if seen.add?(role_name)
+            names << role_name
+          end
         end
-        task.block_tasks.try { |nested| collect_play_role_names(nested, names) }
-        task.rescue_tasks.try { |nested| collect_play_role_names(nested, names) }
-        task.always_tasks.try { |nested| collect_play_role_names(nested, names) }
+        task.block_tasks.try { |nested| collect_play_role_names(nested, names, seen) }
+        task.rescue_tasks.try { |nested| collect_play_role_names(nested, names, seen) }
+        task.always_tasks.try { |nested| collect_play_role_names(nested, names, seen) }
       end
     end
 
@@ -1039,6 +1082,24 @@ module Krikri
     # snapshot predates the mutation too, so a nested `vars` in the printed
     # set carries no ansible_host for a delegate that never defined one.
     private def delegated_vars_for(task : Task, host : Host, delegate : Host?, delegate_name : String) : Hash(String, JSON::Any)
+      # Cached per (origin, delegate, task, generation) like the base
+      # contexts (issue #3299): this used to rebuild the delegate's whole
+      # variable set - layers, magic assembly, snapshot - for every
+      # delegated task on every host. A dup is returned (see the ivar
+      # comment): real mutates this dict in place afterwards, and callers
+      # embed it under `ansible_delegated_vars`.
+      cache_key = "#{host.name}\u0000#{delegate_name}\u0000#{task.object_id}\u0000#{@hv_generation}"
+      cache = (@delegated_vars_cache ||= Hash(String, Hash(String, JSON::Any)).new)
+      if cached = cache[cache_key]?
+        return cached.dup
+      end
+      assembled = delegated_vars_assemble(task, host, delegate, delegate_name)
+      cache.clear
+      cache[cache_key] = assembled
+      assembled.dup
+    end
+
+    private def delegated_vars_assemble(task : Task, host : Host, delegate : Host?, delegate_name : String) : Hash(String, JSON::Any)
       # Not the cached base contexts: those index per-PLAY-host stores with
       # `[]`, and a delegate need not be a host of this play (the
       # cross-group `delegate_to: other_group_host` idiom) - the stores are
@@ -1244,7 +1305,21 @@ module Krikri
     # leniently.
     private def loop_source_vars_context(task : Task, host : Host, vars_context : Hash(String, JSON::Any)) : Hash(String, JSON::Any)
       return vars_context unless {"ansible_ssh_user", "ansible_ssh_host", "ansible_ssh_port"}.any? { |key| vars_context.has_key?(key) }
-      build_vars_context(task, host, include_legacy_ssh_aliases: false, loop_lenient_vars: task_has_loop?(task))
+      # Memoized (issue #3299): this alias-free rebuild used to run again
+      # for every caller that asked within one task resolution - the loop
+      # source, then each become-keyword render - at the full cost of a
+      # #build_vars_context each time. Keyed by task identity + host +
+      # generation like the base-context caches. A dup is handed out: the
+      # snapshot itself must stay pristine for the next reader, and
+      # #become_keyword_vars_context adds loop bindings to what it gets.
+      key = "#{task.object_id}\u0000#{host.name}\u0000#{@hv_generation}"
+      if cached = @alias_free_context_cache
+        return cached.dup if @alias_free_context_key == key
+      end
+      rebuilt = build_vars_context(task, host, include_legacy_ssh_aliases: false, loop_lenient_vars: task_has_loop?(task))
+      @alias_free_context_cache = rebuilt
+      @alias_free_context_key = key
+      rebuilt.dup
     end
 
     # Ansible-core 2.19.11's legacy ssh alias magic (see
@@ -1299,6 +1374,34 @@ module Krikri
     private def become_keyword_substitutor(task : Task, host : Host, vars_context : Hash(String, JSON::Any), substitutor : VarSubstitutor) : VarSubstitutor
       ctx = become_keyword_vars_context(task, host, vars_context)
       return substitutor if ctx.same?(vars_context)
+      # Same memo key as the alias-free snapshot #become_keyword_vars_context
+      # just built (or dup'd): the become/become_user/become_method renders
+      # of one task resolution each allocated a fresh substitutor over an
+      # identical context. A loop-carrying caller adds its bindings to the
+      # dup before this point, so a ctx that is not a dup of the cached
+      # snapshot (carrying item/loop bindings) must not reuse a substitutor
+      # built over the bare snapshot - fall through to the fresh allocation
+      # there, exactly as before. The cached substitutor is built only over
+      # the pristine snapshot itself.
+      if (cached_ctx = @alias_free_context_cache) && ctx.size == cached_ctx.size
+        identical = true
+        ctx.each_key do |k|
+          unless cached_ctx.has_key?(k)
+            identical = false
+            break
+          end
+        end
+        if identical
+          key = @alias_free_context_key
+          if key && @alias_free_substitutor_key == key && (cached_sub = @alias_free_substitutor_cache)
+            return cached_sub
+          end
+          built = VarSubstitutor.new(vars: cached_ctx, host_name: host.name)
+          @alias_free_substitutor_cache = built
+          @alias_free_substitutor_key = key
+          return built
+        end
+      end
       VarSubstitutor.new(vars: ctx, host_name: host.name)
     end
 
@@ -1514,10 +1617,16 @@ module Krikri
         # hostnames', 'ungrouped') matches against it like any other
         # group. Previously missing, so groups['ungrouped'] rendered
         # "undefined".
+        # One Set of grouped names, built once (issue #3299): the old
+        # form recomputed `hosts_in_group(name)` (and its name list) for
+        # every hostname x group pair - O(hosts x groups x group-size).
+        grouped = Set(String).new
+        inventory.groups.each_key do |name|
+          next if name == "all" || name == "ungrouped"
+          inventory.hosts_in_group(name).each { |member| grouped.add(member.name) }
+        end
         result["ungrouped"] = JSON::Any.new(
-          inventory.hosts.keys.reject { |hostname|
-            inventory.groups.keys.any? { |name| name != "all" && name != "ungrouped" && inventory.hosts_in_group(name).map(&.name).includes?(hostname) }
-          }.map { |hostname| JSON::Any.new(hostname) }
+          inventory.hosts.keys.reject { |hostname| grouped.includes?(hostname) }.map { |hostname| JSON::Any.new(hostname) }
         )
       else
         result["all"] = JSON::Any.new(@hosts.map { |other_host| JSON::Any.new(other_host.name) })
@@ -1603,18 +1712,28 @@ module Krikri
         return
       end
 
-      # No per-host source: fall back to the run's `-i` path.
-      return unless path = @inventory_path
-      absolute = File.expand_path(path)
-
-      if File.directory?(absolute)
-        vars_context["inventory_dir"] = JSON::Any.new(absolute) unless dir_set
-        sources = Dir.children(absolute).map { |child| File.join(absolute, child) }.select { |child| File.file?(child) }
-        vars_context["inventory_file"] = JSON::Any.new(sources.first) if !file_set && sources.size == 1
-      else
-        vars_context["inventory_dir"] = JSON::Any.new(File.dirname(absolute)) unless dir_set
-        vars_context["inventory_file"] = JSON::Any.new(absolute) unless file_set
+      # No per-host source: fall back to the run's `-i` path. That
+      # fallback is host-independent, so its stat/dir answers are
+      # computed once per run (issue #3299) instead of re-statting -
+      # and, for a directory inventory, re-listing - the path per host
+      # per task.
+      fallback = @inventory_path_magic ||= begin
+        resolved = Hash(String, JSON::Any).new
+        if path = @inventory_path
+          absolute = File.expand_path(path)
+          if File.directory?(absolute)
+            resolved["inventory_dir"] = JSON::Any.new(absolute)
+            sources = Dir.children(absolute).map { |child| File.join(absolute, child) }.select { |child| File.file?(child) }
+            resolved["inventory_file"] = JSON::Any.new(sources.first) if sources.size == 1
+          else
+            resolved["inventory_dir"] = JSON::Any.new(File.dirname(absolute))
+            resolved["inventory_file"] = JSON::Any.new(absolute)
+          end
+        end
+        resolved
       end
+      vars_context["inventory_dir"] = fallback["inventory_dir"] if fallback.has_key?("inventory_dir") && !dir_set
+      vars_context["inventory_file"] = fallback["inventory_file"] if fallback.has_key?("inventory_file") && !file_set
     end
 
     # The magic variables of one task's variable scope for *host*: real's
@@ -1691,10 +1810,13 @@ module Krikri
       # play's own `roles:` (and import_role:) names. Real builds them from
       # the play's Role objects in _get_magic_variables, so a transcript of a
       # play that lists one role carries all three keys (issue #2290).
-      play_roles = play_role_names
-      vars_context["ansible_play_role_names"] = JSON::Any.new(play_roles.map { |rname| JSON::Any.new(rname) })
-      vars_context["role_names"] = JSON::Any.new(play_roles.map { |rname| JSON::Any.new(rname) })
-      vars_context["ansible_role_names"] = JSON::Any.new(play_roles.map { |rname| JSON::Any.new(rname) })
+      # One array for all three spellings (issue #3299): real's three
+      # magic vars are the same list object, so mapping three equal
+      # arrays per task per host was pure allocation.
+      play_roles_json = JSON::Any.new(play_role_names.map { |rname| JSON::Any.new(rname) })
+      vars_context["ansible_play_role_names"] = play_roles_json
+      vars_context["role_names"] = play_roles_json
+      vars_context["ansible_role_names"] = play_roles_json
       if (role_name = task.role_name)
         vars_context["role_uuid"] = JSON::Any.new(role_uuid_for(role_name))
       end
@@ -5027,10 +5149,19 @@ module Krikri
       # parse_module_params' copy branch and plugins/copy.cr's
       # serialization).
       copy_content_module = module_name.try(&.split('.').last) == "copy"
-      params.keys.sort! do |a, b|
-        (a == "cmd" && raw_command_module ? "_raw_params" : a) <=>
-          (b == "cmd" && raw_command_module ? "_raw_params" : b)
-      end.each do |key|
+      # The sort key rename is hoisted into a Schwartzian transform
+      # (issue #3299): a comparator recomputed it on every comparison.
+      # Keys that are not "cmd" sort as themselves, so the renamed key
+      # list is just `cmd` mapped once; a short-circuit for the common
+      # no-cmd shape keeps the sort itself untouched.
+      sorted_keys = if raw_command_module && params.has_key?("cmd")
+                      entries = params.keys.map { |k| {k == "cmd" ? "_raw_params" : k, k} }
+                      entries.sort! { |x, y| x[0] <=> y[0] }
+                      entries.map { |entry| entry[1] }
+                    else
+                      params.keys.sort!
+                    end
+      sorted_keys.each do |key|
         value = params[key]
         # The `_jinja_block_args` raw string (see parse_module_params's
         # marker comment) must reach expand_templated_args UNRENDERED:
@@ -5710,7 +5841,11 @@ module Krikri
       end
 
       ordered = Hash(String, String).new
-      params.each_key { |key| ordered[key] = result[key] if result.has_key?(key) }
+      params.each_key do |key|
+        if (value = result[key]?)
+          ordered[key] = value
+        end
+      end
       result.each { |key, value| ordered[key] = value unless ordered.has_key?(key) }
       ordered
     end
