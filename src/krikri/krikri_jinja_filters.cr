@@ -3113,10 +3113,13 @@ module Krikri
       when Hash                    then raw.each_value { |item| raise_deferred_leaf(item, true) }
       when KrikriJinja::TupleValue then raw.items.each { |item| raise_deferred_leaf(item, true) }
       when Krikri::DeferredUndefined
-        raise UndefinedVariableError.new(raw.hint || "'undefined' is undefined")
+        message = raw.hint || "'undefined' is undefined"
+        blamed = raw.blamed_name ||
+                 Krikri.undefined_blamed_name(raw, fallback_name: raw.hint ? nil : "undefined")
+        raise UndefinedVariableError.new(message, blamed)
       when String
-        if member && (message = VarSubstitutor.deferred_leaf_message(raw))
-          raise UndefinedVariableError.new(message)
+        if member && (info = VarSubstitutor.deferred_leaf_info(raw))
+          raise UndefinedVariableError.new(info[0], info[1])
         end
       end
     end

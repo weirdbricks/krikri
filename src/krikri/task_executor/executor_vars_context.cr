@@ -3510,16 +3510,14 @@ module Krikri
         end
       end
 
-      # The undefined name a source exception reports, captured at
-      # classification time where the exception class is still known. A
-      # Krikri UndefinedVariableError carries its blamed_name structurally;
-      # other undefined-error classes fall back to their message shape.
+      # The undefined name a source exception reports, carried structurally
+      # on the exception class (see blamed_name) instead of re-parsed from
+      # the rendered message (#3471).
       def self.undefined_name_for(ex : Exception) : String?
-        return nil unless detail_kind_for(ex) == DetailKind::UndefinedName
-        if ex.is_a?(Krikri::UndefinedVariableError) && (name = ex.blamed_name)
-          return name
+        case ex
+        when Krikri::UndefinedVariableError, ConditionalEvaluator::UndefinedVariableError
+          ex.blamed_name
         end
-        ex.message.to_s.match(/'([A-Za-z_][A-Za-z0-9_]*)' is undefined/).try(&.[1])
       end
     end
 
@@ -4069,7 +4067,7 @@ module Krikri
       return {number: nil, invalid: nil, error: nil} unless expr = task.port_kw.expr
       outcome = render_keyword_port_expr(task, host, expr, vars_context)
       if failure = outcome.error
-        return {number: nil, invalid: nil, error: TaskKeywordError.new("port", failure.message)} if failure.is_a?(UndefinedVariableError)
+        return {number: nil, invalid: nil, error: TaskKeywordError.new("port", failure.message, blamed_name: failure.blamed_name)} if failure.is_a?(UndefinedVariableError)
         raise failure unless render_failure?(failure)
         # An evaluator gap (unknown filter, syntax) degrades to "unset"
         # rather than inventing a conversion error real words differently.
@@ -4306,7 +4304,7 @@ module Krikri
       begin
         substitutor.substitute(text, strict: true)
       rescue e : UndefinedVariableError
-        raise ConnectionKeywordError.new("password", e.message || "", var_origin_error_context(var_origin_for(task, host, key)))
+        raise ConnectionKeywordError.new("password", e.message || "", var_origin_error_context(var_origin_for(task, host, key)), e.blamed_name)
       end
     end
 
@@ -4393,7 +4391,7 @@ module Krikri
         result = render_keyword_template(task, "become", expr, vars_context,
           site: true, alias_free: true, host: host, substitutor: substitutor)
         if ex = result.error
-          raise TaskKeywordError.new("become", ex.message) if ex.is_a?(UndefinedVariableError)
+          raise TaskKeywordError.new("become", ex.message, blamed_name: ex.blamed_name) if ex.is_a?(UndefinedVariableError)
           raise ex
         end
         result.value
@@ -4488,7 +4486,7 @@ module Krikri
       result = render_keyword_template(task, keyword, raw, vars_context,
         site: site, alias_free: true, host: host, substitutor: substitutor)
       if ex = result.error
-        raise TaskKeywordError.new(keyword, ex.message) if ex.is_a?(UndefinedVariableError)
+        raise TaskKeywordError.new(keyword, ex.message, blamed_name: ex.blamed_name) if ex.is_a?(UndefinedVariableError)
         raise ex
       end
       rendered = result.value
@@ -4831,7 +4829,7 @@ module Krikri
     private def keyword_template_undefined_error(task : Task, keyword : String, expr : String, vars_context : Hash(String, JSON::Any)) : TaskKeywordError?
       result = render_keyword_template(task, keyword, expr, vars_context, site: true)
       if ex = result.error
-        return TaskKeywordError.new(keyword, ex.message) if ex.is_a?(UndefinedVariableError)
+        return TaskKeywordError.new(keyword, ex.message, blamed_name: ex.blamed_name) if ex.is_a?(UndefinedVariableError)
         raise ex unless render_failure?(ex)
       end
       nil
@@ -5467,6 +5465,11 @@ module Krikri
             else
               UndefinedVariableError.new(message)
             end
+      blamed = case cause
+               when ConditionalEvaluator::UndefinedVariableError then cause.blamed_name
+               when Krikri::UndefinedVariableError               then cause.blamed_name
+               end
+      err.blamed_name = blamed || Krikri.undefined_message_blamed_name(detail) if err.blamed_name.nil?
       err.value_resolution_wrapped = true
       split = !cause.is_a?(VariableSubstitutor::FilterEngine::FilterFailureError) &&
               (cause.is_a?(TemplatedOriginSpan) || cause.is_a?(KrikriJinja::TemplateError))
@@ -12503,7 +12506,7 @@ module Krikri
         # (live-captured), the same wrapping the name:/become: keyword
         # failures above use - finalize_args_failure_message passes an
         # already-prefixed message through unchanged.
-        raise TaskKeywordError.new("environment", e.message)
+        raise TaskKeywordError.new("environment", e.message, blamed_name: e.blamed_name)
       end
     end
 
@@ -12693,7 +12696,7 @@ module Krikri
           # `name:` value, which no scan of the child task's source can
           # find - the parser carries each entry's position alongside.
           origin = task.block_name_chain_origins.try { |origins| origins[idx]? }
-          raise BlockNameKeywordError.new(e.message || "", origin)
+          raise BlockNameKeywordError.new(e.message || "", origin, e.blamed_name)
         end
       end
     end

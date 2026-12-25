@@ -130,8 +130,8 @@ module Krikri
   class TemplateRenderUndefinedError < UndefinedVariableError
     getter template_path : String
 
-    def initialize(message : String, @template_path : String)
-      super(message)
+    def initialize(message : String, @template_path : String, blamed_name : String? = nil)
+      super(message, blamed_name)
     end
   end
 
@@ -192,9 +192,9 @@ module Krikri
     # needs it today (see BlockNameKeywordError).
     getter keyword_origin : String?
 
-    def initialize(@keyword : String, conversion : String? = "", @keyword_origin : String? = nil)
+    def initialize(@keyword : String, conversion : String? = "", @keyword_origin : String? = nil, blamed_name : String? = nil)
       @conversion = conversion || ""
-      super(TaskKeywordError.message_for(@keyword, @conversion))
+      super(TaskKeywordError.message_for(@keyword, @conversion), blamed_name)
     end
 
     def self.message_for(keyword : String, conversion : String?) : String
@@ -280,8 +280,8 @@ module Krikri
   # ansible-core 2.19 fails the child at the keyword level, not as a
   # "Finalization of task args" failure.
   class BlockNameKeywordError < TaskKeywordError
-    def initialize(conversion : String, keyword_origin : String?)
-      super("name", conversion, keyword_origin)
+    def initialize(conversion : String, keyword_origin : String?, blamed_name : String? = nil)
+      super("name", conversion, keyword_origin, blamed_name)
     end
   end
 
@@ -308,8 +308,8 @@ module Krikri
   class ConnectionKeywordError < TaskKeywordError
     getter origin : String?
 
-    def initialize(keyword : String, conversion : String, @origin : String?)
-      super(keyword, conversion)
+    def initialize(keyword : String, conversion : String, @origin : String?, blamed_name : String? = nil)
+      super(keyword, conversion, nil, blamed_name)
     end
   end
 
@@ -1335,6 +1335,31 @@ module Krikri
       .gsub(/\b(list|tuple) object has no element (-?\d+)\b/) { "object of type '#{$1}' has no attribute #{$2}" }
   end
 
+  # The blamed name an engine Undefined marker names: its tagged name
+  # (which also covers missing attribute/key markers - the engine tags
+  # those with the attribute/key name), else the name a classic
+  # "'<name>' is undefined" hint carries. *fallback_name* is the name the
+  # caller's own fallback message blames when the marker is unnamed.
+  def self.undefined_blamed_name(undef : KrikriJinja::Undefined, fallback_name : String? = nil) : String?
+    if (name = undef.name) && !name.empty?
+      return name
+    end
+    if hint = undef.hint
+      return undefined_message_blamed_name(hint)
+    end
+    fallback_name
+  end
+
+  # The name in an ansible undefined wording ("'x' is undefined") when no
+  # Undefined marker is available - an engine TemplateError carries only
+  # its raw message. Raise sites use this to fill blamed_name structurally;
+  # consumers such as WhenEvaluationError.undefined_name_for never
+  # re-parse message text.
+  def self.undefined_message_blamed_name(message : String?) : String?
+    return nil unless message
+    message.match(/'([A-Za-z_][A-Za-z0-9_]*)' is undefined/).try(&.[1])
+  end
+
   # The one grammar dict_attribute_miss_name can walk: a root identifier
   # followed by `.attr` / bracket-free `[...]` steps - the same permit the
   # probe hands to its operand pieces (see strict_undefined_message).
@@ -1621,7 +1646,7 @@ module Krikri
     raw = value.try(&.as_s?)
     info = raw ? VarSubstitutor.deferred_leaf_info(raw) : nil
     return nil unless info
-    StrictUndefinedFailure.new(info[0], info[1], info[0].includes?("has no attribute"))
+    StrictUndefinedFailure.new(info[0], info[1] || undefined_message_blamed_name(info[0]), info[0].includes?("has no attribute"))
   rescue e : KrikriJinja::TemplateError | UndefinedVariableError | Krikri::FilterPluginError | Krikri::TestPluginError | Krikri::LookupPluginError | VariableSubstitutor::UnknownTestError | VariableSubstitutor::FilterEngine::UnknownFilterError | VariableSubstitutor::TemplateSyntaxError | VariableSubstitutor::JinjaDelegationDepthError
     VariableSubstitutor::Rerender.re_raise_recursion(e)
     nil
@@ -1693,7 +1718,7 @@ module Krikri
     # 2.19.11 fails such an arg with before settling for the generic
     # root name.
     if msg = bracket_index_failure_message(expr, vars)
-      return StrictUndefinedFailure.new(msg, nil, msg.includes?("has no attribute"))
+      return StrictUndefinedFailure.new(msg, undefined_message_blamed_name(msg), msg.includes?("has no attribute"))
     end
     # Real names the chain's ROOT variable, never the whole expression
     # ("'missing' is undefined", not "'missing['key']' is undefined" -
@@ -1760,13 +1785,13 @@ module Krikri
   # hard-fails where treating it as undefined silently skipped the task.
   # A literal key never consumes anything, so a miss behind one still
   # propagates.
-  def self.consumed_undefined_message(expr : String, vars : Hash(String, JSON::Any)) : String?
+  def self.consumed_undefined_failure(expr : String, vars : Hash(String, JSON::Any)) : StrictUndefinedFailure?
     top_level_bracket_contents(expr.strip).each do |content|
       top_level_operand_pieces(content).each do |piece|
         piece = piece.strip
         next unless piece.matches?(PLAIN_CHAIN_SHAPE)
         if missing_key = dict_attribute_miss_name(piece, vars)
-          return dict_attribute_miss_message(missing_key, @@miss_type)
+          return StrictUndefinedFailure.new(dict_attribute_miss_message(missing_key, @@miss_type), missing_key, true)
         end
         # A key that is itself an UNSET name (`hostvars[item[0]]`,
         # `hostvars[undef_key]`) trips the same way, naming the missing
@@ -1778,7 +1803,7 @@ module Krikri
         # `when: hostvars[item[0]][item[1]] is not defined` fails with
         # "'item' is undefined", pierky.arouteserver, issue #1989).
         root = piece.split(/[\.\[]/, 2)[0]
-        return "'#{root}' is undefined" unless vars.has_key?(root)
+        return StrictUndefinedFailure.new("'#{root}' is undefined", root) unless vars.has_key?(root)
       end
     end
     nil
@@ -2486,7 +2511,8 @@ module Krikri
     if chain = chain_failure_failure(msg, vars)
       return chain
     end
-    StrictUndefinedFailure.new(msg, undefined_fallback_blamed_name(expr, vars), msg.includes?("has no attribute"))
+    blamed = undefined_fallback_blamed_name(expr, vars) || undefined_message_blamed_name(msg)
+    StrictUndefinedFailure.new(msg, blamed, msg.includes?("has no attribute"))
   rescue e : UndefinedVariableError | Krikri::LookupPluginError | Krikri::FirstFoundLookupError | Krikri::PipeLookupError | RenderExpressionError | VariableSubstitutor::UnknownTestError | VariableSubstitutor::FilterEngine::UnknownFilterError | VariableSubstitutor::TemplateSyntaxError | VariableSubstitutor::JinjaDelegationDepthError
     VariableSubstitutor::Rerender.re_raise_recursion(e)
     nil
@@ -2593,7 +2619,7 @@ module Krikri
       VarSubstitutor.new(vars: vars).substitute(raw, strict: true)
       nil
     rescue e : UndefinedVariableError
-      StrictUndefinedFailure.new(e.message.to_s, e.blamed_name, e.attribute_miss?)
+      StrictUndefinedFailure.new(e.message.to_s, e.blamed_name || undefined_message_blamed_name(e.message), e.attribute_miss?)
     end
   end
 
@@ -3508,6 +3534,12 @@ module Krikri
     # #422/#2966), and a leaf whose text *expression* writes as a quoted
     # literal of its own is left to the read that consumes it.
     def self.deferred_leaf_leak(rendered : String, expression : String) : String?
+      deferred_leaf_leak_info(rendered, expression).try(&.[0])
+    end
+
+    # #deferred_leaf_leak carrying the leaf's blamed name alongside its
+    # message, so a strict-span raise preserves both structurally.
+    def self.deferred_leaf_leak_info(rendered : String, expression : String) : {String, String?}?
       return nil unless stack = @@deferred_leaf_scopes[Fiber.current]?
       return nil unless Krikri.templated_text?(rendered)
       stack.last.each do |raw, info|
@@ -3517,7 +3549,7 @@ module Krikri
           before = idx > 0 ? rendered[idx - 1] : nil
           after = rendered[idx + raw.size]?
           quoted = (before == '"' || before == '\'') && (after == '"' || after == '\'')
-          return info[0] unless quoted && stored_value_render?
+          return {info[0], info[1] || Krikri.undefined_message_blamed_name(info[0])} unless quoted && stored_value_render?
           search_from = idx + raw.size
         end
       end
@@ -6753,8 +6785,8 @@ module Krikri
       # ansible-core's render-on-access (issue #422: `{{ n.a ~ 'x' }}` on
       # `n: {a: "{{ nosuch }}"}` fails with 'nosuch' is undefined, while
       # `{{ n.ok }}` next to it succeeds).
-      if (leak = self.class.deferred_leaf_leak(value.try(&.to_s) || "", expr))
-        raise UndefinedVariableError.new(leak)
+      if (leak = self.class.deferred_leaf_leak_info(value.try(&.to_s) || "", expr))
+        raise UndefinedVariableError.new(leak[0], leak[1])
       end
       value
     ensure
@@ -7162,7 +7194,7 @@ module Krikri
               raise RenderExpressionError.new(e.message || "expression failed")
             end
           end
-          if (leak = self.class.deferred_leaf_leak(rendered, stripped))
+          if (leak = self.class.deferred_leaf_leak_info(rendered, stripped))
             # The span read a deferred container leaf: its raw template text
             # came through into the output, so ansible-core renders it
             # strictly at that read and fails with the innermost missing
@@ -7170,7 +7202,7 @@ module Krikri
             # `n: {a: "{{ nosuch }}"}` - live-verified vs 2.19.11, issue
             # #422). A span that never reads the leaf produces no raw text
             # and keeps succeeding.
-            raise UndefinedVariableError.new(leak)
+            raise UndefinedVariableError.new(leak[0], leak[1])
           end
           rendered
         ensure
@@ -7229,8 +7261,10 @@ module Krikri
       # Krikri.strict_undefined_probe_message does for the engine's own
       # wording, then fail the span with it.
       raise error unless e.kind == KrikriJinja::ErrorKind::Undefined
-      msg = Krikri.chain_failure_message(e.raw_message, @vars) || e.raw_message
-      raise UndefinedVariableError.new(msg)
+      if failure = Krikri.chain_failure_failure(e.raw_message, @vars)
+        raise UndefinedVariableError.new(failure.message, failure.blamed_name, failure.attribute_miss?)
+      end
+      raise UndefinedVariableError.new(e.raw_message, Krikri.undefined_message_blamed_name(e.raw_message))
     end
 
     # The undefined-tolerant referee for an extract getitem miss (issue
@@ -7337,8 +7371,8 @@ module Krikri
       # convention the expression probes use). Probe-only run cost: this
       # method is only ever reached for `{%`/`{#`-bearing text.
       if strict && !Krikri.probe_has_side_effecting_call?(text) &&
-         (msg = VariableSubstitutor::JinjaRenderer.strict_render_undefined_message(text, @vars))
-        raise UndefinedVariableError.new(msg)
+         (failure = VariableSubstitutor::JinjaRenderer.strict_render_undefined_failure(text, @vars))
+        raise UndefinedVariableError.new(failure.message, failure.blamed_name, failure.attribute_miss?)
       end
       @@block_tag_escalation_depth += 1
       rendered = begin
@@ -7752,7 +7786,7 @@ module Krikri
         # failed here with "'proxy_settings_http_proxy' is undefined"
         # where Ansible takes the false branch and skips).
         next if scan_inner_ref_skippable?(cond_no_strings, ident, mat.begin(0), mat.end)
-        raise UndefinedVariableError.new("'#{root}' is undefined")
+        raise UndefinedVariableError.new("'#{root}' is undefined", root)
       end
     end
 
@@ -8490,7 +8524,7 @@ module Krikri
     # bracket/dot step misses. A fully-resolving chain raises nothing.
     private def scan_inner_ref_failure(ident : String) : Nil
       root = block_tag_ref_root(ident)
-      raise UndefinedVariableError.new("'#{root}' is undefined") unless @vars.has_key?(root)
+      raise UndefinedVariableError.new("'#{root}' is undefined", root) unless @vars.has_key?(root)
       if missing_key = Krikri.dict_attribute_miss_name(ident, @vars)
         raise UndefinedVariableError.new(Krikri.dict_attribute_miss_message(missing_key, Krikri.miss_type), missing_key, true)
       end

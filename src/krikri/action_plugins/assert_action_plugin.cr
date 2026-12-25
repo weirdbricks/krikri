@@ -429,7 +429,7 @@ module Krikri
       begin
         substitutor.substitute(condition, strict: true)
       rescue ex : UndefinedVariableError
-        raise ConditionalEvaluator::UndefinedVariableError.new(ex.message)
+        raise ConditionalEvaluator::UndefinedVariableError.new(ex.message, ex.blamed_name)
       end
       raise ConditionalEvaluator::UntrustedExpressionError.new(ConditionalEvaluator::UNTRUSTED_EXPRESSION_MESSAGE)
     end
@@ -470,7 +470,7 @@ module Krikri
       begin
         substitutor.check_strict_undefined(expr)
       rescue ex : UndefinedVariableError
-        raise ConditionalEvaluator::UndefinedVariableError.new(ex.message)
+        raise ConditionalEvaluator::UndefinedVariableError.new(ex.message, ex.blamed_name)
       end
       value = begin
         substitutor.evaluate_structured_strict(expr)

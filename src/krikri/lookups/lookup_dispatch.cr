@@ -151,8 +151,8 @@ module Krikri
         # convention the strict probes everywhere else in this evaluator
         # follow).
         if !Krikri.probe_has_side_effecting_call?(literal) &&
-           (message = JinjaRenderer.strict_render_undefined_message(literal, @vars))
-          raise UndefinedVariableError.new(message)
+           (failure = JinjaRenderer.strict_render_undefined_failure(literal, @vars))
+          raise UndefinedVariableError.new(failure.message, failure.blamed_name, failure.attribute_miss?)
         end
         rendered = jinja_renderer.render!(literal)
         # A render that comes back CONTAINER-shaped (the term named a list
@@ -259,7 +259,7 @@ module Krikri
           if error = lookup_plugin_load_failure(lookup_type)
             raise error
           end
-          raise UndefinedVariableError.new("'#{undefined_name}' is undefined")
+          raise UndefinedVariableError.new("'#{undefined_name}' is undefined", undefined_name)
         end
 
         evaluate_lookup_scalar(lookup_type, parts, kwargs, query_mode,

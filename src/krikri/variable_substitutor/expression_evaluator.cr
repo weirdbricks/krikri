@@ -3271,8 +3271,11 @@ module Krikri
           # empty." through the filter (and the conditional/loop wrappers
           # keep that class), so it must keep the fallback's own handling.
           unless cause.includes?("sequence was empty")
-            msg = Krikri.chain_failure_message(cause, @vars) || Krikri.jinja_attribute_miss_wording(cause)
-            raise UndefinedVariableError.new(msg)
+            if failure = Krikri.chain_failure_failure(cause, @vars)
+              raise UndefinedVariableError.new(failure.message, failure.blamed_name, failure.attribute_miss?)
+            end
+            msg = Krikri.jinja_attribute_miss_wording(cause)
+            raise UndefinedVariableError.new(msg, Krikri.undefined_message_blamed_name(cause))
           end
         end
         # A filter's OWN runtime TypeError (Python's len(None) ->

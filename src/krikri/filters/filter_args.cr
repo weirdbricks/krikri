@@ -302,8 +302,9 @@ module Krikri
             # 'nogrp'"), so re-derive it strictly before giving up. A probe
             # decline (a genuine type error the strict evaluation raises
             # identically) keeps the engine's own error.
-            msg = Krikri.strict_undefined_probe_message(expr, vars)
-            raise UndefinedVariableError.new(msg) if msg
+            if failure = Krikri.strict_undefined_probe_failure(expr, vars)
+              raise UndefinedVariableError.new(failure.message, failure.blamed_name, failure.attribute_miss?)
+            end
             # The probe declines when the engine's own error is not an
             # Undefined kind; the failing operand is then a templated var,
             # whose innermost render failure is what ansible reports.

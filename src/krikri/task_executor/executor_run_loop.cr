@@ -2073,8 +2073,8 @@ module Krikri
           # indistinguishable from real's rendered string and the
           # re-evaluation below is what real does with it.
           if substituted_condition == "undefined" && ConditionalEvaluator.all_template_conditional?(when_condition.strip)
-            if msg = Krikri.strict_undefined_probe_message(VarSubstitutor.whole_span_expression(when_condition), vars_context)
-              raise ConditionalEvaluator::UndefinedVariableError.new(msg)
+            if failure = Krikri.strict_undefined_probe_failure(VarSubstitutor.whole_span_expression(when_condition), vars_context)
+              raise ConditionalEvaluator::UndefinedVariableError.new(failure.message, failure.blamed_name)
             end
           end
           # strict: true - a task `when:` must end in a real boolean on
@@ -4330,7 +4330,7 @@ module Krikri
         rescue ex : UndefinedVariableError
           # The YAML keyword is spelled async:, but real's Task field (and
           # therefore the failure text) calls it async_val.
-          raise TaskKeywordError.new("async_val", ex.message, keyword_value_origin(task, "async"))
+          raise TaskKeywordError.new("async_val", ex.message, keyword_value_origin(task, "async"), ex.blamed_name)
         end
       end
       resolved
@@ -4824,7 +4824,7 @@ module Krikri
         begin
           resolved_poll = substitute_async_value(substitutor.substitute(raw_poll, strict: true))
         rescue ex : UndefinedVariableError
-          return keyword_failure_json(TaskKeywordError.new("poll", ex.message), task)
+          return keyword_failure_json(TaskKeywordError.new("poll", ex.message, blamed_name: ex.blamed_name), task)
         end
       end
       if resolved_async && (resolved_async != task.async_seconds || resolved_poll != task.poll_seconds)

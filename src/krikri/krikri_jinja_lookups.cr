@@ -1103,8 +1103,8 @@ module Krikri
         if !content.includes?("lookup(") && !content.includes?("query(")
           probe_vars = term_probe_vars(ctx)
           extra.each { |key, value| probe_vars[key] = KrikriJinja.to_json_any(value) }
-          if message = VariableSubstitutor::JinjaRenderer.strict_render_undefined_message(content, probe_vars)
-            raise TemplateRenderUndefinedError.new(message, resolved)
+          if failure = VariableSubstitutor::JinjaRenderer.strict_render_undefined_failure(content, probe_vars)
+            raise TemplateRenderUndefinedError.new(failure.message, resolved, failure.blamed_name)
           end
         end
         result = TemplateLookupRecursion.with_guard { render_nested_result(ctx, content, extra, template_lookup_loader(ctx, resolved)) }
@@ -1160,7 +1160,8 @@ module Krikri
       # through the calling task's arg finalization, pointing the innermost
       # cause at the template file.
       if template_path = resolved
-        raise TemplateLookupRenderError.new(ex.raw_message, File.expand_path(template_path))
+        raise TemplateLookupRenderError.new(ex.raw_message, File.expand_path(template_path),
+          Krikri.undefined_message_blamed_name(ex.raw_message))
       end
       AnyValue.new(nil)
     end

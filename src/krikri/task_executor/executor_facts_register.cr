@@ -548,7 +548,7 @@ module Krikri
         substitutor.substitute(written, strict: true)
       rescue e : UndefinedVariableError
         origin = @play_become_keyword_origins[keyword]?.try { |source| ErrorBlock.origin_context(source[0], source[1], source[2]) }
-        raise ConnectionKeywordError.new(keyword, e.message || "", origin)
+        raise ConnectionKeywordError.new(keyword, e.message || "", origin, e.blamed_name)
       end
     end
 
@@ -619,7 +619,7 @@ module Krikri
       begin
         VarSubstitutor.new(vars: context, host_name: host.name).substitute(text, strict: true)
       rescue e : UndefinedVariableError
-        return ConnectionKeywordError.new("password", e.message || "", var_origin_error_context(origins[key]?))
+        return ConnectionKeywordError.new("password", e.message || "", var_origin_error_context(origins[key]?), e.blamed_name)
       end
       nil
     end

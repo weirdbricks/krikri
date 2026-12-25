@@ -13,8 +13,8 @@ module Krikri
   class NotifyKeywordError < TaskKeywordError
     getter item : String?
 
-    def initialize(conversion : String, @item : String?)
-      super("notify", conversion)
+    def initialize(conversion : String, @item : String?, blamed_name : String? = nil)
+      super("notify", conversion, blamed_name: blamed_name)
     end
   end
 
@@ -227,7 +227,8 @@ module Krikri
       substitutor.substitute(handler_name, strict: true)
     rescue ex
       raise ex unless TaskExecutor.template_failure?(ex)
-      raise NotifyKeywordError.new(notify_failure_conversion(ex), handler_name)
+      blamed = ex.is_a?(UndefinedVariableError) ? ex.blamed_name : nil
+      raise NotifyKeywordError.new(notify_failure_conversion(ex), handler_name, blamed)
     end
 
     # The conversion text real prints after "Error processing keyword
