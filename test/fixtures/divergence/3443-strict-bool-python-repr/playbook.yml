@@ -1,0 +1,44 @@
+---
+# Issue #3443: the strict-boolean ladder shared by set_fact `cacheable:` and
+# gather_facts `parallel:` renders its offending value with Python str()/
+# repr() - PyDump.py_float_str floats (1e-05, not Crystal's 1.0e-5),
+# PythonRepr.string-quoted container members ("a'b" double-quoted, nested
+# containers recursed) and bare bigint digits. The former duplicated ladders
+# in executor_task_exec/set_fact_action_plugin used raw.to_s floats, plain
+# single-quoted strings and JSON#to_s for nested members, so these messages
+# drifted from real ansible-core 2.21.6.
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: sf float
+      set_fact:
+        x: 1
+        cacheable: 1e-05
+      ignore_errors: true
+    - name: sf list
+      set_fact:
+        x: 1
+        cacheable: [1e-05, "a'b", 1.0]
+      ignore_errors: true
+    - name: sf nested
+      set_fact:
+        x: 1
+        cacheable: [[1e-05], {"k": 1e-05}]
+      ignore_errors: true
+    - name: sf bigint
+      set_fact:
+        x: 1
+        cacheable: 123456789012345678901234567890
+      ignore_errors: true
+    - name: gf float
+      gather_facts:
+        parallel: 1e-05
+      ignore_errors: true
+    - name: gf list
+      gather_facts:
+        parallel: [1e-05, "a'b"]
+      ignore_errors: true
+    - name: dict lookup float
+      debug: msg=x
+      with_dict: [[1e-05, 1.0, 123456789012345678901234567890]]
+      ignore_errors: true

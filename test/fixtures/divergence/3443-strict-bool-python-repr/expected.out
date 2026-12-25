@@ -1,0 +1,87 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [sf float] ****************************************************************
+[ERROR]: Task failed: The value '1e-05' is not a valid boolean. Valid booleans include: '0', '1', 'f', 'false', 'n', 'no', 'off', 'on', 't', 'true', 'y', 'yes', 0, 1
+Origin: <WORK>/playbook.yml:13:7
+
+11   gather_facts: false
+12   tasks:
+13     - name: sf float
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: The value '1e-05' is not a valid boolean. Valid booleans include: '0', '1', 'f', 'false', 'n', 'no', 'off', 'on', 't', 'true', 'y', 'yes', 0, 1"}
+...ignoring
+
+TASK [sf list] *****************************************************************
+[ERROR]: Task failed: The value '['1e-05', "a'b", 1.0]' is not a valid boolean. Valid booleans include: '0', '1', 'f', 'false', 'n', 'no', 'off', 'on', 't', 'true', 'y', 'yes', 0, 1
+Origin: <WORK>/playbook.yml:18:7
+
+16         cacheable: 1e-05
+17       ignore_errors: true
+18     - name: sf list
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: The value '['1e-05', \"a'b\", 1.0]' is not a valid boolean. Valid booleans include: '0', '1', 'f', 'false', 'n', 'no', 'off', 'on', 't', 'true', 'y', 'yes', 0, 1"}
+...ignoring
+
+TASK [sf nested] ***************************************************************
+[ERROR]: Task failed: The value '[['1e-05'], {'k': '1e-05'}]' is not a valid boolean. Valid booleans include: '0', '1', 'f', 'false', 'n', 'no', 'off', 'on', 't', 'true', 'y', 'yes', 0, 1
+Origin: <WORK>/playbook.yml:23:7
+
+21         cacheable: [1e-05, "a'b", 1.0]
+22       ignore_errors: true
+23     - name: sf nested
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: The value '[['1e-05'], {'k': '1e-05'}]' is not a valid boolean. Valid booleans include: '0', '1', 'f', 'false', 'n', 'no', 'off', 'on', 't', 'true', 'y', 'yes', 0, 1"}
+...ignoring
+
+TASK [sf bigint] ***************************************************************
+[ERROR]: Task failed: The value '123456789012345678901234567890' is not a valid boolean. Valid booleans include: '0', '1', 'f', 'false', 'n', 'no', 'off', 'on', 't', 'true', 'y', 'yes', 0, 1
+Origin: <WORK>/playbook.yml:28:7
+
+26         cacheable: [[1e-05], {"k": 1e-05}]
+27       ignore_errors: true
+28     - name: sf bigint
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: The value '123456789012345678901234567890' is not a valid boolean. Valid booleans include: '0', '1', 'f', 'false', 'n', 'no', 'off', 'on', 't', 'true', 'y', 'yes', 0, 1"}
+...ignoring
+
+TASK [gf float] ****************************************************************
+[ERROR]: Task failed: The value '1e-05' is not a valid boolean. Valid booleans include: '0', '1', 'f', 'false', 'n', 'no', 'off', 'on', 't', 'true', 'y', 'yes', 0, 1
+Origin: <WORK>/playbook.yml:33:7
+
+31         cacheable: 123456789012345678901234567890
+32       ignore_errors: true
+33     - name: gf float
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: The value '1e-05' is not a valid boolean. Valid booleans include: '0', '1', 'f', 'false', 'n', 'no', 'off', 'on', 't', 'true', 'y', 'yes', 0, 1"}
+...ignoring
+
+TASK [gf list] *****************************************************************
+[ERROR]: Task failed: The value '['1e-05', "a'b"]' is not a valid boolean. Valid booleans include: '0', '1', 'f', 'false', 'n', 'no', 'off', 'on', 't', 'true', 'y', 'yes', 0, 1
+Origin: <WORK>/playbook.yml:37:7
+
+35         parallel: 1e-05
+36       ignore_errors: true
+37     - name: gf list
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: The value '['1e-05', \"a'b\"]' is not a valid boolean. Valid booleans include: '0', '1', 'f', 'false', 'n', 'no', 'off', 'on', 't', 'true', 'y', 'yes', 0, 1"}
+...ignoring
+
+TASK [dict lookup float] *******************************************************
+[ERROR]: The lookup plugin 'dict' failed: the 'dict' lookup plugin expects a dictionary, got '['1e-05', 1.0, 123456789012345678901234567890]' of type <class 'ansible._internal._templating._lazy_containers._AnsibleLazyTemplateList'>)
+Origin: <unknown>
+
+invoke_lookup()
+
+fatal: [localhost]: FAILED! => {"msg": "The lookup plugin 'dict' failed: the 'dict' lookup plugin expects a dictionary, got '['1e-05', 1.0, 123456789012345678901234567890]' of type <class 'ansible._internal._templating._lazy_containers._AnsibleLazyTemplateList'>)"}
+...ignoring
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=7    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=7   
+
