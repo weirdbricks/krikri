@@ -33,8 +33,8 @@ module Krikri
     # so a site that must NOT swallow other errors rescues bare, checks
     # render_failure?, and re-raises anything else. Sites that swallow any
     # failure by design use a bare rescue with a comment saying why.
-    alias RenderFailure = KrikriJinja::TemplateError | UndefinedVariableError | VariableSubstitutor::FilterEngine::UnknownFilterError | VariableSubstitutor::UnknownTestError | VariableSubstitutor::TemplateSyntaxError | FilterPluginError | TestPluginError | VariableSubstitutor::TemplateRecursionError | RenderExpressionError | VarSubstitutor::UndecryptableVaultError | Krikri::PipeLookupError | Krikri::FirstFoundLookupError | Krikri::PythonLookupRunner::LookupError | Krikri::LookupPluginError | TypeCastError | ArgumentError | OverflowError | IndexError | JSON::ParseException | IO::Error
-    alias StructuredEvaluateFailure = KrikriJinja::TemplateError | VariableSubstitutor::FilterEngine::UnknownFilterError | VariableSubstitutor::UnknownTestError | VariableSubstitutor::TemplateSyntaxError | FilterPluginError | TestPluginError | TypeCastError | ArgumentError | OverflowError | IndexError | IO::Error
+    alias RenderFailure = KrikriJinja::TemplateError | UndefinedVariableError | VariableSubstitutor::FilterEngine::UnknownFilterError | VariableSubstitutor::UnknownTestError | VariableSubstitutor::TemplateSyntaxError | FilterPluginError | TestPluginError | VariableSubstitutor::TemplateRecursionError | RenderExpressionError | VarSubstitutor::UndecryptableVaultError | Krikri::PipeLookupError | Krikri::FirstFoundLookupError | Krikri::PythonLookupRunner::LookupError | Krikri::LookupPluginError | IpAddrCore::IpError | TypeCastError | ArgumentError | OverflowError | IndexError | JSON::ParseException | IO::Error
+    alias StructuredEvaluateFailure = KrikriJinja::TemplateError | VariableSubstitutor::FilterEngine::UnknownFilterError | VariableSubstitutor::UnknownTestError | VariableSubstitutor::TemplateSyntaxError | FilterPluginError | TestPluginError | IpAddrCore::IpError | TypeCastError | ArgumentError | OverflowError | IndexError | IO::Error
     alias ConditionalFailure = ConditionalEvaluator::UndefinedVariableError | ConditionalEvaluator::ConditionalBooleanError | ConditionalEvaluator::OrderingTypeError | ConditionalEvaluator::TemplateDelimiterError | ConditionalEvaluator::UntrustedExpressionError | VariableSubstitutor::ComparisonTypeError | FilterPluginError | TestPluginError | RenderExpressionError | VariableSubstitutor::UnknownTestError | KrikriJinja::TemplateError | UndefinedVariableError | TypeCastError | ArgumentError | OverflowError | IndexError
     alias LookupFailure = Krikri::PipeLookupError | Krikri::FirstFoundLookupError | Krikri::PythonLookupRunner::LookupError | Krikri::LookupPluginError
 
@@ -46,15 +46,17 @@ module Krikri
         ex.is_a?(VariableSubstitutor::TemplateRecursionError) || ex.is_a?(RenderExpressionError) ||
         ex.is_a?(VarSubstitutor::UndecryptableVaultError) || ex.is_a?(Krikri::PipeLookupError) ||
         ex.is_a?(Krikri::FirstFoundLookupError) || ex.is_a?(Krikri::PythonLookupRunner::LookupError) ||
-        ex.is_a?(Krikri::LookupPluginError) || ex.is_a?(TypeCastError) || ex.is_a?(ArgumentError) ||
+        ex.is_a?(Krikri::LookupPluginError) || ex.is_a?(IpAddrCore::IpError) ||
+        ex.is_a?(TypeCastError) || ex.is_a?(ArgumentError) ||
         ex.is_a?(OverflowError) || ex.is_a?(IndexError) || ex.is_a?(JSON::ParseException) || ex.is_a?(IO::Error)
     end
 
     private def structured_evaluate_failure?(ex : Exception) : Bool
       ex.is_a?(KrikriJinja::TemplateError) || ex.is_a?(VariableSubstitutor::FilterEngine::UnknownFilterError) ||
         ex.is_a?(VariableSubstitutor::UnknownTestError) || ex.is_a?(VariableSubstitutor::TemplateSyntaxError) ||
-        ex.is_a?(FilterPluginError) || ex.is_a?(TestPluginError) || ex.is_a?(TypeCastError) ||
-        ex.is_a?(ArgumentError) || ex.is_a?(OverflowError) || ex.is_a?(IndexError) || ex.is_a?(IO::Error)
+        ex.is_a?(FilterPluginError) || ex.is_a?(TestPluginError) || ex.is_a?(IpAddrCore::IpError) ||
+        ex.is_a?(TypeCastError) || ex.is_a?(ArgumentError) || ex.is_a?(OverflowError) ||
+        ex.is_a?(IndexError) || ex.is_a?(IO::Error)
     end
 
     private def conditional_failure?(ex : Exception) : Bool

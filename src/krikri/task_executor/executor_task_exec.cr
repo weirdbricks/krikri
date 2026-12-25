@@ -47,6 +47,7 @@ module Krikri
     # programming error is never mistaken for a template failure.
     def self.template_failure_class?(ex : Exception) : Bool
       ex.is_a?(VariableSubstitutor::FilterEngine::UnknownFilterError) ||
+        ex.is_a?(VariableSubstitutor::UnknownTestError) ||
         ex.is_a?(VariableSubstitutor::TemplateSyntaxError) ||
         ex.is_a?(VariableSubstitutor::TemplateRecursionError) ||
         ex.is_a?(RenderExpressionError) ||
@@ -56,6 +57,8 @@ module Krikri
         ex.is_a?(LookupPluginError) ||
         ex.is_a?(FirstFoundLookupError) ||
         ex.is_a?(PipeLookupError) ||
+        ex.is_a?(PythonLookupRunner::LookupError) ||
+        ex.is_a?(IpAddrCore::IpError) ||
         ex.is_a?(VarSubstitutor::UndecryptableVaultError)
     end
 
