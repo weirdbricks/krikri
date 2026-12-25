@@ -44,15 +44,10 @@ module Krikri
     end
   end
 
-  # A TEST PLUGIN's runtime failure - ansible-core wraps it as
-  # "The test plugin '<fqcn>' failed: <cause>". Only a cause the plugin
-  # raised from inside its own Python `except` block (the version test's
-  # comparison try/except) gets a separate innermost [ERROR] stanza; a
-  # validation error raised directly by the plugin (empty input, a bad
-  # keyword, a bad regex) stays on the wrapper's own line (live-verified
-  # vs 2.21.6, issue #1365). cause_text is nil for the latter so the
-  # display can tell the two apart. test_name carries the real FQCN
-  # spelling for the wrapper.
+  # A TEST PLUGIN's runtime failure: ansible-core wraps it as
+  # "The test plugin '<fqcn>' failed: <cause>" (issue #1365). Only a cause
+  # raised inside the plugin's own `except` gets a separate innermost stanza;
+  # a validation error stays on the wrapper line (cause_text nil).
   class TestPluginError < Exception
     getter cause_text : String?
 
@@ -60,14 +55,9 @@ module Krikri
       super(message)
     end
 
-    # The engine re-wraps a test plugin's failure inside a `{% %}` block
-    # tag as a runtime TemplateError ("line 0: The test plugin 'version'
-    # failed: ..."), the same way it re-wraps a lookup plugin's. A module
-    # arg templated that way must recover the plugin's own wording: real
-    # ansible fails the task through the arg-finalization chain exactly as
-    # for a `{{ }}` test failure, never with the engine's "line N:" text
-    # (hampusstrom.headscale's set_fact `{% if x is version(y, 'lt') %}`
-    # arg, issue #2439, live-verified vs 2.21.6).
+    # The engine re-wraps a test plugin failure in a `{% %}` block tag as a
+    # runtime TemplateError; recover the plugin's own wording so the task fails
+    # exactly as for a `{{ }}` test failure (issue #2439).
     def self.executed_detail(message : String?) : String?
       text = message.try(&.sub(/\Aline \d+: /, ""))
       return nil unless text
@@ -89,31 +79,18 @@ module Krikri
     REGEX_SAME_FILE_TEST    = /^(.+?)\s+is\s+(not\s+)?(?:is_)?same_file\((.+)\)\s*$/
     REGEX_GENERIC_IS_TEST   = /\bis\s+(not\s+)?\w/
     REGEX_BARE_CALL         = /\A\w+\s*\(.*\)\z/
-    # The whole-expression bare `lookup('env', LITERAL)` whose real 2.19.11
-    # lineage origin is the tagged "<environment variable 'LITERAL'>" -
+    # The whole-expression bare `lookup('env', LITERAL)`: its lineage origin
+    # is the tagged "<environment variable 'LITERAL'>" -
     # the only lookup origin shape this engine emits in strict-conditional
     # error wording (both quote styles accept either arg spelling; the
     # arg group is picked by which capture matched).
     REGEX_ENV_LOOKUP_ORIGIN = /\Alookup\s*\(\s*['"]env['"]\s*,\s*'([^']*)'\s*\)\z|\Alookup\s*\(\s*['"]env['"]\s*,\s*"([^"]*)"\s*\)\z/
 
-    # Process-wide compiled regex cache for dynamic `is match(...)` / `is search(...)` patterns.
-    #
-    # No Mutex, by evidence: krikri runs on one OS thread. build.sh and
-    # shard.yml pass no -Dpreview_mt (CRYSTAL_EXTRA_FLAGS defaults to the
-    # PCRE2/libyaml/iconv flags); nothing under src/, plugins/ or test/
-    # starts a Thread; and the test runner pins CRYSTAL_WORKERS=1
-    # (scripts/minitest.sh, .github/workflows/ci.yml), which is the only thing that
-    # would give lib/minitest's default-context resize more than one thread.
-    # On one thread a fiber switches only at IO, channel, mutex, sleep or an
-    # explicit yield. The lookup and the store below have none of those
-    # between them (Regex.new is pure computation), so the check-then-set
-    # cannot interleave. If preview_mt or more workers are ever enabled,
-    # this needs a Mutex: a Hash mutated from two threads is not safe.
-    #
-    # Bounded, because the pattern is data: `is match(item.regex)` in a loop
-    # presents a new key per distinct value. When the cache is full it is
-    # emptied (the policy krikri-jinja's template cache uses), so it never
-    # holds more than REGEX_CACHE_LIMIT compiled regexes.
+    # Process-wide compiled regex cache for dynamic `is match(...)`/`is search(...)`
+    # patterns. No Mutex: krikri runs on one OS thread and there is no fiber switch
+    # (IO/channel/mutex/sleep/yield) between lookup and store, so check-then-set
+    # cannot interleave. If preview_mt/more workers are ever enabled, add a Mutex.
+    # Bounded: when full the cache is emptied, never exceeding REGEX_CACHE_LIMIT.
     REGEX_CACHE_LIMIT = 512
     @@compiled_regex_cache = Hash(String, Regex).new
 
@@ -142,18 +119,12 @@ module Krikri
       @@compiled_regex_cache.size
     end
 
-    # Translate a Crystal/PCRE2 pattern-compile failure into the Python
-    # re.error wording Ansible's task result carries ("The test plugin
-    # 'ansible.builtin.<name>' failed: <re.error text>"). PCRE2's
-    # erroroffset is not always the character Python points at: for an
-    # unterminated character set and an unclosed group it reports the END
-    # of the pattern/parse instead of the offending `[`/`(` (Python
-    # reports the offending `[`, or the OUTERMOST unclosed `(`), so those
-    # two are relocated by scanning the pattern - escapes skipped, a `]`
-    # immediately after `[` a literal member (`[]]` is a class containing
-    # `]`), class contents ignored for the paren scan. The anchored `is
-    # match` cache key carries the `\A(?:` wrap, so offsets taken from a
-    # wrap-only failure shift by 3.
+    # Translate a PCRE2 pattern-compile failure into Python's re.error wording.
+    # For an unterminated `[` and an unclosed `(` PCRE2 reports the END instead of
+    # the offending `[`/outermost `(` (Python's choice), so relocate by scanning:
+    # escapes skipped, a `]` right after `[` is a literal member, class contents
+    # ignored for the paren scan. Wrap-only failures in the anchored `is match`
+    # key (`\A(?:...`) shift offsets by 3.
     private def self.raise_regex_test_error(test_name : String, pattern : String, wrapped_error : Exception, anchored : Bool) : NoReturn
       error = begin
         Regex.new(pattern)
@@ -170,28 +141,15 @@ module Krikri
       version_test_fail(test_name, PythonReError.message(pattern, raw, shift) || raw)
     end
 
-    # Evaluate a when: condition against a variable context
-    # Returns true if condition passes, false otherwise
-    # Raised only from the `strict:` path (changed_when:/failed_when:) when
-    # the condition's own value - not one produced by a real boolean
-    # operator (==, in, is defined, and/or/not, ...) - resolves to a
-    # genuine None/null (e.g. a filter like `regex_search()` finding no
-    # match). Ansible's changed_when/failed_when (unlike when:, which
-    # freely truthy-converts) requires the templated result to already be
-    # a literal boolean; a None specifically raises "Conditional result
-    # (...) was derived from value of type 'NoneType'. Conditionals must
-    # have a boolean result." rather than being silently treated as false.
+    # Raised only from the `strict:` path (changed_when:/failed_when:) when the
+    # condition's own value is a genuine None/null rather than a real boolean
+    # operator's result. Ansible requires a literal boolean there; None raises
+    # the ConditionalBooleanError wording instead of reading as false.
     class ConditionalBooleanError < Exception
-      # The canonical non-boolean conditional failure. Every emitter builds
-      # it here so the sentence, the reported Python truthiness and the
-      # native type name can never drift apart: ansible-core type-checks the
-      # condition's own VALUE and prints
-      #
-      #   Conditional result (<python truthiness>) was derived from value of
-      #   type '<python type name>'. Conditionals must have a boolean result.
-      #
-      # *origin_clause* is the already-quoted ` at '...'` lineage clause the
-      # engine can resolve at evaluation time (empty otherwise).
+      # The canonical non-boolean conditional failure, built here so sentence,
+      # reported Python truthiness and native type name never drift apart.
+      # *origin_clause* is the already-quoted ` at '...'` lineage clause (empty
+      # when untracked).
       def self.for_result(python_truthy : Bool, native_type : String, origin_clause : String = "") : ConditionalBooleanError
         new("Conditional result (#{python_truthy ? "True" : "False"}) was derived from value of type '#{native_type}'#{origin_clause}. " \
             "Conditionals must have a boolean result.")
@@ -221,23 +179,11 @@ module Krikri
     CONDITIONAL_EVALUATION_PREFIX = "Error while evaluating conditional: "
     TEMPLATE_RENDER_PREFIX        = "Error rendering template: "
 
-    # The wording ansible attaches to a conditional clause's failure detail,
-    # shared by every clause boundary that reports one (when:, until:,
-    # changed_when:/failed_when:, assert: that:, constructed groups:).
-    # Earlier fixes added a wording class at one emitter at a time, so the
-    # next one (a string-container `in` TypeError) landed in only one
-    # boundary and diverged again. Callers wrap this detail in their own
-    # "Task failed: <clause label>: " framing (or store it bare in
-    # *_when_result); the wording class itself depends only on the exception
-    # and how the clause failed.
-    #
-    # *render_phase* marks a failure while RENDERING the clause's template
-    # spans (real's Templar.template): a whole-template clause words a
-    # runtime expression failure "Error rendering template:" and an
-    # unresolvable filter/test name "Syntax error in template:", while the
-    # unbraced expression evaluator keeps expression wording. *template_origin*
-    # marks an operand TypeError that killed a variable's own value, which
-    # real also words as a template render.
+    # Shared wording for a conditional clause's failure detail (when:/until:/
+    # changed_when:/failed_when:/assert:/constructed groups:), so emitters cannot
+    # drift. *render_phase* marks a template-render failure (real's
+    # Templar.template wording); *template_origin* marks an operand TypeError
+    # that killed a variable's own value, also worded as a template render.
     def self.conditional_failure_detail(ex : Exception, clause : String,
                                         render_phase : Bool = false,
                                         template_origin : Bool = false) : String
@@ -279,46 +225,19 @@ module Krikri
       end
     end
 
-    # Raised only when *raise_undefined* is true (currently: task-level
-    # `when:` via Executor#when_passes?, which already wraps this whole
-    # call in a rescue that converts it into a real failed-task result -
-    # see WhenEvaluationError there) and evaluating the condition reaches
-    # a BARE or DOTTED variable reference (the same REGEX_BARE_VAR_REF-
-    # shaped grammar VariableSubstitutor's own strict: module-arg check
-    # already covers, see its UndefinedVariableError) that resolves to
-    # nothing. Deliberately as narrowly scoped as that existing check:
-    # only a direct lookup reaching evaluate_value's own "not found" exit
-    # raises - a filter/function chain (`foo | default(...)`, `lookup(...)`,
-    # any `is <test>`) still falls back to the lenient "undefined" sentinel
-    # regardless, since this hand-rolled evaluator's own syntax-coverage
-    # gaps already produce that same sentinel for reasons unrelated to the
-    # variable genuinely being undefined - conflating the two would turn
-    # an evaluator limitation into a spurious task failure (see
-    # UndefinedVariableError's own comment in variable_substitutor.cr for
-    # the identical reasoning applied there first).
-    #
-    # (`when: git_remote != '' and git_remote != None` with `git_remote`
-    # genuinely undefined must raise "'git_remote' is undefined", not
-    # satisfy the condition via lenient nil comparisons.) `raise_undefined`
-    # is a separate flag from
-    # `strict` above (which checks the FINAL result's own type, for
-    # changed_when:/failed_when: - unrelated to whether an intermediate
-    # operand was undefined) - the two are independent because
-    # changed_when:/failed_when: deliberately still get the lenient
-    # undefined-operand handling here (not touched by this fix).
+    # Raised only when *raise_undefined* is true and a BARE or DOTTED reference
+    # resolves to nothing - only a direct lookup reaching evaluate_value's
+    # "not found" exit. Filter/function chains and `is <test>` keep the lenient
+    # "undefined" sentinel: this evaluator's grammar gaps produce the same
+    # sentinel for unrelated reasons. *raise_undefined* is independent of
+    # *strict* (the final-result type check).
     class UndefinedVariableError < Exception
     end
 
-    # An ordering comparison (`<`, `<=`, `>`, `>=`) between a string and a
-    # number. Python raises TypeError there and ansible fails the task
-    # with "Error rendering expression: '>=' not supported between
-    # instances of '_AnsibleTaggedStr' and 'int'" (issue #219: a role
-    # default `'10'` asserted `| default(0) >= 1`). assert: and when:
-    # each rescue it and frame it as an expression render error; a module
-    # ARGUMENT that hits it is framed as ansible's "Error rendering
-    # template: <msg>" finalization failure instead. Like every other
-    # template-origin failure it carries the failing `{{ }}` span
-    # (TemplatedOriginSpan) for that chain's innermost Origin.
+    # An ordering comparison between a string and a number: Python raises
+    # TypeError and ansible fails the task (issue #219). assert:/when: frame it
+    # as an expression render error; a module argument as a template error.
+    # Carries the failing `{{ }}` span for the chain's innermost Origin.
     class OrderingTypeError < Exception
       include TemplatedOriginSpan
     end
@@ -413,44 +332,11 @@ module Krikri
       VarSubstitutor.unsafe_root?(vars, name) && !!vars[name]?.try(&.as_h?).try(&.has_key?("changed"))
     end
 
-    # Ansible does not pre-render the `{{ }}` out of a conditional whose
-    # delimiters sit anywhere but at both ENDS: such a `when:`/assert
-    # `that:` item is compiled as a raw Jinja EXPRESSION
-    # (Templar.evaluate_expression -> Parser(state="variable")),
-    # so a balanced `{{ ... }}` anywhere outside a string literal is a
-    # TemplateSyntaxError and create_template_error(is_expression=True)
-    # composes "Syntax error in expression." + " Template delimiters are
-    # not supported in expressions." + ": " + Jinja's own parse message
-    # (the message property drops the trailing period when joining the
-    # cause - live-verified byte for byte vs ansible-playbook 2.19.11:
-    # `when: 1 >= {{ 1 }}` and `assert: that: [a.b >= {{ x }}]` both fatal
-    # "Syntax error in expression. Template delimiters are not supported
-    # in expressions: expected token ':', got '}'", found via
-    # chriswayg.mailcow's and rockandska.rabbitmq's own assert preflight
-    # tasks, rounds 1500413/1500208, where this engine rendered the
-    # delimiters away and PASSED the task).
-    #
-    # Returns the composed message, or nil when the conditional is fine:
-    #
-    #   * whole-template conditionals (`{{ x }}` and nothing else) take
-    #     Ansible's legacy all-template path instead - render, then a
-    #     deprecation warning when the result is not a string
-    #     (live-verified: `when: "{{ 1 == 1 }}"` warns and passes), so
-    #     they are excluded here exactly the way the caller's
-    #     conditional_delimiters_deprecation_text detects them;
-    #   * the start-and-END-delimiter shapes that are not one whole
-    #     template are that same all-template path (and fail its trust
-    #     check) - see #multi_span_template_conditional?, which callers
-    #     must consult before this method;
-    #   * a `{{ }}` inside a string literal (`that: name == '{{ x }}'`)
-    #     is a CONST template Jinja parses fine - quoted spans are
-    #     skipped;
-    #   * the parse message is Jinja's for this shape: a balanced `{{ }}`
-    #     misparses as a nested dict literal, so the parse dies at the
-    #     inner `}` expecting the dict's `:`; an unclosed `{{` runs off
-    #     the end of the template. `{% %}`/`{# #}` in a conditional is
-    #     likewise a Jinja parse error in real, but its message is
-    #     position/content-dependent and not emulated here yet.
+    # Delimiters anywhere but at both ENDS compile as a raw Jinja EXPRESSION,
+    # so a balanced `{{ ... }}` outside a string literal is a TemplateSyntaxError.
+    # Returns nil for whole-template conditionals, multi-span shapes (see
+    # #multi_span_template_conditional?, consulted first), and `{{ }}` inside
+    # string literals. A balanced `{{` dies expecting `:`; unclosed runs off the end.
     def self.template_delimiter_error(condition : String) : String?
       stripped = condition.strip
       return nil if all_template_conditional?(stripped)
@@ -461,16 +347,11 @@ module Krikri
       "Syntax error in expression. Template delimiters are not supported in expressions: #{suffix}"
     end
 
-    # The composed message for an expression compiled as a bare Jinja
-    # EXPRESSION rather than as a conditional: the inventory `constructed`
-    # plugin's compose values and keyed_groups `key` go through
-    # Templar.evaluate_expression (_compose), which never takes the
-    # conditional all-template path - so even a value that is ONE whole
-    # `{{ }}` template is the same delimiter syntax error there (issue
-    # #2807). Same Jinja parse tail as #template_delimiter_error, whose
-    # all-template exclusion must not apply here. `{% %}`/`{# #}` are
-    # rejected with the sentence alone: their parse message is
-    # position/content-dependent and not emulated.
+    # Bare-expression compilation (constructed compose/keyed_groups via
+    # Templar.evaluate_expression) never takes the conditional all-template
+    # path, so even one whole `{{ }}` is the same delimiter error (issue #2807).
+    # Same parse tail as #template_delimiter_error, without its all-template
+    # exclusion. `{% %}`/`{# #}` get the sentence alone (message not emulated).
     def self.expression_template_delimiter_error(expression : String) : String?
       stripped = expression.strip
       if start = outside_quotes_open_braces_index(stripped)
@@ -483,22 +364,11 @@ module Krikri
       nil
     end
 
-    # Ansible's create_template_error appends the delimiter sentence to
-    # EVERY expression syntax error whose raw expression merely CONTAINS a
-    # template start string: its gate is is_possibly_template, a
-    # `{{`/`{%`/`{#` (or leading `#jinja2:` override) scan that - unlike
-    # #template_delimiter_error's quote-aware pre-reject above - does not
-    # skip string literals. So a conditional that fails to compile for an
-    # unrelated reason still carries it: the idealista prometheus_mysqld_
-    # exporter role's `... or mysqld_exporter_check|failed or "version
-    # {{ v }}" not in ...` (`failed` is a test, not a filter) is real's
-    # "Syntax error in expression. Template delimiters are not supported
-    # in expressions: No filter named 'failed'." (issue #1907, live-verified
-    # vs 2.21.6).
-    #
-    # The cause joins through AnsibleError.concat_message, which drops the
-    # trailing "." (and spaces) before appending ": <cause>" - so the clause
-    # ends "in expressions: No filter named ..." in real, not "expressions.:".
+    # create_template_error appends the delimiter sentence to EVERY syntax
+    # error whose raw expression merely contains a template start string
+    # (is_possibly_template: `{{`/`{%`/`{#` or a leading `#jinja2:`), without
+    # skipping string literals (issue #1907). concat_message drops the trailing
+    # period, so it ends "in expressions: <cause>", not "expressions.:".
     def self.expression_syntax_error(message : String, expression : String) : String
       clause = if expression.starts_with?("#jinja2:") || expression.includes?("{{") ||
                   expression.includes?("{%") || expression.includes?("{#")
@@ -509,48 +379,34 @@ module Krikri
       "Syntax error in expression.#{clause}".rstrip(". ") + ": #{message}"
     end
 
-    # Ansible rejects an empty (or whitespace-only) conditional outright,
-    # before compiling it: _strip_conditional_handle_empty runs on the raw
-    # clause AND on the all-template render's result, so `when: ''`,
-    # `when: '   '` and `when: "{{ empty_var }}"` all fail the task with
-    # this message (issue #2171: RedHatOfficial.rhel7_stig ends a when:
-    # LIST with a bare `- ''`, which real fails the task on while this
-    # evaluator ran it).
+    # Ansible rejects an empty conditional outright, on the raw clause and on
+    # the all-template render's result (issue #2171).
     EMPTY_CONDITIONAL_MESSAGE = "Empty conditional expressions are not allowed."
 
     # Real's wording for a conditional that is neither a string nor a bare
     # boolean: _normalize_and_evaluate_conditional refuses a list, dict,
-    # number or datetime before compiling anything (live-verified vs
-    # 2.21.6 in `assert.that` and in a constructed `groups:` entry, where
-    # 2.21.6 no longer expands a list of conditions either).
+    # number or datetime before compiling anything (incl. a constructed
+    # `groups:` entry, where a list of conditions is not expanded either).
     NON_STRING_CONDITIONAL_MESSAGE = "Conditional expressions must be strings."
 
     def self.empty_conditional?(conditional : String) : Bool
       conditional.strip.empty?
     end
 
-    # Ansible's own all-template detection shape (the same condition the
-    # conditional-as-template deprecation in executor_vars_context.cr
-    # uses): delimiters wrap the WHOLE conditional and no inner `{{`
-    # breaks the span. Also consulted by the changed_when:/failed_when:
-    # render phase, where this shape's runtime failures take real's
-    # "Error rendering template:" wording rather than the embedded span's
-    # "Error rendering expression:".
+    # Ansible's all-template detection: delimiters wrap the WHOLE conditional
+    # with no inner `{{` breaking the span. The changed_when:/failed_when:
+    # render phase also uses this shape to pick "Error rendering template:"
+    # over the embedded span's "Error rendering expression:".
     def self.all_template_conditional?(conditional : String) : Bool
       conditional.size > 4 &&
         conditional.starts_with?("{{") && conditional.ends_with?("}}") &&
         !conditional[2...-2].includes?("{{")
     end
 
-    # Whether *conditional*'s embedded `{{ }}` spans may be rendered before
-    # the expression is evaluated. Delimiters anywhere but around the WHOLE
-    # clause already raise real's "Template delimiters are not supported in
-    # expressions" error, so every remaining span is a string CONSTANT
-    # (`when: '"{{ other }}" == "aa"'`) - and real stops rendering those
-    # once ALLOW_EMBEDDED_TEMPLATES is off, leaving the constant verbatim so
-    # the comparison reads the braces (live-verified vs 2.21.6, issue
-    # #2948). The whole-template shape is unaffected: real still templates
-    # it and still deprecates its delimiters with the feature off.
+    # Embedded `{{ }}` spans render only around the WHOLE clause's constants:
+    # delimiters elsewhere already raise the delimiter error, so remaining spans
+    # are string constants, left verbatim once ALLOW_EMBEDDED_TEMPLATES is off
+    # (issue #2948). The whole-template shape is unaffected.
     def self.render_embedded_constants?(conditional : String) : Bool
       all_template_conditional?(conditional.strip) || AnsibleConfig.embedded_templates_enabled?
     end
@@ -654,21 +510,10 @@ module Krikri
     # drift.
     DELIMITERS_DEPRECATION_HEADER = "[DEPRECATION WARNING]: Conditionals should not be surrounded by templating delimiters such as {{ }} or {% %}. This feature will be removed from ansible-core version 2.23.\n"
 
-    # The all-template arm of real's Templar.evaluate_conditional
-    # (_normalize_and_evaluate_conditional): a conditional that is one whole
-    # `{{ }}` span is TEMPLATED first. A non-string result IS the
-    # conditional's value - real deprecates the delimiters and then insists
-    # on a bool - while a string result is re-evaluated as an expression
-    # (the `{{ cexpr }}` indirection real documents as always allowed).
-    # Callers holding the raw delimited shape must come through here:
-    # reading `{{ ... }}` as an expression instead makes every such
-    # conditional a truthy non-empty string, so a falsy render ("False",
-    # "0", an expression that itself evaluates false) silently passed
-    # (issue #2812).
-    #
-    # *on_non_string* runs when the render produced a native value, BEFORE
-    # the bool check, because real's delimiters deprecation precedes its
-    # broken-conditional error.
+    # The all-template arm of Templar.evaluate_conditional: one whole `{{ }}`
+    # span is templated first. A non-string result IS the value (deprecation,
+    # then the bool check - #on_non_string runs before it); a string result is
+    # re-evaluated as an expression (issue #2812).
     def self.evaluate_all_template(condition : String, vars : Hash(String, JSON::Any),
                                    raise_undefined : Bool = false, & : -> Nil) : Bool
       inner = VarSubstitutor.whole_span_expression(condition)
@@ -707,21 +552,10 @@ module Krikri
       end
     end
 
-    # Ansible's `is_possibly_all_template` is nothing more than
-    # `_starts_and_ends_with_jinja_delimiters`, so this covers every
-    # conditional there that is NOT one whole template: several `{{ }}`
-    # spans (`"{{ item }} is defined and {{ item }}"`), adjacent spans
-    # (`"{{ 'a' }}{{ 'b' }}"`), or a `{% %}` block (`"{% if x %}y{% endif %}"`).
-    # Real renders all of them and only then trust-checks the result, so
-    # they fail as UntrustedExpressionError with the undefined-reference
-    # error winning when the render itself fails (live-verified vs
-    # 2.21.6, issue #1826's lazyrichard.linux_join_ad_domain assert).
-    # Callers must test this BEFORE #template_delimiter_error, which
-    # reports these spans as the Jinja parse failure.
-    #
-    # Comment delimiters are left out: a `{# #}`-only conditional renders
-    # to the empty string, which real fails as an empty conditional, not
-    # a trust failure.
+    # Every starts-and-ends-with-delimiters conditional that is NOT one whole
+    # template: real renders then trust-checks (UntrustedExpressionError,
+    # undefined-reference winning; issue #1826). Test BEFORE
+    # #template_delimiter_error. `{# #}`-only renders empty - excluded.
     def self.multi_span_template_conditional?(conditional : String) : Bool
       stripped = conditional.strip
       return false if all_template_conditional?(stripped)
@@ -758,16 +592,10 @@ module Krikri
       nil
     end
 
-    # Whether the WHOLE condition is a single `is defined`-family test
-    # (optionally over a filter chain feeding the test). The strict-
-    # undefined probe declines this shape: real Ansible never fails a
-    # conditional on it - the test's tolerance covers the entire chain
-    # feeding it (live-verified vs 2.19.4: `when: d['missing'] is
-    # defined` skips, never errors; and hwwilliams.duplicati's
-    # `when: duplicati_release_url_list | list | first is defined`,
-    # issue #730, likewise skips with an undefined head where the
-    # probe's strict evaluation raised) - and the is-defined handlers
-    # below answer the test leniently instead.
+    # Whether the WHOLE condition is one `is defined`-family test (optionally
+    # over a filter chain). The strict-undefined probe declines this shape:
+    # real never fails a conditional on it (issue #730); the is-defined
+    # handlers below answer leniently instead.
     def self.whole_condition_is_defined_test?(condition : String) : Bool
       stripped = condition.strip
       return false unless stripped.ends_with?(" is defined") ||
@@ -780,19 +608,11 @@ module Krikri
       !no_strings.includes?(" and ") && !no_strings.includes?(" or ")
     end
 
-    # The variable names a conditional expression MENTIONS, in appearance
-    # order. ansible compiles a conditional as a Jinja expression, and
-    # jinja2 opens that expression's frame by resolving every name it loads
-    # BEFORE any operator runs - so a name in an arm `and`/`or`
-    # short-circuits is still read (live-verified against 2.21.6:
-    # `when: false and ansible_hostname` prints the INJECT_FACTS_AS_VARS
-    # block even though the first operand is false). This evaluator's
-    # hand-rolled operator split never resolves such an arm, so this list
-    # is what lets the executor trip the reads jinja2 would.
-    #
-    # Empty when the engine's parser rejects the text: this evaluator's
-    # lenient grammar accepts shapes jinja2 does not, and the reads that
-    # really happen still warn through their own resolution.
+    # Names a conditional MENTIONS, in appearance order. Jinja resolves every
+    # loaded name before any operator runs - even one in a short-circuited
+    # arm - so this list lets the executor trip the fact reads Jinja2 would.
+    # Empty when the engine's parser rejects the text (lenient grammar accepts
+    # shapes Jinja does not; those reads still warn on resolution).
     def self.referenced_names(condition : String) : Array(String)
       expr = KrikriJinja.default_engine.parsed_expression(condition)
       names = [] of String
@@ -811,13 +631,10 @@ module Krikri
       names
     end
 
-    # Whether an expression uses any variable as a WHOLE VALUE - a bare
-    # name (a truthiness/comparison operand, a filter or test target)
-    # rather than the receiver of a `.attr`/`[key]` subscript. ansible-core
-    # finalizes every leaf of the container such a name resolves to inside
-    # ONE templating operation, whose audit context keeps only the first
-    # fact access, while a subscript resolves just that one leaf (see
-    # VarSubstitutor.@@expression_op_scopes, issue #1827).
+    # Whether an expression uses a variable as a WHOLE VALUE (bare name,
+    # filter/test target) rather than a `.attr`/`[key]` receiver. Ansible
+    # finalizes every leaf of a whole-value container in one operation whose
+    # audit context keeps only the first fact access (issue #1827).
     def self.whole_value_use?(expr : KrikriJinja::Nodes::ExprNode) : Bool
       whole_value_use?(expr, false)
     end
@@ -866,18 +683,12 @@ module Krikri
       end
     end
 
-    # The top-level fact reads an expression makes by fetching one back
-    # out of a `hostvars[...]` entry. ansible-core tags every injected
-    # fact VALUE, and a hostvars entry hands that tagged value back, so
-    # the access itself trips the deprecation even where the value is
-    # only tested (`is defined`) or sized (live-verified vs 2.21.6:
-    # `{{ hostvars[inventory_hostname]['ansible_default_ipv4'] }}`
-    # prints the block). A render that never evaluates the access - a
-    # dead `{% if %}`/ternary arm, an unentered loop body - stays silent
-    # in real, which these callers cannot always tell: they
-    # over-approximate rather than miss a warning. Only the FIRST key
-    # after the host (a literal subscript or an attribute) can be named
-    # statically; a chain built from a dynamic key stays silent.
+    # Top-level fact reads made by fetching a value out of a `hostvars[...]`
+    # entry: the tagged fact value comes back with the entry, so the access
+    # trips the deprecation even when only tested or sized. Callers cannot
+    # always tell a dead arm/loop body, so they over-approximate. Only the
+    # FIRST key after the host can be named statically; a dynamic-key chain
+    # stays silent.
     def self.hostvars_fact_reads_in(expr : KrikriJinja::Nodes::ExprNode, vars : Hash(String, JSON::Any)) : Array(String)
       return [] of String unless vars.has_key?("hostvars")
       reads = [] of String
@@ -901,7 +712,7 @@ module Krikri
     # for the first key read out of it. Only depth 2's key can be a
     # tagged fact - a deeper subscript reads a plain container the tag
     # never touched (`hostvars[h]['ansible_facts']['distribution']` stays
-    # silent, live-verified vs 2.21.6).
+    # silent).
     private def self.collect_hostvars_fact_reads(expr : KrikriJinja::Nodes::ExprNode,
                                                  vars : Hash(String, JSON::Any),
                                                  reads : Array(String)) : Int32
@@ -923,29 +734,17 @@ module Krikri
         end
         depth.zero? || depth >= 3 ? 0 : depth + 1
       when KrikriJinja::Nodes::FilterNode
-        # `map('extract', hostvars, <key>)` reads the fact through the
-        # FILTER, so the name is a plain argument rather than a subscript
-        # and the depth walk never sees it - real warns all the same, and
-        # at the operation that renders the value (issue #2273:
-        # nl2go.zookeeper's `groups['all'] | map('extract', hostvars,
-        # 'ansible_default_ipv4')` default, whose block real prints when
-        # the loop source that reads the default renders).
+        # `map('extract', hostvars, <key>)` reads through the FILTER (plain argument,
+        # not a subscript) - real warns all the same (issue #2273).
         if name = hostvars_extract_fact_name(expr, vars)
           reads << name
         end
         collect_hostvars_fact_reads_nested(expr, vars, reads)
         0
       when KrikriJinja::Nodes::CallExprNode
-        # `hostvars.get(<host>)`: ansible's HostVars is a Mapping, so a
-        # `.get()` funnels through `__getitem__` and hands back the very
-        # same tagged per-host entry `hostvars[<host>]` does, and a first
-        # key read out of the call's RESULT deprecates exactly like the
-        # subscript spelling (live-verified vs 2.21.6:
-        # macunha1.confluent_kafka's
-        # `hostvars.get(zookeeper_host).ansible_all_ipv4_addresses`
-        # prints the block Origin'd at the task's `host:` value, issue
-        # #2337). Depth 2 is the fetched host entry, so the enclosing
-        # key node names the fact.
+        # `hostvars.get(<host>)` funnels through `__getitem__` (issue #2337), so a
+        # first key read out of its result deprecates like the subscript spelling.
+        # Depth 2 is the fetched host entry.
         collect_hostvars_fact_reads_nested(expr, vars, reads)
         hostvars_get_call?(expr) ? 2 : 0
       when KrikriJinja::Nodes::ConstNode
@@ -965,13 +764,10 @@ module Krikri
       !receiver.nil? && receiver.name == "hostvars"
     end
 
-    # The top-level fact a `map('extract', hostvars, <key>)` or
-    # `x | extract(hostvars, <key>)` invocation reads out of each host's
-    # entry, nil for any other filter invocation. `<key>` is the filter's
-    # first morekeys entry, or the first element of a list spelling, so a
-    # deeper path (`['ansible_default_ipv4', 'address']`) still names only
-    # the tagged fact at the top. Reading the host entry itself
-    # (`map('extract', hostvars)`) touches no key and warns about nothing.
+    # The top-level fact a `map('extract', hostvars, <key>)` / `x | extract(...)`
+    # reads, nil otherwise. `<key>` is the first morekeys entry (or first list
+    # element), so a deeper path still names only the tagged top-level fact.
+    # Reading the host entry itself touches no key and warns about nothing.
     private def self.hostvars_extract_fact_name(expr : KrikriJinja::Nodes::FilterNode,
                                                 vars : Hash(String, JSON::Any)) : String?
       container, key = case expr.name
@@ -992,14 +788,9 @@ module Krikri
       name.is_a?(String) && hostvars_fact_name?(name, vars) ? name : nil
     end
 
-    # Whether the hostvars entry the first-key node *entry_expr* walks
-    # through can be known to exist. ansible hands back an undefined Marker
-    # for a host the inventory does not carry, so no variable dict is ever
-    # fetched and no tagged fact is read - `hostvars['nope']['ansible_os_family']`
-    # prints nothing where the same read on a real host warns
-    # (live-verified vs 2.21.6, round 29936766's scicore.slurm). A key only
-    # known at render time (`hostvars[item]`) keeps the over-approximation
-    # these callers are built on.
+    # Whether the hostvars entry can be known to exist. An unknown host hands
+    # back an undefined Marker, so no tagged fact is read and nothing warns
+    # (issue #1826-class shape). A dynamic key keeps the over-approximation.
     private def self.hostvars_entry_reached?(entry_expr : KrikriJinja::Nodes::ExprNode, vars : Hash(String, JSON::Any)) : Bool
       hosts = vars["hostvars"]?.try(&.as_h?)
       return true unless hosts
@@ -1130,18 +921,10 @@ module Krikri
     end
 
     def self.evaluate(condition : String, vars : Hash(String, JSON::Any), strict : Bool = false, raise_undefined : Bool = false, python_truthiness : Bool = false) : Bool
-      # Ansible's per-access laziness applies to `when:` exactly as it
-      # does to module-arg finalization (issue #422:
-      # `when: BOOTSTRAP.install_tools` on a defaults dict carrying an
-      # untouched `ssh.port: "{{ ansible_port }}"` sibling renders fine
-      # on ansible-core 2.19.11 - live-verified): bracketing the
-      # condition lets JinjaRenderer#prepare_rerender_walk DEFER such
-      # nested leaves instead of failing the whole condition on them.
-      # Access points keep failing a leaf that IS read: the strict probe
-      # below re-renders bare references, the hand-rolled chain-head
-      # fallback renders its deferred leaves strictly on attribute
-      # extraction, and #force_whole_structure_leaves! still fires for
-      # whole-container serializers.
+      # Bracket the condition so per-access laziness applies as in module-arg
+      # finalization (issue #422): untouched nested leaves defer instead of
+      # failing the whole condition. Access points still fail a leaf that IS
+      # read (strict probe, chain-head fallback, #force_whole_structure_leaves!).
       VarSubstitutor.enter_conditional_eval
       begin
         # Only the condition's own result may report a deprecated
@@ -1165,19 +948,11 @@ module Krikri
     end
 
     private def self.evaluate_bracketed(condition : String, vars : Hash(String, JSON::Any), strict : Bool, raise_undefined : Bool, python_truthiness : Bool = false) : Bool
-      # The strict-undefined PROBE (see Krikri.strict_undefined_probe_
-      # message): when undefined references must raise, give the whole
-      # condition one strict-engine evaluation first. This closes the
-      # shapes this hand-rolled evaluator's own grammar leaves lenient -
-      # a missing dict/list attribute consumed by a filter (`x.missing |
-      # length`), an `is none`/`is match(...)` test on a missing
-      # attribute, a ternary whose condition reads one, an `in`/`not in`
-      # against one - each of which ansible-core 2.19 fails the task on
-      # (live-verified matrix vs 2.19.11). The probe is strictly
-      # additive: it only ever RAISES with ansible's own message; when it
-      # declines (tolerated shape, short-circuited arm, engine syntax
-      # gap, side-effecting lookup) the hand-rolled evaluation below
-      # proceeds exactly as before.
+      # Strict-undefined probe: give the whole condition one strict-engine
+      # evaluation first, closing shapes this evaluator leaves lenient (missing
+      # attribute in a filter/test/ternary/`in`). Strictly additive - it only
+      # raises with ansible's message; on decline (tolerated shape, engine gap,
+      # side-effecting lookup) the evaluation below proceeds unchanged.
       if raise_undefined && !Krikri.probe_has_side_effecting_call?(condition) &&
          !whole_condition_is_defined_test?(condition) &&
          (msg = Krikri.strict_undefined_probe_message(condition, vars))
@@ -1186,8 +961,8 @@ module Krikri
       # A Python list-method call's runtime failure (".index('z') is not
       # in list") - the hand-rolled evaluator swallows it into the
       # undefined sentinel and the condition silently turns False; real
-      # 2.19.11 fails "Task failed: Error rendering expression: 'z' is
-      # not in list" (probed 2026-10-10). One strict raising evaluation
+      # fails "Task failed: Error rendering expression: 'z' is not in list".
+      # One strict raising evaluation
       # surfaces it; a clean pass falls through to the normal evaluation.
       if raise_undefined && condition.gsub(/'[^']*'|"[^"]*"/, " ").matches?(/\.(index|count|extend|insert|pop|remove|reverse|sort)\s*\(/)
         begin
@@ -1195,7 +970,7 @@ module Krikri
         rescue e : KrikriJinja::TemplateError
           # indent's runtime TypeError on a non-string ("unsupported operand
           # type(s) for +=: 'NoneType' and 'str'") is Ansible's filter-plugin
-          # failure, not an expression-rendering one: real 2.19 fails the
+          # failure, not an expression-rendering one: real fails the
           # task with "The filter plugin 'ansible.builtin.indent' failed:
           # ..." (issue #115), so it must not be reshaped into the plain
           # RenderExpressionError wording a list-method failure gets.
@@ -1217,16 +992,10 @@ module Krikri
       end
     end
 
-    # Supplies a condition's vars scope to krikri-jinja one name at a time.
-    # Each name is converted with KrikriJinja.from_json_any on its first
-    # read in this render and memoized for the rest of it, so a condition
-    # pays for the variables it reads rather than for a converted copy of
-    # every variable in scope (see the three render_engine_template call
-    # sites). The conversion itself is the same one the old eager copy
-    # made: no re-templating of a value's own `{{ }}` text and no fact
-    # deprecations (JinjaVarResolver does both, which would change
-    # results here). The memo keeps object identity stable within one
-    # render, as the single eager copy did.
+    # Supplies vars to krikri-jinja one name at a time, memoized per render so
+    # a condition pays only for names it reads. No re-templating of a value's
+    # own `{{ }}` text and no fact deprecations (JinjaVarResolver does both,
+    # which would change results here). Memoization keeps identity stable.
     private class RawVarsResolver < KrikriJinja::VariableResolver
       def initialize(@vars : Hash(String, JSON::Any))
         @memo = {} of String => KrikriJinja::AnyValue
@@ -1242,13 +1011,10 @@ module Krikri
       end
     end
 
-    # Renders *template* through the krikri-jinja default engine with the
-    # vars scope supplied lazily (RawVarsResolver), mirroring what
-    # KrikriJinja.render did with an eagerly converted hash. The
-    # filter/test argument-validation TypeError is mapped to ansible's
-    # plugin-failure exception (see EnginePluginArgumentError); *source* is
-    # the expression text the template wraps, so alias names (default vs d)
-    # resolve correctly.
+    # Renders through the krikri-jinja default engine with lazy vars
+    # (RawVarsResolver). *source* is the wrapped expression text so alias names
+    # (default vs d) resolve. Argument-validation TypeErrors map to the
+    # plugin-failure exception (see EnginePluginArgumentError).
     private def self.render_engine_template(template : String, vars : Hash(String, JSON::Any), source : String) : String
       engine = KrikriJinja.default_engine.with_host_context(JinjaHostContext.new(vars))
       engine.render_parsed(engine.parsed_template(template), resolver: RawVarsResolver.new(vars))
@@ -1261,116 +1027,40 @@ module Krikri
 
     private def self.evaluate_measured(condition : String, vars : Hash(String, JSON::Any), strict : Bool = false, raise_undefined : Bool = false, python_truthiness : Bool = false) : Bool
       # Strip whitespace, then unwrap a fully-parenthesized expression.
-      # condition_to_string wraps each list-`when:` clause in parens
-      # (`(a != 'x') and (b != 'y')`), and the recursion here hands each
-      # `(...)` clause back to evaluate - so a bare `where os_family !=
-      # 'Suse'` must be evaluated with its outer parens removed, or the
-      # `(` breaks lookup/split (left operand becomes "(os_family "). Only
-      # strip when the parens enclose the *entire* remaining expression.
+      # condition_to_string wraps each list-`when:` clause in parens and the
+      # recursion hands each `(...)` clause back here, so strip only when the
+      # parens enclose the entire remaining expression.
       condition = condition.strip
-      # YAML folded (`>`) / literal (`|`) block scalars put REAL newlines
-      # (plus runs of indentation spaces) into when:/changed_when:/
-      # failed_when:/until: strings whenever a continuation line is more
-      # indented than the block's own base indentation (equal-indent lines
-      # fold to single spaces, more-indented ones keep their line breaks).
-      # Ansible evaluates conditions through a real Python/Jinja
-      # parser where inter-token whitespace is irrelevant; this
-      # hand-rolled evaluator splits on literal " and "/" or "/etc. and
-      # so a newline INSIDE an operand silently mis-splits the condition
-      # - `mrlesmithjr.network-tweaks`' own `(x is defined and\n  x) and
-      # (item.set is defined and\n    item.set)` evaluated FALSE for every
-      # loop item while Ansible ran them (round 189). Collapse every
-      # whitespace run OUTSIDE string literals to a single space, before
-      # any operator splitting happens.
+      # YAML folded/literal block scalars put real newlines and indent runs
+      # into conditions; this evaluator splits on literal " and "/" or ", so a
+      # newline inside an operand mis-splits. Collapse whitespace runs OUTSIDE
+      # string literals to single spaces before operator splitting.
       condition = normalize_condition_whitespace(condition)
-      # A real Python/Jinja lexer tokenizes `or`/`and` as KEYWORD tokens
-      # wherever they stand, so whitespace-free spellings next to
-      # punctuation (`x != "Y" )or (y != "YES")`, `x)and(`, `x or(y)`)
-      # are all valid - whitespace is grammar-irrelevant around them.
-      # The hand-rolled evaluator splits on literal " or "/" and " only,
-      # so the operands of such a condition survive into later handlers
-      # unsplit, and the mssql EULA roles (dpredhat.ansible_role_mssql and
-      # kyleabenson.mssql, round 5300000) had their `... != "Y" )or
-      # (... != "YES")` failed_when come back True while real returns
-      # False. Normalize each
-      # well-formed keyword token so both sides carry a space; quoted
-      # literals are left alone (a quoted 'or' is a string operand, not
-      # a keyword) and a preceding WORD character always means the
-      # sequence is part of an identifier (`morph`, `approved`), not a
-      # keyword - Python/W3C tokenization agrees, and spaces must never
-      # appear there.
+      # Python/Jinja tokenize `or`/`and` as keywords wherever they stand, so
+      # whitespace-free `)or(`, `x)and(`, `x or(y)` are valid. Normalize each
+      # well-formed keyword token to carry a space on both sides so the literal
+      # splits below fire; quoted literals stay untouched and a preceding WORD
+      # character means part of an identifier (`morph`, `approved`).
       condition = normalize_boolean_operator_spacing(condition)
       condition = normalize_in_operator_spacing(condition)
-      # A single call only strips ONE layer of enclosing parens. An
-      # already-parenthesized when:-list item (`- (a or b)`) gets wrapped
-      # in another layer by condition_to_string's per-clause `(#{clause})`
-      # join, so the joined AND-operand can arrive double-wrapped
-      # (`((a) or (b))`). One strip leaves a residual single layer whose
-      # `or`/`and` now sit at depth 1, not 0 - both the `or` and `and`
-      # top-level splits below then find nothing to split on and the
-      # whole thing falls through to the truthy-string fallback (any
-      # non-empty string reads as true), so `(a) or (b)` with a and b both
-      # false was read as true instead of false. Found via
-      # bodsch.dnsmasq's own `ensure dnsmasq.service.d is present` block,
-      # whose 4-item `when:` list's last item is exactly this shape.
+      # Strip ALL paren layers here: condition_to_string double-wraps an
+      # already-parenthesized clause (`((a) or (b))`), and one strip leaves the
+      # operators at depth 1 where neither top-level split finds them.
       condition = unwrap_all_outer_parens(condition)
 
-      # A condition that is ENTIRELY one quoted string literal is a Jinja
-      # CONSTANT (truthy iff its interior is non-empty), not an expression
-      # to parse - check this BEFORE any and/or/comparison splitting, which
-      # would otherwise slice on operators INSIDE the quotes and produce
-      # unbalanced-quote operands ("'mariadb_version_check.rc" from
-      # splitting `'mariadb_version_check.rc == 0'` on "==") that then fail
-      # variable resolution under raise_undefined. Ansible reads
-      # mrlesmithjr.mariadb_galera_cluster's own `changed_when: not
-      # 'mariadb_version_check.rc == 0'` as exactly this constant
-      # (non-empty string -> truthy -> `not` -> False -> changed=false,
-      # task ok) - verified live against ansible-core 2.19.4 (ok=1
-      # changed=0); this engine failed the whole task with
-      # "'mariadb_version_check.rc' is undefined" (round 310053).
-      #
-      # "Entirely one string literal" means the first unescaped occurrence
-      # of the opening quote character is the condition's LAST character -
-      # NOT merely "no quote of any kind in the interior". The older,
-      # narrower interior check rejected any interior quote, so a
-      # double-quoted literal whose content itself uses single quotes fell
-      # through and got parsed as an expression: konstruktoid.hardening's
-      # resolvedconf.yml gates its apt task via `failed_when: [apt_resolved
-      # is failed, not "'No package matching' in apt_resolved.msg"]`, and
-      # the clause `"'No package matching' in apt_resolved.msg"` - a REAL
-      # Jinja2 string literal (verified live against ansible-core 2.19.11:
-      # `not "<string>"` is `not <truthy>` -> False, so this failed_when
-      # never fires and the play continues; the UNQUOTED spelling `not
-      # ('No package matching' in apt_resolved.msg)` DOES fail the task on
-      # other messages, proving the quotes are semantic, not decoration) -
-      # was instead fed to the quote-aware ` in ` splitter, which
-      # (correctly) refuses to split inside quotes, found no top-level
-      # " in ", and made #evaluate_in return false; the enclosing `not`
-      # then flipped that to True and hard-failed a task Ansible
-      # treats as ok (round 902000: krikri ok=14 failed=1 vs real
-      # ok=283 failed=0).
-      # The first-close-is-last-char rule still rejects genuine compound
-      # conditions that merely start and end with the same quote char
-      # (`'a' == 'a'`, `'x' in list`) - their first closing quote is
-      # mid-string - so those keep parsing normally below.
+      # A condition that is ENTIRELY one quoted literal is a Jinja CONSTANT -
+      # check BEFORE splitting. "Entirely" = first unescaped closing quote is
+      # the LAST character. Under `strict` its value is type-checked; nested
+      # spellings evaluate leniently, as Python's `not`/`and`/`or` do.
       if condition.size >= 2 &&
          ((condition[0] == '\'' && condition[-1] == '\'') ||
          (condition[0] == '"' && condition[-1] == '"'))
         first_quote = condition[0]
         close_idx = (1...condition.size - 1).find { |i| condition[i] == first_quote && !escaped_quote_at?(condition, i) }
         if close_idx.nil?
-          # The whole clause is one string literal, so the expression's own
-          # VALUE is that str - and ansible-core type-checks the final value
-          # of every conditional, literal or not: `when: "'a'"` fails the
-          # task with "Conditional result (True) was derived from value of
-          # type 'str'" (live-verified vs 2.21.6, issue #2899), the same
-          # error the strict gate in #evaluate_truthiness emits for every
-          # other non-bool shape. Returning the literal's truthiness here
-          # without that check ran (or skipped) the task instead.
-          # Deliberately only under `strict`: the nested-operand spellings
-          # (`not 'rc == 0'`, an or/and operand) evaluate the literal with
-          # strict: false, exactly as real Python hands those
-          # sub-expressions their own non-bool value to `not`/`and`/`or`.
+          # The literal's VALUE is a str and ansible type-checks every conditional's
+          # final value (issue #2899) - only under `strict`; nested operands
+          # (`not '<lit>'`) stay lenient, as Python hands them sub-expressions.
           if strict && !allow_broken_conditionals?
             raise ConditionalBooleanError.for_result(!condition[1..-2].empty?, "str")
           end
@@ -1378,98 +1068,36 @@ module Krikri
         end
       end
 
-      # Compile-time filter-name validation - Jinja resolves every
-      # filter name referenced ANYWHERE in the expression when it
-      # COMPILES the template, before any and/or short-circuiting
-      # happens (`jinja2`'s compiler raises "no filter named 'x'" as a
-      # TemplateAssertionError for the whole source up front). This
-      # evaluator instead discovers filters lazily while evaluating
-      # operands, so an invalid name inside a clause that short-circuit
-      # evaluation never reaches was silently skipped where
-      # ansible-playbook hard-fails the task. jriguera.configdrive
-      # (round 20014): `when: X is defined and not X is none and
-      # Y|success and ...` with X undefined - the `|success` filter is
-      # Ansible 1.x-only (removed from modern ansible-core),
-      # Ansible fails with "Syntax error in expression: No filter named
-      # 'success'.", here the first clause was already False so the
-      # invalid filter was never touched and the task silently skipped.
-      # The scan is quote-aware (a `|` inside a string literal - a
-      # match() regex, a replace() argument - is not a filter) and
-      # checks each extracted name against BOTH engines that can
-      # actually resolve one (FilterEngine's dispatch and the krikri-jinja engine's
-      # filter library), raising the same UnknownFilterError a reached
-      # clause already raises - so the only behavior change is for
-      # names that would fail the task anyway the moment they were
-      # evaluated. Deliberately does NOT validate `map('name')` /
-      # select('name') inner arguments: Jinja resolves those at
-      # RUNTIME, not compile time, so an unreachable one is genuinely
-      # never an error there.
+      # Jinja resolves every filter name at COMPILE time, before
+      # short-circuiting; this evaluator discovers filters lazily, so validate
+      # names up front (quote-aware; map/select inner names are runtime-only
+      # and deliberately skipped). Checked against both engines that can
+      # resolve one, raising the same UnknownFilterError a reached clause
+      # raises - only names that would fail anyway change.
       if chained_is_test?(condition)
         raise VariableSubstitutor::UnknownTestError.new("You cannot chain multiple tests with is")
       end
       validate_filter_names(condition, vars)
 
-      # Compile-time TEST-name validation - the `is <test>`-side twin of
-      # validate_filter_names just above, with the same justification:
-      # Jinja resolves every test name in the whole expression when
-      # it COMPILES the template, before any and/or short-circuiting.
-      # Found via sunfoxcz.dkim (round 74502): its very first `fail:`
-      # task's `when:` list is [dkim_domains is not defined,
-      # dkim_domains is not list] - and Jinja2/ansible-core has NO
-      # `is list` TEST (there is a `list` FILTER and an `is iterable`
-      # test), so Ansible fails the task immediately with "Syntax
-      # error in expression: No test named 'list'.". Here the first
-      # clause was already False, short-circuit evaluation never reached
-      # the invalid clause, and the role ran 6 tasks deep before failing
-      # elsewhere - a completely different failure shape and point. The
-      # scan reuses the quote-aware byte walk (a ` is ` inside a string
-      # literal is not a test) and checks each name against the ONE set
-      # of tests the evaluators can actually resolve - the krikri-jinja engine's test
-      # library, which every special-cased `is` test here either registers
-      # into or mirrors, plus a role-local (or playbook-adjacent)
-      # `test_plugins/*.py` test, which Ansible loads on the controller
-      # at template-compile time (Aisbergg.networkmanager's `value is
-      # list`, round 2300110) - raising the same UnknownTestError a
-      # reached clause already raises, so the only behavior change is for
-      # names that would fail the task anyway the moment they were
-      # evaluated.
+      # Test-name twin of the filter validation above: Jinja resolves every
+      # `is` test at compile time. Quote-aware scan against the engine's test
+      # library plus controller-loaded `test_plugins/*.py` tests, raising the
+      # same UnknownTestError a reached clause raises.
       validate_test_names(condition, vars)
 
-      # Handle the Python/Jinja2 conditional (ternary) expression `X if
-      # COND else Y` - grammatically the LOWEST-precedence construct
-      # (lower even than `or`/`and`: `conditional_expression ::= or_test
-      # ["if" or_test "else" expression]`), so it must be detected before
-      # the `or`/`and` splitting below or a bare `<`/`==`/etc. inside the
-      # `X` branch gets misparsed as a top-level comparison spanning the
-      # whole ternary (`1 < 2 if true else true` previously hit the `<`
-      # comparison check first, splitting into "1 " and " 2 if true else
-      # true" - nonsensical). Delegated whole to krikri-jinja (matching the
-      # REGEX_BARE_CALL/REGEX_GENERIC_IS_TEST fallbacks just below, both
-      # of which exist for the identical reason: don't reimplement a
-      # sub-grammar this hand-rolled evaluator was never built to parse)
-      # rather than attempting to hand-evaluate the branches - a ternary
-      # branch is an arbitrary expression, not necessarily a bare
-      # condition. `split_by_operator` is paren/quote-depth aware, so a
-      # ternary nested inside parens (`a and (b if c else d)`) is left
-      # alone here and only found after the outer parens are unwrapped by
-      # recursion. Found via buluma.auditd's own assert.yml: `(auditd_
-      # admin_space_left | int < auditd_space_left | int) if (auditd_
-      # space_left | string is not match(".*%")) else true` failed
-      # outright (misread as a bare truthiness check on the whole
-      # unparsed string) while Ansible passed - even the trivial
-      # `true if true else false` was broken, this had no working case.
+      # `X if COND else Y` is lowest-precedence (below `or`/`and`), so detect
+      # it before those splits or a bare comparison in X misparses across the
+      # whole ternary. Delegated whole to krikri-jinja: a branch is an arbitrary
+      # expression. Ternaries inside parens are found only after recursion
+      # unwraps them.
       if condition.includes?(" if ") && condition.includes?(" else ")
         if_parts = split_by_operator(condition, " if ")
         if if_parts.size == 2
           else_parts = split_by_operator(if_parts[1], " else ")
           if else_parts.size == 2
-            # The branch VALUE of a Jinja ternary - not a boolean
-            # truthiness of it - is the whole condition's result, so it
-            # goes through the same strict boolean type check every other
-            # final verdict gets (verified live against 2.19.11:
-            # `when: lookup('env', 'JAVA_VERSION') if true else false`
-            # with an empty env value fails the task with the exact str
-            # wording; see strict_conditional_value_type).
+            # A ternary's branch VALUE (not truthiness) is the condition's result,
+            # so it goes through the same strict boolean type check (see
+            # strict_conditional_value_type).
             if strict && !allow_broken_conditionals?
               strict_conditional_value_type(VariableSubstitutor::JinjaRenderer.new(vars, true), condition, vars, raise_undefined)
             end
@@ -1484,59 +1112,11 @@ module Krikri
         end
       end
 
-      # Operator precedence (matching real Python/Jinja2): `or` binds
-      # loosest, then `and`, then `not` binds tightest. Splitting on the
-      # LOWEST-precedence operator first and recursing into each side is
-      # what makes that nest correctly - `a and b or c` splits on `or`
-      # into ["a and b", "c"], and the recursive call on "a and b" then
-      # finds *its own* top-level `and` and splits that in turn, giving
-      # the correct `(a and b) or c` grouping.
-      #
-      # `not` used to be checked FIRST, before either split - a `not X
-      # or Y` condition therefore never reached the `or` split at all;
-      # `evaluate` matched the leading "not " and negated the ENTIRE
-      # remaining string "X or Y" as one unit (`not (X or Y)` instead of
-      # the correct `(not X) or Y`). Found benchmarking geerlingguy.helm:
-      # "Download helm." gates on `when: not helm_check.stat.exists or
-      # "{{ helm_version }}" not in helm_existing_version.stdout` - with
-      # the binary not yet installed, `not helm_check.stat.exists` alone
-      # is already true and Ansible's `or` short-circuits there
-      # without ever evaluating the second (undefined-stdout) clause;
-      # here the whole `X or Y` got negated as one blob first, discarding
-      # short-circuiting entirely and evaluating false, so Download/Copy
-      # were skipped outright and helm was never installed.
-      #
-      # Handle 'or' operator (split and evaluate any part)
-      #
-      # Each operand is evaluated non-strict first (`strict: false`) to
-      # find out which one Python's real short-circuit `or`/`and`
-      # semantics would actually RETURN - real Python doesn't coerce
-      # `or`/`and` to a bool at all; it returns one specific operand's
-      # own raw value unchanged (the first truthy one for `or`/first
-      # falsy one for `and`, or the LAST operand if none qualify).
-      # `evaluate_short_circuit_operator` re-checks ONLY that one
-      # deciding operand under the ORIGINAL `strict` - matching
-      # ansible-core 2.19's strict conditional-boolean requirement,
-      # which applies to whatever value the whole expression actually
-      # reduces to, not to each intermediate operand. Found via
-      # ANXS.postgresql's own `when: postgresql_apt_key_url and
-      # postgresql_apt_key_id and postgresql_install_repository` - the
-      # first two operands are plain non-boolean strings (a URL and a
-      # key ID), perfectly valid `and` operands in Ansible since
-      # `and` never even looks at them once it reaches the FINAL truthy
-      # bool (postgresql_install_repository) - passing strict: true to
-      # every operand independently (the older, incorrect approach)
-      # raised "Conditional result (True) was derived from value of
-      # type 'str'" on the first one alone. The converse gap this same
-      # naive "always false" approach had - stackhpc.systemd_networkd's
-      # own `when: systemd_networkd_network or systemd_networkd_link or
-      # systemd_networkd_netdev` (three EMPTY DICT defaults, all falsy)
-      # - is exactly the case Ansible DOES reject: Python's `or`
-      # falls through every falsy operand and returns the LAST one
-      # unchanged (a dict, not a bool), which ansible-core correctly
-      # fails on ("Conditionals must have a boolean result") while this
-      # engine used to just coerce the whole expression to `false` and
-      # keep running the gated task.
+      # Precedence: `or` loosest, then `and`, `not` tightest - split on the
+      # LOWEST first and recurse, so `a and b or c` groups `(a and b) or c`.
+      # Operands evaluate non-strict first to find the one Python's
+      # short-circuit would RETURN (an operand value, unchanged); only that
+      # deciding operand is re-checked under the caller's `strict`.
       if condition.includes?(" or ")
         parts = split_by_operator(condition, " or ")
         if split_progressed?(parts, condition)
@@ -1544,17 +1124,9 @@ module Krikri
         end
       end
 
-      # Handle 'and' operator (split and evaluate all parts).
-      #
-      # The `split_progressed?` guard is load-bearing, not defensive
-      # tidiness: `includes?` sees an operator anywhere in the string,
-      # but split_by_operator only splits on one at paren depth 0 outside
-      # quotes. A condition whose only " and " sits inside quotes -
-      # `["a", "b and c"]` - therefore came back as a single part
-      # identical to the input, and this line recursed on that same
-      # string until the stack blew (observed at ~104k frames deep, on a
-      # real playbook). Falling through instead lets the rest of
-      # evaluate/evaluate_truthiness deal with it, which terminates.
+      # The `split_progressed?` guard is load-bearing: `includes?` sees an
+      # operator anywhere, but split_by_operator only splits at depth 0 outside
+      # quotes. Recursing on an unsplit single part would not terminate.
       if condition.includes?(" and ")
         parts = split_by_operator(condition, " and ")
         # Non-strict per operand - see the identical rationale on the
@@ -1564,49 +1136,12 @@ module Krikri
         end
       end
 
-      # Handle 'not' at the beginning - checked last (highest
-      # precedence), after both boolean-operator splits above have had
-      # a chance to peel off any top-level `and`/`or` first.
-      # Deliberately NOT strict here: Python/Jinja's `not x` always
-      # produces a real bool regardless of x's own type, so a None-typed
-      # operand under `not` is exactly as safe in Ansible as under
-      # crystal's existing truthy conversion - no divergence to guard.
-      # The same leading-`not` check must also match the zero-space
-      # spelling `not(...)` - Python/Jinja's `not` is a keyword, not a
-      # callable, so `not(X)` is exactly `not (X)` and Ansible
-      # evaluates it identically. Leaving it unmatched here is far worse
-      # than merely mis-grouping: the `(...)` wrapper then survives
-      # uneaten into every later handler, each of which slices the
-      # string on operators INSIDE that wrapper. Found benchmarking
-      # redhat_sap.sap_hana_deployment's own
-      # `when: >- not(( sap_hana_deployment_zip_file_name is none ) or
-      # (sap_hana_deployment_zip_file_name | trim == ''))` (vars: null):
-      # Ansible skips the task (`is none` is True, `or` short-
-      # circuits, `not True` is False), here the ` or ` inside the
-      # wrapper sits at paren depth 1 so the or-split found nothing, the
-      # `not ` match failed for lack of a space, and the `==` comparison
-      # handler split the whole raw string into left operand
-      # "not(( ... is none ) or (... | trim" and right operand "''))" -
-      # failing the whole task with "''))' is undefined". The spaced
-      # variant `not ((...) or (...))` already worked (the `not ` match
-      # recursed into the parens, which unwrap_outer_parens then
-      # unwrapped), as did every paren/quote combination WITHOUT a
-      # leading no-space `not(` - `not(x is none)`, `(x | trim == '')`,
-      # `((x | trim == ''))` all verified identical to
-      # ansible-playbook before the fix. Deliberately NOT strict here,
-      # same rationale as the `not ` branch below: Python/Jinja's `not`
-      # always produces a real bool regardless of the operand's type.
-      # Strip only the `not` itself, NOT the `(` with it: recursing on
-      # `(rest)` hands the balanced parens to the unwrap_outer_parens
-      # loop, exactly as the spaced `not (rest)` spelling already does.
-      # (Consuming the paren too leaves `rest)` - a closing paren with
-      # no opener - which then poisons every later split, e.g.
-      # `not(x | trim == '')` recursed on "x | trim == '')" and failed
-      # with "''')' is undefined" before this was caught in testing.)
-      # The negated operand's own truthiness must be Python's under a
-      # strict evaluation: a stored plain "False" STRING is truthy
-      # there, so `not php_is_installed` with php_is_installed = "False"
-      # is False, exactly as real ansible-core answers it (issue #1349).
+      # Leading `not` is checked last (highest precedence). Not strict:
+      # Python's `not x` always yields a real bool. Also match the zero-space
+      # `not(` spelling (a keyword, not a call); strip only `not`, leaving `(...)`
+      # for the unwrap loop - consuming the paren leaves an unbalanced `)`.
+      # The operand uses Python truthiness under strict (a stored "False"
+      # string is truthy; issue #1349).
       if condition.starts_with?("not(")
         return !evaluate(condition[3..-1].strip, vars, false, raise_undefined, python_truthiness: strict || python_truthiness)
       end
@@ -1614,38 +1149,14 @@ module Krikri
         return !evaluate(condition[4..-1].strip, vars, false, raise_undefined, python_truthiness: strict || python_truthiness)
       end
 
-      # Handle 'is version(comparison_version, operator)' - Ansible's own
-      # test (ansible.builtin.version), not standard Jinja2. Must be
-      # checked before the comparison-operator checks just below: the
-      # operator argument itself is very often a quoted `'>='`/`'<='`
-      # literal (ssh_hardening's own crypto_hostkeys.yml gates 3
-      # different set_fact: tasks on `when: sshd_version is version(
-      # '5.3', '>=')`-shaped conditions), and `condition.includes?(">=")`
-      # would otherwise fire first, splitting the *entire* "X is
-      # version('5.3', '>=')" string on that substring as if it were a
-      # top-level comparison - a nonsensical parse. Previously entirely
-      # unimplemented here (only the krikri-jinja engine, the separate evaluator backing
-      # real template files, had a `version` test) - every one of those
-      # three when: conditions evaluated false via the generic fallback,
-      # so the version-appropriate host key list was never set, leaving
-      # a `loop:` over a genuinely undefined variable three tasks later
-      # (surfacing as `item` = the literal string "undefined").
+      # `is version(...)` must be checked before the comparison operators:
+      # its quoted operator argument (`'>='`) would otherwise be split on as a
+      # top-level comparison.
       if version_test = condition.match(REGEX_VERSION_TEST)
-        # The two call arguments cannot be captured by a naive `(.+?),(.*?)`
-        # regex: the compare-to expression very often carries commas INSIDE
-        # quoted strings or nested call parens (`is version(supported_
-        # distros | selectattr("name", "equalto", ansible_facts['distribution'])
-        # | map(attribute="min_version") | first, "<")`, dgibbs64.netdata,
-        # round 812053) - the non-greedy capture cut at the FIRST comma
-        # anywhere, handing the evaluator a truncated
-        # compare-to (`... | selectattr("name"`) that hard-failed as "No
-        # filter named 'selectattr("name"'." (Ansible evaluates the
-        # same condition fine). Re-split the full argument text quote- and
-        # paren-aware instead, mirroring how Jinja2 parses the test's
-        # call arguments. A non-two-argument shape (single-arg, or 3+ args
-        # Jinja accepts via operator defaults/kwargs) falls through to
-        # the generic is-test delegation below, exactly as the old regex's
-        # non-match did.
+        # The two arguments cannot be split by a naive comma regex: the
+        # compare-to expression often carries commas inside quotes/nested calls.
+        # Re-split quote- and paren-aware. Non-two-argument shapes fall through
+        # to the generic is-test delegation.
         rest = condition[version_test[0].size..].strip
         # The closing paren must be the condition's last character for this
         # handler to own the whole condition (`X is version(...) and Y`
@@ -1653,19 +1164,10 @@ module Krikri
         # end-anchored regex's non-match did).
         if rest.ends_with?(')')
           args = split_by_operator(rest[0...-1], ",")
-          # Trailing kwargs (`is version('2.11', '<=', strict=True)`,
-          # bodsch.icingaweb2 - round 5210000): previously any
-          # non-two-argument shape fell through to the generic
-          # comparison splitter, which split the WHOLE condition on the
-          # `<=` INSIDE the quoted operator literal and hard-failed with
-          # a nonsensical "'', strict=True)' is undefined". Python's
-          # call binding fills positionals into the signature
-          # (version, operator, strict, version_type) in order, so a
-          # 3rd/4th positional is NOT an error - `version('2.11', '<=',
-          # 'extra')` binds 'extra' as strict. A kwarg appearing BEFORE
-          # a positional is a Jinja SyntaxError in real (different error
-          # path, no test-plugin framing) - left falling through to the
-          # legacy behavior, which still fails the task.
+          # Trailing kwargs bind into (version, operator, strict, version_type)
+          # by signature order, so a 3rd/4th positional is strict/version_type, not
+          # an error. A kwarg BEFORE a positional is a Jinja SyntaxError in real;
+          # left falling through to the legacy path, which still fails the task.
           positional = [] of String
           kwargs = {} of String => String
           saw_kwarg = false
@@ -1697,58 +1199,27 @@ module Krikri
         return evaluate_nested_test(condition, vars, strict)
       end
 
-      # Handle comparison operators.
-      #
-      # Each candidate is routed on a TOKEN-level occurrence only
-      # (#top_level_operator_index), never on `includes?`: a comparison
-      # operator spelled INSIDE a filter argument's quoted string - the
-      # `==` in ansible-lockdown.ubuntu24_stig's own gate
-      # `ansible_facts['mounts'] | selectattr('mount', '==', m) | list |
-      # length > 0` (issue #983) - matches `includes?` too, and splitting
-      # there handed the evaluator the truncated chain `selectattr('mount', '`,
-      # which hard-failed the task with "Syntax error in expression: No
-      # filter named 'selectattr('mount', ''." (exit code 2 with 41 tasks
-      # of the role never reached, against ansible's exit 0) where
-      # ansible-core 2.19 evaluates the trailing `> 0` against the
-      # filtered list, sees 0 elements, and simply skips. Falling through
-      # to the NEXT candidate when only a quoted/nested occurrence exists
-      # is what makes the trailing real comparison win.
+      # Route each candidate on a TOKEN-level occurrence only
+      # (#top_level_operator_index), never `includes?`: a quoted `==` inside a
+      # filter argument (issue #983) would truncate the chain mid-string. When
+      # only a quoted/nested occurrence exists, fall through to the next
+      # candidate so the trailing real comparison wins.
       {"==", "!=", "<=", ">=", "<", ">"}.each do |operator|
         next unless condition.includes?(operator)
         next unless top_level_operator_index(condition, operator)
         return evaluate_comparison(condition, operator, vars, raise_undefined)
       end
 
-      # Handle 'in' / 'not in' operator. `'x' not in list` must be checked
-      # as its own token (a leading `not ` followed by ` in `), since the
-      # generic `in` splitter would otherwise leave the `not` glued to the
-      # left operand (`'x' not` / ` in list`) and never match. dev-sec
-      # os_hardening gates tasks on `'"change_user" not in
-      # os_security_users_allow'`.
-      # Jinja2's `in` TEST (`x is in y` / `x is not in y`, added in
-      # Jinja 2.10) is the same containment check as the `in` OPERATOR
-      # spelled as a test, so it is normalized to the operator form
-      # here - before the two handlers below, which would otherwise
-      # split `item is not in ignore` on " not in " and hand
-      # evaluate_in a left operand of "item is" ("'item is' is
-      # undefined", failing the task outright). Found live benchmarking
-      # devsec.hardening.os_hardening, whose user_accounts.yml gates
-      # every interactive-user task on `item is not in
-      # os_always_ignore_users`; verified against ansible-core
-      # 2.19.4, which skips/runs exactly as the operator form does.
+      # `not in` is its own token (leading `not ` + ` in `), checked before
+      # the generic `in` split. Jinja's `is in`/`is not in` TEST is the same
+      # containment check spelled as a test, normalized to the operator form
+      # here before the handlers below split it wrongly.
       condition = condition.gsub(" is not in ", " not in ").gsub(" is in ", " in ")
 
-      # Both `in` routers below must confirm the operator actually EXISTS
-      # at paren depth 0 outside quotes before routing: `includes?` sees
-      # an " in " anywhere - including one inside a quoted string
-      # literal, e.g. `("'x' in mylist" or false) is string` - and
-      # evaluate_in's own quote-aware split then finds no depth-0
-      # operator at all, returns false for "too few parts", and the
-      # condition silently evaluated false (the task skipped) where
-      # ansible-core evaluates the `is string` test on the
-      # parenthesized or-result and RUNS the task. When
-      # no real operator exists, fall through to the is-test/defined
-      # handlers below instead.
+      # Both `in` routers must confirm a real depth-0, outside-quotes `in`
+      # exists before routing: a quoted " in " makes evaluate_in return false
+      # for "too few parts" and silently skip. With no real operator, fall
+      # through to the is-test handlers below.
       if condition.includes?(" not in ") &&
          split_progressed?(split_by_operator(condition, " not in "), condition)
         return !evaluate_in(condition.gsub(" not in ", " in "), vars, raise_undefined)
@@ -1760,37 +1231,11 @@ module Krikri
         return evaluate_in(condition, vars, raise_undefined)
       end
 
-      # Handle 'is defined' / 'is not defined' / 'is undefined' / 'is not
-      # undefined' - Jinja2 provides both spellings (`undefined` is
-      # simply `defined`'s own negation, not a distinct concept), and
-      # real playbooks use both (ssh_hardening's own crypto_ciphers.yml/
-      # crypto_macs.yml/crypto_kex.yml default-setting tasks are all
-      # gated on `when: ssh_ciphers is undefined`, never `is not
-      # defined`). Previously only "is defined"/"is not defined" were
-      # recognized - an unrecognized "is undefined" fell through to the
-      # generic #evaluate_truthiness path below, which doesn't
-      # understand `is` tests at all and evaluated it as always falsy -
-      # the task setting the real default value was silently skipped on
-      # every run, leaving the variable genuinely undefined by the time
-      # a template referenced it (a crash three tasks later, nowhere
-      # near this one).
-      #
-      # A CALL on the test's left side (`lookup('vars', name) is
-      # defined`, round 5250000 sscheib.openwrt_extroot's assert loop)
-      # is not a variable-name existence check - gsub-ing the suffix off
-      # and treating the call text as a name answered False for every
-      # existing variable. A call-shaped operand falls through to the
-      # bare-call delegation further down instead, whose engine render
-      # answers the test on the call's real result (verified against
-      # ansible-playbook 2.19.11: an existing name -> True/task runs, a
-      # missing one -> False/task skips). A literal holds its own value
-      # the same way: ansible hands `'a'`, `1`, `none` to the `defined`
-      # test as values, so looking their text up as a variable name made
-      # `'a' is defined` False where real runs the task (#2928).
-      # `is not undefined` is ansible's `not (x is undefined)`, so it
-      # asserts DEFINEDNESS (positive): an undefined operand must answer
-      # false so the surrounding and/or short-circuits before evaluating
-      # a later clause that reads the same undefined name.
+      # `is defined`/`is undefined` are negations of one test; both spellings
+      # occur. Call-shaped and literal operands carry VALUES, not names, so
+      # they fall through to the bare-call delegation / engine evaluation
+      # (`'a' is defined` is True; issue #2928). `is not undefined` asserts
+      # DEFINEDNESS so short-circuiting stops before a later undefined read.
       defined_test =
         if operand = defined_test_operand(condition, " is not undefined", true)
           operand
@@ -1808,32 +1253,10 @@ module Krikri
         return positive ? resolved : !resolved
       end
 
-      # Handle 'is mapping' / 'is sequence' (plus each "is not ..."
-      # negation) - Jinja2's own type tests (a dict/Hash vs. a
-      # list/Array), used e.g. as a defaults-sanity assert:
-      # `grafana_security is mapping`. Entirely unimplemented before -
-      # fell through to #evaluate_truthiness, which has no notion of
-      # `is` tests at all and treated the whole "X is mapping" text as
-      # an undefined variable lookup, always false - failing the assert
-      # regardless of the variable's real type. `sequence` deliberately
-      # does NOT match a bare String (Python/Jinja2's own `is sequence`
-      # test technically would, since strings are iterable - but every
-      # real playbook using this pattern means "is this a list", and
-      # matching String too would make `is not sequence` wrongly reject
-      # ordinary string variables).
-      # 'boolean'/'number'/'string'/'integer'/'float'/'iterable' - the rest
-      # of Jinja2's own type tests, alongside mapping/sequence above.
-      # Found via robertdebock.bootstrap's own `bootstrap_wait_for_host is
-      # boolean` assert (round 18) - entirely unimplemented before, same
-      # failure mode as mapping/sequence originally were: fell through to
-      # #evaluate_truthiness and always evaluated false, failing the
-      # assert on every role that uses this idiom regardless of the
-      # variable's real type.
-      # 'true'/'false' are BOOLEAN IDENTITY tests (only real True/False
-      # pass - not truthiness, P2.4); 'falsy' is !truthy (null, false,
-      # 0, "", empty list/dict). 'abs' is the absolute-path test;
-      # 'isnan'/'nan' the float-NaN test; 'uri'/
-      # 'url' the URL-shaped-string test (P2.5/P2.6).
+      # Jinja2 type tests: mapping/sequence, boolean/number/string/integer/
+      # float/iterable, true/false (bool identity), falsy, abs, isnan/nan,
+      # uri/url. `sequence` deliberately excludes String (playbooks mean "is
+      # this a list"). An empty `()` call (`x is sequence()`) is the same test.
       {"true", "false", "falsy", "abs", "isnan", "nan", "uri", "url", "mapping", "sequence", "boolean", "number", "string", "integer", "float", "iterable", "none"}.each do |test_name|
         # Jinja2 accepts an empty call on a test (`x is sequence()`,
         # eagleusb.consul_acl, issue #724) as the same test; the "()" must
@@ -1847,35 +1270,11 @@ module Krikri
         end
       end
 
-      # Handle 'is failed' / 'is succeeded' / 'is success' / 'is changed'
-      # / 'is skipped' (plus each "is not ..." negation) - Ansible's
-      # own tests on a registered task result, reading the corresponding
-      # boolean field out of its result dict. Entirely unimplemented
-      # before (fell through to #evaluate_truthiness, which has no
-      # notion of `is` tests at all and treated the whole "X is failed"
-      # text as an undefined variable lookup - always falsy). Found via
-      # ansible-community.ansible-vault's own `when: not vault_installation
-      # is failed` (gating "Get installed Vault version" on the previous
-      # task's own success) - always evaluated true (the `not` of a
-      # falsy fallback), running the version-check command even on a
-      # completely fresh host where "Check Vault installation" had
-      # genuinely failed and left `.stdout` empty, producing a bogus
-      # "-version" command with no vault binary in it at all.
-      # "succeeded"/"success"/"successful" are the same test -
-      # Ansible's own TestModule.tests maps all three (plus "failure",
-      # "change", "skip" short aliases) to the same underlying checks.
-      # "successful" specifically is the exact spelling `until:
-      # result is successful` uses; with no matching test_name the
-      # retry loop never saw a recognized test and exhausted its
-      # retries regardless of the first attempt's success.
-      # Ordered so a longer name is checked before any other name that's
-      # merely its own prefix ("successful"/"success", "changed"/"change",
-      # "skipped"/"skip") - same `includes?`+`gsub` substring-prefix trap
-      # as "link_exists" vs "link" above: checking "success" first would
-      # match inside "result is successful" too (`" is success"` is a
-      # literal substring of `" is successful"`), and the `gsub` then only
-      # strips that shorter substring, leaving a mangled var_name ("ful")
-      # that never resolves - silently evaluating to false forever.
+      # Ansible result tests (failed/succeeded/success/successful/changed/
+      # skipped, plus aliases) read the named field of a registered result;
+      # succeeded/success/successful are all `not failed`. Ordered longest-first
+      # so a shorter name never matches inside a longer one ("success" inside
+      # "successful"), which would mangle the variable name via gsub.
       {"failed", "failure", "succeeded", "successful", "success", "changed", "change", "skipped", "skip"}.each do |test_name|
         if condition.includes?(" is not #{test_name}")
           var_name = condition.gsub(" is not #{test_name}", "").strip
@@ -1886,16 +1285,9 @@ module Krikri
         end
       end
 
-      # Handle 'is exists' / 'is file' / 'is directory' / 'is link' /
-      # 'is link_exists' (plus each "is not ..." negation) -
-      # Ansible's own path-check tests. Like lookup('file', ...), these
-      # always check the CONTROLLER's filesystem, never the target's -
-      # matches Ansible's own behavior (these are plain os.path.*
-      # wrappers running in the controller's own Python process).
-      # "link_exists" MUST be checked before "link" - " is link_exists"
-      # contains " is link" as a substring, so testing "link" first
-      # would misfire on it (gsub(" is link", "") on "l is link_exists"
-      # leaves the mangled var_name "l_exists", always undefined/false).
+      # Ansible path tests check the CONTROLLER's filesystem (os.path.*).
+      # "link_exists" must precede "link": " is link" is a substring of
+      # " is link_exists", and gsub-ing the shorter one mangles the name.
       {"is_file", "is_dir", "is_link", "link_exists", "exists", "file", "directory", "link"}.each do |test_name|
         if condition.includes?(" is not #{test_name}")
           var_name = condition.gsub(" is not #{test_name}", "").strip
@@ -1921,13 +1313,8 @@ module Krikri
         return negate ? !result : result
       end
 
-      # Handle 'is mount' (plus "is not ..." negation) - Ansible's
-      # own test, real os.path.ismount(). Shells to the real
-      # `mountpoint(8)` utility (util-linux, near-universal on Linux)
-      # rather than hand-rolling a device/inode stat comparison, same
-      # "trust a real system tool" approach dpkg_selections/subversion/
-      # known_hosts already take. Runs on the CONTROLLER, same rule
-      # every other path-check test here follows.
+      # `is mount`: real os.path.ismount(), delegated to the system
+      # `mountpoint(8)` utility. Controller-side, like every path test here.
       if condition.includes?(" is not is_mount")
         var_name = condition.gsub(" is not is_mount", "").strip
         return !mount_point?(vars, var_name)
@@ -1954,10 +1341,8 @@ module Krikri
         return mount_point?(vars, var_name)
       end
 
-      # Handle 'is vault_encrypted' / 'is vaulted_file' (plus each "is
-      # not ..." negation) - Ansible's own tests: vault_encrypted
-      # checks a STRING value's own content; vaulted_file reads a path
-      # (on the CONTROLLER) and checks its content.
+      # vault_encrypted checks a string's content; vaulted_file reads a path
+      # (controller-side) and checks its content.
       {"vault_encrypted", "vaulted_file"}.each do |test_name|
         if condition.includes?(" is not #{test_name}")
           var_name = condition.gsub(" is not #{test_name}", "").strip
@@ -1979,18 +1364,9 @@ module Krikri
         return matches_urn?(vars, var_name)
       end
 
-      # Handle 'is started' / 'is finished' / 'is timedout' / 'is
-      # reachable' / 'is unreachable' (plus each "is not ..." negation)
-      # - Ansible's own tests on a registered result dict (the
-      # `async_status:`/`wait_for_connection:` shape). Deliberately NOT
-      # #result_field below - Ansible's own async_status result
-      # (and this codebase's own plugins/async_status.cr) represents
-      # `started:`/`finished:` as an INTEGER 0/1, not a JSON bool, and
-      # #result_field's `.as_bool?` check silently returns false for
-      # any non-bool field - always wrong for the actual real-world
-      # shape these two tests exist to check. "reachable" inverts the
-      # SAME `unreachable` field Ansible's own implementation
-      # checks, not a separately-tracked "reachable" field.
+      # Async-result tests read INTEGER 0/1 fields, not JSON bools - unlike
+      # #result_field's `.as_bool?`. "reachable" inverts the same `unreachable`
+      # field; there is no separate "reachable" field.
       {"started", "finished", "timedout", "unreachable"}.each do |test_name|
         if condition.includes?(" is not #{test_name}")
           var_name = condition.gsub(" is not #{test_name}", "").strip
@@ -2008,53 +1384,23 @@ module Krikri
         return !async_field_truthy?(vars, var_name, "unreachable")
       end
 
-      # Handle 'is match(...)' / 'is search(...)' (plus each "is not ..."
-      # negation) - Jinja2's own regex tests: match() anchors at
-      # the START of the string only (Python's re.match, NOT a full-
-      # string anchor - "latestXYZ" is match("latest") is still true),
-      # search() matches anywhere in the string (re.search). Entirely
-      # unimplemented before (fell through to #evaluate_truthiness,
-      # which has no notion of `is` tests at all and treated the whole
-      # "X is match(...)" text as an undefined variable lookup, always
-      # falsy). Found via geerlingguy.node_exporter's own `when:
-      # node_exporter_version is match("latest") or node_exporter_version
-      # is not defined` (deciding whether to resolve "latest" to a real
-      # release tag via the GitHub API) - always skipped, leaving
-      # node_exporter_version as the literal string "latest" and
-      # building a download URL for a release that doesn't exist
-      # ("vlatest"/"node_exporter-latest..."), failing the download
-      # outright.
+      # Jinja2 regex tests: match() anchors at the START only (re.match, not
+      # a full-string anchor); search() matches anywhere. Arguments bind by
+      # signature (pattern, ignorecase, multiline) positionally or by name, and
+      # the pattern/flags are expressions, resolved via evaluate_value. A pattern
+      # that fails to compile is a test-plugin failure, with PCRE2 errors
+      # translated to Python's re.error wording.
       if test_match = condition.match(REGEX_MATCH_SEARCH_TEST)
         var_expr = test_match[1].strip
         negate = !test_match[2]?.nil?
         anchored = test_match[3] == "match"
-        # Ansible's test signature is
-        # `search(value, pattern='', ignorecase=False, multiline=False)`:
-        # the pattern binds positionally OR as the named `pattern` kwarg,
-        # and each flag binds either positionally (`search(p, True)`) or by
-        # name. Reading the whole argument list as one expression - what
-        # this did through round 29938266 - turned
-        # `"nftables.socket", multiline=True` (RedHatOfficial.
-        # rhel9_cis_server_l1's own `socket_file_exists.stdout_lines is
-        # search("nftables.socket", multiline=True)`) into an EMPTY
-        # pattern, and an empty regex matches every string: that role's
-        # nftables.socket task ran where Ansible skips it, and failed with
-        # "Could not find the requested service nftables.socket" (exit 2).
+        # Arguments bind by signature (pattern, ignorecase, multiline) - pattern
+        # positionally or as `pattern=` kwarg, flags likewise. Never read the
+        # whole list as one expression (an empty pattern matches everything).
         positional, kwargs = split_test_call_args(test_match[4].strip)
-        # The pattern argument is itself a Jinja2 expression - most often
-        # a quoted literal, but just as validly a bare variable reference
-        # (`is not search(adguardhome_version)`, a real
-        # bcook254.adguardhome idempotency check comparing installed-
-        # binary `--version` output against a `adguardhome_version` var).
-        # `unquote_literal` alone only strips quotes and passes an
-        # unquoted bare word through UNCHANGED as literal text - so the
-        # regex became the four literal characters "adguardhome_version"
-        # instead of the variable's actual value, could never match real
-        # `--version` output, and `is not search(...)` was permanently
-        # true - reinstalling the binary on every single warm run.
-        # `evaluate_value` already resolves both cases correctly (quoted
-        # literal -> its text, bare word -> variable lookup), so route
-        # through it exactly like `var_expr` just below.
+        # The pattern argument is itself an expression (quoted literal or bare
+        # variable): resolve via evaluate_value like var_expr, never treat a bare
+        # word as literal regex text.
         pattern_expr = positional[0]? || kwargs["pattern"]? || ""
         pattern = case pv = evaluate_value(pattern_expr, vars)
                   when String then pv
@@ -2069,16 +1415,8 @@ module Krikri
         options |= Regex::Options::IGNORE_CASE if test_flag?(positional[1]? || kwargs["ignorecase"]?, vars)
         options |= Regex::Options::MULTILINE_ONLY if test_flag?(positional[2]? || kwargs["multiline"]?, vars)
 
-        # Ansible's regex test stringifies a non-string with Python str(),
-        # so a null role default (`service_name:` in defaults/main.yml) is
-        # the text "None" and matches `[A-Za-z0-9._-]+` - chameleon.docker_service's
-        # `service_name is not match(...)` validation is skipped there.
-        # A LIST left operand becomes Python's str(list) - repr items in
-        # SINGLE quotes (`['a', 'b']`), True/False bools - not Crystal's
-        # JSON-ish `["a", "b"]`/`true`/`false` to_s, so a real
-        # `when: reg.stdout_lines is not search(item)` with a single-char
-        # item matched in Ansible (the quote chars are in the stringified
-        # list) and silently missed here, skipping work Ansible ran.
+        # Ansible stringifies a non-string with Python str(): None -> "None",
+        # a list -> repr form with single-quoted items and True/False.
         str_value = case value = evaluate_value(var_expr, vars)
                     when String then value
                     when Nil    then "None"
@@ -2101,14 +1439,8 @@ module Krikri
         return negate ? !matched : matched
       end
 
-      # Handle 'is subset(...)' / 'is superset(...)' / 'is contains(...)'
-      # (plus each "is not ..." negation) - Ansible's own tests
-      # (ansible.builtin, not standard Jinja2), common in `assert:`-heavy
-      # hardening roles checking one list/dict against another. Entirely
-      # unimplemented before - fell through to the generic fallback
-      # below, which has no notion of these test names either and always
-      # evaluated the whole condition as an undefined (falsy) bare
-      # variable lookup.
+      # Ansible's is subset/superset/contains tests (ansible.builtin), plus
+      # the issubset/issuperset spellings normalized to the base names.
       if test_match = condition.match(REGEX_SUBSET_TEST)
         var_expr = test_match[1].strip
         negate = !test_match[2]?.nil?
@@ -2158,25 +1490,10 @@ module Krikri
         return negate ? !result : result
       end
 
-      # Generic fallback for any other Jinja2 `is [not] <test>`
-      # built-in this module hasn't special-cased above (`divisibleby`,
-      # `even`, `odd`, `equalto`, `sameas`, `escaped`, `callable`, etc) -
-      # every specific `is` pattern already handled above (version,
-      # defined/undefined, mapping/sequence/etc, match/search) returns
-      # early, so reaching here with an " is "/" is not " substring means
-      # a genuinely UNHANDLED test name, not a real bare-variable
-      # truthiness check. Previously this fell straight into
-      # #evaluate_truthiness below, which has no notion of `is` tests at
-      # all - the whole condition string ("n is not divisibleby 2") was
-      # looked up as if it were a literal (nonexistent) variable NAME,
-      # always undefined -> nil -> false, regardless of the real
-      # divisibility - not "usually wrong", ALWAYS wrong (both an even
-      # and an odd operand evaluated identically to false). Found via
-      # robertdebock.nomad's own `nomad_server_bootstrap_expect is not
-      # divisibleby 2` assert (verifying an odd bootstrap_expect count).
-      # Delegates the whole condition to krikri-jinja for its built-in
-      # tests, while retaining the krikri-jinja engine fallback for Ansible-specific
-      # tests that are not part of the new engine's built-in test library.
+      # Generic fallback for an unhandled Jinja2 `is [not] <test>`: delegate
+      # the whole condition to krikri-jinja's test library. Falling through to
+      # truthiness would look the whole text up as a variable name and always
+      # answer false.
       if (match = condition.match(/\bis\s+(?:not\s+)?(\w+)/)) &&
          KrikriJinja::BUILTIN_TESTS.has_key?(match[1])
         rendered = render_engine_template("{{ (#{condition}) }}", vars, condition)
@@ -2187,31 +1504,10 @@ module Krikri
         return rendered.strip == "True"
       end
 
-      # Generic fallback for a bare Jinja FUNCTION CALL as the whole
-      # condition (`lookup(...)`, `query(...)`, etc.) - #evaluate_value
-      # has no notion of function-call syntax at all, so this fell
-      # through to #evaluate_truthiness, which resolves the condition
-      # text as a variable NAME/literal - the call itself was never
-      # actually invoked, so its real return value never factored into
-      # the truthiness at all (verified directly: `when: lookup(...)`
-      # and `when: not lookup(...)` evaluated to the SAME result
-      # regardless of what the lookup actually returned - proof the call
-      # wasn't running, not just returning the wrong answer). Found via
-      # devsec.hardening.os_hardening's own `when: not lookup('varnames',
-      # '^' + item.key + '$')` (deciding whether to skip a `set_fact:`
-      # for a name the user already defined, looping every OS-family
-      # variable the role loads) - always treated as a no-op, so
-      # `auditd_package` (and every other OS-family package/config name)
-      # never got promoted from the loaded `os_vars` dict into a real
-      # top-level variable, leaving `{{ auditd_package }}` to render this
-      # codebase's own "undefined" sentinel and fail the role's very
-      # first real task ("Unable to locate package undefined").
-      #
-      # Delegated to the krikri-jinja engine via an explicit boolean ternary - not just
-      # rendering the raw expression, since a Jinja list/dict/string/int
-      # result needs real Python truthiness applied to it, not just
-      # non-empty-string-ness - rather than reimplementing every lookup
-      # plugin's own return shape by hand.
+      # A bare function call as the whole condition (`lookup(...)`, `query(...)`)
+      # must run: evaluate_value has no call syntax, so resolve the condition
+      # text as a name and the call never executes. Delegate via a boolean
+      # ternary so list/dict/string/int results get real Python truthiness.
       if condition =~ REGEX_BARE_CALL
         renderer = VariableSubstitutor::JinjaRenderer.new(vars, true)
         if strict && !allow_broken_conditionals?
@@ -2226,7 +1522,7 @@ module Krikri
     end
 
     # The engine's value for an expression with a test nested inside another
-    # operator, failing the way ansible does when the operands do not fit.
+    # operator, failing the way ansible does when operands do not fit.
     def self.nested_test_value(expr : String, vars : Hash(String, JSON::Any)) : JSON::Any?
       VariableSubstitutor::JinjaRenderer.evaluate_structured(expr, vars, strict: true)
     rescue e : KrikriJinja::TemplateError
@@ -2261,12 +1557,8 @@ module Krikri
       expr
     end
 
-    # If *expr* is entirely wrapped in one matching pair of outer parens
-    # (`(a and b)` or `(x == 1)`), return the inner expression with the
-    # parens removed; otherwise return it unchanged. Quotes and inner
-    # parens (e.g. `is version('1.4.0', '<')`) are balanced correctly, so
-    # only a paren at the very start matched by one at the very end (with
-    # depth returning to 0 only at the end) is stripped.
+    # If one paren pair encloses the whole expr (start matched only at the
+    # final char, quotes/inner parens balanced), return the interior.
     private def self.unwrap_outer_parens(expr : String) : String
       return expr unless expr.starts_with?("(")
 
@@ -2300,47 +1592,16 @@ module Krikri
       expr[1..-2].strip
     end
 
-    # Evaluates an `or`/`and`-split condition the way real Python/Jinja2
-    # actually does: `or` returns the first TRUTHY operand's own value
-    # (or the LAST operand if every one is falsy); `and` returns the
-    # first FALSY operand's own value (or the LAST operand if every one
-    # is truthy) - neither ever coerces to a bool. Finds that deciding
-    # operand via a non-strict pass (matching real short-circuiting,
-    # never raising on an operand the real expression wouldn't even
-    # look at), then re-evaluates ONLY that one operand under the
-    # caller's real `strict` - so a non-bool deciding operand still
-    # raises ConditionalBooleanError exactly where Ansible would,
-    # while an operand the short-circuit never reaches is left alone
-    # regardless of its own type. See the 'or' branch's own comment in
-    # #evaluate_measured for the two real-host cases (ANXS.postgresql,
-    # stackhpc.systemd_networkd) this reconciles.
+    # Python `or`/`and` return one operand's own value unchanged (first
+    # truthy/falsy, else the last) - never a coerced bool. Find the deciding
+    # operand by a non-strict pass, re-evaluate ONLY it under the caller's
+    # strict, so an unreached operand's type never matters.
     private def self.evaluate_short_circuit_operator(parts : Array(String), vars : Hash(String, JSON::Any), strict : Bool, raise_undefined : Bool, is_or : Bool, python_truthiness : Bool = false) : Bool
       deciding = parts.last
       parts.each do |part|
-        # A quoted string LITERAL operand's own truthiness is Python's
-        # bool(<its content>) - a non-empty string is truthy regardless
-        # of what its text reads like - never the result of re-evaluating
-        # that text as a live expression (the recursive re-templating bug
-        # class this codebase's own AGENTS.md flags as recurring). Found
-        # via crazikPL.logging's legacy double-quoted operand (round
-        # 72000): `when: (("'rsyslog_elks' in group_names") or
-        # rsyslog_use_remote)` - the inner operand is a string LITERAL
-        # whose content merely happens to read like an `in` test, but the
-        # non-strict truthiness pass below re-parsed that text as live
-        # code, so with 'rsyslog_elks' absent from group_names the
-        # literal read as falsy and the short-circuit fell through to
-        # `rsyslog_use_remote` instead - a different, silently-wrong
-        # answer than Ansible, where Python's `or` short-circuits to
-        # the non-empty string itself and never evaluates the second
-        # operand at all.
-        # The probe answers Python's own question - which operand would
-        # the real expression return - so under a strict (when:/
-        # changed_when:/failed_when:) evaluation it has to use Python
-        # truthiness: a stored plain "False" STRING is truthy there, and
-        # reading it as falsy stopped the walk at the wrong operand
-        # (`php_reinstall or not php_is_installed or php_new_version`
-        # short-circuited on `not php_is_installed` and never reached the
-        # genuinely string-valued php_new_version real ansible fails on -
+        # A quoted literal operand's truthiness is bool(its content) - never
+        # re-evaluated as live code (recursive re-templating). Under strict the
+        # probe uses Python truthiness (a stored "False" string is truthy;
         # issue #1349).
         part_truthy = if content = quoted_string_literal(part)
                         !content.empty?
@@ -2352,17 +1613,9 @@ module Krikri
           break
         end
       end
-      # When the deciding operand is itself a quoted string literal, the
-      # whole expression's value IS that raw string (real Python's
-      # or/and return one operand's own value unchanged, never a bool) -
-      # returned as-is, not re-parsed. Under strict (when:/
-      # changed_when:/failed_when:) that non-bool str is exactly what
-      # ansible-core 2.19's conditional type check rejects, regardless of
-      # the string's own truthiness or whether the remaining operands
-      # would have been reached. A variable that merely RESOLVES to a
-      # string is untouched (see the deciding re-evaluation below) - the
-      # defect is specifically a string literal operand in the condition
-      # source itself.
+      # A deciding quoted literal IS the whole expression's value, returned
+      # as-is; under strict that non-bool str is what ansible's type check
+      # rejects. A variable merely resolving to a string is untouched.
       if content = quoted_string_literal(deciding)
         if strict && !allow_broken_conditionals?
           raise ConditionalBooleanError.for_result(!content.empty?, "str")
@@ -2372,12 +1625,9 @@ module Krikri
       evaluate(deciding.strip, vars, strict, raise_undefined, python_truthiness: python_truthiness)
     end
 
-    # If *expr* is entirely one quoted string literal (after stripping
-    # whitespace and any fully-enclosing parens - a `("'...")` operand
-    # from a parenthesized `when:` clause arrives pre-wrapped), return
-    # its raw content; otherwise nil. The content must not contain an
-    # unescaped copy of the opening quote - `"a" in x` starts and ends
-    # with a quote but is an expression, not one literal.
+    # If *expr* is entirely one quoted literal (after strip/paren unwrap),
+    # return its content; nil otherwise. An unescaped opening-quote char in
+    # the interior means an expression (`"a" in x`), not one literal.
     private def self.quoted_string_literal(expr : String) : String?
       s = expr.strip
       s = unwrap_all_outer_parens(s)
@@ -2400,36 +1650,10 @@ module Krikri
       inner
     end
 
-    # The strict boolean type check for the two `#evaluate` delegation
-    # arms - the bare function-call arm (`lookup(...)`) and the ternary
-    # arm (`X if c else Y`) - where real Jinja2/Python's final verdict is
-    # the expression's own VALUE (`and`/`or` return an operand unchanged,
-    # a ternary returns one branch), not the boolean truthiness those
-    # arms used to render. ansible-core 2.19 type-checks that raw value:
-    # real 2.19.11 fails the task with "Conditional result (False) was
-    # derived from value of type 'str' at \"<environment variable
-    # 'JAVA_VERSION'>\". Conditionals must have a boolean result." on
-    # `when: lookup('env', 'JAVA_VERSION') is defined and
-    # lookup('env', 'JAVA_VERSION')` with the env var unset (kaos2oak.java,
-    # round 5300002: real aborted the play, this engine silently
-    # skipped) - the boolean-truthiness render swallowed the str type
-    # before any check could see it.
-    #
-    # Only a resolved STRING result is type-checked here, the verified
-    # divergence shape. A genuine Bool passes untouched for every
-    # caller, and a value the engine cannot resolve (Undefined) is left
-    # to the arm's own existing lenient path, so the pinned bare-variable
-    # shapes #evaluate_truthiness handles (int/list/dict/NoneType) stay
-    # Real labels the value with its lineage origin when the engine tracks
-    # one: a `lookup('env', X)` result on 2.19.11 carries the tagged origin
-    # "<environment variable 'X'>" (round 5310002, kaos2oak.java re-check,
-    # JAVA_VERSION unset - live probes on this machine), so the message
-    # gains an ` at "<environment variable 'X'>"` clause. The other lookups
-    # probed (`vars`, `file`, `pipe`) all carry a positional origin (the
-    # playbook source's own `<file>:line:col`) that this engine never
-    # tracks, so like every other untracked origin their message just
-    # carries no `at ...` clause rather than guessing one. See
-    # #strict_boolean_lineage_origin for the shapes this tracks.
+    # Strict type check for delegation verdicts: ansible checks the VALUE
+    # (`and`/`or`/ternary return operands unchanged). Only a STRING result is
+    # checked; Bool passes, Undefined stays lenient. Lineage origin only for
+    # lookup('env', X) (see #strict_boolean_lineage_origin).
     private def self.strict_conditional_value_type(renderer : VariableSubstitutor::JinjaRenderer, expr : String, vars : Hash(String, JSON::Any), raise_undefined : Bool) : Nil
       surrendered = false
       resolved = begin
@@ -2448,8 +1672,8 @@ module Krikri
       value = resolved.try(&.raw)
       return unless value.is_a?(String)
       if value == Krikri::OMIT_SENTINEL
-        # Same Omit treatment #evaluate_truthiness gives a String result
-        # (live-verified vs 2.19.11 there): the Omit wording, not a
+        # Same Omit treatment #evaluate_truthiness gives a String result:
+        # the Omit wording, not a
         # generic type error, is what the task reports.
         raise ConditionalBooleanError.omit_scalar
       end
@@ -2463,17 +1687,11 @@ module Krikri
       end
     end
 
-    # The ` at "<origin>"` clause real 2.19.11 appends to the strict
-    # boolean error when the failing value's lineage is trackable, empty
-    # otherwise. Only the `lookup('env', X)` shape is emitted (verified
-    # live vs 2.19.11, round 5310002: bare call, `or`-chain deciding
-    # operand, and ternary branch all print "<environment variable 'X'>",
-    # with the arg name single-quoted even when the condition wrote it
-    # double-quoted); every other production path - including the non-env
-    # lookups' positional `<file>:line:col` origin real tracks but this
-    # engine has no source-position lineage for - stays clause-less, the
-    # same don't-guess-an-untracked-origin rule the other untracked
-    # origins have always followed.
+    # The ` at "<origin>"` clause for the strict boolean error. Only the
+    # `lookup('env', X)` shape is emitted (arg single-quoted even when
+    # double-quoted in the condition); every other lookup's positional
+    # `<file>:line:col` origin has no source-position lineage here and stays
+    # clause-less rather than guessed.
     private def self.strict_boolean_origin_clause(expr : String, vars : Hash(String, JSON::Any), raise_undefined : Bool) : String
       if origin = strict_boolean_lineage_origin(expr, vars, raise_undefined)
         return " at \"#{origin}\""
@@ -2481,17 +1699,11 @@ module Krikri
       ""
     end
 
-    # Walk *expr* down the semantics real Python/Jinja gives the failing
-    # condition (ternary picks a branch value, `and`/`or` return one
-    # operand's own value) looking for the bare `lookup('env', LITERAL)`
-    # the final str actually came from - nil when the walk cannot attribute
-    # it (non-literal arg, a structural shape this walk does not model, an
-    # operand evaluation raising where real short-circuiting would never
-    # have reached it). Every operand evaluation reuses the same non-strict
-    # #evaluate the deciding-operand search #evaluate_short_circuit_operator
-    # already performs, so the walk can only ever change the error MESSAGE
-    # of a conditional the strict check has already failed, never the
-    # boolean verdict itself.
+    # Walk *expr* the way Python short-circuiting would (ternary branch,
+    # deciding and/or operand) to the bare `lookup('env', LITERAL)` the final
+    # str came from; nil when unattributable. Operand evaluations reuse the
+    # non-strict #evaluate the deciding-operand search uses, so this walk
+    # only changes the error MESSAGE, never the verdict.
     private def self.strict_boolean_lineage_origin(expr : String, vars : Hash(String, JSON::Any), raise_undefined : Bool) : String?
       condition = expr
       condition = unwrap_all_outer_parens(condition)
@@ -2545,11 +1757,9 @@ module Krikri
       nil
     end
 
-    # The top-level `or`/`and` split of a condition as {is_or, operands}, or
-    # nil when it holds no top-level boolean operator or mixes both. The
-    # scan honors parens/brackets/quotes, so an operator nested inside a
-    # parenthesized sub-expression (`(a or b) and c`) stays with its
-    # operand instead of splitting (or vetoing) the outer chain.
+    # Top-level `or`/`and` split as {is_or, operands}, or nil when there is
+    # no top-level operator or both are mixed. The scan honors parens,
+    # brackets and quotes, so a nested operator stays with its operand.
     def self.split_boolean_chain(condition : String) : {Bool, Array(String)}?
       or_parts = split_by_operator(condition, " or ")
       and_parts = split_by_operator(condition, " and ")
@@ -2561,27 +1771,16 @@ module Krikri
       nil
     end
 
-    # Whether splitting actually broke *condition* down. A single part
-    # equal to the original means no real split happened, so recursing on
-    # it would not terminate.
+    # Whether splitting actually broke *condition* down: a single part
+    # equal to the input means no split happened and recursing would loop.
     private def self.split_progressed?(parts : Array(String), condition : String) : Bool
       parts.size > 1 || (parts.size == 1 && parts[0].strip != condition.strip)
     end
 
-    # True when the quote character at *index* is escaped by the
-    # backslash run immediately before it. A single `text[i-1] != '\\'`
-    # check is wrong for a DOUBLED backslash: in the Jinja string
-    # literal `'\\'` (a two-backslash literal, deekayen.meshchat's own
-    # assert round 5460365) the closing quote is preceded by one
-    # backslash - but that backslash is itself the ESCAPED character
-    # (`\\` decodes to one literal backslash), so the quote really does
-    # close the literal. The naive check left the scanner inside the
-    # string forever, so every later depth-0 operator (" not in ", " in
-    # ", " and ", ...) went unfound and the whole condition fell through
-    # to a bare variable lookup ("''\\' not in item.value' is
-    # undefined"). Python/Jinja2's rule, matched here: a backslash
-    # escapes the next character only when the run of backslashes
-    # directly before it has ODD length.
+    # True when the quote at *index* is escaped: the backslash run before
+    # it has ODD length. In `'\\'` the closing quote follows one backslash,
+    # but that backslash is itself escaped, so the quote really closes - a
+    # naive `text[i-1] != '\\'` check left the scanner inside the string.
     private def self.escaped_quote_at?(text : String, index : Int32) : Bool
       backslashes = 0
       while backslashes < index && text[index - backslashes - 1] == '\\'
@@ -2599,25 +1798,10 @@ module Krikri
       true
     end
 
-    # Index of the FIRST occurrence of *operator* that a Jinja lexer would
-    # read as an operator - one outside string literals and outside
-    # bracket nesting - or nil when it only ever appears inside one.
-    #
-    # Why this exists (ansible-lockdown.ubuntu24_stig, issue #983): the
-    # comparison routing and #evaluate_comparison both keyed on the raw
-    # text, so the quoted `==` in `ansible_facts['mounts'] |
-    # selectattr('mount', '==', m) | list | length > 0` was mistaken for a
-    # top-level comparison. Splitting there left an unbalanced quote on
-    # the left operand (`selectattr('mount', '`), which resolved as the
-    # nonexistent filter of that whole name and hard-failed the task -
-    # where ansible-core 2.19 splits nothing, compares the filtered
-    # list's length against 0 and skips the task. Reporting the first
-    # qualifying index (rather than a full split) keeps Python's own
-    # "split at the first operator" reading for chained spellings.
-    #
-    # The scan tracks quotes and bracket depth exactly like
-    # #split_by_operator, so the two can never disagree about which
-    # occurrence is at token level.
+    # Index of the first TOKEN-level *operator* (outside quotes/brackets),
+    # or nil. Reporting the first index (not a split) keeps Python's
+    # "split at the first operator" reading (issue #983). The scan tracks
+    # quotes/depth exactly like #split_by_operator, so they cannot disagree.
     private def self.top_level_operator_index(condition : String, operator : String) : Int32?
       paren_depth = 0
       in_quotes = false
@@ -2653,8 +1837,7 @@ module Krikri
     end
 
     # Jinja2 call-argument parsing for the regex tests: positionals in
-    # signature order, plus the trailing kwargs
-    # (`search(pattern, multiline=True)` binds one of each).
+    # signature order plus trailing kwargs.
     private def self.split_test_call_args(args : String) : {Array(String), Hash(String, String)}
       positional = [] of String
       kwargs = {} of String => String
@@ -2669,10 +1852,9 @@ module Krikri
       {positional, kwargs}
     end
 
-    # The ignorecase/multiline arguments are read as plain `if flag:` inside
-    # Ansible's test body, so Python truthiness applies to whatever they
-    # resolved to - `multiline=True` is a literal bool, not a variable
-    # lookup, and a stored "False" STRING is still truthy there.
+    # The ignorecase/multiline args are plain `if flag:` in Ansible's test
+    # body, so Python truthiness applies ("False" is truthy; `multiline=True`
+    # is a literal bool, not a variable lookup).
     private def self.test_flag?(expr : String?, vars : Hash(String, JSON::Any)) : Bool
       return false unless expr
       case expr.strip
@@ -2684,9 +1866,8 @@ module Krikri
       value.nil? ? false : python_truthy?(value)
     end
 
-    # Split *condition* by *operator* at bracket depth 0 outside quotes.
-    # Bounded per-char operator comparison (no substring allocation) plus
-    # a String::Builder accumulator, matching FilterEngine.split_chain.
+    # Split by *operator* at bracket depth 0 outside quotes. Bounded
+    # per-char comparison plus a String::Builder accumulator.
     private def self.split_by_operator(condition : String, operator : String) : Array(String)
       parts = [] of String
       current = String::Builder.new
@@ -2739,38 +1920,12 @@ module Krikri
       parts
     end
 
-    # Ansible's single-argument `default()` filter substitutes ONLY
-    # for a genuinely UNDEFINED variable - never for a defined-but-null
-    # one (Jinja2's `Undefined` type, not Python `None`) - so `x |
-    # default(None) != None`, the standard "is this optional param
-    # actually null" idiom, is FALSE whenever `x` exists at all, even as
-    # a bare YAML null. #evaluate_value resolves a filter chain by
-    # rendering it to TEXT via ExpressionEvaluator, and a null renders
-    # as empty text outside a container (see VariableLookup#python_repr's
-    # own note), so that "" reparsed as JSON::Any::String("") compared
-    # unequal against the real nil the bare `None` literal resolves to -
-    # the comparison answered exactly backwards. Found via ontic.git
-    # (round 601424): its defaults/main.yml defines git_config/git_users
-    # as bare nulls and every task in tasks/configure.yml is gated on
-    # `... | default(None) != None`, which Ansible skips wholesale
-    # but krikri ran (and then failed inside the git_users loop on
-    # `'item.username' is undefined` for a None loop item Ansible
-    # never reaches).
-    #
-    # Deliberately narrow: only fires for `==`/`!=` against the bare
-    # `None`/`none` literal with the OTHER side a chain whose base is a
-    # bare (non-dotted, non-indexed - a stricter subset of
-    # Krikri::REGEX_BARE_VAR_REF) variable name and whose every filter
-    # is a single-argument `default(...)`/`d(...)`. Resolution here
-    # never round-trips through text, so null-ness survives intact, and
-    # the single-arg default semantics are applied faithfully (substitute
-    # only when the base name is genuinely absent from vars - verified
-    # against ansible-playbook that a genuinely-undefined base
-    # answers the same `None != None` false as a defined-null one).
-    # Anything else - other operators, other filters, the 2-arg boolean
-    # default form, exotic default arguments, a base whose own raw value
-    # is still unrendered Jinja - returns nil here and falls through to
-    # the unchanged generic path.
+    # Single-argument `default()` substitutes ONLY for a genuinely
+    # UNDEFINED variable, never a defined null - so `x | default(None) != None`
+    # is False whenever x exists, even as bare YAML null. Narrows to `==`/`!=`
+    # against bare None/none with a bare-name base whose every filter is a
+    # single-arg default()/d(): resolution never round-trips through text,
+    # so null-ness survives. Anything else returns nil to the generic path.
     private def self.default_chain_vs_none(left_expr : String, right_expr : String, operator : String,
                                            vars : Hash(String, JSON::Any)) : Bool?
       return nil unless operator == "==" || operator == "!="
@@ -2830,13 +1985,11 @@ module Krikri
       operator == "==" ? equal : !equal
     end
 
-    # Evaluate comparison operators
+    # Evaluate comparison operators.
     private def self.evaluate_comparison(condition : String, operator : String, vars : Hash(String, JSON::Any), raise_undefined : Bool = false) : Bool
-      # Split at the operator's first TOKEN-level occurrence, not at
-      # whatever String#split finds first: a quoted occurrence earlier in
-      # the condition (`selectattr('mount', '==', m) | list | length > 0`,
-      # issue #983) would otherwise truncate both operands mid-string,
-      # leaving an unbalanced quote on the left one.
+      # Split at the operator's first TOKEN-level occurrence (#top_level_
+      # operator_index), not String#split's first: a quoted occurrence earlier
+      # (issue #983) would truncate both operands mid-string.
       operator_index = top_level_operator_index(condition, operator)
       return false unless operator_index
 
@@ -2875,26 +2028,11 @@ module Krikri
       end
     end
 
-    # Dict-literal comparisons in `when:`/`assert:`/`failed_when:` clauses.
-    # Jinja treats `{'a': 1} == {'a': 1}` as a full dict-literal
-    # expression on each side; this evaluator's value model has no dict
-    # type, so a bare dict literal fell through evaluate_value's quoted/
-    # number/bool cases into the variable lookup, which tried to find a
-    # variable literally named `{'a': 1, 'b': 2}` and raised
-    # "'{'a': 1, 'b': 2}' is undefined" - found live via the
-    # modules_data.yml benchmark's shapers assert
-    # (`({"a": 1} | combine({"b": 2})) == {"a": 1, "b": 2}`), which
-    # ansible-core 2.19 passes.
-    #
-    # The comparison is done over canonical JSON: a side that IS a dict
-    # literal is parsed by #jinja_dict_to_json; the OTHER side (usually
-    # a parenthesized filter chain producing a dict, e.g.
-    # `x | combine({...})`) is resolved through the normal machinery -
-    # which renders dict values as compact JSON strings (verified:
-    # `{{ probe | combine({...}) }}` debug output) - and re-parsed. Both
-    # sides parse to JSON::Any, whose #== is a deep structural compare.
-    # Returns nil when either side isn't dict-shaped, leaving the
-    # comparison to the generic path.
+    # Dict-literal comparisons: this evaluator has no dict type, so compare
+    # over canonical JSON - a dict-literal side via #jinja_dict_to_json, the
+    # other side resolved normally (dict results render as compact JSON) and
+    # re-parsed; JSON::Any #== is a deep structural compare. Nil when neither
+    # side is dict-shaped, leaving the generic path.
     private def self.evaluate_dict_comparison(left_expr : String, right_expr : String, operator : String, vars : Hash(String, JSON::Any), raise_undefined : Bool) : Bool?
       return nil unless operator == "==" || operator == "!="
       return nil unless dict_shaped?(left_expr) || dict_shaped?(right_expr)
@@ -2911,15 +2049,9 @@ module Krikri
       operator == "==" ? equal : !equal
     end
 
-    # Last resort for a dict-shaped comparison the canonical-JSON path
-    # couldn't settle - typically a filter-chain operand (`x | combine(
-    # {...})`) whose dict RESULT renders as a Python-style repr
-    # (`{'a': 1, 'b': 2}`, single quotes) rather than valid JSON, so the
-    # side can't be re-parsed here and the caller would otherwise fall
-    # through to the generic path, whose bare `{"a": 1, "b": 2}` literal
-    # lookup then wrongly raises "'{...}' is undefined" (real bug found
-    # live via modules_data.yml's shapers assert). Jinja evaluates
-    # `X == Y` in a single pass with full dict/filter semantics. Use
+    # Last resort when canonical JSON cannot settle a dict comparison
+    # (e.g. a filter-chain result rendering as Python repr): Jinja evaluates
+    # `X == Y` in one pass with full dict/filter semantics - delegate to
     # krikri-jinja for expressions it supports.
     private def self.engine_dict_compare(left_expr : String, right_expr : String, operator : String, vars : Hash(String, JSON::Any)) : Bool
       expression = "#{left_expr} #{operator} #{right_expr}"
@@ -2934,21 +2066,18 @@ module Krikri
       rendered.strip == "True"
     end
 
-    # Whether an operand expression is syntactically a dict literal
-    # (`{...}` after unwrapping any enclosing parens) - cheap shape
-    # check; #jinja_dict_to_json does the real parsing and returns nil
-    # on anything it can't handle.
+    # Whether an operand is syntactically a dict literal (`{...}` after
+    # paren unwrap) - a cheap shape check; #jinja_dict_to_json does the real
+    # parsing and returns nil on anything it cannot handle.
     private def self.dict_shaped?(expr : String) : Bool
       e = expr.strip
       e = unwrap_all_outer_parens(e)
       e.size >= 2 && e.starts_with?('{') && e.ends_with?('}')
     end
 
-    # Resolves one comparison operand to canonical JSON text when it is
-    # dict-shaped: a dict literal goes through #jinja_dict_to_json, any
-    # other expression through #evaluate_value (whose filter-chain path
-    # renders dict values as compact JSON strings). Returns nil when the
-    # operand isn't dict-shaped or its rendering doesn't parse as JSON.
+    # Resolve one dict-shaped operand to canonical JSON text: literal via
+    # #jinja_dict_to_json, other expressions via #evaluate_value. Nil when
+    # not dict-shaped or the rendering does not parse as JSON.
     private def self.dict_operand_json(expr : String, vars : Hash(String, JSON::Any), raise_undefined : Bool) : String?
       e = expr.strip
       e = unwrap_all_outer_parens(e)
@@ -3005,13 +2134,9 @@ module Krikri
       elements
     end
 
-    # Parses a Jinja dict literal (`{'a': 1, 'b': [1, 2], 'c': {'d': null}}`)
-    # into canonical JSON text. Handles single- or double-quoted keys and
-    # string values (with Jinja escape decoding), bare identifiers as
-    # keys (a bare-identifier key is handled as a bare string), numbers,
-    # true/false/none/null, and nested dicts/lists.
-    # Returns nil for anything unparseable (the caller then falls back to
-    # the generic comparison path rather than inventing a result).
+    # Parse a Jinja dict literal into canonical JSON text (quoted/bare keys,
+    # strings with escapes, numbers, bools, none/null, nesting). Nil on
+    # anything unparseable - the caller falls back to the generic path.
     private def self.jinja_dict_to_json(expr : String) : String?
       text = expr.strip
       return nil unless text.size >= 2 && text.starts_with?('{') && text.ends_with?('}')
@@ -3036,9 +2161,7 @@ module Krikri
       "{#{pairs.join(",")}}"
     end
 
-    # Renders one Jinja dict VALUE as JSON text: nested dicts and lists
-    # recurse, quoted strings decode escapes and re-emit JSON-safe,
-    # numbers/bools/none pass through, anything else fails (nil).
+    # Render one Jinja dict VALUE as JSON text; anything unhandled fails (nil).
     private def self.jinja_value_to_json(expr : String) : String?
       e = expr.strip
       if e.starts_with?('{')
@@ -3068,10 +2191,9 @@ module Krikri
       nil
     end
 
-    # Splits *text* on *separator* at top nesting level only - quote-,
-    # brace-, and bracket-aware (paren-aware when *include_parens*, for the
-    # loop-sequence splitter, which must not split inside `(a) + (b)`).
-    # Returns nil for unbalanced input.
+    # Split *text* on *separator* at top nesting only (quote/brace/bracket
+    # aware; paren-aware when *include_parens*, for the loop-sequence
+    # splitter). Nil for unbalanced input.
     def self.split_top_level(text : String, separator : Char, include_parens : Bool = false) : Array(String)?
       parts = [] of String
       current = String::Builder.new
@@ -3126,42 +2248,14 @@ module Krikri
       parts
     end
 
-    # Evaluate 'in' operator
-    # Resolves *left_expr* (a variable/dotted/filter-chain expression, the
-    # same grammar #evaluate_value already handles) and compares it
-    # against the quoted-literal *compare_to_expr* using *operator_expr*
-    # (also a quoted literal, e.g. `'>='`) - see the call site above for
-    # why this needs to run before the generic comparison-operator
-    # checks.
-    # Reads *test_name* ("failed"/"changed"/"skipped"/"succeeded"/
-    # "success") off a registered task result. "succeeded"/"success"
-    # aren't real result-dict keys - Ansible doesn't store a positive
-    # "it worked" flag, only "failed" - so both spellings are the
-    # inverse of "failed" instead. A field genuinely absent (a var that
-    # isn't a registered result at all, or a task type whose result
-    # never sets "skipped") defaults to false, matching Ansible's
-    # own tests never raising for a missing field.
+    # Evaluate 'in'. Resolves *left_expr* and compares against the quoted
+    # *compare_to_expr* using *operator_expr* - see the call site above.
     private def self.result_field(vars : Hash(String, JSON::Any), var_name : String, test_name : String) : Bool
-      # A registered-result test can subscript the registration first -
-      # Stouts.openvpn's "Pack clients" gates on
-      # `openvpn_clients_changed.results[index] is changed`, reading the
-      # per-item changed flag out of a looped task's results list. A bare
-      # `vars[var_name]?` (the previous implementation) never matches an
-      # expression key, so such a when: silently evaluated false and the
-      # whole task skipped while Ansible ran it. Resolve dotted/indexed
-      # expressions through VariableLookup, the same way `defined?` above
-      # already does.
-      #
-      # A filter chain, call or parenthesized sub-expression is an
-      # EXPRESSION, and Ansible applies the test to its VALUE
-      # (`service_start | default({}) is not changed` reads "changed" off
-      # whatever the chain produced). Treated as a name, the literal text
-      # never matched any variable, so result_field answered false:
-      # samdoran.caddy's "reload caddy" handler - gated on exactly that
-      # expression, with the service task registered as changed in check
-      # mode - ran where ansible skips it, diverging the per-task result
-      # and the recap counters (#2209). Resolve it structurally first,
-      # the same way #matches_type_test? already does for the type tests.
+      # A result test can subscript the registration (`x.results[i] is changed`):
+      # resolve dotted/indexed/filter-chain/call/parenthesized operands to their
+      # VALUE via VariableLookup / structural evaluation, matching how ansible
+      # applies the test (issue #2209). A non-mapping result raises the
+      # plugin-wrapped wording; a missing registration stays false.
       result =
         if expression_operand?(var_name)
           structured_operand_value(vars, var_name)
@@ -3208,12 +2302,10 @@ module Krikri
       end
     end
 
-    # The operand of an `is defined`-family test when it is a plain
-    # variable reference whose NAME the test asks about. A literal
-    # (`'a'`, `1`, `none`) or a call/parenthesized expression carries a
-    # VALUE, not a name; returning nil lets those fall through to the
-    # engine delegation below, whose `defined` test answers on that
-    # value (`'a' is defined` is True in ansible, #2928).
+    # The operand of an `is defined`-family test when it is a plain variable
+    # reference whose NAME the test asks about. A literal or call carries a
+    # VALUE; nil lets those fall through to engine delegation (`'a' is
+    # defined` is True; issue #2928).
     private def self.defined_test_operand(condition : String, suffix : String, positive : Bool) : Tuple(String, Bool)?
       return nil unless condition.includes?(suffix)
       operand = condition.gsub(suffix, "").strip
@@ -3221,12 +2313,9 @@ module Krikri
       {operand, positive}
     end
 
-    # Whether *expr* is a LITERAL written directly in the expression
-    # rather than a variable reference: a quoted string, number, boolean,
-    # none or list/dict literal. Ansible evaluates the literal and hands
-    # its VALUE to the `is` test, so `'a' is string`, `1 is defined`,
-    # `1.5 is float`, `none is none` and `true is boolean` are all True;
-    # treating the operand text as a variable NAME found nothing (#2928).
+    # Whether *expr* is a LITERAL (string/number/bool/none/list/dict):
+    # ansible hands its VALUE to the `is` test (`1.5 is float` is True), so
+    # treating the text as a variable name found nothing (issue #2928).
     private def self.literal_operand?(expr : String) : Bool
       text = expr.strip
       return true if quoted_string_literal(text)
@@ -3236,9 +2325,8 @@ module Krikri
       container_literal?(text)
     end
 
-    # Whether one bracket pair encloses the whole of *text*. `[1] + [2]`
-    # starts and ends with brackets too, but `is` binds tighter than `+`,
-    # so it must not be handed to the test as a single value.
+    # Whether one bracket pair encloses the whole of *text*: `[1] + [2]`
+    # starts/ends with brackets too, but `is` binds tighter than `+`.
     private def self.container_literal?(text : String) : Bool
       return false unless (text.starts_with?('[') && text.ends_with?(']')) ||
                           (text.starts_with?('{') && text.ends_with?('}'))
@@ -3259,22 +2347,16 @@ module Krikri
       false
     end
 
-    # Whether a test's operand is something other than a variable
-    # reference - a filter chain (`java_version | int`), a function call
-    # (`lookup('vars', item)`), a literal (`'a'`, `1`) or a parenthesized
-    # sub-expression - and so has to be EVALUATED before the test can see
-    # a value.
+    # Whether a test's operand is other than a variable reference (filter
+    # chain, call, literal, parenthesized) and must be EVALUATED first.
     private def self.expression_operand?(expr : String) : Bool
       expr.includes?("|") || expr.matches?(REGEX_BARE_CALL) ||
         literal_operand?(expr) ||
         (expr.starts_with?('(') && expr.ends_with?(')'))
     end
 
-    # The value of *expr* as a structured JSON::Any (never a rendered
-    # string), so that a filter chain whose result is a mapping reaches
-    # the test as the mapping itself. nil for an undefined operand or an
-    # expression the engine cannot render, which every caller treats as
-    # "no value".
+    # *expr* as structured JSON::Any (never a rendered string), so a mapping
+    # result reaches the test as the mapping. Nil = undefined/unrenderable.
     private def self.structured_operand_value(vars : Hash(String, JSON::Any), expr : String) : JSON::Any?
       VariableSubstitutor::JinjaRenderer.new(vars, true).evaluate_value!(expr)
     rescue e : Krikri::FilterPluginError | Krikri::TestPluginError
@@ -3283,34 +2365,22 @@ module Krikri
       nil
     end
 
-    # The name a dotted/indexed reference STARTS from - `SYS_AUTH` for
-    # `SYS_AUTH.groups`, `hostvars` for `hostvars[host]['x']`. nil when
-    # the reference does not start with a bare name at all.
+    # The name a dotted/indexed reference STARTS from; nil when it does not
+    # start with a bare name.
     private def self.base_variable_name(var_name : String) : String?
       var_name[/\A[^.\[]+/]?
     end
 
-    # Whether *var_name* (a bare OR dotted/indexed variable reference,
-    # e.g. `grafana_security.admin_user`) actually resolves to a real
-    # value - `vars.has_key?(var_name)` (the previous, and still correct
-    # for a BARE name, implementation) always returns false for a dotted
-    # path, since no literal key containing a "." exists in `vars` -
-    # `grafana_security.admin_user is not defined` therefore always
-    # evaluated true regardless of whether admin_user was actually set,
-    # found via cloudalchemy.grafana's own "Fail when grafana admin user
-    # isn't set" task.
+    # Whether *var_name* (bare or dotted/indexed) resolves to a real value.
+    # `vars.has_key?` is always false for a dotted path. A reference is only
+    # defined if its base is: a value bottoming out at an unset name is
+    # undefined (issue #2394). The probe renders the value, and the reads
+    # deprecate at the VALUE's own declaration (issue #2162).
     private def self.defined?(vars : Hash(String, JSON::Any), var_name : String) : Bool
-      # A dotted/indexed access is only defined if what it STARTS from
-      # is: ansible defers the whole reference onto the base variable's
-      # own value, so a base whose stored `{{ }}` bottoms out at a name
-      # set nowhere answers the test undefined. Without this the dotted
-      # resolution below walks a LENIENT render of that value and finds
-      # the member anyway - ansibleguy.linux_users' own
-      # `when: SYS_AUTH.groups is defined`, over a role default built
-      # from an unset `system_auth` (issue #2394), where real skips the
-      # task: the lenient render drops the failing
-      # `combine(system_auth, ...)` argument, so `SYS_AUTH` still renders
-      # and `.groups` still hits.
+      # A dotted access is defined only if its base is: ansible defers onto
+      # the base's value, so a base bottoming out at an unset name answers
+      # undefined (issue #2394). Without this, the lenient render below would
+      # still find the member.
       if (base = base_variable_name(var_name)) && base != var_name && !defined?(vars, base)
         return false
       end
@@ -3323,26 +2393,10 @@ module Krikri
         end
       return false unless resolved
 
-      # A variable whose own stored value is `{{ }}` text bottoming out
-      # at a name set nowhere is undefined, not defined - the same
-      # distinction `JinjaRenderer.convert_var` draws for the krikri-jinja engine
-      # side (see its comment for the full case). This evaluator is
-      # independent of that one (see AGENTS.md - the two Jinja
-      # evaluators share no implementation, so this bug class has to be
-      # found and fixed once in each), so `when: phpmyadmin_mysql_
-      # password is defined` answered True here even after the krikri-jinja engine
-      # side started answering False, and any role gating a
-      # set-the-real-default task on `is undefined` skipped it.
-      #
-      # The probe RENDERS the value, and real answers the test the same
-      # way - by templating the name, which reads every top-level fact the
-      # value names. Those reads must deprecate at the VALUE's own
-      # declaration, so the value registers itself as the one being
-      # re-rendered for the probe's duration (issue #2162: an included
-      # vars file's two values both spelling
-      # `ansible_distribution_major_version` print one block each at their
-      # own line, live-verified vs 2.21.6, while krikri's hand-rolled
-      # is-defined path rendered them with no Origin to attribute).
+      # A variable whose stored `{{ }}` value bottoms out at an unset name is
+      # undefined (same distinction as JinjaRenderer.convert_var's krikri-jinja
+      # side - fixed in each evaluator separately). The probe renders the
+      # value; those reads deprecate at the value's own declaration (2162).
       if (raw = resolved.raw).is_a?(String) &&
          !VarSubstitutor.unsafe_root?(vars, var_name) &&
          !VarSubstitutor.verbatim_var?(vars, var_name, raw) &&
@@ -3356,30 +2410,19 @@ module Krikri
       true
     end
 
-    # An `is defined`-family test whose left side is a FILTER CHAIN
-    # rather than a bare/dotted variable name - hwwilliams.duplicati's
-    # own `duplicati_release_url_list | list | first is defined`
-    # (tasks/find_release.yml, issue #730) - asks about the chain's
-    # RESULT, not about a variable literally named with pipes:
-    # #defined?'s key lookup never matched such a name, so the
-    # condition answered false and the task silently skipped where
-    # Ansible ran it. Ansible applies the test to the chain's value: a
-    # chain that resolves is defined; an undefined head, or `first` of
-    # an empty list, collapses to undefined (false) WITHOUT erroring,
-    # even under a strict task-level when: - an `is defined` guard is
-    # lenient by definition.
+    # An `is defined` test over a FILTER CHAIN asks about the chain's
+    # RESULT: a resolving chain is defined; an undefined head or `first` of
+    # an empty list is undefined WITHOUT erroring, even under strict
+    # `when:` (issue #730) - an `is defined` guard is lenient by definition.
     private def self.defined_operand?(vars : Hash(String, JSON::Any), operand : String) : Bool
       return defined?(vars, operand) unless operand.includes?("|")
       begin
-        # the krikri-jinja engine's raw-value path answers definedness directly: nil when
-        # the chain bottoms out at a name set nowhere, a real value
-        # (even a defined null - a defined None IS defined in Jinja2)
-        # when it resolves - the same distinction #evaluate_value's own
-        # None handling draws.
+        # The krikri-jinja raw-value path answers definedness directly (nil =
+        # bottoms out at an unset name; a defined null IS defined).
         !VariableSubstitutor::JinjaRenderer.evaluate_structured(operand, vars).nil?
       rescue
-        # the krikri-jinja engine couldn't evaluate the chain at all - fall back to the
-        # hand-rolled lenient render and read its "undefined" sentinel.
+        # Engine could not evaluate the chain - fall back to the lenient
+        # render and read its "undefined" sentinel.
         begin
           rendered = VariableSubstitutor::ExpressionEvaluator.new(vars, true).evaluate(operand)
           rendered != "undefined" && !rendered.empty?
@@ -3389,17 +2432,10 @@ module Krikri
       end
     end
 
-    # An `is defined`-family test is lenient only about an undefined that
-    # PROPAGATES to the value it tests - one ansible's own template
-    # evaluation could carry that far. An undefined CONSUMED as a subscript
-    # key/index fails the task first, before the test ever runs: round
-    # 29905151, jedimt.kubernetes_create_cluster's
-    # `hostvars[groups['k8s_master'][0]]['loadbalancer'] is not defined`
-    # hard-fails "object of type 'dict' has no attribute 'k8s_master'" where
-    # answering "undefined" skipped the task and left the whole role's
-    # remaining tasks running against a cluster that was never created.
-    # Only strict (task-level when:/assert:) callers raise - the lenient
-    # changed_when:/until: paths keep their long-standing skip.
+    # `is defined` is lenient only about an undefined that PROPAGATES to
+    # the tested value. One CONSUMED as a subscript key/index fails the task
+    # first. Only strict (task-level when:/assert:) callers raise; lenient
+    # changed_when:/until: keep skipping.
     private def self.raise_consumed_undefined!(operand : String, vars : Hash(String, JSON::Any), resolved : Bool) : Nil
       return if resolved
       if msg = Krikri.consumed_undefined_message(operand, vars)
@@ -3407,10 +2443,8 @@ module Krikri
       end
     end
 
-    # Re-renders *value* if its raw form is still a String containing
-    # `{{` - Ansible's recursive re-templating applied to whatever a
-    # caller already resolved. Thin delegate to the ONE shared
-    # implementation (VariableSubstitutor::Rerender).
+    # Re-render *value* if still a `{{ }}` String - recursive re-templating
+    # delegate to the shared VariableSubstitutor::Rerender.
     private def self.rerender_if_templated(vars : Hash(String, JSON::Any), value : JSON::Any?, source_expr : String? = nil) : JSON::Any?
       VariableSubstitutor::Rerender.if_templated(vars, value, source_expr)
     end
@@ -3419,18 +2453,9 @@ module Krikri
       VariableSubstitutor::Rerender.render_raw(vars, raw, source_expr)
     end
 
-    # Container variant of #rerender_if_templated (which only sees a
-    # String's own raw form): renders an Array/Hash variable's still-
-    # unrendered Jinja leaves recursively - Ansible's recursive
-    # re-templating reaches every level of a container's value
-    # (l3d.dotfiles round 5250154: `accounts: ["{{ myuser }}"]` compared
-    # in `when: accounts != ['root']` by its literal template text,
-    # running the gated task instead of skipping). Deliberately LENIENT
-    # on failure, matching the filter-chain head's laziness (round
-    # 952484): a leaf that bottoms out at a name set nowhere is left in
-    # its raw form (defer_unresolved) rather than failing a comparison
-    # that never touches it, so the untouched-undefined-sibling cases
-    # live-verified vs ansible-playbook 2.19.11 keep running the task.
+    # Container variant: render an Array/Hash's unrendered Jinja leaves
+    # recursively. Deliberately LENIENT (defer_unresolved): an untouched leaf
+    # bottoming out at an unset name stays raw rather than failing.
     private def self.rerender_container_templated(vars : Hash(String, JSON::Any), value : JSON::Any, raise_undefined : Bool, source_expr : String? = nil) : JSON::Any
       return value if VarSubstitutor.unsafe_root?(vars, source_expr) ||
                       VariableSubstitutor::HostvarsContext.origin_unsafe?(vars, source_expr)
@@ -3443,14 +2468,9 @@ module Krikri
       end
     end
 
-    # When this evaluation traces back to a task-level `when:`/`assert:`
-    # (raise_undefined), a resolved value whose own raw form is still
-    # unrendered Jinja must render STRICTLY - Ansible's recursive
-    # re-templating raises the moment the value bottoms out at a name set
-    # nowhere, with the innermost missing name in the message. Every other
-    # caller keeps the long-standing lenient render (see Rerender.if_
-    # templated): `default()`/`is defined`/never-referenced leniency is
-    # correct everywhere a strict task-condition caller isn't asking.
+    # Under task-level when:/assert: (raise_undefined), a value still
+    # holding unrendered Jinja renders STRICTLY - ansible raises on the
+    # innermost missing name. Other callers keep the lenient render.
     private def self.strict_probe_templated_value(vars : Hash(String, JSON::Any), value : JSON::Any?, raise_undefined : Bool, source_expr : String? = nil) : Nil
       return unless raise_undefined
       return unless (raw = value.try(&.raw)).is_a?(String) &&
@@ -3461,24 +2481,9 @@ module Krikri
       nil
     end
 
-    # Resolves *var_name* (a bare or dotted variable reference, the same
-    # grammar #evaluate_value's own dotted-access branch handles) and
-    # checks whether its real JSON type matches "mapping" (Hash) or
-    # "sequence" (Array only, not a bare String). Found in the audit
-    # pass above, not from a real-host round: a variable whose own raw
-    # value is itself unrendered Jinja (e.g. a role default computed
-    # from another default) would resolve to a String here, always
-    # failing `is mapping`/`is sequence` regardless of what it actually
-    # renders to.
-    # Resolves an `is subset(...)`/`is superset(...)`/`is contains(...)`
-    # operand (either side - the value being tested, or the argument
-    # inside the parens) to its real JSON::Any structure - handles a
-    # quoted literal, a filter-chain expression (`|`, same
-    # ExpressionEvaluator delegation #matches_type_test? uses), and a
-    # bare/dotted/indexed variable reference. Does NOT parse a `[...]`
-    # list literal (`is subset(['a', 'b'])`) - same pre-existing gap
-    # FilterEngine's own union filter has (see its comment); real
-    # playbooks almost always pass a variable here instead.
+    # Resolves a bare/dotted reference and checks its real JSON type for
+    # `is mapping`/`is sequence`: a raw unrendered-Jinja value must render
+    # first or it reads as String and always fails both tests.
     private def self.resolve_test_operand(expr : String, vars : Hash(String, JSON::Any)) : JSON::Any?
       expr = expr.strip
       if (expr.starts_with?('"') && expr.ends_with?('"')) || (expr.starts_with?('\'') && expr.ends_with?('\''))
@@ -3557,13 +2562,8 @@ module Krikri
       KrikriJinjaFilters.uri_test("urn", value, nil)
     end
 
-    # `started`/`finished`/`timedout`/`unreachable` fields are a plain
-    # INTEGER 0/1 in Ansible's own async_status/wait_for_connection
-    # result shape (and this codebase's own plugins/async_status.cr) -
-    # not a JSON bool like #result_field's own `.as_bool?` check
-    # assumes. Truthy for either a real bool `true` or a non-zero
-    # number, matching real Python truthiness for the values these
-    # fields actually take.
+    # async fields are INTEGER 0/1 (async_status shape), not JSON bool:
+    # truthy for `true` or any non-zero number (Python truthiness).
     private def self.async_field_truthy?(vars : Hash(String, JSON::Any), var_name : String, field : String) : Bool
       result = vars[var_name]?
       return false unless result
@@ -3577,14 +2577,9 @@ module Krikri
       end
     end
 
-    # Compile-time-invalid filter/test name check for the strict-undefined
-    # PROBE (Krikri.strict_undefined_probe_message): true when the condition
-    # carries a name the evaluators cannot resolve. ansible-core COMPILES the
-    # whole template before evaluating any operand, so real fails such an
-    # expression with the Syntax error wording no matter which clause would
-    # have been reached first - the probe must decline (not raise an
-    # undefined-value message over it) so #evaluate_measured's own
-    # validate_filter_names/validate_test_names wording surfaces unchanged.
+    # Compile-time-invalid name check for the strict-undefined PROBE: true
+    # when a name is unresolvable. Ansible compiles the whole template first,
+    # so the probe declines and the Syntax-error wording surfaces unchanged.
     def self.compile_time_name_error?(condition : String, vars : Hash(String, JSON::Any)) : Bool
       validate_compile_time_names(condition, vars)
       false
@@ -3592,14 +2587,10 @@ module Krikri
       true
     end
 
-    # Whether real ansible can compile *condition* at all: a name nothing
-    # implements (#compile_time_name_error?) or text Jinja's parser rejects
-    # (`x >= {{ y }}`, `x >=`). Either fails before any variable resolves, so
-    # real prints no fact-read deprecation for the clause - chriswayg.mailcow's
-    # assert preflight got an INJECT_FACTS_AS_VARS block only from krikri
-    # (issue #2936). A clause wrapped in delimiters end to end is left alone:
-    # real renders that shape as a template first, reading its facts. This
-    # decides warnings only; error wording stays with each caller's own path.
+    # Whether ansible can compile *condition* at all (unresolvable name or
+    # Jinja-rejected text): either fails before any variable resolves, so no
+    # fact-read deprecation prints (issue #2936). Delimiter-wrapped clauses are
+    # left alone (real templates them first). Decides warnings only.
     def self.uncompilable_clause?(condition : String, vars : Hash(String, JSON::Any)) : Bool
       return true if compile_time_name_error?(condition, vars)
       stripped = condition.strip
@@ -3610,16 +2601,10 @@ module Krikri
       true
     end
 
-    # Raises the compile-time failure for an unresolvable filter or test
-    # NAME in *expression* - the shared body of the strict-undefined
-    # probe's #compile_time_name_error? above and the `{{ }}`-span gate in
-    # VarSubstitutor#raise_if_strict_undefined. Both need the same rule:
-    # Jinja resolves every name while COMPILING the template, so a name
-    # nothing implements fails the task even when the clause holding it is
-    # never evaluated (`x == 'Debian' and y | nogone`, live-verified vs
-    # 2.21.6). The wording is a reached name's own ("No filter named
-    # 'x'." / "No test named 'x'."), leaving the caller to wrap it
-    # exactly like any other compile-time name failure.
+    # Raise for an unresolvable filter/test NAME in *expression* - Jinja
+    # resolves every name while compiling, so it fails even in an unevaluated
+    # clause. Shared by the probe and the `{{ }}`-span gate; the caller wraps
+    # the wording exactly like any other compile-time name failure.
     def self.validate_compile_time_names(expression : String, vars : Hash(String, JSON::Any)) : Nil
       if chained_is_test?(expression)
         raise VariableSubstitutor::UnknownTestError.new("You cannot chain multiple tests with is")
@@ -3629,11 +2614,7 @@ module Krikri
     end
 
     # Whether *expr* chains two `is` tests with no operator between them
-    # (`'x' is string is defined`), which Jinja's parser rejects with
-    # "You cannot chain multiple tests with is" (live-verified vs
-    # ansible-core 2.21.6, FT-014). Quote- and bracket-aware: tests inside
-    # separate parenthesized operands (`(a is defined) and (b is defined)`)
-    # and `is` words in strings are not chains.
+    # (`'x' is string is defined`), which Jinja rejects. Quote/bracket aware.
     def self.chained_is_test?(expr : String) : Bool
       masked = mask_for_chained_is(expr)
       masked.matches?(/(?:^|[^A-Za-z0-9_])is\s+(?:not\s+)?[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*\s+is(?![A-Za-z0-9_])/)
@@ -3670,14 +2651,9 @@ module Krikri
       end
     end
 
-    # Quote-aware compile-time scan for `| filtername` references - see
-    # the call site in #evaluate_measured for the full motivation. Runs
-    # over the condition's BYTES rather than chars: every byte this
-    # scanner keys on ('|', quotes, identifier characters) is ASCII, and
-    # the continuation bytes of any multi-byte UTF-8 sequence are all
-    # >= 0x80, so they can never collide with an ASCII key - a
-    # non-ASCII condition (a comparison against a UTF-8 literal) scans
-    # correctly without any char/byte-index juggling.
+    # Quote-aware compile-time scan for `| filtername` (see #evaluate_measured).
+    # Runs over BYTES: every key byte is ASCII and UTF-8 continuation bytes are
+    # >= 0x80, so no char/byte-index juggling is needed.
     private def self.validate_filter_names(condition : String, vars : Hash(String, JSON::Any)) : Nil
       return unless condition.includes?("|")
 
@@ -3697,33 +2673,19 @@ module Krikri
         elsif byte == '|'.ord
           if matched = filter_name_at(bytes, i + 1)
             name, after = matched
-            # Jinja's compiler asks ansible's loader for the name, and the
-            # loader imports the whole plugins/filter package of the
-            # collection that owns it BEFORE it can find (or fail to find)
-            # the name - so a clause naming one of that collection's
-            # filters prints the directory's deprecated module_utils import
-            # lines even when no such filter exists and the clause then
-            # fails (issue #2371: jtprogru.hosts' `when: host_prefix |
-            # ansible.netcommon.network_in_usable(item)`, a filter netcommon
-            # 8.1.0 no longer ships - real still printed its three lines).
+            # Ansible's loader imports the owning collection's whole filter package
+            # before finding (or failing to find) the name, so deprecated-import lines
+            # print even when the clause then fails (issue #2371).
             PythonFilterRunner.emit_collection_filter_import_deprecations([name])
             unless VariableSubstitutor::FilterEngine.known_filter_name?(name) ||
                    VariableSubstitutor::JinjaRenderer.known_filter?(name) ||
                    UnknownFilter.ensure_shared_python_filter(name, vars)
               UnknownFilter.raise_error(name)
             end
-            # Resume ON the byte after the name, not one past it: when a
-            # chain's filter takes no arguments the name is followed
-            # DIRECTLY by the next `|` (`x|join|search(...)`), and jumping
-            # past it let the loop's own `i += 1` swallow that pipe, so
-            # every later link in the chain escaped this validation. Real
-            # Jinja compiles the WHOLE chain and rejects every name in it
-            # (vrischmann.java issue #867: `java_versions is defined and
-            # ... java_versions|join|search("oracle")` with java_versions
-            # undefined - the False `is defined` clause short-circuits
-            # before `|search` is ever evaluated, yet ansible-core 2.19
-            # still hard-fails "Syntax error in expression: No filter
-            # named 'search'." while this engine silently skipped).
+            # Resume ON the byte after the name, not past it: a following `|`
+            # (`x|join|search(...)`) must not be swallowed by the loop increment, or
+            # later links escape validation (issue #867). Jinja compiles the whole
+            # chain and rejects every name in it.
             i = after - 1
           end
         end
@@ -3731,27 +2693,11 @@ module Krikri
       end
     end
 
-    # Reads the filter name starting at byte offset *start* (just past a
-    # `|`): optional whitespace, then a Jinja identifier that may carry
-    # collection-qualification dots (`community.general.lists_mergeby`,
-    # `nephelaiio.plugins.sorted_get`). Returns {name, index-past-the-name}
-    # for the caller to resume from, or nil when what follows the `|` is
-    # not a filter name at all (end of string, another `|`, an operator
-    # character).
-    #
-    # The name is normalized through the SAME FQCN-prefix rules
-    # FilterEngine#apply dispatches under (`ansible.builtin.` always
-    # stripped; `community.general.` stripped only when the bare name
-    # beneath is one that engine implements; the ansible.utils family is
-    # checked under its FQCN spelling, no strip) so the pre-pass and the
-    # dispatch can never disagree about a collection-
-    # qualified spelling the dispatch accepts - previously the scanner
-    # read only up to the first dot, so an implemented
-    # `community.general.lists_mergeby` in a `when:` hard-failed as the
-    # nonexistent filter "community" even though the same chain inside a
-    # task param ran fine. A genuinely-unknown dotted name is returned
-    # whole, so the error names it as Ansible does
-    # ("No filter named 'nephelaiio.plugins.sorted_get'.").
+    # Reads the filter name at *start* (just past `|`): optional whitespace,
+    # then a possibly FQCN-dotted identifier. Normalized through the SAME
+    # prefix rules FilterEngine#apply dispatches under, so pre-pass and
+    # dispatch never disagree (an unknown dotted name errors whole, as
+    # Ansible names it). Returns {name, index-past-name} or nil.
     private def self.filter_name_at(bytes : Bytes, start : Int32) : {String, Int32}?
       i = start
       while i < bytes.size && (bytes[i] == 32 || bytes[i] == 9)
@@ -3787,18 +2733,11 @@ module Krikri
       normalize_filter_fqcn(String.new(bytes[i, name_end - i]), j)
     end
 
-    # Mirrors FilterEngine#apply's own FQCN-prefix rules for the pre-pass:
-    # returns the bare name when the dotted spelling is one the dispatch
-    # accepts under its bare name, the full dotted name otherwise (so an
-    # unknown collection filter errors under its complete FQCN, as Ansible
-    # names it). *after* is the index just past the name, unchanged for a
-    # bare name. The ansible.utils ipaddr family has NO entry here since
-    # issue #335: the dispatch accepts only its FQCN spellings (bare
-    # `ipaddr` etc. are not core filters), so the FQCN is checked whole
-    # against KNOWN_FILTER_NAMES and the bare spelling stays unknown.
-    # The ansible.netcommon spellings of those same names are unknown
-    # whole for the same pinned release, which ships no such plugin and
-    # no onward redirect either (issues #2064 and #2499).
+    # Mirrors FilterEngine#apply's FQCN-prefix rules: bare name when the
+    # dotted spelling dispatches under it, full dotted name otherwise (errors
+    # name the complete FQCN). No ansible.utils entry (issue #335): bare
+    # `ipaddr` etc. are not core filters. ansible.netcommon spellings stay
+    # unknown whole for the pinned release (issues #2064, #2499).
     private def self.normalize_filter_fqcn(name : String, after : Int32) : {String, Int32}?
       return {name, after} unless name.includes?(".")
 
@@ -3811,23 +2750,12 @@ module Krikri
       {name, after}
     end
 
-    # Quote-aware byte walk over *condition* for every `is [not] <name>`
-    # test use - the test-side twin of validate_filter_names above (see
-    # the call site's comment for the sunfoxcz.dkim motivation). Reads
-    # each name (dotted FQCN spellings allowed, `ansible.builtin.`
-    # stripped like the filter pre-pass does) and checks it against the
-    # shared engine environment's test library, raising
-    # VariableSubstitutor::UnknownTestError ("No test named 'x'.") for
-    # one nothing can resolve - exactly the names the generic
-    # REGEX_GENERIC_IS_TEST engine delegation would fail on at runtime,
-    # just at COMPILE time like Jinja, before short-circuiting can
-    # hide them. Like the filter pre-pass, a name a role-local (or
-    # playbook-adjacent) `test_plugins/*.py` defines is accepted (and
-    # registered on the shared engine for the runtime delegation to find)
-    # instead of hard-failing - Ansible resolves those on the controller
-    # at template-compile time (Aisbergg.networkmanager's `value is
-    # list`, round 2300110). An `is` with no identifier after it (`is (`,
-    # end of string) is left alone for the runtime paths to interpret.
+    # Quote-aware walk for every `is [not] <name>` use - the test-side twin
+    # of validate_filter_names. Each name (dotted FQCN allowed, `ansible.
+    # builtin.` stripped) is checked against the engine's test library, plus
+    # controller-loaded test_plugins/*.py tests; unknown raises UnknownTestError
+    # at COMPILE time, before short-circuiting can hide it. A bare `is` with no
+    # following identifier is left to the runtime paths.
     private def self.validate_test_names(condition : String, vars : Hash(String, JSON::Any)) : Nil
       bytes = condition.to_slice
       in_quote : UInt8? = nil
@@ -3854,10 +2782,8 @@ module Krikri
       end
     end
 
-    # If the bytes at offset *start* are a standalone `is` (word-
-    # delimited on both sides), reads the optional `not` and the test
-    # name that follows; returns {name, index-past-the-name}, or nil
-    # when there is no `is`-test here (wrong word, no name after it).
+    # If the bytes at *start* are a standalone `is` (word-delimited), read
+    # the optional `not` and test name; nil when there is no `is`-test here.
     private def self.test_name_at(bytes : Bytes, start : Int32) : {String, Int32}?
       # word-delimited: the byte before must not be an identifier char
       # ("this"/"issue" contain "is"; neither is a test use)
@@ -3912,25 +2838,13 @@ module Krikri
       (b >= 48 && b <= 57) || (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b == 95
     end
 
-    # Quote-aware whitespace normalization for condition strings - see
-    # evaluate's own comment for the YAML folded-scalar motivation.
-    # Whitespace INSIDE single/double-quoted string literals is preserved
-    # byte-for-byte (a comparison against a multi-word literal is
-    # unaffected); only inter-token whitespace runs are collapsed to one
-    # space. Backslash escapes inside quotes don't terminate the quote.
+    # Quote-aware whitespace normalization (see #evaluate): inter-token
+    # runs collapse to one space; quoted interiors are preserved byte-for-byte.
     private def self.normalize_condition_whitespace(condition : String) : String
-      # Python's str-pattern `\s` (what the real Jinja2 lexer uses to skip
-      # inter-token whitespace) matches the whole Unicode whitespace class,
-      # not just ASCII - so a when:/changed_when: condition carrying a
-      # non-breaking space (U+00A0) between two tokens lexes fine in real
-      # ansible (netzwirt.mysql-server's `when: "'mariadb' in\u00a0
-      # mysql_server_package"` skipped the task), while the ASCII-only
-      # guard below used to leave the NBSP in place and the literal
-      # " in "/" not in " splits downstream never fired - the whole
-      # condition text then fell through to the bare-variable fallback and
-      # failed the task as "is undefined". Whitespace INSIDE quoted
-      # literals stays byte-for-byte (the loop below is quote-aware), so
-      # only the inter-token spots are widened.
+      # Python's `\s` matches all Unicode whitespace, not just ASCII: an
+      # inter-token NBSP (U+00A0) lexes fine in real ansible but the ASCII-only
+      # guard left it in place and downstream " in " splits never fired. Only
+      # inter-token spots are widened (the loop is quote-aware).
       needs_normalize = condition.includes?('\n') || condition.includes?('\t') ||
                         condition.includes?("  ") ||
                         condition.each_char.any? { |char| !char.ascii_whitespace? && char.whitespace? }
@@ -3970,17 +2884,10 @@ module Krikri
       end
     end
 
-    # Insert whitespace around JUXTAPOSED `or`/`and` keyword tokens
-    # (`)or(`, `)and(`, `or(`, `or("x")`, `)or "x"`), so the literal "
-    # or "/" and " paddings every downstream split relies on are always
-    # present. Where NOT to touch: inside quoted literals (a quoted
-    # 'or' is an operand, never a keyword), after a word-character side
-    # (letters/digits/underscore on either side mean the sequence is
-    # part of an identifier - `morph`, `approved`, `sort_order` - so the
-    # tokenization contract `1 or 2` may not insert anything there).
-    # Idempotent: re-normalizing an already-spaced copy produces it
-    # unchanged, which matters because evaluate_measured recurses after
-    # splitting and re-enters this whole path.
+    # Insert spaces around juxtaposed `or`/`and` tokens (`)or(`, `or(`) so
+    # the literal " or "/" and " splits fire. Never inside quotes, never
+    # next to a word character (identifier interior: `morph`, `approved`).
+    # Idempotent - evaluate_measured recurses through this path.
     private def self.normalize_boolean_operator_spacing(condition : String) : String
       return condition unless condition.includes?("or") || condition.includes?("and")
 
@@ -4063,25 +2970,11 @@ module Krikri
       ch.ascii_alphanumeric? || ch == '_'
     end
 
-    # Insert whitespace around a whitespace-free `in`/`not in` operator
-    # token (`'present'in item.state`): real Python/Jinja lexing treats
-    # `in` as a keyword wherever it stands, so no surrounding whitespace
-    # is required (caduri.ohmyzsh issue #1100's `when: "item.state is
-    # not defined or 'present'in item.state"` is valid Jinja2 and
-    # ansible-core 2.19.11 evaluates the membership test for every loop
-    # item), but the literal " in "/" not in " paddings the in-router
-    # and #evaluate_in below split on are then absent, the whole
-    # condition fell through to the bare-variable fallback and failed
-    # the task as "''present'in item.state' is undefined" (exit 2)
-    # where Ansible ran it (exit 0). Where NOT to touch: inside quoted
-    # literals (a quoted 'in' is an operand, never a keyword), after a
-    # word character on the `in` side (that means the sequence is part
-    # of an identifier - `print`, `min` - not a keyword), and a `not`
-    # with no whitespace before its `in` (that is the identifier
-    # `notin` in both Python and Jinja, never the operator pair).
-    # Idempotent: re-normalizing an already-spaced copy produces it
-    # unchanged, which matters because evaluate_measured recurses after
-    # splitting and re-enters this whole path.
+    # Insert whitespace around a whitespace-free `in`/`not in` token
+    # (`'present'in x`): Jinja lexes `in` as a keyword, but the literal-split
+    # routers below need the padded spelling. Never inside quotes, never after
+    # a word character (identifier interior), and a `not` glued to its `in` is
+    # the identifier `notin`. Idempotent (recursive re-entry).
     private def self.normalize_in_operator_spacing(condition : String) : String
       return condition unless condition.matches?(/\bin\b/)
 
@@ -4169,48 +3062,16 @@ module Krikri
     end
 
     private def self.matches_type_test?(vars : Hash(String, JSON::Any), var_name : String, test_name : String) : Bool
-      # var_name may itself be a filter-chain expression, not a bare
-      # variable reference - e.g. `java_version | int is number`
-      # (robertdebock.java's own assert.yml, round 45). The bare
-      # hash/dotted-path lookup below has no notion of a `|` filter
-      # pipe at all, so `vars["java_version | int"]?` (the literal
-      # string, pipe included) always misses - undefined, always
-      # failing the type test regardless of what the filtered value
-      # actually is. Route anything containing a filter pipe through
-      # ExpressionEvaluator instead, the same "evaluate then
-      # JSON.parse the result" pattern rerender_if_templated already
-      # uses just above for re-rendering an already-resolved value.
-      # A PARENTHESIZED sub-expression needs the same treatment -
-      # `("'x' in mylist" or false) is string`: the parenthesized or short-
-      # circuits to the truthy string literal itself, and `is string`
-      # must see that STRING - the bare lookup below found no variable
-      # named "(\"...\" or false)" and answered false, skipping a task
-      # ansible-core 2.19.11 runs (live-verified).
+      # A filter-chain / parenthesized / CALL operand has no literal vars key,
+      # so route it through structural evaluation (JinjaRenderer#evaluate_value!)
+      # rather than the hash lookup below - a None result reaches the test as
+      # JSON null, not  (issue: regex_search no-match under `is not none`).
       if expression_operand?(var_name)
-        # var_name may also be a bare function-CALL expression, not a
-        # filter chain - `lookup('vars', item) is not string`
-        # (inmotionhosting.apache's own required-variable-type assert)
-        # matched THIS type-test shortcut (checked before the generic
-        # REGEX_GENERIC_IS_TEST/REGEX_BARE_CALL engine delegation
-        # fallback further down, which never got a chance to run) with
-        # var_name literally "lookup('vars', item)" - the plain hash/
-        # dotted-path lookup below has no notion of a function call at
-        # all, so `vars["lookup('vars', item)"]?` always missed:
-        # undefined, so "is not string" was unconditionally true
-        # regardless of what the lookup actually returned. Same
-        # JinjaRenderer route the `|` filter-chain branch already uses.
-        #
-        # Route through JinjaRenderer#evaluate_value! (structured, not
-        # render-then-parse): a filter chain whose final value is Python
-        # None - regex_search with no match, as of the round-189 fix -
-        # must reach the type test as JSON null, not as the empty STRING
-        # the String-rendering bridge turned it into (JSON.parse("")
-        # raised, the rescue substituted JSON::Any.new(""), and
-        # `(x | regex_search(...)) is not none` was TRUE for a no-match,
-        # failing a succeeding task - buluma.cve_2024_3094's own
-        # list-form failed_when). evaluate_value! returns nil for
-        # UNDEFINED (a genuinely missing variable), which falls back to
-        # the old render-then-parse path below for that case.
+        # Same routing for a bare function-CALL operand (`lookup(...) is not
+        # string`): the literal call text never matches a vars key.
+        # Structured evaluation (not render-then-parse): a None chain result
+        # reaches the test as JSON null, not the empty string the text bridge
+        # produced. Undefined falls back to the old render-then-parse path.
         structured = begin
           VariableSubstitutor::JinjaRenderer.new(vars, true).evaluate_value!(var_name)
         rescue e : Krikri::FilterPluginError | Krikri::TestPluginError
@@ -4240,7 +3101,7 @@ module Krikri
       when "false"
         value.raw.is_a?(Bool) && value.raw.as(Bool) == false
       when "falsy"
-        # !truthy: null, false, 0, "", empty list/dict (P2.4)
+        # !truthy: null, false, 0, "", empty list/dict.
         case raw = value.raw
         when Nil     then true
         when Bool    then !raw
@@ -4252,19 +3113,15 @@ module Krikri
         else              false
         end
       when "abs"
-        # Ansible's path test (os.path.isabs), not a number check -
-        # live-verified: `'/etc/x' is abs` is True, `5 is abs` fails.
+        # Ansible's path test (os.path.isabs), not a number check.
         path = value.as_s?
         raise "expected str, bytes or os.PathLike object, not #{value.raw.is_a?(Int64) ? "int" : value.raw.class.name.downcase}" unless path
         path.starts_with?("/")
       when "isnan", "nan"
         value.raw.is_a?(Float64) && value.raw.as(Float64).nan?
       when "uri", "url"
-        # uri.py's own urlparse semantics - every string a parse accepts
-        # (and `none`) answers `is uri`, while `is url` adds the
-        # netloc-or-file rule (issue #3108, live-verified vs 2.21.6; the
-        # old scheme://regex answered False for `'x'` where real answers
-        # True). Shared with the engine-side registration.
+        # uri.py urlparse semantics: every parseable string (and none) answers
+        # `is uri`; `is url` adds the netloc-or-file rule (issue #3108).
         KrikriJinjaFilters.uri_test(test_name, value, nil)
       when "mapping"
         value.raw.is_a?(Hash)
@@ -4273,13 +3130,8 @@ module Krikri
       when "boolean"
         value.raw.is_a?(Bool)
       when "number", "integer", "float"
-        # Jinja2's own `number` matches both int and float; `integer`/
-        # `float` are narrower Jinja2 tests for just one or the other.
-        # JSON::Any stores whole numbers as Int64 and fractional ones as
-        # Float64, matching Ansible's own YAML/JSON type inference.
-        # A BIGINT_SENTINEL_PREFIX-marked string (an integer too wide for
-        # Int64 - see Krikri::BIGINT_SENTINEL_PREFIX) tests as the int it
-        # represents.
+        # Jinja2 `number` matches int and float; `integer`/`float` one each.
+        # BIGINT_SENTINEL strings (ints too wide for Int64) test as the int.
         case test_name
         when "integer"
           value.raw.is_a?(Int64) || (value.raw.is_a?(String) && !!Krikri.bigint_digits(value.raw.as(String)))
@@ -4294,21 +3146,14 @@ module Krikri
       when "iterable"
         value.raw.is_a?(Array) || value.raw.is_a?(Hash) || value.raw.is_a?(String)
       when "none"
-        # Jinja2's `none`/`null` test - real Python `None`/YAML `null`,
-        # distinct from "undefined" (a key that isn't present at all).
-        # Found via robertdebock.mysql's own `mysql_bind_address is not
-        # none` assert (round 18) - entirely unimplemented before, same
-        # failure mode every other type test here originally had: fell
-        # through to #evaluate_truthiness, always false, so `is not none`
-        # on a real, correctly-set string default failed the assert.
+        # Jinja2's `none`/`null` test: a real None, distinct from "undefined".
         value.raw.nil?
       else
         false
       end
     end
 
-    # The uniform test-failure framing for every version-test validation
-    # error: ansible-core wraps test exceptions as "The test plugin
+    # Uniform version-test failure framing: "The test plugin
     # 'ansible.builtin.<name>' failed: <inner>".
     private def self.version_test_fail(test_name : String, inner : String) : NoReturn
       text = PluginFailure.message("test", "ansible.builtin.#{test_name}", inner)
@@ -4317,11 +3162,9 @@ module Krikri
     end
 
     private def self.evaluate_version_test(left_expr : String, test_name : String, positional : Array(String), kwargs : Hash(String, String), vars : Hash(String, JSON::Any), raise_undefined : Bool = false) : Bool
-      # ansible-core 2.19.11's version_compare validation order, each
-      # message byte-pinned against the live engine: unknown kwargs,
-      # binding conflicts, missing version, the strict/version_type
-      # mutual exclusion, empty operands, the version-type map, the
-      # operator map, and only then the comparison itself.
+      # Validation order (byte-pinned): unknown kwargs, binding conflicts,
+      # missing version, strict/version_type exclusion, empty operands,
+      # version-type map, operator map, then the comparison itself.
       if unknown = kwargs.keys.find { |k| !{"operator", "version", "strict", "version_type"}.includes?(k) }
         version_test_fail(test_name, "version_compare() got an unexpected keyword argument '#{unknown}'")
       end
@@ -4336,9 +3179,8 @@ module Krikri
         operator_expr = kwargs["operator"]
       end
       operator_expr ||= "eq"
-      # Positionals past the operator bind to strict/version_type, in
-      # signature order - `version('2.11', '<=', 'extra')` really does
-      # treat 'extra' as strict (live-verified: condition true).
+      # Positionals past the operator bind to strict/version_type in
+      # signature order (`version('2.11', '<=', 'extra')` treats 'extra' as strict).
       strict_expr = positional[2]?
       version_type_expr = positional[3]?
       if positional.size > 4
@@ -4353,8 +3195,7 @@ module Krikri
         elsif expr == "True" || expr == "False" || expr == "None"
           JSON::Any.new(expr == "True" ? true : (expr == "False" ? false : nil))
         else
-          # evaluate_value returns a union of scalar/list values, not
-          # JSON::Any - re-wrap it for the truthiness helpers below.
+          # evaluate_value returns a scalar/list union, not JSON::Any - re-wrap.
           case v = evaluate_value(expr, vars, raise_undefined)
           when Array(String)
             JSON::Any.new(v.map { |part| JSON::Any.new(part) })
@@ -4375,14 +3216,9 @@ module Krikri
       end
 
       left_value = evaluate_value(left_expr.strip, vars, raise_undefined)
-      # ansible hands the operand to `to_text()`, which for a container is
-      # Python's `str()`: the bare `ansible_version` magic-var dict comes
-      # out as its own repr and the LooseVersion comparison then dies on
-      # the mixed components (timorunge.sssd's `update_cache:` gate,
-      # "Version comparison failed: '<' not supported between instances of
-      # 'str' and 'int'", live-verified vs 2.21.6). Stringifying it as
-      # compact JSON instead left this comparison answering a branch and
-      # running tasks Ansible never reached.
+      # The operand goes through Python to_text()/str(): a container comes
+      # out as its repr, and the LooseVersion comparison then dies on mixed
+      # components - compact JSON would wrongly answer a branch instead.
       left = if (resolved = resolve_json(left_expr, vars)) && (resolved.raw.is_a?(Hash) || resolved.raw.is_a?(Array))
                ResultDisplay.python_repr(resolved)
              else
@@ -4419,9 +3255,7 @@ module Krikri
         end
       end
 
-      # The operator map is validated AFTER the version-type selection
-      # (an invalid version_type wins over an invalid operator, as in
-      # real's own ordering).
+      # The operator map is validated AFTER version-type selection.
       op_map = {
         "==" => "eq", "=" => "eq", "eq" => "eq",
         "<" => "lt", "lt" => "lt",
@@ -4430,9 +3264,8 @@ module Krikri
         ">=" => "ge", "ge" => "ge",
         "!=" => "ne", "<>" => "ne", "ne" => "ne",
       }
-      # The operator is always spelled inline (quoted literal or bare
-      # identifier like `ge`) - resolve a quoted literal but never treat
-      # a bare word as a variable reference.
+      # The operator is always spelled inline (quoted or bare like `ge`):
+      # resolve a quoted literal, never treat a bare word as a variable.
       op_text = quoted_literal?(operator_expr.strip) ? unquote_literal(operator_expr.strip) : operator_expr.strip
       op = op_map[op_text]?
       unless op
@@ -4455,15 +3288,13 @@ module Krikri
       else           cmp >= 0
       end
     rescue ex : VariableSubstitutor::FilterCore::VersionCompareError
-      # Everything FilterCore's comparison cores raise arrives wrapped
-      # in Ansible's own "Version comparison failed: ..." framing.
+      # Everything FilterCore's comparison cores raise arrives wrapped in
+      # Ansible's "Version comparison failed: ..." framing.
       version_test_fail(test_name, "Version comparison failed: #{ex.message}")
     end
 
-    # Python truthiness for a resolved kwarg value (None/False/0/"" are
-    # falsy, everything else truthy) - `strict=""` really does select
-    # StrictVersion in real, because the test's body is a plain `if
-    # strict:`, not Ansible's boolean() coercion.
+    # Python truthiness for a resolved kwarg: `strict=""` selects
+    # StrictVersion because the body is a plain `if strict:`.
     private def self.python_truthy?(value : JSON::Any) : Bool
       case raw = value.raw
       when Nil          then false
@@ -4488,22 +3319,10 @@ module Krikri
       end
     end
 
-    # Decodes Jinja2/Python string-literal escape sequences inside a
-    # quoted literal's interior - Jinja's lexer decodes \n, \t,
-    # \\, \', \", \x##, \u#### (and friends) when it tokenizes a string
-    # literal in an EXPRESSION context, so a when:/assert:/failed_when:
-    # clause like
-    #   out.stdout == 'line-one\nline-two'
-    # (the \n arriving as literal two characters - a plain YAML scalar
-    # keeps backslash-n verbatim) compares against a real newline and
-    # passes. Previously the interior was returned verbatim, so the
-    # right-hand side held literal backslash-n and every such
-    # comparison evaluated false while ansible-core 2.19 passed
-    # (found live via the modules_systems.yml benchmark's payload
-    # byte-diff assert). Only escape sequences Jinja's own STRING
-    # lexer honors are decoded; unknown backslash sequences are kept
-    # literally (lenient, same posture as LineEditor's backref-template
-    # expander - real Python raises "bad escape" there).
+    # Decode Jinja2/Python string-literal escapes (\n, \t, \\, \', \",
+    # \x##, \u####) in a quoted literal's interior, so `'line-one\nline-two'`
+    # compares against a real newline. Unknown escapes stay literal (lenient;
+    # real Python raises "bad escape").
     private def self.decode_jinja_escapes(text : String) : String
       return text unless text.includes?('\\')
 
@@ -4555,7 +3374,7 @@ module Krikri
     end
 
     # Loose-version comparison delegated to FilterCore (shared with the
-    # krikri-jinja filters) with the test-plugin framing around its error.
+    # krikri-jinja filters) with test-plugin framing around its error.
     private def self.compare_versions(a : String, b : String, test_name : String) : Int32
       VariableSubstitutor::FilterCore.loose_version_cmp(a, b)
     rescue ex : VariableSubstitutor::FilterCore::VersionCompareError
@@ -4566,70 +3385,28 @@ module Krikri
     end
 
     private def self.evaluate_in(condition : String, vars : Hash(String, JSON::Any), raise_undefined : Bool = false) : Bool
-      # #split_by_operator (already used above for and/or) is quote- and
-      # paren-depth-aware; a plain `condition.split(" in ", 2)` is not,
-      # so a quoted literal that happens to contain the word "in" as
-      # its own word - `'already in peer list' not in probe2.stdout`,
-      # a real geerlingguy.glusterfs-cluster peer-probe idempotency
-      # check (`gluster peer probe` prints exactly that phrase for an
-      # already-probed peer) - split at the FIRST " in " it found,
-      # which was the one INSIDE the quoted string ("already[ in ]peer
-      # list"), not the real `in` operator - producing a nonsensical
-      # item/container pair and silently evaluating changed_when as
-      # true on every single run, never converging.
+      # #split_by_operator is quote/paren-aware; a plain split on " in "
+      # would cut a quoted literal containing the word "in" at its FIRST
+      # occurrence (inside the quotes) instead of the real operator.
       parts = split_by_operator(condition, " in ")
       return false if parts.size < 2
 
       item_expr = parts[0].strip
       container_expr = parts[1..].join(" in ").strip
 
-      # A Hash-valued container - most commonly the `vars` magic
-      # variable itself (`item.var_name not in vars`,
-      # inmotionhosting.monit's own "Remove nonexistent services" task)
-      # - needs a real KEY-membership test. #evaluate_value's own return
-      # union has no Hash case at all, so a Hash falls through to
-      # #json_any_to_value's `else -> value.to_s` branch below and gets
-      # stringified into one big compact-JSON dump; the generic
-      # `container.includes?(item.to_s)` string branch then does a raw
-      # SUBSTRING search over that whole dump instead of a key lookup -
-      # spuriously true whenever the substring happens to appear
-      # ANYWHERE inside another variable's own value, not just as a key.
-      # Found live: `monitored_services` (itself one of the vars in
-      # scope) holds the literal string "apache_daemon" nested inside
-      # it, so `'apache_daemon' in vars` substring-matched the whole
-      # vars-dump text and came back true even though "apache_daemon"
-      # is not itself a variable name - inverting `not in vars` to
-      # false and leaving the service in the list instead of removing
-      # it, so a later task's template referencing the (genuinely
-      # undefined) `apache_daemon` variable failed outright where
-      # Ansible had already filtered it out.
+      # A Hash container (`x not in vars`) needs a real KEY test: the value
+      # union has no Hash case, so stringification + substring search would
+      # match the key ANYWHERE inside another variable's value.
       if (resolved = VariableSubstitutor::VariableLookup.new(vars).resolve(container_expr)) && resolved.raw.is_a?(Hash)
         item = evaluate_value(item_expr, vars, raise_undefined)
         return resolved.raw.as(Hash).has_key?(item.to_s)
       end
 
-      # Jinja2 evaluates `x in y` as `y.__contains__(x)` with the
-      # LEFT operand evaluated first - the ordering below keeps that,
-      # and the rescue only reshapes the failure message for one
-      # specific case: a plain-STRING container. A Python
-      # str.__contains__ requires its argument to itself be a `str` -
-      # an Undefined marker isn't one (Jinja2 defers the undefined
-      # raise to force time, so the marker object reaches __contains__
-      # intact) - so Ansible hard-fails the task with Python's own
-      # TypeError text ("'in <string>' requires string as left operand,
-      # not UndefinedMarker") rather than the generic "'node_1' is
-      # undefined" the strict raise below used to surface first
-      # (`when: node_1 in
-      # hostvars[inventory_hostname]['ansible_nodename']` with `node_1`
-      # never defined). That TypeError is ansible's RenderExpressionError,
-      # so every clause boundary words it "Error rendering expression:"
-      # (issue #3229: acikogun.winit's `go_rmt_ver.content not in
-      # go_local_ver.stdout | default('notinstalled')` in check mode).
-      # Deliberately NOT widened to the undefined-in-*list* path
-      # (list.__contains__ compares by equality and returns False for an
-      # Undefined without raising - Ansible skips such a task) or to any
-      # raise_undefined=false (lenient) caller: both keep their existing
-      # behavior untouched.
+      # `x in y` evaluates left first; a plain-STRING container requires a
+      # str argument, so an undefined left raises Python's TypeError text, not
+      # the generic undefined wording (issue #3229). NOT widened to the
+      # undefined-in-list path (list.__contains__ returns False) or lenient
+      # callers.
       begin
         item = evaluate_value(item_expr, vars, raise_undefined)
       rescue ex : UndefinedVariableError
@@ -4644,64 +3421,24 @@ module Krikri
 
       container = evaluate_value(container_expr, vars, raise_undefined)
 
-      # A container Python cannot iterate at all raises TypeError instead
-      # of answering: real ansible fails the clause with "Error rendering
-      # expression: argument of type 'NoneType' is not iterable"
-      # (live-verified vs 2.21.6 for null, int, float, bool variables and
-      # a `none` literal). The `false` arm below answered instead, which
-      # turned `not in` into a silent true and ran a task real dies on:
-      # issue #1911, srikalyan.docker's `regex_search` over an empty
-      # stdout stores null, then `... not in docker_compose_current_version`
-      # ran where ansible's clause failed. Only strict (task-level
-      # when:/assert:/changed_when:/failed_when:) callers raise; the
-      # lenient ternary/inventory-filter fallbacks keep their
-      # long-standing false, the same split as
-      # #raise_consumed_undefined!.
+      # A non-iterable container raises TypeError in real ("argument of type
+      # 'NoneType' is not iterable"; issue #1911). Only strict callers raise;
+      # lenient fallbacks keep false (same split as #raise_consumed_undefined!).
       if raise_undefined && !iterable_container?(container)
         raise RenderExpressionError.new(
           "argument of type '#{container_type_name(container_expr, vars, container)}' is not iterable")
       end
 
-      # Check if item is in container (string or array). Every array
-      # value this evaluator ever produces - whether from a literal
-      # `[0, 3, 4]` or a real variable - is Array(String), since
-      # evaluate_value/json_any_to_value both stringify every element
-      # (Array(String) is the only array shape this method's own return
-      # type allows). `item` itself, though, keeps its real type (an
-      # Int64 for something like a registered command's `.rc`) - so
-      # comparing it against the container unstringified
-      # (`container.includes?(item)`) compared an Int64 against String
-      # elements, which Crystal's `==` never treats as equal, so
-      # membership always came back false. `failed_when: result.rc not
-      # in [0, 3, 4]` (openstack.ansible-hardening's own kdump-service
-      # check, "not in" is `!evaluate_in`) therefore always evaluated
-      # true regardless of the real rc, hard-failing a task
-      # Ansible treats as a legitimate rc=3/4 success and halting the
-      # rest of the play for that host.
+      # Array elements are stringified (Array(String) is the only shape this
+      # returns), but the item keeps its real type - an Int64 item never equals
+      # a String element, so compare item.to_s against the container.
       if container.is_a?(String)
         container.includes?(item.to_s)
       elsif container.is_a?(Array)
-        # Python's list membership compares with ==, so a numeric item
-        # matches its element by VALUE: `5|float in [3, 3.0, 4, 4.0, 5, 5.1]`
-        # is true because 5.0 == 5. The elements are stringified ("5"),
-        # so the plain string compare misses "5.0" - a bare `when:` with
-        # that expression ran a task Ansible skips.
-        #
-        # But stringification ALSO erased each element's original type,
-        # and Python's == never crosses the str/number boundary: `8 in
-        # ["7", "8"]` is False in real Jinja2 (int 8 != str "8"), while
-        # the all-strings compare below answered True. bodsch.php's own
-        # prepare.yml asserts exactly that shape (`php_version | int not
-        # in ["7", "8"]` - an assert Ansible passes, this engine
-        # fatals). Where the container's real element types are still
-        # recoverable (the structured Jinja path evaluates the same
-        # expression to typed values), compare against the TYPED
-        # elements with Python's own equality rules - authoritative
-        # when available, so a non-match is NOT re-checked against the
-        # stringified view (which would re-match int 8 against "8").
-        # Anything the structured path can't type keeps the
-        # pre-existing stringified compare below, so the rc/float
-        # cases above stay answered the way they always were.
+        # Python's `in` compares with ==: numeric items match by VALUE, but a
+        # str never equals a number (`8 in ["8"]` is False). Where typed elements
+        # are recoverable, use them (authoritative - a non-match is not re-checked
+        # against the stringified view); otherwise keep the stringified compare.
         if (typed = typed_membership_elements(container_expr, vars))
           return typed.any? { |element| python_membership_equal?(item, element) }
         end
@@ -4716,20 +3453,15 @@ module Krikri
       end
     end
 
-    # Python's `in` calls the container's __contains__, so only a str,
-    # list, tuple, dict (or other sequence/mapping) answers at all;
-    # None/int/float/bool raise TypeError before any comparison happens.
+    # Only str/list/tuple/dict (sequences/mappings) answer `in`; None/int/
+    # float/bool raise TypeError before any comparison.
     private def self.iterable_container?(container : String | Int64 | Float64 | Bool | Nil | Array(String)) : Bool
       container.is_a?(String) || container.is_a?(Array)
     end
 
     # The type name Python's TypeError prints for a non-iterable `in`
-    # container. Ansible's yaml loader tags the scalars it read from a
-    # file (`_AnsibleTaggedInt`/`_AnsibleTaggedFloat`), while a literal
-    # in the clause and a gathered fact arrive untagged (plain
-    # `int`/`float`) - live-verified vs 2.21.6 across all four, so the
-    # name comes from the container's own stored value when the operand
-    # is a plain reference and from the evaluated type otherwise.
+    # container: YAML-loaded scalars are tagged (`_AnsibleTaggedInt`), clause
+    # literals and facts are plain `int`/`float`.
     private def self.container_type_name(container_expr : String,
                                          vars : Hash(String, JSON::Any),
                                          container : String | Int64 | Float64 | Bool | Nil | Array(String)) : String
@@ -4748,21 +3480,12 @@ module Krikri
       end
     end
 
-    # The container of an `in`/`not in` test, re-evaluated STRUCTURALLY
-    # (typed JSON::Any elements) instead of this evaluator's own
-    # stringified Array(String) view. Returns nil whenever the typed
-    # view is unavailable or untrustworthy - a structured evaluation
-    # failure, a non-list result, a list holding a nested list/dict
-    # (this evaluator's value model has no structural == to compare a
-    # membership item against), or an element that is still unrendered
-    # Jinja (the structured path does not perform Ansible's recursive
-    # re-templating of a variable's own value, so comparing such an
-    # element raw would test the literal template text) - and the
-    # caller keeps its pre-existing stringified comparison.
+    # The `in` container re-evaluated STRUCTURALLY (typed elements), or nil
+    # when unavailable/untrustworthy (evaluation failure, non-list, nested
+    # containers, still-unrendered Jinja) - the caller keeps stringified.
     private def self.typed_membership_elements(container_expr : String, vars : Hash(String, JSON::Any)) : Array(JSON::Any)?
-      # A lookup runs real side effects; the stringified view above has
-      # already evaluated the container once, so a second full
-      # evaluation here would run them twice.
+      # A lookup has side effects and was already evaluated once above; a
+      # second full evaluation would run them twice.
       return nil if container_expr.includes?("lookup(") || container_expr.includes?("query(")
 
       typed = begin
@@ -4783,12 +3506,9 @@ module Krikri
       elements
     end
 
-    # Python's own `==` semantics for one `in`-list membership check: a
-    # str never equals a number or bool (`8 == "8"` is False - the
-    # assert bodsch.php's prepare.yml gates its php-version sanity on,
-    # which the stringified compare wrongly matched), numbers compare
-    # across int/float by value (`8 == 8.0` is True), and bool is
-    # Python's int subclass (`True == 1`). None only equals None.
+    # Python `==` for one membership check: str never equals number/bool
+    # (`8 == "8"` False), numbers compare across int/float, bool is an int
+    # subclass (`True == 1`), None only equals None.
     private def self.python_membership_equal?(item : String | Int64 | Float64 | Bool | Nil | Array(String), element : JSON::Any) : Bool
       case element.raw
       when String
@@ -4818,26 +3538,17 @@ module Krikri
       end
     end
 
-    # Ansible's own escape hatch for the strict-boolean-conditional
-    # rule it introduced in 2.19; this project's benchmark harness has
-    # set it on the real-Ansible side since round 20, so honouring it
-    # here keeps both engines comparable under the same environment.
+    # Ansible's escape hatch for strict-boolean conditionals; the benchmark
+    # harness sets it on the real side, so honouring it keeps engines comparable.
     @@broken_conditionals_warned = false
-    # Where the one-time warning goes. STDERR in production; a test swaps in
-    # a buffer to count how many times it prints.
+    # Where the one-time warning goes (STDERR; tests swap in a buffer).
     class_property broken_conditionals_warning_io : IO = STDERR
-    # Parsed once per process: this predicate runs on hot conditional
-    # paths (every strict check), and ENV cannot change mid-process in
-    # the engine. Tests that flip the variable must also reset this
-    # cache (see ConditionalEvaluator.reset_broken_conditionals_cache_for_test).
+    # Parsed once per process (hot path; ENV cannot change mid-process).
+    # Tests flipping the var reset this cache.
     @@broken_conditionals_cached : Bool? = nil
 
-    # Race-free for the reason the regex cache is (see cached_regex): one OS
-    # thread, and no fiber switch between the `warned` test and its set. So
-    # the warning prints exactly once per process, and the flag is already
-    # set if the write below yields, so a fiber that interleaves there cannot
-    # print a second copy. Two fibers that both miss the parsed cache
-    # compute the same boolean from ENV, so the cache write is harmless too.
+    # Race-free as the regex cache: one OS thread, no fiber switch between
+    # the `warned` test and set, so it prints exactly once per process.
     def self.allow_broken_conditionals? : Bool
       @@broken_conditionals_cached ||= begin
         value = ENV["ANSIBLE_ALLOW_BROKEN_CONDITIONALS"]?
@@ -4855,46 +3566,19 @@ module Krikri
       @@broken_conditionals_cached = nil
     end
 
-    # Test-only: forget that the warning already printed, so a test can
-    # observe the first print again. Does not touch the parsed-value cache.
+    # Test-only: forget the warning printed (parse cache untouched).
     def self.reset_broken_conditionals_warning_for_test : Nil
       @@broken_conditionals_warned = false
     end
 
-    # Evaluate truthiness of a value. *python_truthiness* selects real
-    # Python/Jinja string truthiness (see the String case below).
+    # Evaluate truthiness. *python_truthiness* selects real Python/Jinja
+    # string truthiness (see the String case).
     private def self.evaluate_truthiness(condition : String, vars : Hash(String, JSON::Any), strict : Bool = false, raise_undefined : Bool = false, python_truthiness : Bool = false) : Bool
-      # Ansible/Python `bool([])` and `bool({})` are both False -
-      # but #evaluate_value's own return union (String | Int64 | Bool |
-      # Nil | Array(String)) has no Hash case at all (an empty Hash's
-      # own #to_s, "{}", is a non-empty STRING - always truthy under the
-      # String case below) and every Array collapses to Array(String)
-      # with no truthiness case in the `case` below either (silently
-      # falling through to the unconditional `else -> true`). Checked
-      # directly against the resolved JSON::Any (VariableLookup#resolve,
-      # the same simple/dotted/indexed resolver {{ }} substitution
-      # already uses) before ever going through that lossy conversion.
-      # Found in the audit pass following the krikri-jinja engine `Value#truthy?`
-      # fix (same bug class - empty-container truthiness - in a
-      # completely separate, hand-rolled evaluator this codebase also
-      # maintains): `when: my_list` with `my_list: []` (or `my_dict:
-      # {}`) always ran the task, verified directly against real
-      # Python's own `bool([])`/`bool({})`.
-      # Real renders the deciding container's own stored template text
-      # (each lazily-templated item/value) at conditional-decision time,
-      # so an undefined reference inside a list's item surfaces there:
-      # ansible-core 2.19 fails the task with
-      # "Task failed: Error while evaluating conditional: 'sudoer' is
-      # undefined" (issue #218, arnobirchler.docker's
-      # `docker_users: ["{{ sudoer }}"]` under a bare
-      # `when: docker_users`), not with the container-type
-      # ConditionalBooleanError this engine used to raise straight off
-      # the unrendered raw shape (with `sudoer` defined both engines
-      # already agree on that container-type error). Rendering only
-      # decides raise-vs-pass; the rendered values are discarded -
-      # per-item rendering never changes a container's own length or
-      # type, so the decision below stays on the raw shape, and
-      # execution-resolved leaves keep their never-rerendered gate.
+      # Empty containers are falsy, but the return union has no Hash case
+      # ("{}" is a truthy String) and no Array truthiness arm (falls to else->true).
+      # Decide on the resolved JSON::Any first. Real renders the container's
+      # leaves at decision time, so an undefined inside surfaces there (issue
+      # #218); rendering only decides raise-vs-pass, values are discarded.
       if resolved = VariableSubstitutor::VariableLookup.new(vars).resolve(condition)
         case raw = resolved.raw
         when Hash
@@ -4914,52 +3598,20 @@ module Krikri
 
       value = evaluate_value(condition, vars, raise_undefined, strict)
 
-      # ansible-core 2.19 requires a conditional to end in a REAL
-      # boolean: anything else fails the task with "Conditional result
-      # (X) was derived from value of type 'T'. Conditionals must have a
-      # boolean result." - even the very common bare-truthy-variable
-      # idiom (`when: some_string`, `when: some_int`). Differentialed
-      # over six shapes against 2.19.4: only a genuine bool passes.
-      #
-      # `ANSIBLE_ALLOW_BROKEN_CONDITIONALS` turns it back off, exactly as
-      # it does there - which is also what keeps this project's own
-      # benchmark harness comparable, since it has set that variable for
-      # the real-Ansible side since round 20.
+      # Strict gate: ansible-core requires a REAL boolean result, else the
+      # ConditionalBooleanError wording - even bare truthy variables. Only a
+      # genuine bool passes. ANSIBLE_ALLOW_BROKEN_CONDITIONALS turns it off.
       if strict && !allow_broken_conditionals?
         case raw_value = value
         when Bool
           # The only shape Ansible accepts.
         when String
-          # "undefined" is this codebase's own unresolved-lookup
-          # sentinel, reported below as the NoneType it stands for.
-          #
-          # A raw value of exactly "True"/"False" is this codebase's own
-          # string rendering of a variable whose ENTIRE value is a `{{
-          # boolean-expression }}` (e.g. jdauphant.dns's own
-          # `dns_forced_in_dhclientconf: "{{ansible_os_family == 'Debian'
-          # or ansible_os_family == 'Redhat'}}"`, used bare or combined
-          # via `and` in a when:). Ansible's Jinja2-native templating
-          # preserves the boolean TYPE all the way through variable
-          # storage for a whole-value template like this, so `when:
-          # dns_forced_in_dhclientconf` never sees anything but a real
-          # bool there; this codebase's string-based substitution loses
-          # that typing, rendering the SAME semantic value as the text
-          # "True" instead - previously indistinguishable from a
-          # genuinely non-boolean string (`when: some_string_var`, which
-          # Ansible DOES correctly reject under ansible-core 2.19's
-          # strict conditional-boolean requirement) and always raised,
-          # even for the common bare-variable idiom, not just the `and`
-          # case found benchmarking jdauphant.dns.
-          #
-          # The carve-out now only covers values that reach this gate
-          # ALREADY stringified (an earlier pipeline stage rendered the
-          # template before the conditional ever saw it) - a bare
-          # variable whose stored value is still raw `{{ }}` template
-          # text gets its result type recovered structurally first (see
-          # #strict_typed_whole_span_value in #evaluate_value's
-          # bare-variable branch), so a template whose expression
-          # genuinely yields a string raises there instead of slipping
-          # through here (issue #73).
+          # "undefined" is the unresolved-lookup sentinel, reported as NoneType.
+          # A raw "True"/"False" reaching this gate already-stringified (an earlier
+          # stage rendered a whole-`{{ }}` bool template to text) is accepted; a bare
+          # variable still holding raw `{{ }}` text is typed structurally first
+          # (#strict_typed_whole_span_value; issue #73), so a string-yielding template
+          # raises there instead of slipping through here.
           unless raw_value == "undefined" || raw_value == "True" || raw_value == "False" ||
                  raw_value == Krikri::OMIT_SENTINEL
             raise ConditionalBooleanError.for_result(!raw_value.empty?, "str")
@@ -4973,25 +3625,15 @@ module Krikri
         end
       end
 
-      # Python's `bool()` of a CONTAINER is its emptiness, but
-      # #evaluate_value's own return union carries a list only as
-      # Array(String) - with no truthiness arm in the `case` below, so it
-      # fell through to the unconditional `else -> true` - and cannot
-      # carry a Hash at all: an empty one stringifies to the text "{}",
-      # which the String arm reads as truthy. Both shapes therefore
-      # answered "truthy" for an EMPTY result, so `not (x | selectattr(
-      # 'image', 'defined'))` over a list of plain image-name strings (real
-      # Jinja2's selection stays an empty list, and Python's `not []` is
-      # True) skipped the task real runs - issue #2409's
-      # ikke_t.podman_container_systemd "Convert container_image_list to
-      # new form". Sits AFTER the strict boolean-type gate above, which
-      # keeps owning real's container-type error for a bare `when: []`.
+      # Container truthiness is emptiness, but the union carries lists only
+      # as Array(String) (no case arm -> else true) and no Hash at all ("{}" ->
+      # truthy String): an empty result answered truthy (issue #2409). Sits AFTER
+      # the strict gate, which owns the bare-`when: []` type error.
       if value.is_a?(Array)
         return !value.empty?
       end
-      # A Hash result needs its TYPE recovered structurally, not guessed
-      # from the text: a string-PRODUCING filter can legitimately render
-      # "{}" (`x | to_json`) and real Jinja keeps that a truthy str.
+      # A Hash's type is recovered structurally, never guessed from text:
+      # a string filter can legitimately render "{}" (`x | to_json`, truthy str).
       if value == "{}" && (container = structural_container_value(condition, vars))
         return container_python_truthy?(container)
       end
@@ -5000,40 +3642,20 @@ module Krikri
       when Bool
         value
       when String
-        # An Omit result can never legitimately truthify a conditional:
-        # ansible-core 2.19 fails the task with "A template was resolved
-        # to an Omit scalar." when a when:/changed_when:/failed_when:
-        # condition resolves to the omit sentinel (live-verified matrix
-        # vs 2.19.11, `d.missing | default(omit)` in both contexts).
-        # Checked before the strict boolean-type gate so the Omit error -
-        # not a generic type error - is what the task reports.
+        # Omit can never truthify: real fails "A template was resolved to an
+        # Omit scalar." Checked before the strict gate so that wording, not a
+        # generic type error, is what the task reports.
         if value == Krikri::OMIT_SENTINEL
           raise ConditionalBooleanError.omit_scalar
         end
-        # "undefined" - this codebase's own sentinel for an unresolved
-        # lookup/filter result (e.g. `regex_search()`'s own "no match"
-        # return, per its own doc comment) - must be FALSY here, matching
-        # Jinja2's `Undefined`/Python's `None` (`bool(None)` is
-        # False). Found via robertdebock.mount's own handler condition
-        # `when: mount_requests | regex_search("swap")`: no "swap"
-        # anywhere in `mount_requests` correctly produced the "undefined"
-        # sentinel, but this String case only special-cased "false"/
-        # "False" - a non-empty, not-literally-"false" string is truthy
-        # by the general rule, so the handler fired unconditionally
-        # regardless of whether `mount_requests` actually mentioned swap.
+        # The "undefined" sentinel (unresolved lookup / regex_search no-match)
+        # is falsy here, like Jinja2 Undefined / Python None.
         if strict && value == "undefined"
           raise ConditionalBooleanError.for_result(false, "NoneType")
         end
         if python_truthiness
-          # Real Python/Jinja truthiness: EVERY non-empty string is
-          # truthy, the literal text "False"/"false" included - only
-          # this engine's own unresolved-lookup sentinel stands for
-          # None/Undefined and is falsy. `not php_is_installed` with
-          # php_is_installed = "False" (a genuine str: ansible keeps a
-          # block-tag set_fact template's rendered text a str, issue
-          # #469) is False in real ansible-core and was True here, which
-          # let idealista.php_role's install block run where ansible
-          # fails the strict-conditional check (issue #1349).
+          # Real Python truthiness: EVERY non-empty string is truthy, "False"
+          # included (issue #1349/#469); only the unresolved sentinel is falsy.
           return !value.empty? && value != "undefined"
         end
         !value.empty? && value != "false" && value != "False" && value != "undefined"
@@ -5049,18 +3671,10 @@ module Krikri
       end
     end
 
-    # Strictly renders every template-bearing string leaf of a resolved
-    # container *resolved* (item of a list, value of a dict, recursively),
-    # the way real renders the deciding value when a bare `when:` reaches
-    # it. The rendered values are discarded - a leaf render that CONSUMED
-    # an undefined reference raises (its UndefinedVariableError propagates
-    # to the caller, so the task fails with real's
-    # "Error while evaluating conditional: 'X' is undefined" instead of
-    # this engine's container-type error), a leaf that renders cleanly
-    # contributes nothing. The unsafe gate mirrors VariableLookup#
-    # rerender_if_templated's: execution-resolved text (registered
-    # results, facts, task-resolved values) is verbatim content, never
-    # re-rendered.
+    # Strictly render every template-bearing leaf of a resolved container;
+    # rendered values are discarded - a leaf consuming an undefined raises
+    # (real's "'X' is undefined", not a container-type error). Execution-
+    # resolved text is never re-rendered (same gate as VariableLookup).
     private def self.render_container_leaves_strictly(resolved : JSON::Any, vars : Hash(String, JSON::Any)) : Nil
       case raw = resolved.raw
       when Array
@@ -5074,12 +3688,9 @@ module Krikri
       end
     end
 
-    # The STRUCTURED value of *condition*, consulted only where
-    # #evaluate_value's own return union cannot carry a container type -
-    # so an empty-dict result ("{}" as text) can be told apart from a
-    # string-producing filter that merely renders "{}" (see the
-    # container-truthiness note in #evaluate_truthiness). nil when the
-    # chain cannot be resolved structurally or resolves to a scalar.
+    # Structured value of *condition*, consulted only where the return union
+    # cannot carry a container type ("{}" text vs a real empty dict). Nil when
+    # unresolvable structurally or scalar.
     private def self.structural_container_value(condition : String, vars : Hash(String, JSON::Any)) : JSON::Any?
       value = begin
         VariableSubstitutor::ExpressionEvaluator.new(vars, true).evaluate_structured(condition)
@@ -5100,24 +3711,14 @@ module Krikri
       end
     end
 
-    # ansible-core distinguishes two undefined-reference shapes, and
-    # the distinction is the whole point of the message: a reference whose
-    # ROOT variable doesn't exist is "'x' is undefined", while a dotted
-    # attribute miss on a variable that DOES exist and IS a dict is
-    # "object of type 'dict' has no attribute 'diff'" (verified against
-    # ansible-core 2.19). The latter is what a `changed_when: result.diff`
-    # against a module result carrying no `diff` key produces - naming the
-    # dict, not the whole path, is what tells a role author the variable
-    # resolved fine and only the attribute is missing.
+    # Two undefined shapes: a missing ROOT var is "'x' is undefined"; a
+    # dotted miss on an existing dict is "object of type 'dict' has no
+    # attribute 'diff'" - naming the dict tells the author only the
+    # attribute is missing.
     private def self.undefined_reference_message(expr : String, vars : Hash(String, JSON::Any)) : String
-      # Ask the shared chain walker first: it names the miss's container the
-      # way Ansible actually types it, which the dot-only check below can't
-      # tell - a miss on a hostvars per-host entry reports Ansible's
-      # HostVarsVars wrapper, not a plain dict (v0112358.redis_cluster
-      # round 29884671's `when: hostvars[master_item].redis_role ==
-      # "master"`; live-verified vs 2.19.11). Where the walker fully
-      # resolves the chain it declines, so every shape this check was
-      # written for still lands on the same wording as before.
+      # Ask the shared chain walker first (it types hostvars misses as
+      # HostVarsVars, not plain dict); where it fully resolves, decline so
+      # existing shapes keep their wording.
       if (missing_key = Krikri.dict_attribute_miss_name(expr, vars))
         return Krikri.dict_attribute_miss_message(missing_key, Krikri.miss_type)
       end
@@ -5128,11 +3729,8 @@ module Krikri
           return Krikri::AttributeMissWording.attribute_miss_wording("dict", attr) if parent && parent.as_h?
         end
       end
-      # The shared walker extends the same real-Ansible wording to the
-      # bracket forms this dot-only check never covered (`d['missing']`,
-      # and a dynamic key like rke2's `groups[rke2_servers_group_name]`
-      # -> "... no attribute 'masters'") - same message Ansible
-      # raises there (live-verified against 2.19.4).
+      # The shared walker extends the same wording to bracket forms
+      # (`d['missing']`, dynamic keys) this dot-only check never covered.
       Krikri.strict_undefined_message(expr, vars)
     end
 
@@ -5153,34 +3751,13 @@ module Krikri
         return false
       end
 
-      # The Python/Jinja2 `None`/`none` literal - a real keyword, not a
-      # variable reference, so it must be recognized BEFORE the
-      # raise_undefined check below or a condition as ordinary as `myvar
-      # == None` would spuriously raise "'None' is undefined" (the bare-
-      # word grammar this literal happens to share with a real variable
-      # name is otherwise indistinguishable). Previously this had no
-      # explicit case at all - it fell through to the plain "undefined
-      # variable" lookup below, which returned `nil` for the same reason
-      # a genuinely-missing variable did (there's essentially never a
-      # real variable actually named `None`/`none`) - accidentally
-      # correct for comparisons, but only because raise_undefined didn't
-      # exist yet to tell the two apart.
+      # `None`/`none` is a literal keyword, recognized BEFORE the
+      # raise_undefined check so `myvar == None` cannot raise "'None' is undefined".
       return nil if expr == "None" || expr == "none"
 
-      # `omit` - Ansible's magic bareword (a unique per-run sentinel
-      # object), same special-case VariableSubstitutor already carries for
-      # `{{ omit }}` template interpolation (see its own OMIT_SENTINEL) -
-      # but that carve-out never reached a bare `when:`/`assert:`
-      # comparison. Previously fell through to the plain variable lookup
-      # below, which found no real variable named "omit" and raised
-      # "'omit' is undefined" under raise_undefined - found via oasis_
-      # roles.rhsm's own `when: rhsm_username != omit or rhsm_
-      # activationkey != omit` (the standard "was this optional param
-      # actually given" idiom), which Ansible evaluates fine since
-      # `omit` is always a defined global there. Reusing the same
-      # sentinel string as VariableSubstitutor's keeps `x != omit`
-      # correct regardless of which evaluator resolved `x`'s own
-      # omit-default.
+      # `omit` is Ansible's magic sentinel bareword (same OMIT_SENTINEL as
+      # VariableSubstitutor): always defined, so `x != omit` must not raise
+      # "'omit' is undefined" under raise_undefined.
       return Krikri::OMIT_SENTINEL if expr == "omit"
 
       # Handle numbers
@@ -5188,114 +3765,32 @@ module Krikri
         return int_val
       end
 
-      # A bare float literal (`5.1`) on one side of a comparison, e.g.
-      # `when: zsh_version.stdout | float < 5.1` (buluma.p10k's own
-      # minimum-version gate). Returned as a real Float64 - same reason
-      # an arithmetic result keeps its Float64 (see #json_any_to_value):
-      # stringifying it used to force values_equal?'s numeric-string
-      # fallback (which also made `"9" == 9` true). Previously this fell
-      # through to the dotted-path guard just below,
-      # which only excludes float literals from the DOTTED lookup branch
-      # (correctly) but doesn't itself resolve them - execution continued
-      # to the plain "vars.has_key?" lookup, found no variable literally
-      # named "5.1", and raised "'5.1' is undefined" under raise_undefined
-      # - a real bug, not a hypothetical one: found live via
-      # buluma.p10k's own ZSH-version check, which Ansible evaluates
-      # fine (integer literals already worked; only non-integer numeric
-      # literals were missing this case).
+      # A bare float literal returns a real Float64 (stringifying forced
+      # values_equal?'s numeric-string fallback, making `"9" == 9` true).
       if float_val = expr.to_f64?
         return float_val
       end
-      # A filter chain (`mylist | length > 0`, or a bare `when: mylist |
-      # length` truthiness check), a parenthesized sub-expression
-      # (possibly with trailing dotted/indexed access - dev-sec
-      # os_hardening's own password-ageing assert: `( expiry_date.stdout |
-      # trim | to_datetime(...) - ansible_facts.date_time.date |
-      # to_datetime(...) ).days == 60`), or a top-level `-`/`*`/`/`
-      # arithmetic operator - delegates to ExpressionEvaluator, the same
-      # evaluator {{ }} substitution uses and the only one of the two
-      # that understands nested filter calls inside a parenthesized
-      # operand, datetime subtraction, `*`/`/`/`//` arithmetic, and
-      # dotted access on a sub-expression's *result* (not just on a
-      # plain variable). Previously this module had its own separate,
-      # far less capable filter-chain-only handling here, which - among
-      # other gaps - had no concept of `|` nested inside an unclosed
-      # paren at all, so a condition shaped like the one above always
-      # evaluated to undefined. `*`/`/` specifically were missing from
-      # this guard even after ExpressionEvaluator itself gained
-      # arithmetic support - found via geerlingguy.swap's own
-      # check-size.yml doing its own `{{ stat.size / 1024 / 1024 }}`
-      # comparison as a bare `when:`/`assert:`-style value, not just
-      # inside `{{ }}` template interpolation. `+` was missing too -
-      # found via wunzeco.consul-template (round 811188), whose
-      # `when: "'v' + consul_template_version in version.stderr.split('
-      # ')"` fell through to the bare variable lookup below, which
-      # tried (and failed) to find a variable literally named
-      # "'v' + consul_template_version" and hard-failed the task
-      # ("Error while evaluating conditional: ''v' +
-      # consul_template_version' is undefined") where Ansible
-      # concatenates and evaluates the membership test cleanly.
-      # A bare `(` anywhere (not
-      # just a leading one) also needs routing here - real bug found
-      # benchmarking robertdebock.squid (round 48): its own assert.yml
-      # has `squid_cache_dir.split(" ")[0] in [...]`, a Python-style
-      # `.split(...)` METHOD call (not a `| split` filter) followed by
-      # indexing. `{{ squid_cache_dir.split(" ")[0] }}` alone already
-      # rendered correctly through ExpressionEvaluator (the `{{ }}`
-      # path), but this bare (unwrapped) `assert: that:` condition fell
-      # through to the naive dotted/indexed-access splitter below
-      # instead, which has no concept of a parenthesized method call at
-      # all - it just tried (and failed) to treat `split(" ")` as a
-      # literal, nonexistent hash key, always undefined.
-      # A Python-style slice index (`item[8:]`, `list[:5]`, `list[1:3]`,
-      # `list[:-2]`) - the naive dotted/indexed splitter below can't
-      # parse a `:`-bearing bracket at all (VariableLookup#resolve treats
-      # it as a literal hash key, misses, and under raise_undefined
-      # raises "'item' is undefined"), but ExpressionEvaluator's
-      # ArraySlicer handles slices on both lists and strings. Found via
-      # sdarwin.nagios's own `when: item[8:] not in query('varnames',
-      # '.*')` looped set_fact (round 5210000): every item failed with
-      # "'item' is undefined" while Ansible set the fact (ok=1).
-      # An empty start (`[:3]`) is as valid as an empty stop (`[8:]`):
-      # Ansible evaluates `when: ver[:3] == "8.5"` on a defined var to
-      # false (skipping), while the naive splitter hard-failed "'ver' is
-      # undefined" (ecgalaxy.php, issue #488).
+      # Filter chains, parens, arithmetic, bare `(`, slices delegate to
+      # ExpressionEvaluator - the only evaluator understanding nested calls,
+      # datetime arithmetic, sub-expression dotted access. Chain heads (and
+      # bare-`+` operands) are probed strictly under raise_undefined.
       if expr.matches?(/\[[^\[\]]*\s*:\s*[^\[\]]*\]/) || expr.includes?("|") || expr.includes?("(") || expr.includes?(" - ") || expr.includes?("~") ||
          expr.includes?("*") || expr.includes?("/") || expr.includes?("+") || top_level_percent?(expr)
-        # A filter chain fed by a genuinely undefined variable is fatal
-        # for a `when:`/`assert:` in Ansible exactly as a bare
-        # undefined reference is ("Error while evaluating conditional:
-        # 'nope' is undefined" for `when: nope | length > 0`, verified
-        # against ansible-core 2.19.4) - the strict path below only ever
-        # reached the BARE-lookup branches, so anything with a filter in
-        # it stayed lenient and silently skipped the task. Same
-        # allowlist-driven check the templating and loop-source entry
-        # points use; `nope | default(...)` stays lenient, as it must.
+        # A filter chain fed by an undefined variable is fatal under strict
+        # `when:`/`assert:` exactly as a bare reference is; `| default(...)` stays
+        # lenient. Same allowlist check the templating/loop entry points use.
         if raise_undefined && (undefined_name = Krikri.undefined_filter_chain_source(expr, vars))
           raise UndefinedVariableError.new("'#{undefined_name}' is undefined")
         end
 
-        # The head is DEFINED but its own raw value is unrendered Jinja
-        # bottoming out at a name set nowhere (`site_errorlog: "/home/{
-        # { system_user }}/..."` with no system_user anywhere) -
-        # Ansible's recursive re-templating renders that value strictly
-        # before the first filter applies, failing with the innermost
-        # missing name, where the lenient re-render inside the
-        # ExpressionEvaluator delegation below baked the "undefined"
-        # sentinel into the string and this conditional silently
-        # answered falsy (inmotionhosting.php_fpm, round 82024).
+        # A defined head whose raw value bottoms out at an unset name renders
+        # strictly before the first filter (recursive re-templating), failing
+        # with the innermost missing name.
         Krikri.raise_if_chain_source_value_undefined(expr, vars) if raise_undefined
 
-        # A `+` expression that reached this delegation ONLY because of
-        # the `+` guard (no filter chain, no parens, no other operator)
-        # has no filter-chain probe above that can catch an undefined
-        # bare operand: ExpressionEvaluator's render is lenient, baking
-        # the undefined in as "", so `when: "'v' + no_such_var in ..."`
-        # would silently skip where Ansible fatally fails
-        # ("'no_such_var' is undefined" - live-verified against
-        # ansible-playbook). Probe the top-level `+` operands - only for
-        # this narrow newly-routed shape, leaving every
-        # previously-routed shape's lenient behavior untouched.
+        # A bare-`+` expression routed here only by the `+` guard has no
+        # filter-chain probe: probe top-level `+` operands before the lenient
+        # render bakes an undefined one in as "". Narrow to this shape only.
         raise_if_plus_operand_undefined(expr, vars) if raise_undefined &&
                                                        !expr.includes?("|") && !expr.includes?("(") && !expr.includes?("~") &&
                                                        !expr.includes?("*") && !expr.includes?("/") && !expr.includes?(" - ")
@@ -5303,90 +3798,35 @@ module Krikri
         evaluator = VariableSubstitutor::ExpressionEvaluator.new(vars, true)
         rendered = evaluator.evaluate(expr)
 
-        # An empty render is ambiguous between two real-Ansible shapes
-        # this string-based delegation can no longer tell apart: a
-        # genuine empty-string result AND a DEFINED None passed straight
-        # through a filter chain. The second is dev-sec.os-hardening's
-        # own `when: sysctl_overwrite | default()` (tasks/sysctl.yml)
-        # with the role's bare-key `sysctl_overwrite:` null default:
-        # Jinja2's `default()` only substitutes on an UNDEFINED
-        # value, so the defined None passes through and ansible-core
-        # 2.19's strict type check fails with NoneType - live-verified.
-        # This codebase's the krikri-jinja engine delegation also passes the None through
-        # correctly, but #format_value then stringifies JSON null as ""
-        # (a bare `{{ none_var }}` really does render empty text, so
-        # that method is right for output rendering), and the strict
-        # check below rejected the resulting "" as type 'str' instead.
-        # The "undefined"-sentinel route can't be used either - that
-        # string IS this delegation's legitimate empty-string result for
-        # an actually-substituted `default('')`. Re-resolves the chain
-        # STRUCTURALLY (the krikri-jinja engine's raw-value path, which returns JSON null
-        # for a defined None and raises/returns nil otherwise) only when
-        # the render came back empty, so a defined None returns Nil
-        # here - which #evaluate_truthiness's own strict check reports
-        # as the NoneType it stands for - while a genuinely substituted
-        # empty string keeps failing as type 'str', exactly like
-        # Ansible.
+        # An empty render is ambiguous: a genuine empty string vs a defined
+        # None passed through a chain (`x | default()` on a null default). Only
+        # the latter is NoneType under strict; re-resolve structurally to tell
+        # them apart (a substituted `default('')` stays type 'str').
         if rendered.empty?
           begin
             structured = evaluator.evaluate_structured(expr)
             return nil if structured && structured.raw.nil?
           rescue
-            # the krikri-jinja engine couldn't evaluate this chain at all (unknown
-            # feature, etc.) - the string render above is the same
-            # answer the pre-fix code gave, keep it.
+            # Engine could not evaluate the chain - keep the string render.
           end
         end
 
-        # #evaluate's own output is Python/Jinja2-repr text ("True"/
-        # "False", capitalized - matching what a real `{{ }}` span
-        # renders), not JSON - so a filter chain that resolves to a
-        # boolean (`x | bool`, `x is defined`, ...) must be recognized
-        # here BEFORE the JSON.parse fallback below, or it silently
-        # becomes the STRING "True"/"False" instead of a real Bool.
-        # Found via andrewrothstein.docker_engine's own reconfigure
-        # handler: `when: [docker_engine_manage_service | bool,
-        # docker_engine_config_reload | bool, ...]` - JSON.parse("True")
-        # raises (not valid JSON), so the fallback wrapped the literal
-        # text "True" in a JSON::Any::String, and the strict boolean
-        # check two callers up then hard-failed the handler with
-        # "Conditional result (True) was derived from value of type
-        # 'str'" even though every operand really was boolean.
+        # #evaluate output is Python-repr text ("True"/"False"), not JSON:
+        # recognize a boolean chain result before JSON.parse would re-type it as
+        # the STRING "True"/"False" and trip the strict gate.
         return true if rendered == "True"
         return false if rendered == "False"
 
-        # The lowercase spellings are the reverse case: a real boolean or
-        # None operand renders capitalized ("True"/"False", handled just
-        # above; "None", handled below as a bareword), so text reading
-        # exactly "true"/"false"/"null" can only have come out of a
-        # string-producing filter (`| lower`, `| to_json`, `| join`).
-        # Letting the JSON fallback re-type it into a real Bool/Nil lost
-        # that string-ness: stafwag.proxy_env's own gate
-        # `proxy.etc_profile_proxy | default(false) | lower not in ['false']`
-        # then compared Bool false against the string element 'false',
-        # found no match, and answered `not in` true (issue #1518).
-        # ansible-core keeps
-        # the str: `(false | lower) == 'false'` and `false | lower in
-        # ['false']` are both true there (live-verified).
+        # Lowercase "true"/"false"/"null" text can only come from a string-
+        # producing filter (`| lower`, `| to_json`): keep it a str, never re-type
+        # (issue #1518).
         return rendered if rendered == "true" || rendered == "false" || rendered == "null"
 
         parsed = Krikri.parse_json_or_python_literal(rendered)
-        # Render-then-parse cannot tell a numeric-looking STRING result
-        # from a real number: "7" off dev-sec os_hardening's
-        # `expiry_warndays.stdout | trim` re-parses as Int64 7, where
-        # real Jinja keeps a string-producing filter's result a str
-        # (`(expiry_warndays.stdout | trim) == '7'` is str-vs-str, and
-        # `'9' == 9` is False like Python's own `==`). When the
-        # structured (the krikri-jinja engine) path CAN resolve the same chain and says
-        # the result is a String, the string render's re-typing lost
-        # that - recover it. Anything the structured path cannot
-        # evaluate keeps the re-typed value, exactly as before.
-        #
-        # A container-shaped result has the same problem for its TYPE
-        # (`x | to_json` renders the text "[]"/"{}" but real keeps the
-        # str, while `x | list` really is the container), and the
-        # truthiness decided downstream depends on it: a str "[]" is
-        # truthy, an empty list is not (issue #2409).
+        # Render-then-parse cannot tell a numeric STRING result from a real
+        # number ("7" off `| trim` re-parsed as Int64); when the structured path
+        # says String, recover the str. Containers have the same type problem
+        # (`| to_json` text "[]" is a truthy str; issue #2409).
         if parsed.raw.is_a?(Int64) || parsed.raw.is_a?(Float64) ||
            parsed.raw.is_a?(Array) || parsed.raw.is_a?(Hash)
           structured = begin
@@ -5396,29 +3836,10 @@ module Krikri
           end
           parsed = structured if structured && structured.raw.is_a?(String)
         end
-        # A filter chain that RESOLVES to a dict (`reboot_required |
-        # default(false)` with the name bound to a registered task result
-        # - in check mode the registered result is the skipped dict, so
-        # dtoch56.upgrade_packages' `when:
-        # upgrade_packages_reboot_if_needed and reboot_required |
-        # default(false)` lands here, issue #1148) keeps that dict as
-        # its strict-conditional verdict in ansible-core 2.19: "Conditional
-        # result (True) was derived from value of type 'dict'". This
-        # delegation's render-to-text detour stringifies the dict here
-        # (json_any_to_value's Hash-less else branch), and the strict
-        # String gate in #evaluate_truthiness then mis-reported 'str' for
-        # the very same truthy value. Raise the dict verdict at this one
-        # point the type is still known, exactly as the bare-variable
-        # container arm in #evaluate_truthiness already does; every
-        # non-strict caller keeps the stringified passthrough.
-        #
-        # The text render alone cannot tell a dict result from a STRING
-        # whose text merely parses as JSON (`x | trim` over a variable
-        # holding a JSON document stays a str in real Jinja, and the
-        # strict gate must keep reporting 'str' for it), so the verdict
-        # is confirmed against the krikri-jinja engine's structured result - the
-        # authoritative type - and the stringified passthrough is kept
-        # whenever the krikri-jinja engine disagrees or cannot evaluate the chain at all.
+        # A chain resolving to a dict keeps that dict verdict under strict
+        # ("derived from value of type 'dict'"; issue #1148): raise it where the
+        # type is still known, confirmed against the structured result, since the
+        # text render cannot tell `{...}` from a string that merely parses as JSON.
         if strict && !allow_broken_conditionals? && parsed.raw.as?(Hash)
           structured_dict = begin
             structured = evaluator.evaluate_structured(expr)
@@ -5433,43 +3854,19 @@ module Krikri
         return json_any_to_value(parsed)
       end
 
-      # Handle the empty-dict literal (`when: my_dict == {}`) - a dict
-      # variable's own left-hand resolution falls through to
-      # #json_any_to_value's `else: value.to_s` branch (this function's
-      # return type has no Hash case at all, so a Hash raw value is
-      # stringified to compact JSON, e.g. `"{}"` for an empty Hash - see
-      # the `check_json_any.cr` probe that verified `JSON::Any.new(Hash
-      # (String, JSON::Any).new).to_s == "{}"` exactly). Without this
-      # branch, the literal `{}` on the right side fell all the way
-      # through to "not a variable" -> nil, so `dict_var == {}` compared
-      # a String against nil and was always false - found via
-      # prometheus.prometheus.alertmanager's own preflight check `when:
-      # alertmanager_route == {}` (alertmanager_route defaults to `{}`),
-      # which should fail the play (no route configured) but instead
-      # silently skipped. Only the empty-literal shape is special-cased,
-      # not general dict-literal parsing (`{'a': 1}` in a `when:` is not
-      # a pattern seen in any role benchmarked so far).
+      # The empty-dict literal: a dict variable stringifies to "{}" (no Hash
+      # in the return union), so without this branch `dict_var == {}` compared
+      # String vs nil and was always false. Only this shape is special-cased.
       return "{}" if expr == "{}"
 
-      # Handle arrays (simple list syntax). An empty literal `[]`'s inner
-      # text is "", and `"".split(',')` returns `[""]` (one empty-string
-      # element), not `[]` - without this guard, `mylist != []` compared
-      # a real empty array against a bogus 1-element array and always
-      # evaluated true (and `mylist == []` always evaluated false),
-      # found via willshersystems.sshd's own `when: sshd_trusted_user_ca_
-      # keys_list != []` guard always passing regardless of the real
-      # (empty-by-default) list.
+      # Arrays: `""` (empty `[]`) splits to `[""]`, not `[]` - guard it, or
+      # `mylist != []` always answers true on an empty-by-default list.
       if expr.starts_with?('[') && expr.ends_with?(']')
         inner = expr[1..-2].strip
         return [] of String if inner.empty?
 
-        # A trailing comma is legal Python/Jinja list syntax and yields no
-        # element - split(',') alone appends a final empty element that then
-        # got looked up as the variable '' and failed the whole conditional
-        # (`ansible_distribution in ['Debian', 'Ubuntu', ] and ...`; round
-        # 5250000, cans.package-install). The split itself is quote- and
-        # nesting-aware so a comma INSIDE a quoted element
-        # (`['a,b', 'c']`) stays part of that element.
+        # A trailing comma is legal and yields no element; the split is
+        # quote/nesting-aware so a comma inside a quoted element stays inside.
         items = (split_top_level(inner, ',') || inner.split(',')).map(&.strip).reject(&.empty?)
         return items.map { |item|
           val = evaluate_value(item, vars, raise_undefined)
@@ -5477,37 +3874,20 @@ module Krikri
         }
       end
 
-      # Dotted and/or indexed variable access (e.g. result.rc,
-      # stat_result.stat.exists, ansible_facts.getent_passwd[item][1] -
-      # dev-sec os_hardening's own way of pulling a getent entry's UID
-      # field, gating every account-management task in that role) -
-      # previously only the {{ }}-wrapped ComparisonEvaluator path
-      # supported this at all, and even the dotted-only case here never
-      # understood a trailing `[...]` (treating "getent_passwd[item][1]"
-      # as one literal, nonexistent hash key). Delegates to
-      # VariableLookup#resolve, the same chained dotted+indexed resolver
-      # {{ }} substitution uses. Guarded against float literals ("1.5")
-      # also containing a "." - those aren't variable paths, and the
-      # first segment of a real one ("result") won't itself parse as a
-      # float.
+      # Dotted/indexed access delegates to VariableLookup#resolve (chained
+      # dotted+indexed, as {{ }} substitution). Guarded against float literals.
+      # A resolved value still holding unrendered Jinja re-renders (scalar and
+      # container leaves alike) before use.
       if (expr.includes?(".") || expr.includes?("[")) && !expr.to_f64?
         parts = expr.split(/[.\[]/)
         if !parts.empty? && vars.has_key?(parts[0])
-          # Same recursive-re-templating gap as the bare "Variable
-          # lookup" case just below (which already has this fix) -
-          # found in the audit pass, not a real-host round: a dotted
-          # path (`result.stdout`, `x.y`) whose resolved value's own
-          # raw form is itself still unrendered Jinja was returned
-          # as-is, un-rendered.
+          # Same recursive-re-templating gap as the bare lookup below: a dotted
+          # path's value still holding unrendered Jinja re-renders before return.
           resolved = VariableSubstitutor::VariableLookup.new(vars).resolve(expr)
           strict_probe_templated_value(vars, resolved, raise_undefined, expr)
           resolved = rerender_if_templated(vars, resolved, expr)
-          # Exactly the container variant of the gap just above: a dotted
-          # path whose resolved value is an Array/Hash with still-unrendered
-          # Jinja leaves (`conf.users == ['root']` over
-          # `conf: {users: ["{{ myuser }}"]}`, round 5250154) used to pass
-          # through unrendered here, since Rerender.if_templated handles
-          # only a String's raw form.
+          # Container variant: an Array/Hash leaves still unrendered re-render
+          # (Rerender.if_templated handles only a String's raw form).
           if resolved && (resolved.raw.is_a?(Array) || resolved.raw.is_a?(Hash))
             resolved = rerender_container_templated(vars, resolved, raise_undefined, expr)
           end
@@ -5521,74 +3901,40 @@ module Krikri
       if vars.has_key?(expr)
         value = vars[expr]
 
-        # Ansible's recursive re-templating: a variable whose own
-        # raw value is itself unrendered Jinja (a role default defined in
-        # terms of another default, e.g. ansible-community.ansible-vault's
-        # `vault_enterprise: "{{ lookup('env', 'VAULT_ENTERPRISE') |
-        # default(false, true) }}"`) must be evaluated before its
-        # truthiness is checked - otherwise the raw, non-empty template
-        # text itself is treated as a truthy string, so `vault_enterprise`
-        # always evaluated true regardless of the real (false) default.
+        # Recursive re-templating: a variable whose raw value is still Jinja
+        # text renders before its truthiness is checked, or the raw non-empty
+        # template text itself reads truthy.
         if (raw = value.raw).is_a?(String) &&
            (raw.includes?("{{") || raw.includes?("{%") || raw.includes?("{#"))
-          # Same nested-undefined strictness as the filter-chain branch:
-          # under a task-level `when:`/`assert:` (raise_undefined) the
-          # value's own unrendered Jinja must render STRICTLY - the
-          # lenient render below bakes the "undefined" sentinel into the
-          # string, so a bare `when: site_errorlog` truthiness check
-          # answered a non-boolean string (its own downstream strict
-          # check failing with the wrong message) instead of
-          # Ansible's "'system_user' is undefined" (inmotionhosting.
-          # php_fpm, round 82024).
+          # Under raise_undefined the value renders STRICTLY (innermost missing
+          # name in the message); the lenient render would bake the sentinel in.
           strict_probe_templated_value(vars, value, raise_undefined, expr)
-          # Same bare-indirection native typing the {{ }}-wrapped
-          # ComparisonEvaluator path got (Rerender.bare_indirection_value):
-          # without it, `when: bind_python_version == '3'` re-typed the
-          # rendered "3" as Int64 and the strict == answered False where
-          # Ansible keeps the string. Deliberately skipped under strict -
-          # there a whole-value template whose result is a str must still
-          # reach the strict boolean gate below and raise.
+          # Bare-indirection native typing (Rerender.bare_indirection_value):
+          # without it a rendered "3" re-types as Int64 and `== '3'` answers false.
+          # Skipped under strict so a str result still reaches the boolean gate.
           unless strict
             if typed = VariableSubstitutor::Rerender.bare_indirection_value(vars, raw)
               return json_any_to_value(typed)
             end
           end
           rendered = render_raw_template_string(vars, raw, expr)
-          # ansible-core 2.19's native typing keeps a WHOLE-value
-          # `{{ expr }}` variable's own result TYPE through variable
-          # storage: `when: b` on `b: "{{ p != '' }}"` sees a real bool
-          # and passes, while `when: c` on `c: "{{ 'True' }}"` or
-          # `c: "{{ p and 'x' }}"` sees the STRING 'True'/'x' (Jinja's
-          # `and`/`or` return an operand unchanged, never a bool) and
-          # fails with "derived from value of type 'str'" - live-verified
-          # matrix vs 2.19 (issue #73). This codebase's render-to-text
-          # detour below loses exactly that distinction (every one of
-          # those templates renders to text that parse_json_or_python_
-          # literal re-types as a bool), which is why the strict String
-          # gate's "True"/"False" carve-out had to accept them ALL.
-          # Where the type CAN be decided here, decide it here - a
-          # genuinely-string result must raise like Ansible, and only a
-          # genuinely-bool one may take the bool shortcut; everything the
-          # helper cannot decide (escape hatch set, engine gap, undefined)
-          # returns nil and keeps the pre-existing render-then-retype
-          # behavior byte-identical, so the change is strictly additive.
+          # Whole-value `{{ expr }}` keeps its native type: a bool result passes,
+          # a string result (`{{ 'True' }}`, `{{ p and 'x' }}`) fails the strict gate
+          # (issue #73). Where decidable, decide here; undecidable shapes keep the
+          # render-then-retype path. A block-tag/multi-node template is always a str
+          # (issue #2991: zero output nodes is None), raised here rather than via
+          # the strict String gate's already-stringified carve-out.
           if strict && (typed = strict_typed_whole_span_value(vars, raw, rendered, raise_undefined))
             case typed_raw = typed.raw
             when Bool
-              # The only shape Ansible accepts, recovered at the one
-              # point the type is still known.
+              # The only shape Ansible accepts, recovered where the type is known.
               return typed_raw
             when Nil
-              # A block-tag-only template with zero output nodes is None
-              # in real ansible (issue #2991), and the strict gate below
-              # reports it as NoneType.
+              # A block-tag-only template with zero output nodes is None (issue #2991).
               return nil
             when String
-              # The template's result is genuinely a str - the same
-              # non-boolean shape the strict String gate below rejects,
-              # raised here because the re-typed text "True"/"False"
-              # would otherwise be exempted as if it were a preserved
-              # bool. The sentinels keep their own handling further down.
+              # Genuinely a str: raise here, since the re-typed "True"/"False" text
+              # would otherwise be exempted as a preserved bool.
               unless typed_raw == "undefined" || typed_raw == Krikri::OMIT_SENTINEL
                 raise ConditionalBooleanError.for_result(!typed_raw.empty?, "str")
               end
@@ -5596,30 +3942,14 @@ module Krikri
           end
           json_any_to_value(Krikri.parse_json_or_python_literal(rendered))
         elsif raw.is_a?(Array) || raw.is_a?(Hash)
-          # Ansible's recursive re-templating reaches EVERY level of a
-          # container variable's value, not just a top-level scalar:
-          # `accounts: ["{{ myuser }}"]` compared in a `when:` (`accounts
-          # != ['root']`, l3d.dotfiles round 5250154) must compare the
-          # RENDERED list `['root']`, never the literal template text -
-          # which used to compare unequal and then ran the gated task on
-          # every host instead of skipping it.
+          # Recursive re-templating reaches container leaves: `accounts != ['root']`
+          # must compare the RENDERED list, never the literal template text.
           json_any_to_value(rerender_container_templated(vars, value, raise_undefined, expr))
         else
-          # A stored String exactly "True"/"False" here is a genuine str,
-          # not this engine's whole-`{{ }}` bool rendering: a whole-value
-          # `{{ expr }}` takes the templated branch above (where issue
-          # #73's structural typing recovers the real bool), and a YAML
-          # bare bool is stored as a JSON bool - the only producers left
-          # are block-tag/multi-node templates (`{% if x %}True{% endif
-          # %}`, set_fact's stored render) whose result real
-          # ansible-core 2.19 keeps a plain str (Template.render()
-          # stringifies the moment the AST is more than one output node),
-          # so `when:` on it must fail like any other string. Raised here
-          # rather than left to the strict String gate's "True"/"False"
-          # carve-out above, which exists for values stringified before
-          # the conditional ever saw them and cannot tell these apart.
-          # Result text stays "True" even for "False" - a non-empty str
-          # is truthy, the same wording the 'str' gate emits.
+          # A stored "True"/"False" here is a genuine str (whole-`{{ }}` takes
+          # the templated branch; YAML bools are JSON bools): block-tag/multi-node
+          # templates keep real's plain str, so raise like any other string. The
+          # result text stays "True" even for "False" (non-empty str is truthy).
           if strict && !allow_broken_conditionals? &&
              (raw_str = value.raw.as?(String)) && (raw_str == "True" || raw_str == "False") &&
              !raw_str.includes?("{{") && !raw_str.includes?("{%")
@@ -5637,19 +3967,9 @@ module Krikri
       end
     end
 
-    # Whether *expr* carries a `%` OUTSIDE quotes and brackets, i.e. a real
-    # modulo/printf operator as Jinja2's grammar sees it, as opposed to one
-    # merely sitting inside a string literal (`match(".*%")`, `'50%'`,
-    # `"100%% done"`). `#evaluate_value`'s other arithmetic guards are plain
-    # `includes?` checks, which is safe for `*`/`/`/`~`/`(` (never inside an
-    # ordinary identifier or literal a conditional would keep intact) but
-    # NOT for `%` - quoted-percent operands are common in real playbooks.
-    # A top-level `%` must reach ExpressionEvaluator exactly like `*`/`/`
-    # do, or it falls through to the bare-name lookup: ansible-playbook
-    # evaluates eirikns.apt's `apt_periodic_update_package_lists % 1 == 0`
-    # assert clause as ok, while that lookup answered with
-    # "'apt_periodic_update_package_lists % 1' is undefined" and failed the
-    # whole task (issue #967).
+    # Whether *expr* has a `%` OUTSIDE quotes/brackets (a real modulo, not
+    # `'50%'`): quoted percents are common, so unlike `*`/`/` a plain includes?
+    # check is unsafe here (issue #967).
     private def self.top_level_percent?(expr : String) : Bool
       depth = 0
       quote = nil.as(Char?)
@@ -5669,31 +3989,11 @@ module Krikri
       false
     end
 
-    # The typed verdict for a bare conditional variable whose stored
-    # value is itself unrendered `{{ }}` template text - the one point
-    # where that variable's native type is still recoverable. Real
-    # ansible-core 2.19 keeps a whole-value `{{ expr }}` template's own
-    # result type through variable storage, so a whole-value template
-    # whose expression yields a bool is a bool, and one whose expression
-    # yields a string (`{{ 'True' }}`, `{{ p and 'x' }}`,
-    # `{{ (...) | to_json }}` - vaibhavpage.ansible_proxify's own
-    # proxify_it) is a str that the strict boolean check must reject,
-    # issue #73.
-    #
-    # Returns nil whenever the type cannot be decided HERE - the escape
-    # hatch is set, the template is not one whole span the engine can
-    # evaluate, or the evaluation failed - and the caller keeps its
-    # pre-existing render-then-retype behavior (the "True"/"False"
-    # carve-out) for those shapes. A template that is anything OTHER
-    # than one whole `{{ expr }}` span (multi-span/mixed text, block
-    # tags) is likewise decided WITHOUT the engine: real
-    # ansible-core's Template.render() returns a plain str the moment
-    # the template's AST is more than a single output node, so the
-    # stored value is a str no matter what the rendered text says -
-    # "True" from `{% if x %}True{% endif %}` is still a str and still
-    # fails the strict check there; the caller gets that rendered text
-    # itself as the typed value. A block tag template that renders ZERO
-    # output nodes is None instead (shared Rerender gate, issue #2991).
+    # Typed verdict for a bare variable holding unrendered `{{ }}` text -
+    # the one point its native type is recoverable (issue #73). Nil whenever
+    # undecidable here (escape hatch, non-whole-span, engine failure): the
+    # caller keeps render-then-retype. A non-whole-span template is a plain
+    # str (zero-output block tags are None; issue #2991).
     private def self.strict_typed_whole_span_value(vars : Hash(String, JSON::Any), raw : String, rendered : String, raise_undefined : Bool) : JSON::Any?
       return nil if allow_broken_conditionals?
       stripped = raw.strip
@@ -5701,12 +4001,8 @@ module Krikri
              stripped.starts_with?("{{") && stripped.ends_with?("}}")
         return VariableSubstitutor::Rerender.rendered_value(raw, rendered)
       end
-      # One whole span: the same memoized structured evaluation the
-      # re-render paths already use (`Rerender.whole_span_structured`)
-      # recovers the expression's own type (`{{ p != '' }}` -> bool,
-      # `{{ 'True' }}` -> str). An engine failure is a capability gap,
-      # not a verdict - nil sends the caller down the untouched legacy
-      # path rather than inventing a type Ansible never observed.
+      # One whole span: Rerender.whole_span_structured recovers the type.
+      # An engine failure is a capability gap (nil), not a verdict.
       begin
         VariableSubstitutor::Rerender.whole_span_structured(vars, raw)
       rescue e : UndefinedVariableError
@@ -5715,20 +4011,10 @@ module Krikri
       end
     end
 
-    # Strict-undefined probe for a bare `+` expression routed to the
-    # lenient ExpressionEvaluator by #evaluate_value's operator guard
-    # (round 811188, wunzeco.consul-template). Ansible fails the
-    # task when any bare operand of such an expression is genuinely
-    # undefined - `when: "'v' + no_such_var in list"` dies with
-    # "'no_such_var' is undefined" - so the top-level (outside
-    # quotes/brackets) `+` segments are checked for plain bare/dotted/
-    # indexed references missing from *vars* and raised on BEFORE the
-    # lenient render can bake the undefined in as "". Deliberately
-    # narrow, same allowlist spirit as
-    # Krikri.undefined_filter_chain_source: only segments matching
-    # REGEX_BARE_VAR_REF are probed, so none of the expression-syntax
-    # gaps in this heuristic evaluator can turn into a spurious task
-    # failure here.
+    # Strict-undefined probe for a bare-`+` expression: fail when any bare
+    # operand is genuinely undefined, before the lenient render bakes it in
+    # as "". Only REGEX_BARE_VAR_REF segments are probed, so grammar gaps
+    # cannot become spurious failures.
     private def self.raise_if_plus_operand_undefined(expr : String, vars : Hash(String, JSON::Any)) : Nil
       segments = [] of String
       current = String::Builder.new
@@ -5765,8 +4051,7 @@ module Krikri
 
       segments.each do |segment|
         next if segment.empty?
-        # Quoted string literal, number, boolean/None/omit bareword -
-        # none of these can be an undefined variable reference.
+        # Quoted literal, number, bool/None/omit bareword - never an undefined ref.
         next if (segment.starts_with?('"') && segment.ends_with?('"') && segment.size >= 2) ||
                 (segment.starts_with?('\'') && segment.ends_with?('\'') && segment.size >= 2)
         next if segment.to_i64? || segment.to_f64?
@@ -5779,34 +4064,22 @@ module Krikri
       end
     end
 
-    # Resolves a simple, dotted, and/or indexed expression (the head of a
-    # filter chain, e.g. "mylist", "result.stdout" in "result.stdout |
-    # trim", or "ansible_facts.getent_passwd[item][1]" in "...|int") to
-    # its raw JSON::Any value - delegates to VariableLookup#resolve, the
-    # same chained dotted+indexed resolver {{ }} substitution uses.
+    # Resolve a simple/dotted/indexed head to its raw JSON::Any via
+    # VariableLookup#resolve (the {{ }} substitution resolver).
     private def self.resolve_json(expr : String, vars : Hash(String, JSON::Any)) : JSON::Any?
-      # Same recursive-re-templating gap as #evaluate_value's own two
-      # copies above - found in the audit pass, not a real-host round.
+      # Same recursive-re-templating gap as #evaluate_value's copies.
       rerender_if_templated(vars, VariableSubstitutor::VariableLookup.new(vars).resolve(expr.strip), expr)
     end
 
-    # Converts a resolved JSON::Any into the same union evaluate_value
-    # already returns for a bare variable lookup. A Float64 keeps its
-    # real type (the union carries it for the same reason an arithmetic
-    # result does): stringifying it here is what used to force
-    # values_equal?'s numeric-string fallback - and made `"9" == 9`
-    # answer true.
+    # Convert JSON::Any to evaluate_value's union. A Float64 keeps its type
+    # (stringifying is what forced values_equal?'s numeric fallback).
     private def self.json_any_to_value(value : JSON::Any) : String | Int64 | Float64 | Bool | Nil | Array(String)
       case value.raw
       when String
         value.as_s
       when Int64, Int32
-        # Same overflow bug class as VariableLookup#format_value: `#as_i`
-        # always narrows through Int32 first, raising `OverflowError` for
-        # any real Int64 value outside Int32's range (byte-scale disk/
-        # memory facts) even though the final target type here IS Int64.
-        # `value.raw.as(Int64 | Int32).to_i64` reads the correctly-typed
-        # union member directly, no narrowing round-trip.
+        # `#as_i` narrows through Int32 and overflows real Int64 values; read
+        # the correctly-typed union member directly instead.
         value.raw.as(Int64 | Int32).to_i64
       when Float64
         value.as_f
@@ -5821,29 +4094,15 @@ module Krikri
       end
     end
 
-    # Compare two values (for <, >, <=, >=)
-    # `==`/`!=`: strict on operand type, matching real Python/Jinja2
-    # (live-verified against ansible-playbook - arikkert.nrpe's
-    # `ansible_facts['distribution_major_version'] == 9` is SKIPPED on
-    # RHEL9, not run): `'9' == 9` and `'a' == 7` are plain False, so
-    # only type-equal values compare equal. The one cross-type equality
-    # Python does allow here is Bool against int (True == 1, False == 0:
-    # bool is an int subclass) - and int against float. The old
-    # numeric-string fallback made `"9" == 9` answer True and ran tasks
-    # Ansible skips; the filter-chain case that motivated it (a string-
-    # producing filter's result re-typed as Int64 by the render-then-
-    # parse round trip) is fixed at that source instead.
+    # `==`/`!=` are strict on type ('9' == 9 is False); the only cross-type
+    # equalities Python allows are bool/int and int/float. The old numeric-
+    # string fallback (which made "9" == 9 true) is fixed at its source.
     private def self.values_equal?(left : String | Int64 | Float64 | Bool | Nil | Array(String), right : String | Int64 | Float64 | Bool | Nil | Array(String)) : Bool
       return true if left == right
 
-      # A BIGINT_SENTINEL_PREFIX-marked string (an integer too wide for
-      # Int64 - see Krikri::BIGINT_SENTINEL_PREFIX) IS a Python int for
-      # equality: against another wide int exactly by digits, against an
-      # Int64/Bool operand numerically, against a float through the
-      # float's exact mantissa*2^exp value (Python's int/float equality
-      # is exact; converting the wide digits to Float64 both rounds and
-      # overflows). Against a plain string or anything else - unequal,
-      # Python never equates an int with a str.
+      # A BIGINT_SENTINEL string IS a Python int: digits vs wide ints,
+      # numerically vs Int64/Bool, exactly via mantissa*2^exp vs floats. Vs a
+      # plain string: unequal (Python never equates int with str).
       lbig = left.is_a?(String) ? Krikri.bigint_digits(left) : nil
       rbig = right.is_a?(String) ? Krikri.bigint_digits(right) : nil
       if lbig && rbig
@@ -5863,10 +4122,8 @@ module Krikri
       !left_num.nil? && !right_num.nil? && left_num == right_num
     end
 
-    # Only the operand classes Python cross-compares numerically - a
-    # String is deliberately absent, because Python never answers
-    # `'7' == 7` true (and a numeric string against a real number is
-    # exactly that comparison).
+    # Only classes Python cross-compares numerically; String is absent
+    # because Python never answers `'7' == 7` true.
     private def self.numeric_or_nil(value : String | Int64 | Float64 | Bool | Nil | Array(String)) : Float64?
       case value
       when Int64   then value.to_f64
@@ -5875,20 +4132,16 @@ module Krikri
       end
     end
 
-    # Python never orders a str against a number, so ansible fails the task
-    # on `'10' >= 1` where the numeric-string cascade below would answer
-    # it (issue #219). Two strings, two numbers and the Nil/Array cases
-    # keep their existing behaviour. The operand expressions ride along
-    # because ansible names each operand in that error by where the value
-    # came from, not just what class it is.
+    # Python never orders str vs number (issue #219); two strings, two
+    # numbers and Nil/Array keep existing behaviour. Operand expressions ride
+    # along so ansible can name each side by provenance.
     private def self.ordering_type_check!(left : String | Int64 | Float64 | Bool | Nil | Array(String),
                                           right : String | Int64 | Float64 | Bool | Nil | Array(String),
                                           operator : String,
                                           left_expr : String,
                                           right_expr : String) : Nil
-      # A BIGINT_SENTINEL_PREFIX-marked string is a real Python int, not
-      # a string - it orders numerically against numbers instead of
-      # raising here (see #compare_values for the comparison itself).
+      # A BIGINT_SENTINEL string is a real int: orders numerically (see
+      # #compare_values), never raises here.
       left_marked = left.is_a?(String) && !!Krikri.bigint_digits(left)
       right_marked = right.is_a?(String) && !!Krikri.bigint_digits(right)
       mixed = (left.is_a?(String) && !left_marked && ordering_number?(right)) ||
@@ -5903,19 +4156,14 @@ module Krikri
       value.is_a?(Int64) || value.is_a?(Float64) || value.is_a?(Bool)
     end
 
-    # Ansible names a YAML-sourced string '_AnsibleTaggedStr' in these
-    # messages (its loader tags every string it read from a yaml file),
-    # not Python's plain 'str'. Tags only carry the provenance ansible
-    # knows from load time, where a gathered fact does not exist yet -
-    # so a fact string (`ansible_*`, `ansible_facts`) arrives untagged
-    # and reports as plain 'str' (issue #344).
+    # Ansible names a YAML-sourced string '_AnsibleTaggedStr' (loader tags
+    # every file string); gathered facts arrive untagged as plain 'str' (#344).
     private def self.ordering_type_name(value : String | Int64 | Float64 | Bool | Nil | Array(String),
                                         operand_expr : String) : String
       case value
       when String
-        # A BIGINT_SENTINEL_PREFIX-marked string is an integer too wide
-        # for Int64 (see Krikri::BIGINT_SENTINEL_PREFIX) - Python names
-        # it 'int' in the TypeError, never '_AnsibleTaggedStr'.
+        # A BIGINT_SENTINEL string is an int too wide for Int64: Python names
+        # it 'int', never '_AnsibleTaggedStr'.
         if Krikri.bigint_digits(value)
           "int"
         elsif fact_string_operand?(operand_expr) || Krikri.python_string_literal_operand?(operand_expr)
@@ -5940,13 +4188,9 @@ module Krikri
 
     private def self.compare_values(left : String | Int64 | Float64 | Bool | Nil | Array(String),
                                     right : String | Int64 | Float64 | Bool | Nil | Array(String)) : Int32
-      # A BIGINT_SENTINEL_PREFIX-marked string (an integer too wide for
-      # Int64 - see Krikri::BIGINT_SENTINEL_PREFIX) orders as the number
-      # it represents: wide-vs-wide exactly by digit text, wide-vs-Int64
-      # exactly, wide-vs-float through the float's exact mantissa*2^exp
-      # value. The helper compares BIG vs OTHER - the asked ordering
-      # when the wide value is on the left, its negation when it sits on
-      # the right.
+      # A BIGINT_SENTINEL string orders as its number: wide-vs-wide exactly,
+      # wide-vs-Int64 exactly, wide-vs-float via mantissa*2^exp. The helper
+      # compares BIG vs OTHER - negate when the wide value sits on the right.
       lbig = left.is_a?(String) ? Krikri.bigint_digits(left) : nil
       rbig = right.is_a?(String) ? Krikri.bigint_digits(right) : nil
       if lbig && rbig
@@ -5966,30 +4210,20 @@ module Krikri
         return left <=> right
       end
 
-      # A String operand never parses as a number: Python's own
-      # str-vs-str ordering is always lexicographic ('24.04' >= '6.4' is
-      # False because '2' < '6' - fogartyp.ora-host's version gate,
-      # issue #1136, where the parse-as-number cascade here answered
-      # True and ran tasks real ansible's assert stops), and
-      # str-vs-number was already refused by #ordering_type_check!
-      # above (issue #219).
+      # A String operand never parses as a number: str-vs-str ordering is
+      # always lexicographic ('24.04' >= '6.4' is False; issue #1136), and
+      # str-vs-number was refused above (#ordering_type_check!).
       if left.is_a?(String) || right.is_a?(String)
         return left.to_s <=> right.to_s
       end
 
-      # Neither side is a String - try float (`zsh_version.stdout
-      # | float < 5.1`: the left side a Float64 from the `float` filter,
-      # the right a bare float literal). Checked only after the integer
-      # attempt above so two genuine integers still compare via
-      # Int64 <=> (avoids any float-precision surprise on large values)
-      # exactly as before this case was added.
+      # Neither side is a String: try float. Checked after Int64 so genuine
+      # integers keep exact Int64 <=> (no float-precision surprise).
       left_f = left.to_s.to_f64?
       right_f = right.to_s.to_f64?
       if left_f && right_f
-        # Float64#<=> returns Int32 | Nil (nil only for a NaN operand,
-        # which a real version/numeric literal from a playbook never is)
-        # - the `|| 0` is unreachable in practice, just satisfying the
-        # method's declared Int32 return type.
+        # Float64#<=> returns nil only for NaN (not a playbook literal); the
+        # `|| 0` just satisfies the declared Int32 return type.
         return (left_f <=> right_f) || 0
       end
 
