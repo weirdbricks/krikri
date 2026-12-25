@@ -96,7 +96,6 @@ module Krikri
     end
 
     @run : RunState = RunState.new
-    @pending_api : KrikriDocker::API? = nil
     @expected_cache : Hash(String, JSON::Any?) = Hash(String, JSON::Any?).new
     @container_image_json : JSON::Any? = nil
     @container_image_loaded : Bool = false
@@ -139,17 +138,24 @@ module Krikri
       client, _ = PluginHelpers::DockerClient.build(@params)
       PluginHelpers::DockerClient.connect(client, @params)
       api = KrikriDocker::API.new(client)
+      # Real's platform normalization reads the daemon's OS and architecture
+      # from /info, and the expected values are built before any comparison.
+      @current_api = api
 
       if err = validate_minimal_versions(client)
         return err
       end
 
       begin
-        # Preprocess (raises Opts::Fail with real's fail_json wording).
-        expected_values(api)
+        # Real checks comparisons and default_host_ip when the module is built,
+        # whatever the state (raises Opts::Fail with real's fail_json wording).
+        validate_container_options
         if state == "absent"
+          # Real's absent() never collects the parameters, so it resolves no
+          # container:<name> and warns about none.
           run_absent(api, name, check_mode)
         else
+          expected_values(api)
           run_present(api, name, state, check_mode)
         end
       rescue ex : Opts::Crash
@@ -780,41 +786,67 @@ module Krikri
       true?(@params["networks_cli_compatible"]?)
     end
 
-    private def network_mode_expected : String?
+    private def network_mode_expected(api : KrikriDocker::API) : String?
       if (v = str_param("network_mode"))
-        return preprocess_container_name(v)
+        return preprocess_container_name(api, v)
       end
       if networks_cli_compatible?
         nets = requested_networks
-        return nets.first.name unless nets.empty?
+        # Real takes network_mode from the first network and then runs the
+        # same container-name preprocessing on it.
+        return preprocess_container_name(api, nets.first.name) unless nets.empty?
       end
       nil
     end
 
-    # container:<name> resolution happens at collect time in real (a
-    # warning, verbatim value kept, when the target does not exist).
-    private def preprocess_container_name(value : String) : String
+    # Real's _preprocess_container_names, which runs once for each option that
+    # names a target (ipc_mode, network_mode, pid_mode) while the parameters are
+    # collected. A miss keeps the value verbatim and warns. Real does not
+    # memoize the lookup, so this does not either; only the warning is written
+    # once per message, as real's module warn() and Display both drop an
+    # identical message.
+    private def preprocess_container_name(api : KrikriDocker::API, value : String) : String
       return value unless value.starts_with?("container:")
       target = value["container:".size..]
-      @pending_api ||= nil
-      api = @pending_api
-      return value unless api
-      begin
-        json = api.containers.inspect_json(target)
-        id = json["Id"]?.try(&.as_s?)
-        return id ? "container:#{id}" : value
-      rescue KrikriDocker::Errors::DockerAPIError
-        @run.warnings_list << %(Cannot find a container with name or ID "#{target}")
+      if id = container_id_for(api, target)
+        "container:#{id}"
+      else
+        warn_once(%(Cannot find a container with name or ID "#{target}"))
         value
       end
     end
 
-    private def expected_values(api : KrikriDocker::API) : Hash(String, JSON::Any)
-      @pending_api = api
+    # Real's get_container: the first listed container whose names include
+    # "/<target>" or whose ID starts with the target, inspected by its ID. A
+    # 404 on that inspect is a miss; any other failure is the module's failure.
+    private def container_id_for(api : KrikriDocker::API, target : String) : String?
+      search_name = target.starts_with?("/") ? target : "/#{target}"
+      listed = api.containers.list(all: true).find do |summary|
+        summary.names.includes?(search_name) || summary.id.starts_with?(target)
+      end
+      return nil unless listed
+      inspected_id(api, listed.id)
+    end
+
+    private def inspected_id(api : KrikriDocker::API, id : String) : String?
+      api.containers.inspect_json(id)["Id"]?.try(&.as_s?)
+    rescue ex : KrikriDocker::Errors::DockerAPIError
+      raise ex unless ex.status_code == 404
+      nil
+    end
+
+    private def warn_once(message : String) : Nil
+      @run.warnings_list << message unless @run.warnings_list.includes?(message)
+    end
+
+    private def validate_container_options : Nil
       validate_comparisons
       if has?("default_host_ip")
         @default_host_ip = validate_default_host_ip(str_param("default_host_ip") || "")
       end
+    end
+
+    private def expected_values(api : KrikriDocker::API) : Hash(String, JSON::Any)
       @expected_cache = Hash(String, JSON::Any?).new
       result = {} of String => JSON::Any
       spec_fields.each do |field|
@@ -889,12 +921,12 @@ module Krikri
         v ? JSON::Any.new(v) : nil
       when "ipc_mode", "pid_mode"
         v = str_param(field)
-        v ? JSON::Any.new(preprocess_container_name(v)) : nil
+        v ? JSON::Any.new(preprocess_container_name(api, v)) : nil
       when "mac_address"
         v = str_param(field)
         v ? JSON::Any.new(v.tr("-", ":")) : nil
       when "network_mode"
-        v = network_mode_expected
+        v = network_mode_expected(api)
         v ? JSON::Any.new(v) : nil
       when "networks"
         return nil unless has?("networks")
