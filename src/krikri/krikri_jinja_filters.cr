@@ -507,15 +507,15 @@ module Krikri
     # Python type name ansible-core would report for the same value.
     private def self.py_raw_type_name(raw) : String
       case raw
-      when Nil                     then "NoneType"
-      when Bool                    then "bool"
-      when Int64                   then "int"
-      when Float64                 then "float"
-      when String                  then "str"
-      when Array                   then "list"
-      when Hash                    then "dict"
-      when KrikriJinja::TupleValue then "tuple"
-      else                              raw.class.to_s
+      when Nil                             then "NoneType"
+      when Bool                            then "bool"
+      when Int64, KrikriJinja::BigIntValue then "int"
+      when Float64                         then "float"
+      when String                          then Krikri.bigint_digits(raw) ? "int" : "str"
+      when Array                           then "list"
+      when Hash                            then "dict"
+      when KrikriJinja::TupleValue         then "tuple"
+      else                                      raw.class.to_s
       end
     end
 
@@ -720,7 +720,8 @@ module Krikri
 
     # The type name real's str.split TypeError reports for an operand:
     # plain Python names for scalars, but the controller's lazy container
-    # wrapper for a list/dict value (live-verified vs 2.21.6).
+    # wrapper for a list/dict value (live-verified vs 2.21.6). A marked bigint is real's tagged int
+    # class here too (issue #3529), while human_readable's plain-int spelling keeps `int` above.
     private def self.split_operand_type(value : JSON::Any) : String
       case raw = value.raw
       when Nil     then "NoneType"
@@ -729,8 +730,22 @@ module Krikri
       when Float64 then "_AnsibleTaggedFloat"
       when Array   then "_AnsibleLazyTemplateList"
       when Hash    then "_AnsibleLazyTemplateDict"
-      when String  then Krikri.bigint_digits(raw) ? "int" : "str"
+      when String  then Krikri.bigint_digits(raw) ? "_AnsibleTaggedInt" : "str"
       else              py_type_name(value)
+      end
+    end
+
+    # split's separator names: a marked bigint is real's tagged int, containers are real's lazy classes,
+    # scalars keep their Python name (issue #3529, live-verified vs 2.21.6).
+    private def self.split_separator_name(value : JSON::Any) : String
+      if (text = value.as_s?) && Krikri.bigint_digits(text)
+        "_AnsibleTaggedInt"
+      elsif value.raw.is_a?(Array)
+        "_AnsibleLazyTemplateList"
+      elsif value.raw.is_a?(Hash)
+        "_AnsibleLazyTemplateDict"
+      else
+        py_type_name(value)
       end
     end
 
@@ -1345,6 +1360,22 @@ module Krikri
     private def self.sort_flag(positional : KrikriJinja::AnyValue?, keyword : KrikriJinja::AnyValue?) : Bool
       value = positional || keyword
       value ? KrikriJinja.truthy?(value) : false
+    end
+
+    # Python str() of a non-string sort attribute, for make_attrgetter's per-item miss (issue #3529,
+    # live-verified vs 2.21.6): a wide int prints its bare digits, never the sentinel bytes or a class name.
+    private def self.sort_attribute_wording(value : KrikriJinja::AnyValue) : String
+      case raw = value.raw
+      when KrikriJinja::BigIntValue then raw.value
+      when String                   then Krikri.bigint_digits(raw) || raw
+      when KrikriJinja::Markup      then raw.value
+      when Bool                     then raw ? "True" : "False"
+      when Nil                      then "None"
+      when Int64, Float64           then raw.to_s
+      when Array                    then "[" + raw.map { |item| sort_attribute_wording(item) }.join(", ") + "]"
+      when Hash                     then "{" + raw.map { |k, v| "'#{k}': #{sort_attribute_wording(v)}" }.join(", ") + "}"
+      else                               raw.to_s
+      end
     end
 
     # Python's comparison inside sorted(): an ordering failure names the
@@ -2272,13 +2303,18 @@ module Krikri
         separator_arg = args[0]? || kwargs["sep"]?
         separator = if separator_arg.nil? || separator_arg.raw.nil?
                       nil
+                    elsif (text = separator_arg.as_s?) && !Krikri.bigint_digits(text)
+                      text
                     else
-                      separator_arg.as_s? || raise_split_error(
-                        "must be str or None, not #{py_type_name(separator_arg)}")
+                      raise_split_error("must be str or None, not #{split_separator_name(separator_arg)}")
                     end
         maxsplit = split_maxsplit(args[1]? || kwargs["maxsplit"]?)
-        text = value.as_s? || raise_split_error(
-          "descriptor 'split' for 'str' objects doesn't apply to a '#{split_operand_type(value)}' object")
+        text = if (raw_text = value.as_s?) && !Krikri.bigint_digits(raw_text)
+                 raw_text
+               else
+                 raise_split_error(
+                   "descriptor 'split' for 'str' objects doesn't apply to a '#{split_operand_type(value)}' object")
+               end
         begin
           JSON::Any.new(any_list(VariableSubstitutor::FilterCore.split_string(text, separator, maxsplit)))
         rescue ex : ArgumentError
@@ -2418,7 +2454,27 @@ module Krikri
         end
         reverse = sort_flag(args[0]?, kwargs["reverse"]?)
         case_sensitive = sort_flag(args[1]?, kwargs["case_sensitive"]?)
-        attribute = (args[2]? || kwargs["attribute"]?).try(&.raw.as?(String))
+        attribute_value = args[2]? || kwargs["attribute"]?
+        attribute = nil
+        if attribute_value && !attribute_value.raw.nil?
+          if (text = attribute_value.raw.as?(String)) && !Krikri.bigint_digits(text)
+            attribute = text
+          elsif attribute_value.raw.is_a?(KrikriJinja::Markup)
+            attribute = attribute_value.raw.as(KrikriJinja::Markup).value
+          end
+          # Real's make_attrgetter runs per item, so a non-string attribute word is per-item (issue #3529,
+          # live-verified vs 2.21.6): `object of type 'int' has no attribute 999...`, and an empty list never fails.
+          unless attribute
+            items_for_attr = KrikriJinja.to_iterable(value) rescue nil
+            if items_for_attr && (first = items_for_attr.first?)
+              first_type = attr_operand_type_name(first.raw)
+              word = sort_attribute_wording(attribute_value)
+              # Real's do_sort lets make_attrgetter's AttributeError surface bare (no plugin wrapper,
+              # issue #3529, live-verified vs 2.21.6); the marker prefix keeps downstream wrappers off.
+              raise KrikriJinja::TemplateError.new("\u0000bare:#{first_type}|#{word}", 0)
+            end
+          end
+        end
         raise iterable_filter_failure("sort", value) unless iterable_filter_operand?(value)
         items = KrikriJinja.to_iterable(value)
         keys = items.map do |item|

@@ -638,6 +638,9 @@ module Krikri
         if operand = PlusMinusOperandError.from_engine_message(e.raw_message, tagged_scalars: false)
           raise operand
         end
+        if wording = Krikri.bare_attribute_error_wording(e.raw_message)
+          raise Krikri::UndefinedVariableError.new(wording)
+        end
         raise e
       end
 

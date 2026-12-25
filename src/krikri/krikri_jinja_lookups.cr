@@ -150,8 +150,18 @@ module Krikri
       case raw = value.raw
       when Array                   then raw
       when KrikriJinja::TupleValue then raw.items
-      when String                  then raw.chars.map { |char| AnyValue.new(char.to_s) }
-      when Hash                    then raw.keys.map { |key| KrikriJinja.decode_key(key) }
+      when KrikriJinja::BigIntValue
+        raise Krikri::PythonLookupRunner::LookupError.new(
+          "The lookup plugin '#{plugin}' failed: '_AnsibleTaggedInt' object is not iterable"
+        )
+      when String
+        if Krikri.bigint_digits(raw)
+          raise Krikri::PythonLookupRunner::LookupError.new(
+            "The lookup plugin '#{plugin}' failed: '_AnsibleTaggedInt' object is not iterable"
+          )
+        end
+        raw.chars.map { |char| AnyValue.new(char.to_s) }
+      when Hash then raw.keys.map { |key| KrikriJinja.decode_key(key) }
       else
         raise Krikri::PythonLookupRunner::LookupError.new(
           "The lookup plugin '#{plugin}' failed: '#{python_type_name(value)}' object is not iterable"
@@ -185,15 +195,16 @@ module Krikri
     # together/nested's "object is not iterable" TypeError prints.
     private def self.python_type_name(value : AnyValue) : String
       case value.raw
-      when String                  then "str"
-      when Int64                   then "int"
-      when Float64                 then "float"
-      when Bool                    then "bool"
-      when Nil                     then "NoneType"
-      when Array                   then "list"
-      when Hash                    then "dict"
-      when KrikriJinja::TupleValue then "tuple"
-      else                              "object"
+      when KrikriJinja::BigIntValue then "_AnsibleTaggedInt"
+      when String                   then Krikri.bigint_digits(value.raw.as(String)) ? "_AnsibleTaggedInt" : "str"
+      when Int64                    then "int"
+      when Float64                  then "float"
+      when Bool                     then "bool"
+      when Nil                      then "NoneType"
+      when Array                    then "list"
+      when Hash                     then "dict"
+      when KrikriJinja::TupleValue  then "tuple"
+      else                               "object"
       end
     end
 

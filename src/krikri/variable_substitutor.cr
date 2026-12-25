@@ -386,7 +386,10 @@ module Krikri
     # inofix.yapkg's `yapkg_names` value under `when: yapkg_names is
     # iterable`).
     def self.operand_type_message?(message : String) : Bool
-      message.matches?(/\A(unsupported operand type\(s\) for |can only concatenate |bad operand type for unary |argument of type )/) ||
+      # `cannot fit ...` is CPython's repeat-overflow OverflowError; in a template it rides the same
+      # "Error rendering template:" wrapper as the operator TypeErrors (issue #3529, live-verified vs 2.21.6).
+      message.starts_with?("cannot fit '") ||
+        message.matches?(/\A(unsupported operand type\(s\) for |can only concatenate |bad operand type for unary |argument of type )/) ||
         zero_division_message?(message)
     end
 
@@ -803,6 +806,9 @@ module Krikri
   # "Failed to render template" wording rather than claiming behaviour
   # real does not have.
   def self.template_type_error_wording(raw : String) : String?
+    if wording = bare_attribute_error_wording(raw)
+      return wording
+    end
     if msg = filter_plugin_type_error_message(raw)
       return msg
     end
@@ -813,6 +819,17 @@ module Krikri
       return "#{TEMPLATE_RENDER_FAILURE_PREFIX}unsupported operand type(s) for /: 'str' and 'int'"
     end
     iteration_type_error_wording(raw)
+  end
+
+  # do_sort's make_attrgetter AttributeError surfaces bare in real (no plugin wrapper, issue #3529,
+  # live-verified vs 2.21.6); the registered sort filter marks that one raise so it stays bare here.
+  # Only the marked shape is answered - every other engine message keeps its caller's own handling,
+  # including ones carrying bytes no regex here may scan.
+  def self.bare_attribute_error_wording(raw : String) : String?
+    return nil unless raw.starts_with?("\u0000bare:")
+    kind, word = raw[6..].split('|', 2)
+    return "object of type '#{kind}' has no attribute #{word}" if kind && word
+    nil
   end
 
   # Both of Python's iteration TypeErrors in ansible-core's wording and

@@ -456,6 +456,34 @@ module Krikri
         when String  then Krikri.bigint_digits(raw).try(&.to_f)
         end
       end
+
+      # Python str() of a non-string sort attribute for make_attrgetter's per-item miss (issue #3529,
+      # live-verified vs 2.21.6): a wide int prints bare digits, never sentinel bytes.
+      private def sort_attribute_wording_json(value : JSON::Any) : String
+        case raw = value.raw
+        when String         then Krikri.bigint_digits(raw) || raw
+        when Bool           then raw ? "True" : "False"
+        when Nil            then "None"
+        when Int64, Float64 then raw.to_s
+        when Array          then "[" + raw.map { |item| sort_attribute_wording_json(item) }.join(", ") + "]"
+        when Hash           then "{" + raw.map { |k, v| "'#{k}': #{sort_attribute_wording_json(v)}" }.join(", ") + "}"
+        else                     raw.to_s
+        end
+      end
+
+      # split's separator names a marked bigint by real's tagged class where a plain int stays `int`,
+      # and containers by real's lazy classes (issue #3529, live-verified vs 2.21.6).
+      private def split_separator_type_name(value : JSON::Any) : String
+        if (text = value.as_s?) && Krikri.bigint_digits(text)
+          "_AnsibleTaggedInt"
+        elsif value.raw.is_a?(Array)
+          "_AnsibleLazyTemplateList"
+        elsif value.raw.is_a?(Hash)
+          "_AnsibleLazyTemplateDict"
+        else
+          python_arg_type_name(value)
+        end
+      end
     end
   end
 end

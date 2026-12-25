@@ -1338,6 +1338,10 @@ module Krikri
           return @lookup.format_value(JSON::Any.new(-number))
         end
 
+        if digits = bigint_digits_of(resolved)
+          return @lookup.format_value(bigint_json(-BigInt.new(digits)))
+        end
+
         if resolved.raw.nil? && !REGEX_BARE_VAR_REF.matches?(operand) && !@lookup.resolve(operand)
           return nil
         end
@@ -1817,6 +1821,11 @@ module Krikri
       end
 
       private def combine_mult_div(a : JSON::Any, b : JSON::Any, op : String) : JSON::Any
+        # Real Python gives a wide tagged int exact results for numeric operators (issue #3529, live-verified
+        # vs 2.21.6), so a marked bigint never flows through the float funnel below - it would lose the digits.
+        if bigint_arith_operand?(a) || bigint_arith_operand?(b)
+          return combine_bigint_arith(a, b, op)
+        end
         af = numeric_operand(a)
         bf = numeric_operand(b)
 
@@ -1838,6 +1847,14 @@ module Krikri
           # raises TypeError (found by bin/differential_fuzz).
           if (repeat = python_repeat(a, b)) || (repeat = python_repeat(b, a))
             return repeat
+          end
+          # A wide repeat count overflows CPython's index conversion before any repeat happens, in either
+          # operand order (issue #3529, live-verified vs 2.21.6); `python_repeat` itself stays Int64-only.
+          if bigint_arith_operand?(b) && (a.raw.is_a?(String) || a.raw.is_a?(Array)) && !bigint_arith_operand?(a)
+            raise PlusMinusOperandError.new("cannot fit '_AnsibleTaggedInt' into an index-sized integer")
+          end
+          if bigint_arith_operand?(a) && (b.raw.is_a?(String) || b.raw.is_a?(Array)) && !bigint_arith_operand?(b)
+            raise PlusMinusOperandError.new("cannot fit '_AnsibleTaggedInt' into an index-sized integer")
           end
         when "/"
           if af && bf
@@ -1912,6 +1929,129 @@ module Krikri
         when Bool  then raw ? 1_i64 : 0_i64
         when Int64 then raw
         end
+      end
+
+      # A marked bigint is a Python int too wide for Int64; checking it before the plain Int64 arms keeps
+      # `true + 1`-style bool coercion and Int64 arithmetic on their existing paths (issue #3529).
+      private def bigint_arith_operand?(value : JSON::Any) : Bool
+        !bigint_digits_of(value).nil?
+      end
+
+      private def bigint_digits_of(value : JSON::Any) : String?
+        value.raw.is_a?(String) ? Krikri.bigint_digits(value.raw.as(String)) : nil
+      end
+
+      # Exact bigint value of an int-shaped operand (marked bigint, Int64, Bool), or nil for a float/non-numeric
+      # operand - the nil says the float path owns the result, mirroring Python's promotion.
+      private def exact_bigint_operand(value : JSON::Any) : BigInt?
+        if digits = bigint_digits_of(value)
+          return BigInt.new(digits)
+        end
+        case raw = value.raw
+        when Int64 then BigInt.new(raw)
+        when Bool  then BigInt.new(raw ? 1 : 0)
+        end
+      end
+
+      private def bigint_float_operand(value : JSON::Any) : Float64?
+        if digits = bigint_digits_of(value)
+          return digits.to_f64
+        end
+        case raw = value.raw
+        when Int64   then raw.to_f64
+        when Float64 then raw
+        when Bool    then raw ? 1.0 : 0.0
+        end
+      end
+
+      # Encode an exact result: Int64 when it fits (real prints the same digits either way), marked sentinel
+      # beyond it - the sentinel is the only JSON shape a wide Python int can take here.
+      private def bigint_json(value : BigInt) : JSON::Any
+        if value <= Int64::MAX.to_big_i && value >= Int64::MIN.to_big_i
+          JSON::Any.new(value.to_i64)
+        else
+          JSON::Any.new(Krikri.bigint_sentinel(value.to_s))
+        end
+      end
+
+      # Python arithmetic with a marked-bigint operand (issue #3529, live-verified vs ansible-core 2.21.6):
+      # int/int exact, any float participant promotes through binary float, `/` is always float, and a repeat
+      # count that is a wide int is CPython's overflow wording rather than `unsupported operand type(s)`.
+      private def combine_bigint_arith(a : JSON::Any, b : JSON::Any, op : String) : JSON::Any
+        if op == "*" && bigint_repeat_overflow?(a, b)
+          raise PlusMinusOperandError.new("cannot fit '_AnsibleTaggedInt' into an index-sized integer")
+        end
+        a_exact = exact_bigint_operand(a)
+        b_exact = exact_bigint_operand(b)
+        if a_exact && b_exact
+          case op
+          when "+" then return bigint_json(a_exact + b_exact)
+          when "-" then return bigint_json(a_exact - b_exact)
+          when "*" then return bigint_json(a_exact * b_exact)
+          when "/"
+            raise PlusMinusOperandError.new("division by zero") if b_exact == 0
+            return JSON::Any.new(a_exact.to_f64 / b_exact.to_f64)
+          when "//"
+            raise PlusMinusOperandError.new("integer division or modulo by zero") if b_exact == 0
+            return bigint_json(bigint_floordiv(a_exact, b_exact))
+          when "%"
+            raise PlusMinusOperandError.new("integer modulo by zero") if b_exact == 0
+            return bigint_json(bigint_modulo(a_exact, b_exact))
+          end
+        end
+        af = bigint_float_operand(a)
+        bf = bigint_float_operand(b)
+        if af && bf
+          if bf.zero?
+            case op
+            when "/"  then raise PlusMinusOperandError.new("float division by zero")
+            when "//" then raise PlusMinusOperandError.new("float floor division by zero")
+            when "%"  then raise PlusMinusOperandError.new("float modulo by zero")
+            end
+          end
+          case op
+          when "+"  then return JSON::Any.new(af + bf)
+          when "-"  then return JSON::Any.new(af - bf)
+          when "*"  then return JSON::Any.new(af * bf)
+          when "/"  then return JSON::Any.new(af / bf)
+          when "//" then return JSON::Any.new((af / bf).floor)
+          when "%"  then return JSON::Any.new(af.modulo(bf))
+          end
+        end
+        raise PlusMinusOperandError.new(bigint_concat_message(a, b, op))
+      end
+
+      # Python words `+` against a sequence by its LEFT class (issue #3529, live-verified vs 2.21.6):
+      # `can only concatenate str/list (not "...") to str/list`, never the unsupported-operand shape.
+      private def bigint_concat_message(a : JSON::Any, b : JSON::Any, op : String) : String
+        if op == "+" && a.raw.is_a?(String) && !bigint_arith_operand?(a)
+          %(can only concatenate str (not "#{python_type_name(b)}") to str)
+        elsif op == "+" && a.raw.is_a?(Array)
+          %(can only concatenate list (not "#{python_type_name(b)}") to list)
+        else
+          "unsupported operand type(s) for #{op}: '#{python_type_name(a)}' and '#{python_type_name(b)}'"
+        end
+      end
+
+      # True when one side is a repeatable sequence and the other is the wide count (issue #3529).
+      private def bigint_repeat_overflow?(a : JSON::Any, b : JSON::Any) : Bool
+        (sequence_operand?(a) && bigint_arith_operand?(b)) ||
+          (sequence_operand?(b) && bigint_arith_operand?(a))
+      end
+
+      private def sequence_operand?(value : JSON::Any) : Bool
+        (value.raw.is_a?(String) && !bigint_arith_operand?(value)) || value.raw.is_a?(Array)
+      end
+
+      # Crystal's BigInt#tdiv truncates toward zero; Python floors (issue #3529).
+      private def bigint_floordiv(a : BigInt, b : BigInt) : BigInt
+        quotient = a.tdiv(b)
+        quotient -= 1 if (a % b != 0) && ((a < 0) != (b < 0))
+        quotient
+      end
+
+      private def bigint_modulo(a : BigInt, b : BigInt) : BigInt
+        a - bigint_floordiv(a, b) * b
       end
 
       private def numeric_operand(value : JSON::Any) : Float64?
@@ -2013,8 +2153,11 @@ module Krikri
 
       # Python's wording for a non-tuple LEFT operand meeting a tuple: the
       # sequence classes name themselves and the tuple that cannot join
-      # them, every other class reports an unsupported-operand TypeError.
       private def tuple_right_operand_message(a : JSON::Any) : String
+        # A marked bigint on the left of a tuple is a numeric operand, not a str to concatenate onto (issue #3529).
+        if bigint_arith_operand?(a)
+          return "unsupported operand type(s) for +: '#{python_type_name(a)}' and 'tuple'"
+        end
         case a.raw
         when String
           if a.raw == OMIT_SENTINEL || a.raw == UNDEFINED_MARKER_SENTINEL
@@ -2786,6 +2929,9 @@ module Krikri
       private def python_type_name(value : JSON::Any) : String
         return "_OmitType" if value.raw == OMIT_SENTINEL
         return "UndefinedMarker" if value.raw == UNDEFINED_MARKER_SENTINEL
+        # A marked bigint is real's tagged int subclass, not the plain int Krikri.python_type_name reports:
+        # operand errors name the class Python actually held (issue #3529, live-verified vs 2.21.6).
+        return "_AnsibleTaggedInt" if bigint_arith_operand?(value)
         case value.raw
         when Nil     then "NoneType"
         when Bool    then "bool"
@@ -2824,6 +2970,10 @@ module Krikri
             raise PlusMinusOperandError.new(
               "unsupported operand type(s) for +: '#{python_type_name(a)}' and '#{python_type_name(b)}'")
           end
+        end
+
+        if bigint_arith_operand?(a) || bigint_arith_operand?(b)
+          return combine_bigint_arith(a, b, "+")
         end
 
         if coerced = combine_with_bool_coercion(a, b, '+')
@@ -3086,6 +3236,10 @@ module Krikri
             "unsupported operand type(s) for -: '#{python_type_name(a)}' and '#{python_type_name(b)}'")
         end
 
+        if bigint_arith_operand?(a) || bigint_arith_operand?(b)
+          return combine_bigint_arith(a, b, "-")
+        end
+
         if coerced = combine_with_bool_coercion(a, b, '-')
           return coerced
         end
@@ -3321,6 +3475,9 @@ module Krikri
         # is unambiguous.
         if msg = ex.message
           cause = msg.sub(/\Aline \d+: /, "")
+          if wording = Krikri.bare_attribute_error_wording(cause)
+            raise UndefinedVariableError.new(wording)
+          end
           if wrapped = Krikri.filter_plugin_type_error_message(cause)
             raise Krikri::FilterPluginError.new(wrapped, cause)
           end

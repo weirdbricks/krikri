@@ -187,9 +187,15 @@ module Krikri
       # same way real does instead of contributing nothing.
       private def lookup_iterable_term(value : JSON::Any, plugin : String) : Array(JSON::Any)
         case raw = value.raw
-        when Array  then value.as_a
-        when String then raw.chars.map { |char| JSON::Any.new(char.to_s) }
-        when Hash   then value.as_h.keys.map { |key| JSON::Any.new(key) }
+        when Array then value.as_a
+        when String
+          if Krikri.bigint_digits(raw)
+            raise PythonLookupRunner::LookupError.new(
+              "The lookup plugin '#{plugin}' failed: '_AnsibleTaggedInt' object is not iterable"
+            )
+          end
+          raw.chars.map { |char| JSON::Any.new(char.to_s) }
+        when Hash then value.as_h.keys.map { |key| JSON::Any.new(key) }
         else
           raise PythonLookupRunner::LookupError.new(
             "The lookup plugin '#{plugin}' failed: '#{lookup_python_type_name(value)}' object is not iterable"

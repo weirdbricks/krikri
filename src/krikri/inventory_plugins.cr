@@ -828,7 +828,7 @@ module Krikri
       when Bool    then "<class 'bool'>"
       when Int64   then "<class 'int'>"
       when Float64 then "<class 'float'>"
-      when String  then "<class 'str'>"
+      when String  then Krikri.bigint_digits(raw) ? "<class 'int'>" : "<class 'str'>"
       else              "<class 'object'>"
       end
     end

@@ -469,7 +469,7 @@ module Krikri
       when Bool    then "bool"
       when Int64   then "int"
       when Float64 then "float"
-      when String  then "str"
+      when String  then Krikri.bigint_digits(raw) ? "int" : "str"
       when Array   then "list"
       when Hash    then "dict"
       else              "object"

@@ -56,19 +56,11 @@ module Krikri
         raise Krikri::FilterPluginError.new("The filter plugin '#{plugin_name}' failed: #{cause}", cause, record)
       end
 
-      # Python's native_type_name(), the spelling validate_arg_type quotes
-      # back at the caller.
+      # Python's native_type_name(), the spelling validate_arg_type quotes back at the caller. A marked
+      # bigint is an int (issue #3529), so it delegates to the shared name instead of reading `str` off
+      # its sentinel-string storage.
       private def python_arg_type_name(value : JSON::Any) : String
-        case value.raw
-        when Nil     then "NoneType"
-        when Bool    then "bool"
-        when Int64   then "int"
-        when Float64 then "float"
-        when String  then "str"
-        when Array   then "list"
-        when Hash    then "dict"
-        else              "object"
-        end
+        Krikri.python_type_name(value)
       end
 
       # The type name real's template-time TypeError reports for a
@@ -77,6 +69,9 @@ module Krikri
       # `123 | split` says 'int', `[1] | split` says
       # '_AnsibleLazyTemplateList').
       private def lazy_python_type_name(value : JSON::Any) : String
+        if (text = value.as_s?) && Krikri.bigint_digits(text)
+          return "_AnsibleTaggedInt"
+        end
         case value.raw
         when Nil     then "NoneType"
         when Float64 then "_AnsibleTaggedFloat"
