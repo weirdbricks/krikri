@@ -129,7 +129,7 @@ module Krikri
     # Split a whole `{{ }}` expression into its base and its filter chain at
     # top level, the way Jinja reads `base | f1 | f2`.
     private def split_sequence_filter_chain(bare : String) : Tuple(String, Array(String))
-      parts = split_sequence_top_level(bare, '|')
+      parts = ConditionalEvaluator.split_top_level(bare, '|', include_parens: true)
       return {bare, [] of String} unless parts && parts.size > 1
       base = parts.shift
       {base, parts}
@@ -143,7 +143,7 @@ module Krikri
     # (live-verified vs 2.21.6).
     private def sequence_literal_element_texts(bare : String) : Array(String)?
       stripped = strip_sequence_outer_parens(bare)
-      if parts = split_sequence_top_level(stripped, '+')
+      if parts = ConditionalEvaluator.split_top_level(stripped, '+', include_parens: true)
         if parts.size > 1
           texts = [] of String
           parts.each do |part|
@@ -154,9 +154,9 @@ module Krikri
           return texts
         end
       end
-      return split_sequence_top_level(stripped[1..-2], ',') if stripped.starts_with?('[') && stripped.ends_with?(']')
+      return ConditionalEvaluator.split_top_level(stripped[1..-2], ',', include_parens: true) if stripped.starts_with?('[') && stripped.ends_with?(']')
       # A parenthesized tuple has no brackets left to mark it as a list.
-      elements = split_sequence_top_level(stripped, ',')
+      elements = ConditionalEvaluator.split_top_level(stripped, ',', include_parens: true)
       elements && elements.size > 1 ? elements : nil
     end
 
@@ -167,7 +167,7 @@ module Krikri
     private def strip_sequence_outer_parens(bare : String) : String
       stripped = bare.strip
       while stripped.starts_with?('(') && stripped.ends_with?(')') &&
-            !split_sequence_top_level(stripped[1..-2], ',').nil?
+            !ConditionalEvaluator.split_top_level(stripped[1..-2], ',', include_parens: true).nil?
         stripped = stripped[1..-2].strip
       end
       stripped
@@ -178,18 +178,9 @@ module Krikri
     private def flatten_sequence_element_texts(texts : Array(String)) : Array(String)
       texts.flat_map do |text|
         stripped = text.strip
-        nested = stripped.starts_with?('[') && stripped.ends_with?(']') ? split_sequence_top_level(stripped[1..-2], ',') : nil
+        nested = stripped.starts_with?('[') && stripped.ends_with?(']') ? ConditionalEvaluator.split_top_level(stripped[1..-2], ',', include_parens: true) : nil
         nested ? flatten_sequence_element_texts(nested) : [text]
       end
-    end
-
-    # Top-level *separator* split, paren-aware: the shared
-    # ConditionalEvaluator.split_top_level with include_parens, so this
-    # sequence splitter and the conditional one cannot drift. nil for
-    # unbalanced input; the structured evaluation already succeeded, so
-    # this is only a defensive fallback to the tagged default.
-    private def split_sequence_top_level(text : String, separator : Char) : Array(String)?
-      ConditionalEvaluator.split_top_level(text, separator, include_parens: true)
     end
 
     private def sequence_typed_lookup_error(parse_message : String) : LoopLookupError
@@ -1449,7 +1440,7 @@ module Krikri
     # itself, the way real's own render failure does (live-verified vs
     # 2.21.6, issue #1512), not the loop source that invoked it.
     private def when_error_for(ex : UndefinedVariableError) : WhenEvaluationError
-      err = WhenEvaluationError.new(ex.message)
+      err = WhenEvaluationError.new(ex.message, detail_kind: WhenEvaluationError.detail_kind_for(ex), undefined_name: WhenEvaluationError.undefined_name_for(ex))
       if ex.is_a?(TemplateRenderUndefinedError)
         # Newline-terminated like origin_context_block, so the chain
         # printer's own trailing newline still leaves the blank line
@@ -1515,7 +1506,7 @@ module Krikri
       # is a task failure in Ansible, never a silent empty loop. The
       # lookup failed INSIDE the loop source's own template here, so its
       # [ERROR] block's Origin points at the loop keyword's VALUE token
-      # (origin_known: true - live-verified vs 2.19.11, issue #12), unlike
+      # (origin_known: true - issue #12), unlike
       # the with_first_found: keyword's bodyless Origin: <unknown> shape.
       raise LoopLookupError.new(ex.message || "lookup failed", origin_known: true)
     rescue ex : PythonLookupRunner::LookupError
@@ -1528,22 +1519,9 @@ module Krikri
       # createcluster's missing conf.txt, issue #774).
       raise LoopLookupError.new(ex.message || "lookup failed", origin_known: true)
     rescue ex : UndefinedVariableError
-      # Real templates delegate_to: BEFORE the task's when: is ever
-      # evaluated (task_executor.py's _calculate_delegate_to runs at the
-      # top of _execute_internal, ahead of the conditional), so even on an
-      # undefined loop source - where the when: verdict decides between
-      # the skip below and the loop error raised further down - a
-      # delegate_to: that itself fails to template fails the TASK with the
-      # delegate's own error first, never a skip. farynam.mfitbs_openvpn_
-      # easyrsa's "Create certificate for a client" (with_items:
-      # "{{ groups['client'] }}" undefined, delegate_to:
-      # "{{ easy_rsa_host }}" undefined, when: False because the role's
-      # own ansible_distribution gate is Ubuntu): real prints the delegate
-      # [ERROR] chain with the raw-delegate fatal label and aborts the
-      # play; krikri used to take the when:-False skip here and only die
-      # on the NEXT task's delegate (round29906940, issue #1135). An empty
-      # render keeps the skip: real's templated delegate becomes None and
-      # the when: then decides exactly as before.
+      # Real templates delegate_to: before when:, so a failing delegate
+      # render fails the task even behind a False when:; an empty render
+      # becomes None and the when: decides as before.
       if task.delegate_to
         begin
           resolve_delegate_host(task, host, vars_context, strict: true)
@@ -1552,102 +1530,29 @@ module Krikri
         end
       end
       if !enclosing_conditional_false && (when_condition = task.when_condition)
-        # Ansible evaluates the task's own when: BEFORE the loop source
-        # is ever templated, and WHAT the when: itself references decides
-        # the verdict on an undefined loop source - round 701114/821007
-        # (redhat_sap.sap_hana_hsr), all three shapes live-verified against
-        # ansible-core 2.19.11:
-        #   A) when: is a clean literal (false), the undefined reference
-        #      lives only inside the loop source -> the when: short-
-        #      circuits the task to skipped, loop never rendered;
-        #   B) when: references a genuinely SEPARATE undefined variable
-        #      (unrelated to the loop) while the loop source is ALSO
-        #      undefined -> the task FAILS with the loop's own error, it
-        #      does not skip (the old swallow-all leniency here wrongly
-        #      treated any undefined-var failure inside the when: as
-        #      skippable);
-        #   C) when: references the yet-unbound loop variable itself
-        #      (`item` / item.* / item[..]) - but only when the
-        #      conditional itself reads sensibly with `item` absent: it
-        #      asks about definedness (`item.backup is defined`,
-        #      `is not defined` / `is undefined`) or guards the access
-        #      with `default(...)` (Ansible's own documented item-unbound-
-        #      before-loop-known leniency). A plain access is NOT that
-        #      lenient - `not item.enabled` under
-        #      `with_items: ["{{ sites }}"]` (sites undefined) FAILS in
-        #      real 2.19 with the loop source's own 'sites' is undefined,
-        #      never a skip (issue #337).
-        # So the lenient path is scoped to TWO things: the when:'s OWN
-        # strictly-raised undefined reference must be item-rooted
-        # (raise_undefined: true makes the evaluator name it instead of
-        # silently reading the unrelated variable as falsy), and the
-        # conditional itself must tolerate an unbound item the way
-        # Ansible's deferral does. A clean False still skips (A);
-        # everything else - a non-item undefined name (B) or a bare item
-        # access over an undefined loop source - falls through to the
-        # loop error below. The name comes from the raised error's
-        # message ('x' is undefined - the strict_undefined_message/
-        # undefined_reference_message shape), never from a substring
-        # probe of the condition for "item" - a variable literally named
-        # `item_count` is a different variable, not the loop item.
+        # Only a clean False skips: real evaluates when: before the loop
+        # source, and any raise (a separate undefined name, a bare access
+        # to the unbound loop var) falls through to the loop error below
+        # after its deferred block is displayed. The probe goes through
+        # evaluate_when/evaluate_when_items so fact-read deprecations and
+        # per-clause positions match a normal when: evaluation; the
+        # second rescue covers only the raw engine errors its pre-render
+        # checks let through unwrapped - anything else propagates.
         substitutor = VarSubstitutor.new(vars: vars_context, host_name: host.name)
         when_probe_error : WhenEvaluationError? = nil
         skippable = begin
-          # strict: true - the probe must judge the conditional the same
-          # way the real when: evaluation does. Evaluated non-strictly, a
-          # BROKEN conditional (ansible-core 2.19's non-boolean result
-          # refusal - `when: "x | length"` over an empty string, a bare
-          # str/list var) collapses to a clean False here, the looped
-          # task was treated as skippable, and the failure surfaced later
-          # as the conditional error instead of the loop-source error.
-          # Real 2.19 swallows any pre-loop conditional-evaluation error
-          # (only a cleanly-False verdict short-circuits) and proceeds to
-          # the loop source, so the loop's own error wins - live-verified
-          # vs 2.19.11: `with_items: "{{ groups[''] }}"` +
-          # `when: "tinc_boot_entry_group | length"` (reddec.tinc_boot,
-          # issue #808) and `with_items: "{{ no_such_list }}"` +
-          # `when: "x | length"` both report the loop error.
-          # Through evaluate_when, not a bare substitute+evaluate: real
-          # evaluates the conditional as a real templating operation even
-          # when the loop source already raised, so its fact reads print
-          # their INJECT_FACTS_AS_VARS deprecation before the loop error is
-          # re-raised (brentwg.docker's import-line
-          # `when: ansible_os_family == ...`, issue #1089).
-          # A CLAUSE at a time when the task carries a list: real labels
-          # each clause at its own token, and an import-merged clause's
-          # position is recorded per clause text - the joined `(import)
-          # and (child)` string matches no record, so the read fell back
-          # to the child's own `when:` line and printed a second block
-          # there where real showed only the import line's token
-          # (securCom.repo_nginx, issue #1396).
           if task.when_condition_list
             !evaluate_when_items(task, vars_context, host, substitutor)
           else
             !evaluate_when(when_condition, vars_context, host, substitutor, task)
           end
         rescue err : WhenEvaluationError
-          # A conditional that RAISES never short-circuits the task, whatever
-          # its text looks like: real's _execute re-raises the saved loop
-          # error after displaying the conditional's own block. Only a clean
-          # verdict decides - False skips, True dies on the loop error. The
-          # old item-rooted-and-`is defined` heuristic here swallowed the
-          # raise of a definedness test whose unset `item` is READ AS A
-          # SUBSCRIPT KEY (`when: hostvars[item[0]][item[1]] is not
-          # defined`), which raises in real and failed pierky.arouteserver
-          # with the wrong (conditional) error, issue #1989.
           when_probe_error = err
           false
         rescue ConditionalEvaluator::UndefinedVariableError | ConditionalEvaluator::ConditionalBooleanError | ConditionalEvaluator::UntrustedExpressionError | ConditionalEvaluator::OrderingTypeError | KrikriJinja::TemplateError | Krikri::FilterPluginError | Krikri::TestPluginError | VariableSubstitutor::FilterEngine::UnknownFilterError | VariableSubstitutor::UnknownTestError | RenderExpressionError
-          # evaluate_when wraps every failure it classifies into
-          # WhenEvaluationError above; these are the raw engine errors
-          # only its pre-render checks let through (never wrapped, and
-          # not a clean verdict either, so the loop error still wins).
-          # Anything else is a programming error and propagates.
           false
         end
         return nil if skippable
-        # Not skippable: real's conditional stage raised, so the loop error
-        # is re-raised after the conditional's own block is displayed.
         emit_deferred_loop_when_error_block(task, host, when_probe_error) if when_probe_error
       end
 
@@ -1727,7 +1632,7 @@ module Krikri
     #     (live-verified vs 2.19.11: a with_dict over a defined null).
     #   c) LoopLookupError with origin_known (a lookup that failed INSIDE
     #   the loop source's own template - `loop: "{{ query('first_found',
-    #   'nope.yml') }}"`, live-verified vs 2.19.11, issue #12):
+    #   'nope.yml') }}"`, issue #12):
     #
     #     [ERROR]: <lookup plugin error>
     #     Origin: <abs task file>:<line>:<col>   <- the loop VALUE token
@@ -1803,26 +1708,9 @@ module Krikri
       puts text
     end
 
-    # Message-shape classification for WhenEvaluationErrors built outside a
-    # classified raise site (detail_kind nil): the same three shapes the
-    # structured kinds name, kept only as this fallback.
-    private def fallback_deferred_detail_kind(detail : String) : WhenEvaluationError::DetailKind?
-      if detail.starts_with?("Conditional result (")
-        WhenEvaluationError::DetailKind::NonBooleanResult
-      elsif detail.starts_with?(ConditionalEvaluator::UNTRUSTED_EXPRESSION_MESSAGE)
-        WhenEvaluationError::DetailKind::UntrustedExpression
-      elsif detail.matches?(/\AError while evaluating conditional: '[A-Za-z_][A-Za-z0-9_]*' is undefined\z/)
-        WhenEvaluationError::DetailKind::UndefinedName
-      end
-    end
-
-    # Real 2.21.6 displays a `when:` that raised against an UNBOUND item -
+    # Real displays a `when:` that raised against an UNBOUND item -
     # the deferred loop-source error's own conditional pass - as its own
-    # [ERROR] block and only then re-raises the loop error
-    # (task_executor.py's _execute_internal: `display.error(ae)` runs only
-    # while `_loop_eval_error` is set, so the block appears exactly once,
-    # ahead of the loop error's block, and a cleanly-False conditional
-    # still short-circuits to a skip with no block at all). Its shape is
+    # [ERROR] block and only then re-raises the loop error. Its shape is
     # the ONE-record form - the clause label plus the detail, with the
     # failing clause's own Origin - never the "Task failed." chain a
     # task-level conditional failure gets, because the displayed error
@@ -1833,28 +1721,22 @@ module Krikri
     #   (2 leading context lines + the clause line, caret under the column)
     #   (blank)
     #
-    # (live-verified vs 2.21.6, issue #1869, drew1kun.dnscrypt).
-    #
     # Shared by both sites that defer an error past the conditional pass: the
     # loop-SOURCE resolution (resolve_loop_items_or_raise) and the strict
     # loop-ITEM render (render_loop_items_strict_or_raise, whose enclosing-
     # block skip-display pass passes emit_when_error: false because real
     # short-circuits a merged conditional that is already False and reports
     # nothing). The fatal line names the loop error there either way - the
-    # conditional block is extra context, never the failure (issue #1867,
-    # pyronear.openvpn; live-captured vs 2.21.6).
+    # conditional block is extra context, never the failure.
     #
     # It lands on STDERR, not stdout: this block comes from `display.error`
     # straight out of the task executor, not from a task result, so a
-    # transcript's stdout-then-stderr ordering puts it after the PLAY RECAP
-    # (live-verified vs 2.21.6, same cases).
+    # transcript's stdout-then-stderr ordering puts it after the PLAY RECAP.
     #
-    # The non-boolean class ("Conditional result (...) ... Conditionals
-    # must have a boolean result.") is the one displayed error that carries
+    # The non-boolean class is the one displayed error that carries
     # its own cause chain and help text, so real renders it as the longer
     # shape - the clause label as its own segment, then the detail with the
-    # same Origin, then the ALLOW_BROKEN_CONDITIONALS hint (live-verified
-    # vs 2.21.6 on a deferred loop error behind `when: "x | length"`).
+    # same Origin, then the ALLOW_BROKEN_CONDITIONALS hint.
     private def emit_deferred_loop_when_error_block(task : Task, host : Host?, ex : WhenEvaluationError) : Nil
       msg = ex.message || ""
       return if msg.empty?
@@ -1870,11 +1752,7 @@ module Krikri
       end
 
       detail = inner[WHEN_EXPRESSION_FAILED_PREFIX.size..]
-      # Branch on the structured kind classified at the raise site; the
-      # message-shape fallbacks cover errors built outside a classified
-      # site (nil kind), keeping the emitted blocks byte-identical.
-      kind = ex.detail_kind || fallback_deferred_detail_kind(detail)
-      case kind
+      case ex.detail_kind
       when WhenEvaluationError::DetailKind::NonBooleanResult
         label = ErrorBlock::Node.new("#{WHEN_EXPRESSION_FAILED_PREFIX.rstrip(": ")}.", source_context: source_context)
         label.with_chain(ErrorBlock::DIRECT_CAUSE, true,
@@ -1888,7 +1766,7 @@ module Krikri
             help_text: ConditionalEvaluator::UNTRUSTED_EXPRESSION_HELP))
         ErrorBlock.emit_stderr(label)
       when WhenEvaluationError::DetailKind::UndefinedName
-        undefined_name = ex.undefined_name || detail.match(/\AError while evaluating conditional: '([A-Za-z_][A-Za-z0-9_]*)' is undefined\z/).try(&.[1])
+        undefined_name = ex.undefined_name
         if undefined_name &&
            (task_pos = task_origin_position(task)) &&
            (clause = conditional_cause_position(task, "when", nil, task_pos)) &&
@@ -1962,7 +1840,7 @@ module Krikri
         rest = line[(key_idx + kind.size + 1)..]
         if rest.strip.empty?
           # Block-sequence value (`with_items:` with the item on the next
-          # line): real 2.19 pins the Origin at a list element's value
+          # line): ansible pins the Origin at a list element's value
           # token, not at the end of the key line (issue #88). With the
           # reported undefined name it is the first element whose own
           # template uses that name - ansible templates the items in
@@ -2000,7 +1878,7 @@ module Krikri
               end
               # A flow-mapping/flow-list element (`- { line: 'Port {{ x }}' }`)
               # is pinned by ansible at the failing scalar's opening quote,
-              # not at the `{` (live-verified vs 2.19, issue #312).
+              # not at the `{` (issue #312).
               if missing && (after_dash.lstrip.starts_with?('{') || after_dash.lstrip.starts_with?('[')) &&
                  (quote_pos = first_missing_quoted_element(after_dash, missing))
                 return {val_idx, dash_idx + 2 + quote_pos}
@@ -2032,10 +1910,7 @@ module Krikri
               # own line under the key (`with_dict:` newline
               # `  "{{ ... }}"`): ansible pins the Origin at that scalar's
               # first character - opening quote included - not at the end
-              # of the key line (live-verified vs 2.19.11 on T2L.php's
-              # configure_php.yml: the caused-by Origin is 19:5, the value's
-              # line/column, where a key-line-derived Origin lands one line
-              # up at 18:13).
+              # of the key line (the caused-by Origin is the value's line/column, not a key-line-derived one).
               break if val_indent <= key_indent
               if missing && !(val_stripped.includes?("{{") && val_stripped.matches?(/\b#{Regex.escape(missing)}\b/))
                 break
@@ -2048,7 +1923,7 @@ module Krikri
         if missing && (quote_pos = first_missing_quoted_element(rest, missing))
           # Flow-list value: ansible's Origin is the FAILING element's
           # opening quote, not the `[` that starts the list
-          # (live-verified vs 2.19.11, issue #228).
+          # (issue #228).
           return {idx, key_idx + kind.size + 1 + quote_pos + 1}
         end
         column = key_idx + kind.size + 1 + (rest.size - rest.lstrip.size) + 1
@@ -2161,8 +2036,7 @@ module Krikri
     # 0-based offset within a block-mapping element line's value text of
     # the token ansible pins the caused-by Origin at: the opening quote
     # of the first quoted scalar whose own {{ }} template references the
-    # missing name, else the plain value's first character (live-verified
-    # vs 2.19.11, issue #314). nil when the value does not reference it.
+    # missing name, else the plain value's first character (issue #314). nil when the value does not reference it.
     private def block_mapping_value_missing_offset(value : String, missing : String) : Int32?
       if (quote_pos = first_missing_quoted_element(value, missing))
         return quote_pos
@@ -4578,11 +4452,9 @@ module Krikri
               # recap failed=1, host halts (unless ignore_errors:) - the same
               # clause-labelled shape the when: evaluator uses, live-captured
               # vs 2.21.6 for an unknown filter, an unknown test, an undefined
-              # name and a raising filter. The raise must be caught HERE too:
-              # at top level it used to crash the whole process with an
-              # unhandled-exception stack trace, and from an include_tasks:
-              # file the include's generic rescue mislabeled it "Failed to
-              # load included tasks: ...". The chain's caused-by Origin is
+              # name and a raising filter. The raise is caught HERE so it
+              # fails this task rather than escaping the run. The chain's
+              # caused-by Origin is
               # pinned at the until: value token, the position real reports
               # for it (issue #318).
               until_error = until_expression_failure(ex, task, host, condition, until_render_phase)
@@ -4619,9 +4491,8 @@ module Krikri
         # before the delay sleep. Ansible's task_name is the task's get_name()
         # (the same text the TASK banner shows); the loop item is NOT part
         # of the line. Color DEBUG - plain text in a non-tty run.
-        # ansible-core 2.21 counts the retries REMAINING AFTER this one
-        # (retries: 3 prints 2, 1, 0), where 2.19 printed this attempt's own
-        # remaining count (3, 2, 1) - live-verified against both releases.
+        # The line counts the retries REMAINING AFTER this one
+        # (retries: 3 prints 2, 1, 0).
         # get_name() prefixes the role name, so this line carries the same
         # "<role> : " prefix the TASK banner does (issue #959).
         retry_line = "FAILED - RETRYING: [#{retry_host_label}]: #{render_task_display_label(task, host)} (#{total_runs - attempt - 1} retries left)."
