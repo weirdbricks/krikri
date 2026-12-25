@@ -1145,35 +1145,12 @@ module Krikri
             STDERR.puts "[WARNING]: #{warning}"
           end
         end
-      rescue ex : Krikri::InvalidStrategyError
-        # Ansible reports an unknown strategy and exits 1. On STDERR, like
-        # every other load refusal (verified against ansible-core 2.21.6:
-        # the PLAY banner goes to stdout, the [ERROR] line plus the play's
-        # Origin block to stderr, rc 1); the render was built at the raise
-        # site, where the source map lives (issue #3484).
-        if render = ex.render
-          STDERR.print render
-        else
-          STDERR.puts "[ERROR]: #{ex.message}".colorize(:red)
-        end
-        exit 1
       rescue ex : Krikri::UnexecutableStrategyPluginError
         # No ansible-playbook counterpart to match here: real loads and runs
         # the plugin. Refusing is the only outcome that keeps a play from
         # finishing with results the plugin never produced (issue #1657), so
         # exit 1 rather than the parser-error code.
         STDERR.puts "[ERROR]: #{ex.message}".colorize(:red)
-        exit 1
-      rescue ex : Krikri::StaticImportRoleUndefinedError
-        # Ansible reports an unresolvable import_role: NAME (or *_from:) as a
-        # plain undefined-variable error with exit code 1 - not the
-        # parser-error 4 it uses for an import_tasks: PATH - carrying the
-        # value's own Origin when the parser could locate it.
-        if render = ex.render
-          STDERR.print render
-        else
-          STDERR.puts "[ERROR]: #{ex.message}".colorize(:red)
-        end
         exit 1
       rescue ex : Krikri::RoleTasksFromFileError
         # A STATIC import_role: whose *_from: names a file the role does
@@ -1190,8 +1167,8 @@ module Krikri
         # zero tasks run, even behind `when: false`, with the [ERROR] line
         # plus the task's Origin block on STDERR (probed against 2.19.11). The
         # render was built at the parser raise site, where the source map
-        # lives.
-        exit_load_refusal(ex.render, ex.message, 1)
+        # lives. Must precede UnresolvedModuleError, its superclass arm below.
+        exit_load_refusal(ex.render, ex.message, ex.exit_code)
       rescue ex : Krikri::UnresolvedModuleError
         # A module/action name ansible's own loader cannot resolve: a
         # tombstoned-removed module (ec2_remote_facts and friends), or any
@@ -1205,50 +1182,45 @@ module Krikri
         # exactly this error, so it is not shared with the parser-error
         # rescues below by accident. See UnresolvedModuleError's own comment.
         Krikri::WholeRunLoadRefusal.exit_with(ex)
-      rescue ex : Krikri::RemovedActionError
-        # A removed action plugin (`include:`) is Ansible's own rc=1
-        # (verified against ansible-core 2.19.4: same "[ERROR]: The 'ansible.
-        # builtin.include' action plugin has been removed" message, exit 1) -
-        # NOT the parser-error 4 this engine uses for a genuine YAML/syntax
-        # error or an unresolvable import_tasks:/import_role: path. Previously
-        # fell through to the generic `rescue ex` below and exited 4. Found via
-        # a role still using the legacy bare `include:` directive.
-        # Ansible prints this refusal on STDERR with the task's Origin block
-        # (live-verified vs 2.19.11), not a bare line on stdout (issue #12).
-        exit_load_refusal(ex.render, ex.message, 1)
-      rescue ex : Krikri::RoleNotFoundError
-        # A `roles:` entry (play-level or a role's own meta/main.yml
-        # dependency) naming a role not found on disk is Ansible's own
-        # "[ERROR]: The role '<name>' was not found in: <search paths>" block
-        # at rc=1, on STDERR, with an Origin block when the raise site had a
-        # source position (live-verified vs 2.21.6) - not the parser-error 4
-        # this engine fell back to when the missing role silently emptied the
-        # whole play list ("No valid plays found"). Found via a meta/main.yml
-        # dependency on a role no longer published anywhere.
-        exit_load_refusal(ex.render, ex.message, 1)
-      rescue ex : Krikri::RoleDependencyCycleError
-        # A meta/main.yml dependency cycle (a role listing itself, or any
-        # A->B->A chain) is Ansible's own whole-run refusal at rc=1 - Role.load
-        # recurses into dependencies with no cycle check until the recursion
-        # limit surfaces as an AnsibleError - on STDERR with an Origin block
-        # at the dependency entry that closed the loop (live-verified vs
-        # 2.19.11, issue #235). NOT the parser-error 4, and not the executor's
-        # per-task include failure shapes.
-        exit_load_refusal(ex.render, ex.message, 1)
-      rescue ex : Krikri::StaticImportMissingFileError
-        # import_tasks:' resolved file genuinely missing is Ansible's
-        # own DataLoader AnsibleFileNotFound - on STDERR, NO Origin block, and
-        # rc=1 rather than the parser-error 4 (live-verified vs 2.21.6; the
-        # render is that release's single collapsed line, cause and help text
-        # included).
-        exit_load_refusal(ex.render, ex.message, 1)
-      rescue ex : Krikri::StaticImportNonStringFileError
-        # A non-string import_tasks: file: value is real's uncaught path_dwim
-        # TypeError: the [ERROR] line plus BOTH Python tracebacks on STDERR and
-        # rc=250, before any play output (live-verified vs 2.21.6, issue
-        # #1122). The crash was counterfeited verbatim at the raise site; print
-        # it byte for byte.
-        exit_load_refusal(ex.render, ex.message, 250)
+      rescue ex : Krikri::StaticImportUndefinedError
+        # Static import path referencing an undefined variable: rc 4, the
+        # [ERROR] + Origin block on STDERR (live-verified vs 2.21.6; the
+        # no-source-position fallback keeps that stream too, issue #3480).
+        ex.print_refusal
+        exit ex.exit_code
+      rescue ex : Krikri::RenderedError
+        # Every rendered refusal carries the block to print and its exit
+        # code, independent of the rescue-site class hierarchy. The
+        # per-class arms this unified (issue #3479) carried these verified
+        # codes: DictRoleDefinitionError=1 (RoleDefinition._load_role_name
+        # mapping-without-a-name, issue #2839), InvalidRoleDefinitionError=4
+        # (RoleInclude.load, issue #2839), LoopPreprocessError=1,
+        # IncludeDirectiveError=4 (TaskInclude.check_options /
+        # IncludeRole.load, live-verified vs 2.19.11),
+        # StaticImportMissingFileError=1 (DataLoader AnsibleFileNotFound,
+        # no Origin, live-verified vs 2.21.6),
+        # StaticImportNonStringFileError=250 (uncaught path_dwim TypeError
+        # with both Python tracebacks, issue #1122), VarsFilesUnreadableError=4
+        # (vars-manager read refusal, issue #1941).
+        exit_load_refusal(ex.render, ex.message, ex.exit_code)
+      rescue ex : Krikri::OptionalRenderError
+        # Every optional-render refusal carries the block to print (or the
+        # bare [ERROR] fallback, or its own no-render shape) and its exit
+        # code, independent of the rescue-site class hierarchy (issue #3479).
+        # The rc=1 classes unified here, each live-verified vs 2.21.6 (or
+        # 2.19.x where noted): InvalidStrategyError (unknown strategy, PLAY
+        # banner to stdout, Origin to stderr), StaticImportRoleUndefinedError
+        # (plain undefined-variable error, not parser-error 4),
+        # RemovedActionError (include: action plugin removed, issue #12),
+        # RoleNotFoundError (roles:/meta dependency on a missing role),
+        # RoleDependencyCycleError (meta dependency cycle, issue #235),
+        # RemovedModuleError reaching here via UnresolvedModuleError's arm
+        # is NOT handled here - see that arm. The rc=4 classes:
+        # InvalidRegisterError (non-identifier register:, Origin at the
+        # VALUE, live-verified vs 2.19.11), PlaybookNotListError (document
+        # not a list of plays, 1:1 Origin).
+        ex.print_refusal
+        exit ex.exit_code
       rescue ex : Krikri::VaultFileError
         # A vault-encrypted file a play loads (a role's vars/main.yml, ...)
         # that no supplied vault secret can open is Ansible's DataLoader
@@ -1257,7 +1229,7 @@ module Krikri
         # vs 2.19.11 with fogartyp.oraswdb-install's own vault-encrypted
         # vars/main.yml, issue #873). The render was built at the raise
         # site; print it verbatim.
-        exit_load_refusal(ex.render, ex.message, 1)
+        exit_load_refusal(ex.render, ex.message, ex.exit_code)
       rescue ex : Krikri::VarsFilesVaultError
         # A vault-encrypted vars_files entry no supplied secret can open is
         # ansible's vars-manager refusal before any PLAY output: the wrapped
@@ -1265,66 +1237,6 @@ module Krikri
         # rc=1 (live-verified vs 2.21.6, issue #1462). Raised during play
         # finalization for a literal path; the runtime loader raises its
         # deferred shape for a fact-templated one.
-        exit_load_refusal(ex.render, ex.message, ex.exit_code)
-      rescue ex : Krikri::VarsFilesUnreadableError
-        # A vars_files entry the loader FOUND but cannot read as a file (a
-        # directory is the reachable case) is ansible's vars-manager refusal
-        # before any PLAY output: the plain "[ERROR]: An error occurred while
-        # trying to read the file ..." line on STDERR with parser-error rc=4
-        # (live-verified vs 2.21.6, issue #1941).
-        exit_load_refusal(ex.render, ex.message, 4)
-      rescue ex : Krikri::PlaybookNotListError
-        # A playbook document that is not a list of plays (a bare string, a
-        # mapping) is Ansible's own playbook-load refusal - rendered at
-        # the raise site with the document's 1:1 Origin block; on STDERR,
-        # parser-error rc=4 (live-verified vs 2.19.11).
-        exit_load_refusal(ex.render, ex.message, 4)
-      rescue ex : Krikri::DictRoleDefinitionError
-        # RoleDefinition._load_role_name's mapping-without-a-name refusal is an
-        # AnsibleError (rc=1) with the entry's Origin, not a parser error
-        # (issue #2839).
-        exit_load_refusal(ex.render, ex.message, 1)
-      rescue ex : Krikri::InvalidRoleDefinitionError
-        # A `roles:` entry that is neither a string nor a mapping is
-        # RoleInclude.load's AnsibleParserError (rc=4) - the [ERROR] block plus
-        # the offending VALUE's Origin, or the bare line alone for a null entry
-        # (issue #2839).
-        exit_load_refusal(ex.render, ex.message, 4)
-      rescue ex : Krikri::LoopPreprocessError
-        exit_load_refusal(ex.render, ex.message, 1)
-      rescue ex : Krikri::IncludeDirectiveError
-        # Bad arguments on an include/include-role directive (include_role:/
-        # import_role:/import_tasks:/include_tasks:) are Ansible's own
-        # playbook-load refusal - TaskInclude.check_options / IncludeRole.load
-        # run at load time, so the "[ERROR]: ..." block (with the task's
-        # Origin block except for the FROM_ARGS "Expected a string" raise,
-        # live-verified vs 2.19.11) prints on STDERR with rc=4 before any
-        # play banner. The render was built at the raise site; print it
-        # verbatim.
-        exit_load_refusal(ex.render, ex.message, 4)
-      rescue ex : Krikri::InvalidRegisterError
-        # A non-identifier register: value (`register: '{{var}}'`) is Ansible's
-        # own whole-playbook-load refusal - ansible refuses the run at task-load
-        # time with rc=4 and the [ERROR]+Origin+caused-by block on STDERR, the
-        # Origin pointing at the register VALUE itself (live-verified vs
-        # 2.19.11). The render was built at the raise site (it needs the source
-        # map); print it verbatim, falling back to the bare [ERROR] line when
-        # no source position was known.
-        exit_load_refusal(ex.render, ex.message, 4)
-      rescue ex : Krikri::StaticImportUndefinedError
-        # Static import path referencing an undefined variable: rc 4, the
-        # [ERROR] + Origin block on STDERR (live-verified vs 2.21.6; the
-        # no-source-position fallback keeps that stream too, issue #3480).
-        if render = ex.render
-          STDERR.print render
-        else
-          STDERR.puts "Error parsing playbook:".colorize(:red).bold
-          STDERR.puts "  #{ex.message}".colorize(:red)
-        end
-        exit 4
-      rescue ex : Krikri::RenderedError
-        # Every rendered refusal carries the block to print and its exit
-        # code, independent of the rescue-site class hierarchy.
         exit_load_refusal(ex.render, ex.message, ex.exit_code)
       rescue ex
         # The parse-time half of real's parser-error refusals - a task-key

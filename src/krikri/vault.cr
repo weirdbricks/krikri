@@ -390,6 +390,10 @@ module Krikri
     def render : String
       "[ERROR]: #{message}\nOrigin: #{File.expand_path(@path)}\n\n"
     end
+
+    def exit_code : Int32
+      1
+    end
   end
 
   # A vault-encrypted `vars_files:` entry no supplied vault secret can
