@@ -84,7 +84,13 @@ module Krikri
     # (#3476).
     property blamed_name : String?
 
-    def initialize(message : String, @blamed_name : String? = nil)
+    # Whether the failure is a consumed dict/attribute/subscript miss
+    # (ansible's "has no attribute" wording) rather than an unset root
+    # variable - the strict-span demotion reads this instead of scanning
+    # the message text (#3449).
+    property? attribute_miss : Bool
+
+    def initialize(message : String, @blamed_name : String? = nil, @attribute_miss : Bool = false)
       super(message)
     end
 
@@ -1370,7 +1376,8 @@ module Krikri
         if (structured = VariableSubstitutor::JinjaRenderer.new(vars).evaluate_value!(expr[0...base_end]))
           current = structured
         end
-      rescue
+      rescue e : KrikriJinja::TemplateError | UndefinedVariableError | Krikri::FilterPluginError | Krikri::TestPluginError | Krikri::LookupPluginError | VariableSubstitutor::UnknownTestError | VariableSubstitutor::FilterEngine::UnknownFilterError | VariableSubstitutor::TemplateSyntaxError | VariableSubstitutor::JinjaDelegationDepthError
+        VariableSubstitutor::Rerender.re_raise_recursion(e)
       end
     end
 
@@ -1581,13 +1588,14 @@ module Krikri
   end
 
   # One structured strict-undefined verdict: ansible's wording plus the
-  # name it blames, carried on the exception so callers never have to
-  # re-parse message text (#3476).
+  # blame/attribute-miss facts callers classify on, carried on the
+  # exception so callers never have to re-parse message text (#3449, #3476).
   struct StrictUndefinedFailure
     getter message : String
     getter blamed_name : String?
+    getter? attribute_miss : Bool
 
-    def initialize(@message : String, @blamed_name : String? = nil)
+    def initialize(@message : String, @blamed_name : String? = nil, @attribute_miss : Bool = false)
     end
   end
 
@@ -1602,8 +1610,10 @@ module Krikri
     value = VariableSubstitutor::VariableLookup.new(vars).resolve(text)
     raw = value.try(&.as_s?)
     info = raw ? VarSubstitutor.deferred_leaf_info(raw) : nil
-    info ? StrictUndefinedFailure.new(info[0], info[1]) : nil
-  rescue
+    return nil unless info
+    StrictUndefinedFailure.new(info[0], info[1], info[0].includes?("has no attribute"))
+  rescue e : KrikriJinja::TemplateError | UndefinedVariableError | Krikri::FilterPluginError | Krikri::TestPluginError | Krikri::LookupPluginError | VariableSubstitutor::UnknownTestError | VariableSubstitutor::FilterEngine::UnknownFilterError | VariableSubstitutor::TemplateSyntaxError | VariableSubstitutor::JinjaDelegationDepthError
+    VariableSubstitutor::Rerender.re_raise_recursion(e)
     nil
   end
 
@@ -1611,6 +1621,15 @@ module Krikri
   # miss on a resolvable chain gets Ansible's attribute-error wording,
   # everything else the classic "'x' is undefined". The blamed name rides
   # along so the task-name marker can attribute it without string sniffing.
+  def self.strict_undefined_message(expr : String, vars : Hash(String, JSON::Any)) : String
+    strict_undefined_failure(expr, vars).message
+  end
+
+  def self.strict_undefined_error(expr : String, vars : Hash(String, JSON::Any)) : UndefinedVariableError
+    failure = strict_undefined_failure(expr, vars)
+    UndefinedVariableError.new(failure.message, failure.blamed_name, failure.attribute_miss?)
+  end
+
   def self.strict_undefined_failure(expr : String, vars : Hash(String, JSON::Any)) : StrictUndefinedFailure
     # A chain that lands on a DEFERRED container member reports the leaf's
     # own missing-name message (its template bottoms out there), not the
@@ -1629,7 +1648,7 @@ module Krikri
       return StrictUndefinedFailure.new("'#{key_root}' is undefined", key_root)
     end
     if missing_key = dict_attribute_miss_name(expr, vars)
-      return StrictUndefinedFailure.new(dict_attribute_miss_message(missing_key, @@miss_type), missing_key)
+      return StrictUndefinedFailure.new(dict_attribute_miss_message(missing_key, @@miss_type), missing_key, true)
     end
     # Ansible evaluates each bracket subscript's KEY as its own
     # sub-expression first - the chain inside the key renders before the
@@ -1653,7 +1672,7 @@ module Krikri
         piece = piece.strip
         next unless piece.matches?(PLAIN_CHAIN_SHAPE)
         if missing_key = dict_attribute_miss_name(piece, vars)
-          return StrictUndefinedFailure.new(dict_attribute_miss_message(missing_key, @@miss_type), missing_key)
+          return StrictUndefinedFailure.new(dict_attribute_miss_message(missing_key, @@miss_type), missing_key, true)
         end
       end
     end
@@ -1664,22 +1683,13 @@ module Krikri
     # 2.19.11 fails such an arg with before settling for the generic
     # root name.
     if msg = bracket_index_failure_message(expr, vars)
-      return StrictUndefinedFailure.new(msg, nil)
+      return StrictUndefinedFailure.new(msg, nil, msg.includes?("has no attribute"))
     end
     # Real names the chain's ROOT variable, never the whole expression
     # ("'missing' is undefined", not "'missing['key']' is undefined" -
     # live-verified vs 2.19.11 for both dotted and bracket chains).
     root = expr.split(/[\.\[]/, 2)[0]
     StrictUndefinedFailure.new("'#{root}' is undefined", root)
-  end
-
-  def self.strict_undefined_message(expr : String, vars : Hash(String, JSON::Any)) : String
-    strict_undefined_failure(expr, vars).message
-  end
-
-  def self.strict_undefined_error(expr : String, vars : Hash(String, JSON::Any)) : UndefinedVariableError
-    failure = strict_undefined_failure(expr, vars)
-    UndefinedVariableError.new(failure.message, failure.blamed_name)
   end
 
   # The unset variable a subscript KEY names, when that is what fails the
@@ -1891,7 +1901,8 @@ module Krikri
 
     current = begin
       VariableSubstitutor::ExpressionEvaluator.new(vars).evaluate_structured(rest)
-    rescue
+    rescue e : KrikriJinja::TemplateError | UndefinedVariableError | Krikri::FilterPluginError | Krikri::TestPluginError | Krikri::LookupPluginError | VariableSubstitutor::UnknownTestError | VariableSubstitutor::FilterEngine::UnknownFilterError | VariableSubstitutor::TemplateSyntaxError | VariableSubstitutor::JinjaDelegationDepthError
+      VariableSubstitutor::Rerender.re_raise_recursion(e)
       return nil
     end
     # evaluate_structured's nil means the BASE is genuinely undefined
@@ -1969,7 +1980,8 @@ module Krikri
     elsif PLAIN_CHAIN_SHAPE.matches?(inner)
       value = begin
         VariableSubstitutor::ExpressionEvaluator.new(vars).evaluate_structured(inner)
-      rescue
+      rescue e : KrikriJinja::TemplateError | UndefinedVariableError | Krikri::FilterPluginError | Krikri::TestPluginError | Krikri::LookupPluginError | VariableSubstitutor::UnknownTestError | VariableSubstitutor::FilterEngine::UnknownFilterError | VariableSubstitutor::TemplateSyntaxError | VariableSubstitutor::JinjaDelegationDepthError
+        VariableSubstitutor::Rerender.re_raise_recursion(e)
         nil
       end
       raw = value.try(&.raw)
@@ -2068,7 +2080,8 @@ module Krikri
       return nil if prefix.includes?("lookup(") || prefix.includes?("query(")
       base = begin
         VariableSubstitutor::ExpressionEvaluator.new(vars).evaluate_structured(prefix)
-      rescue
+      rescue e : KrikriJinja::TemplateError | UndefinedVariableError | Krikri::FilterPluginError | Krikri::TestPluginError | Krikri::LookupPluginError | VariableSubstitutor::UnknownTestError | VariableSubstitutor::FilterEngine::UnknownFilterError | VariableSubstitutor::TemplateSyntaxError | VariableSubstitutor::JinjaDelegationDepthError
+        VariableSubstitutor::Rerender.re_raise_recursion(e)
         return nil
       end
       next unless base
@@ -2418,7 +2431,7 @@ module Krikri
     # expression its wording wins; anything it declines (undefined key
     # expression, non-plain-chain shape) keeps the engine's rewording.
     if msg.includes?("has no attribute") && (missing_key = Krikri.dict_attribute_miss_name(expr, vars))
-      return StrictUndefinedFailure.new(Krikri.dict_attribute_miss_message(missing_key, Krikri.miss_type), missing_key)
+      return StrictUndefinedFailure.new(Krikri.dict_attribute_miss_message(missing_key, Krikri.miss_type), missing_key, true)
     end
     # The engine words a dict/list SUBSCRIPT miss with its plain container
     # type ("list object has no element 9"), which ansible rewrites from the
@@ -2442,7 +2455,7 @@ module Krikri
     if msg.includes?("has no attribute") && (blamed = msg.match(/has no attribute '([^']+)'\z/))
       plain_chain_operands(expr).each do |cand|
         if (missing_key = Krikri.dict_attribute_miss_name(cand, vars)) && missing_key == blamed[1]
-          return StrictUndefinedFailure.new(Krikri.dict_attribute_miss_message(missing_key, Krikri.miss_type), missing_key)
+          return StrictUndefinedFailure.new(Krikri.dict_attribute_miss_message(missing_key, Krikri.miss_type), missing_key, true)
         end
       end
     end
@@ -2465,8 +2478,9 @@ module Krikri
     if chain = chain_failure_failure(msg, vars)
       return chain
     end
-    StrictUndefinedFailure.new(msg, undefined_fallback_blamed_name(expr, vars))
-  rescue
+    StrictUndefinedFailure.new(msg, undefined_fallback_blamed_name(expr, vars), msg.includes?("has no attribute"))
+  rescue e : UndefinedVariableError | Krikri::LookupPluginError | Krikri::FirstFoundLookupError | Krikri::PipeLookupError | RenderExpressionError | VariableSubstitutor::UnknownTestError | VariableSubstitutor::FilterEngine::UnknownFilterError | VariableSubstitutor::TemplateSyntaxError | VariableSubstitutor::JinjaDelegationDepthError
+    VariableSubstitutor::Rerender.re_raise_recursion(e)
     nil
   end
 
@@ -2570,7 +2584,7 @@ module Krikri
       VarSubstitutor.new(vars: vars).substitute(raw, strict: true)
       nil
     rescue e : UndefinedVariableError
-      StrictUndefinedFailure.new(e.message.to_s, e.blamed_name)
+      StrictUndefinedFailure.new(e.message.to_s, e.blamed_name, e.attribute_miss?)
     end
   end
 
@@ -2739,8 +2753,8 @@ module Krikri
       end
 
       def self.recursion_error?(error : Exception) : Bool
-        return true if error.is_a?(TemplateRecursionError)
-        error.is_a?(KrikriJinja::TemplateError) && (error.message || "").includes?(RECURSION_ERROR_MARK)
+        return true if error.is_a?(TemplateRecursionError) || error.is_a?(KrikriJinja::TemplateRecursionError)
+        error.is_a?(KrikriJinja::TemplateError) && error.raw_message.includes?(RECURSION_ERROR_MARK)
       end
 
       # Whether *error* is the template-lookup depth guard's failure
@@ -3001,7 +3015,7 @@ module Krikri
         # vars in an assert). Only the whole `vars` dict materialization,
         # which resolves names nothing reads, keeps the old leniency.
         nil
-      rescue e
+      rescue e : KrikriJinja::TemplateError | Krikri::FirstFoundLookupError | Krikri::PipeLookupError | RenderExpressionError | VariableSubstitutor::UnknownTestError | VariableSubstitutor::FilterEngine::UnknownFilterError | VariableSubstitutor::TemplateSyntaxError | VariableSubstitutor::JinjaDelegationDepthError
         # A TemplateRecursionError (or the engine's wrapped form of one)
         # must surface, not degrade to the nil "path does not apply"
         # return - that nil sent every caller down its re-render fallback,
@@ -3588,6 +3602,7 @@ module Krikri
     # current_task_param, for the same nesting reason: the render's own
     # value preparation descends into further renders.
     @@current_template_file = {} of Fiber => Array(String)
+    @@template_file_contents = {} of Fiber => Hash(String, String?)
 
     def self.push_current_template_file(path : String) : Nil
       (@@current_template_file[Fiber.current] ||= Array(String).new).push(path)
@@ -3597,11 +3612,22 @@ module Krikri
       fiber = Fiber.current
       return unless stack = @@current_template_file[fiber]?
       stack.pop
-      @@current_template_file.delete(fiber) if stack.empty?
+      if stack.empty?
+        @@current_template_file.delete(fiber)
+        @@template_file_contents.delete(fiber)
+      end
     end
 
     def self.current_template_file : String?
       @@current_template_file[Fiber.current]?.try(&.last?)
+    end
+
+    # The current template file's content, read once per render instead of
+    # once per fact/dict alias whose Origin scans it (#3449 hot path).
+    private def self.template_file_content(path : String) : String?
+      cache = (@@template_file_contents[Fiber.current] ||= {} of String => String?)
+      return cache[path] if cache.has_key?(path)
+      cache[path] = try_read_file(path)
     end
 
     # The formatted Origin block for a deprecation raised while a template
@@ -3756,11 +3782,23 @@ module Krikri
       if stack = @@preparing_vars[Fiber.current]?
         stack.reverse_each do |preparing|
           text = preparing.text
-          next unless text && vars_dict_named_in_text?(text)
+          if text.nil?
+            if container = preparing.container
+              scoped = access_subtree(container, preparing.access)
+              if components = vars_leaf_components(scoped) || named_leaf_components(scoped, "vars")
+                return published_var_origin(preparing.host_name, preparing.name, preparing.access + components)
+              end
+            end
+            next
+          end
+          next unless vars_dict_named_in_text?(text)
           if preparing.leaf
-            components = leaf_components(preparing.container, text)
+            scoped = access_subtree(preparing.container, preparing.access)
+            components = leaf_components(scoped, text) ||
+                         (whole_container_first_leaf_components(preparing, scoped, "vars") if preparing.access.empty?) ||
+                         vars_leaf_components(scoped)
             return nil unless components
-            return published_var_origin(preparing.host_name, preparing.name, components)
+            return published_var_origin(preparing.host_name, preparing.name, preparing.access + components)
           end
           return published_var_origin(preparing.host_name, preparing.name)
         end
@@ -3979,7 +4017,7 @@ module Krikri
     def self.vars_leaf_components(container : JSON::Any?) : Array(String)?
       found = [] of Array(String)
       collect_vars_leaf_components(container, [] of String, found)
-      found.size == 1 ? found[0] : nil
+      found.first?
     end
 
     # Whether *text* READS the internal `vars` dict - the bare `vars` token
@@ -4340,7 +4378,7 @@ module Krikri
     # instead (see #fact_read_origin).
     def self.deprecation_site_names?(name : String) : Bool
       if path = current_template_file
-        content = try_read_file(path)
+        content = template_file_content(path)
         return content.try(&.includes?(name)) || false
       end
       if site = current_when_site
@@ -4813,7 +4851,8 @@ module Krikri
         suppress_eager_scope_deprecations do
           ConditionalEvaluator.evaluate(test, vars)
         end
-      rescue
+      rescue e : ConditionalEvaluator::UndefinedVariableError | ConditionalEvaluator::ConditionalBooleanError | ConditionalEvaluator::OrderingTypeError | ConditionalEvaluator::TemplateDelimiterError | ConditionalEvaluator::UntrustedExpressionError | Krikri::FilterPluginError | Krikri::TestPluginError | RenderExpressionError | VariableSubstitutor::UnknownTestError | VariableSubstitutor::FilterEngine::UnknownFilterError | VariableSubstitutor::TemplateSyntaxError | VariableSubstitutor::JinjaDelegationDepthError | KrikriJinja::TemplateError
+        VariableSubstitutor::Rerender.re_raise_recursion(e)
         nil
       ensure
         @@conditional_arm_evaluations.delete(fiber)
@@ -5709,7 +5748,7 @@ module Krikri
     # A source the parser rejects has no reads to replay.
     private def self.parse_template_for_reads(source : String) : KrikriJinja::Nodes::TemplateNode?
       KrikriJinja::Parser.parse(source, KrikriJinja::LexerOptions.new(trim_blocks: true))
-    rescue
+    rescue KrikriJinja::TemplateError
       nil
     end
 
@@ -5893,7 +5932,7 @@ module Krikri
       raw = vars[name]?
       return unless raw && raw.raw.is_a?(String)
       resolver.resolve(name)
-    rescue ex
+    rescue ex : KrikriJinja::TemplateError | UndefinedVariableError | Krikri::FilterPluginError | Krikri::TestPluginError | Krikri::LookupPluginError | Krikri::FirstFoundLookupError | Krikri::PipeLookupError | RenderExpressionError | VariableSubstitutor::UnknownTestError | VariableSubstitutor::FilterEngine::UnknownFilterError | VariableSubstitutor::TemplateSyntaxError | VariableSubstitutor::JinjaDelegationDepthError
       # A recursive loop keeps propagating: swallowing it let the shared
       # re-templating depth guard's paired exits underflow below its cap
       # (see Rerender.re_raise_recursion), spinning the cycle forever.
@@ -7072,7 +7111,8 @@ module Krikri
       return nil unless expr.matches?(VariableSubstitutor::ExpressionEvaluator::REGEX_PLAIN_REFERENCE)
       value = begin
         VariableSubstitutor::VariableLookup.new(@vars).resolve(expr)
-      rescue
+      rescue e : KrikriJinja::TemplateError | UndefinedVariableError | Krikri::FilterPluginError | Krikri::TestPluginError | Krikri::LookupPluginError | VariableSubstitutor::UnknownTestError | VariableSubstitutor::FilterEngine::UnknownFilterError | VariableSubstitutor::TemplateSyntaxError | VariableSubstitutor::JinjaDelegationDepthError
+        VariableSubstitutor::Rerender.re_raise_recursion(e)
         nil
       end
       return nil unless value
@@ -7237,7 +7277,7 @@ module Krikri
               raise RenderExpressionError.new(e.raw_message)
             rescue e : UndefinedVariableError | Krikri::FilterPluginError | Krikri::TestPluginError
               raise e
-            rescue e
+            rescue e : Krikri::LookupPluginError | Krikri::FirstFoundLookupError | Krikri::PipeLookupError | VariableSubstitutor::UnknownTestError | VariableSubstitutor::FilterEngine::UnknownFilterError | VariableSubstitutor::TemplateSyntaxError | VariableSubstitutor::JinjaDelegationDepthError
               raise RenderExpressionError.new(e.message || "expression failed")
             end
           end
@@ -7296,7 +7336,7 @@ module Krikri
     # undefined-tolerant - the caller re-throws the original error and
     # nothing changes - and otherwise the span's engine-strict rendering.
     private def tolerant_failing_base_render(stripped : String, error : UndefinedVariableError) : String?
-      return nil unless failing_tolerant_root?(stripped, error.message.to_s)
+      return nil unless failing_tolerant_root?(stripped, error)
       value = VariableSubstitutor::JinjaRenderer.evaluate_structured(stripped, @vars, strict: true)
       return nil unless value
       VariableSubstitutor::VariableLookup.new(@vars).format_value(value)
@@ -7345,13 +7385,14 @@ module Krikri
     # variable whose own stored value is unrendered Jinja bottoming out
     # at a name set nowhere - so real ansible-core 2.19's lazy render
     # lets the span's consumer decide instead of failing at the base.
-    private def failing_tolerant_root?(stripped : String, message : String) : Bool
-      m = message.match(/\A'([A-Za-z_][A-Za-z0-9_]*)' is undefined\z/)
-      return false unless m
+    private def failing_tolerant_root?(stripped : String, error : UndefinedVariableError) : Bool
+      name = error.blamed_name ||
+             error.message.to_s.match(/\A'([A-Za-z_][A-Za-z0-9_]*)' is undefined\z/).try(&.[1]?)
+      return false unless name
       # The innermost missing name a strict render reports is always one
       # set nowhere in this scope; a message naming a present variable is
       # a different failure class this guard must not swallow.
-      return false if @vars.has_key?(m[1])
+      return false if @vars.has_key?(name)
       return false unless undefined_tolerant_consumer?(stripped)
       source = VariableSubstitutor::FilterEngine.split_chain(stripped)[0].strip
       root = source[/\A[A-Za-z_][A-Za-z0-9_]*/]?
@@ -7578,6 +7619,8 @@ module Krikri
     private def render_replaying_frame_reads(text : String, strict : Bool, output : Bool, native : Bool) : String
       substitute_impl_guarded(text, strict, output, native)
     rescue e
+      # Deliberate catch-all re-raise: every failure still replays the
+      # reads the aborted template would have made, then surfaces unchanged.
       self.class.emit_aborted_template_fact_reads(text, @vars)
       raise e
     end
@@ -7655,7 +7698,7 @@ module Krikri
           # default never is - so a failing-root raise off a tolerant span
           # means the re-pass simply does not apply; anything else keeps
           # the raise.
-          raise e unless failing_tolerant_root?(stripped, e.message.to_s)
+          raise e unless failing_tolerant_root?(stripped, e)
           nil
         end
         re_templates = !re_value.nil?
@@ -7873,12 +7916,13 @@ module Krikri
       or_parts = split_top_level(text, trimmed_from, trimmed_stop, " or ")
       if or_parts.size > 1
         or_parts.each { |(seg_from, seg_stop)| short_circuit_level(text, seg_from, seg_stop, spans) }
-        or_parts.each_with_index do |(seg_from, seg_stop), index|
-          outcome = static_logical_outcome(text, seg_from, seg_stop)
-          break if outcome.nil?
-          next unless outcome == true
-          or_parts[(index + 1)..].each { |(later_from, later_stop)| spans << {later_from, later_stop} }
-          break
+        decided = false
+        or_parts.each do |(seg_from, seg_stop)|
+          if decided
+            spans << {seg_from, seg_stop}
+            next
+          end
+          decided = true if static_logical_outcome(text, seg_from, seg_stop) == true
         end
         return
       end
@@ -8023,21 +8067,23 @@ module Krikri
     private def static_logical_level_outcome(text : String, from : Int32, stop : Int32) : Bool?
       or_parts = split_top_level(text, from, stop, " or ")
       if or_parts.size > 1
+        saw_unknown = false
         or_parts.each do |(seg_from, seg_stop)|
           outcome = static_logical_outcome(text, seg_from, seg_stop)
           return true if outcome == true
-          return nil if outcome.nil?
+          saw_unknown = true if outcome.nil?
         end
-        return false
+        return saw_unknown ? nil : false
       end
       and_parts = split_top_level(text, from, stop, " and ")
       if and_parts.size > 1
+        saw_unknown = false
         and_parts.each do |(seg_from, seg_stop)|
           outcome = static_logical_outcome(text, seg_from, seg_stop)
           return false if outcome == false
-          return nil if outcome.nil?
+          saw_unknown = true if outcome.nil?
         end
-        return true
+        return saw_unknown ? nil : true
       end
       nil
     end
@@ -8256,7 +8302,7 @@ module Krikri
     # is defined` skips, never errors).
     private def block_tag_ref_is_defined_test(cond : String, match_end : Int32) : Bool
       rest = cond[match_end..].lstrip
-      rest.starts_with?("is ") && (rest.includes?(" defined") || rest.includes?(" undefined"))
+      rest.matches?(/\Ais\s+(?:not\s+)?(?:defined|undefined)(?![A-Za-z0-9_])/)
     end
 
     # Spans of *text* inside single/double-quoted string literals (no
@@ -8498,7 +8544,7 @@ module Krikri
       root = block_tag_ref_root(ident)
       raise UndefinedVariableError.new("'#{root}' is undefined") unless @vars.has_key?(root)
       if missing_key = Krikri.dict_attribute_miss_name(ident, @vars)
-        raise UndefinedVariableError.new(Krikri.dict_attribute_miss_message(missing_key, Krikri.miss_type))
+        raise UndefinedVariableError.new(Krikri.dict_attribute_miss_message(missing_key, Krikri.miss_type), missing_key, true)
       end
     end
 
@@ -8997,7 +9043,7 @@ module Krikri
         # arm is evaluated, so a miss in the other arm must stay silent.
         if !inner.matches?(/\s(if|else)\s/) &&
            (miss = Krikri.parenthesized_filter_chain_miss(inner, @vars))
-          raise UndefinedVariableError.new(Krikri.dict_attribute_miss_message(miss, Krikri.miss_type))
+          raise UndefinedVariableError.new(Krikri.dict_attribute_miss_message(miss, Krikri.miss_type), miss, true)
         end
         # Issue #101 (round-confirmed vs ansible-core 2.19): indexing PAST
         # THE END of a list a method call produced (`s.split(':')[1]` with
@@ -9066,10 +9112,8 @@ module Krikri
         # "'x' is undefined" whenever the miss is one this probe can pin
         # down. nil (undefined base, non-integer index, dict miss) falls
         # back to the generic message exactly as before.
-        if index_msg = Krikri.bracket_index_failure_message(inner, @vars)
-          raise UndefinedVariableError.new(index_msg)
-        end
-        raise Krikri.strict_undefined_error(inner, @vars)
+        failure = Krikri.strict_undefined_failure(inner, @vars)
+        raise UndefinedVariableError.new(failure.message, failure.blamed_name, failure.attribute_miss?)
       end
       # Resolved-value carve-out (same gap as the re-pass gate
       # in #re_template_resolved_value): for a name published as
@@ -9199,7 +9243,7 @@ module Krikri
       # the demoted "'wb' is undefined" by Krikri.chain_failure_message.
       # Only demote when that chain can recover the wording (no block
       # tags, not unsafe text); anything else keeps the direct raise.
-      if VarSubstitutor.strict_span_active? && e.message.try(&.includes?("has no attribute"))
+      if VarSubstitutor.strict_span_active? && e.attribute_miss?
         return true if raw.includes?("{{") && !raw.includes?("{%") && !raw.includes?("{#") && !UnsafeValues.verbatim?(raw)
         raise e
       end
@@ -9415,6 +9459,8 @@ module Krikri
             begin
               rendered = yield inner
             rescue e
+              # Deliberate catch-all re-raise: provenance is attached to
+              # every failure before it continues unchanged.
               # Provenance for ansible's nested finalization stanza: the
               # container-level "caused by" link points at the failing
               # entry's value token, which this text locates in the

@@ -24,6 +24,15 @@ require "../lookups/lookup_first_found"
 
 module Krikri
   module VariableSubstitutor
+    # Raised when the hand-rolled evaluator delegates into the Jinja engine
+    # more deeply than the guard allows (#3449) - a typed failure so probe
+    # rescues can narrow to evaluation errors without hiding real bugs.
+    class JinjaDelegationDepthError < Exception
+      def initialize
+        super("jinja delegation depth exceeded")
+      end
+    end
+
     # ExpressionEvaluator - Orchestrates evaluation of all expression types
     # Delegates to specialized evaluators based on expression type
     class ExpressionEvaluator
@@ -125,7 +134,7 @@ module Krikri
 
       # The shared depth guard around one delegation into the Jinja engine.
       private def delegate_to_jinja(& : -> T) : T forall T
-        raise "jinja delegation depth exceeded" if @@jinja_delegation_depth >= MAX_JINJA_DELEGATION_DEPTH
+        raise JinjaDelegationDepthError.new if @@jinja_delegation_depth >= MAX_JINJA_DELEGATION_DEPTH
         @@jinja_delegation_depth += 1
         begin
           yield
