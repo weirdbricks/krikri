@@ -6096,9 +6096,7 @@ module Krikri
       # sentinel to "" first would turn "the whole param is omit" into
       # "the param is the empty string", which is the opposite of what
       # omit exists to do.
-      if substituted_value.includes?(OMIT_SENTINEL)
-        substituted_value = substituted_value.gsub(OMIT_SENTINEL, "")
-      end
+      substituted_value = strip_omit_sentinel(substituted_value)
 
       # A set_fact value that is a MULTI-node `{{ }}` template - two or
       # more spans (`"{{ 1 }}{{ 2 }}"`), literal text beside a span
@@ -9304,8 +9302,7 @@ module Krikri
       short = module_name.split(".").last
       at = whole_identifier_index(line, short)
       colon = (at && line.index(':', at)) || line.index(':') || 0
-      rest = line[(colon + 1)..]
-      {module_idx, colon + 1 + (rest.size - rest.lstrip.size) + 1}
+      {module_idx, value_column(line, colon + 1)}
     end
 
     # The index of *name* in *text* as a whole identifier (not embedded
@@ -9757,8 +9754,8 @@ module Krikri
       # A value opening a flow map (`{`) is a dict shape the `key=` string
       # never folds onto, so those stay with the block-style scans below.
       unless scan[:fold_indices].empty?
-        if (fold_colon = module_line.index(':')) && (rest = module_line[(fold_colon + 1)..])
-          value_col = fold_colon + 1 + (rest.size - rest.lstrip.size) + 1
+        if (fold_colon = module_line.index(':'))
+          value_col = value_column(module_line, fold_colon + 1)
           scan[:fold_indices].each do |fold_idx|
             line = lines[fold_idx]
             if (kv = line.index("#{key}=")) && (kv == 0 || line[kv - 1].whitespace?)
@@ -9814,7 +9811,7 @@ module Krikri
             next
           end
           rest = line[match_end..]
-          column = match_end + (rest.size - rest.lstrip.size) + 1
+          column = value_column(line, match_end)
           stripped = rest.strip
           pos = {j, column}
           if stripped.empty? || stripped.starts_with?('#')
@@ -9926,12 +9923,10 @@ module Krikri
       if (m = module_line.match(key_needle)) && (colon_idx = module_line.index(':')) &&
          (key_idx = m.begin(0)) > colon_idx &&
          (boundary = module_line[key_idx - 1]) && (boundary.whitespace? || boundary == '{' || boundary == ',')
-        entry_rest = module_line[m.end(0)..]
-        return {from_idx, m.end(0) + (entry_rest.size - entry_rest.lstrip.size) + 1}
+        return {from_idx, value_column(module_line, m.end(0))}
       end
       if (key_idx = index_key_equals(module_line, key)) && key_idx > 0 && (colon_idx = module_line.index(':'))
-        rest = module_line[(colon_idx + 1)..]
-        return {from_idx, colon_idx + 1 + (rest.size - rest.lstrip.size) + 1}
+        return {from_idx, value_column(module_line, colon_idx + 1)}
       end
       # k=v args that START on the module line and fold onto deeper lines
       # (strategy 4) is tried BEFORE the empty-module-value fold
@@ -9963,7 +9958,7 @@ module Krikri
             break if line.strip.empty?
             break if (line.size - line.lstrip.size) <= module_key_indent
             if index_key_equals(line, key)
-              return {from_idx, fold_colon + 1 + (rest.size - rest.lstrip.size) + 1}
+              return {from_idx, value_column(module_line, fold_colon + 1)}
             end
           end
         end
@@ -11638,7 +11633,7 @@ module Krikri
     # `conditional_hint_suppressed?` share the one unwrapping (and the
     # hint test works on the same inner text the evaluation test saw).
     private def conditional_failure_inner(msg : String) : String
-      inner = msg.starts_with?("Task failed: ") ? msg["Task failed: ".size..] : msg
+      inner = strip_task_failed_prefix(msg)
       split_conditional_clause_label(inner)[1]
     end
 
