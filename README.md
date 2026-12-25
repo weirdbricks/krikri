@@ -133,25 +133,18 @@ for a full example and reference.
 
 ## 🎯 Command Reference
 
-```bash
-krikri-playbook playbook.yml                          # basic run
-krikri-playbook -i inventory.ini playbook.yml         # inventory
-krikri-playbook --check playbook.yml                  # dry-run
-krikri-playbook --diff playbook.yml                   # show file diffs
-krikri-playbook -v playbook.yml                       # verbose
-krikri-playbook -l webservers -t deploy playbook.yml  # host limit / tag filter
-krikri-playbook --ask-vault-pass playbook.yml         # vault-encrypted playbooks/vars
-krikri-playbook --no-batching playbook.yml            # one SSH round trip per task
-krikri-playbook --forks 10 playbook.yml               # host concurrency (default: 5)
-krikri-playbook --gathering smart playbook.yml        # fact gathering policy
-krikri-playbook --plugin-path ./my-plugins playbook.yml  # external module plugins
-```
+krikri mirrors Ansible's command-line tools:
 
-`--forks` defaults to 5, like ansible-playbook. A fork here is a cheap
-fiber, not a forked Python interpreter, so larger values (e.g. `--forks 25`)
-are safe and faster on big inventories; `--forks 1` runs one host at a time. `--gathering` takes
-`implicit` (the default, every play re-gathers), `explicit` (only plays
-with `gather_facts: true`) or `smart`.
+| Ansible | krikri |
+|---|---|
+| `ansible-playbook` | `krikri-playbook` |
+| `ansible` | `krikri` |
+| `ansible-lint` | `krikri-lint` |
+| `ansible-vault` | `krikri-playbook vault` |
+
+Options and syntax follow Ansible's - see the
+[Ansible command-line documentation](https://docs.ansible.com/ansible/latest/command_guide/index.html)
+and `krikri-playbook --help`.
 
 ### Callback plugins
 
