@@ -92,11 +92,18 @@ module Krikri
       @@jinja_delegation_depth = 0
       MAX_JINJA_DELEGATION_DEPTH = 20
 
-      private def render_via_jinja(expr : String) : String
+      # Text delegation: renders the expression through the engine's
+      # `render!` (the `{{ expr }}` text path), so the result is the
+      # engine's stringified output. The structured sibling is
+      # #render_via_jinja_value (`evaluate_value!`); any construct whose
+      # result might be an Array/Hash must use that one instead (see
+      # its comment) - this text form stringifies containers through
+      # the engine's Python-repr Finalizer.
+      private def render_via_jinja_text(expr : String) : String
         delegate_to_jinja { jinja_renderer.render!("{{ #{expr} }}") }
       end
 
-      # Same delegation-depth guard as #render_via_jinja, but returns
+      # Same delegation-depth guard as #render_via_jinja_text, but returns
       # the engine's RAW structured result (nil for undefined) instead of a
       # pre-stringified String - see `JinjaRenderer#evaluate_value!`'s
       # own comment for the full "why" (this codebase's internal
@@ -105,7 +112,7 @@ module Krikri
       # `Finalizer` instead of this codebase's JSON-compact
       # `VariableLookup#format_value`). Any construct whose result might
       # be an Array/Hash (not just a scalar) must go through this, not
-      # #render_via_jinja directly.
+      # #render_via_jinja_text directly.
       private def render_via_jinja_value(expr : String) : JSON::Any?
         delegate_to_jinja { jinja_renderer.evaluate_value!(expr) }
       end
@@ -154,16 +161,16 @@ module Krikri
         delegate_to_jinja { jinja_renderer.evaluate_value_typed_preserving_cond_undefined!(expr) }
       end
 
-      # #render_via_jinja, but re-routed through the JSON-compact
+      # #render_via_jinja_text, but re-routed through the JSON-compact
       # `#render_via_jinja_string` path ONLY when the result is
       # actually a container; every other case keeps
-      # #render_via_jinja's own stringification untouched. A ternary's
+      # #render_via_jinja_text's own stringification untouched. A ternary's
       # chosen branch can be an arbitrary sub-expression - a filter chain
       # producing a real Array (`x | regex_findall(...) if y else []`,
       # RedHatOfficial.rhel8_pci_dss's own "Set gpgcheck=1 for each yum
       # repo" loop source) is a real counter-example to this file's own
       # "ternary is provably scalar-only" claim near
-      # #render_via_jinja_value. Plain #render_via_jinja alone stringifies
+      # #render_via_jinja_value. Plain #render_via_jinja_text alone stringifies
       # a container result through the engine's own Python-repr Finalizer
       # (`[['a.repo', 'sec1'], ...]`, single-quoted, not valid JSON)
       # instead of this codebase's JSON-compact `VariableLookup#format_
@@ -193,7 +200,7 @@ module Krikri
         raw = value.try(&.raw)
         return @lookup.format_value(value.not_nil!) if raw.is_a?(Array) || raw.is_a?(Hash)
         return "undefined" if value.nil? && undefined_sentinel
-        render_via_jinja(expr)
+        render_via_jinja_text(expr)
       end
 
       # Parses a rendered operand back into structured data, falling
@@ -418,7 +425,7 @@ module Krikri
           # since they're bound in `JinjaRenderer`'s own shared vars
           # context, not specific to that branch. See
           # #render_via_jinja_container_safe's own comment for why a
-          # ternary needs it instead of plain #render_via_jinja.
+          # ternary needs it instead of plain #render_via_jinja_text.
           begin
             render_via_jinja_container_safe(expr)
           rescue ex : Krikri::FilterPluginError | Krikri::TestPluginError
@@ -489,7 +496,7 @@ module Krikri
           # JinjaRenderer#prepare_var's own `omit` binding) -
           # without those this swap would have silently regressed both.
           begin
-            render_via_jinja(expr)
+            render_via_jinja_text(expr)
           rescue ex : Krikri::FilterPluginError | Krikri::TestPluginError
             raise ex
           rescue KrikriJinja::TemplateError
@@ -656,7 +663,7 @@ module Krikri
         #
         # engine-first delegation, "bare literals" construct (first
         # #evaluate_expr sub-piece): tries the engine first, same
-        # render_via_jinja/rescue pattern as constructs 1-3. Found a
+        # render_via_jinja_text/rescue pattern as constructs 1-3. Found a
         # latent inconsistency doing this: the old unconditional
         # `expr.downcase` returned lowercase "true"/"false" here, at odds
         # with every other boolean-producing path in this codebase
@@ -670,7 +677,7 @@ module Krikri
         # (unchanged) for the case the engine itself is ever unavailable.
         if expr == "true" || expr == "false" || expr == "True" || expr == "False"
           return begin
-            render_via_jinja(expr)
+            render_via_jinja_text(expr)
           rescue KrikriJinja::TemplateError
             expr.downcase
           end
@@ -698,7 +705,7 @@ module Krikri
           # a silent misrender, so those forms safely fall back to the
           # exact previous behavior via the rescue below.
           return begin
-            render_via_jinja(expr)
+            render_via_jinja_text(expr)
           rescue KrikriJinja::TemplateError
             @lookup.format_value(literal)
           end
@@ -736,7 +743,7 @@ module Krikri
           # equivalent; the fallback (this method's own raw extraction)
           # only engages if the engine itself fails on the literal.
           return begin
-            render_via_jinja(expr)
+            render_via_jinja_text(expr)
           rescue KrikriJinja::TemplateError
             literal
           end
@@ -875,12 +882,6 @@ module Krikri
       # real candidate (`ubuntu-22.04.yml`) and continued; crystal
       # failed at the very first real task.
       private def evaluate_bare_query_call(expr : String) : String?
-        # evaluate_query does not reset @lookup_list_form the way
-        # evaluate_lookup does (lookup_dispatch.cr), and its
-        # strict-undefined handling is a separate surface this method
-        # does not retread; it clears @lookup_undef_default after the
-        # call (below) so a later lookup in this evaluator never reads
-        # this call's provenance.
         # `q(...)` - Ansible's documented short alias for `query(...)`
         # (same lookup-plugin dispatch, always the list form). Previously
         # unrecognized - this fell through to a plain variable-name lookup
@@ -894,7 +895,23 @@ module Krikri
                  elsif bare_call?(expr, "q(")
                    evaluate_query(expr[2..-2])
                  end
-        @lookup_undef_default = nil
+        # Strict-undefined provenance, consumed exactly like the bare
+        # lookup() sites above (verified vs ansible-core 2.21.6):
+        # `query('env', 'X', default=undef())` returns a LIST holding
+        # the undefined element, so a bare strict consumer fails the
+        # task with the env plugin's own hint ("The environment
+        # variable 'X' is not set."). The guarded shapes never reach
+        # here - `| default(...)` fails the same way in real ansible
+        # (the list is defined, its element is undefined), and
+        # `is defined` answers True on the list - so clearing here
+        # only keeps this call's provenance from leaking into a
+        # later lookup on this evaluator.
+        if undef_var = @lookup_undef_default
+          @lookup_undef_default = nil
+          if VarSubstitutor.strict_span_active?
+            raise UndefinedVariableError.new("The environment variable '#{undef_var}' is not set.")
+          end
+        end
         result
       end
 
@@ -1057,7 +1074,7 @@ module Krikri
             if type_sensitive_comparison?(expr)
               capitalize_bool_text(@comparison.evaluate(expr))
             else
-              render_via_jinja(expr)
+              render_via_jinja_text(expr)
             end
           rescue err : KrikriJinja::TemplateError
             if Krikri::PlusMinusOperandError.zero_division_message?(err.raw_message)
@@ -1119,8 +1136,8 @@ module Krikri
         # to_datetime)` with no `.days` suffix) produces a real
         # structured timedelta where the hand-rolled path silently
         # produced "" - see issue #3318's sub-issues. Uses the raw-value
-        # path, not #render_via_jinja: a datetime result converts back
-        # as a structured Hash, and #render_via_jinja's the engine-side
+        # path, not #render_via_jinja_text: a datetime result converts back
+        # as a structured Hash, and #render_via_jinja_text's the engine-side
         # stringification would Python-repr it instead of going through
         # this codebase's own `format_value`.
         if minus = split_top_level_minus(expr)
@@ -1174,7 +1191,7 @@ module Krikri
           # int + float, which Jinja adds numerically and the
           # hand-rolled path below string-concatenates). Uses the
           # raw-value path (like the filter-chain construct, NOT the
-          # scalar-only #render_via_jinja): a `+` chain can produce a
+          # scalar-only #render_via_jinja_text): a `+` chain can produce a
           # container (`list1 + list2`), whose result must format
           # through `format_value`'s JSON-compact form, not the engine's
           # Python-repr Finalizer.
@@ -1236,7 +1253,7 @@ module Krikri
           # Fixed engine-side before converging this construct, not worked
           # around here.
           return begin
-            render_via_jinja(expr)
+            render_via_jinja_text(expr)
           rescue ex : Krikri::FilterPluginError | Krikri::TestPluginError
             raise ex
           rescue KrikriJinja::TemplateError
@@ -1263,7 +1280,7 @@ module Krikri
         # so a genuine `(x) + y`/`(x) - y` is now handled by the +/-
         # splitters, whose own per-operand resolution already knows how
         # to unwrap a leading-paren operand. Left first, this check's own
-        # evaluate_leading_paren blindly treated *any* non-empty text
+        # evaluate_leading_paren_hand_rolled blindly treated *any* non-empty text
         # after the closing paren as a `.attr`/`[idx]`/`|filter` walk
         # suffix - `(ternary_returning_int) + '-'` (linux-system-roles/
         # logging's rsyslog subrole, building a config filename) had its
@@ -1280,7 +1297,7 @@ module Krikri
           # pattern as the rest of `#evaluate_expr`. Probed matching
           # exactly across arithmetic/filter/dotted/indexed suffix
           # combinations. Falls back to the existing
-          # `#evaluate_leading_paren` (which itself already recurses
+          # `#evaluate_leading_paren_hand_rolled` (which itself already recurses
           # through `#evaluate`, so still benefits from every other
           # converged construct even on the fallback path).
           return evaluate_leading_paren_via_jinja(expr, paren)
@@ -1476,7 +1493,7 @@ module Krikri
           # value), which preserves this codebase's own JSON-compact
           # `format_value` output instead of the engine's Python-repr
           # `Finalizer` style - see that method's own comment for why
-          # the plain String-returning #render_via_jinja can't be used
+          # the plain String-returning #render_via_jinja_text can't be used
           # here (it would break the render-then-reparse round trip
           # other call sites depend on). Falls back to the original
           # hand-rolled `parse_literal_array` on any failure.
@@ -1937,7 +1954,7 @@ module Krikri
         # `10 // 0` overflowed converting `Float64::INFINITY.floor` to
         # `Int64` - fixed directly in `#combine_mult_div` below.
 
-        render_via_jinja(expr)
+        render_via_jinja_text(expr)
       rescue e : Krikri::FilterPluginError | Krikri::TestPluginError | Krikri::PlusMinusOperandError
         raise e
       rescue e : KrikriJinja::TemplateError
@@ -3223,7 +3240,7 @@ module Krikri
              (failure = no_else_undefined_filter_failure(expr, e))
             raise failure
           end
-          return evaluate_leading_paren(paren)
+          return evaluate_leading_paren_hand_rolled(paren)
         end
 
         # the engine resolves a bracket index into Python None (or an
@@ -3252,13 +3269,13 @@ module Krikri
         end
       end
 
-      # Resolves each side (same operand resolution `+` uses - a literal,
-      # a variable, or a whole sub-expression with its own filter chain)
-      # and subtracts them: two `to_datetime(...)`-tagged values produce a
-      # timedelta, two numbers subtract normally, anything else is
-      # undefined (unlike `+`, there's no sensible generic fallback for
-      # `-`).
-      private def evaluate_leading_paren(paren : {String, String}) : String
+      # Hand-rolled fallback for a leading-paren expression: resolves
+      # the inner expression (same operand resolution `+` uses - a literal,
+      # a variable, or a whole sub-expression with its own filter chain),
+      # walks any trailing `.attr`/`[idx]` suffix against that result, and
+      # applies a trailing filter chain. Reached only when the engine-first
+      # #evaluate_leading_paren_via_jinja declined the expression.
+      private def evaluate_leading_paren_hand_rolled(paren : {String, String}) : String
         inner, suffix = paren
         rendered = evaluate(inner.strip)
         return rendered if suffix.empty?
@@ -3730,15 +3747,29 @@ module Krikri
         # leading default()/d() (or an is-defined test) consumes the
         # sentinel exactly like ansible's undefined marker and renders
         # the fallback instead, so the sentinel keeps flowing there.
+        # A query()/q() head is NOT the sentinel: it is a defined list
+        # holding the undefined element (issue #3463), so this raise must
+        # not fire for it - `| length` answers 1 on that list in ansible
+        # while `| default(...)` still fails there, because the element
+        # is rendered. #filter_chain_query_head marks that case by
+        # returning a list whose sole element is the sentinel string;
+        # clear the provenance here and let the filter application
+        # below surface the element's own failure for the rendering
+        # filters, while sizing filters answer on the list.
         if undef_var = @lookup_undef_default
           @lookup_undef_default = nil
-          first_filter = segments[1]?.try(&.strip)
-          filter_name = first_filter.try(&.split('(').first).try(&.strip.downcase)
-          tolerant = !first_filter.nil? &&
-                     (filter_name.in?("default", "d", "type_debug") ||
-                      first_filter.matches?(/\Ais\s+(not\s+)?defined\b/))
-          if VarSubstitutor.strict_span_active? && !tolerant
-            raise UndefinedVariableError.new("The environment variable '#{undef_var}' is not set.")
+          query_head = value.raw.is_a?(Array) && value.as_a.size == 1 &&
+                       value.as_a[0].raw == "undefined" &&
+                       var_expr.strip.matches?(/\A(?:query|q)\s*\(/)
+          unless query_head
+            first_filter = segments[1]?.try(&.strip)
+            filter_name = first_filter.try(&.split('(').first).try(&.strip.downcase)
+            tolerant = !first_filter.nil? &&
+                       (filter_name.in?("default", "d", "type_debug") ||
+                        first_filter.matches?(/\Ais\s+(not\s+)?defined\b/))
+            if VarSubstitutor.strict_span_active? && !tolerant
+              raise UndefinedVariableError.new("The environment variable '#{undef_var}' is not set.")
+            end
           end
         end
 
@@ -3766,7 +3797,35 @@ module Krikri
       # to a plain variable lookup.
       private def filter_chain_special_head(var_expr : String) : JSON::Any?
         filter_chain_paren_head(var_expr) || filter_chain_range_head(var_expr) ||
-          filter_chain_lookup_head(var_expr)
+          filter_chain_lookup_head(var_expr) || filter_chain_query_head(var_expr)
+      end
+
+      # `query('env', 'X', default=undef()) | ...` - the filter-chain
+      # counterpart of the bare query()/q() call. In ansible the head
+      # is a defined LIST holding the undefined element: `| length`
+      # answers 1 and `| default(...)` does NOT catch it - it fails
+      # with the env plugin's hint (live-verified vs 2.21.6, issue
+      # #3463). #evaluate_query collapses a pure "undefined" result
+      # to "[]" (its bare-call contract), so reconstruct the real
+      # one-element list here and leave the provenance in
+      # @lookup_undef_default for #evaluate_with_filter_fallback_body,
+      # which keys its strict raise on the head being an undefined
+      # sentinel - a query head is not one, so that body clears the
+      # provenance without raising and the element fails only when a
+      # filter actually renders it (see its comment there).
+      private def filter_chain_query_head(var_expr : String) : JSON::Any?
+        stripped = var_expr.strip
+        query_args = if bare_call?(stripped, "query(")
+                       stripped[6..-2]
+                     elsif bare_call?(stripped, "q(")
+                       stripped[2..-2]
+                     end
+        return nil unless query_args
+
+        rendered = evaluate_query(query_args)
+        return parse_rendered(rendered) unless rendered == "[]" && @lookup_undef_default
+
+        JSON::Any.new([JSON::Any.new("undefined")])
       end
 
       # A parenthesized sub-expression as the chain's head -

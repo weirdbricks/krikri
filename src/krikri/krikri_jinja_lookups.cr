@@ -58,7 +58,25 @@ module Krikri
           # the plugin, so the is-defined guard answers False even for a
           # variable that exists. A literal default='x' still finds the var.
           if (poisoned = kwargs.values.find { |kwarg| kwarg.raw.is_a?(KrikriJinja::Undefined) })
-            result = poisoned
+            # ansible-core 2.21.6 (live-verified, issue #3463): the poison
+            # only discards the call for a SCALAR lookup(). A query()/q()
+            # or wantlist=True call returns the LIST holding the marker -
+            # the wantlist wrapping happens inside _invoke_lookup AFTER
+            # the poisoned plugin result (the marker) comes back, so the
+            # wrapped list is defined:
+            # `query('env', 'X', default=undef()) is defined` answers True,
+            # `| length` answers 1, and a bare strict render fails with the
+            # marker's own hint - the list is defined, its element is not.
+            # ...except the `vars` plugin, whose own default= IS its
+            # fallback for a missing name: a poisoned default there
+            # discards even a wantlist/query call (ansible answers
+            # defined=False and fails the bare render even when the
+            # named var exists - the plugin never runs).
+            result = if (query_mode || truthy?(kwargs["wantlist"]?)) && name != "vars"
+                       AnyValue.new([poisoned])
+                     else
+                       poisoned
+                     end
           else
             result = lookup(name, prepare_lookup_terms(args[1..], ctx), kwargs, ctx, query_mode,
               spelled_name: text(args[0]))

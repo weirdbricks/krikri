@@ -807,6 +807,30 @@ describe Krikri::VariableSubstitutor::ExpressionEvaluator do
       .must_equal("value=fb")
   end
 
+  it "consumes query()/q() env default=undef() provenance like the bare lookup() sites (issue #3463)" do
+    # ansible-core 2.21.6 (live-verified): `query('env', 'X', default=undef())`
+    # returns a LIST holding the undefined element; a bare strict consumer
+    # fails with the env plugin's own hint, exactly like lookup() - while
+    # `is defined` answers True (the list is defined) and `| default(...)`
+    # still fails (default only catches an undefined HEAD, not an element).
+    # The lenient evaluator carries the collapsed "undefined"/"[]" shape.
+    v = Hash(String, JSON::Any).new
+    sub = Krikri::VarSubstitutor.new(vars: v)
+    evaluator = Krikri::VariableSubstitutor::ExpressionEvaluator.new(v)
+
+    evaluator.evaluate("query('env', 'CRYSTAL_ANSIBLE_SPEC_ENV_UNDEF_DEFAULT', default=undef())").must_equal("[]")
+
+    e = assert_raises(Krikri::UndefinedVariableError) do
+      sub.substitute("value={{ query('env', 'CRYSTAL_ANSIBLE_SPEC_ENV_UNDEF_DEFAULT', default=undef()) }}", strict: true)
+    end
+    e.message.must_equal("The environment variable 'CRYSTAL_ANSIBLE_SPEC_ENV_UNDEF_DEFAULT' is not set.")
+
+    e = assert_raises(Krikri::UndefinedVariableError) do
+      sub.substitute("value={{ q('env', 'CRYSTAL_ANSIBLE_SPEC_ENV_UNDEF_DEFAULT', default=undef()) }}", strict: true)
+    end
+    e.message.must_equal("The environment variable 'CRYSTAL_ANSIBLE_SPEC_ENV_UNDEF_DEFAULT' is not set.")
+  end
+
   it "renders a nested {{ }} span inside a lookup() string argument before using it" do
     # Ansible supports (with a deprecation warning) a lookup plugin
     # argument that is itself a quoted string CONTAINING a `{{ }}` span,

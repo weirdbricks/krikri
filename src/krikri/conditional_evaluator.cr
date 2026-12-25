@@ -3359,6 +3359,22 @@ module Krikri
     # lenient by definition.
     private def self.defined_operand?(vars : Hash(String, JSON::Any), operand : String) : Bool
       return defined?(vars, operand) unless operand.includes?("|")
+      # A bare query()/q() operand (no filter chain) is a LIST in
+      # ansible - defined even when its element is undefined
+      # (`query('env', 'X', default=undef()) is defined` answers True,
+      # live-verified vs 2.21.6, issue #3463) - so the lenient render's
+      # "[]" collapse of a pure "undefined" result must read as defined
+      # here, not as the undefined sentinel #defined?'s probe gives a
+      # bare lookup() operand. Provenance alone cannot be read off the
+      # rendered text, so this is keyed on the call shape.
+      if operand.strip.matches?(/\A(?:query|q)\s*\(/)
+        begin
+          VariableSubstitutor::ExpressionEvaluator.new(vars, true).evaluate(operand)
+          return true
+        rescue
+          return false
+        end
+      end
       begin
         # the krikri-jinja engine's raw-value path answers definedness directly: nil when
         # the chain bottoms out at a name set nowhere, a real value
