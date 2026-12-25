@@ -159,10 +159,50 @@ module Krikri
       (@@eager_var_render_depths[Fiber.current]? || 0) > 0
     end
 
+    # A strict-undefined PROBE render (TaskExecutor's
+    # strict_var_value_miss_message, wrapped in #within_probe_render by its
+    # two executor_vars_context call sites) is krikri-only speculation:
+    # real never templates the value being probed, so a compile the probe
+    # makes is not a compile real makes. The fact/vars reads already stay
+    # silent under VarSubstitutor.suppress_eager_scope_deprecations, but a
+    # collection filter NAME in the probed value re-derives its import
+    # block on every compile (see emit_collection_filter_import_
+    # deprecations), and outside an eager-var capture the funnel would
+    # print it - claiming the run-wide dedupe - for a render real never
+    # made (the zero-item loop's eager probe surfacing ansible.utils'
+    # _collections_compat block, issue #2336). Probe renders therefore
+    # skip the filter scans and both import-emission points entirely; a
+    # REAL compile of the same value afterwards derives and prints the
+    # block at its own position. Deliberately narrower than the
+    # suppress-eager-scope flag above, which also wraps render scopes
+    # real DOES make (TemplateActionPlugin's eager prepare), where the
+    # collection import must still print.
+    @@probe_render_depths = {} of Fiber => Int32
+
+    def self.within_probe_render(& : -> T) : T forall T
+      fiber = Fiber.current
+      @@probe_render_depths[fiber] = (@@probe_render_depths[fiber]? || 0) + 1
+      begin
+        yield
+      ensure
+        remaining = (@@probe_render_depths[fiber]? || 1) - 1
+        if remaining > 0
+          @@probe_render_depths[fiber] = remaining
+        else
+          @@probe_render_depths.delete(fiber)
+        end
+      end
+    end
+
+    private def self.probe_render? : Bool
+      (@@probe_render_depths[Fiber.current]? || 0) > 0
+    end
+
     # The one emission point for the deprecated-import blocks a
     # filter_plugins scan produces, in the order real's load pass prints
     # them.
     private def self.emit_import_deprecation(text : String) : Nil
+      return if probe_render?
       # A block an eager `vars:` render raised is also remembered for a
       # later real compile: the value may never be consumed, and real then
       # prints the block at whichever filter-bearing template it does
@@ -245,6 +285,7 @@ module Krikri
 
     private def self.scan_filter_calls(filter_calls : Array({String, Int32}), playbook_dir : String?) : Nil
       return if filter_calls.empty?
+      return if probe_render?
       flush_deferred_import_deprecations
       emit_collection_filter_import_deprecations(filter_calls.map(&.[0]))
       scan_unloadable_plugins(playbook_dir)
@@ -262,6 +303,7 @@ module Krikri
     # clause naming one of the collection's filters compiles it too, issue
     # #2371).
     def self.emit_collection_filter_import_deprecations(filter_names : Array(String)) : Nil
+      return if probe_render?
       ModuleUtilsDeprecations.filter_import_deprecation_texts(filter_names).each do |text|
         emit_collection_import_deprecation(text)
       end
