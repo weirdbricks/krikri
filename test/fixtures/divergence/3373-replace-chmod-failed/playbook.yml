@@ -1,0 +1,16 @@
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: replace mode change on a procfs file
+      ansible.builtin.replace:
+        path: /proc/version
+        regexp: '^zzz-not-here'
+        replace: 'x'
+        mode: '0600'
+      register: chmod_failed
+      ignore_errors: true
+
+    - name: Dump chmod failure
+      ansible.builtin.debug:
+        msg: "{{ chmod_failed | to_json }}"

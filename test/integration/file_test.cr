@@ -41,7 +41,7 @@ private def current_group_names : Array(String)
   gids = Array(LibC::GidT).new(64) { 0_u32 }
   count = LibC.getgroups(64, gids.to_unsafe)
   ids = count > 0 ? gids[0, count] : [LibC.getgid]
-  ids.map { |gid| System::Group.find_by?(id: gid.to_s).try(&.name) }.compact
+  ids.compact_map { |gid| System::Group.find_by?(id: gid.to_s).try(&.name) }
 end
 
 # An existing 0755 directory at `path`.
@@ -1515,9 +1515,9 @@ describe "file plugin" do
       # The recurse walk reports the walked entry (/proc/version, via
       # its symlink), not the task's path (#2343).
       skip "must run unprivileged: root's chgrp of the target is not refused" if PluginSpecHelper.running_as_root?
-      group = current_group_names.find { |name|
+      group = current_group_names.find do |name|
         (g = System::Group.find_by?(name: name)) && g.id != "0"
-      }
+      end
       skip "needs a group this user may chgrp into whose gid is not 0" unless group
       tree = tmp_path("recurse-chgrp-entry")
       Dir.mkdir_p(tree)

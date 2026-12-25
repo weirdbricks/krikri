@@ -16,10 +16,13 @@ module Krikri
     # unterminated character class, both in ORIGINAL pattern
     # coordinates. Each \u/\U rewrite is remembered as {output char
     # index, output length, source char index} so PCRE2 error
-    # positions can be mapped back through it.
+    # positions can be mapped back through it. named_groups maps each
+    # `(?P<name>...)` capture to its ordinal, for callers that parse a
+    # replacement template's `\g<name>` references.
     record Scan, translated : String, error : String?,
       unclosed_paren : Int32?, open_class_start : Int32?,
-      rewrites : Array({Int32, Int32, Int32})?
+      rewrites : Array({Int32, Int32, Int32})?,
+      named_groups : Hash(String, Int32) = Hash(String, Int32).new
 
     # Mutable scan cursor: the tokenizer is a single left-to-right pass
     # whose branches all advance the same cursor and append to the same
@@ -112,7 +115,8 @@ module Krikri
       end
       rewrites = ctx.rewrites
       Scan.new(ctx.builder.to_s, nil, ctx.paren_stack.last?,
-        ctx.in_class? ? ctx.class_start : nil, rewrites.empty? ? nil : rewrites)
+        ctx.in_class? ? ctx.class_start : nil, rewrites.empty? ? nil : rewrites,
+        ctx.named_groups)
     end
 
     # One character inside an unterminated-so-far character class:
