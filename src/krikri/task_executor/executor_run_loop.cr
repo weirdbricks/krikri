@@ -1871,7 +1871,7 @@ module Krikri
       raise WhenEvaluationError.new(
         "Task failed: #{WHEN_EXPRESSION_FAILED_PREFIX}#{ConditionalEvaluator.conditional_failure_detail(ex, when_condition, render_phase: render_phase, template_origin: template_origin)}",
         cause_text,
-        detail_kind: WhenEvaluationError.detail_kind_for(ex),
+        detail_kind: WhenEvaluationError.detail_kind_for(ex) || WhenEvaluationError::DetailKind::Other,
         undefined_name: WhenEvaluationError.undefined_name_for(ex))
     end
 
@@ -1884,7 +1884,7 @@ module Krikri
       # the expression "0" and fails later with the strict
       # non-boolean-result wording (issue #2900).
       if task && task.non_string_when_clauses.try(&.includes?(when_condition))
-        raise WhenEvaluationError.new("Task failed: #{WHEN_EXPRESSION_FAILED_PREFIX}#{ConditionalEvaluator::NON_STRING_CONDITIONAL_MESSAGE}")
+        raise WhenEvaluationError.new("Task failed: #{WHEN_EXPRESSION_FAILED_PREFIX}#{ConditionalEvaluator::NON_STRING_CONDITIONAL_MESSAGE}", detail_kind: WhenEvaluationError::DetailKind::Other)
       end
       # Real strips every conditional before it looks at anything else, so
       # an empty (or whitespace-only) clause is the "broken conditional"
@@ -1893,7 +1893,7 @@ module Krikri
       # packages" fails the task on real ansible and never reaches its
       # package_facts: call (issue #2171).
       if ConditionalEvaluator.empty_conditional?(when_condition)
-        raise WhenEvaluationError.new("Task failed: #{WHEN_EXPRESSION_FAILED_PREFIX}#{ConditionalEvaluator::EMPTY_CONDITIONAL_MESSAGE}")
+        raise WhenEvaluationError.new("Task failed: #{WHEN_EXPRESSION_FAILED_PREFIX}#{ConditionalEvaluator::EMPTY_CONDITIONAL_MESSAGE}", detail_kind: WhenEvaluationError::DetailKind::Other)
       end
       # Real's templating trust check refuses an `!unsafe`-tagged clause
       # before compiling or rendering it, so it never reaches the
@@ -1912,7 +1912,7 @@ module Krikri
       # visible (chriswayg.mailcow / rockandska.rabbitmq rounds had this
       # engine rendering them away and passing the task).
       if delimiter = ConditionalEvaluator.template_delimiter_error(when_condition)
-        raise WhenEvaluationError.new("Task failed: #{WHEN_EXPRESSION_FAILED_PREFIX}#{delimiter}")
+        raise WhenEvaluationError.new("Task failed: #{WHEN_EXPRESSION_FAILED_PREFIX}#{delimiter}", detail_kind: WhenEvaluationError::DetailKind::Other)
       end
       # Ansible's conditional-as-template deprecation fires only after the
       # whole conditional templated (see
@@ -2035,7 +2035,7 @@ module Krikri
         # literally empty clause. Any other clause keeps its text through
         # substitute, so this can only fire where real raises too.
         if ConditionalEvaluator.empty_conditional?(substituted_condition)
-          raise WhenEvaluationError.new("Task failed: #{WHEN_EXPRESSION_FAILED_PREFIX}#{ConditionalEvaluator::EMPTY_CONDITIONAL_MESSAGE}")
+          raise WhenEvaluationError.new("Task failed: #{WHEN_EXPRESSION_FAILED_PREFIX}#{ConditionalEvaluator::EMPTY_CONDITIONAL_MESSAGE}", detail_kind: WhenEvaluationError::DetailKind::Other)
         end
 
         # ansible resolves every name the clause's Jinja expression mentions

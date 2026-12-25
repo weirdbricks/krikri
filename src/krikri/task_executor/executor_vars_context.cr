@@ -3040,28 +3040,9 @@ module Krikri
         current = current.as_h?.try(&.[part]?)
       end
 
-      # Audit pass (2026-08-11), a 10th copy of the recursive-re-
-      # templating gap found alongside deep_render_item's own fix: a
-      # loop: source itself (`loop: "{{ templated_default }}"`) whose
-      # raw value is itself unrendered Jinja (a role default computed
-      # from another default) was returned as-is - the caller's own
-      # `value.as_a?`/`value.as_h?` checks then always failed against
-      # the literal "{{ ... }}" text, so the loop silently resolved to
-      # no items at all.
-      #
-      # Structural re-render (evaluate_bare_mustache_preserving_type),
-      # not ExpressionEvaluator#evaluate + JSON.parse: the old string
-      # path returned a container the same way `{{ container_var }}`
-      # renders for DISPLAY - the engine's own Python-repr Finalizer text
-      # (single-quoted, e.g. `[{'type': 'deb', ...}]`) - which JSON.parse
-      # then always failed to parse (invalid JSON), falling back to
-      # wrapping the whole repr STRING as the "resolved" value. A
-      # loop: source that's a ternary selecting between two role-default
-      # LISTS (`percona_client_repositories: "{{ list_8 if version ==
-      # '8.0' else list_5 }}"`, Oefenweb.percona_client's own vars/
-      # main.yml) therefore always failed downstream with "The `loop`
-      # value must resolve to a 'list', not 'str'" - Ansible
-      # resolves the ternary to the actual list and iterates it fine.
+      # A stored value that is itself unrendered template text is
+      # re-rendered structurally below, so a loop source naming it
+      # resolves to the value's own result, not its literal text.
       if current && (raw = current.raw).is_a?(String) && (raw.includes?("{{") || raw.includes?("{%") || raw.includes?("{#")) &&
          !VarSubstitutor.unsafe_root?(vars_context, template) && !VarSubstitutor.verbatim_value?(vars_context, template, raw)
         # real tags every stored value with its DEFINING position and
@@ -3267,13 +3248,15 @@ module Krikri
 
       # The wording class of the failure detail, carried structurally so
       # deferred emitters (emit_deferred_loop_when_error_block) branch on
-      # the kind instead of sniffing the rendered message. nil for errors
-      # built outside a classified raise site (emitters then fall back to
-      # the message shape).
+      # the kind instead of sniffing the rendered message. Other is the
+      # classified catch-all (dispatch sites that know the failure is a
+      # conditional failure but no special shape applies); nil only for
+      # errors built for other consumers outside that dispatch.
       enum DetailKind
         NonBooleanResult
         UntrustedExpression
         UndefinedName
+        Other
       end
 
       property detail_kind : DetailKind?
@@ -3291,7 +3274,9 @@ module Krikri
       # ConditionalEvaluator.conditional_failure_detail's wording classes:
       # ConditionalBooleanError -> NonBooleanResult, UntrustedExpressionError
       # -> UntrustedExpression, an undefined-name failure -> UndefinedName.
-      # Everything else is Other (:Generic detail, no special block shape).
+      # Everything else has no special block shape. Callers that classify
+      # every failure still pass Other explicitly; this helper stays nil
+      # for unrecognised classes so existing kind-nil callers are unchanged.
       def self.detail_kind_for(ex : Exception) : DetailKind?
         case ex
         when ConditionalEvaluator::ConditionalBooleanError
