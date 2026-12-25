@@ -1,4 +1,5 @@
 require "json"
+require "./quote_scan_state"
 
 module Krikri
   module VariableSubstitutor
@@ -89,16 +90,17 @@ module Krikri
       # quote-aware), or nil when unbalanced.
       private def matching_open_bracket(expr : String) : Int32?
         depth = 0
-        quote : Char? = nil
+        quote_state = QuoteScanState.new
         open = nil.as(Int32?)
         expr.each_char_with_index do |char, i|
-          if q = quote
-            quote = nil if char == q
+          if quote_state.quoted?
+            quote_state.feed(char)
+            next
+          end
+          if quote_state.enter(char)
             next
           end
           case char
-          when '\'', '"'
-            quote = char
           when '['
             open = i if depth == 0
             depth += 1

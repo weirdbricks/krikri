@@ -1,3 +1,5 @@
+require "./quote_scan_state"
+
 module Krikri
   module VariableSubstitutor
     # Python's `+` concatenates two tuple literals into one tuple, and
@@ -88,14 +90,14 @@ module Krikri
         property parts = [] of String
         property current = String::Builder.new
         property depth = 0
-        property quote : Char? = nil
+        property quote_state = QuoteScanState.new
         property? found = false
       end
 
       private def split_plus_step(state : SplitState, char : Char) : Nil
-        if quote = state.quote
+        if state.quote_state.quoted?
           state.current << char
-          state.quote = nil if char == quote
+          state.quote_state.feed(char)
           return
         end
         if opening_bracket?(char)
@@ -104,8 +106,7 @@ module Krikri
         elsif closing_bracket?(char)
           state.depth -= 1
           state.current << char
-        elsif char == '\'' || char == '"'
-          state.quote = char
+        elsif state.quote_state.enter(char)
           state.current << char
         elsif char == '+' && state.depth == 0
           state.parts << state.current.to_s.strip
@@ -118,12 +119,11 @@ module Krikri
 
       private def top_level_comma?(expr : String) : Bool
         depth = 0
-        quote : Char? = nil
+        quote_state = QuoteScanState.new
         expr.each_char do |char|
-          if q = quote
-            quote = nil if char == q
-          elsif char == '\'' || char == '"'
-            quote = char
+          if quote_state.quoted?
+            quote_state.feed(char)
+          elsif quote_state.enter(char)
           elsif opening_bracket?(char)
             depth += 1
           elsif closing_bracket?(char)

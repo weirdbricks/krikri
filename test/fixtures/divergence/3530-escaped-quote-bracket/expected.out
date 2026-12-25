@@ -1,0 +1,70 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [escaped quote in a str subscript key consumed by default] ****************
+ok: [localhost] => {
+    "msg": "D"
+}
+
+TASK [escaped pipe in a subscript key consumed by default] *********************
+ok: [localhost] => {
+    "msg": "D"
+}
+
+TASK [escaped plus in a subscript key consumed by default] *********************
+ok: [localhost] => {
+    "msg": "D!"
+}
+
+TASK [escaped paren in a call argument] ****************************************
+ok: [localhost] => {
+    "msg": "x\\\")y"
+}
+
+TASK [escaped quote before a ternary delimiter] ********************************
+ok: [localhost] => {
+    "msg": "E"
+}
+
+TASK [escaped quote in a dict key with a comma in its value key] ***************
+ok: [localhost] => {
+    "msg": 9
+}
+
+TASK [dict subscript miss on an escaped-quote key] *****************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': object of type 'dict' has no attribute 'a\\"]b'
+
+Task failed.
+Origin: <WORK>/playbook.yml:35:7
+
+33         msg: '{{ ({"a\":b": 7})["a\":,b"] | default(9) }}'
+34
+35     - name: dict subscript miss on an escaped-quote key
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:36:7
+
+34
+35     - name: dict subscript miss on an escaped-quote key
+36       ansible.builtin.debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': object of type 'dict' has no attribute 'a\\"]b'
+Origin: <WORK>/playbook.yml:37:14
+
+35     - name: dict subscript miss on an escaped-quote key
+36       ansible.builtin.debug:
+37         msg: '{{ d["a\"]b"] }}'
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': object of type 'dict' has no attribute 'a\\\\\"]b'"}
+...ignoring
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=7    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=1   
+

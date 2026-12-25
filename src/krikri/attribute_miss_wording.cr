@@ -1,4 +1,5 @@
 require "json"
+require "./python_repr"
 
 module Krikri
   # The one place that answers what ansible's templating calls the object an
@@ -129,10 +130,22 @@ module Krikri
 
     # The wording for a `obj.<attribute>` read ansible fails. *plain_type* is
     # the Python type name jinja's own hint carries; the sandbox refusal it
-    # may stand for names the runtime class instead.
+    # may stand for names the runtime class instead. The attribute is a
+    # Python repr (issue #3530): ansible keeps the backslash of an
+    # escaped-quote key in the value it subscripts with (`a\"]b`), and
+    # its repr doubles that backslash, so the miss words `'a\\"]b'`.
+    # Bare interpolation dropped it.
     def self.attribute_miss_wording(plain_type : String, attribute : String) : String
-      unsafe_wording(plain_type, attribute) ||
-        "object of type '#{plain_type}' has no attribute '#{attribute}'"
+      unsafe_wording(plain_type, attribute) || miss_wording(plain_type, attribute)
+    end
+
+    # A plain identifier name words bare inside single quotes - the
+    # shape every other caller (and the engine's own hint) already
+    # produces. Anything else (an escaped-quote key, issue #3530) is a
+    # Python repr, whose doubled backslash is ansible's wording.
+    private def self.miss_wording(plain_type : String, attribute : String) : String
+      shown = attribute.matches?(/\A[A-Za-z_][A-Za-z0-9_.]*\z/) ? "'#{attribute}'" : PythonRepr.string(attribute)
+      "object of type '#{plain_type}' has no attribute #{shown}"
     end
 
     # The same failure with the attribute rendered as a Python repr (a

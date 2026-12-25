@@ -8,6 +8,7 @@ require "http/client"
 require "uri"
 require "../conditional_evaluator"
 require "./comparison_evaluator"
+require "./quote_scan_state"
 require "./filter_engine"
 require "./array_slicer"
 require "./variable_lookup"
@@ -1603,14 +1604,17 @@ module Krikri
       # BEFORE advancing an ordinary char and #delimiter? after. Rules are
       # uniform by construction - quote/bracket chars are delimiters
       # (#advance ignores them when already quoted and never treats them
-      # as content) and there is deliberately no backslash-escape handling
-      # (an escaped quote closes the quote, as every former copy did).
+      # as content). Quote state is QuoteScanState (issue #3530): a
+      # backslash inside a literal escapes the next char, so an escaped
+      # quote never closes it - the post-#3307 rule real ansible-core
+      # 2.21.6 uses (`s["a\"]b"] | default("D")` is a missing key the
+      # default consumes, not a str-attribute miss).
       private class TopLevelScanner
         property depth = 0
-        property quote : Char? = nil
+        property quote_state = QuoteScanState.new
 
         def top_level? : Bool
-          quote.nil? && depth == 0
+          !quote_state.quoted? && depth == 0
         end
 
         # True when *char* carries quote/bracket meaning (the set every
@@ -1624,12 +1628,12 @@ module Krikri
         # was inside a quote; false for an unquoted ordinary char, which
         # the caller may still act on (split, record an operator, ...).
         def advance(char : Char) : Bool
-          if q = quote
-            self.quote = nil if char == q
+          if quote_state.quoted?
+            quote_state.feed(char)
             return true
           end
           case char
-          when '\'', '"'     then self.quote = char
+          when '\'', '"'     then quote_state.enter(char)
           when '(', '[', '{' then self.depth += 1
           when ')', ']', '}' then self.depth -= 1
           else                    return false
@@ -2702,16 +2706,16 @@ module Krikri
         return nil unless expr[open_index]? == '('
 
         depth = 1
-        quote : Char? = nil
+        quote_state = QuoteScanState.new
         ((open_index + 1)...expr.size).each do |i|
           char = expr[i]
-          if quote
-            quote = nil if char == quote
+          if quote_state.quoted?
+            quote_state.feed(char)
             next
           end
           case char
           when '\'', '"'
-            quote = char
+            quote_state.enter(char)
           when '('
             depth += 1
           when ')'
@@ -2726,16 +2730,16 @@ module Krikri
         return false unless expr.starts_with?(prefix) && expr.ends_with?(')')
 
         depth = 0
-        quote : Char? = nil
+        quote_state = QuoteScanState.new
         (prefix.size...expr.size).each do |i|
           char = expr[i]
-          if quote
-            quote = nil if char == quote
+          if quote_state.quoted?
+            quote_state.feed(char)
             next
           end
           case char
           when '\'', '"'
-            quote = char
+            quote_state.enter(char)
           when '('
             depth += 1
           when ')'
@@ -3293,13 +3297,12 @@ module Krikri
         return nil unless expr.starts_with?('(')
 
         depth = 0
-        quote : Char? = nil
+        quote_state = QuoteScanState.new
 
         expr.each_char.with_index do |char, i|
-          if q = quote
-            quote = nil if char == q
-          elsif char == '\'' || char == '"'
-            quote = char
+          if quote_state.quoted?
+            quote_state.feed(char)
+          elsif quote_state.enter(char)
           elsif char == '('
             depth += 1
           elsif char == ')'

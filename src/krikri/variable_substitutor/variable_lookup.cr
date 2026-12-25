@@ -1,6 +1,7 @@
 require "json"
 require "../unsafe_values"
 require "./expression_evaluator"
+require "./quote_scan_state"
 require "./jinja_renderer"
 
 module Krikri
@@ -149,13 +150,12 @@ module Krikri
       # depth.
       private def top_level_char_index(expr : String, char : Char) : Int32?
         depth = 0
-        quote : Char? = nil
+        quote_state = QuoteScanState.new
 
         expr.each_char.with_index do |itm, i|
-          if q = quote
-            quote = nil if itm == q
-          elsif itm == '\'' || itm == '"'
-            quote = itm
+          if quote_state.quoted?
+            quote_state.feed(itm)
+          elsif quote_state.enter(itm)
           elsif depth == 0 && itm == char
             return i
           elsif "([{".includes?(itm)
@@ -174,13 +174,12 @@ module Krikri
       # operator nested inside a quoted literal or bracketed operand.
       private def top_level_keyword_index(expr : String, keyword : String) : Int32?
         depth = 0
-        quote : Char? = nil
+        quote_state = QuoteScanState.new
 
         expr.each_char.with_index do |itm, i|
-          if q = quote
-            quote = nil if itm == q
-          elsif itm == '\'' || itm == '"'
-            quote = itm
+          if quote_state.quoted?
+            quote_state.feed(itm)
+          elsif quote_state.enter(itm)
           elsif depth == 0 && expr[i, keyword.size]? == keyword
             return i
           elsif "([{".includes?(itm)
@@ -199,14 +198,13 @@ module Krikri
       # `handler[ansible_facts['service_mgr']]`).
       private def matching_bracket_close(suffix : String, open_pos : Int32) : Int32?
         depth = 0
-        quote : Char? = nil
+        quote_state = QuoteScanState.new
 
         (open_pos...suffix.size).each do |i|
           itm = suffix[i]
-          if q = quote
-            quote = nil if itm == q
-          elsif itm == '\'' || itm == '"'
-            quote = itm
+          if quote_state.quoted?
+            quote_state.feed(itm)
+          elsif quote_state.enter(itm)
           elsif "([{".includes?(itm)
             depth += 1
           elsif ")]}".includes?(itm)
@@ -798,14 +796,13 @@ module Krikri
         parts = [] of String
         current = String::Builder.new
         depth = 0
-        quote : Char? = nil
+        quote_state = QuoteScanState.new
 
         args.each_char do |char|
-          if q = quote
+          if quote_state.quoted?
             current << char
-            quote = nil if char == q
-          elsif char == '\'' || char == '"'
-            quote = char
+            quote_state.feed(char)
+          elsif quote_state.enter(char)
             current << char
           elsif "[({".includes?(char)
             depth += 1
