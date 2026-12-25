@@ -822,7 +822,7 @@ module Krikri
             puts "  krikri-playbook --vault-password-file pass.txt playbook.yml"
             puts ""
             puts "Vault:"
-            puts "  krikri-vault encrypt|decrypt|view|encrypt_string|rekey ..."
+            puts "  krikri-vault create|decrypt|edit|view|encrypt|encrypt_string|rekey ..."
             puts "  (krikri-playbook vault ... runs the same subcommands)"
             exit
           end

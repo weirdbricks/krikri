@@ -90,7 +90,7 @@ describe "krikri-vault binary" do
     ["--help", "-h"].each do |flag|
       code, out, _ = run_in(dir, VAULT, [flag])
       code.must_equal(0)
-      out.must_include("Usage: krikri-vault {encrypt|decrypt|view|encrypt_string|rekey}")
+      out.must_include("Usage: krikri-vault {create|decrypt|edit|view|encrypt|encrypt_string|rekey}")
     end
   end
 
@@ -98,7 +98,7 @@ describe "krikri-vault binary" do
     dir = fresh_dir
     code, out, _ = run_in(dir, VAULT, ["encrypt", "--help"])
     code.must_equal(0)
-    out.must_include("Usage: krikri-vault {encrypt|decrypt|view|encrypt_string|rekey}")
+    out.must_include("Usage: krikri-vault {create|decrypt|edit|view|encrypt|encrypt_string|rekey}")
   end
 
   it "--version prints the krikri-vault version with exit 0" do

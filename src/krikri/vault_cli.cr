@@ -1,4 +1,5 @@
 require "./vault"
+require "./vault_editor"
 require "./vault_secrets"
 require "./version"
 
@@ -6,27 +7,39 @@ module Krikri
   # VaultCli - `krikri-playbook vault <subcommand> ...` and, run under the
   # name `krikri-vault` (a hardlink of bin/krikri-playbook, see
   # krikri-playbook.cr), `krikri-vault <subcommand> ...`. Both match real
-  # `ansible-vault`'s CLI shape for the common, non-interactive
-  # subcommands. `create`/`edit` (which launch $EDITOR) aren't implemented.
+  # `ansible-vault`'s CLI shape. `create`/`edit` (which launch the editor)
+  # live in VaultEditor.
   module VaultCli
     STANDALONE_NAME = "krikri-vault"
 
     # The command the user typed, quoted in every usage line. Set by `run`.
     @@program = "krikri-playbook vault"
 
-    # The subcommands krikri runs. ansible-vault also has create and edit,
-    # which open $EDITOR and are not implemented here yet.
-    SUBCOMMANDS = %w(encrypt decrypt view encrypt_string rekey)
+    # The subcommands, in the order ansible-vault lists them.
+    SUBCOMMANDS = %w(create decrypt edit view encrypt encrypt_string rekey)
 
     # argparse's usage blocks, captured from ansible-core 2.21.6 on an
     # 80-column non-tty. "ansible-vault" stands for the program name; it is
     # substituted when printed so the error text names the command typed.
     TOP_USAGE = [
       "usage: ansible-vault [-h] [--version] [-v]",
-      "                     {encrypt,decrypt,view,encrypt_string,rekey} ...",
+      "                     {create,decrypt,edit,view,encrypt,encrypt_string,rekey} ...",
     ]
 
     SUBCOMMAND_USAGE = {
+      "create" => [
+        "usage: ansible-vault create [-h] [--encrypt-vault-id ENCRYPT_VAULT_ID]",
+        "                            [--vault-id VAULT_IDS] [-J |",
+        "                            --vault-password-file VAULT_PASSWORD_FILES] [-v]",
+        "                            [--skip-tty-check]",
+        "                            [file_name ...]",
+      ],
+      "edit" => [
+        "usage: ansible-vault edit [-h] [--encrypt-vault-id ENCRYPT_VAULT_ID]",
+        "                          [--vault-id VAULT_IDS] [-J |",
+        "                          --vault-password-file VAULT_PASSWORD_FILES] [-v]",
+        "                          [file_name ...]",
+      ],
       "encrypt" => [
         "usage: ansible-vault encrypt [-h] [--vault-id VAULT_IDS] [-J |",
         "                             --vault-password-file VAULT_PASSWORD_FILES] [-v]",
@@ -80,6 +93,7 @@ module Krikri
       "--new-vault-password-file" => {:new_password_file, true},
       "--new-vault-id"            => {:new_vault_id, true},
       "--name"                    => {:name, true},
+      "--skip-tty-check"          => {:skip_tty_check, false},
     }
 
     # The option names argparse prints in its errors (joined as ansible's
@@ -95,11 +109,14 @@ module Krikri
       new_password_file: "--new-vault-password-file",
       new_vault_id:      "--new-vault-id",
       name:              "--name",
+      skip_tty_check:    "--skip-tty-check",
     }
 
     COMMON_KINDS = [:help, :verbose, :ask, :vault_id, :password_file]
 
     SUBCOMMAND_KINDS = {
+      "create"         => COMMON_KINDS + [:encrypt_vault_id, :skip_tty_check],
+      "edit"           => COMMON_KINDS + [:encrypt_vault_id],
       "encrypt"        => COMMON_KINDS + [:output, :encrypt_vault_id],
       "decrypt"        => COMMON_KINDS + [:output],
       "view"           => COMMON_KINDS,
@@ -124,6 +141,7 @@ module Krikri
       property new_vault_password_file : String? = nil
       property new_vault_id : String? = nil
       property name : String? = nil
+      property? skip_tty_check = false
       property files = [] of String
     end
 
@@ -155,6 +173,8 @@ module Krikri
 
     private def self.dispatch(subcommand : String, rest : Array(String)) : Nil
       case subcommand
+      when "create"         then create_command(rest)
+      when "edit"           then edit_command(rest)
       when "encrypt"        then encrypt_command(rest)
       when "decrypt"        then decrypt_command(rest)
       when "view"           then view_command(rest)
@@ -177,9 +197,11 @@ module Krikri
     end
 
     private def self.usage : Nil
-      puts "Usage: #{@@program} {encrypt|decrypt|view|encrypt_string|rekey} [options] [file ...]"
+      puts "Usage: #{@@program} {create|decrypt|edit|view|encrypt|encrypt_string|rekey} [options] [file ...]"
       puts ""
       puts "Examples:"
+      puts "  #{@@program} create --vault-password-file pass.txt secrets.yml"
+      puts "  #{@@program} edit --vault-password-file pass.txt secrets.yml"
       puts "  #{@@program} encrypt --vault-password-file pass.txt secrets.yml"
       puts "  #{@@program} decrypt --vault-password-file pass.txt secrets.yml"
       puts "  #{@@program} view --vault-password-file pass.txt secrets.yml"
@@ -349,6 +371,7 @@ module Krikri
       when :new_password_file then opts.new_vault_password_file = text
       when :new_vault_id      then opts.new_vault_id = text
       when :name              then opts.name = text
+      when :skip_tty_check    then opts.skip_tty_check = true
       end
     end
 
@@ -641,6 +664,11 @@ module Krikri
     # DEFAULT_VAULT_ID_MATCH is on. A wrong password moves on to the next secret; a
     # malformed envelope stops at once, as ansible's AnsibleVaultFormatError does.
     private def self.decrypt_content(content : String, secrets : Array(VaultSecrets::Secret)) : String
+      decrypt_with_secret(content, secrets)[0]
+    end
+
+    # The plaintext and the secret that opened it, which edit encrypts with.
+    private def self.decrypt_with_secret(content : String, secrets : Array(VaultSecrets::Secret)) : {String, VaultSecrets::Secret}
       raise Failure.new("Input is not vault encrypted data.") unless vault_header?(content)
 
       cipher = content.lines.first.split(';')[2]?.try(&.strip)
@@ -654,7 +682,7 @@ module Krikri
 
       secrets.each do |secret|
         begin
-          return Vault.decrypt(content, secret.password)
+          return {Vault.decrypt(content, secret.password), secret}
         rescue Vault::WrongPasswordError
           next
         rescue ex : Vault::Error
@@ -662,6 +690,59 @@ module Krikri
         end
       end
       raise Failure.new("Decryption failed (no vault secrets were found that could decrypt).")
+    end
+
+    private def self.create_command(args : Array(String)) : Nil
+      opts = parse_args("create", args)
+      post_process(opts)
+      secrets = load_secrets(opts, create_new_password: true)
+      chosen = encrypt_secret(secrets, opts)
+
+      fail_options("#{@@program} create can take only one filename argument") unless opts.files.size == 1
+      fail_options("not a tty, editor cannot be opened") unless STDOUT.tty? || opts.skip_tty_check?
+
+      report_editor do
+        VaultEditor.create(opts.files.first, chosen.password, chosen.label, editor_save)
+      end
+    end
+
+    # --encrypt-vault-id is accepted and ignored, as in ansible: a file keeps
+    # the vault id in its header and the password that opened it.
+    private def self.edit_command(args : Array(String)) : Nil
+      opts = parse_args("edit", args)
+      post_process(opts)
+      secrets = load_secrets(opts)
+
+      opts.files.each do |file|
+        target = real_path(file)
+        content = read_source(target)
+        plaintext, secret = begin
+          decrypt_with_secret(content, secrets)
+        rescue ex : Failure
+          fail_file("edit", target, ex.message.to_s, origin_of(target), stdin_excerpt(target, content))
+        end
+        report_editor do
+          VaultEditor.edit(target, plaintext, secret.password, Vault.header_vault_id(content), editor_save)
+        end
+      end
+    end
+
+    private def self.editor_save : VaultEditor::Save
+      VaultEditor::Save.new { |path, content, keep| atomic_write(path, content, keep) }
+    end
+
+    # Reports a VaultEditor failure, which it raises only once the plaintext
+    # is gone. Ctrl-C ends as ansible ends; other signals are passed on to
+    # ourselves so the caller sees how we died.
+    private def self.report_editor(&) : Nil
+      yield
+    rescue ex : VaultEditor::Error
+      fail_error(ex.message.to_s, ex.code)
+    rescue ex : VaultEditor::Interrupted
+      fail_error("User interrupted execution", 99) if ex.signal == Signal::INT
+      Process.signal(ex.signal, Process.pid)
+      sleep 1.second
+      exit 128 + ex.signal.value
     end
 
     private def self.encrypt_command(args : Array(String)) : Nil

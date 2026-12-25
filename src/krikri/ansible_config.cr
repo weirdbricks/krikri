@@ -504,6 +504,28 @@ module Krikri
       false
     end
 
+    # EDITOR: $EDITOR, then $ANSIBLE_EDITOR (ansible keeps the last env
+    # entry it finds, so EDITOR wins), then [defaults] editor, then vi. An
+    # empty variable counts as set, as it does for ansible.
+    def self.editor : String
+      ENV["EDITOR"]? || ENV["ANSIBLE_EDITOR"]? ||
+        get("defaults", "editor").try { |value| unquote_list_item(value) } || "vi"
+    end
+
+    # DEFAULT_LOCAL_TMP, the controller's temporary directory:
+    # ANSIBLE_LOCAL_TEMP / [defaults] local_tmp / ~/.ansible/tmp.
+    def self.local_tmp : String
+      if from_env = ENV["ANSIBLE_LOCAL_TEMP"]?.presence
+        return resolve_path(from_env, base_dir)
+      end
+      if from_ini = get("defaults", "local_tmp").presence
+        return resolve_path(from_ini, ini_base_dir)
+      end
+      home = ENV["ANSIBLE_HOME"]?.presence.try { |value| resolve_path(value, base_dir) } ||
+             resolve_path("~/.ansible", base_dir)
+      File.join(home, "tmp")
+    end
+
     # ansible's module_utils.parsing.convert_bool.boolean(strict=False):
     # its true set only, everything else False.
     def self.boolean(raw : String) : Bool

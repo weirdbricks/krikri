@@ -305,7 +305,7 @@ describe "krikri-vault messages and exit codes" do
     dir = vcli_dir
     code, _, err = vcli_run(dir, VCLI_VAULT, ["frobnicate"])
     code.must_equal(2)
-    err.must_include("krikri-vault: error: argument action: invalid choice: 'frobnicate' (choose from encrypt, decrypt, view, encrypt_string, rekey)\n")
+    err.must_include("krikri-vault: error: argument action: invalid choice: 'frobnicate' (choose from create, decrypt, edit, view, encrypt, encrypt_string, rekey)\n")
   end
 
   it "reports an unknown option as unrecognized with exit 2" do

@@ -2,7 +2,7 @@
 
 **A single-binary automation tool that runs Ansible playbooks - written in Crystal**
 
-[![Version](https://img.shields.io/badge/version-0.9.4220-blue)](https://github.com/weirdbricks/krikri)
+[![Version](https://img.shields.io/badge/version-0.9.4222-blue)](https://github.com/weirdbricks/krikri)
 [![Compatibility](https://img.shields.io/badge/ansible--core-2.21.6-brightgreen)](#-what-is-krikri)
 [![Language](https://img.shields.io/badge/language-Crystal-black)](https://crystal-lang.org)
 [![Homebrew](https://img.shields.io/badge/homebrew-tap-blue)](#install-via-homebrew-macoslinux-prebuilt-binaries)
@@ -145,8 +145,7 @@ krikri mirrors Ansible's command-line tools:
 | `ansible-lint` | [`krikri-lint`](docs/linting.md) |
 | `ansible-vault` | `krikri-vault` |
 
-`krikri-vault` has no `create` or `edit` yet; `krikri-playbook vault` still works
-as an alias.
+`krikri-playbook vault` still works as an alias for `krikri-vault`.
 
 Options and syntax follow Ansible's - see the
 [Ansible command-line documentation](https://docs.ansible.com/ansible/latest/command_guide/index.html)
