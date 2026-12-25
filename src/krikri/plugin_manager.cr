@@ -2245,6 +2245,36 @@ module Krikri
       false
     end
 
+    # The one spawn for every local plugin process. When a task deadline
+    # applies, the deadline kill must take the plugin's WHOLE process tree
+    # down (the shell module runs its command as the plugin's own child -
+    # a bare SIGKILL to the plugin binary would orphan the `sh -c` and
+    # everything under it), so only then does the spawn pay for the
+    # `setsid` wrapper: the spawn gets its own session/process group, so
+    # the kill targets the group. The normal path keeps the exact spawn
+    # shape it always had. *argv* is the command and its arguments (no
+    # shell involved, so no member needs escaping); *output*/*error* are
+    # either IO sinks the process writes into directly or
+    # `Process::Redirect::Pipe` for a caller that drains the process's own
+    # pipes itself.
+    private def self.spawn_local_plugin(argv : Array(String), task_timeout : Int64?, output : Process::Stdio, error : Process::Stdio) : Process
+      if task_timeout_applies?(task_timeout)
+        Process.new("setsid", ["--"] + argv,
+          input: Process::Redirect::Pipe,
+          output: output,
+          error: error,
+          env: local_plugin_env
+        )
+      else
+        Process.new(argv.first, argv[1..],
+          input: Process::Redirect::Pipe,
+          output: output,
+          error: error,
+          env: local_plugin_env
+        )
+      end
+    end
+
     private def self.execute_local_plugin_impl(plugin_name : String, config : String, become : Bool, become_user : String?, become_password : String? = nil, task_timeout : Int64? = nil, become_flags : String? = nil, become_method : String? = nil, *, stderr_capture : IO? = nil) : JSON::Any
       plugin_path = get_local_plugin_path(plugin_name)
       plugin_path = staged_local_plugin_path(plugin_name, plugin_path) if become && become_user
@@ -2282,57 +2312,16 @@ module Krikri
       end
 
       begin
-        process = if sudo_user
-                    if task_timeout_applies?(task_timeout)
-                      # The deadline kill must take the plugin's WHOLE
-                      # process tree down (the shell module runs its
-                      # command as the plugin's own child - a bare SIGKILL
-                      # to the plugin binary would orphan the `sh -c` and
-                      # everything under it). Only the timeout path pays
-                      # for the `setsid` wrapper: the spawn gets its own
-                      # session/process group, so the kill targets the
-                      # group. The normal path keeps the exact spawn shape
-                      # it always had.
-                      Process.new(
-                        "setsid",
-                        ["--", "sudo"] + local_sudo_argv(sudo_user, plugin_path, interactive, become_flags),
-                        input: Process::Redirect::Pipe,
-                        output: stdout,
-                        error: stderr,
-                        env: local_plugin_env
-                      )
-                    else
-                      # No shell involved (args passed as a real argv array,
-                      # not interpolated into a command string), so
-                      # become_user doesn't need shell-escaping here - unlike
-                      # the remote/SSH path below, where it does.
-                      Process.new(
-                        "sudo",
-                        local_sudo_argv(sudo_user, plugin_path, interactive, become_flags),
-                        input: Process::Redirect::Pipe,
-                        output: stdout,
-                        error: stderr,
-                        env: local_plugin_env
-                      )
-                    end
-                  elsif task_timeout_applies?(task_timeout)
-                    Process.new(
-                      "setsid",
-                      ["--", plugin_path],
-                      input: Process::Redirect::Pipe,
-                      output: stdout,
-                      error: stderr,
-                      env: local_plugin_env
-                    )
-                  else
-                    Process.new(
-                      plugin_path,
-                      input: Process::Redirect::Pipe,
-                      output: stdout,
-                      error: stderr,
-                      env: local_plugin_env
-                    )
-                  end
+        # No shell involved (args passed as a real argv array, not
+        # interpolated into a command string), so become_user doesn't need
+        # shell-escaping here - unlike the remote/SSH path below, where
+        # it does.
+        argv = if sudo_user
+                 ["sudo"] + local_sudo_argv(sudo_user, plugin_path, interactive, become_flags)
+               else
+                 [plugin_path]
+               end
+        process = spawn_local_plugin(argv, task_timeout, stdout, stderr)
 
         stdin_data = local_plugin_stdin(config, become_password, interactive)
 
@@ -2493,22 +2482,10 @@ module Krikri
       stderr_closed = false
 
       # setsid only for the `timeout:` path, exactly like the sudo spawn:
-      # its deadline kill must take the whole process group down.
-      process = if task_timeout_applies?(task_timeout)
-                  Process.new("setsid", ["--", "su"] + argv,
-                    input: Process::Redirect::Pipe,
-                    output: Process::Redirect::Pipe,
-                    error: Process::Redirect::Pipe,
-                    env: local_plugin_env
-                  )
-                else
-                  Process.new("su", argv,
-                    input: Process::Redirect::Pipe,
-                    output: Process::Redirect::Pipe,
-                    error: Process::Redirect::Pipe,
-                    env: local_plugin_env
-                  )
-                end
+      # its deadline kill must take the whole process group down (see
+      # #spawn_local_plugin).
+      process = spawn_local_plugin(["su"] + argv, task_timeout,
+        Process::Redirect::Pipe, Process::Redirect::Pipe)
 
       spawn do
         read_su_stream(process.output, stdout_buf)
