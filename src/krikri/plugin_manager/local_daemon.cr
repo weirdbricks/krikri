@@ -17,7 +17,6 @@ module Krikri
     # breaker and never fall back transparently, so it is skipped up front
     # instead.
     private def self.try_local_daemon(plugin_name : String, config : String, host : Host, become : Bool, become_user : String?, become_password : String?, task_timeout : Int64? = nil, become_flags : String? = nil, daemon_scope : String? = nil, become_method : String? = nil) : JSON::Any?
-      task_timeout = normalize_task_timeout(task_timeout)
       return nil unless @@daemon_enabled
       # A `timeout:` task's deadline kill needs a process it owns - a
       # plugin running INSIDE the resident daemon process cannot be
@@ -111,7 +110,7 @@ module Krikri
     end
 
     private def self.fat_plugin_path : String?
-      if executable = (@@executable_path ||= Process.executable_path)
+      if executable = executable_path
         compiled = File.join(File.dirname(executable), "plugins", ".fat-plugin")
         return compiled if File.exists?(compiled)
       end

@@ -95,7 +95,7 @@ module Krikri
         hash["changed"] = JSON::Any.new(false)
       end
 
-      project_module_exception(hash)
+      scrub_module_exception!(hash)
 
       hash["warnings"] = warnings if warnings
       hash["deprecations"] = deprecations if deprecations
@@ -117,13 +117,13 @@ module Krikri
     # placeholder (issue #2671).
     #
     # krikri's plugins hand the text over under `exception` - the key real
-    # fail_json names it by - so project it once here, at the single point
+    # fail_json names it by - so scrub it once here, at the single point
     # every module result passes through. The value is replaced IN PLACE so
     # the key order the plugin registered survives, and the text moves to
     # the display-only `_ansible_error_exception` key ResultDisplay
     # composes the block from (register:/when: never see an `_ansible_*`
     # key - the executor strips them).
-    private def self.project_module_exception(hash : Hash(String, JSON::Any)) : Nil
+    private def self.scrub_module_exception!(hash : Hash(String, JSON::Any)) : Nil
       return unless hash["failed"]?.try(&.as_bool?)
       detail = hash["exception"]?.try(&.as_s?) || return
       return if detail.empty? || detail == "(traceback unavailable)"

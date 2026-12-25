@@ -10,6 +10,10 @@ module Krikri
     # the plugins-<arch>/ per-arch build instead (see the arch-awareness
     # comment at the top of this class), and raises
     # PluginArchUnsupportedError when none was built.
+    private def self.executable_path : String?
+      @@executable_path ||= Process.executable_path
+    end
+
     private def self.get_local_plugin_path(plugin_name : String, target_arch : String? = nil) : String
       # Strip FQCN to get simple plugin filename
       simple_name = simple_plugin_name(plugin_name)
@@ -26,7 +30,7 @@ module Krikri
         # Resolved next to the running binary first (an installed
         # krikri-playbook keeps its per-arch builds beside plugins/),
         # then a cwd-relative bin/plugins-<arch>/ (crystal run in dev).
-        if executable = (@@executable_path ||= Process.executable_path)
+        if executable = executable_path
           if path = arch_specific_plugin_path(File.join(File.dirname(executable), "plugins-#{arch}"), simple_name)
             return path
           end
@@ -58,7 +62,7 @@ module Krikri
       # Memoized: this is a readlink("/proc/self/exe") syscall, and it
       # resolves a path that cannot change for the life of the process,
       # yet it was paid on every single plugin resolution.
-      if executable = (@@executable_path ||= Process.executable_path)
+      if executable = executable_path
         compiled = File.join(File.dirname(executable), "plugins", simple_name)
         return compiled if File.exists?(compiled)
       end
@@ -166,6 +170,7 @@ module Krikri
     # from execve needing +x on every path component including /root
     # itself (mode 0700) - sudo's own error text doesn't distinguish
     # that from a real policy denial, so it read like one.
+    #
     # Owner uid of *path* via a raw stat, or nil when it doesn't exist.
     # File::Info exposes no uid, and the ownership check is the whole
     # point of the staging-dir hardening.
@@ -212,15 +217,16 @@ module Krikri
               "#{staging_refusal_remedy(staging_base)}"
       }
       refuse.call("symlinked") if File.symlink?(staging_base) || File.symlink?(staging_dir)
-      if (base_uid = staging_path_uid(staging_base)) && base_uid != LibC.getuid
-        refuse.call("foreign-owned (owner uid #{base_uid}, running as #{LibC.getuid}; " \
+      my_uid = LibC.getuid
+      if (base_uid = staging_path_uid(staging_base)) && base_uid != my_uid
+        refuse.call("foreign-owned (owner uid #{base_uid}, running as #{my_uid}; " \
                     "a local user appears to have planted it)")
       end
 
       Dir.mkdir_p(staging_dir)
       [staging_base, staging_dir].each do |dir|
-        if (uid = staging_path_uid(dir)) && uid != LibC.getuid
-          refuse.call("changed owner mid-setup (now owner uid #{uid}, running as #{LibC.getuid})")
+        if (uid = staging_path_uid(dir)) && uid != my_uid
+          refuse.call("changed owner mid-setup (now owner uid #{uid}, running as #{my_uid})")
         end
         File.chmod(dir, 0o711)
       end

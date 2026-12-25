@@ -97,7 +97,10 @@ module Krikri
     # How long execute_local_su_plugin waits for both su streams to
     # reach EOF after the plugin exits, before giving up on a
     # grandchild that inherited the pipes (see the drain loop there).
-    SU_STREAM_DRAIN_TIMEOUT = 5.seconds
+    SU_STREAM_DRAIN_TIMEOUT         = 5.seconds
+    SU_BECOME_SUCCESS_MARKER_LENGTH =   32
+    SU_READ_CHUNK_BYTES             = 4096
+    CHOWN_PROBE_TIMEOUT_SECONDS     =   60
 
     # ansible's BecomeBase#_build_success_command: every become plugin's
     # command is a `/bin/sh -c` that echoes a per-run marker first, and the
@@ -112,7 +115,8 @@ module Krikri
     private def self.su_become_success_marker : String
       String.build do |marker|
         marker << "BECOME-SUCCESS-"
-        32.times { marker << ('a'.ord + Random.rand(26)).chr }
+        first = 'a'.ord
+        SU_BECOME_SUCCESS_MARKER_LENGTH.times { marker << (first + Random.rand(26)).chr }
       end
     end
 
@@ -205,15 +209,20 @@ module Krikri
     # a controller that is not root simply sits at "Password:" for the
     # whole `become_success_timeout`, which is what the reported
     # aalaesar.backup_nextcloud task reproduces in-process (issue #2509).
+    private def self.su_become_result(msg : String, extra : Hash(String, Bool)) : JSON::Any
+      hash = {
+        "changed" => false,
+        "failed"  => true,
+        "msg"     => msg,
+      }
+      extra.each { |k, v| hash[k] = v }
+      hash["_ansible_raise_escape"] = true
+      JSON.parse(hash.to_json)
+    end
+
     private def self.su_become_timeout_result(stdout : String, stderr : String, become_password : String?) : JSON::Any
-      JSON.parse({
-        "changed"                   => false,
-        "failed"                    => true,
-        "msg"                       => su_become_error_message("Timed out", stdout, stderr, become_password),
-        "unreachable"               => true,
-        "_ansible_become_handshake" => true,
-        "_ansible_raise_escape"     => true,
-      }.to_json)
+      su_become_result(su_become_error_message("Timed out", stdout, stderr, become_password),
+        {"unreachable" => true, "_ansible_become_handshake" => true})
     end
 
     # The handshake ended without a marker: su exited first (unknown
@@ -222,13 +231,8 @@ module Krikri
     # the task FAILS (exit 2) - unlike the timeout above, which the local
     # connection raises as a connection failure.
     private def self.su_become_failure_result(reason : String, stdout : String, stderr : String, become_password : String?) : JSON::Any
-      JSON.parse({
-        "changed"               => false,
-        "failed"                => true,
-        "msg"                   => su_become_error_message(reason, stdout, stderr, become_password),
-        "_connection_failure"   => true,
-        "_ansible_raise_escape" => true,
-      }.to_json)
+      su_become_result(su_become_error_message(reason, stdout, stderr, become_password),
+        {"_connection_failure" => true})
     end
 
     BECOME_PREMATURE_END = BecomeMessages::PREMATURE_END
@@ -365,9 +369,9 @@ module Krikri
       if ok.nil?
         ok = begin
           r = SSHManager.exec_script(conn.conn_host, conn.user, chown_probe_script(become_user), conn.port,
-            timeout: 60, identity_file: conn.identity_file, extra_args: conn.ssh_extra_options, ssh_executable: conn.ssh_executable, connection: conn)
+            timeout: CHOWN_PROBE_TIMEOUT_SECONDS, identity_file: conn.identity_file, extra_args: conn.ssh_extra_options, ssh_executable: conn.ssh_executable, connection: conn)
           !become_chown_refused?(r[:exit_code])
-        rescue
+        rescue Exception
           # Bare on purpose: exec_script's own deadline (run_with_timeout in
           # ssh_manager.cr) raises a plain Exception, so the type cannot tell
           # a dead transport from a bug. Assuming chown works only defers to
@@ -732,6 +736,7 @@ module Krikri
     # reads. One shared regex, two call sites, no risk of the two
     # diverging.
     def self.valid_become_user?(user : String) : Bool
+      # 32 chars total (1 + {0,31}): POSIX username length limit.
       !!user.match(/\A[a-zA-Z_][a-zA-Z0-9_.-]{0,31}\z/)
     end
 

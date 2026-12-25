@@ -123,7 +123,7 @@ module Krikri
 
         stdin_data = local_plugin_stdin(config, become_password, interactive)
 
-        if task_timeout && task_timeout_applies?(task_timeout)
+        if task_timeout
           # Same "bound a blocking pipe op + #wait to a wall-clock deadline
           # on a separate fiber" shape as SSHManager#run_with_timeout (see
           # its comment for why the pipe write needs bounding too). On
@@ -168,14 +168,8 @@ module Krikri
           output = stdout.to_s
         end
 
-        # Everything the plugin process wrote to its own stderr, handed to a
-        # caller that has to reproduce async_wrapper's job file - which
-        # merges the module's stderr whether or not the module died (its
-        # `except` branches carry `stderr` too), so the copy happens before
-        # the parse below.
         finish_local_plugin_output(output, stderr.to_s, become: !sudo_user.nil?, stderr_capture: stderr_capture)
       rescue ex
-        # Execution failed
         local_plugin_exception_result(ex, stderr.to_s)
       end
     end
@@ -242,7 +236,7 @@ module Krikri
     # have to be watched WHILE the process runs, which is why this path
     # can't use the plain IO::Memory sinks the sudo spawn writes into.
     private def self.read_su_stream(io : IO, buffer : IO::Memory) : Nil
-      chunk = Bytes.new(4096)
+      chunk = Bytes.new(SU_READ_CHUNK_BYTES)
       loop do
         count = begin
           io.read(chunk)
@@ -372,7 +366,7 @@ module Krikri
         end
       end
       timed_out = false
-      if task_timeout && task_timeout_applies?(task_timeout)
+      if task_timeout
         remaining = started + task_timeout.seconds - Time.instant
         select
         when wait_done.receive

@@ -38,7 +38,7 @@ module Krikri
       # not an unhandled crash. Reached when a module only discovered at
       # runtime (include_tasks:/include_role:) needs an upload the
       # pre-run pass never made.
-      JSON.parse({"changed" => false, "failed" => true, "msg" => ex.message.to_s}.to_json)
+      plugin_unavailable_result(ex)
     rescue ex : SshCommandNotExecutableError
       # Ansible books an un-spawnable ssh command line (the
       # ansible_ssh_executable binary is missing or not executable) as a
@@ -52,12 +52,7 @@ module Krikri
       # on a controller-side failure (live-verified vs 2.21.6, issue
       # #2689). `_ansible_`-prefixed so display/register strips it like the
       # other internal markers.
-      JSON.parse({
-        "changed"                     => false,
-        "failed"                      => true,
-        "msg"                         => ex.task_failure_msg,
-        "_ansible_no_module_executed" => true,
-      }.to_json)
+      ssh_not_executable_result(ex)
     rescue ex
       raise ex unless SSHManager.connection_level_exception?(ex)
       # The FULL transport error, not just its first line: ansible's
@@ -127,12 +122,7 @@ module Krikri
         # msg), not a connection failure (issue #1683). No module ever
         # ran, so the interpreter-discovery stamp must skip it too (issue
         # #2689).
-        JSON.parse({
-          "changed"                     => false,
-          "failed"                      => true,
-          "msg"                         => ex.task_failure_msg,
-          "_ansible_no_module_executed" => true,
-        }.to_json)
+        ssh_not_executable_result(ex)
       end
     end
 
@@ -228,7 +218,7 @@ module Krikri
     def self.remaining_exec_timeout(started : Time::Instant?, task_timeout : Int64?) : Int32
       return SSHManager::DEFAULT_EXEC_TIMEOUT_SECONDS unless started && task_timeout && task_timeout_applies?(task_timeout)
       remaining = task_timeout - (Time.instant - started).total_seconds
-      remaining < 1 ? 1 : remaining.to_i32
+      remaining < MIN_EXEC_TIMEOUT_SECONDS ? MIN_EXEC_TIMEOUT_SECONDS : remaining.to_i32
     end
 
     # Whether the just-returned exec_script result is the transport
@@ -243,6 +233,7 @@ module Krikri
     # booking.
     # 128 + SIGKILL: run_with_timeout's signal-killed mapping for the
     # local ssh process. 255 is ssh's own transport-failure exit.
+    MIN_EXEC_TIMEOUT_SECONDS        =   1
     DEADLINE_KILLED_EXIT_CODE       = 137
     SSH_TRANSPORT_FAILURE_EXIT_CODE = 255
 
@@ -257,19 +248,12 @@ module Krikri
     # target"? Deliberately narrow: a real module failing normally
     # returns parseable JSON, so this only fires on the shell's own
     # "command not found"/"No such file" shapes.
-    # Spec seams. The real methods stay private because nothing outside
-    # this class should be making these decisions; these exist so the
-    # two properties the safety argument rests on can be pinned.
+    # Spec seam: the real method stays private because nothing outside
+    # this class should be making this decision; this exists so the
+    # property the safety argument rests on can be pinned.
     def self.missing_remote_binary_for_spec?(result : JSON::Any) : Bool
       dir = remote_plugin_dir(nil)
       missing_remote_binary?(result, "#{dir}/command", dir)
-    end
-
-    # Host-aware variant for TaskExecutor's batch path: the staging dir is
-    # per-connecting-user now, so the check needs the same user the batch
-    # was uploaded/executed with.
-    private def self.missing_remote_binary_on_host?(result : JSON::Any, target : String, remote_user : String?) : Bool
-      missing_remote_binary?(result, target, remote_plugin_dir(remote_user))
     end
 
     # Which steps of a batch script must be sent again after some step found
@@ -280,9 +264,10 @@ module Krikri
     # directory). Real ansible runs each task once, so its tasks are never
     # re-sent.
     def self.batch_steps_to_resend(interpreted : Hash(Int32, JSON::Any), module_names : Array(String), remote_user : String?) : Array(Int32)
+      dir = remote_plugin_dir(remote_user)
       missing = (0...module_names.size).select do |idx|
         result = interpreted[idx]?
-        result && missing_remote_binary_on_host?(result, "#{remote_plugin_dir(remote_user)}/#{module_names[idx]}", remote_user)
+        result && missing_remote_binary?(result, "#{dir}/#{module_names[idx]}", dir)
       end
       return [] of Int32 if missing.empty?
 
@@ -329,11 +314,7 @@ module Krikri
     end
 
     private def self.recover_missing_plugin!(host : Host, plugin_name : String, vars : Hash(String, JSON::Any)) : Nil
-      conn = ConnectionSettings.resolve(host, vars)
-      simple_name = simple_plugin_name(plugin_name)
-
-      drop_stale_plugin_beliefs(conn, [simple_name])
-      upload_plugins_to_host(host, [simple_name], conn)
+      recover_missing_plugins!(host, [plugin_name], vars)
     end
 
     # Everything this process came to believe about *conn*'s target

@@ -183,9 +183,8 @@ module Krikri
     # Deliberately NOT the systemd unit the plan describes: that would
     # install a persistent service on every managed host, which is a
     # real operational and security imposition that no amount of speed
-    # justifies doing by default. Fact caching, the other half of the
-    # plan's item 6, is not here either - see #facts_cacheable? for the
-    # measurement showing it cannot be made airtight.
+    # justifies doing by default. Fact caching is not here either: it
+    # cannot be made airtight.
     #
     # Safety rests entirely on the recovery path: if the remote binary
     # turns out to be missing after all (a /var/tmp sweep, a rebuilt

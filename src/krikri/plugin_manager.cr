@@ -1,6 +1,5 @@
 require "json"
 require "base64"
-require "digest"
 require "digest/md5"
 require "colorize"
 require "file_utils"
@@ -127,6 +126,11 @@ module Krikri
       vars["playbook_dir"]?.try(&.as_s?)
     end
 
+    private def self.local_named_transport?(raw : JSON::Any?, dir : String?) : Bool
+      return false unless raw
+      raw.as_s?.try { |name| connection_plugin_transport(name, dir) == "local" } || false
+    end
+
     # Check if connection is local. Public - TaskExecutor's batch path
     # (item 3) needs the same local/remote decision execute_plugin
     # already makes internally, before deciding whether batching even
@@ -144,10 +148,8 @@ module Krikri
     def self.local_connection?(host : Host, vars : Hash(String, JSON::Any), playbook_dir : String? = nil,
                                context_first : Bool = false) : Bool
       dir = playbook_dir || playbook_dir_from(vars)
-      if context_first
-        if conn = vars["ansible_connection"]?
-          return conn.as_s?.try { |name| connection_plugin_transport(name, dir) == "local" } || false
-        end
+      if context_first && vars["ansible_connection"]?
+        return local_named_transport?(vars["ansible_connection"]?, dir)
       end
       # The host's OWN connection setting wins first. On a delegate_to:
       # task, `vars` here is the vars_context of the host the task would
@@ -162,16 +164,16 @@ module Krikri
       # localhost port 22: Connection refused" trying to upload the
       # get_url plugin binary to the controller as if it were a remote
       # target - where Ansible runs the task locally and rc=0s.
-      if conn = host.vars["ansible_connection"]?
-        return conn.as_s?.try { |name| connection_plugin_transport(name, dir) == "local" } || false
+      if host.vars["ansible_connection"]?
+        return local_named_transport?(host.vars["ansible_connection"]?, dir)
       end
 
       # Fall back to the passed vars - for the same-host (non-delegate)
       # case this is the host's own merged context (inventory-set
       # ansible_connection, or the "ssh" default build_vars_context
       # injects), for a delegate it correctly loses to the check above.
-      if conn = vars["ansible_connection"]?
-        return conn.as_s?.try { |name| connection_plugin_transport(name, dir) == "local" } || false
+      if vars["ansible_connection"]?
+        return local_named_transport?(vars["ansible_connection"]?, dir)
       end
 
       # The HOST NAME itself is never a connection decision (issue #677):
@@ -209,7 +211,6 @@ module Krikri
       host.name
     end
 
-    # Clear uploaded plugins cache (for testing)
     # Spec seams (the repo's *_for_spec convention) for the arch-aware
     # decision logic - the privates they expose are pinned directly in
     # the unit tests.
@@ -233,6 +234,7 @@ module Krikri
       @@executable_path = path
     end
 
+    # Clear uploaded plugins cache (for testing)
     def self.clear_cache : Nil
       @@uploaded_plugins.clear
       @@local_md5_cache.clear
