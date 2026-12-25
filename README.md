@@ -155,88 +155,25 @@ with `gather_facts: true`) or `smart`.
 
 ### Callback plugins
 
-Two callback shapes are emulated, byte-matched against ansible-core
-2.21.6; anything else is a hard startup error rather than a silent
-divergence:
-
-- `ANSIBLE_CALLBACKS_ENABLED=ansible.posix.profile_tasks` (or the legacy
-  short form `profile_tasks`, comma-separated list like Ansible's) prints
-  a wall-clock timestamp line under every TASK/RUNNING HANDLER banner and
-  a TASKS RECAP block after PLAY RECAP ranking tasks by duration.
-  `--krikri-profile-tasks` is the same switch as a flag. The env-var
-  spelling needs ansible.posix installed, like real: without it the
-  callback cannot load and real's `Skipping callback plugin ..., unable to
-  load` warning is what prints instead.
-- `ANSIBLE_STDOUT_CALLBACK=oneline` (or `ansible.builtin.oneline`) replaces
-  the whole default output surface with one line per host result
-  (`localhost | CHANGED | rc=0 | (stdout) hi` for command-family results,
-  `localhost | SUCCESS => {compact json}` for the rest), no banners and no
-  PLAY RECAP - plus the deprecated callback's own `[DEPRECATION WARNING]`
-  (2.21.6 shape: `Origin: <Config env: ANSIBLE_STDOUT_CALLBACK>` and the
-  configured spelling repeated under it). `default` is accepted as a
-  no-op; every other stdout callback value (`minimal`, `dense`, ...)
-  errors.
-
-The `-o` / `--one-line` / `--krikri-oneline` flag turns the oneline
-display on without the env var. **This is a krikri extension, not
-parity**: real `ansible-playbook` rejects `-o` (it is adhoc-only there,
-verified against 2.21.6), so accepting it cannot break an upstream
-playbook command line. All krikri-only convenience switches use the
-`--krikri-` prefix and are grouped under "Krikri-specific options:" in
-`--help`.
-
-Everything else - `--syntax-check`, `--list-hosts`, `-e`, `--start-at-task`,
-vault subcommands and the rest - is documented in
-`krikri-playbook --help`.
+`profile_tasks` and `oneline` callback behavior, the `--krikri-oneline` flag,
+and other output options are covered in
+[docs/callback-plugins.md](docs/callback-plugins.md).
 
 ### Ad-hoc commands (`krikri`)
 
-```bash
-krikri all -m ping
-krikri webservers -a 'uptime'
-krikri all -m command -a 'systemctl status nginx'
-krikri all -m copy -a 'src=foo.conf dest=/etc/foo.conf' -b
-krikri db -i inventory.ini -m service -a 'name=postgresql state=restarted' -b
-```
-
-The `krikri` binary is the ad-hoc counterpart of `krikri-playbook` (Ansible's own `ansible`/`ansible-playbook` split): one module, one run,
-against a pattern of inventory hosts. It supports
-`-i`, `-m`, `-a`, `-u`, `-b`/`--become`, `--become-user`, `-C`/`--check`,
-`-f`/`--forks`, `-l`/`--limit`, `-v`, and its output matches Ansible's
-own minimal callback style (`host | SUCCESS => {...}` /
-`host | CHANGED | rc=0 >>`), not ansible-playbook's `ok: [host]` TASK-recap.
+`krikri` is the ad-hoc counterpart of `krikri-playbook`, matching Ansible's
+`ansible` command - use it just like `ansible`, with `krikri` in place of
+`ansible`. See Ansible's
+[Intro to ad-hoc commands](https://docs.ansible.com/ansible/latest/command_guide/intro_adhoc.html)
+for syntax, patterns, modules and options.
 
 ---
 
 ## 🔍 Linting (`krikri-lint`)
 
-`krikri-lint` is a from-scratch reimplementation of `ansible-lint` - same
-rules, same output format, same exit codes, verified against ansible-lint itself
-rather than against its documentation. It's static analysis only: no host
-connection, no execution, no SSH.
-
-```bash
-krikri-lint playbook.yml
-krikri-lint -p roles/                # parseable output
-krikri-lint --fix playbook.yml       # autofix the mechanically-fixable rules
-krikri-lint --list-rules
-```
-
-See [KNOWN_MISSING.md](KNOWN_MISSING.md) for the rules it deliberately
-diverges on.
-
-`testing/lint/parity.py` is the parity harness: it runs both linters with
-parseable output over the same targets, diffs their (file, line, column, rule)
-triples, prints a `PARITY| matched=... krikri_only=... upstream_only=...
-unimplemented=...` line and, with `--json PATH`, the triples as records. It
-also diffs the two rule catalogues (`ansible-lint -L` against krikri-lint's
-`--list-rules` families), printing a `CATALOGUE|` line and one `missing:` line
-per upstream id krikri does not implement and that is not on the harness's
-allowance list (structural internals and documented limits, with the reason),
-so a rule krikri does not implement cannot stay invisible just because no
-corpus file trips it. `krikri-role-tester`'s loop runs it every cycle (step 0c)
-and files one issue per rule that goes one way, so a parity gap is worked like
-any other divergence instead of waiting for someone to read the weekly report.
+A from-scratch `ansible-lint` reimplementation: same rules, output format and
+exit codes. Usage, autofix options and the parity harness are in
+[docs/linting.md](docs/linting.md).
 
 ---
 
