@@ -1,0 +1,21 @@
+#!/bin/sh
+# Starts fake-docker-daemon.py (detached; it double-forks and closes its
+# inherited fds) under $FAKE_DOCKER_PROFILE, then waits until its socket
+# accepts a connection. Called as the first task of this case's playbook;
+# see fake-docker-daemon.py.
+exec /usr/bin/python3 "$(dirname "$0")/fake-docker-daemon.py" "${FAKE_DOCKER_PROFILE:-empty-list}" &
+DPID=$!
+DEADLINE=$(( $(date +%s) + 10 ))
+while [ "$(date +%s)" -lt "$DEADLINE" ]; do
+  /usr/bin/python3 -c "
+import socket, sys
+s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+s.settimeout(0.5)
+try:
+    s.connect(sys.argv[1])
+except OSError:
+    sys.exit(1)
+" "$(dirname "$0")/d.sock" 2>/dev/null && exit 0
+  sleep 0.05
+done
+exit 1

@@ -1,0 +1,26 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [start the fake docker daemon] ********************************************
+ok: [localhost]
+
+TASK [absent warns about nothing] **********************************************
+ok: [localhost]
+
+TASK [ansible.builtin.debug] ***************************************************
+ok: [localhost] => {
+    "r.warnings": "<< error 1 - object of type 'dict' has no attribute 'warnings' >>"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=3    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+
+[WARNING]: Encountered 1 template error.
+error 1 - object of type 'dict' has no attribute 'warnings'
+Origin: <WORK>/playbook.yml:22:36
+
+20         ipc_mode: "container:nosuch"
+21       register: r
+22     - ansible.builtin.debug: {var: r.warnings}
+                                      ^ column 36
+
