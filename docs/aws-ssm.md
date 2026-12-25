@@ -1,4 +1,4 @@
-# AWS SSM Session Manager
+# AWS SSM Session Manager Support
 
 Set `ansible_connection=aws_ssm` (also accepted: `amazon.aws.aws_ssm`,
 `community.aws.aws_ssm`) to run a play over a Systems Manager session instead of

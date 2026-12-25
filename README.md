@@ -47,7 +47,7 @@ What changes when you swap `ansible-playbook` for `krikri-playbook`:
 
 ---
 
-## 🔌 AWS SSM Session Manager
+## 🔌 AWS SSM Session Manager Support
 
 Run plays over a Systems Manager session instead of ssh - no AWS CLI, no
 `session-manager-plugin`, no S3 bucket needed on the controller. Requirements,
@@ -89,21 +89,12 @@ Per-role cold/warm timings: see [ROLES_TESTED.md](ROLES_TESTED.md).
 
 ```bash
 brew tap weirdbricks/krikri https://github.com/weirdbricks/krikri
-brew install weirdbricks/krikri/krikri
-```
-
-Covers macOS (arm64/x86_64) and Linux (arm64/x86_64) - no Crystal
-toolchain needed. See [Build from source](docs/build-from-source.md#build-from-source) instead.
-
-That default macOS install carries only macOS plugin binaries; a Mac
-controller managing **Linux** hosts fails on the first task with "no
-linux-x86_64 plugin binaries available". For that use the opt-in
-multi-arch formula, which additionally installs both Linux plugin sets
-(~79 MB vs ~27 MB):
-
-```bash
 brew install weirdbricks/krikri/krikri-multiarch
 ```
+
+Covers macOS (arm64/x86_64) and Linux (arm64/x86_64), including both Linux
+plugin sets so a Mac controller can manage Linux hosts (~79 MB) - no Crystal
+toolchain needed. See [Build from source](docs/build-from-source.md#build-from-source) instead.
 
 ### Build from source
 
