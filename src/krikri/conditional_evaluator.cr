@@ -598,23 +598,19 @@ module Krikri
       condition = unwrap_all_outer_parens(condition)
       return false if condition.empty?
 
-      if condition.includes?(" if ") && condition.includes?(" else ")
-        if_parts = split_by_operator(condition, " if ")
-        if if_parts.size == 2
-          else_parts = split_by_operator(if_parts[1], " else ")
-          if else_parts.size == 2
-            test = else_parts[0].strip
-            return true if reaches_embedded_template_constant?(test, vars)
-            return true if Krikri.probe_has_side_effecting_call?(test)
-            chosen = begin
-              evaluate(test, vars, false, false)
-            rescue
-              return false
-            end
-            branch = chosen ? if_parts[0] : else_parts[1]
-            return reaches_embedded_template_constant?(branch, vars)
-          end
+      if ternary = split_ternary(condition)
+        then_part = ternary[0]
+        test = ternary[1].strip
+        else_part = ternary[2]
+        return true if reaches_embedded_template_constant?(test, vars)
+        return true if Krikri.probe_has_side_effecting_call?(test)
+        chosen = begin
+          evaluate(test, vars, false, false)
+        rescue
+          return false
         end
+        branch = chosen ? then_part : else_part
+        return reaches_embedded_template_constant?(branch, vars)
       end
 
       {" or ", " and "}.each do |operator|
@@ -622,19 +618,22 @@ module Krikri
         parts = split_by_operator(condition, operator)
         next unless split_progressed?(parts, condition)
         is_or = operator == " or "
-        parts.each do |part|
+        short_circuit_deciding_operand(parts, is_or) do |part|
           return true if reaches_embedded_template_constant?(part, vars)
           return true if Krikri.probe_has_side_effecting_call?(part)
-          part_truthy = if content = quoted_string_literal(part)
-                          !content.empty?
-                        else
-                          VarSubstitutor.suppress_eager_scope_deprecations do
-                            Krikri::ResultDisplay.suppress_container_read_deprecation do
-                              evaluate(part.strip, vars, false, false)
-                            end
-                          end
-                        end rescue return false
-          break if part_truthy == is_or
+          if content = quoted_string_literal(part)
+            !content.empty?
+          else
+            begin
+              VarSubstitutor.suppress_eager_scope_deprecations do
+                Krikri::ResultDisplay.suppress_container_read_deprecation do
+                  evaluate(part.strip, vars, false, false)
+                end
+              end
+            rescue
+              return false
+            end
+          end
         end
         return false
       end
@@ -1458,30 +1457,24 @@ module Krikri
       # outright (misread as a bare truthiness check on the whole
       # unparsed string) while Ansible passed - even the trivial
       # `true if true else false` was broken, this had no working case.
-      if condition.includes?(" if ") && condition.includes?(" else ")
-        if_parts = split_by_operator(condition, " if ")
-        if if_parts.size == 2
-          else_parts = split_by_operator(if_parts[1], " else ")
-          if else_parts.size == 2
-            # The branch VALUE of a Jinja ternary - not a boolean
-            # truthiness of it - is the whole condition's result, so it
-            # goes through the same strict boolean type check every other
-            # final verdict gets (verified live against 2.19.11:
-            # `when: lookup('env', 'JAVA_VERSION') if true else false`
-            # with an empty env value fails the task with the exact str
-            # wording; see strict_conditional_value_type).
-            if strict && !allow_broken_conditionals?
-              strict_conditional_value_type(VariableSubstitutor::JinjaRenderer.new(vars, true), condition, vars, raise_undefined)
-            end
-            if !condition.includes?("|") && !condition.match(/\bis\s+/)
-              rendered = render_engine_template("{{ 'True' if (#{condition}) else 'False' }}",
-                vars, condition)
-              return rendered.strip == "True"
-            end
-            rendered = VariableSubstitutor::JinjaRenderer.new(vars, true).render("{{ 'True' if (#{condition}) else 'False' }}")
-            return rendered.strip == "True"
-          end
+      if split_ternary(condition)
+        # The branch VALUE of a Jinja ternary - not a boolean
+        # truthiness of it - is the whole condition's result, so it
+        # goes through the same strict boolean type check every other
+        # final verdict gets (verified live against 2.19.11:
+        # `when: lookup('env', 'JAVA_VERSION') if true else false`
+        # with an empty env value fails the task with the exact str
+        # wording; see strict_conditional_value_type).
+        if strict && !allow_broken_conditionals?
+          strict_conditional_value_type(VariableSubstitutor::JinjaRenderer.new(vars, true), condition, vars, raise_undefined)
         end
+        if !condition.includes?("|") && !condition.match(/\bis\s+/)
+          rendered = render_engine_template("{{ 'True' if (#{condition}) else 'False' }}",
+            vars, condition)
+          return rendered.strip == "True"
+        end
+        rendered = VariableSubstitutor::JinjaRenderer.new(vars, true).render("{{ 'True' if (#{condition}) else 'False' }}")
+        return rendered.strip == "True"
       end
 
       # Operator precedence (matching real Python/Jinja2): `or` binds
@@ -2315,8 +2308,7 @@ module Krikri
     # #evaluate_measured for the two real-host cases (ANXS.postgresql,
     # stackhpc.systemd_networkd) this reconciles.
     private def self.evaluate_short_circuit_operator(parts : Array(String), vars : Hash(String, JSON::Any), strict : Bool, raise_undefined : Bool, is_or : Bool, python_truthiness : Bool = false) : Bool
-      deciding = parts.last
-      parts.each do |part|
+      deciding = short_circuit_deciding_operand(parts, is_or) do |part|
         # A quoted string LITERAL operand's own truthiness is Python's
         # bool(<its content>) - a non-empty string is truthy regardless
         # of what its text reads like - never the result of re-evaluating
@@ -2342,16 +2334,12 @@ module Krikri
         # short-circuited on `not php_is_installed` and never reached the
         # genuinely string-valued php_new_version real ansible fails on -
         # issue #1349).
-        part_truthy = if content = quoted_string_literal(part)
-                        !content.empty?
-                      else
-                        evaluate(part.strip, vars, false, raise_undefined, python_truthiness: strict || python_truthiness)
-                      end
-        if part_truthy == is_or
-          deciding = part
-          break
+        if content = quoted_string_literal(part)
+          !content.empty?
+        else
+          evaluate(part.strip, vars, false, raise_undefined, python_truthiness: strict || python_truthiness)
         end
-      end
+      end || parts.last
       # When the deciding operand is itself a quoted string literal, the
       # whole expression's value IS that raw string (real Python's
       # or/and return one operand's own value unchanged, never a bool) -
@@ -2437,6 +2425,8 @@ module Krikri
       rescue e : Krikri::FilterPluginError | Krikri::TestPluginError
         raise e
       rescue
+        # Deliberate lenient fallback: any other evaluation failure means the
+        # engine declined to answer, not a task failure (see surrendered).
         surrendered = true
         nil
       end
@@ -2503,17 +2493,14 @@ module Krikri
 
       # Ternary - the strict-checked expression's value IS the chosen
       # branch's value, so the origin goes looking inside that branch only.
-      if condition.includes?(" if ") && condition.includes?(" else ")
-        if_parts = split_by_operator(condition, " if ")
-        if if_parts.size == 2
-          else_parts = split_by_operator(if_parts[1], " else ")
-          if else_parts.size == 2
-            branch = evaluate(else_parts[0], vars, false, raise_undefined) rescue nil
-            return nil if branch.nil?
-            chosen = branch ? if_parts[0] : else_parts[1]
-            return strict_boolean_lineage_origin(chosen, vars, raise_undefined)
-          end
-        end
+      if ternary = split_ternary(condition)
+        then_part = ternary[0]
+        test = ternary[1]
+        else_part = ternary[2]
+        branch = evaluate(test, vars, false, raise_undefined) rescue nil
+        return nil if branch.nil?
+        chosen = branch ? then_part : else_part
+        return strict_boolean_lineage_origin(chosen, vars, raise_undefined)
       end
 
       # and/or - real's short-circuit returns the first falsy operand for
@@ -2527,19 +2514,14 @@ module Krikri
         parts = split_by_operator(condition, operator)
         next unless split_progressed?(parts, condition)
         is_or = operator == " or "
-        deciding = parts.last
-        parts.each do |part|
+        deciding = short_circuit_deciding_operand(parts, is_or) do |part|
           if content = quoted_string_literal(part)
-            part_truthy = !content.empty?
+            !content.empty?
           else
-            part_truthy = evaluate(part.strip, vars, false, raise_undefined) rescue nil
-            return nil if part_truthy.nil?
-          end
-          if part_truthy == is_or
-            deciding = part
-            break
+            evaluate(part.strip, vars, false, raise_undefined) rescue nil
           end
         end
+        return nil if deciding.nil?
         return strict_boolean_lineage_origin(deciding, vars, raise_undefined)
       end
       nil
@@ -2559,6 +2541,41 @@ module Krikri
       return {true, or_parts} if or_split
       return {false, and_parts} if and_split
       nil
+    end
+
+    # Splits a Python/Jinja ternary (`then if test else otherwise`) into
+    # {then, test, otherwise}, or nil when *condition* is not a well-formed
+    # top-level ternary. Uses the paren/quote-depth-aware #split_by_operator,
+    # so a ternary nested inside parens stays with its enclosing expression
+    # and only surfaces once the outer parens are unwrapped by recursion.
+    private def self.split_ternary(condition : String) : {String, String, String}?
+      return nil unless condition.includes?(" if ") && condition.includes?(" else ")
+      if_parts = split_by_operator(condition, " if ")
+      return nil unless if_parts.size == 2
+      else_parts = split_by_operator(if_parts[1], " else ")
+      return nil unless else_parts.size == 2
+      {if_parts[0], else_parts[0], else_parts[1]}
+    end
+
+    # Walks a top-level `or`/`and` chain left to right and returns the
+    # operand real Python short-circuiting would select: the first operand
+    # whose truthiness equals *is_or* (first truthy for `or`, first falsy
+    # for `and`), or the LAST operand when none qualify. The block yields
+    # each part and returns its truthiness, or nil to abort the walk (the
+    # helper then returns nil). Quoted-literal truthiness and the evaluate
+    # options stay at each call site because the three callers differ in
+    # deprecation suppression and error handling.
+    private def self.short_circuit_deciding_operand(parts : Array(String), is_or : Bool, & : String -> Bool?) : String?
+      deciding = parts.last
+      parts.each do |part|
+        part_truthy = yield part
+        return nil if part_truthy.nil?
+        if part_truthy == is_or
+          deciding = part
+          break
+        end
+      end
+      deciding
     end
 
     # Whether splitting actually broke *condition* down. A single part
@@ -2987,12 +3004,8 @@ module Krikri
       e = unwrap_all_outer_parens(e)
       return nil if e.includes?("lookup(") || e.includes?("query(")
 
-      typed = begin
+      typed = structured_value_or_nil do
         VariableSubstitutor::ExpressionEvaluator.new(vars).evaluate_structured(e)
-      rescue e : Krikri::FilterPluginError | Krikri::TestPluginError
-        raise e
-      rescue
-        nil
       end
       return nil unless typed && typed.raw.is_a?(Array)
 
@@ -3264,12 +3277,23 @@ module Krikri
     # the test as the mapping itself. nil for an undefined operand or an
     # expression the engine cannot render, which every caller treats as
     # "no value".
-    private def self.structured_operand_value(vars : Hash(String, JSON::Any), expr : String) : JSON::Any?
-      VariableSubstitutor::JinjaRenderer.new(vars, true).evaluate_value!(expr)
+    # Evaluates a structured-expression probe while keeping the two error
+    # channels apart: a filter/test plugin error is a real task failure in
+    # Ansible and must propagate, while any other evaluation failure means
+    # "no structured answer" (nil) so the caller falls back to its older
+    # path. The bare rescue below is that deliberate lenient fallback.
+    private def self.structured_value_or_nil(& : -> JSON::Any?) : JSON::Any?
+      yield
     rescue e : Krikri::FilterPluginError | Krikri::TestPluginError
       raise e
     rescue
       nil
+    end
+
+    private def self.structured_operand_value(vars : Hash(String, JSON::Any), expr : String) : JSON::Any?
+      structured_value_or_nil do
+        VariableSubstitutor::JinjaRenderer.new(vars, true).evaluate_value!(expr)
+      end
     end
 
     # The name a dotted/indexed reference STARTS from - `SYS_AUTH` for
@@ -4200,12 +4224,8 @@ module Krikri
         # list-form failed_when). evaluate_value! returns nil for
         # UNDEFINED (a genuinely missing variable), which falls back to
         # the old render-then-parse path below for that case.
-        structured = begin
+        structured = structured_value_or_nil do
           VariableSubstitutor::JinjaRenderer.new(vars, true).evaluate_value!(var_name)
-        rescue e : Krikri::FilterPluginError | Krikri::TestPluginError
-          raise e
-        rescue
-          nil
         end
         if structured
           value = structured
@@ -4754,12 +4774,8 @@ module Krikri
       # evaluation here would run them twice.
       return nil if container_expr.includes?("lookup(") || container_expr.includes?("query(")
 
-      typed = begin
+      typed = structured_value_or_nil do
         VariableSubstitutor::ExpressionEvaluator.new(vars).evaluate_structured(container_expr)
-      rescue e : Krikri::FilterPluginError | Krikri::TestPluginError
-        raise e
-      rescue
-        nil
       end
       return nil unless typed && typed.raw.is_a?(Array)
 
@@ -5073,6 +5089,7 @@ module Krikri
       value = begin
         VariableSubstitutor::ExpressionEvaluator.new(vars, true).evaluate_structured(condition)
       rescue
+        # Deliberate lenient fallback: no structured answer, caller falls back.
         nil
       end
       return nil unless value
@@ -5321,9 +5338,9 @@ module Krikri
             structured = evaluator.evaluate_structured(expr)
             return nil if structured && structured.raw.nil?
           rescue
-            # the krikri-jinja engine couldn't evaluate this chain at all (unknown
-            # feature, etc.) - the string render above is the same
-            # answer the pre-fix code gave, keep it.
+            # Deliberate lenient fallback: the krikri-jinja engine couldn't
+            # evaluate this chain at all (unknown feature, etc.) - the string
+            # render above is the same answer the pre-fix code gave, keep it.
           end
         end
 
@@ -5381,6 +5398,7 @@ module Krikri
           structured = begin
             evaluator.evaluate_structured(expr)
           rescue
+            # Deliberate lenient fallback: keep the render-then-parse value.
             nil
           end
           parsed = structured if structured && structured.raw.is_a?(String)
@@ -5413,6 +5431,7 @@ module Krikri
             structured = evaluator.evaluate_structured(expr)
             structured && structured.raw.as?(Hash)
           rescue
+            # Deliberate lenient fallback: the text verdict stands.
             nil
           end
           if structured_dict
