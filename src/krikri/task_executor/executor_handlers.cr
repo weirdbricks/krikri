@@ -61,6 +61,20 @@ module Krikri
       end
     end
 
+    # Finishes a handler MODULE result (issue #3498): runs the
+    # changed_when:/failed_when: pipeline over it, registers the outcome
+    # under the handler's `register:` when it names one, and returns it -
+    # the same 3-line tail every early-return dispatch exit in
+    # #execute_handler_plugin_attempt carried verbatim. Sites whose result
+    # must NOT pass through apply_changed_failed_when (keyword and
+    # arg-finalization failures) keep calling #register_handler_result
+    # directly and stay explicit.
+    private def finish_handler_result(handler : Task, host : Host, vars_context : Hash(String, JSON::Any), result : JSON::Any) : JSON::Any
+      result = apply_changed_failed_when(handler, result, vars_context, host)
+      register_handler_result(handler, host, result)
+      result
+    end
+
     # Binds one loop iteration's item into *vars_context*: under the
     # custom loop_var when the handler sets one, else under "item" -
     # real binds it ONLY under the custom name (the regular-task loop
@@ -1405,10 +1419,7 @@ module Krikri
       end
 
       if handler.module_name == "ansible.builtin.reboot"
-        result = execute_reboot(substituted_params, exec_host, dispatch_vars, resolve_task_check_mode(handler, dispatch_vars), handler, substitutor, host, context_first: exec_host == host)
-        result = apply_changed_failed_when(handler, result, vars_context, host)
-        register_handler_result(handler, host, result)
-        return result
+        return finish_handler_result(handler, host, vars_context, execute_reboot(substituted_params, exec_host, dispatch_vars, resolve_task_check_mode(handler, dispatch_vars), handler, substitutor, host, context_first: exec_host == host))
       end
 
       # Role-relative src: resolution and remote staging, as for a
@@ -1416,9 +1427,7 @@ module Krikri
       substituted_params = resolve_role_relative_src(handler, substituted_params)
       copied = inline_copy_source_content(handler, substituted_params, exec_host, dispatch_vars, context_first: exec_host == host)
       if copied.is_a?(JSON::Any)
-        result = apply_changed_failed_when(handler, copied, vars_context, host)
-        register_handler_result(handler, host, result)
-        return result
+        return finish_handler_result(handler, host, vars_context, copied)
       end
       substituted_params = copied
       # Ansible's unarchive/assemble action plugins crash on non-string
@@ -1426,15 +1435,11 @@ module Krikri
       # the src staging paths could leak the marker into a message or
       # upload path - see unarchive_assemble_literal_type_failure.
       if violation = unarchive_assemble_literal_type_failure(handler, substituted_params)
-        result = apply_changed_failed_when(handler, violation, vars_context, host)
-        register_handler_result(handler, host, result)
-        return result
+        return finish_handler_result(handler, host, vars_context, violation)
       end
       staged = stage_controller_side_src(handler, substituted_params, exec_host, dispatch_vars, context_first: exec_host == host)
       if staged.is_a?(JSON::Any)
-        result = apply_changed_failed_when(handler, staged, vars_context, host)
-        register_handler_result(handler, host, result)
-        return result
+        return finish_handler_result(handler, host, vars_context, staged)
       end
       substituted_params = staged
 
@@ -1455,17 +1460,13 @@ module Krikri
       # action plugin, before any fact module - see
       # gather_facts_parallel_failure (executor_task_exec.cr).
       if violation = gather_facts_parallel_failure(handler, substituted_params, vars_context)
-        result = apply_changed_failed_when(handler, violation, vars_context, host)
-        register_handler_result(handler, host, result)
-        return result
+        return finish_handler_result(handler, host, vars_context, violation)
       end
 
       # The gather_facts action's FACTS_MODULES resolution - see
       # gather_facts_modules_failure (executor_task_exec.cr).
       if violation = gather_facts_modules_failure(handler, substituted_params, vars_context)
-        result = apply_changed_failed_when(handler, violation, vars_context, host)
-        register_handler_result(handler, host, result)
-        return result
+        return finish_handler_result(handler, host, vars_context, violation)
       end
 
       if ActionPluginManager.has_action_plugin?(handler.module_name) && !python_action_plugin_task?(handler)
@@ -1563,9 +1564,8 @@ module Krikri
           if timeout_with_console = action_plugin_timeout_result(final, handler_timeout)
             return timeout_with_console
           end
-          result = apply_changed_failed_when(handler, final, vars_context, host)
+          result = finish_handler_result(handler, host, vars_context, final)
           display_handler_module_skip(handler, host, vars_context, result)
-          register_handler_result(handler, host, result)
           return result
         end
 
@@ -1650,9 +1650,7 @@ module Krikri
         end
         # Same INJECT_INVOCATION shaping the task path applies (see there).
         result = InvocationInjection.strip(result) unless InvocationInjection.enabled?(vars_context)
-        result = apply_changed_failed_when(handler, stamp_interpreter_discovery(handler, host, exec_host, vars_context, result), vars_context, host)
-        register_handler_result(handler, host, result)
-        return result
+        return finish_handler_result(handler, host, vars_context, stamp_interpreter_discovery(handler, host, exec_host, vars_context, result))
       end
 
       result = PluginManager.execute_plugin(
@@ -1679,11 +1677,8 @@ module Krikri
 
       # changed_when:/failed_when:/register: apply to a handler's module
       # result exactly like a regular task's.
-      result = stamp_interpreter_discovery(handler, host, exec_host, vars_context, result)
-      result = apply_changed_failed_when(handler, result, vars_context, host)
+      result = finish_handler_result(handler, host, vars_context, stamp_interpreter_discovery(handler, host, exec_host, vars_context, result))
       display_handler_module_skip(handler, host, vars_context, result)
-
-      register_handler_result(handler, host, result)
 
       result
     end
