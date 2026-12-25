@@ -10057,7 +10057,7 @@ module Krikri
     # and compound-expression branches below locate the ORIGINATING
     # clause's value token, so changed_when:/failed_when: and until:
     # callers pass their own clause key and raw text, not the when: shape.
-    private def decorate_conditional_value_origin(task : Task, msg : String, host : Host? = nil, operand : String? = nil, clause_key : String = "when", clause_raw : String? = nil, loop_item : JSON::Any? = nil, loop_index : Int32? = nil) : String
+    private def decorate_conditional_value_origin(task : Task, msg : String, host : Host? = nil, operand : String? = nil, clause_key : String = "when", clause_raw : String? = nil, loop_item : JSON::Any? = nil, loop_index : Int32? = nil, vars : Hash(String, JSON::Any)? = nil) : String
       return msg unless msg.includes?("Conditionals must have a boolean result")
       return msg if msg.includes?(" at '") || msg.includes?(" at \"")
       # A YAML null's strict check reports no origin: real 2.19 has no
@@ -10068,6 +10068,16 @@ module Krikri
       # type (issue #342, live-verified 2.19).
       if msg.includes?("was derived from value of type 'NoneType'")
         return with_origin_clause(msg, "'<unknown>'")
+      end
+      context : Hash(String, JSON::Any)? = vars
+      context_for = ->(h : Host) : Hash(String, JSON::Any) do
+        if existing = context
+          existing
+        else
+          built = build_vars_context(task, h)
+          context = built
+          built
+        end
       end
       # A when: LIST (and a merged import_tasks: when:, issue #325) is
       # strict-checked per CLAUSE in evaluate_when_items, so the raised
@@ -10107,7 +10117,7 @@ module Krikri
       # (from_yaml parses a string, never a file), so real prints
       # `'<unknown>:<line>:<col>'` for a conditional testing it (issue
       # #2195, live-verified vs 2.21.6).
-      if (h = host) && (parsed = parsed_document_origin(task, h, raw))
+      if (h = host) && (parsed = parsed_document_origin(task, h, raw, context_for))
         return with_origin_clause(msg, "'#{parsed}'")
       end
       # Real templates a conditional written as one whole `{{ }}` span
@@ -10155,8 +10165,8 @@ module Krikri
         # rather than guessing. The chain walk below reaches the same
         # helper for a `NAME | d(...)` operand that DECIDES an and/or
         # chain, so both spellings resolve one way only.
-        if (h = host) && (ident = default_pass_through_variable(task, h, raw))
-          return decorate_conditional_value_origin(task, msg, h, ident, clause_key, clause_raw)
+        if (h = host) && (ident = default_pass_through_variable(task, h, raw, context_for))
+          return decorate_conditional_value_origin(task, msg, h, ident, clause_key, clause_raw, vars: context_for.call(h))
         end
         # The same pass-through rule reaches a subscripted/dotted operand
         # (`repositories['ubuntu'] | default(false)`): the tested value is
@@ -10168,16 +10178,16 @@ module Krikri
         # origin) has no definable site and stays with the compound
         # branch rather than guessing.
         if (h = host) && (parts = subscripted_default_operand_parts(raw)) &&
-           defined_subscripted_leaf?(task, h, parts) &&
-           (leaf = dotted_leaf_origin(task, h, parts)).is_a?(FileVarOrigin) && leaf.column > 0
+           defined_subscripted_leaf?(task, h, parts, context_for) &&
+           (leaf = dotted_leaf_origin(task, h, parts, context_for.call(h))).is_a?(FileVarOrigin) && leaf.column > 0
           return with_origin_clause(msg, "'#{leaf.path}:#{leaf.line}:#{leaf.column}'")
         end
         # An and/or chain returns one operand's own value, so real labels
         # the error with that operand variable's defining origin
         # (`nvm_dir and not nvm_profile` with both "" -> nvm_dir's play-var
         # position, live-verified 2.19.11).
-        if (h = host) && (deciding = deciding_bare_operand(task, h, raw))
-          return decorate_conditional_value_origin(task, msg, h, deciding, clause_key, clause_raw)
+        if (h = host) && (deciding = deciding_bare_operand(task, h, raw, context_for))
+          return decorate_conditional_value_origin(task, msg, h, deciding, clause_key, clause_raw, vars: context_for.call(h))
         end
         # A block: child a static import inlined needs no own-file scan:
         # the failing compound clause's token lives in the IMPORTING file
@@ -10208,7 +10218,7 @@ module Krikri
         # or whose position can't be located keeps the when-token labeling
         # rather than guessing.
         if (h = host) && (parts = plain_path_operand_parts(raw)) &&
-           (leaf = dotted_leaf_origin(task, h, parts)).is_a?(FileVarOrigin) && leaf.column > 0
+           (leaf = dotted_leaf_origin(task, h, parts, context_for.call(h))).is_a?(FileVarOrigin) && leaf.column > 0
           return with_origin_clause(msg, "'#{leaf.path}:#{leaf.line}:#{leaf.column}'")
         end
         # Any other compound when: (`x is defined and x|length`,
@@ -10228,7 +10238,7 @@ module Krikri
         return msg
       end
       if h = host
-        origin = template_chain_origin(task, h, raw, build_vars_context(task, h))[:origin]
+        origin = template_chain_origin(task, h, raw, context_for.call(h))[:origin]
         case origin
         when FileVarOrigin
           # Inventory host/group vars are stored line-only (no column), and
@@ -10368,13 +10378,13 @@ module Krikri
     # The tag survives only while the tested value IS that node: a filter
     # that builds a new value drops it, so the caller keeps the when-token
     # labelling for those (see #parsed_document_preserving_filter?).
-    private def parsed_document_origin(task : Task, host : Host, raw : String) : String?
+    private def parsed_document_origin(task : Task, host : Host, raw : String, context_for : Proc(Host, Hash(String, JSON::Any))) : String?
       return nil unless (operand = document_path_operand(raw))
       parts, filters = operand
-      leaf = path_leaf_value(build_vars_context(task, host)[parts[0]]?, parts[1..])
+      leaf = path_leaf_value(context_for.call(host)[parts[0]]?, parts[1..])
       return nil unless leaf
       return nil unless filters.all? { |filter| parsed_document_preserving_filter?(filter, leaf.as_s?) }
-      return nil unless (document = parsed_document_text(task, host, parts[0]))
+      return nil unless (document = parsed_document_text(task, host, parts[0], context_for))
       return nil unless (pos = YamlSourceMap.scan(document).at?(parts[1..].join("/")))
       "<unknown>:#{pos[0]}:#{pos[1]}"
     end
@@ -10427,7 +10437,7 @@ module Krikri
     # feeding argument-free filters is re-read: a call in the chain can run
     # a command or reach outside the variables (`pipe`, `lookup`), and
     # recovering the text must never repeat such a side effect.
-    private def parsed_document_text(task : Task, host : Host, name : String) : String?
+    private def parsed_document_text(task : Task, host : Host, name : String, context_for : Proc(Host, Hash(String, JSON::Any))) : String?
       return nil unless (write = VarSubstitutor.set_fact_value_text(host.name, name))
       stripped = write.strip
       return nil unless stripped.size > 4 && stripped.starts_with?("{{") && stripped.ends_with?("}}")
@@ -10439,7 +10449,7 @@ module Krikri
       return nil unless chain[0].matches?(/\A[A-Za-z_][A-Za-z0-9_]*(?:(?:\[\s*(?:'[^']+'|"[^"]+")\s*\])|\.[A-Za-z_][A-Za-z0-9_]*)*\z/)
       return nil unless chain[1...-1].all? { |segment| segment.matches?(/\A[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)?\z/) }
       value = begin
-        VariableSubstitutor::JinjaRenderer.new(build_vars_context(task, host), decode: true).evaluate_value!(chain[0...-1].join(" | "))
+        VariableSubstitutor::JinjaRenderer.new(context_for.call(host).dup, decode: true).evaluate_value!(chain[0...-1].join(" | "))
       rescue
         # Best-effort probe: any failure means no recorded document text.
         return
@@ -10463,10 +10473,10 @@ module Krikri
     # An undefined variable, or the boolean `d(fallback, true)` form over a
     # falsy non-string, yields the FILTER's fresh fallback value - no lineage
     # to follow - so those stay nil.
-    private def default_pass_through_variable(task : Task, host : Host, operand : String) : String?
+    private def default_pass_through_variable(task : Task, host : Host, operand : String, context_for : Proc(Host, Hash(String, JSON::Any))) : String?
       return nil unless (m = operand.strip.match(/\A([A-Za-z_][A-Za-z0-9_]*)\s*\|\s*d(?:efault)?\s*\((.*)\)\s*\z/m))
       ident = m[1]
-      value = build_vars_context(task, host)[ident]? || return nil
+      value = context_for.call(host)[ident]? || return nil
       return nil unless default_arg_count(m[2]) == 1 || value.raw.is_a?(String)
       var_origin_for(task, host, ident, runtime_marker: true) ? ident : nil
     end
@@ -10537,8 +10547,8 @@ module Krikri
     # `repos: "{{ _repos }}"` indirection over an include_vars:-loaded dict
     # still counts as defined - the caller's origin lookup would otherwise
     # be skipped and the leaf's file position lost (issue #2445).
-    private def defined_subscripted_leaf?(task : Task, host : Host, parts : Array(String)) : Bool
-      context = build_vars_context(task, host)
+    private def defined_subscripted_leaf?(task : Task, host : Host, parts : Array(String), context_for : Proc(Host, Hash(String, JSON::Any))) : Bool
+      context = context_for.call(host)
       node = context[template_chain_origin(task, host, parts[0], context)[:name]]?
       return false unless node
       parts[1..].each do |key|
@@ -10570,16 +10580,26 @@ module Krikri
                            !msg.includes?(" at '") && !msg.includes?(" at \"")
 
       item = raw.strip.gsub(/\A["']|["']\z/, "")
+      context : Hash(String, JSON::Any)? = nil
+      context_for = ->(h : Host) : Hash(String, JSON::Any) do
+        if existing = context
+          existing
+        else
+          built = build_vars_context(task, h)
+          context = built
+          built
+        end
+      end
       decorated : String? = nil
       if (parts = plain_path_operand_parts(item)) &&
-         (leaf = dotted_leaf_origin(task, host, parts)) &&
+         (leaf = dotted_leaf_origin(task, host, parts, context_for.call(host))) &&
          leaf.is_a?(FileVarOrigin) && leaf.column > 0
         decorated = with_origin_clause(msg, "'#{leaf.path}:#{leaf.line}:#{leaf.column}'")
-      elsif (name = default_pass_through_variable(task, host, item)) &&
+      elsif (name = default_pass_through_variable(task, host, item, context_for)) &&
             (origin = var_origin_for(task, host, name, runtime_marker: true)) &&
             (clause_body = assert_that_origin_clause(task, origin, item))
         decorated = with_origin_clause(msg, clause_body)
-      elsif (deciding = deciding_bare_operand(task, host, item)) &&
+      elsif (deciding = deciding_bare_operand(task, host, item, context_for)) &&
             (origin = var_origin_for(task, host, deciding, runtime_marker: true)) &&
             (clause_body = assert_that_origin_clause(task, origin, item))
         decorated = with_origin_clause(msg, clause_body)
@@ -10588,7 +10608,7 @@ module Krikri
         # decorate_conditional_value_origin's bare branch already renders
         # every origin shape, the runtime fallback included.
         candidate = decorate_conditional_value_origin(task, msg, host,
-          operand: item, clause_key: "that", clause_raw: item)
+          operand: item, clause_key: "that", clause_raw: item, vars: context_for.call(host))
         decorated = candidate != msg ? candidate : nil
       elsif (tok = when_token_position(task, "that", item))
         # Any other compound has no single defining var: real labels the
@@ -10649,7 +10669,7 @@ module Krikri
     # result value (it evaluates to a real boolean that `and`/`or` passes
     # through), so real attributes the non-boolean result to the next deciding
     # operand's own value.
-    private def deciding_bare_operand(task : Task, host : Host, expr : String) : String?
+    private def deciding_bare_operand(task : Task, host : Host, expr : String, context_for : Proc(Host, Hash(String, JSON::Any))) : String?
       # A `when:` clause spelled `(a and b and c)` wraps the whole chain, so
       # the outer pair has to come off before the split - otherwise it lands
       # on the first/last operand and hides every operand in between.
@@ -10659,7 +10679,7 @@ module Krikri
       # with nvm_dir "" is labeled by nvm_dir).
       chain = ConditionalEvaluator.split_boolean_chain(expr) || return nil
       is_or, operands = chain
-      vars = build_vars_context(task, host)
+      vars = context_for.call(host).dup
       operands.each do |operand|
         operand = strip_chain_operand(operand)
         # `NAME is defined` is a real boolean, which Jinja's `and`/`or`
@@ -10690,7 +10710,7 @@ module Krikri
         # own stored value is exactly what the chain returns: that value is
         # the one real labels, so report the NAME whose origin the caller
         # resolves.
-        if (name = operand_variable(task, host, operand))
+        if (name = operand_variable(task, host, operand, context_for))
           value = vars[name]? || (return nil)
           return name if python_truthy_value?(value.raw) == is_or
           next
@@ -10709,7 +10729,7 @@ module Krikri
         # value: `(a or b) and c` over empty defaults returns b's value from
         # the inner `or` (issue #2998, steamulo.restic).
         if ConditionalEvaluator.split_boolean_chain(operand)
-          return deciding_bare_operand(task, host, operand) if truthy == is_or
+          return deciding_bare_operand(task, host, operand, context_for) if truthy == is_or
           next
         end
         return nil if truthy == is_or
@@ -10719,16 +10739,16 @@ module Krikri
       # operand's own value (`True and "x"` is "x"), which is exactly the
       # non-boolean result the strict check rejected.
       last = strip_chain_operand(operands.last)
-      operand_variable(task, host, last) || deciding_bare_operand(task, host, last)
+      operand_variable(task, host, last, context_for) || deciding_bare_operand(task, host, last, context_for)
     end
 
     # The variable whose own stored value *operand* tests: a bare name, or
     # the `NAME | d(...)` spelling whose default filter passes a defined
     # value through untouched. nil for every other shape (a comparison, a
     # filter call, a literal).
-    private def operand_variable(task : Task, host : Host, operand : String) : String?
+    private def operand_variable(task : Task, host : Host, operand : String, context_for : Proc(Host, Hash(String, JSON::Any))) : String?
       return operand if operand.matches?(/\A[A-Za-z_][A-Za-z0-9_]*\z/)
-      default_pass_through_variable(task, host, operand)
+      default_pass_through_variable(task, host, operand, context_for)
     end
 
     # Python/Jinja truthiness of a chain operand that is neither a bare
