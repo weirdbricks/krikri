@@ -1,0 +1,58 @@
+# Issue #3376: PythonPattern brace-quantifier error positions and parse order.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: create the target file
+      ansible.builtin.copy:
+        dest: "{{ playbook_dir }}/target.txt"
+        content: "A\nabc\n"
+
+    - name: a brace repeat with no preceding atom is nothing to repeat at its start
+      ansible.builtin.replace:
+        path: "{{ playbook_dir }}/target.txt"
+        regexp: '{2}'
+        replace: 'P'
+      ignore_errors: true
+
+    - name: a repeated brace quantifier is multiple repeat at its own start
+      ansible.builtin.replace:
+        path: "{{ playbook_dir }}/target.txt"
+        regexp: 'a{2}{3}'
+        replace: 'P'
+      ignore_errors: true
+
+    - name: a lazy quantifier after a brace quantifier is multiple repeat
+      ansible.builtin.replace:
+        path: "{{ playbook_dir }}/target.txt"
+        regexp: 'a{2}??'
+        replace: 'P'
+      ignore_errors: true
+
+    - name: a reversed brace bound is a parse error
+      ansible.builtin.replace:
+        path: "{{ playbook_dir }}/target.txt"
+        regexp: 'a{2,1}'
+        replace: 'P'
+      ignore_errors: true
+
+    - name: a reversed brace bound in a look-behind beats the width check
+      ansible.builtin.replace:
+        path: "{{ playbook_dir }}/target.txt"
+        regexp: '(?<=a{2,1})x'
+        replace: 'P'
+      ignore_errors: true
+
+    - name: an earlier bad class range beats a later reversed brace bound
+      ansible.builtin.replace:
+        path: "{{ playbook_dir }}/target.txt"
+        regexp: '[z-a]a{2,1}'
+        replace: 'P'
+      ignore_errors: true
+
+    - name: a reversed brace bound beats a later bad class range
+      ansible.builtin.replace:
+        path: "{{ playbook_dir }}/target.txt"
+        regexp: 'a{2,1}[z-a]'
+        replace: 'P'
+      ignore_errors: true

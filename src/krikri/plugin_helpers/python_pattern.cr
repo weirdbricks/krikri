@@ -201,8 +201,11 @@ module Krikri
         ctx.index += 1
       when '{'
         ctx.at_start = false
-        if overflow = brace_repeat_overflow(chars, i)
-          ctx.error = overflow
+        if error = brace_repeat_error(chars, i)
+          # An invalid class range BEFORE this quantifier is a parse error
+          # Python reaches first; class-range validation normally runs after
+          # the scan, so rescue that earlier error here.
+          ctx.error = validate_class_ranges(chars[0...i]) || error
           return
         end
         ctx.append(chars[i])
@@ -222,13 +225,14 @@ module Krikri
       end
     end
 
-    # The repetition-too-large error for the brace quantifier starting at
-    # chars[open], or nil when it is not a well-formed {m}/{m,n}/{,n} form
-    # with a bound >= MAXREPEAT. Mirrors re._parser: a leading comma means
-    # min 0, an absent hi means MAXREPEAT and is never itself checked, and
-    # each present bound is checked >= MAXREPEAT before min>max. A '{' not
-    # forming a quantifier (no '}', non-digit junk) is a literal.
-    private def self.brace_repeat_overflow(chars : Array(Char), open : Int32) : String? # ameba:disable Metrics/CyclomaticComplexity
+    # The parse error for the brace quantifier starting at chars[open], or
+    # nil when it is not a well-formed {m}/{m,n}/{,n} form or its bounds are
+    # valid. Mirrors re._parser: a leading comma means min 0, an absent hi
+    # means MAXREPEAT and is never itself checked, each present bound is
+    # checked >= MAXREPEAT first (OverflowError wording), then min > max
+    # ("min repeat greater than max repeat", positioned at the first digit).
+    # A '{' not forming a quantifier (no '}', non-digit junk) is a literal.
+    private def self.brace_repeat_error(chars : Array(Char), open : Int32) : String? # ameba:disable Metrics/CyclomaticComplexity
       size = chars.size
       lo_start = open + 1
       return nil if lo_start >= size
@@ -254,7 +258,36 @@ module Krikri
 
       lo_overflow = !lo_digits.empty? && repeat_bound_atleast?(lo_digits, MAXREPEAT)
       hi_overflow = hi_digits && !hi_digits.empty? && repeat_bound_atleast?(hi_digits, MAXREPEAT)
-      (lo_overflow || hi_overflow) ? REPEAT_OVERFLOW_ERROR : nil
+      return REPEAT_OVERFLOW_ERROR if lo_overflow || hi_overflow
+      if !lo_digits.empty? && hi_digits && !hi_digits.empty? &&
+         repeat_bound_greater?(lo_digits, hi_digits)
+        return "min repeat greater than max repeat at position #{open + 1}"
+      end
+      nil
+    end
+
+    # Whether decimal digit run *lo* is numerically greater than *hi*,
+    # without allocating Int64s that could overflow on long digit strings.
+    private def self.repeat_bound_greater?(lo : Array(Char), hi : Array(Char)) : Bool
+      lstart = 0
+      while lstart < lo.size && lo[lstart] == '0'
+        lstart += 1
+      end
+      hstart = 0
+      while hstart < hi.size && hi[hstart] == '0'
+        hstart += 1
+      end
+      llen = lo.size - lstart
+      hlen = hi.size - hstart
+      return llen > hlen if llen != hlen
+      offset = 0
+      while offset < llen
+        left = lo[lstart + offset]
+        right = hi[hstart + offset]
+        return left > right if left != right
+        offset += 1
+      end
+      false
     end
 
     # Whether the decimal digit run is >= limit, without allocating an
@@ -1439,10 +1472,11 @@ module Krikri
       index
     end
 
-    # Whether the '}' at chars[close] closes a real {m,n}/ quantifier
-    # (used to tell Python's "multiple repeat" from "nothing to
-    # repeat" when PCRE2 reports an unusable quantifier after a brace).
-    private def self.quantifier_brace?(chars : Array(Char), close : Int32) : Bool
+    # The index of the '{' opening the real {m,n}/ quantifier whose closing
+    # '}' sits at chars[close], or nil (used to tell Python's "multiple
+    # repeat" from "nothing to repeat" and to point at the quantifier's own
+    # start when PCRE2 reports an unusable quantifier after a brace).
+    private def self.quantifier_brace_start(chars : Array(Char), close : Int32) : Int32?
       j = close - 1
       seen_digit = false
       while j >= 0 && chars[j].ascii_number?
@@ -1456,7 +1490,8 @@ module Krikri
           j -= 1
         end
       end
-      j >= 0 && seen_digit && chars[j] == '{' && !(j > 0 && chars[j - 1] == '\\')
+      return nil unless j >= 0 && seen_digit && chars[j] == '{' && !(j > 0 && chars[j - 1] == '\\')
+      j
     end
 
     # Full "compile it the way Python would" check: nil when the pattern
@@ -1556,12 +1591,22 @@ module Krikri
     # else non-repeatable is "nothing to repeat").
     private def self.repeat_error(scan : Scan, char_offset : Int32) : String
       chars = scan.translated.chars
-      source = source_index(scan, char_offset)
-      if char_offset.zero?
+      # PCRE2 reports an unusable brace quantifier at its closing '}', while
+      # Python points at the token's own opening '{' - normalize the offset
+      # to the quantifier token start before reading what precedes it.
+      token_start = char_offset
+      if token_start < chars.size && chars[token_start] == '}'
+        if start = quantifier_brace_start(chars, token_start)
+          token_start = start
+        end
+      end
+      source = source_index(scan, token_start)
+      if token_start.zero?
         return "nothing to repeat at position #{source}"
       end
-      prev = chars[char_offset - 1]
-      if prev.in?('*', '+', '?') || (prev == '}' && quantifier_brace?(chars, char_offset - 1))
+      prev = chars[token_start - 1]
+      if prev.in?('*', '+', '?') ||
+         (prev == '}' && !quantifier_brace_start(chars, token_start - 1).nil?)
         "multiple repeat at position #{source}"
       else
         "nothing to repeat at position #{source}"

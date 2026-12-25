@@ -3329,14 +3329,6 @@ module Krikri
       depth_active?(@@stored_value_render_depth)
     end
 
-    def self.enter_stored_value_render : Nil
-      bump_depth(@@stored_value_render_depth)
-    end
-
-    def self.exit_stored_value_render : Nil
-      drop_depth(@@stored_value_render_depth)
-    end
-
     def self.with_stored_value_render(& : -> T) : T forall T
       bump_depth(@@stored_value_render_depth)
       begin
@@ -3358,14 +3350,6 @@ module Krikri
     # relies on.
     @@conditional_eval_depth = {} of Fiber => Int32
 
-    def self.enter_conditional_eval : Nil
-      bump_depth(@@conditional_eval_depth)
-    end
-
-    def self.exit_conditional_eval : Nil
-      drop_depth(@@conditional_eval_depth)
-    end
-
     def self.conditional_eval_depth : Int32
       depth_value(@@conditional_eval_depth)
     end
@@ -3383,7 +3367,7 @@ module Krikri
       end
     end
 
-    # The verdict-probe twin of #enter_conditional_eval: set by
+    # The verdict-probe twin of the conditional-eval gate: set by
     # #unresolvable_template? around its trial render, which only ASKS
     # whether a variable's own template bottoms out at a name set
     # nowhere. ansible-core resolves such a variable LAZILY per access,
@@ -3397,14 +3381,6 @@ module Krikri
     # #prepare_rerender_walk defers bottomed-out container leaves inside
     # this window too; the access points keep rendering them strictly.
     @@deferred_walk_depth = {} of Fiber => Int32
-
-    def self.enter_deferred_walk : Nil
-      bump_depth(@@deferred_walk_depth)
-    end
-
-    def self.exit_deferred_walk : Nil
-      drop_depth(@@deferred_walk_depth)
-    end
 
     def self.deferred_walk_active? : Bool
       depth_active?(@@deferred_walk_depth)
@@ -3645,13 +3621,11 @@ module Krikri
     private def self.template_file_content(path : String) : String?
       cache = (@@template_file_contents[Fiber.current] ||= {} of String => String?)
       return cache[path] if cache.has_key?(path)
-      cache[path] = try_read_file(path)
-    end
-
-    private def self.try_read_file(path : String) : String?
-      File.read(path)
-    rescue IO::Error
-      nil
+      cache[path] = begin
+        File.read(path)
+      rescue IO::Error
+        nil
+      end
     end
 
     # The formatted Origin block for a deprecation raised while a template
@@ -4882,15 +4856,6 @@ module Krikri
       bump_depth(@@expression_eval_depth)
     end
 
-    def self.with_expression_eval(& : -> T) : T forall T
-      bump_depth(@@expression_eval_depth)
-      begin
-        yield
-      ensure
-        drop_depth(@@expression_eval_depth)
-      end
-    end
-
     def self.exit_expression_eval : Nil
       drop_depth(@@expression_eval_depth)
     end
@@ -6084,7 +6049,7 @@ module Krikri
     # trusted variable's own template passed through unrendered, and stays
     # one (#2965).
     def self.taint_result(vars : Hash(String, JSON::Any), expression : String, result : JSON::Any) : Nil
-      return unless any_string_leaf?(result) { |leaf| template_marker?(leaf) }
+      return unless any_string_leaf?(result) { |leaf| Krikri.templated_text?(leaf) }
       trusted = Set(String).new
       each_variable_name(expression) do |name, called|
         next if called || name == "vars" || name == "hostvars"
@@ -6117,11 +6082,7 @@ module Krikri
       return false unless name.matches?(/\A[A-Za-z_][A-Za-z0-9_]*\z/)
       return false unless value = vars[name]?
       return false unless value.as_a? || value.as_h?
-      any_string_leaf?(value) { |leaf| template_marker?(leaf) }
-    end
-
-    private def self.template_marker?(text : String) : Bool
-      Krikri.templated_text?(text)
+      any_string_leaf?(value) { |leaf| Krikri.templated_text?(leaf) }
     end
 
     private def self.each_variable_name(expression : String, & : String, Bool ->) : Nil
@@ -9198,7 +9159,7 @@ module Krikri
     end
 
     # The trial render behind #unresolvable_template?, run inside its
-    # deferred-leaf window (see #enter_deferred_walk).
+    # deferred-leaf window (see #with_deferred_walk).
     private def unresolvable_template_verdict?(raw : String) : Bool
       # Same memoized-structured short-circuit as
       # #raise_if_nested_value_undefined: a memo hit (or a successful
