@@ -1593,34 +1593,114 @@ module Krikri
         quoted_string_literal(truthy_expr).try(&.as_s) || evaluate(truthy_expr)
       end
 
+      # The single depth/quote scanner every top-level-* construct in this
+      # file walks through (issue #3461). One #advance per character tracks
+      # bracket depth and the open quote; callers check #top_level?
+      # BEFORE advancing an ordinary char and #delimiter? after. Rules are
+      # uniform by construction - quote/bracket chars are delimiters
+      # (#advance ignores them when already quoted and never treats them
+      # as content) and there is deliberately no backslash-escape handling
+      # (an escaped quote closes the quote, as every former copy did).
+      private class TopLevelScanner
+        property depth = 0
+        property quote : Char? = nil
+
+        def top_level? : Bool
+          quote.nil? && depth == 0
+        end
+
+        # True when *char* carries quote/bracket meaning (the set every
+        # former delimiter helper switched on).
+        def delimiter?(char : Char) : Bool
+          "'\"[](){}".includes?(char)
+        end
+
+        # Advances past *char*, updating quote/depth. Returns true when
+        # *char* was consumed as a delimiter (quote/bracket handling) or
+        # was inside a quote; false for an unquoted ordinary char, which
+        # the caller may still act on (split, record an operator, ...).
+        def advance(char : Char) : Bool
+          if q = quote
+            self.quote = nil if char == q
+            return true
+          end
+          case char
+          when '\'', '"'     then self.quote = char
+          when '(', '[', '{' then self.depth += 1
+          when ')', ']', '}' then self.depth -= 1
+          else                    return false
+          end
+          true
+        end
+
+        # Index of the first top-level occurrence of *keyword* at or after
+        # *from*, or nil. The keyword test runs BEFORE advancing, so a
+        # keyword that is itself a bracket char reports at depth 0 instead
+        # of being swallowed by the depth adjustment (the behavior
+        # #top_level_keyword_index always had for "["/"(").
+        def self.index_of(expr : String, keyword : String, from : Int32 = 0) : Int32?
+          scanner = new
+          i = from
+          while i < expr.size
+            return i if scanner.top_level? && expr[i, keyword.size]? == keyword
+            scanner.advance(expr[i])
+            i += 1
+          end
+          nil
+        end
+
+        # True when *predicate* holds for some char seen at top level.
+        # The predicate runs before advancing, so a bracket char at
+        # depth 0 is tested too (the order has_comparison? used).
+        def self.any_top_level?(expr : String, from : Int32 = 0, &predicate : (Char, Int32) -> Bool) : Bool
+          scanner = new
+          i = from
+          while i < expr.size
+            char = expr[i]
+            return true if scanner.top_level? && predicate.call(char, i)
+            scanner.advance(char)
+            i += 1
+          end
+          false
+        end
+
+        # Splits *expr* on every top-level delimiter the block matches
+        # (see callers), returning {parts, operators} trimmed. The block
+        # returns {operator, width} - width pays for multi-char
+        # delimiters (`//`) - or nil for an ordinary char.
+        # *drop_trailing_empty* drops an empty final part.
+        def self.split(expr : String, drop_trailing_empty : Bool = false, &delim : (Char, Int32, Array(Char)) -> {String, Int32}?)
+          parts = [] of String
+          ops = [] of String
+          current = String::Builder.new
+          scanner = new
+          chars = expr.chars
+          i = 0
+          while i < chars.size
+            char = chars[i]
+            if scanner.top_level? && !scanner.delimiter?(char)
+              if hit = delim.call(char, i, chars)
+                parts << current.to_s.strip
+                current = String::Builder.new
+                ops << hit[0]
+                i += hit[1]
+                next
+              end
+            end
+            scanner.advance(char)
+            current << char
+            i += 1
+          end
+          final = current.to_s.strip
+          parts << final unless drop_trailing_empty && final.empty? && !parts.empty?
+          {parts, ops}
+        end
+      end
+
       # Finds the index of *keyword* at bracket/quote depth 0, starting the
       # scan at *from*.
       private def top_level_keyword_index(expr : String, keyword : String, from : Int32 = 0) : Int32?
-        depth = 0
-        quote = nil.as(Char?)
-        i = from
-        while i < expr.size
-          char = expr[i]
-          if q = quote
-            quote = nil if char == q
-          elsif char == '\'' || char == '"'
-            quote = char
-          elsif depth == 0 && expr[i, keyword.size]? == keyword
-            # Checked BEFORE the generic bracket-depth adjustment below -
-            # a *keyword* that is itself one of "[({"/"])}" (a single
-            # bracket char, not a multi-char operator keyword) would
-            # otherwise always be intercepted by the depth-adjustment
-            # branch first, incrementing depth without ever reporting
-            # "found at top level".
-            return i
-          elsif "[({".includes?(char)
-            depth += 1
-          elsif "])}".includes?(char)
-            depth -= 1
-          end
-          i += 1
-        end
-        nil
+        TopLevelScanner.index_of(expr, keyword, from)
       end
 
       # Whether expr has a `|` outside any bracket/paren/quote nesting -
@@ -1649,25 +1729,7 @@ module Krikri
       # that identical string forever: a stack overflow, not just a wrong
       # answer.
       private def has_comparison?(expr : String) : Bool
-        depth = 0
-        quote = nil.as(Char?)
-        i = 0
-        while i < expr.size
-          char = expr[i]
-          if q = quote
-            quote = nil if char == q
-          elsif char == '\'' || char == '"'
-            quote = char
-          elsif "[({".includes?(char)
-            depth += 1
-          elsif "])}".includes?(char)
-            depth -= 1
-          elsif depth == 0 && top_level_comparison_char?(expr, i, char)
-            return true
-          end
-          i += 1
-        end
-        false
+        TopLevelScanner.any_top_level?(expr) { |char, i| top_level_comparison_char?(expr, i, char) }
       end
 
       private def top_level_comparison_char?(expr : String, i : Int32, char : Char) : Bool
@@ -1679,48 +1741,8 @@ module Krikri
       # returning nil (not a two-part array) when there's no top-level `+`
       # at all so the caller's normal routing is untouched.
       private def split_top_level_plus(expr : String) : Array(String)?
-        state = PlusSplitState.new
-        expr.each_char { |char| split_top_level_plus_step(state, char) }
-        state.parts << state.current.to_s.strip
-        state.found? ? state.parts : nil
-      end
-
-      private class PlusSplitState
-        property parts = [] of String
-        property current = String::Builder.new
-        property depth = 0
-        property quote : Char? = nil
-        property? found = false
-      end
-
-      private def split_top_level_plus_step(state : PlusSplitState, char : Char) : Nil
-        if quote = state.quote
-          state.current << char
-          state.quote = nil if char == quote
-          return
-        end
-
-        return split_top_level_plus_delimiter(state, char) if "'\"[](){}".includes?(char)
-
-        if char == '+' && state.depth == 0
-          state.parts << state.current.to_s.strip
-          state.current = String::Builder.new
-          state.found = true
-        else
-          state.current << char
-        end
-      end
-
-      private def split_top_level_plus_delimiter(state : PlusSplitState, char : Char) : Nil
-        case char
-        when '\'', '"'
-          state.quote = char
-        when '[', '(', '{'
-          state.depth += 1
-        when ']', ')', '}'
-          state.depth -= 1
-        end
-        state.current << char
+        parts, ops = TopLevelScanner.split(expr) { |char, _, _| char == '+' ? {"+", 1} : nil }
+        ops.empty? ? nil : parts
       end
 
       # Splits *expr* on every top-level `*`, `/`, `//` or `%` (outside
@@ -1732,85 +1754,18 @@ module Krikri
       # modulo operator (`10 % 3`) as well as the `str % args` printf
       # form (issue #967: `apt_periodic_update_package_lists % 1 == 0`).
       private def split_top_level_mult_div(expr : String) : {Array(String), Array(String)}?
-        state = MultDivSplitState.new
-        chars = expr.chars
-        i = 0
-        while i < chars.size
-          i = split_top_level_mult_div_step(state, chars, i)
-        end
-        state.parts << state.current.to_s.strip
-
-        state.ops.empty? ? nil : {state.parts, state.ops}
-      end
-
-      private class MultDivSplitState
-        property parts = [] of String
-        property ops = [] of String
-        property current = String::Builder.new
-        property depth = 0
-        property quote : Char? = nil
-      end
-
-      private def split_top_level_mult_div_step(state : MultDivSplitState, chars : Array(Char), i : Int32) : Int32
-        char = chars[i]
-        if q = state.quote
-          state.current << char
-          state.quote = nil if char == q
-          return i + 1
-        end
-
-        case char
-        when '\'', '"', '[', '(', '{', ']', ')', '}'
-          split_mult_div_delimiter(state, char)
-        when '*', '/', '%'
-          # The operator step's own skip-ahead return value (i + 2 for a
-          # `//` pair) must propagate: the old code discarded it and
-          # advanced only one character, so `10 // 0` split as
-          # parts ["10", "", "0"], ops ["//", "/"] - the phantom empty
-          # operand combined to JSON null, which silently papered over
-          # every `//` the engine-first attempt didn't handle (and, after
-          # combine_mult_div went strict, surfaced as a spurious
-          # unsupported-operand error on the empty part).
-          return split_mult_div_operator(state, chars, i, char)
-        else
-          state.current << char
-        end
-        i + 1
-      end
-
-      private def split_mult_div_delimiter(state : MultDivSplitState, char : Char) : Nil
-        case char
-        when '\'', '"'
-          state.quote = char
-        when '[', '(', '{'
-          state.depth += 1
-        when ']', ')', '}'
-          state.depth -= 1
-        end
-        state.current << char
-      end
-
-      private def split_mult_div_operator(state : MultDivSplitState, chars : Array(Char), i : Int32, char : Char) : Int32
-        return split_mult_div_outside(state, chars, i, char) if state.depth == 0
-        state.current << char
-        i + 1
-      end
-
-      private def split_mult_div_outside(state : MultDivSplitState, chars : Array(Char), i : Int32, char : Char) : Int32
-        state.parts << state.current.to_s.strip
-        state.current = String::Builder.new
-        if char == '/'
-          if i + 1 < chars.size && chars[i + 1] == '/'
-            state.ops << "//"
-            return i + 2
+        parts, ops = TopLevelScanner.split(expr) do |char, i, chars|
+          case char
+          when '/'
+            # `//` is one operator spanning two chars: advancing only one
+            # would split `10 // 0` with a phantom empty operand (the
+            # width pays for the second slash).
+            (i + 1 < chars.size && chars[i + 1] == '/') ? {"//", 2} : {"/", 1}
+          when '*', '%'
+            {char.to_s, 1}
           end
-          state.ops << "/"
-        elsif char == '%'
-          state.ops << "%"
-        else
-          state.ops << "*"
         end
-        i + 1
+        ops.empty? ? nil : {parts, ops}
       end
 
       # Resolves each operand (the same resolver `+`/`-` operands use -
@@ -2088,9 +2043,8 @@ module Krikri
       end
 
       private def top_level_comma?(expr : String) : Bool
-        state = PlusSplitState.new
-        expr.each_char { |char| split_top_level_commas_step(state, char) }
-        !state.parts.empty?
+        _, ops = TopLevelScanner.split(expr) { |char, _, _| char == ',' ? {",", 1} : nil }
+        !ops.empty?
       end
 
       # Jinja/Python evaluates `+`/`-` operands left to right, but a
@@ -2500,44 +2454,8 @@ module Krikri
       # `~` needs none of #split_top_level_plus's `+`-vs-`-`-adjacent
       # bookkeeping.
       private def split_top_level_tilde(expr : String) : Array(String)?
-        parts = [] of String
-        current = String::Builder.new
-        depth = 0
-        quote = nil.as(Char?)
-        found = false
-
-        expr.each_char do |char|
-          if q = quote
-            current << char
-            quote = nil if char == q
-            next
-          end
-
-          case char
-          when '\'', '"'
-            quote = char
-            current << char
-          when '[', '(', '{'
-            depth += 1
-            current << char
-          when ']', ')', '}'
-            depth -= 1
-            current << char
-          when '~'
-            if depth == 0
-              parts << current.to_s.strip
-              current = String::Builder.new
-              found = true
-            else
-              current << char
-            end
-          else
-            current << char
-          end
-        end
-
-        parts << current.to_s.strip
-        found ? parts : nil
+        parts, ops = TopLevelScanner.split(expr) { |char, _, _| char == '~' ? {"~", 1} : nil }
+        ops.empty? ? nil : parts
       end
 
       # `~` always stringifies both operands (unlike `+`, which errors on
@@ -2844,33 +2762,13 @@ module Krikri
       end
 
       private def split_top_level_commas(expr : String) : Array(String)
-        state = PlusSplitState.new
-        expr.each_char { |char| split_top_level_commas_step(state, char) }
-        final = state.current.to_s.strip
         # A trailing comma is legal Python/Jinja syntax for list/dict
-        # literals (and call argument lists), yielding no extra element - the
-        # final buffered part is empty exactly then, and keeping it made each
-        # element parser see a bogus empty operand (`['a', 'b', ]` evaluated
-        # a variable named '';, cans.package-install).
-        state.parts << final unless final.empty? && !state.parts.empty?
-        state.parts
-      end
-
-      private def split_top_level_commas_step(state : PlusSplitState, char : Char) : Nil
-        if quote = state.quote
-          state.current << char
-          state.quote = nil if char == quote
-          return
-        end
-
-        return split_top_level_plus_delimiter(state, char) if "'\"[](){}".includes?(char)
-
-        if char == ',' && state.depth == 0
-          state.parts << state.current.to_s.strip
-          state.current = String::Builder.new
-        else
-          state.current << char
-        end
+        # literals (and call argument lists), yielding no extra element -
+        # keeping the empty final part made each element parser see a
+        # bogus empty operand (`['a', 'b', ]` evaluated a variable named
+        # ''; round 5250000, cans.package-install).
+        parts, _ = TopLevelScanner.split(expr, drop_trailing_empty: true) { |char, _, _| char == ',' ? {",", 1} : nil }
+        parts
       end
 
       # Ansible's Python type name for a +/- operand value, for the
@@ -2967,37 +2865,12 @@ module Krikri
       # splits *expr* around it - left-associative, so `a - b - c` splits
       # as `(a - b) - c` (matching Jinja2/Python), never `a - (b - c)`.
       # nil if there's no such split point at all (not a subtraction).
-      private class QuoteDepthTracker
-        property depth = 0
-        property quote : Char? = nil
-
-        def advance(char : Char) : Nil
-          if q = quote
-            self.quote = nil if char == q
-            return
-          end
-          advance_unquoted(char)
-        end
-
-        private def advance_unquoted(char : Char) : Nil
-          case char
-          when '\'', '"'     then self.quote = char
-          when '(', '[', '{' then self.depth += 1
-          when ')', ']', '}' then self.depth -= 1
-          end
-        end
-
-        def top_level? : Bool
-          quote.nil? && depth == 0
-        end
-      end
-
       private def split_top_level_minus(expr : String) : {String, String}?
-        tracker = QuoteDepthTracker.new
+        scanner = TopLevelScanner.new
         split_at = nil.as(Int32?)
         expr.each_char.with_index do |char, i|
-          tracker.advance(char)
-          split_at = i if tracker.top_level? && binary_minus_at?(expr, i)
+          scanner.advance(char)
+          split_at = i if scanner.top_level? && binary_minus_at?(expr, i)
         end
         return nil unless i = split_at
         {expr[0...i].strip, expr[(i + 1)..].strip}
@@ -3173,10 +3046,10 @@ module Krikri
       # walk-able prefix and the filter-chain remainder are handled
       # separately.
       private def split_suffix_walk_and_filters(suffix : String) : {String, String}
-        tracker = QuoteDepthTracker.new
+        scanner = TopLevelScanner.new
         suffix.each_char.with_index do |char, i|
-          tracker.advance(char)
-          return {suffix[0...i], suffix[(i + 1)..]} if char == '|' && tracker.top_level?
+          scanner.advance(char)
+          return {suffix[0...i], suffix[(i + 1)..]} if char == '|' && scanner.top_level?
         end
         {suffix, ""}
       end

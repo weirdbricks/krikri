@@ -3285,4 +3285,74 @@ describe Krikri::VariableSubstitutor::ExpressionEvaluator do
       end
     end
   end
+
+  # Characterization corpus for the unified top-level depth/quote scanner
+  # (#3461): every former scanner copy pins its observable rules through
+  # the public evaluate surface before the dedup, so semantic drift in
+  # the unification shows up here.
+  describe "top-level scanner characterization (issue #3461)" do
+    it "scanner: nested quotes neither split nor close early for +" do
+      v = Hash(String, JSON::Any).new
+      v["b"] = JSON::Any.new("B")
+      evaluator = Krikri::VariableSubstitutor::ExpressionEvaluator.new(v)
+      evaluator.evaluate(%("x'y" + b)).must_equal("x'yB")
+    end
+
+    it "scanner: brackets nest depth for * splitting" do
+      evaluator = Krikri::VariableSubstitutor::ExpressionEvaluator.new(Hash(String, JSON::Any).new)
+      evaluator.evaluate("[1 * 2] | length").must_equal("1")
+    end
+
+    it "scanner: bracket keywords report at depth 0 for indexed access" do
+      v = Hash(String, JSON::Any).new
+      v["items"] = JSON.parse(%(["a", "b"]))
+      evaluator = Krikri::VariableSubstitutor::ExpressionEvaluator.new(v)
+      evaluator.evaluate("items[1]").must_equal("b")
+      evaluator.evaluate("(items)[0]").must_equal("a")
+    end
+
+    it "scanner: comparison detection ignores operators in quotes and parens" do
+      v = Hash(String, JSON::Any).new
+      v["a"] = JSON::Any.new(1_i64)
+      v["b"] = JSON::Any.new(2_i64)
+      evaluator = Krikri::VariableSubstitutor::ExpressionEvaluator.new(v)
+      evaluator.evaluate("a + (b if (b > 0) else 0)").must_equal("3")
+      evaluator.evaluate("'x > y'").must_equal("x > y")
+    end
+
+    it "scanner: trailing comma is dropped in list and dict literals" do
+      evaluator = Krikri::VariableSubstitutor::ExpressionEvaluator.new(Hash(String, JSON::Any).new)
+      evaluator.evaluate("[1, 2, ] | length").must_equal("2")
+      evaluator.evaluate("{'a': 1, }['a']").must_equal("1")
+    end
+
+    it "scanner: minus splits at the last top-level dash, float exponent excluded" do
+      v = Hash(String, JSON::Any).new
+      v["a"] = JSON::Any.new(10_i64)
+      v["b"] = JSON::Any.new(3_i64)
+      v["c"] = JSON::Any.new(2_i64)
+      evaluator = Krikri::VariableSubstitutor::ExpressionEvaluator.new(v)
+      evaluator.evaluate("a - b - c").must_equal("5")
+      evaluator.evaluate("a - 1e-5").must_equal("9.99999")
+    end
+
+    it "scanner: tilde splits only at top level" do
+      v = Hash(String, JSON::Any).new
+      v["a"] = JSON::Any.new("A")
+      v["b"] = JSON::Any.new("B")
+      evaluator = Krikri::VariableSubstitutor::ExpressionEvaluator.new(v)
+      evaluator.evaluate("'x~y' ~ a ~ ('~' ~ b)").must_equal("x~yA~B")
+    end
+
+    it "scanner: double slash lexes as one operator" do
+      evaluator = Krikri::VariableSubstitutor::ExpressionEvaluator.new(Hash(String, JSON::Any).new)
+      evaluator.evaluate("10 // 3").must_equal("3")
+      evaluator.evaluate("10 % 3").must_equal("1")
+    end
+
+    it "scanner: pipe inside quotes is not a filter split" do
+      evaluator = Krikri::VariableSubstitutor::ExpressionEvaluator.new(Hash(String, JSON::Any).new)
+      evaluator.evaluate("'a|b' | upper").must_equal("A|B")
+    end
+  end
 end
