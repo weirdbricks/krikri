@@ -402,7 +402,7 @@ module Krikri
     # refuses it, {nil, nil} when unset/unrenderable. A templated value
     # renders against the gather's pre-first-task vars like its connection
     # variables do.
-    private def gather_play_port_resolution(vars_context : Hash(String, JSON::Any)) : {Int32?, String?}
+    private def gather_play_port_resolution(host : Host, vars_context : Hash(String, JSON::Any)) : {Int32?, String?}
       if invalid = @play_port_invalid
         return {nil, invalid}
       end
@@ -410,11 +410,17 @@ module Krikri
         return {number, nil}
       end
       return {nil, nil} unless expr = @play_port_expr
-      begin
-        PortKeyword.from_json(render_keyword_port_expr(expr, vars_context))
-      rescue
-        {nil, nil}
-      end
+      # The implicit Gathering Facts task is a synthetic Task (see
+      # gather_no_log_task); the play-level port: memoizes on it like
+      # any task keyword (issue #3296 leftover). Reuse the one memoized
+      # instance so repeated gathers against the same vars context
+      # share the entry instead of allocating a fresh key each time.
+      gather_task = @gather_port_task
+      gather_task = Task.new("Gathering Facts", "gather_facts") unless gather_task
+      @gather_port_task = gather_task
+      outcome = render_keyword_port_expr(gather_task, host, expr, vars_context)
+      return {nil, nil} if outcome.error
+      PortKeyword.from_json(outcome.typed)
     end
 
     # The implicit Gathering Facts task as far as no_log: is concerned: it
@@ -674,7 +680,7 @@ module Krikri
       # inherited Base field attribute: an unconvertible value fails the
       # gather here (Task.post_validate runs after PlayContext's connection
       # keywords), and a convertible one is the port the gather dials.
-      keyword_port, keyword_port_invalid = gather_play_port_resolution(vars_context)
+      keyword_port, keyword_port_invalid = gather_play_port_resolution(host, vars_context)
       if keyword_port_invalid
         @facts_port_failures[host.name] = keyword_port_invalid
         return {false, TaskKeywordError.message_for("port", "The value #{keyword_port_invalid} could not be converted to 'int'."), false}

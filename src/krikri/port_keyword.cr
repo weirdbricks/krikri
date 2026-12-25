@@ -54,7 +54,7 @@ module Krikri
       return Value.unset if yaml.nil?
       return Value.unset if yaml.raw.nil?
       if raw = yaml.raw.as?(String)
-        if raw.includes?("{{") || raw.includes?("{%")
+        if raw.includes?("{{") || raw.includes?("{%") || raw.includes?("{#")
           return Value.new(nil, raw, nil, true)
         end
       end
