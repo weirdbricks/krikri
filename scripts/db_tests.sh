@@ -45,7 +45,7 @@ MY_PORT=33306
 MDB_PORT=33307
 NP_PORT=33308
 # The image's major is not free: the CLI PostgreSQL smoke test
-# (test/integration/cli_test.cr) dumps and restores through the host's own
+# (test/integration/cli_live_daemon_test.cr) dumps and restores through the host's own
 # psql/pg_dump/pg_restore, and pg_dump aborts on a server newer than its
 # own major version ("aborting because of server version mismatch" - real
 # ansible-playbook fails identically, it is the client's limit). Default to
@@ -129,7 +129,7 @@ scripts/minitest.sh test/integration/postgresql_privs_live_test.cr
 # The only suite that drives the host's psql/pg_dump/pg_restore against the
 # server (and so the only one that notices a client/server major mismatch).
 echo "running PostgreSQL dump/restore CLI smoke test"
-scripts/minitest.sh test/integration/cli_test.cr -- -n /manages_a_PostgreSQL_database_and_role/
+scripts/minitest.sh test/integration/cli_live_daemon_test.cr -- -n /manages_a_PostgreSQL_database_and_role/
 
 echo "running MySQL auth-cache suite"
 scripts/minitest.sh test/integration/mysql_auth_test.cr

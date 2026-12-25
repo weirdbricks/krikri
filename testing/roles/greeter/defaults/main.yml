@@ -1,1 +1,3 @@
 greeting_target: world
+# Destination for the role copy demo; specs override with a per-test tmp path.
+greeter_dest: /tmp/krikri-playbook-role-greeting.txt

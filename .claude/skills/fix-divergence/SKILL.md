@@ -140,7 +140,7 @@ skip the check.
    truly inexpressible in the corpus, a plain regression test) exists and the
    replay test passes.
 5. `scripts/minitest.sh` (full suite, not just the new test file) — the
-   only conditional ones are `test/integration/cli_test.cr`'s docker
+   only conditional ones are `test/integration/cli_live_daemon_test.cr`'s docker
    tests (skip themselves when no Docker/Podman daemon). Anything else
    failing is real; don't land it.
 6. `ameba` on the changed files — copy the binary in if the worktree doesn't

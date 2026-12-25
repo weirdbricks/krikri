@@ -25,7 +25,7 @@ deleted from here.
   use it) on 127.0.0.1:15432 and mysql:8.4 on 127.0.0.1:33306, runs the live
   suites and tears them down (they skip silently without a server, so use the script
   rather than a bare `scripts/minitest.sh` when touching the DB drivers).
-- The PostgreSQL CLI smoke test (`test/integration/cli_test.cr`, the `test-postgresql-quick.yml`
+- The PostgreSQL CLI smoke test (`test/integration/cli_live_daemon_test.cr`, the `test-postgresql-quick.yml`
   fixture) dumps and restores through the host's `psql`/`pg_dump`/`pg_restore`, so it needs a
   server **no newer than the host's pg_dump major** (`pg_dump` aborts on a newer server - real
   `ansible-playbook` fails that task identically, #2659) and pends otherwise. An ad-hoc server
