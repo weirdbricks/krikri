@@ -1172,23 +1172,27 @@ module Krikri
         VarSubstitutor.enter_expression_eval
         VarSubstitutor.push_expression_op_scope if scoped
         begin
-          # Same deferred filter_plugins trigger as #render! (a structured
-          # expression's own AST decides, so `{{ 1 + 1 }}` stays silent
-          # where `{{ x | first }}` triggers, exactly like real ansible);
-          # every structured-eval path (whole-span native typing, msg
-          # leaves, conditional structured probes) funnels through here.
-          # Real compiles the expression before its frame opens, so a
-          # filter_plugins import's deprecation prints ahead of the fact
-          # reads the expression then makes (issue #2262).
-          Krikri::PythonFilterRunner.scan_for_filter_use(node, @vars["playbook_dir"]?.try(&.as_s?))
-          JinjaRenderer.force_whole_structure_leaves!(expr, @vars)
-          # jinja2 reads every name the expression loads as the frame opens,
-          # before this engine's lazy resolution would - see
-          # VarSubstitutor.emit_expression_fact_deprecations.
-          VarSubstitutor.emit_expression_fact_deprecations(node, @vars, jinja_resolver)
+          # The operation's value provenance, for a filter that deprecates
+          # its INPUT (see VarSubstitutor#opaque_value_origin), must cover
+          # the frame-open reads below too: emit_expression_fact_deprecations
+          # resolves string-named variables to trigger their deprecations,
+          # and a resolver cache hit inside the engine would otherwise skip
+          # the note that records this operation's Origin.
           value = VarSubstitutor.with_prepared_value_scope do
-            # The operation's value provenance, for a filter that deprecates
-            # its INPUT (see VarSubstitutor#opaque_value_origin).
+            # Same deferred filter_plugins trigger as #render! (a structured
+            # expression's own AST decides, so `{{ 1 + 1 }}` stays silent
+            # where `{{ x | first }}` triggers, exactly like real ansible);
+            # every structured-eval path (whole-span native typing, msg
+            # leaves, conditional structured probes) funnels through here.
+            # Real compiles the expression before its frame opens, so a
+            # filter_plugins import's deprecation prints ahead of the fact
+            # reads the expression then makes (issue #2262).
+            Krikri::PythonFilterRunner.scan_for_filter_use(node, @vars["playbook_dir"]?.try(&.as_s?))
+            JinjaRenderer.force_whole_structure_leaves!(expr, @vars)
+            # jinja2 reads every name the expression loads as the frame opens,
+            # before this engine's lazy resolution would - see
+            # VarSubstitutor.emit_expression_fact_deprecations.
+            VarSubstitutor.emit_expression_fact_deprecations(node, @vars, jinja_resolver)
             KrikriJinja.default_engine.evaluate_parsed(
               node, resolver: jinja_resolver,
               undefined: KrikriJinja::Undefined.new(nil, chainable: true), host_context: jinja_host_context
@@ -1556,29 +1560,33 @@ module Krikri
       # rendering it first (linux-system-roles.postgresql, round
       # 981063). Returns nil for an undefined result.
       def self.evaluate_structured(source : String, vars : Hash(String, JSON::Any), strict : Bool = false) : JSON::Any?
-        force_whole_structure_leaves!(source, vars)
-        node = KrikriJinja.parse_expression(TuplePlusRewrite.rewrite(source))
-        resolver = JinjaVarResolver.new(vars, VarSubstitutor.new(vars: vars), strict)
-        # See VarSubstitutor.emit_expression_fact_deprecations: the reads
-        # jinja2's frame-open name resolution makes happen before the
-        # evaluation, whichever arm this engine's lazy resolution reaches.
-        VarSubstitutor.emit_expression_fact_deprecations(node, vars, resolver)
-        # Same deferred filter_plugins trigger as #render!/#evaluate_value!
-        # (see PythonFilterRunner#scan_for_filter_use): callers of this
-        # class-level entry (conditional probes, handler/loop structured
-        # sources) never touch the instance methods.
-        PythonFilterRunner.scan_for_filter_use(node, vars["playbook_dir"]?.try(&.as_s?))
-        value = KrikriJinja.default_engine.evaluate_parsed(
-          node,
-          resolver: resolver,
-          # ansible_strict_undefined (CHAINABLE, like ansible-core's own
-          # StrictUndefined): a missing attribute on an undefined value
-          # stays undefined until CONSUMED - `nope.x is defined` answers
-          # False (live-verified vs 2.19.11) instead of raising at the
-          # access.
-          undefined: strict ? KrikriJinja.ansible_strict_undefined : KrikriJinja::Undefined.new(nil, chainable: true),
-          host_context: JinjaHostContext.new(vars)
-        )
+        value = VarSubstitutor.with_prepared_value_scope do
+          force_whole_structure_leaves!(source, vars)
+          node = KrikriJinja.parse_expression(TuplePlusRewrite.rewrite(source))
+          resolver = JinjaVarResolver.new(vars, VarSubstitutor.new(vars: vars), strict)
+          # See VarSubstitutor.emit_expression_fact_deprecations: the reads
+          # jinja2's frame-open name resolution makes happen before the
+          # evaluation, whichever arm this engine's lazy resolution reaches.
+          # The prepared-value scope wraps them so a filter deprecating that
+          # value still finds its Origin (see opaque_value_origin).
+          VarSubstitutor.emit_expression_fact_deprecations(node, vars, resolver)
+          # Same deferred filter_plugins trigger as #render!/#evaluate_value!
+          # (see PythonFilterRunner#scan_for_filter_use): callers of this
+          # class-level entry (conditional probes, handler/loop structured
+          # sources) never touch the instance methods.
+          PythonFilterRunner.scan_for_filter_use(node, vars["playbook_dir"]?.try(&.as_s?))
+          KrikriJinja.default_engine.evaluate_parsed(
+            node,
+            resolver: resolver,
+            # ansible_strict_undefined (CHAINABLE, like ansible-core's own
+            # StrictUndefined): a missing attribute on an undefined value
+            # stays undefined until CONSUMED - `nope.x is defined` answers
+            # False (live-verified vs 2.19.11) instead of raising at the
+            # access.
+            undefined: strict ? KrikriJinja.ansible_strict_undefined : KrikriJinja::Undefined.new(nil, chainable: true),
+            host_context: JinjaHostContext.new(vars)
+          )
+        end
         return nil if value.raw.is_a?(KrikriJinja::Undefined)
         result = KrikriJinja.to_json_any(restore_deferred_members(value))
         VarSubstitutor.taint_result(vars, source, result)
@@ -1846,6 +1854,10 @@ module Krikri
       # exact shape, so the caller falls through to the general
       # string-rendering path.
       private def self.update_then_reread_merge(raw : String, substitutor : VarSubstitutor) : JSON::Any?
+        # Binary/non-UTF-8 strings reach here during scope preparation too;
+        # PCRE2 raises on an invalid UTF-8 subject, and this ASCII template
+        # idiom can never match one anyway. Leave it for the consumer.
+        return nil unless raw.valid_encoding?
         m = UPDATE_THEN_REREAD_RE.match(raw.strip) || return nil
         target_name, arg_name = m[1], m[2]
         target = substitutor.vars[target_name]?

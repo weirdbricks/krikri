@@ -2573,9 +2573,11 @@ module Krikri
       KrikriJinjaFilters.register_json_filter("from_yaml_all") do |value, _args, _kwargs|
         # An already-structured value passes through unchanged (real
         # returns `data` itself) and deprecates the input, exactly like
-        # from_yaml; a None input is an empty document list instead.
-        if text = value.as_s?
-          VariableSubstitutor::FilterCore.from_yaml_all(text)
+        # from_yaml; a None input is an empty document list instead. A
+        # marked bigint is an int in string-carried form, so it takes
+        # this branch too rather than parsing as a one-document stream.
+        if (text = value.as_s?) && !Krikri.bigint_digits(text)
+          VariableSubstitutor::FilterCore.from_yaml_all(value)
         elsif value.raw.nil?
           JSON::Any.new([] of JSON::Any)
         else
@@ -2945,7 +2947,24 @@ module Krikri
       end
 
       KrikriJinjaFilters.register_json_filter("from_json") do |value, _args, _kwargs|
-        text = value.to_s
+        # json.loads raises TypeError on a non-string (live-verified vs
+        # 2.21.6 for int/bool/None/list/dict/float AND the tagged
+        # YAML-loaded int/float), which ansible wraps as this filter's
+        # failure. A marked bigint can only have come from a YAML-sourced
+        # wide int, so it reports the tagged class; other non-strings use
+        # the shared operand type-name helper.
+        if raw = value.raw.as?(String)
+          if Krikri.bigint_digits(raw)
+            raise KrikriJinja::TemplateError.new(
+              PluginFailure.message("filter", "ansible.builtin.from_json",
+                "the JSON object must be str, bytes or bytearray, not _AnsibleTaggedInt"), 0)
+          end
+        else
+          raise KrikriJinja::TemplateError.new(
+            PluginFailure.message("filter", "ansible.builtin.from_json",
+              "the JSON object must be str, bytes or bytearray, not #{split_operand_type(value)}"), 0)
+        end
+        text = value.as_s
         begin
           # BigJson, not plain JSON.parse: Python's json.loads accepts bare
           # `NaN`/`Infinity`/`-Infinity` and ints wider than Int64 (issue
@@ -2963,7 +2982,9 @@ module Krikri
         # ansible-core 2.21 deprecates being handed one at all (see
         # VarSubstitutor#emit_non_string_filter_deprecation). A None input
         # returns before the warning in real.
-        unless text = value.as_s?
+        # A marked bigint is a Python int parked in a string, so it
+        # deprecates and passes through like any other non-string.
+        unless (text = value.as_s?) && !Krikri.bigint_digits(text)
           VarSubstitutor.emit_non_string_filter_deprecation("from_yaml", value) unless value.raw.nil?
           next value
         end

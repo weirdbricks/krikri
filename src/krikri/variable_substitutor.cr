@@ -4240,12 +4240,21 @@ module Krikri
       end
     end
 
+    # A value a filter can deprecate: everything except plain string input
+    # (a marked bigint is an int carried in string form, so it deprecates).
+    private def self.deprecatable_prepared_value?(value : JSON::Any) : Bool
+      raw = value.raw
+      !raw.is_a?(String) || !Krikri.bigint_digits(raw.as(String)).nil?
+    end
+
     # Records one resolved variable value for the operation in progress.
     # Only values a filter can deprecate are kept: a string input is parsed
     # by from_yaml/from_yaml_all and never warns, so keeping strings would
-    # make every template scope walk thousands of irrelevant entries.
+    # make every template scope walk thousands of irrelevant entries. A
+    # marked bigint keeps its provenance too - it IS an int, so
+    # from_yaml/from_yaml_all deprecate it with its YAML node's Origin.
     def self.note_prepared_value(host_name : String?, name : String, raw : JSON::Any, value : JSON::Any) : Nil
-      return if value.raw.is_a?(String)
+      return unless deprecatable_prepared_value?(value)
       @@prepared_values[Fiber.current]?.try(&.<<(PreparedValue.new(host_name, name, raw, value)))
     end
 
@@ -4274,7 +4283,7 @@ module Krikri
       # expensive one, so it never runs once a direct hit is found.
       direct : String? = nil
       entries.reverse_each do |entry|
-        next unless entry.value == value && !entry.raw.raw.is_a?(String)
+        next unless entry.value == value && deprecatable_prepared_value?(entry.raw)
         candidate = published_var_origin(entry.host_name, entry.name) || next
         return nil if direct && direct != candidate
         direct = candidate

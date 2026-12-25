@@ -314,6 +314,15 @@ describe Krikri::VariableSubstitutor::FilterCore do
       assert_raises_message(Exception, "while scanning a directive") { core.from_yaml(JSON.parse("\"%nope: [\"")) }
     end
 
+    it "from_yaml/from_yaml_all return a marked bigint untouched" do
+      bigint = JSON::Any.new(Krikri.bigint_sentinel("999999999999999999999999"))
+      core.from_yaml(bigint).must_equal(bigint)
+      core.from_yaml_all(bigint).must_equal(bigint)
+      # A plain string is still parsed as a document stream.
+      result = core.from_yaml_all(JSON::Any.new("a: 1\n---\nb: 2\n"))
+      result.as_a.size.must_equal(2)
+    end
+
     it "to_json uses Python json.dumps separators" do
       value = JSON.parse(%({"a": 1, "b": [1, 2]}))
       core.to_json(value).must_equal(%({"a": 1, "b": [1, 2]}))

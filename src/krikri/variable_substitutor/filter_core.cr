@@ -810,7 +810,10 @@ module Krikri
       # the stringify-then-parse shape used to fail whole templates on
       # already-structured input).
       def self.from_yaml(value : JSON::Any) : JSON::Any
-        return value unless text = value.raw.as?(String)
+        text = value.raw.as?(String)
+        # A marked bigint is a YAML int in krikri's string-carried form, not
+        # YAML text, so it returns untouched like any other non-string.
+        return value if text.nil? || Krikri.bigint_digits(text)
         Krikri::BigJson.parse(single_yaml_document(text).to_json)
       end
 
@@ -1611,8 +1614,12 @@ module Krikri
       # `from_yaml_all`: every document of a multi-document YAML string.
       # yaml.safe_load_all is a real stream parse, so an explicit empty
       # document (`---`) is a None entry and `...` document ends do not
-      # strand their marker; splitting on `---` lost both.
-      def self.from_yaml_all(text : String) : JSON::Any
+      # strand their marker; splitting on `---` lost both. A
+      # BIGINT_SENTINEL_PREFIX-marked bigint is an int, not YAML text:
+      # ansible returns it untouched (see the krikri-jinja registration).
+      def self.from_yaml_all(value : JSON::Any) : JSON::Any
+        text = value.raw.as?(String)
+        return value if text.nil? || Krikri.bigint_digits(text)
         documents = begin
           YAML.parse_all(text)
         rescue ex : YAML::Error

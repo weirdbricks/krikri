@@ -1,0 +1,43 @@
+# Issue #3528: a wide YAML int is carried by krikri as a
+# BIGINT_SENTINEL_PREFIX-marked string, but to real ansible it is a Python
+# int (_AnsibleTaggedInt). from_yaml/from_yaml_all must treat it as a
+# non-string (deprecate at its YAML node and return the scalar unchanged) and
+# from_json must reject it with json.loads' TypeError wording, on both the
+# hand-rolled task-argument path and the krikri-jinja .j2 template path.
+# `big` is the inline task-argument variable; `big_template` is a second
+# declaration so real's once-per-Origin deprecation dedup cannot hide the
+# template path's own warning block.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    big: 999999999999999999999999
+    big_template: 999999999999999999999999
+  tasks:
+    - name: from_yaml inline task arg
+      ansible.builtin.debug:
+        msg: "{{ big | from_yaml }}"
+
+    - name: from_yaml_all inline task arg
+      ansible.builtin.debug:
+        msg: "{{ big | from_yaml_all }}"
+
+    - name: from_json inline task arg
+      ansible.builtin.debug:
+        msg: "{{ big | from_json }}"
+      ignore_errors: true
+
+    - name: from_yaml and from_yaml_all in a .j2 template
+      ansible.builtin.template:
+        src: bigint.j2
+        dest: "{{ playbook_dir }}/bigint.txt"
+
+    - name: show the .j2 rendered from_yaml/from_yaml_all output
+      ansible.builtin.debug:
+        msg: "{{ lookup('file', playbook_dir ~ '/bigint.txt') }}"
+
+    - name: from_json in a .j2 template
+      ansible.builtin.template:
+        src: bigint_json.j2
+        dest: "{{ playbook_dir }}/bigint_json.txt"
+      ignore_errors: true
