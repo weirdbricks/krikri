@@ -343,7 +343,7 @@ module Krikri
             # lookup uses - but never for a value whose own template calls
             # a lookup, which must not run twice.
             if resolved && (rv = resolved.raw).is_a?(String) && !side_effecting_call?(rv)
-              @lookup.rerender_var_value(resolved)
+              @lookup.rerender_var_value(resolved, expr)
             else
               # A stored CONTAINER is resolved here raw - but its
               # elements can still carry their own unrendered `{{ }}`

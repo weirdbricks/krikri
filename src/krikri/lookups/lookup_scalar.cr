@@ -254,7 +254,7 @@ module Krikri
             # only the by-name fetch skipped it (round 5250000,
             # sscheib.openwrt_extroot's assert loop validating
             # `lookup('ansible.builtin.vars', '_ext_quiet_assert')`).
-            values << @lookup.rerender_var_value(resolved)
+            values << @lookup.rerender_var_value(resolved, var_name)
           elsif default_kwarg
             # `lookup('vars', key, default=...)` - the real plugin's own
             # escape hatch for a missing key: an explicit default is

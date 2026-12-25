@@ -99,7 +99,10 @@ module Krikri
       # reference: Ansible's vars lookup runs the found value through the
       # templar, so a lazily-templated role var renders at the lookup
       # instead of surfacing as raw `{{ }}` text (round 5250000).
-      def rerender_var_value(value : JSON::Any) : JSON::Any
+      def rerender_var_value(value : JSON::Any, source_expr : String? = nil) : JSON::Any
+        return value if source_expr && unsafe_root?(source_expr)
+        return value if source_expr && HostvarsContext.origin_unsafe?(@vars, source_expr)
+        return value if source_expr && (raw = value.raw).is_a?(String) && VarSubstitutor.verbatim_value?(@vars, source_expr, raw)
         rerender_if_templated(value)
       end
 
