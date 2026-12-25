@@ -9762,7 +9762,7 @@ module Krikri
       path = task.source_file
       return nil unless path && File.file?(path) && task.source_line > 0
 
-      lines = File.read_lines(path)
+      lines = cached_file_lines(path)
       origin_line = task_origin_line(lines, task)
       return nil unless origin_line
       name_idx = origin_line[0]
@@ -9779,7 +9779,7 @@ module Krikri
       path = task.source_file || @playbook_file
       return "" unless path && File.file?(path)
 
-      lines = File.read_lines(path)
+      lines = cached_file_lines(path)
       origin_line = task_origin_line(lines, task)
       return "" unless origin_line
       name_idx = origin_line[0]
@@ -10844,7 +10844,7 @@ module Krikri
       end
       path = task.source_file || @playbook_file
       return nil unless path && File.file?(path)
-      lines = File.read_lines(path)
+      lines = cached_file_lines(path)
       origin_line = task_origin_line(lines, task)
       return nil unless origin_line
       name_idx = origin_line[0]
@@ -10909,7 +10909,7 @@ module Krikri
       end
       path = task.source_file || @playbook_file
       return nil unless path && File.file?(path)
-      lines = File.read_lines(path)
+      lines = cached_file_lines(path)
       origin_line = task_origin_line(lines, task)
       return nil unless origin_line
       name_idx = origin_line[0]
@@ -11101,7 +11101,7 @@ module Krikri
       path = task.source_file || @playbook_file
       return nil unless path && File.file?(path)
 
-      lines = File.read_lines(path)
+      lines = cached_file_lines(path)
       origin_line = task_origin_line(lines, task)
       return nil unless origin_line
       {path: path, lines: lines, idx: origin_line[0], col: origin_line[1]}
@@ -11196,16 +11196,26 @@ module Krikri
     # keeps no origin.
     private def unsafe_declaration(path : String?, clause : String) : Tuple(String, Array(String), Int32, Int32)?
       return unless path && File.file?(path)
-      lines = File.read_lines(path)
+      lines = cached_file_lines(path)
+      declarations = {} of String => {Int32, Int32, String}
+      declaration_pattern = /\A(\s*([A-Za-z_]\w*):\s*)(\S.*?)\s*\z/
+      lines.each_with_index do |line, idx|
+        next unless match = line.match(declaration_pattern)
+        name = match[2]
+        next if declarations.has_key?(name)
+        declarations[name] = {idx, match[1].size + 1, match[3]}
+      end
       text = clause.strip
+      clause_pattern = /\A\{\{\s*([A-Za-z_]\w*)\s*(?:(?:\||if\s)[^+~]*)?\}\}\z/
       5.times do
-        name = text.match(/\A\{\{\s*([A-Za-z_]\w*)\s*(?:(?:\||if\s)[^+~]*)?\}\}\z/).try(&.[1])
-        return unless name
-        declaration = /\A(\s*#{name}:\s*)(\S.*?)\s*\z/
-        index = lines.index(&.matches?(declaration))
-        return unless index && (match = lines[index].match(declaration))
-        return {path, lines, index, match[1].size + 1} if match[2].starts_with?("!unsafe")
-        text = match[2].strip('"').strip('\'')
+        match = text.match(clause_pattern)
+        return unless match
+        name = match[1]
+        declaration = declarations[name]?
+        return unless declaration
+        index, column, value = declaration
+        return {path, lines, index, column} if value.starts_with?("!unsafe")
+        text = value.strip('"').strip('\'')
       end
     end
 
@@ -11475,7 +11485,7 @@ module Krikri
       path = task.source_file || @playbook_file
       return unless path && File.file?(path)
 
-      lines = File.read_lines(path)
+      lines = cached_file_lines(path)
       origin_line = task_origin_line(lines, task)
       return unless origin_line
       name_idx, name_col = origin_line[0], origin_line[1]
