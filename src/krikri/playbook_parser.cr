@@ -3172,7 +3172,6 @@ module Krikri
       end
     end
 
-    # Parse playbook from string
     def self.parse_string(content : String, path : String = "playbook.yml", default_become : Bool = false, default_become_user : String? = nil,
                           import_chain : Array(String) = [] of String,
                           default_collection : CollectionDefaultScope? = nil) : Playbook
@@ -3808,7 +3807,6 @@ module Krikri
       # Real (2.19.11) accepts a null name and displays the action.
       explicit_name = yaml["name"]?.try(&.as_s?)
 
-      # Get hosts (required)
       hosts_yaml = yaml["hosts"]?
       unless hosts_yaml
         # Ansible's required-field refusal, not a per-play parse warning:
@@ -3840,7 +3838,6 @@ module Krikri
         play.source_col = pos[1]
       end
 
-      # Parse play-level settings
       # -b/--become and --become-user are Ansible's base defaults for the
       # become-family keywords (base.py: FieldAttribute(default=
       # cliargs_deferred_get('become'))), so a play, block or task that
@@ -4057,7 +4054,6 @@ module Krikri
         play.serial = play.serial.map(&.strip).reject(&.empty?)
       end
 
-      # Parse play-level vars
       # A non-mapping play `vars:` is ansible-core's own playbook-load
       # refusal - Base._load_vars with the Play class name, rc=4, before
       # any play banner (issue #815).
@@ -4175,7 +4171,6 @@ module Krikri
         end
       end
 
-      # Parse handlers
       own_handlers = [] of Task
       if handlers_yaml = yaml["handlers"]?.try(&.as_a?)
         own_handlers = parse_tasks(handlers_yaml, play, "handler", file_dir: playbook_dir, known_vars: parse_time_vars(play, playbook_dir), playbook_dir: playbook_dir, source_file: source_file, source_map: source_map, source_prefix: "#{index}/handlers", handler: true)
@@ -5433,7 +5428,6 @@ module Krikri
       end
     end
 
-    # Parse a single task
     private def self.parse_task(yaml : YAML::Any, index : Int32, play : Play, file_dir : String, known_vars : Hash(String, JSON::Any)? = nil, role_path : String? = nil, playbook_dir : String? = nil, source_file : String? = nil, source_map : YamlSourceMap? = nil, source_prefix : String = "", handler : Bool = false) : Task
       unless yaml.as_h?
         raise "Task must be a YAML mapping (hash)"
@@ -6415,7 +6409,6 @@ module Krikri
       end
 
       if include_vars_yaml = directive(task_hash, "include_vars")
-        # An unnamed task's banner is the action AS WRITTEN (FQCN or short)
         written = ["include_vars", "ansible.builtin.include_vars", "ansible.legacy.include_vars"].find { |key| task_hash.has_key?(key) } || "include_vars"
         include_vars_task = parse_include_vars_task(name || written, task_hash, include_vars_yaml, source_file, source_map, source_prefix, index, play, handler)
         include_vars_task.has_explicit_name = !name.nil?
@@ -6430,7 +6423,6 @@ module Krikri
       # execute_validate_argument_spec handles it, so when:/ignore_errors:/
       # tags: keep behaving like any other controller-side task.
       if va_spec_yaml = directive(task_hash, "validate_argument_spec")
-        # An unnamed task's banner is the action AS WRITTEN (FQCN or short)
         written = ["validate_argument_spec", "ansible.builtin.validate_argument_spec", "ansible.legacy.validate_argument_spec"].find { |key| task_hash.has_key?(key) } || "validate_argument_spec"
         va_spec_task = parse_validate_argument_spec_task(name || written, task_hash, va_spec_yaml, play, handler, source_file, source_map, source_prefix, index)
         va_spec_task.has_explicit_name = !name.nil?
@@ -6439,7 +6431,6 @@ module Krikri
     end
 
     private def self.apply_task_keywords(task : Task, task_hash : Hash(YAML::Any, YAML::Any), play : Play, handler : Bool, is_local_action : Bool, source_file : String?, source_map : YamlSourceMap?, source_prefix : String, index : Int32) : Nil
-      # Parse task-level settings - FIXED to handle boolean values safely
       parse_common_task_attributes(task, task_hash, play, handler ? "Handler" : "Task", source_file, source_map, source_prefix, index)
       task.register = register_from_hash(task_hash, source_file, source_map, source_prefix, index)
       # Task's own check_mode: wins; unset falls back to the ambient
@@ -6571,7 +6562,6 @@ module Krikri
       # validates the mapping the way real ansible does at load time.
       parse_loop_control(task, task_hash, source_file, source_map, source_prefix, index)
 
-      # Parse until / retries / delay
       # until: goes through condition_to_string, not safe_yaml_to_string:
       # Ansible accepts a LIST of until: clauses (ANDed together -
       # buluma.moodle's "Download moodle archive" uses exactly that), and
@@ -6601,11 +6591,9 @@ module Krikri
       task.delay = delay_raw.try(&.to_f?) || 5.0
       task.delay_template = delay_raw unless delay_raw.nil? || delay_raw.to_f?
 
-      # Parse changed_when / failed_when
       task.changed_when = task_hash["changed_when"]?.try { |v| optional_condition_to_string(v) }
       task.failed_when = task_hash["failed_when"]?.try { |v| optional_condition_to_string(v) }
 
-      # Parse delegate_to / run_once
       task.delegate_to = task_hash["delegate_to"]?.try { |v| safe_yaml_to_string(v) }
       task.connection = task_hash["connection"]?.try { |v| safe_yaml_to_string(v) }
       # local_action: forces the task onto the controller (Ansible
@@ -6629,7 +6617,6 @@ module Krikri
       task.any_errors_fatal_expr = template_expression(task_hash["any_errors_fatal"]?) ||
                                    (task_hash["any_errors_fatal"]?.nil? ? play.any_errors_fatal_expr : nil)
 
-      # Parse async / poll
       # A literal parses to seconds right away; a template only becomes a
       # number after per-host variable resolution, which the parser can't
       # do - the raw text is kept for the executor to resolve.
@@ -6919,8 +6906,7 @@ module Krikri
       # wins, one key in the set) before the sorted repr join.
       kv_args = keys.uniq.sort!.map { |key| "'#{key}'" }.join(", ")
 
-      # DEPRECATION_WARNINGS off silences load-time deprecations too
-      # (Display.deprecated drives every one of them).
+      # Same DEPRECATION_WARNINGS gate as warn_action_mapping_deprecation.
       return unless Krikri::DeprecationHint.enabled?
       text = String.build do |io|
         io << "[DEPRECATION WARNING]: Merging legacy k=v args (" << kv_args << ") into task args. This feature will be removed from ansible-core version 2.23.\n"
@@ -7739,7 +7725,6 @@ module Krikri
         task.vars = vars
       end
 
-      # Parse notify (can be string or array)
       if notify_yaml = task_hash["notify"]?
         if notify_yaml.as_s?
           task.notify = [notify_yaml.as_s]
@@ -8089,12 +8074,9 @@ module Krikri
         task.loop_items_needs_flatten = true
         task.loop_literal_kind = "with_items"
       elsif with_list = task_hash["with_list"]?
-        # with_list: IS loop: under its legacy name - see parse_with_list_items.
         task.loop_items = parse_with_list_items(with_list)
       elsif with_items_scalar = scalar_with_items_value(task_hash)
-        # A BARE scalar with_items:/with_list: source (no {{ }}) is ONE
-        # literal item - real wraps non-lists (`with_items: strongswan` ->
-        # item=strongswan; probed vs 2.19.11, round 5410000).
+        # Bare scalar with_items:/with_list: one literal item (see parse_task_loop).
         task.loop = [with_items_scalar]
         task.loop_items = task.loop
       elsif generic_lookup = find_generic_lookup_loop(task_hash)
@@ -9304,7 +9286,6 @@ module Krikri
       origin_error_render_at(message, path, source_map, source_map.try(&.at?(prefix)))
     end
 
-    # naturally through parse_tasks -> parse_task -> parse_block_task).
 
     # parse_block_task's helper - prepends the enclosing block's name to
     # each descendant's block_name_chain, recursing through nested
@@ -10775,11 +10756,7 @@ module Krikri
       end
 
       if !find_loop_template(task_hash) && (loop_scalar = task_hash["loop"]?.try(&.as_s?))
-        # A BARE (no {{ }}) scalar loop: source - real TEMPLATES it (a
-        # bare word renders as itself) and then type-fails: "The `loop`
-        # value must resolve to a 'list', not 'str'." (probed vs 2.19.11
-        # 2026-10-10). Routing it through the runtime template resolver
-        # gives exactly that shape (the resolver's non-list typing).
+        # BARE scalar loop: template it, then non-list type-fail (see parse_task_loop).
         task.loop_template_kind = "loop"
         task.loop_template = loop_scalar
       else
@@ -11475,9 +11452,7 @@ module Krikri
       params = Hash(String, String).new
       module_short = module_name.split('.').last
 
-      # Handle different parameter formats
       if yaml.as_h?
-        # Hash format: key-value pairs
         yaml.as_h.each do |key, value|
           # The wire key for this param (issue #2673): for the two
           # action plugins whose arg keys real validates as variable
@@ -12774,12 +12749,10 @@ module Krikri
       end
     end
 
-    # Validate playbook structure
     def self.validate(playbook : Playbook) : Array(String)
       warnings = [] of String
 
       playbook.plays.each_with_index do |play, play_index|
-        # Check for tasks
         if play.tasks.empty? && play.handlers.empty?
           warnings << "Play #{play_index + 1} '#{play.name}' has no tasks"
         end
@@ -12806,7 +12779,6 @@ module Krikri
       warnings
     end
 
-    # Get statistics about playbook
     def self.stats(playbook : Playbook) : Hash(String, Int32)
       stats = {
         "plays"        => playbook.plays.size,
