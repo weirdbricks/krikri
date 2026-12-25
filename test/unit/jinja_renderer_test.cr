@@ -336,7 +336,6 @@ describe Krikri::VariableSubstitutor::JinjaRenderer do
   end
 
   it "renders a bare boolean as Python-style 'True'/'False', not Crystal's lowercase" do
-    # Real bug found benchmarking geerlingguy.supervisor's own
     # A bare boolean renders Python-style 'True'/'False', not Crystal's
     # lowercase (geerlingguy.supervisor's `nodaemon = {{ ... }}`).
     renderer = empty_renderer
@@ -355,10 +354,8 @@ describe Krikri::VariableSubstitutor::JinjaRenderer do
   end
 
   it "renders the hash filter, Ansible's own filter" do
-    # Real bug found benchmarking geerlingguy.supervisor's own
-    # supervisord.conf.j2: `{SHA}{{ supervisor_password|hash('sha1') }}`
-    # geerlingguy.supervisor's `{SHA}{{ supervisor_password|hash('sha1') }}`.
-    # Values are Python hashlib's hex digests.
+    # Values are Python hashlib's hex digests
+    # (geerlingguy.supervisor's `{SHA}{{ supervisor_password|hash('sha1') }}`).
     renderer = Krikri::VariableSubstitutor::JinjaRenderer.new({} of String => JSON::Any)
     renderer.render(%({{ "mysecret" | hash('sha1') }})).must_equal("e9fe51f94eadabf54dbf2fbbd57188b9abee436e")
     renderer.render(%({{ "mysecret" | hash }})).must_equal("e9fe51f94eadabf54dbf2fbbd57188b9abee436e")
@@ -376,7 +373,7 @@ describe Krikri::VariableSubstitutor::JinjaRenderer do
     # semantics remain correct for real `.j2` template FILES, which
     # render through TemplateActionPlugin's own per-render environment.)
     # The same backreference behavior through the hand-rolled evaluator
-    # is covered separately in filter_core_spec.cr/filter_engine_spec.cr.
+    # is covered separately in filter_core_test.cr/filter_engine_test.cr.
     renderer = Krikri::VariableSubstitutor::JinjaRenderer.new({} of String => JSON::Any)
     renderer.render(
       %({{ "OpenSSH_8.9p1 Ubuntu-3, OpenSSL 3.0.2 15 Mar 2022" | regex_replace('.*_([0-9]*.[0-9]).*', '\\1') }})
@@ -477,9 +474,9 @@ describe Krikri::VariableSubstitutor::JinjaRenderer do
   it "renders lookup('env', ...) in a real .j2 template" do
     renderer = empty_renderer
 
-    ENV["CRYSTAL_ANSIBLE_SPEC_JINJA_LOOKUP_ENV"] = "hello"
-    renderer.render(%({{ lookup('env', 'CRYSTAL_ANSIBLE_SPEC_JINJA_LOOKUP_ENV') }})).must_equal("hello")
-    ENV.delete("CRYSTAL_ANSIBLE_SPEC_JINJA_LOOKUP_ENV")
+    ENV["KRIKRI_TEST_JINJA_LOOKUP_ENV"] = "hello"
+    renderer.render(%({{ lookup('env', 'KRIKRI_TEST_JINJA_LOOKUP_ENV') }})).must_equal("hello")
+    ENV.delete("KRIKRI_TEST_JINJA_LOOKUP_ENV")
   end
 
   it "renders lookup('vars', name) as an indirect variable lookup" do
@@ -506,7 +503,7 @@ describe Krikri::VariableSubstitutor::JinjaRenderer do
     # a var whose value is itself a template. The generic errors='ignore'
     # mode carries on with None instead.
     renderer = empty_renderer
-    missing = PluginSpecHelper.tmp_path("jinja_lookup_file_missing_spec.pub")
+    missing = PluginSpecHelper.tmp_path("jinja_lookup_file_missing_test.pub")
 
     assert_raises_message(Krikri::PythonLookupRunner::LookupError, "The lookup plugin 'file' failed: Unable to access the file '#{missing}': File not found. Use -vvvvv to see paths searched.") do
       renderer.render(%({{ lookup('file', '#{missing}') }}))
@@ -520,7 +517,7 @@ describe Krikri::VariableSubstitutor::JinjaRenderer do
     # the with_items: loop on that entry with the filter plugin's failure.
     # The lenient give-back-the-text fallback must not hand back the file's
     # own `{{ ... }}` source as the loop item.
-    dir = PluginSpecHelper.tmp_path("template_lookup_indent_null_spec")
+    dir = PluginSpecHelper.tmp_path("template_lookup_indent_null_test")
     Dir.mkdir_p(dir)
     path = File.join(dir, "configmap.yml.j2")
     File.write(path, "  ampache.cfg.php: |\n    {{ ampache_config|indent }}\n")
@@ -547,7 +544,7 @@ describe Krikri::VariableSubstitutor::JinjaRenderer do
     # real ansible's CPython refuses the call and the task dies with the
     # filter-plugin wrapper. The wrapper is what the template action
     # plugin reports as a crash failure over the .j2 file.
-    dir = PluginSpecHelper.tmp_path("template_lookup_indent_indentfirst_spec")
+    dir = PluginSpecHelper.tmp_path("template_lookup_indent_indentfirst_test")
     Dir.mkdir_p(dir)
     path = File.join(dir, "services.json.j2")
     File.write(path, %Q({\n  "services":\n  {{ services|to_nice_json(indent=2)|indent(width=2,indentfirst=False)}}\n}\n))
@@ -610,7 +607,7 @@ describe Krikri::VariableSubstitutor::JinjaRenderer do
   # engine, so a file reading a variable nothing defines fails the task
   # (issue #1512) instead of rendering the empty value.
   it "fails lookup('template', path) when the file reads an undefined variable" do
-    path = PluginSpecHelper.tmp_path("jinja_lookup_template_undefined_spec.j2")
+    path = PluginSpecHelper.tmp_path("jinja_lookup_template_undefined_test.j2")
     Dir.mkdir_p(File.dirname(path))
     File.write(path, %(cors_origin_whitelist: "{{ no_such_var }}"\n))
 
@@ -621,16 +618,16 @@ describe Krikri::VariableSubstitutor::JinjaRenderer do
     error.message.must_equal("'no_such_var' is undefined")
     error.template_path.must_equal(path)
 
-    guarded = PluginSpecHelper.tmp_path("jinja_lookup_template_default_spec.j2")
+    guarded = PluginSpecHelper.tmp_path("jinja_lookup_template_default_test.j2")
     File.write(guarded, %(cors_origin_whitelist: "{{ no_such_var | default('') }}"\n))
     renderer.render(%({{ lookup('template', '#{guarded}') }})).must_equal(%(cors_origin_whitelist: ""\n))
   end
 
   it "renders lookup('template', path) as None when the render emits no output" do
-    none_path = PluginSpecHelper.tmp_path("jinja_lookup_template_none_spec.j2")
+    none_path = PluginSpecHelper.tmp_path("jinja_lookup_template_none_test.j2")
     Dir.mkdir_p(File.dirname(none_path))
     File.write(none_path, "{% if false %}x{% endif %}\n")
-    empty_expr_path = PluginSpecHelper.tmp_path("jinja_lookup_template_empty_expr_spec.j2")
+    empty_expr_path = PluginSpecHelper.tmp_path("jinja_lookup_template_empty_expr_test.j2")
     Dir.mkdir_p(File.dirname(empty_expr_path))
     File.write(empty_expr_path, "{{ '' }}\n")
 
@@ -643,7 +640,7 @@ describe Krikri::VariableSubstitutor::JinjaRenderer do
   # a RELATIVE lookup term resolves against the role's templates/ dir
   # first, then files/, then the role root (hifis.redis).
   it "resolves a relative lookup('template', ...) term against the role's templates/ dir first" do
-    role_dir = PluginSpecHelper.tmp_path("jinja_lookup_template_role_spec")
+    role_dir = PluginSpecHelper.tmp_path("jinja_lookup_template_role_test")
     Dir.mkdir_p(File.join(role_dir, "templates"))
     Dir.mkdir_p(File.join(role_dir, "files"))
     File.write(File.join(role_dir, "templates", "redis.conf.j2"), "from templates dir\n")
@@ -656,7 +653,7 @@ describe Krikri::VariableSubstitutor::JinjaRenderer do
   end
 
   it "falls back to the role's files/ dir and role root for a relative lookup('template', ...) term" do
-    role_dir = PluginSpecHelper.tmp_path("jinja_lookup_template_role_fallback_spec")
+    role_dir = PluginSpecHelper.tmp_path("jinja_lookup_template_role_fallback_test")
     Dir.mkdir_p(File.join(role_dir, "files"))
     File.write(File.join(role_dir, "files", "plain.txt"), "from files dir\n")
     File.write(File.join(role_dir, "root.txt"), "from role root\n")
@@ -812,7 +809,7 @@ describe Krikri::VariableSubstitutor::JinjaRenderer do
   end
 
   it "renders lookup('first_found', {...}) picking the first existing files: entry under paths:" do
-    role_dir = PluginSpecHelper.tmp_path("jinja_first_found_role_spec")
+    role_dir = PluginSpecHelper.tmp_path("jinja_first_found_role_test")
     Dir.mkdir_p(File.join(role_dir, "vars"))
     File.write(File.join(role_dir, "vars", "Debian.yml"), "found: debian\n")
 
@@ -828,7 +825,7 @@ describe Krikri::VariableSubstitutor::JinjaRenderer do
   it "accepts a fully-qualified lookup plugin name, not just the bare one" do
     # Same FQCN gap as ExpressionEvaluator's path (juju4.*): this engine's
     # lookup dispatch must strip the collection prefix too.
-    role_dir = PluginSpecHelper.tmp_path("jinja_first_found_fqcn_spec")
+    role_dir = PluginSpecHelper.tmp_path("jinja_first_found_fqcn_test")
     Dir.mkdir_p(File.join(role_dir, "vars"))
     File.write(File.join(role_dir, "vars", "Debian.yml"), "found: debian\n")
 
@@ -841,7 +838,7 @@ describe Krikri::VariableSubstitutor::JinjaRenderer do
   end
 
   it "renders lookup('first_found', {...}) with a default paths: search order when omitted" do
-    role_dir = PluginSpecHelper.tmp_path("jinja_first_found_default_paths_spec")
+    role_dir = PluginSpecHelper.tmp_path("jinja_first_found_default_paths_test")
     Dir.mkdir_p(File.join(role_dir, "vars"))
     File.write(File.join(role_dir, "vars", "main.yml"), "found: default\n")
 
@@ -857,7 +854,7 @@ describe Krikri::VariableSubstitutor::JinjaRenderer do
     # perdu.nagios's `{{ role_path }}/vars/...` candidate list (issue #1847):
     # an absolute candidate is checked against the filesystem itself,
     # not joined under a search root.
-    role_dir = PluginSpecHelper.tmp_path("jinja_first_found_absolute_spec")
+    role_dir = PluginSpecHelper.tmp_path("jinja_first_found_absolute_test")
     Dir.mkdir_p(File.join(role_dir, "vars"))
     File.write(File.join(role_dir, "vars", "main.yml"), "found: absolute\n")
 
@@ -988,10 +985,10 @@ describe Krikri::VariableSubstitutor::JinjaRenderer do
       ENV["HOME"] = "/home/testuser"
       begin
         renderer.render(%({{ "~/foo" | expanduser }})).must_equal("/home/testuser/foo")
-        ENV["CRYSTAL_ANSIBLE_SPEC_JINJA_EXPANDVAR"] = "hello"
-        renderer.render(%({{ "v=$CRYSTAL_ANSIBLE_SPEC_JINJA_EXPANDVAR" | expandvars }})).must_equal("v=hello")
+        ENV["KRIKRI_TEST_JINJA_EXPANDVAR"] = "hello"
+        renderer.render(%({{ "v=$KRIKRI_TEST_JINJA_EXPANDVAR" | expandvars }})).must_equal("v=hello")
       ensure
-        ENV.delete("CRYSTAL_ANSIBLE_SPEC_JINJA_EXPANDVAR")
+        ENV.delete("KRIKRI_TEST_JINJA_EXPANDVAR")
         original_home ? (ENV["HOME"] = original_home) : ENV.delete("HOME")
       end
     end
@@ -1529,10 +1526,10 @@ describe "JinjaRenderer.rerender_nested_templates scalar-vs-container parse-back
     # (GROG.debug-variable's `{{ environment | to_nice_json }}`).
     v = Hash(String, JSON::Any).new
     renderer = Krikri::VariableSubstitutor::JinjaRenderer.new(v)
-    ENV["KRIKRI_SPEC_ENV_PROBE"] = "probe-value"
-    renderer.render("{{ environment.KRIKRI_SPEC_ENV_PROBE }}").must_equal("probe-value")
+    ENV["KRIKRI_TEST_ENV_PROBE"] = "probe-value"
+    renderer.render("{{ environment.KRIKRI_TEST_ENV_PROBE }}").must_equal("probe-value")
   ensure
-    ENV.delete("KRIKRI_SPEC_ENV_PROBE")
+    ENV.delete("KRIKRI_TEST_ENV_PROBE")
   end
 
   it "keeps the newline after a `{%+ if ... +%}` tag (whitespace-control `+` modifier)" do
@@ -1806,10 +1803,10 @@ describe "JinjaRenderer.rerender_nested_templates chain-undefined leaf marking" 
   end
 
   it "renders a zero-output-node block-only value to nil and {{ '' }} to \"\" (issue 388)" do
-    # Real ansible (issue #388) renders a template whose output node
-    # list is EMPTY - block tags only - as None, not "":
-    # `{% if nope is defined %}x{% endif %}` yields None. A whole-string
-    # single span (`{{ '' }}`) is ONE empty node, so it keeps "".
+    # A template whose output node list is EMPTY - block tags only -
+    # renders as None, not "" (`{% if nope is defined %}x{% endif %}`
+    # yields None). A whole-string single span (`{{ '' }}`) is ONE
+    # empty node, so it keeps "".
     sub = Krikri::VarSubstitutor.new(vars: {} of String => JSON::Any, host_name: "h1")
 
     Krikri::VariableSubstitutor::JinjaRenderer.rerender_nested_templates(
@@ -1822,10 +1819,10 @@ describe "JinjaRenderer.rerender_nested_templates chain-undefined leaf marking" 
   end
 
   it "keeps the trailing newline trim_blocks eats after a folded scalar's bare block tag (issue 287)" do
-    # Issue 287's folded `shell: >` shape: the scalar's only newline is
-    # its terminator, and trim_blocks eats it right after `{% endif %}`.
-    # Ansible appends the trailing-newline deficit, so the newline is
-    # part of the rendered command even when the if-branch is off.
+    # A folded scalar's only newline is its terminator, and
+    # trim_blocks eats it right after `{% endif %}`. Ansible appends
+    # the trailing-newline deficit, so the newline is part of the
+    # rendered command even when the if-branch is off.
     v = {"p" => JSON::Any.new("/tmp/x.phar")}
     renderer = Krikri::VariableSubstitutor::JinjaRenderer.new(v)
 
