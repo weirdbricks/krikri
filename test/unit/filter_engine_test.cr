@@ -166,7 +166,8 @@ describe Krikri::VariableSubstitutor::FilterEngine do
   end
 
   it "raises on length of null, matching real Python's len(None)" do
-    assert_raises_message(Exception, "object of type 'NoneType' has no len()") do
+    assert_raises_message(Krikri::FilterPluginError,
+      "The filter plugin 'ansible.builtin.length' failed: object of type 'NoneType' has no len()") do
       engine.apply(JSON.parse("null"), "length")
     end
   end
@@ -308,17 +309,17 @@ describe Krikri::VariableSubstitutor::FilterEngine do
     # 2.21.6) - so an out-of-range value produces a hash, not an error.
     expect(str_starts_with?(engine.apply(s("hello"), %(password_hash('sha512', 'mysalt', rounds=999))).as_s,
       "$6$rounds=1000$")).must_equal(true)
-    assert_raises_message(Exception,
-      "invalid salt size supplied (29), expected at most 16") do
+    assert_raises_message(Krikri::VariableSubstitutor::FilterEngine::FilterFailureError,
+      "The filter plugin 'ansible.builtin.password_hash' failed: invalid salt size supplied (29), expected at most 16") do
       engine.apply(s("hello"), %(password_hash('sha512', 'longsaltvalue0123456789abcdef')))
     end
-    assert_raises_message(Exception,
-      "Failed to generate salt for 'md5_crypt' algorithm: crypt_gensalt failed: unable to generate salt") do
+    assert_raises_message(Krikri::VariableSubstitutor::FilterEngine::FilterFailureError,
+      "The filter plugin 'ansible.builtin.password_hash' failed: Failed to generate salt for 'md5_crypt' algorithm: crypt_gensalt failed: unable to generate salt") do
       engine.apply(s("hello"), %(password_hash('md5', 'mysalt', rounds=5000)))
     end
     # hashtype is case-sensitive in real ansible ('SHA512' errors)
-    assert_raises_message(Exception,
-      "SHA512 is not in the list of supported passlib algorithms: md5, blowfish, sha256, sha512") do
+    assert_raises_message(Krikri::VariableSubstitutor::FilterEngine::FilterFailureError,
+      "The filter plugin 'ansible.builtin.password_hash' failed: SHA512 is not in the list of supported passlib algorithms: md5, blowfish, sha256, sha512") do
       engine.apply(s("hello"), %(password_hash('SHA512', 'mysalt')))
     end
   end
@@ -570,17 +571,21 @@ describe Krikri::VariableSubstitutor::FilterEngine do
     # executed ~40 more tasks before dying on a phantom downstream
     # error, diverging the whole recap (ok=15/skipped=41 vs ok=8/
     # skipped=7). Same Python-parity class as the NoneType raise above.
-    assert_raises_message(Exception, "object of type 'float' has no len()") do
+    assert_raises_message(Krikri::FilterPluginError,
+      "The filter plugin 'ansible.builtin.length' failed: object of type 'float' has no len()") do
       engine.apply(JSON::Any.new(0.1), "length")
     end
-    assert_raises_message(Exception, "object of type 'int' has no len()") do
+    assert_raises_message(Krikri::FilterPluginError,
+      "The filter plugin 'ansible.builtin.length' failed: object of type 'int' has no len()") do
       engine.apply(JSON::Any.new(7_i64), "length")
     end
-    assert_raises_message(Exception, "object of type 'bool' has no len()") do
+    assert_raises_message(Krikri::FilterPluginError,
+      "The filter plugin 'ansible.builtin.length' failed: object of type 'bool' has no len()") do
       engine.apply(JSON::Any.new(true), "length")
     end
     # count is an alias of length - same semantics.
-    assert_raises_message(Exception, "no len()") do
+    assert_raises_message(Krikri::FilterPluginError,
+      "The filter plugin 'ansible.builtin.length' failed: object of type 'float' has no len()") do
       engine.apply(JSON::Any.new(0.1), "count")
     end
   end
@@ -1099,10 +1104,12 @@ describe Krikri::VariableSubstitutor::FilterEngine do
     # with "dict2items requires a dictionary, got <class 'NoneType'>
     # instead." (and likewise for a scalar); `| default({})` is the
     # role-side guard.
-    assert_raises_message(Exception, "dict2items requires a dictionary, got <class 'NoneType'> instead.") do
+    assert_raises_message(KrikriJinja::TemplateError,
+      "The filter plugin 'ansible.builtin.dict2items' failed: dict2items requires a dictionary, got <class 'NoneType'> instead.") do
       engine.apply(null_value, "dict2items")
     end
-    assert_raises_message(Exception, "dict2items requires a dictionary, got <class 'str'> instead.") do
+    assert_raises_message(KrikriJinja::TemplateError,
+      "The filter plugin 'ansible.builtin.dict2items' failed: dict2items requires a dictionary, got <class 'str'> instead.") do
       engine.apply(s("not a dict"), "dict2items")
     end
   end
@@ -1140,11 +1147,13 @@ describe Krikri::VariableSubstitutor::FilterEngine do
     # KeyError ("requires each dictionary in the list to contain the keys
     # ...") - two different messages.
     input = JSON.parse(%([{"key": "a", "value": 1}, "not a dict"]))
-    assert_raises_message(Exception, "items2dict requires a list of dictionaries, got [{'key': 'a', 'value': 1}, 'not a dict'] instead.") do
+    assert_raises_message(KrikriJinja::TemplateError,
+      "The filter plugin 'ansible.builtin.items2dict' failed: items2dict requires a list of dictionaries, got [{'key': 'a', 'value': 1}, 'not a dict'] instead.") do
       engine.apply(input, "items2dict")
     end
     missing = JSON.parse(%([{"other": 1}]))
-    assert_raises_message(Exception, "items2dict requires each dictionary in the list to contain the keys 'key' and 'value'") do
+    assert_raises_message(KrikriJinja::TemplateError,
+      "items2dict requires each dictionary in the list to contain the keys 'key' and 'value'") do
       engine.apply(missing, "items2dict")
     end
   end
@@ -1166,7 +1175,8 @@ describe Krikri::VariableSubstitutor::FilterEngine do
     # the deleted hand-rolled copy silently returned {}. The delegated
     # path raises instead of inventing an empty dict.
     input = JSON.parse(%(null))
-    assert_raises(Exception) do
+    assert_raises_message(KrikriJinja::TemplateError,
+      "The filter plugin 'ansible.builtin.items2dict' failed: items2dict requires a list, got <class 'NoneType'> instead.") do
       engine.apply(input, "items2dict")
     end
   end
@@ -1226,7 +1236,10 @@ describe Krikri::VariableSubstitutor::FilterEngine do
   end
 
   it "b64decode raises on invalid input" do
-    assert_raises(Exception) { engine.apply(s("not valid base64!!"), "b64decode") }
+    assert_raises_message(Krikri::VariableSubstitutor::FilterEngine::FilterFailureError,
+      "The filter plugin 'ansible.builtin.b64decode' failed: Incorrect padding") do
+      engine.apply(s("not valid base64!!"), "b64decode")
+    end
   end
 
   it "from_json parses a JSON string into a real structure" do
@@ -1474,12 +1487,14 @@ describe Krikri::VariableSubstitutor::FilterEngine do
     # ansible-core 2.19.11's own two shapes, live-verified: a hostvars
     # container says HostVarsVars, any other dict says dict.
     vars_engine = engine_with("hostvars", JSON.parse(%({"host-a": {"node_ip": "10.0.0.1"}, "host-b": {"node_ip": "10.0.0.2"}})))
-    assert_raises_message(Exception, "object of type 'HostVarsVars' has no attribute 'ansible_host'") do
+    assert_raises_message(Krikri::VariableSubstitutor::FilterEngine::ExtractMissError,
+      "object of type 'HostVarsVars' has no attribute 'ansible_host'") do
       vars_engine.apply(JSON::Any.new("host-a"), "extract(hostvars, 'ansible_host')")
     end
 
     plain_engine = engine_with("mapping", JSON.parse(%({"x": {"a": 1}})))
-    assert_raises_message(Exception, "object of type 'dict' has no attribute 'b'") do
+    assert_raises_message(Krikri::VariableSubstitutor::FilterEngine::ExtractMissError,
+      "object of type 'dict' has no attribute 'b'") do
       plain_engine.apply(JSON::Any.new("x"), "extract(mapping, 'b')")
     end
   end
@@ -1494,7 +1509,7 @@ describe Krikri::VariableSubstitutor::FilterEngine do
     # filter that genuinely raises keeps that wrapper, so this pins that
     # #apply's generic rescue leaves extract's miss alone.
     vars_engine = engine_with("hostvars", JSON.parse(%({"host-a": {"node_ip": "10.0.0.1"}})))
-    error = assert_raises(Exception) do
+    error = assert_raises(Krikri::VariableSubstitutor::FilterEngine::ExtractMissError) do
       vars_engine.apply(JSON::Any.new("host-a"), "extract(hostvars, 'ansible_host')")
     end
     error.message.to_s.must_equal("object of type 'HostVarsVars' has no attribute 'ansible_host'")
@@ -1504,7 +1519,7 @@ describe Krikri::VariableSubstitutor::FilterEngine do
     # ansible-core 2.19.11: `extract(hostvars, ['apps', app.value.a])` with
     # `app` undefined fails "'app' is undefined", not the 'apps' miss.
     vars_engine = engine_with("hostvars", JSON.parse(%({"host-a": {"node_ip": "10.0.0.1"}})))
-    assert_raises_message(Exception, "'app' is undefined") do
+    assert_raises_message(Krikri::UndefinedVariableError, "'app' is undefined") do
       vars_engine.apply(JSON::Any.new("host-a"), "extract(hostvars, ['apps', app.value.a])")
     end
   end
@@ -1515,7 +1530,8 @@ describe Krikri::VariableSubstitutor::FilterEngine do
     # -> "object of type 'list' has no attribute 5", int keys unquoted),
     # not "extract: list index 5 out of range".
     vars_engine = engine_with("container", JSON.parse(%(["zero", "one"])))
-    assert_raises_message(Exception, "object of type 'list' has no attribute 5") do
+    assert_raises_message(Krikri::VariableSubstitutor::FilterEngine::ExtractMissError,
+      "object of type 'list' has no attribute 5") do
       vars_engine.apply(JSON::Any.new(5_i64), "extract(container)")
     end
   end
@@ -1533,7 +1549,8 @@ describe Krikri::VariableSubstitutor::FilterEngine do
     # 'dict' has no attribute 'zzz'".
     # "extract: key 'zzz' not found" is the wrong wording.
     vars_engine = engine_with("mapping", JSON.parse(%({"x": {"a": 1}})))
-    assert_raises_message(Exception, "object of type 'dict' has no attribute 'zzz'") do
+    assert_raises_message(Krikri::VariableSubstitutor::FilterEngine::ExtractMissError,
+      "object of type 'dict' has no attribute 'zzz'") do
       vars_engine.apply(JSON::Any.new("zzz"), "extract(mapping)")
     end
   end
@@ -1547,10 +1564,12 @@ describe Krikri::VariableSubstitutor::FilterEngine do
     v["scalar_str"] = JSON.parse(%("hello"))
     v["nullvar"] = JSON.parse(%(null))
     vars_engine = engine_with(v)
-    assert_raises_message(Exception, "object of type 'str' has no attribute 'x'") do
+    assert_raises_message(Krikri::VariableSubstitutor::FilterEngine::ExtractMissError,
+      "object of type 'str' has no attribute 'x'") do
       vars_engine.apply(JSON::Any.new("x"), "extract(scalar_str)")
     end
-    assert_raises_message(Exception, "object of type 'NoneType' has no attribute 'x'") do
+    assert_raises_message(Krikri::VariableSubstitutor::FilterEngine::ExtractMissError,
+      "object of type 'NoneType' has no attribute 'x'") do
       vars_engine.apply(JSON::Any.new("x"), "extract(nullvar)")
     end
   end
@@ -1565,7 +1584,8 @@ describe Krikri::VariableSubstitutor::FilterEngine do
     v["mapping"] = JSON.parse(%({"x": {"a": 1}}))
     vars_engine = engine_with(v)
     vars_engine.apply(JSON::Any.new(0_i64), "extract(clist, [0])").as_s.must_equal("z")
-    assert_raises_message(Exception, "object of type 'int' has no attribute 'b'") do
+    assert_raises_message(Krikri::VariableSubstitutor::FilterEngine::ExtractMissError,
+      "object of type 'int' has no attribute 'b'") do
       vars_engine.apply(JSON::Any.new("x"), "extract(mapping, ['a', 'b'])")
     end
   end
@@ -1664,10 +1684,12 @@ describe Krikri::VariableSubstitutor::FilterEngine do
   it "regex_search raises on a group_ref the pattern has no such group for" do
     # Ansible: match.group(5) raises IndexError, surfacing as "no
     # such group"; it must not silently return [""] or null.
-    assert_raises_message(Exception, "no such group") do
+    assert_raises_message(Krikri::VariableSubstitutor::FilterEngine::FilterFailureError,
+      "The filter plugin 'ansible.builtin.regex_search' failed: no such group") do
       engine.apply(s("aa12bb"), %(regex_search('(\\d+)', '\\5')))
     end
-    assert_raises_message(Exception, "no such group") do
+    assert_raises_message(Krikri::VariableSubstitutor::FilterEngine::FilterFailureError,
+      "The filter plugin 'ansible.builtin.regex_search' failed: no such group") do
       engine.apply(s("aa12bb"), %(regex_search('(\\d+)', '\\g<bar>')))
     end
   end
@@ -1676,7 +1698,8 @@ describe Krikri::VariableSubstitutor::FilterEngine do
     # Ansible raises AnsibleFilterError('Unknown argument') for any
     # group_ref arg not of \1 / \g<name> form; it must not silently return
     # the literal text as a one-element list.
-    assert_raises_message(Exception, "Unknown argument") do
+    assert_raises_message(Krikri::VariableSubstitutor::FilterEngine::FilterFailureError,
+      "The filter plugin 'ansible.builtin.regex_search' failed: Unknown argument") do
       engine.apply(s("aa12bb"), %(regex_search('(\\d+)', 'xyz')))
     end
   end
