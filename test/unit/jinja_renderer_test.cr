@@ -1999,4 +1999,12 @@ describe "unknown filter wording by Jinja compiler frame (issue #2293)" do
       renderer.render_capturing_chunks!(template)
     end
   end
+
+  it "decodes marked text but leaves binary content untouched (issue #3146)" do
+    # A b64decode'd raw key is not valid UTF-8: the marker pattern search
+    # would raise ArgumentError on it, so it passes through byte-identical.
+    binary = "\xff\xfe\x00raw".dup
+    Krikri::VariableSubstitutor::JinjaRenderer.decode_marked_text(binary).must_equal(binary)
+    Krikri::VariableSubstitutor::JinjaRenderer.decode_marked_values(JSON::Any.new(binary)).as_s.must_equal(binary)
+  end
 end

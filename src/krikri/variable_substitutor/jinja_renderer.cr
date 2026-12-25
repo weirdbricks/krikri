@@ -429,7 +429,10 @@ module Krikri
       )
 
       def self.decode_marked_text(text : String) : String
-        return text unless text.includes?(KrikriJinja::KEY_MARKER)
+        # Binary content (a b64decode'd raw key) is not valid UTF-8: the
+        # pattern search would raise ArgumentError on it, and its bytes
+        # cannot carry the marker in any case.
+        return text unless text.valid_encoding? && text.includes?(KrikriJinja::KEY_MARKER)
         text.gsub(MARKER_TEXT_PATTERN) do |match|
           # Jinja's output finalize renders None as EMPTY text (`{{ k }}` for
           # a None key prints nothing), while repr spells it None.
