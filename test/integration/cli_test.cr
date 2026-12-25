@@ -142,14 +142,9 @@ rescue
   false
 end
 
-# The fixture's db/role names are fixed, so a run that dies mid-way (a
-# dump step failing, a Ctrl-C) leaves `crystal_ansible_test_db` and the
-# role behind; the next run then reports db_first=False/user_first=False
-# and fails assertions that are really about "this run created it". Same
-# DROP ... IF EXISTS hygiene postgresql_live_test.cr applies to its own
-# throwaway objects. Done through our own postgresql_query plugin (wire
-# protocol, no client binaries needed) so it works even on a host whose
-# psql/pg_dump are too old for the server - the case this spec skips below.
+# The fixture's db/role names are fixed, so a prior run's leftovers would
+# make db_first/user_first falsely read False; drop them first via the
+# postgresql_query plugin (no client binaries needed).
 private PG_QUICK_DBS        = %w[crystal_ansible_test_db crystal_ansible_test_db_restored crystal_ansible_test_db_pgc]
 private PG_QUICK_DUMP_FILES = %w[/tmp/krikri-playbook-pg-seed.sql /tmp/krikri-playbook-pg-dump.sql.gz /tmp/krikri-playbook-pg-dump.pgc]
 
@@ -173,14 +168,9 @@ end
 # The client tools the fixture's dump/restore/verify tasks call directly.
 private PG_QUICK_TOOLS = %w[psql pg_dump pg_restore gzip zcat]
 
-# pg_dump/pg_restore refuse to work on a server newer than their own
-# major version ("aborting because of server version mismatch"). That is
-# a property of the client build, not of the playbook: real
-# ansible-playbook fails the fixture's dump task with exactly that
-# message when the throwaway server is newer than the only client
-# installed (#2659 - postgres:17 server, 16.14 client). Nothing an engine
-# can do about it, so the spec skips instead of asserting a round trip
-# the host cannot run.
+# pg_dump/pg_restore refuse a server newer than their own major version
+# (#2659); that is a client-build property, so the spec skips instead of
+# asserting a round trip the host cannot run.
 private def postgres_client_major : Int32?
   return nil unless Process.find_executable("pg_dump")
   output = IO::Memory.new
@@ -699,15 +689,12 @@ describe "krikri-playbook CLI (--check mode)" do
     status, output = run_playbook("test-debug-quick.yml")
 
     status.success?.must_equal(true)
-    # ansible-playbook 2.19.11 prints no check-mode banner at all;
-    # its check mode is visible only through the command: task's own
-    # "skipping: [localhost]" line (command: never runs under --check).
+    # Check mode prints no banner; it shows only as the command: task's
+    # own "skipping: [localhost]" line (command: never runs under --check).
     output.must_include("skipping: [localhost]")
     output.must_include("ok: [localhost]")
-    # The check-mode skip must display as a genuine "skipping:" line
-    # (full result shape, skipped: true), not a disguised "ok:" - see
-    # the strict-undefined templating describe below for why the
-    # result shape matters.
+    # The check-mode skip shows as a genuine "skipping:" line (full
+    # result shape, skipped: true), not a disguised "ok:".
   end
 
   it "iterates loop:, with_items:, with_dict:, with_nested:, with_sequence: and with_indexed_items:" do
@@ -781,9 +768,8 @@ describe "krikri-playbook CLI (--check mode)" do
   end
 
   it "counts a looped task once in the recap (not once per item), matching Ansible" do
-    # ansible-playbook aggregates a looped task into a single recap
-    # line: a 3-item create loop reports ok=1 changed=1, never ok=3.
-    # This guards the loop-aggregation parity fix in finish_looped_task.
+    # A looped task aggregates into a single recap line: a 3-item create
+    # loop reports ok=1 changed=1, never ok=3.
     status, output = run_playbook(write_loop_counting_playbook, [] of String)
 
     status.success?.must_equal(true)
@@ -791,10 +777,8 @@ describe "krikri-playbook CLI (--check mode)" do
   end
 
   it "always prints all 7 PLAY RECAP counters, even when 0, matching ansible-playbook" do
-    # ansible-playbook's recap always prints ok=/changed=/
-    # unreachable=/failed=/skipped=/rescued=/ignored= in that exact
-    # order, never conditionally omitting a 0-valued counter (verified
-    # directly against an ansible-playbook run).
+    # The recap always prints all seven counters in order, never
+    # omitting a 0-valued one.
     status, output = run_playbook(write_loop_counting_playbook, [] of String)
 
     status.success?.must_equal(true)
@@ -802,15 +786,9 @@ describe "krikri-playbook CLI (--check mode)" do
   end
 
   it "runs a role: meta dependency first, applies defaults/vars/invocation-var precedence, resolves src: relative to the role's files/ dir, fires role handlers, then runs the play's own tasks" do
-    # ansible-playbook 2.19.11 never echoes the copy src path or any
-    # "Would copy" text - its --check copy of a MISSING dest reports plain
-    # `changed: [localhost]` and notifies the handler. The dest is removed
-    # first so the src-resolution assertion has a real, deterministic
-    # signal: a broken role-files/ resolution would fail the task with
-    # "Could not find or access", and a resolved one reports changed and
-    # fires the notified handler (verified byte-identical against
-    # ansible-playbook 2.19.11 for both the missing-dest and existing-dest
-    # shapes).
+    # The --check copy of a missing dest reports plain `changed:` and
+    # notifies the handler; removing dest first makes src: resolution
+    # (role files/ dir) the signal either way.
     File.delete?("/tmp/krikri-playbook-role-greeting.txt")
     status, output = run_playbook("test-roles-quick.yml")
 
@@ -944,8 +922,7 @@ describe "krikri-playbook CLI (--check mode)" do
     status.success?.must_equal(true)
     output.must_include("hello krikri-playbook, item=x")
     output.must_include("hello krikri-playbook, item=y")
-    # Role-prefixed ("include_role_target : ...") now that HANDLER
-    # banners carry the owning role's name, matching Ansible.
+    # HANDLER banners carry the owning role's name.
     output.scan("HANDLER [include_role_target : dynamically included handler]").size.must_equal(1)
     output.must_include("include_role smoke test complete!")
   end
@@ -1027,9 +1004,8 @@ describe "krikri-playbook CLI (--check mode)" do
       inventory: THREE_LOCAL_HOSTS_INVENTORY
     )
 
-    # ansible-playbook 2.19.11 behavior: the failed run_once result
-    # marks every host in the play failed (no host proceeds into later
-    # tasks), but only the executing host's failures stat is incremented.
+    # A failed run_once marks every host failed (no later tasks), but
+    # only the executing host's failures stat is incremented.
     status.success?.must_equal(false)
     # The next task's banner/output never appears for ANY host.
     output.wont_include("should never run")
@@ -1383,7 +1359,7 @@ describe "krikri-playbook CLI (--check mode)" do
 
       status.success?.must_equal(true)
       # Without the clear_facts this would be 1; the clear in play 2 makes
-      # play 3 gather again. Matches ansible-core 2.19.4 exactly.
+      # play 3 gather again.
       output.scan("TASK [Gathering Facts]").size.must_equal(2)
       output.wont_include("kernel=MISSING")
     end
@@ -1394,11 +1370,8 @@ describe "krikri-playbook CLI (--check mode)" do
       )
 
       status.success?.must_equal(true)
-      # ansible-core prints the TASK banner for a meta task but no `ok:`
-      # beneath it, and excludes it from the recap total - the 2
-      # implicit Gathering Facts tasks (plays 1 and 3 under smart, see
-      # the re-gather case above) each count as ok=1 like any
-      # successful task, so 2 gathers + 2 debug tasks is 4, not 2.
+      # A meta task prints its TASK banner but no `ok:` and no recap
+      # credit: 2 gathers + 2 debug tasks is ok=4, not 2.
       output.must_include("TASK [clear the gathered facts]")
       output.must_match(/ok=4\b/)
     end
@@ -1439,12 +1412,8 @@ describe "krikri-playbook CLI (--check mode)" do
     end
 
     it "meta: end_play stops every currently-active host, not just the one that triggers it" do
-      # Ansible's own doc: "causes the play to end without failing
-      # the host(s). Note that this affects all hosts." Verified live
-      # against ansible-playbook: genuinely global - hosttwo's own
-      # when: skips this exact task entirely (never itself executes it)
-      # but still gets blocked from the task after it, the moment
-      # hostone's when: makes IT execute end_play.
+      # end_play is global: hostone executing it blocks hosttwo from the
+      # next task even though hosttwo's own when: skips this task.
       status, output = run_playbook(
         "test-meta-end-play-quick.yml", [] of String, inventory: TWO_LOCAL_HOSTS_INVENTORY
       )
@@ -1454,15 +1423,9 @@ describe "krikri-playbook CLI (--check mode)" do
     end
 
     it "meta: clear_host_errors excludes a failed host from the rest of this play but not the next one" do
-      # Ansible's own doc: "clears the failed state... available
-      # for targeting in subsequent plays, but not continue execution in
-      # the current play." Verified live against ansible-playbook,
-      # including the non-obvious part: clearing is global (acts on
-      # every failed host in the play), not scoped to whichever host(s)
-      # happen to still be active enough to individually execute this
-      # meta task - the failed host itself is ALREADY excluded from this
-      # task too, so scoping to the executing host alone would make the
-      # feature unusable.
+      # Clearing is global (acts on every failed host) and only re-admits
+      # them in later plays: the failed host is already excluded from
+      # this very task, so executing-host scoping would be unusable.
       status, output = run_playbook(
         "test-meta-clear-host-errors-quick.yml", [] of String, inventory: TWO_LOCAL_HOSTS_INVENTORY
       )
@@ -1486,10 +1449,8 @@ describe "krikri-playbook CLI (--check mode)" do
     end
 
     it "meta: end_role skips the calling role's remaining tasks but not the play's" do
-      # ansible-core 2.18+ (verified live against 2.19.4: identical task
-      # flow and recap - the ended role's remaining tasks are consumed
-      # silently, with no banner and no skipped= counter bump, while the
-      # play's own tasks after the role keep running).
+      # end_role silently consumes the role's remaining tasks (no
+      # banner, no skipped bump); the play's own tasks keep running.
       status, output = run_playbook("test-meta-end-role-quick.yml", [] of String)
 
       status.success?.must_equal(true)
@@ -1503,10 +1464,8 @@ describe "krikri-playbook CLI (--check mode)" do
     end
 
     it "meta: end_role outside a role aborts the run with Ansible's parse error" do
-      # Ansible rejects end_role at parse time wherever the role
-      # context is absent (helpers.py's load_list_of_tasks), rc=4 -
-      # verified live against ansible-core 2.19.4, including that a
-      # when: false guard does NOT save it.
+      # end_role outside a role is a parse-time error (rc=4); a false
+      # when: does not save it.
       tmp = File.tempname("meta-end-role-outside", ".yml")
       File.write(tmp, <<-YAML)
         - name: end_role outside a role
@@ -1526,10 +1485,8 @@ describe "krikri-playbook CLI (--check mode)" do
     end
 
     it "meta: reset_connection lets execution continue and counts in no recap bucket" do
-      # Ansible's result is a META: vv line only (msg "reset
-      # connection", changed: False) - no recap bucket, execution
-      # continues. Connection dropping itself is exercised live (it needs
-      # real daemons); the task-flow contract is what a spec can pin.
+      # reset_connection is a META: vv line only, no recap bucket;
+      # execution continues (actual dropping needs real daemons).
       tmp = File.tempname("meta-reset-connection", ".yml")
       File.write(tmp, <<-YAML)
         - name: reset connection smoke test
@@ -1555,15 +1512,9 @@ describe "krikri-playbook CLI (--check mode)" do
     end
 
     it "reports an unsupported meta action instead of treating it as a no-op" do
-      # A meta action Ansible does not recognize fails the RUN at
-      # strategy time - not at parse, and not as a silent no-op that
-      # would change what the playbook means. Live-verified against
-      # ansible-core 2.19.11: the PLAY/TASK banners print, then the
-      # strategy's own AnsibleError surfaces as "[ERROR]: invalid meta
-      # action requested: frobnicate" on stderr with the task's Origin
-      # block, rc 1, and NO recap (the raise happens before any task
-      # result exists, so ignore_errors: never applies - it is not the
-      # per-task "Warning: Skipping task" degradation either).
+      # An unrecognized meta action fails the run at strategy time
+      # (banners, then "[ERROR]: invalid meta action requested: ...",
+      # rc 1, no recap) - never a parse error or a silent no-op.
       tmp = File.tempname("meta-unsupported", ".yml")
       File.write(tmp, <<-YAML)
         - name: unsupported meta
@@ -1589,13 +1540,9 @@ describe "krikri-playbook CLI (--check mode)" do
     end
 
     it "reports a null/mapping meta value as the literal None at strategy time" do
-      # Ansible reads the meta action from the task args' _raw_params
-      # (task.py's _get_meta): a null value, an empty string, or a
-      # mapping (`meta: {free_form: noop}` - the generator's happy shape)
-      # leaves _raw_params unset, and the strategy reports the action as
-      # the literal None - banners first, then "[ERROR]: invalid meta
-      # action requested: None" on stderr with the Origin, rc 1, no
-      # recap (live-verified vs 2.19.11). Not a parse-time skip.
+      # A null/empty/mapping meta value leaves _raw_params unset, so
+      # the strategy reports the action as the literal None (rc 1, no
+      # recap) - not a parse-time skip.
       tmp = File.tempname("meta-null", ".yml")
       File.write(tmp, <<-YAML)
         - name: null meta
@@ -1620,13 +1567,9 @@ describe "krikri-playbook CLI (--check mode)" do
     end
 
     it "reports an unsupported meta action even when the task's when: is false" do
-      # Ansible's _execute_meta only reaches _evaluate_conditional from
-      # inside its recognized branches, so an unrecognized action raises
-      # before the task's own when: is looked at: the TASK banner prints
-      # and the run aborts with the invalid-action [ERROR], rc 1 and no
-      # recap - never a "skipping:" line (live-verified vs 2.21.6 with
-      # `meta: flush_handlers_bogus` under a false when: plus
-      # ignore_errors:, issue #1233's generated shape).
+      # An unrecognized action raises before when: is evaluated (issue
+      # #1233): banner, then the invalid-action [ERROR], rc 1, no recap
+      # and no "skipping:" line, ignore_errors: notwithstanding.
       tmp = File.tempname("meta-unsupported-when-false", ".yml")
       File.write(tmp, <<-YAML)
         - name: unsupported meta under a false when
@@ -1652,11 +1595,9 @@ describe "krikri-playbook CLI (--check mode)" do
     end
 
     it "reports an unsupported meta action inside a when:-false block" do
-      # The block's condition is inherited onto each child, but real still
-      # reaches the child meta task's own action check before any
-      # conditional handling: the child's TASK banner prints, then the
-      # invalid-action [ERROR] aborts the run - no skipping line for it
-      # and no recap (live-verified vs 2.21.6).
+      # A child meta task's action check precedes conditional handling
+      # even under a false block: banner, then [ERROR], no skipping line,
+      # no recap.
       tmp = File.tempname("meta-unsupported-block", ".yml")
       File.write(tmp, <<-YAML)
         - name: unsupported meta under a false block
@@ -1683,12 +1624,9 @@ describe "krikri-playbook CLI (--check mode)" do
     end
 
     it "warns on stderr when pause would prompt with a non-interactive stdin" do
-      # Ansible 2.19.11, live-verified with stdin from /dev/null: `pause: {}`
-      # (no duration - the action always prompts for Enter) raises
-      # AnsiblePromptNoninteractive, the action warns ONCE globally
-      # (Display deduplicates warnings) and continues immediately - the
-      # task is ok. Krikri never blocks on stdin, so it must still emit
-      # the warning its behavior implies.
+      # `pause: {}` (no duration) with non-interactive stdin warns once
+      # globally and continues (task ok); krikri never blocks on stdin,
+      # so it must still emit that warning.
       tmp = File.tempname("pause-noninteractive", ".yml")
       File.write(tmp, <<-YAML)
         - name: pause without duration
@@ -1710,10 +1648,8 @@ describe "krikri-playbook CLI (--check mode)" do
     end
 
     it "refuses a non-string free-form meta value at playbook-load time" do
-      # Ansible's mod_args refuses a non-string, non-mapping free-form value
-      # when loading the playbook - "[ERROR]: unexpected parameter type
-      # in action: <class 'ansible.module_utils._internal._datatag.
-      # _AnsibleTaggedInt'>", rc 4, no banners (live-verified vs 2.19.11).
+      # A non-string, non-mapping free-form meta value is refused at
+      # load time (rc 4, no banners).
       tmp = File.tempname("meta-int", ".yml")
       File.write(tmp, <<-YAML)
         - name: int meta
@@ -1736,13 +1672,9 @@ describe "krikri-playbook CLI (--check mode)" do
     end
 
     it "meta: refresh_inventory re-reads a dynamic inventory script without adding hosts to the current play" do
-      # Ansible's own doc, verified live: "neither refresh_inventory
-      # nor add_host add hosts to the hosts the current play iterates
-      # over" - only a LATER play's own hosts: pattern match sees newly-
-      # appeared hosts. The dynamic inventory script here reports 1 host
-      # normally, 2 once a marker file exists - play 1 creates that
-      # marker then refreshes, but must still only see the original
-      # host; play 2 must see both.
+      # refresh_inventory does not add hosts to the current play's
+      # iteration - only a later play's hosts: match sees them. The
+      # script reports a second host once play 1 creates the marker.
       script = File.tempname("dynamic-inventory-refresh", ".sh")
       marker = File.tempname("dynamic-inventory-refresh-marker")
       File.delete(marker) rescue nil
@@ -1794,14 +1726,10 @@ describe "krikri-playbook CLI (--check mode)" do
     end
 
     it "meta: noop/refresh_inventory/reset_connection warn that a when: is unsupported and still take effect" do
-      # Ansible's strategy reads these three actions' `when:` only to warn
-      # ("<action> task does not support when conditional"); it never
-      # evaluates it, so a false - or an undefined-variable - conditional
-      # neither skips the task nor fails the run, and a gated
-      # refresh_inventory still re-reads the inventory. Live-verified
-      # against ansible-core 2.21.6 with a dynamic inventory script that
-      # only reports the second host once the marker exists (plays 2's own
-      # host list then sees it, exactly like the ungated case).
+      # These actions' when: is read only to warn ("<action> task does
+      # not support when conditional") and never evaluated: a false or
+      # undefined-variable conditional neither skips nor fails, and a
+      # gated refresh_inventory still re-reads.
       script = File.tempname("dynamic-inventory-meta-when", ".sh")
       marker = File.tempname("dynamic-inventory-meta-when-marker")
       File.delete(marker) rescue nil
@@ -1963,9 +1891,8 @@ describe "krikri-playbook CLI (--check mode)" do
     )
 
     status.success?.must_equal(true)
-    # poll: > 0 blocks and returns the real (finished) module result -
-    # ansible-core 2.19.11 renders its registered .finished as the
-    # JSON boolean True (live-verified), not the integer 1.
+    # poll: > 0 blocks and returns the finished result (.finished is
+    # the JSON boolean True, not the integer 1).
     output.must_include("polled_result finished=True changed=True")
     # ansible's async_status poll loop prints a POLL line for each tick
     # that finds the job unfinished and an OK line when it finishes
@@ -2125,13 +2052,9 @@ describe "krikri-playbook CLI (--check mode)" do
   end
 
   it "skips a same-user become entirely, matching Ansible, and rejects an invalid become_user without shelling out" do
-    # The unit spec that wipes this user's staging tree mid-run
-    # (plugin_manager_local_connection_test) takes the same cross-process
-    # staging lock, whose mutex also serializes the two in this process:
-    # without it, that wipe landed between this run's staging copy and the
-    # mode assertion below (or the exec itself) under the full suite's
-    # parallel load (issue #2681). This describe is not exclusive!, so a
-    # process-local tag could not help - the wiper runs in a sibling shard.
+    # Take the staging lock against plugin_manager_local_connection_test's
+    # cross-process staging-tree wipe (issue #2681), which without it
+    # lands between this run's staging copy and its assertions.
     PluginSpecHelper.with_ssm_staging_lock do
       inventory = TESTSERVERS_LOCAL_INVENTORY
       status, output = run_playbook("test-become-quick.yml", [] of String, inventory: inventory)
@@ -2174,14 +2097,10 @@ describe "krikri-playbook CLI (--check mode)" do
   end
 
   it "keeps register:/set_fact:/include_vars: visible across tasks, and role_defaults from leaking past their own role, through build_vars_context's per-host caching" do
-    # build_vars_context caches its per-host-invariant inputs (baseA:
-    # play_vars/host.vars/registered_vars; baseB: included_vars/facts/
-    # host-magic) behind a shared generation counter. This exercises
-    # every invalidation path on one host: register:/set_fact:/
-    # include_vars: visible on the very next task, a role's
-    # role_defaults visible during that role but gone immediately
-    # afterward (per-TASK, not part of either cached base), and all
-    # earlier values still correct after the role ran.
+    # build_vars_context caches per-host-invariant inputs behind a
+    # generation counter; this exercises every invalidation path on one
+    # host (register:/set_fact:/include_vars: next task, role_defaults
+    # only during their role).
     status, output = run_playbook(
       "test-vars-context-cache-quick.yml",
       [] of String,
@@ -2243,10 +2162,8 @@ describe "krikri-playbook CLI (--check mode)" do
   end
 
   it "keeps an explicitly inventory-defined localhost's real vars over the implicit entry" do
-    # The other half of Ansible's implicit-localhost contract: when the
-    # inventory DOES define localhost, its real entry wins and the
-    # synthesized one must not clobber it (verified live against
-    # ansible-core 2.19.11 with an identical inventory).
+    # When the inventory defines localhost, its real entry wins over
+    # the synthesized implicit one.
     status, output = run_playbook(
       "test-explicit-localhost-hostvars-quick.yml",
       [] of String,
@@ -2322,13 +2239,10 @@ describe "krikri-playbook CLI (--check mode)" do
     output.must_include("PLAY RECAP")
   end
 
-  it "runs a plugin against a host with no explicit ansible_user= (regression: Host.from_json crashed on a JSON-null user)" do
-    # test/fixtures/inventory.ini is empty, so "localhost" always takes the
-    # separate "implicit localhost" path in InventoryParser#get_hosts,
-    # which unconditionally defaults a non-nil user - it never exercises a
-    # Host whose user is genuinely nil. An explicitly-declared
-    # `localhost ansible_connection=local` (no ansible_user=) does, and is
-    # a completely ordinary, common inventory line in the real world.
+  it "runs a plugin against a host with no explicit ansible_user=" do
+    # The empty inventory's implicit localhost defaults a non-nil user;
+    # an explicitly declared localhost without ansible_user= exercises
+    # the genuinely-nil user (Host.from_json).
     status, output = run_playbook("test-debug-quick.yml", [] of String, inventory: EXPLICIT_LOCALHOST_INVENTORY)
 
     status.success?.must_equal(true)
@@ -2394,12 +2308,9 @@ describe "krikri-playbook CLI (--check mode)" do
     output.wont_include("should never print")
   end
 
-  # Ansible aborts the run at the notifying task, prints one
-  # "[ERROR]: The requested handler ... was not found in either the main
-  # handlers list nor in the listening handlers list" line and exits 1
-  # with no PLAY RECAP - but ONLY when the notification actually fires.
-  # Every expectation here was verified against ansible-core 2.19.4
-  # running the equivalent playbook, including the exit codes.
+  # A fired notify: for a missing handler aborts at that task with one
+  # "[ERROR]: The requested handler ... was not found ..." line, rc 1,
+  # no PLAY RECAP - but only when the notification actually fires.
   describe "notify: naming a nonexistent handler" do
     it "aborts the run with rc=1 when a CHANGED task notifies it" do
       write_notify_playbook("notify_missing_changed.yml", <<-YAML)
@@ -2526,9 +2437,8 @@ describe "krikri-playbook CLI (--check mode)" do
       output.wont_include("was not found in either")
     end
 
-    # Real's per-item notify shape, verified live vs 2.19.11: a
-    # when:-false item's early return carries no _ansible_notify, so only
-    # the executed item's rendered name is ever notified.
+    # A when:-false item's early return carries no _ansible_notify, so
+    # only the executed item's rendered name is notified.
     it "does not notify a looped task's when:-false item's rendered name" do
       write_notify_playbook("notify_looped_when_skipped.yml", <<-YAML)
         - hosts: localhost
@@ -2561,8 +2471,7 @@ describe "krikri-playbook CLI (--check mode)" do
     end
 
     # A rendered per-item name matching no handler aborts with the
-    # RENDERED name in the error (real 2.19.11: "The requested handler
-    # 'Restart b' was not found..."), not the raw template text.
+    # rendered name in the error, not the raw template text.
     it "aborts with the rendered name when a looped item's notify matches no handler" do
       write_notify_playbook("notify_looped_missing.yml", <<-YAML)
         - hosts: localhost
@@ -2874,8 +2783,7 @@ describe "a halted host after a task failure" do
 
     status.success?.must_equal(true)
     output.must_include("TASK [skip_block_role_prefix : skipped child]")
-    # a block that actually RAN keeps its prefix too (guard against a
-    # "fix" that just always adds the prefix on the skip path)
+    # a block that actually RAN keeps its prefix too
     output.must_include("TASK [skip_block_role_prefix : running child]")
   end
 end
@@ -3006,12 +2914,9 @@ describe "krikri-playbook --help connection documentation" do
 end
 
 describe "load-refusal streams" do
-  # Issues #3480/#3484: real ansible writes every load refusal to stderr
-  # with its parser-error/generic exit code, never to stdout (live-verified
-  # vs 2.21.6 with the streams captured separately). The corpus replays
-  # merge the streams, so each arm also gets a split-stream check here;
-  # the no-render fallbacks are unreachable through a playbook file (see
-  # the issue summary), so these pin the rendered arms' streams.
+  # Issues #3480/#3484: load refusals go to stderr with their exit
+  # code, never stdout. Corpus replays merge the streams, so each
+  # rendered arm also gets a split-stream check here.
   it "prints the static import undefined refusal to stderr with rc 4" do
     dir = File.tempname("static-import-undef-stream")
     Dir.mkdir_p(dir)
@@ -3060,11 +2965,9 @@ describe "load-refusal streams" do
 end
 
 describe "krikri-playbook --help scp/sftp argument documentation" do
-  # Issue #2832: --scp-extra-args' help text claimed this engine does not
-  # shell out to scp, while SSHManager#upload_file/#download_file and
-  # PluginManager's rsync-missing fallback all build real `scp` command
-  # lines that the flag extends. --sftp-extra-args stays inert because
-  # nothing here invokes sftp.
+  # Issue #2832: --scp-extra-args extends the real `scp` command lines
+  # SSHManager and PluginManager build; --sftp-extra-args stays inert
+  # because nothing here invokes sftp.
   it "describes --scp-extra-args as reaching the real scp invocations" do
     output = IO::Memory.new
     status = Process.run(BINARY, ["--help"], output: output, error: output)
