@@ -227,9 +227,11 @@ describe "krikri-vault create and edit" do
     ved_no_leftovers(dir)
 
     # Ctrl-C at a terminal signals the whole foreground group
+    # (exec: script(1) runs this through $SHELL, and a dash left waiting there
+    # dies of the signal too and reports 130 instead of our exit code)
     ved_editor(dir, "ctrlc", "kill -INT 0; sleep 1")
     output = IO::Memory.new
-    status = Process.run("script", ["-qec", "#{VED_VAULT} edit --vault-password-file pass.txt f.yml", "/dev/null"],
+    status = Process.run("script", ["-qec", "exec #{VED_VAULT} edit --vault-password-file pass.txt f.yml", "/dev/null"],
       input: Process::Redirect::Close, output: output, chdir: dir, env: ved_env(dir, "./ctrlc"))
     status.exit_code.must_equal(99)
     assert output.to_s.includes?("User interrupted execution"), output.to_s
