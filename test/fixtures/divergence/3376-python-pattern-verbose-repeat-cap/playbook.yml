@@ -1,0 +1,95 @@
+# Issue #3376: verbose-mode scanning, class-range parse order, and Python's
+# repeat bounds past PCRE2's 65535 quantifier cap.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: create the target file
+      ansible.builtin.copy:
+        dest: "{{ playbook_dir }}/target.txt"
+        content: "A\nabc\na{2}\n"
+
+    - name: a verbose comment's tokens do not open groups or classes
+      ansible.builtin.replace:
+        path: "{{ playbook_dir }}/target.txt"
+        regexp: "(?x)# [z-a] (\n ab"
+        replace: 'Q'
+
+    - name: a verbose comment does not change the width of a look-behind
+      ansible.builtin.replace:
+        path: "{{ playbook_dir }}/target.txt"
+        regexp: "(?x)(?<=a #x\n b)c"
+        replace: 'R'
+
+    - name: a verbose comment leaves the following error position in source coordinates
+      ansible.builtin.replace:
+        path: "{{ playbook_dir }}/target.txt"
+        regexp: "(?x)a # comment\n)"
+        replace: 'P'
+      ignore_errors: true
+
+    - name: scoped verbose mode affects its own body only
+      ansible.builtin.replace:
+        path: "{{ playbook_dir }}/target.txt"
+        regexp: "(?x)(?-x:a b)c)"
+        replace: 'P'
+      ignore_errors: true
+
+    - name: verbose whitespace inside a brace quantifier is literal
+      ansible.builtin.replace:
+        path: "{{ playbook_dir }}/target.txt"
+        regexp: "(?x)a{ 2}"
+        replace: 'L'
+
+    - name: a bad class range inside a verbose comment is not a range
+      ansible.builtin.replace:
+        path: "{{ playbook_dir }}/target.txt"
+        regexp: "(?x)# [z-a]\na"
+        replace: 'V'
+
+    - name: an earlier bad class range beats a later invalid escape
+      ansible.builtin.replace:
+        path: "{{ playbook_dir }}/target.txt"
+        regexp: '[z-a]\N{'
+        replace: 'P'
+      ignore_errors: true
+
+    - name: a repeat above PCRE2's 65535 cap is accepted for a simple atom
+      ansible.builtin.replace:
+        path: "{{ playbook_dir }}/target.txt"
+        regexp: 'a{65536}'
+        replace: 'H'
+
+    - name: a comma-form repeat with no bounds is Python's unbounded repeat
+      ansible.builtin.replace:
+        path: "{{ playbook_dir }}/target.txt"
+        regexp: 'a{,}'
+        replace: 'K'
+
+    - name: a repeated high bound is multiple repeat at its token start
+      ansible.builtin.replace:
+        path: "{{ playbook_dir }}/target.txt"
+        regexp: 'a{65536}{2}'
+        replace: 'P'
+      ignore_errors: true
+
+    - name: a high bound after an unbounded repeat is multiple repeat
+      ansible.builtin.replace:
+        path: "{{ playbook_dir }}/target.txt"
+        regexp: 'a*{65536}'
+        replace: 'P'
+      ignore_errors: true
+
+    - name: a high bound with no preceding atom is nothing to repeat
+      ansible.builtin.replace:
+        path: "{{ playbook_dir }}/target.txt"
+        regexp: '{65536}'
+        replace: 'P'
+      ignore_errors: true
+
+    - name: a bad class range after a high bound still reports its own position
+      ansible.builtin.replace:
+        path: "{{ playbook_dir }}/target.txt"
+        regexp: 'a{65536}[z-a]'
+        replace: 'P'
+      ignore_errors: true

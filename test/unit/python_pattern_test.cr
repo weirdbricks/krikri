@@ -175,17 +175,64 @@ describe PythonPattern do
       PythonPattern.scan("a{4294967295}").error.must_equal("the repetition number is too large")
     end
 
-    it "accepts Python-valid bounds PCRE2 rejects over 65535, worded as OverflowError" do
-      # CPython accepts these; PCRE2 caps at 65535, so python_error can
-      # only offer the too-large wording (the scan itself stays clean).
+    it "expands Python-valid bounds over PCRE2's 65535 cap for simple atoms" do
+      # CPython accepts every bound below MAXREPEAT; PCRE2 caps a literal
+      # quantifier at 65535, so the translator splits the count into
+      # chunks PCRE2 can compile.
       PythonPattern.scan("a{65536}").error.must_be_nil
-      PythonPattern.python_error("a{65536}").must_equal("the repetition number is too large")
+      PythonPattern.scan("a{65536}").translated.must_equal("a{65535}a{1}")
+      PythonPattern.python_error("a{65536}").must_be_nil
+      PythonPattern.python_error("a{65536,65537}").must_be_nil
+      PythonPattern.python_error("a{65536,65537}+").must_be_nil
+      PythonPattern.python_error("a{65536,}").must_be_nil
+      PythonPattern.python_error("a{,65536}").must_be_nil
+      PythonPattern.python_error("a{65536}?").must_be_nil
+      PythonPattern.python_error("a{65536}+").must_be_nil
+      PythonPattern.python_error("[ab]{65536}").must_be_nil
+      PythonPattern.python_error("\\d{65536}").must_be_nil
+      # Past PCRE2's 16-bit link-size ceiling the old wording remains.
       PythonPattern.python_error("a{4294967294}").must_equal("the repetition number is too large")
+    end
+
+    it "matches the same repetition counts after expanding a high bound" do
+      exact_translated = PythonPattern.scan("a{65536}").translated
+      exact = Regex.new("\\A(?:#{exact_translated})\\z")
+      exact.matches?("a" * 65536).must_equal(true)
+      exact.matches?("a" * 65535).must_equal(false)
+      exact.matches?("a" * 65537).must_equal(false)
+      bounded_translated = PythonPattern.scan("a{65535,65536}").translated
+      bounded = Regex.new("\\A(?:#{bounded_translated})\\z")
+      bounded.matches?("a" * 65535).must_equal(true)
+      bounded.matches?("a" * 65536).must_equal(true)
+      bounded.matches?("a" * 65537).must_equal(false)
+    end
+
+    it "words a high bound after an unusable or already-repeated item at parse time" do
+      PythonPattern.python_error("{65536}").must_equal("nothing to repeat at position 0")
+      PythonPattern.python_error("^{65536}").must_equal("nothing to repeat at position 1")
+      PythonPattern.python_error("a*{65536}").must_equal("multiple repeat at position 2")
+      PythonPattern.python_error("a{65536}{2}").must_equal("multiple repeat at position 8")
+      PythonPattern.python_error("a{65536}[z-a]").must_equal("bad character range z-a at position 9")
+      PythonPattern.python_error("[z-a]a{65536}").must_equal("bad character range z-a at position 1")
+      PythonPattern.python_error("[z-a]\\N{").must_equal("bad character range z-a at position 1")
+    end
+
+    it "keeps structural parse errors ahead of conditional references and look-behind widths" do
+      PythonPattern.python_error("(?<=a+)(?(1)a|b)").must_equal("invalid group reference 1 at position 10")
+      PythonPattern.python_error("(?<=a+)(?(1)a|b").must_equal("missing ), unterminated subpattern at position 7")
+      PythonPattern.python_error(")(?(1)a|b)").must_equal("unbalanced parenthesis at position 0")
+      PythonPattern.python_error("(?(1)a").must_equal("missing ), unterminated subpattern at position 0")
+      PythonPattern.python_error("(?<=a+)[").must_equal("unterminated character set at position 7")
+      PythonPattern.python_error("a)([z-a]").must_equal("unbalanced parenthesis at position 1")
+      PythonPattern.python_error("a{,})").must_equal("unbalanced parenthesis at position 4")
     end
 
     it "treats {,n} as {0,n} outside and inside look-behinds, as re does" do
       PythonPattern.python_error("a{,5}").must_be_nil
       PythonPattern.python_error("a{,}").must_be_nil
+      PythonPattern.scan("a{,}").translated.must_equal("a*")
+      PythonPattern.scan("a{,}?").translated.must_equal("a*?")
+      PythonPattern.scan("a{,}+").translated.must_equal("a*+")
       PythonPattern.python_error("(?<=a{,5})x").must_equal("look-behind requires fixed-width pattern")
       PythonPattern.python_error("(?<=a{,})x").must_equal("look-behind requires fixed-width pattern")
     end
@@ -220,6 +267,55 @@ describe PythonPattern do
       PythonPattern.python_error("a{2}*").must_equal("multiple repeat at position 4")
       PythonPattern.python_error("a{2}??").must_equal("multiple repeat at position 5")
       PythonPattern.python_error("a**").must_equal("multiple repeat at position 2")
+    end
+  end
+
+  describe "verbose-mode (?x) comments and whitespace (issue #3376)" do
+    it "skips verbose comments and whitespace without letting their tokens affect the scan" do
+      PythonPattern.python_error("(?x)a # ( \n b").must_be_nil
+      PythonPattern.python_error("(?x)# [z-a]\na").must_be_nil
+      PythonPattern.python_error("(?x)(?<=a b)c").must_be_nil
+      PythonPattern.python_error("(?x)(?<=a #x\n b)c").must_be_nil
+      PythonPattern.python_error("(?x)# ( unmatched\na").must_be_nil
+      PythonPattern.python_error("(?x)# c\\\na)").must_be_nil
+      PythonPattern.scan("(?x)a # ( \n b").translated.must_equal("ab")
+      PythonPattern.scan("(?x)(?<=a #x\n b)c").translated.must_equal("(?<=ab)c")
+    end
+
+    it "keeps verbose whitespace literal inside classes and when x is turned off" do
+      PythonPattern.python_error("(?x)[a b]").must_be_nil
+      PythonPattern.python_error("(?x)[z-a] # x").must_equal("bad character range z-a at position 5")
+      PythonPattern.python_error("(?x:a b)c)").must_equal("unbalanced parenthesis at position 9")
+      PythonPattern.python_error("(?x)(?-x:a b)c)").must_equal("unbalanced parenthesis at position 14")
+      PythonPattern.python_error("(?x)a\\ b)").must_equal("unbalanced parenthesis at position 8")
+      # A scoped x opened outside verbose mode must not leak past its ')'.
+      PythonPattern.scan("(?x:a) b").translated.must_equal("(?:a) b")
+      PythonPattern.scan("(?x:a(b) c) d").translated.must_equal("(?:a(b)c) d")
+    end
+
+    it "treats whitespace inside a brace quantifier as Python's parser does" do
+      PythonPattern.python_error("(?x)a{ 2}").must_be_nil
+      PythonPattern.scan("(?x)a{ 2}").translated.must_equal("a\\{2}")
+      PythonPattern.python_error("(?x)a{2, 3}").must_be_nil
+    end
+
+    it "maps error positions back through removed verbose spans, with Python's line/column suffix" do
+      PythonPattern.python_error("(?x)a # comment\n)").must_equal(
+        "unbalanced parenthesis at position 16 (line 2, column 1)")
+      PythonPattern.python_error("(?x)a # comment\n(").must_equal(
+        "missing ), unterminated subpattern at position 16 (line 2, column 1)")
+      PythonPattern.python_error("(?x)# c\na{2,1}").must_equal(
+        "min repeat greater than max repeat at position 10 (line 2, column 3)")
+      PythonPattern.python_error("(?x)a # c\nb{2,1}").must_equal(
+        "min repeat greater than max repeat at position 12 (line 2, column 3)")
+      PythonPattern.python_error("a\n)").must_equal(
+        "unbalanced parenthesis at position 2 (line 2, column 1)")
+      PythonPattern.python_error("a\n[z-a]").must_equal(
+        "bad character range z-a at position 3 (line 2, column 2)")
+    end
+
+    it "rejects a trailing backslash inside a verbose comment as re's tokenizer does" do
+      PythonPattern.python_error("(?x)# \\").must_equal("bad escape (end of pattern) at position 6")
     end
   end
 

@@ -1,0 +1,111 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [create the target file] **************************************************
+changed: [localhost]
+
+TASK [a verbose comment's tokens do not open groups or classes] ****************
+changed: [localhost]
+
+TASK [a verbose comment does not change the width of a look-behind] ************
+ok: [localhost]
+
+TASK [a verbose comment leaves the following error position in source coordinates] ***
+[ERROR]: Task failed: Module failed: unbalanced parenthesis at position 16 (line 2, column 1)
+Origin: <WORK>/playbook.yml:24:7
+
+22         replace: 'R'
+23
+24     - name: a verbose comment leaves the following error position in source coordinates
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Module failed: unbalanced parenthesis at position 16 (line 2, column 1)"}
+...ignoring
+
+TASK [scoped verbose mode affects its own body only] ***************************
+[ERROR]: Task failed: Module failed: unbalanced parenthesis at position 14
+Origin: <WORK>/playbook.yml:31:7
+
+29       ignore_errors: true
+30
+31     - name: scoped verbose mode affects its own body only
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Module failed: unbalanced parenthesis at position 14"}
+...ignoring
+
+TASK [verbose whitespace inside a brace quantifier is literal] *****************
+changed: [localhost]
+
+TASK [a bad class range inside a verbose comment is not a range] ***************
+ok: [localhost]
+
+TASK [an earlier bad class range beats a later invalid escape] *****************
+[ERROR]: Task failed: Module failed: bad character range z-a at position 1
+Origin: <WORK>/playbook.yml:50:7
+
+48         replace: 'V'
+49
+50     - name: an earlier bad class range beats a later invalid escape
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Module failed: bad character range z-a at position 1"}
+...ignoring
+
+TASK [a repeat above PCRE2's 65535 cap is accepted for a simple atom] **********
+ok: [localhost]
+
+TASK [a comma-form repeat with no bounds is Python's unbounded repeat] *********
+changed: [localhost]
+
+TASK [a repeated high bound is multiple repeat at its token start] *************
+[ERROR]: Task failed: Module failed: multiple repeat at position 8
+Origin: <WORK>/playbook.yml:69:7
+
+67         replace: 'K'
+68
+69     - name: a repeated high bound is multiple repeat at its token start
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Module failed: multiple repeat at position 8"}
+...ignoring
+
+TASK [a high bound after an unbounded repeat is multiple repeat] ***************
+[ERROR]: Task failed: Module failed: multiple repeat at position 2
+Origin: <WORK>/playbook.yml:76:7
+
+74       ignore_errors: true
+75
+76     - name: a high bound after an unbounded repeat is multiple repeat
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Module failed: multiple repeat at position 2"}
+...ignoring
+
+TASK [a high bound with no preceding atom is nothing to repeat] ****************
+[ERROR]: Task failed: Module failed: nothing to repeat at position 0
+Origin: <WORK>/playbook.yml:83:7
+
+81       ignore_errors: true
+82
+83     - name: a high bound with no preceding atom is nothing to repeat
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Module failed: nothing to repeat at position 0"}
+...ignoring
+
+TASK [a bad class range after a high bound still reports its own position] *****
+[ERROR]: Task failed: Module failed: bad character range z-a at position 9
+Origin: <WORK>/playbook.yml:90:7
+
+88       ignore_errors: true
+89
+90     - name: a bad class range after a high bound still reports its own position
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Module failed: bad character range z-a at position 9"}
+...ignoring
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=14   changed=4    unreachable=0    failed=0    skipped=0    rescued=0    ignored=7   
+
