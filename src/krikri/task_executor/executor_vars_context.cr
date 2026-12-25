@@ -170,6 +170,23 @@ module Krikri
     end
 
     @keyword_render_cache = Hash(KeywordRenderKey, KeywordRenderEntry).new
+
+    # The port: keyword's typed render outcome (issue #3296 leftover).
+    # `port:` needs the TYPED value of a whole `{{ ... }}` (a number
+    # prints unquoted in real's conversion error), so it cannot ride
+    # KeywordRenderResult's string; it gets its own memo keyed by the
+    # same shape, and the entry pins the vars-context object the render
+    # read, exactly as KeywordRenderEntry does.
+    private struct KeywordPortRenderEntry
+      getter typed : JSON::Any?
+      getter error : Exception?
+      getter vars_context : Hash(String, JSON::Any)
+
+      def initialize(@typed : JSON::Any?, @error : Exception?, @vars_context : Hash(String, JSON::Any))
+      end
+    end
+
+    @keyword_port_memo = Hash(KeywordRenderKey, KeywordPortRenderEntry).new
     alias ParamKeyScan = NamedTuple(
       first_nonblank_idx: Int32?,
       fold_indices: Array(Int32),
@@ -841,7 +858,7 @@ module Krikri
       # ansible's int conversion refuses is left out: the executor's
       # keyword post-validation fails that task with real's message before
       # any dispatch.
-      if (keyword_port = keyword_port_value(task, vars_context))
+      if (keyword_port = keyword_port_value(task, host, vars_context))
         vars_context[ConnectionSettings::KEYWORD_PORT_VAR] = JSON::Any.new(keyword_port.to_i64)
       end
 
@@ -3674,7 +3691,7 @@ module Krikri
       if error = connection_play_context_invalid_error(task, host, vars_context)
         return error
       end
-      if error = port_keyword_invalid_error(task, vars_context)
+      if error = port_keyword_invalid_error(task, host, vars_context)
         return error
       end
       nil
@@ -3918,16 +3935,16 @@ module Krikri
     # cannot be evaluated (the post-validation error path decides), or
     # when ansible's int conversion refuses it (that same path fails the
     # task before dispatch).
-    private def keyword_port_value(task : Task, vars_context : Hash(String, JSON::Any)) : Int32?
-      resolve_keyword_port(task, vars_context)[:number]
+    private def keyword_port_value(task : Task, host : Host, vars_context : Hash(String, JSON::Any)) : Int32?
+      resolve_keyword_port(task, host, vars_context)[:number]
     end
 
     # Real's port post-validation: the inherited FieldAttribute value is
     # templated, then Base._get_validated_value's int conversion runs. A
     # value it refuses fails the task with its Python repr; an undefined
     # reference in the template is the usual keyword-templating failure.
-    private def port_keyword_invalid_error(task : Task, vars_context : Hash(String, JSON::Any)) : TaskKeywordError?
-      resolved = resolve_keyword_port(task, vars_context)
+    private def port_keyword_invalid_error(task : Task, host : Host, vars_context : Hash(String, JSON::Any)) : TaskKeywordError?
+      resolved = resolve_keyword_port(task, host, vars_context)
       return resolved[:error] if resolved[:error]
       if invalid = resolved[:invalid]
         return KeywordIntReprError.new("port", invalid)
@@ -3935,7 +3952,7 @@ module Krikri
       nil
     end
 
-    private def resolve_keyword_port(task : Task, vars_context : Hash(String, JSON::Any)) : NamedTuple(number: Int32?, invalid: String?, error: TaskKeywordError?)
+    private def resolve_keyword_port(task : Task, host : Host, vars_context : Hash(String, JSON::Any)) : NamedTuple(number: Int32?, invalid: String?, error: TaskKeywordError?)
       # A literal the parser already refused (the value real's int
       # conversion rejects, with its repr).
       if raw = task.port_invalid
@@ -3945,31 +3962,29 @@ module Krikri
         return {number: number, invalid: nil, error: nil}
       end
       return {number: nil, invalid: nil, error: nil} unless expr = task.port_expr
-      typed = begin
-        render_keyword_port_expr(expr, vars_context)
-      rescue e : UndefinedVariableError
-        return {number: nil, invalid: nil, error: TaskKeywordError.new("port", e.message)}
-      rescue ex
-        raise ex unless render_failure?(ex)
+      outcome = render_keyword_port_expr(task, host, expr, vars_context)
+      if failure = outcome.error
+        return {number: nil, invalid: nil, error: TaskKeywordError.new("port", failure.message)} if failure.is_a?(UndefinedVariableError)
+        raise failure unless render_failure?(failure)
         # An evaluator gap (unknown filter, syntax) degrades to "unset"
         # rather than inventing a conversion error real words differently.
         return {number: nil, invalid: nil, error: nil}
       end
-      return resolve_inherited_keyword_port(task, vars_context) if typed.try(&.as_s?) == Krikri::OMIT_SENTINEL
+      typed = outcome.typed
+      return resolve_inherited_keyword_port(task, host, vars_context) if typed.try(&.as_s?) == Krikri::OMIT_SENTINEL
       number, invalid = PortKeyword.from_json(typed)
       {number: number, invalid: invalid, error: nil}
     end
 
     # A templated port: resolving to omit resets the FieldAttribute to its
     # inherited/default value instead of failing int conversion.
-    private def resolve_inherited_keyword_port(task : Task, vars_context : Hash(String, JSON::Any)) : NamedTuple(number: Int32?, invalid: String?, error: TaskKeywordError?)
+    private def resolve_inherited_keyword_port(task : Task, host : Host, vars_context : Hash(String, JSON::Any)) : NamedTuple(number: Int32?, invalid: String?, error: TaskKeywordError?)
       if expr = task.inherited_port_expr
-        typed = begin
-          render_keyword_port_expr(expr, vars_context)
-        rescue ex
-          raise ex unless render_failure?(ex)
-          nil
+        outcome = render_keyword_port_expr(task, host, expr, vars_context)
+        if (failure = outcome.error) && !render_failure?(failure)
+          raise failure
         end
+        typed = outcome.error ? nil : outcome.typed
         if typed && typed.as_s? != Krikri::OMIT_SENTINEL
           number, invalid = PortKeyword.from_json(typed)
           return {number: number, invalid: invalid, error: nil}
@@ -3984,11 +3999,54 @@ module Krikri
     # A whole `{{ ... }}` expression is evaluated for its TYPED value so a
     # rendered number prints unquoted in the conversion error, exactly
     # like real; mixed text (`port: "2{{ x }}"`) is a string by then.
-    private def render_keyword_port_expr(expr : String, vars_context : Hash(String, JSON::Any)) : JSON::Any?
-      if whole = PortKeyword::WHOLE_EXPRESSION.match(expr)
-        return VarSubstitutor.new(vars: vars_context).evaluate_structured_strict(whole[1])
+    # Memoized per (task, keyword, expression, vars context) like every
+    # other deferred keyword (issue #3296): build_vars_context asks for
+    # the value and the post-validation probe asks for the error, and a
+    # side-effecting template must run once, not once per consumer (and
+    # not once per host rebuild that reuses the same context object).
+    private def render_keyword_port_expr(task : Task, host : Host?, expr : String, vars_context : Hash(String, JSON::Any)) : KeywordPortRenderEntry
+      # Keyed on (task, host, @hv_generation) instead of the vars
+      # hash's object_id: build_vars_context fabricates a fresh hash
+      # per call (the probe build and the execute build are different
+      # objects with identical contents), so an object_id key misses
+      # exactly where the duplicate renders happen. @hv_generation is
+      # the executor's host-vars generation - it bumps on every fact/
+      # register/set_fact/add_host write - so a cached entry is reused
+      # only while the host's vars are unchanged, and a loop item or a
+      # later task that writes a var this template reads re-renders
+      # under the new generation. The implicit Gathering Facts task
+      # passes its host the same way (its context is the per-host
+      # gather layer from gather_connection_var_layers).
+      # Loop bindings change per iteration without bumping
+      # @hv_generation (no fact/register write need occur), so fold
+      # the loop var's value into the key: a port: that reads `item`
+      # re-renders per distinct item, while a side-effecting template
+      # that ignores it renders once.
+      loop_fingerprint = if host
+                           loop_name = vars_context["ansible_loop_var"]?.try(&.as_s?) || task.loop_var || "item"
+                           "#{loop_name}=#{vars_context[loop_name]?.try(&.to_json) || "-"}|#{vars_context["ansible_loop"]?.try(&.to_json) || "-"}"
+                         else
+                           ""
+                         end
+      cache_key = KeywordRenderKey.new(task, "port", "#{expr}\u0000#{loop_fingerprint}",
+        @hv_generation.to_u64,
+        host.try(&.name), false, false, nil)
+      if cached = @keyword_port_memo[cache_key]?
+        return cached
       end
-      JSON::Any.new(VarSubstitutor.new(vars: vars_context).substitute(expr, strict: true))
+      entry = begin
+        typed = if whole = PortKeyword::WHOLE_EXPRESSION.match(expr)
+                  VarSubstitutor.new(vars: vars_context).evaluate_structured_strict(whole[1])
+                else
+                  JSON::Any.new(VarSubstitutor.new(vars: vars_context).substitute(expr, strict: true))
+                end
+        KeywordPortRenderEntry.new(typed, nil, vars_context)
+      rescue ex
+        KeywordPortRenderEntry.new(nil, ex, vars_context)
+      end
+      @keyword_port_memo.clear if @keyword_port_memo.size >= 256
+      @keyword_port_memo[cache_key] = entry
+      entry
     end
 
     private def templated_bool_keyword_error(task : Task, keyword : String, expr : String, vars_context : Hash(String, JSON::Any)) : KeywordBooleanError?

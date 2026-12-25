@@ -723,6 +723,10 @@ module Krikri
       @play_port_expr : String? = nil,
       @play_port_invalid : String? = nil,
       @play_port_origin : {String, Int32, Int32}? = nil,
+      # The synthetic implicit Gathering Facts task the play-level
+      # port: render memoizes on (issue #3296 leftover); see
+      # gather_play_port_resolution.
+      @gather_port_task : Task? = nil,
     )
       # A retry loop cannot share an SSH round trip with anything: its
       # attempts are sequential by nature. With the ignored-strategy
