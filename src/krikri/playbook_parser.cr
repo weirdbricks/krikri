@@ -4137,16 +4137,23 @@ module Krikri
     # The Origin of a PlaybookInclude key refusal points at the key itself
     # (`hosts:` at 2:3), not at its value - the same walk-back from the
     # value node the play-level attribute validation does.
+
+    # The KEY token's position for a source-map position that records the
+    # value's start: walk back on the same source line to `key:`.
+    private def self.key_origin_pos(source_file : String?, pos : YamlSourceMap::Pos?, key : String) : YamlSourceMap::Pos?
+      return pos unless pos && source_file && File.file?(source_file)
+      line = pos[0]
+      return pos unless line > 0
+      src_line = File.read_lines(source_file)[line - 1]?
+      key_idx = src_line.try(&.index("#{key}:"))
+      (key_idx && key_idx > 0) ? {line, key_idx + 1} : pos
+    end
+
     private def self.import_playbook_key_origin(source_file : String?, source_map : YamlSourceMap?,
                                                 index : Int32, key : String) : YamlSourceMap::Pos?
       return nil unless source_map
       pos = source_map.at?("#{task_source_prefix("", index)}/#{key}") || return nil
-      if (line = pos[0]) > 0 && source_file && File.file?(source_file)
-        src_line = File.read_lines(source_file)[line - 1]?
-        key_idx = src_line.try(&.index("#{key}:"))
-        pos = {line, key_idx + 1} if key_idx && key_idx > 0
-      end
-      pos
+      key_origin_pos(source_file, pos, key)
     end
 
     # The path an import_playbook: entry names, after the two load steps
@@ -4982,7 +4989,7 @@ module Krikri
       if run_once_yaml = yaml["run_once"]?
         if expr = template_expression(run_once_yaml)
           play.run_once_expr = expr
-          apply_play_run_once_expr(play.tasks, expr, play_keyword_origin(source_file, source_map, index, "run_once"))
+          apply_play_strategy_expr(play.tasks, "run_once", expr, play_keyword_origin(source_file, source_map, index, "run_once"))
         else
           apply_play_run_once(play.tasks,
             run_once_boolean_value(run_once_yaml),
@@ -5105,10 +5112,6 @@ module Krikri
       end
     end
 
-    private def self.apply_play_run_once_expr(tasks : Array(Task), expr : String, origin : {String, Int32, Int32}?) : Nil
-      apply_play_strategy_expr(tasks, "run_once", expr, origin)
-    end
-
     private def self.apply_play_strategy_expr(tasks : Array(Task), keyword : String, expr : String, origin : {String, Int32, Int32}?) : Nil
       tasks.each do |task|
         if keyword == "run_once"
@@ -5140,13 +5143,7 @@ module Krikri
     # run_once: value as (its own TRUE set, so `run_once: on` and
     # `run_once: 1` both mean once).
     private def self.run_once_boolean_value(yaml : YAML::Any) : Bool
-      case raw = yaml.raw
-      when Bool   then raw
-      when Int    then raw == 1
-      when Float  then raw == 1.0
-      when String then %w[y yes on 1 true t].includes?(raw.strip.downcase)
-      else             false
-      end
+      ansible_bool_value(yaml) || false
     end
 
     # A play-level keyword's VALUE token in the playbook source, as an
@@ -7339,15 +7336,7 @@ module Krikri
         # Ansible's Origin points at the KEY itself (live-verified:
         # `      static: no` → column 7, the 's'), so walk back to the
         # key's own column on the same line.
-        static_pos = source_map.try(&.at?("#{task_source_prefix(source_prefix, index)}/static")).try do |pos|
-          line = pos[0]
-          src_line = nil
-          if line > 0 && source_file && File.file?(source_file)
-            src_line = File.read_lines(source_file)[line - 1]?
-          end
-          key_idx = src_line.try(&.index("static:"))
-          key_idx ? {line, key_idx + 1} : pos
-        end
+        static_pos = key_origin_pos(source_file, source_map.try(&.at?("#{task_source_prefix(source_prefix, index)}/static")), "static")
         static_render = origin_error_render_at(
           static_message, source_file, source_map, static_pos)
         raise InvalidTaskAttributeError.new(static_message, static_render)
@@ -7745,11 +7734,7 @@ module Krikri
 
       # Parse task-level settings - FIXED to handle boolean values safely
       parse_common_task_attributes(task, task_hash, play, handler ? "Handler" : "Task", source_file, source_map, source_prefix, index)
-      task.register = task_hash["register"]?.try do |v|
-        register_value = safe_yaml_to_string(v)
-        validate_register_name(register_value, source_file, source_map, task_source_prefix(source_prefix, index), v)
-        register_value
-      end
+      task.register = register_from_hash(task_hash, source_file, source_map, source_prefix, index)
       # Task's own check_mode: wins; unset falls back to the ambient
       # play/block scope (play.check_mode is temporarily the enclosing
       # block's value while its children parse - see parse_block_task).
@@ -9395,11 +9380,7 @@ module Krikri
       # later `when: <reg> is not skipped` died on the undefined name
       # (issue #1080, live-verified vs 2.19.11: the action's own result
       # is registered like any other task's).
-      task.register = task_hash["register"]?.try do |v|
-        register_value = safe_yaml_to_string(v)
-        validate_register_name(register_value, source_file, source_map, task_source_prefix(source_prefix, source_index), v)
-        register_value
-      end
+      task.register = register_from_hash(task_hash, source_file, source_map, source_prefix, source_index)
       task
     end
 
@@ -9557,11 +9538,7 @@ module Krikri
       # idiom) silently dropped the register entirely - task.register
       # stayed nil, so vars_result was never bound and any later
       # reference raised "'vars_result.results' is undefined".
-      task.register = task_hash["register"]?.try do |v|
-        register_value = safe_yaml_to_string(v)
-        validate_register_name(register_value, source_file, source_map, task_source_prefix(source_prefix, source_index), v)
-        register_value
-      end
+      task.register = register_from_hash(task_hash, source_file, source_map, source_prefix, source_index)
 
       if tags_yaml = task_hash["tags"]?
         task.tags = flatten_tag_list(tags_yaml)
@@ -10774,13 +10751,7 @@ module Krikri
       loop_control.each_key do |key|
         key_str = key.to_s
         next if LOOP_CONTROL_KEYWORDS.includes?(key_str)
-        pos = source_map.try(&.at?("#{prefix}/#{key_str}"))
-        if pos && (line = pos[0]) > 0 && source_file && File.file?(source_file)
-          if src_line = File.read_lines(source_file)[line - 1]?
-            key_idx = src_line.index("#{key_str}:")
-            pos = {line, key_idx + 1} if key_idx
-          end
-        end
+        pos = key_origin_pos(source_file, source_map.try(&.at?("#{prefix}/#{key_str}")), key_str)
         raise LoopControlError.new(origin_error_render_at(
           "'#{key_str}' is not a valid attribute for a LoopControl",
           source_file, source_map, pos))
@@ -10990,11 +10961,7 @@ module Krikri
                 "\"invalid_task_attribute_failed\" configuration"
       pos = source_map.at?("#{prefix}/#{key}")
       return nil unless pos
-      if (line = pos[0]) > 0 && source_file && File.file?(source_file)
-        src_line = File.read_lines(source_file)[line - 1]?
-        key_idx = src_line.try(&.index("#{key}:"))
-        pos = {line, key_idx + 1} if key_idx
-      end
+      pos = key_origin_pos(source_file, pos, key)
       origin_error_render_at(message, source_file, source_map, pos)
     end
 
@@ -11098,11 +11065,7 @@ module Krikri
         next if PLAY_ATTRIBUTES.includes?(key_str)
         render = nil
         if source_map && (pos = source_map.at?("#{task_source_prefix("", index)}/#{key_str}"))
-          if (line = pos[0]) > 0 && source_file && File.file?(source_file)
-            src_line = File.read_lines(source_file)[line - 1]?
-            key_idx = src_line.try(&.index("#{key_str}:"))
-            pos = {line, key_idx + 1} if key_idx && key_idx > 0
-          end
+          pos = key_origin_pos(source_file, pos, key_str)
           render = origin_error_render_at(
             "'#{key_str}' is not a valid attribute for a Play",
             source_file, source_map, pos)
@@ -11316,11 +11279,7 @@ module Krikri
         # on the wrapper - same refusal, same shape.
         render = nil
         if source_map && (pos = source_map.at?("#{task_source_prefix(source_prefix, source_index)}/#{key_str}"))
-          if (line = pos[0]) > 0 && source_file && File.file?(source_file)
-            src_line = File.read_lines(source_file)[line - 1]?
-            key_idx = src_line.try(&.index("#{key_str}:"))
-            pos = {line, key_idx + 1} if key_idx && key_idx > 0
-          end
+          pos = key_origin_pos(source_file, pos, key_str)
           render = origin_error_render_at(
             "'#{key_str}' is not a valid attribute for a Block",
             source_file, source_map, pos)
@@ -12115,6 +12074,50 @@ module Krikri
       end
     end
 
+    private def self.register_from_hash(task_hash : Hash(YAML::Any, YAML::Any), source_file : String?, source_map : YamlSourceMap?, source_prefix : String, source_index : Int32) : String?
+      task_hash["register"]?.try do |v|
+        register_value = safe_yaml_to_string(v)
+        validate_register_name(register_value, source_file, source_map, task_source_prefix(source_prefix, source_index), v)
+        register_value
+      end
+    end
+
+    private def self.include_vars_value(task_hash : Hash(YAML::Any, YAML::Any)) : Hash(String, JSON::Any)?
+      return nil unless vars_yaml = task_hash["vars"]?.try(&.as_h?)
+      vars = Hash(String, JSON::Any).new
+      vars_yaml.each { |key, value| vars[key.to_s] = Vault.maybe_decrypt_json(Vault.yaml_value_to_json(value, typed_keys: true)) }
+      vars
+    end
+
+    # The loop source of a dynamic include statement, shared by
+    # include_tasks:/include_role:: template first, then literal
+    # loop:/with_items:/with_list:, a bare scalar with_*, the native
+    # legacy keywords, then any other with_<lookup>: source.
+    private def self.parse_include_loop_source(task : Task, task_hash : Hash(YAML::Any, YAML::Any)) : Nil
+      if template_loop = find_loop_template(task_hash)
+        task.loop_template_kind = template_loop[0]
+        task.loop_template = template_loop[1]
+        task.loop_template_array_wrapped = template_loop[2]
+      elsif loop_yaml = task_hash["loop"]?.try(&.as_a?)
+        task.loop_items = loop_yaml.map { |item| JSON.parse(item.to_json) }
+        task.loop_literal_kind = "loop"
+      elsif with_items = task_hash["with_items"]?.try(&.as_a?)
+        task.loop_items = with_items.map { |item| JSON.parse(item.to_json) }
+        task.loop_items_needs_flatten = true
+        task.loop_literal_kind = "with_items"
+      elsif with_list = task_hash["with_list"]?
+        task.loop_items = parse_with_list_items(with_list)
+      elsif with_items_scalar = scalar_with_items_value(task_hash)
+        task.loop = [with_items_scalar]
+        task.loop_items = task.loop
+      elsif parse_native_loop_keywords(task, task_hash)
+      elsif generic_lookup = find_generic_lookup_loop(task_hash)
+        task.loop_lookup_plugin = generic_lookup[0]
+        task.loop_lookup_terms = generic_lookup[1]
+        task.loop_lookup_scalar = generic_lookup[2]
+      end
+    end
+
     private def self.parse_include_tasks(name : String, task_hash : Hash(YAML::Any, YAML::Any), file_rel : String, play : Play, file_dir : String, include_file_native : JSON::Any? = nil, source_file : String? = nil, source_map : YamlSourceMap? = nil, source_prefix : String = "", source_index : Int32 = 0, handler : Bool = false, merged_args : Hash(String, YAML::Any)? = nil) : Task
       # A handler's include_tasks: is real's HandlerTaskInclude, so its
       # attribute refusals name that class (live-verified vs 2.21.6:
@@ -12140,15 +12143,9 @@ module Krikri
       # The include-family parsers return before the main parse_task path's
       # register: handling, so it was silently dropped and every later
       # `when:` referencing the name failed with "'x' is undefined".
-      task.register = task_hash["register"]?.try do |v|
-        register_value = safe_yaml_to_string(v)
-        validate_register_name(register_value, source_file, source_map, task_source_prefix(source_prefix, source_index), v)
-        register_value
-      end
+      task.register = register_from_hash(task_hash, source_file, source_map, source_prefix, source_index)
 
-      if vars_yaml = task_hash["vars"]?.try(&.as_h?)
-        vars = Hash(String, JSON::Any).new
-        vars_yaml.each { |key, value| vars[key.to_s] = Vault.maybe_decrypt_json(Vault.yaml_value_to_json(value, typed_keys: true)) }
+      if vars = include_vars_value(task_hash)
         task.include_vars = vars
         # Also into task.vars (build_vars_context's normal task-vars tier) -
         # Ansible's `vars:` on an include_tasks: is visible to the
@@ -12180,56 +12177,7 @@ module Krikri
       # with_nested/etc set a normal task gets - a reasonable scope
       # limit given how rarely those combine with include_tasks in
       # practice.
-      if template_loop = find_loop_template(task_hash)
-        # The scalar-template form (`loop: "{{ users_groups }}"`) - by far
-        # the more common real-world shape (robertdebock.users' own "Loop
-        # over users_groups"/"Loop over users") than a literal YAML list.
-        # Previously unhandled here entirely: task.loop_items stayed nil,
-        # the include ran exactly once with no item bound, and any custom
-        # loop_var (`group`/`user`) resolved as "undefined" throughout the
-        # included file.
-        task.loop_template_kind = template_loop[0]
-        task.loop_template = template_loop[1]
-        task.loop_template_array_wrapped = template_loop[2]
-      elsif loop_yaml = task_hash["loop"]?.try(&.as_a?)
-        task.loop_items = loop_yaml.map { |item| JSON.parse(item.to_json) }
-        # Same literal-keyword record as the include_vars: parser above: an
-        # item that reads a top-level fact deprecates at its own element
-        # (issue #2075), which needs the keyword the list was written under.
-        task.loop_literal_kind = "loop"
-      elsif with_items = task_hash["with_items"]?.try(&.as_a?)
-        task.loop_items = with_items.map { |item| JSON.parse(item.to_json) }
-        task.loop_items_needs_flatten = true
-        task.loop_literal_kind = "with_items"
-      elsif with_list = task_hash["with_list"]?
-        # with_list: IS loop: under its legacy name - see parse_with_list_items.
-        task.loop_items = parse_with_list_items(with_list)
-      elsif with_items_scalar = scalar_with_items_value(task_hash)
-        # A BARE scalar with_items:/with_list: source (no {{ }}) is ONE
-        # literal item - real's with_items/with_list wrap non-lists
-        # (`with_items: strongswan` -> item=strongswan; `with_items: 5` ->
-        # item=5; probed vs 2.19.11 2026-10-10, janneojala.strongswan's
-        # `with_items: strongswan` round 5410000). The old parse fell
-        # through every branch, the loop resolved empty, and the task ran
-        # once with 'item' undefined.
-        task.loop = [with_items_scalar]
-        task.loop_items = task.loop
-      elsif parse_native_loop_keywords(task, task_hash)
-        # Every other dedicated legacy lookup keyword (with_first_found:,
-        # with_subelements: - f5devcentral.bigiq_move_app_dashboard's own
-        # `include_tasks: ... with_subelements: [apps, pin]` - and the
-        # full with_dict:/with_nested:/with_together:/with_sequence:/
-        # with_indexed_items:/with_fileglob:/with_file:/with_flattened:/
-        # with_filetree: set). Issue #2920: before this they were dropped
-        # entirely, so the include ran once with `item` unbound.
-      elsif generic_lookup = find_generic_lookup_loop(task_hash)
-        # Any other with_<lookup>: source (with_url:, with_lines:, ...):
-        # Ansible runs the include once per lookup result, same as
-        # the loop:/with_items: forms above.
-        task.loop_lookup_plugin = generic_lookup[0]
-        task.loop_lookup_terms = generic_lookup[1]
-        task.loop_lookup_scalar = generic_lookup[2]
-      end
+      parse_include_loop_source(task, task_hash)
 
       # loop_control.loop_var - expose each item under the custom name
       # (e.g. `mount` instead of `item`), as dev-sec os_hardening does for
@@ -12705,9 +12653,7 @@ module Krikri
         end
       end
 
-      if vars_yaml = task_hash["vars"]?.try(&.as_h?)
-        vars = Hash(String, JSON::Any).new
-        vars_yaml.each { |key, value| vars[key.to_s] = Vault.maybe_decrypt_json(Vault.yaml_value_to_json(value, typed_keys: true)) }
+      if vars = include_vars_value(task_hash)
         task.include_role_vars = vars
       end
 
@@ -12717,11 +12663,7 @@ module Krikri
       # include-family parsers return before the main parse_task path's
       # register: handling, so it was silently dropped and every later
       # `when:` referencing the name failed with "'x' is undefined".
-      task.register = task_hash["register"]?.try do |v|
-        register_value = safe_yaml_to_string(v)
-        validate_register_name(register_value, source_file, source_map, task_source_prefix(source_prefix, source_index), v)
-        register_value
-      end
+      task.register = register_from_hash(task_hash, source_file, source_map, source_prefix, source_index)
       parse_include_apply(task, role_args["apply"]?, source_file, source_map, source_prefix, source_index, action)
 
       parse_common_task_attributes(task, task_hash, play, "IncludeRole", source_file, source_map, source_prefix, source_index)
@@ -12765,11 +12707,7 @@ module Krikri
         task.imported_when_origins = import_when_origins if import_when_origins
       end
 
-      if template_loop = find_loop_template(task_hash)
-        task.loop_template_kind = template_loop[0]
-        task.loop_template = template_loop[1]
-        task.loop_template_array_wrapped = template_loop[2]
-      elsif loop_scalar = task_hash["loop"]?.try(&.as_s?)
+      if !find_loop_template(task_hash) && (loop_scalar = task_hash["loop"]?.try(&.as_s?))
         # A BARE (no {{ }}) scalar loop: source - real TEMPLATES it (a
         # bare word renders as itself) and then type-fails: "The `loop`
         # value must resolve to a 'list', not 'str'." (probed vs 2.19.11
@@ -12777,46 +12715,13 @@ module Krikri
         # gives exactly that shape (the resolver's non-list typing).
         task.loop_template_kind = "loop"
         task.loop_template = loop_scalar
-      elsif loop_yaml = task_hash["loop"]?.try(&.as_a?)
-        task.loop_items = loop_yaml.map { |item| JSON.parse(item.to_json) }
-        # Real's looped role-not-found Origin points at the failing loop
-        # ITEM's own position (live-verified vs 2.19.11), not the name:
-        # value. Only a literal `loop:` sequence gets per-item origins:
-        # a templated/lookup/with_* source has no per-item source text.
-        if source_map
+      else
+        parse_include_loop_source(task, task_hash)
+        if source_map && (loop_yaml = task_hash["loop"]?.try(&.as_a?))
           loop_prefix = "#{task_source_prefix(source_prefix, source_index)}/loop"
           item_origins = loop_yaml.map_with_index { |_, i| source_map.at?("#{loop_prefix}/#{i}") }
-          # compact only after the all? check, so a missing position never
-          # shifts an origin onto the wrong item's index.
           task.include_role_loop_item_origins = item_origins.compact if item_origins.all?
         end
-      elsif with_items = task_hash["with_items"]?.try(&.as_a?)
-        task.loop_items = with_items.map { |item| JSON.parse(item.to_json) }
-        task.loop_items_needs_flatten = true
-      elsif with_list = task_hash["with_list"]?
-        # with_list: IS loop: under its legacy name - see parse_with_list_items.
-        task.loop_items = parse_with_list_items(with_list)
-      elsif with_items_scalar = scalar_with_items_value(task_hash)
-        # A BARE scalar with_items:/with_list: source (no {{ }}) is ONE
-        # literal item - real's with_items/with_list wrap non-lists
-        # (`with_items: strongswan` -> item=strongswan; `with_items: 5` ->
-        # item=5; probed vs 2.19.11 2026-10-10, janneojala.strongswan's
-        # `with_items: strongswan` round 5410000). The old parse fell
-        # through every branch, the loop resolved empty, and the task ran
-        # once with 'item' undefined.
-        task.loop = [with_items_scalar]
-        task.loop_items = task.loop
-      elsif parse_native_loop_keywords(task, task_hash)
-        # with_dict:/with_nested:/with_together:/with_sequence:/
-        # with_indexed_items:/with_first_found:/with_fileglob:/with_file:/
-        # with_flattened:/with_subelements:/with_filetree: - IncludeRole is
-        # a Task in Ansible, so all of them loop the role once per lookup
-        # result exactly as they do on a module task (issue #2920). Before
-        # this only loop:/with_items:/with_list: looped an include_role:.
-      elsif generic_lookup = find_generic_lookup_loop(task_hash)
-        task.loop_lookup_plugin = generic_lookup[0]
-        task.loop_lookup_terms = generic_lookup[1]
-        task.loop_lookup_scalar = generic_lookup[2]
       end
 
       # loop_control on the include/role statement itself: the same
@@ -14813,34 +14718,31 @@ module Krikri
       raw
     end
 
-    private def self.parse_optional_bool_or_template(yaml : YAML::Any?) : Bool?
+    # Ansible 2.21.6 boolean() spelling sets (convert_bool.py:
+    # BOOLEANS_TRUE/FALSE) - the single set every bool keyword parser here
+    # shares, so `become: "on"`, `ignore_errors: "y"` and `diff: "1.0"`
+    # mean what real reads them as.
+    BOOL_TRUE_STRINGS  = %w[y yes on 1 true t 1.0]
+    BOOL_FALSE_STRINGS = %w[n no off 0 false f 0.0]
+
+    # boolean() over a literal YAML scalar: nil for a non-scalar or an
+    # unconvertible value (callers keep their own invalid-value handling).
+    private def self.ansible_bool_value(yaml : YAML::Any?) : Bool?
       return nil unless yaml
-      case yaml.raw
-      when Bool
-        yaml.as_bool
-        # Ansible's boolean() converts the scalar through str() before
-        # matching its boolean tables, so the integer/float spellings 1, 0,
-        # 1.0 and 0.0 are accepted bool keyword values too (issue #735) -
-        # `diff: 1` used to parse to nil here and the task silently lost
-        # its diff setting.
-      when Int
-        case yaml.raw
-        when 1 then true
-        when 0 then false
-        end
-      when Float
-        case yaml.raw
-        when 1.0 then true
-        when 0.0 then false
-        end
+      case raw = yaml.raw
+      when Bool   then raw
+      when Int    then (raw == 1) ? true : ((raw == 0) ? false : nil)
+      when Float  then (raw == 1.0) ? true : ((raw == 0.0) ? false : nil)
       when String
-        case yaml.as_s.strip.downcase
-        when "true", "yes", "on", "1", "t", "y"
-          true
-        when "false", "no", "off", "0", "f", "n"
-          false
+        case raw.strip.downcase
+        when .in?(BOOL_TRUE_STRINGS)  then true
+        when .in?(BOOL_FALSE_STRINGS) then false
         end
       end
+    end
+
+    private def self.parse_optional_bool_or_template(yaml : YAML::Any?) : Bool?
+      ansible_bool_value(yaml)
     end
 
     # The one-letter/numeric string forms of ansible's boolean() tables
@@ -14849,7 +14751,7 @@ module Krikri
     # accepted.
     private def self.valid_bool_string?(value : String) : Bool
       case value.strip.downcase
-      when "true", "yes", "on", "false", "no", "off", "1", "0", "t", "f", "y", "n"
+      when .in?(BOOL_TRUE_STRINGS), .in?(BOOL_FALSE_STRINGS)
         true
       else
         false
@@ -14997,29 +14899,20 @@ module Krikri
 
     private def self.parse_ignore_errors(yaml : YAML::Any?) : Bool
       return false unless yaml
-      case yaml.raw
-      when Bool
-        yaml.as_bool
-      when String
-        str = yaml.as_s.strip
-        case str.downcase
-        when "true", "yes", "on"
-          true
-        when "false", "no", "off"
-          false
-        else
-          # A templated value (`ignore_errors: "{{ ci_github_ignore_
-          # error }}"`, levonet.ci_github_rm_branch's own idiom) - same
-          # parse-time-boolean constraint and same default-to-true
-          # heuristic as parse_become_value just below: a real playbook
-          # essentially never writes `ignore_errors: "{{ x }}"` to mean
-          # "no, don't ignore" (a literal `ignore_errors: false` is how
-          # that's actually expressed), so defaulting true here is right
-          # far more often than false - and, critically, never worse
-          # than the previous behavior of always hard-failing the task
-          # Ansible would have silently ignored.
-          str.starts_with?("{{")
-        end
+      if (value = ansible_bool_value(yaml))
+        return value
+      end
+      if (str = yaml.raw).is_a?(String) && str.strip.starts_with?("{{")
+        # A templated value (`ignore_errors: "{{ ci_github_ignore_error }}"`,
+        # levonet.ci_github_rm_branch's own idiom) - same parse-time-boolean
+        # constraint and same default-to-true heuristic as parse_become_value
+        # just below: a real playbook essentially never writes
+        # `ignore_errors: "{{ x }}"` to mean "no, don't ignore" (a literal
+        # `ignore_errors: false` is how that's actually expressed), so
+        # defaulting true here is right far more often than false - and,
+        # critically, never worse than the previous behavior of always
+        # hard-failing the task Ansible would have silently ignored.
+        true
       else
         false
       end
@@ -15048,13 +14941,8 @@ module Krikri
     # of losing the whole task outright.
     private def self.parse_become_value(yaml : YAML::Any?) : Bool?
       return nil unless yaml
-      case raw = yaml.raw
-      when Bool
-        raw
-      when String
-        return true if raw.strip.starts_with?("{{")
-        raw.strip.downcase.in?("true", "yes", "1")
-      end
+      return true if (raw = yaml.raw).is_a?(String) && raw.strip.starts_with?("{{")
+      ansible_bool_value(yaml)
     end
 
     # Python truthiness of a RAW keyword value, before any boolean
@@ -15388,23 +15276,8 @@ module Krikri
 
     private def self.stringify_value(yaml : YAML::Any) : String
       case yaml.raw
-      when String
-        yaml.as_s
-      when Int64, Int32
-        # yaml.as_i returns Int32 - raises "Arithmetic overflow" for any
-        # value outside that range, silently dropping the WHOLE task at
-        # parse time ("Skipping task ...: Arithmetic overflow", no
-        # further detail). Ansible/YAML integers aren't bounded to
-        # 32 bits - a uid: like 2147483659 (one past Int32::MAX, real
-        # Linux allows uids up to UINT32_MAX) is completely ordinary.
-        # Found via robertdebock.cve_2018_19788's own "Create user"
-        # task (`uid: 2147483659`) - the whole task silently vanished,
-        # not just that one field, so the role's actual test (a
-        # non-privileged user shouldn't be able to manage a systemd
-        # service) never ran against a real user at all.
-        yaml.as_i64.to_s
-      when Float64
-        yaml.as_f.to_s
+      when String, Int64, Int32, Float64, Nil
+        safe_yaml_to_string(yaml)
       when Bool
         # Python str() spelling ("True"/"False") - what the argspec
         # finalization puts on the wire for a str-typed option carrying a
@@ -15414,8 +15287,6 @@ module Krikri
         rescue
           yaml.raw.to_s
         end
-      when Nil
-        ""
       when Array
         # A list of scalars (Ansible's `type: list, elements: str/int`)
         # stays comma-joined, the format every existing plugin's list
