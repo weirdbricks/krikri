@@ -42,7 +42,7 @@ What changes when you swap `ansible-playbook` for `krikri-playbook`:
 | SSH round trips | Consecutive tasks for the same host are batched into one round trip (`--no-batching` to disable). |
 | Third-party collection modules | Not vendored wholesale: a `community.*` module runs only once ported to a native plugin (list: `AVAILABLE_PLUGINS` in `src/krikri/module_registry.cr`); anything else fails with a load-time `couldn't resolve module/action` refusal. A role's own `library/*.py` modules work as usual. |
 | Extra module | `json_file` - a krikri-only JSON file editor; see [docs/json-file.md](docs/json-file.md). |
-| Modules outside the krikri tree | Any module can be supplied as an external executable in any language through `--plugin-path DIR` (repeatable) or `KRIKRI_PLUGIN_PATH` - no fork and no krikri rebuild per plugin or per release. The executable speaks the same stdin-JSON/stdout-JSON protocol as a built-in module (`protocol: 1`); per-platform builds live in `plugins-<key>/` directories inside the plugin root. See [docs/external-plugins.md](docs/external-plugins.md). |
+| External modules | Any executable in any language via `--plugin-path DIR` or `KRIKRI_PLUGIN_PATH` - see [docs/external-plugins.md](docs/external-plugins.md). |
 | Cloud provider modules | Out of scope, except AWS/EC2 (`ec2_instance` and its supporting modules, `aws_ec2` inventory). |
 
 ---
