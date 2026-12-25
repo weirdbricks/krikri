@@ -1,0 +1,10 @@
+# Issue #3460: range() on a variable float names the tagged type
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    badfloat: 1.5
+  tasks:
+    - name: range over a variable holding a float
+      ansible.builtin.debug:
+        msg: "{{ range(badfloat) | list }}"

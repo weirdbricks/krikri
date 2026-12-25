@@ -1,0 +1,8 @@
+# Issue #3460: range() on a float literal names the argument type
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: range over a float literal
+      ansible.builtin.debug:
+        msg: "{{ range(1.5) | list }}"
