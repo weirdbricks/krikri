@@ -1,16 +1,24 @@
 require "../minitest_helper"
 require "file_utils"
-require "system/user"
 
 # Each test gets its own tmp_path subtree (`PluginSpecHelper.tmp_path`
-# does not create it): `fresh_file` writes a text fixture directly under
-# it; `replace_dir` creates and returns the "replace" subtree for binary
-# fixtures, links and subdirectories.
+# does not create it): `fresh_file`/`fresh_bytes` write a fixture
+# directly under it; `replace_dir` creates and returns the "replace"
+# subtree for the specs that need a directory (links, subdirs, shims).
 private def fresh_file(name : String, content : String) : String
   path = PluginSpecHelper.tmp_path(name)
   File.write(path, content)
   path
 end
+
+private def fresh_bytes(name : String, bytes : Bytes) : String
+  path = PluginSpecHelper.tmp_path(name)
+  File.write(path, bytes)
+  path
+end
+
+# "caf\xE9=1" as raw bytes: the latin-1 fixture shared by the encoding specs.
+LATIN1_CAF = "caf".to_slice + Bytes[0xe9] + "=1".to_slice
 
 private def replace_dir : String
   dir = PluginSpecHelper.tmp_path("replace")
@@ -20,6 +28,17 @@ end
 
 private def mode_of(path : String, follow_symlinks : Bool = true)
   File.info(path, follow_symlinks: follow_symlinks).permissions.value & 0o777
+end
+
+# The module-crash shape shared by the bad-regexp / bad-escape /
+# bad-encoding specs: failed, not changed, the exact crash msg (and the
+# bare `_ansible_error_detail` when given), and the file untouched.
+private def assert_module_crash(result : JSON::Any, path : String, content : String, msg : String, detail : String? = nil)
+  result["failed"].as_bool.must_equal(true)
+  result["changed"].as_bool.must_equal(false)
+  result["msg"].as_s.must_equal(msg)
+  result["_ansible_error_detail"].as_s.must_equal(detail) if detail
+  File.read(path).must_equal(content)
 end
 
 describe "replace plugin" do
@@ -42,7 +61,7 @@ describe "replace plugin" do
       "path" => path, "regexp" => "^gpgcheck.*", "replace" => "gpgcheck=1", "__krikri_remote_tty" => "1",
     })
 
-    result["failed"]?.try(&.as_bool?).must_be_nil
+    result["failed"]?.must_be_nil
     result["changed"].as_bool.must_equal(true)
     File.read(path).must_equal("gpgcheck=1\n")
   end
@@ -192,7 +211,7 @@ describe "replace plugin" do
   end
 
   it "accepts owner/group (applied on disk) and reports no stat fields (add_file_common_args)" do
-    current_user = System::User.find_by?(id: LibC.getuid.to_s).try(&.username) || ENV["USER"]? || "root"
+    current_user = ENV["USER"]? || "root"
     path = fresh_file("owner.conf", "x=1\n")
 
     result = PluginSpecHelper.run("replace", {"path" => path, "regexp" => "^x", "replace" => "y", "owner" => current_user, "group" => current_user, "mode" => "0600"})
@@ -345,8 +364,7 @@ describe "replace plugin" do
   end
 
   it "reads and writes with the given encoding" do
-    path = File.join(replace_dir, "encoding.txt")
-    File.write(path, "caf".to_slice + Bytes[0xe9] + "=1".to_slice)
+    path = fresh_bytes("encoding.txt", LATIN1_CAF)
 
     result = PluginSpecHelper.run("replace", {"path" => path, "regexp" => "=1", "replace" => "=2", "encoding" => "latin1"})
 
@@ -392,18 +410,13 @@ describe "replace plugin" do
 
     result = PluginSpecHelper.run("replace", {"path" => path, "regexp" => "=1", "replace" => "=2", "encoding" => "20"})
 
-    result["failed"].as_bool.must_equal(true)
-    result["changed"].as_bool.must_equal(false)
-    result["msg"].as_s.must_equal("Task failed: Module failed: unknown encoding: 20")
-    result["_ansible_error_detail"].as_s.must_equal("unknown encoding: 20")
-    File.read(path).must_equal("value=1\n")
+    assert_module_crash(result, path, "value=1\n", "Task failed: Module failed: unknown encoding: 20", "unknown encoding: 20")
   end
 
   it "accepts Python's codec aliases, which iconv does not take verbatim" do
     # Verdict comes from Python's codec registry (Krikri::PythonCodecs),
     # not iconv, which rejects "latin-1"/"us-ascii".
-    path = File.join(replace_dir, "enc_alias.txt")
-    File.write(path, "caf".to_slice + Bytes[0xe9] + "=1".to_slice)
+    path = fresh_bytes("enc_alias.txt", LATIN1_CAF)
 
     result = PluginSpecHelper.run("replace", {"path" => path, "regexp" => "=1", "replace" => "=2", "encoding" => "latin-1"})
 
@@ -420,10 +433,7 @@ describe "replace plugin" do
 
     result = PluginSpecHelper.run("replace", {"path" => path, "regexp" => "nomatchatall", "replace" => "\\1 changed"})
 
-    result["failed"].as_bool.must_equal(true)
-    result["changed"].as_bool.must_equal(false)
-    result["msg"].as_s.must_equal("Unable to process replace due to error: invalid group reference 1 at position 1")
-    File.read(path).must_equal("kpg here\n")
+    assert_module_crash(result, path, "kpg here\n", "Unable to process replace due to error: invalid group reference 1 at position 1")
   end
 
   it "expands Python's \\g<n> group reference spelling" do
@@ -435,7 +445,9 @@ describe "replace plugin" do
 
     numbered_result["changed"].as_bool.must_equal(true)
     File.read(numbered).must_equal("kpg2\n")
+  end
 
+  it "expands Python's \\g<name> group reference spelling" do
     named = fresh_file("gref_named.txt", "kpg here\n")
     named_result = PluginSpecHelper.run("replace", {"path" => named, "regexp" => "(?P<word>kpg) here", "replace" => "\\g<word>!"})
 
@@ -450,29 +462,25 @@ describe "replace plugin" do
 
     result = PluginSpecHelper.run("replace", {"path" => path, "regexp" => "(kpg)", "replace" => "\\g<nope>"})
 
-    result["failed"].as_bool.must_equal(true)
-    result["changed"].as_bool.must_equal(false)
-    result["msg"].as_s.must_equal("Task failed: Module failed: unknown group name 'nope'")
-    result["_ansible_error_detail"].as_s.must_equal("unknown group name 'nope'")
-    File.read(path).must_equal("kpg here\n")
+    assert_module_crash(result, path, "kpg here\n", "Task failed: Module failed: unknown group name 'nope'", "unknown group name 'nope'")
   end
 
   it "reports a bad escape in the replacement the way re.sub does" do
-    # Unknown LETTER escapes are "bad escape \q"; a trailing lone
-    # backslash is "bad escape (end of pattern)".
-    bad_letter = fresh_file("bad_escape.txt", "kpg\n")
-    bad_letter_result = PluginSpecHelper.run("replace", {"path" => bad_letter, "regexp" => "kpg", "replace" => "\\q"})
+    # Unknown LETTER escapes are "bad escape \q".
+    path = fresh_file("bad_escape.txt", "kpg\n")
 
-    bad_letter_result["failed"].as_bool.must_equal(true)
-    bad_letter_result["msg"].as_s.must_equal("Unable to process replace due to error: bad escape \\q at position 0")
-    File.read(bad_letter).must_equal("kpg\n")
+    result = PluginSpecHelper.run("replace", {"path" => path, "regexp" => "kpg", "replace" => "\\q"})
 
-    trailing = fresh_file("trailing_backslash.txt", "kpg\n")
-    trailing_result = PluginSpecHelper.run("replace", {"path" => trailing, "regexp" => "kpg", "replace" => "a\\"})
+    assert_module_crash(result, path, "kpg\n", "Unable to process replace due to error: bad escape \\q at position 0")
+  end
 
-    trailing_result["failed"].as_bool.must_equal(true)
-    trailing_result["msg"].as_s.must_equal("Unable to process replace due to error: bad escape (end of pattern) at position 1")
-    File.read(trailing).must_equal("kpg\n")
+  it "reports a trailing lone backslash in the replacement the way re.sub does" do
+    # A trailing lone backslash is "bad escape (end of pattern)".
+    path = fresh_file("trailing_backslash.txt", "kpg\n")
+
+    result = PluginSpecHelper.run("replace", {"path" => path, "regexp" => "kpg", "replace" => "a\\"})
+
+    assert_module_crash(result, path, "kpg\n", "Unable to process replace due to error: bad escape (end of pattern) at position 1")
   end
 
   it "interprets an octal escape as a byte and keeps a non-letter escape literal" do
@@ -496,10 +504,7 @@ describe "replace plugin" do
 
     result = PluginSpecHelper.run("replace", {"path" => path, "regexp" => "(?<foo>bar)", "replace" => "BAZ"})
 
-    result["failed"].as_bool.must_equal(true)
-    result["changed"].as_bool.must_equal(false)
-    result["msg"].as_s.must_equal("Task failed: Module failed: unknown extension ?<f at position 1")
-    File.read(path).must_equal("bar baz\nbar\n")
+    assert_module_crash(result, path, "bar baz\nbar\n", "Task failed: Module failed: unknown extension ?<f at position 1")
   end
 
   it "rejects the PCRE (?'name'...) single-quote group spelling like Ansible's Python re" do
@@ -507,9 +512,7 @@ describe "replace plugin" do
 
     result = PluginSpecHelper.run("replace", {"path" => path, "regexp" => "(?'foo'bar)", "replace" => "BAZ"})
 
-    result["failed"].as_bool.must_equal(true)
-    result["msg"].as_s.must_equal("Task failed: Module failed: unknown extension ?' at position 1")
-    File.read(path).must_equal("bar baz\nbar\n")
+    assert_module_crash(result, path, "bar baz\nbar\n", "Task failed: Module failed: unknown extension ?' at position 1")
   end
 
   it "still accepts Python's own (?P<name>...) spelling" do
@@ -527,10 +530,7 @@ describe "replace plugin" do
 
     result = PluginSpecHelper.run("replace", {"path" => path, "regexp" => "unmatched (", "replace" => "X"})
 
-    result["failed"].as_bool.must_equal(true)
-    result["changed"].as_bool.must_equal(false)
-    result["msg"].as_s.must_equal("Task failed: Module failed: missing ), unterminated subpattern at position 10")
-    File.read(path).must_equal("hello world\n")
+    assert_module_crash(result, path, "hello world\n", "Task failed: Module failed: missing ), unterminated subpattern at position 10")
   end
 
   it "reports a bad after: pattern through the crash wrapper, compiled before the regexp" do
@@ -541,9 +541,7 @@ describe "replace plugin" do
 
     result = PluginSpecHelper.run("replace", {"path" => path, "after" => "unmatched (", "regexp" => "x", "replace" => "X"})
 
-    result["failed"].as_bool.must_equal(true)
-    result["msg"].as_s.must_equal("Task failed: Module failed: missing ), unterminated subpattern at position 10")
-    File.read(path).must_equal("hello world\n")
+    assert_module_crash(result, path, "hello world\n", "Task failed: Module failed: missing ), unterminated subpattern at position 10")
   end
 
   it "reports an unbalanced closing parenthesis like real" do
@@ -551,8 +549,7 @@ describe "replace plugin" do
 
     result = PluginSpecHelper.run("replace", {"path" => path, "regexp" => "x)", "replace" => "X"})
 
-    result["failed"].as_bool.must_equal(true)
-    result["msg"].as_s.must_equal("Task failed: Module failed: unbalanced parenthesis at position 1")
+    assert_module_crash(result, path, "hello world\n", "Task failed: Module failed: unbalanced parenthesis at position 1")
   end
 
   it "reports a trailing lone backslash in the pattern like real" do
@@ -560,8 +557,7 @@ describe "replace plugin" do
 
     result = PluginSpecHelper.run("replace", {"path" => path, "regexp" => "a\\", "replace" => "X"})
 
-    result["failed"].as_bool.must_equal(true)
-    result["msg"].as_s.must_equal("Task failed: Module failed: bad escape (end of pattern) at position 1")
+    assert_module_crash(result, path, "hello world\n", "Task failed: Module failed: bad escape (end of pattern) at position 1")
   end
 
   it "rejects PCRE-only escapes Python's re rejects (bad escape backslash-z)" do
@@ -570,10 +566,7 @@ describe "replace plugin" do
 
     result = PluginSpecHelper.run("replace", {"path" => path, "regexp" => "world\\z", "replace" => "WORLD"})
 
-    result["failed"].as_bool.must_equal(true)
-    result["changed"].as_bool.must_equal(false)
-    result["msg"].as_s.must_equal("Task failed: Module failed: bad escape \\z at position 5")
-    File.read(path).must_equal("hello world\n")
+    assert_module_crash(result, path, "hello world\n", "Task failed: Module failed: bad escape \\z at position 5")
   end
 
   it "rejects PCRE's \\x{...} brace form Python's re does not take" do
@@ -581,14 +574,12 @@ describe "replace plugin" do
 
     result = PluginSpecHelper.run("replace", {"path" => path, "regexp" => "\\x{41}", "replace" => "X"})
 
-    result["failed"].as_bool.must_equal(true)
-    result["msg"].as_s.must_equal("Task failed: Module failed: incomplete escape \\x at position 0")
+    assert_module_crash(result, path, "hello world\n", "Task failed: Module failed: incomplete escape \\x at position 0")
   end
 
   it "accepts Python's \\uhhhh escape spelling where PCRE2 has none" do
     # PCRE2 has no \u; the pattern is rewritten before compiling.
-    path = File.join(replace_dir, "unicode_escape.txt")
-    File.write(path, "café = 1\n")
+    path = fresh_file("unicode_escape.txt", "café = 1\n")
 
     result = PluginSpecHelper.run("replace", {"path" => path, "regexp" => "caf\\u00e9", "replace" => "CAFE"})
 
@@ -601,15 +592,13 @@ describe "replace plugin" do
 
     result = PluginSpecHelper.run("replace", {"path" => path, "regexp" => "\\u12z", "replace" => "X"})
 
-    result["failed"].as_bool.must_equal(true)
-    result["msg"].as_s.must_equal("Task failed: Module failed: incomplete escape \\u12 at position 0")
+    assert_module_crash(result, path, "hello world\n", "Task failed: Module failed: incomplete escape \\u12 at position 0")
   end
 
   it "crashes on undecodable bytes the way replace.py's strict open() does" do
     # Strict open(): UnicodeDecodeError is a ValueError neither
     # `except OSError` catches - module crash, file untouched (#2647).
-    path = File.join(replace_dir, "surrogate_latin1.txt")
-    File.write(path, "caf".to_slice + Bytes[0xe9] + " done\nnext line\n".to_slice)
+    path = fresh_bytes("surrogate_latin1.txt", "caf".to_slice + Bytes[0xe9] + " done\nnext line\n".to_slice)
 
     result = PluginSpecHelper.run("replace", {"path" => path, "regexp" => "done$", "replace" => "DONE"})
 
@@ -622,8 +611,7 @@ describe "replace plugin" do
   it "names the start byte of an undecodable sequence, as CPython does" do
     # CPython blames the sequence's START byte: 0xff cannot start one
     # ("invalid start byte") at position 3.
-    path = File.join(replace_dir, "surrogate_dot.txt")
-    File.write(path, "caf".to_slice + Bytes[0xff] + " done\n".to_slice)
+    path = fresh_bytes("surrogate_dot.txt", "caf".to_slice + Bytes[0xff] + " done\n".to_slice)
 
     result = PluginSpecHelper.run("replace", {"path" => path, "regexp" => "caf. done", "replace" => "CAFE DONE"})
 
@@ -635,8 +623,7 @@ describe "replace plugin" do
   it "keeps the byte round trip for a codec iconv cannot convert (mac_roman)" do
     # mac_roman is in Python's registry but has no iconv converter here:
     # bytes are read raw; untouched high bytes round-trip identically.
-    path = File.join(replace_dir, "mac_roman.txt")
-    File.write(path, "caf".to_slice + Bytes[0xe9] + "=1".to_slice)
+    path = fresh_bytes("mac_roman.txt", LATIN1_CAF)
 
     result = PluginSpecHelper.run("replace", {"path" => path, "regexp" => "=1", "replace" => "=2", "encoding" => "mac_roman"})
 
@@ -753,7 +740,7 @@ describe "replace plugin" do
 
     result = PluginSpecHelper.run("replace", {"path" => "/proc/version", "regexp" => "^zzz-not-here", "replace" => "x", "owner" => "nobody", "_ansible_check_mode" => "true"})
 
-    result["failed"]?.try(&.as_bool?).must_be_nil
+    result["failed"]?.must_be_nil
     result["changed"].as_bool.must_equal(true)
     result["msg"].as_s.must_equal("ownership, perms or SE linux context changed")
   end
@@ -782,7 +769,7 @@ describe "replace plugin" do
 
     result = PluginSpecHelper.run("replace", {"path" => path, "regexp" => "^zzz-not-here", "replace" => "x", "mode" => "go-rwx"})
 
-    result["failed"]?.try(&.as_bool?).must_be_nil
+    result["failed"]?.must_be_nil
     result["changed"].as_bool.must_equal(true)
     result["msg"].as_s.must_equal("ownership, perms or SE linux context changed")
     mode_of(path, follow_symlinks: false).must_equal(0o600)
@@ -795,12 +782,12 @@ describe "replace plugin" do
     path = fresh_file("attr-clear.conf", "a=1\n")
 
     result = PluginSpecHelper.run("replace", {"path" => path, "regexp" => "^zzz-not-here", "replace" => "x", "attributes" => "-i"})
-    result["failed"]?.try(&.as_bool?).must_be_nil
+    result["failed"]?.must_be_nil
     result["changed"].as_bool.must_equal(true)
     result["msg"].as_s.must_equal("ownership, perms or SE linux context changed")
 
     warm = PluginSpecHelper.run("replace", {"path" => path, "regexp" => "^zzz-not-here", "replace" => "x", "attr" => "-i"})
-    warm["failed"]?.try(&.as_bool?).must_be_nil
+    warm["failed"]?.must_be_nil
     warm["changed"].as_bool.must_equal(true)
   end
 
@@ -810,7 +797,7 @@ describe "replace plugin" do
 
     result = PluginSpecHelper.run("replace", {"path" => path, "regexp" => "^zzz-not-here", "replace" => "x", "attributes" => "-i", "_ansible_check_mode" => "true"})
 
-    result["failed"]?.try(&.as_bool?).must_be_nil
+    result["failed"]?.must_be_nil
     result["changed"].as_bool.must_equal(true)
     result["msg"].as_s.must_equal("ownership, perms or SE linux context changed")
   end
@@ -826,7 +813,7 @@ describe "replace plugin" do
       "seuser" => "system_u", "serole" => "object_r", "setype" => "etc_t", "selevel" => "s0",
     })
 
-    result["failed"]?.try(&.as_bool?).must_be_nil
+    result["failed"]?.must_be_nil
     result["changed"].as_bool.must_equal(false)
     result["msg"].as_s.must_equal("")
     File.read(path).must_equal("a=1\n")
@@ -875,7 +862,7 @@ describe "replace plugin" do
       "KRIKRI_FAKE_CHCON_LOG"       => chcon_log,
     })
 
-    result["failed"]?.try(&.as_bool?).must_be_nil
+    result["failed"]?.must_be_nil
     result["changed"].as_bool.must_equal(true)
     File.read(path).must_equal("#allowed_hosts=127.0.0.1 # Line managed by Ansible\n")
     log = File.exists?(chcon_log) ? File.read(chcon_log) : ""
@@ -928,14 +915,16 @@ describe "replace plugin" do
     File.read(path).must_equal("new\n")
   end
 
-  it "treats a whitespace-only after/before as a real anchor" do
-    after_path = fresh_file("space-after.txt", "Ax Bx Cx\n")
-    PluginSpecHelper.run("replace", {"path" => after_path, "after" => " ", "regexp" => "x", "replace" => "Y"})
-    File.read(after_path).must_equal("Ax BY CY\n")
+  it "treats a whitespace-only after: as a real anchor" do
+    path = fresh_file("space-after.txt", "Ax Bx Cx\n")
+    PluginSpecHelper.run("replace", {"path" => path, "after" => " ", "regexp" => "x", "replace" => "Y"})
+    File.read(path).must_equal("Ax BY CY\n")
+  end
 
-    before_path = fresh_file("space-before.txt", "Ax Bx Cx\n")
-    PluginSpecHelper.run("replace", {"path" => before_path, "before" => " ", "regexp" => "x", "replace" => "Y"})
-    File.read(before_path).must_equal("AY BY Cx\n")
+  it "treats a whitespace-only before: as a real anchor" do
+    path = fresh_file("space-before.txt", "Ax Bx Cx\n")
+    PluginSpecHelper.run("replace", {"path" => path, "before" => " ", "regexp" => "x", "replace" => "Y"})
+    File.read(path).must_equal("AY BY Cx\n")
   end
 
   it "selects the subsection by group name when after/before define capturing groups" do
@@ -953,8 +942,7 @@ describe "replace plugin" do
   end
 
   it "normalizes CRLF and lone CR via Python text-mode universal newlines" do
-    path = File.join(replace_dir, "crlf.txt")
-    File.write(path, "a\r\nb\rc\n")
+    path = fresh_bytes("crlf.txt", "a\r\nb\rc\n".to_slice)
     result = PluginSpecHelper.run("replace", {"path" => path, "regexp" => "a", "replace" => "X"})
     result["changed"].as_bool.must_equal(true)
     File.read(path).must_equal("X\nb\nc\n")
@@ -968,51 +956,50 @@ describe "replace plugin" do
     File.read(path).must_equal("XXX\nX")
   end
 
-  it "fails empty and whitespace encoding with the trimmed unknown-encoding crash text" do
-    path = fresh_file("encoding-empty.txt", "a\n")
-    result = PluginSpecHelper.run("replace", {"path" => path, "regexp" => "a", "replace" => "b", "encoding" => ""})
-    result["failed"].as_bool.must_equal(true)
-    result["msg"].as_s.must_equal("Task failed: Module failed: unknown encoding:")
+  it "fails an empty encoding with the trimmed unknown-encoding crash text" do
+    result = PluginSpecHelper.run("replace", {"path" => fresh_file("encoding-empty.txt", "a\n"), "regexp" => "a", "replace" => "b", "encoding" => ""})
+    assert_module_crash(result, PluginSpecHelper.tmp_path("encoding-empty.txt"), "a\n", "Task failed: Module failed: unknown encoding:")
+  end
 
-    spaced = PluginSpecHelper.run("replace", {"path" => path, "regexp" => "a", "replace" => "b", "encoding" => " "})
-    spaced["msg"].as_s.must_equal("Task failed: Module failed: unknown encoding:")
+  it "fails a whitespace encoding with the trimmed unknown-encoding crash text" do
+    result = PluginSpecHelper.run("replace", {"path" => fresh_file("encoding-spaces.txt", "a\n"), "regexp" => "a", "replace" => "b", "encoding" => " "})
+    assert_module_crash(result, PluginSpecHelper.tmp_path("encoding-spaces.txt"), "a\n", "Task failed: Module failed: unknown encoding:")
   end
 
   it "accepts a codec name padded with spaces like CPython's lookup" do
-    path = File.join(replace_dir, "padded-codec.txt")
-    File.write(path, "caf".to_slice + Bytes[0xe9] + "=1".to_slice)
+    path = fresh_bytes("padded-codec.txt", LATIN1_CAF)
     result = PluginSpecHelper.run("replace", {"path" => path, "regexp" => "=1", "replace" => "=2", "encoding" => " latin-1 "})
     result["changed"].as_bool.must_equal(true)
     File.read(path).to_slice[3].must_equal(0xe9)
   end
 
-  it "reports CPython's ASCII decode and encode errors" do
-    undecodable = File.join(replace_dir, "ascii-decode.txt")
-    File.write(undecodable, "caf".to_slice + Bytes[0xe9] + " a\n".to_slice)
-    decode_result = PluginSpecHelper.run("replace", {"path" => undecodable, "regexp" => "a", "replace" => "b", "encoding" => "ascii"})
-    decode_result["failed"].as_bool.must_equal(true)
-    decode_result["msg"].as_s.must_equal(
+  it "reports CPython's ASCII decode error" do
+    path = fresh_bytes("ascii-decode.txt", "caf".to_slice + Bytes[0xe9] + " a\n".to_slice)
+    result = PluginSpecHelper.run("replace", {"path" => path, "regexp" => "a", "replace" => "b", "encoding" => "ascii"})
+    result["failed"].as_bool.must_equal(true)
+    result["changed"].as_bool.must_equal(false)
+    result["msg"].as_s.must_equal(
       "Task failed: Module failed: 'ascii' codec can't decode byte 0xe9 in position 3: ordinal not in range(128)")
-
-    encodable = fresh_file("ascii-encode.txt", "a\n")
-    encode_result = PluginSpecHelper.run("replace", {"path" => encodable, "regexp" => "a", "replace" => "é", "encoding" => "ascii"})
-    encode_result["failed"].as_bool.must_equal(true)
-    encode_result["msg"].as_s.must_equal(
-      "Task failed: Module failed: 'ascii' codec can't encode character '\\xe9' in position 0: ordinal not in range(128)")
-    File.read(encodable).must_equal("a\n")
   end
 
-  it "strips a UTF-8 BOM on read and writes one on UTF-8-SIG output" do
-    no_bom = fresh_file("sig-write.txt", "foo\n")
-    result = PluginSpecHelper.run("replace", {"path" => no_bom, "regexp" => "foo", "replace" => "bar", "encoding" => "utf-8-sig"})
-    result["changed"].as_bool.must_equal(true)
-    File.read(no_bom).to_slice.hexstring.must_equal("efbbbf6261720a")
+  it "reports CPython's ASCII encode error" do
+    path = fresh_file("ascii-encode.txt", "a\n")
+    result = PluginSpecHelper.run("replace", {"path" => path, "regexp" => "a", "replace" => "é", "encoding" => "ascii"})
+    assert_module_crash(result, path, "a\n", "Task failed: Module failed: 'ascii' codec can't encode character '\\xe9' in position 0: ordinal not in range(128)")
+  end
 
-    with_bom = File.join(replace_dir, "sig-read.txt")
-    File.write(with_bom, Bytes[0xef, 0xbb, 0xbf, 0x66, 0x6f, 0x6f, 0x0a])
-    read_result = PluginSpecHelper.run("replace", {"path" => with_bom, "regexp" => "\\ufefffoo", "replace" => "bar", "encoding" => "utf-8-sig"})
-    read_result["changed"].as_bool.must_equal(false)
-    File.read(with_bom).to_slice.hexstring.must_equal("efbbbf666f6f0a")
+  it "writes a BOM on UTF-8-SIG output" do
+    path = fresh_file("sig-write.txt", "foo\n")
+    result = PluginSpecHelper.run("replace", {"path" => path, "regexp" => "foo", "replace" => "bar", "encoding" => "utf-8-sig"})
+    result["changed"].as_bool.must_equal(true)
+    File.read(path).to_slice.hexstring.must_equal("efbbbf6261720a")
+  end
+
+  it "strips a UTF-8 BOM on read" do
+    path = fresh_bytes("sig-read.txt", Bytes[0xef, 0xbb, 0xbf, 0x66, 0x6f, 0x6f, 0x0a])
+    result = PluginSpecHelper.run("replace", {"path" => path, "regexp" => "\\ufefffoo", "replace" => "bar", "encoding" => "utf-8-sig"})
+    result["changed"].as_bool.must_equal(false)
+    File.read(path).to_slice.hexstring.must_equal("efbbbf666f6f0a")
   end
 
   it "rejects an invalid numeric symbolic mode with basic.py's failure shape" do
@@ -1024,22 +1011,26 @@ describe "replace plugin" do
     result["path"].as_s.must_equal(path)
   end
 
-  it "applies compound, copy and umask-aware symbolic modes like basic.py" do
-    compound = fresh_file("mode-compound.txt", "abc\n")
-    File.chmod(compound, 0o600)
-    PluginSpecHelper.run("replace", {"path" => compound, "regexp" => "nomatch", "replace" => "x", "mode" => "u=rw-x+X,g=r-x+X,o=r-x+X"})
-    mode_of(compound).must_equal(0o644)
+  it "applies a compound symbolic mode: like basic.py" do
+    path = fresh_file("mode-compound.txt", "abc\n")
+    File.chmod(path, 0o600)
+    PluginSpecHelper.run("replace", {"path" => path, "regexp" => "nomatch", "replace" => "x", "mode" => "u=rw-x+X,g=r-x+X,o=r-x+X"})
+    mode_of(path).must_equal(0o644)
+  end
 
-    copied = fresh_file("mode-copy.txt", "abc\n")
-    File.chmod(copied, 0o640)
-    PluginSpecHelper.run("replace", {"path" => copied, "regexp" => "nomatch", "replace" => "x", "mode" => "g=u,o=g"})
-    mode_of(copied).must_equal(0o666)
+  it "applies a copy symbolic mode: like basic.py" do
+    path = fresh_file("mode-copy.txt", "abc\n")
+    File.chmod(path, 0o640)
+    PluginSpecHelper.run("replace", {"path" => path, "regexp" => "nomatch", "replace" => "x", "mode" => "g=u,o=g"})
+    mode_of(path).must_equal(0o666)
+  end
 
-    umasked = fresh_file("mode-umask.txt", "abc\n")
-    File.chmod(umasked, 0o600)
-    result = PluginSpecHelper.run("replace", {"path" => umasked, "regexp" => "nomatch", "replace" => "x", "mode" => "+w"}, umask: 0o022)
+  it "applies a umask-aware symbolic mode: like basic.py" do
+    path = fresh_file("mode-umask.txt", "abc\n")
+    File.chmod(path, 0o600)
+    result = PluginSpecHelper.run("replace", {"path" => path, "regexp" => "nomatch", "replace" => "x", "mode" => "+w"}, umask: 0o022)
     result["changed"].as_bool.must_equal(false)
-    mode_of(umasked).must_equal(0o600)
+    mode_of(path).must_equal(0o600)
   end
 
   it "reports a symlink mode against lstat so it stays unchanged when the link mode never moves" do
