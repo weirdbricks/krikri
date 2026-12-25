@@ -60,6 +60,12 @@ module Krikri
   # process-level property the daemon changes vs the one-fork path is
   # therefore only lifetime, not state.
   module LocalPluginDaemon
+    # Raised when a local daemon pipe operation exceeds its wall-clock
+    # timeout. A typed error so PluginManager#try_local_daemon can classify
+    # the undispatched timeout without sniffing exception text.
+    class RequestTimeoutError < Exception
+    end
+
     # (inventory host name, become_user-or-nil, daemon_scope). The
     # host_name dimension keeps the one-fiber-per-host promise: two
     # local-connection hosts are two fibers, so they get two daemons and
@@ -301,7 +307,7 @@ module Krikri
       when ex = error_channel.receive
         raise ex
       when timeout(timeout_seconds.seconds)
-        raise "local daemon request timed out after #{timeout_seconds}s"
+        raise RequestTimeoutError.new("local daemon request timed out after #{timeout_seconds}s")
       end
     end
 

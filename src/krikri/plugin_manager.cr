@@ -132,7 +132,7 @@ module Krikri
     end
 
     # Check if connection is local. Public - TaskExecutor's batch path
-    # (item 3) needs the same local/remote decision execute_plugin
+    # needs the same local/remote decision execute_plugin
     # already makes internally, before deciding whether batching even
     # applies to a given host. A custom connection plugin Ansible's
     # loader resolves is local when its own class derives from Ansible's
@@ -157,7 +157,7 @@ module Krikri
       # ansible_connection="ssh" into every non-local origin host's
       # context), NOT the delegated target's - so the passed vars must
       # never override the target host's own inventory setting. Found via
-      # cloudalchemy.node_exporter (round 195): its get_url tasks use
+      # cloudalchemy.node_exporter: its get_url tasks use
       # `delegate_to: localhost`; the origin host's injected "ssh" won
       # the vars-first check, the local-connection decision went remote,
       # and the engine crashed with an unhandled "ssh: connect to host

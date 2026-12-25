@@ -5,13 +5,13 @@ module Krikri
     # Strips the FQCN collection prefix a module name may carry
     # (`ansible.builtin.debug` -> `debug`) down to the bare name used to
     # look up both the plugin binary and the upload/full-vars predicates
-    # below. Shared rather than inlined per call site (was duplicated
-    # once already, in collect_required_plugins, before this extraction).
+    # below. Shared by every call site so the stripped namespace stays in
+    # one place.
     def self.simple_plugin_name(module_name : String) : String
       # The pattern lives in RuntimePluginRegistry so the external-plugin
       # namespace ban (issue #1755) cannot drift from what is stripped
-      # here. Its dots are escaped now: the unescaped `community.` used to
-      # also match `communityXgeneral.`.
+      # here. Its dots are escaped so `community.` cannot also match
+      # `communityXgeneral.`.
       module_name.sub(RuntimePluginRegistry::STRIPPED_NAMESPACE, "")
     end
 

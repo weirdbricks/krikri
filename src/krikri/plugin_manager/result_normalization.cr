@@ -7,8 +7,8 @@ module Krikri
     # means the plugin crashed or couldn't run at all, so its stdout, if
     # any, isn't trustworthy JSON), otherwise the plugin's own stdout is
     # parsed as its authoritative result. Exposed so TaskExecutor's batch
-    # path (item 3) interprets each step's captured result exactly the
-    # same way, instead of re-deriving this logic.
+    # path interprets each step's captured result exactly the same way,
+    # instead of re-deriving this logic.
     def self.interpret_remote_result(exit_code : Int32, stdout : String, stderr : String) : JSON::Any
       if exit_code != 0
         failure = {
@@ -74,13 +74,14 @@ module Krikri
       warnings = hash.delete("warnings")
       # `deprecations` gets the same treatment, for the same reason: the
       # controller appends its collected deprecations AFTER the failed
-      # backfill (round 992003 kop_storage: ansible.posix.mount registers
-      # ..., fstype, failed, deprecations on real, while a wire-side
+      # backfill (e.g. kop_storage's ansible.posix.mount registers ...,
+      # fstype, failed, deprecations on real, while a wire-side
       # deprecations lands before the backfilled failed key here).
       deprecations = hash.delete("deprecations")
 
       unless hash.has_key?("failed")
-        rc = hash["rc"]?.try(&.as_i?) || hash["rc"]?.try(&.as_s?).try(&.to_i?)
+        rc_value = hash["rc"]?
+        rc = rc_value.try(&.as_i?) || rc_value.try(&.as_s?).try(&.to_i?)
         hash["failed"] = JSON::Any.new(!(rc.nil? || rc == 0))
       end
       # A FAILED result with no `changed` key is the real controller-side

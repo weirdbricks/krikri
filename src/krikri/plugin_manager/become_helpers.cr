@@ -729,7 +729,7 @@ module Krikri
     end
 
     # Same become_user allow-list `resolve_become` already enforces,
-    # exposed for TaskExecutor's batch path (item 3), which resolves
+    # exposed for TaskExecutor's batch path, which resolves
     # become/become_user per task itself (from Task#become/#become_user,
     # already substituted the same way the non-batched path does) rather
     # than going through the config-JSON-embedded fields resolve_become

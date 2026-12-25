@@ -122,12 +122,12 @@ module Krikri
         # file would need become, which fetch.cr's own remote_exec/
         # remote_download already handle by connecting as the inventory
         # user over SSH, entirely independent of this local process spawn.
-        # Found live benchmarking round172's buluma.sosreport (connecting
-        # as root already, so no become was even needed for the read, yet
-        # the LOCAL fetch process spawn was still wrapped in `sudo -n -u
-        # root --`, which fails outright with "sudo: a password is
-        # required" on any controller account without passwordless sudo
-        # configured for itself - unrelated to the actual remote target).
+        # Found via buluma.sosreport: connecting as root already, so no
+        # become was needed for the read, yet the LOCAL fetch process spawn
+        # was still wrapped in `sudo -n -u root --`, which fails outright
+        # with "sudo: a password is required" on any controller account
+        # without passwordless sudo configured for itself - unrelated to
+        # the actual remote target.
         execute_local_plugin(plugin_name, config, host, false, nil, nil, task_timeout, nil, daemon_scope)
       else
         execute_local_plugin(plugin_name, config, host, become, become_user, Passwords.become(vars, host), task_timeout, become_flags, daemon_scope,
