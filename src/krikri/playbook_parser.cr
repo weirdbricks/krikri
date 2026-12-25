@@ -1839,6 +1839,8 @@ module Krikri
     getter line : Int32
     getter column : Int32
     getter detail : String
+    @colon_column : Int32?
+    @colon_column_computed = false
 
     # libyaml's own wording for the single most common playbook YAML
     # mistake (an unquoted value containing ": "), kept as the fallback
@@ -1921,6 +1923,14 @@ module Krikri
     # single-line value, or no space-or-EOL colon left once quoting is
     # accounted for).
     private def unquoted_colon_column : Int32?
+      unless @colon_column_computed
+        @colon_column_computed = true
+        @colon_column = unquoted_colon_column_compute
+      end
+      @colon_column
+    end
+
+    private def unquoted_colon_column_compute : Int32?
       target_line = @content.lines[@line - 1]?
       return nil unless target_line
       return nil if target_line.lstrip.starts_with?(':')
@@ -2679,6 +2689,12 @@ module Krikri
       end
     end
 
+    # Pre-2.0 legacy task attributes ansible-core's ModuleArgsParser
+    # refuses beside a real action ("conflicting action statements:
+    # <module>, <legacy_key>", rc=4) - built once as a frozen Set (issue
+    # #3287), not an array literal rebuilt per parse_task.
+    LEGACY_CONFLICTING_KEYS = Set{"sudo", "sudo_user", "sudo_pass", "su", "su_user", "su_pass", "always_run"}
+
     # Non-module task keywords parse_task skips (bare + FQCN + legacy structural
     # spellings), built once as a Set. become_pass: deliberately absent - not a
     # task field, so real refuses it as conflicting (live-verified, issue #2694).
@@ -2863,9 +2879,39 @@ module Krikri
     # live-verified vs 2.21.6). Core ACTION-plugin names are exempt (loader order).
     def self.bare_name_with_library_source?(module_name : String, role_path : String?, playbook_dir : String?) : Bool
       name = legacy_namespace_leaf(module_name) || module_name
-      !name.includes?('.') &&
-        !CollectionIndex.builtin_action_plugin?(name) &&
-        CollectionIndex.library_module?(name, role_path, playbook_dir)
+      return false if name.includes?('.') || CollectionIndex.builtin_action_plugin?(name)
+      memo = parse_memo
+      if memo
+        key = "#{name}\0#{role_path}\0#{playbook_dir}"
+        if (known = memo.library_source_answers[key]?)
+          return known
+        end
+        answer = CollectionIndex.library_module?(name, role_path, playbook_dir)
+        memo.library_source_answers[key] = answer
+        return answer
+      end
+      CollectionIndex.library_module?(name, role_path, playbook_dir)
+    end
+
+    # One task's library-shadow answer (issue #3287): the filesystem
+    # probes behind bare_name_with_library_source? run at most once per
+    # (module, role_path, playbook_dir) per parse, memoised on ParseMemo,
+    # and a parse_task computes it lazily at most once instead of paying
+    # it at every refusal site below.
+    class LibraryShadow
+      getter module_name : String
+      getter role_path : String?
+      getter playbook_dir : String?
+      @shadowed : Bool?
+
+      def initialize(@module_name : String, @role_path : String?, @playbook_dir : String?)
+      end
+
+      def shadowed? : Bool
+        shadowed = @shadowed
+        return shadowed unless shadowed.nil?
+        @shadowed = PlaybookParser.bare_name_with_library_source?(@module_name, @role_path, @playbook_dir)
+      end
     end
 
     # Whether a name krikri's tables call unresolvable is answered by
@@ -2875,9 +2921,9 @@ module Krikri
     # `collections/` tree a round hard-links beside its entry playbook. Real's
     # loader searches all of those, so none of them is the load-time miss its
     # couldn't-resolve refusal is for.
-    private def self.unresolved_name_escape?(module_name : String, role_path : String?,
+    private def self.unresolved_name_escape?(module_name : String, library_shadowed : Bool, role_path : String?,
                                              playbook_dir : String?, adjacent_root : String?) : Bool
-      return true if bare_name_with_library_source?(module_name, role_path, playbook_dir)
+      return true if library_shadowed
       return true if RuntimePluginRegistry.registered?(module_name)
 
       adjacent_collection_answers?(module_name, adjacent_root)
@@ -3161,6 +3207,17 @@ module Krikri
 
     private def self.collection_ships_plugin?(collection : String, leaf : String,
                                               collection_root : String?, kind : String) : Bool
+      memo = parse_memo
+      if memo
+        key = "#{collection}\0#{leaf}\0#{collection_root}\0#{kind}"
+        if (known = memo.collection_plugin_answers[key]?)
+          return known
+        end
+        dir = collection_tree_dir(collection, collection_root)
+        answer = dir ? File.file?(File.join(dir, "plugins", kind, "#{leaf}.py")) : false
+        memo.collection_plugin_answers[key] = answer
+        return answer
+      end
       dir = collection_tree_dir(collection, collection_root) || return false
       File.file?(File.join(dir, "plugins", kind, "#{leaf}.py"))
     end
@@ -3247,6 +3304,63 @@ module Krikri
       return nil if parts.size < 4
       return nil unless CollectionIndex.fqcr_subdir_resolves?(raw)
       "#{parts[0]}.#{parts[1]}.#{parts[-1]}"
+    end
+
+    # Per-parse memo of file answers (issue #3287). Every parse, nested
+    # parse and runtime include parse runs inside
+    # collecting_reserved_warnings on one fiber, so a memo lives exactly
+    # as long as one outermost parse on that fiber and is dropped when it
+    # ends. Nothing is kept across parses: a task can rewrite a file
+    # between two runtime includes, and two same-second same-length
+    # writes share an mtime+size, so the mtime-validated source_lines
+    # cache below stays the cross-parse cache. The tables are keyed by
+    # their full argument tuples rendered as one string; no IO runs while
+    # a table is only being read.
+    class ParseMemo
+      property depth = 0
+      getter json_sources = {} of String => Bool
+      getter collection_plugin_answers = {} of String => Bool
+      getter library_source_answers = {} of String => Bool
+      getter answered_names = {} of String => Bool
+      getter json_texts = {} of String => Bool
+      getter loaded_vars_files = {} of String => Hash(String, JSON::Any)
+      getter reserved_key_regexes = {} of String => Regex
+      getter reserved_toplevel_regexes = {} of String => Regex
+      getter parsed_playbooks = {} of String => {String, YAML::Any}
+      getter parse_time_vars_cache = {} of String => {Hash(String, JSON::Any), String}
+    end
+    @@parse_memos = {} of Fiber => ParseMemo
+
+    private def self.parse_memo : ParseMemo?
+      @@parse_memos[Fiber.current]?
+    end
+
+    # The memoized template rendering of one vars_files candidate against
+    # *vars* (issue #3287): parse_time_vars re-renders every entry on
+    # every static-import resolution of a play. Keyed by the candidate
+    # text; the vars snapshot it was rendered against is checked for
+    # equality before reuse. Falls back to the raw candidate on any
+    # error, exactly like the caller in load_play_vars_files_into.
+    private def self.memoized_vars_files_render(candidate : String, vars : Hash(String, JSON::Any)) : String
+      return candidate unless candidate.includes?("{{")
+      memo = parse_memo
+      if memo && (cached = memo.parse_time_vars_cache[candidate]?)
+        snapshot, rendered = cached
+        if snapshot.size == vars.size && snapshot.all? { |key, value| vars[key]? == value }
+          return rendered
+        end
+      end
+      rendered = begin
+        VarSubstitutor.new(vars: vars).substitute(candidate)
+      rescue
+        candidate
+      end
+      if memo
+        snapshot = Hash(String, JSON::Any).new
+        vars.each { |key, value| snapshot[key] = value }
+        memo.parse_time_vars_cache[candidate] = {snapshot, rendered}
+      end
+      rendered
     end
 
     # default_become/-user are the CLI -b/--become BASE defaults every play/block/
@@ -3351,7 +3465,14 @@ module Krikri
 
       begin
         UnsafeValues.mark_yaml_text(content, path)
-        yaml = YAML.parse(content)
+        expanded = File.expand_path(path)
+        yaml = if (memo = parse_memo) && (cached = memo.parsed_playbooks[expanded]?) && cached[0] == content
+                 cached[1]
+               else
+                 parsed = YAML.parse(content)
+                 memo.parsed_playbooks[expanded] = {content, parsed} if memo
+                 parsed
+               end
       rescue ex : YAML::ParseException
         raise YamlSyntaxError.new(path, content, ex)
       end
@@ -3382,7 +3503,7 @@ module Krikri
           if File.file?(path)
             io << "Origin: " << File.expand_path(path) << ":1:1\n"
             io << "\n"
-            first_line = File.read_lines(path).first?.try(&.chomp) rescue nil
+            first_line = source_lines(path).try(&.first?).try(&.chomp)
             if first_line && !first_line.empty?
               io << "1 " << first_line << "\n"
               io << "  ^ column 1\n"
@@ -3544,7 +3665,7 @@ module Krikri
       return pos unless pos && source_file && File.file?(source_file)
       line = pos[0]
       return pos unless line > 0
-      src_line = File.read_lines(source_file)[line - 1]?
+      src_line = source_line_at(source_file, line)
       key_idx = src_line.try(&.index("#{key}:"))
       (key_idx && key_idx > 0) ? {line, key_idx + 1} : pos
     end
@@ -3650,11 +3771,17 @@ module Krikri
       rescue
         return nil
       end
-      yaml = begin
-        YAML.parse(content)
-      rescue
-        return nil
-      end
+      yaml = if (memo = parse_memo) && (cached = memo.parsed_playbooks[expanded]?) && cached[0] == content
+               cached[1]
+             else
+               parsed = begin
+                 YAML.parse(content)
+               rescue
+                 return nil
+               end
+               memo.parsed_playbooks[expanded] = {content, parsed} if memo
+               parsed
+             end
       entries = yaml.as_a? || return nil
       playbook_dir = File.dirname(expanded)
       current = nil
@@ -3907,7 +4034,7 @@ module Krikri
     end
 
     def self.normalize_module_key(name : String) : String
-      name.includes?('.') ? name.split('.').last : name
+      name.includes?('.') ? name.rpartition('.')[2] : name
     end
 
     # Fills missing args from in-scope module_defaults (nearest scope wins, task's
@@ -5576,7 +5703,7 @@ module Krikri
     # excerpt when the resolution path rebuilt the name from an untagged
     # candidate (nil keeps the positioned Origin at the module key).
     private def self.builtin_deprecation_details(module_name : String, task_collections : Array(String)) : {String, String?}
-      bare_name = module_name.split(".").last || module_name
+      bare_name = module_name.rpartition('.')[2]
       if module_name.includes?(".")
         if module_name.starts_with?("ansible.legacy.")
           # The ansible.legacy. spelling resolves through the
@@ -5637,13 +5764,13 @@ module Krikri
 
       # Task.preprocess_data's loop rewrite runs before every other
       # validation on non-block tasks (live-verified vs 2.21.6).
-      raise_loop_preprocess_error(task_hash, source_file, source_map, task_source_prefix(source_prefix, index))
+      raise_loop_preprocess_error(task_hash, source_file, source_map, keyword_prefix)
 
       if special_task = parse_special_directive_task(name, task_hash, play, ctx)
         return special_task
       end
 
-      selected = select_task_module(name, task_hash, source_file, source_map, source_prefix, index)
+      selected = select_task_module(name, task_hash, source_file, source_map, keyword_prefix, index)
       module_name = selected.module_name
       module_params = selected.module_params
       is_local_action = selected.is_local_action
@@ -5661,7 +5788,7 @@ module Krikri
           "no module/action detected in task.",
           origin_error_render(
             "no module/action detected in task.",
-            source_file, source_map, task_source_prefix(source_prefix, index)))
+            source_file, source_map, keyword_prefix))
       end
 
       # `include:` (bare, ansible.builtin.include, or ansible.legacy.
@@ -5683,10 +5810,11 @@ module Krikri
           removed_message,
           origin_error_render(
             removed_message, source_file, source_map,
-            task_source_prefix(source_prefix, index)))
+            keyword_prefix))
       end
 
-      deprecation_info = task_deprecation_info(module_name, task_hash, play, role_path, playbook_dir, action_directive_form, templated_action_string, mapping_module_origin, source_file, source_map, source_prefix, index)
+      library_shadow = LibraryShadow.new(module_name, role_path, playbook_dir)
+      deprecation_info = task_deprecation_info(module_name, task_hash, play, role_path, playbook_dir, action_directive_form, templated_action_string, mapping_module_origin, library_shadow, source_file, source_map, keyword_prefix)
       task_collections = deprecation_info.task_collections
       directive_deprecation_spelling = deprecation_info.directive_deprecation_spelling
       directive_deprecation_origin = deprecation_info.directive_deprecation_origin
@@ -5709,26 +5837,26 @@ module Krikri
         # Ansible's Origin points at the KEY itself (live-verified:
         # `      static: no` → column 7, the 's'), so walk back to the
         # key's own column on the same line.
-        static_pos = key_origin_pos(source_file, source_map.try(&.at?("#{task_source_prefix(source_prefix, index)}/static")), "static")
+        static_pos = key_origin_pos(source_file, source_map.try(&.at?("#{keyword_prefix}/static")), "static")
         static_render = origin_error_render_at(
           static_message, source_file, source_map, static_pos)
         raise InvalidTaskAttributeError.new(static_message, static_render)
       end
 
-      resolved = resolve_task_module(module_name, play, task_collections, role_path, playbook_dir, action_directive_form, templated_action_string, source_file, source_map, source_prefix, index)
+      resolved = resolve_task_module(module_name, play, task_collections, role_path, playbook_dir, action_directive_form, templated_action_string, library_shadow, source_file, source_map, keyword_prefix)
       as_written_module_name = resolved.as_written_module_name
       resolved_module_name = resolved.resolved_module_name
       unavailable_module_name = resolved.unavailable_module_name
       directive_module_unresolvable = resolved.directive_module_unresolvable
       module_name = resolved_module_name || module_name
 
-      task = build_parsed_task(name, as_written_module_name, module_name, module_params, task_hash, task_collections, directive_deprecation_spelling, directive_deprecation_origin, module_deprecation_spelling, unavailable_module_name, directive_module_unresolvable, templated_action_string, templated_action_site, mapping_module_origin, action_directive_form, source_file, source_map, source_prefix, index)
+      task = build_parsed_task(name, as_written_module_name, module_name, module_params, task_hash, task_collections, directive_deprecation_spelling, directive_deprecation_origin, module_deprecation_spelling, unavailable_module_name, directive_module_unresolvable, templated_action_string, templated_action_site, mapping_module_origin, action_directive_form, source_file, source_map, keyword_prefix)
       apply_task_keywords(task, task_hash, play, handler, is_local_action, source_file, source_map, source_prefix, index)
 
       task
     end
 
-    private def self.build_parsed_task(name : String?, as_written_module_name : String, module_name : String, module_params : YAML::Any?, task_hash : Hash(YAML::Any, YAML::Any), task_collections : Array(String), directive_deprecation_spelling : String?, directive_deprecation_origin : String?, module_deprecation_spelling : String?, unavailable_module_name : String?, directive_module_unresolvable : Bool, templated_action_string : String?, templated_action_site : {String, Int32, Int32}?, mapping_module_origin : {Int32, Int32}?, action_directive_form : Bool, source_file : String?, source_map : YamlSourceMap?, source_prefix : String, index : Int32) : Task
+    private def self.build_parsed_task(name : String?, as_written_module_name : String, module_name : String, module_params : YAML::Any?, task_hash : Hash(YAML::Any, YAML::Any), task_collections : Array(String), directive_deprecation_spelling : String?, directive_deprecation_origin : String?, module_deprecation_spelling : String?, unavailable_module_name : String?, directive_module_unresolvable : Bool, templated_action_string : String?, templated_action_site : {String, Int32, Int32}?, mapping_module_origin : {Int32, Int32}?, action_directive_form : Bool, source_file : String?, source_map : YamlSourceMap?, keyword_prefix : String) : Task
       task = Task.new(name || as_written_module_name, module_name)
       task.action_name = as_written_module_name
       task.directive_deprecation_spelling = directive_deprecation_spelling
@@ -5833,13 +5961,13 @@ module Krikri
       # of any shape, null included.
       unless action_directive_form
         warn_legacy_kv_args_deprecation(source_file, source_map,
-          "#{task_source_prefix(source_prefix, index)}/#{as_written_module_name}",
+          "#{keyword_prefix}/#{as_written_module_name}",
           as_written_module_name, module_params, task_hash.has_key?("args"))
       end
       task
     end
 
-    private def self.resolve_task_module(module_name : String, play : Play, task_collections : Array(String), role_path : String?, playbook_dir : String?, action_directive_form : Bool, templated_action_string : String?, source_file : String?, source_map : YamlSourceMap?, source_prefix : String, index : Int32) : ResolvedTaskModule
+    private def self.resolve_task_module(module_name : String, play : Play, task_collections : Array(String), role_path : String?, playbook_dir : String?, action_directive_form : Bool, templated_action_string : String?, library_shadow : LibraryShadow?, source_file : String?, source_map : YamlSourceMap?, keyword_prefix : String) : ResolvedTaskModule
       # Check if plugin is available - resolving a bare (non-FQCN) name
       # like `getent:` against ansible.builtin/etc first, same as
       # Ansible's own module search path. The fallback task name (for a
@@ -5863,16 +5991,16 @@ module Krikri
         # A bare name served by role/playbook library/<name> shadows the collection
         # module it redirects to (issue #1140). External plugins are exempt (#1755).
         if resolved_module_name && AVAILABLE_PLUGINS.includes?(resolved_module_name) &&
-           bare_name_with_library_source?(module_name, role_path, playbook_dir)
+           library_shadow.try(&.shadowed?) == true
           resolved_module_name = nil
         end
         unavailable_module_name = resolved_module_name ? nil : module_name
         # Tombstoned names refuse the whole run at load (rc=1, even behind when:
         # false; live-verified vs 2.19.11) - checked via the RESOLVED FQCN ahead of
         # native handling. Bare names with a library/ source escape (#724).
-        unless action_directive_form || bare_name_with_library_source?(module_name, role_path, playbook_dir)
+        unless action_directive_form || library_shadow.try(&.shadowed?) == true
           raise_unresolvable_module_error(module_name, resolved_module_name,
-            source_file, source_map, task_source_prefix(source_prefix, index))
+            source_file, source_map, keyword_prefix)
         end
 
         # ansible.builtin.py_module is only the internal library/ dispatch name: a
@@ -5880,9 +6008,9 @@ module Krikri
         # the library/ escape for a bare py_module: file still applies.
         if resolved_module_name == "ansible.builtin.py_module" &&
            !action_directive_form &&
-           !bare_name_with_library_source?(module_name, role_path, playbook_dir)
+           library_shadow.try(&.shadowed?) != true
           raise_unresolved_module_refusal(module_name, source_file, source_map,
-            task_source_prefix(source_prefix, index))
+            keyword_prefix)
         end
 
         # Unresolvable names do NOT refuse the playbook: they take the executor's
@@ -5893,7 +6021,7 @@ module Krikri
         resolution = CollectionIndex.reference_resolves?(module_name, task_collections, role_path, playbook_dir)
         directive_module_unresolvable =
           action_directive_form &&
-            !bare_name_with_library_source?(module_name, role_path, playbook_dir) &&
+            library_shadow.try(&.shadowed?) != true &&
             definitively_unresolvable_name?(module_name, resolved_module_name, resolution, adjacent_root)
 
         unless resolved_module_name
@@ -5901,7 +6029,7 @@ module Krikri
           # parse-time raise): Ansible resolves lazily after when:, and reached ones
           # are recorded in reachable_unavailable_modules for the final exit(4).
           # library/ sources shadow the tombstone table (#724).
-          unless action_directive_form || bare_name_with_library_source?(module_name, role_path, playbook_dir)
+          unless action_directive_form || library_shadow.try(&.shadowed?) == true
             raise_unresolvable_module_error(module_name)
           end
           # Definitive-miss refusals at load (rc=4, even behind when: false): a bare
@@ -5921,7 +6049,7 @@ module Krikri
                  !CollectionIndex.known_collection?(fqcn_ns, fqcn_coll) &&
                  !CollectionIndex.playbook_collection?(fqcn_ns, fqcn_coll, adjacent_root)
                 raise_unresolved_module_refusal(module_name, source_file, source_map,
-                  task_source_prefix(source_prefix, index))
+                  keyword_prefix)
               end
             end
           end
@@ -5933,7 +6061,7 @@ module Krikri
             if fqcr_parts.size >= 4 &&
                !CollectionIndex.playbook_collection?(fqcr_parts[0], fqcr_parts[1], adjacent_root)
               raise_unresolved_module_refusal(module_name, source_file, source_map,
-                task_source_prefix(source_prefix, index))
+                keyword_prefix)
             end
           end
           # A name the pinned release ships neither half of is a load refusal rc=4
@@ -5944,7 +6072,7 @@ module Krikri
             if absent_parts.size >= 3 &&
                !CollectionIndex.playbook_collection?(absent_parts[0], absent_parts[1], adjacent_root)
               raise_unresolved_module_refusal(module_name, source_file, source_map,
-                task_source_prefix(source_prefix, index))
+                keyword_prefix)
             end
           end
           if !action_directive_form && !module_name.includes?('.') &&
@@ -5955,23 +6083,23 @@ module Krikri
                      (task_collections || [] of String).includes?("#{target_parts[0]}.#{target_parts[1]}")
             unless scoped || CollectionIndex.playbook_collection_provides?(redirect_target, adjacent_root)
               raise_unresolved_module_refusal(module_name, source_file, source_map,
-                task_source_prefix(source_prefix, index))
+                keyword_prefix)
             end
           end
           # Names baked tables prove unresolvable refuse at LOAD, rc=4 (live-verified
           # vs 2.21.6) - real resolves actions while loading. Escapes: library/,
           # external plugins (#1755), adjacent collections/. action: stays lazy.
           if !action_directive_form && resolution[:resolves] == false &&
-             !unresolved_name_escape?(module_name, role_path, playbook_dir, adjacent_root)
+             !unresolved_name_escape?(module_name, library_shadow.try(&.shadowed?) == true, role_path, playbook_dir, adjacent_root)
             raise_unresolved_module_refusal(module_name, source_file, source_map,
-              task_source_prefix(source_prefix, index))
+              keyword_prefix)
           end
         end
       end
       ResolvedTaskModule.new(as_written_module_name, resolved_module_name, unavailable_module_name, directive_module_unresolvable)
     end
 
-    private def self.task_deprecation_info(module_name : String?, task_hash : Hash(YAML::Any, YAML::Any), play : Play, role_path : String?, playbook_dir : String?, action_directive_form : Bool, templated_action_string : String?, mapping_module_origin : {Int32, Int32}?, source_file : String?, source_map : YamlSourceMap?, source_prefix : String, index : Int32) : TaskDeprecationInfo
+    private def self.task_deprecation_info(module_name : String?, task_hash : Hash(YAML::Any, YAML::Any), play : Play, role_path : String?, playbook_dir : String?, action_directive_form : Bool, templated_action_string : String?, mapping_module_origin : {Int32, Int32}?, library_shadow : LibraryShadow?, source_file : String?, source_map : YamlSourceMap?, keyword_prefix : String) : TaskDeprecationInfo
       # ansible-core resolves each task's module at task-load time
       # (ModuleArgsParser.parse -> _get_action_context -> the plugin
       # loader's record_deprecation), which is where a collection
@@ -6061,7 +6189,7 @@ module Krikri
         # without the file warns). Checked only for a name the table
         # flagged: every other task would pay the filesystem lookups for
         # nothing.
-        if deprecated && bare_name_with_library_source?(module_name, role_path, playbook_dir)
+        if deprecated && library_shadow.try(&.shadowed?) == true
           deprecated = false
         end
         deprecation_origin =
@@ -6074,7 +6202,7 @@ module Krikri
               if action_directive_form
                 mapping_module_origin
               else
-                source_map.try(&.at?("#{task_source_prefix(source_prefix, index)}/#{module_name}"))
+                source_map.try(&.at?("#{keyword_prefix}/#{module_name}"))
               end
             if deprecation_pos
               line = deprecation_pos[0]
@@ -6082,10 +6210,17 @@ module Krikri
                 # The source map records the map value's (nested) position,
                 # but the Origin points at the module KEY's own line. Scan
                 # upward from the value for the key when they differ.
-                lines = File.read_lines(source_file)
+                lines = source_lines_or_raise(source_file)
                 key_line = line
-                (0...line).each do |i|
-                  key_line = i + 1 if lines[i]?.try(&.includes?("#{module_name}:"))
+                # The key is the LAST matching line above the value, so a
+                # backwards scan stopping at the first hit finds the same
+                # line as the forward scan over every line.
+                key_needle = "#{module_name}:"
+                (line - 1).downto(0) do |i|
+                  if lines[i]?.try(&.includes?(key_needle))
+                    key_line = i + 1
+                    break
+                  end
                 end
                 src_line = lines[key_line - 1]?
                 if src_line && (key_idx = src_line.index("#{module_name}:"))
@@ -6110,7 +6245,7 @@ module Krikri
       TaskDeprecationInfo.new(task_collections, directive_deprecation_spelling, directive_deprecation_origin, module_deprecation_spelling)
     end
 
-    private def self.select_task_module(name : String?, task_hash : Hash(YAML::Any, YAML::Any), source_file : String?, source_map : YamlSourceMap?, source_prefix : String, index : Int32) : SelectedModule
+    private def self.select_task_module(name : String?, task_hash : Hash(YAML::Any, YAML::Any), source_file : String?, source_map : YamlSourceMap?, keyword_prefix : String, index : Int32) : SelectedModule
       # Find the module (first key that's not a special keyword). Built
       # once as a frozen Set constant (SPECIAL_KEYS above) - this used to
       # allocate a ~110-element array plus two map copies per parsed task,
@@ -6129,8 +6264,6 @@ module Krikri
       # (rather than added to special_keys) so one of these appearing
       # BEFORE the Ansible module key in the YAML can't get mistaken for the
       # module itself either.
-      legacy_conflicting_keys = ["sudo", "sudo_user", "sudo_pass", "su", "su_user", "su_pass", "always_run"]
-
       module_name = nil
       module_params = nil
       legacy_conflict_key = nil
@@ -6157,7 +6290,7 @@ module Krikri
 
       task_hash.each do |key, value|
         key_str = key.to_s
-        if legacy_conflicting_keys.includes?(key_str)
+        if LEGACY_CONFLICTING_KEYS.includes?(key_str)
           # ansible-core's ModuleArgsParser has no notion of these as
           # attributes, so one written BEFORE the real module key is taken
           # as the action itself and type-checked first: `sudo: yes` above
@@ -6169,7 +6302,7 @@ module Krikri
              (class_name = unexpected_meta_param_type(value))
             raise MetaActionTypeError.new(origin_error_render(
               "unexpected parameter type in action: <class '#{class_name}'>",
-              source_file, source_map, task_source_prefix(source_prefix, index)))
+              source_file, source_map, keyword_prefix))
           end
           legacy_key_first = module_name.nil?
           legacy_conflict_key = key_str
@@ -6200,7 +6333,7 @@ module Krikri
               "conflicting action statements: #{module_name}, #{key_str}",
               origin_error_render(
                 "conflicting action statements: #{module_name}, #{key_str}",
-                source_file, source_map, task_source_prefix(source_prefix, index)))
+                source_file, source_map, keyword_prefix))
           end
           module_name = key_str
           module_params = value
@@ -6213,7 +6346,7 @@ module Krikri
           if class_name = unexpected_meta_param_type(value)
             raise MetaActionTypeError.new(origin_error_render(
               "unexpected parameter type in action: <class '#{class_name}'>",
-              source_file, source_map, task_source_prefix(source_prefix, index)))
+              source_file, source_map, keyword_prefix))
           end
         end
       end
@@ -6271,7 +6404,7 @@ module Krikri
             # renders `TASK [{{ pm }}]`, while the whitespace-split first
             # token truncates the name to `TASK [{{]`.
             templated_action_string = s.strip
-            if value_pos = source_map.try(&.at?("#{task_source_prefix(source_prefix, index)}/#{directive_key}"))
+            if value_pos = source_map.try(&.at?("#{keyword_prefix}/#{directive_key}"))
               templated_action_site = {directive_key, value_pos[0], value_pos[1]}
             end
             module_name = s.strip[/\A(?:[^\s{]|\{\{.*?\}\})+/] || tokens[0]
@@ -6285,7 +6418,7 @@ module Krikri
             # chain's "caused by" Origin lands there - 4:15 in issue
             # #2836's repro, column 7 being the `action` key itself.
             mapping_module_origin = source_map.try(&.at?(
-              "#{task_source_prefix(source_prefix, index)}/#{directive_key}"))
+              "#{keyword_prefix}/#{directive_key}"))
           end
         elsif (mp2 = module_params) && (h = mp2.as_h?)
           # Real 2.19.11 prints the same mapping-form deprecation for a
@@ -6294,7 +6427,7 @@ module Krikri
           # prints it at load, before either directive's lazy module
           # resolution ever runs.
           warn_action_mapping_deprecation(source_file, source_map,
-            task_source_prefix(source_prefix, index), directive_key)
+            keyword_prefix, directive_key)
           mod = ""
           # Ansible's dict-form action:/local_action: directive
           # (`action: {module: X, name: Y, state: Z}`, no args: wrapper
@@ -6328,7 +6461,7 @@ module Krikri
           raise "action: is missing 'module' in task '#{name || "at index #{index + 1}"}'" if mod.empty?
           if mod.includes?("{{")
             templated_action_string = mod
-            if value_pos = source_map.try(&.at?("#{task_source_prefix(source_prefix, index)}/#{directive_key}/module"))
+            if value_pos = source_map.try(&.at?("#{keyword_prefix}/#{directive_key}/module"))
               templated_action_site = {"module", value_pos[0], value_pos[1]}
             end
           end
@@ -6341,7 +6474,7 @@ module Krikri
           # every mapping-form directive; only a reached unresolvable one
           # ever renders it.
           mapping_module_origin = source_map.try(&.at?(
-            "#{task_source_prefix(source_prefix, index)}/#{directive_key}/module"))
+            "#{keyword_prefix}/#{directive_key}/module"))
         end
       end
 
@@ -6352,7 +6485,7 @@ module Krikri
           "conflicting action statements: #{first_name}, #{second_name}",
           origin_error_render(
             "conflicting action statements: #{first_name}, #{second_name}",
-            source_file, source_map, task_source_prefix(source_prefix, index)))
+            source_file, source_map, keyword_prefix))
       end
       SelectedModule.new(module_name, module_params, is_local_action, action_directive_form,
         mapping_module_origin, templated_action_string, templated_action_site)
@@ -6366,6 +6499,7 @@ module Krikri
       source_prefix = ctx.source_prefix
       index = ctx.source_index
       handler = ctx.handler
+      keyword_prefix = task_source_prefix(source_prefix, index)
       # extract of parse_task's special-directive dispatch (issue #3282)
       # include_tasks: - Ansible's TaskInclude.check_options runs at
       # playbook-load time for include_tasks: too (a bad option, a missing
@@ -6403,7 +6537,7 @@ module Krikri
           # The value the deprecation's Origin points at: the free-form
           # scalar's own token, or the mapping form's file: (an explicit
           # _raw_params wins over file:, matching check_options).
-          directive_prefix = "#{task_source_prefix(source_prefix, index)}/#{include_tasks_written}"
+          directive_prefix = "#{keyword_prefix}/#{include_tasks_written}"
           dict = include_tasks_value.as_h?
           value_path = if dict && dict.has_key?("_raw_params")
                          "#{directive_prefix}/_raw_params"
@@ -6446,7 +6580,7 @@ module Krikri
       # check for the ovirt.image-template provenance.
       if directive(task_hash, "import_role") && task_hash["static"]?
         raise InvalidIncludeAttributeError.new("static", "IncludeRole",
-          include_attribute_render("static", "IncludeRole", source_file, source_map, task_source_prefix(source_prefix, index)))
+          include_attribute_render("static", "IncludeRole", source_file, source_map, keyword_prefix))
       end
 
       if import_role_value = directive(task_hash, "import_role")
@@ -6466,7 +6600,7 @@ module Krikri
         # checks (above) and the bool conversion below - see
         # parse_include_role's own copy of this check.
         if task_hash_has_loop?(task_hash)
-          raise_static_import_loop_error("import_role", source_file, source_map, task_source_prefix(source_prefix, index))
+          raise_static_import_loop_error("import_role", source_file, source_map, keyword_prefix)
         end
         # A dict-form name resolves its inner role for the existence
         # and static-template checks below (the effective name).
@@ -6486,7 +6620,7 @@ module Krikri
         # include_role: form fails the same value at run time instead -
         # see parse_include_role.
         if (bool_failure = RoleBoolKeywords.failure(import_role_args))
-          if source_map && (pos = source_map.at?("#{task_source_prefix(source_prefix, index)}/#{written_directive_key(task_hash, "import_role")}/#{bool_failure.keyword}"))
+          if source_map && (pos = source_map.at?("#{keyword_prefix}/#{written_directive_key(task_hash, "import_role")}/#{bool_failure.keyword}"))
             bool_failure.origin = pos
           end
           raise IncludeDirectiveError.new(role_bool_keyword_render(bool_failure, source_file))
@@ -6509,7 +6643,7 @@ module Krikri
               VarSubstitutor.new(vars: play.vars).substitute(role_name_raw, strict: true)
             rescue ex : UndefinedVariableError
               msg = ex.message || "role name is undefined"
-              directive_prefix_un = "#{task_source_prefix(source_prefix, index)}/#{written_directive_key(task_hash, "import_role")}"
+              directive_prefix_un = "#{keyword_prefix}/#{written_directive_key(task_hash, "import_role")}"
               name_key_un = import_role_args.has_key?("name") ? "name" : "role"
               pos_un = source_map.try(&.at?("#{directive_prefix_un}/#{name_key_un}")) || source_map.try(&.at?(directive_prefix_un))
               render_un = origin_error_render_at(msg, source_file, source_map, pos_un)
@@ -6528,7 +6662,7 @@ module Krikri
             if rendered.includes?("{{") || rendered.strip == "undefined" || rendered.strip.empty?
               first_var = role_name_raw.match(/\{\{\s*([A-Za-z_][A-Za-z0-9_]*)/).try(&.[1]) || role_name_raw
               msg_un = "'#{first_var}' is undefined"
-              directive_prefix_un = "#{task_source_prefix(source_prefix, index)}/#{written_directive_key(task_hash, "import_role")}"
+              directive_prefix_un = "#{keyword_prefix}/#{written_directive_key(task_hash, "import_role")}"
               name_key_un = import_role_args.has_key?("name") ? "name" : "role"
               pos_un = source_map.try(&.at?("#{directive_prefix_un}/#{name_key_un}")) || source_map.try(&.at?(directive_prefix_un))
               raise StaticImportRoleUndefinedError.new(msg_un, origin_error_render_at(msg_un, source_file, source_map, pos_un))
@@ -6571,7 +6705,7 @@ module Krikri
               # KEY at all, and real points at the import_role VALUE's
               # first char there instead (site.yml:5:20), so fall back to
               # the value's own position when the name path is unmapped.
-              directive_prefix = "#{task_source_prefix(source_prefix, index)}/#{written_directive_key(task_hash, "import_role")}"
+              directive_prefix = "#{keyword_prefix}/#{written_directive_key(task_hash, "import_role")}"
               name_prefix = "#{directive_prefix}/name"
               render_prefix = (source_map && source_map.at?(name_prefix)) ? name_prefix : directive_prefix
               render = origin_error_render(
@@ -7001,6 +7135,20 @@ module Krikri
       end
     end
 
+    # The same cached lines the excerpt code reads, through source_lines.
+    # A file that is missing or unreadable is re-read so the caller gets
+    # the same exception it always did (issue #3287).
+    private def self.source_lines_or_raise(path : String) : Array(String)
+      source_lines(path) || File.read_lines(path)
+    end
+
+    # One source line (1-based) via the mtime-validated cache, nil when
+    # the line is past EOF - replacing source_line_at(path, line)
+    # at every excerpt site (issue #3287).
+    private def self.source_line_at(path : String, line : Int32) : String?
+      source_lines(path).try(&.[line - 1]?)
+    end
+
     # Real 2.19.11 (live-verified) warns at LOAD for every mapping-form legacy
     # action:/local_action:, Origin at the mapping's first key, directive as
     # written. Deduped per origin; no position omits only the Origin block.
@@ -7079,8 +7227,7 @@ module Krikri
         decoded = decode_kv_escapes(token)
         eq = find_unescaped_kv_separator(decoded)
         next if eq.nil?
-        dchars = decoded.chars
-        raw_key = dchars[0, eq].join
+        raw_key = decoded[0, eq]
         # check_raw=True (the free-form command family) only promotes
         # the command specials to options; every other token stays
         # command text and never names a key.
@@ -7131,6 +7278,20 @@ module Krikri
     # scope: a successful load flushes them (nested loads append into the
     # enclosing scope), a refused load discards them.
     def self.collecting_reserved_warnings(&)
+      # The parse memo (ParseMemo) spans the same scope as the warning
+      # collector: nested parses on this fiber share it, and the
+      # outermost one drops it however it ends (issue #3287).
+      memo = (@@parse_memos[Fiber.current] ||= ParseMemo.new)
+      memo.depth += 1
+      begin
+        collecting_reserved_warnings_inner { yield }
+      ensure
+        memo.depth -= 1
+        @@parse_memos.delete(Fiber.current) if memo.depth == 0
+      end
+    end
+
+    private def self.collecting_reserved_warnings_inner(&)
       collector = warning_collector
       collector.buffers.push("")
       begin
@@ -7289,7 +7450,13 @@ module Krikri
     # stopping at the next task/section entry ("- " at column 0-ish) so a
     # later, unrelated same-named var never steals the position.
     private def self.locate_reserved_key(lines : Array(String), key : String, from_line : Int32) : Tuple(Int32, Int32)?
-      needle = /^(\s*)#{Regex.escape(key)}:\s*(\S|$)/
+      needle = if (memo = parse_memo) && (known = memo.reserved_key_regexes[key]?)
+                 known
+               else
+                 built = /^(\s*)#{Regex.escape(key)}:\s*(\S|$)/
+                 memo.reserved_key_regexes[key] = built if memo
+                 built
+               end
       # A same-named module/task key (`include_role: name: x`) precedes the
       # `vars:` entry; ansible's Origin points at the vars entry, so the
       # scan starts at the task's `vars:` line when there is one.
@@ -7318,7 +7485,13 @@ module Krikri
     # is simply indent + 1 = 1. First `key:` at column 1 wins, matching
     # the top-level mapping the vars loader actually reads.
     private def self.locate_reserved_toplevel_key(lines : Array(String), key : String) : Tuple(Int32, Int32)?
-      needle = /^(#{Regex.escape(key)}):\s*(\S|$)/
+      needle = if (memo = parse_memo) && (known = memo.reserved_toplevel_regexes[key]?)
+                 known
+               else
+                 built = /^(#{Regex.escape(key)}):\s*(\S|$)/
+                 memo.reserved_toplevel_regexes[key] = built if memo
+                 built
+               end
       lines.each_with_index do |line, idx|
         return {idx, 1} if line.match(needle)
       end
@@ -7439,8 +7612,14 @@ module Krikri
     end
 
     private def self.json_source_without_positions_text?(text : String) : Bool
+      memo = parse_memo
+      if memo && (known = memo.json_texts[text]?)
+        return known
+      end
       parsed = JSON.parse(text) rescue nil
-      !parsed.nil?
+      answer = !parsed.nil?
+      memo.json_texts[text] = answer if memo
+      answer
     end
 
     # Load-time vars for static-import paths (get_vars at load): playbook_dir, role
@@ -7489,15 +7668,18 @@ module Krikri
           # set_variable refresh on merge), left for a dedicated change.
           temp = vars.dup
           RunOptions.extra_vars.each { |key, value| temp[key] = value }
-          rendered = begin
-            VarSubstitutor.new(vars: temp).substitute(candidate)
-          rescue
-            candidate
-          end
+          rendered = memoized_vars_files_render(candidate, temp)
           next if rendered.includes?("{{")
           found = vars_files_candidate_paths(rendered, dir).find { |path| File.file?(path) }
           next unless found
-          RoleLoader.load_vars_file(found).each { |key, value| vars[key] = value }
+          loaded = if (memo = parse_memo) && (known = memo.loaded_vars_files[found]?)
+                     known
+                   else
+                     fresh = RoleLoader.load_vars_file(found)
+                     memo.loaded_vars_files[found] = fresh if memo
+                     fresh
+                   end
+          loaded.each { |key, value| vars[key] = value }
           break
         end
       end
@@ -7768,6 +7950,7 @@ module Krikri
     end
 
     private def self.parse_common_task_attributes(task : Task, task_hash : Hash(YAML::Any, YAML::Any), play : Play? = nil, vars_kind : String = "Task", source_file : String? = nil, source_map : YamlSourceMap? = nil, source_prefix : String = "", source_index : Int32 = 0) : Nil
+      keyword_prefix = task_source_prefix(source_prefix, source_index)
       validate_loop_keywords(task_hash, vars_kind, source_file, source_map, source_prefix, source_index)
       validate_listen_attribute(task_hash, vars_kind, source_file, source_map, source_prefix, source_index)
       task.when_condition = task_hash["when"]?.try { |v| optional_condition_to_string(v) }
@@ -7900,7 +8083,7 @@ module Krikri
         # Real warns for a Block's tags BEFORE its children load, so
         # parse_block_task emits that one itself (see there).
         unless vars_kind == "Block"
-          warn_reserved_tagnames(tags_yaml, source_file, source_map, "#{task_source_prefix(source_prefix, source_index)}/tags")
+          warn_reserved_tagnames(tags_yaml, source_file, source_map, "#{keyword_prefix}/tags")
         end
       end
 
@@ -7910,7 +8093,7 @@ module Krikri
       # dropped keyword (issue #815, lullis.certbot_nginx's "install
       # vhosts" task). An explicit null `vars:` stays legal.
       if (vars_raw = task_hash["vars"]?) && !vars_raw.raw.nil? && vars_raw.as_h?.nil?
-        raise_non_dict_vars(vars_kind, source_file, source_map, task_source_prefix(source_prefix, source_index))
+        raise_non_dict_vars(vars_kind, source_file, source_map, keyword_prefix)
       end
       if vars_yaml = task_hash["vars"]?.try(&.as_h?)
         vars = Hash(String, JSON::Any).new
@@ -9212,8 +9395,14 @@ module Krikri
     # krikri's libyaml source map records positions for JSON flow style
     # too, so this check replicates real's position loss instead.
     private def self.json_source_without_positions?(path : String) : Bool
+      memo = parse_memo
+      if memo && (known = memo.json_sources[path]?)
+        return known
+      end
       parsed = JSON.parse(File.read(path)) rescue nil
-      !parsed.nil?
+      answer = !parsed.nil?
+      memo.json_sources[path] = answer if memo
+      answer
     end
 
     # ansible-core's Base._load_vars refuses a non-mapping (non-null)
@@ -11037,7 +11226,7 @@ module Krikri
       # BeginArray but was Int"). The JSON-object path above already
       # leaves a list-valued `that` as a JSON array, so only a
       # string-valued one needs wrapping here.
-      if module_name.split('.').last == "assert" && (that = params["that"]?) && !that.starts_with?("[")
+      if module_name.rpartition('.')[2] == "assert" && (that = params["that"]?) && !that.starts_with?("[")
         params["that"] = [that].to_json
       end
 
@@ -11663,7 +11852,7 @@ module Krikri
 
     private def self.parse_module_params(yaml : YAML::Any, module_name : String) : Hash(String, String)
       params = Hash(String, String).new
-      module_short = module_name.split('.').last
+      module_short = module_name.rpartition('.')[2]
 
       if yaml.as_h?
         yaml.as_h.each do |key, value|
@@ -11717,8 +11906,10 @@ module Krikri
             # split_args and finalizes as dict-or-error (issue #149): flagged here, the
             # executor re-renders and fails through Ansible's finalizer. Quoted/both-ends
             # delimiters stay on their existing paths.
+            stripped_once = strip_line_continuation_tokens(yaml.as_s)
+            shell_tokens = split_shell_like(stripped_once)
             if !starts_and_ends_with_jinja_delimiters?(yaml.as_s) &&
-               split_shell_like(strip_line_continuation_tokens(yaml.as_s)).any? { |token, _| token.starts_with?("{%") }
+               shell_tokens.any? { |token, _| token.starts_with?("{%") }
               # The raw text rides along (every plugin's validation ignores
               # `_`-prefixed keys) so the executor can render the whole
               # string the way Ansible's finalizer does.
@@ -11729,7 +11920,7 @@ module Krikri
             # free-form text); a fully key=value string produces NO
             # "_raw_params" at all (round-found: apt rejected it as
             # "Unsupported parameters ...: _raw_params").
-            kv_params, raw_leftover = parse_inline_kv_params(yaml.as_s)
+            kv_params, raw_leftover = parse_inline_kv_params_tokens(shell_tokens)
             # Free-form `set_fact: a=5` k=v values: a literal value is a
             # plain STRING in ansible-core (live-verified vs 2.19.11), so it
             # gets the same NATIVE_TYPED_PREFIX str-preservation as the dict
@@ -11889,6 +12080,13 @@ module Krikri
     end
 
     private def self.parse_inline_kv_params(s : String) : {Hash(String, String), String?}
+      parse_inline_kv_params_tokens(split_shell_like(strip_line_continuation_tokens(s)))
+    end
+
+    # parse_inline_kv_params over tokens the caller already produced (one
+    # strip+tokenize for both the `{%` probe and the k=v split, issue
+    # #3287). Token texts are the undecoded split_shell_like tokens.
+    private def self.parse_inline_kv_params_tokens(tokens : Array({String, Int32})) : {Hash(String, String), String?}
       params = Hash(String, String).new
       raw_tokens = [] of String
       # Ansible's parse_kv runs split_args on EVERY module's
@@ -11896,7 +12094,7 @@ module Krikri
       # line-continuation drop (see strip_line_continuation_tokens) is
       # part of that shared tokenization, so non-command modules get the
       # same treatment on their k=v / _raw_params split.
-      split_shell_like(strip_line_continuation_tokens(s)).each do |token, _end_offset|
+      tokens.each do |token, _end_offset|
         # Ansible's parse_kv runs _decode_escapes over EVERY token (key and
         # value alike) BEFORE the '=' split - observed vs 2.19.11:
         # free-form `debug: msg="{{ s.split('\n') }}"` reaches the template
@@ -11914,8 +12112,7 @@ module Krikri
           # a plain no-'=' token keeps its original text.
           raw_tokens << (decoded.includes?("\\=") ? decoded.gsub("\\=", "=") : token)
         else
-          dchars = decoded.chars
-          params[dchars[0, eq].join.strip] = unquote_inline_value(dchars[(eq + 1)..].join.strip)
+          params[decoded[0, eq].strip] = unquote_inline_value(decoded[(eq + 1)..].strip)
         end
       end
       {params, raw_tokens.empty? ? nil : raw_tokens.join(" ")}
@@ -12262,15 +12459,17 @@ module Krikri
       # join_args: entries rejoin with single spaces, except after an
       # entry that itself ends with a restored newline (real newlines
       # between statements survive verbatim).
-      result = ""
-      params.each do |entry|
-        if result.empty? || result.ends_with?('\n')
-          result += entry
+      result = String::Builder.new
+      ends_with_newline = false
+      params.each_with_index do |entry, entry_idx|
+        if entry_idx == 0 || ends_with_newline
+          result << entry
         else
-          result += " " + entry
+          result << ' ' << entry
         end
+        ends_with_newline = entry.ends_with?('\n') unless entry.empty?
       end
-      result
+      result.to_s
     end
 
     private def self.toggle_quote_state(token : String, quote_char : Char?) : Char?
