@@ -271,6 +271,30 @@ describe Krikri::ConnectionSettings do
       conn.port.must_equal(2222)
       conn.conn_host.must_equal("10.0.0.1")
     end
+
+    # Issue #3543: the play-start upload pre-pass resolves connection vars
+    # before any task's vars context exists, so a templated inventory
+    # ansible_host/ansible_port (lookup('env', ...)) must render here.
+    it "renders templated inventory connection vars" do
+      previous = ENV["KRIKRI_TEST_OPS_NODE_IP"]?
+      ENV["KRIKRI_TEST_OPS_NODE_IP"] = "127.0.0.1"
+      begin
+        host = conn_host("dirless-ops", "root", nil,
+          {
+            "ansible_host" => jv("{{ lookup('env', 'KRIKRI_TEST_OPS_NODE_IP') }}"),
+            "ansible_port" => jv("{{ 39124 }}"),
+          } of String => JSON::Any)
+        conn = Krikri::ConnectionSettings.resolve_play(host, nil)
+        conn.conn_host.must_equal("127.0.0.1")
+        conn.port.must_equal(39124)
+      ensure
+        if previous
+          ENV["KRIKRI_TEST_OPS_NODE_IP"] = previous
+        else
+          ENV.delete("KRIKRI_TEST_OPS_NODE_IP")
+        end
+      end
+    end
   end
 
   describe "connection_sig" do

@@ -1,0 +1,11 @@
+all:
+  children:
+    ops:
+      hosts:
+        dirless-ops:
+          ansible_connection: ssh
+          ansible_host: "{{ lookup('env', 'OPS_NODE_IP') }}"
+          ansible_port: 39124
+          ansible_user: root
+          ansible_python_interpreter: /usr/bin/python3
+          ansible_ssh_executable: ./always-fail

@@ -1,0 +1,4 @@
+- hosts: ops
+  gather_facts: false
+  tasks:
+    - ansible.builtin.ping:

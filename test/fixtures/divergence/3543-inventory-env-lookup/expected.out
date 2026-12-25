@@ -1,0 +1,17 @@
+
+PLAY [ops] *********************************************************************
+
+TASK [ansible.builtin.ping] ****************************************************
+[ERROR]: Task failed: Failed to connect to the host via ssh: ssh: connect to host 127.0.0.1 port 39124: Connection refused
+Origin: <WORK>/playbook.yml:4:7
+
+2   gather_facts: false
+3   tasks:
+4     - ansible.builtin.ping:
+        ^ column 7
+
+fatal: [dirless-ops]: UNREACHABLE! => {"changed": false, "msg": "Task failed: Failed to connect to the host via ssh: ssh: connect to host 127.0.0.1 port 39124: Connection refused", "unreachable": true}
+
+PLAY RECAP *********************************************************************
+dirless-ops                : ok=0    changed=0    unreachable=1    failed=0    skipped=0    rescued=0    ignored=0   
+

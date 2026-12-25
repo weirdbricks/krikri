@@ -156,6 +156,12 @@ module Krikri
     # the inventory host's own port field, which only mirrors ansible_port.
     KEYWORD_PORT_VAR = "__krikri_keyword_port"
 
+    # Mirrors TaskExecutor::CONNECTION_PASSWORD_VAR_KEYS: ansible validates
+    # these two password spellings strictly, so an undefined reference must
+    # stay the raw template (then rejected by string_var) instead of a lenient
+    # "undefined" string being dialed as a real password (issue #1419).
+    CONNECTION_PASSWORD_VAR_KEYS = ["ansible_ssh_pass", "ansible_password"]
+
     # The identity Ansible's aws_ssm connection uses as `remote_user`:
     # the controller's own username (`getpass.getuser()`), not ansible_user.
     # The session's OS user is whatever the SSM document runs as, so using
@@ -385,6 +391,26 @@ module Krikri
       keys.each do |key|
         merged[key] = extra[key] if extra.has_key?(key)
       end
+      # WHY (#3543): the play-start upload pre-pass dials before any task's
+      # vars context exists, so a templated connection var (e.g. an
+      # inventory ansible_host: "{{ lookup('env', 'OPS_NODE_IP') }}") is
+      # still raw here; string_var/port_var would reject it and the upload
+      # would dial the inventory hostname instead of the rendered one. Per
+      # key, re-read merged so later keys see earlier rendered values (same
+      # reason as build_vars_context's per-key substitution).
+      keys.each do |key|
+        next unless (value = merged[key]?) && (text = value.as_s?) && (text.includes?("{{") || text.includes?("{%"))
+        begin
+          if CONNECTION_PASSWORD_VAR_KEYS.includes?(key)
+            merged[key] = JSON::Any.new(VarSubstitutor.new(vars: merged).substitute(text, strict: true))
+          else
+            merged[key] = JSON::Any.new(VarSubstitutor.new(vars: merged).substitute(text))
+          end
+        rescue
+          # A failed render keeps the raw template, which string_var and
+          # port_var still reject - the same fallback as the task path.
+        end
+      end
       resolve(host, merged)
     end
 
@@ -456,14 +482,12 @@ module Krikri
       return nil unless value
       text = value.as_s?
       return nil if text.nil? || text.empty?
-      # An unrendered Jinja template can only be seen here by callers
-      # without a rendered vars context (the play-start plugin pre-pass
-      # reads raw play vars). The task executor renders every connection
-      # key eagerly in build_vars_context, so at dispatch time a value
-      # that still looks like a template is one whose render FAILED -
-      # using "{{ x }}" as a literal user/port would dial a garbage
-      # target; ignoring it falls back to the inventory identity instead
-      # (see build_vars_context's own comment for the tradeoff).
+      # The task executor renders every connection key eagerly in
+      # build_vars_context and resolve_play does the same for the play-start
+      # pre-pass, so a value that still looks like a template here is one
+      # whose render FAILED: using "{{ x }}" as a literal user/port would
+      # dial a garbage target; ignoring it falls back to the inventory
+      # identity instead (see build_vars_context's own comment for the tradeoff).
       return nil if text.includes?("{{") || text.includes?("{%")
       text
     end
