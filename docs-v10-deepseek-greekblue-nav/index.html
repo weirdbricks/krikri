@@ -403,27 +403,22 @@
       line-height:1.65;
     }
 
-    .features{padding-top:0}
-
-    /* Stat strip overlapping the hero */
+    /* Stats */
     .stat-strip{
-      position:relative;
-      z-index:2;
       display:grid;
       grid-template-columns:repeat(4,minmax(0,1fr));
-      gap:.9rem;
-      margin:-3.25rem 0 3.4rem;
+      gap:1rem;
+      margin:0 0 2.3rem;
       list-style:none;
     }
     .stat-strip li{
       display:flex;
       flex-direction:column;
       gap:.1rem;
-      padding:1.05rem 1.1rem;
-      background:#fff;
+      padding:1.2rem 1.25rem;
+      background:var(--pale);
       border:1px solid var(--line);
       border-radius:14px;
-      box-shadow:0 16px 36px rgba(0,32,72,.14);
     }
     .stat-strip strong{
       display:block;
@@ -664,7 +659,7 @@
       display:grid;
       grid-template-columns:repeat(3,minmax(0,1fr));
       gap:1rem;
-      align-items:start;
+      align-items:stretch;
     }
     .optional-step{margin-top:1rem}
     .step{
@@ -776,8 +771,7 @@
       .hero::after{display:none}
       .stat-strip{
         gap:.7rem;
-        margin-top:-2.6rem;
-        margin-bottom:2.8rem;
+        margin-bottom:2rem;
       }
       .stat-strip li{padding:.9rem .9rem}
       .stat-strip strong{font-size:1.35rem}
@@ -873,17 +867,9 @@ web1 : <span class="ok">ok=3</span>  <span class="changed">changed=2</span>  fai
 
     <section id="features" class="section section-pale features" aria-labelledby="features-title">
       <div class="wrap">
-        <ul class="stat-strip" aria-label="krikri at a glance">
-          <li><strong>9,000+</strong><span>real Galaxy roles tested on real hosts</span></li>
-          <li><strong>15,500+</strong><span>automated tests passing</span></li>
-          <li><strong>2.21.6</strong><span>ansible-core compatibility target</span></li>
-          <li><strong>99</strong><span>community modules ported</span></li>
-        </ul>
-
         <div class="section-head">
           <p class="eyebrow">Why krikri</p>
           <h2 id="features-title">Built for real playbooks, with less to install</h2>
-          <p>A native runtime for standard Ansible playbooks - proven on 9,000+ real Galaxy roles tested on real hosts, with 15,500+ automated tests passing.</p>
         </div>
 
         <div class="features-grid">
@@ -956,6 +942,19 @@ web1 : <span class="ok">ok=3</span>  <span class="changed">changed=2</span>  fai
 
     <section id="tools" class="section section-white" aria-labelledby="tools-title">
       <div class="wrap">
+        <div class="section-head">
+          <p class="eyebrow">Krikri by the numbers</p>
+          <h2>Real numbers from real runs</h2>
+          <p>A snapshot of krikri's compatibility and test coverage.</p>
+        </div>
+
+        <ul class="stat-strip" aria-label="krikri at a glance">
+          <li><strong>9,000+</strong><span>real Galaxy roles tested on real hosts</span></li>
+          <li><strong>15,500+</strong><span>automated tests passing</span></li>
+          <li><strong>2.21.6</strong><span>ansible-core compatibility target</span></li>
+          <li><strong>99</strong><span>community modules ported</span></li>
+        </ul>
+
         <div class="section-head">
           <p class="eyebrow">The toolkit</p>
           <h2 id="tools-title">Three familiar commands, one native runtime</h2>
