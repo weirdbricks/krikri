@@ -6185,11 +6185,15 @@ module Krikri
         if untrusted && !trusted.includes?(leaf)
           UnsafeValues.mark_unsafe_output(leaf, expression)
         elsif !trusted.includes?(leaf) && !UnsafeValues.unsafe_text?(leaf) &&
-              !expression.includes?(leaf) && !raw_container
+              !expression.includes?(leaf) && !raw_container && deferred_leaf_info(leaf).nil?
           # Output that is not the pass-through of an author template or a
           # literal embedded-template term in the expression itself is
           # final data: ansible never re-templates a template's own
           # output, so a brace-bearing result must not be re-scanned.
+          # A leaf the container walk deferred is no output at all: it is
+          # the author's template, left raw because its name is undefined
+          # so far. Recording it made every later read take the raw text
+          # for a defined value.
           UnsafeValues.mark_rendered_output(leaf)
         end
         false

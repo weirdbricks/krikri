@@ -2230,6 +2230,22 @@ describe Krikri::ConditionalEvaluator do
       end
     end
 
+    # The first read used to register the leaf's raw text as final rendered
+    # output for the whole process, so the second condition was true.
+    it "still raises for the whole container after a read of the leaf has raised" do
+      assert_raises(Krikri::ConditionalEvaluator::UndefinedVariableError) do
+        Krikri::ConditionalEvaluator.evaluate(
+          "BOOTSTRAP.ssh.port | int > 0", lazy_bootstrap_vars, strict: true, raise_undefined: true
+        )
+      end
+      Krikri::UnsafeValues.verbatim?("{{ ansible_port }}").must_equal(false)
+      assert_raises_message(Krikri::UndefinedVariableError, /'ansible_port' is undefined/) do
+        Krikri::ConditionalEvaluator.evaluate(
+          "BOOTSTRAP | to_json | length > 0", lazy_bootstrap_vars, strict: true, raise_undefined: true
+        )
+      end
+    end
+
     it "raises when the condition serializes the whole container" do
       assert_raises_message(Krikri::UndefinedVariableError, /'ansible_port' is undefined/) do
         Krikri::ConditionalEvaluator.evaluate(
