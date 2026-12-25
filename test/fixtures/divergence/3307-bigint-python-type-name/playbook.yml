@@ -1,0 +1,13 @@
+---
+# A YAML integer wider than Int64 arrives as a marked bigint string inside
+# krikri; real ansible has a Python int, so the attribute miss on it names
+# 'int', not 'str'.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    big: 999999999999999999999999
+  tasks:
+    - name: attribute miss on a wide integer
+      ansible.builtin.debug:
+        msg: "{{ big.nope }}"

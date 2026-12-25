@@ -1,0 +1,39 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [attribute miss on a wide integer] ****************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': object of type 'int' has no attribute 'nope'
+
+Task failed.
+Origin: <WORK>/playbook.yml:11:7
+
+ 9     big: 999999999999999999999999
+10   tasks:
+11     - name: attribute miss on a wide integer
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:12:7
+
+10   tasks:
+11     - name: attribute miss on a wide integer
+12       ansible.builtin.debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': object of type 'int' has no attribute 'nope'
+Origin: <WORK>/playbook.yml:13:14
+
+11     - name: attribute miss on a wide integer
+12       ansible.builtin.debug:
+13         msg: "{{ big.nope }}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': object of type 'int' has no attribute 'nope'"}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=0    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+
