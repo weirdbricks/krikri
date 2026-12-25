@@ -1917,12 +1917,28 @@ module Krikri
   end
 
   # Shared base for exceptions carrying an optional pre-built stderr block.
+  # Every subclass carries the exit code its load refusal uses (4, ansible's
+  # parser-error code, unless overridden - the rc=1 refusals below), so
+  # krikri-playbook.cr needs no per-class rescue arm for them (issue #3479).
   abstract class OptionalRenderError < Exception
     include TypedRefusal
     property render : String?
+    getter exit_code : Int32
 
-    def initialize(message : String, @render : String? = nil)
+    def initialize(message : String, @render : String? = nil, *, @exit_code : Int32 = 4)
       super(message)
+    end
+
+    # Prints this refusal the way the parse-time ladder's shared arm does:
+    # the pre-built block, or a bare [ERROR] line when the raise site had
+    # no source position. Subclasses whose no-render shape differs
+    # override this (issue #3479).
+    def print_refusal : Nil
+      if render
+        STDERR.print render
+      else
+        STDERR.puts "[ERROR]: #{message}".colorize(:red)
+      end
     end
   end
 
@@ -2172,6 +2188,9 @@ module Krikri
   # carries its pre-built render like its sibling OptionalRenderErrors
   # (issue #3484).
   class InvalidStrategyError < OptionalRenderError
+    def exit_code : Int32
+      1
+    end
   end
 
   # A third-party strategy plugin that Ansible's loader would find but
@@ -2191,12 +2210,6 @@ module Krikri
             "set #{StrategyRetryFallback::RETRIES_ENV}=<n> to run this play as linear with each failed task retried <n> times, " \
             "or move the plugin's retries onto the tasks and use `strategy: linear`.")
     end
-  end
-
-  # `meta: end_role` written outside any role. Ansible rejects it
-  # at parse time (helpers.py's load_list_of_tasks) with its
-  # parser-error exit code 4.
-  class EndRoleOutsideRoleError < Exception
   end
 
   # A non-string free-form value on a meta: task (`meta: 5`, `meta: 3.5`,
@@ -2247,6 +2260,9 @@ module Krikri
   # completely different, real reason (insufficient host resources) -
   # visibly different final state, not just a cosmetic message mismatch.
   class RemovedActionError < OptionalRenderError
+    def exit_code : Int32
+      1
+    end
   end
 
   # A pre-2.0 legacy top-level task attribute (`sudo`/`su`/`always_run`/
@@ -2267,12 +2283,9 @@ module Krikri
   # instead: <path>" plus the document's 1:1 Origin block, rc=4
   # (live-verified vs 2.19.11). Carries the fully rendered stderr block
   # for krikri-playbook.cr to print verbatim.
-  class PlaybookNotListError < Exception
-    include TypedRefusal
-    getter render : String
-
-    def initialize(message : String, @render : String)
-      super(message)
+  class PlaybookNotListError < OptionalRenderError
+    def initialize(message : String, render : String)
+      super(message, render)
     end
   end
 
@@ -2562,6 +2575,10 @@ module Krikri
     def initialize(message : String, render : String? = nil, @dependency_declaring_dir : String? = nil)
       super(message, render)
     end
+
+    def exit_code : Int32
+      1
+    end
   end
 
   # A role's meta/main.yml dependencies forming a cycle (a role listing
@@ -2578,6 +2595,9 @@ module Krikri
     # The render is attached by #load_meta_dependencies, which owns the
     # declaring role's meta/main.yml source map - the loader raise site
     # itself has no source context.
+    def exit_code : Int32
+      1
+    end
   end
 
   # A role's vars/main.yml or defaults/main.yml whose parsed top level is
@@ -2631,6 +2651,9 @@ module Krikri
   # ansible-core 2.19.4). Separate class so krikri-playbook.cr can honor
   # that difference.
   class StaticImportRoleUndefinedError < OptionalRenderError
+    def exit_code : Int32
+      1
+    end
   end
 
   # Raised at PARSE time when a STATIC import_role:'s tasks_from: (or
@@ -2681,6 +2704,14 @@ module Krikri
     # The full [ERROR] block is nil when no source position is known -
     # krikri-playbook.cr then falls back to the generic parse-error print.
     # The message stays the plain text other rescue sites display.
+    def print_refusal : Nil
+      if render
+        STDERR.print render
+      else
+        STDERR.puts "Error parsing playbook:".colorize(:red).bold
+        STDERR.puts "  #{message}".colorize(:red)
+      end
+    end
   end
 
   abstract class StaticImportRefusalError < RenderedError
@@ -2939,6 +2970,9 @@ module Krikri
   # called super(message) would wipe the render UnresolvedModuleError's
   # own initialize assigns.
   class RemovedModuleError < UnresolvedModuleError
+    def exit_code : Int32
+      1
+    end
   end
 
   # Parser for Ansible YAML playbooks
