@@ -1175,7 +1175,7 @@ module Krikri
     VariableSubstitutor::ExpressionEvaluator.new(vars).evaluate_or_undefined(expr).is_a?(VariableSubstitutor::Undefined)
   end
 
-  # Python type name of the object the last dict_chain_step miss hit
+  # Type name of the object the last dict_chain_step miss hit
   # ("dict" for a missing key, "int"/"str"/... for `.attr` on a scalar).
   @@miss_type = "dict"
 
@@ -1183,13 +1183,16 @@ module Krikri
     @@miss_type
   end
 
-  private def self.python_type_name(value : JSON::Any) : String
-    case value.raw
+  # Python's type(value).__name__ for a JSON value, shared by the strict
+  # failure and deprecation wording that quotes it. A marked bigint rides
+  # as a sentinel string but is a Python int.
+  def self.python_type_name(value : JSON::Any) : String
+    case raw = value.raw
     when Nil    then "NoneType"
     when Bool   then "bool"
     when Int    then "int"
     when Float  then "float"
-    when String then "str"
+    when String then bigint_digits(raw) ? "int" : "str"
     when Array  then "list"
     when Hash   then "dict"
     else             "object"
@@ -4292,26 +4295,11 @@ module Krikri
     # A None input returns before the warning in real, so callers never
     # reach here for one.
     def self.emit_non_string_filter_deprecation(filter : String, value : JSON::Any) : Nil
-      text = "The #{filter} filter ignored non-string input of type '#{python_type_name(value)}'. " \
+      text = "The #{filter} filter ignored non-string input of type '#{Krikri.python_type_name(value)}'. " \
              "This feature will be removed from ansible-core version 2.23."
       # textwrap.shorten(str(value), width=120) via ResultDisplay.shorten_event_repr.
       block = opaque_value_origin(value) || "Origin: <unknown>\n\n#{Krikri::ResultDisplay.shorten_event_repr(value)}"
       Krikri::ResultDisplay.emit_deprecation_with_source_block(text, block)
-    end
-
-    # Python's native_type_name() for the shapes a non-string value can
-    # take, which real's message quotes.
-    private def self.python_type_name(value : JSON::Any) : String
-      case raw = value.raw
-      when Nil                     then "NoneType"
-      when Bool                    then "bool"
-      when Int64                   then "int"
-      when Float64                 then "float"
-      when Array(JSON::Any)        then "list"
-      when Hash(String, JSON::Any) then "dict"
-      when String                  then Krikri.bigint_digits(raw) ? "int" : "str"
-      else                              raise "unreachable JSON::Any::Type"
-      end
     end
 
     # Per-host resolver answering whether *name* is a spelling real
@@ -4745,17 +4733,16 @@ module Krikri
 
     # Jinja's conditional binds loosest, so its keyword sits at bracket
     # depth 0 and outside every quoted string - an `if` inside a filter
-    # argument or a string literal is not one.
+    # argument or a string literal is not one. A backslash-escaped quote
+    # stays inside the literal (same quoted_run_end walk as the other scans).
     private def self.top_level_keyword_index(expr : String, keyword : String) : Int32?
       depth = 0
-      quote : Char? = nil
       index = 0
       while index < expr.size
         char = expr[index]
-        if q = quote
-          quote = nil if char == q
-        elsif char == '\'' || char == '"'
-          quote = char
+        if char == '\'' || char == '"'
+          index = quoted_run_end(expr, index)
+          next
         elsif char == '(' || char == '[' || char == '{'
           depth += 1
         elsif char == ')' || char == ']' || char == '}'
@@ -8260,10 +8247,10 @@ module Krikri
       rest.matches?(/\Ais\s+(?:not\s+)?(?:defined|undefined)(?![A-Za-z0-9_])/)
     end
 
-    # Spans of *text* inside single/double-quoted string literals (no
-    # escape handling beyond \-x - Jinja string contents never contain
-    # real variable references, so their exact text is irrelevant to the
-    # scan below; only their EXTENT matters).
+    # Spans of *text* inside single/double-quoted string literals, with a
+    # backslash escaping the next character. Jinja string contents never
+    # contain real variable references, so only their EXTENT matters to
+    # the scan below.
     private def quoted_string_regions(text : String) : Array({Int32, Int32})
       regions = [] of {Int32, Int32}
       quote = nil

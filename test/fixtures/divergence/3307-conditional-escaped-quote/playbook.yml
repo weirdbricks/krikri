@@ -1,0 +1,15 @@
+---
+# The escaped quote stays inside the string literal, so the conditional's
+# real `if` is the one after it; the selected else arm is the tagged
+# ansible_os_family fact, so reading `picked` warns again.
+- hosts: localhost
+  connection: local
+  gather_facts: true
+  tasks:
+    - name: pick a fact through a string containing an escaped quote
+      ansible.builtin.set_fact:
+        picked: '{{ "don\"t if false" if false else ansible_os_family }}'
+
+    - name: read the picked fact
+      ansible.builtin.debug:
+        msg: "{{ picked }}"

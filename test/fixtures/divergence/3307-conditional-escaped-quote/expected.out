@@ -1,0 +1,38 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [Gathering Facts] *********************************************************
+ok: [localhost]
+
+TASK [pick a fact through a string containing an escaped quote] ****************
+ok: [localhost]
+
+TASK [read the picked fact] ****************************************************
+ok: [localhost] => {
+    "msg": "Debian"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=3    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+
+[WARNING]: Deprecation warnings can be disabled by setting `deprecation_warnings=False` in ansible.cfg.
+[DEPRECATION WARNING]: INJECT_FACTS_AS_VARS default to `True` is deprecated, top-level facts will not be auto injected after the change. This feature will be removed from ansible-core version 2.24.
+Origin: <WORK>/playbook.yml:11:17
+
+ 9     - name: pick a fact through a string containing an escaped quote
+10       ansible.builtin.set_fact:
+11         picked: '{{ "don\"t if false" if false else ansible_os_family }}'
+                   ^ column 17
+
+Use `ansible_facts["fact_name"]` (no `ansible_` prefix) instead.
+
+[DEPRECATION WARNING]: INJECT_FACTS_AS_VARS default to `True` is deprecated, top-level facts will not be auto injected after the change. This feature will be removed from ansible-core version 2.24.
+Origin: <WORK>/playbook.yml:15:14
+
+13     - name: read the picked fact
+14       ansible.builtin.debug:
+15         msg: "{{ picked }}"
+                ^ column 14
+
+Use `ansible_facts["fact_name"]` (no `ansible_` prefix) instead.
+
