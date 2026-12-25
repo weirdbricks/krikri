@@ -786,7 +786,7 @@ module Krikri
           VarSubstitutor.new(vars: vars_context, host_name: host.name).substitute(raw, strict: true)
         rescue err : UndefinedVariableError
           next unless same_undefined_blame?(err, error)
-          return dotted_leaf_origin(task, host, parts)
+          return dotted_leaf_origin(task, host, parts, vars_context)
         rescue err
           raise err unless render_failure?(err)
           next
@@ -818,8 +818,8 @@ module Krikri
     # default is only `rsync_server_paths: "{{ _rsync_server_paths }}"` and
     # the dict itself comes from an include_vars:-loaded vars file, so real
     # labels the leaf in that vars file (issue #2445).
-    private def dotted_leaf_origin(task : Task, host : Host, parts : Array(String)) : VarOrigin?
-      chain = template_chain_origin(task, host, parts[0], build_vars_context(task, host))
+    private def dotted_leaf_origin(task : Task, host : Host, parts : Array(String), vars : Hash(String, JSON::Any)? = nil) : VarOrigin?
+      chain = template_chain_origin(task, host, parts[0], vars || build_vars_context(task, host))
       origin = chain[:origin]
       return nil unless origin.is_a?(FileVarOrigin)
       file = origin.path
