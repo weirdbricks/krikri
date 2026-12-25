@@ -381,7 +381,7 @@ module Krikri
         end
       rescue ex : WhenEvaluationError
         swallow_when_error(task, host, ex)
-          return {true, vars_context, {} of String => JSON::Any, VarSubstitutor.new(vars: vars_context, host_name: host.name)}
+        return {true, vars_context, {} of String => JSON::Any, VarSubstitutor.new(vars: vars_context, host_name: host.name)}
       end
 
       # validate_argument_spec: is an ordinary action in real, so its
@@ -391,7 +391,7 @@ module Krikri
       if error = boolean_keyword_invalid_error(task, host, vars_context)
         finish_single_task(task, host, keyword_failure_json(error, task), vars_context: vars_context,
           delegate_target: delegate_display_target(task, host, vars_context))
-          return {true, vars_context, {} of String => JSON::Any, VarSubstitutor.new(vars: vars_context, host_name: host.name)}
+        return {true, vars_context, {} of String => JSON::Any, VarSubstitutor.new(vars: vars_context, host_name: host.name)}
       end
 
       options = task.validate_argument_spec_options || Hash(String, JSON::Any).new
@@ -730,7 +730,6 @@ module Krikri
         end
       end
     end
-
 
     # The failure shape for a validate-args var-value templating failure
     # (real's get_args_from_task_vars raises inside the action plugin, so
@@ -1657,6 +1656,7 @@ module Krikri
       add_group_name, parent_names = group_by_link_names_phase(params, key, marked_parents)
       group_by_membership_phase(inventory, key, parent_names, host, add_group_name)
     end
+
     # group_by's missing-key failure, moved verbatim out of
     # execute_group_by (issue #3445).
     private def group_by_missing_key_phase(params : Hash(String, String)) : JSON::Any?
@@ -1839,7 +1839,6 @@ module Krikri
 
       JSON.parse({"changed" => changed, "add_group" => add_group_name, "parent_groups" => parent_names, "failed" => false}.to_json)
     end
-
 
     # ansible-core's INVALID_VARIABLE_NAMES (`^[\d\W]|[^\w]`, with
     # Python's Unicode-aware \w, hence UCP) and the two
@@ -2229,39 +2228,38 @@ module Krikri
 
     # reboot's wait-timeout result, moved verbatim out of execute_reboot (issue #3445).
     private def reboot_wait_timeout_result(last_result : NamedTuple(exit_code: Int32, stdout: String, stderr: String)?, last_attempt_timed_out : Bool, connection_host : String, port : Int32?, reboot_started_at, reboot_timeout : Int32, msg_tail : String) : JSON::Any
-        # Ansible's reboot action runs the task-end tmpdir cleanup (the
-        # `rm -f -r <tmpdir>` over ssh) AFTER the wait loop - so when the
-        # wait times out on a host that never came back, that cleanup is
-        # what fails at the transport level, and the raised
-        # AnsibleConnectionFailure out of the executor's finally is what
-        # ansible-playbook reports: UNREACHABLE (exit 4, unreachable=1
-        # failed=0) carrying the ssh error, never its own timeout
-        # message. A wait that timed out with the host still reachable
-        # over ssh (the boot id simply never changed) keeps the cleanup
-        # working and reports FAILED with the timeout message - that path
-        # below stays as it always was.
-        if ssh_error = TaskExecutor.reboot_wait_unreachable_error(last_result, last_attempt_timed_out, connection_host, port)
-          # The plain lead even under pipelining (SSHUnreachableMsg's other
-          # shape): the failure stands in for ansible's task-end tmpdir
-          # cleanup exec, which carries no pipelined stdin, so its 255
-          # exits through _handle_error's plain raise.
-          timed_out_unreachable = {
-            "changed"     => false,
-            "unreachable" => true,
-            "msg"         => "Failed to connect to the host via ssh: #{ssh_error}",
-            "stderr"      => ssh_error,
-          }
-          return JSON.parse(timed_out_unreachable.to_json)
-        end
-        return JSON.parse({
-          "changed"  => false,
-          "elapsed"  => (Time.instant - reboot_started_at).total_seconds.to_i,
-          "failed"   => true,
-            "msg"      => "#{msg_tail} (timeout=#{reboot_timeout})",
-          "rebooted" => true,
-        }.to_json)
+      # Ansible's reboot action runs the task-end tmpdir cleanup (the
+      # `rm -f -r <tmpdir>` over ssh) AFTER the wait loop - so when the
+      # wait times out on a host that never came back, that cleanup is
+      # what fails at the transport level, and the raised
+      # AnsibleConnectionFailure out of the executor's finally is what
+      # ansible-playbook reports: UNREACHABLE (exit 4, unreachable=1
+      # failed=0) carrying the ssh error, never its own timeout
+      # message. A wait that timed out with the host still reachable
+      # over ssh (the boot id simply never changed) keeps the cleanup
+      # working and reports FAILED with the timeout message - that path
+      # below stays as it always was.
+      if ssh_error = TaskExecutor.reboot_wait_unreachable_error(last_result, last_attempt_timed_out, connection_host, port)
+        # The plain lead even under pipelining (SSHUnreachableMsg's other
+        # shape): the failure stands in for ansible's task-end tmpdir
+        # cleanup exec, which carries no pipelined stdin, so its 255
+        # exits through _handle_error's plain raise.
+        timed_out_unreachable = {
+          "changed"     => false,
+          "unreachable" => true,
+          "msg"         => "Failed to connect to the host via ssh: #{ssh_error}",
+          "stderr"      => ssh_error,
+        }
+        return JSON.parse(timed_out_unreachable.to_json)
+      end
+      return JSON.parse({
+        "changed"  => false,
+        "elapsed"  => (Time.instant - reboot_started_at).total_seconds.to_i,
+        "failed"   => true,
+        "msg"      => "#{msg_tail} (timeout=#{reboot_timeout})",
+        "rebooted" => true,
+      }.to_json)
     end
-
 
     # The reboot wait loop's UNREACHABLE-vs-FAILED decision, kept pure and
     # public so the exit-137 / empty-stderr case (a probe killed by the
@@ -2361,29 +2359,29 @@ module Krikri
       # Gathering Facts, this engine booked `failed=2` and ran on.
       return false unless unreachable_task_result?(result)
       # A held deprecation window (a batch member's, seeded at
-        # consumption - issue #1138) must not leak into a later task's
-        # display: real shows the blocks with this result, ahead of the
-        # UNREACHABLE line. A solo window was already replayed at
-        # execution's end, so this is a no-op there.
-        ResultDisplay.flush_task_deprecation_capture_for_display
-        # The fatal line carries the `-> delegate` label for a delegated
-        # task (CallbackBase.host_label) even though the unreachable is
-        # booked on the origin host, and the msg names the DELEGATE's
-        # connection host, not the origin's (issue #1681).
-        delegate_host = exec_host.try { |delegate| delegate.name != host.name ? delegate : nil }
-        # A become handshake that never escalated words its own failure
-        # (ansible's local connection raises it with the collected streams
-        # attached), so its message is shown verbatim instead of being
-        # re-derived from an ssh transport error that never existed.
-        handshake = result["_ansible_become_handshake"]?.try(&.as_bool?) == true
-        report_unreachable(task, host, result["stderr"]?.try(&.as_s?), no_log: resolve_task_no_log(task, vars_context), delegate_target: delegate_host.try(&.name), delegate_host: delegate_host, msg_override: handshake ? result["msg"]?.try(&.as_s?) : nil)
-        # Only a host whose unreachability is FATAL (not
-        # ignore_unreachable:'d away) is remembered: an ignored
-        # unreachable keeps being retried per task, exactly like
-        # Ansible, so it must not be pinned into the never-retry set.
-        @unreachable_hosts << host.name unless task.ignore_unreachable?
-        debug_if_requested(task, host, result)
-        return true
+      # consumption - issue #1138) must not leak into a later task's
+      # display: real shows the blocks with this result, ahead of the
+      # UNREACHABLE line. A solo window was already replayed at
+      # execution's end, so this is a no-op there.
+      ResultDisplay.flush_task_deprecation_capture_for_display
+      # The fatal line carries the `-> delegate` label for a delegated
+      # task (CallbackBase.host_label) even though the unreachable is
+      # booked on the origin host, and the msg names the DELEGATE's
+      # connection host, not the origin's (issue #1681).
+      delegate_host = exec_host.try { |delegate| delegate.name != host.name ? delegate : nil }
+      # A become handshake that never escalated words its own failure
+      # (ansible's local connection raises it with the collected streams
+      # attached), so its message is shown verbatim instead of being
+      # re-derived from an ssh transport error that never existed.
+      handshake = result["_ansible_become_handshake"]?.try(&.as_bool?) == true
+      report_unreachable(task, host, result["stderr"]?.try(&.as_s?), no_log: resolve_task_no_log(task, vars_context), delegate_target: delegate_host.try(&.name), delegate_host: delegate_host, msg_override: handshake ? result["msg"]?.try(&.as_s?) : nil)
+      # Only a host whose unreachability is FATAL (not
+      # ignore_unreachable:'d away) is remembered: an ignored
+      # unreachable keeps being retried per task, exactly like
+      # Ansible, so it must not be pinned into the never-retry set.
+      @unreachable_hosts << host.name unless task.ignore_unreachable?
+      debug_if_requested(task, host, result)
+      return true
     end
 
     # finish_single_task's plugin-reported skipped booking, moved
@@ -2405,17 +2403,17 @@ module Krikri
       # verbosity: 2` tasks (a standard verbosity-gated debug idiom) -
       # Ansible correctly shows these as `skipping:` and counts
       # them under `skipped=`, not `ok=`.
-        # Same early-output cleanup as the unreachable branch above: real
-        # shows the module's own warnings ahead of the skip line (a
-        # check-mode `command:`'s remote_tmp fallback under a become_user
-        # with no creatable home really printed, the module really ran),
-        # and held deprecation blocks after those.
-        ResultDisplay.emit_result_warnings(result)
-        ResultDisplay.flush_task_deprecation_capture_for_display
-        puts Krikri::Oneline.skip_line(host.name, Krikri::ResultDisplay.skip_result_suffix(result, module_name: task.module_name, no_log: resolve_task_no_log(task, vars_context))).colorize(:cyan)
-        @results[host.name]["skipped"] += 1
-        debug_if_requested(task, host, result)
-        return true
+      # Same early-output cleanup as the unreachable branch above: real
+      # shows the module's own warnings ahead of the skip line (a
+      # check-mode `command:`'s remote_tmp fallback under a become_user
+      # with no creatable home really printed, the module really ran),
+      # and held deprecation blocks after those.
+      ResultDisplay.emit_result_warnings(result)
+      ResultDisplay.flush_task_deprecation_capture_for_display
+      puts Krikri::Oneline.skip_line(host.name, Krikri::ResultDisplay.skip_result_suffix(result, module_name: task.module_name, no_log: resolve_task_no_log(task, vars_context))).colorize(:cyan)
+      @results[host.name]["skipped"] += 1
+      debug_if_requested(task, host, result)
+      return true
     end
 
     # finish_single_task's notify/display/stats tail, moved verbatim
@@ -2472,7 +2470,6 @@ module Krikri
       halt_if_failed(task, host, failed, result, ignore_errors: ignore_errors)
     end
 
-
     # Marks `host` as halted (no further tasks in this play run for it)
     # when `failed` and the task didn't opt out via ignore_errors:.
     #
@@ -2488,171 +2485,170 @@ module Krikri
 
     # One child of print_skipped_tasks, moved verbatim out of it (issue #3445).
     private def print_skipped_one_task_phase(nested_task : Task, host : Host, inherited_when : String?, block_task : Task?) : Nil
-        # Real reaches every child of a when:-false block (each one's
-        # VariableManager.get_vars runs, then its conditional evaluates
-        # False), so a reserved register:/vars: name inside it still
-        # warns - derjd.icinga2downtime's `register: now` under
-        # `when: i2d_add == "yes"` warned in 2.21.6 while krikri, which
-        # prints these children without ever going through
-        # run_task_batch's own flush, stayed silent.
-        flush_pending_reserved_warning(nested_task)
-        # A nested block is transparent - like Ansible, it gets no
-        # "TASK [...]" banner of its own, only its members do.
-        if nested_task.block?
-          print_skipped_tasks(nested_task.block_tasks || [] of Task, host, inherited_when, block_task)
-          print_skipped_tasks(nested_task.always_tasks || [] of Task, host, inherited_when, block_task)
-          return
-        end
+      # Real reaches every child of a when:-false block (each one's
+      # VariableManager.get_vars runs, then its conditional evaluates
+      # False), so a reserved register:/vars: name inside it still
+      # warns - derjd.icinga2downtime's `register: now` under
+      # `when: i2d_add == "yes"` warned in 2.21.6 while krikri, which
+      # prints these children without ever going through
+      # run_task_batch's own flush, stayed silent.
+      flush_pending_reserved_warning(nested_task)
+      # A nested block is transparent - like Ansible, it gets no
+      # "TASK [...]" banner of its own, only its members do.
+      if nested_task.block?
+        print_skipped_tasks(nested_task.block_tasks || [] of Task, host, inherited_when, block_task)
+        print_skipped_tasks(nested_task.always_tasks || [] of Task, host, inherited_when, block_task)
+        return
+      end
 
-        connection_host = host.name
+      connection_host = host.name
 
-        # A static import_role: (Task#is_static_import), like a block:,
-        # produces no result of its own when skipped either -
-        # Ansible's static splice means there's nothing here to show
-        # "skipping" for (see is_static_import's own comment). The
-        # included role's own tasks simply never got spliced in, with no
-        # trace of the import_role: statement itself in the recap.
-        if nested_task.include_role? && nested_task.is_static_import?
-          # A block-level when: false still expands a static import in
-          # real - its role tasks are spliced into the block at parse
-          # time, so each prints its own skipping: line. Load them
-          # (discarding bodies, like print_skipped_tasks' other paths)
-          # and print each under the same inherited clause.
-          if (rname = nested_task.include_role_name)
-            begin
-              stamp_block_context_onto_static_imports(block_task, [nested_task]) if block_task
-              loaded_tasks, _h = RoleLoader.load_single_role(
-                rname,
-                nested_task.include_role_vars || Hash(String, JSON::Any).new,
-                nested_task.tags,
-                include_inherited_play(nested_task),
-                nested_task.include_role_dir.as(String),
-                nested_task.include_role_tasks_from,
-                (nested_task.role_parent_names || [] of String) + (nested_task.role_name ? [nested_task.role_name.as(String)] : [] of String),
-                (nested_task.role_parent_paths || [] of String) + (nested_task.role_path ? [nested_task.role_path.as(String)] : [] of String),
-                nested_task.role_defaults || Hash(String, JSON::Any).new,
-                nested_task.role_default_origins,
-                Hash(String, VarOrigin).new,
-                nested_task.include_role_vars_from,
-                nested_task.include_role_defaults_from,
-                nested_task.include_role_handlers_from,
-                public: nested_task.include_role_public,
-                allow_duplicates: nested_task.include_role_allow_duplicates,
-                dedup_via_play: true
-              )
-              print_skipped_tasks(loaded_tasks, host, inherited_when, block_task)
-            rescue
-              # A role that fails to load here keeps the old no-trace
-              # behaviour - the running path reports it properly.
-            end
+      # A static import_role: (Task#is_static_import), like a block:,
+      # produces no result of its own when skipped either -
+      # Ansible's static splice means there's nothing here to show
+      # "skipping" for (see is_static_import's own comment). The
+      # included role's own tasks simply never got spliced in, with no
+      # trace of the import_role: statement itself in the recap.
+      if nested_task.include_role? && nested_task.is_static_import?
+        # A block-level when: false still expands a static import in
+        # real - its role tasks are spliced into the block at parse
+        # time, so each prints its own skipping: line. Load them
+        # (discarding bodies, like print_skipped_tasks' other paths)
+        # and print each under the same inherited clause.
+        if (rname = nested_task.include_role_name)
+          begin
+            stamp_block_context_onto_static_imports(block_task, [nested_task]) if block_task
+            loaded_tasks, _h = RoleLoader.load_single_role(
+              rname,
+              nested_task.include_role_vars || Hash(String, JSON::Any).new,
+              nested_task.tags,
+              include_inherited_play(nested_task),
+              nested_task.include_role_dir.as(String),
+              nested_task.include_role_tasks_from,
+              (nested_task.role_parent_names || [] of String) + (nested_task.role_name ? [nested_task.role_name.as(String)] : [] of String),
+              (nested_task.role_parent_paths || [] of String) + (nested_task.role_path ? [nested_task.role_path.as(String)] : [] of String),
+              nested_task.role_defaults || Hash(String, JSON::Any).new,
+              nested_task.role_default_origins,
+              Hash(String, VarOrigin).new,
+              nested_task.include_role_vars_from,
+              nested_task.include_role_defaults_from,
+              nested_task.include_role_handlers_from,
+              public: nested_task.include_role_public,
+              allow_duplicates: nested_task.include_role_allow_duplicates,
+              dedup_via_play: true
+            )
+            print_skipped_tasks(loaded_tasks, host, inherited_when, block_task)
+          rescue
+            # A role that fails to load here keeps the old no-trace
+            # behaviour - the running path reports it properly.
           end
-          return
         end
+        return
+      end
 
-        emit_action_plugin_import_deprecations(nested_task)
-        Krikri::OutputBanner.banner("#{task_banner_kind} [#{render_task_display_label(nested_task, host)}]")
-        # A block's false inherited condition still reaches each child's
-        # TASK banner through the default callback, which prints the
-        # `task path:` line for every banner at -vv and above.
-        print_task_path(nested_task)
-        # Real queues every child of a when:-false block too, and converts
-        # its throttle as it does - before the worker ever post-validates
-        # the rest of the keywords or evaluates the inherited conditional.
-        # So a bad `throttle:` ends the run at this child's banner, exactly
-        # like the unskipped path in run_task_batch, instead of the
-        # `skipping:` line printing first (issue #2663).
-        validate_throttle!(nested_task, [host])
-        # Real post-validates the skipped child's play context - become:
-        # included - before its conditional, so a fact read templating that
-        # keyword prints its deprecation block here, ahead of the block's
-        # own conditional below (issue #1845).
-        if block_task
-          emit_skipped_task_become_deprecation(nested_task, host)
+      emit_action_plugin_import_deprecations(nested_task)
+      Krikri::OutputBanner.banner("#{task_banner_kind} [#{render_task_display_label(nested_task, host)}]")
+      # A block's false inherited condition still reaches each child's
+      # TASK banner through the default callback, which prints the
+      # `task path:` line for every banner at -vv and above.
+      print_task_path(nested_task)
+      # Real queues every child of a when:-false block too, and converts
+      # its throttle as it does - before the worker ever post-validates
+      # the rest of the keywords or evaluates the inherited conditional.
+      # So a bad `throttle:` ends the run at this child's banner, exactly
+      # like the unskipped path in run_task_batch, instead of the
+      # `skipping:` line printing first (issue #2663).
+      validate_throttle!(nested_task, [host])
+      # Real post-validates the skipped child's play context - become:
+      # included - before its conditional, so a fact read templating that
+      # keyword prints its deprecation block here, ahead of the block's
+      # own conditional below (issue #1845).
+      if block_task
+        emit_skipped_task_become_deprecation(nested_task, host)
+      end
+      # A skipped block's inherited when: IS evaluated per child in real
+      # (once per child task's own conditional check), so a deprecation
+      # it raises - the top-level fact alias read - prints after the
+      # first child's banner, exactly here. Deduplicated per Origin, so
+      # only the first child's call emits it.
+      inherited_when_deprecation = -> {
+        if (block = block_task) && (condition = inherited_when)
+          emit_skipped_block_when_deprecation(block, condition, host)
         end
-        # A skipped block's inherited when: IS evaluated per child in real
-        # (once per child task's own conditional check), so a deprecation
-        # it raises - the top-level fact alias read - prints after the
-        # first child's banner, exactly here. Deduplicated per Origin, so
-        # only the first child's call emits it.
-        inherited_when_deprecation = -> {
-          if (block = block_task) && (condition = inherited_when)
-            emit_skipped_block_when_deprecation(block, condition, host)
-          end
-        }
-        # A looped task inside a when:-false block does NOT print the
-        # single bare line a non-looped task gets: the inherited
-        # condition is evaluated per loop item, so real prints ONE
-        # `skipping: [host] => (item=...)` line per item plus the usual
-        # trailing `skipping: [host]` line (live-verified vs 2.21.6).
-        # A looped meta: is the exception - real ignores its loop on the
-        # skip path entirely and prints the single meta skip line (or
-        # nothing at all for the actions that reject a when: outright).
-        looped_child = task_has_loop?(nested_task) && nested_task.module_name != "_meta"
-        # Real templates a task's loop source BEFORE the task's own
-        # conditional (task_executor.py's run(): _get_loop_items, then
-        # _run_loop/_execute), so a top-level fact read reached from a loop
-        # value prints its block ahead of the inherited block when:'s - the
-        # order. An
-        # EMPTY loop never evaluates the conditional at all, so it
-        # prints none of it (issue #2243, live-verified vs 2.21.6). A
-        # looped child emits it from inside its own loop resolution.
-        inherited_when_deprecation.call unless looped_child
-        aggregate_registered = false
-        if looped_child
-          # A label that fails to template under the False block when:
-          # converts this skip into a task FAILURE (see
-          # print_skipped_looped_task) - the task is then fully booked
-          # there (failed stat, no skip, no register skip result), so
-          # this method's skipped bookkeeping below must not run for it.
-          outcome = print_skipped_looped_task(nested_task, host, inherited_when, inherited_when_deprecation)
-          return if outcome.failed?
-          # A loop source that RESOLVED to a list (even an empty one)
-          # registers real's loop aggregate there; only an undefined or
-          # unrenderable source keeps the flat conditional-skip register
-          # below (live-verified vs 2.21.6, issue #1733).
-          aggregate_registered = outcome.registered?
-        elsif nested_task.module_name == "_meta"
-          # Real aborts on an unrecognized meta action before its own
-          # conditional handling, so the block's false condition never
-          # turns it into a skip line (see validate_meta_action).
-          validate_meta_action(nested_task)
-          # Real still raises its "does not support when conditional"
-          # warning for a meta: action reached under a False block
-          # condition - the block's clause makes the child's own
-          # `task.when` truthy, and _execute_meta warns before deciding
-          # anything (live-verified vs 2.21.6, issue #1003). This printer
-          # deliberately leaves that clause out of `when_condition`, so the
-          # block's own condition is handed over explicitly.
-          warn_meta_when_unsupported(nested_task, inherited_when)
-          unless meta_ignores_when?(nested_task)
-            meta_dump = skipped_no_log?(nested_task) ? Krikri::ResultDisplay.no_log_censored_suffix(false) : meta_skip_dump(nested_task, host)
-            puts Krikri::Oneline.skip_line(connection_host, meta_dump).colorize(:cyan)
-          end
-        else
-          # Real templates a skipped task's no_log: too (ansible-core
-          # templates every keyword before deciding the task ran), and any
-          # core deprecation that templating raises still prints here -
-          # a bare skip otherwise hides it (real: `no_log: "{{ '' | bool
-          # }}"` under when: false emits the bool-filter deprecation line
-          # before the skipping line). Only the templated form needs this
-          # probe; a literal no_log raises nothing.
-          nested_no_log = if nested_task.no_log_expr
-                            skipped_no_log?(nested_task, build_vars_context(nested_task, host, include_legacy_ssh_aliases: false))
-                          else
-                            skipped_no_log?(nested_task)
-                          end
-          puts Krikri::Oneline.skip_line(connection_host, skipped_line_suffix_for(nested_task, host, inherited_when, no_log: nested_no_log)).colorize(:cyan)
+      }
+      # A looped task inside a when:-false block does NOT print the
+      # single bare line a non-looped task gets: the inherited
+      # condition is evaluated per loop item, so real prints ONE
+      # `skipping: [host] => (item=...)` line per item plus the usual
+      # trailing `skipping: [host]` line (live-verified vs 2.21.6).
+      # A looped meta: is the exception - real ignores its loop on the
+      # skip path entirely and prints the single meta skip line (or
+      # nothing at all for the actions that reject a when: outright).
+      looped_child = task_has_loop?(nested_task) && nested_task.module_name != "_meta"
+      # Real templates a task's loop source BEFORE the task's own
+      # conditional (task_executor.py's run(): _get_loop_items, then
+      # _run_loop/_execute), so a top-level fact read reached from a loop
+      # value prints its block ahead of the inherited block when:'s - the
+      # order. An
+      # EMPTY loop never evaluates the conditional at all, so it
+      # prints none of it (issue #2243, live-verified vs 2.21.6). A
+      # looped child emits it from inside its own loop resolution.
+      inherited_when_deprecation.call unless looped_child
+      aggregate_registered = false
+      if looped_child
+        # A label that fails to template under the False block when:
+        # converts this skip into a task FAILURE (see
+        # print_skipped_looped_task) - the task is then fully booked
+        # there (failed stat, no skip, no register skip result), so
+        # this method's skipped bookkeeping below must not run for it.
+        outcome = print_skipped_looped_task(nested_task, host, inherited_when, inherited_when_deprecation)
+        return if outcome.failed?
+        # A loop source that RESOLVED to a list (even an empty one)
+        # registers real's loop aggregate there; only an undefined or
+        # unrenderable source keeps the flat conditional-skip register
+        # below (live-verified vs 2.21.6, issue #1733).
+        aggregate_registered = outcome.registered?
+      elsif nested_task.module_name == "_meta"
+        # Real aborts on an unrecognized meta action before its own
+        # conditional handling, so the block's false condition never
+        # turns it into a skip line (see validate_meta_action).
+        validate_meta_action(nested_task)
+        # Real still raises its "does not support when conditional"
+        # warning for a meta: action reached under a False block
+        # condition - the block's clause makes the child's own
+        # `task.when` truthy, and _execute_meta warns before deciding
+        # anything (live-verified vs 2.21.6, issue #1003). This printer
+        # deliberately leaves that clause out of `when_condition`, so the
+        # block's own condition is handed over explicitly.
+        warn_meta_when_unsupported(nested_task, inherited_when)
+        unless meta_ignores_when?(nested_task)
+          meta_dump = skipped_no_log?(nested_task) ? Krikri::ResultDisplay.no_log_censored_suffix(false) : meta_skip_dump(nested_task, host)
+          puts Krikri::Oneline.skip_line(connection_host, meta_dump).colorize(:cyan)
         end
-        # A skipped meta: task (e.g. a named meta: flush_handlers inside
-        # a when:-false block) prints its "skipping:" line but is NOT
-        # counted in the PLAY RECAP - ansible-core ignores meta
-        # tasks in stats entirely.
-        unless nested_task.module_name == "_meta"
-          @results[host.name]["skipped"] += 1
-          register_skip_result(nested_task, host) unless aggregate_registered
-        end
+      else
+        # Real templates a skipped task's no_log: too (ansible-core
+        # templates every keyword before deciding the task ran), and any
+        # core deprecation that templating raises still prints here -
+        # a bare skip otherwise hides it (real: `no_log: "{{ '' | bool
+        # }}"` under when: false emits the bool-filter deprecation line
+        # before the skipping line). Only the templated form needs this
+        # probe; a literal no_log raises nothing.
+        nested_no_log = if nested_task.no_log_expr
+                          skipped_no_log?(nested_task, build_vars_context(nested_task, host, include_legacy_ssh_aliases: false))
+                        else
+                          skipped_no_log?(nested_task)
+                        end
+        puts Krikri::Oneline.skip_line(connection_host, skipped_line_suffix_for(nested_task, host, inherited_when, no_log: nested_no_log)).colorize(:cyan)
+      end
+      # A skipped meta: task (e.g. a named meta: flush_handlers inside
+      # a when:-false block) prints its "skipping:" line but is NOT
+      # counted in the PLAY RECAP - ansible-core ignores meta
+      # tasks in stats entirely.
+      unless nested_task.module_name == "_meta"
+        @results[host.name]["skipped"] += 1
+        register_skip_result(nested_task, host) unless aggregate_registered
+      end
     end
-
 
     # What a skipped looped task inside a when:-false block still owes:
     # real resolves the loop source and registers a per-item loop
@@ -2809,7 +2805,7 @@ module Krikri
         if rendered_items.empty?
           puts Krikri::Oneline.skip_line(connection_host, Krikri::ResultDisplay.skip_line_suffix_empty_loop(no_log: task_skipped_no_log, has_changed: !debug_module?(task))).colorize(:cyan)
           register_skipped_loop_aggregate(task, host, [] of JSON::Any, inherited_when)
-        return {SkippedLoopedOutcome::Registered, nil, tagged_item_paths}
+          return {SkippedLoopedOutcome::Registered, nil, tagged_item_paths}
         end
       end
 
@@ -2868,7 +2864,6 @@ module Krikri
       register_skipped_loop_aggregate(task, host, rendered_items, inherited_when)
       SkippedLoopedOutcome::Registered
     end
-
 
     # The registered result of a looped task a when:-false BLOCK skipped
     # once its loop source resolved: real records EVERY item in the loop
@@ -3192,194 +3187,193 @@ module Krikri
 
     # deep_render_item's Hash branch, moved verbatim out of it (issue #3445).
     private def deep_render_hash_phase(raw : Hash, vars_context : Hash(String, JSON::Any), host_name : String, strict : Bool, path : Array(String)) : JSON::Any
-        rendered = raw.each_with_object({} of String => JSON::Any) do |(key, value), acc|
-          rendered_value = deep_render_item(value, vars_context, host_name, strict: strict, path: path + [key])
-          # Ansible drops a loop item's key whose value is omit (issue
-          # #664: xanmanning.k3s items print as {'name': ...} with no
-          # `path`, so `item.path is defined` is False), rather than
-          # keeping the marker as the value.
-          next if rendered_value.as_s? == OMIT_SENTINEL
-          acc[key] = rendered_value
-        end
-        JSON::Any.new(rendered)
+      rendered = raw.each_with_object({} of String => JSON::Any) do |(key, value), acc|
+        rendered_value = deep_render_item(value, vars_context, host_name, strict: strict, path: path + [key])
+        # Ansible drops a loop item's key whose value is omit (issue
+        # #664: xanmanning.k3s items print as {'name': ...} with no
+        # `path`, so `item.path is defined` is False), rather than
+        # keeping the marker as the value.
+        next if rendered_value.as_s? == OMIT_SENTINEL
+        acc[key] = rendered_value
+      end
+      JSON::Any.new(rendered)
     end
 
     # deep_render_item's Array branch, moved verbatim out of it (issue #3445).
     private def deep_render_array_phase(raw : Array, vars_context : Hash(String, JSON::Any), host_name : String, strict : Bool, path : Array(String)) : JSON::Any
-        # Same finalization rule as the Hash branch above: an Omit member
-        # drops out of the list holding it, so a nested list item loses it
-        # too (live-verified vs ansible-core 2.21.6: `loop: [["{{ 'a' if
-        # false else omit }}", "b"]]` iterates `['b']`, issue #2470).
-        rendered_members = [] of JSON::Any
-        raw.each_with_index do |value, index|
-          rendered_member = deep_render_item(value, vars_context, host_name, strict: strict, path: path + [index.to_s])
-          next if rendered_member.as_s? == OMIT_SENTINEL
-          rendered_members << rendered_member
-        end
-        JSON::Any.new(rendered_members)
+      # Same finalization rule as the Hash branch above: an Omit member
+      # drops out of the list holding it, so a nested list item loses it
+      # too (live-verified vs ansible-core 2.21.6: `loop: [["{{ 'a' if
+      # false else omit }}", "b"]]` iterates `['b']`, issue #2470).
+      rendered_members = [] of JSON::Any
+      raw.each_with_index do |value, index|
+        rendered_member = deep_render_item(value, vars_context, host_name, strict: strict, path: path + [index.to_s])
+        next if rendered_member.as_s? == OMIT_SENTINEL
+        rendered_members << rendered_member
+      end
+      JSON::Any.new(rendered_members)
     end
 
     # deep_render_item's String branch, moved verbatim out of it (issue #3445).
     private def deep_render_string_phase(item : JSON::Any, raw : String, vars_context : Hash(String, JSON::Any), host_name : String, depth : Int32, strict : Bool, path : Array(String)) : JSON::Any
-        return UnsafeValues.with_native_type(item) if UnsafeValues.verbatim?(raw)
-        # A block-tag-only item (`"{% if x %}a{% else %}[]{% endif %}"`,
-        # wangsha.ansible_role_lynis) is templated by Ansible like any
-        # other loop-source string, so it must reach the renderer too.
-        return item unless raw.includes?("{{") || raw.includes?("{%")
+      return UnsafeValues.with_native_type(item) if UnsafeValues.verbatim?(raw)
+      # A block-tag-only item (`"{% if x %}a{% else %}[]{% endif %}"`,
+      # wangsha.ansible_role_lynis) is templated by Ansible like any
+      # other loop-source string, so it must reach the renderer too.
+      return item unless raw.includes?("{{") || raw.includes?("{%")
 
-        # A raw value that's *exactly* one bare `{{ variable }}` span (no
-        # surrounding text, no filter chain) resolves to the variable's
-        # own native JSON type - matching Ansible's own templating,
-        # which preserves the referenced value's type when the whole
-        # input is a single expression, only falling back to string
-        # concatenation for partial/mixed text. The general `substitute`
-        # path below always stringifies (it has to - the general case
-        # can mix literal text with an expression): a whole-span native
-        # value must stay native (e.g. an int 0 reaching a
-        # `default(500, true)` filter), not collapse to its string form.
-        stripped = raw.strip
-        # The span must also be the WHOLE value: whitespace beside it is
-        # literal text to real's templar, which then hands back the
-        # rendered TEXT, so the item stays a str even when the referenced
-        # name holds a list (live-verified vs ansible-core 2.21.6, issue
-        # #2493: hspaans.fd's `with_items: - "{{ fd_directories }} "`
-        # over the empty default iterates the str "[] ", and its
-        # `item.path` fails "object of type 'str' has no attribute
-        # 'path'" where the stripped check flattened the loop away).
-        # Rerender.whole_span_exact? is that whole-value rule, including
-        # Jinja's own single trailing-newline drop.
-        if VariableSubstitutor::Rerender.whole_span_exact?(raw)
-          expression = VarSubstitutor.whole_span_expression(stripped)
-          # Ansible templates the loop-source list with module-arg
-          # strict-undefined semantics (see the substitute call's own
-          # comment at the bottom of this method), and that strictness
-          # has to reach the nested re-templating of a referenced
-          # variable's OWN value too (issue #421, ansibleguy.infra_mariadb:
-          # a literal loop: item `{{ MARIADB_CONFIG.config.path_base }}`
-          # whose MARIADB_CONFIG value is `combine(default_mariadb,
-          # mariadb)` with `mariadb` set nowhere - real fails THIS task
-          # with "'mariadb' is undefined", live-verified; the bare
-          # lenient VariableLookup below collapsed the undefined combine
-          # argument to null, handed back the default path, and the
-          # looped task ran whole past Ansible's hard stop). Entering a
-          # strict span lets Rerender.whole_span_structured's existing
-          # probe render the value strictly, which raises on exactly the
-          # consumed-undefined shape while `| default(...)` tolerations
-          # stay silent; a `when:` that skips the task still wins over
-          # it (render_loop_items_strict_or_raise's rescue).
-          native = begin
-            VarSubstitutor.enter_strict_span if strict
-            VarSubstitutor.note_bare_fact_reference(expression, vars_context, path)
-            VariableSubstitutor::VariableLookup.new(vars_context).resolve(expression)
-          ensure
-            VarSubstitutor.exit_strict_span if strict
-          end
-          # Audit pass (2026-08-11, following the ansible-vault/
-          # prometheus/grafana rounds finding 5 independent copies of
-          # this exact bug): a variable whose own raw value is itself
-          # still unrendered Jinja (a role default computed from
-          # another default) must NOT be returned directly here - that
-          # would hand back the literal, unparsed "{{ ... }}" text as
-          # the loop item's "native" value.
-          if native
-            # A loop item that is exactly one bare `{{ name }}` reference
-            # hands back *name*'s own stored value, and the render here is
-            # the lazy one ansible-core performs at that moment - so a
-            # top-level fact read inside it deprecates at that value's own
-            # declaration, not at the loop keyword's line. This pathway
-            # resolves the name directly (VariableLookup, no engine-side
-            # variable preparation), so the value has to be registered here
-            # or the read is attributed to an enclosing loop-source
-            # container whose leaves cannot place it (jgeusebroek.mariadb's
-            # `mariadb_python_client: "{% if ansible_distribution_major_version
-            # ... %}"`, issue #1219). Only a plain name is registered: a
-            # dotted/indexed reference renders a nested LEAF, whose own
-            # declaration this record cannot name.
-            ref = expression
-            if ref.matches?(/\A[A-Za-z_][A-Za-z0-9_]*\z/) &&
-               (native_text = native.raw.as?(String)) &&
-               (native_text.includes?("{{") || native_text.includes?("{%") || native_text.includes?("{#"))
-              VarSubstitutor.push_preparing_var(host_name, ref, native_text, native)
-              begin
-                return render_resolved_loop_item(native, vars_context, host_name, depth, strict, path)
-              ensure
-                VarSubstitutor.pop_preparing_var
-              end
+      # A raw value that's *exactly* one bare `{{ variable }}` span (no
+      # surrounding text, no filter chain) resolves to the variable's
+      # own native JSON type - matching Ansible's own templating,
+      # which preserves the referenced value's type when the whole
+      # input is a single expression, only falling back to string
+      # concatenation for partial/mixed text. The general `substitute`
+      # path below always stringifies (it has to - the general case
+      # can mix literal text with an expression): a whole-span native
+      # value must stay native (e.g. an int 0 reaching a
+      # `default(500, true)` filter), not collapse to its string form.
+      stripped = raw.strip
+      # The span must also be the WHOLE value: whitespace beside it is
+      # literal text to real's templar, which then hands back the
+      # rendered TEXT, so the item stays a str even when the referenced
+      # name holds a list (live-verified vs ansible-core 2.21.6, issue
+      # #2493: hspaans.fd's `with_items: - "{{ fd_directories }} "`
+      # over the empty default iterates the str "[] ", and its
+      # `item.path` fails "object of type 'str' has no attribute
+      # 'path'" where the stripped check flattened the loop away).
+      # Rerender.whole_span_exact? is that whole-value rule, including
+      # Jinja's own single trailing-newline drop.
+      if VariableSubstitutor::Rerender.whole_span_exact?(raw)
+        expression = VarSubstitutor.whole_span_expression(stripped)
+        # Ansible templates the loop-source list with module-arg
+        # strict-undefined semantics (see the substitute call's own
+        # comment at the bottom of this method), and that strictness
+        # has to reach the nested re-templating of a referenced
+        # variable's OWN value too (issue #421, ansibleguy.infra_mariadb:
+        # a literal loop: item `{{ MARIADB_CONFIG.config.path_base }}`
+        # whose MARIADB_CONFIG value is `combine(default_mariadb,
+        # mariadb)` with `mariadb` set nowhere - real fails THIS task
+        # with "'mariadb' is undefined", live-verified; the bare
+        # lenient VariableLookup below collapsed the undefined combine
+        # argument to null, handed back the default path, and the
+        # looped task ran whole past Ansible's hard stop). Entering a
+        # strict span lets Rerender.whole_span_structured's existing
+        # probe render the value strictly, which raises on exactly the
+        # consumed-undefined shape while `| default(...)` tolerations
+        # stay silent; a `when:` that skips the task still wins over
+        # it (render_loop_items_strict_or_raise's rescue).
+        native = begin
+          VarSubstitutor.enter_strict_span if strict
+          VarSubstitutor.note_bare_fact_reference(expression, vars_context, path)
+          VariableSubstitutor::VariableLookup.new(vars_context).resolve(expression)
+        ensure
+          VarSubstitutor.exit_strict_span if strict
+        end
+        # Audit pass (2026-08-11, following the ansible-vault/
+        # prometheus/grafana rounds finding 5 independent copies of
+        # this exact bug): a variable whose own raw value is itself
+        # still unrendered Jinja (a role default computed from
+        # another default) must NOT be returned directly here - that
+        # would hand back the literal, unparsed "{{ ... }}" text as
+        # the loop item's "native" value.
+        if native
+          # A loop item that is exactly one bare `{{ name }}` reference
+          # hands back *name*'s own stored value, and the render here is
+          # the lazy one ansible-core performs at that moment - so a
+          # top-level fact read inside it deprecates at that value's own
+          # declaration, not at the loop keyword's line. This pathway
+          # resolves the name directly (VariableLookup, no engine-side
+          # variable preparation), so the value has to be registered here
+          # or the read is attributed to an enclosing loop-source
+          # container whose leaves cannot place it (jgeusebroek.mariadb's
+          # `mariadb_python_client: "{% if ansible_distribution_major_version
+          # ... %}"`, issue #1219). Only a plain name is registered: a
+          # dotted/indexed reference renders a nested LEAF, whose own
+          # declaration this record cannot name.
+          ref = expression
+          if ref.matches?(/\A[A-Za-z_][A-Za-z0-9_]*\z/) &&
+             (native_text = native.raw.as?(String)) &&
+             (native_text.includes?("{{") || native_text.includes?("{%") || native_text.includes?("{#"))
+            VarSubstitutor.push_preparing_var(host_name, ref, native_text, native)
+            begin
+              return render_resolved_loop_item(native, vars_context, host_name, depth, strict, path)
+            ensure
+              VarSubstitutor.pop_preparing_var
             end
-            return render_resolved_loop_item(native, vars_context, host_name, depth, strict, path)
           end
-
-          # `native` is nil here for anything past a bare/dotted
-          # reference - notably a filter chain (`{{ some_list | flatten
-          # }}`), which #resolve doesn't attempt at all. Falling straight
-          # to the generic #substitute path below would stringify a
-          # list/dict-valued filter result the same way it stringifies
-          # everything else, losing its native type exactly like the
-          # bare-reference case above already guards against. Evaluate
-          # it through the filter-chain evaluator instead and re-parse
-          # the result as JSON when it looks like a list/dict - mirrors
-          # resolve_loop_template's own filter-chain fallback
-          # (expression_evaluator_for + parse_list_result): a filtered
-          # list must stay a real Array so `with_items:`'s one-level
-          # flatten (which only unwraps an actual Array) fires.
-          begin
-            # Same deferred filter_plugins trigger as the bridge entries -
-            # this filter-chain eval hands the bare expression straight to
-            # the engine and bypasses JinjaRenderer's parse-level gate, so
-            # the span text decides here (issue #307).
-            Krikri::PythonFilterRunner.scan_for_filter_expression(
-              expression, vars_context["playbook_dir"]?.try(&.as_s?)
-            )
-            # Through JinjaRenderer (which evaluates against the lazy
-            # JinjaVarResolver scope) rather than KrikriJinja's
-            # evaluate_expression: that API converts the whole vars hash
-            # eagerly, so a variable whose own stored value is unrendered
-            # Jinja reached the chain as literal text - `{{
-            # uwsgi_emperor_tyrant | bool }}` on cchurch.uwsgi's
-            # `uwsgi_emperor_tyrant: "{{ (uwsgi_install == 'pip') | bool }}"`
-            # coerced the template text itself (printing a spurious
-            # "coerced invalid value" deprecation) and answered False for
-            # every install method, where real renders the value first
-            # (issue #1516).
-            evaluated = VariableSubstitutor::JinjaRenderer.evaluate_structured(
-              expression, vars_context, strict: strict
-            )
-            # A bool result stays a real bool for the same reason: the
-            # stringified "True" would later fail a strict `when: item`
-            # / `when: fact_set_from_item` where ansible's native-typed
-            # loop item passes (live-verified, issue #469).
-            # Ansible also types the other native scalars itself: a
-            # whole-span `{{ httpd_ssl_port | default(omit) }}` binds a
-            # real int, so the stringified "443" showed up in buluma.
-            # httpd's seport result where real prints 443 (issue #2065).
-            return evaluated if evaluated && !evaluated.as_s?
-          rescue
-            # Not a list/dict, or not even valid JSON (an ordinary
-            # rendered string) - fall through to the generic path below,
-            # unchanged.
-          end
+          return render_resolved_loop_item(native, vars_context, host_name, depth, strict, path)
         end
 
-        substitutor = VarSubstitutor.new(vars: vars_context, host_name: host_name)
-        # strict: true - Ansible templates the loop-source list itself
-        # with module-arg (strict-undefined) semantics BEFORE any iteration
-        # runs (igor_nikiforov.etcd: `loop: ["{{ etcd_conf_dir }}/certs",
-        # "{{ etcd_config['data-dir'] }}"]` on a dict missing that key
-        # fails the task with "object of type 'dict' has no attribute
-        # 'data-dir'" - live-verified - where this engine used to render
-        # the literal string "undefined" and run the whole play to
-        # completion, rc=0, mkdir-ing directories named "undefined").
-        # Callers that can't safely propagate the failure pass strict:
-        # false (see each site's own comment).
-        rendered_item = substitutor.substitute(raw, strict: strict)
-        # Same observed ansible behaviour as JinjaRenderer#
-        # rerender_string_value (GitHub issue #388): a template that
-        # produces ZERO output nodes - block tags/comments only, no literal
-        # text, no `{{ }}` spans - renders to None in real ansible, not "";
-        # span-sourced emptiness (`{{ '' }}{{ '' }}`) stays the string "".
-        return VariableSubstitutor::Rerender.rendered_value(raw, rendered_item)
-    end
+        # `native` is nil here for anything past a bare/dotted
+        # reference - notably a filter chain (`{{ some_list | flatten
+        # }}`), which #resolve doesn't attempt at all. Falling straight
+        # to the generic #substitute path below would stringify a
+        # list/dict-valued filter result the same way it stringifies
+        # everything else, losing its native type exactly like the
+        # bare-reference case above already guards against. Evaluate
+        # it through the filter-chain evaluator instead and re-parse
+        # the result as JSON when it looks like a list/dict - mirrors
+        # resolve_loop_template's own filter-chain fallback
+        # (expression_evaluator_for + parse_list_result): a filtered
+        # list must stay a real Array so `with_items:`'s one-level
+        # flatten (which only unwraps an actual Array) fires.
+        begin
+          # Same deferred filter_plugins trigger as the bridge entries -
+          # this filter-chain eval hands the bare expression straight to
+          # the engine and bypasses JinjaRenderer's parse-level gate, so
+          # the span text decides here (issue #307).
+          Krikri::PythonFilterRunner.scan_for_filter_expression(
+            expression, vars_context["playbook_dir"]?.try(&.as_s?)
+          )
+          # Through JinjaRenderer (which evaluates against the lazy
+          # JinjaVarResolver scope) rather than KrikriJinja's
+          # evaluate_expression: that API converts the whole vars hash
+          # eagerly, so a variable whose own stored value is unrendered
+          # Jinja reached the chain as literal text - `{{
+          # uwsgi_emperor_tyrant | bool }}` on cchurch.uwsgi's
+          # `uwsgi_emperor_tyrant: "{{ (uwsgi_install == 'pip') | bool }}"`
+          # coerced the template text itself (printing a spurious
+          # "coerced invalid value" deprecation) and answered False for
+          # every install method, where real renders the value first
+          # (issue #1516).
+          evaluated = VariableSubstitutor::JinjaRenderer.evaluate_structured(
+            expression, vars_context, strict: strict
+          )
+          # A bool result stays a real bool for the same reason: the
+          # stringified "True" would later fail a strict `when: item`
+          # / `when: fact_set_from_item` where ansible's native-typed
+          # loop item passes (live-verified, issue #469).
+          # Ansible also types the other native scalars itself: a
+          # whole-span `{{ httpd_ssl_port | default(omit) }}` binds a
+          # real int, so the stringified "443" showed up in buluma.
+          # httpd's seport result where real prints 443 (issue #2065).
+          return evaluated if evaluated && !evaluated.as_s?
+        rescue
+          # Not a list/dict, or not even valid JSON (an ordinary
+          # rendered string) - fall through to the generic path below,
+          # unchanged.
+        end
+      end
 
+      substitutor = VarSubstitutor.new(vars: vars_context, host_name: host_name)
+      # strict: true - Ansible templates the loop-source list itself
+      # with module-arg (strict-undefined) semantics BEFORE any iteration
+      # runs (igor_nikiforov.etcd: `loop: ["{{ etcd_conf_dir }}/certs",
+      # "{{ etcd_config['data-dir'] }}"]` on a dict missing that key
+      # fails the task with "object of type 'dict' has no attribute
+      # 'data-dir'" - live-verified - where this engine used to render
+      # the literal string "undefined" and run the whole play to
+      # completion, rc=0, mkdir-ing directories named "undefined").
+      # Callers that can't safely propagate the failure pass strict:
+      # false (see each site's own comment).
+      rendered_item = substitutor.substitute(raw, strict: strict)
+      # Same observed ansible behaviour as JinjaRenderer#
+      # rerender_string_value (GitHub issue #388): a template that
+      # produces ZERO output nodes - block tags/comments only, no literal
+      # text, no `{{ }}` spans - renders to None in real ansible, not "";
+      # span-sourced emptiness (`{{ '' }}{{ '' }}`) stays the string "".
+      return VariableSubstitutor::Rerender.rendered_value(raw, rendered_item)
+    end
 
     # Renders the value a loop item's bare `{{ name }}` reference resolved
     # to (see #deep_render_item), keeping its native type.
@@ -3666,7 +3660,6 @@ module Krikri
       resolved["__original_src_path"] = src
       resolved
     end
-
 
     # Ansible's own failure text for a controller-side src: miss (copy action
     # plugin). NeedleLookup owns the wording, its action-level prefix and the
@@ -4411,7 +4404,6 @@ module Krikri
       resolved
     end
 
-
     # The local-connection twin of the remote staging above (issue
     # #1016): real's script action makes its per-task tmp dir through the
     # SAME shell.mkdtemp one-shot script run over the connection's shell,
@@ -4973,7 +4965,6 @@ module Krikri
       if seam = ENV["KRIKRI_LIBDNF5_PROBE"]?
         final_params["_libdnf5_probe"] = seam
       end
-
     end
 
     # setup:/gather_facts: params for build_plugin_config, moved verbatim
@@ -5146,7 +5137,6 @@ module Krikri
       end
       pruned
     end
-
 
     # The typed counterpart of an external plugin's `params` (issue
     # #1758): one entry per argument, with the JSON type the playbook
@@ -6083,7 +6073,6 @@ module Krikri
       Krikri.mark_raised_action_exception(built) if failure.action_level?
       built
     end
-
 
     # Ansible-core 2.21's deprecated ansible.module_utils import warnings for
     # one module, nil when it imports none - for this release line or at all
