@@ -1284,7 +1284,7 @@ module Krikri
     private def apt_candidate(name : String) : {Bool, String?}
       memo = (@apt_candidate_memo ||= {} of String => {Bool, String?})
       return memo[name] if memo.has_key?(name)
-      rc, policy_stdout = apt_policy_probe(name)
+      _, policy_stdout = apt_policy_probe(name)
       stanza = exact_policy_stanza(policy_stdout, name)
       answer : {Bool, String?} = {false, nil}
       unless stanza.empty?

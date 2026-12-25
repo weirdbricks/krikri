@@ -186,7 +186,7 @@ describe "apt probe memoization (issue 3472)" do
   end
 
   it "resolves a wildcard pin and the candidates from one policy probe per name in state=latest" do
-    with_apt_probe_count_shims do |env, dpkg_log, policy_log, apt_get_log, state|
+    with_apt_probe_count_shims do |env, dpkg_log, policy_log, apt_get_log, _state|
       result = PluginSpecHelper.run("apt", {
         "name"                => "pkga=1.* ,pkgb,pkgc",
         "state"               => "latest",

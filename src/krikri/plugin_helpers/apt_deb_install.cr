@@ -899,7 +899,7 @@ module Krikri
     # `policy python3.6` prints libcasa-python3-6's stanza first
     # (issue #1413) and a foreign claim must not be read as the name
     # being resolvable.
-    private def apt_candidates_batch(names : Array(String)) : Hash(String, {Bool, String?})
+    private def apt_candidates_batch(names : Array(String)) : Hash(String, {Bool, String?}) # ameba:disable Metrics/CyclomaticComplexity
       result = {} of String => {Bool, String?}
       return result if names.empty?
       memo = (@apt_candidate_memo ||= {} of String => {Bool, String?})
