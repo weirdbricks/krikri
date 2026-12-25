@@ -1,0 +1,8 @@
+# Issue #3301: param-key lookup in a folded k=v args scalar must skip an
+# earlier key= embedded in a longer identifier (xpath= is not path=).
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: embedded key before real key
+      ansible.builtin.file:
+        xpath=1 path={{ novar }} state=touch
