@@ -1576,6 +1576,19 @@ module Krikri
       end
     end
 
+    # group_by: - like reboot:, has no uploaded plugin binary at all
+    # (listed in AVAILABLE_PLUGINS purely so the task isn't dropped at
+    # parse time as "Plugin not available"). Ansible implements it
+    # as an action plugin that mutates the live inventory rather than
+    # running anything on the target - mirrored here by mutating the
+    # shared Inventory instance krikri-playbook.cr passes to every play's
+    # TaskExecutor (the SAME object across the whole per-play loop, not
+    # a copy - a later play's `hosts:` pattern lookup sees whatever
+    # group membership an earlier play's group_by: task added).
+    # `parents:` is accepted and linked via HostGroup#add_child below,
+    # so the new group resolves transitively through hosts_in_group
+    # exactly like static inventory nesting does.
+    #
     # group_by:'s controller-side implementation: creates/updates the
     # inventory group named by the `key:` template and returns its
     # result JSON (a failed result, not a raise, when `key:` is absent).
@@ -1788,6 +1801,30 @@ module Krikri
       end
     end
 
+    # ansible.builtin.reboot - entirely unimplemented before (silently
+    # dropped at parse time, "Plugin not available"). Architecturally
+    # can't be a normal plugin binary the way every other module here
+    # works: those get uploaded to and run ON the target host, but a
+    # reboot module's own process would die the instant the machine it's
+    # running on actually reboots, before it could ever report back.
+    # Ansible's own reboot module is a controller-side ACTION
+    # plugin for exactly this reason - it issues the reboot command,
+    # then polls the CONNECTION (not the remote process) until the host
+    # goes away and comes back. Handled entirely here instead: issues
+    # reboot_command over one SSH call (tolerating the connection dying
+    # mid-command, which is the expected/successful outcome), waits
+    # post_reboot_delay, then polls a trivial remote command (test_command
+    # if given, else a bare `whoami`) until it succeeds or reboot_timeout
+    # is exceeded. Found via robertdebock.common's own "Reboot" handler
+    # (notified by "Set hostname"/"Fill /etc/hosts", `common_reboot:
+    # true` by default) and robertdebock.update's own reboot-on-upgrade
+    # handler - both very common real-world idioms, not narrow ones.
+    #
+    # local connection is intentionally left alone (returns changed:
+    # false, failed: true) - rebooting the controller process's own
+    # machine out from under itself has no safe/sane implementation here
+    # and Ansible's own module warns heavily against it too.
+    #
     # reboot:'s controller-side implementation (no uploaded plugin
     # binary): drives the reboot/wait cycle over the connection and
     # returns its result JSON.
