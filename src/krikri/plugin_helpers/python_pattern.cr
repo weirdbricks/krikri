@@ -1,27 +1,33 @@
 # PythonPattern - scans a user-supplied pattern with Python's re._parser
-# semantics, shared by the file-editing plugins (replace, lineinfile).
-# Rejects what PCRE2 would compile but Python rejects, rewrites escapes
-# Python accepts and PCRE2 does not (\uXXXX, \Uhhhhhhhh, \Z, \N{NAME}),
-# and carries the positions python_pcre_error needs to translate a
-# PCRE2 compile error into Python's re.error wording.
+# semantics, shared by replace, lineinfile and the assemble action's
+# regexp validation. Rejects what PCRE2 would compile but Python rejects,
+# rewrites constructs Python accepts and PCRE2 does not (\uXXXX,
+# \Uhhhhhhhh, \Z, \N{NAME}, (?u), top-level POSIX-looking classes), and
+# carries the positions python_pcre_error needs to translate a PCRE2
+# compile error into Python's re.error wording.
 require "../unicode_names_data"
 require "../python_identifier_data"
+require "../python_repr"
 
 module Krikri
   module PythonPattern
+    OCTAL_DIGITS         = "01234567"
+    INLINE_FLAGS         = "aiLmsux"
+    UNSETTABLE_FLAGS     = "auL"
+    HEX_DIGITS           = "0123456789abcdefABCDEF"
+    MULTILINE_LINE_START = "(?:(?<=\\n)|\\A)"
+
     # The scan result: the PCRE2-ready pattern, the first Python-re
-    # error the scan can state exactly (nil when none), and the two
-    # positions python_pcre_error needs when PCRE2 itself rejects the
-    # pattern: the innermost unterminated '(' and the '[' of an
-    # unterminated character class, both in ORIGINAL pattern
-    # coordinates. Each \u/\U rewrite is remembered as {output char
-    # index, output length, source char index} so PCRE2 error
-    # positions can be mapped back through it. named_groups maps each
-    # `(?P<name>...)` capture to its ordinal, for callers that parse a
-    # replacement template's `\g<name>` references.
+    # error the scan can state exactly (nil when none), the innermost
+    # unterminated '(' and the '[' of an unterminated character class in
+    # original pattern coordinates, and the length-changing output
+    # rewrites ({output char index, output length, source char index,
+    # source length}) that map PCRE2 error positions back to source.
+    # named_groups maps each `(?P<name>...)` capture to its ordinal, for
+    # callers that parse a replacement template's `\g<name>` references.
     record Scan, translated : String, error : String?,
       unclosed_paren : Int32?, open_class_start : Int32?,
-      rewrites : Array({Int32, Int32, Int32})?,
+      rewrites : Array({Int32, Int32, Int32, Int32})?,
       named_groups : Hash(String, Int32) = Hash(String, Int32).new
 
     # Mutable scan cursor: the tokenizer is a single left-to-right pass
@@ -32,7 +38,7 @@ module Krikri
       getter chars : Array(Char)
       getter size : Int32
       getter builder : String::Builder
-      getter rewrites : Array({Int32, Int32, Int32})
+      getter rewrites : Array({Int32, Int32, Int32, Int32})
       getter paren_stack : Array(Int32)
       property builder_chars : Int32
       property class_start : Int32
@@ -49,6 +55,8 @@ module Krikri
       property? at_start : Bool
       property? global_ascii : Bool
       property? global_unicode : Bool
+      # Capture ordinal opened by each '(' (nil for non-captures), popped
+      # on ')' to keep open_groups in sync.
       getter paren_captures : Array(Int32?)
       getter open_groups : Set(Int32)
       # Group count at the entry of each open look-behind assertion. Python
@@ -69,7 +77,7 @@ module Krikri
         @multiline_anchors = multiline_anchors
         @builder = String::Builder.new
         @builder_chars = 0
-        @rewrites = [] of {Int32, Int32, Int32}
+        @rewrites = [] of {Int32, Int32, Int32, Int32}
         @paren_stack = [] of Int32
         @class_start = 0
         @in_class = false
@@ -142,9 +150,7 @@ module Krikri
         # Python has no POSIX character classes inside a class: the inner
         # '[' is a literal member. Escape it so PCRE2 does not read the
         # following [:name:]/[.x.]/[=x=] as POSIX syntax.
-        ctx.append('\\')
-        ctx.append('[')
-        ctx.index += 1
+        emit_escape(ctx, 1, "\\[", i)
       else
         ctx.append(chars[i])
         ctx.index += 1
@@ -214,22 +220,27 @@ module Krikri
     # multiline `$` already matches both before every newline and at
     # end-of-subject, which is Python's SRE_AT_END_LINE (#2647).
     private def self.emit_multiline_line_start(ctx : Context)
-      replacement = "(?:(?<=\\n)|\\A)"
-      ctx.builder << replacement
-      ctx.builder_chars += replacement.size
+      append_rewritten(ctx, MULTILINE_LINE_START, ctx.index, 1)
       ctx.index += 1
     end
 
-    # Emits one escape (or its \u/\U replacement, remembered for the
-    # position mapping) into the builder and advances the cursor - the
-    # shared tail of the in-class and outside-class escape branches.
+    # Appends a replacement for source[source, source_len] and, when its
+    # length changes, records the rewrite so PCRE2 error offsets stay
+    # mappable back to source char positions.
+    private def self.append_rewritten(ctx : Context, text : String, source : Int32, source_len : Int32)
+      ctx.rewrites << {ctx.builder_chars, text.size, source, source_len} if text.size != source_len
+      ctx.builder << text
+      ctx.builder_chars += text.size
+    end
+
+    # Emits one escape (or its replacement) into the builder and advances
+    # the cursor - the shared tail of the in-class and outside-class escape
+    # branches.
     private def self.emit_escape(ctx : Context, consumed : Int32, replacement : String?, source : Int32)
       if rep = replacement
-        ctx.rewrites << {ctx.builder_chars, rep.size, source} if rep.size != consumed
-        ctx.builder << rep
-        ctx.builder_chars += rep.size
+        append_rewritten(ctx, rep, source, consumed)
       else
-        ctx.builder << ctx.chars[source, consumed].join
+        consumed.times { |offset| ctx.builder << ctx.chars[source + offset] }
         ctx.builder_chars += consumed
       end
       ctx.index += consumed
@@ -250,11 +261,7 @@ module Krikri
       if lead = posix_misread_lead?(chars, i, ctx.size)
         ctx.in_class = true
         ctx.class_start = i
-        ctx.rewrites << {ctx.builder_chars, 3, i}
-        ctx.append('[')
-        ctx.append('\\')
-        ctx.append(lead)
-        ctx.index = i + 2
+        emit_escape(ctx, 2, "[\\#{lead}", i)
         return
       end
       # ']' as the first class member (after an optional ^) is
@@ -317,9 +324,10 @@ module Krikri
           return
         end
         if marker == '#'
+          # A comment is zero-width and invisible to re's at-start check
+          # for global inline flags: `(?#x)(?i)a` is valid.
           ctx.paren_stack << i
           ctx.paren_captures << nil
-          ctx.at_start = false
           scan_comment_group(ctx)
           return
         end
@@ -385,7 +393,7 @@ module Krikri
           end
           ch = chars[j]
           break if ch == ')' || ch == ':' || ch == '-'
-          unless "aiLmsux".includes?(ch)
+          unless INLINE_FLAGS.includes?(ch)
             ctx.error = ch.ascii_letter? ? "unknown flag at position #{j}" : "missing -, : or ) at position #{j}"
             return
           end
@@ -424,10 +432,8 @@ module Krikri
         translated = add.to_s.delete('u')
         ctx.global_ascii = true if add_ascii
         ctx.global_unicode = true if add_unicode
-        unless translated.empty?
-          ctx.builder << "(?#{translated})"
-          ctx.builder_chars += translated.size + 3
-        end
+        output = translated.empty? ? "" : "(?#{translated})"
+        append_rewritten(ctx, output, i, j - i + 1)
         ctx.index = j + 1
         return
       end
@@ -438,7 +444,7 @@ module Krikri
           ctx.error = "missing flag at position #{j}"
           return
         end
-        unless "aiLmsux".includes?(chars[j])
+        unless INLINE_FLAGS.includes?(chars[j])
           ctx.error = chars[j].ascii_letter? ? "unknown flag at position #{j}" : "missing flag at position #{j}"
           return
         end
@@ -449,11 +455,11 @@ module Krikri
           end
           ch = chars[j]
           break if ch == ':'
-          unless "aiLmsux".includes?(ch)
+          unless INLINE_FLAGS.includes?(ch)
             ctx.error = ch.ascii_letter? ? "unknown flag at position #{j}" : "missing : at position #{j}"
             return
           end
-          if "auL".includes?(ch)
+          if UNSETTABLE_FLAGS.includes?(ch)
             ctx.error = "bad inline flags: cannot turn off flags 'a', 'u' and 'L' at position #{j + 1}"
             return
           end
@@ -465,26 +471,22 @@ module Krikri
         return
       end
 
-      if j >= size || chars[j] != ':'
-        ctx.error = "missing : at position #{j}"
-        return
-      end
-
       add_str = add.to_s
       del_str = del.to_s
       if add_str.each_char.any? { |char| del_str.includes?(char) }
         ctx.error = "bad inline flags: flag turned on and off at position #{j}"
         return
       end
-      translated_add = add_str.delete('u')
-      ctx.append('(')
-      ctx.append('?')
-      translated_add.each_char { |char| ctx.append(char) }
-      unless del_str.empty?
-        ctx.append('-')
-        del_str.each_char { |char| ctx.append(char) }
+      prefix = String.build do |io|
+        io << "(?"
+        io << add_str.delete('u')
+        unless del_str.empty?
+          io << '-'
+          io << del_str
+        end
+        io << ':'
       end
-      ctx.append(':')
+      append_rewritten(ctx, prefix, i, j + 1 - i)
       ctx.paren_stack << i
       ctx.paren_captures << nil
       ctx.at_start = false
@@ -623,7 +625,7 @@ module Krikri
         j += 1
       end
       if j >= size
-        ctx.error = "missing >, unterminated name at position #{name_start}"
+        ctx.error = j == name_start ? "missing group name at position #{name_start}" : "missing >, unterminated name at position #{name_start}"
         return
       end
       name = chars[name_start...j].join
@@ -653,7 +655,7 @@ module Krikri
         j += 1
       end
       if j >= size
-        ctx.error = "missing ), unterminated name at position #{name_start}"
+        ctx.error = j == name_start ? "missing group name at position #{name_start}" : "missing ), unterminated name at position #{name_start}"
         return
       end
       name = chars[name_start...j].join
@@ -749,9 +751,6 @@ module Krikri
         return {1, "bad escape (end of pattern) at position #{i}", nil}
       end
       c = chars[i + 1]
-      if c == 'g'
-        return {2, "bad escape \\g at position #{i}", nil}
-      end
       if c.ascii_number?
         return check_numeric_escape(ctx, chars, i, c, in_class)
       end
@@ -762,12 +761,12 @@ module Krikri
     private def self.check_numeric_escape(ctx : Context, chars : Array(Char), i : Int32, c : Char, in_class : Bool) : {Int32, String?, String?} # ameba:disable Metrics/CyclomaticComplexity
       size = chars.size
       if c == '0' || in_class
-        unless "01234567".includes?(c)
+        unless OCTAL_DIGITS.includes?(c)
           return {2, "bad escape \\#{c} at position #{i}", nil}
         end
         digits = c.to_s
         j = i + 2
-        while digits.size < 3 && j < size && "01234567".includes?(chars[j])
+        while digits.size < 3 && j < size && OCTAL_DIGITS.includes?(chars[j])
           digits += chars[j].to_s
           j += 1
         end
@@ -781,7 +780,7 @@ module Krikri
       digits = c.to_s
       if j < size && chars[j].ascii_number?
         second = chars[j]
-        if "01234567".includes?(c) && "01234567".includes?(second) && j + 1 < size && "01234567".includes?(chars[j + 1])
+        if OCTAL_DIGITS.includes?(c) && OCTAL_DIGITS.includes?(second) && j + 1 < size && OCTAL_DIGITS.includes?(chars[j + 1])
           three = "#{c}#{second}#{chars[j + 1]}"
           value = three.to_i(8)
           if value > 0o377
@@ -853,7 +852,8 @@ module Krikri
         close += 1
       end
       if close >= size
-        return {size - i, "missing }, unterminated name at position #{i + 3}", nil}
+        message = close == i + 3 ? "missing character name at position #{i + 3}" : "missing }, unterminated name at position #{i + 3}"
+        return {size - i, message, nil}
       end
       name = chars[i + 3...close].join
       if name.empty?
@@ -862,32 +862,7 @@ module Krikri
       if codepoint = Krikri::UnicodeNames.lookup(name)
         return {close - i + 1, nil, "\\x{#{codepoint.to_s(16)}}"}
       end
-      {close - i + 1, "undefined character name #{python_name_repr(name)} at position #{i}", nil}
-    end
-
-    # CPython's %r for the undefined-name message: single quotes unless the
-    # name itself carries one (and no double quote), backslash-escaped, the
-    # escapes re uses for non-printables.
-    private def self.python_name_repr(name : String) : String
-      quote = name.includes?('\'') && !name.includes?('"') ? '"' : '\''
-      escaped = String.build do |io|
-        name.each_char do |char|
-          case char
-          when '\\'  then io << "\\\\"
-          when '\n'  then io << "\\n"
-          when '\r'  then io << "\\r"
-          when '\t'  then io << "\\t"
-          when quote then io << '\\' << char
-          else
-            if char.ord < 0x20 || char.ord == 0x7f
-              io << "\\x" << char.ord.to_s(16).rjust(2, '0')
-            else
-              io << char
-            end
-          end
-        end
-      end
-      "#{quote}#{escaped}#{quote}"
+      {close - i + 1, "undefined character name #{PythonRepr.string(name)} at position #{i}", nil}
     end
 
     private def self.check_anchor_escape(i : Int32, c : Char, in_class : Bool) : {Int32, String?, String?}
@@ -901,7 +876,7 @@ module Krikri
     private def self.hex_run(chars : Array(Char), from : Int32, limit : Int32) : String
       result = String::Builder.new
       j = from
-      while j < chars.size && result.bytesize < limit && "0123456789abcdefABCDEF".includes?(chars[j])
+      while j < chars.size && result.bytesize < limit && HEX_DIGITS.includes?(chars[j])
         result << chars[j]
         j += 1
       end
@@ -913,7 +888,7 @@ module Krikri
     # accepts bounded variable look-behinds and alternations of differing
     # widths. Compute each look-behind body's min/max width over the
     # original pattern and reject non-fixed ones with Python's message.
-    private def self.validate_lookbehinds(chars : Array(Char)) : String? # ameba:disable Metrics/CyclomaticComplexity
+    private def self.validate_lookbehinds(chars : Array(Char)) : String?
       size = chars.size
       i = 0
       while i < size
@@ -928,8 +903,7 @@ module Krikri
           close = comment_close(chars, i)
           i = close ? close + 1 : size
           next
-        elsif c == '(' && i + 3 < size && chars[i + 1] == '?' && chars[i + 2] == '<' &&
-              (chars[i + 3] == '=' || chars[i + 3] == '!')
+        elsif lookbehind_open?(chars, i)
           close = matching_paren(chars, i)
           if close
             body = chars[i + 4...close]
@@ -942,6 +916,8 @@ module Krikri
             if inner = validate_lookbehinds(body)
               return inner
             end
+            i = close + 1
+            next
           end
         end
         i += 1
@@ -1123,6 +1099,9 @@ module Krikri
             end
           when '=', '!', '<', '#'
             return {0, 0, close + 1}
+          when '>'
+            mn, mx = regex_width(chars[(i + 3)...close])
+            return {mn, mx, close + 1}
           when '('
             # (?(N)yes|no): the wider of its two arms, an absent "no" arm
             # being empty.
@@ -1334,27 +1313,26 @@ module Krikri
       when '0', '1', '2', '3', '4', '5', '6', '7'
         digits = esc.to_s
         j = i + 2
-        while digits.size < 3 && j < size && "01234567".includes?(chars[j])
+        while digits.size < 3 && j < size && OCTAL_DIGITS.includes?(chars[j])
           digits += chars[j].to_s
           j += 1
         end
         return ClassRangeItem.new(i, :literal, digits.to_i(8), "\\#{digits}", j)
       end
-      display = (i + 2 <= size) ? chars[i, 2].join : c.to_s
-      ClassRangeItem.new(i, :literal, esc.ord, display, i + 2)
+      ClassRangeItem.new(i, :literal, esc.ord, chars[i, 2].join, i + 2)
     end
 
     # Translated-pattern char index -> original-pattern char index,
-    # through the rewrites (\u/\U/\N escapes, '\Z', octal escapes and
-    # escaped class members); each maps its whole output span to the
-    # source index of its first char.
+    # through the length-changing rewrites (escapes, inline flags, class
+    # members, multiline anchors); an index inside a rewrite maps to the
+    # source index of its first char, and later segments keep their delta.
     private def self.source_index(scan : Scan, translated_char_index : Int32) : Int32
       index = translated_char_index
       if rewrites = scan.rewrites
-        rewrites.each do |out_start, out_len, src|
-          break if index < out_start
-          return src if index < out_start + out_len
-          index -= out_len - 1
+        rewrites.each do |out_start, out_len, source, source_len|
+          break if translated_char_index < out_start
+          return source if translated_char_index < out_start + out_len
+          index = source + source_len + (translated_char_index - out_start - out_len)
         end
       end
       index
@@ -1429,12 +1407,12 @@ module Krikri
       # Python points at the INNERMOST unterminated '(' - "a(b" at 2,
       # "unmatched (" at 10 - which PCRE2's end-of-pattern offset does
       # not carry; the scan tracked the '(' stack instead.
-      position = scan.unclosed_paren || char_offset
+      position = scan.unclosed_paren || source_index(scan, char_offset)
       "missing ), unterminated subpattern at position #{position}"
     end
 
     private def self.unterminated_class_error(scan : Scan, char_offset : Int32) : String
-      position = scan.open_class_start || char_offset
+      position = scan.open_class_start || source_index(scan, char_offset)
       "unterminated character set at position #{position}"
     end
 
@@ -1464,7 +1442,7 @@ module Krikri
       while d < chars.size && !chars[d].ascii_number?
         d += 1
       end
-      position = d < chars.size ? source_index(scan, d) : char_offset
+      position = d < chars.size ? source_index(scan, d) : source_index(scan, char_offset)
       "min repeat greater than max repeat at position #{position}"
     end
 

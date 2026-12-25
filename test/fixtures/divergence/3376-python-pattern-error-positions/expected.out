@@ -1,0 +1,99 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [create the target file] **************************************************
+changed: [localhost]
+
+TASK [a class rewrite still maps a later error position to source] *************
+[ERROR]: Task failed: Module failed: unbalanced parenthesis at position 5
+Origin: <WORK>/playbook.yml:11:7
+
+ 9         content: "A\nabc\n"
+10
+11     - name: a class rewrite still maps a later error position to source
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Module failed: unbalanced parenthesis at position 5"}
+...ignoring
+
+TASK [a scoped unicode flag rewrite maps a later error position to source] *****
+[ERROR]: Task failed: Module failed: unbalanced parenthesis at position 8
+Origin: <WORK>/playbook.yml:18:7
+
+16       ignore_errors: true
+17
+18     - name: a scoped unicode flag rewrite maps a later error position to source
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Module failed: unbalanced parenthesis at position 8"}
+...ignoring
+
+TASK [an octal escape rewrite maps a later error position to source] ***********
+[ERROR]: Task failed: Module failed: unbalanced parenthesis at position 4
+Origin: <WORK>/playbook.yml:25:7
+
+23       ignore_errors: true
+24
+25     - name: an octal escape rewrite maps a later error position to source
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Module failed: unbalanced parenthesis at position 4"}
+...ignoring
+
+TASK [a unicode escape rewrite maps a later error position to source] **********
+[ERROR]: Task failed: Module failed: unbalanced parenthesis at position 6
+Origin: <WORK>/playbook.yml:32:7
+
+30       ignore_errors: true
+31
+32     - name: a unicode escape rewrite maps a later error position to source
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Module failed: unbalanced parenthesis at position 6"}
+...ignoring
+
+TASK [a comment before global inline flags is accepted] ************************
+changed: [localhost]
+
+TASK [an atomic group inside a look-behind has a measurable fixed width] *******
+ok: [localhost]
+
+TASK [a truncated named character escape is worded as re words it] *************
+[ERROR]: Task failed: Module failed: missing character name at position 3
+Origin: <WORK>/playbook.yml:51:7
+
+49         replace: 'Q'
+50
+51     - name: a truncated named character escape is worded as re words it
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Module failed: missing character name at position 3"}
+...ignoring
+
+TASK [a truncated named group is worded as re words it] ************************
+[ERROR]: Task failed: Module failed: missing group name at position 4
+Origin: <WORK>/playbook.yml:58:7
+
+56       ignore_errors: true
+57
+58     - name: a truncated named group is worded as re words it
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Module failed: missing group name at position 4"}
+...ignoring
+
+TASK [a truncated named backreference is worded as re words it] ****************
+[ERROR]: Task failed: Module failed: missing group name at position 4
+Origin: <WORK>/playbook.yml:65:7
+
+63       ignore_errors: true
+64
+65     - name: a truncated named backreference is worded as re words it
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Module failed: missing group name at position 4"}
+...ignoring
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=10   changed=2    unreachable=0    failed=0    skipped=0    rescued=0    ignored=7   
+

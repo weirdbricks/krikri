@@ -85,9 +85,19 @@ describe PythonPattern do
 
     it "maps a later PCRE2 error position back through the class rewrite" do
       # '[:x:])' compiles the class but stumbles on the stray ')'; the
-      # reported position is the source ')' (4), not the translated one
+      # reported position is the source ')' (5), not the translated one
       # (6, two chars later after the inserted backslash).
-      PythonPattern.python_error("[:x:])").must_equal("unbalanced parenthesis at position 4")
+      PythonPattern.python_error("[:x:])").must_equal("unbalanced parenthesis at position 5")
+    end
+
+    it "maps PCRE2 error positions through every length-changing rewrite" do
+      PythonPattern.python_error("(?u:abc))").must_equal("unbalanced parenthesis at position 8")
+      PythonPattern.python_error("(?u)abc)").must_equal("unbalanced parenthesis at position 7")
+      PythonPattern.python_error("(?mu)abc)").must_equal("unbalanced parenthesis at position 8")
+      PythonPattern.python_error("\\101)").must_equal("unbalanced parenthesis at position 4")
+      PythonPattern.python_error("\\u0041)").must_equal("unbalanced parenthesis at position 6")
+      PythonPattern.python_error("[[:digit:]])").must_equal("unbalanced parenthesis at position 11")
+      PythonPattern.python_error("[[]])").must_equal("unbalanced parenthesis at position 4")
     end
   end
 
@@ -118,6 +128,8 @@ describe PythonPattern do
       PythonPattern.python_error("(?L)abc").must_equal("bad inline flags: cannot use 'L' flag with a str pattern at position 3")
       PythonPattern.python_error("(?a)(?u)a").must_equal("ASCII and UNICODE flags are incompatible")
       PythonPattern.python_error("(?i-i:abc)").must_equal("bad inline flags: flag turned on and off at position 5")
+      PythonPattern.python_error("(?#x)(?i)a").must_be_nil
+      PythonPattern.python_error("(?u)(?#x)(?i)a").must_be_nil
     end
 
     it "escapes POSIX-looking class brackets and rejects bad class ranges" do
@@ -149,6 +161,8 @@ describe PythonPattern do
     PythonPattern.python_error("(?<=a+)b").must_equal("look-behind requires fixed-width pattern")
     PythonPattern.python_error("(?<=a|bc)d").must_equal("look-behind requires fixed-width pattern")
     PythonPattern.python_error("(?<=a(?:bc|d))e").must_equal("look-behind requires fixed-width pattern")
+    PythonPattern.python_error("(?<=(?>ab))c").must_be_nil
+    PythonPattern.python_error("(?<=a(?>b))c").must_be_nil
   end
 
   describe "comment text is not pattern text (issue #3504)" do
@@ -237,6 +251,12 @@ describe PythonPattern do
 
     it "takes only ASCII digits as a numbered condition, as re does" do
       PythonPattern.python_error("(x)(?(\u0661)a|b)").must_equal("bad character in group name '\u0661' at position 6")
+    end
+
+    it "words truncated group and \\N syntax the way re does" do
+      PythonPattern.python_error("\\N{").must_equal("missing character name at position 3")
+      PythonPattern.python_error("(?P<").must_equal("missing group name at position 4")
+      PythonPattern.python_error("(?P=").must_equal("missing group name at position 4")
     end
 
     it "rejects a group name that is not a Python identifier" do
