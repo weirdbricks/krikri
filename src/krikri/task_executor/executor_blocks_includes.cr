@@ -4885,6 +4885,7 @@ module Krikri
         inherited.dyn_public_vars.each { |k, v| @dyn_public_vars[k] = v }
         inherited.dyn_public_default_origins.each { |k, v| @dyn_public_default_origins[k] = v }
         inherited.dyn_public_var_origins.each { |k, v| @dyn_public_var_origins[k] = v }
+        @handler_dyn_generation += 1
       end
       apply_include_attrs(task, included_tasks)
 
