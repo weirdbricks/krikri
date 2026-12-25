@@ -689,6 +689,14 @@ end
 # #queries (in order); #query keeps being the FIRST one for the older
 # single-statement assertions.
 class FakeMySqlServer
+  # One scripted answer to a statement (see the `answers` argument). `rows`
+  # answer with one column: a LONGLONG when `longlong` is set (what `SELECT
+  # x = ?` and COUNT(*) read back as on a real server), VAR_STRING otherwise.
+  # `err` answers with a server ERR packet; `drop` closes the connection
+  # without answering, as a server that went away mid-query does.
+  record FakeMySqlAnswer, rows : Array(String) = [] of String, longlong : Bool = false,
+    err : {Int32, String}? = nil, drop : Bool = false
+
   getter port : Int32
   getter query : String?
   getter queries : Array(String)
@@ -699,12 +707,22 @@ class FakeMySqlServer
   @failure : Exception?
   @done : Channel(Nil)
   @auth_rejection : {Int32, String}?
+  @answers : Proc(String, FakeMySqlAnswer?)?
+  # Statements prepared so far; a statement id is its index plus one.
+  @prepared : Array(String)
+  # Accept a new client after each one ends (the driver's pool reconnects
+  # after a lost connection and retries the statement).
+  @reconnects : Bool
 
   # *auth_rejection* answers the handshake response with that server ERR
   # packet instead of OK, the way a server refuses a login (wrong
   # password, unknown login_db). The client then never gets a session.
+  # *answers* scripts the answer to a statement by its text: nil keeps the
+  # default answer (the version string, the SHOW DATABASES walk, or an empty
+  # OK), a FakeMySqlAnswer replaces it. A scripted statement is one column.
   def initialize(@version : String = "8.0.0", databases : Array(String)? = nil,
-                 auth_rejection : {Int32, String}? = nil)
+                 auth_rejection : {Int32, String}? = nil,
+                 answers : Proc(String, FakeMySqlAnswer?)? = nil, reconnects : Bool = false)
     @server = TCPServer.new("127.0.0.1", 0)
     @port = @server.local_address.port
     @done = Channel(Nil).new(1)
@@ -712,6 +730,9 @@ class FakeMySqlServer
     @queries = [] of String
     @initial_catalog = nil
     @auth_rejection = auth_rejection
+    @answers = answers
+    @prepared = [] of String
+    @reconnects = reconnects
     # The default pretends a bare server where the dumped/imported name
     # exists; tests whose task names a different database pass their own
     # list (a missing name is what #1983's refusal walks).
@@ -738,96 +759,162 @@ class FakeMySqlServer
   end
 
   private def serve
-    client = @server.accept
-    begin
-      client.read_timeout = 10.seconds
-      client.write_timeout = 10.seconds
-      write_packet(client, 0) { |packet| write_handshake(packet) }
-      response = read_packet(client) # HandshakeResponse41: the auth answer is not checked
-      @initial_catalog = handshake_database(response)
-      if rejection = @auth_rejection
-        write_packet(client, 2) { |packet| write_err(packet, rejection[0], rejection[1]) }
-        return
-      end
-      write_packet(client, 2) { |packet| write_ok(packet) }
-      # One connection carries every statement of the plugin run; the
-      # loop ends when the client quits or drops (COM_QUIT, a
-      # COM_STMT_CLOSE is answered with nothing, per the protocol).
-      loop do
-        command = read_packet(client)
-        case command[0]
-        when 0x01u8 # COM_QUIT
-          break
-        when 0x19u8 # COM_STMT_CLOSE: no response
-          next
-        when 0x16u8 # COM_STMT_PREPARE (crystal-db uses prepared statements)
-          statement = String.new(command[1..])
-          record_and_answer_prepare(client, statement)
-          read_packet(client) # COM_STMT_EXECUTE
-          answer_execute(client, statement)
-        when 0x03u8 # COM_QUERY
-          statement = String.new(command[1..])
-          record_and_answer_query(client, statement)
-        else
-          raise "fake MySQL server: unexpected command #{command[0]?}"
-        end
-      end
-    rescue IO::Error
-      # The client dropped without COM_QUIT - a normal end, not a
-      # protocol failure (the plugin's DB.close may simply close).
-      # EOFError is IO::Error's subclass, so the drop covers both.
-    rescue ex
-      @failure = ex
-    ensure
-      client.close rescue nil
-      @done.send(nil)
+    loop do
+      serve_client(@server.accept)
+      break unless @reconnects
     end
   rescue
-    # The listener was closed before any client dialed.
+    # The listener was closed before any client dialed (or, when
+    # reconnecting, after the last client ended).
   end
 
-  private def record_and_answer_prepare(client : IO, statement : String) : Nil
+  private def serve_client(client : TCPSocket) : Nil
+    client.read_timeout = 10.seconds
+    client.write_timeout = 10.seconds
+    write_packet(client, 0) { |packet| write_handshake(packet) }
+    response = read_packet(client) # HandshakeResponse41: the auth answer is not checked
+    @initial_catalog = handshake_database(response)
+    if rejection = @auth_rejection
+      write_packet(client, 2) { |packet| write_err(packet, rejection[0], rejection[1]) }
+      return
+    end
+    write_packet(client, 2) { |packet| write_ok(packet) }
+    # One connection carries every statement of the plugin run; the
+    # session ends when the client quits or drops.
+    loop do
+      break unless answer_command(client, read_packet(client))
+    end
+  rescue IO::Error
+    # The client dropped without COM_QUIT - a normal end, not a protocol
+    # failure (the plugin's DB.close may simply close). A scripted drop
+    # closes the socket, so the next read ends the session the same way.
+  rescue ex
+    @failure = ex
+  ensure
+    client.close rescue nil
+    @done.send(nil) unless @reconnects
+  end
+
+  # Answers one client command; false ends the session (COM_QUIT).
+  private def answer_command(client : TCPSocket, command : Bytes) : Bool
+    case command[0]
+    when 0x01u8 # COM_QUIT
+      return false
+    when 0x19u8 # COM_STMT_CLOSE: no response
+      nil
+    when 0x16u8 # COM_STMT_PREPARE (crystal-db uses prepared statements)
+      answer_prepare(client, String.new(command[1..]))
+    when 0x17u8 # COM_STMT_EXECUTE of a statement prepared earlier
+      answer_cached(client, command)
+    when 0x03u8 # COM_QUERY
+      answer_query(client, String.new(command[1..]))
+    else
+      raise "fake MySQL server: unexpected command #{command[0]?}"
+    end
+    true
+  end
+
+  # A COM_STMT_PREPARE and, unless it was refused, its COM_STMT_EXECUTE. A
+  # refused prepare sends no COM_STMT_EXECUTE, so the client's error ends it.
+  private def answer_prepare(client : TCPSocket, statement : String) : Nil
+    return client.close if scripted_drop?(statement)
+    return unless record_and_answer_prepare(client, statement)
+
+    read_packet(client) # COM_STMT_EXECUTE
+    answer_execute(client, statement)
+  end
+
+  # A COM_STMT_EXECUTE by id: the driver's statement cache re-executes a
+  # statement it prepared earlier without preparing it again.
+  private def answer_cached(client : TCPSocket, command : Bytes) : Nil
+    id = IO::Memory.new(command[1, 4]).read_bytes(UInt32, IO::ByteFormat::LittleEndian)
+    statement = @prepared[id.to_i - 1]
     @query ||= statement
     @queries << statement
-    columns = result_columns(statement)
-    write_packet(client, 1) { |packet| write_prepare_ok(packet, columns) }
+    return client.close if scripted_drop?(statement)
+    if err = scripted(statement).try(&.err)
+      write_packet(client, 1) { |packet| write_err(packet, err[0], err[1]) }
+      return
+    end
+
+    answer_execute(client, statement)
+  end
+
+  private def answer_query(client : TCPSocket, statement : String) : Nil
+    return client.close if scripted_drop?(statement)
+
+    record_and_answer_query(client, statement)
+  end
+
+  # The scripted answer for a statement, nil when the test scripts none.
+  private def scripted(statement : String) : FakeMySqlAnswer?
+    @answers.try(&.call(statement))
+  end
+
+  private def scripted_drop?(statement : String) : Bool
+    scripted(statement).try(&.drop) || false
+  end
+
+  # Answers a COM_STMT_PREPARE; false when it was refused with an ERR packet.
+  private def record_and_answer_prepare(client : IO, statement : String) : Bool
+    @query ||= statement
+    @queries << statement
+    answer = scripted(statement)
+    if err = answer.try(&.err)
+      write_packet(client, 1) { |packet| write_err(packet, err[0], err[1]) }
+      return false
+    end
+    columns = answer ? 1 : result_columns(statement)
+    longlong = answer.try(&.longlong) || false
+    @prepared << statement
+    id = @prepared.size
+    write_packet(client, 1) { |packet| write_prepare_ok(packet, columns, id) }
     columns.times do
-      write_packet(client, 2) { |packet| write_column_definition(packet, statement) }
+      write_packet(client, 2) { |packet| write_column_definition(packet, statement, longlong) }
     end
     write_packet(client, 3) { |packet| write_eof(packet) } if columns > 0
+    true
   end
 
   private def record_and_answer_query(client : IO, statement : String) : Nil
     @query ||= statement
     @queries << statement
-    columns = result_columns(statement)
+    answer = scripted(statement)
+    if err = answer.try(&.err)
+      write_packet(client, 1) { |packet| write_err(packet, err[0], err[1]) }
+      return
+    end
+    columns = answer ? 1 : result_columns(statement)
+    longlong = answer.try(&.longlong) || false
     write_packet(client, 1) { |packet| packet.write_byte columns.to_u8 }
     if columns > 0
       columns.times do
-        write_packet(client, 2) { |packet| write_column_definition(packet, statement) }
+        write_packet(client, 2) { |packet| write_column_definition(packet, statement, longlong) }
       end
       write_packet(client, 3) { |packet| write_eof(packet) }
       rows(statement).each_with_index do |row, i|
         write_packet(client, 4 + i) { |packet| write_text_row(packet, row) }
       end
-      write_packet(client, 5) { |packet| write_eof(packet) }
+      write_packet(client, 4 + rows(statement).size) { |packet| write_eof(packet) }
     else
       write_packet(client, 2) { |packet| write_ok(packet) }
     end
   end
 
   private def answer_execute(client : IO, statement : String) : Nil
-    columns = result_columns(statement)
+    answer = scripted(statement)
+    columns = answer ? 1 : result_columns(statement)
+    longlong = answer.try(&.longlong) || false
     if columns > 0
       write_packet(client, 1) { |packet| packet.write_byte 1u8 }
       columns.times do
-        write_packet(client, 2) { |packet| write_column_definition(packet, statement) }
+        write_packet(client, 2) { |packet| write_column_definition(packet, statement, longlong) }
       end
       write_packet(client, 3) { |packet| write_eof(packet) }
       rows(statement).each_with_index do |row, i|
-        write_packet(client, 4 + i) { |packet| write_binary_row(packet, row) }
+        write_packet(client, 4 + i) { |packet| write_binary_row(packet, row, longlong) }
       end
-      write_packet(client, 5) { |packet| write_eof(packet) }
+      write_packet(client, 4 + rows(statement).size) { |packet| write_eof(packet) }
     else
       write_packet(client, 1) { |packet| write_ok(packet) }
     end
@@ -841,7 +928,9 @@ class FakeMySqlServer
   end
 
   private def rows(statement : String) : Array(String)
-    if statement == "SHOW DATABASES"
+    if answer = scripted(statement)
+      answer.rows
+    elsif statement == "SHOW DATABASES"
       @databases
     else
       [@version]
@@ -874,19 +963,23 @@ class FakeMySqlServer
     io << text
   end
 
-  private def write_prepare_ok(io : IO, columns : Int32)
-    io.write_byte 0x00u8                                # OK
-    io.write(Bytes[0x01_u8, 0x00_u8, 0x00_u8, 0x00_u8]) # statement id 1
-    io.write_bytes(columns.to_u16)                      # result columns
-    io.write(Bytes[0x00_u8, 0x00_u8])                   # no parameters
-    io.write_byte 0x00u8                                # reserved
-    io.write(Bytes[0x00_u8, 0x00_u8])                   # warning count
+  private def write_prepare_ok(io : IO, columns : Int32, id : Int32)
+    io.write_byte 0x00u8                                    # OK
+    io.write_bytes(id.to_u32, IO::ByteFormat::LittleEndian) # statement id
+    io.write_bytes(columns.to_u16)                          # result columns
+    io.write(Bytes[0x00_u8, 0x00_u8])                       # no parameters
+    io.write_byte 0x00u8                                    # reserved
+    io.write(Bytes[0x00_u8, 0x00_u8])                       # warning count
   end
 
-  private def write_binary_row(io : IO, value : String)
+  private def write_binary_row(io : IO, value : String, longlong : Bool = false)
     io.write_byte 0x00u8 # binary-row header
     io.write_byte 0x00u8 # null bitmap (one column -> one byte)
-    write_lenenc_string(io, value)
+    if longlong
+      io.write_bytes(value.to_i64, IO::ByteFormat::LittleEndian)
+    else
+      write_lenenc_string(io, value)
+    end
   end
 
   private def write_text_row(io : IO, value : String)
@@ -949,7 +1042,7 @@ class FakeMySqlServer
     io.write(Bytes[0x00_u8, 0x00_u8, 0x02_u8, 0x00_u8])
   end
 
-  private def write_column_definition(io : IO, statement : String)
+  private def write_column_definition(io : IO, statement : String, longlong : Bool = false)
     name = statement == "SHOW DATABASES" ? "Database" : "VERSION()"
     write_lenenc_string(io, "def")
     write_lenenc_string(io, "")
@@ -960,7 +1053,7 @@ class FakeMySqlServer
     io.write_byte 0x0cu8                                # fixed-field length
     io.write(Bytes[0x21_u8, 0x00_u8])                   # charset: utf8_general_ci
     io.write(Bytes[0x00_u8, 0x00_u8, 0x00_u8, 0x00_u8]) # column length
-    io.write_byte 0xfdu8                                # type: VAR_STRING
+    io.write_byte(longlong ? 0x08u8 : 0xfdu8)           # type: LONGLONG or VAR_STRING
     io.write(Bytes[0x00_u8, 0x00_u8])                   # flags
     io.write_byte 0x00u8                                # decimals
     io.write(Bytes[0x00_u8, 0x00_u8])                   # filler
