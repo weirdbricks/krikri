@@ -494,7 +494,7 @@ module Krikri
               origin_known: true
             )
           end
-          raise UndefinedVariableError.new(Krikri.strict_undefined_message(undefined_name, vars_context))
+          raise Krikri.strict_undefined_error(undefined_name, vars_context)
         end
 
         signal_before = KrikriJinja.miss_count
@@ -515,9 +515,9 @@ module Krikri
           # in `with_items:`). Ask the shared consumed-miss verdict first;
           # a genuine empty-sequence failure with no miss in the span keeps
           # its own wording.
-          raise ex unless (probe_msg = Krikri.consumed_miss_message(bare, vars_context, signal_before))
+          raise ex unless (probe = Krikri.consumed_miss_failure(bare, vars_context, signal_before))
 
-          raise UndefinedVariableError.new(probe_msg)
+          raise UndefinedVariableError.new(probe.message, probe.blamed_name)
         end
 
         # The strict-undefined probe (see Krikri.strict_undefined_probe_
@@ -526,8 +526,8 @@ module Krikri
         # over one) fails the task in ansible-core 2.19 with the
         # attribute-shaped error, before any loop typing is considered
         # (live-verified matrix vs 2.19.11).
-        if (probe_msg = Krikri.consumed_miss_message(bare, vars_context, signal_before))
-          raise UndefinedVariableError.new(probe_msg)
+        if (probe = Krikri.consumed_miss_failure(bare, vars_context, signal_before))
+          raise UndefinedVariableError.new(probe.message, probe.blamed_name)
         end
 
         # A whole-source omit resolution fails the loop before any typing
@@ -555,7 +555,7 @@ module Krikri
         # the sentinel into ONE loop item equal to the literal string
         # "undefined" and ran the task with it.
         if result == "undefined"
-          raise UndefinedVariableError.new(Krikri.strict_undefined_message(bare, vars_context))
+          raise Krikri.strict_undefined_error(bare, vars_context)
         end
 
         if kind == "with_dict"
@@ -949,7 +949,7 @@ module Krikri
       if stripped.starts_with?("{{") && stripped.ends_with?("}}") && stripped.scan("{{").size == 1
         bare = VarSubstitutor.whole_span_expression(stripped)
         value = VariableSubstitutor::ExpressionEvaluator.new(vars_context).evaluate_structured(bare)
-        raise UndefinedVariableError.new(Krikri.strict_undefined_message(bare, vars_context)) unless value
+        raise Krikri.strict_undefined_error(bare, vars_context) unless value
         return value
       end
       JSON::Any.new(VarSubstitutor.new(vars: vars_context).substitute(str, strict: true))
@@ -1302,11 +1302,11 @@ module Krikri
             # the raise routes through resolve_loop_items_or_raise's
             # skip-vs-fail handling.
             if undefined_name = Krikri.undefined_filter_chain_source(bare, vars_context)
-              raise UndefinedVariableError.new(Krikri.strict_undefined_message(undefined_name, vars_context))
+              raise Krikri.strict_undefined_error(undefined_name, vars_context)
             end
             result = expression_evaluator_for(vars_context).evaluate(bare)
             if result == "undefined"
-              raise UndefinedVariableError.new(Krikri.strict_undefined_message(bare, vars_context))
+              raise Krikri.strict_undefined_error(bare, vars_context)
             end
             parsed = parse_list_result(result, vars_context)
             value = JSON::Any.new(parsed) if parsed

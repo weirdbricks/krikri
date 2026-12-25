@@ -304,8 +304,8 @@ module Krikri
         VarSubstitutor.pop_current_task_param
       end
       complete_name_context(top, state, rendered)
-    rescue
-      # Bare by design: real never fails a task over its name, and the raise set of the evaluator behind this render is open (#3476).
+    rescue e
+      raise e unless render_failure?(e)
       task.name
     end
 
@@ -432,19 +432,29 @@ module Krikri
         end
         idx = ctx.push(e.message.to_s, ctx.origin)
         return state.marker(idx)
-      rescue
+      rescue e
         # A non-undefined span failure (bad filter, syntax) is not a
         # Marker in real either - keep the old lenient render for it.
         # The exception: a variable whose own stored value fails to
         # compile (its strict substitute surfaces the value's failure
         # here) renders through the marker chunks (issue #3526).
+        raise e unless render_failure?(e)
         if (raw_value = bare_var_raw_template(span, vars_context)) && depth < MAX_NAME_MARKER_DEPTH &&
            (rendered_raw = nested_value_marker_render(raw_value, substitutor, vars_context, task, host, name))
           return rendered_raw
         end
-        # Bare by design: any evaluator class can reach here (#3476).
-        return (substitutor.substitute(span, output: true) rescue span)
+        return fallback_name_span_render(substitutor, span)
       end
+    end
+
+    # Lenient fallback for a bare span whose strict render failed in a class
+    # render_bare_name_span does not model: re-render without strict and
+    # keep the raw span only for a template failure (#3476).
+    private def fallback_name_span_render(substitutor : VarSubstitutor, span : String) : String
+      substitutor.substitute(span, output: true)
+    rescue e
+      raise e unless render_failure?(e)
+      span
     end
 
     # Any non-bare span. Real evaluates it as an expression that can
@@ -540,7 +550,7 @@ module Krikri
           # A condition-evaluation failure truncates the run like any other
           # mid-stream exception (clusterfrak.bind's `if is_aws` condition
           # attribute/undefined misses; live-probed vs 2.19.11).
-          abort = true if conditional_condition_failure?(span, e.message.to_s)
+          abort = true if conditional_condition_failure?(span, e)
         rescue e : UndefinedVariableError
           msg = e.message.to_s
           # Real 2.19.11 prefixes an operator TypeError with "Error
@@ -548,7 +558,7 @@ module Krikri
           # undefined name bare - the raw message stays the dotted-leaf
           # comparison key either way.
           display = e.is_a?(PlusMinusOperandError) ? e.template_text : msg
-          cond_failure = conditional_condition_failure?(span, msg)
+          cond_failure = conditional_condition_failure?(span, e)
           # Live-verified vs 2.19.11 (q-probes): whether the span's failure
           # truncates the template run depends on the span's SHAPE, not just
           # the failure:
@@ -569,7 +579,7 @@ module Krikri
           #   LEAF's ('nosuch' at its defining site), not the name's - with
           #   an operator present it precedes the truncation error exactly
           #   like a pre-rendered bare-ident value's error does.
-          if (leaf = dotted_leaf_failure(span, span_vars, msg, task, host))
+          if (leaf = dotted_leaf_failure(span, span_vars, e, task, host))
             ctx.push(display, leaf || error_origin || ctx.origin)
             abort = true if name_span_combines_operands?(span) || cond_failure
           elsif name_span_combines_operands?(span) || cond_failure
@@ -594,7 +604,7 @@ module Krikri
         rescue e : VariableSubstitutor::FilterEngine::UnknownFilterError
           msg = e.message.to_s
           detail = UnknownFilter.name_from_detail(msg) || UnknownFilter.name_from_message(msg)
-          conditional = conditional_condition_failure?(span, msg)
+          conditional = conditional_condition_failure?(span, e)
           if detail && !conditional && !msg.starts_with?("Error rendering template:")
             ctx.push(TemplateSyntaxErrorText.wrap(UnknownFilter.detail(detail)), error_origin || ctx.origin)
           elsif detail && conditional
@@ -607,7 +617,7 @@ module Krikri
           msg = e.message.to_s
           if msg.starts_with?("Error rendering template:")
             ctx.push(msg, error_origin || ctx.origin)
-          elsif conditional_condition_failure?(span, msg) && (test_name = msg[/No test named '([^']+)'/, 1]?)
+          elsif conditional_condition_failure?(span, e) && (test_name = e.blamed_name)
             ctx.push("Error rendering template: No test named '#{test_name}' found.", error_origin || ctx.origin)
           else
             ctx.push(TemplateSyntaxErrorText.prefixed?(msg) ? msg : TemplateSyntaxErrorText.wrap(msg), error_origin || ctx.origin)
@@ -625,7 +635,7 @@ module Krikri
           ctx.push(name_template_runtime_message(e.raw_message, span), error_origin || ctx.origin)
           abort = true
         rescue e
-          # Bare by design: other evaluator classes land here (#3476).
+          raise e unless render_failure?(e)
           ctx.push("Error rendering template: #{e.message}", error_origin || ctx.origin)
           abort = true
         end
@@ -727,12 +737,16 @@ module Krikri
     # in the NOT-TAKEN else branch becomes the template's value marker
     # without truncation (`{{ 'A' if false else u }}`), and `u is defined`
     # conditions fail nothing at all.
-    # Message-based until UndefinedVariableError carries the blamed name itself (#3476).
-    private def conditional_condition_failure?(span : String, msg : String) : Bool
-      blamed = msg.scan(/'([^']*)'/).map(&.[1])
-      return false if blamed.empty?
+    private def conditional_condition_failure?(span : String, error : Exception) : Bool
+      blamed = case error
+               when Krikri::UndefinedVariableError, Krikri::RenderExpressionError,
+                    VariableSubstitutor::FilterEngine::UnknownFilterError,
+                    VariableSubstitutor::UnknownTestError
+                 error.blamed_name
+               end
+      return false unless blamed
       conditional_condition_segments(span).any? do |cond|
-        blamed.any? { |token| cond.matches?(/\b#{Regex.escape(token)}\b/) }
+        cond.matches?(/\b#{Regex.escape(blamed)}\b/)
       end
     end
 
@@ -750,11 +764,10 @@ module Krikri
     # `{{ n.a }}` with `n: {a: "{{ nosuch }}"}` fails while rendering the
     # LEAF's own value, so the error belongs to that leaf. Returns the
     # leaf's defining origin when a dotted path's leaf value is itself a
-    # plain `{{ }}` template whose strict render raises the very same
-    # undefined-reference message; nil otherwise (attribute misses,
-    # non-template leaves - the caller then attributes the error to the
-    # span's own origin).
-    private def dotted_leaf_failure(span : String, vars_context : Hash(String, JSON::Any), msg : String, task : Task, host : Host) : VarOrigin?
+    # plain `{{ }}` template whose strict render blames the same name;
+    # nil otherwise (attribute misses, non-template leaves - the caller
+    # then attributes the error to the span's own origin).
+    private def dotted_leaf_failure(span : String, vars_context : Hash(String, JSON::Any), error : UndefinedVariableError, task : Task, host : Host) : VarOrigin?
       scan_text = span.gsub(/'[^']*'/, " ").gsub(/"[^"]*"/, " ")
       scan_text.scan(/[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)+/).map(&.[0]).uniq!.each do |path_str|
         parts = path_str.split('.')
@@ -770,14 +783,22 @@ module Krikri
         begin
           VarSubstitutor.new(vars: vars_context, host_name: host.name).substitute(raw, strict: true)
         rescue err : UndefinedVariableError
-          next unless err.message == msg
+          next unless same_undefined_blame?(err, error)
           return dotted_leaf_origin(task, host, parts)
-        rescue
-          # Bare by design: any other failure means this leaf does not raise the blamed name (#3476).
+        rescue err
+          raise err unless render_failure?(err)
           next
         end
       end
       nil
+    end
+
+    private def same_undefined_blame?(a : UndefinedVariableError, b : UndefinedVariableError) : Bool
+      if (an = a.blamed_name) && (bn = b.blamed_name)
+        an == bn
+      else
+        a.message == b.message
+      end
     end
 
     # The defining position of a dotted path's leaf value (`n.a` inside
@@ -1028,7 +1049,8 @@ module Krikri
         ctx.push("template potentially truncated", ctx.origin)
         pieces << state.markers(err_start...ctx.errors.size)
         return BlockTagVerdict::Aborted
-      rescue
+      rescue e
+        raise e unless render_failure?(e)
         nil
       end
       if probe = Krikri.strict_undefined_probe_message(cond, vars_context)
@@ -1040,8 +1062,8 @@ module Krikri
       end
       begin
         ConditionalEvaluator.evaluate(cond, vars_context) ? BlockTagVerdict::Taken : BlockTagVerdict::NotTaken
-      rescue
-        # Bare by design: any evaluator gap leaves the collapsed marker, never a guessed branch (#3476).
+      rescue e
+        raise e unless conditional_failure?(e)
         BlockTagVerdict::Undecidable
       end
     end
@@ -1064,8 +1086,8 @@ module Krikri
       # render_bare_name_span: containers in the banner render as
       # Python repr, matching Ansible.
       VarSubstitutor.new(vars: vars_context, host_name: host.name).substitute(task.name, output: true)
-    rescue
-      # Bare by design: a name never fails its task, and any evaluator class can reach here (#3476).
+    rescue e
+      raise e unless render_failure?(e)
       task.name
     end
 
@@ -1094,7 +1116,8 @@ module Krikri
       end
       return lenient_task_name(task, host) if rendered.nil?
       complete_name_context(top, state, rendered)
-    rescue
+    rescue e
+      raise e unless render_failure?(e)
       task.name
     end
 
@@ -1148,7 +1171,7 @@ module Krikri
     private def direct_unknown_filter_name(text : String, vars_context : Hash(String, JSON::Any)) : String?
       node = begin
         KrikriJinja::Parser.parse(text, KrikriJinja::LexerOptions.new(trim_blocks: true, lstrip_blocks: false, verbatim_expression_strings: true))
-      rescue
+      rescue KrikriJinja::TemplateError
         return nil
       end
       PythonFilterRunner.collect_compile_time_filter_calls(node).each do |(fname, _line)|
@@ -1167,7 +1190,7 @@ module Krikri
     private def name_template_compile_time_test_names(text : String) : Array(String)
       node = begin
         KrikriJinja::Parser.parse(text, KrikriJinja::LexerOptions.new(trim_blocks: true, lstrip_blocks: false, verbatim_expression_strings: true))
-      rescue
+      rescue KrikriJinja::TemplateError
         return [] of String
       end
       names = [] of String
@@ -1672,6 +1695,22 @@ module Krikri
       JSON::Any.new(merged)
     end
 
+    # The job's status file can still be the synchronous launch stub or
+    # half-written; any non-JSON text simply means "not finished yet".
+    private def parse_async_status(output : String) : JSON::Any?
+      JSON.parse(output)
+    rescue JSON::ParseException
+      nil
+    end
+
+    # The module's stderr sidecar is base64'd; a missing or corrupt sidecar
+    # (no stderr captured) reads as empty.
+    private def decode_async_stderr(raw : String) : String
+      Base64.decode_string(raw)
+    rescue Base64::Error
+      ""
+    end
+
     # The remote-connection half of async: - see execute_async's own
     # comment. Detached launch (poll: 0 returns immediately, real
     # fire-and-forget semantics: the `shutdown -r now` idiom kills the
@@ -1884,7 +1923,7 @@ module Krikri
         sleep poll.seconds
         check = SSHManager.exec_script(connection_host, user, "cat #{dir}/#{jid} 2>/dev/null", conn.port, identity_file: identity_file, extra_args: extra_args, ssh_executable: conn.ssh_executable, connection: conn)
         if (output = check[:stdout].strip).size > 0
-          if status = (JSON.parse(output) rescue nil)
+          if status = parse_async_status(output)
             # The file can still hold the synchronous launch stub
             # (started: 1, finished: 0) - when the worker dies with the
             # session or simply outlives a poll tick, that stub is NOT
@@ -1912,7 +1951,7 @@ module Krikri
                 "base64 #{dir}/#{jid}.err 2>/dev/null | tr -d '\\n'",
                 conn.port, identity_file: identity_file, extra_args: extra_args,
                 ssh_executable: conn.ssh_executable, connection: conn)[:stdout].strip
-              captured = (Base64.decode_string(raw) rescue "")
+              captured = decode_async_stderr(raw)
               return async_status_wrapped_result(jid, status, results_file, module_stderr: captured)
             end
           end

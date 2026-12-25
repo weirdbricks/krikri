@@ -40,6 +40,14 @@ module Krikri
     # FILTER and an `is iterable` test, but no `is list` TEST).
     class UnknownTestError < Exception
       include TemplatedOriginSpan
+
+      # The unresolved test name, when the raise site knows it
+      # structurally (see UndefinedVariableError#blamed_name, #3476).
+      property blamed_name : String?
+
+      def initialize(message : String, @blamed_name : String? = nil)
+        super(message)
+      end
     end
 
     # Renders and evaluates task-param Jinja (`{{ }}` and `{% %}`) on the
@@ -634,7 +642,7 @@ module Krikri
 
         remaining = outcome.unwrap_error
         if test_name = self.class.unknown_feature_name(remaining, "test")
-          raise UnknownTestError.new("No test named '#{test_name}'.")
+          raise UnknownTestError.new("No test named '#{test_name}'.", test_name)
         end
         if filter_name = UnknownFilter.name_from_engine_error(remaining)
           raise_unknown_filter(text, filter_name)
@@ -1804,7 +1812,7 @@ module Krikri
           # that never reads this leaf succeeds (issue #422), and record
           # it so a strict span that DOES see the text in its output can
           # fail on the read (VarSubstitutor#deferred_leaf_leak).
-          VarSubstitutor.record_deferred_leaf(raw, message)
+          VarSubstitutor.record_deferred_leaf(raw, message, e.blamed_name)
           return value
         end
         deferred_leaves[raw] = message

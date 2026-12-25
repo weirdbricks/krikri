@@ -1083,9 +1083,9 @@ module Krikri
             # from FilterFailureError (issue #548). Escalating it here
             # turned a `when:`'s expected conditional-evaluation failure
             # into an uncaught UndefinedVariableError that killed the run.
-            if (msg = Krikri.strict_undefined_probe_message(expr, @vars)) &&
-               !msg.ends_with?("sequence was empty.")
-              raise UndefinedVariableError.new(msg)
+            if (failure = Krikri.strict_undefined_probe_failure(expr, @vars)) &&
+               !failure.message.ends_with?("sequence was empty.")
+              raise UndefinedVariableError.new(failure.message, failure.blamed_name)
             end
             capitalize_bool_text(@comparison.evaluate(expr))
           rescue ex : Krikri::FilterPluginError | Krikri::TestPluginError
@@ -1961,8 +1961,8 @@ module Krikri
         # engine's own rewording of attribute/key misses, which then keep
         # the lenient fallback exactly as before.
         if e.kind == KrikriJinja::ErrorKind::Undefined
-          if msg = Krikri.strict_undefined_probe_message(expr, @vars)
-            raise UndefinedVariableError.new(msg)
+          if failure = Krikri.strict_undefined_probe_failure(expr, @vars)
+            raise UndefinedVariableError.new(failure.message, failure.blamed_name)
           end
         end
         values = parts.map { |pth| resolve_plus_operand(pth) }
@@ -2267,7 +2267,8 @@ module Krikri
         # pass strict: true; `~` and mult/div keep the lenient default
         # (b6a5a157's deliberate scope boundary).
         if strict && (undefined_name = Krikri.undefined_filter_chain_source(expr, @vars))
-          raise PlusMinusOperandError.new(Krikri.strict_undefined_message(undefined_name, @vars))
+          strict_failure = Krikri.strict_undefined_failure(undefined_name, @vars)
+          raise PlusMinusOperandError.new(strict_failure.message, strict_failure.blamed_name)
         end
         value = resolve_plus_operand_literal(expr)
         return value if value
@@ -2334,7 +2335,8 @@ module Krikri
         end
 
         if resolved.nil? && strict && REGEX_BARE_VAR_REF.matches?(expr)
-          raise PlusMinusOperandError.new(Krikri.strict_undefined_message(expr, @vars))
+          strict_failure = Krikri.strict_undefined_failure(expr, @vars)
+          raise PlusMinusOperandError.new(strict_failure.message, strict_failure.blamed_name)
         end
 
         if resolved.nil? && strict && (head = expr[/\A[A-Za-z_][A-Za-z0-9_]*/]?) &&
@@ -2350,7 +2352,8 @@ module Krikri
           if @vars.has_key?(head)
             return JSON::Any.new(UNDEFINED_MARKER_SENTINEL)
           end
-          raise PlusMinusOperandError.new(Krikri.strict_undefined_message(head, @vars))
+          strict_failure = Krikri.strict_undefined_failure(head, @vars)
+          raise PlusMinusOperandError.new(strict_failure.message, strict_failure.blamed_name)
         end
 
         resolved || JSON::Any.new(nil)
@@ -3510,10 +3513,10 @@ module Krikri
         # failure re-raises, so a filter's own empty-sequence/aggregate hint
         # ("No first item, ...") keeps the fallback's filter-plugin failure.
         if ex.kind == KrikriJinja::ErrorKind::Undefined && !Krikri.probe_has_side_effecting_call?(expr)
-          if msg = Krikri.strict_undefined_probe_message(expr, @vars)
-            if msg.includes?("has no attribute") || msg.includes?("has no element") ||
-               msg.matches?(/\A'[^']+' is undefined\z/)
-              raise UndefinedVariableError.new(msg)
+          if failure = Krikri.strict_undefined_probe_failure(expr, @vars)
+            if failure.message.includes?("has no attribute") || failure.message.includes?("has no element") ||
+               failure.message.matches?(/\A'[^']+' is undefined\z/)
+              raise UndefinedVariableError.new(failure.message, failure.blamed_name)
             end
           end
         end

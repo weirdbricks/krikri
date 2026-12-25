@@ -113,7 +113,7 @@ module Krikri
 
     # The hand-rolled evaluator/conditional unknown-filter error.
     def error(name : String) : VariableSubstitutor::FilterEngine::UnknownFilterError
-      VariableSubstitutor::FilterEngine::UnknownFilterError.new(detail(name))
+      VariableSubstitutor::FilterEngine::UnknownFilterError.new(detail(name), name)
     end
 
     def raise_error(name : String) : NoReturn
