@@ -165,6 +165,9 @@ Metrics/CyclomaticComplexity:
   - src/krikri/plugin_helpers/synchronize_rsync.cr
   - src/krikri/plugin_helpers/x509_cert_info.cr
   - src/krikri/plugin_manager.cr
+  - src/krikri/plugin_manager/daemon_dispatch.cr
+  - src/krikri/plugin_manager/local_exec.cr
+  - src/krikri/plugin_manager/remote_upload.cr
   - src/krikri/python_module_runner.cr
   - src/krikri/task_debugger.cr
   - src/krikri/task_executor/executor_blocks_includes.cr
