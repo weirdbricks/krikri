@@ -491,6 +491,24 @@ describe "Krikri::VarSubstitutor strict short-circuit precedence (3449 review)" 
     sub = Krikri::VarSubstitutor.new(vars: precedence_vars)
     sub.substitute("{% if (a) == (b) %}yes{% else %}no{% endif %}", strict: true).must_equal("yes")
   end
+
+  it "renders a == 999 or t or missing without evaluating missing" do
+    sub = Krikri::VarSubstitutor.new(vars: precedence_vars)
+    sub.substitute("{% if a == 999 or t or missing %}yes{% else %}no{% endif %}", strict: true).must_equal("yes")
+  end
+
+  it "renders not ((a == 999 and f and missing) or t) and zzz without evaluating zzz" do
+    sub = Krikri::VarSubstitutor.new(vars: precedence_vars)
+    sub.substitute("{% if not ((a == 999 and f and missing) or t) and zzz %}yes{% else %}no{% endif %}", strict: true)
+      .must_equal("no")
+  end
+
+  it "raises for a test on an undefined name even when a later conjunct is a defined test" do
+    sub = Krikri::VarSubstitutor.new(vars: precedence_vars)
+    assert_raises_message(Krikri::UndefinedVariableError, /'missing' is undefined/) do
+      sub.substitute("{% if missing is string and y is defined %}yes{% else %}no{% endif %}", strict: true)
+    end
+  end
 end
 
 describe "Krikri::VarSubstitutor.deprecation_site_names? template file (3449 rescue regression)" do
@@ -512,6 +530,20 @@ describe "Krikri::VarSubstitutor.deprecation_site_names? template file (3449 res
     File.write(path, "value is {{ ansible_hostname }}\n")
     Krikri::VarSubstitutor.push_current_template_file(path)
     begin
+      Krikri::VarSubstitutor.deprecation_site_names?("ansible_os_family").must_equal(false)
+    ensure
+      Krikri::VarSubstitutor.pop_current_template_file
+    end
+  end
+
+  it "reads the template file once per render" do
+    path = PluginSpecHelper.tmp_path("3449-deprecation-site.j2")
+    File.write(path, "value is {{ ansible_hostname }}\n")
+    Krikri::VarSubstitutor.push_current_template_file(path)
+    begin
+      Krikri::VarSubstitutor.deprecation_site_names?("ansible_hostname").must_equal(true)
+      File.write(path, "value is {{ ansible_os_family }}\n")
+      Krikri::VarSubstitutor.deprecation_site_names?("ansible_hostname").must_equal(true)
       Krikri::VarSubstitutor.deprecation_site_names?("ansible_os_family").must_equal(false)
     ensure
       Krikri::VarSubstitutor.pop_current_template_file
