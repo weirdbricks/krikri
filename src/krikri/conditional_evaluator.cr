@@ -3688,16 +3688,22 @@ module Krikri
     # rendered values are discarded - a leaf consuming an undefined raises
     # (real's "'X' is undefined", not a container-type error). Execution-
     # resolved text is never re-rendered (same gate as VariableLookup).
-    private def self.render_container_leaves_strictly(resolved : JSON::Any, vars : Hash(String, JSON::Any)) : Nil
+    private def self.render_container_leaves_strictly(resolved : JSON::Any, vars : Hash(String, JSON::Any), substitutor : VarSubstitutor? = nil) : Nil
+      # One substitutor threaded through the recursion (#3299
+      # follow-up): *vars* is unchanged across leaves (read-only walk,
+      # rendered values discarded) and VarSubstitutor#substitute
+      # resets its per-call span/memo state, so reuse is exact and
+      # saves a construction per string leaf.
+      substitutor ||= VarSubstitutor.new(vars: vars)
       case raw = resolved.raw
       when Array
-        raw.each { |item| render_container_leaves_strictly(item, vars) }
+        raw.each { |item| render_container_leaves_strictly(item, vars, substitutor) }
       when Hash
-        raw.each_value { |value| render_container_leaves_strictly(value, vars) }
+        raw.each_value { |value| render_container_leaves_strictly(value, vars, substitutor) }
       when String
         return unless raw.includes?("{{") || raw.includes?("{%") || raw.includes?("{#")
         return if UnsafeValues.verbatim?(raw)
-        VarSubstitutor.new(vars: vars).substitute(raw, strict: true)
+        substitutor.try(&.substitute(raw, strict: true))
       end
     end
 

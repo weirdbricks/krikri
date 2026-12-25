@@ -875,6 +875,16 @@ module Krikri
       # against a garbage user/port rather than silently falling back to
       # the inventory's identity - the silent fallback is the original
       # task-level-vars bug this whole feature exists to fix.
+      # NOTE (#3299 follow-up, deliberately NOT reuse-hoisted): each
+      # iteration writes its rendered value back into vars_context[key]
+      # before the next key renders, so a later key referencing an
+      # earlier connection key must see the rendered text. A single
+      # substitutor aliasing vars_context would cache its lazily-built
+      # evaluator/renderer over the pre-write hash (and its magic-var
+      # COW fast path could alias the caller's hash), silently serving
+      # the stale raw template. Hoisting needs a set_variable-based
+      # refresh (which nulls evaluator/renderer) - a restructuring,
+      # not a safe mechanical reuse.
       ConnectionSettings::CONNECTION_VAR_KEYS.each do |key|
         next unless (value = vars_context[key]?) && (text = value.as_s?) && text.includes?("{{")
         begin
@@ -2776,13 +2786,21 @@ module Krikri
     # first and a `default(ansible_fqdn)` leaf last, and real printed no
     # INJECT_FACTS_AS_VARS block at all where this pass recorded the last
     # item's read (issue #2252).
-    private def render_task_var_value(value : JSON::Any, vars_context : Hash(String, JSON::Any), host_name : String, stop_at_miss : Bool = false, owner : String? = nil, site : String? = nil) : JSON::Any
+    private def render_task_var_value(value : JSON::Any, vars_context : Hash(String, JSON::Any), host_name : String, stop_at_miss : Bool = false, owner : String? = nil, site : String? = nil, substitutor : VarSubstitutor? = nil) : JSON::Any
+      # One substitutor threaded through the whole recursion (#3299
+      # follow-up): *vars_context* never changes across leaves (this
+      # walk only reads it, building fresh result containers), and
+      # VarSubstitutor#substitute resets its per-call span/memo state
+      # on entry/exit while its evaluator/renderer are built once
+      # lazily over the fixed @vars - so reuse across leaves is exact,
+      # and saves a construction per string leaf.
+      substitutor ||= VarSubstitutor.new(vars: vars_context, host_name: host_name)
       case raw = value.raw
       when Hash
         result_hash = Hash(String, JSON::Any).new
         raw.each do |k, v|
           miss_signal = KrikriJinja.miss_count
-          result_hash[k] = render_task_var_value(v, vars_context, host_name, stop_at_miss, owner, site)
+          result_hash[k] = render_task_var_value(v, vars_context, host_name, stop_at_miss, owner, site, substitutor)
           break if stop_at_miss && task_var_render_stops_at?(v, miss_signal, vars_context)
         end
         JSON::Any.new(result_hash)
@@ -2790,7 +2808,7 @@ module Krikri
         rendered = Array(JSON::Any).new(raw.size)
         raw.each do |v|
           miss_signal = KrikriJinja.miss_count
-          rendered << render_task_var_value(v, vars_context, host_name, stop_at_miss, owner, site)
+          rendered << render_task_var_value(v, vars_context, host_name, stop_at_miss, owner, site, substitutor)
           break if stop_at_miss && task_var_render_stops_at?(v, miss_signal, vars_context)
         end
         JSON::Any.new(rendered)
@@ -2818,8 +2836,7 @@ module Krikri
           if native = evaluate_bare_mustache_preserving_type(raw, vars_context)
             native
           else
-            substitutor = VarSubstitutor.new(vars: vars_context, host_name: host_name)
-            rendered = substitutor.substitute(raw)
+            rendered = substitutor.try(&.substitute(raw)) || VarSubstitutor.new(vars: vars_context, host_name: host_name).substitute(raw)
             parsed = if rendered.starts_with?('{') || rendered.starts_with?('[')
                        begin
                          JSON.parse(rendered)

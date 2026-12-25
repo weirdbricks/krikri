@@ -7355,6 +7355,12 @@ module Krikri
       dir = File.expand_path(@vars_files_dir)
       @vars_files.each do |candidates|
         candidates.each do |candidate|
+          # NOTE (#3299 follow-up, deliberately NOT reuse-hoisted):
+          # temp is rebuilt per candidate because a found candidate
+          # merges its file into *vars* (below) and extra-vars overlay
+          # it - a substitutor hoisted above the loop would alias a
+          # stale temp. Reuse needs restructuring (overlay once +
+          # set_variable refresh on merge), left for a dedicated change.
           temp = vars.dup
           @extra_vars.each { |key, value| temp[key] = value }
           rendered = begin
