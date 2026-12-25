@@ -608,6 +608,54 @@ describe "task name template error warning blocks" do
     FileUtils.rm_rf(src_dir) if src_dir
   end
 
+  it "renders a templated handler name once at play level across notify and flush (#3500)" do
+    src_dir = File.tempname("name-warn-handler-render-once")
+    Dir.mkdir_p(src_dir)
+    File.write(File.join(src_dir, "count.txt"), "0\n")
+    File.write(File.join(src_dir, "bump.py"), <<-PY)
+      import pathlib
+      p = pathlib.Path("count.txt")
+      n = int(p.read_text()) + 1
+      p.write_text(str(n))
+      print("counted" + str(n))
+      PY
+    File.write(File.join(src_dir, "pb.yml"), <<-YAML)
+      - hosts: localhost
+        connection: local
+        gather_facts: false
+        vars:
+          hname: "{{ lookup('pipe', 'python3 bump.py') }}"
+        tasks:
+          - name: trigger one
+            ansible.builtin.debug:
+              msg: hi
+            changed_when: true
+            notify: topic1
+          - name: trigger two
+            ansible.builtin.debug:
+              msg: hi
+            changed_when: true
+            notify: topic1
+        handlers:
+          - name: "{{ hname }} {{ undef_h }}"
+            listen: topic1
+            ansible.builtin.debug:
+              msg: handler ran
+      YAML
+
+    stdout_io = IO::Memory.new
+    stderr_io = IO::Memory.new
+    status = Process.run(BINARY, ["-i", INVENTORY, "pb.yml"], output: stdout_io, error: stderr_io, chdir: src_dir)
+
+    status.exit_code.must_equal 0
+    stdout_io.to_s.must_include("handler ran")
+    stdout_io.to_s.must_include("RUNNING HANDLER [counted2")
+    stdout_io.to_s.wont_include("counted3")
+    stdout_io.to_s.wont_include("counted4")
+  ensure
+    FileUtils.rm_rf(src_dir) if src_dir
+  end
+
   it "treats a handler name referencing a HOST var as unusable (host vars are not in scope)" do
     src_dir = File.tempname("name-warn-handler-hostvar")
     Dir.mkdir_p(File.join(src_dir, "inv", "host_vars"))

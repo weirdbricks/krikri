@@ -226,6 +226,7 @@ module Krikri
     # depends on the inventory input, but shares the same counter per the
     # item's own writeup - cheaper to keep correct than two separate ones.
     @hv_generation = 0
+    @handler_dyn_generation = 0
     @hostvars_cache : Hash(String, JSON::Any)? = nil
     @hostvars_cache_generation = -1
     @groups_cache : Hash(String, JSON::Any)? = nil

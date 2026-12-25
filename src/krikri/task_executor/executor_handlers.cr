@@ -387,17 +387,45 @@ module Krikri
     # 2.19.11, byte for byte).
     @@unusable_handler_warnings = Set(String).new
 
+    # Memoized play-level renders, keyed by (handler, host name, hv
+    # generation, dyn generation): #handler_answers_to? renders every
+    # templated name per notification and #run_handlers re-renders them
+    # for the unusable set and again per host at flush (#3500). The
+    # hv generation covers vars_files path templating against facts;
+    # the dyn generation covers a public dynamic include_role: merging
+    # new play-wide layers. A failure is cached as its message so the
+    # warning dedup still prints the exact line on a later pass.
+    @handler_name_render_cache = Hash(Tuple(Task, String, Int32, Int32), String?).new
+    @handler_name_failure_cache = Hash(Tuple(Task, String, Int32, Int32), String).new
+
     private def render_handler_name_play_level(handler : Task, host : Host, warn_on_failure : Bool = false) : String?
-      substitutor = VarSubstitutor.new(vars: play_level_vars_context(handler, host), host_name: host.name)
-      rendered = substitutor.substitute(handler.name, strict: true)
-      rendered.includes?("{{") ? nil : rendered
-    rescue ex
-      raise ex unless TaskExecutor.template_failure?(ex)
-      if warn_on_failure && (handler.listen || [] of String).empty?
-        line = "[WARNING]: Handler '#{handler.name}' is unusable because it has no listen topics and the name could not be templated (host-specific variables are not supported in handler names). The error: #{ex.message}"
-        STDERR.puts line if @@unusable_handler_warnings.add?(line)
+      cache_key = {handler, host.name, @hv_generation, @handler_dyn_generation}
+      if @handler_name_render_cache.has_key?(cache_key)
+        rendered = @handler_name_render_cache[cache_key]
+        if rendered.nil? && warn_on_failure && (handler.listen || [] of String).empty?
+          if (message = @handler_name_failure_cache[cache_key]?)
+            line = "[WARNING]: Handler '#{handler.name}' is unusable because it has no listen topics and the name could not be templated (host-specific variables are not supported in handler names). The error: #{message}"
+            STDERR.puts line if @@unusable_handler_warnings.add?(line)
+          end
+        end
+        return rendered
       end
-      nil
+      begin
+        substitutor = VarSubstitutor.new(vars: play_level_vars_context(handler, host), host_name: host.name)
+        rendered = substitutor.substitute(handler.name, strict: true)
+        rendered = rendered.includes?("{{") ? nil : rendered
+        @handler_name_render_cache[cache_key] = rendered
+        rendered
+      rescue ex
+        raise ex unless TaskExecutor.template_failure?(ex)
+        @handler_name_render_cache[cache_key] = nil
+        @handler_name_failure_cache[cache_key] = ex.message.to_s
+        if warn_on_failure && (handler.listen || [] of String).empty?
+          line = "[WARNING]: Handler '#{handler.name}' is unusable because it has no listen topics and the name could not be templated (host-specific variables are not supported in handler names). The error: #{ex.message}"
+          STDERR.puts line if @@unusable_handler_warnings.add?(line)
+        end
+        nil
+      end
     end
 
     # Per-host cache of this play's resolved vars_files (see
