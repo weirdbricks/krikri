@@ -9,6 +9,26 @@
 
 ---
 
+## Table of Contents
+
+- [What is krikri?](#-what-is-krikri)
+- [How krikri differs from Ansible](#-how-krikri-differs-from-ansible)
+- [AWS SSM Session Manager Support](#-aws-ssm-session-manager-support)
+- [Performance](#-performance)
+- [Quick Start](#-quick-start)
+  - [Install via Homebrew](#install-via-homebrew-macoslinux-prebuilt-binaries)
+  - [Build from source](#build-from-source)
+  - [Example playbook](#example-playbook)
+- [Command Reference](#-command-reference)
+  - [Callback plugins](#callback-plugins)
+- [Testing](#-testing)
+- [Contributing](#-contributing)
+- [License](#-license)
+- [Why "krikri"?](#-why-krikri)
+- [Acknowledgments](#-acknowledgments)
+
+---
+
 ## 📋 What is krikri?
 
 krikri runs **standard Ansible playbook YAML directly**, unmodified - no
@@ -23,7 +43,7 @@ own `library/*.py` Python modules still run through the target's `python3`.
 | Real Galaxy roles tested on real hosts | 9,000+ ([status per role](ROLES_TESTED.md)) |
 | Open gaps | [GitHub issues](https://github.com/weirdbricks/krikri/issues) |
 | Deliberate scope cuts | [KNOWN_MISSING.md](KNOWN_MISSING.md) |
-| Third-party collection modules natively ported | 99 |
+| Third-party collection modules natively ported | 115 |
 | Automated tests | 15,500+ passing |
 | Cold run vs. `ansible-playbook` | 2.36x faster |
 | Warm run vs. `ansible-playbook` | 7.17x faster |
@@ -190,7 +210,7 @@ Ansible, which made the choices it made for good reasons of its own.
 is measured against and tries to be worthy of.
 
 This project was built with the help of AI coding assistants (Claude Code)
-and other AI models: MiniMax, DeepSeek Flash, GLM 5.3 Express.
+and other AI models: DeepSeek V4.1 Flash, GLM 5.3, and MiMo V2.6 Pro.
 
 Thanks also to:
 
