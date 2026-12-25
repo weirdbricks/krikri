@@ -41,11 +41,24 @@ private PLAYBOOK_WITH_BLOCK = <<-YAML
             ansible.builtin.command: /bin/true
   YAML
 
-private def import_tasks_root(name : String) : String
+private REGISTER_RULES = "Variable names must be strings starting with a letter or underscore character, " \
+                         "and contain only letters, numbers and underscores."
+
+private def scratch_dir(name : String) : String
   root = PluginSpecHelper.tmp_path(name)
-  FileUtils.rm_rf(root) if Dir.exists?(root)
   Dir.mkdir_p(root)
   root
+end
+
+private def import_tasks_playbook(name : String, common_yml : String,
+                                  import_attrs : String = "",
+                                  play_attrs : String = "") : Array(Krikri::Task)
+  root = scratch_dir(name)
+  File.write(File.join(root, "common.yml"), common_yml)
+  playbook = Krikri::PlaybookParser.parse_string(
+    "- name: play\n  hosts: all\n#{play_attrs}  tasks:\n    - import_tasks: common.yml\n#{import_attrs}",
+    File.join(root, "site.yml"))
+  playbook.plays[0].tasks
 end
 
 private def single_task(task_yaml : String) : Krikri::Task
@@ -78,9 +91,7 @@ describe Krikri::PlaybookParser do
 
     it "flattens a task tags: value with nested lists instead of dropping the task" do
       # Real Ansible flattens nested tag lists (tags: [[never, debug],
-      # create_pdandsp] -> never, debug, create_pdandsp); casting the
-      # top-level entries straight to String raised and the whole task
-      # was skipped with "Cast from Array(YAML::Any) to String failed".
+      # create_pdandsp] -> never, debug, create_pdandsp).
       playbook = Krikri::PlaybookParser.parse_string(<<-YAML)
         - hosts: all
           gather_facts: false
@@ -135,7 +146,7 @@ describe Krikri::PlaybookParser do
     end
 
     it "points an explicit block's malformed entry Origin at the block" do
-      root = import_tasks_root("malformed_block_origin_spec")
+      root = scratch_dir("malformed_block_origin_spec")
       path = File.join(root, "playbook.yml")
       content = <<-YAML
         - hosts: all
@@ -159,7 +170,7 @@ describe Krikri::PlaybookParser do
     end
 
     it "names the rescue section in a malformed block error" do
-      root = import_tasks_root("malformed_rescue_origin_spec")
+      root = scratch_dir("malformed_rescue_origin_spec")
       path = File.join(root, "playbook.yml")
       content = <<-YAML
         - hosts: all
@@ -183,10 +194,8 @@ describe Krikri::PlaybookParser do
     end
 
     it "falls back to the hosts: value as the play name, not a generic 'Play N' placeholder" do
-      # ansible-playbook displays a nameless play's PLAY banner as
-      # its hosts: value (`PLAY [all]`), never a generic placeholder -
-      # found round 300-303 (cloudalchemy.cortex, gantsign.intellij-
-      # plugins).
+      # ansible-playbook displays a nameless play's PLAY banner as its
+      # hosts: value (`PLAY [all]`).
       playbook = Krikri::PlaybookParser.parse_string(<<-YAML)
         - hosts: all
           gather_facts: false
@@ -199,12 +208,8 @@ describe Krikri::PlaybookParser do
     end
 
     it "parses a task whose name: key is present but null like a missing name (issue #11)" do
-      # A null `name:` is not a missing key - YAML::Any#[]? still returns
-      # a value for it, so a plain as_s cast raised "Cast from Nil to
-      # String failed", leaking as a raw "Warning: Skipping task" (role
-      # armov.zabbix_agent2_lit_trellis_custom's tasks/main.yml). Real
-      # (2.19.11) accepts a null name and displays the TASK [<action>]
-      # header, i.e. the same fallback as a missing name.
+      # A null `name:` is accepted and displays the TASK [<action>]
+      # header, the same fallback as a missing name.
       task = single_task("- name:\n  ansible.builtin.debug:\n    msg: hi")
 
       task.has_explicit_name?.must_equal(false)
@@ -270,12 +275,8 @@ describe Krikri::PlaybookParser do
     end
 
     it "keeps a task whose own integer param exceeds Int32 range, instead of silently dropping it with \"Arithmetic overflow\"" do
-      # Regression: safe_yaml_to_string/stringify_value both did
-      # `yaml.as_i.to_s` - YAML::Any#as_i is Int32-only, so a real
-      # (unremarkable) value like a uid: one past Int32::MAX raised
-      # "Arithmetic overflow", silently dropping the WHOLE task at parse
-      # time. Found via robertdebock.cve_2018_19788's own "Create user"
-      # task (uid: 2147483659).
+      # YAML::Any#as_i is Int32-only, so a uid: past Int32::MAX must not
+      # overflow and drop the task at parse time.
       playbook = <<-YAML
         - name: Example play
           hosts: all
@@ -291,18 +292,17 @@ describe Krikri::PlaybookParser do
       result = Krikri::PlaybookParser.parse_string(playbook)
 
       result.plays[0].tasks.size.must_equal(1)
-      # The int literal now rides the parser's non-string-literal marker
+      # The int literal rides the parser's non-string-literal marker
       # (NON_STRING_PARAM_PREFIX + JSON); BasePlugin demotes it back to the
-      # same "2147483659" text the plugin wire always carried.
+      # "2147483659" text the plugin wire carries.
       result.plays[0].tasks[0].params["uid"].must_equal(Krikri::NON_STRING_PARAM_PREFIX + "2147483659")
     end
 
     it "keeps a list value for a scalar option native instead of comma-joining it" do
-      # Issue #2662: a YAML list handed to an option whose argspec type is
-      # a scalar is never the list by the time Ansible's module runs - its
-      # checker either str()s it (str/path) or rejects it (int/bool/dict/
-      # ...). The generic comma-join erased the container first, so real
-      # ansible's own type/choices error was unreachable and the task ran.
+      # Issue #2662: a YAML list handed to a scalar-typed option is never
+      # a list by the time Ansible's module runs - its checker either
+      # str()s it (str/path) or rejects it (int/bool/dict/...). Preserve
+      # the container so real ansible's type/choices error is reachable.
       playbook = Krikri::PlaybookParser.parse_string(<<-YAML)
         - hosts: all
           gather_facts: false
@@ -360,21 +360,15 @@ describe Krikri::PlaybookParser do
       task.params["argv"].must_equal(%(["echo","hi"]))
       # `creates:` is a path, so a list there is real's str() text.
       task.params["creates"].must_equal("['/tmp/probe']")
-      # docker_volume gained a baked argspec (#2661) whose `state` is a
-      # scalar, so its checker preserves the list for real's type error
-      # (#2662 rule) instead of the historical scalar wire.
+      # docker_volume's baked argspec (#2661) types `state` as scalar, so
+      # its checker preserves the list for real's type error (#2662 rule).
       playbook.plays[0].tasks[2].params["state"].must_equal("['present']")
     end
 
     it "recognizes listen: as a task keyword on a handler, not a module name" do
-      # Real bug found benchmarking prometheus.prometheus.node_exporter's
-      # own handlers/main.yml: `listen:` wasn't in the special_keys
-      # exclusion list module detection scans, so a handler whose YAML
-      # happened to list `listen:` before its Ansible module key (`listen:
-      # "restart node_exporter"` above `ansible.builtin.systemd: ...`)
-      # got "listen" itself picked as the module name - "Plugin not
-      # available: listen" - instead of the Ansible.builtin.systemd
-      # module underneath it.
+      # `listen:` is a task keyword, not a module name: a handler whose YAML
+      # lists it before its Ansible module key must still pick the module
+      # underneath it.
       playbook = Krikri::PlaybookParser.parse_string(<<-YAML)
         - hosts: all
           handlers:
@@ -390,12 +384,9 @@ describe Krikri::PlaybookParser do
     end
 
     it "parses a handler's listen: as a LIST of topics when written as one" do
-      # Regression (round 811339, CVi.thanos): Ansible's handler
-      # listen: accepts a single string OR a YAML list of topics - a
-      # handler can subscribe to several notification topics at once.
-      # The list form was handed to safe_yaml_to_string and stringified,
-      # so no bare notify: naming one of the topics ever matched and
-      # notify_handlers raised HandlerNotFoundError, aborting the run.
+      # Ansible's handler listen: accepts a single string OR a YAML list
+      # of topics; keep the list in notify_handlers rather than
+      # stringifying it.
       playbook = Krikri::PlaybookParser.parse_string(<<-YAML)
         - hosts: all
           handlers:
@@ -415,18 +406,10 @@ describe Krikri::PlaybookParser do
     end
 
     it "recognizes become_method: as a task keyword, not a module name" do
-      # Real bug found benchmarking logdna.logdna's cold run: its "Activating
-      # LogDNA Agent Service" task (`become: true` / `become_method: sudo` /
-      # `shell: ...`) printed "skipping:" where Ansible printed
-      # "changed:" - become_method: wasn't in the special_keys exclusion list
-      # module detection scans, and it iterated before the Ansible module key in
-      # the YAML, so "become_method" itself got picked as the module name
-      # (shell: silently ignored), the task degraded to an unavailable-module
-      # skip, and the run ended rc=4 "unavailable modules: become_method".
-      # Same shape as the listen: fix. become_flags/become_exe are task
-      # keywords with the identical exposure; become_pass: is deliberately
-      # NOT one - it is not an ansible-core task field and real refuses it
-      # as a conflicting action statement (issue #2694).
+      # become_method:/become_flags:/become_exe: are task keywords, not
+      # module names, wherever they appear in the task YAML. become_pass:
+      # is deliberately not excluded: real refuses it as a conflicting
+      # action statement (issue #2694).
       task = single_task(<<-YAML)
         - name: Activating LogDNA Agent Service
           become: true
@@ -440,9 +423,8 @@ describe Krikri::PlaybookParser do
 
     it "resolves become_method: from the task, its block and its play" do
       # become_method: is an inherited FieldAttribute: a task that writes
-      # none of its own takes the enclosing block's or the play's value,
-      # and the resolve step must see it (issue #2509 - the value decides
-      # which become plugin builds the whole escalation command line).
+      # none of its own takes the enclosing block's or the play's value
+      # (issue #2509).
       playbook = Krikri::PlaybookParser.parse_string(<<-YAML)
         - name: play
           hosts: all
@@ -470,15 +452,9 @@ describe Krikri::PlaybookParser do
     end
 
     it "merges args: (a sibling keyword) into a free-form module's params" do
-      # Real bug found benchmarking githubixx.ansible_role_wireguard's
-      # own public-key derivation: `command: "wg pubkey" / args: {stdin:
-      # "{{ key }}"}` - Ansible's own idiom for extra params on a
-      # free-form module (command/shell's stdin:/chdir:/creates:/etc)
-      # when the module's own value is a bare command string. args: was
-      # not in special_keys at all (risking misdetection as the module
-      # name itself) and never merged into task.params regardless -
-      # `wg pubkey` always ran with empty stdin, always "Key is not the
-      # correct length or format".
+      # args: is a sibling keyword merged into a free-form module's params
+      # (command/shell's stdin:/chdir:/creates:/etc), not special_keys and
+      # not the module name.
       task = single_task(<<-YAML)
         - name: t
           ansible.builtin.command: cat
@@ -494,10 +470,7 @@ describe Krikri::PlaybookParser do
     it "wraps a free-form assert: that=... value as one condition string" do
       # ansible's parse_kv leaves a free-form `that=...` value a bare
       # string and its assert action wraps a non-list `that` as one
-      # condition (`that = [that]`) - live-verified vs 2.21.6:
-      # `that="{{ 1 == 1 }}"` passes and `that=hi` fails "'hi' is
-      # undefined". Sending the bare string on the array wire the plugin
-      # decodes crashed the whole run (issue #2919).
+      # condition (`that = [that]`) - issue #2919.
       task = single_task(<<-YAML)
         - name: t
           ansible.builtin.assert: that="{{ 1 == 1 }}"
@@ -507,14 +480,8 @@ describe Krikri::PlaybookParser do
     end
 
     it "does not drop the whole task when become: is a templated string, not a literal boolean" do
-      # Real bug found benchmarking ansible-community.ansible-vault's own
-      # `become: "{{ vault_privileged_install }}"` - the old `.as_bool`
-      # call raised outright for anything that wasn't a literal YAML
-      # boolean, and that exception propagated all the way up to
-      # parse_tasks' own per-task rescue, silently dropping the ENTIRE
-      # task (not just mis-resolving become:) with only a generic "Cast
-      # from String to Bool failed" warning nowhere near obviously about
-      # become: at all.
+      # become: accepts a templated string, not just a literal YAML
+      # boolean; an unresolved value must not raise and drop the task.
       task = single_task(<<-YAML)
         - name: t
           become: "{{ some_var }}"
@@ -538,17 +505,9 @@ describe Krikri::PlaybookParser do
     end
 
     it "lets a task's explicit become: false override a play-level become: true" do
-      # Real, deeper pre-existing bug found while fixing the templated-
-      # become: crash above (benchmarking ansible-community.ansible-
-      # vault): `parse_become_value(...) || play.become` treated an
-      # EXPLICIT `become: false` identically to become: being absent
-      # entirely, since Bool false and nil are both falsy to `||` - a
-      # task deliberately opting OUT of a play-level `become: true`
-      # (the role's own "Check Vault package file (local)": `become:
-      # false`, delegate_to: 127.0.0.1, explicitly not wanting to sudo
-      # for a controller-side stat check) silently kept becoming root
-      # anyway - "sudo: a password is required" with no evident tie
-      # back to the task's own explicit become: false.
+      # `parse_become_value(...) || play.become` treats an explicit
+      # `become: false` identically to absent, since false and nil are both
+      # falsy to `||`; honor explicit false over a play-level become: true.
       playbook = Krikri::PlaybookParser.parse_string(<<-YAML
         - name: play
           hosts: all
@@ -570,10 +529,8 @@ describe Krikri::PlaybookParser do
     end
 
     it "applies the command line's -b/--become-user as the base default for plays, blocks and tasks" do
-      # Issue #1479: the CLI used to assign play.become AFTER the parse,
-      # but each task's become-family keywords are resolved against the
-      # play while parsing, so every already-parsed task kept become:
-      # false and -b did nothing. Ansible makes the flags the BASE
+      # Issue #1479: become-family keywords resolve against the play while
+      # parsing, so the CLI's become flags are the play's base
       # FieldAttribute default (base.py's
       # `default=context.cliargs_deferred_get('become')`), which any
       # keyword written in the playbook still overrides.
@@ -616,13 +573,8 @@ describe Krikri::PlaybookParser do
     end
 
     it "orders pre_tasks:, roles:, tasks:, and post_tasks: correctly, matching Ansible" do
-      # Real gap found benchmarking every one of geerlingguy.docker/mysql/
-      # postgresql/nginx/php/security: pre_tasks:/post_tasks: were
-      # entirely unparsed (a documented-in-comment, but not in
-      # KNOWN_MISSING.md, simplification) - a play using pre_tasks: for
-      # its usual "update apt cache" idiom (the exact shape every one of
-      # those roles' own molecule converge.yml uses) silently never ran
-      # it at all, with no warning.
+      # pre_tasks:/post_tasks: are parsed like tasks: and run before/after
+      # the play's own tasks.
       playbook = Krikri::PlaybookParser.parse_string(<<-YAML
         - name: play
           hosts: all
@@ -646,16 +598,8 @@ describe Krikri::PlaybookParser do
     end
 
     it "recognizes community.general.gem: (Ansible's own FQCN for it), not just the bare gem: short name" do
-      # Regression: AVAILABLE_PLUGINS registered this as
-      # "ansible.builtin.gem" - not a Ansible module (gem has
-      # always lived in community.general, never ansible-core). A bare
-      # `gem:` task still happened to resolve via MODULE_SEARCH_
-      # COLLECTIONS regardless, but a role writing the fully-qualified
-      # `community.general.gem:` form (the far more common style in
-      # practice) got "Plugin not available" and the whole task
-      # silently dropped, even though plugins/gem.cr is a real, working
-      # plugin. Found via robertdebock.travis's own "install travis"
-      # task.
+      # gem is a community.general module; register it there (not as
+      # ansible.builtin.gem) so bare and FQCN spellings both resolve.
       playbook = <<-YAML
         - name: Example play
           hosts: all
@@ -675,8 +619,8 @@ describe Krikri::PlaybookParser do
 
     it "refuses the whole playbook when the only play has no hosts field" do
       # Play.post_validate's required-field refusal aborts the load (issue
-      # #2781), it is not a per-play warning that ends in the generic
-      # "No valid plays found in playbook" error.
+      # #2781), not a per-play warning ending in "No valid plays found in
+      # playbook".
       assert_raises_message(Krikri::PlayHostsRequiredError, /The field 'hosts' is required but was not set/) do
         Krikri::PlaybookParser.parse_string(<<-YAML
           - name: No hosts
@@ -696,21 +640,13 @@ describe Krikri::PlaybookParser do
     end
 
     it "raises a fatal InvalidRegisterError (aborts the whole playbook) when register: is not a legal identifier" do
-      # webbylab.sources (round 900914), reduced to a minimal case and
-      # verified directly against ansible-playbook (ansible-core
-      # 2.19.11): the role's `register: '{{sources_register}}'` (default
-      # sources_register: "") - Ansible validates the RAW register:
-      # value as a variable-name identifier at task-load time (it never
-      # templates the value) and refuses the WHOLE RUN: "Invalid
-      # 'register' specified: Invalid variable name '{{sources_register}}'."
-      # (rc=4, no PLAY RECAP; '123bad', 'foo bar' and '' fail identically).
-      # This engine previously accepted it at parse time and failed later
-      # with a confusing runtime error instead.
+      # Ansible validates the RAW register: value as a variable-name
+      # identifier at task-load time (never templating it) and refuses the
+      # whole run: "Invalid 'register' specified: Invalid variable name ..."
+      # (rc=4, no PLAY RECAP).
       ["{{sources_register}}", "123bad", "foo bar", ""].each do |bad|
         assert_raises_message(Krikri::InvalidRegisterError,
-          "Invalid 'register' specified: Invalid variable name '#{bad}'. " \
-          "Variable names must be strings starting with a letter or underscore character, " \
-          "and contain only letters, numbers and underscores.") do
+          "Invalid 'register' specified: Invalid variable name '#{bad}'. #{REGISTER_RULES}") do
           Krikri::PlaybookParser.parse_string(<<-YAML
             - hosts: all
               tasks:
@@ -725,12 +661,10 @@ describe Krikri::PlaybookParser do
     end
 
     it "names a non-string register literal's YAML type (issue #2673)" do
-      # Live-verified vs ansible-core 2.21.6: register: goes through the
-      # same validate_variable_name, so `register: 1` refuses "of type
-      # 'int'", a bool renders 'True' (and refuses even though "true"
-      # reads as an identifier - the check requires a str), a list drops
-      # the name, a projection dict's int key refuses by type, and
-      # `register: null` is no register at all (the task runs).
+      # register: goes through the same validate_variable_name, so
+      # `register: 1` refuses "of type 'int'", a bool renders 'True' (the
+      # check requires a str), a list drops the name, a projection dict's
+      # int key refuses by type, and `register: null` is no register at all.
       {
         "1"        => "Invalid variable name '1' of type 'int'.",
         "true"     => "Invalid variable name 'True' of type 'bool'.",
@@ -739,9 +673,7 @@ describe Krikri::PlaybookParser do
         "{1: bar}" => "Invalid variable name '1' of type 'int'.",
       }.each do |literal, refusal|
         assert_raises_message(Krikri::InvalidRegisterError,
-          "Invalid 'register' specified: #{refusal} " \
-          "Variable names must be strings starting with a letter or underscore character, " \
-          "and contain only letters, numbers and underscores.") do
+          "Invalid 'register' specified: #{refusal} #{REGISTER_RULES}") do
           Krikri::PlaybookParser.parse_string(<<-YAML
             - hosts: all
               tasks:
@@ -768,17 +700,13 @@ describe Krikri::PlaybookParser do
 
     it "renders ansible's [ERROR] + Origin + caused-by block for an invalid register: value" do
       # parse_string has no source file, so the exception carries no
-      # render there - the Origin block only exists when the playbook is
-      # parsed from a file and the source map has the register VALUE's
-      # own position (the opening quote), which is where ansible points
-      # its Origin (live-verified vs 2.19.11, issue #659).
-      root = PluginSpecHelper.tmp_path("playbook_parser_register_origin_spec")
-      FileUtils.rm_rf(root) if Dir.exists?(root)
-      Dir.mkdir_p(root)
+      # render; the Origin block exists only when parsed from a file and
+      # the source map has the register VALUE's own position (the opening
+      # quote, issue #659).
+      root = scratch_dir("playbook_parser_register_origin_spec")
       path = File.join(root, "site.yml")
-      # The register: line has to sit at line 8 with its quote at column
-      # 17 to keep the Origin byte-for-byte comparable with the real
-      # ansible output this test was written from.
+      # The register: line must sit at line 8 with its quote at column 17
+      # for the Origin to match real ansible byte for byte.
       File.write(path, <<-YAML)
         - hosts: localhost
           connection: local
@@ -821,9 +749,7 @@ describe Krikri::PlaybookParser do
 
         RENDER
 
-      ex.message.must_equal("Invalid 'register' specified: Invalid variable name '{{sources_register}}'. " \
-                            "Variable names must be strings starting with a letter or underscore character, " \
-                            "and contain only letters, numbers and underscores.")
+      ex.message.must_equal("Invalid 'register' specified: Invalid variable name '{{sources_register}}'. #{REGISTER_RULES}")
       ex.render.as(String).must_equal(expected)
     end
 
@@ -843,27 +769,20 @@ describe Krikri::PlaybookParser do
 
     it "reports an invalid register: value through Python's repr()" do
       # ansible-core's validate_variable_name builds its message from
-      # f'name {str(name)!r}', so the rejected name itself is repr'd:
-      # devnullcake.redhat-subscription's `register: registration\`
-      # (round round29909875, issue #1218) fails with 'registration\\',
-      # the backslash doubled, and a name holding a single quote comes
-      # back in double quotes (live-verified vs ansible-core 2.21.6).
-      rules = "Variable names must be strings starting with a letter or underscore character, " \
-              "and contain only letters, numbers and underscores."
-
-      ex = assert_raises(Krikri::InvalidRegisterError) do
+      # f'name {str(name)!r}', so the rejected name is repr'd: a backslash
+      # doubles and a name holding a single quote comes back in double quotes
+      # (issue #1218).
+      assert_raises_message(Krikri::InvalidRegisterError,
+        "Invalid 'register' specified: Invalid variable name 'registration\\\\'. #{REGISTER_RULES}") do
         Krikri::PlaybookParser.validate_register_name("registration\\")
       end
-      ex.message.must_equal("Invalid 'register' specified: Invalid variable name 'registration\\\\'. #{rules}")
 
-      ex = assert_raises(Krikri::InvalidRegisterError) do
+      assert_raises_message(Krikri::InvalidRegisterError,
+        "Invalid 'register' specified: Invalid variable name \"foo'\". #{REGISTER_RULES}") do
         Krikri::PlaybookParser.validate_register_name("foo'")
       end
-      ex.message.must_equal("Invalid 'register' specified: Invalid variable name \"foo'\". #{rules}")
 
-      root = PluginSpecHelper.tmp_path("playbook_parser_register_repr_spec")
-      FileUtils.rm_rf(root) if Dir.exists?(root)
-      Dir.mkdir_p(root)
+      root = scratch_dir("playbook_parser_register_repr_spec")
       path = File.join(root, "site.yml")
       File.write(path, "- hosts: localhost\n" \
                        "  connection: local\n" \
@@ -883,16 +802,8 @@ describe Krikri::PlaybookParser do
     end
 
     it "aborts the whole playbook parse for a removed ansible.builtin.include: task, not just skips it" do
-      # Real bug found benchmarking robertdebock.awx (round 162):
-      # ansible-core removed the `include:` action entirely after
-      # 2023-05-16 and refuses to even START the run when a playbook
-      # uses it (rc=1, zero tasks execute) - this previously treated it
-      # as merely "Plugin not available: include" (the same soft
-      # per-task skip as any not-yet-implemented module) and kept
-      # executing every task after it. Verified live against
-      # ansible-playbook 2.19.4: byte-identical error message (the
-      # "[ERROR]: " prefix comes from krikri-playbook.cr's own handler,
-      # same as Ansible's tombstone display).
+      # ansible-core removed the `include:` action entirely and refuses to
+      # start the run when a playbook uses it (rc=1, zero tasks execute).
       assert_raises_message(Krikri::RemovedActionError,
         "The 'ansible.builtin.include' action plugin has been removed. " \
         "Use include_tasks or import_tasks instead. This feature was " \
@@ -936,18 +847,9 @@ describe Krikri::PlaybookParser do
     end
 
     it "hard-stops the parse for a bare module name removed from ansible-core entirely (ec2_remote_facts)" do
-      # Verified live against ansible-playbook 2.19.4: a playbook
-      # with an `ec2_remote_facts:` task (removed from ansible-core and
-      # from amazon.aws years ago) refuses to even start the run with
-      # "[ERROR]: couldn't resolve module/action 'ec2_remote_facts'.
-      # This often indicates a misspelling, missing collection, or
-      # incorrect module path." (rc=4, no PLAY RECAP), even with the
-      # task behind a `when:`. This engine previously took the graceful
-      # per-task unavailable_module skip, kept executing every other
-      # task, and hit unrelated downstream failures that masked the
-      # divergence shape (Aplyca.EC2Describe, round71000). The message
-      # text is Ansible's exact wording (the "[ERROR]: " prefix
-      # comes from krikri-playbook.cr's own handler).
+      # A playbook with an `ec2_remote_facts:` task refuses to start
+      # (rc=4, no PLAY RECAP) with the couldn't-resolve message even
+      # behind a `when:`.
       assert_raises_message(Krikri::UnresolvedModuleError,
         "couldn't resolve module/action 'ec2_remote_facts'. " \
         "This often indicates a misspelling, missing collection, or incorrect module path.") do
@@ -988,13 +890,12 @@ describe Krikri::PlaybookParser do
     end
 
     it "hard-stops at the first unresolvable module, not a later removed include: action (CivicActions.ec2-800-53)" do
-      # issue #1665: real refuses the role at its first task, bare
-      # ec2_ami_find (removed from ansible-core in 2.9, never migrated into
-      # any collection), with rc=4 and the generic couldn't-resolve
-      # wording. While the name was not tombstoned this engine ran past it
-      # and aborted on the role's later `include:` instead - a different
-      # message, Origin and exit code (1 vs real's 4).
-      error = assert_raises(Krikri::UnresolvedModuleError) do
+      # issue #1665: bare ec2_ami_find (removed from ansible-core in 2.9,
+      # never migrated) refuses at load with rc=4 and the couldn't-resolve
+      # wording, before a later `include:`.
+      assert_raises_message(Krikri::UnresolvedModuleError,
+        "couldn't resolve module/action 'ec2_ami_find'. " \
+        "This often indicates a misspelling, missing collection, or incorrect module path.") do
         Krikri::PlaybookParser.parse_string(<<-YAML
           - hosts: all
             tasks:
@@ -1007,18 +908,12 @@ describe Krikri::PlaybookParser do
           YAML
         )
       end
-      assert_includes(error.message.to_s, "'ec2_ami_find'")
     end
 
     it "hard-stops the parse for a bare ec2_vpc task, before any templating (barraponto.aws-vpc)" do
-      # issue #1842: ec2_vpc was ansible-core's own VPC module before the
-      # collections split and was dropped rather than migrated (amazon.aws
-      # shipped the split ec2_vpc_net/ec2_vpc_subnet/... modules), so it
-      # has no builtin-runtime redirect either - real 2.21.6 refuses the
-      # whole playbook at load (rc=4, no PLAY output) even though the
-      # role's task NAME and args template an undefined variable. While the
-      # name was not tombstoned this engine ran the play, failed the task
-      # during arg finalization and reported rc=2 with a full PLAY RECAP.
+      # issue #1842: bare ec2_vpc has no builtin-runtime redirect, so real
+      # refuses the whole playbook at load (rc=4) before templating the
+      # task's name/args.
       assert_raises_message(Krikri::UnresolvedModuleError,
         "couldn't resolve module/action 'ec2_vpc'. " \
         "This often indicates a misspelling, missing collection, or incorrect module path.") do
@@ -1036,13 +931,11 @@ describe Krikri::PlaybookParser do
     end
 
     it "hard-stops at the FIRST unresolvable module in task order, not a later tombstoned one (Aplyca.deployab)" do
-      # issue #1592: real refuses the role at its "Get ELB facts"
-      # ec2_elb_facts task (line 13). While only the later
-      # ec2_remote_facts task was tombstoned, this engine ran past the
-      # first refusal and reported the LATER task's name and Origin -
-      # real's load-time check stops at the first name it cannot resolve
-      # and never reaches the second.
-      error = assert_raises(Krikri::UnresolvedModuleError) do
+      # issue #1592: the load-time check stops at the FIRST unresolvable
+      # name in task order, not a later tombstoned one.
+      assert_raises_message(Krikri::UnresolvedModuleError,
+        "couldn't resolve module/action 'ec2_elb_facts'. " \
+        "This often indicates a misspelling, missing collection, or incorrect module path.") do
         Krikri::PlaybookParser.parse_string(<<-YAML
           - hosts: all
             tasks:
@@ -1058,18 +951,12 @@ describe Krikri::PlaybookParser do
           YAML
         )
       end
-      assert_includes(error.message.to_s, "'ec2_elb_facts'")
-      refute_includes(error.message.to_s, "'ec2_remote_facts'")
     end
 
     it "hard-stops the parse for a module removed from community.general in v10 (consul_acl)" do
-      # community.general removed `consul_acl` in v10.0.0 (its own
-      # runtime.yml tombstones the FQCN), so ansible-playbook refuses
-      # the whole playbook at load with the collection's own removal
-      # message, rc=1 (probed real 2.19.11) - this engine previously
-      # took the graceful per-task unavailable_module skip, kept
-      # executing every other task, and produced ok=9 changed=6 failed=1
-      # instead of the hard stop (idealista.consul-role, round 033).
+      # community.general's runtime.yml tombstones `consul_acl` (removed in
+      # v10.0.0); refuse at load with the collection's own removal message,
+      # rc=1.
       assert_raises_message(Krikri::RemovedModuleError,
         "The 'community.general.consul_acl' module has been removed. " \
         "Use community.general.consul_token and/or community.general.consul_policy instead. " \
@@ -1085,13 +972,9 @@ describe Krikri::PlaybookParser do
     end
 
     it "hard-stops the parse for a module removed from community.general in v2 (docker_service)" do
-      # community.general removed `docker_service` in v2.0.0
-      # (superseded by `docker_compose`), and its runtime.yml tombstone
-      # carries the collection's own removal message - real refuses the
-      # whole playbook at load with that message, rc=1 (probed real
-      # 2.19.11); this engine previously took the graceful per-task
-      # unavailable_module skip and kept executing the rest of the play
-      # (krzysztof-magosa.docker).
+      # `docker_service` was removed from community.general in v2.0.0; its
+      # runtime.yml tombstone carries the collection's own removal message,
+      # rc=1.
       assert_raises_message(Krikri::RemovedModuleError,
         "The 'community.general.docker_service' module has been removed. " \
         "Use community.docker.docker_compose instead. " \
@@ -1107,17 +990,9 @@ describe Krikri::PlaybookParser do
     end
 
     it "hard-stops the parse for a bare (unqualified) removed-module name too" do
-      # krzysztof-magosa.docker writes the BARE `docker_service:` (no
-      # FQCN) - the tombstone check is an exact string match against
-      # `as_written`, so only the FQCN spelling was tombstoned at first
-      # and a bare-name task slipped through to the graceful skip
-      # instead of hard-stopping, confirmed live against the rebuilt
-      # binary still gracefully skipping it (round 043 confirm-phase).
-      # Since the issue #8 redirect hop, the bare spelling resolves
-      # through ansible_builtin_runtime.yml's redirect onto the FQCN and
-      # refuses with the FQCN's own removal message (rc=1). Both tables
-      # are krikri's own baked data, so this no longer depends on whether
-      # this controller has community.general installed.
+      # Bare `docker_service:` resolves through ansible_builtin_runtime.yml's
+      # redirect onto the tombstoned FQCN and refuses with the same removal
+      # message (rc=1), from krikri's baked tables.
       assert_raises_message(Krikri::RemovedModuleError,
         "The 'community.general.docker_service' module has been removed. " \
         "Use community.docker.docker_compose instead. " \
@@ -1146,19 +1021,10 @@ describe Krikri::PlaybookParser do
     end
 
     it "hard-stops the parse for docker_compose (v1), removed from community.docker in v4.0.0, with its own removal message" do
-      # lucasmaurice.awx (round 900444) writes the BARE `docker_compose:`
-      # (compose v1) - community.docker removed the module in v4.0.0
-      # (docker-compose v1 is End-of-Life; docker_compose_v2 is the
-      # replacement) and community.general's redirect lands on that
-      # tombstone, so ansible-playbook hard-stops with the
-      # collection's OWN removal message, not the generic
-      # couldn't-resolve wording (verified live against ansible-core
-      # 2.19.11 with a minimal repro for all three spellings - bare,
-      # community.general.- and community.docker.-qualified - each
-      # printing the identical community.docker.docker_compose message,
-      # no PLAY RECAP). This engine previously fell through to the
-      # unavailable-module path and failed at RUN time with a misleading
-      # "docker: No such file or directory" instead.
+      # `docker_compose` (compose v1) was removed from community.docker in
+      # v4.0.0; bare and both collection-qualified spellings resolve through
+      # redirects onto that tombstone and refuse with the collection's own
+      # removal message (rc=1, no PLAY RECAP).
       removal_message = "The 'community.docker.docker_compose' module has been removed. " \
                         "This module uses docker-compose v1, which is End of Life since July 2022. " \
                         "Please migrate to community.docker.docker_compose_v2. " \
@@ -1195,19 +1061,15 @@ describe Krikri::PlaybookParser do
       playbook.plays[0].tasks[0].unavailable_module.must_be_nil
     end
 
-    it "keeps a module from a capture-recognized collection as unavailable_module, no longer raising (0.9.1050)" do
-      # Round 811000 reversed 0.9.903's unconditional parse-time
-      # hard-stop for plain unimplemented modules: kubernetes.core is a
-      # real collection ansible-playbook resolves and runs fine, and
+    it "keeps a module from a capture-recognized collection as unavailable_module, no longer raising" do
       # Ansible resolves a task's module lazily, per task, only once the
-      # task is about to run - so the task parses with
-      # unavailable_module set and takes the runtime reachability-tracked
-      # skip path instead of aborting the whole load.
+      # task is about to run: a module from a recognized collection parses
+      # with unavailable_module set and takes the runtime skip path instead
+      # of aborting the whole load.
       #
-      # A collection the capture RECOGNIZED is undecidable, not a miss: the
-      # controller real runs on has it installed, so the task parses with
-      # unavailable_module set there too. Only a collection the capture
-      # never saw at all is a definitive miss (issue #1909, below).
+      # A collection the capture RECOGNIZED is undecidable, not a miss:
+      # only a collection the capture never saw at all is a definitive miss
+      # (issue #1909, below).
       task = Krikri::PlaybookParser.parse_string(<<-YAML
         - hosts: all
           tasks:
@@ -1219,15 +1081,14 @@ describe Krikri::PlaybookParser do
       task.unavailable_module.must_equal("kubernetes.core.helm_repository")
     end
 
-    # Issue #1909: an FQCN under a collection the captured environment never
-    # saw at all is a definitive miss - real's loader finds no such
-    # installed collection and refuses the whole playbook at load time
-    # (rc=4, no PLAY output, the couldn't-resolve line plus the task's
-    # Origin), even though the role leaves the task's `name:` argument
-    # templating an undefined variable. Live-verified vs 2.21.6 on
-    # jedimt.nebulon_manage_volumes.
+    # Issue #1909: an FQCN under a collection the capture never saw is a
+    # definitive miss - real's loader finds no such installed collection
+    # and refuses the whole playbook at load (rc=4, couldn't-resolve line
+    # plus the task's Origin), even with an undefined var in its name.
     it "refuses an FQCN under a collection the capture never saw, before arg templating (issue #1909)" do
-      error = assert_raises(Krikri::UnresolvedModuleError) do
+      assert_raises_message(Krikri::UnresolvedModuleError,
+        "couldn't resolve module/action 'nebulon.nebulon_on.neb_npod_info'. " \
+        "This often indicates a misspelling, missing collection, or incorrect module path.") do
         Krikri::PlaybookParser.parse_string(<<-YAML
           - hosts: all
             tasks:
@@ -1237,15 +1098,12 @@ describe Krikri::PlaybookParser do
           YAML
         )
       end
-      error.message.to_s.must_equal(
-        "couldn't resolve module/action 'nebulon.nebulon_on.neb_npod_info'. " \
-        "This often indicates a misspelling, missing collection, or incorrect module path.")
     end
 
     it "does not refuse an FQCN the playbook-adjacent collections tree provides (issue #1909)" do
-      # The layout a round's installed role dependencies land in: the
-      # adjacent tree is play input, so real resolves the FQCN there.
-      dir = PluginSpecHelper.tmp_path("parser-adjacent-fqcn")
+      # The playbook-adjacent collections tree is play input; real
+      # resolves the FQCN there.
+      dir = scratch_dir("parser-adjacent-fqcn")
       FileUtils.mkdir_p(File.join(dir, "collections", "ansible_collections", "nebulon", "nebulon_on"))
       playbook = File.join(dir, "playbook.yml")
       File.write(playbook, <<-YAML)
@@ -1261,17 +1119,13 @@ describe Krikri::PlaybookParser do
       FileUtils.rm_rf(dir) if dir && Dir.exists?(dir)
     end
 
-    it "keeps a not-yet-implemented module from a RECOGNIZED collection as unavailable_module too (0.9.1050)" do
-      # Same reversal, exercised on both sides of the OLD boundary: a
-      # real builtin spelling this engine hasn't implemented
-      # (ansible.builtin.macports - ansible-core's runtime redirects it to
-      # community.general.macports, which stays unimplemented) and an
-      # unimplemented module inside a
-      # collection the engine otherwise ships modules for (amazon.aws)
-      # both parse through with unavailable_module set instead of
-      # refusing the whole run. Deterministic now: the verdict comes from
-      # krikri's baked tables, never from what this controller has
-      # installed.
+    it "keeps a not-yet-implemented module from a RECOGNIZED collection as unavailable_module too" do
+      # A real builtin spelling krikri hasn't implemented
+      # (ansible.builtin.macports, redirected to community.general.macports)
+      # and an unimplemented module inside an implemented collection
+      # (amazon.aws) both parse through with unavailable_module set. The
+      # verdict comes from krikri's baked tables, never the controller's
+      # installed collections.
       task = Krikri::PlaybookParser.parse_string(<<-YAML
           - hosts: all
             tasks:
@@ -1291,14 +1145,13 @@ describe Krikri::PlaybookParser do
       task.unavailable_module.must_equal("amazon.aws.autoscaling_group_info")
     end
 
-    # A BARE spelling ansible-core's own runtime data redirects into a
-    # collection whose captured release ships no such module is a
-    # definitive miss - real's loader follows the redirect, finds nothing
-    # and refuses the whole playbook at load (live-verified vs 2.21.6 on
-    # derjd.openstack_wrapper's `os_server_facts:` task, issue #1986). The
-    # graceful unavailable-module flow above deliberately does not cover it.
+    # A BARE spelling whose builtin redirect chain ends in a captured miss
+    # refuses the whole playbook at load (issue #1986); the graceful
+    # unavailable-module flow deliberately does not cover it.
     it "refuses a bare spelling whose builtin redirect chain is a captured miss (issue #1986)" do
-      error = assert_raises(Krikri::UnresolvedModuleError) do
+      assert_raises_message(Krikri::UnresolvedModuleError,
+        "couldn't resolve module/action 'os_server_facts'. " \
+        "This often indicates a misspelling, missing collection, or incorrect module path.") do
         Krikri::PlaybookParser.parse_string(<<-YAML
           - hosts: all
             tasks:
@@ -1308,9 +1161,6 @@ describe Krikri::PlaybookParser do
           YAML
         )
       end
-      message = error.message || ""
-      message.must_include("couldn't resolve module/action 'os_server_facts'")
-      message.must_include("misspelling, missing collection, or incorrect module path")
     end
 
     # Issue #3087: amazon.aws's real releases ship `aws_s3` as a redirect
@@ -1369,10 +1219,10 @@ describe Krikri::PlaybookParser do
     end
 
     it "does not refuse when the playbook-adjacent collections tree provides the redirect target" do
-      # The layout a round's installed role dependencies land in: the
-      # adjacent tree is play input, so real resolves the bare spelling
-      # there and krikri leaves the task on the graceful skip path.
-      dir = PluginSpecHelper.tmp_path("parser-adjacent-collections")
+      # The playbook-adjacent collections tree is play input; real
+      # resolves the bare spelling there and krikri leaves the task on the
+      # graceful skip path.
+      dir = scratch_dir("parser-adjacent-collections")
       FileUtils.mkdir_p(File.join(dir, "collections", "ansible_collections", "openstack", "cloud"))
       playbook = File.join(dir, "playbook.yml")
       File.write(playbook, <<-YAML)
@@ -1400,10 +1250,9 @@ describe Krikri::PlaybookParser do
       ).plays[0].tasks[0]
       task.unavailable_module.must_equal("amazon.aws.autoscaling_group_info")
 
-      # google.cloud's capture kept routing data only: the builtin
-      # redirect into it is undecidable, not a miss a controller with that
-      # collection installed would refuse (issue #1744's mutating gcp_*
-      # modules).
+      # google.cloud has routing data only, so the builtin redirect into
+      # it is undecidable rather than a miss a controller with that
+      # collection installed would refuse (issue #1744).
       task = Krikri::PlaybookParser.parse_string(<<-YAML
           - hosts: all
             tasks:
@@ -1416,11 +1265,8 @@ describe Krikri::PlaybookParser do
     end
 
     # Issue #2895: real resolves every task's action while loading the
-    # playbook, so a misspelled `ansible.builtin.<name>` refuses the whole run
-    # (rc=4, no PLAY output, the couldn't-resolve line plus the task's Origin)
-    # - even behind a `when: false`. ansible.builtin./ansible.legacy.
-    # spellings were undecidable here, which left the typo to the executor's
-    # per-task skip and ran the rest of the play.
+    # playbook, so a misspelled `ansible.builtin.<name>` refuses the whole
+    # run (rc=4, no PLAY output) even behind `when: false`.
     it "refuses an ansible.builtin module name ansible-core does not ship (issue #2895)" do
       ["ansible.builtin.setupp", "ansible.legacy.frobnicate_xyz"].each do |name|
         assert_raises_message(Krikri::UnresolvedModuleError,
@@ -1454,8 +1300,7 @@ describe Krikri::PlaybookParser do
     it "refuses a bare name only an unscoped collection ships (issue #3131)" do
       # Real's legacy module finder never scans unscoped collections for a
       # bare name, so community.general's git_config_info/btrfs_subvolume
-      # cannot resolve without a collections: scope - real refuses the whole
-      # playbook at load (live-verified vs 2.21.6).
+      # cannot resolve without a collections: scope and refuse at load.
       ["git_config_info", "btrfs_subvolume"].each do |name|
         assert_raises_message(Krikri::UnresolvedModuleError,
           "couldn't resolve module/action '#{name}'. " \
@@ -1483,7 +1328,7 @@ describe Krikri::PlaybookParser do
     end
 
     it "does not refuse a bare name the playbook-adjacent collections tree ships (issue #2895)" do
-      dir = PluginSpecHelper.tmp_path("parser-adjacent-bare")
+      dir = scratch_dir("parser-adjacent-bare")
       FileUtils.mkdir_p(File.join(dir, "collections", "ansible_collections", "acme", "tools", "plugins", "modules"))
       File.write(File.join(dir, "collections", "ansible_collections", "acme", "tools", "plugins", "modules", "widget_xyz.py"),
         "#!/usr/bin/python\n")
@@ -1512,18 +1357,11 @@ describe Krikri::PlaybookParser do
   end
 
   describe "notify: handler-name validation is NOT done at parse time" do
-    # An unmatched notify: is Ansible's error only when the
-    # notifying task actually fires the notification, at RUN time -
-    # verified against ansible-core 2.19.4: a task that reports `ok`
-    # (unchanged) or is skipped by its `when:` notifies nothing and the
-    # run completes green, even with a notify: naming a handler that
-    # exists nowhere. This engine used to reject all three at PARSE
-    # time with rc=4, failing playbooks Ansible runs fine, and
-    # simultaneously missed a bad notify inside an include_tasks:-
-    # loaded file, which no parse-time sweep can see. The check now
-    # lives in TaskExecutor#notify_handlers - see
-    # cli_spec.cr's "notify: naming a nonexistent handler" specs for the
-    # run-time behavior, and HandlerNotFoundError's own comment.
+    # An unmatched notify: is Ansible's error only when the notifying task
+    # actually fires it at run time: an `ok` or skipped task notifies
+    # nothing and completes green even with a nonexistent handler name.
+    # The check lives in TaskExecutor#notify_handlers (see cli_spec.cr and
+    # HandlerNotFoundError).
     it "parses a bare literal notify: target with no matching handler without raising" do
       result = Krikri::PlaybookParser.parse_string(<<-YAML
         - hosts: all
@@ -1722,16 +1560,10 @@ describe Krikri::PlaybookParser do
     end
 
     it "parses a single-element-array with_items whose item merely embeds a template as a literal loop_items entry, not a loop template" do
-      # Real bug found benchmarking geerlingguy.mysql's "Disallow root
-      # login remotely": `with_items: ["DELETE FROM mysql.user WHERE
-      # User='{{ mysql_root_username }}' AND ..."]` - a single LITERAL
-      # loop item whose text happens to embed a template, unlike the
-      # spec above where the element IS one bare `{{ ... }}` expression
-      # standing for the whole list. The old check (`includes?("{{")`)
-      # couldn't tell these apart and always treated this shape as a
-      # list-producing template too, so task.loop_items ended up nil and
-      # the task ran once with `item` completely unbound ("undefined")
-      # instead of once with the rendered SQL string.
+      # A single LITERAL loop item whose text embeds a template (e.g. a
+      # SQL string with `{{ mysql_root_username }}`) is not a
+      # list-producing template: only an element that IS one bare `{{ ... }}`
+      # expression is.
       task = single_task(<<-YAML)
         - name: t
           ansible.builtin.command: '{{ item }}'
@@ -1790,14 +1622,8 @@ describe Krikri::PlaybookParser do
 
     it "defers a one-element-array with_nested: source to runtime instead of reading it as a list-producing template" do
       # with_nested:'s value is a list of independent cartesian factors,
-      # not an item list, so its one-element array is a single SOURCE to
-      # be resolved by resolve_loop_nested at execution time - the same
-      # defer the two-or-more-source shape above uses. The array-wrapped
-      # loop-template shape used to claim it first, which ran with_nested:
-      # through the wrong resolver (a cartesian product over the resolved
-      # list's elements as individual factors, e.g. 8 rows for a
-      # three-element list where Ansible iterates three one-element
-      # rows).
+      # not an item list, so its one-element array is a single SOURCE
+      # resolved by resolve_loop_nested at execution time.
       task = single_task(<<-YAML)
         - name: t
           ansible.builtin.debug:
@@ -1812,9 +1638,8 @@ describe Krikri::PlaybookParser do
     end
 
     it "defers a one-element-array with_together: source to runtime instead of reading it as a list-producing template" do
-      # Same defer as with_nested: above - and with_together: had no
-      # resolver on that path at all, so the task ran ONCE with `item`
-      # unbound instead of zipping the resolved source.
+      # with_together: defers to its runtime resolver too, zipping the
+      # resolved sources instead of running once with `item` unbound.
       task = single_task(<<-YAML)
         - name: t
           ansible.builtin.debug:
@@ -1868,10 +1693,8 @@ describe Krikri::PlaybookParser do
     end
 
     it "parses a with_dict: LIST of dicts into per-element key/value loop_items" do
-      # damianlewis.octobercms's configure-app.yml: the list is the dict
-      # lookup's terms, so each element contributes its own {'key','value'}
-      # items - the old parse only recognized the hash form and left the
-      # task with no loop at all (ran once, 'item' undefined).
+      # A list-form with_dict: takes its terms from the list, each element
+      # contributing its own {'key','value'} items.
       task = single_task(<<-YAML)
         - name: t
           ansible.builtin.debug:
@@ -1920,10 +1743,9 @@ describe Krikri::PlaybookParser do
     end
 
     it "defers a with_nested: array with templated scalar sources to runtime" do
-      # gantsign.sdkman-shaped: each source is a whole-list variable
-      # reference, so the cartesian product's factor sizes (including
-      # zero) are only knowable at execution time - the old parse-time
-      # branch pinned every templated source to a ONE-element list.
+      # Each source is a whole-list variable reference, so the cartesian
+      # product's factor sizes (including zero) are only knowable at
+      # execution time.
       task = single_task(<<-YAML)
         - name: t
           ansible.builtin.debug:
@@ -1992,11 +1814,8 @@ describe Krikri::PlaybookParser do
     end
 
     it "defers a templated with_sequence: to runtime instead of dropping the task" do
-      # Issue #55 (cloned_interfaces.yml): expanding the spec at parse time
-      # fed LoopResolver the raw token `end="{{`, whose .to_i raised and
-      # silently dropped the whole task - Ansible templates the spec per
-      # host at runtime instead, so it must defer like a templated
-      # loop:/with_items: source.
+      # Issue #55 (cloned_interfaces.yml): the spec templates per host at
+      # runtime, so defer it like a templated loop:/with_items: source.
       task = single_task(<<-YAML)
         - name: t
           ansible.builtin.debug:
@@ -2052,8 +1871,7 @@ describe Krikri::PlaybookParser do
         YAML
 
       items = task.loop_items.as(Array(JSON::Any))
-      # Int index - Python enumerate() semantics, live-verified vs
-      # ansible-core 2.19.11.
+      # Int index - Python enumerate() semantics.
       items.map(&.as_a.map(&.raw)).must_equal([[0, "x"], [1, "y"]])
     end
 
@@ -2067,7 +1885,7 @@ describe Krikri::PlaybookParser do
 
       items = task.loop_items.as(Array(JSON::Any))
       # One literal lookup term whose characters each form a one-element
-      # product - live-verified against ansible-core 2.21.6.
+      # product.
       items.map(&.as_a.map(&.as_s)).must_equal([["c"], ["d"]])
     end
 
@@ -2092,8 +1910,7 @@ describe Krikri::PlaybookParser do
         YAML
 
       items = task.loop_items.as(Array(JSON::Any))
-      # The scalar is ONE term, so enumerate() yields exactly one pair -
-      # live-verified against ansible-core 2.21.6.
+      # The scalar is ONE term, so enumerate() yields exactly one pair.
       items.map(&.as_a.map(&.raw)).must_equal([[0, "my_list"]])
     end
 
@@ -2175,11 +1992,8 @@ describe Krikri::PlaybookParser do
       task.delay.must_equal(5)
     end
 
-    # Ansible accepts a LIST of until: clauses (ANDed). Stringifying
-    # the list as its literal to_s ("[moodle_download is succeeded]") left
-    # the condition unresolvable, so the retry loop ran every attempt and
-    # the final idempotent attempt's changed: false replaced attempt 1's
-    # real changed: true (round 979035, buluma.moodle).
+    # Ansible accepts a LIST of until: clauses (ANDed); do not stringify
+    # the list as its literal to_s.
     it "parses a single-clause until: list as the bare clause" do
       task = single_task(<<-YAML)
         - name: t
@@ -2242,13 +2056,10 @@ describe Krikri::PlaybookParser do
   end
 
   describe "conditional keywords explicitly set to null" do
-    # Verified against ansible-playbook 2.19: a bare `when:` (YAML null),
-    # an empty list, and a list of only nulls all mean "keyword not given"
-    # and the task runs; an explicitly empty STRING is refused instead
-    # ("Empty conditional expressions are not allowed"). devops_cmp.
-    # ansible_nodejs writes a bare `when:` on its "Download Node.js" task,
-    # and krikri used to fail that task with "'' is undefined" where
-    # ansible ran it (issue #1204).
+    # A bare `when:` (YAML null), an empty list, and a list of only nulls
+    # all mean "keyword not given" and the task runs; an explicitly empty
+    # STRING is refused ("Empty conditional expressions are not allowed",
+    # issue #1204).
     it "treats a bare when: as no condition at all" do
       task = single_task(<<-YAML)
         - name: t
@@ -2355,13 +2166,9 @@ describe Krikri::PlaybookParser do
   end
 
   describe "task-level vars: parsing" do
-    # Real, previously-shipped bug: nothing in parse_task ever read a
-    # plain task's own vars: key into task.vars - only import_tasks:'s
-    # separate vars: mechanism was ever wired up. Silently dropped, not
-    # an error, so it went unnoticed: VariableContext#build already
-    # folds task.vars in at highest priority, so the value was simply
-    # invisible everywhere (both {{ }} substitution and bare when:/
-    # assert: that:), not just in one code path.
+    # task.vars: is folded into VariableContext#build at highest priority;
+    # a plain task's own vars: must be parsed into task.vars for {{ }},
+    # when: and assert: that: alike.
 
     it "parses a task's own vars: into task.vars" do
       task = single_task(<<-YAML)
@@ -2377,11 +2184,8 @@ describe Krikri::PlaybookParser do
 
     it "parses vars: listed before the module key without it being mistaken for the module name" do
       # special_keys (used to find "the first key that isn't a keyword,
-      # that's the module") didn't include "vars" - a task listing vars:
-      # before its Ansible module key would have had "vars" itself parsed
-      # as the module name instead, failing with "Plugin not available:
-      # vars" the moment key order didn't happen to put the module
-      # first.
+      # that's the module") must include "vars": a task listing vars:
+      # before its module key must not pick "vars" as the module name.
       task = single_task(<<-YAML)
         - name: t
           vars:
@@ -2500,18 +2304,8 @@ describe Krikri::PlaybookParser do
       task.always_tasks.as(Array(Krikri::Task)).map(&.name).must_equal(["cleanup"])
     end
 
-    # Real bug found benchmarking konstruktoid.docker_rootless (0.9.621):
-    # `become:`/`become_user:` set at the BLOCK level (not on each child
-    # task individually - the common "run this whole block as another
-    # user" idiom) was never inherited by the nested tasks at all. Each
-    # child's own become/become_user resolved only against the PLAY's
-    # top-level value (Ansible's precedence is task > block > role >
-    # play), so every task inside silently ran as whatever the play-level
-    # default was (usually root) instead of the block's own become_user -
-    # found via a block wrapping `systemd_service: {scope: user}`, which
-    # then targeted root's own session bus instead of the intended user's,
-    # "Unit file ... does not exist" for a unit that genuinely existed
-    # under that OTHER user's `~/.config/systemd/user/`.
+    # `become:`/`become_user:` set at the BLOCK level are inherited by
+    # nested tasks with Ansible's precedence (task > block > role > play).
     it "inherits become:/become_user: from an enclosing block onto its child tasks" do
       task = single_task(<<-YAML)
         - name: my block
@@ -2545,12 +2339,9 @@ describe Krikri::PlaybookParser do
       inner.become_user.must_equal("someoneelse")
     end
 
-    # GitHub issue #89: a delegate_to: set at the BLOCK level was never
-    # inherited by the nested tasks at all - each child ran on the play
-    # host and printed `ok: [testhost]` where ansible-core prints
-    # `ok: [testhost -> localhost]`. Ansible inherits a
-    # block's delegate_to: into every task under block:/rescue:/always:,
-    # with the child's own delegate_to: winning (task > block).
+    # Issue #89: delegate_to: set at the BLOCK level is inherited into every
+    # task under block:/rescue:/always:, with the child's own value winning
+    # (task > block).
     it "inherits a block-level delegate_to: onto every task nested in block:/rescue:/always:" do
       task = single_task(<<-YAML)
         - name: my block
@@ -2633,16 +2424,9 @@ describe Krikri::PlaybookParser do
     end
 
     it "defaults a templated ignore_errors: to true, same heuristic as become:'s own templated-value fix" do
-      # Real bug found benchmarking levonet.ci_github_rm_branch's own
-      # `ignore_errors: "{{ ci_github_ignore_error }}"` (default: yes) -
-      # ignore_errors: is a plain parse-time Bool, so a templated string
-      # can't be fully resolved without deferring to runtime (a bigger
-      # change than this fix, matching parse_become_value's own
-      # documented trade-off just below this code). The old code fell
-      # through to `false` for anything that wasn't a literal
-      # true/yes/on/false/no/off, so this Ansible task that
-      # Ansible always ignores (ignored=1, failed=0) instead hard-failed
-      # the whole play every single run.
+      # ignore_errors: is a plain parse-time Bool; a templated string can't
+      # be fully resolved without deferring to runtime, so don't fall
+      # through to false for non-literal values.
       task = single_task(<<-YAML)
         - name: t
           ansible.builtin.debug:
@@ -2671,7 +2455,7 @@ describe Krikri::PlaybookParser do
       inner_block.block_tasks.as(Array(Krikri::Task)).map(&.name).must_equal(["innermost"])
     end
 
-    it "parses a block containing an unimplemented module, keeping it as unavailable_module (0.9.1050)" do
+    it "parses a block containing an unimplemented module, keeping it as unavailable_module" do
       task = single_task(<<-YAML)
         - name: my block
           block:
@@ -2718,8 +2502,7 @@ describe Krikri::PlaybookParser do
 
   describe "roles: wiring" do
     it "runs role tasks before the play's own tasks:, in role list order" do
-      root = PluginSpecHelper.tmp_path("playbook_parser_roles_spec")
-      FileUtils.rm_rf(root) if Dir.exists?(root)
+      root = scratch_dir("playbook_parser_roles_spec")
       Dir.mkdir_p(File.join(root, "roles", "myrole", "tasks"))
       File.write(File.join(root, "roles", "myrole", "tasks", "main.yml"), <<-YAML)
         - name: role task
@@ -2744,17 +2527,9 @@ describe Krikri::PlaybookParser do
     end
 
     it "templates an import_tasks: file path against the role's own defaults/vars" do
-      # Real bug found benchmarking openstack.ansible-hardening: its own
-      # tasks/main.yml does `import_tasks: "{{ stig_version }}stig/main.
-      # yml"` (stig_version is a plain role default, "rhel7") to pick
-      # its OS-versioned STIG control set - 105 of the role's ~112 tasks
-      # live behind this one import. import_tasks:'s file path was never
-      # templated at all - the literal, unrendered "{{ stig_version
-      # }}stig/main.yml" was used directly, always "file not found",
-      # silently skipping the entire STIG control set with just a
-      # warning (not a hard failure, so easy to miss).
-      root = PluginSpecHelper.tmp_path("playbook_parser_import_tasks_templated_path_spec")
-      FileUtils.rm_rf(root) if Dir.exists?(root)
+      # import_tasks:'s file path is templated against the role's own
+      # defaults/vars at parse time.
+      root = scratch_dir("playbook_parser_import_tasks_templated_path_spec")
       Dir.mkdir_p(File.join(root, "roles", "myrole", "tasks", "rhel7stig"))
       Dir.mkdir_p(File.join(root, "roles", "myrole", "defaults"))
       File.write(File.join(root, "roles", "myrole", "defaults", "main.yml"), "stig_version: rhel7\n")
@@ -2781,20 +2556,10 @@ describe Krikri::PlaybookParser do
     end
 
     it "treats a comment-only import_tasks: target as zero tasks, not an error" do
-      # Real bug found benchmarking ansistrano.deploy (round826): its
-      # tasks/main.yml does `include_tasks: "{{ ansistrano_before_setup_
-      # tasks_file | default('empty.yml') }}"` at 10 different hook
-      # points, all defaulting to the same deliberately-empty tasks/
-      # empty.yml (a comment-only no-op file, shipped by the role itself
-      # for exactly this "no custom hook" case). YAML.parse returns a
-      # bare `nil` document for comment-only content, not an empty
-      # array - `unless imported_yaml.as_a?` (written for a genuinely
-      # malformed file) treated `nil` the same way, raising "Imported
-      # tasks file must be a YAML list" and crashing the whole run
-      # outright instead of just running zero tasks, matching
-      # Ansible.
-      root = PluginSpecHelper.tmp_path("playbook_parser_import_tasks_comment_only_spec")
-      FileUtils.rm_rf(root) if Dir.exists?(root)
+      # YAML.parse returns nil for a comment-only document, not an empty
+      # array; a comment-only tasks file means zero tasks, not "Imported
+      # tasks file must be a YAML list".
+      root = scratch_dir("playbook_parser_import_tasks_comment_only_spec")
       Dir.mkdir_p(File.join(root, "roles", "myrole", "tasks"))
       File.write(File.join(root, "roles", "myrole", "tasks", "empty.yml"), "# intentionally empty\n")
       File.write(File.join(root, "roles", "myrole", "tasks", "main.yml"), <<-YAML)
@@ -2818,21 +2583,11 @@ describe Krikri::PlaybookParser do
     end
 
     it "raises a fatal StaticImportUndefinedError (aborts the whole playbook) when an import_tasks: path references a fact, not a var/default" do
-      # Round172's buluma.php_versions repro (Rocky 9.6), reduced to a
-      # minimal case and verified directly against ansible-playbook:
-      # `import_tasks: "setup-{{ ansible_os_family }}.yml"` with no
-      # default/var providing ansible_os_family (a facts-only magic var)
-      # - Ansible refuses the WHOLE PLAYBOOK at parse time ("Error
-      # when evaluating variable in import path... Static imports cannot
-      # use variables from facts... 'ansible_os_family' is undefined",
-      # rc=4, zero tasks run). Previously this engine's non-strict
-      # substitution silently rendered the missing var as its own
-      # "undefined" sentinel ("setup-undefined.yml"), which then just
-      # failed to resolve as a file path and was swallowed into a soft
-      # "Warning: ... not found" - the play "succeeded" with the import
-      # simply missing (ok=0, exit 0) instead of a hard parse failure.
-      root = PluginSpecHelper.tmp_path("playbook_parser_import_tasks_fact_path_spec")
-      FileUtils.rm_rf(root) if Dir.exists?(root)
+      # An import_tasks: path referencing a fact, not a var/default, is a
+      # hard parse error: Ansible refuses the whole playbook (rc=4) with
+      # "Static imports cannot use variables from facts...
+      # 'ansible_os_family' is undefined".
+      root = scratch_dir("playbook_parser_import_tasks_fact_path_spec")
       Dir.mkdir_p(File.join(root, "roles", "myrole", "tasks"))
       Dir.mkdir_p(File.join(root, "roles", "myrole", "defaults"))
       File.write(File.join(root, "roles", "myrole", "defaults", "main.yml"), "---\n")
@@ -2858,8 +2613,7 @@ describe Krikri::PlaybookParser do
     end
 
     it "still resolves an import_tasks: path templated against a real role default (not a fact)" do
-      root = PluginSpecHelper.tmp_path("playbook_parser_import_tasks_default_path_spec")
-      FileUtils.rm_rf(root) if Dir.exists?(root)
+      root = scratch_dir("playbook_parser_import_tasks_default_path_spec")
       Dir.mkdir_p(File.join(root, "roles", "myrole", "tasks"))
       Dir.mkdir_p(File.join(root, "roles", "myrole", "defaults"))
       File.write(File.join(root, "roles", "myrole", "defaults", "main.yml"), "my_variant: Debian\n")
@@ -2885,15 +2639,10 @@ describe Krikri::PlaybookParser do
     end
 
     it "resolves role_path in a static import path inside a role block" do
-      # Real bug found benchmarking andock-ci.build (round 2300468): its
-      # tasks/main.yml does, INSIDE a `- block:`:
-      #   import_tasks: "{{ hook_build_tasks | default(role_path ~ '/hooks/empty.yml') }}"
-      # krikri aborted the whole playbook at parse ("'role_path' is
-      # undefined", rc=4) because the block branch of task parsing
-      # dropped the role-load known-vars context that carries role_path;
-      # ansible-core resolves role_path here and runs the play.
-      root = PluginSpecHelper.tmp_path("playbook_parser_import_tasks_block_role_path_spec")
-      FileUtils.rm_rf(root) if Dir.exists?(root)
+      # `role_path` resolves in a static import path inside a role block:
+      # the block branch of task parsing carries the role-load known-vars
+      # context.
+      root = scratch_dir("playbook_parser_import_tasks_block_role_path_spec")
       Dir.mkdir_p(File.join(root, "roles", "myrole", "tasks"))
       Dir.mkdir_p(File.join(root, "roles", "myrole", "hooks"))
       File.write(File.join(root, "roles", "myrole", "tasks", "main.yml"), <<-YAML)
@@ -2924,21 +2673,10 @@ describe Krikri::PlaybookParser do
     end
 
     it "raises a fatal StaticImportMissingFileError (aborts the whole playbook) when an import_tasks: path resolves to a file that doesn't exist" do
-      # lucascbeyeler.zimbra (round 900185), reduced to a minimal case
-      # and verified directly against ansible-playbook
-      # (ansible-core 2.19.11): `import_tasks: "vars/{{ zimbra_version
-      # }}.yml"` templates fine at parse time (zimbra_version IS
-      # defined) but points at vars/8.8.12.yml when only vars/8.8.15.yml
-      # exists - Ansible refuses the WHOLE RUN ("[ERROR]: Unable to
-      # retrieve file contents. Could not find or access '...vars/
-      # 8.8.12.yml' on the Ansible Controller: ...", no PLAY RECAP; a plain
-      # literal missing path fails identically). This engine raised a
-      # bare-String exception that parse_tasks's generic per-task rescue
-      # swallowed into a "Warning: Skipping task" - the play "succeeded"
-      # with the import's tasks simply missing (exit 0) instead of the
-      # fatal abort.
-      root = PluginSpecHelper.tmp_path("playbook_parser_import_tasks_missing_file_spec")
-      FileUtils.rm_rf(root) if Dir.exists?(root)
+      # An import_tasks: path that templates fine but points at a missing
+      # file refuses the whole playbook with "[ERROR]: Unable to retrieve
+      # file contents. Could not find or access ..." (no PLAY RECAP).
+      root = scratch_dir("playbook_parser_import_tasks_missing_file_spec")
       Dir.mkdir_p(File.join(root, "roles", "myrole", "tasks"))
       Dir.mkdir_p(File.join(root, "roles", "myrole", "tasks", "vars"))
       Dir.mkdir_p(File.join(root, "roles", "myrole", "defaults"))
@@ -2969,8 +2707,7 @@ describe Krikri::PlaybookParser do
       # candidate - the playbook directory joined with the source - when
       # nothing exists, so the error names <playbook_dir>/vars/... even
       # though the import lives in the role's tasks dir.
-      root = PluginSpecHelper.tmp_path("playbook_parser_import_tasks_missing_file_playbook_dir_spec")
-      FileUtils.rm_rf(root) if Dir.exists?(root)
+      root = scratch_dir("playbook_parser_import_tasks_missing_file_playbook_dir_spec")
       Dir.mkdir_p(File.join(root, "roles", "myrole", "tasks", "vars"))
       Dir.mkdir_p(File.join(root, "roles", "myrole", "defaults"))
       File.write(File.join(root, "roles", "myrole", "defaults", "main.yml"), "zimbra_version: 8.8.12\n")
@@ -2997,9 +2734,7 @@ describe Krikri::PlaybookParser do
     end
 
     it "raises a hard RoleNotFoundError (rc=1 at the top level) when a role can't be found, matching Ansible's own immediate refusal" do
-      root = PluginSpecHelper.tmp_path("playbook_parser_missing_role_spec")
-      FileUtils.rm_rf(root) if Dir.exists?(root)
-      Dir.mkdir_p(root)
+      root = scratch_dir("playbook_parser_missing_role_spec")
 
       playbook_yaml = <<-YAML
         - name: play
@@ -3016,9 +2751,7 @@ describe Krikri::PlaybookParser do
 
   describe "import_playbook: wiring" do
     it "splices an imported playbook's plays in place, in order, alongside the importer's own plays" do
-      root = PluginSpecHelper.tmp_path("import_playbook_spec")
-      FileUtils.rm_rf(root) if Dir.exists?(root)
-      Dir.mkdir_p(root)
+      root = scratch_dir("import_playbook_spec")
 
       File.write(File.join(root, "webservers.yml"), <<-YAML)
         - name: webservers play
@@ -3045,8 +2778,7 @@ describe Krikri::PlaybookParser do
     end
 
     it "resolves the imported path relative to the importing playbook's own directory" do
-      root = PluginSpecHelper.tmp_path("import_playbook_nested_spec")
-      FileUtils.rm_rf(root) if Dir.exists?(root)
+      root = scratch_dir("import_playbook_nested_spec")
       Dir.mkdir_p(File.join(root, "plays"))
 
       File.write(File.join(root, "plays", "sub.yml"), <<-YAML)
@@ -3065,9 +2797,7 @@ describe Krikri::PlaybookParser do
     end
 
     it "refuses the whole run when the imported file doesn't exist" do
-      root = PluginSpecHelper.tmp_path("import_playbook_missing_spec")
-      FileUtils.rm_rf(root) if Dir.exists?(root)
-      Dir.mkdir_p(root)
+      root = scratch_dir("import_playbook_missing_spec")
 
       File.write(File.join(root, "site.yml"), <<-YAML)
         - import_playbook: does_not_exist.yml
@@ -3087,9 +2817,7 @@ describe Krikri::PlaybookParser do
     end
 
     it "accepts the ansible.builtin.import_playbook spelling as an alias of the bare key" do
-      root = PluginSpecHelper.tmp_path("import_playbook_fqcn_spec")
-      FileUtils.rm_rf(root) if Dir.exists?(root)
-      Dir.mkdir_p(root)
+      root = scratch_dir("import_playbook_fqcn_spec")
 
       File.write(File.join(root, "child.yml"), <<-YAML)
         - name: child play
@@ -3120,7 +2848,7 @@ describe Krikri::PlaybookParser do
 
   describe "import_tasks: wiring" do
     it "splices the imported file's tasks in place (not wrapped in a single pseudo-task)" do
-      root = import_tasks_root("import_tasks_spec")
+      root = scratch_dir("import_tasks_spec")
       File.write(File.join(root, "common.yml"), <<-YAML)
         - name: imported one
           ansible.builtin.debug:
@@ -3144,8 +2872,7 @@ describe Krikri::PlaybookParser do
     end
 
     it "applies the import's own when: to each imported task individually, ANDed with any when: the task already has" do
-      root = import_tasks_root("import_tasks_when_spec")
-      File.write(File.join(root, "common.yml"), <<-YAML)
+      common = <<-YAML
         - name: unconditioned
           ansible.builtin.debug:
             msg: hi
@@ -3154,40 +2881,20 @@ describe Krikri::PlaybookParser do
             msg: hi
           when: other_var == "x"
         YAML
-
-      playbook = Krikri::PlaybookParser.parse_string(<<-YAML, File.join(root, "site.yml"))
-        - name: play
-          hosts: all
-          tasks:
-            - import_tasks: common.yml
-              when: foo == "bar"
-        YAML
-
-      tasks = playbook.plays[0].tasks
+      tasks = import_tasks_playbook("import_tasks_when_spec", common, "      when: foo == \"bar\"\n")
       tasks[0].when_condition.must_equal(%(foo == "bar"))
-      # Round 188: parent `when:` is PREPENDED, not appended, so the
-      # cheaper/gate-like operand is evaluated first and `and` can
-      # short-circuit the more-expensive one when the gate is false.
-      # Ansible evaluates `and` left-to-right with short-circuit,
-      # so `(foo == "bar") and (other_var == "x")` correctly avoids
-      # evaluating `other_var == "x"` when the parent's `foo == "bar"`
-      # is false (and vice versa for the old, child-first order which
-      # raised an undefined-var on the child when the parent was false).
+      # Ansible evaluates `and` left-to-right with short-circuit, so the
+      # parent's `when:` is PREPENDED: `(parent) and (child)` skips
+      # evaluating the child when the parent gate is false.
       tasks[1].when_condition.must_equal(%((foo == "bar") and (other_var == "x")))
     end
 
     it "keeps the import's scalar when: in the imported task's when: list alongside the child's own list items" do
-      # Round 601595 (opendevshop.aegir-apache, via geerlingguy.git):
-      # the import's `when:` was a SCALAR (`git_install_from_source |
-      # bool`, default false) but the imported task's own `when:` was a
-      # two-item LIST (install-from-source.yml's OS-family check). The
-      # list rebuild only ran when the PARENT's when: was itself a
-      # multi-item list, so the child's when_condition_list kept only
-      # its own two items - and the executor prefers the list over the
-      # joined string, so the parent's false gate never got evaluated
-      # and the task ran as `ok` where Ansible skips it.
-      root = import_tasks_root("import_tasks_scalar_parent_list_child_spec")
-      File.write(File.join(root, "common.yml"), <<-YAML)
+      # An import's scalar `when:` combined with a child's list `when:`
+      # yields a single-item parent prefix followed by the child's items
+      # in when_condition_list (the executor prefers that list over the
+      # joined string).
+      common = <<-YAML
         - name: list-conditioned child
           ansible.builtin.debug:
             msg: hi
@@ -3195,66 +2902,37 @@ describe Krikri::PlaybookParser do
             - ansible_os_family == "RedHat"
             - not is_fedora
         YAML
-
-      playbook = Krikri::PlaybookParser.parse_string(<<-YAML, File.join(root, "site.yml"))
-        - name: play
-          hosts: all
-          vars:
-            git_install_from_source: false
-          tasks:
-            - import_tasks: common.yml
-              when: git_install_from_source | bool
-        YAML
-
-      task = playbook.plays[0].tasks[0]
-      # Parent scalar becomes a single-item prefix; the child's own
-      # two items follow it - every one now evaluated, so the false
-      # parent gate actually skips the task.
+      task = import_tasks_playbook("import_tasks_scalar_parent_list_child_spec", common,
+        "      when: git_install_from_source | bool\n",
+        "  vars:\n    git_install_from_source: false\n")[0]
+      # Parent scalar becomes a single-item prefix; the child's own two
+      # items follow it, so the false parent gate skips the task.
       task.when_condition_list.must_equal(["git_install_from_source | bool", %q(ansible_os_family == "RedHat"), "not is_fedora"])
       task.when_condition.must_equal(%((git_install_from_source | bool) and ((ansible_os_family == "RedHat") and (not is_fedora))))
     end
 
     it "applies the import's own tags: to each imported task individually" do
-      root = import_tasks_root("import_tasks_tags_spec")
-      File.write(File.join(root, "common.yml"), <<-YAML)
+      common = <<-YAML
         - name: t
           ansible.builtin.debug:
             msg: hi
         YAML
+      tasks = import_tasks_playbook("import_tasks_tags_spec", common, "      tags: [imported]\n")
 
-      playbook = Krikri::PlaybookParser.parse_string(<<-YAML, File.join(root, "site.yml"))
-        - name: play
-          hosts: all
-          tasks:
-            - import_tasks: common.yml
-              tags: [imported]
-        YAML
-
-      playbook.plays[0].tasks[0].tags.must_equal(["imported"])
+      tasks[0].tags.must_equal(["imported"])
     end
 
-    # Real bug class of issue #391 (abims_sbr.sequenceserver): role entries
-    # (and, the same way, import statements) accept a SCALAR tags: value -
-    # `tags: never` is the usual form - and only reading the list form
-    # silently dropped it, so a `tags: never` import ran where real Ansible
-    # skips the whole imported task tree on a plain no-`--tags` invocation.
+    # Issue #391: role entries and import statements accept a SCALAR tags:
+    # value (`tags: never` is usual), not just a list.
     it "applies the import's own SCALAR tags: to each imported task individually" do
-      root = import_tasks_root("import_tasks_scalar_tags_spec")
-      File.write(File.join(root, "common.yml"), <<-YAML)
+      common = <<-YAML
         - name: t
           ansible.builtin.debug:
             msg: hi
         YAML
+      tasks = import_tasks_playbook("import_tasks_scalar_tags_spec", common, "      tags: never\n")
 
-      playbook = Krikri::PlaybookParser.parse_string(<<-YAML, File.join(root, "site.yml"))
-        - name: play
-          hosts: all
-          tasks:
-            - import_tasks: common.yml
-              tags: never
-        YAML
-
-      playbook.plays[0].tasks[0].tags.must_equal(["never"])
+      tasks[0].tags.must_equal(["never"])
     end
 
     it "parses a SCALAR tags: on the play itself" do
@@ -3272,44 +2950,22 @@ describe Krikri::PlaybookParser do
     end
 
     it "applies the import's own notify: to each imported task individually" do
-      # Real bug found benchmarking filviu.activemq's own "Install
-      # apachemq {{ activemq_version }}" (`import_tasks: install.yml,
-      # notify: restart activemq`) - when:/tags: on the import line were
-      # already propagated onto each inlined task (see the specs just
-      # above), but notify: was not, so the handler never fired at all
-      # even when several of install.yml's own inlined tasks (unarchive,
-      # deploy config) reported changed on the exact same run
-      # Ansible fired it on.
-      root = import_tasks_root("import_tasks_notify_spec")
-      File.write(File.join(root, "common.yml"), <<-YAML)
+      # An import line's notify: propagates onto each inlined task (like
+      # when:/tags:).
+      common = <<-YAML
         - name: t
           ansible.builtin.debug:
             msg: hi
         YAML
+      tasks = import_tasks_playbook("import_tasks_notify_spec", common, "      notify: restart thing\n")
 
-      playbook = Krikri::PlaybookParser.parse_string(<<-YAML, File.join(root, "site.yml"))
-        - name: play
-          hosts: all
-          tasks:
-            - import_tasks: common.yml
-              notify: restart thing
-        YAML
-
-      playbook.plays[0].tasks[0].notify.must_equal(["restart thing"])
+      tasks[0].notify.must_equal(["restart thing"])
     end
 
     it "applies the import's own become:/become_user: to each imported task individually" do
-      # Real bug found benchmarking silverlogic.rvm's tasks/main.yml
-      # (`import_tasks: 'rvm.yml', become: yes, become_user: '{{ rvm1_user }}'`):
-      # when:/tags:/notify: on the import line were already propagated onto
-      # each inlined task (see the specs just above), but become:/
-      # become_user: were silently dropped - every rvm.yml task ran as root
-      # instead of the (nonexistent-on-target) rvm1_user. Ansible
-      # fatals immediately on the first inlined task's privilege-escalation
-      # temp-file setup; here the whole role actually executed (real
-      # network installer + keyserver timeouts, ~250s vs ~5s).
-      root = import_tasks_root("import_tasks_become_spec")
-      File.write(File.join(root, "common.yml"), <<-YAML)
+      # An import line's become:/become_user: propagate onto each inlined
+      # task.
+      common = <<-YAML
         - name: imported one
           ansible.builtin.debug:
             msg: hi
@@ -3317,17 +2973,8 @@ describe Krikri::PlaybookParser do
           ansible.builtin.debug:
             msg: hi
         YAML
-
-      playbook = Krikri::PlaybookParser.parse_string(<<-YAML, File.join(root, "site.yml"))
-        - name: play
-          hosts: all
-          tasks:
-            - import_tasks: common.yml
-              become: true
-              become_user: somebody
-        YAML
-
-      tasks = playbook.plays[0].tasks
+      tasks = import_tasks_playbook("import_tasks_become_spec", common,
+        "      become: true\n      become_user: somebody\n")
       tasks[0].become?.must_equal(true)
       tasks[0].become_user.must_equal("somebody")
       tasks[1].become?.must_equal(true)
@@ -3338,8 +2985,7 @@ describe Krikri::PlaybookParser do
       # Child wins over parent, same precedence as block: (task > block >
       # play) - so the propagation must be ambient-fallback, not a
       # clobbering iteration over the parsed tasks.
-      root = import_tasks_root("import_tasks_become_child_override_spec")
-      File.write(File.join(root, "common.yml"), <<-YAML)
+      common = <<-YAML
         - name: plain child
           ansible.builtin.debug:
             msg: hi
@@ -3349,17 +2995,8 @@ describe Krikri::PlaybookParser do
           become: false
           become_user: otheruser
         YAML
-
-      playbook = Krikri::PlaybookParser.parse_string(<<-YAML, File.join(root, "site.yml"))
-        - name: play
-          hosts: all
-          tasks:
-            - import_tasks: common.yml
-              become: true
-              become_user: somebody
-        YAML
-
-      tasks = playbook.plays[0].tasks
+      tasks = import_tasks_playbook("import_tasks_become_child_override_spec", common,
+        "      become: true\n      become_user: somebody\n")
       tasks[0].become?.must_equal(true)
       tasks[0].become_user.must_equal("somebody")
       tasks[1].become?.must_equal(false)
@@ -3367,7 +3004,7 @@ describe Krikri::PlaybookParser do
     end
 
     it "does not leak the import line's become into sibling tasks parsed after it" do
-      root = import_tasks_root("import_tasks_become_no_leak_spec")
+      root = scratch_dir("import_tasks_become_no_leak_spec")
       File.write(File.join(root, "common.yml"), <<-YAML)
         - name: imported task
           ansible.builtin.debug:
@@ -3392,7 +3029,7 @@ describe Krikri::PlaybookParser do
     end
 
     it "resolves a nested import_tasks: relative to the file that contains it, not the top-level playbook" do
-      root = import_tasks_root("import_tasks_nested_spec")
+      root = scratch_dir("import_tasks_nested_spec")
       Dir.mkdir_p(File.join(root, "sub"))
       File.write(File.join(root, "sub", "inner.yml"), <<-YAML)
         - name: innermost task
@@ -3414,13 +3051,10 @@ describe Krikri::PlaybookParser do
     end
 
     it "hard-fails (not warns) when the imported file doesn't exist" do
-      # Updated from "warns and continues" to the fatal behavior
-      # ansible-playbook itself has (ansible-core 2.19.11, verified live
-      # with a minimal repro: "[ERROR]: Unable to retrieve file
-      # contents. Could not find or access '...does_not_exist.yml' on
-      # the Ansible Controller.", no PLAY RECAP, whole run aborted) -
-      # see StaticImportMissingFileError's own comment (round 900185).
-      root = import_tasks_root("import_tasks_missing_spec")
+      # A missing imported file is fatal: "[ERROR]: Unable to retrieve file
+      # contents. Could not find or access ... on the Ansible Controller.",
+      # no PLAY RECAP.
+      root = scratch_dir("import_tasks_missing_spec")
 
       assert_raises_message(Krikri::StaticImportMissingFileError, /Could not find or access '.*does_not_exist\.yml'/) do
         Krikri::PlaybookParser.parse_string(<<-YAML, File.join(root, "site.yml"))
@@ -3435,19 +3069,12 @@ describe Krikri::PlaybookParser do
       end
     end
 
-    # Round 188: parent `when:` is PREPENDED, not appended, specifically
-    # so `and` can short-circuit. The previous test verifies the
-    # string shape; this one verifies the integration-time effect: a
-    # gated `import_tasks:` whose child file's last task references a
-    # `register:` from a prior inner task that the gate skipped, the
-    # whole file is skipped, the child's `when:` is never evaluated,
-    # and a strict-undefined reference to a missing registered var
-    # does NOT raise. Pre-fix this raised "'item_stat.stat.exists' is
-    # undefined" at the child's when-eval, aborting the play; the fix
-    # prepends the parent so `(parent) and (child)` short-circuits
-    # when the parent is false, exactly like Ansible.
+    # A gated import_tasks: whose child task references a `register:` from
+    # a task the parent gate skipped: the child's when: is never evaluated
+    # and strict-undefined does not raise, because `(parent) and (child)`
+    # short-circuits.
     it "parent when: false short-circuits the child's when: (no strict-undef on the child operand)" do
-      root = import_tasks_root("import_tasks_parent_gate_short_circuits_spec")
+      root = scratch_dir("import_tasks_parent_gate_short_circuits_spec")
       File.write(File.join(root, "inner.yml"), <<-YAML)
         - name: write registered var
           ansible.builtin.set_fact:
@@ -3468,21 +3095,16 @@ describe Krikri::PlaybookParser do
         YAML
 
       # The child task's when_condition is `(parent) and (child)` -
-      # parent FIRST. (Pre-fix it was `(child) and (parent)`.)
+      # parent FIRST.
       tasks = playbook.plays[0].tasks
       tasks[0].when_condition.must_equal(%(parent_gate | bool))
       tasks[1].when_condition.must_equal(%((parent_gate | bool) and (not item_stat.stat.exists)))
     end
 
     it "rejects static: on import_tasks: like Ansible (removed pre-2.x attribute)" do
-      # Real bug found benchmarking ovirt.image-template (round 74003):
-      # the role's tasks/qcow2_image.yml carries `static: no` on an
-      # `import_tasks:` - a pre-2.x include attribute modern ansible-core
-      # removed entirely. ansible-playbook 2.19 constructs a
-      # TaskInclude for import_tasks: and its attribute validation
-      # hard-fails the whole run ("'static' is not a valid attribute for
-      # a TaskInclude", rc=4, no PLAY RECAP); krikri previously ignored
-      # the key and ran to a normal recap (rc=0), diverging completely.
+      # `static: no` on import_tasks: is a removed pre-2.x include
+      # attribute; modern ansible-core hard-fails the whole run ("'static'
+      # is not a valid attribute for a TaskInclude", rc=4, no PLAY RECAP).
       assert_raises_message(Krikri::PlaybookParser::InvalidIncludeAttributeError, /'static' is not a valid attribute for a TaskInclude/) do
         Krikri::PlaybookParser.parse_string(<<-YAML)
           - name: play
@@ -3516,30 +3138,11 @@ describe Krikri::PlaybookParser do
   end
 
   describe "module name resolution" do
-    # Round 188: a bare `community.crypto.*` short name (e.g.
-    # `openssl_privatekey:`) must resolve to the registered
-    # `community.crypto.openssl_privatekey` FQCN exactly the way
-    # `ansible.builtin.foo` -> `foo` already worked. Bare names are
-    # the community-collection idiom (every role tested writes
-    # `openssl_privatekey:` / `openssl_csr:` / `openssl_pkcs12:` etc.,
-    # not the FQCN), and Ansible auto-aliases them via the
-    # collection-aliasing mechanism. The fix is one line in
-    # MODULE_SEARCH_COLLECTIONS: adding "community.crypto" so
-    # `#resolve_module_name` tries `community.crypto.<raw>` as a
-    # fallback when the bare name isn't directly in AVAILABLE_PLUGINS.
-    # Pre-fix the bare name was unresolvable, the role-side task was
-    # dropped with a "uses unimplemented plugin" warning, and the
-    # `community.crypto modules implemented` 0.9.608 work had
-    # arguably unblocked the engine from rc=4 errors but NOT actually
-    # run the work - silently skipped, green play, missing the real
-    # change.
-    # Bare community.crypto short names: all five real roles write
-    # resolve through MODULE_SEARCH_COLLECTIONS onto krikri's native
-    # community.crypto plugins. A natively-implemented name resolves
-    # exactly as it did before the controller collection-set awareness
-    # check existed, whether or not the controller has community.crypto
-    # installed - the check's refusal only ever fires for names krikri
-    # genuinely cannot run.
+    # Bare community.crypto short names (openssl_privatekey:,
+    # openssl_csr:, ...) resolve through MODULE_SEARCH_COLLECTIONS onto the
+    # native community.crypto plugins, whether or not the controller has
+    # the collection installed; the controller collection-set refusal only
+    # fires for names krikri genuinely cannot run.
     describe "community.crypto short names" do
       {% for short_name in %w[openssl_privatekey openssl_csr x509_certificate openssl_pkcs12 openssh_keypair] %}
         {% cname = "resolves bare `" + short_name.id.stringify + ":` to community.crypto." + short_name.id.stringify %}
@@ -3568,17 +3171,10 @@ describe Krikri::PlaybookParser do
       end
     end
 
-    # openssl_certificate is x509_certificate's old name (renamed when
-    # the module moved into community.crypto; ansible-core's builtin
-    # runtime still redirects the bare/builtin/legacy spellings, and
-    # community.general redirected its pre-2.0 copy there too). Four of
-    # the five spellings real roles write resolve onto the
-    # community.crypto.x509_certificate plugin via MODULE_ALIASES -
-    # before this, every spelling was unresolvable and the task dropped
-    # with a "uses unimplemented plugin" warning. The community.crypto
-    # FQCN of the OLD name is tombstoned by community.crypto itself and
-    # refuses the whole load instead (RemovedModuleError; probed real
-    # 2.19.11: rc=1, zero tasks).
+    # openssl_certificate is x509_certificate's old name; held spellings
+    # resolve onto community.crypto.x509_certificate via MODULE_ALIASES. The
+    # community.crypto FQCN of the OLD name is tombstoned and refuses the
+    # whole load (RemovedModuleError, rc=1, zero tasks).
     describe "openssl_certificate aliases" do
       {% for spelling in %w[openssl_certificate ansible.builtin.openssl_certificate ansible.legacy.openssl_certificate community.general.openssl_certificate] %}
         {% cname = "resolves `" + spelling.id.stringify + ":` to community.crypto.x509_certificate" %}
@@ -3596,12 +3192,9 @@ describe Krikri::PlaybookParser do
       {% end %}
 
       it "refuses the community.crypto FQCN spelling of the old name with the collection tombstone (RemovedModuleError)" do
-        # community.crypto's own runtime.yml tombstoned
-        # openssl_certificate (removed 2.0.0 in favor of
-        # x509_certificate) - real's loader resolves the name and then
-        # consults the tombstone, so the load aborts even though this
-        # engine could run the aliased module natively. Probe source:
-        # the orchestrator's ansible-core 2.19.11 probing.
+        # community.crypto's runtime.yml tombstones openssl_certificate
+        # (removed 2.0.0 in favor of x509_certificate), so the loader aborts
+        # after resolving the name.
         assert_raises_message(Krikri::RemovedModuleError,
           "The 'community.crypto.openssl_certificate' module has been removed. " \
           "The 'community.crypto.openssl_certificate' module has been renamed to 'community.crypto.x509_certificate'. " \
@@ -3619,12 +3212,8 @@ describe Krikri::PlaybookParser do
     end
 
     # authorized_key is registered under both spellings real playbooks
-    # write: the FQCN (ansible.posix, where the implementation lives) and
-    # `ansible.builtin.authorized_key`, which ansible-core keeps
-    # resolving via a legacy redirect even though the module moved to
-    # ansible.posix years ago. The ome.local_accounts round (400072)
-    # hard-stopped on the builtin spelling because only the posix FQCN
-    # was registered.
+    # write: ansible.posix.authorized_key (the implementation's FQCN) and
+    # ansible.builtin.authorized_key (a legacy redirect).
     describe "authorized_key builtin alias" do
       it "resolves the FQCN `ansible.posix.authorized_key:` unchanged" do
         task = single_task(<<-YAML)
@@ -3653,15 +3242,9 @@ describe Krikri::PlaybookParser do
     end
 
     # Same legacy-core-FQCN redirect story as authorized_key above, for
-    # three more modules that moved out of ansible-core into a separate
-    # collection years ago: ansible-core's own
-    # ansible_builtin_runtime.yml still transparently redirects the old
-    # `ansible.builtin.` spelling, but krikri had no equivalent alias, so
-    # a task spelling out the legacy name hard-stopped even though the
-    # plugin is fully implemented under its real FQCN. Found in the
-    # 400-new-role batch (rounds 601000-601999): Appsilon.mount_efs
-    # (ansible.builtin.mount), jtprogru.configure_timesyncd
-    # (ansible.builtin.timezone), T2L.php (ansible.builtin.alternatives).
+    # ansible.builtin.mount, timezone and alternatives: ansible-core's
+    # runtime redirects the old builtin spelling, so register the aliases
+    # too.
     describe "legacy-core-FQCN redirects for mount/timezone/alternatives" do
       it "resolves ansible.builtin.mount to the ansible.posix.mount plugin" do
         Krikri::PlaybookParser.resolve_module_name("ansible.builtin.mount").must_equal("ansible.builtin.mount")
@@ -3690,8 +3273,7 @@ describe Krikri::PlaybookParser do
 
     # The other collections already in MODULE_SEARCH_COLLECTIONS
     # (ansible.builtin/legacy/posix, community.general/docker/
-    # mysql/postgresql) were never broken and shouldn't have changed -
-    # regression-test the existing behavior alongside the new one.
+    # mysql/postgresql) are regression-tested alongside the new one.
     describe "other collection short names (regression)" do
       it "resolves bare `apt_key:` to ansible.builtin.apt_key" do
         task = single_task(<<-YAML)
@@ -3712,12 +3294,9 @@ describe Krikri::PlaybookParser do
       end
     end
 
-    # issue #3190: kurron.rabbitmq writes bare `rabbitmq_plugin:`, which
-    # ansible-core's builtin runtime redirects to
-    # community.rabbitmq.rabbitmq_plugin. Without community.rabbitmq in
-    # MODULE_SEARCH_COLLECTIONS the task was left unavailable and skipped
-    # under --check, letting later tasks run where real stopped at the
-    # missing rabbitmq-plugins probe.
+    # issue #3190: community.rabbitmq.rabbitmq_plugin is redirected to
+    # from bare `rabbitmq_plugin:` via the builtin runtime; include it in
+    # MODULE_SEARCH_COLLECTIONS.
     describe "community.rabbitmq short names (issue #3190)" do
       it "resolves bare `rabbitmq_plugin:` to community.rabbitmq.rabbitmq_plugin" do
         task = single_task(<<-YAML)
@@ -3733,15 +3312,9 @@ describe Krikri::PlaybookParser do
       end
     end
 
-    # issue #1253: an FQCR may carry plugin-type SUBDIR segments
-    # (`ns.coll.subdir.resource`), and ansible-core runs the RESOURCE
-    # module of that collection for one - lifeofguenter.reset_locale's own
-    # tasks/locales.yml spells community.general.locale_gen.locale_gen,
-    # which real resolves to community.general's locale_gen.py and runs
-    # (live-verified against ansible-core 2.21.6). This engine treated the
-    # whole dotted leaf as a module name, found nothing, and refused the
-    # entire playbook at load (rc=4, zero tasks) where real ran the role
-    # on to its next task.
+    # issue #1253: an FQCN may carry plugin-type SUBDIR segments
+    # (`ns.coll.subdir.resource`); ansible-core runs the collection's
+    # RESOURCE module. Resolve the dotted leaf accordingly.
     describe "FQCRs with plugin-type subdir segments (issue #1253)" do
       it "runs the resource module krikri's captured collection resolves, not the dotted leaf" do
         task = single_task(<<-YAML)
@@ -3757,14 +3330,13 @@ describe Krikri::PlaybookParser do
         task.action_name.must_equal("community.general.locale_gen.locale_gen")
       end
 
-      # A subdir package path the captured release does not carry is a
-      # definitive miss, not an undecidable name: real's loader imports
-      # `ansible_collections.community.general.plugins.modules.bogus_subdir`
-      # as a package, finds nothing there and refuses the whole playbook at
-      # load (rc=4, no PLAY output - live-verified vs 2.21.6 on this exact
-      # name, issue #2246).
+      # A subdir package path the collection does not carry is a definitive
+      # miss: real's loader imports it as a package, finds nothing there and
+      # refuses the whole playbook at load (issue #2246).
       it "refuses a dotted leaf whose subdir package the captured collection does not carry" do
-        error = assert_raises(Krikri::UnresolvedModuleError) do
+        assert_raises_message(Krikri::UnresolvedModuleError,
+          "couldn't resolve module/action 'community.general.bogus_subdir.locale_gen'. " \
+          "This often indicates a misspelling, missing collection, or incorrect module path.") do
           Krikri::PlaybookParser.parse_string(<<-YAML
             - hosts: all
               tasks:
@@ -3774,19 +3346,15 @@ describe Krikri::PlaybookParser do
             YAML
           )
         end
-        error.message.to_s.must_equal(
-          "couldn't resolve module/action 'community.general.bogus_subdir.locale_gen'. " \
-          "This often indicates a misspelling, missing collection, or incorrect module path.")
       end
 
-      # Issue #2246: mrlesmithjr.influxdb's config_db.yml names
-      # `community.general.database.influxdb.influxdb_database`. The
-      # captured community.general (12.5.0) ships the module flat
-      # (plugins/modules/influxdb_database.py) with no database/ subdir to
-      # import, so real refused the whole playbook at load time - no
-      # `included:` line for the file, no PLAY RECAP, none of its tasks run.
+      # Issue #2246: community.general.database.influxdb.influxdb_database
+      # has no database/ subdir in the captured collection, so real refuses
+      # the whole playbook at load - no `included:` line, no PLAY RECAP.
       it "refuses the influxdb subdir FQCN the captured community.general cannot resolve (issue #2246)" do
-        error = assert_raises(Krikri::UnresolvedModuleError) do
+        assert_raises_message(Krikri::UnresolvedModuleError,
+          "couldn't resolve module/action 'community.general.database.influxdb.influxdb_database'. " \
+          "This often indicates a misspelling, missing collection, or incorrect module path.") do
           Krikri::PlaybookParser.parse_string(<<-YAML
             - hosts: all
               tasks:
@@ -3798,9 +3366,6 @@ describe Krikri::PlaybookParser do
             YAML
           )
         end
-        error.message.to_s.must_equal(
-          "couldn't resolve module/action 'community.general.database.influxdb.influxdb_database'. " \
-          "This often indicates a misspelling, missing collection, or incorrect module path.")
       end
     end
 
@@ -3861,13 +3426,8 @@ describe Krikri::PlaybookParser do
     end
 
     it "parses with_first_found: on the include statement itself" do
-      # Real bug found benchmarking githubixx.ansible_role_wireguard's
-      # own "Include tasks depending on OS" (`include_tasks: {file: "{{
-      # item }}"}` paired with with_first_found: candidates, picking the
-      # OS-specific setup file to include) - previously unparsed at all
-      # (only loop:/with_items: were), so `item` stayed completely
-      # unbound and the include's own "{{ item }}" file path rendered to
-      # the literal text "undefined", always "file not found".
+      # include_tasks: accepts with_first_found: candidates too, resolving
+      # `item` for the include's own file path.
       task = single_task(<<-YAML)
         - include_tasks:
             file: "{{ item }}"
@@ -3880,14 +3440,8 @@ describe Krikri::PlaybookParser do
     end
 
     it "parses with_subelements: on the include statement itself without rejecting it as an invalid TaskInclude attribute" do
-      # Real bug found benchmarking f5devcentral.bigiq_move_app_dashboard/
-      # .bigiq_pinning_deploy_objects, both looping an `include_tasks:`
-      # over `with_subelements: [apps, pin]` - TASK_INCLUDE_VALID_KEYWORDS
-      # had every other with_* loop-lookup variant (with_items,
-      # with_fileglob, with_first_found, ...) but not this one, so the
-      # parser raised "'with_subelements' is not a valid attribute for a
-      # TaskInclude" and refused to even start the play (rc=4, no recap)
-      # where ansible-core runs it fine.
+      # TASK_INCLUDE_VALID_KEYWORDS includes with_subelements: alongside
+      # the other with_* loop variants.
       task = single_task(<<-YAML)
         - include_tasks: move-merge.yaml
           vars:
@@ -3946,15 +3500,9 @@ describe Krikri::PlaybookParser do
     end
 
     it "puts vars: into BOTH task.vars (the include's own loop:/when: scope) and task.include_vars (propagated to the included file)" do
-      # Real bug found benchmarking round166's buluma.bitbucket on Rocky
-      # 9.6: `loop: "{{ query('first_found', _params) }}"` with `vars:
-      # {_params: ...}` on the SAME include_tasks: task ("Include release
-      # specific tasks") - task.vars stayed empty (only task.include_vars
-      # was populated), so build_vars_context never saw `_params` when
-      # resolving the include's own loop, which silently resolved to zero
-      # items and skipped the whole include - even though the identically-
-      # shaped `include_vars:` sibling task with the same `_params` vars:
-      # block worked fine.
+      # task.vars: on the include_tasks: task itself must reach the vars
+      # context used to resolve the include's own loop (e.g.
+      # `loop: "{{ query('first_found', _params) }}"`).
       task = single_task(<<-YAML)
         - include_tasks: "{{ _loop_var }}"
           loop: "{{ query('first_found', _params) }}"
@@ -3984,11 +3532,9 @@ describe Krikri::PlaybookParser do
     end
 
     it "refuses the whole playbook (Ansible's IncludeRole.load, rc=4) for an include_role: with no name:" do
-      # Live-verified against ansible-core 2.19.11: IncludeRole.load
-      # runs at playbook-load time, so a missing name aborts the run with
-      # "'name' is a required field for include_role." + the task's
-      # Origin block (rc=4, no play banner) - the old expectation (a soft
-      # per-task warning, play silently emptied) was wrong against real.
+      # IncludeRole.load runs at playbook-load time, so a missing name
+      # aborts the run with "'name' is a required field for include_role."
+      # + the task's Origin block (rc=4, no play banner).
       assert_raises_message(Krikri::IncludeDirectiveError,
         "'name' is a required field for include_role.") do
         Krikri::PlaybookParser.parse_string(<<-YAML)
@@ -4004,10 +3550,9 @@ describe Krikri::PlaybookParser do
     it "keeps a non-string name: value for the RUN-time abort (real only requires the key at load)" do
       # Real's IncludeRole.load only requires the name/role KEY to exist
       # (role_include.py); the type check happens later, in RoleInclude.
-      # load's "Invalid role definition." - which for the dynamic form
-      # runs at RUN time, after the task banner has printed (issue #761,
-      # live-verified vs 2.19.11). So parsing must NOT refuse the
-      # playbook here; the executor aborts instead.
+      # load's "Invalid role definition." - for the dynamic form that runs
+      # at RUN time, after the task banner has printed (issue #761), so
+      # parsing must NOT refuse the playbook here.
       task = single_task(<<-YAML)
         - include_role:
             name: 50
@@ -4020,9 +3565,8 @@ describe Krikri::PlaybookParser do
 
     it "refuses the whole playbook (Ansible's RoleInclude.load, rc=4) for a static import_role: with a non-string name:" do
       # A static import_role: resolves the role during playbook load, so
-      # real's RoleInclude.load "Invalid role definition." fires at load
-      # time there - no play banner (issue #761, live-verified vs
-      # 2.19.11, rc=4).
+      # RoleInclude.load's "Invalid role definition." fires at load time -
+      # no play banner (issue #761, rc=4).
       assert_raises_message(Krikri::IncludeDirectiveError,
         "Invalid role definition.") do
         Krikri::PlaybookParser.parse_string(<<-YAML)
@@ -4119,11 +3663,8 @@ describe Krikri::PlaybookParser do
     end
 
     # mysql_query's bound parameters ride the same JSON wire as `query:`:
-    # a literal YAML `positional_args: ['']` comma-joins to the EMPTY
-    # string, so the plugin-side JSON decode saw "not a list" and failed
-    # the task before it ever reached the server (claranet.mariadb's
-    # "Get list of hosts for the anonymous user.", issue #455) - real
-    # ansible accepts it and only fails later, at the connection.
+    # a literal YAML `positional_args: ['']` must stay an empty list, not
+    # comma-join to the empty string (issue #455).
     it "JSON-encodes mysql_query positional_args/named_args containers" do
       task = single_task(<<-YAML)
         - name: t
@@ -4200,18 +3741,10 @@ describe Krikri::PlaybookParser do
     end
 
     it "recovers the octal digit text for an unquoted mode: value" do
-      # Real bug found benchmarking cloudalchemy.prometheus's own
-      # directory/file tasks (mode: 0770, mode: 0644, unquoted - the way
-      # most real playbooks write it): YAML 1.1 treats a leading-zero
-      # unquoted scalar as octal notation, and Crystal's own YAML parser
-      # follows that, silently resolving "0770" to the *decimal* value
-      # 504 rather than preserving the literal digit text Ansible's
-      # own YAML loader would. stringify_value's normal Int64 handling
-      # then produced the literal string "504", which file.cr's own
-      # octal parser (mode.to_i(8)) reinterpreted as MORE octal digits -
-      # a chmod of 0o504 instead of the intended 0o770. In one real case
-      # this was restrictive enough that the prometheus service user
-      # couldn't even read its own config file.
+      # YAML 1.1 treats a leading-zero unquoted scalar as octal notation,
+      # but Crystal's YAML parser resolves "0770" to decimal 504 rather than
+      # preserving the literal digit text Ansible's loader sees; preserve
+      # the literal digits so mode: 0770 becomes 0o770, not 0o504.
       task = single_task(<<-YAML)
         - name: t
           ansible.builtin.file:
@@ -4241,15 +3774,9 @@ describe Krikri::PlaybookParser do
     end
 
     it "prepends a leading zero so copy.cr/template.cr's own starts_with?(\"0\") octal check still fires" do
-      # Real regression caught immediately after the fix above, on the
-      # very next task in the same real-host round: Int#to_s(8) never
-      # includes a leading zero, but copy.cr and template.cr (unlike
-      # file.cr's own regex-based parser, which treats a leading zero as
-      # always-optional) branch on `mode.starts_with?("0")` to decide
-      # octal-vs-decimal. Without the leading zero, "640" reached
-      # template.cr's own parser as a bare *decimal* 640, chmod'ing
-      # prometheus's own config file to an unreadable 1200 instead of
-      # 0640.
+      # Int#to_s(8) drops the leading zero, but copy.cr and template.cr
+      # branch on `mode.starts_with?("0")` to decide octal-vs-decimal; keep
+      # the leading zero so 0640 stays octal.
       task = single_task(<<-YAML)
         - name: t
           ansible.builtin.template:
@@ -4274,16 +3801,11 @@ describe Krikri::PlaybookParser do
     end
 
     it "does not octal-reformat a mode: int whose module argspec types it str (async_status)" do
-      # The YAML-octal rescue exists for the permission-style modules
-      # (file/copy/template - their argspec declares mode: type raw, and
-      # the module reformats the int through '%04o' itself). async_status's
-      # `mode` is an ordinary str-typed choices param (status/cleanup), so
-      # real ansible-playbook passes the int's DECIMAL text through and its
-      # invalid-choice error for `async_status: mode: 36` reads
-      # "value of mode must be one of: status, cleanup, got: 36"
-      # (live-verified vs 2.19.11). The unconditioned rescue turned that
-      # into "got: 044" (issue #759). The int keeps its native-typed
-      # literal marker so plugins that type-check still see the int.
+      # The YAML-octal rescue is only for permission-style modules
+      # (file/copy/template, mode: type raw -> '%04o'); async_status's `mode`
+      # is a str-typed choices param and gets the int's DECIMAL text, so its
+      # invalid-choice error reads "got: 36" (issue #759). The int keeps its
+      # native-typed literal marker for plugins that type-check.
       task = single_task(<<-YAML)
         - name: t
           ansible.builtin.async_status:
@@ -4296,16 +3818,9 @@ describe Krikri::PlaybookParser do
   end
 
   describe "legacy inline key=value module args" do
-    # Real bug found benchmarking geerlingguy.redis: its handler uses
-    # the legacy free-form syntax (`service: "name={{ x }} state=y"`),
-    # where a value itself contains `{{ redis_daemon }}` - a Jinja span
-    # with its own internal spaces. split_shell_like tokenized on every
-    # whitespace character with no awareness of `{{ }}`/`{% %}` as an
-    # opaque span, shattering the expression into three bogus tokens
-    # (`name={{`, `redis_daemon`, `}}`) - the middle two silently
-    # dropped (no `=`), leaving params["name"] as the literal,
-    # unrenderable string "{{". The service module then tried to
-    # restart a unit literally named "{{".
+    # The legacy free-form syntax (`service: "name={{ x }} state=y"`) can
+    # contain a Jinja span with internal spaces (`{{ redis_daemon }}`);
+    # split_shell_like must treat `{{ }}`/`{% %}` as opaque spans.
     it "keeps a {{ }} expression with internal spaces as one token" do
       task = single_task(<<-YAML)
         - name: t
@@ -4328,15 +3843,8 @@ describe Krikri::PlaybookParser do
   end
 
   describe "command:/shell: trailing special params (creates:/removes:/chdir:/executable:)" do
-    # Real bug found benchmarking geerlingguy.firewall's own "Flush
-    # iptables the first time playbook runs." task: `command: >
-    # iptables -F creates=/etc/firewall.bash`. Ansible's command:/
-    # shell: modules recognize these as trailing key=value params
-    # written inline, stripping them out of the actual command text
-    # before running it - previously the ENTIRE string was dumped
-    # verbatim into cmd, so "iptables -F creates=/etc/firewall.bash"
-    # ran literally and iptables failed trying to interpret
-    # "creates=..." as an option/chain name.
+    # Free-form command:/shell: strings accept inline key=value params
+    # (creates=, chdir=, ...); strip them out of the command text.
     it "extracts a trailing creates= and leaves the rest of the command untouched" do
       task = single_task(<<-YAML)
         - name: t
@@ -4359,15 +3867,9 @@ describe Krikri::PlaybookParser do
     end
 
     it "extracts a trailing special param whose templated value has internal spaces" do
-      # Real bug found benchmarking geerlingguy.logstash's own "Get list
-      # of installed plugins." task: `./bin/logstash-plugin list
-      # chdir={{ logstash_dir }}` - the near-universal `{{ x }}` spacing
-      # style. The value alternation only had a quoted-string or bare
-      # `\S+` option, and `\S+` only matched up to the template's own
-      # leading space ("{{"), leaving "target_dir }}" where `\s*\z`
-      # needed pure trailing whitespace - the whole match failed
-      # silently, so chdir was never applied at all and the untemplated
-      # "chdir={{ logstash_dir }}" text stayed glued onto the command.
+      # `chdir={{ logstash_dir }}` - the near-universal `{{ x }}` spacing
+      # style: the value alternation must accept a template span with
+      # internal spaces followed by trailing whitespace.
       task = single_task(<<-YAML)
         - name: t
           ansible.builtin.command: ./bin/logstash-plugin list chdir={{ logstash_dir }}
@@ -4378,17 +3880,8 @@ describe Krikri::PlaybookParser do
     end
 
     it "extracts a trailing special param with a single template block followed by trailing literal text" do
-      # Real bug found benchmarking geerlingguy.solr's own "Run Solr
-      # installation script." task: `creates={{ solr_install_path
-      # }}/bin/solr` - exactly one `{{ }}` block followed by literal
-      # text and no further "}}" anywhere else in the string. The old
-      # `\{\{.*?\}\}` alternative only ever matches a single brace
-      # pair; it happened to keep working for values with a SECOND
-      # template block further along (the lazy `.*?` could backtrack
-      # into it), but with only one block and no other "}}" to reach,
-      # the whole alternation failed outright, so extraction silently
-      # never ran and "creates={{ solr_install_path }}/bin/solr" stayed
-      # glued onto the command, running literally.
+      # A single `{{ }}` block followed by literal text and no second
+      # "}}": the value regex must handle exactly one template block.
       task = single_task(<<-YAML)
         - name: t
           ansible.builtin.command: /opt/solr/bin/install_solr_service.sh creates={{ solr_install_path }}/bin/solr
@@ -4399,19 +3892,9 @@ describe Krikri::PlaybookParser do
     end
 
     it "extracts two separate trailing special params, each with its own template block, without one absorbing the other" do
-      # Real bug found benchmarking geerlingguy.svn's own "Create a
-      # test repository." task: `svnadmin create testrepo chdir={{
-      # svn_repository_home }} creates={{ svn_repository_home }}/
-      # testrepo/README.txt` - TWO separate key=value params, each with
-      # its own `{{ }}` block. The regex-based extraction's `\{\{.*?
-      # \}\}` alternative could backtrack straight through the entire
-      # `creates=` param (including the space and braces separating it
-      # from `chdir=`) to reach ITS closing "}}", so `chdir`'s value
-      # absorbed the whole trailing "{{ svn_repository_home }}
-      # creates={{ svn_repository_home }}/testrepo/README.txt" as one
-      # blob instead of stopping at its own param boundary - `chdir=`
-      # failed outright ("No such file or directory") on the resulting
-      # not-a-real-path string.
+      # TWO separate key=value params, each with its own `{{ }}` block: the
+      # value regex must stop at its own param boundary, not backtrack
+      # through the next `creates=` param's braces.
       task = single_task(<<-YAML)
         - name: t
           ansible.builtin.command: svnadmin create testrepo chdir={{ svn_repository_home }} creates={{ svn_repository_home }}/testrepo/README.txt
@@ -4423,20 +3906,9 @@ describe Krikri::PlaybookParser do
     end
 
     it "preserves internal newlines in a multi-statement shell: command, not just a trailing chdir/creates" do
-      # Real bug found benchmarking buluma.consul_ca (round 157):
-      # extract_command_special_params tokenized the WHOLE raw string
-      # via split_shell_like and rejoined the surviving tokens with
-      # `.join(" ")` - unconditionally, even when there were no
-      # trailing key=value params to strip at all. That collapsed every
-      # real newline in a multi-line `shell:` string (a common idiom
-      # for readability: `"set -euo pipefail\ncmd1 | cmd2\n"`) into a
-      # single space. `set -euo pipefail cmd1 | cmd2` on ONE line means
-      # something completely different from Ansible's two
-      # sequential statements: `set` just assigns its trailing words as
-      # positional parameters ($1, $2, ...) and does NOT execute them -
-      # the actual `cmd1 | cmd2` pipeline the role intended never ran
-      # at all, while ansible-playbook (which never rejoins/
-      # re-tokenizes the command string this way) ran it correctly.
+      # extract_command_special_params must not rejoin tokens with spaces
+      # when no trailing key=value params were stripped: that collapses
+      # real newlines in multi-line shell: strings.
       task = single_task(<<-YAML)
         - name: t
           ansible.builtin.shell: "echo one\\necho two\\n"
@@ -4466,17 +3938,11 @@ describe Krikri::PlaybookParser do
     end
 
     it "extracts creates= from inside a whole-command {% if %} block at parse time, leaving the block in cmd (kamaln7.swapfile shape)" do
-      # Found live via kamaln7.swapfile: the whole free-form string is a
-      # `{% if %}...{% endif %}` block. Ansible's parse_kv runs at
-      # TASK-PARSE time over every whitespace-delimited token, so each
-      # branch's `creates={{ swapfile_location }}` becomes the module's
-      # `creates` param BEFORE any templating (live-verified vs
-      # 2.19.11: the module args carry `creates` and a `_raw_params`
-      # with no `creates=` text left in it) while the block itself stays
-      # in cmd and renders down to one branch afterwards. The
-      # post-render half below stays pinned too - a key=value that only
-      # exists AFTER templating still has to be caught from the
-      # rendered text the executor really hands the module.
+      # Ansible's parse_kv runs at TASK-PARSE time over every whitespace-
+      # delimited token, so a creates= inside `{% if %}...{% endif %}`
+      # becomes the module's `creates` param BEFORE templating while the
+      # block stays in cmd and renders down to one branch. Key=value that
+      # only exists after templating is caught from the rendered text too.
       task = single_task(<<-YAML)
         - name: t
           ansible.builtin.command: >
@@ -4505,13 +3971,8 @@ describe Krikri::PlaybookParser do
     end
 
     it "extracts a leading special param, keeping the rest of the command byte-for-byte (rzfeeser shape)" do
-      # Real bug found benchmarking rzfeeser.ansible_role_minecraft's
-      # own `command: "chdir=~/minecraft/ screen -S minecraft -d -m
-      # run.sh"` (round 1500301): parse_kv strips key=value tokens from
-      # ANY position, so real runs `screen` inside ~/minecraft/, while
-      # the old trailing-only strip left `chdir=~/minecraft/` glued to
-      # the front and the spawn died with a bogus
-      # `No such file or directory: b'chdir=~/minecraft/'`.
+      # parse_kv strips key=value tokens from ANY position (`chdir=...
+      # screen ...`), not just the trailing ones.
       task = single_task(<<-YAML)
         - name: t
           ansible.builtin.command: "chdir=~/minecraft/ screen -S minecraft -d -m /root/minecraft/run.sh"
@@ -4552,20 +4013,11 @@ describe Krikri::PlaybookParser do
   end
 
   describe ".strip_line_continuation_tokens (standalone-backslash drop)" do
-    # Real bug found benchmarking githubixx.kubernetes_ca (round900207),
-    # "Generate the etcd certificate authority (CA) and private key":
-    # a folded-scalar `shell: >` with trailing `\` continuations. PyYAML
-    # folds that to "...errexit; \ set -o pipefail..." which bash itself
-    # rejects (exit 127, "line 1:  set: command not found" - the `\ `
-    # starts a command word " set" that is no builtin); Ansible
-    # succeeds because its controller runs parse_kv → split_args on the
-    # free-form string at parse time and split_args drops every
-    # standalone `\` token BEFORE the string is ever templated or handed
-    # to bash. Byte-for-byte expectations below were captured live from
-    # ansible-playbook 2.19 on a minimal repro of the exact folded
-    # shape (logged via a wrapping `executable:` and cross-checked
-    # against the module-visible `cmd`).
-    it "drops standalone backslashes from the exact round900207 folded-scalar shape, preserving internal spacing and the trailing newline" do
+    # A folded-scalar `shell: >` with trailing `\` continuations: Ansible's
+    # controller runs parse_kv -> split_args on the free-form string at
+    # parse time and split_args drops every standalone `\` token before the
+    # string is templated or handed to bash.
+    it "drops standalone backslashes from the folded-scalar shape, preserving internal spacing and the trailing newline" do
       task = single_task(<<-YAML)
         - name: t
           ansible.builtin.shell: >
@@ -4593,9 +4045,7 @@ describe Krikri::PlaybookParser do
 
     it "collapses a mid-line standalone backslash and its separator to a single space" do
       # Real split_args: token `\` dropped, remaining tokens rejoined by
-      # join_args with single spaces (the buluma.influxdb2 round-155
-      # authoring convention, at the controller layer rather than the
-      # command plugin's argv layer this time).
+      # join_args with single spaces.
       Krikri::PlaybookParser.strip_line_continuation_tokens("influx ping \\ --host host.example").must_equal("influx ping --host host.example")
     end
 
@@ -4637,8 +4087,7 @@ describe Krikri::PlaybookParser do
 
   describe "nameless task fallback name" do
     it "uses the as-written action name, not an index-based 'Task N', for a nameless module task" do
-      root = File.tempname("nameless-task-spec")
-      Dir.mkdir_p(root)
+      root = scratch_dir("nameless-task-spec")
       File.write(File.join(root, "site.yml"), <<-YAML)
         - hosts: all
           tasks:
@@ -4654,8 +4103,7 @@ describe Krikri::PlaybookParser do
     end
 
     it "falls back to the directive's own keyword for a nameless include_tasks/block/meta task" do
-      root = File.tempname("nameless-task-directives-spec")
-      Dir.mkdir_p(root)
+      root = scratch_dir("nameless-task-directives-spec")
       File.write(File.join(root, "included.yml"), <<-YAML)
         - debug: {msg: hi}
         YAML
@@ -4677,13 +4125,10 @@ describe Krikri::PlaybookParser do
     end
 
     it "falls back to the AS-WRITTEN meta keyword for a nameless FQCN meta task" do
-      # Issue #685: an unnamed `ansible.builtin.meta: end_host` task used
-      # to get the hardcoded fallback name "meta", so its banner printed
-      # `TASK [meta]` where real (2.20.1) echoes the written spelling,
-      # `TASK [ansible.builtin.meta]` - the same as-written rule every
-      # other unnamed task's banner follows.
-      root = File.tempname("nameless-fqcn-meta-spec")
-      Dir.mkdir_p(root)
+      # Issue #685: an unnamed `ansible.builtin.meta: end_host` echoes the
+      # written spelling in its banner, `TASK [ansible.builtin.meta]`, the
+      # same as-written rule every other unnamed task follows.
+      root = scratch_dir("nameless-fqcn-meta-spec")
       File.write(File.join(root, "site.yml"), <<-YAML)
         - hosts: all
           tasks:
@@ -4700,14 +4145,10 @@ describe Krikri::PlaybookParser do
 
   describe ".resolve_include_path" do
     it "falls back to the role root when the target isn't under the including file's own tasks/ dir" do
-      # Real bug found benchmarking ansible-network.cisco_ios (round821):
-      # tasks/main.yml's own `include_tasks: includes/init.yaml` targets
-      # <role>/includes/init.yaml, a sibling of tasks/ - not <role>/
-      # tasks/includes/init.yaml, which doesn't exist. Ansible-
-      # playbook finds it via its own role-root fallback search; this
-      # engine raised "Included tasks file not found" and crashed the
-      # whole run outright instead of just failing this one task.
-      role_root = File.tempname("role-root")
+      # A role-root `include_tasks: includes/init.yaml` targets
+      # <role>/includes/init.yaml, a sibling of tasks/, via Ansible's
+      # role-root fallback search.
+      role_root = scratch_dir("role-root")
       Dir.mkdir_p(File.join(role_root, "tasks"))
       Dir.mkdir_p(File.join(role_root, "includes"))
       File.write(File.join(role_root, "includes", "init.yaml"), "- name: noop\n  ansible.builtin.debug: {msg: hi}\n")
@@ -4719,20 +4160,11 @@ describe Krikri::PlaybookParser do
     end
 
     it "falls back to the role's tasks/ root when a nested include's relative path doubles a directory segment" do
-      # Real bug found in a 150-role overnight round (inmotionhosting.
-      # apache): tasks/configure/main.yml's own `include_tasks:
-      # "configure/{{ ansible_os_family | lower }}.yml"` is written
-      # relative to the role's tasks/ ROOT (a role convention: every
-      # include_tasks: path inside <role>/tasks/**, however deeply
-      # nested, is anchored at tasks/ itself, not at the including
-      # file's own directory) - Ansible finds <role>/tasks/
-      # configure/debian.yml this way. Resolving relative to file_dir
-      # (tasks/configure/) doubled it into tasks/configure/configure/
-      # debian.yml, which doesn't exist, and this engine raised
-      # "Included tasks file not found" - a different, closer-to-caller
-      # fallback than the role-ROOT case above (that one is a SIBLING of
-      # tasks/, not nested under it).
-      role_root = File.tempname("role-root-tasks-fallback")
+      # tasks/configure/main.yml's own `include_tasks:
+      # "configure/{{ ansible_os_family | lower }}.yml"` is relative to the
+      # role's tasks/ ROOT (every include_tasks: path inside <role>/tasks/**
+      # is anchored at tasks/ itself), not the including file's own directory.
+      role_root = scratch_dir("role-root-tasks-fallback")
       Dir.mkdir_p(File.join(role_root, "tasks", "configure"))
       File.write(File.join(role_root, "tasks", "configure", "debian.yml"), "- name: noop\n  ansible.builtin.debug: {msg: hi}\n")
 
@@ -4747,7 +4179,7 @@ describe Krikri::PlaybookParser do
       # `import_tasks: file: warning_facts.yml` targets the role's
       # tasks/warning_facts.yml - Ansible's path_dwim_relative adds the
       # role's tasks/ root as a fallback even for a handler include.
-      role_root = File.tempname("role-handler-tasks-fallback")
+      role_root = scratch_dir("role-handler-tasks-fallback")
       Dir.mkdir_p(File.join(role_root, "handlers"))
       Dir.mkdir_p(File.join(role_root, "tasks"))
       File.write(File.join(role_root, "tasks", "warning_facts.yml"), "- name: noop\n  ansible.builtin.debug: {msg: hi}\n")
@@ -4766,7 +4198,7 @@ describe Krikri::PlaybookParser do
       # `<role>/tasks/setup/common//configure.yml`, redundant separator
       # and all. File.expand_path collapsed the `//`, which changed the
       # `included:` line's bytes against real ansible.
-      role_root = File.tempname("role-root-double-slash")
+      role_root = scratch_dir("role-root-double-slash")
       Dir.mkdir_p(File.join(role_root, "tasks", "setup", "common"))
       File.write(File.join(role_root, "tasks", "setup", "common", "configure.yml"), "- name: noop\n  ansible.builtin.debug: {msg: hi}\n")
 
@@ -4778,14 +4210,11 @@ describe Krikri::PlaybookParser do
     end
 
     it "keeps a literal ./ in the resolved path when the direct candidate exists" do
-      # Ansible's DataLoader.path_dwim_relative returns its first
-      # candidate - os.path.join(path, dirname, source) - raw, without
-      # normalisation, so `include_tasks: ./sub_role.yml` inside a role's
-      # tasks/main.yml prints `included: <role>/tasks/./sub_role.yml`
-      # (the `./` survives); this engine's File.expand_path collapsed it.
-      scratch = PluginSpecHelper.tmp_path("literal-dot-slash")
-      FileUtils.rm_rf(scratch) if Dir.exists?(scratch)
-      FileUtils.mkdir_p(scratch)
+      # Ansible's DataLoader.path_dwim_relative returns its first candidate
+      # - os.path.join(path, dirname, source) - raw, without normalisation,
+      # so `include_tasks: ./sub_role.yml` prints `included:
+      # <role>/tasks/./sub_role.yml` (the `./` survives).
+      scratch = scratch_dir("literal-dot-slash")
       role_root = File.join(scratch, "role-root")
       Dir.mkdir_p(File.join(role_root, "tasks"))
       File.write(File.join(role_root, "tasks", "sub_role.yml"), "- name: noop\n  ansible.builtin.debug: {msg: hi}\n")
@@ -4798,13 +4227,10 @@ describe Krikri::PlaybookParser do
     end
 
     it "normalises a ./tasks/ source resolved through the role-root fallback" do
-      # Issue #3035 (darexsu.graylog): tasks/main.yml's
-      # `include_tasks: "./tasks/01_...yml"` misses the raw tasks-root
-      # candidate (`<role>/tasks/./tasks/...`) and the normalised one, so
-      # real falls through to its unfrackpath'd role-root candidate
-      # (`<role>/./tasks/...` -> `<role>/tasks/...`). This engine raw-joined
-      # the role-root candidate and kept the `./`.
-      role_root = File.tempname("role-root-dot-tasks")
+      # Issue #3035: `include_tasks: "./tasks/01_...yml"` falls through to
+      # real's unfrackpath'd role-root candidate (`<role>/tasks/...`), not
+      # the raw-joined `./` form.
+      role_root = scratch_dir("role-root-dot-tasks")
       Dir.mkdir_p(File.join(role_root, "tasks"))
       File.write(File.join(role_root, "tasks", "01_install.yml"), "- name: noop\n  ansible.builtin.debug: {msg: hi}\n")
 
@@ -4816,16 +4242,11 @@ describe Krikri::PlaybookParser do
     end
 
     it "normalises a `..` source from a nested role task file, the way real's abspath candidate does" do
-      # Issue #2335 (ansible-lockdown.rhel9_stig): tasks/Cat2/
-      # RHEL-09-411xxx.yml's own `include_tasks: file: ../parse_etc_
-      # passwd.yml` prints `included: <role>/tasks/parse_etc_passwd.yml`
-      # on real - the `..` collapsed. Real's RAW candidate is
-      # os.path.join(role_path, "tasks", source), anchored at the top of
-      # tasks/ (= <role>/tasks/../parse_etc_passwd.yml here), which
-      # doesn't exist, so it falls through to an unfrackpath'd
-      # (abspath) candidate. This engine printed the including file's
-      # own `<role>/tasks/Cat2/../parse_etc_passwd.yml` instead.
-      role_root = File.tempname("role-root-parent-ascend")
+      # Issue #2335: real's RAW candidate is os.path.join(role_path,
+      # "tasks", source), anchored at the top of tasks/, which doesn't exist
+      # here, so it falls through to an unfrackpath'd candidate ->
+      # `included: <role>/tasks/parse_etc_passwd.yml`.
+      role_root = scratch_dir("role-root-parent-ascend")
       Dir.mkdir_p(File.join(role_root, "tasks", "Cat2"))
       File.write(File.join(role_root, "tasks", "parse_etc_passwd.yml"), "- name: noop\n  ansible.builtin.debug: {msg: hi}\n")
 
@@ -4837,12 +4258,11 @@ describe Krikri::PlaybookParser do
     end
 
     it "keeps a literal .. in the resolved path when that raw candidate exists" do
-      # The mirror of the case above, live-verified against
-      # ansible-core 2.21.6: tasks/main.yml doing `include_tasks: file:
-      # ../sibling.yml` for a sibling at the ROLE root prints
+      # The mirror of the case above: tasks/main.yml doing `include_tasks:
+      # file: ../sibling.yml` for a sibling at the ROLE root prints
       # `included: <role>/tasks/../sibling.yml` - real's raw candidate
       # does exist there, so it is returned untouched.
-      role_root = File.tempname("role-root-parent-raw")
+      role_root = scratch_dir("role-root-parent-raw")
       Dir.mkdir_p(File.join(role_root, "tasks"))
       File.write(File.join(role_root, "sibling.yml"), "- name: noop\n  ansible.builtin.debug: {msg: hi}\n")
 
@@ -4854,14 +4274,10 @@ describe Krikri::PlaybookParser do
     end
 
     it "falls back to the playbook dir for a non-role include when the target isn't under the including file's own dir" do
-      # Issue #690: a playbook subdirectory's include_tasks that names a
-      # sibling by a path relative to the PLAYBOOK directory (`sub/a.yml`
-      # doing `include_tasks: sub/b.yml`, the `tasks_only/` convention).
-      # Ansible's search for a non-role include ends with the playbook
-      # dir (loader.get_basedir() + source) regardless of the including
-      # file's own directory; this engine used to stop at the including
-      # file's dir, doubling the path into sub/sub/b.yml.
-      pb_root = File.tempname("playbook-sub")
+      # Issue #690: a non-role include's search ends with the playbook dir
+      # (loader.get_basedir() + source) regardless of the including file's
+      # own directory.
+      pb_root = scratch_dir("playbook-sub")
       Dir.mkdir_p(File.join(pb_root, "sub"))
       File.write(File.join(pb_root, "sub", "b.yml"), "- name: noop\n  ansible.builtin.debug: {msg: hi}\n")
 
@@ -4877,7 +4293,7 @@ describe Krikri::PlaybookParser do
       # source, so that's the path its "Could not find or access" error
       # shows even for a non-role include - not the doubled
       # including-file-relative path.
-      pb_root = File.tempname("playbook-missing")
+      pb_root = scratch_dir("playbook-missing")
       Dir.mkdir_p(File.join(pb_root, "sub"))
 
       resolved = Krikri::PlaybookParser.resolve_include_path("sub/b.yml", File.join(pb_root, "sub"), pb_root)
@@ -4888,15 +4304,8 @@ describe Krikri::PlaybookParser do
   end
 
   describe "meta: task vars: parsing" do
-    # Regression: linux-system-roles.podman (round 310089) gates its twin
-    # "Podman package version must be 5.0 or later for Pod quadlets"
-    # fail:/meta: end_host pair through each task's OWN vars: block
-    # (`vars: {__has_type_pod: "{{ ... selectattr ... }}"}`, consumed by
-    # that same task's when:). parse_meta_task early-returns before
-    # parse_common_task_attributes ever runs, so a meta: task's vars:
-    # were silently dropped and its when: raised "'__has_type_pod' is
-    # undefined" - failing the whole run - while the fail: twin (an
-    # ordinary task) evaluated fine.
+    # parse_meta_task must parse a meta: task's own vars: too, for its
+    # when: (`vars: {__has_type_pod: ...}`).
     it "parses task-level vars: on a meta: task into task.vars for its own when:" do
       task = single_task(<<-YAML)
         - name: Verify podman version supports Pod quadlets
@@ -4913,11 +4322,8 @@ describe Krikri::PlaybookParser do
   end
 
   describe "with_community.general.filetree: parsing" do
-    # Regression: buluma.vector (round 300054) iterates its config
-    # skeleton with `with_community.general.filetree:` - previously an
-    # unrecognized task key, silently dropped, leaving `item` unbound so
-    # `when: item.state == 'directory'` raised "'item.state' is
-    # undefined" instead of iterating the tree.
+    # `with_community.general.filetree:` is a recognized task key, parsed
+    # into loop_filetree.
     it "parses an array of source directories into loop_filetree, raw" do
       task = single_task(<<-YAML)
         - name: Create templates config skeleton
@@ -4960,12 +4366,8 @@ describe Krikri::PlaybookParser do
   end
 
   describe "with_filetree: bare-spelling parsing" do
-    # Regression: ipr-cnrs.xymon_server (round 29907002, issue #1137)
-    # spells the keyword bare - `with_filetree:` - and Ansible resolves
-    # that to community.general's filetree lookup. It used to fall through
-    # to the generic lookup-loop fallback, which has no filetree
-    # implementation, so the task died with "The lookup plugin 'filetree'
-    # was not found." instead of iterating the tree.
+    # Issue #1137: bare `with_filetree:` resolves to community.general's
+    # filetree lookup and parses into loop_filetree.
     it "parses the bare spelling into loop_filetree, raw" do
       task = single_task(<<-YAML)
         - name: Create templates config skeleton
