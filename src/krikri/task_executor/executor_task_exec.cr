@@ -4601,7 +4601,7 @@ module Krikri
       # same thing (an action plugin delegating to setup), so it gets the
       # identical gate - on a gather_facts: false play its invocation IS
       # the host's first gather.
-      if FACTS_MODULE_NAMES.includes?(task.module_name.split(".").last)
+      if facts_module_task?(task)
         final_params["_first_gather"] = first_gather_for_host?(host).to_s
         # Real's discovered_interpreter_python stamp rides a result only
         # when the task was not delegated or carried `delegate_facts: true`

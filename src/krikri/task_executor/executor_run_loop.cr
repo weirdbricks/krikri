@@ -1732,7 +1732,7 @@ module Krikri
     # The vars that select the Python a module runs under (issue #1005):
     # ansible_python_interpreter when the host pins one, and the
     # interpreter discovery recorded in discovered_interpreter_python.
-    INTERPRETER_VAR_KEYS = ["ansible_python_interpreter", "discovered_interpreter_python"]
+    private INTERPRETER_VAR_KEYS = ["ansible_python_interpreter", "discovered_interpreter_python"]
 
     # The `-> target` label for display sites that have no already-
     # resolved exec_host at hand (loop-source failure lines,
@@ -1846,6 +1846,26 @@ module Krikri
       nil
     end
 
+    # The shared wording for a when: clause failure that surfaces as a
+    # WhenEvaluationError: conditional_failure_detail picks the wording
+    # class from the phase that failed (render vs expression), so the
+    # braced-render and unbraced-evaluate rescues below cannot drift when
+    # a failure class is added or reworded. *cause_text* carries a
+    # plugin's separate cause link (TestPluginError's own cause_text,
+    # FilterPluginError's cause_record) for the [ERROR] chain; nil for
+    # the plain conditional failures.
+    private def raise_when_evaluation_error(
+      when_condition : String,
+      ex : Exception,
+      render_phase : Bool = false,
+      template_origin : Bool = false,
+      cause_text : String? = nil,
+    ) : NoReturn
+      raise WhenEvaluationError.new(
+        "Task failed: #{WHEN_EXPRESSION_FAILED_PREFIX}#{ConditionalEvaluator.conditional_failure_detail(ex, when_condition, render_phase: render_phase, template_origin: template_origin)}",
+        cause_text)
+    end
+
     private def evaluate_when(when_condition : String, vars_context : Hash(String, JSON::Any), host : Host, substitutor : VarSubstitutor? = nil, task : Task? = nil) : Bool
       # Real refuses a conditional whose raw YAML value is neither a string
       # nor a bare boolean before it compiles or templates anything
@@ -1954,7 +1974,7 @@ module Krikri
                                   else
                                     when_condition
                                   end
-        rescue ex : VariableSubstitutor::FilterEngine::FilterFailureError
+        rescue ex : VariableSubstitutor::FilterEngine::FilterFailureError | VariableSubstitutor::FilterEngine::UnknownFilterError | VariableSubstitutor::UnknownTestError | PlusMinusOperandError
           # A filter that RAN and failed mid-render (first/last on an empty
           # sequence) is a conditional-evaluation failure in real, not the
           # "Syntax error in template:" wording an unresolvable FILTER NAME
@@ -1963,8 +1983,7 @@ module Krikri
           # conditional: No first item, sequence was empty."). A role-local
           # filter's own failure keeps the plugin wording real prints for it
           # (live-probed same session, both when: forms).
-          raise WhenEvaluationError.new("Task failed: #{WHEN_EXPRESSION_FAILED_PREFIX}#{ConditionalEvaluator.conditional_failure_detail(ex, when_condition, render_phase: true)}")
-        rescue ex : VariableSubstitutor::FilterEngine::UnknownFilterError | VariableSubstitutor::UnknownTestError
+          #
           # The `{{ }}`-wrapped `when:` form compiles its filter/test names
           # during the RENDER (substitute), before the unbraced form's own
           # compile gate below ever runs. Real fails the task there with
@@ -1973,8 +1992,7 @@ module Krikri
           # NOT the "Syntax error in expression" wording the unbraced
           # form's gate produces. Unrescued, the raise escaped substitute
           # itself and crashed the whole run instead of failing one task.
-          raise WhenEvaluationError.new("Task failed: #{WHEN_EXPRESSION_FAILED_PREFIX}#{ConditionalEvaluator.conditional_failure_detail(ex, when_condition, render_phase: true)}")
-        rescue ex : PlusMinusOperandError
+          #
           # The `{{ }}`-wrapped form is a TEMPLATE render, and real words an
           # operand TypeError that kills one "Error rendering template:
           # <msg>" - not the unbraced form's "Error rendering expression:"
@@ -1982,10 +2000,8 @@ module Krikri
           # template, `when: "[1] + 'x'"` expression). A genuinely undefined
           # NAME inside the braces stays the conditional wording
           # (`when: "{{ missing + 1 }}"` -> "Error while evaluating
-          # conditional: 'missing' is undefined"). Unrescued, the raise
-          # escaped substitute itself and crashed the whole run instead of
-          # failing one task.
-          raise WhenEvaluationError.new("Task failed: #{WHEN_EXPRESSION_FAILED_PREFIX}#{ConditionalEvaluator.conditional_failure_detail(ex, when_condition, render_phase: true)}")
+          # conditional: 'missing' is undefined").
+          raise_when_evaluation_error(when_condition, ex, render_phase: true)
         rescue ex : Krikri::TestPluginError
           # A TEST plugin's runtime failure while RENDERING an all-template
           # clause is the same conditional-evaluation failure class as the
@@ -2000,7 +2016,7 @@ module Krikri
           # and inside an include_tasks: file it degraded into a per-task
           # "Failed to load included tasks: ..." failure (ctorgalson.vim,
           # issue #2392).
-          raise WhenEvaluationError.new("Task failed: #{WHEN_EXPRESSION_FAILED_PREFIX}#{ConditionalEvaluator.conditional_failure_detail(ex, when_condition, render_phase: true)}", ex.cause_text)
+          raise_when_evaluation_error(when_condition, ex, render_phase: true, cause_text: ex.cause_text)
         end
 
         # Real re-runs the empty check on an all-template clause's render
@@ -2068,18 +2084,39 @@ module Krikri
           # gets this prefix; an undefined reference keeps the familiar
           # "Error while evaluating conditional: " shape (assert:'s own
           # identical split lives in assert_action_plugin.cr).
-          raise WhenEvaluationError.new("Task failed: #{WHEN_EXPRESSION_FAILED_PREFIX}#{ConditionalEvaluator.conditional_failure_detail(ex, when_condition)}")
-        rescue ex : RenderExpressionError
-          # A Python list-method's runtime failure ("'z' is not in list") or a
-          # string-container `in` TypeError: real words it "Error rendering
-          # expression: <msg>" with the plain prefix and no conditional
-          # wrapper (issue #1423, issue #3229).
-          raise WhenEvaluationError.new("Task failed: #{WHEN_EXPRESSION_FAILED_PREFIX}#{ConditionalEvaluator.conditional_failure_detail(ex, when_condition)}")
-        rescue ex : ConditionalEvaluator::OrderingTypeError
-          # A str-vs-number ordering comparison ('10' >= 1): Python's TypeError
-          # is an expression render failure in ansible too, framed the same way
-          # as the list-method one above (issue #219).
-          raise WhenEvaluationError.new("Task failed: #{WHEN_EXPRESSION_FAILED_PREFIX}#{ConditionalEvaluator.conditional_failure_detail(ex, when_condition)}")
+          raise_when_evaluation_error(when_condition, ex)
+        rescue ex : RenderExpressionError | ConditionalEvaluator::OrderingTypeError | VariableSubstitutor::FilterEngine::FilterFailureError | VariableSubstitutor::FilterEngine::UnknownFilterError | VariableSubstitutor::UnknownTestError
+          # RenderExpressionError: a Python list-method's runtime failure
+          # ("'z' is not in list") or a string-container `in` TypeError -
+          # real words it "Error rendering expression: <msg>" with the
+          # plain prefix and no conditional wrapper (issue #1423, issue
+          # #3229).
+          #
+          # OrderingTypeError: a str-vs-number ordering comparison
+          # ('10' >= 1) - Python's TypeError is an expression render
+          # failure in ansible too, framed the same way as the list-method
+          # one above (issue #219).
+          #
+          # FilterFailureError: same split as the braced-render rescue
+          # above - a filter that ran and failed is conditional-evaluation
+          # wording for a bare runtime failure (first/last on an empty
+          # sequence, live-probed vs 2.19.11 unbraced), the plugin's own
+          # message for a raising role-local filter (live-probed same
+          # session) - never the "Syntax error in expression:" wording an
+          # unresolvable FILTER NAME gets below.
+          #
+          # UnknownFilterError/UnknownTestError: a compile-time-rejected
+          # filter/test name gets Ansible's own "Syntax error in
+          # expression: " wording - Jinja's compiler rejects the name when
+          # it COMPILES the template, a different failure class from a
+          # runtime conditional-evaluation problem (live-verified vs
+          # 2.19.11: `when: x|version_compare(...)` and `when: x is list`
+          # both fatal "Task failed: Syntax error in expression: No
+          # filter/test named '...'.", found via adarnimrod.apache's
+          # assert: version_compare preflight). The delimiter sentence
+          # rides along whenever the RAW clause carries one (see
+          # ConditionalEvaluator.expression_syntax_error).
+          raise_when_evaluation_error(when_condition, ex)
         rescue ex : Krikri::FilterPluginError
           # A FILTER plugin's runtime failure (e.g. length on None) - real
           # prints its wrapper message with the plain "Task failed: " prefix
@@ -2087,8 +2124,8 @@ module Krikri
           # against 2.19.11 for the mandatory twin). A cause whose exception
           # carried an `obj` rides along as an extra chain record; every
           # other filter cause ends the chain at the wrapper (issue #2487).
-          raise WhenEvaluationError.new("Task failed: #{WHEN_EXPRESSION_FAILED_PREFIX}#{ConditionalEvaluator.conditional_failure_detail(ex, when_condition)}", ex.cause_record)
-        rescue ex : TestPluginError
+          raise_when_evaluation_error(when_condition, ex, cause_text: ex.cause_record)
+        rescue ex : Krikri::TestPluginError
           # A TEST plugin's runtime failure (the version test's own
           # validation errors: unknown kwargs, strict/version_type
           # conflicts, invalid operators/types, "Version comparison
@@ -2097,28 +2134,7 @@ module Krikri
           # failed: " prefix and no conditional wrapper (live-verified
           # against 2.19.11 for the kwargs matrix, round 5210000
           # follow-up: bodsch.icingaweb2's strict=True).
-          raise WhenEvaluationError.new("Task failed: #{WHEN_EXPRESSION_FAILED_PREFIX}#{ConditionalEvaluator.conditional_failure_detail(ex, when_condition)}", ex.cause_text)
-        rescue ex : VariableSubstitutor::FilterEngine::FilterFailureError
-          # Same FilterFailureError split as the braced-render rescue above:
-          # a filter that ran and failed is conditional-evaluation wording
-          # for a bare runtime failure (first/last on an empty sequence,
-          # live-probed vs 2.19.11 unbraced), the plugin's own message for a
-          # raising role-local filter (live-probed same session) - never the
-          # "Syntax error in expression:" wording an unresolvable FILTER
-          # NAME gets below.
-          raise WhenEvaluationError.new("Task failed: #{WHEN_EXPRESSION_FAILED_PREFIX}#{ConditionalEvaluator.conditional_failure_detail(ex, when_condition)}")
-        rescue ex : VariableSubstitutor::FilterEngine::UnknownFilterError | VariableSubstitutor::UnknownTestError
-          # A compile-time-rejected filter/test name gets Ansible's own
-          # "Syntax error in expression: " wording - Jinja's compiler
-          # rejects the name when it COMPILES the template, a
-          # different failure class from a runtime conditional-evaluation
-          # problem (live-verified vs 2.19.11: `when: x|version_compare(...)`
-          # and `when: x is list` both fatal "Task failed: Syntax error
-          # in expression: No filter/test named '...'.", found via
-          # adarnimrod.apache's assert: version_compare preflight). The
-          # delimiter sentence rides along whenever the RAW clause carries
-          # one (see ConditionalEvaluator.expression_syntax_error).
-          raise WhenEvaluationError.new("Task failed: #{WHEN_EXPRESSION_FAILED_PREFIX}#{ConditionalEvaluator.conditional_failure_detail(ex, when_condition)}")
+          raise_when_evaluation_error(when_condition, ex, cause_text: ex.cause_text)
         rescue ex
           # An operand TypeError that killed a VARIABLE's own value - reached
           # because the clause read it - is a failed TEMPLATE render in real,
@@ -2137,7 +2153,7 @@ module Krikri
           detail = ex.message.to_s
           template_origin = !!(task && host && PlusMinusOperandError.operand_type_message?(detail) &&
                                value_failure_var_origin(task, detail, reachable_from: when_condition, host: host))
-          raise WhenEvaluationError.new("Task failed: #{WHEN_EXPRESSION_FAILED_PREFIX}#{ConditionalEvaluator.conditional_failure_detail(ex, when_condition, template_origin: template_origin)}")
+          raise_when_evaluation_error(when_condition, ex, template_origin: template_origin)
         ensure
           VarSubstitutor.pop_current_when_site if task
         end
@@ -3664,6 +3680,95 @@ module Krikri
       end
     end
 
+    # The shared arg-finalization funnel for prepare_batch_step and
+    # execute_task_once: walks the Stage B task post-validate in real's
+    # Task fattribute order (block-name chain, late remote_user,
+    # environment, the post-validate keyword gates, optional templated
+    # action resolution, then module args) and turns a failure into
+    # Ansible's per-task failure result. Returns
+    # {task, substituted_params, substituted_env, failure}: *task* is the
+    # copy resolve_templated_action may return (the input otherwise),
+    # params/env are the rendered values on success, and *failure* is nil
+    # on success or the ready-to-return JSON::Any result.
+    #
+    # A BlockNameKeywordError is a KEYWORD failure in ansible (the child
+    # fails at "Error processing keyword 'name'"), not a task-arg
+    # finalization one - its own three-link chain, no "Finalization of
+    # task args" middle link. Any other raised exception during the
+    # substitution is Ansible's "finalization of task args failed" hard
+    # stop: one clean failed task (one recap entry; the play continues
+    # per when:/rescue: semantics), with changed: false (2.21.6's shape).
+    # lookup('url', ...) hitting a real HTTP error is the pre-existing
+    # case this class of rescue was built for; a strict:
+    # UndefinedVariableError would otherwise crash the whole run instead
+    # of failing just this task.
+    #
+    # The [ERROR] chain block is STASHED, never printed inline: both
+    # callers run during batch-build (prepare_batch_step for every
+    # member, and execute_task_once as a batch group's detour member)
+    # before the earlier members' results display - an inline print here
+    # put the block ahead of the previous task's changed: line (issue #14,
+    # pylabs.nginx). The display path prints it under this task's own
+    # banner, just before the fatal line; the solo path's display comes
+    # through the same flush, at the same relative position the inline
+    # print had.
+    #
+    # Deliberately NOT routed through apply_changed_failed_when:
+    # failed_when:/changed_when: only reinterpret a MODULE result, and
+    # arg finalization failed before any module ran - Ansible
+    # (ansible-core 2.19) still reports `fatal: ... Finalization of task
+    # args ... failed` on this task even with `failed_when: false` set
+    # (previously the finalization failure was funneled through
+    # failed_when: like a runtime result, so `failed_when: false`
+    # swallowed it as `ok:` and the play continued to the next task).
+    # ignore_errors: still applies downstream (Ansible honors it here:
+    # ignored=1, play continues), which this plain failed result
+    # preserves.
+    private def finalize_task_args(
+      task : Task,
+      host : Host,
+      vars_context : Hash(String, JSON::Any),
+      substitutor : VarSubstitutor,
+      resolve_action : Bool = false,
+    ) : {Task, Hash(String, String), Hash(String, String)?, JSON::Any?}
+      substituted_env : Hash(String, String)? = nil
+      substituted_params = Hash(String, String).new
+      begin
+        substitute_block_name_chain(task, substitutor)
+        # The task post-validate's own pass, for a host whose connection
+        # user is a magic variable (see #render_task_remote_user's late
+        # paragraph): the keyword's template renders here, after the
+        # become family and immediately ahead of the args, exactly as
+        # real's does.
+        render_task_remote_user(task, host, substitutor, late: true)
+        # environment: sits ahead of run_once:/ignore_errors:/timeout: and
+        # the module args in real's Task fattribute order (Task.post_validate
+        # walks environment before no_log, run_once, ignore_errors, timeout,
+        # debugger, args) - an undefined environment wins over them.
+        substituted_env = substitute_task_environment(task, substitutor)
+        if error = post_environment_keyword_invalid_error(task, host, vars_context)
+          return {task, substituted_params, substituted_env, keyword_failure_json(error, task)}
+        end
+        # ignore_errors: is post-validated with the rest of the keywords and
+        # ahead of the args (issue #2471): an undefined name fails the
+        # member before its module runs rather than being ignored.
+        if error = ignore_errors_keyword_undefined_error(task, vars_context)
+          return {task, substituted_params, substituted_env, keyword_failure_json(error, task)}
+        end
+        task = resolve_templated_action(task, substitutor) if resolve_action
+        substituted_params = expand_templated_args(substitute_task_params(task.params, substitutor, native_containers: task.module_name.ends_with?("set_fact"), module_name: task.module_name, task: task), substitutor, task)
+      rescue ex : BlockNameKeywordError
+        return {task, substituted_params, substituted_env, block_name_keyword_failure_json(ex, task)}
+      rescue ex
+        failed = ex.is_a?(TaskKeywordError) ? keyword_failure_json(ex, task) : finalization_failure_json(ex, task)
+        if ex.is_a?(UndefinedVariableError) && (text = finalization_error_block_text(task, ex, host, vars_context))
+          TaskExecutor.stash_finalization_error_block(failed, text)
+        end
+        return {task, substituted_params, substituted_env, failed}
+      end
+      {task, substituted_params, substituted_env, nil}
+    end
+
     private def prepare_batch_step(task : Task, host : Host, vars_context : Hash(String, JSON::Any), shared : VarSubstitutor? = nil, pre_become_flag_done : Bool = false, pre_become_flag_error : Exception? = nil, pre_become_user : String? = nil, pre_become_user_done : Bool = false, pre_become_user_error : Exception? = nil) : JSON::Any | BatchScript::Step
       substitutor = shared || VarSubstitutor.new(vars: vars_context, host_name: host.name)
 
@@ -3720,57 +3825,8 @@ module Krikri
 
       emit_directive_module_deprecation(task)
 
-      begin
-        substitute_block_name_chain(task, substitutor)
-        # The task post-validate's own pass, for a host whose connection user
-        # is a magic variable (see #render_task_remote_user's late paragraph):
-        # the keyword's template renders here, after the become family and
-        # immediately ahead of the args, exactly as real's does.
-        render_task_remote_user(task, host, substitutor, late: true)
-        # environment: sits ahead of run_once:/ignore_errors:/timeout: and
-        # the module args in real's Task fattribute order (Task.post_validate
-        # walks environment before no_log, run_once, ignore_errors, timeout,
-        # debugger, args) - an undefined environment wins over them.
-        substituted_env = substitute_task_environment(task, substitutor)
-        if error = post_environment_keyword_invalid_error(task, host, vars_context)
-          return keyword_failure_json(error, task)
-        end
-        # ignore_errors: is post-validated with the rest of the keywords and
-        # ahead of the args (issue #2471): an undefined name fails the
-        # member before its module runs rather than being ignored.
-        if error = ignore_errors_keyword_undefined_error(task, vars_context)
-          return keyword_failure_json(error, task)
-        end
-        substituted_params = expand_templated_args(substitute_task_params(task.params, substitutor, native_containers: task.module_name.ends_with?("set_fact"), module_name: task.module_name, task: task), substitutor, task)
-      rescue ex : BlockNameKeywordError
-        # A block name's strict-undefined failure is a KEYWORD failure in
-        # ansible (the child fails at "Error processing keyword 'name'"),
-        # not a task-arg finalization one - its own three-link chain, no
-        # "Finalization of task args" middle link.
-        return block_name_keyword_failure_json(ex, task)
-      rescue ex
-        # Same "finalization of task args failed" handling as
-        # execute_task_once's own identical rescue (see there) - this
-        # batched-path call site had no equivalent before, so a strict:
-        # UndefinedVariableError (or a lookup('url', ...) HTTP failure,
-        # the pre-existing case this class of rescue was built for) would
-        # have crashed the whole run instead of failing just this task.
-        # Same [ERROR] chain block + changed: false as
-        # execute_task_once's identical rescue (2.19.11 live-captured).
-        failed = ex.is_a?(TaskKeywordError) ? keyword_failure_json(ex, task) : finalization_failure_json(ex, task)
-        # Stash, don't print: batch-build prepares every member up front,
-        # BEFORE the earlier members' results display - an inline print
-        # here put the block ahead of the previous task's changed: line
-        # (issue #14, pylabs.nginx). The display path prints it under this
-        # task's own banner, just before the fatal line.
-        if ex.is_a?(UndefinedVariableError) && (text = finalization_error_block_text(task, ex, host, vars_context))
-          TaskExecutor.stash_finalization_error_block(failed, text)
-        end
-        # Not routed through apply_changed_failed_when - same reasoning as
-        # execute_task_once's identical rescue: failed_when:/changed_when:
-        # only reinterpret a MODULE result, and no module ran here.
-        return failed
-      end
+      task, substituted_params, substituted_env, arg_failure = finalize_task_args(task, host, vars_context, substitutor)
+      return arg_failure if arg_failure
 
       warn_groupby_storage(task)
       warn_markup_storage(task)
@@ -4396,9 +4452,16 @@ module Krikri
       PythonModuleRunner.shebang_launch_text(source, vars_context)
     end
 
-    # The module names that all run the fact gatherer (setup and its
-    # gather_facts action wrapper).
-    FACTS_MODULE_NAMES = %w[setup gather_facts]
+    # Whether *task* runs the fact gatherer (setup and its gather_facts
+    # action wrapper). Deliberately the 2.21-accepted short names rather
+    # than ArgspecValidator::FACTS_MODULE_NAMES: that list also matches the
+    # pre-2.21 `facts` alias (removed with a refusal in 2.21) and spells
+    # FQCNs for its full-name lookup, while the executor sites compare the
+    # short spelling after splitting the collection prefix.
+    private def facts_module_task?(task : Task) : Bool
+      short = task.module_name.split(".").last
+      short == "setup" || short == "gather_facts"
+    end
 
     # A facts module's `ansible_env` reports the ssh session it ran in: real's
     # shell chain leaves the module interpreter in `_`, and the `ssh -tt` pty
@@ -4408,7 +4471,7 @@ module Krikri
     # (issue #2379: tcharl.ansible_nameserver's `debug: var: <setup result>`
     # printed a `_` naming this engine's plugin binary and no SSH_TTY at all).
     private def add_facts_ssh_session_markers(params : Hash(String, String), task : Task, vars : Hash(String, JSON::Any)) : Nil
-      return unless FACTS_MODULE_NAMES.includes?(task.module_name.split(".").last)
+      return unless facts_module_task?(task)
       FactsGatherer.add_ssh_session_markers(params, SSHUnreachableMsg.pipelining_enabled?(vars))
     end
 
@@ -4603,64 +4666,8 @@ module Krikri
 
       emit_directive_module_deprecation(task)
 
-      begin
-        substitute_block_name_chain(task, substitutor)
-        # The task post-validate's own pass, for a host whose connection user
-        # is a magic variable (see #render_task_remote_user's late paragraph).
-        render_task_remote_user(task, host, substitutor, late: true)
-        # environment: precedes run_once:/ignore_errors:/timeout:/debugger:,
-        # action resolution and the module args in real's Task fattribute
-        # order, so an undefined environment wins over all of them.
-        substituted_env = substitute_task_environment(task, substitutor)
-        if error = post_environment_keyword_invalid_error(task, host, vars_context)
-          return keyword_failure_json(error, task)
-        end
-        # ignore_errors: is post-validated with the rest of the keywords,
-        # ahead of the args (issue #2471, live-verified vs 2.21.6: an
-        # undefined variable there wins over an undefined module arg, and
-        # loses to an undefined no_log:).
-        if error = ignore_errors_keyword_undefined_error(task, vars_context)
-          return keyword_failure_json(error, task)
-        end
-        task = resolve_templated_action(task, substitutor)
-        substituted_params = expand_templated_args(substitute_task_params(task.params, substitutor, native_containers: task.module_name.ends_with?("set_fact"), module_name: task.module_name, task: task), substitutor, task)
-      rescue ex : BlockNameKeywordError
-        # Same keyword-level shape as prepare_batch_step's identical
-        # rescue above: ansible fails the child at "Error processing
-        # keyword 'name'", not "Finalization of task args".
-        return block_name_keyword_failure_json(ex, task)
-      rescue ex
-        # A raised exception during param substitution (e.g. lookup('url',
-        # ...) hitting a real HTTP error - see ExpressionEvaluator#
-        # fetch_url_lines's own comment) is Ansible's "finalization of
-        # task args failed" hard stop: one clean failed task (one recap
-        # entry; the play continues per when:/rescue: semantics), with
-        # changed: false (2.21.6's shape).
-        result = ex.is_a?(TaskKeywordError) ? keyword_failure_json(ex, task) : finalization_failure_json(ex, task)
-        # Stash, don't print: when this runs as a batch group's detour
-        # member (execute_batch_group's fingerprint-mismatch path), the
-        # call happens during batch-build, before the earlier members'
-        # results display - an inline print put the block ahead of the
-        # previous task's changed: line (issue #14, pylabs.nginx). The
-        # display path prints it under this task's own banner, just before
-        # the fatal line; the solo path's display comes through the same
-        # flush, at the same relative position the inline print had.
-        if ex.is_a?(UndefinedVariableError) && (text = finalization_error_block_text(task, ex, host, vars_context))
-          TaskExecutor.stash_finalization_error_block(result, text)
-        end
-        # Deliberately NOT routed through apply_changed_failed_when:
-        # failed_when:/changed_when: govern whether a MODULE RESULT counts
-        # as failed/changed, and arg finalization failed before any module
-        # ran - Ansible (ansible-core 2.19) still reports
-        # `fatal: ... Finalization of task args ... failed` on this task
-        # even with `failed_when: false` set (previously the finalization
-        # failure was funneled through failed_when: like a runtime result,
-        # so `failed_when: false` swallowed it as `ok:` and the play
-        # continued to the next task). ignore_errors: still applies
-        # downstream (Ansible honors it here: ignored=1, play
-        # continues), which this plain failed result preserves.
-        return result
-      end
+      task, substituted_params, substituted_env, arg_failure = finalize_task_args(task, host, vars_context, substitutor, resolve_action: true)
+      return arg_failure if arg_failure
 
       # A reached task-level import_playbook (issue #762) fails here
       # instead of skipping below: ansible-core's module loader RESOLVES
@@ -5620,11 +5627,11 @@ module Krikri
     # Modules whose registered per-item results (loop `results[]`) carry
     # Ansible's `invocation.module_args` and whose args this engine can
     # reproduce from the argspec table (verified against ansible-core 2.19.11).
-    INVOCATION_MODULES = %w[command shell stat file ping slurp lineinfile replace blockinfile find getent get_url]
+    private INVOCATION_MODULES = %w[command shell stat file ping slurp lineinfile replace blockinfile find getent get_url]
     # Collection modules with the same verified shape, by FQCN (after alias resolution).
     # x509_certificate_info: path, the two defaults, then content/valid_at null (#367,
     # pacifica.ansible_certinfra's loop over its CA chain).
-    INVOCATION_FQCNS = %w[community.crypto.x509_certificate_info]
+    private INVOCATION_FQCNS = %w[community.crypto.x509_certificate_info]
 
     private def attach_invocation(task : Task, params : Hash(String, String), result : JSON::Any, inject_invocation : Bool = true) : JSON::Any
       short = task.module_name.sub(/\Aansible\.(builtin|legacy)\./, "")
@@ -6571,6 +6578,45 @@ module Krikri
       end
     end
 
+    # Evaluates one changed_when:/failed_when: clause and records the
+    # shared Ansible-shaped failure when it raises. The untrusted guard,
+    # param-site registration, delimiter deprecation, braced-span render
+    # and strict evaluate are identical for both clauses; only failed_when:
+    # has extra post-processing of its verdict (the suppressed-exception
+    # synthesis and the True-verdict replacement), so that stays in the
+    # caller and runs only when this returns a verdict. Returns the
+    # verdict, or nil after recording a raise exactly as the previous
+    # per-clause rescue ladders did (failed: true, the clause's
+    # `*_when_result` detail, and the [ERROR] chain via
+    # record_conditional_clause_failure).
+    private def evaluate_changed_failed_when_clause(
+      task : Task,
+      clause_key : String,
+      clause : String,
+      substitutor : VarSubstitutor,
+      eval_context : Hash(String, JSON::Any),
+      host : Host,
+      hash : Hash(String, JSON::Any),
+      module_failed : Bool,
+      defer_block : Bool,
+    ) : Bool?
+      if ConditionalEvaluator.untrusted_conditional?(clause_key, clause, eval_context)
+        raise ConditionalEvaluator::UntrustedExpressionError.new(ConditionalEvaluator::UNTRUSTED_EXPRESSION_MESSAGE)
+      end
+      pending_delimiters_deprecation = conditional_delimiters_deprecation_text(task, clause, clause_key, eval_context)
+      with_conditional_param_site(task, clause_key, clause) do
+        rendered_condition = substitute_conditional_rendering_errors(substitutor, clause)
+        emit_conditional_delimiters_deprecation(pending_delimiters_deprecation)
+        ConditionalEvaluator.evaluate(rendered_condition, eval_context, strict: true, raise_undefined: true)
+      end
+    rescue e : ConditionalEvaluator::ConditionalBooleanError | ConditionalEvaluator::UndefinedVariableError | ConditionalEvaluator::UntrustedExpressionError | Krikri::FilterPluginError | Krikri::TestPluginError | VariableSubstitutor::FilterEngine::UnknownFilterError | ChangedFailedWhenRenderSyntaxError | RenderExpressionError
+      hash["failed"] = JSON::Any.new(true)
+      detail = changed_failed_when_error_text(task, clause_key, clause, host, e)
+      hash["#{clause_key}_result"] = JSON::Any.new(detail)
+      record_conditional_clause_failure(hash, task, clause_key, clause, host, module_failed, detail, defer_block)
+      nil
+    end
+
     private def apply_changed_failed_when(task : Task, result : JSON::Any, vars_context : Hash(String, JSON::Any), host : Host, defer_block : Bool = false) : JSON::Any
       # assert:'s non-bool that: failure rides its raw item text for the
       # fatal msg's lineage clause - inert for every other result shape.
@@ -6720,17 +6766,9 @@ module Krikri
         # normalization, so its chain stays "Action failed."
         # (#conditional_failure_segment).
         module_failed = hash["failed"]?.try(&.as_bool?) == true
-        begin
-          if changed_when
-            if ConditionalEvaluator.untrusted_conditional?("changed_when", changed_when, eval_context)
-              raise ConditionalEvaluator::UntrustedExpressionError.new(ConditionalEvaluator::UNTRUSTED_EXPRESSION_MESSAGE)
-            end
-            pending_delimiters_deprecation = conditional_delimiters_deprecation_text(task, changed_when, "changed_when", eval_context)
-            changed_when_verdict = with_conditional_param_site(task, "changed_when", changed_when) do
-              rendered_condition = substitute_conditional_rendering_errors(substitutor, changed_when)
-              emit_conditional_delimiters_deprecation(pending_delimiters_deprecation)
-              ConditionalEvaluator.evaluate(rendered_condition, eval_context, strict: true, raise_undefined: true)
-            end
+        if changed_when
+          changed_when_verdict = evaluate_changed_failed_when_clause(task, "changed_when", changed_when, substitutor, eval_context, host, hash, module_failed, defer_block)
+          unless changed_when_verdict.nil?
             hash["changed"] = JSON::Any.new(changed_when_verdict)
             # TaskExecutor: result['changed_when_result'] = <verdict>
             # whenever changed_when: is set - 2.21's UnifiedTaskResult
@@ -6741,24 +6779,11 @@ module Krikri
             # never gets it - only each item result does.
             hash["changed_when_result"] = JSON::Any.new(changed_when_verdict)
           end
-        rescue e : ConditionalEvaluator::ConditionalBooleanError | ConditionalEvaluator::UndefinedVariableError | ConditionalEvaluator::UntrustedExpressionError | Krikri::FilterPluginError | Krikri::TestPluginError | VariableSubstitutor::FilterEngine::UnknownFilterError | ChangedFailedWhenRenderSyntaxError | RenderExpressionError
-          hash["failed"] = JSON::Any.new(true)
-          detail = changed_failed_when_error_text(task, "changed_when", changed_when, host, e)
-          hash["changed_when_result"] = JSON::Any.new(detail)
-          record_conditional_clause_failure(hash, task, "changed_when", changed_when, host, module_failed, detail, defer_block)
         end
 
-        begin
-          if failed_when
-            if ConditionalEvaluator.untrusted_conditional?("failed_when", failed_when, eval_context)
-              raise ConditionalEvaluator::UntrustedExpressionError.new(ConditionalEvaluator::UNTRUSTED_EXPRESSION_MESSAGE)
-            end
-            pending_delimiters_deprecation = conditional_delimiters_deprecation_text(task, failed_when, "failed_when", eval_context)
-            failed_when_result = with_conditional_param_site(task, "failed_when", failed_when) do
-              rendered_condition = substitute_conditional_rendering_errors(substitutor, failed_when)
-              emit_conditional_delimiters_deprecation(pending_delimiters_deprecation)
-              ConditionalEvaluator.evaluate(rendered_condition, eval_context, strict: true, raise_undefined: true)
-            end
+        if failed_when
+          failed_when_result = evaluate_changed_failed_when_clause(task, "failed_when", failed_when, substitutor, eval_context, host, hash, module_failed, defer_block)
+          unless failed_when_result.nil?
             hash["failed"] = JSON::Any.new(failed_when_result)
             # TaskExecutor: result['failed_when_result'] = <verdict> whenever failed_when: is set
             hash["failed_when_result"] = JSON::Any.new(failed_when_result)
@@ -6831,11 +6856,6 @@ module Krikri
               end
             end
           end
-        rescue e : ConditionalEvaluator::ConditionalBooleanError | ConditionalEvaluator::UndefinedVariableError | ConditionalEvaluator::UntrustedExpressionError | Krikri::FilterPluginError | Krikri::TestPluginError | VariableSubstitutor::FilterEngine::UnknownFilterError | ChangedFailedWhenRenderSyntaxError | RenderExpressionError
-          hash["failed"] = JSON::Any.new(true)
-          detail = changed_failed_when_error_text(task, "failed_when", failed_when, host, e)
-          hash["failed_when_result"] = JSON::Any.new(detail)
-          record_conditional_clause_failure(hash, task, "failed_when", failed_when, host, module_failed, detail, defer_block)
         end
       end
 
@@ -6913,7 +6933,7 @@ module Krikri
 
     # ansible-core's alarm range for a task timeout: 0..100_000_000s
     # (0 disables the timeout); outside it the task fails its conversion.
-    TASK_TIMEOUT_MAX_SECONDS = 100_000_000_i64
+    private TASK_TIMEOUT_MAX_SECONDS = 100_000_000_i64
 
     private def validate_task_timeout(period : Int64?) : {Int64?, JSON::Any?}
       return {nil, nil} unless period
