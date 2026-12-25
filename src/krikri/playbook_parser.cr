@@ -30,6 +30,27 @@ module Krikri
   # A `block:`'s own `when:` clauses as the tasks nested inside it - and the
   # tasks its dynamic includes load at run time - evaluate them. See
   # Task#block_inherited_when.
+  record ResolvedTaskModule,
+    as_written_module_name : String,
+    resolved_module_name : String?,
+    unavailable_module_name : String?,
+    directive_module_unresolvable : Bool
+
+  record TaskDeprecationInfo,
+    task_collections : Array(String),
+    directive_deprecation_spelling : String?,
+    directive_deprecation_origin : String?,
+    module_deprecation_spelling : String?
+
+  record SelectedModule,
+    module_name : String?,
+    module_params : YAML::Any?,
+    is_local_action : Bool,
+    action_directive_form : Bool,
+    mapping_module_origin : {Int32, Int32}?,
+    templated_action_string : String?,
+    templated_action_site : {String, Int32, Int32}?
+
   record BlockInheritedWhen,
     condition : String,
     conditions : Array(String),
@@ -4080,7 +4101,7 @@ module Krikri
       # Built before the first section so pre_tasks: gets it too.
       pre_parse_vars = parse_time_vars(play, playbook_dir)
       if pre_tasks_yaml = yaml["pre_tasks"]?.try(&.as_a?)
-        pre_tasks = parse_tasks(pre_tasks_yaml, play, "pre_task in play '#{name}'", playbook_dir, pre_parse_vars, playbook_dir: playbook_dir, source_file: source_file, source_map: source_map, source_prefix: "#{index}/pre_tasks")
+        pre_tasks = parse_tasks(pre_tasks_yaml, play, "pre_task in play '#{name}'", file_dir: playbook_dir, known_vars: pre_parse_vars, playbook_dir: playbook_dir, source_file: source_file, source_map: source_map, source_prefix: "#{index}/pre_tasks")
       end
 
       # Parse roles: - their tasks/handlers run BEFORE the play's own
@@ -4118,13 +4139,13 @@ module Krikri
       parse_vars = parse_time_vars(play, playbook_dir)
       own_tasks = [] of Task
       if tasks_yaml = yaml["tasks"]?.try(&.as_a?)
-        own_tasks = parse_tasks(tasks_yaml, play, "task in play '#{name}'", playbook_dir, parse_vars, playbook_dir: playbook_dir, source_file: source_file, source_map: source_map, source_prefix: "#{index}/tasks")
+        own_tasks = parse_tasks(tasks_yaml, play, "task in play '#{name}'", file_dir: playbook_dir, known_vars: parse_vars, playbook_dir: playbook_dir, source_file: source_file, source_map: source_map, source_prefix: "#{index}/tasks")
       end
 
       post_tasks = [] of Task
       post_parse_vars = parse_time_vars(play, playbook_dir)
       if post_tasks_yaml = yaml["post_tasks"]?.try(&.as_a?)
-        post_tasks = parse_tasks(post_tasks_yaml, play, "post_task in play '#{name}'", playbook_dir, post_parse_vars, playbook_dir: playbook_dir, source_file: source_file, source_map: source_map, source_prefix: "#{index}/post_tasks")
+        post_tasks = parse_tasks(post_tasks_yaml, play, "post_task in play '#{name}'", file_dir: playbook_dir, known_vars: post_parse_vars, playbook_dir: playbook_dir, source_file: source_file, source_map: source_map, source_prefix: "#{index}/post_tasks")
       end
 
       validation_task = build_play_validate_argspec_task(play, yaml["validate_argspec"]?, explicit_name, source_file, source_map, index, playbook_dir)
@@ -4157,7 +4178,7 @@ module Krikri
       # Parse handlers
       own_handlers = [] of Task
       if handlers_yaml = yaml["handlers"]?.try(&.as_a?)
-        own_handlers = parse_tasks(handlers_yaml, play, "handler", playbook_dir, parse_time_vars(play, playbook_dir), playbook_dir: playbook_dir, source_file: source_file, source_map: source_map, source_prefix: "#{index}/handlers", handler: true)
+        own_handlers = parse_tasks(handlers_yaml, play, "handler", file_dir: playbook_dir, known_vars: parse_time_vars(play, playbook_dir), playbook_dir: playbook_dir, source_file: source_file, source_map: source_map, source_prefix: "#{index}/handlers", handler: true)
       end
       # The play's own handlers: section is one handler block of its own,
       # loaded after every role's blocks - see Task#handler_block_id.
@@ -5443,422 +5464,18 @@ module Krikri
       # validation on non-block tasks (live-verified vs 2.21.6).
       raise_loop_preprocess_error(task_hash, source_file, source_map, task_source_prefix(source_prefix, index))
 
-      # include_tasks: - Ansible's TaskInclude.check_options runs at
-      # playbook-load time for include_tasks: too (a bad option, a missing
-      # file path or a bad apply: aborts the whole run with rc=4 before
-      # any play banner, live-verified vs 2.19.11), even though the file
-      # itself is only read at run time.
-      if include_tasks_value = directive(task_hash, "include_tasks")
-        include_tasks_written = written_directive_key(task_hash, "include_tasks")
-        include_tasks_args = include_merged_args(
-          include_tasks_value, task_hash, source_file, source_map, source_prefix, index)
-        include_tasks_file = validate_task_include_options(
-          include_tasks_written, include_tasks_value, include_tasks_args,
-          source_file, source_map, source_prefix, index)
-        unless include_tasks_file
-          # As above: a container file: value crashes real's path_dwim at
-          # run time (issue #3279), so record it natively and let the
-          # executor counterfeit it.
-          if (native = include_file_native_value(include_tasks_args)) && !handler
-            task = parse_include_tasks(name || include_tasks_written, task_hash, "", play, file_dir,
-              native, source_file, source_map, source_prefix, index, handler,
-              include_tasks_args)
-            task.has_explicit_name = !name.nil?
-            task.written_action = include_tasks_written
-            return task
-          end
-          # Real resolves a handler's include only when it is notified, so an
-          # unnotified one must not refuse the run; degrade it instead.
-          raise "include_tasks: missing a file path" if handler
-          raise StaticImportMissingFileError.new(static_import_missing_file_render(""))
-        end
-        include_tasks_task = parse_include_tasks(name || include_tasks_written, task_hash, include_tasks_file, play, file_dir,
-          include_file_native_value(include_tasks_args), source_file, source_map, source_prefix, index, handler,
-          include_tasks_args)
-        include_tasks_task.has_explicit_name = !name.nil?
-        include_tasks_task.written_action = include_tasks_written
-        if source_map
-          # The value the deprecation's Origin points at: the free-form
-          # scalar's own token, or the mapping form's file: (an explicit
-          # _raw_params wins over file:, matching check_options).
-          directive_prefix = "#{task_source_prefix(source_prefix, index)}/#{include_tasks_written}"
-          dict = include_tasks_value.as_h?
-          value_path = if dict && dict.has_key?("_raw_params")
-                         "#{directive_prefix}/_raw_params"
-                       elsif dict && dict.has_key?("file")
-                         "#{directive_prefix}/file"
-                       else
-                         directive_prefix
-                       end
-          include_tasks_task.include_file_origin = source_map.at?(value_path) || source_map.at?(directive_prefix)
-        end
-        return include_tasks_task
+      if special_task = parse_special_directive_task(name, task_hash, play, file_dir, known_vars, role_path, playbook_dir, source_file, source_map, source_prefix, index, handler)
+        return special_task
       end
 
-      if include_role_value = directive(task_hash, "include_role")
-        include_role_args = include_role_merged_args(
-          normalize_include_role_args(include_role_value, source_file, source_map, source_prefix, index),
-          task_hash, source_file, source_map, source_prefix, index)
-        include_role_task = parse_include_role(name, task_hash, written_directive_key(task_hash, "include_role"), include_role_args, play, file_dir, source_file: source_file, source_map: source_map, source_prefix: source_prefix, source_index: index, playbook_dir: playbook_dir)
-        return include_role_task
-      end
-
-      # import_role: is static in Ansible; approximated via include_role's runtime
-      # machinery (identical for unconditional non-looped imports). `static:` on
-      # it is rejected as an invalid IncludeRole attribute, rc=4.
-      if directive(task_hash, "import_role") && task_hash["static"]?
-        raise InvalidIncludeAttributeError.new("static", "IncludeRole",
-          include_attribute_render("static", "IncludeRole", source_file, source_map, task_source_prefix(source_prefix, index)))
-      end
-
-      if import_role_value = directive(task_hash, "import_role")
-        # IncludeRole's attribute validation runs before its argument load
-        # and the static role-name resolution below, so `listen:` wins over
-        # a missing role (live-verified vs 2.21.6).
-        validate_listen_attribute(task_hash, "IncludeRole", source_file, source_map, source_prefix, index)
-        import_role_args = include_role_merged_args(
-          normalize_include_role_args(import_role_value, source_file, source_map, source_prefix, index),
-          task_hash, source_file, source_map, source_prefix, index)
-        # Ansible's IncludeRole.load argument validation runs at playbook
-        # load, BEFORE the static role-name resolution below (a bad
-        # option or a missing name aborts the run with rc=4 even when
-        # the role exists, live-verified vs 2.19.11).
-        validate_include_role_args(written_directive_key(task_hash, "import_role"), import_role_args, source_file, source_map, source_prefix, index)
-        # The loop refusal sits between IncludeRole.load's argument
-        # checks (above) and the bool conversion below - see
-        # parse_include_role's own copy of this check.
-        if task_hash_has_loop?(task_hash)
-          raise_static_import_loop_error("import_role", source_file, source_map, task_source_prefix(source_prefix, index))
-        end
-        # A dict-form name resolves its inner role for the existence
-        # and static-template checks below (the effective name).
-        effective_static_name = begin
-          raw_nm = import_role_args["name"]? || import_role_args["role"]?
-          if raw_nm && (inner_h = raw_nm.as_h?)
-            (inner_h["role"]? || inner_h["name"]?).try(&.as_s?)
-          else
-            raw_nm.try(&.as_s?)
-          end
-        end
-        # Real converts an import_role:'s own boolean keywords (public,
-        # allow_duplicates, rolespec_validate, rescuable) as part of loading it -
-        # BEFORE it resolves the role name, so an unconvertible value
-        # aborts the whole run (rc=4, no play banner) even when the role
-        # itself does not exist (live-verified vs 2.19.11). The dynamic
-        # include_role: form fails the same value at run time instead -
-        # see parse_include_role.
-        if (bool_failure = RoleBoolKeywords.failure(import_role_args))
-          if source_map && (pos = source_map.at?("#{task_source_prefix(source_prefix, index)}/#{written_directive_key(task_hash, "import_role")}/#{bool_failure.keyword}"))
-            bool_failure.origin = pos
-          end
-          raise IncludeDirectiveError.new(role_bool_keyword_render(bool_failure, source_file))
-        end
-        # Like import_tasks:'s path, import_role:'s NAME is static -
-        # Ansible resolves it before the run and refuses the whole
-        # playbook if it can only be known from a fact. This engine
-        # reused include_role's runtime path for import_role (see the
-        # comment above), so the failure landed on that one task
-        # mid-play, after earlier tasks had already run, instead of
-        # stopping everything. Detecting it here restores Ansible's
-        # blast radius: nothing runs at all.
-        if role_name_raw = effective_static_name
-          if role_name_raw.includes?("{{")
-            # Resolved against the play's OWN vars, which Ansible
-            # allows for a static import - only facts are off limits.
-            # Substituting against an empty context would wrongly reject
-            # `name: "{{ some_play_var }}"`.
-            rendered = begin
-              VarSubstitutor.new(vars: play.vars).substitute(role_name_raw, strict: true)
-            rescue ex : UndefinedVariableError
-              msg = ex.message || "role name is undefined"
-              directive_prefix_un = "#{task_source_prefix(source_prefix, index)}/#{written_directive_key(task_hash, "import_role")}"
-              name_key_un = import_role_args.has_key?("name") ? "name" : "role"
-              pos_un = source_map.try(&.at?("#{directive_prefix_un}/#{name_key_un}")) || source_map.try(&.at?(directive_prefix_un))
-              render_un = origin_error_render_at(msg, source_file, source_map, pos_un)
-              raise StaticImportRoleUndefinedError.new(msg, render_un)
-            end
-
-            # A bare reference raises above; a FILTER CHAIN
-            # (`{{ ansible_os_family | lower }}`) stays lenient by design
-            # and comes back either still-templated or as the engine's
-            # "undefined" sentinel. Either way the name could not be
-            # known before the run, which is what Ansible refuses.
-            # An EMPTY result counts too: `{{ x | lower }}` with x
-            # undefined renders to "" here, not to the sentinel and not
-            # still-templated. A role name can never legitimately be
-            # empty, so this is safe as well as necessary.
-            if rendered.includes?("{{") || rendered.strip == "undefined" || rendered.strip.empty?
-              first_var = role_name_raw.match(/\{\{\s*([A-Za-z_][A-Za-z0-9_]*)/).try(&.[1]) || role_name_raw
-              msg_un = "'#{first_var}' is undefined"
-              directive_prefix_un = "#{task_source_prefix(source_prefix, index)}/#{written_directive_key(task_hash, "import_role")}"
-              name_key_un = import_role_args.has_key?("name") ? "name" : "role"
-              pos_un = source_map.try(&.at?("#{directive_prefix_un}/#{name_key_un}")) || source_map.try(&.at?(directive_prefix_un))
-              raise StaticImportRoleUndefinedError.new(msg_un, origin_error_render_at(msg_un, source_file, source_map, pos_un))
-            end
-          else
-            # A literal import_role: name is existence-checked at parse time (role not
-            # found refuses the whole playbook, rc=1). Inside a role's tasks file the
-            # name resolves relative to the PLAYBOOK (issue #742).
-            role_found = RoleLoader.role_exists?(role_name_raw, file_dir, play.collections, play.default_collection)
-            role_found ||= playbook_dir ? RoleLoader.role_exists?(role_name_raw, playbook_dir, play.collections, play.default_collection) : false
-            unless role_found
-              # The search-path DISPLAY follows the playbook dir, not the
-              # including file's own directory - Ansible's loader reports
-              # the standard playbook-basedir list no matter how deep in
-              # a role's tasks the import sits (2.19.11: import_role: in
-              # roles/r3/tasks/sub/x.yml still reports
-              # <playbook>/roles:...:<playbook>, not .../tasks/sub/roles).
-              # Resolution itself (role_exists?) keeps its wider
-              # role-relative search, which is a superset.
-              message = RoleLoader.role_not_found_message(role_name_raw, playbook_dir || file_dir, role_task_collections(play), default_collection: play.default_collection)
-              # Ansible's Origin for this raise points at the `name:` VALUE
-              # (not the task's first key), live-verified vs 2.19.11. The
-              # source map only has a `name` entry for the mapping form -
-              # a k=v string form (`import_role: name=...`) has no `name`
-              # KEY at all, and real points at the import_role VALUE's
-              # first char there instead (site.yml:5:20), so fall back to
-              # the value's own position when the name path is unmapped.
-              directive_prefix = "#{task_source_prefix(source_prefix, index)}/#{written_directive_key(task_hash, "import_role")}"
-              name_prefix = "#{directive_prefix}/name"
-              render_prefix = (source_map && source_map.at?(name_prefix)) ? name_prefix : directive_prefix
-              render = origin_error_render(
-                message, source_file, source_map, render_prefix)
-              raise RoleNotFoundError.new(message, render)
-            end
-          end
-        end
-
-        return parse_include_role(name, task_hash, written_directive_key(task_hash, "import_role"), import_role_args, play, file_dir, is_static: true, source_file: source_file, source_map: source_map, source_prefix: source_prefix, source_index: index, playbook_dir: playbook_dir)
-      end
-
-      if meta_yaml = directive(task_hash, "meta")
-        # An unnamed meta: task's banner is the action AS WRITTEN (FQCN or
-        # short) - real (2.20.1) prints `TASK [ansible.builtin.meta]` for
-        # an unnamed `ansible.builtin.meta:` task, same echo-the-source-
-        # spelling rule as every other unnamed task (issue #685).
-        meta_task = parse_meta_task(name || written_directive_key(task_hash, "meta"), task_hash, meta_yaml, source_file, source_map, source_prefix, index, handler)
-        meta_task.has_explicit_name = !name.nil?
-        return meta_task
-      end
-
-      if include_vars_yaml = directive(task_hash, "include_vars")
-        # An unnamed task's banner is the action AS WRITTEN (FQCN or short)
-        written = ["include_vars", "ansible.builtin.include_vars", "ansible.legacy.include_vars"].find { |key| task_hash.has_key?(key) } || "include_vars"
-        include_vars_task = parse_include_vars_task(name || written, task_hash, include_vars_yaml, source_file, source_map, source_prefix, index, play, handler)
-        include_vars_task.has_explicit_name = !name.nil?
-        return include_vars_task
-      end
-
-      # An inline (user-written) `validate_argument_spec:` task - real
-      # runs this controller-side action plugin anywhere, not just as the
-      # role-synthesized validation task. Same pseudo-module dispatch as
-      # include_vars above: the executor's execute_validate_argument_spec
-      # handles it, so when:/ignore_errors:/tags: behave like any other
-      # controller-side task.
-      if va_spec_yaml = directive(task_hash, "validate_argument_spec")
-        # An unnamed task's banner is the action AS WRITTEN (FQCN or short)
-        written = ["validate_argument_spec", "ansible.builtin.validate_argument_spec", "ansible.legacy.validate_argument_spec"].find { |key| task_hash.has_key?(key) } || "validate_argument_spec"
-        va_spec_task = parse_validate_argument_spec_task(name || written, task_hash, va_spec_yaml, play, handler, source_file, source_map, source_prefix, index)
-        va_spec_task.has_explicit_name = !name.nil?
-        return va_spec_task
-      end
-
-      # Pre-2.0 legacy keys (sudo:/su:/always_run:...) beside a module key:
-      # ModuleArgsParser refuses the whole run rc=4 (conflicting action
-      # statements). Excluded from the module search so they cannot be mistaken
-      # for the module. SPECIAL_KEYS is the frozen task-keyword set.
-      legacy_conflicting_keys = ["sudo", "sudo_user", "sudo_pass", "su", "su_user", "su_pass", "always_run"]
-
-      module_name = nil
-      module_params = nil
-      legacy_conflict_key = nil
-      # ansible's load-time task parse runs mod_args with
-      # skip_action_validation=True, which makes the FIRST unrecognized
-      # key the action and any second one the conflict - so the message
-      # names them in task-key order: `sudo_user:` above `file:` reports
-      # "sudo_user, file", not "file, sudo_user"
-      # (alekseenkoss77.influxdb-backup). An action:/local_action:
-      # directive is resolved before that walk, so its module always
-      # leads the message regardless of where the legacy key sits
-      # (mrlesmithjr.lsi-megaraid).
-      legacy_key_first = false
-      module_from_directive = false
-      # An action:/local_action: directive ANYWHERE in the task is resolved
-      # before ModuleArgsParser's key walk, so it is always the
-      # already-chosen action - no other key can become the type-checked
-      # action itself. ansibl3.ubuntu_sunjava writes `sudo: yes` ABOVE
-      # `action: apt_repository ...`; real 2.21.6 reports the conflict
-      # ("conflicting action statements: apt_repository, sudo"), not the
-      # `sudo: yes` bool type error a directive-less task would get.
-      action_directive_present = !directive(task_hash, "action").nil? ||
-                                 !directive(task_hash, "local_action").nil?
-
-      task_hash.each do |key, value|
-        key_str = key.to_s
-        if legacy_conflicting_keys.includes?(key_str)
-          # ansible-core's ModuleArgsParser has no notion of these as
-          # attributes, so one written BEFORE the real module key is taken
-          # as the action itself and type-checked first: `sudo: yes` above
-          # `apt:` dies "unexpected parameter type in action: <class
-          # 'bool'>", not the conflict (sprylab.tomcat-ubuntu) - unless a
-          # directive already chose the action (see
-          # action_directive_present above).
-          if !action_directive_present && module_name.nil? && legacy_conflict_key.nil? &&
-             (class_name = unexpected_meta_param_type(value))
-            raise MetaActionTypeError.new(origin_error_render(
-              unexpected_parameter_message(class_name),
-              source_file, source_map, task_source_prefix(source_prefix, index)))
-          end
-          legacy_key_first = module_name.nil?
-          legacy_conflict_key = key_str
-        elsif key_str == "static"
-          # `static:` is a pre-2.x include-timeout hint that ansible-core
-          # still parses as a TASK ATTRIBUTE (it belongs to TaskInclude/
-          # IncludeRole), never a conflicting action - so it must not
-          # trigger the conflict above nor be taken as the module itself
-          # (AerisCloud.repos's `- include: amazon.yml` + `static: no`
-          # wrongly died as "conflicting action statements: include,
-          # static" instead of the include-removed error). Validated
-          # against the resolved action after the loop below.
-          next
-        elsif !SPECIAL_KEYS.includes?(key_str) && !key_str.starts_with?("with_")
-          # with_-prefixed keys are legacy LOOP keywords in Ansible
-          # (any `with_<lookup>:`), never a module name - excluding them
-          # here keeps a `with_url:` written before the module key from
-          # being mistaken for the action itself.
-          #
-          # A SECOND non-keyword key beside the already-chosen action is
-          # Ansible's own ModuleArgsParser conflict (live-verified
-          # vs 2.19.11: an unknown `any_bogus_keyword:` beside debug:
-          # refuses the whole playbook with "conflicting action
-          # statements: <first>, <second>", named in task-key order, rc=4)
-          # - not a silently-ignored extra key.
-          if module_name
-            raise ConflictingActionStatementsError.new(
-              "conflicting action statements: #{module_name}, #{key_str}",
-              origin_error_render(
-                "conflicting action statements: #{module_name}, #{key_str}",
-                source_file, source_map, task_source_prefix(source_prefix, index)))
-          end
-          module_name = key_str
-          module_params = value
-          # Ansible type-checks the chosen action's value right
-          # here - a non-string, non-mapping scalar (bool/int/list
-          # free-form value) is mod_args' "unexpected parameter type in
-          # action: <class '...'>" whole-playbook abort (rc=4,
-          # live-verified vs 2.19.11 with `any_bogus_keyword: yes`),
-          # BEFORE any later key's conflict can fire.
-          if class_name = unexpected_meta_param_type(value)
-            raise MetaActionTypeError.new(origin_error_render(
-              unexpected_parameter_message(class_name),
-              source_file, source_map, task_source_prefix(source_prefix, index)))
-          end
-        end
-      end
-
-      # Legacy action:/local_action: = run-this-module directives (`<module> [k=v]`
-      # or {module:, args:}); local_action: also delegates to the controller.
-      # Resolved before the legacy-keys check, as Ansible does.
-      is_local_action = false
-      # Any action:/local_action: form: exempt from the new-style k=v deprecation
-      # and from load-time module refusals (real resolves lazily per host;
-      # issues #666/#2836) - a reached unresolvable name fails the task rc=2.
-      action_directive_form = false
-      # The directive's module-name source token (1-based line, column) -
-      # the mapping form's own `module:` VALUE, the free-form string's value
-      # token - which the runtime failure chain's "caused by" Origin points
-      # at (see Task#unresolvable_directive_origin).
-      mapping_module_origin = nil.as({Int32, Int32}?)
-      templated_action_string = nil.as(String?)
-      templated_action_site = nil.as({String, Int32, Int32}?)
-      if (directive_key = module_name) && ACTION_DIRECTIVE_KEYS.includes?(directive_key)
-        action_directive_form = true
-        module_from_directive = true
-        is_local_action = module_name.includes?("local_action")
-        if (mp = module_params) && (s = mp.as_s?)
-          tokens = s.strip.split(/\s+/, 2)
-          if tokens[0].includes?("{{")
-            # The module NAME is a template (jdauphant.intellij's `action:
-            # "{{ ansible_pkg_mgr }} state=present name={{ item }}"`) -
-            # only resolvable at run time, so keep the whole free-form
-            # string for the executor (Task#templated_action) instead of
-            # pretending the raw text is an unimplemented plugin. The
-            # WHOLE leading template expression becomes module_name (the
-            # fallback task name and any pre-execution inspection see the
-            # as-written spelling, like the dict form below) - real
-            # renders `TASK [{{ pm }}]`, while the whitespace-split first
-            # token truncates the name to `TASK [{{]`.
-            templated_action_string = s.strip
-            if value_pos = source_map.try(&.at?("#{task_source_prefix(source_prefix, index)}/#{directive_key}"))
-              templated_action_site = {directive_key, value_pos[0], value_pos[1]}
-            end
-            module_name = s.strip[/\A(?:[^\s{]|\{\{.*?\}\})+/] || tokens[0]
-          else
-            module_name = tokens[0]
-            rest = tokens[1]?
-            module_params = rest && !rest.strip.empty? ? YAML::Any.new(rest) : YAML::Any.new(Hash(YAML::Any, YAML::Any).new)
-            # The free-form string's value token (the whole `echo hi`
-            # scalar, or its opening quote) is what real tags obj=
-            # <module name> with, so the runtime unresolvable-module
-            # chain's "caused by" Origin lands there - 4:15 in issue
-            # #2836's repro, column 7 being the `action` key itself.
-            mapping_module_origin = source_map.try(&.at?(
-              "#{task_source_prefix(source_prefix, index)}/#{directive_key}"))
-          end
-        elsif (mp2 = module_params) && (h = mp2.as_h?)
-          # Real 2.19.11 prints the same mapping-form deprecation for a
-          # mapping `local_action:` as for a mapping `action:` (live
-          # verified), with the Origin at the mapping's first key - and it
-          # prints it at load, before either directive's lazy module
-          # resolution ever runs.
-          warn_action_mapping_deprecation(source_file, source_map,
-            task_source_prefix(source_prefix, index), directive_key)
-          mod = ""
-          # Dict-form action:/local_action: treats every sibling key besides module:
-          # as a param (args: merged on top if present) - dropping them lost
-          # name:/state: on real roles (round 811129).
-          collected = Hash(YAML::Any, YAML::Any).new
-          h.each do |k, v|
-            ks = k.to_s
-            if ks == "module"
-              mod = v.to_s
-            elsif ks == "args"
-              if (nested = v.as_h?)
-                nested.each { |nested_key, nested_value| collected[nested_key] = nested_value }
-              end
-            else
-              collected[k] = v
-            end
-          end
-          raise "action: is missing 'module' in task '#{name || "at index #{index + 1}"}'" if mod.empty?
-          if mod.includes?("{{")
-            templated_action_string = mod
-            if value_pos = source_map.try(&.at?("#{task_source_prefix(source_prefix, index)}/#{directive_key}/module"))
-              templated_action_site = {"module", value_pos[0], value_pos[1]}
-            end
-          end
-          module_name = mod
-          module_params = YAML::Any.new(collected)
-          # The `module:` VALUE token's own source-map position - real
-          # 2.19.11 pins the runtime unresolvable-module chain's "caused
-          # by" Origin at it (the issue #666 repro's 6:17), distinct from
-          # the task-level Origin at the task's name line. Captured for
-          # every mapping-form directive; only a reached unresolvable one
-          # ever renders it.
-          mapping_module_origin = source_map.try(&.at?(
-            "#{task_source_prefix(source_prefix, index)}/#{directive_key}/module"))
-        end
-      end
-
-      if module_name && legacy_conflict_key
-        first_name = module_from_directive || !legacy_key_first ? module_name : legacy_conflict_key
-        second_name = first_name == module_name ? legacy_conflict_key : module_name
-        raise ConflictingActionStatementsError.new(
-          "conflicting action statements: #{first_name}, #{second_name}",
-          origin_error_render(
-            "conflicting action statements: #{first_name}, #{second_name}",
-            source_file, source_map, task_source_prefix(source_prefix, index)))
-      end
+      selected = select_task_module(name, task_hash, source_file, source_map, source_prefix, index)
+      module_name = selected.module_name
+      module_params = selected.module_params
+      is_local_action = selected.is_local_action
+      action_directive_form = selected.action_directive_form
+      mapping_module_origin = selected.mapping_module_origin
+      templated_action_string = selected.templated_action_string
+      templated_action_site = selected.templated_action_site
 
       unless module_name
         # A task carrying only keywords (name:, environment:, ...) is a
@@ -5894,119 +5511,11 @@ module Krikri
             task_source_prefix(source_prefix, index)))
       end
 
-      # Collection-redirect deprecations print at task LOAD (once per message per
-      # run, when:-gated or not, even --list-tasks; live-verified vs 2.19.11), so
-      # this hook lives inside parse_task - a later task's load refusal must not
-      # lose earlier warnings (issue #863). Also computes the collections: scope.
-      task_collections = task_hash["collections"]?.try do |collections_yaml|
-        if list = collections_yaml.as_a?
-          list.compact_map(&.as_s?)
-        else
-          (s = collections_yaml.as_s?) ? [s] : nil
-        end
-      end
-      if task_collections && role_path.nil?
-        if (collection = play.default_collection) && !task_collections.includes?(collection)
-          task_collections.unshift(collection)
-        end
-      end
-      task_collections = if task_collections
-                           task_collections
-                         elsif role_path
-                           CollectionIndex.role_meta_collections(role_path)
-                         else
-                           play.collections
-                         end
-
-      directive_deprecation_spelling : String? = nil
-      directive_deprecation_origin : String? = nil
-      module_deprecation_spelling : String? = nil
-      if module_name
-        # Every load-time deprecation carries an Origin block: real renders
-        # it from the YAML tag on the module-name string, so a spelling
-        # whose resolution rebuilds that name from parts loses the tag and
-        # prints the position-less `Origin: <unknown>` form with an excerpt
-        # instead of the positioned one (issues #917/#918 for the
-        # builtin-core entries, issue #973 for the collection redirects).
-        # The source map records the downstream map value's position
-        # instead, so scan upward from the task start for the key.
-        positionless_excerpt : String? = nil
-        deprecated = false
-        if origin_carrying_builtin_deprecation?(module_name)
-          deprecated = true
-          spelling, excerpt = builtin_deprecation_details(module_name, task_collections)
-          module_deprecation_spelling = spelling
-          positionless_excerpt = excerpt
-        elsif deprecation_fqcn = redirect_deprecation_fqcn(module_name)
-          deprecated = true
-          module_deprecation_spelling = deprecation_fqcn
-          if deprecation_fqcn != module_name
-            # A collection redirect resolved from a bare or ansible.legacy
-            # spelling joins the collection onto the name, losing the tag -
-            # real prints `Origin: <unknown>` with that FQCN as the whole
-            # excerpt right after the warning line (live-verified vs
-            # ansible-core 2.21.6 on `mysql_db:`, which is how the
-            # net2grid.mysql-deploy role spells it). The as-written FQCN
-            # keeps its tag and prints the positioned block below.
-            positionless_excerpt = deprecation_fqcn
-          end
-        end
-        module_deprecation_spelling = nil unless deprecated
-        # A bare name a role's or the playbook's own `library/` serves
-        # resolves to that file before any collection lookup (see
-        # bare_name_with_library_source?), so the redirect the table above
-        # just matched is never consulted and real prints no warning at
-        # all (issue #2329 - webplates.xtrabackup's library/mysql_user.py
-        # leaves its `mysql_user:` task silent, while the identical task
-        # without the file warns). Checked only for a name the table
-        # flagged: every other task would pay the filesystem lookups for
-        # nothing.
-        if deprecated && bare_name_with_library_source?(module_name, role_path, playbook_dir)
-          deprecated = false
-        end
-        deprecation_origin =
-          if !deprecated
-            nil
-          elsif excerpt = positionless_excerpt
-            unknown_origin_excerpt(excerpt)
-          else
-            deprecation_pos =
-              if action_directive_form
-                mapping_module_origin
-              else
-                source_map.try(&.at?("#{task_source_prefix(source_prefix, index)}/#{module_name}"))
-              end
-            if deprecation_pos
-              line = deprecation_pos[0]
-              if !action_directive_form && line > 0 && source_file && File.file?(source_file)
-                # The source map records the map value's (nested) position,
-                # but the Origin points at the module KEY's own line. Scan
-                # upward from the value for the key when they differ.
-                lines = File.read_lines(source_file)
-                key_line = line
-                (0...line).each do |i|
-                  key_line = i + 1 if lines[i]?.try(&.includes?("#{module_name}:"))
-                end
-                src_line = lines[key_line - 1]?
-                if src_line && (key_idx = src_line.index("#{module_name}:"))
-                  deprecation_pos = {key_line, key_idx + 1}
-                end
-              end
-              deprecation_origin_block(source_file, source_map, deprecation_pos)
-            end
-          end
-        if deprecated && action_directive_form && !templated_action_string
-          # Real resolves a legacy action:/local_action: module lazily per
-          # host at execution (Task._post_validate_args), so an unreached or
-          # when:-skipped task prints nothing and a reached one prints the
-          # warning under its own TASK banner with an Origin at the
-          # directive's module-name token (issue #3195).
-          directive_deprecation_spelling = module_deprecation_spelling
-          directive_deprecation_origin = deprecation_origin
-        elsif deprecated
-          ResultDisplay.emit_module_redirect_deprecation(module_deprecation_spelling, deprecation_origin)
-        end
-      end
+      deprecation_info = task_deprecation_info(module_name, task_hash, play, role_path, playbook_dir, action_directive_form, templated_action_string, mapping_module_origin, source_file, source_map, source_prefix, index)
+      task_collections = deprecation_info.task_collections
+      directive_deprecation_spelling = deprecation_info.directive_deprecation_spelling
+      directive_deprecation_origin = deprecation_info.directive_deprecation_origin
+      module_deprecation_spelling = deprecation_info.module_deprecation_spelling
 
       # A `static:` beside a NON-include action is ansible-core's own
       # attribute-validation refusal (rc=4; live-verified vs 2.19.11:
@@ -6031,6 +5540,131 @@ module Krikri
         raise InvalidTaskAttributeError.new(static_message, static_render)
       end
 
+      resolved = resolve_task_module(module_name, play, task_collections, role_path, playbook_dir, action_directive_form, templated_action_string, source_file, source_map, source_prefix, index)
+      as_written_module_name = resolved.as_written_module_name
+      resolved_module_name = resolved.resolved_module_name
+      unavailable_module_name = resolved.unavailable_module_name
+      directive_module_unresolvable = resolved.directive_module_unresolvable
+      module_name = resolved_module_name || module_name
+
+      task = build_parsed_task(name, as_written_module_name, module_name, module_params, task_hash, task_collections, directive_deprecation_spelling, directive_deprecation_origin, module_deprecation_spelling, unavailable_module_name, directive_module_unresolvable, templated_action_string, templated_action_site, mapping_module_origin, action_directive_form, source_file, source_map, source_prefix, index)
+      apply_task_keywords(task, task_hash, play, handler, is_local_action, source_file, source_map, source_prefix, index)
+
+      task
+    end
+
+    private def self.build_parsed_task(name : String?, as_written_module_name : String, module_name : String, module_params : YAML::Any?, task_hash : Hash(YAML::Any, YAML::Any), task_collections : Array(String), directive_deprecation_spelling : String?, directive_deprecation_origin : String?, module_deprecation_spelling : String?, unavailable_module_name : String?, directive_module_unresolvable : Bool, templated_action_string : String?, templated_action_site : {String, Int32, Int32}?, mapping_module_origin : {Int32, Int32}?, action_directive_form : Bool, source_file : String?, source_map : YamlSourceMap?, source_prefix : String, index : Int32) : Task
+      task = Task.new(name || as_written_module_name, module_name)
+      task.action_name = as_written_module_name
+      task.directive_deprecation_spelling = directive_deprecation_spelling
+      task.directive_deprecation_origin = directive_deprecation_origin
+      task.module_deprecation_spelling = module_deprecation_spelling
+      task.collection_scope = task_collections
+      task.has_explicit_name = !name.nil?
+      if templated_action_string
+        task.templated_action = templated_action_string
+        task.templated_action_site = templated_action_site
+        # A dict-form directive's args: payload is static (only the module
+        # name is templated), so it can still be shaped at parse time; the
+        # string form's params only exist once the module name resolves.
+        task.params = (mp3 = module_params) && mp3.as_h? ? parse_module_params(mp3, module_name) : Hash(String, String).new
+        task.literal_params = (mp3 && mp3.as_h?) ? literal_param_values(mp3, task.params) : nil
+        task.module_args_string_form = true if module_params.try(&.as_s?)
+      else
+        task.unavailable_module = unavailable_module_name
+        # The definitively-unresolvable directive name rides the lazy
+        # unavailable_module flow (so a when:-false task still skips
+        # through the executor's existing paths) with the reached-task
+        # failure stamped on - see Task#unresolvable_directive_module.
+        if directive_module_unresolvable
+          task.unresolvable_directive_module = true
+          task.unresolvable_directive_name = as_written_module_name
+          if source_file && (line_col = mapping_module_origin)
+            task.unresolvable_directive_origin = {source_file, line_col[0], line_col[1]}
+          end
+        end
+        # Params are parsed even for an unavailable module now: a
+        # role-private `library/<name>.py` module runs through the
+        # py_module runner (see PythonModuleRunner), and its argument
+        # dict IS these params - previously they were dropped here, so
+        # the module always ran with empty args.
+        params_yaml = module_params || raise "BUG: module_params missing"
+        task.params = parse_module_params(params_yaml, module_name)
+        task.literal_params = literal_param_values(params_yaml, task.params)
+        task.module_args_string_form = true if module_params.try(&.as_s?)
+      end
+
+      unless reserved_param_freeform?(as_written_module_name, module_name)
+        task.params.each_key do |param_key|
+          next unless param_key.starts_with?("_ansible_")
+          message = "Invalid parameter specified beginning with keyword '_ansible_' for action '#{as_written_module_name}': '#{param_key}'. The prefix '_ansible_' is reserved for internal use only."
+          raise InvalidReservedParamError.new("[ERROR]: #{message}\n")
+        end
+      end
+
+      # args: - a sibling keyword (not nested inside the module's own
+      # key) for extra params on a free-form module, Ansible's own
+      # idiom for command/shell's own stdin:/chdir:/creates:/etc when
+      # the module's own value is a bare command string rather than a
+      # dict (`command: "wg pubkey"` / `args: {stdin: "{{ key }}"}`).
+      # Previously not in special_keys at all (risking being misread as
+      # the module name itself if it happened to sort first) and never
+      # merged into task.params regardless - githubixx.ansible_role_
+      # wireguard's own public-key derivation feeds the private key via
+      # exactly this pattern; without the merge, `wg pubkey` always ran
+      # with empty stdin, always "Key is not the correct length or
+      # format" - a confusing failure with no evident tie back to args:
+      # never being read.
+      if args_yaml = task_hash["args"]?.try(&.as_h?)
+        args_params = parse_module_params(YAML::Any.new(args_yaml), module_name)
+        args_params.each do |key, value|
+          task.params[key] = value
+          task.args_supplied_keys << key
+        end
+        if typed_args = literal_param_values(YAML::Any.new(args_yaml), args_params)
+          (task.literal_params ||= Hash(String, LiteralParam).new).merge!(typed_args)
+        end
+      end
+
+      # raw: is an ACTION plugin (ansible/plugins/action/raw.py) that reads
+      # only `_raw_params` and `executable` out of the task's args and
+      # silently ignores every other key - which is why the legacy
+      # `args: {warn: no}` idiom (from before command/shell/raw lost their
+      # `warn` parameter in 2.11) still appears on raw: tasks in published
+      # roles and costs real ansible nothing. This engine dispatches raw:
+      # through the shell plugin, whose argspec REFUSES `warn`, so
+      # amtega.python's own gather raw task failed with "Unsupported
+      # parameters for (ansible.legacy.command) module: warn" and no
+      # stdout - and the set_fact reading `python_os_result.stdout` then
+      # died on the missing key where real failed much later at the
+      # version test (issue #2416, live-verified vs 2.21.6: raw with
+      # `args: {warn: no}` runs and registers stdout normally).
+      if raw_action_name?(as_written_module_name)
+        # `cmd` is this engine's own wire name for a BARE-STRING raw's
+        # command text (parse_module_params' RAW_COMMAND_MODULES branch),
+        # which real parses into `_raw_params` and runs - so it survives.
+        # The MAPPING form's `cmd:` is a param real ignores like every
+        # other non-`_raw_params` key (see
+        # raw_missing_raw_params_failure), so it falls out here with them.
+        kept_params = task.module_args_string_form? ? {"_raw_params", "cmd", "executable"} : {"_raw_params", "executable"}
+        task.params.select! { |key, _| kept_params.includes?(key) }
+        task.literal_params.try(&.select! { |key, _| kept_params.includes?(key) })
+      end
+
+      # The legacy k=v merge deprecation (issue #792): keyed off the
+      # AS-WRITTEN module key (both the source-map path and real's
+      # check_raw set membership use the spelling as written) and the
+      # bare presence of an `args:` keyword - real warns for an `args:`
+      # of any shape, null included.
+      unless action_directive_form
+        warn_legacy_kv_args_deprecation(source_file, source_map,
+          "#{task_source_prefix(source_prefix, index)}/#{as_written_module_name}",
+          as_written_module_name, module_params, task_hash.has_key?("args"))
+      end
+      task
+    end
+
+    private def self.resolve_task_module(module_name : String, play : Play, task_collections : Array(String), role_path : String?, playbook_dir : String?, action_directive_form : Bool, templated_action_string : String?, source_file : String?, source_map : YamlSourceMap?, source_prefix : String, index : Int32) : ResolvedTaskModule
       # Check if plugin is available - resolving a bare (non-FQCN) name
       # like `getent:` against ansible.builtin/etc first, same as
       # Ansible's own module search path. The fallback task name (for a
@@ -6159,95 +5793,652 @@ module Krikri
           end
         end
       end
-      module_name = resolved_module_name || module_name
+      ResolvedTaskModule.new(as_written_module_name, resolved_module_name, unavailable_module_name, directive_module_unresolvable)
+    end
 
-      task = Task.new(name || as_written_module_name, module_name)
-      task.action_name = as_written_module_name
-      task.directive_deprecation_spelling = directive_deprecation_spelling
-      task.directive_deprecation_origin = directive_deprecation_origin
-      task.module_deprecation_spelling = module_deprecation_spelling
-      task.collection_scope = task_collections
-      task.has_explicit_name = !name.nil?
-      if templated_action_string
-        task.templated_action = templated_action_string
-        task.templated_action_site = templated_action_site
-        # A dict-form directive's args: payload is static (only the module
-        # name is templated), so it can still be shaped at parse time; the
-        # string form's params only exist once the module name resolves.
-        task.params = (mp3 = module_params) && mp3.as_h? ? parse_module_params(mp3, module_name) : Hash(String, String).new
-        task.literal_params = (mp3 && mp3.as_h?) ? literal_param_values(mp3, task.params) : nil
-        task.module_args_string_form = true if module_params.try(&.as_s?)
-      else
-        task.unavailable_module = unavailable_module_name
-        # The definitively-unresolvable directive name rides the lazy
-        # unavailable_module flow (so a when:-false task still skips
-        # through the executor's existing paths) with the reached-task
-        # failure stamped on - see Task#unresolvable_directive_module.
-        if directive_module_unresolvable
-          task.unresolvable_directive_module = true
-          task.unresolvable_directive_name = as_written_module_name
-          if source_file && (line_col = mapping_module_origin)
-            task.unresolvable_directive_origin = {source_file, line_col[0], line_col[1]}
+    private def self.task_deprecation_info(module_name : String?, task_hash : Hash(YAML::Any, YAML::Any), play : Play, role_path : String?, playbook_dir : String?, action_directive_form : Bool, templated_action_string : String?, mapping_module_origin : {Int32, Int32}?, source_file : String?, source_map : YamlSourceMap?, source_prefix : String, index : Int32) : TaskDeprecationInfo
+      # ansible-core resolves each task's module at task-load time
+      # (ModuleArgsParser.parse -> _get_action_context -> the plugin
+      # loader's record_deprecation), which is where a collection
+      # redirect's own deprecation warning prints: per parsed task, once
+      # per distinct message per run (the Display dedups), handlers and
+      # role tasks included, when:-gated or not, and under --list-tasks
+      # too (live-verified vs 2.19.11). Hooked INSIDE parse_task - the
+      # one entry every task parse flows through (plays, pre/post_tasks,
+      # handlers, blocks, imports, roles, and the run-time include_tasks
+      # parses) - rather than after a whole task list parses, because a
+      # LATER task's load-time refusal (a removed `include:`) aborts the
+      # whole list's parse: hakamine.c6-zabbix uses community.mysql.mysql_db
+      # a few tasks ahead of a bare `include:`, and real prints the
+      # mysql_db [DEPRECATION WARNING] before that task's [ERROR] while a
+      # list-end hook lost every warning that preceded the aborting task
+      # (issue #863).
+      # A role's collection scope is its own meta/main.yml declaration
+      # alone (roles never inherit the play's), a play task uses the play's
+      # list, and a task's own `collections:` keyword replaces either with
+      # the play's default collection prepended on a non-role task. The
+      # scope is recorded on the Task (the executor's action-plugin scope
+      # uses it), feeds bare-name resolution for an external module plugin
+      # (issue #1757), feeds the mapping-form check, and lets a templated
+      # `action:` name resolve through the play's default collection
+      # (issue #2826). Computed before resolution and the deprecation
+      # emission because both consume it.
+      task_collections = task_hash["collections"]?.try do |collections_yaml|
+        if list = collections_yaml.as_a?
+          list.compact_map(&.as_s?)
+        else
+          (s = collections_yaml.as_s?) ? [s] : nil
+        end
+      end
+      if task_collections && role_path.nil?
+        if (collection = play.default_collection) && !task_collections.includes?(collection)
+          task_collections.unshift(collection)
+        end
+      end
+      task_collections = if task_collections
+                           task_collections
+                         elsif role_path
+                           CollectionIndex.role_meta_collections(role_path)
+                         else
+                           play.collections
+                         end
+
+      directive_deprecation_spelling : String? = nil
+      directive_deprecation_origin : String? = nil
+      module_deprecation_spelling : String? = nil
+      if module_name
+        # Every load-time deprecation carries an Origin block: real renders
+        # it from the YAML tag on the module-name string, so a spelling
+        # whose resolution rebuilds that name from parts loses the tag and
+        # prints the position-less `Origin: <unknown>` form with an excerpt
+        # instead of the positioned one (issues #917/#918 for the
+        # builtin-core entries, issue #973 for the collection redirects).
+        # The source map records the downstream map value's position
+        # instead, so scan upward from the task start for the key.
+        positionless_excerpt : String? = nil
+        deprecated = false
+        if origin_carrying_builtin_deprecation?(module_name)
+          deprecated = true
+          spelling, excerpt = builtin_deprecation_details(module_name, task_collections)
+          module_deprecation_spelling = spelling
+          positionless_excerpt = excerpt
+        elsif deprecation_fqcn = redirect_deprecation_fqcn(module_name)
+          deprecated = true
+          module_deprecation_spelling = deprecation_fqcn
+          if deprecation_fqcn != module_name
+            # A collection redirect resolved from a bare or ansible.legacy
+            # spelling joins the collection onto the name, losing the tag -
+            # real prints `Origin: <unknown>` with that FQCN as the whole
+            # excerpt right after the warning line (live-verified vs
+            # ansible-core 2.21.6 on `mysql_db:`, which is how the
+            # net2grid.mysql-deploy role spells it). The as-written FQCN
+            # keeps its tag and prints the positioned block below.
+            positionless_excerpt = deprecation_fqcn
           end
         end
-        # Params are parsed even for an unavailable module: a role-private
-        # `library/<name>.py` module runs through the py_module runner (see
-        # PythonModuleRunner), and its argument dict IS these params.
-        params_yaml = module_params || raise "BUG: module_params missing"
-        task.params = parse_module_params(params_yaml, module_name)
-        task.literal_params = literal_param_values(params_yaml, task.params)
-        task.module_args_string_form = true if module_params.try(&.as_s?)
+        module_deprecation_spelling = nil unless deprecated
+        # A bare name a role's or the playbook's own `library/` serves
+        # resolves to that file before any collection lookup (see
+        # bare_name_with_library_source?), so the redirect the table above
+        # just matched is never consulted and real prints no warning at
+        # all (issue #2329 - webplates.xtrabackup's library/mysql_user.py
+        # leaves its `mysql_user:` task silent, while the identical task
+        # without the file warns). Checked only for a name the table
+        # flagged: every other task would pay the filesystem lookups for
+        # nothing.
+        if deprecated && bare_name_with_library_source?(module_name, role_path, playbook_dir)
+          deprecated = false
+        end
+        deprecation_origin =
+          if !deprecated
+            nil
+          elsif excerpt = positionless_excerpt
+            "Origin: <unknown>\n\n#{excerpt}"
+          else
+            deprecation_pos =
+              if action_directive_form
+                mapping_module_origin
+              else
+                source_map.try(&.at?("#{task_source_prefix(source_prefix, index)}/#{module_name}"))
+              end
+            if deprecation_pos
+              line = deprecation_pos[0]
+              if !action_directive_form && line > 0 && source_file && File.file?(source_file)
+                # The source map records the map value's (nested) position,
+                # but the Origin points at the module KEY's own line. Scan
+                # upward from the value for the key when they differ.
+                lines = File.read_lines(source_file)
+                key_line = line
+                (0...line).each do |i|
+                  key_line = i + 1 if lines[i]?.try(&.includes?("#{module_name}:"))
+                end
+                src_line = lines[key_line - 1]?
+                if src_line && (key_idx = src_line.index("#{module_name}:"))
+                  deprecation_pos = {key_line, key_idx + 1}
+                end
+              end
+              deprecation_origin_block(source_file, source_map, deprecation_pos)
+            end
+          end
+        if deprecated && action_directive_form && !templated_action_string
+          # Real resolves a legacy action:/local_action: module lazily per
+          # host at execution (Task._post_validate_args), so an unreached or
+          # when:-skipped task prints nothing and a reached one prints the
+          # warning under its own TASK banner with an Origin at the
+          # directive's module-name token (issue #3195).
+          directive_deprecation_spelling = module_deprecation_spelling
+          directive_deprecation_origin = deprecation_origin
+        elsif deprecated
+          ResultDisplay.emit_module_redirect_deprecation(module_deprecation_spelling, deprecation_origin)
+        end
       end
+      TaskDeprecationInfo.new(task_collections, directive_deprecation_spelling, directive_deprecation_origin, module_deprecation_spelling)
+    end
 
-      unless reserved_param_freeform?(as_written_module_name, module_name)
-        task.params.each_key do |param_key|
-          next unless param_key.starts_with?("_ansible_")
-          message = "Invalid parameter specified beginning with keyword '_ansible_' for action '#{as_written_module_name}': '#{param_key}'. The prefix '_ansible_' is reserved for internal use only."
-          raise InvalidReservedParamError.new("[ERROR]: #{message}\n")
+    private def self.select_task_module(name : String?, task_hash : Hash(YAML::Any, YAML::Any), source_file : String?, source_map : YamlSourceMap?, source_prefix : String, index : Int32) : SelectedModule
+      # Find the module (first key that's not a special keyword). Built
+      # once as a frozen Set constant (SPECIAL_KEYS above) - this used to
+      # allocate a ~110-element array plus two map copies per parsed task,
+      # then linear-scan them per key.
+      #
+      # Pre-2.0 Ansible top-level task attributes, removed for a long time
+      # now but still found verbatim in old roles sitting alongside a real
+      # module key (nickjj.mariadb/.postgres/.phpfpm's own tasks/main.yml,
+      # all three independently) - ansible-core's ModuleArgsParser
+      # recognizes this specific set and refuses to even START the run
+      # ("[ERROR]: conflicting action statements: <module>, <legacy_key>"),
+      # a whole-playbook-abort like RemovedActionError above but at the
+      # PARSER's own rc=4, not RemovedActionError's rc=1 - see
+      # ConflictingActionStatementsError's own comment. Not a per-task
+      # failure. Excluded from the module-name search below
+      # (rather than added to special_keys) so one of these appearing
+      # BEFORE the Ansible module key in the YAML can't get mistaken for the
+      # module itself either.
+      legacy_conflicting_keys = ["sudo", "sudo_user", "sudo_pass", "su", "su_user", "su_pass", "always_run"]
+
+      module_name = nil
+      module_params = nil
+      legacy_conflict_key = nil
+      # ansible's load-time task parse runs mod_args with
+      # skip_action_validation=True, which makes the FIRST unrecognized
+      # key the action and any second one the conflict - so the message
+      # names them in task-key order: `sudo_user:` above `file:` reports
+      # "sudo_user, file", not "file, sudo_user"
+      # (alekseenkoss77.influxdb-backup). An action:/local_action:
+      # directive is resolved before that walk, so its module always
+      # leads the message regardless of where the legacy key sits
+      # (mrlesmithjr.lsi-megaraid).
+      legacy_key_first = false
+      module_from_directive = false
+      # An action:/local_action: directive ANYWHERE in the task is resolved
+      # before ModuleArgsParser's key walk, so it is always the
+      # already-chosen action - no other key can become the type-checked
+      # action itself. ansibl3.ubuntu_sunjava writes `sudo: yes` ABOVE
+      # `action: apt_repository ...`; real 2.21.6 reports the conflict
+      # ("conflicting action statements: apt_repository, sudo"), not the
+      # `sudo: yes` bool type error a directive-less task would get.
+      action_directive_present = !directive(task_hash, "action").nil? ||
+                                 !directive(task_hash, "local_action").nil?
+
+      task_hash.each do |key, value|
+        key_str = key.to_s
+        if legacy_conflicting_keys.includes?(key_str)
+          # ansible-core's ModuleArgsParser has no notion of these as
+          # attributes, so one written BEFORE the real module key is taken
+          # as the action itself and type-checked first: `sudo: yes` above
+          # `apt:` dies "unexpected parameter type in action: <class
+          # 'bool'>", not the conflict (sprylab.tomcat-ubuntu) - unless a
+          # directive already chose the action (see
+          # action_directive_present above).
+          if !action_directive_present && module_name.nil? && legacy_conflict_key.nil? &&
+             (class_name = unexpected_meta_param_type(value))
+            raise MetaActionTypeError.new(origin_error_render(
+              "unexpected parameter type in action: <class '#{class_name}'>",
+              source_file, source_map, task_source_prefix(source_prefix, index)))
+          end
+          legacy_key_first = module_name.nil?
+          legacy_conflict_key = key_str
+        elsif key_str == "static"
+          # `static:` is a pre-2.x include-timeout hint that ansible-core
+          # still parses as a TASK ATTRIBUTE (it belongs to TaskInclude/
+          # IncludeRole), never a conflicting action - so it must not
+          # trigger the conflict above nor be taken as the module itself
+          # (AerisCloud.repos's `- include: amazon.yml` + `static: no`
+          # wrongly died as "conflicting action statements: include,
+          # static" instead of the include-removed error). Validated
+          # against the resolved action after the loop below.
+          next
+        elsif !SPECIAL_KEYS.includes?(key_str) && !key_str.starts_with?("with_")
+          # with_-prefixed keys are legacy LOOP keywords in Ansible
+          # (any `with_<lookup>:`), never a module name - excluding them
+          # here keeps a `with_url:` written before the module key from
+          # being mistaken for the action itself.
+          #
+          # A SECOND non-keyword key beside the already-chosen action is
+          # Ansible's own ModuleArgsParser conflict (live-verified
+          # vs 2.19.11: an unknown `any_bogus_keyword:` beside debug:
+          # refuses the whole playbook with "conflicting action
+          # statements: <first>, <second>", named in task-key order, rc=4)
+          # - not a silently-ignored extra key.
+          if module_name
+            raise ConflictingActionStatementsError.new(
+              "conflicting action statements: #{module_name}, #{key_str}",
+              origin_error_render(
+                "conflicting action statements: #{module_name}, #{key_str}",
+                source_file, source_map, task_source_prefix(source_prefix, index)))
+          end
+          module_name = key_str
+          module_params = value
+          # Ansible type-checks the chosen action's value right
+          # here - a non-string, non-mapping scalar (bool/int/list
+          # free-form value) is mod_args' "unexpected parameter type in
+          # action: <class '...'>" whole-playbook abort (rc=4,
+          # live-verified vs 2.19.11 with `any_bogus_keyword: yes`),
+          # BEFORE any later key's conflict can fire.
+          if class_name = unexpected_meta_param_type(value)
+            raise MetaActionTypeError.new(origin_error_render(
+              "unexpected parameter type in action: <class '#{class_name}'>",
+              source_file, source_map, task_source_prefix(source_prefix, index)))
+          end
         end
       end
 
-      # args: - a sibling keyword (not nested inside the module's own
-      # key) for extra params on a free-form module (Ansible's idiom for
-      # command/shell's stdin:/chdir:/creates:/etc on a bare-string
-      # module value); merged into task.params like inline params.
-      if args_yaml = task_hash["args"]?.try(&.as_h?)
-        args_params = parse_module_params(YAML::Any.new(args_yaml), module_name)
-        args_params.each do |key, value|
-          task.params[key] = value
-          task.args_supplied_keys << key
+      # Legacy `action:`/`local_action:` directives (round 192 -
+      # stefangweichinger.ansible_rclone's handler `action: ansible.builtin.
+      # setup` crashed the whole run). Ansible treats these as "run
+      # this module", NOT as module names: the value is `<module> [k=v
+      # args]` free-form (or a bare module name), or `{module: ...,
+      # args: {...}}`; `local_action:` is the same idea plus
+      # delegate-to-the-controller (applied after task.delegate_to's own
+      # parse below). Resolving BEFORE the legacy-conflicting-keys check
+      # is deliberate: Ansible's ModuleArgsParser resolves the
+      # directive first, so `local_action: wait_for port=22` next to a
+      # legacy `sudo:` reports "conflicting action statements: wait_for,
+      # sudo" (mrlesmithjr.lsi-megaraid), not the literal directive key.
+      is_local_action = false
+      # Any form of an old-style `action:`/`local_action:` directive
+      # (string, mapping or templated). Real parses these through
+      # mod_args' _normalize_old_style_args, which never emits the legacy
+      # k=v merge deprecation - only the plain module-key string form
+      # (_normalize_new_style_args) does - so the flag excludes them from
+      # the warning below. It also keeps a directive's module name OFF the
+      # playbook-load refusal paths: real resolves such a name lazily, per
+      # host, in Task._post_validate_args, for either directive - a
+      # when:-gated task with an unresolvable name must therefore not
+      # abort the load (issue #666's old `unless is_local_action`
+      # exclusion kept a mapping local_action: on the bare-key refusal
+      # path instead), while a reached one fails the task (rc=2,
+      # "Cannot resolve '...' to an action or module.", issues #666 and
+      # #2836).
+      action_directive_form = false
+      # The directive's module-name source token (1-based line, column) -
+      # the mapping form's own `module:` VALUE, the free-form string's value
+      # token - which the runtime failure chain's "caused by" Origin points
+      # at (see Task#unresolvable_directive_origin).
+      mapping_module_origin = nil.as({Int32, Int32}?)
+      templated_action_string = nil.as(String?)
+      templated_action_site = nil.as({String, Int32, Int32}?)
+      if (directive_key = module_name) && ACTION_DIRECTIVE_KEYS.includes?(directive_key)
+        action_directive_form = true
+        module_from_directive = true
+        is_local_action = module_name.includes?("local_action")
+        if (mp = module_params) && (s = mp.as_s?)
+          tokens = s.strip.split(/\s+/, 2)
+          if tokens[0].includes?("{{")
+            # The module NAME is a template (jdauphant.intellij's `action:
+            # "{{ ansible_pkg_mgr }} state=present name={{ item }}"`) -
+            # only resolvable at run time, so keep the whole free-form
+            # string for the executor (Task#templated_action) instead of
+            # pretending the raw text is an unimplemented plugin. The
+            # WHOLE leading template expression becomes module_name (the
+            # fallback task name and any pre-execution inspection see the
+            # as-written spelling, like the dict form below) - real
+            # renders `TASK [{{ pm }}]`, while the whitespace-split first
+            # token truncates the name to `TASK [{{]`.
+            templated_action_string = s.strip
+            if value_pos = source_map.try(&.at?("#{task_source_prefix(source_prefix, index)}/#{directive_key}"))
+              templated_action_site = {directive_key, value_pos[0], value_pos[1]}
+            end
+            module_name = s.strip[/\A(?:[^\s{]|\{\{.*?\}\})+/] || tokens[0]
+          else
+            module_name = tokens[0]
+            rest = tokens[1]?
+            module_params = rest && !rest.strip.empty? ? YAML::Any.new(rest) : YAML::Any.new(Hash(YAML::Any, YAML::Any).new)
+            # The free-form string's value token (the whole `echo hi`
+            # scalar, or its opening quote) is what real tags obj=
+            # <module name> with, so the runtime unresolvable-module
+            # chain's "caused by" Origin lands there - 4:15 in issue
+            # #2836's repro, column 7 being the `action` key itself.
+            mapping_module_origin = source_map.try(&.at?(
+              "#{task_source_prefix(source_prefix, index)}/#{directive_key}"))
+          end
+        elsif (mp2 = module_params) && (h = mp2.as_h?)
+          # Real 2.19.11 prints the same mapping-form deprecation for a
+          # mapping `local_action:` as for a mapping `action:` (live
+          # verified), with the Origin at the mapping's first key - and it
+          # prints it at load, before either directive's lazy module
+          # resolution ever runs.
+          warn_action_mapping_deprecation(source_file, source_map,
+            task_source_prefix(source_prefix, index), directive_key)
+          mod = ""
+          # Ansible's dict-form action:/local_action: directive
+          # (`action: {module: X, name: Y, state: Z}`, no args: wrapper
+          # needed - the exact syntax real docs describe, equivalent to
+          # the free-form `action: "X name=Y state=Z"` string form
+          # above) treats every sibling key OTHER than `module` as a
+          # param directly. This previously only recognized an explicit
+          # nested `args:` dict and silently DROPPED every other sibling
+          # key - cchurch.admin-users' own `action: {module: "{{
+          # ansible_pkg_mgr }}", name: ..., state: present}` (round
+          # 811129/812021) lost `name:`/`state:` entirely, failing with
+          # "Missing required parameter: name" even though Ansible
+          # forwards them fine. args: (if also present) is merged in on
+          # top of the direct siblings - not Ansible's own
+          # documented dict-form syntax, but this engine already
+          # supported it as a nesting convenience before this fix, and
+          # existing callers rely on it.
+          collected = Hash(YAML::Any, YAML::Any).new
+          h.each do |k, v|
+            ks = k.to_s
+            if ks == "module"
+              mod = v.to_s
+            elsif ks == "args"
+              if (nested = v.as_h?)
+                nested.each { |nested_key, nested_value| collected[nested_key] = nested_value }
+              end
+            else
+              collected[k] = v
+            end
+          end
+          raise "action: is missing 'module' in task '#{name || "at index #{index + 1}"}'" if mod.empty?
+          if mod.includes?("{{")
+            templated_action_string = mod
+            if value_pos = source_map.try(&.at?("#{task_source_prefix(source_prefix, index)}/#{directive_key}/module"))
+              templated_action_site = {"module", value_pos[0], value_pos[1]}
+            end
+          end
+          module_name = mod
+          module_params = YAML::Any.new(collected)
+          # The `module:` VALUE token's own source-map position - real
+          # 2.19.11 pins the runtime unresolvable-module chain's "caused
+          # by" Origin at it (the issue #666 repro's 6:17), distinct from
+          # the task-level Origin at the task's name line. Captured for
+          # every mapping-form directive; only a reached unresolvable one
+          # ever renders it.
+          mapping_module_origin = source_map.try(&.at?(
+            "#{task_source_prefix(source_prefix, index)}/#{directive_key}/module"))
         end
-        if typed_args = literal_param_values(YAML::Any.new(args_yaml), args_params)
-          (task.literal_params ||= Hash(String, LiteralParam).new).merge!(typed_args)
+      end
+
+      if module_name && legacy_conflict_key
+        first_name = module_from_directive || !legacy_key_first ? module_name : legacy_conflict_key
+        second_name = first_name == module_name ? legacy_conflict_key : module_name
+        raise ConflictingActionStatementsError.new(
+          "conflicting action statements: #{first_name}, #{second_name}",
+          origin_error_render(
+            "conflicting action statements: #{first_name}, #{second_name}",
+            source_file, source_map, task_source_prefix(source_prefix, index)))
+      end
+      SelectedModule.new(module_name, module_params, is_local_action, action_directive_form,
+        mapping_module_origin, templated_action_string, templated_action_site)
+    end
+
+    private def self.parse_special_directive_task(name : String?, task_hash : Hash(YAML::Any, YAML::Any), play : Play, file_dir : String, known_vars : Hash(String, JSON::Any)?, role_path : String?, playbook_dir : String?, source_file : String?, source_map : YamlSourceMap?, source_prefix : String, index : Int32, handler : Bool) : Task?
+      # extract of parse_task's special-directive dispatch (issue #3282)
+      # include_tasks: - Ansible's TaskInclude.check_options runs at
+      # playbook-load time for include_tasks: too (a bad option, a missing
+      # file path or a bad apply: aborts the whole run with rc=4 before
+      # any play banner, live-verified vs 2.19.11), even though the file
+      # itself is only read at run time.
+      if include_tasks_value = directive(task_hash, "include_tasks")
+        include_tasks_written = written_directive_key(task_hash, "include_tasks")
+        include_tasks_args = include_merged_args(
+          include_tasks_value, task_hash, source_file, source_map, source_prefix, index)
+        include_tasks_file = validate_task_include_options(
+          include_tasks_written, include_tasks_value, include_tasks_args,
+          source_file, source_map, source_prefix, index)
+        unless include_tasks_file
+          # As above: a container file: value crashes real's path_dwim at
+          # run time (issue #3279), so record it natively and let the
+          # executor counterfeit it.
+          if (native = include_file_native_value(include_tasks_args)) && !handler
+            task = parse_include_tasks(name || include_tasks_written, task_hash, "", play, file_dir,
+              native, source_file, source_map, source_prefix, index, handler,
+              include_tasks_args)
+            task.has_explicit_name = !name.nil?
+            task.written_action = include_tasks_written
+            return task
+          end
+          # Real resolves a handler's include only when it is notified, so an
+          # unnotified one must not refuse the run; degrade it instead.
+          raise "include_tasks: missing a file path" if handler
+          raise StaticImportMissingFileError.new(static_import_missing_file_render(""))
         end
+        include_tasks_task = parse_include_tasks(name || include_tasks_written, task_hash, include_tasks_file, play, file_dir,
+          include_file_native_value(include_tasks_args), source_file, source_map, source_prefix, index, handler,
+          include_tasks_args)
+        include_tasks_task.has_explicit_name = !name.nil?
+        include_tasks_task.written_action = include_tasks_written
+        if source_map
+          # The value the deprecation's Origin points at: the free-form
+          # scalar's own token, or the mapping form's file: (an explicit
+          # _raw_params wins over file:, matching check_options).
+          directive_prefix = "#{task_source_prefix(source_prefix, index)}/#{include_tasks_written}"
+          dict = include_tasks_value.as_h?
+          value_path = if dict && dict.has_key?("_raw_params")
+                         "#{directive_prefix}/_raw_params"
+                       elsif dict && dict.has_key?("file")
+                         "#{directive_prefix}/file"
+                       else
+                         directive_prefix
+                       end
+          include_tasks_task.include_file_origin = source_map.at?(value_path) || source_map.at?(directive_prefix)
+        end
+        return include_tasks_task
       end
 
-      # raw: is an ACTION plugin that reads only `_raw_params` and
-      # `executable` and silently ignores every other key (issue #2416,
-      # live-verified vs 2.21.6), so only those survive here.
-      if raw_action_name?(as_written_module_name)
-        # `cmd` is this engine's own wire name for a BARE-STRING raw's
-        # command text (parse_module_params' RAW_COMMAND_MODULES branch),
-        # which real parses into `_raw_params` and runs - so it survives.
-        # The MAPPING form's `cmd:` is a param real ignores like every
-        # other non-`_raw_params` key (see
-        # raw_missing_raw_params_failure), so it falls out here with them.
-        kept_params = task.module_args_string_form? ? {"_raw_params", "cmd", "executable"} : {"_raw_params", "executable"}
-        task.params.select! { |key, _| kept_params.includes?(key) }
-        task.literal_params.try(&.select! { |key, _| kept_params.includes?(key) })
+      if include_role_value = directive(task_hash, "include_role")
+        include_role_args = include_role_merged_args(
+          normalize_include_role_args(include_role_value, source_file, source_map, source_prefix, index),
+          task_hash, source_file, source_map, source_prefix, index)
+        include_role_task = parse_include_role(name, task_hash, written_directive_key(task_hash, "include_role"), include_role_args, play, file_dir, source_file: source_file, source_map: source_map, source_prefix: source_prefix, source_index: index, playbook_dir: playbook_dir)
+        return include_role_task
       end
 
-      # The legacy k=v merge deprecation (issue #792): keyed off the
-      # AS-WRITTEN module key (both the source-map path and real's
-      # check_raw set membership use the spelling as written) and the
-      # bare presence of an `args:` keyword - real warns for an `args:`
-      # of any shape, null included.
-      unless action_directive_form
-        warn_legacy_kv_args_deprecation(source_file, source_map,
-          "#{task_source_prefix(source_prefix, index)}/#{as_written_module_name}",
-          as_written_module_name, module_params, task_hash.has_key?("args"))
+      # import_role: - Ansible resolves this statically at parse
+      # time (so its tasks/handlers become part of the play up front,
+      # unlike include_role's runtime dynamic inclusion). This codebase
+      # doesn't do a true static splice for it; reusing include_role's
+      # runtime machinery is a pragmatic approximation - the common case
+      # (unconditional, non-looped import with vars:, e.g.
+      # robertdebock.node_red's `import_role: name: robertdebock.
+      # service`) behaves identically either way. Previously entirely
+      # unhandled - "import_role" fell through to the module-name
+      # dispatch below, failed plugin resolution, and the whole task was
+      # silently dropped with only a yellow parse-warning (no TASK
+      # header, no error surfaced in the run) - a role using it appeared
+      # to just skip a step instead of failing loudly.
+      # `static:` on import_role: is rejected the same way - Ansible
+      # parses import_role: as an IncludeRole, which inherits TaskInclude's
+      # attribute validation, and neither class has a `static` field, so the
+      # error there names IncludeRole instead of TaskInclude (same shape and
+      # rc=4 whole-playbook abort). See try_parse_import_tasks's matching
+      # check for the ovirt.image-template provenance.
+      if directive(task_hash, "import_role") && task_hash["static"]?
+        raise InvalidIncludeAttributeError.new("static", "IncludeRole",
+          include_attribute_render("static", "IncludeRole", source_file, source_map, task_source_prefix(source_prefix, index)))
       end
 
+      if import_role_value = directive(task_hash, "import_role")
+        # IncludeRole's attribute validation runs before its argument load
+        # and the static role-name resolution below, so `listen:` wins over
+        # a missing role (live-verified vs 2.21.6).
+        validate_listen_attribute(task_hash, "IncludeRole", source_file, source_map, source_prefix, index)
+        import_role_args = include_role_merged_args(
+          normalize_include_role_args(import_role_value, source_file, source_map, source_prefix, index),
+          task_hash, source_file, source_map, source_prefix, index)
+        # Ansible's IncludeRole.load argument validation runs at playbook
+        # load, BEFORE the static role-name resolution below (a bad
+        # option or a missing name aborts the run with rc=4 even when
+        # the role exists, live-verified vs 2.19.11).
+        validate_include_role_args(written_directive_key(task_hash, "import_role"), import_role_args, source_file, source_map, source_prefix, index)
+        # The loop refusal sits between IncludeRole.load's argument
+        # checks (above) and the bool conversion below - see
+        # parse_include_role's own copy of this check.
+        if task_hash_has_loop?(task_hash)
+          raise_static_import_loop_error("import_role", source_file, source_map, task_source_prefix(source_prefix, index))
+        end
+        # A dict-form name resolves its inner role for the existence
+        # and static-template checks below (the effective name).
+        effective_static_name = begin
+          raw_nm = import_role_args["name"]? || import_role_args["role"]?
+          if raw_nm && (inner_h = raw_nm.as_h?)
+            (inner_h["role"]? || inner_h["name"]?).try(&.as_s?)
+          else
+            raw_nm.try(&.as_s?)
+          end
+        end
+        # Real converts an import_role:'s own boolean keywords (public,
+        # allow_duplicates, rolespec_validate, rescuable) as part of loading it -
+        # BEFORE it resolves the role name, so an unconvertible value
+        # aborts the whole run (rc=4, no play banner) even when the role
+        # itself does not exist (live-verified vs 2.19.11). The dynamic
+        # include_role: form fails the same value at run time instead -
+        # see parse_include_role.
+        if (bool_failure = RoleBoolKeywords.failure(import_role_args))
+          if source_map && (pos = source_map.at?("#{task_source_prefix(source_prefix, index)}/#{written_directive_key(task_hash, "import_role")}/#{bool_failure.keyword}"))
+            bool_failure.origin = pos
+          end
+          raise IncludeDirectiveError.new(role_bool_keyword_render(bool_failure, source_file))
+        end
+        # Like import_tasks:'s path, import_role:'s NAME is static -
+        # Ansible resolves it before the run and refuses the whole
+        # playbook if it can only be known from a fact. This engine
+        # reused include_role's runtime path for import_role (see the
+        # comment above), so the failure landed on that one task
+        # mid-play, after earlier tasks had already run, instead of
+        # stopping everything. Detecting it here restores Ansible's
+        # blast radius: nothing runs at all.
+        if role_name_raw = effective_static_name
+          if role_name_raw.includes?("{{")
+            # Resolved against the play's OWN vars, which Ansible
+            # allows for a static import - only facts are off limits.
+            # Substituting against an empty context would wrongly reject
+            # `name: "{{ some_play_var }}"`.
+            rendered = begin
+              VarSubstitutor.new(vars: play.vars).substitute(role_name_raw, strict: true)
+            rescue ex : UndefinedVariableError
+              msg = ex.message || "role name is undefined"
+              directive_prefix_un = "#{task_source_prefix(source_prefix, index)}/#{written_directive_key(task_hash, "import_role")}"
+              name_key_un = import_role_args.has_key?("name") ? "name" : "role"
+              pos_un = source_map.try(&.at?("#{directive_prefix_un}/#{name_key_un}")) || source_map.try(&.at?(directive_prefix_un))
+              render_un = origin_error_render_at(msg, source_file, source_map, pos_un)
+              raise StaticImportRoleUndefinedError.new(msg, render_un)
+            end
+
+            # A bare reference raises above; a FILTER CHAIN
+            # (`{{ ansible_os_family | lower }}`) stays lenient by design
+            # and comes back either still-templated or as the engine's
+            # "undefined" sentinel. Either way the name could not be
+            # known before the run, which is what Ansible refuses.
+            # An EMPTY result counts too: `{{ x | lower }}` with x
+            # undefined renders to "" here, not to the sentinel and not
+            # still-templated. A role name can never legitimately be
+            # empty, so this is safe as well as necessary.
+            if rendered.includes?("{{") || rendered.strip == "undefined" || rendered.strip.empty?
+              first_var = role_name_raw.match(/\{\{\s*([A-Za-z_][A-Za-z0-9_]*)/).try(&.[1]) || role_name_raw
+              msg_un = "'#{first_var}' is undefined"
+              directive_prefix_un = "#{task_source_prefix(source_prefix, index)}/#{written_directive_key(task_hash, "import_role")}"
+              name_key_un = import_role_args.has_key?("name") ? "name" : "role"
+              pos_un = source_map.try(&.at?("#{directive_prefix_un}/#{name_key_un}")) || source_map.try(&.at?(directive_prefix_un))
+              raise StaticImportRoleUndefinedError.new(msg_un, origin_error_render_at(msg_un, source_file, source_map, pos_un))
+            end
+          else
+            # A literal (non-templated) name - Ansible resolves it
+            # up front and refuses the WHOLE playbook if the role isn't
+            # installed anywhere ("The role '<name>' was not found in:",
+            # rc=1, zero tasks run), not a mid-play failure once this
+            # one task is finally reached. Checked here (not deferred to
+            # #parse_include_role, which has no existence check at all -
+            # that's what let a role-private, never-installed cross-role
+            # reference like this run 5 of the IMPORTING role's own
+            # tasks before failing) so it's caught at the same static
+            # parse time Ansible catches it at.
+            # A static import_role: inside a ROLE's own tasks file names
+            # roles relative to the PLAYBOOK (issue #742: sgaunet.devbox's
+            # `import_role: {name: sgaunet.gh_role_installer, vars_from:
+            # devbox}` sits in the devbox role's tasks) - resolving only
+            # from the parsed file's dir declared the role "not found",
+            # aborted this task's parse, and the enclosing preload's
+            # blanket rescue then swallowed the error, silently disabling
+            # the whole parse-time static chain for role-file imports.
+            role_found = RoleLoader.role_exists?(role_name_raw, file_dir, play.collections, play.default_collection)
+            role_found ||= playbook_dir ? RoleLoader.role_exists?(role_name_raw, playbook_dir, play.collections, play.default_collection) : false
+            unless role_found
+              # The search-path DISPLAY follows the playbook dir, not the
+              # including file's own directory - Ansible's loader reports
+              # the standard playbook-basedir list no matter how deep in
+              # a role's tasks the import sits (2.19.11: import_role: in
+              # roles/r3/tasks/sub/x.yml still reports
+              # <playbook>/roles:...:<playbook>, not .../tasks/sub/roles).
+              # Resolution itself (role_exists?) keeps its wider
+              # role-relative search, which is a superset.
+              message = RoleLoader.role_not_found_message(role_name_raw, playbook_dir || file_dir, role_task_collections(play), default_collection: play.default_collection)
+              # Ansible's Origin for this raise points at the `name:` VALUE
+              # (not the task's first key), live-verified vs 2.19.11. The
+              # source map only has a `name` entry for the mapping form -
+              # a k=v string form (`import_role: name=...`) has no `name`
+              # KEY at all, and real points at the import_role VALUE's
+              # first char there instead (site.yml:5:20), so fall back to
+              # the value's own position when the name path is unmapped.
+              directive_prefix = "#{task_source_prefix(source_prefix, index)}/#{written_directive_key(task_hash, "import_role")}"
+              name_prefix = "#{directive_prefix}/name"
+              render_prefix = (source_map && source_map.at?(name_prefix)) ? name_prefix : directive_prefix
+              render = origin_error_render(
+                message, source_file, source_map, render_prefix)
+              raise RoleNotFoundError.new(message, render)
+            end
+          end
+        end
+
+        return parse_include_role(name, task_hash, written_directive_key(task_hash, "import_role"), import_role_args, play, file_dir, is_static: true, source_file: source_file, source_map: source_map, source_prefix: source_prefix, source_index: index, playbook_dir: playbook_dir)
+      end
+
+      if meta_yaml = directive(task_hash, "meta")
+        # An unnamed meta: task's banner is the action AS WRITTEN (FQCN or
+        # short) - real (2.20.1) prints `TASK [ansible.builtin.meta]` for
+        # an unnamed `ansible.builtin.meta:` task, same echo-the-source-
+        # spelling rule as every other unnamed task (issue #685).
+        meta_task = parse_meta_task(name || written_directive_key(task_hash, "meta"), task_hash, meta_yaml, source_file, source_map, source_prefix, index, handler)
+        meta_task.has_explicit_name = !name.nil?
+        return meta_task
+      end
+
+      if include_vars_yaml = directive(task_hash, "include_vars")
+        # An unnamed task's banner is the action AS WRITTEN (FQCN or short)
+        written = ["include_vars", "ansible.builtin.include_vars", "ansible.legacy.include_vars"].find { |key| task_hash.has_key?(key) } || "include_vars"
+        include_vars_task = parse_include_vars_task(name || written, task_hash, include_vars_yaml, source_file, source_map, source_prefix, index, play, handler)
+        include_vars_task.has_explicit_name = !name.nil?
+        return include_vars_task
+      end
+
+      # An inline (user-written) `validate_argument_spec:` task - real
+      # ansible runs this controller-side action plugin anywhere, not just
+      # as the role-synthesized validation task; krikri used to treat it
+      # as an unimplemented module and merely skip it. Same pseudo-module
+      # dispatch as include_vars above: the executor's
+      # execute_validate_argument_spec handles it, so when:/ignore_errors:/
+      # tags: keep behaving like any other controller-side task.
+      if va_spec_yaml = directive(task_hash, "validate_argument_spec")
+        # An unnamed task's banner is the action AS WRITTEN (FQCN or short)
+        written = ["validate_argument_spec", "ansible.builtin.validate_argument_spec", "ansible.legacy.validate_argument_spec"].find { |key| task_hash.has_key?(key) } || "validate_argument_spec"
+        va_spec_task = parse_validate_argument_spec_task(name || written, task_hash, va_spec_yaml, play, handler, source_file, source_map, source_prefix, index)
+        va_spec_task.has_explicit_name = !name.nil?
+        return va_spec_task
+      end
+    end
+
+    private def self.apply_task_keywords(task : Task, task_hash : Hash(YAML::Any, YAML::Any), play : Play, handler : Bool, is_local_action : Bool, source_file : String?, source_map : YamlSourceMap?, source_prefix : String, index : Int32) : Nil
       # Parse task-level settings - FIXED to handle boolean values safely
       parse_common_task_attributes(task, task_hash, play, handler ? "Handler" : "Task", source_file, source_map, source_prefix, index)
       task.register = register_from_hash(task_hash, source_file, source_map, source_prefix, index)
@@ -6446,8 +6637,6 @@ module Krikri
       task.poll_raw = task_hash["poll"]?.try { |v| safe_yaml_to_string(v) }
       task.async_seconds = task.async_raw.try(&.to_i?)
       task.poll_seconds = task.poll_raw.try(&.to_i?)
-
-      task
     end
 
     # import_tasks:/include_tasks:/include_role:/include_vars:/meta: are
