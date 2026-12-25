@@ -625,12 +625,12 @@ module Krikri
     "mandatory", "match_regex", "search_regex", "ternary",
   }
 
-  # The name of one `| filter(...)` chain step, with the `ansible.builtin.`
-  # prefix stripped and call arguments dropped.
   def self.templated_text?(raw : String) : Bool
     raw.includes?("{{") || raw.includes?("{%") || raw.includes?("{#")
   end
 
+  # The name of one `| filter(...)` chain step, with the `ansible.builtin.`
+  # prefix stripped and call arguments dropped.
   private def self.filter_step_name(step : String) : String
     text = step.strip.lchop("ansible.builtin.")
     paren = text.index('(')
@@ -3220,20 +3220,13 @@ module Krikri
 
     def self.enter_span_memo_scope : Nil
       fiber = Fiber.current
-      depth = @@span_memo_depth[fiber]? || 0
-      @@span_memo_depth[fiber] = depth + 1
-      @@span_memo[fiber] = Hash(String, VariableSubstitutor::SpanEvaluation).new if depth == 0
+      @@span_memo[fiber] = Hash(String, VariableSubstitutor::SpanEvaluation).new if depth_value(@@span_memo_depth) == 0
+      bump_depth(@@span_memo_depth)
     end
 
     def self.exit_span_memo_scope : Nil
-      fiber = Fiber.current
-      depth = (@@span_memo_depth[fiber]? || 1) - 1
-      if depth > 0
-        @@span_memo_depth[fiber] = depth
-      else
-        @@span_memo_depth.delete(fiber)
-        @@span_memo.delete(fiber)
-      end
+      drop_depth(@@span_memo_depth)
+      @@span_memo.delete(Fiber.current) if depth_value(@@span_memo_depth) == 0
     end
 
     # Memo entries are keyed by the variable SCOPE as well as the template
@@ -3279,6 +3272,25 @@ module Krikri
       depths[Fiber.current]? || 0
     end
 
+    # Fiber-scoped stack push/pop shared by every @@stack below: push
+    # lazily creates the current fiber's array; pop drops it (and the
+    # hash entry) when the last frame leaves, so an idle fiber holds
+    # nothing. pop_* with no matching push is a no-op.
+    private def self.push_fiber_stack(stacks : Hash(Fiber, Array(T)), value : T) : Nil forall T
+      (stacks[Fiber.current] ||= Array(T).new) << value
+    end
+
+    private def self.pop_fiber_stack(stacks : Hash(Fiber, Array(T))) : Nil forall T
+      fiber = Fiber.current
+      return unless stack = stacks[fiber]?
+      stack.pop?
+      stacks.delete(fiber) if stack.empty?
+    end
+
+    private def self.fiber_stack_top(stacks : Hash(Fiber, Array(T))) : T? forall T
+      stacks[Fiber.current]?.try(&.last?)
+    end
+
     @@strict_span_depth = {} of Fiber => Int32
 
     def self.enter_strict_span : Nil
@@ -3291,6 +3303,18 @@ module Krikri
 
     def self.strict_span_active? : Bool
       depth_active?(@@strict_span_depth)
+    end
+
+    # Runs *block* with a strict span entered - the ensure-bracketed
+    # twin of #enter_strict_span/#exit_strict_span, so a call site
+    # cannot leak the depth on an early return or a raise.
+    def self.with_strict_span(& : -> T) : T forall T
+      bump_depth(@@strict_span_depth)
+      begin
+        yield
+      ensure
+        drop_depth(@@strict_span_depth)
+      end
     end
 
     # Whether the template being rendered right now is a stored VALUE's own
@@ -3314,11 +3338,11 @@ module Krikri
     end
 
     def self.with_stored_value_render(& : -> T) : T forall T
-      enter_stored_value_render
+      bump_depth(@@stored_value_render_depth)
       begin
         yield
       ensure
-        exit_stored_value_render
+        drop_depth(@@stored_value_render_depth)
       end
     end
 
@@ -3350,6 +3374,15 @@ module Krikri
       depth_active?(@@conditional_eval_depth)
     end
 
+    def self.with_conditional_eval(& : -> T) : T forall T
+      bump_depth(@@conditional_eval_depth)
+      begin
+        yield
+      ensure
+        drop_depth(@@conditional_eval_depth)
+      end
+    end
+
     # The verdict-probe twin of #enter_conditional_eval: set by
     # #unresolvable_template? around its trial render, which only ASKS
     # whether a variable's own template bottoms out at a name set
@@ -3377,6 +3410,15 @@ module Krikri
       depth_active?(@@deferred_walk_depth)
     end
 
+    def self.with_deferred_walk(& : -> T) : T forall T
+      bump_depth(@@deferred_walk_depth)
+      begin
+        yield
+      ensure
+        drop_depth(@@deferred_walk_depth)
+      end
+    end
+
     # Fiber-scoped stack of the leaves a strict span's variable-scope
     # preparation DEFERRED (a nested container value whose template
     # bottoms out at a name set nowhere, left in its raw form so an
@@ -3395,21 +3437,13 @@ module Krikri
     # *expression* is the template text the operation evaluates, when the
     # caller has it: see #deferred_leaf_message.
     def self.enter_deferred_leaf_scope(expression : String? = nil) : Nil
-      fiber = Fiber.current
-      (@@deferred_leaf_scopes[fiber] ||= Array(Hash(String, {String, String?})).new) << Hash(String, {String, String?}).new
-      (@@deferred_leaf_expressions[fiber] ||= Array(String?).new) << expression
+      push_fiber_stack(@@deferred_leaf_scopes, Hash(String, {String, String?}).new)
+      push_fiber_stack(@@deferred_leaf_expressions, expression)
     end
 
     def self.exit_deferred_leaf_scope : Nil
-      fiber = Fiber.current
-      if stack = @@deferred_leaf_scopes[fiber]?
-        stack.pop?
-        @@deferred_leaf_expressions[fiber]?.try(&.pop?)
-        if stack.empty?
-          @@deferred_leaf_scopes.delete(fiber)
-          @@deferred_leaf_expressions.delete(fiber)
-        end
-      end
+      pop_fiber_stack(@@deferred_leaf_scopes)
+      pop_fiber_stack(@@deferred_leaf_expressions)
     end
 
     def self.record_deferred_leaf(raw : String, message : String, blamed_name : String? = nil) : Nil
@@ -3490,7 +3524,7 @@ module Krikri
     # literal of its own is left to the read that consumes it.
     def self.deferred_leaf_leak(rendered : String, expression : String) : String?
       return nil unless stack = @@deferred_leaf_scopes[Fiber.current]?
-      return nil unless rendered.includes?("{{") || rendered.includes?("{%") || rendered.includes?("{#")
+      return nil unless Krikri.templated_text?(rendered)
       stack.last.each do |raw, info|
         next if quoted_literal_of?(expression, raw)
         search_from = 0
@@ -3528,18 +3562,15 @@ module Krikri
     # whose directive can sit on the task's own `- action: ...` line, where
     # the key-based text scan below finds nothing) - it wins over the scan.
     def self.set_current_task_param(source_file : String?, source_line : Int32, key : String, text : String? = nil, origin : String? = nil, free_form : Bool = false) : Nil
-      (@@templated_task_param[Fiber.current] ||= Array(TemplatedParamSite).new).push(TemplatedParamSite.new(source_file, source_line, key, text, origin, free_form))
+      push_fiber_stack(@@templated_task_param, TemplatedParamSite.new(source_file, source_line, key, text, origin, free_form))
     end
 
     def self.pop_current_task_param : Nil
-      fiber = Fiber.current
-      return unless stack = @@templated_task_param[fiber]?
-      stack.pop
-      @@templated_task_param.delete(fiber) if stack.empty?
+      pop_fiber_stack(@@templated_task_param)
     end
 
     def self.current_task_param : TemplatedParamSite?
-      @@templated_task_param[Fiber.current]?.try(&.last?)
+      fiber_stack_top(@@templated_task_param)
     end
 
     # Fiber-scoped stack of the `when:` clause this fiber is evaluating
@@ -3564,18 +3595,15 @@ module Krikri
     @@current_when_site = {} of Fiber => Array(WhenOriginSite)
 
     def self.set_current_when_site(source_file : String?, source_line : Int32, exact_col : Int32, text : String? = nil, uncompilable : Bool = false) : Nil
-      (@@current_when_site[Fiber.current] ||= Array(WhenOriginSite).new).push(WhenOriginSite.new(source_file, source_line, exact_col, text, uncompilable))
+      push_fiber_stack(@@current_when_site, WhenOriginSite.new(source_file, source_line, exact_col, text, uncompilable))
     end
 
     def self.pop_current_when_site : Nil
-      fiber = Fiber.current
-      return unless stack = @@current_when_site[fiber]?
-      stack.pop
-      @@current_when_site.delete(fiber) if stack.empty?
+      pop_fiber_stack(@@current_when_site)
     end
 
     def self.current_when_site : WhenOriginSite?
-      @@current_when_site[Fiber.current]?.try(&.last?)
+      fiber_stack_top(@@current_when_site)
     end
 
     # True while the conditional clause this fiber is evaluating names a
@@ -3600,21 +3628,16 @@ module Krikri
     @@template_file_contents = {} of Fiber => Hash(String, String?)
 
     def self.push_current_template_file(path : String) : Nil
-      (@@current_template_file[Fiber.current] ||= Array(String).new).push(path)
+      push_fiber_stack(@@current_template_file, path)
     end
 
     def self.pop_current_template_file : Nil
-      fiber = Fiber.current
-      return unless stack = @@current_template_file[fiber]?
-      stack.pop
-      if stack.empty?
-        @@current_template_file.delete(fiber)
-        @@template_file_contents.delete(fiber)
-      end
+      pop_fiber_stack(@@current_template_file)
+      @@template_file_contents.delete(Fiber.current) unless @@current_template_file.has_key?(Fiber.current)
     end
 
     def self.current_template_file : String?
-      @@current_template_file[Fiber.current]?.try(&.last?)
+      fiber_stack_top(@@current_template_file)
     end
 
     # The current template file's content, read once per render instead of
@@ -3829,7 +3852,7 @@ module Krikri
     @@preparing_vars = {} of Fiber => Array(PreparingVar)
 
     def self.push_preparing_var(host_name : String?, name : String, text : String?, container : JSON::Any? = nil) : Nil
-      (@@preparing_vars[Fiber.current] ||= Array(PreparingVar).new).push(PreparingVar.new(host_name, name, text, container))
+      push_fiber_stack(@@preparing_vars, PreparingVar.new(host_name, name, text, container))
     end
 
     # Whether *name*'s own value is being prepared on this fiber right now
@@ -3842,10 +3865,7 @@ module Krikri
     end
 
     def self.pop_preparing_var : Nil
-      fiber = Fiber.current
-      return unless stack = @@preparing_vars[fiber]?
-      stack.pop
-      @@preparing_vars.delete(fiber) if stack.empty?
+      pop_fiber_stack(@@preparing_vars)
     end
 
     # Whether the value being rendered right now is a container member no
@@ -3884,7 +3904,7 @@ module Krikri
       return yield unless top && top.text.nil? && top.container && !top.name.empty?
       unreached = unreached_container_leaf?(top, text)
       return yield unless unreached || text.includes?("ansible_") || vars_dict_named_in_text?(text)
-      (@@preparing_vars[Fiber.current] ||= Array(PreparingVar).new).push(
+      push_fiber_stack(@@preparing_vars,
         PreparingVar.new(top.host_name, top.name, text, top.container, true, false, unreached, top.access))
       begin
         yield
@@ -4060,23 +4080,39 @@ module Krikri
       end
     end
 
+    # `{{` or `{%` present (a `{#` comment alone is neither an output span
+    # nor a block tag) - the gate the leaf/fact scans apply.
+    def self.output_or_block_tag_text?(raw : String) : Bool
+      raw.includes?("{{") || raw.includes?("{%")
+    end
+
+    # One declaration-order walk of a container's string leaves, calling
+    # *block* with each leaf's text and key/index path. Every leaf-path
+    # collector below is this walk plus a leaf predicate, so the
+    # Array/Hash descent (index-to-string keys, declaration order) lives
+    # in exactly one place.
+    private def self.each_string_leaf(value : JSON::Any?, path : Array(String), &block : String, Array(String) -> Nil) : Nil
+      case raw = value.try(&.raw)
+      when Array
+        raw.each_with_index do |item, index|
+          each_string_leaf(item, path + [index.to_s], &block)
+        end
+      when Hash
+        raw.each do |key, item|
+          each_string_leaf(item, path + [key], &block)
+        end
+      when String
+        block.call(raw, path)
+      end
+    end
+
     private def self.collect_reached_fact_leaf_paths(value : JSON::Any?, path : Array(String),
                                                      accesses : Array(Array(String)),
                                                      vars : Hash(String, JSON::Any),
                                                      found : Array(Array(String))) : Nil
-      case raw = value.try(&.raw)
-      when Array
-        raw.each_with_index do |item, index|
-          collect_reached_fact_leaf_paths(item, path + [index.to_s], accesses, vars, found)
-        end
-      when Hash
-        raw.each do |key, item|
-          collect_reached_fact_leaf_paths(item, path + [key], accesses, vars, found)
-        end
-      when String
-        return unless accesses.any? { |access| path.size >= access.size && path[0, access.size] == access }
-        return unless text_reads_top_level_fact?(raw, vars)
-        found << path
+      each_string_leaf(value, path) do |raw, leaf_path|
+        next unless accesses.any? { |access| leaf_path.size >= access.size && leaf_path[0, access.size] == access }
+        found << leaf_path if text_reads_top_level_fact?(raw, vars)
       end
     end
 
@@ -4085,58 +4121,29 @@ module Krikri
     # literal argument, never a read (the same rule #vars_dict_named_in_text?
     # applies).
     private def self.text_reads_top_level_fact?(text : String, vars : Hash(String, JSON::Any)) : Bool
-      return false unless text.includes?("{{") || text.includes?("{%")
+      return false unless output_or_block_tag_text?(text)
       text.gsub(/'[^']*'|"[^"]*"/, " ").scan(/[A-Za-z_][A-Za-z0-9_]*/).any? do |match|
         top_level_fact_name?(match[0], vars)
       end
     end
 
     private def self.collect_leaf_components(value : JSON::Any?, text : String, path : Array(String), found : Array(Array(String))) : Nil
-      case raw = value.try(&.raw)
-      when Array
-        raw.each_with_index do |item, index|
-          collect_leaf_components(item, text, path + [index.to_s], found)
-        end
-      when Hash
-        raw.each do |key, item|
-          collect_leaf_components(item, text, path + [key], found)
-        end
-      when String
-        found << path if raw == text
-      end
+      each_string_leaf(value, path) { |raw, leaf_path| found << leaf_path if raw == text }
     end
 
     private def self.collect_named_leaf_components(value : JSON::Any?, pattern : Regex, path : Array(String), found : Array(Array(String))) : Nil
-      case raw = value.try(&.raw)
-      when Array
-        raw.each_with_index do |item, index|
-          collect_named_leaf_components(item, pattern, path + [index.to_s], found)
-        end
-      when Hash
-        raw.each do |key, item|
-          collect_named_leaf_components(item, pattern, path + [key], found)
-        end
-      when String
-        return unless raw.includes?("{{") || raw.includes?("{%")
+      each_string_leaf(value, path) do |raw, leaf_path|
+        next unless output_or_block_tag_text?(raw)
         # Only a bare identifier is a fact READ: a quoted occurrence is
         # prose (`vars_dict_named_in_text?`'s own rule).
-        found << path if raw.gsub(/'[^']*'|"[^"]*"/, " ").matches?(pattern)
+        found << leaf_path if raw.gsub(/'[^']*'|"[^"]*"/, " ").matches?(pattern)
       end
     end
 
     private def self.collect_vars_leaf_components(value : JSON::Any?, path : Array(String), found : Array(Array(String))) : Nil
-      case raw = value.try(&.raw)
-      when Array
-        raw.each_with_index do |item, index|
-          collect_vars_leaf_components(item, path + [index.to_s], found)
-        end
-      when Hash
-        raw.each do |key, item|
-          collect_vars_leaf_components(item, path + [key], found)
-        end
-      when String
-        return unless raw.includes?("{{") || raw.includes?("{%")
-        found << path if vars_dict_named_in_text?(raw)
+      each_string_leaf(value, path) do |raw, leaf_path|
+        next unless output_or_block_tag_text?(raw)
+        found << leaf_path if vars_dict_named_in_text?(raw)
       end
     end
 
@@ -4198,19 +4205,14 @@ module Krikri
 
     def self.enter_prepared_value_scope : Nil
       fiber = Fiber.current
-      depth = @@prepared_value_depth[fiber]? || 0
-      @@prepared_values[fiber] = Array(PreparedValue).new if depth == 0
-      @@prepared_value_depth[fiber] = depth + 1
+      @@prepared_values[fiber] = Array(PreparedValue).new if depth_value(@@prepared_value_depth) == 0
+      bump_depth(@@prepared_value_depth)
     end
 
     def self.exit_prepared_value_scope : Nil
-      fiber = Fiber.current
-      depth = (@@prepared_value_depth[fiber]? || 1) - 1
-      if depth == 0
-        @@prepared_values.delete(fiber)
-        @@prepared_value_depth.delete(fiber)
-      else
-        @@prepared_value_depth[fiber] = depth
+      drop_depth(@@prepared_value_depth)
+      if depth_value(@@prepared_value_depth) == 0
+        @@prepared_values.delete(Fiber.current)
       end
     end
 
@@ -4880,6 +4882,15 @@ module Krikri
       bump_depth(@@expression_eval_depth)
     end
 
+    def self.with_expression_eval(& : -> T) : T forall T
+      bump_depth(@@expression_eval_depth)
+      begin
+        yield
+      ensure
+        drop_depth(@@expression_eval_depth)
+      end
+    end
+
     def self.exit_expression_eval : Nil
       drop_depth(@@expression_eval_depth)
     end
@@ -4889,20 +4900,16 @@ module Krikri
     end
 
     def self.push_expression_op_scope : Nil
-      fiber = Fiber.current
       @@expression_op_seq += 1
-      (@@expression_op_scopes[fiber] ||= Array(String).new) << "expr:#{@@expression_op_seq}"
+      push_fiber_stack(@@expression_op_scopes, "expr:#{@@expression_op_seq}")
     end
 
     def self.pop_expression_op_scope : Nil
-      fiber = Fiber.current
-      return unless stack = @@expression_op_scopes[fiber]?
-      stack.pop
-      @@expression_op_scopes.delete(fiber) if stack.empty?
+      pop_fiber_stack(@@expression_op_scopes)
     end
 
     def self.current_expression_op_scope : String?
-      @@expression_op_scopes[Fiber.current]?.try(&.last?)
+      fiber_stack_top(@@expression_op_scopes)
     end
 
     # A task-argument DICT real templates in ONE `templar.template(args)`
@@ -4916,21 +4923,17 @@ module Krikri
     @@arguments_dict_templating_ops = {} of Fiber => Array(String)
 
     def self.with_arguments_dict_templating(& : -> T) : T forall T
-      fiber = Fiber.current
       @@expression_op_seq += 1
-      (@@arguments_dict_templating_ops[fiber] ||= Array(String).new) << "argsdict:#{@@expression_op_seq}"
+      push_fiber_stack(@@arguments_dict_templating_ops, "argsdict:#{@@expression_op_seq}")
       begin
         yield
       ensure
-        if stack = @@arguments_dict_templating_ops[fiber]?
-          stack.pop
-          @@arguments_dict_templating_ops.delete(fiber) if stack.empty?
-        end
+        pop_fiber_stack(@@arguments_dict_templating_ops)
       end
     end
 
     def self.current_arguments_dict_templating_op : String?
-      @@arguments_dict_templating_ops[Fiber.current]?.try(&.last?)
+      fiber_stack_top(@@arguments_dict_templating_ops)
     end
 
     # Runs *block* with *value* - a variable's OWN stored value the caller
@@ -5041,20 +5044,16 @@ module Krikri
 
     def self.with_loop_item_render_op(op : String?, & : -> T) : T forall T
       return yield unless op
-      fiber = Fiber.current
-      (@@loop_item_render_ops[fiber] ||= Array(String).new).push(op)
+      push_fiber_stack(@@loop_item_render_ops, op)
       begin
         yield
       ensure
-        if stack = @@loop_item_render_ops[fiber]?
-          stack.pop
-          @@loop_item_render_ops.delete(fiber) if stack.empty?
-        end
+        pop_fiber_stack(@@loop_item_render_ops)
       end
     end
 
     def self.current_loop_item_render_op : String?
-      @@loop_item_render_ops[Fiber.current]?.try(&.last?)
+      fiber_stack_top(@@loop_item_render_ops)
     end
 
     # Fiber-scoped probes behind #with_fact_read_probe: the loop executor
@@ -5079,16 +5078,13 @@ module Krikri
     # paths of the values it resolved from a bare reference to a top-level
     # fact (empty for a value ansible never tags).
     def self.with_fact_read_probe(& : -> T) : {T, Array(Array(String))} forall T
-      fiber = Fiber.current
       probe = FactReadProbe.new
-      probes = (@@fact_read_probes[fiber] ||= Array(FactReadProbe).new)
-      probes.push(probe)
+      push_fiber_stack(@@fact_read_probes, probe)
       begin
         result = yield
         {result, probe.tagged_paths}
       ensure
-        probes.pop
-        @@fact_read_probes.delete(fiber) if probes.empty?
+        pop_fiber_stack(@@fact_read_probes)
       end
     end
 
@@ -5137,16 +5133,13 @@ module Krikri
     @@fact_value_probes = {} of Fiber => Array(FactValueProbe)
 
     def self.with_fact_value_probe(& : -> T) : {T, Array(JSON::Any)} forall T
-      fiber = Fiber.current
       probe = FactValueProbe.new
-      probes = (@@fact_value_probes[fiber] ||= Array(FactValueProbe).new)
-      probes.push(probe)
+      push_fiber_stack(@@fact_value_probes, probe)
       begin
         result = yield
         {result, probe.tagged_values}
       ensure
-        probes.pop
-        @@fact_value_probes.delete(fiber) if probes.empty?
+        pop_fiber_stack(@@fact_value_probes)
       end
     end
 
@@ -5212,15 +5205,12 @@ module Krikri
 
     def self.push_loop_item_fact_state(loop_var : String) : LoopItemFactState
       state = LoopItemFactState.new(loop_var)
-      (@@loop_item_fact_states[Fiber.current] ||= Array(LoopItemFactState).new).push(state)
+      push_fiber_stack(@@loop_item_fact_states, state)
       state
     end
 
     def self.pop_loop_item_fact_state : Nil
-      fiber = Fiber.current
-      return unless stack = @@loop_item_fact_states[fiber]?
-      stack.pop
-      @@loop_item_fact_states.delete(fiber) if stack.empty?
+      pop_fiber_stack(@@loop_item_fact_states)
     end
 
     def self.loop_item_fact_tagged_paths=(tagged_paths : Array(Array(String))) : Nil
@@ -5507,7 +5497,7 @@ module Krikri
         end
       when String
         stripped = raw.strip
-        return unless stripped.includes?("{{") || stripped.includes?("{%")
+        return unless output_or_block_tag_text?(stripped)
         found << path if tagged_fact_copy_text?(stripped, vars, depth)
       end
     end
@@ -5772,7 +5762,7 @@ module Krikri
     # and raises at the first undefined one, so the reads the whole
     # template would have made are replayed from its own root frame.
     def self.emit_aborted_template_fact_reads(source : String, vars : Hash(String, JSON::Any)) : Nil
-      return unless source.includes?("{{") || source.includes?("{%")
+      return unless output_or_block_tag_text?(source)
       template = parse_template_for_reads(source) || return
       emit_template_frame_open_reads(template, vars)
     end
@@ -6002,22 +5992,16 @@ module Krikri
     @@suppressed_eager_scope_deprecations = {} of Fiber => Int32
 
     def self.suppress_eager_scope_deprecations(& : -> T) : T forall T
-      fiber = Fiber.current
-      depth = @@suppressed_eager_scope_deprecations[fiber]? || 0
-      @@suppressed_eager_scope_deprecations[fiber] = depth + 1
+      bump_depth(@@suppressed_eager_scope_deprecations)
       begin
         yield
       ensure
-        if depth == 0
-          @@suppressed_eager_scope_deprecations.delete(fiber)
-        else
-          @@suppressed_eager_scope_deprecations[fiber] = depth
-        end
+        drop_depth(@@suppressed_eager_scope_deprecations)
       end
     end
 
     def self.suppress_eager_scope_deprecations? : Bool
-      @@suppressed_eager_scope_deprecations[Fiber.current]?.try { |depth| depth > 0 } || false
+      depth_active?(@@suppressed_eager_scope_deprecations)
     end
 
     # Per-host registry of UNSAFE variable names - names whose current
@@ -6137,7 +6121,7 @@ module Krikri
     end
 
     private def self.template_marker?(text : String) : Bool
-      text.includes?("{{") || text.includes?("{%") || text.includes?("{#")
+      Krikri.templated_text?(text)
     end
 
     private def self.each_variable_name(expression : String, & : String, Bool ->) : Nil
@@ -6334,18 +6318,15 @@ module Krikri
     @@loop_source_sites = {} of Fiber => Array(LoopSourceSite)
 
     def self.push_loop_source_site(source_file : String?, source_line : Int32, key : String) : Nil
-      (@@loop_source_sites[Fiber.current] ||= Array(LoopSourceSite).new).push(LoopSourceSite.new(source_file, source_line, key))
+      push_fiber_stack(@@loop_source_sites, LoopSourceSite.new(source_file, source_line, key))
     end
 
     def self.pop_loop_source_site : Nil
-      fiber = Fiber.current
-      return unless stack = @@loop_source_sites[fiber]?
-      stack.pop
-      @@loop_source_sites.delete(fiber) if stack.empty?
+      pop_fiber_stack(@@loop_source_sites)
     end
 
     def self.current_loop_source_site : LoopSourceSite?
-      @@loop_source_sites[Fiber.current]?.try(&.last?)
+      fiber_stack_top(@@loop_source_sites)
     end
 
     # Registers the CONTAINER a loop source written as one bare `{{ name }}`
@@ -6456,24 +6437,18 @@ module Krikri
 
     def self.with_deferred_container_leaves(template : String?, & : -> T) : T forall T
       return yield unless template && member_copying_loop_source?(template)
-      fiber = Fiber.current
-      depth = @@deferred_container_leaves[fiber]? || 0
-      @@deferred_container_leaves[fiber] = depth + 1
+      bump_depth(@@deferred_container_leaves)
       begin
         yield
       ensure
-        if depth <= 0
-          @@deferred_container_leaves.delete(fiber)
-        else
-          @@deferred_container_leaves[fiber] = depth
-        end
+        drop_depth(@@deferred_container_leaves)
       end
     end
 
     # Whether container members may be left unrendered right now (see
     # #with_deferred_container_leaves).
     def self.deferring_container_leaves? : Bool
-      @@deferred_container_leaves[Fiber.current]?.try(&.> 0) || false
+      depth_active?(@@deferred_container_leaves)
     end
 
     # Whether a loop source's expression is one `{{ }}` span applying exactly
@@ -6503,9 +6478,8 @@ module Krikri
     # naming it (see #fact_read_origin).
     def self.push_container(host_name : String?, ref : {String, Array(String)}, vars : Hash(String, JSON::Any), ordered : Bool) : Nil
       name, access = ref
-      (@@preparing_vars[Fiber.current] ||= Array(PreparingVar).new).push(
-        PreparingVar.new(host_name, name, nil, vars[name], false, ordered, false, access)
-      )
+      push_fiber_stack(@@preparing_vars,
+        PreparingVar.new(host_name, name, nil, vars[name], false, ordered, false, access))
     end
 
     # The `<base chain>` part of a loop source expression, with any filter
@@ -6801,14 +6775,13 @@ module Krikri
 
     private def evaluate_structured_strict_body(expr : String) : JSON::Any?
       signal_before = KrikriJinja.miss_count
-      self.class.enter_strict_span
       self.class.enter_deferred_leaf_scope(expr)
-      value = begin
-        VariableSubstitutor::ExpressionEvaluator.new(@vars).evaluate_structured(expr)
-      rescue e : VariableSubstitutor::FilterEngine::ExtractMissError
-        extract_miss_tolerant_value(expr) || raise e
-      ensure
-        self.class.exit_strict_span
+      value = self.class.with_strict_span do
+        begin
+          VariableSubstitutor::ExpressionEvaluator.new(@vars).evaluate_structured(expr)
+        rescue e : VariableSubstitutor::FilterEngine::ExtractMissError
+          extract_miss_tolerant_value(expr) || raise e
+        end
       end
       # A whole-expression result that IS a false else-less inline
       # conditional is not storable in ansible, unlike the marker an
@@ -7097,7 +7070,7 @@ module Krikri
       raw = @vars[root]?.try(&.raw)
       return nil unless raw.is_a?(String) || raw.is_a?(Array(JSON::Any)) || raw.is_a?(Hash(String, JSON::Any))
       if raw.is_a?(String)
-        return nil unless raw.includes?("{{") || raw.includes?("{%") || raw.includes?("{#")
+        return nil unless Krikri.templated_text?(raw)
         return nil if VarSubstitutor.verbatim_var?(@vars, root, raw)
       end
       return nil if VarSubstitutor.resolved_var_name?(@host_name, root)
@@ -7148,59 +7121,58 @@ module Krikri
           # read was consumed (and therefore raises, like ansible-core
           # 2.19) or tolerated.
           signal_before = KrikriJinja.miss_count
-          self.class.enter_strict_span
-          rendered = begin
-            output ? evaluator.evaluate_output(stripped) : evaluator.evaluate(stripped)
-          rescue e : UndefinedVariableError
-            # A chain source whose own stored value is itself unrendered
-            # Jinja is rendered (strictly, under this active span) BEFORE
-            # the chain's first filter ever sees it - so the inner render's
-            # failure arrives here even for a span real ansible-core 2.19
-            # never fails: the templar renders a variable's value lazily AT
-            # ITS USE SITE (issue #495, live-verified vs 2.19: play var
-            # `user: "{{ app.value.django.user }}"` with `app` set nowhere
-            # renders `{{ user.gid|default('dflt') }}` to "dflt" and drops
-            # a `{{ user.gid|default(omit) }}` arg, while
-            # `{{ user.group.split(',')[0] }}` still fails with the
-            # innermost "'app' is undefined"). The failing root is defined
-            # - only its value bottoms out at a missing name - so the
-            # span-level probes above pass it by. When the span's own
-            # consumer is undefined-tolerant the same way those probes
-            # already honor (`default(...)` first, an `is defined` test),
-            # the engine's strict evaluation referees: the failing root
-            # reaches it as a chainable StrictUndefined, so the tolerant
-            # consumer answers and anything that CONSUMES the value still
-            # raises - with the innermost missing name, matching the
-            # non-tolerant raise this rescue re-throws.
-            if (fallback = tolerant_failing_base_render(stripped, e))
-              fallback
-            else
+          rendered = self.class.with_strict_span do
+            begin
+              output ? evaluator.evaluate_output(stripped) : evaluator.evaluate(stripped)
+            rescue e : UndefinedVariableError
+              # A chain source whose own stored value is itself unrendered
+              # Jinja is rendered (strictly, under this active span) BEFORE
+              # the chain's first filter ever sees it - so the inner render's
+              # failure arrives here even for a span real ansible-core 2.19
+              # never fails: the templar renders a variable's value lazily AT
+              # ITS USE SITE (issue #495, live-verified vs 2.19: play var
+              # `user: "{{ app.value.django.user }}"` with `app` set nowhere
+              # renders `{{ user.gid|default('dflt') }}` to "dflt" and drops
+              # a `{{ user.gid|default(omit) }}` arg, while
+              # `{{ user.group.split(',')[0] }}` still fails with the
+              # innermost "'app' is undefined"). The failing root is defined
+              # - only its value bottoms out at a missing name - so the
+              # span-level probes above pass it by. When the span's own
+              # consumer is undefined-tolerant the same way those probes
+              # already honor (`default(...)` first, an `is defined` test),
+              # the engine's strict evaluation referees: the failing root
+              # reaches it as a chainable StrictUndefined, so the tolerant
+              # consumer answers and anything that CONSUMES the value still
+              # raises - with the innermost missing name, matching the
+              # non-tolerant raise this rescue re-throws.
+              if (fallback = tolerant_failing_base_render(stripped, e))
+                fallback
+              else
+                raise e
+              end
+            rescue e : VariableSubstitutor::FilterEngine::ExtractMissError
+              # Same referee for the extract getitem miss (issue #2340):
+              # ansible carries the marker through the chain, so a span
+              # whose consumer tolerates undefined answers instead of
+              # failing.
+              extract_miss_tolerant_render(stripped, e)
+            rescue e : VariableSubstitutor::FilterEngine::FilterFailureError
+              # A filter whose own body raised over a value the LENIENT
+              # pipeline had already fabricated from a missing attribute
+              # ("No first item, sequence was empty." over the empty list
+              # `select` built out of one) reports a failure real ansible
+              # never reaches: its undefined MARKER stops the chain at the
+              # miss, so the MISS owns the message (issue #2354,
+              # azavea.terraform's `checksums.content.split('\n') |
+              # select('search', ...) | list | first`). Same verdict the probe
+              # reaches below for a chain that does NOT raise - the signal
+              # gate keeps a genuine empty-sequence failure (no miss anywhere
+              # in the span) worded exactly as before.
+              if (failure = Krikri.consumed_miss_failure(stripped, @vars, signal_before))
+                raise UndefinedVariableError.new(failure.message, failure.blamed_name)
+              end
               raise e
             end
-          rescue e : VariableSubstitutor::FilterEngine::ExtractMissError
-            # Same referee for the extract getitem miss (issue #2340):
-            # ansible carries the marker through the chain, so a span
-            # whose consumer tolerates undefined answers instead of
-            # failing.
-            extract_miss_tolerant_render(stripped, e)
-          rescue e : VariableSubstitutor::FilterEngine::FilterFailureError
-            # A filter whose own body raised over a value the LENIENT
-            # pipeline had already fabricated from a missing attribute
-            # ("No first item, sequence was empty." over the empty list
-            # `select` built out of one) reports a failure real ansible
-            # never reaches: its undefined MARKER stops the chain at the
-            # miss, so the MISS owns the message (issue #2354,
-            # azavea.terraform's `checksums.content.split('\n') |
-            # select('search', ...) | list | first`). Same verdict the probe
-            # reaches below for a chain that does NOT raise - the signal
-            # gate keeps a genuine empty-sequence failure (no miss anywhere
-            # in the span) worded exactly as before.
-            if (failure = Krikri.consumed_miss_failure(stripped, @vars, signal_before))
-              raise UndefinedVariableError.new(failure.message, failure.blamed_name)
-            end
-            raise e
-          ensure
-            self.class.exit_strict_span
           end
           if (failure = Krikri.consumed_miss_failure(stripped, @vars, signal_before))
             raise UndefinedVariableError.new(failure.message, failure.blamed_name)
@@ -7354,7 +7326,7 @@ module Krikri
       return false unless root && !NON_VAR_ROOT_NAMES.includes?(root)
       raw = @vars[root]?
       return false unless raw && (text = raw.raw).is_a?(String) &&
-                          (text.includes?("{{") || text.includes?("{%") || text.includes?("{#"))
+                          (Krikri.templated_text?(text))
       # An !unsafe-tagged value is verbatim content, definitionally
       # defined; so is an execution-resolved one (registered result /
       # set_fact / fact) - neither can be the failing template this
@@ -7506,7 +7478,7 @@ module Krikri
       # only ever checked for "{{". The whole param stayed completely
       # unrendered, its literal block-tag text passed straight to a
       # shell command as a package name.
-      return text unless text.includes?("{{") || text.includes?("{%") || text.includes?("{#")
+      return text unless Krikri.templated_text?(text)
 
       # ansible-core tags an `!unsafe` scalar AnsibleUnsafeText when it
       # constructs the YAML, and templating returns such a value verbatim:
@@ -7543,12 +7515,7 @@ module Krikri
           # `{{ d.missing == 'x' }}` re-rendered there under a strict
           # module-arg finalization must fail the task like ansible-core
           # 2.19's lazy render at the same site (live-verified matrix).
-          self.class.enter_strict_span
-          begin
-            render_replaying_frame_reads(text, strict, output, native)
-          ensure
-            self.class.exit_strict_span
-          end
+          self.class.with_strict_span { render_replaying_frame_reads(text, strict, output, native) }
         else
           render_replaying_frame_reads(text, strict, output, native)
         end
@@ -7667,7 +7634,7 @@ module Krikri
             # | trim }}`, a nested call or ternary over a resolved root);
             # their output is a derived string ansible-core would tag
             # AnsibleUnsafe.
-            (rendered.includes?("{{") || rendered.includes?("{%") || rendered.includes?("{#")) &&
+            (Krikri.templated_text?(rendered)) &&
               (self.class.reads_untrusted?(@vars, @host_name, stripped) || UnsafeValues.contains_unsafe?(rendered))
           end
         if unsafe_derived
@@ -7724,7 +7691,7 @@ module Krikri
               substitute_impl(rendered, strict, output, native)
             end
           elsif strict && re_value && (re_value.raw.is_a?(Hash) || re_value.raw.is_a?(Array)) &&
-                (rendered.includes?("{{") || rendered.includes?("{%") || rendered.includes?("{#")) &&
+                (Krikri.templated_text?(rendered)) &&
                 !re_value.to_s.includes?("lookup(") && !re_value.to_s.includes?("query(")
             # A full-structure consumer (to_json/to_nice_yaml/..., and any
             # other filter whose serialized output still carries brace
@@ -8077,7 +8044,7 @@ module Krikri
       when Int64   then raw != 0
       when Float64 then raw != 0.0
       when String
-        return nil if raw.includes?("{{") || raw.includes?("{%")
+        return nil if self.class.output_or_block_tag_text?(raw)
         !raw.empty?
       when Array then !raw.empty?
       when Hash  then !raw.empty?
@@ -9226,12 +9193,7 @@ module Krikri
     def unresolvable_template?(raw : String) : Bool
       return false unless raw.includes?("{{")
       self.class.with_deferred_leaf_scope(raw) do
-        self.class.enter_deferred_walk
-        begin
-          unresolvable_template_verdict?(raw)
-        ensure
-          self.class.exit_deferred_walk
-        end
+        self.class.with_deferred_walk { unresolvable_template_verdict?(raw) }
       end
     end
 
@@ -9393,7 +9355,7 @@ module Krikri
       return false if depth > 5
       case v = value
       when String
-        (v.includes?("{{") || v.includes?("{%") || v.includes?("{#")) &&
+        (Krikri.templated_text?(v)) &&
           !VarSubstitutor.verbatim_value?(@vars, expr, v)
       when Array(JSON::Any)
         v.any? { |item| contains_rerenderable_template?(item.raw, expr, depth + 1) }

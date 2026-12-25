@@ -1324,59 +1324,59 @@ module Krikri
         # probe would otherwise leave the fact read attributed to the
         # template that merely read the variable.
         VarSubstitutor.push_preparing_var(substitutor.host_name, base_name, raw_value.raw.as?(String), raw_value)
-        VarSubstitutor.enter_stored_value_render
-        begin
-          # A variable whose own stored value is `{{ }}` text bottoming out
-          # at a name set nowhere (`phpmyadmin_mysql_password: "{{
-          # mysql_root_password }}"` with no `mysql_root_password`
-          # anywhere) is UNDEFINED, not "defined, with the seven-character
-          # value `undefined`" - which is what the lenient re-render below
-          # otherwise hands the engine, since `VarSubstitutor#substitute`
-          # renders any unresolved lookup as that literal sentinel text.
-          # The engine then saw an ordinary non-empty string: `| default('x')`
-          # returned "undefined" instead of "x", `is defined` was True
-          # where Ansible says False, and `when: v | default('') !=
-          # ''` ran a task Ansible skips.
-          #
-          # Returning nil (an undefined value to the engine) instead lets
-          # Jinja's OWN undefined semantics answer all three, which is exactly
-          # what they exist for - no sentinel string doing double duty.
-          # The complementary half (a STRICT caller - module-arg
-          # finalization - failing the task rather than rendering
-          # anything) is `VarSubstitutor#raise_if_nested_value_undefined`,
-          # which fires before this conversion is ever reached.
-          if (raw = raw_value.raw).is_a?(String) && substitutor.unresolvable_template?(raw)
-            return nil
-          end
-
-          active = @@prepare_vars_active[Fiber.current] ||= Array(String).new
-          if active.includes?(base_name)
-            return raw_value
-          end
-          active.push(base_name)
+        VarSubstitutor.with_stored_value_render do
           begin
-            # The strict-span nested-leaf deferral (see
-            # #prepare_rerender_walk).
-            rendered = prepare_rerender_walk(raw_value, substitutor, boxed_cell, owner: base_name)
-            # Ansible 2.19.11 turns a variable whose stored text uses block
-            # tags (`{% for %}`/`{% if %}`) and renders to nothing into None,
-            # while `{{ "" }}` and a literal '' stay "" - so
-            # `v.rstrip(";")` fails with "'NoneType' has no attribute
-            # 'rstrip'" there. inofix.yapkg's `yapkg_list` (a for-loop over
-            # an empty list) hit this; krikri kept "" and ran the task
-            # Ansible fails.
-            if rendered && (src = raw_value.raw).is_a?(String) &&
-               (text = rendered.as_s?) && Rerender.zero_output_blank?(src, text)
-              return JSON::Any.new(nil)
+            # A variable whose own stored value is `{{ }}` text bottoming out
+            # at a name set nowhere (`phpmyadmin_mysql_password: "{{
+            # mysql_root_password }}"` with no `mysql_root_password`
+            # anywhere) is UNDEFINED, not "defined, with the seven-character
+            # value `undefined`" - which is what the lenient re-render below
+            # otherwise hands the engine, since `VarSubstitutor#substitute`
+            # renders any unresolved lookup as that literal sentinel text.
+            # The engine then saw an ordinary non-empty string: `| default('x')`
+            # returned "undefined" instead of "x", `is defined` was True
+            # where Ansible says False, and `when: v | default('') !=
+            # ''` ran a task Ansible skips.
+            #
+            # Returning nil (an undefined value to the engine) instead lets
+            # Jinja's OWN undefined semantics answer all three, which is exactly
+            # what they exist for - no sentinel string doing double duty.
+            # The complementary half (a STRICT caller - module-arg
+            # finalization - failing the task rather than rendering
+            # anything) is `VarSubstitutor#raise_if_nested_value_undefined`,
+            # which fires before this conversion is ever reached.
+            if (raw = raw_value.raw).is_a?(String) && substitutor.unresolvable_template?(raw)
+              return nil
             end
-            rendered
+
+            active = @@prepare_vars_active[Fiber.current] ||= Array(String).new
+            if active.includes?(base_name)
+              return raw_value
+            end
+            active.push(base_name)
+            begin
+              # The strict-span nested-leaf deferral (see
+              # #prepare_rerender_walk).
+              rendered = prepare_rerender_walk(raw_value, substitutor, boxed_cell, owner: base_name)
+              # Ansible 2.19.11 turns a variable whose stored text uses block
+              # tags (`{% for %}`/`{% if %}`) and renders to nothing into None,
+              # while `{{ "" }}` and a literal '' stay "" - so
+              # `v.rstrip(";")` fails with "'NoneType' has no attribute
+              # 'rstrip'" there. inofix.yapkg's `yapkg_list` (a for-loop over
+              # an empty list) hit this; krikri kept "" and ran the task
+              # Ansible fails.
+              if rendered && (src = raw_value.raw).is_a?(String) &&
+                 (text = rendered.as_s?) && Rerender.zero_output_blank?(src, text)
+                return JSON::Any.new(nil)
+              end
+              rendered
+            ensure
+              active.pop
+              @@prepare_vars_active.delete(Fiber.current) if active.empty?
+            end
           ensure
-            active.pop
-            @@prepare_vars_active.delete(Fiber.current) if active.empty?
+            VarSubstitutor.pop_preparing_var
           end
-        ensure
-          VarSubstitutor.pop_preparing_var
-          VarSubstitutor.exit_stored_value_render
         end
       end
 

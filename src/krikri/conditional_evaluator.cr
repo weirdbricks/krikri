@@ -925,8 +925,7 @@ module Krikri
       # finalization (issue #422): untouched nested leaves defer instead of
       # failing the whole condition. Access points still fail a leaf that IS
       # read (strict probe, chain-head fallback, #force_whole_structure_leaves!).
-      VarSubstitutor.enter_conditional_eval
-      begin
+      VarSubstitutor.with_conditional_eval do
         # Only the condition's own result may report a deprecated
         # `skipped_reason` read: a nested #evaluate is an OPERAND of this
         # expression, which real never templates (and so never finalizes)
@@ -942,8 +941,6 @@ module Krikri
             evaluate_bracketed(condition, vars, strict, raise_undefined, python_truthiness)
           end
         end
-      ensure
-        VarSubstitutor.exit_conditional_eval
       end
     end
 
