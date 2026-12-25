@@ -7135,9 +7135,9 @@ module Krikri
       # textwrap.shorten's 120-column event truncation - a long PATH entry
       # prints as `.../bin:{{ [...]` and never as the whole string.
       repr = if raw_text = task.environment_raw
-               ResultDisplay.shorten_event_repr(JSON.parse([raw_text].to_json))
+               ResultDisplay.shorten_event_repr(JSON::Any.new([JSON::Any.new(raw_text)]))
              elsif env_hash = task.environment
-               ResultDisplay.shorten_event_repr(JSON.parse([env_hash].to_json))
+               ResultDisplay.shorten_event_repr(JSON::Any.new([JSON::Any.new(env_hash.transform_values { |v| JSON::Any.new(v) })]))
              else
                return nil
              end
@@ -7586,7 +7586,7 @@ module Krikri
           if stripped.starts_with?('{') || stripped.starts_with?('[')
             key_line_idx = idx
             key_indent = line.size - line.lstrip.size
-            value_start = m.end(0) + (rest.size - rest.lstrip.size)
+            value_start = value_column(line, m.end(0)) - 1
             break
           end
         end
