@@ -73,7 +73,7 @@ module Krikri
       # ours and not a foreign-owned dir planted (or left) at this
       # predictable path. Better to hard-fail than multiplex over sockets
       # a third party can read.
-      if File.info(@@control_path_dir).owner_id.to_s != LibC.getuid.to_s
+      if File.info(@@control_path_dir).owner_id != LibC.getuid.to_s
         raise "SSH control path dir #{@@control_path_dir} is not owned by the current user - refusing to use it"
       end
       @@control_dir_ready = true
@@ -149,9 +149,7 @@ module Krikri
       password ? connection_password_env(password) : nil
     end
 
-    # *password* is already narrowed to String by #sshpass_env's own nil
-    # filter (kept as a separate method so a nil instantiation of
-    # #sshpass_env never types the dead branch against String).
+    # Only called with a non-nil password; #sshpass_env handles the nil case.
     private def self.connection_password_env(password : String) : Hash(String, String)
       if sshpass_available?
         {"SSHPASS" => password}
@@ -340,17 +338,20 @@ module Krikri
     # NOT_SSH_ERROR_SIGNATURES (ssh.py's _handle_error). A remote plugin's
     # own exit status arrives through sshd (a normal nonzero exit or
     # 128+N), never as ssh's 255 (issue #1663).
+    private def self.not_ssh_error_signature?(stdout : String, stderr : String) : Bool
+      NOT_SSH_ERROR_SIGNATURES.any? { |signature| stdout.includes?(signature) || stderr.includes?(signature) }
+    end
+
     def self.connection_level_failure?(exit_code : Int32, stderr : String, stdout : String = "") : Bool
       return false if exit_code == 0
       if exit_code == 255
         # The SSM transport composes its typed failures with an "SSM "
-        # prefix; they are transport failures even when the detail text
-        # happens to contain a word from the ssh exclusion list. A
-        # configuration or document error is a failed task, not an
-        # unreachable host, even though the transport reports it at 255.
+        # prefix. Configuration/document errors stay failed tasks even at
+        # 255; other SSM texts are transport failures even when their
+        # detail contains a word from the ssh exclusion list.
         return false if SsmUnreachableMsg.task_failure_text?(stderr)
         return true if SsmUnreachableMsg.unreachable_text?(stderr)
-        return !NOT_SSH_ERROR_SIGNATURES.any? { |signature| stdout.includes?(signature) || stderr.includes?(signature) }
+        return !not_ssh_error_signature?(stdout, stderr)
       end
       CONNECTION_FAILURE_PATTERNS.any? { |pattern| stderr.includes?(pattern) }
     end
@@ -364,7 +365,10 @@ module Krikri
     # refusal, an engine bug). Message-only, no exit code to gate on.
     def self.connection_level_exception?(ex : Exception) : Bool
       return true if ex.is_a?(SshTransportFailureError)
-      message = ex.message.to_s
+      connection_level_exception_message?(ex.message.to_s)
+    end
+
+    private def self.connection_level_exception_message?(message : String) : Bool
       return false if SsmUnreachableMsg.task_failure_text?(message)
       SsmUnreachableMsg.unreachable_text?(message) ||
         CONNECTION_FAILURE_PATTERNS.any? { |pattern| message.includes?(pattern) } ||
@@ -378,8 +382,7 @@ module Krikri
     # some other program explains, and a controller-side spawn error (raised,
     # never returned) are final on the first attempt in real ansible too.
     private def self.retriable_connection_failure?(exit_code : Int32, stderr : String, stdout : String) : Bool
-      exit_code == 255 &&
-        !NOT_SSH_ERROR_SIGNATURES.any? { |signature| stdout.includes?(signature) || stderr.includes?(signature) }
+      exit_code == 255 && !not_ssh_error_signature?(stdout, stderr)
     end
 
     # WHY: ansible-core's ssh plugin decorates every exec and file
@@ -390,17 +393,25 @@ module Krikri
     # (issue #2880). Exceptions are deliberately not retried: krikri only
     # raises them for a controller-side spawn failure.
     private def self.with_ssh_retries(host : String, retries : Int32, ssh_cmd : Array(String), & : -> NamedTuple(exit_code: Int32, stdout: String, stderr: String)) : NamedTuple(exit_code: Int32, stdout: String, stderr: String)
-      total = retries < 0 ? 1 : retries + 1
+      total = ssh_retry_attempts(retries)
       attempt = 1
       result = yield
       while attempt < total && retriable_connection_failure?(result[:exit_code], result[:stderr], result[:stdout])
-        pause = ssh_retry_pause(attempt - 1)
-        narrate_ssh_retry(host, attempt, ssh_cmd, pause)
-        sleep(pause.seconds) if pause > 0
+        wait_before_ssh_retry(host, attempt, ssh_cmd)
         result = yield
         attempt += 1
       end
       result
+    end
+
+    private def self.ssh_retry_attempts(retries : Int32) : Int32
+      retries < 0 ? 1 : retries + 1
+    end
+
+    private def self.wait_before_ssh_retry(host : String, attempt : Int32, ssh_cmd : Array(String)) : Nil
+      pause = ssh_retry_pause(attempt - 1)
+      narrate_ssh_retry(host, attempt, ssh_cmd, pause)
+      sleep(pause.seconds) if pause > 0
     end
 
     # The retry count for one transport operation: the connection's resolved
@@ -600,12 +611,13 @@ module Krikri
     private def self.spawn_ssh_command(ssh_cmd : Array(String), password : String?,
                                        stdout : IO, stderr : IO,
                                        stdin_pty : {IO::FileDescriptor, IO::FileDescriptor}?) : Process
+      env = sshpass_env(password)
       process = TimingProfile.measure("transport.ssh_spawn", "transport.spawn") do
         if pty = stdin_pty
           Process.new(
             ssh_cmd[0],
             ssh_cmd[1..],
-            env: sshpass_env(password),
+            env: env,
             input: pty[1],
             output: stdout,
             error: stderr
@@ -614,7 +626,7 @@ module Krikri
           Process.new(
             ssh_cmd[0],
             ssh_cmd[1..],
-            env: sshpass_env(password),
+            env: env,
             output: stdout,
             error: stderr
           )
@@ -733,10 +745,11 @@ module Krikri
     # either side.
     #
     # Deliberately opt-in (only when PluginManager.daemon_enabled? is
-    # true) and only for the SOLO, non-become remote-dispatch path - see
-    # PluginManager.daemon_eligible?. Safety rests on one fiber per host
-    # (executor.cr's run_task_for_hosts_in_parallel), so a given daemon
-    # is never touched by two fibers at once.
+    # true) and used by both solo and batched remote plugin dispatch; see
+    # PluginManager.daemon_eligible? for exclusions. Safety rests on one
+    # fiber per daemon key (one fiber per played host, plus daemon_scope
+    # for delegate_to:), so a given daemon is never touched by two fibers
+    # at once.
     #
     # Keyed on (host, user, port, become_user, connection signature): a
     # daemon runs as one fixed user, so become tasks get their own daemon
@@ -858,6 +871,11 @@ module Krikri
     class SshTransportFailureError < Exception
     end
 
+    # Raised by #run_io_with_timeout when a daemon pipe operation exceeds
+    # its wall-clock budget.
+    class DaemonRequestTimeoutError < Exception
+    end
+
     # Sends one request and returns the plugin's own JSON result,
     # unwrapped - the daemon's response IS the plugin's output.
     #
@@ -944,7 +962,7 @@ module Krikri
     # output while alive, which stays a failed task, not an unreachable
     # host.
     private def self.daemon_response_loss_is_transport?(ex : Exception) : Bool
-      ex.is_a?(IO::Error) || ex.message.to_s.includes?("timed out")
+      ex.is_a?(IO::Error) || ex.is_a?(DaemonRequestTimeoutError)
     end
 
     # Sends a whole batch of steps as ONE daemon request, with the same
@@ -978,68 +996,69 @@ module Krikri
       # Set by the inner rescues below when they have already stamped
       # this failure; the outer rescue must not count it again (#3448).
       failure_stamped = false
-      process = @@daemon_processes[key]? ||
-                spawn_daemon(host, user, port, remote_binary_path, identity_file, become_user, become_password, extra_args, key[4], ssh_executable, term, connection, shell_executable)
+      begin
+        process = @@daemon_processes[key]? ||
+                  spawn_daemon(host, user, port, remote_binary_path, identity_file, become_user, become_password, extra_args, key[4], ssh_executable, term, connection, shell_executable)
 
-      payload = steps.map do |step|
-        {
-          "module"        => JSON::Any.new(step[:module_name]),
-          "config"        => step[:config],
-          "ignore_errors" => JSON::Any.new(step[:ignore_errors]),
-        }
-      end
-      request = {"batch" => payload}.to_json
+        payload = steps.map do |step|
+          {
+            "module"        => JSON::Any.new(step[:module_name]),
+            "config"        => step[:config],
+            "ignore_errors" => JSON::Any.new(step[:ignore_errors]),
+          }
+        end
+        request = {"batch" => payload}.to_json
 
-      response = TimingProfile.measure("transport.daemon_batch", "transport") do
-        begin
-          run_io_with_timeout(timeout) { write_daemon_frame(process.input, request) }
+        response = TimingProfile.measure("transport.daemon_batch", "transport") do
+          begin
+            run_io_with_timeout(timeout) { write_daemon_frame(process.input, request) }
+          rescue ex
+            @@daemon_failures[key] += 1
+            failure_stamped = true
+            kill_daemon(host, user, port, become_user, key[4])
+            raise ex
+          end
+
+          begin
+            run_io_with_timeout(timeout) { read_daemon_frame(process.output) }
+          rescue ex
+            @@daemon_failures[key] += 1
+            failure_stamped = true
+            kill_daemon(host, user, port, become_user, key[4])
+            raise DaemonDispatchUnknownError.new("daemon batch request (#{steps.size} step(s)) was sent but its response was lost (#{ex.class.name}: #{ex.message})", ex,
+              transport_lost: daemon_response_loss_is_transport?(ex))
+          end
+        end
+
+        @@daemon_failures.delete(key)
+
+        parsed = begin
+          BigJson.parse(response)
         rescue ex
           @@daemon_failures[key] += 1
           failure_stamped = true
           kill_daemon(host, user, port, become_user, key[4])
-          raise ex
+          raise DaemonDispatchUnknownError.new("daemon batch response was not valid JSON (#{ex.message})", ex)
         end
-
-        begin
-          run_io_with_timeout(timeout) { read_daemon_frame(process.output) }
-        rescue ex
-          @@daemon_failures[key] += 1
-          failure_stamped = true
+        results = Hash(Int32, JSON::Any).new
+        if raw_results = parsed["results"]?.try(&.as_h?)
+          raw_results.each do |index, value|
+            results[index.to_i] = value
+          end
+        end
+        if parsed["__krikri_env_stale"]?.try(&.as_bool?)
           kill_daemon(host, user, port, become_user, key[4])
-          raise DaemonDispatchUnknownError.new("daemon batch request (#{steps.size} step(s)) was sent but its response was lost (#{ex.class.name}: #{ex.message})", ex,
-            transport_lost: daemon_response_loss_is_transport?(ex))
+          resume = parsed["__krikri_env_resume"]?.try(&.as_i?) || 0
+          raise DaemonEnvStaleError.new(results, resume)
         end
-      end
-
-      @@daemon_failures.delete(key)
-
-      parsed = begin
-        BigJson.parse(response)
+        results
+      rescue ex : DaemonEnvStaleError
+        raise ex
       rescue ex
-        @@daemon_failures[key] += 1
-        failure_stamped = true
+        @@daemon_failures[key] += 1 unless failure_stamped
         kill_daemon(host, user, port, become_user, key[4])
-        raise DaemonDispatchUnknownError.new("daemon batch response was not valid JSON (#{ex.message})", ex)
+        raise ex
       end
-      results = Hash(Int32, JSON::Any).new
-      if raw_results = parsed["results"]?.try(&.as_h?)
-        raw_results.each do |index, value|
-          results[index.to_i] = value
-        end
-      end
-      if parsed["__krikri_env_stale"]?.try(&.as_bool?)
-        kill_daemon(host, user, port, become_user, key[4])
-        resume = parsed["__krikri_env_resume"]?.try(&.as_i?) || 0
-        raise DaemonEnvStaleError.new(results, resume)
-      end
-      results
-    rescue ex : DaemonEnvStaleError
-      raise ex
-    rescue ex
-      outer_key = {host, user, port, become_user, connection_sig(identity_file, extra_args, password_for(host, user, port), ssh_executable)}
-      @@daemon_failures[outer_key] += 1 unless failure_stamped
-      kill_daemon(host, user, port, become_user, outer_key[4])
-      raise ex
     end
 
     # *become_user* non-nil spawns the daemon under `sudo -H -n -u <user>
@@ -1080,16 +1099,14 @@ module Krikri
         host_key_checking: host_key_checking_for(host, user, port, connection))
 
       retries = retries_for(connection)
-      total = retries < 0 ? 1 : retries + 1
+      total = ssh_retry_attempts(retries)
       tries = 1
       loop do
         begin
           return spawn_daemon_process(host, user, port, ssh_cmd, password, control_path, become_user, become_password, sudo_needs_password, sig)
         rescue ex : SshTransportFailureError
           raise ex if tries >= total
-          pause = ssh_retry_pause(tries - 1)
-          narrate_ssh_retry(host, tries, ssh_cmd, pause)
-          sleep(pause.seconds) if pause > 0
+          wait_before_ssh_retry(host, tries, ssh_cmd)
           tries += 1
         end
       end
@@ -1148,7 +1165,7 @@ module Krikri
         # (issue #1697). Any other handshake failure (a missing plugin
         # binary, a failed sudo) falls back to the one-shot path.
         stderr_text = collected_daemon_stderr(daemon_stderr_drained, daemon_stderr)
-        if !stderr_text.empty? && connection_level_exception?(IO::Error.new(stderr_text))
+        if !stderr_text.empty? && connection_level_exception_message?(stderr_text)
           File.delete(control_path) if File.exists?(control_path)
           raise SshTransportFailureError.new(stderr_text)
         end
@@ -1288,7 +1305,7 @@ module Krikri
       when ex = error_channel.receive
         raise ex
       when timeout(timeout_seconds.seconds)
-        raise "daemon request timed out after #{timeout_seconds}s (host likely unreachable)"
+        raise DaemonRequestTimeoutError.new("daemon request timed out after #{timeout_seconds}s (host likely unreachable)")
       end
     end
 
@@ -1333,13 +1350,16 @@ module Krikri
       # daemon keys just dropped and the one-shot sockets no daemon key
       # tracks. A master established under one option set must not survive
       # a meta: reset_connection for tasks that connect differently.
-      @@control_specs.select { |(key_host, _, _), _| key_host == host_name }.each do |(host, user, port), sigs|
-        sigs.each do |sig|
-          control_path = get_control_path(host, user, port, sig)
-          Process.run("ssh", ["-O", "exit", "-o", "ControlPath=#{control_path}", "#{user}@#{host}"],
-            output: Process::Redirect::Close, error: Process::Redirect::Close)
+      @@control_paths.select { |(key_host, _, _), _| key_host == host_name }.each do |(host, user, _port), paths|
+        paths.each do |control_path|
+          exit_control_master(control_path, user, host)
         end
       end
+    end
+
+    private def self.exit_control_master(control_path : String, user : String, host : String) : Nil
+      Process.run("ssh", ["-O", "exit", "-o", "ControlPath=#{control_path}", "#{user}@#{host}"],
+        output: Process::Redirect::Close, error: Process::Redirect::Close)
     end
 
     # Graceful shutdown for every still-open daemon connection, called
@@ -1362,9 +1382,9 @@ module Krikri
 
       # Do NOT wait for the ssh clients to exit. Each daemon saw EOF on
       # stdin and shuts itself down; the clients exit once the remote side
-      # closes the channel, and there is nothing left to read back. They
-      # do not inherit our stdout (stderr is closed), so they cannot hold
-      # up a caller capturing our output.
+      # closes the channel, and there is nothing left to read back. Their
+      # stdout/stderr are pipes owned here, not our stdio, so they cannot
+      # hold up a caller capturing our output.
     end
 
     # Upload file to remote host via SCP
@@ -1406,13 +1426,8 @@ module Krikri
 
       # Real's put_file rides the same _ssh_retry wrapper as its execs, so a
       # refused dial is retried here too (issue #2880).
-      result = with_ssh_retries(host, retries_for(connection), scp_cmd) do
-        run_scp_once(scp_cmd, password, "transport.scp_upload")
-      end
-
-      unless result[:exit_code] == 0
-        raise_transfer_failure("Failed to upload #{local_path} to #{host}:#{remote_path}", result, ssh_executable)
-      end
+      scp_transfer(scp_cmd, password, "transport.scp_upload",
+        "Failed to upload #{local_path} to #{host}:#{remote_path}", ssh_executable, host, connection)
 
       # Set permissions if different from default. Pass `mode: nil` to
       # suppress this entirely when the caller is uploading a batch of
@@ -1456,13 +1471,8 @@ module Krikri
         host_key_checking: host_key_checking_for(host, user, port, connection))
 
       # Same _ssh_retry wrapper real puts around fetch_file (issue #2880).
-      result = with_ssh_retries(host, retries_for(connection), scp_cmd) do
-        run_scp_once(scp_cmd, password, "transport.scp_download")
-      end
-
-      unless result[:exit_code] == 0
-        raise_transfer_failure("Failed to download #{host}:#{remote_path} to #{local_path}", result, ssh_executable)
-      end
+      scp_transfer(scp_cmd, password, "transport.scp_download",
+        "Failed to download #{host}:#{remote_path} to #{local_path}", ssh_executable, host, connection)
     end
 
     # One scp attempt at the transfer (upload or download), from spawn to
@@ -1480,6 +1490,17 @@ module Krikri
         )
       end
       {exit_code: status.exit_code? || 255, stdout: out_io.to_s, stderr: err_io.to_s}
+    end
+
+    # Runs one scp operation under real's _ssh_retry wrapper and raises
+    # its transfer failure.
+    private def self.scp_transfer(scp_cmd : Array(String), password : String?, profile_name : String,
+                                  failure_message : String, ssh_executable : String?, host : String,
+                                  connection : ConnectionSettings?) : Nil
+      result = with_ssh_retries(host, retries_for(connection), scp_cmd) do
+        run_scp_once(scp_cmd, password, profile_name)
+      end
+      raise_transfer_failure(failure_message, result, ssh_executable) unless result[:exit_code] == 0
     end
 
     # Raises the failure for a nonzero scp transfer, turning a relayed
@@ -1566,23 +1587,25 @@ module Krikri
         "#{user}@#{host}:#{remote_path}",
       ]
 
-      out_io = IO::Memory.new
-      err_io = IO::Memory.new
-      result = TimingProfile.measure("transport.rsync", "transport") do
-        Process.run(
-          rsync_cmd[0],
-          rsync_cmd[1..],
-          env: sshpass_env(password),
-          output: out_io,
-          error: err_io
-        )
-      end
+      result = run_rsync(rsync_cmd, password)
 
       if result.exit_code? == 0
         @@stats["files_uploaded"] += 1
         true
       else
         false
+      end
+    end
+
+    private def self.run_rsync(rsync_cmd : Array(String), password : String?) : Process::Status
+      TimingProfile.measure("transport.rsync", "transport") do
+        Process.run(
+          rsync_cmd[0],
+          rsync_cmd[1..],
+          env: sshpass_env(password),
+          output: Process::Redirect::Close,
+          error: Process::Redirect::Close
+        )
       end
     end
 
@@ -1648,15 +1671,7 @@ module Krikri
         host_key_checking: host_key_checking_for(host, user, port, connection)
       )
 
-      result = TimingProfile.measure("transport.rsync", "transport") do
-        Process.run(
-          rsync_cmd[0],
-          rsync_cmd[1..],
-          env: sshpass_env(password),
-          output: Process::Redirect::Close,
-          error: Process::Redirect::Close
-        )
-      end
+      result = run_rsync(rsync_cmd, password)
 
       if result.exit_code? == 0
         @@stats["files_uploaded"] += local_files.size
@@ -1670,20 +1685,10 @@ module Krikri
     def self.close_connection(host : String, user : String, port : Int32? = nil) : Nil
       SsmRegistry.close_connection(host, host)
 
-      sigs = @@control_specs[{host, user, port}]?.try(&.to_a) || [""]
-      sigs.each do |sig|
-        control_path = get_control_path(host, user, port, sig)
-
-        # Send exit command to close the master connection
+      paths = @@control_paths[{host, user, port}]?.try(&.to_a) || [get_control_path(host, user, port)]
+      paths.each do |control_path|
         if File.exists?(control_path)
-          Process.run(
-            "ssh",
-            ["-o", "ControlPath=#{control_path}", "-O", "exit", "#{user}@#{host}"],
-            output: Process::Redirect::Close,
-            error: Process::Redirect::Close
-          )
-
-          # Clean up socket file
+          exit_control_master(control_path, user, host)
           File.delete(control_path) if File.exists?(control_path)
         end
       end
@@ -1700,17 +1705,17 @@ module Krikri
       end
     end
 
-    # Memoized per (host, user, port, options signature) - the sha1 digest
-    # and path never change for the same key, and every transport call on
-    # a host would otherwise recompute them.
-    @@control_path_cache = Hash({String, String, Int32?, String}, String).new
+    # Memoized per (host, user, port, options signature, remote user) - the
+    # sha1 digest and path never change for the same key, and every transport
+    # call on a host would otherwise recompute them.
+    @@control_path_cache = Hash({String, String, Int32?, String, String?}, String).new
 
-    # Every options signature ever opened per (host, user, port), so the
+    # Every ControlPath ever opened per (host, user, port), so the
     # connection-teardown paths (reset_connection, close_connection) can
     # reach masters they have no daemon key for - a one-shot exec's
     # master would otherwise outlive its task and get silently reused
     # by a later task whose connection options differ.
-    @@control_specs = Hash({String, String, Int32?}, Set(String)).new
+    @@control_paths = Hash({String, String, Int32?}, Set(String)).new
 
     # The connection-options fingerprint a ControlMaster socket (and a
     # resident daemon, which owns one) is keyed on: identity file, ssh
@@ -1747,12 +1752,14 @@ module Krikri
     end
 
     private def self.get_control_path(host : String, user : String, port : Int32?, sig : String, identity_user : String?) : String
-      @@control_path_cache.fetch({host, user, port, sig}) do
+      cache_key = {host, user, port, sig, identity_user}
+      @@control_path_cache.fetch(cache_key) do
         pstring = "#{host}-#{port.nil? ? "None" : port.to_s}-#{identity_user.nil? ? "None" : identity_user}"
         digest = OpenSSL::Digest.new("SHA1")
         digest.update(pstring)
-        (@@control_specs[{host, user, port}] ||= Set(String).new).add(sig)
-        @@control_path_cache[{host, user, port, sig}] = "#{@@control_path_dir}/#{digest.final.hexstring[0, 10]}"
+        control_path = "#{@@control_path_dir}/#{digest.final.hexstring[0, 10]}"
+        (@@control_paths[{host, user, port}] ||= Set(String).new).add(control_path)
+        @@control_path_cache[cache_key] = control_path
       end
     end
 
@@ -1919,7 +1926,7 @@ module Krikri
       nil
     end
 
-    @@pty_request_terms = {} of String => String?
+    @@pty_request_terms = Hash({String, String, String, Int32?, String?, String}, String?).new
 
     # The TERM real's `ssh -tt` puts into its pty request for this
     # connection, or nil when ssh would send its own TERM env (the
@@ -1932,7 +1939,7 @@ module Krikri
     def self.pty_request_term(identity_file : String?, port : Int32?, user : String, host : String,
                               extra_args : Array(String) = [] of String,
                               ssh_executable : String? = nil) : String?
-      key = {(ssh_executable || "ssh"), host, user, port, identity_file, extra_args.join("\u0000")}.to_s
+      key = {ssh_executable || "ssh", host, user, port, identity_file, extra_args.join("\u0000")}
       return @@pty_request_terms[key] if @@pty_request_terms.has_key?(key)
 
       output = IO::Memory.new

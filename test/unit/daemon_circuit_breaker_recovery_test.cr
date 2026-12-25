@@ -335,6 +335,30 @@ describe "PluginManager.drop_stale_plugin_beliefs (issue #1158)" do
     end
   end
 
+  it "drops the stamp for a connection with ansible_ssh_executable too" do
+    previous = ENV["XDG_CACHE_HOME"]?
+    dir = PluginSpecHelper.tmp_path("drop-stale-beliefs-ssh-executable")
+    Dir.mkdir_p(dir)
+    ENV["XDG_CACHE_HOME"] = dir
+    Krikri::PluginManager.clear_cache
+    host = Krikri::Host.new(spec_host, "spec-user", nil)
+    vars = {"ansible_ssh_executable" => JSON::Any.new("/opt/spec/fake-ssh")} of String => JSON::Any
+    conn = Krikri::ConnectionSettings.resolve(host, vars)
+    begin
+      sig = stamp_failures(conn.conn_host, conn.user, conn.port, nil,
+        identity_file: conn.identity_file, extra_args: conn.ssh_extra_options,
+        ssh_executable: conn.ssh_executable)
+
+      Krikri::PluginManager.drop_stale_plugin_beliefs(conn, ["command"])
+
+      Krikri::SSHManager.daemon_unavailable?(conn.conn_host, conn.user, conn.port, nil, sig).must_equal(false)
+    ensure
+      Krikri::SSHManager.clear_daemon_failures(conn.conn_host, conn.user, conn.port)
+      Krikri::PluginManager.clear_cache
+      previous ? (ENV["XDG_CACHE_HOME"] = previous) : ENV.delete("XDG_CACHE_HOME")
+    end
+  end
+
   it "invalidates the controller-side plugin-state record for the host" do
     previous = ENV["XDG_CACHE_HOME"]?
     dir = PluginSpecHelper.tmp_path("drop-stale-beliefs-cache")

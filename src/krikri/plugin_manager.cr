@@ -3291,7 +3291,7 @@ module Krikri
         simple_names.each { |name| set.delete(name) }
       end
       SSHManager.clear_daemon_failures(conn.conn_host, conn.user, conn.port,
-        SSHManager.connection_sig(conn.identity_file, conn.ssh_extra_options, conn.password))
+        SSHManager.connection_sig(conn.identity_file, conn.ssh_extra_options, conn.password, conn.ssh_executable))
     end
 
     # Uploads *plugin_name* to *host* if this run hasn't already put it
