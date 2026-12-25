@@ -1086,7 +1086,7 @@ module Krikri
       # `ansible_facts.discovered_interpreter_python` and the discovery
       # warning (issue #2703). The unavailable-module SKIP path returns
       # before any stamp.
-      return false if FACTS_MODULE_NAMES.includes?(task.module_name.split(".").last)
+      return false if facts_module_task?(task)
       return false if action_plugin_source_for(task)
       true
     rescue
