@@ -672,7 +672,7 @@ module Krikri
         rescue
           # Any render failure leaves the raw template: the connection then
           # fails loudly on the garbage value instead of silently falling
-          # back to the inventory identity (see the comment above).
+          # back to the inventory identity (see the render-failure rule above).
         end
       end
 
@@ -702,7 +702,6 @@ module Krikri
       # - every gathered fact (@facts keys - ansible_os_family,
       #   ansible_local, ansible_env, ... - the whole hostile-target
       #   surface, local .fact files included)
-      # - the `ansible_facts` dict spelling of the same facts
       # - the `ansible_facts` dict spelling of the same facts
       VarSubstitutor.set_resolved_var_names(host.name, resolved_var_names_for(host, registered, vars_context))
 
@@ -1324,18 +1323,6 @@ module Krikri
       # #delegated_base_vars_for), so its stores may never have been made.
       @registered_vars[host.name]?.try(&.each { |key, value| result[key] = value })
 
-      # (round168's geerlingguy.phergie) sees the SAME value either way
-      # in task-arg templating. The synthesis itself lives in
-      # #build_vars_context now, not here: baseA is cached and shared by
-      # every consumer, but Ansible's alias synthesis is visible
-      # only in final task-arg templating - loop-source resolution (and
-      # the loop items it recursively renders) sees a vars snapshot
-      # without it (round900321 f500.bashrc's
-      # `bashrc_users: ["{{ ansible_ssh_user }}"]` default fails
-      # `with_items: "{{ bashrc_users }}"` on ansible-playbook).
-      # See #build_vars_context's own synthesis comment for the full
-      # verified matrix.
-
       # Ordinary gathered facts (setup:/package_facts:/service_facts:/
       # etc, i.e. everything in @facts that ISN'T also in @set_facts)
       # fill in here LAST, via `||=` - Ansible's "host facts" tier
@@ -1489,9 +1476,9 @@ module Krikri
       result = Hash(String, JSON::Any).new
       if inventory = @inventory
         inventory.groups.each do |name, _group|
-          # hosts_in_group, not group.hosts: a parent group defined via
-          # Observed behavior: children has an empty hosts hash of its own, so groups['prod']
-          # came back as [] for every such group.
+          # hosts_in_group, not group.hosts: a parent group's own hosts
+          # hash is empty (its members live in its children), so
+          # groups['prod'] came back as [] for every such group.
           result[name] = JSON::Any.new(inventory.hosts_in_group(name).map { |host| JSON::Any.new(host.name) })
         end
         # Ansible's groups['all'] ordering once a play has add_host'ed a
@@ -1541,41 +1528,25 @@ module Krikri
       result
     end
 
-    # Ansible's `hostvars[<name>]` magic variable - a dict of every
-    # host in the *whole inventory's* own vars (inventory-defined vars
-    # like ansible_host, any facts already gathered for it, and any
-    # vars it has registered so far), letting a task on one host look
-    # up another's connection details or state
-    # (`hostvars['node2'].ansible_host`) - the standard hand-written
-    # task shape every real multi-node Ansible playbook uses for
-    # cross-host orchestration (peer-probing a GlusterFS/etcd/Consul
-    # cluster's other members, templating a load balancer config from
-    # every backend's own facts, ...). Previously not populated at all,
-    # so `hostvars[...]` always resolved "undefined" - found
-    # benchmarking a real geerlingguy.glusterfs 3-node cluster: `gluster
-    # peer probe {{ hostvars['node2'].ansible_host }}` ran as `gluster
-    # peer probe undefined`, silently probing a bogus hostname instead
-    # of the real peer's IP.
-    #
-    # Deliberately sourced from @inventory.hosts (the FULL inventory),
-    # not @hosts (only this play's own `hosts:` pattern target list) -
-    # real hostvars is available for any inventory host, including ones
-    # a given play never targets itself (the glusterfs cluster playbook
-    # above: only node1 runs the peer-probe play, but needs node2/
-    # node3's hostvars too). Falls back to @hosts when there's no
-    # inventory reference at all (the async-job replay path constructs
-    # TaskExecutor without one) - covering only the current play's
-    # hosts there is still strictly better than not populating hostvars
-    # at all.
-    #
-    # Rebuilt fresh on every #build_vars_context call (once per task per
-    # host) rather than cached - Ansible's own hostvars reflects a
-    # set_fact:/register: made by ANY host earlier in the same play, so
-    # a stale snapshot would miss updates. Deliberately narrower than a
-    # full recursive #build_vars_context call per other host (which
-    # would also need its own "hostvars" key excluded to avoid infinite
-    # recursion) - inventory vars + facts + registered vars + set_facts
-    # covers every real-world hostvars[...] use seen so far.
+    # The directory of the file the task lives in - Ansible's
+    # `dirname(task.get_path())`, the last entry of the search stack.
+    # Role-file tasks have no source_file stamp (role_loader passes
+    # none), so fall back to the including task file's directory and
+    # then the role's own tasks/ directory - Ansible's task dir for a
+    # role's main.yml tasks.
+    private def needle_task_file_dir(task : Task) : String?
+      if file = task.source_file
+        return File.dirname(file)
+      end
+      if dir = task.include_file_dir
+        return dir
+      end
+      if role = task.role_path
+        return File.join(role, "tasks")
+      end
+      nil
+    end
+
     # playbook_dir / inventory_dir / inventory_file - Ansible's path
     # magic vars. playbook_dir and a file/directory-backed inventory's two
     # paths are ABSOLUTE regardless of how they were spelled on the
@@ -1605,25 +1576,6 @@ module Krikri
     # synthetic host). This engine's inventory loader still defaults to
     # `inventory.ini` instead of Ansible's implicit localhost when `-i`
     # is omitted, a separate pre-existing loader gap.
-    # The directory of the file the task lives in - Ansible's
-    # `dirname(task.get_path())`, the last entry of the search stack.
-    # Role-file tasks have no source_file stamp (role_loader passes
-    # none), so fall back to the including task file's directory and
-    # then the role's own tasks/ directory - Ansible's task dir for a
-    # role's main.yml tasks.
-    private def needle_task_file_dir(task : Task) : String?
-      if file = task.source_file
-        return File.dirname(file)
-      end
-      if dir = task.include_file_dir
-        return dir
-      end
-      if role = task.role_path
-        return File.join(role, "tasks")
-      end
-      nil
-    end
-
     private def apply_path_magic_vars(vars_context : Hash(String, JSON::Any), host : Host) : Nil
       vars_context["playbook_dir"] = JSON::Any.new(File.expand_path(@playbook_dir))
 
@@ -1818,44 +1770,19 @@ module Krikri
       vars_context["hostvars"] = JSON::Any.new(build_hostvars)
       vars_context["groups"] = JSON::Any.new(build_groups)
 
-      # ansible_play_hosts_all/ansible_play_hosts - Ansible magic
-      # vars: the former is every host still active in the CURRENT play
-      # (not the whole inventory - `groups['all']` is inventory-wide,
-      # this is play-scoped), the latter is the subset not yet run in
-      # the current serial: batch (equal to the former whenever serial:
-      # isn't in play, the overwhelming common case, and the only one
-      # this engine models). Neither existed at all before - any {%
-      # for host in ansible_play_hosts %} loop (a common idiom for
-      # writing a peer-list file, e.g. xanmanning.k3s's own control-
-      # node registration step) silently iterated ZERO times instead of
-      # raising or erroring, so the loop's own file/output ended up
-      # empty rather than failing loudly - found benchmarking exactly
-      # that role's "Ensure ansible_facts['host'] is mapped to
-      # inventory_hostname" (blockinfile: with a `{% for host in
-      # ansible_play_hosts %}` block) writing an empty /tmp/inventory.txt,
-      # which a LATER task's `grep ... /tmp/inventory.txt` then failed
-      # against (no match in an empty file) - while Ansible-
-      # playbook, which has always populated this var, succeeded.
+      # ansible_play_hosts_all/ansible_play_hosts - Ansible magic vars: the
+      # former is every host still active in the CURRENT play (not
+      # inventory-wide like groups['all']), the latter the subset not yet
+      # run in the current serial: batch (this engine models only the
+      # no-serial: case, so both equal the play host list).
       play_host_names = @hosts.map { |hval| JSON::Any.new(hval.name) }
       vars_context["ansible_play_hosts_all"] = JSON::Any.new(play_host_names)
       vars_context["ansible_play_hosts"] = JSON::Any.new(play_host_names)
-      # ansible_play_batch - Ansible magic var for the CURRENT serial:
-      # batch, the subset of the play's hosts running in this batch.
-      # Without serial: (the only mode this engine models) the batch IS
-      # the whole play host list, the same value ansible_play_hosts
-      # carries. Was never registered at all: anylinq.systemupdates's
-      # own first task (`when: (ansible_play_batch | length) > 1`,
-      # issue #807) hard-failed with "'ansible_play_batch' is
-      # undefined" where ansible-playbook skips the task on a
-      # single-host play (batch length 1).
+      # ansible_play_batch - the CURRENT serial: batch's host subset; same
+      # as the play host list without serial: (issue #807).
       vars_context["ansible_play_batch"] = JSON::Any.new(play_host_names)
-      # play_hosts - Ansible's deprecated-but-still-supported alias
-      # for ansible_play_hosts, still resolved today (deprecation warning
-      # only, slated for removal in ansible-core 2.23). Same value, same
-      # refresh - roles written against the old name (wezhai.minio's
-      # minio_env.j2 does `{% for host in play_hosts %}` for cluster
-      # mode) hard-fail with "'play_hosts' is undefined" without it,
-      # while ansible-playbook renders the host list.
+      # play_hosts - deprecated-but-supported alias for ansible_play_hosts
+      # (removal slated for ansible-core 2.23).
       vars_context["play_hosts"] = JSON::Any.new(play_host_names)
       vars_context["ansible_version"] = ANSIBLE_VERSION_MAGIC_VAR
       # ansible_failed_hosts / ansible_module_compression - Ansible magic
@@ -2049,6 +1976,42 @@ module Krikri
       JSON::Any.new(view)
     end
 
+    # Ansible's `hostvars[<name>]` magic variable - a dict of every
+    # host in the *whole inventory's* own vars (inventory-defined vars
+    # like ansible_host, any facts already gathered for it, and any
+    # vars it has registered so far), letting a task on one host look
+    # up another's connection details or state
+    # (`hostvars['node2'].ansible_host`) - the standard hand-written
+    # task shape every real multi-node Ansible playbook uses for
+    # cross-host orchestration (peer-probing a GlusterFS/etcd/Consul
+    # cluster's other members, templating a load balancer config from
+    # every backend's own facts, ...). Previously not populated at all,
+    # so `hostvars[...]` always resolved "undefined" - found
+    # benchmarking a real geerlingguy.glusterfs 3-node cluster: `gluster
+    # peer probe {{ hostvars['node2'].ansible_host }}` ran as `gluster
+    # peer probe undefined`, silently probing a bogus hostname instead
+    # of the real peer's IP.
+    #
+    # Deliberately sourced from @inventory.hosts (the FULL inventory),
+    # not @hosts (only this play's own `hosts:` pattern target list) -
+    # real hostvars is available for any inventory host, including ones
+    # a given play never targets itself (the glusterfs cluster playbook
+    # above: only node1 runs the peer-probe play, but needs node2/
+    # node3's hostvars too). Falls back to @hosts when there's no
+    # inventory reference at all (the async-job replay path constructs
+    # TaskExecutor without one) - covering only the current play's
+    # hosts there is still strictly better than not populating hostvars
+    # at all.
+    #
+    # Memoized in @hostvars_cache keyed by @hostvars_cache_generation
+    # (invalidated via @hv_generation whenever facts/registered/set_fact
+    # stores change), because Ansible's own hostvars reflects a
+    # set_fact:/register: made by ANY host earlier in the same play.
+    # Deliberately narrower than a full recursive #build_vars_context call
+    # per other host (which would also need its own "hostvars" key
+    # excluded to avoid infinite recursion) - inventory vars + facts +
+    # registered vars + set_facts covers every real-world hostvars[...]
+    # use seen so far.
     private def build_hostvars : Hash(String, JSON::Any)
       if (cache = @hostvars_cache) && @hostvars_cache_generation == @hv_generation
         return cache
@@ -2094,31 +2057,8 @@ module Krikri
         # here because extra vars outrank that tier in real too.
         @extra_vars.each { |key, value| entry[key] = value }
         entry["inventory_hostname"] = JSON::Any.new(other_host.name)
-        # Ansible's hostvars view carries the play magic variables on
-        # EVERY host's entry (verified live against ansible-core 2.19.11:
-        # an add_host-created host's entry holds inventory_hostname_short,
-        # group_names, groups, playbook_dir, inventory_dir, inventory_file,
-        # ansible_version, ansible_check_mode/diff_mode, ansible_forks,
-        # ansible_play_name, ansible_inventory_sources, ansible_run_tags,
-        # ansible_skip_tags, ansible_verbosity, ansible_play_hosts_all/
-        # ansible_play_hosts/play_hosts/ansible_play_batch alongside its
-        # own vars). This
-        # engine's entries historically carried only inventory_hostname +
-        # the host's own vars - reads through hostvars fell back to the
-        # READING host's scope for everything else (HostvarsContext), so a
-        # cross-host read of a PER-HOST magic var (group_names most
-        # prominently) silently returned the reading host's value. The
-        # add_host path diverged hardest (the new host's groups are
-        # invisible to every other host's hostvars read) and was enriched
-        # first; ordinary inventory hosts kept the fallback - but the
-        # fallback only exists for the hand-rolled evaluators. The JINJA
-        # template path turns each hostvars entry into a plain dict
-        # (prepare_hostvars), so `hostvars[inventory_hostname].
-        # group_names[0]` on an ordinary inventory host died with
-        # "object of type 'dict' has no attribute 'group_names'"
-        # (bilalcaliskan.redis's redis.conf.j2, round 5210000). Every
-        # host's entry now carries the full play-magic set, exactly like
-        # real's hostvars view.
+        # Every hostvars entry carries the full play-magic set (see
+        # #enrich_add_host_entry), matching real's hostvars view.
         enrich_add_host_entry(entry, other_host)
         # No synthesized ansible_host here: Ansible's hostvars magic
         # view carries ONLY actually-defined vars (inventory + facts +
@@ -2319,14 +2259,8 @@ module Krikri
         # preserves the same type-preserving bare-mustache path the
         # top-level case already uses.
         begin
-          # The value renders HERE, eagerly, but ansible-core templates it
-          # lazily at the render that consumes it - so a fact read inside
-          # is attributed to this value's own declaration (the preparing
-          # entry, see VarSubstitutor#fact_read_origin) yet displayed only
-          # once the consuming render resolves the name, under that
-          # render's operation identity (VarSubstitutor.
-          # capture_var_deprecations - issue #1022, dubzland.nginx's
-          # `params` value read in a `first_found` lookup).
+          # Rendered eagerly here but attributed/displayed at the consuming
+          # render (ansible templates vars: lazily; issue #1022).
           vars_context[key] = VarSubstitutor.capture_var_deprecations(key, declaration_owner(task, key)) do
             VarSubstitutor.push_preparing_var(host_name, key, raw.raw.as?(String), raw)
             begin
@@ -2337,17 +2271,10 @@ module Krikri
             end
           end
         rescue VariableSubstitutor::FilterEngine::FilterFailureError
-          # A KNOWN filter whose own body raised (`last`/`first` over an
-          # empty sequence, a role-local filter handed None) failed inside
-          # a value the consuming render may never ask for: ansible-core
-          # templates a `vars:` value only at the render that consumes it,
-          # so an UNUSED one never raises at all. The amtega gitlab roles'
-          # block `vars:` builds `gitlab_projects_fact_last_link` from a
-          # result the role never registers, and real ansible-playbook runs
-          # straight past it while this eager pre-render failed the task
-          # (issue #1561). Keeping the raw text leaves the failure with the
-          # value: a var that IS consumed raises it again in that render,
-          # worded for the consuming arg, exactly as real reports.
+          # A KNOWN filter's own runtime failure stays with the value:
+          # ansible templates a vars: value only when consumed, so an
+          # unused one never raises (issue #1561); keeping raw text makes
+          # a consumed one fail again at its use site.
           if loop_lenient
             # Lenient (looped-task pre-loop) mode: see build_vars_context's
             # loop_lenient_vars comment - the per-iteration re-render (with
@@ -2580,36 +2507,15 @@ module Krikri
 
       substitutor = VarSubstitutor.new(vars: vars_context, host_name: host.name)
 
-      # Every candidate renders BEFORE any is looked for on disk: ansible
-      # hands the whole candidate list to one templar call and only then
-      # walks the search paths, so a deprecated top-level fact named by a
-      # LATER candidate is still read (and still prints its block) when an
-      # EARLIER one matches. lean_delivery.java's files: list names its fact
-      # on the third entry, which real 2.21.6 Origin'd the deprecation at
-      # even though the second entry is the one that exists (issue #2002).
+      # Every candidate renders BEFORE any is looked for on disk, so a
+      # deprecated fact in a later candidate still prints its block when an
+      # earlier candidate matches (issue #2002).
       rendered = candidates.compact_map do |raw|
-        # SCALAR string form (`with_first_found: "{{ undefined_var }}"`):
-        # strict - round174 matrix scenario 5b: the keyword's own value is
-        # one bare template reference, Ansible templates it strictly
-        # and fails the task ("'undefined_var' is undefined"), not silently
-        # skip. Only a BARE/dotted `{{ }}` span raises (see
-        # VarSubstitutor#raise_if_strict_undefined) - an ordinary literal
-        # candidate string (no templating at all, the overwhelming common
-        # case) or one with a filter chain is unaffected.
-        #
-        # LIST/dict form: lenient (strict omitted). Verified live against
-        # ansible-core 2.19.4 (pluggero.upgrade round 601548): Ansible
-        # hands a literal list's candidate strings to the first_found
-        # lookup plugin, which templates each term itself with undefined
-        # references rendering to nothing - so `{{ ansible_lsb.id }}` on a
-        # host without lsb_release (the fact is absent, and even an
-        # explicitly-defined empty dict's missing key behaves the same)
-        # makes the candidate simply never match, and ALL candidates
-        # missing surfaces as the clean "No file was found when using
-        # first_found." exhaustion error - NOT an "object of type 'dict'
-        # has no attribute 'id'" attribute exception. The old blanket
-        # strict: true turned that into a hard template error on the
-        # candidate, one divergence per unsupported-OS role.
+        # SCALAR string form (`with_first_found: "{{ undefined_var }}"`)
+        # templates strictly; LIST/dict form is lenient (undefined
+        # references render empty and never match), matching first_found's
+        # own term templating. Only a bare `{{ }}` span raises (see
+        # VarSubstitutor#raise_if_strict_undefined).
         candidate = substitutor.substitute(raw, strict: task.loop_first_found_string_form?).strip
         next if candidate.empty?
         # A leftover {{ }} means the fact it depends on is missing;
@@ -2625,126 +2531,37 @@ module Krikri
         end
       end
 
-      # No candidate matched. `skip: true` (parsed into
-      # task.loop_first_found_skip) is the only thing that makes
-      # Ansible tolerate a miss - it returns [] so callers skip. Without
-      # skip:, Ansible's first_found lookup RAISES and the task
-      # FAILS ("The lookup plugin 'first_found' failed: No file was found
-      # when using first_found.") - for ANY module the with_first_found:
-      # keyword form is attached to, not just include_vars: (verified
-      # live against ansible-core 2.19.4: ccdc.cpp_gui_dev_tools's own
-      # include_tasks: + with_first_found: over "{{ ansible_distribution
-      # }}.yml"-style candidates on an OS with no matching tasks/<OS>.yml
-      # hard-fails the include task, it does not skip it). The old
-      # skip-regardless-of-skip: behavior here was the one remaining
-      # call-site gap - execute_include_vars already failed this shape
-      # correctly (robertdebock.release, Rocky 9.6). FirstFoundLookupError
-      # already flows through resolve_loop_items_or_raise (converted to
-      # WhenEvaluationError -> clean task failure) for the general loop
-      # and include_tasks paths; execute_include_vars rescues it directly.
-      # LoopLookupError (not FirstFoundLookupError): the with_first_found:
-      # keyword's exhaustion is the with_<lookup>: machinery's own lookup
-      # failure - real prints the bodyless [ERROR] block (Origin: <unknown>
-      # + invoke_lookup()) and the bare-msg fatal for it on EVERY module
-      # kind the keyword is attached to (module task, include_tasks:,
-      # include_vars:, handler - live-verified vs 2.19.11, issue #12), not
-      # the arg-finalization "Task failed:" wrapper the plain
-      # FirstFoundLookupError conversion produced.
+      # No candidate matched: `skip: true` returns [] so callers skip;
+      # otherwise raise LoopLookupError (the with_<lookup>: keyword's own
+      # lookup failure - bodyless [ERROR] block with Origin: <unknown>,
+      # issue #12 - not the arg-finalization wrapper).
       raise LoopLookupError.new(
         "The lookup plugin 'first_found' failed: No file was found when using first_found."
       ) unless task.loop_first_found_skip?
       [] of JSON::Any
     end
 
-    # with_first_found: and include_vars: resolve relative paths against
-    # *different* directories, so the ROLE-relative directory priority is
-    # CONTEXT-AWARE here rather than one fixed list. Real first_found
-    # (ansible-core 2.19.11) picks its search subdir from the task's own
-    # action name - first_found.py scans ['template', 'var', 'file'] against
-    # the enclosing task's action, pluralizes it, and resolves every
-    # candidate via DataLoader#path_dwim_relative_stack, which tries
-    # <stack-entry>/<subdir>/<needle> before <stack-entry>/<needle> for each
-    # entry of the task's search stack. Probed live 2026-10-10 with a probe
-    # role holding the same basename under files/, tasks/, vars/ and
-    # templates/ (round 5410000):
-    #
-    # - an include_vars: task (its action contains "var" -> subdir "vars")
-    #   resolves its candidates from the role's vars/ FIRST - dochang.
-    #   lsbrelease's "include os specific variables" (include_vars: +
-    #   with_first_found: paths: [install]) resolves to vars/install/
-    #   default.yml, while krikri anchored the custom paths: at the
-    #   including file's dir unconditionally and picked the tasks/install/
-    #   default.yml copy - which exists in that role too - merged zero
-    #   variables, and the later package task died with
-    #   "'lsbrelease_package' is undefined";
-    # - every other context (debug, include_tasks, template, ... -> subdir
-    #   "files") resolves files/ first: files/ won with all four subdirs
-    #   populated, and tasks/ won over vars/ once files/ was removed.
-    #
-    # first_found_context_dirs below holds the concrete per-context dir
-    # order.
-    #
-    # Also searches the ROLE ROOT itself (`task.role_path`), not just
-    # its files/templates/vars subdirs directly - geerlingguy.mysql's
-    # own "Include OS-specific variables." bakes the `vars/` prefix into
-    # each candidate itself (`with_first_found: files:
-    # ["vars/{{ansible_facts.os_family}}.yml"]`), unlike dev-sec
-    # os_hardening's bare-filename style above. Without the role root as
-    # a search root, "vars/Debian.yml" only ever got joined against
-    # role_vars_dir (producing a nonexistent doubled "vars/vars/
-    # Debian.yml"), so this always silently resolved to zero candidates
-    # (`skip: true` on the with_first_found meant it skipped rather than
-    # failed) and every var the role expected from that file - including
-    # mysql_daemon - stayed undefined for the rest of the run.
+    # with_first_found: resolves relative paths context-aware: real
+    # first_found picks its subdir from the task's action name (include_vars
+    # -> vars/, others -> files/, then the role root and search-stack
+    # entries; see #first_found_context_dirs). The role root is also searched
+    # because roles bake the `vars/` prefix into candidates
+    # (geerlingguy.mysql).
     private def resolve_first_found_path(task : Task, candidate : String, substitutor : VarSubstitutor) : String?
       # Ansible normpath/unfrackpaths the found path before it becomes the
       # loop item, so `{{ playbook_dir }}/vars/../vars/Debian.yml` is
       # reported (and handed to include_vars:) as `.../vars/Debian.yml`.
       return File.exists?(candidate) ? Path.new(candidate).normalize.to_s : nil if candidate.starts_with?("/")
 
-      # An explicit paths: sub-key (the dict form's own `- files: [...]
-      # paths: [...]`) names the ONLY directories Ansible searches -
-      # found via arillso.authorized_key's own `paths: ['distribution']`,
-      # a custom, non-standard directory name outside the hardcoded roots
-      # below. A relative entry resolves against the role root (Ansible's own behavior for with_first_found:'s paths:), an
-      # absolute one passes through unchanged.
-      #
-      # Each custom path is templated first - `paths: ['{{ role_path }}/
-      # vars']` is a very common idiom (andrewrothstein.kubic/.gpg among
-      # others), and without rendering it, the raw literal string
-      # "{{ role_path }}/vars" doesn't start with "/" so it fell into the
-      # relative branch and got joined onto task.role_path AGAIN,
-      # producing a garbage path with literal "{{"/"}}" in it that can
-      # never exist. Every candidate then missed and `skip: true` turned
-      # that into a silent skip instead of a visible failure - found
-      # benchmarking andrewrothstein.buildah (round 152 3-way benchmark),
-      # whose "Resolve platform specific vars" task always skipped,
-      # leaving kubic_pkg_mgr undefined and silently omitting the whole
-      # apt-key/apt-repo setup Ansible attempts.
+      # An explicit paths: sub-key names the ONLY directories Ansible
+      # searches; a relative entry anchors per task context (below), an
+      # absolute one passes through. Each custom path is templated first
+      # (`paths: ['{{ role_path }}/vars']` is common).
       if custom_paths = task.loop_first_found_paths
-        # A relative custom path anchors against the CONTEXT-AWARE
-        # role-relative directory stack (first_found_context_dirs) plus
-        # the role root itself. The historical single anchor order - the
-        # including file's own directory first, then the role root - was
-        # verified against ansible-core 2.19.4/2.19.12 for include_tasks:
-        # tasks (`paths: ["distribution"]` on a with_first_found: task
-        # living in a role's tasks/main.yml resolved to
-        # roles/<role>/tasks/distribution/, not
-        # roles/<role>/distribution/ - `included:
-        # .../tasks/distribution/Linux.yml` in -vv output). Found via
-        # three independent real roles hitting this identically
-        # (sbaerlocher.powercfg/.onedrive/.domain-membership's own
-        # "include distribution tasks" idiom) - `roots` below previously
-        # only ever anchored a custom path at the ROLE ROOT, which is
-        # what an earlier fix (andrewrothstein.buildah, round 152) was
-        # actually verified against, but that role's own `paths:` entry
-        # happened to be role-root-relative, not tasks-dir-relative -
-        # the assumption that ALL custom paths: are role-root-relative
-        # was never itself verified and turned out wrong. include_tasks:
-        # keeps that pinned [including-file-dir, role-root] anchor pair
-        # unchanged; the generic and include_vars: contexts go through
-        # the context-aware stack instead (files/ first, vars/ first
-        # respectively - the dochang.lsbrelease divergence above).
+        # A relative custom path anchors against first_found_context_dirs
+        # plus the role root; include_tasks: keeps the
+        # [including-file-dir, role-root] pair (real resolves its paths:
+        # relative to tasks/ there, verified vs 2.19.x).
         including_file_dir = task.include_file_dir || task.role_path.try { |role_dir| File.join(role_dir, "tasks") }
 
         roots = custom_paths.flat_map do |path|
@@ -3103,11 +2920,11 @@ module Krikri
       # current can be `nil` two ways: the top-level var (parts[0]) is
       # missing from vars_context entirely, OR it IS present but a later
       # dotted segment (`some_dict.missing_key`) isn't. Both are
-      # "undefined" for strictness purposes. An EXPLICITLY-set `null`
-      # value (`vars_context[parts[0]]?` returning a JSON::Any wrapping
-      # Nil, not Crystal nil) does NOT hit this branch - see bump-2's
-      # list-type check in resolve_loop_template for what Ansible
-      # does with a defined-but-null loop source instead.
+      # "undefined" for strictness purposes. An explicitly-set `null`
+      # (`vars_context[parts[0]]?` returns a JSON::Any wrapping Nil) does
+      # NOT hit this branch - see the list-type check in
+      # #resolve_loop_template (executor_loops.cr) for what Ansible does
+      # with a defined-but-null loop source instead.
       raise Krikri.strict_undefined_error(match[1], vars_context) if current.nil?
 
       current
@@ -3207,43 +3024,10 @@ module Krikri
       end
     end
 
-    # Evaluates task.when_condition (if any) against vars_context, printing
-    # "skipping: [...]" and bumping the skipped counter when it's false -
-    # shared by execute_task_once and the batch-group trigger path
-    # (execute_batch_group) so both interpret when: identically.
-    #
-    # `defer_stats`: when true (a loop item), the skipped counter is NOT
-    # bumped here. Ansible counts a looped task once in the recap, not
-    # once per skipped item - loop-aggregation happens once in
-    # finish_looped_task, so a loop that ends up with zero executed items is
-    # recorded as a single "skipped". Deferring avoids per-item skipped
-    # inflation (a 5-item all-skipped loop must be skipped=1, not skipped=5).
     # Raised by `when_passes?` when evaluating a `when:` condition itself
-    # raises (e.g. `mounts | selectattr(...) | first` on an empty match -
-    # FilterEngine's own `first`/`last` raise "No first item, sequence
-    # was empty." rather than silently returning nil, matching real
-    # Jinja2's `do_first`). This used to crash the ENTIRE process with an
-    # unhandled-exception stack trace - `when_passes?` has 7 call sites
-    # across solo/looped/batched task execution and `meta:`, none of
-    # which caught it. Ansible degrades to one clean failed task
-    # ("Task failed: Error while evaluating conditional: ...") and
-    # continues the run, not a crash.
-    #
-    # `when_passes?` itself raises rather than swallowing so each call
-    # site can decide how to represent the failure in ITS OWN result
-    # shape - a solo/looped task (`execute_task_once`,
-    # `execute_looped_task_batched`) can turn this into a real `failed:
-    # true` result that flows through the exact same
-    # `finish_single_task`/`finish_looped_task` aggregation a normal
-    # task failure does (so a looped `when:` failure correctly shows
-    # `failed=1`, not `skipped=1`, in the recap - matching
-    # Ansible's own "One or more items failed"); a bare `meta:`/
-    # `include_vars:`/batch-group-member check that has no such result
-    # pipeline falls back to `swallow_when_error`, which replicates
-    # exactly what this method used to do inline (stats/halt/register/
-    # print, respecting `ignore_errors:`) and returns `false` - reusing
-    # the same "don't run this task" signal every caller already treats
-    # a when:-skip as.
+    # raises (e.g. a filter on an empty sequence). Callers turn it into a
+    # clean failed task/handler result; the no-result-pipeline fallback is
+    # #swallow_when_error.
     class WhenEvaluationError < Exception
       # Set when the failure came from a filter/test PLUGIN whose own error
       # summary carries a separate cause (Krikri::FilterPluginError /
@@ -3415,17 +3199,9 @@ module Krikri
       end
     end
 
-    # Shared substitute+evaluate+strict-undefined-rescue sequence for a
-    # when: condition - the one place that owns `raise_undefined: true`
-    # (Ansible's strict-undefined case for when:, see
-    # ConditionalEvaluator::UndefinedVariableError) so that adding a new
-    # strict call site is structurally impossible without also getting
-    # this rescue: any raise here (the strict undefined case, or any
-    # other - e.g. FilterEngine's `first`/`last` on an empty sequence)
-    # is converted into a WhenEvaluationError, which EVERY caller below
-    # rescues into a clean failed result for the affected host/item -
-    # never left to propagate uncaught (that crashed the whole process
-    # before 40671ba).
+    # Resolves a task's effective check_mode: a templated check_mode:
+    # expression renders with real's strict bool conversion (issue #735),
+    # falling back to the inherited/default value or @check_mode.
     private def resolve_task_check_mode(task : Task, vars_context : Hash(String, JSON::Any)? = nil) : Bool
       if (expr = task.check_mode_expr) && (vars = vars_context)
         rendered = begin
@@ -5312,36 +5088,12 @@ module Krikri
         # ("Finalization of task args ... failed"). See
         # UndefinedVariableError's own comment for the narrow, bare-
         # reference-only scope of what actually raises here.
-        # output: a module argument is final text (see
-        # VarSubstitutor#substitute), so a container inside MIXED text
-        # renders the way Ansible renders one (Python repr,
-        # live-verified: `msg: "pre {{ list }} post"` prints
-        # "pre ['a', 'b'] post"). EXCEPT for a param whose ENTIRE value
-        # is one bare `{{ }}` span: Ansible's native typing keeps
-        # the referenced value's native type there (live-verified vs
-        # ansible-playbook 2.19.11: `apt: name: "{{ pkg_list }}"` with a
-        # real list var looks up the clean ELEMENTS - "No package
-        # matching 'probe-pkg-one'" - never the repr text), so the
-        # plugin wire carries the double-quoted JSON form this codebase
-        # uses for containers everywhere else (set_fact's own
-        # native_containers path, stringify_json_scalar). Rendering
-        # whole-span containers as repr text instead forced every
-        # list-param plugin to "repair" single-quoted repr back into a
-        # real list - a repair that also swallowed values that merely
-        # LOOK like a repr (a literal `name: "['a', 'b']"` string, or a
-        # `{% if %}...{% else %}['a']{% endif %}` block's output - both
-        # plain strings in Ansible, live-verified - the latter via
-        # HanXHX.debian_bootstrap) into containers Ansible never
-        # had.
-        # set_fact (native_containers) keeps output:false for ALL its
-        # params: Ansible keeps a set_fact: value NATIVELY typed -
-        # a container expression stays a real dict/list, not display
-        # text. Formatting it as output text here produced a
-        # Python-repr STRING fact (buluma.ara_api's own
-        # `ara_api_configuration: "{{ {ara_api_env: reconciled_configuration} }}"`
-        # became the literal `{'default': {...}}` text, which its own
-        # to_nice_yaml then quoted as a scalar and the app failed to
-        # parse, round 190).
+        # output: module args are final text (see VarSubstitutor#substitute)
+        # EXCEPT a param whose entire value is one bare `{{ }}` span, which
+        # keeps its native type on the wire as double-quoted JSON (already
+        # used for containers elsewhere in this codebase); set_fact
+        # (native_containers) keeps output:false for all its params so a
+        # set_fact: value stays natively typed instead of Python-repr text.
         stripped_value = value.strip
         # Rerender.whole_span_top_level? owns both halves of the verdict: the
         # quote-aware span count (a nested `'{{ var }}'` string literal is
@@ -5784,50 +5536,16 @@ module Krikri
         end
 
         # `mode:` piped through a variable (`mode: "{{ redis_conf_mode
-        # }}"`, geerlingguy.redis's own style) loses its octal-ness the
-        # same way a *direct* unquoted `mode: 0770` literal does (see
-        # playbook_parser.cr's own #parse_task_params octal-mode comment)
-        # - Crystal's YAML parser already decimal-converted the variable's
-        # defining `redis_conf_mode: 0640` at vars-file parse time,
-        # so #substitute above just stringifies that decimal (Int64 416)
-        # as "416" verbatim. Ansible's own file module hits the
-        # exact same decimal-rendered string internally, but recovers the
-        # original octal digits because its `mode:` argspec is `type:
-        # raw` - a *bare* single `{{ }}` template preserves the
-        # variable's native Python int type instead of stringifying, and
-        # the module's own `set_fs_attributes_if_different` explicitly
-        # reformats an int mode via `'%04o' % mode` before ever comparing
-        # or applying it. Re-derive the same octal digit text here,
-        # narrowly scoped to key == "mode" (matching the parse-time fix's
-        # own scope) rather than generally preserving native types for
-        # every param, since only mode: has this real-Ansible-specific
-        # int -> octal-string reinterpretation. rjust(4, '0') mirrors
-        # `'%04o'`'s own minimum-width padding exactly ("640" from
-        # 0640's decimal 416, "2770" from 02770's decimal 1528).
-        #
-        # This used to keep the int's plain decimal digits when they
-        # already LOOKED like a valid octal mode (`\A[0-7]{3,4}\z`), to
-        # protect set_fact-decimal-coerced mode strings ("1777" -> int
-        # 1777 -> reformatted to "3361") - but that heuristic misfires on
-        # exactly the most common YAML-octal modes, whose decimal values
-        # coincidentally have octal-only digits: 0640 -> 416, 0644 ->
-        # 420, 0777 -> 511. geerlingguy.redis's own `mode: "{{
-        # redis_conf_mode }}"` (0640) applied as octal 416 instead, then
-        # never converged against redis-server's own postinst chmod 640 -
-        # changed: true on every warm run. The escape is gone because its
-        # other side is now fixed at the root: set_fact's coerce no
-        # longer decimal-coerces octal-mode-shaped strings into ints at
-        # all (see plugins/set_fact.cr - Ansible's native typing
-        # keeps a string-sourced fact a string), so every Int64 arriving
-        # here is a genuine YAML-octal-derived int and to_s(8) always
-        # round-trips the original octal digits.
-        # Same argspec gate as the parse-time rescue: only a raw-typed
-        # (permission-style) `mode:` option gets the octal reformat -
-        # async_status's str-typed choices `mode` keeps the int's decimal
-        # text, matching real ansible's invalid-choice message
-        # ("got: 36", issue #759). A task with no resolvable module name
-        # (or a module the argspec table doesn't know) keeps the old
-        # always-convert behavior.
+        # }}"`) loses its octal-ness: Crystal's YAML parser decimal-converts
+        # the defining `redis_conf_mode: 0640` to 416, and Ansible's file
+        # module recovers the original digits from the native int via
+        # '%04o' because its `mode:` argspec is `type: raw`. Re-derive the
+        # octal text here, narrowly scoped to key == "mode" and gated by the
+        # same argspec check as the parse-time rescue (raw-typed options
+        # only; async_status's str-typed `mode` keeps decimal text, issue
+        # #759). Every Int64 reaching here is a genuine YAML-octal-derived
+        # int (set_fact no longer decimal-coerces octal-shaped strings), so
+        # to_s(8).rjust(4, '0') round-trips the original digits.
         if key == "mode" && templated_mode_octal_rescue_applies?(module_name)
           stripped = value.strip
           if stripped.starts_with?("{{") && stripped.ends_with?("}}") && stripped.scan("{{").size == 1
@@ -5895,33 +5613,13 @@ module Krikri
           substituted_value = substituted_value.gsub(OMIT_SENTINEL, "")
         end
 
-        # A set_fact value that is a MULTI-node `{{ }}` template - two or
-        # more spans (`"{{ 1 }}{{ 2 }}"`), literal text beside a span
-        # (`"pre {{ 1 }}"`) or whitespace around one (`" {{ 12 }} "`) -
-        # renders TEXT, and ansible's native typing keeps that text a str:
-        # AnsibleEnvironment.concat joins every 2+-node render into a
-        # plain str (`_internal/_templating/_jinja_bits.py`). set_fact's
-        # legacy string-shape coercion re-inferred a type from the joined
-        # text instead, so `"{{ 1 }}{{ 2 }}"` stored the int 12 where real
-        # stores the str "12", `"{{ '{' }}{{ '}' }}"` a dict,
-        # `"{{ 1.5 }}{{ 2 }}"` the float 1.52 and `" {{ 12 }} "` the int
-        # 12 (issue #2648, live-verified vs 2.21.6; the same class #1686
-        # fixed for block-tag output). Re-marking the rendered text as a
-        # JSON STRING under the NATIVE_TYPED_PREFIX the whole-span path
-        # already uses makes coerce's prefix decode keep the string
-        # Ansible keeps. Values carrying `{%`/`{#` never reach here
-        # unmarked (see native_typed_block_tag_value, which already typed
-        # them), the empty-render NONE_SENTINEL case above owns its own
-        # None flow, and a whole-single-span value's shape is
-        # native_typed's to decide.
-        #
-        # Known corner: concat DROPS a None node, so `"{{ none }}{{ 5 }}"`
-        # is the int 5 on real (one node left, no literal text to join it
-        # with). A `{{ }}`-only value is never node-captured here (it takes
-        # the span-by-span path, not the renderer's), so that shape keeps
-        # the joined text's str - never a value a playbook builds on
-        # purpose, and the alternative (re-rendering the text to count its
-        # nodes) would run a side-effecting lookup twice.
+        # A set_fact value that is a MULTI-node `{{ }}` template (two or
+        # more spans, literal text beside a span, or whitespace around one)
+        # renders TEXT and Ansible's native typing keeps it a str (issue
+        # #2648; same class as #1686 for block-tag output): re-mark the
+        # rendered text as a JSON STRING under NATIVE_TYPED_PREFIX so
+        # coerce keeps the string Ansible keeps. Known corner: concat drops
+        # a None node (`"{{ none }}{{ 5 }}"` is the int 5 on real).
         # The free-form args sentinels are not fact values: their text is
         # parsed into key=value params afterwards (parse_kv), so marking it
         # would put the prefix in a KEY (`set_fact: "{{ k }}={{ 'v' }}"`
@@ -6017,26 +5715,6 @@ module Krikri
       ordered
     end
 
-    # The msg Ansible produces when a task-arg templating failure
-    # (strict-undefined during module-arg finalization) fails the task -
-    # NOT the bare inner error text. Real wraps every
-    # AnsibleUndefinedVariable with "The task includes an option with an
-    # undefined variable. The error was: <text>. <text>" (the doubled
-    # copy is Ansible's own message+orig_exc concatenation), then appends
-    # its AnsibleError-obj context: the offending task's source location
-    # from the playbook YAML and the surrounding lines with a caret.
-    # Live-captured from ansible-core 2.14 (podman-diff
-    # set_fact_edge_cases S1):
-    #
-    #   "The task includes an option with an undefined variable. The
-    #   error was: 'undefined_source_var' is undefined.
-    #   'undefined_source_var' is undefined\n\nThe error appears to be
-    #   in '/work/case.yml': line 10, column 7, but may\nbe elsewhere in
-    #   the file depending on the exact syntax problem.\n\nThe offending
-    #   line appears to be:\n\n  tasks:\n    - name: \"S1 ...\"\n      ^ here\n"
-    #
-    # The location block is best-effort: the parser doesn't track
-    # per-task source positions, so the task is located by scanning the
     # Expands a `_templated_args` param (see playbook_parser.cr's
     # whole-args-template branch, calvinbui.ansible_apt's
     # `apt: "{{ item }}"`): the value has already been substituted
@@ -6058,23 +5736,11 @@ module Krikri
       # value is known.
       block_marker = params.delete("_argsplat_block_marker")
       jinja_block_args = params.delete("_jinja_block_args")
-      # Ansible's TaskArgsFinalizer only puts a bare STRING layer into
-      # the finalizer when its parse_kv split of the string args leaves
-      # free-form text (an `_raw_params` value: tokens with no `=`) - a
-      # key=value-only string parses to a plain dict and prints no
-      # warning (live-verified vs 2.19.11: `set_fact: "{{ x }}={{ 'v' }}"`
-      # is silent while `debug: "{{ d }}"` warns) - so the `{{ }}`
-      # sentinel warns only when the parser's `_argsplat_warn` marker
-      # says that split left a leftover on the UNRENDERED string (the
-      # rendered value here may have lost the template spans that kept
-      # a token whole). The `{% %}`/`{# #}` marker shapes keep the
-      # unconditional warn: their tokens carry no `=` either, and Ansible warns there before
-      # anything about the rendered value is known - a `copy: "{# c #}"`
-      # still gets the warning and only then fails to resolve, and so
-      # does the unquoted-`{%`-token shape below (the same finalizer
-      # pass sees the string layer first). `task` is
-      # nil only where no Task is at hand (never today); the warning's
-      # best-effort Origin needs it.
+      # The `{{ }}` sentinel warns when the parser's `_argsplat_warn` marker
+      # says parse_kv left free-form text on the UNRENDERED string (a
+      # key=value-only string parses to a plain dict and never warns); the
+      # `{% %}`/`{# #}` markers warn unconditionally. See the
+      # emit_argsplat_warning doc below for the real trigger.
       emit_argsplat_warning(task) if task && ((raw && templated_warns) || block_marker || jinja_block_args)
       # An unquoted `{%`-starting token made Ansible finalize the WHOLE
       # free-form string as one Jinja template (see parse_module_params's
@@ -6124,12 +5790,11 @@ module Krikri
     # verified against 2.19.11):
     #
     #   [WARNING]: Using a template for task args is unsafe in some
-    #   situations (see https://docs.ansible.com/the Ansible module
-    #   reference_appendices/faq.html#argsplat-unsafe).
+    #   situations (see https://docs.ansible.com/ansible/devel/reference_appendices/faq.html#argsplat-unsafe).
     #   Origin: <file>:<line>:<col>
     #
-    # Its trigger (the Ansible module's post_validate +
-    # the Ansible module's TaskArgsFinalizer) is NOT "the value
+    # Its trigger (ansible-core's post_validate + ansible-core's
+    # TaskArgsFinalizer) is NOT "the value
     # renders to a dict": ansible only puts a bare STRING layer into
     # the finalizer when its parse_kv split of the string args leaves
     # free-form text (an `_raw_params` value - tokens with no `=`);
@@ -6491,8 +6156,9 @@ module Krikri
     # `become: "{{ user_ref }}"` labels user_name's own line), while a
     # value the expression DERIVED (`{{ user_name | upper }}`) has no
     # lineage and stays at the keyword token (also live-verified). The
-    # host-free layer scan mirrors var_origin_for's precedence over the
-    # layers that carry file origins (lowest applied first); host-keyed
+    # host-free layer scan uses merge_author_var_layers' real tier order
+    # (same precedence var_origin_for resolves for file-origin layers);
+    # host-keyed
     # layers (inventory vars, vars_files, registered results, facts,
     # set_fact) have no host here and are simply absent - a name they
     # alone supply then returns nil. A name the scan can't place, or
@@ -6560,9 +6226,10 @@ module Krikri
       task.include_vars? && free_form_value_in_source?(task, "include_vars")
     end
 
-    # True when the task's module key carries an inline value (`module: text`,
-    # `module: >`), i.e. the argument arrives as `_raw_params` rather than a
-    # `key: value` mapping.
+    # True when the task's module key carries a non-mapping inline value
+    # (`module: text`), i.e. the argument arrives as `_raw_params` rather
+    # than a `key: value` mapping. A bare `module:` (empty rest) returns
+    # false.
     private def free_form_call?(task : Task) : Bool
       free_form_value_in_source?(task, free_form_source_name(task))
     end
@@ -8240,11 +7907,10 @@ module Krikri
 
     DO_TAG_SYNTAX_PREFIX = TemplateSyntaxErrorText.wrap(Krikri::TemplateDoTagScanner::UNKNOWN_TAG_DO)
 
-    # The layered role-var merge every var-definition origin scan here
-    # performs: the same order var_origin_for resolves a name's defining
-    # layer (play vars, then role defaults, role vars, task vars, extra
-    # vars), so a scan's candidate set is the merged view the executor
-    # itself templated against. Returns {merged values, per-name origins}.
+    # The layered role-var merge used by the var-definition origin scans
+    # below (do_tag/unknown-filter/unknown-test): real's author-layer
+    # precedence order (see #merge_author_var_layers), returning
+    # {merged values, per-name origins}.
     private def merged_role_var_layers(task : Task) : {Hash(String, JSON::Any), Hash(String, VarOrigin)}
       merged = {} of String => JSON::Any
       origins = {} of String => VarOrigin
@@ -8456,28 +8122,17 @@ module Krikri
       end
     end
 
-    # ansible-core 2.19.11's task-arg finalization plays its parameter
-    # values through variable storage, which warns whenever the value is
-    # still a jinja2 Markup (a str subclass) instead of a plain str: the
-    # `safe`, `escape`/`e`, `forceescape` and `tojson` filters hand back
-    # Markup, and the string-shaping filters that route through
-    # markupsafe's soft_str (trim, string, default, d, lower, upper,
-    # capitalize, title) leave it a Markup. Storage can't keep the
-    # subclass, so ansible converts it to 'str' and prints
-    # "[WARNING]: Type 'Markup' is unsupported in variable storage,
-    # converting to 'str'." with an Origin block at the param's value
-    # token (the opening quote for a quoted block-style value), deduped
-    # to one display for a loop's items (live-verified vs 2.21.6).
-    # Text-level approximation of ansible's value-type check -
-    # live-verified shapes: "{{ item|safe|trim }}" / "{{ d | safe }}" /
-    # "{{ d | safe | string }}" / "{{ d | safe | default('q') }}" /
-    # "{{ v | escape }}" / "{{ v | e | trim }}" / "{{ d | tojson }}" warn;
-    # a chain filter that rebuilds the value from scratch (replace, ...)
-    # has already un-Markup'd it, `urlize` does not warn in ansible, and
-    # text around the expression ("{{ d | safe }}/x") never yields a lone
-    # whole-value Markup, so none of those warn.
+    # Dedup set for the Markup storage warning (see #warn_markup_storage).
     @@markup_storage_warnings = Set(String).new
 
+    # ansible-core 2.19.11 warns when task-arg finalization stores a value
+    # still tagged as a jinja2 Markup (a str subclass):
+    # "[WARNING]: Type 'Markup' is unsupported in variable storage,
+    # converting to 'str'." with an Origin at the param's value token,
+    # deduped per loop. The producing vs soft_str-preserving filters live in
+    # MARKUP_PRODUCING_FILTERS / MARKUP_STORAGE_PRESERVING_FILTERS below;
+    # any other filter rebuilds a plain str, and text around a lone
+    # expression never yields a whole-value Markup.
     private def warn_markup_storage(task : Task) : Nil
       path = task.source_file || @playbook_file
       return unless path && File.file?(path)
@@ -8724,8 +8379,6 @@ module Krikri
       index
     end
 
-    # The module key's own line/col, by name (located) or the task's
-    # stamped position (nameless tasks).
     # The module key's own line/col, by name (located) or the task's
     # stamped position (nameless tasks).
     private def module_key_position(lines : Array(String), task : Task) : {Int32?, Int32}
@@ -9131,58 +8784,23 @@ module Krikri
     end
 
     private def locate_param_key_position(lines : Array(String), from_idx : Int32, key : String) : {Int32, Int32}?
-      # Flow style (`- debug: msg="..."`) / free-form k=v: the param sits
-      # on the module key's own line. ansible's observed behaviour for a
-      # `key=` arg (issue #237): the string args layer carries the origin,
-      # so every key inside it points at the string start - the first
-      # non-space char after the module key's colon, the position
-      # free_form_value_position finds - not at the failing key's own
-      # column; for the FIRST key that start is coincidentally the key's
-      # column too (col 14 for `    - debug: msg=...`, live-verified vs
-      # 2.19.11). The `key:` flow-dict needle keeps pointing at the key,
-      # like the block-style scan below.
-      # YAML alignment padding before a block-style key's colon is legal,
-      # and ansible-core 2.19 still points the innermost Origin at the
-      # VALUE token's first character through it (issue #241 round:
-      # msghaleb.azure-vms' `client_id    : "..."` -> column 41, the
-      # quote; even a tab between key and colon still lands there with
-      # tabs counted one column each, live-captured vs 2.19.11) - so the
-      # needles tolerate spaces/tabs before the colon. The key itself
-      # must still stand alone, preceded by start-of-line or whitespace
-      # (the `- ` list-marker case included): `client_id` is not the key
-      # of an `xclient_id:` line, which would misplace the Origin onto a
-      # longer identifier's match.
-      # A param key written QUOTED in the source (`"{{ item }}": value`,
-      # galaxyproject.galaxy's layout task) must still be found: real 2.19
-      # points the innermost Origin at that key's own value token, not at
-      # the module key. The quoted alternative joins the match with its
-      # begin at the OPENING quote - so the stand-alone check below still
-      # looks at start/whitespace BEFORE it - while the returned column
-      # stays the value token's first character, exactly the position an
-      # unquoted key's value reports. Both quotes are required together
-      # (no bare-open form): a `<key>:` sitting inside a value's own
-      # quoted text (`msg: "state: present"`) must keep failing the
-      # stand-alone check the way the unquoted needle always did, not
-      # hijack the Origin onto a position inside that string.
+      # Flow style (`- debug: msg="..."`) / free-form k=v: every key inside
+      # the string args layer carries the STRING's origin (the first
+      # non-space char after the module key's colon - issue #237); a flow
+      # map entry `{msg: "{{ x }}"}` points at the entry's VALUE token
+      # (issue #3108). Block-style keys may pad before the colon (issue
+      # #241) and may be quoted (`"{{ item }}": value`), with the key
+      # required to stand alone (start/whitespace) so `client_id` does not
+      # match `xclient_id:`; a `<key>:` inside a value's quoted text must
+      # not hijack the Origin.
       module_line = lines[from_idx]
       key_needle = /(?:["']#{Regex.escape(key)}["']|#{Regex.escape(key)})[ \t]*:/
-      # A param key that is the module's own name (`ovirt_auth:` under
-      # `ovirt_auth:`, issue #599) matches this needle ON the module line
-      # itself, but ansible-core 2.19.11 still points the innermost Origin
-      # at that param's VALUE token on its own line there - so a same-line
-      # hit only counts after the module key's colon, i.e. only for real
-      # flow-style args on the module line, not the module key echoing its
-      # own name. A same-line `key:` hit is a flow-map entry (`- debug:
-      # {msg: "{{ x }}"}`), and real points the innermost Origin at the
-      # entry's VALUE token - its first character, quote included (issue
-      # #3108, live-verified vs 2.21.6: `- debug: {msg: "{{ novar1 }}"}`
-      # -> column 20, the value's quote; `- debug: {verbosity: 0, msg:
-      # "{{ novar2 }}"}` -> column 34, the second entry's OWN value; `-
-      # copy: {src: ..., dest: ..., force: "{{ x }}"}` -> column 71, the
-      # third entry's value - never the key's column and never the module
-      # key). The entry boundary is `{`, `,` or whitespace before the key,
-      # so `xclient_id:` is not matched as `client_id` and a free-form
-      # string's own `key: x` text keeps the older key-start rule.
+      # A param key equal to the module's own name (`ovirt_auth:` under
+      # `ovirt_auth:`, issue #599) only counts after the module key's colon
+      # (flow-style args on the module line), not the module key echoing
+      # its own name; flow-map entries are bounded by `{`, `,` or whitespace
+      # before the key, and a free-form string's own `key: x` text keeps
+      # the older key-start rule.
       if (m = module_line.match(key_needle)) && (colon_idx = module_line.index(':')) &&
          (key_idx = m.begin(0)) > colon_idx &&
          (boundary = module_line[key_idx - 1]) && (boundary.whitespace? || boundary == '{' || boundary == ',')
@@ -9194,17 +8812,11 @@ module Krikri
         rest = module_line[(colon_idx + 1)..]
         return {from_idx, colon_idx + 1 + (rest.size - rest.lstrip.size) + 1}
       end
-      # k=v args folded onto the line(s) after an EMPTY module value
-      # (`user:\n    name={{ delete_user }}`): YAML folds everything after
-      # the colon into ONE plain scalar, so ansible's string-args layer
-      # sees a single string and - like the same-line k=v case above (issue
-      # #237) - every key inside it carries the STRING's origin: the first
-      # non-space char of the first following non-blank line (issue #311,
-      # s2ansible.deluser: with `delete_user` undefined, ansible-core
-      # 2.19.11 puts the innermost Origin at 4:5 with the caret under
-      # `name=`, not at the module key's 3:3). A `key:` first line opens a
-      # block-style mapping, which is a different shape: that scan below
-      # must keep winning and pointing at the mapping's own value.
+      # k=v args folded onto lines after an EMPTY module value (`user:` /
+      # `    name={{ delete_user }}`): YAML folds them into one scalar, so
+      # every key carries the string origin - the first non-space char of
+      # the first following non-blank line (issue #311). A `key:` first
+      # line opens a block mapping, so the block scan below wins.
       if (folded_colon = module_line.index(':')) && module_line[(folded_colon + 1)..].strip.empty?
         module_indent = module_line.size - module_line.lstrip.size
         ((from_idx + 1)...lines.size).each do |idx|
@@ -9220,22 +8832,10 @@ module Krikri
           break
         end
       end
-      # k=v args that START on the module line and fold onto deeper lines
-      # beneath it (`get_url: url=http://h/x.tgz` / `               dest=` /
-      # `               sha256sum={{ ruby_checksum }}`): YAML folds those
-      # lines into the same ONE plain scalar, so the string-args layer sees
-      # a single string anchored on the module line and, exactly like the
-      # same-line k=v case above (issue #237) and the empty-module-value
-      # fold above (issue #311), the string carries the Origin: real 2.19
-      # names the innermost Origin at the string's start ON the module line
-      # even for a key that lives two lines lower (issue #336,
-      # live-captured: sha256sum undefined reports the column just after
-      # `get_url: `, not the module key's column, not the `sha256sum=` line).
-      # The scan ends where the fold can end: a task marker, a blank line,
-      # or a line at or above the module key's own column (dash list
-      # markers included, which is YAML's own plain-scalar fold boundary).
-      # A value opening a flow map (`{`) is a dict shape the `key=` string
-      # never folds onto, so those stay with the block-style scans below.
+      # k=v args starting on the module line and folding onto deeper lines
+      # carry the string's origin on the module line (issue #336); the fold
+      # ends at a task marker, blank line, or dedent to the module key's
+      # column. A flow-map value (`{`) stays with the block scans below.
       if (fold_colon = module_line.index(':')) && (rest = module_line[(fold_colon + 1)..]) && !rest.strip.empty? && !rest.lstrip.starts_with?('{')
         module_key_indent = module_line.index(/[^- \t]/) || 0
         ((from_idx + 1)...lines.size).each do |idx|
@@ -9851,18 +9451,9 @@ module Krikri
             unless item_stripped.starts_with?("- ")
               # A wrapped YAML scalar continues the PREVIOUS item one
               # indent deeper than that item's own dash and stays part
-              # of the same list: skipping it keeps the scan running to
-              # the later items. Ending the scan there (the old
-              # break-on-any-non-item-line) silently dropped the whole
-              # ` at '...'` lineage clause for every item after the
-              # first wrapped one - Turgon37.apcupsd's multi-line
-              # `apcupsd__upscable in [...]` list before the failing
-              # bare `apcupsd__polltime|int` item: real 2.19 labels the
-              # int failure with the item's own line (init.yml:15:9)
-              # while this engine printed no location at all. Only a
-              # line indented DEEPER than the current item's dash is a
-              # continuation; anything at or above the dash indent ends
-              # the list (the next task, or the enclosing mapping).
+              # of the same list. Only a line indented DEEPER than the
+              # current item's dash is a continuation; anything at or
+              # above the dash indent ends the list.
               break unless item_dash_indent && item_indent > item_dash_indent
               next
             end
@@ -11140,6 +10731,25 @@ module Krikri
       end
     end
 
+    # {path, lines, line index, column} of the `name: !unsafe` scalar a
+    # whole-template clause reads by name, through filters, an inline if or
+    # a variable that only forwards it. An operator builds a new string, which
+    # keeps no origin.
+    private def unsafe_declaration(path : String?, clause : String) : Tuple(String, Array(String), Int32, Int32)?
+      return unless path && File.file?(path)
+      lines = File.read_lines(path)
+      text = clause.strip
+      5.times do
+        name = text.match(/\A\{\{\s*([A-Za-z_]\w*)\s*(?:(?:\||if\s)[^+~]*)?\}\}\z/).try(&.[1])
+        return unless name
+        declaration = /\A(\s*#{name}:\s*)(\S.*?)\s*\z/
+        index = lines.index(&.matches?(declaration))
+        return unless index && (match = lines[index].match(declaration))
+        return {path, lines, index, match[1].size + 1} if match[2].starts_with?("!unsafe")
+        text = match[2].strip('"').strip('\'')
+      end
+    end
+
     # The two-level [ERROR] chain Ansible prints on stdout BEFORE the fatal
     # line for a failing `when:` (live-captured 2.19.11):
     #
@@ -11164,25 +10774,6 @@ module Krikri
     # unknown-filter failure (issue #318) passes its own key/raw so the
     # Origin lands on the until: value token, the position real reports
     # for it there too.
-    # {path, lines, line index, column} of the `name: !unsafe` scalar a
-    # whole-template clause reads by name, through filters, an inline if or
-    # a variable that only forwards it. An operator builds a new string, which
-    # keeps no origin.
-    private def unsafe_declaration(path : String?, clause : String) : Tuple(String, Array(String), Int32, Int32)?
-      return unless path && File.file?(path)
-      lines = File.read_lines(path)
-      text = clause.strip
-      5.times do
-        name = text.match(/\A\{\{\s*([A-Za-z_]\w*)\s*(?:(?:\||if\s)[^+~]*)?\}\}\z/).try(&.[1])
-        return unless name
-        declaration = /\A(\s*#{name}:\s*)(\S.*?)\s*\z/
-        index = lines.index(&.matches?(declaration))
-        return unless index && (match = lines[index].match(declaration))
-        return {path, lines, index, match[1].size + 1} if match[2].starts_with?("!unsafe")
-        text = match[2].strip('"').strip('\'')
-      end
-    end
-
     private def emit_when_error_chain(task : Task, msg : String, host : Host? = nil, clause_key : String = "when", clause_raw : String? = nil, loop_item : JSON::Any? = nil, loop_index : Int32? = nil, cause_text : String? = nil) : Nil
       msg = decorate_conditional_value_origin(task, msg, host, clause_key: clause_key, clause_raw: clause_raw, loop_item: loop_item, loop_index: loop_index)
       inner = msg.starts_with?("Task failed: ") ? msg["Task failed: ".size..] : msg
@@ -11860,12 +11451,9 @@ module Krikri
     # environment_raw nil for a null value - so no warning fires for
     # it, and a template rendering to `omit` stays silent the same way
     # (omit means "deliberately no environment", not "couldn't parse").
-    # Every failure path still returns nil instead of raising; only the
-    # warning is new (it used to be swallowed silently). An empty raw
-    # used to reach JSON.parse("") and crash finalization with
-    # "unexpected token '<EOF>' at line 1, column 1" before the task
-    # ever ran (lifeofguenter.nginx round 5250092's bare `environment:`
-    # key).
+    # Every failure path returns nil (never raises); an empty raw string
+    # warns the same way (bare `environment:` key) instead of crashing
+    # JSON.parse.
     private def substitute_environment_raw(raw : String, substitutor : VarSubstitutor, task : Task) : Hash(String, String)?
       stripped = raw.strip
       if stripped.empty?
@@ -12026,12 +11614,5 @@ module Krikri
       }.to_json)
       result
     end
-
-    # assemble:'s `src` defaults to `remote_src: true` (unlike copy:/
-    # template:/unarchive:) - the common real-world shape is fragments
-    # already deployed on the target by earlier copy:/template: tasks, so
-    # no staging happens by default. Only `remote_src: false` (src names a
-    # controller-side directory instead) needs the directory SCP'd up
-    # first, same approach as copy:'s stage_directory_copy_source.
   end
 end
