@@ -16,16 +16,68 @@ private def write_module(dir : String, name : String, content : String) : String
   path
 end
 
+private def skip_unless_python3 : Nil
+  raise Minitest::Skip.new("python3 not available") unless File.exists?("/usr/bin/python3")
+end
+
+# A fresh scratch dir under the suite's per-test tmp_path (auto-cleaned),
+# created on disk. Replaces the File.join(Dir.tempdir, "...#{Random...}")
+# boilerplate that leaked on assertion failure when not wrapped in ensure.
+private def spec_tmpdir(name : String) : String
+  dir = PluginSpecHelper.tmp_path("#{name}-#{Random::Secure.hex(4)}")
+  Dir.mkdir_p(dir)
+  dir
+end
+
+# Runs *body* as a module against the basic.py shim bundle in a scratch
+# dir (removed in ensure via tmp_path scoping), feeding *input_json* on
+# stdin. Returns {success?, parsed result JSON, stderr IO::Memory}.
+# With keep_err: false, stderr is closed and the returned IO is empty.
+private def run_shim_module(module_name : String, body : String, input_json : String,
+                            env : Hash(String, String)? = nil, keep_err : Bool = false) : {Bool, JSON::Any, IO::Memory}
+  work_dir = spec_tmpdir("krikri-shim-spec")
+  Krikri::PythonModuleRunner.write_module_utils_bundle(work_dir)
+  module_path = File.join(work_dir, module_name)
+  File.write(module_path, body)
+  stdout_io = IO::Memory.new
+  err = IO::Memory.new
+  run_env = env || ENV.to_h
+  status = if keep_err
+             Process.run("/usr/bin/python3", [module_path],
+               input: IO::Memory.new(input_json), env: run_env, output: stdout_io, error: err)
+           else
+             Process.run("/usr/bin/python3", [module_path],
+               input: IO::Memory.new(input_json), env: run_env, output: stdout_io, error: Process::Redirect::Close)
+           end
+  {status.success?, Krikri::PythonModuleRunner.parse_module_output(stdout_io.to_s).not_nil!, err}
+end
+
+# Like run_shim_module but returns the raw stdout (for modules that print
+# plain JSON instead of going through AnsibleModule exit_json).
+private def run_shim_script(module_name : String, body : String, input : String? = nil) : {Bool, String}
+  work_dir = spec_tmpdir("krikri-shim-spec")
+  Krikri::PythonModuleRunner.write_module_utils_bundle(work_dir)
+  module_path = File.join(work_dir, module_name)
+  File.write(module_path, body)
+  stdout_io = IO::Memory.new
+  status = if inp = input
+             Process.run("/usr/bin/python3", [module_path],
+               input: IO::Memory.new(inp), output: stdout_io, error: Process::Redirect::Close)
+           else
+             Process.run("/usr/bin/python3", [module_path],
+               input: Process::Redirect::Close, output: stdout_io, error: Process::Redirect::Close)
+           end
+  {status.success?, stdout_io.to_s}
+end
+
 describe Krikri::PythonModuleRunner do
   # ---- source resolution ----
 
   it "finds a role-private library module" do
-    role = File.join(Dir.tempdir, "krikri-pymod-spec-#{Random.rand(1_000_000)}")
-    Dir.mkdir_p(role)
+    role = spec_tmpdir("krikri-pymod-spec")
     path = write_module(role, "sr_fingerprint.py", "# test module")
     Krikri::PythonModuleRunner.find_source("sr_fingerprint", role, nil)
       .must_equal(path)
-    FileUtils.rm_r(role)
   end
 
   it "finds a role-private library module even when the role ships no files/ dir at all" do
@@ -36,12 +88,10 @@ describe Krikri::PythonModuleRunner do
     # files/ dir exists), silently falling back to "unavailable modules"
     # for every role missing one. Fixed to take the role's root
     # directory (task.role_path, always set) directly.
-    role = File.join(Dir.tempdir, "krikri-pymod-spec-#{Random.rand(1_000_000)}")
-    Dir.mkdir_p(role)
+    role = spec_tmpdir("krikri-pymod-spec")
     path = write_module(role, "blivet.py", "# test module")
     Krikri::PythonModuleRunner.find_source("blivet", role, nil).must_equal(path)
     File.exists?(File.join(role, "files")).must_equal(false)
-    FileUtils.rm_r(role)
   end
 
   it "resolves the short name of an FQCN module reference" do
@@ -50,31 +100,23 @@ describe Krikri::PythonModuleRunner do
   end
 
   it "finds a playbook-adjacent library module" do
-    pb = File.join(Dir.tempdir, "krikri-pymod-spec-#{Random.rand(1_000_000)}")
-    Dir.mkdir_p(pb)
+    pb = spec_tmpdir("krikri-pymod-spec")
     path = write_module(pb, "my_custom.py", "# test module")
     Krikri::PythonModuleRunner.find_source("my_custom", nil, pb).must_equal(path)
-    FileUtils.rm_r(pb)
   end
 
   it "returns nil when no library source exists" do
-    pb = File.join(Dir.tempdir, "krikri-pymod-spec-#{Random.rand(1_000_000)}")
-    Dir.mkdir_p(pb)
+    pb = spec_tmpdir("krikri-pymod-spec")
     Krikri::PythonModuleRunner.find_source("no_such_module", nil, pb).must_be_nil
-    FileUtils.rm_r(pb)
   end
 
   it "prefers the role library over the playbook library" do
-    role = File.join(Dir.tempdir, "krikri-pymod-spec-#{Random.rand(1_000_000)}")
-    pb = File.join(Dir.tempdir, "krikri-pymod-spec-#{Random.rand(1_000_000)}")
-    Dir.mkdir_p(role)
-    Dir.mkdir_p(pb)
+    role = spec_tmpdir("krikri-pymod-spec")
+    pb = spec_tmpdir("krikri-pymod-spec")
     role_path = write_module(role, "both.py", "# role")
     write_module(pb, "both.py", "# playbook")
     Krikri::PythonModuleRunner.find_source("both", role, pb)
       .must_equal(role_path)
-    FileUtils.rm_r(role)
-    FileUtils.rm_r(pb)
   end
 
   it "finds a library module with a non-.py extension and never its .yml doc stub" do
@@ -87,13 +129,11 @@ describe Krikri::PythonModuleRunner do
     # Round 970350: ansible-playbook ran the .sh fine while this
     # engine - matching only .py or extensionless - found no source and
     # SKIPPED the "Determine current NTP provider" task.
-    role = File.join(Dir.tempdir, "krikri-pymod-spec-#{Random.rand(1_000_000)}")
-    Dir.mkdir_p(role)
+    role = spec_tmpdir("krikri-pymod-spec")
     script = write_module(role, "timesync_provider.sh", "#!/bin/bash\n# WANT_JSON\n")
     write_module(role, "timesync_provider.yml", "DOCUMENTATION: stub\n")
     found = Krikri::PythonModuleRunner.find_source("timesync_provider", role, nil)
     found.must_equal(script)
-    FileUtils.rm_r(role)
   end
 
   # ---- invocation-shape detection ----
@@ -149,7 +189,7 @@ describe Krikri::PythonModuleRunner do
   end
 
   it "runs a legacy INCLUDE-marker module end-to-end after modularization" do
-    skip("python3 not available") unless File.exists?("/usr/bin/python3")
+    skip_unless_python3
     # The composed path the kunik.deploy-metadata fix rides on: the
     # marker is swapped for the import BEFORE the plugin sees the
     # source, so the module's AnsibleModule resolves - against real
@@ -504,7 +544,7 @@ describe Krikri::PythonModuleRunner do
   # ---- end-to-end through the plugin binary (local connection) ----
 
   it "runs an old-style module and parses its result" do
-    skip("python3 not available") unless File.exists?("/usr/bin/python3")
+    skip_unless_python3
     source = "#!/usr/bin/python\n" \
              "print('{\"changed\": true, \"msg\": \"ran\", \"custom_field\": 7}')\n"
     result = PluginSpecHelper.run("py_module", {
@@ -520,7 +560,7 @@ describe Krikri::PythonModuleRunner do
   end
 
   it "passes ANSIBLE_MODULE_ARGS to a new-style module via stdin, wrapped as AnsibleModule expects" do
-    skip("python3 not available") unless File.exists?("/usr/bin/python3")
+    skip_unless_python3
     # ansible-core 2.19's basic.py (_debugging.load_params, the
     # path any module run outside the real AnsiballZ wrapper falls back
     # to) reads a JSON blob from STDIN shaped {"ANSIBLE_MODULE_ARGS":
@@ -567,7 +607,7 @@ describe Krikri::PythonModuleRunner do
   end
 
   it "fails with the MODULE FAILURE shape when no result JSON is printed" do
-    skip("python3 not available") unless File.exists?("/usr/bin/python3")
+    skip_unless_python3
     source = "#!/usr/bin/python\nraise SystemExit('boom')\n"
     result = PluginSpecHelper.run("py_module", {
       "module_name"         => "testmod_fail",
@@ -582,7 +622,7 @@ describe Krikri::PythonModuleRunner do
   end
 
   it "reports an uncaught module exception as Ansible's module-failure message" do
-    skip("python3 not available") unless File.exists?("/usr/bin/python3")
+    skip_unless_python3
     # Ansible's AnsiballZ loader catches Exception and fails the task
     # with the exception's message; a raw run left only the traceback on
     # stderr and the MODULE FAILURE shape (linux-system-roles.nbde_server
@@ -606,7 +646,7 @@ describe Krikri::PythonModuleRunner do
   end
 
   it "reports an uncaught exception with no message as Ansible's message-less module failure" do
-    skip("python3 not available") unless File.exists?("/usr/bin/python3")
+    skip_unless_python3
     source = "#!/usr/bin/python\nraise ValueError()\n"
     result = PluginSpecHelper.run("py_module", {
       "module_name"         => "testmod_exc_empty",
@@ -621,7 +661,7 @@ describe Krikri::PythonModuleRunner do
   end
 
   it "reports an uncaught ImportError module flat, without the caused-by marker" do
-    skip("python3 not available") unless File.exists?("/usr/bin/python3")
+    skip_unless_python3
     # A top-level `import docker` on a host without the module dies with
     # ModuleNotFoundError before any result JSON: real ansible prints the
     # flat block (issue #523) - no "<<< caused by >>>" marker on the result.
@@ -827,7 +867,7 @@ describe Krikri::PythonModuleRunner do
   # ---- role's own module_utils package collection ----
 
   it "collects a role's own module_utils package tree, relative paths first" do
-    role = File.join(Dir.tempdir, "krikri-pymod-spec-#{Random.rand(1_000_000)}")
+    role = spec_tmpdir("krikri-pymod-spec")
     Dir.mkdir_p(File.join(role, "module_utils", "my_custom_pkg"))
     init = File.join(role, "module_utils", "my_custom_pkg", "__init__.py")
     helper = File.join(role, "module_utils", "my_custom_pkg", "helper.py")
@@ -836,20 +876,17 @@ describe Krikri::PythonModuleRunner do
     collected = Krikri::PythonModuleRunner.collect_module_utils_files(role, nil)
     collected.keys.must_equal(["my_custom_pkg/__init__.py", "my_custom_pkg/helper.py"])
     collected["my_custom_pkg/helper.py"].must_equal(helper)
-    FileUtils.rm_r(role)
   end
 
   it "collects nothing (empty hash) for a role with no module_utils directory" do
-    role = File.join(Dir.tempdir, "krikri-pymod-spec-#{Random.rand(1_000_000)}")
-    Dir.mkdir_p(role)
+    role = spec_tmpdir("krikri-pymod-spec")
     write_module(role, "plain.py", "# test module")
     Krikri::PythonModuleRunner.collect_module_utils_files(role, nil).must_be_empty
-    FileUtils.rm_r(role)
   end
 
   it "collects playbook-adjacent module_utils and lets the role tree shadow it" do
-    role = File.join(Dir.tempdir, "krikri-pymod-spec-#{Random.rand(1_000_000)}")
-    pb = File.join(Dir.tempdir, "krikri-pymod-spec-#{Random.rand(1_000_000)}")
+    role = spec_tmpdir("krikri-pymod-spec")
+    pb = spec_tmpdir("krikri-pymod-spec")
     Dir.mkdir_p(File.join(role, "module_utils", "pkg"))
     Dir.mkdir_p(File.join(pb, "module_utils", "pkg"))
     File.write(File.join(role, "module_utils", "pkg", "a.py"), "# role\n")
@@ -859,26 +896,23 @@ describe Krikri::PythonModuleRunner do
     collected.has_key?("pkg/b.py").must_equal(true)
     # nearest-first: the role's own pkg/a.py shadows the playbook's
     collected["pkg/a.py"].must_equal(File.join(role, "module_utils", "pkg", "a.py"))
-    FileUtils.rm_r(role)
-    FileUtils.rm_r(pb)
   end
 
   it "skips compiled .pyc/.pyo caches when collecting module_utils files" do
-    role = File.join(Dir.tempdir, "krikri-pymod-spec-#{Random.rand(1_000_000)}")
+    role = spec_tmpdir("krikri-pymod-spec")
     Dir.mkdir_p(File.join(role, "module_utils", "pkg"))
     File.write(File.join(role, "module_utils", "pkg", "a.py"), "# src\n")
     File.write(File.join(role, "module_utils", "pkg", "a.cpython-311.pyc"), "junk")
     collected = Krikri::PythonModuleRunner.collect_module_utils_files(role, nil)
     collected.keys.must_equal(["pkg/a.py"])
-    FileUtils.rm_r(role)
   end
 
   # ---- end-to-end through the plugin binary (local connection): the
   # ---- role's own module_utils package staged under ansible/module_utils ----
 
   it "stages a role's own module_utils package so its import resolves end to end" do
-    skip("python3 not available") unless File.exists?("/usr/bin/python3")
-    role = File.join(Dir.tempdir, "krikri-pymod-spec-#{Random.rand(1_000_000)}")
+    skip_unless_python3
+    role = spec_tmpdir("krikri-pymod-spec")
     Dir.mkdir_p(File.join(role, "module_utils", "my_custom_pkg"))
     File.write(File.join(role, "module_utils", "my_custom_pkg", "__init__.py"), "")
     File.write(File.join(role, "module_utils", "my_custom_pkg", "helper.py"),
@@ -908,13 +942,13 @@ describe Krikri::PythonModuleRunner do
   end
 
   it "stages the module_utils bundle skeleton alongside role packages so basic.py still imports" do
-    skip("python3 not available") unless File.exists?("/usr/bin/python3")
+    skip_unless_python3
     # With role module_utils staged, the work-dir-local `ansible` package
     # shadows any installed ansible-core (a regular package in the
     # script's sys.path[0] dir wins) - so the standard basic.py shim must
     # be written too, or every role-module_utils invocation would trade
     # one ModuleNotFoundError for another.
-    role = File.join(Dir.tempdir, "krikri-pymod-spec-#{Random.rand(1_000_000)}")
+    role = spec_tmpdir("krikri-pymod-spec")
     Dir.mkdir_p(File.join(role, "module_utils", "pkg"))
     File.write(File.join(role, "module_utils", "pkg", "x.py"), "X = 1\n")
     files_json = Krikri::PythonModuleRunner.collect_module_utils_files(role, nil)
@@ -940,7 +974,7 @@ describe Krikri::PythonModuleRunner do
   # ---- the basic.py shim (targets without ansible-core) ----
 
   it "shims ansible.module_utils.distro for role modules that import it" do
-    skip("python3 not available") unless File.exists?("/usr/bin/python3")
+    skip_unless_python3
     # The exact shape that hard-failed the whole role (bodsch.php's own
     # library/php_version.py and library/php_modules.py):
     # `from ansible.module_utils import distro` died with
@@ -951,23 +985,16 @@ describe Krikri::PythonModuleRunner do
     # package-manager branching, so the distribution id must reflect
     # the host's real /etc/os-release (the same file upstream
     # python-distro reads first), not a hardcoded value.
-    work_dir = File.join(Dir.tempdir, "krikri-shim-distro-spec-#{Random.rand(1_000_000)}")
-    Dir.mkdir_p(work_dir)
-    Krikri::PythonModuleRunner.write_module_utils_bundle(work_dir)
-    module_path = File.join(work_dir, "distro_probe_spec.py")
-    File.write(module_path, "import json\n" \
-                            "from ansible.module_utils import distro\n" \
-                            "print(json.dumps({\n" \
-                            "  'tuple': list(distro.linux_distribution(full_distribution_name=False)),\n" \
-                            "  'named': list(distro.linux_distribution(full_distribution_name=True)),\n" \
-                            "  'id': distro.id(),\n" \
-                            "}))\n")
-    stdout_io = IO::Memory.new
-    status = Process.run("/usr/bin/python3", [module_path],
-      input: Process::Redirect::Close, output: stdout_io, error: Process::Redirect::Close)
-    FileUtils.rm_r(work_dir)
-    status.success?.must_equal(true)
-    parsed = JSON.parse(stdout_io.to_s)
+    ok, stdout = run_shim_script("distro_probe_spec.py",
+      "import json\n" \
+      "from ansible.module_utils import distro\n" \
+      "print(json.dumps({\n" \
+      "  'tuple': list(distro.linux_distribution(full_distribution_name=False)),\n" \
+      "  'named': list(distro.linux_distribution(full_distribution_name=True)),\n" \
+      "  'id': distro.id(),\n" \
+      "}))\n")
+    ok.must_equal(true)
+    parsed = JSON.parse(stdout)
     os_release_field = ->(key : String, downcase : Bool) {
       value = File.read("/etc/os-release")
         .each_line
@@ -991,7 +1018,7 @@ describe Krikri::PythonModuleRunner do
   end
 
   it "shims ansible.module_utils.urls for role modules that import open_url" do
-    skip("python3 not available") unless File.exists?("/usr/bin/python3")
+    skip_unless_python3
     # The exact shape that hard-failed kazoo-ansible.common's first task
     # (issue #826): its own library/publicip.py does
     # `from ansible.module_utils.urls import *` and calls open_url, and
@@ -1004,9 +1031,6 @@ describe Krikri::PythonModuleRunner do
     # even on a host that has ansible-core. Served over a loopback HTTP
     # server so the test needs no outside network; open_url's .read()
     # must yield the body the way the real response does.
-    work_dir = File.join(Dir.tempdir, "krikri-shim-urls-spec-#{Random.rand(1_000_000)}")
-    Dir.mkdir_p(work_dir)
-    Krikri::PythonModuleRunner.write_module_utils_bundle(work_dir)
     server = HTTP::Server.new do |ctx|
       ctx.response.print("1.2.3.4")
     end
@@ -1017,29 +1041,25 @@ describe Krikri::PythonModuleRunner do
       server_done.send(nil)
     end
     begin
-      module_path = File.join(work_dir, "publicip_spec.py")
-      File.write(module_path, "import json\n" \
-                              "from ansible.module_utils.urls import open_url\n" \
-                              "response = open_url('http://127.0.0.1:#{address.port}/',\n" \
-                              "  headers={'Metadata-Flavor': 'Google'}, timeout=5)\n" \
-                              "body = response.read()\n" \
-                              "print(json.dumps({'body': body.decode(), 'is_bytes': isinstance(body, bytes)}))\n")
-      stdout_io = IO::Memory.new
-      status = Process.run("/usr/bin/python3", [module_path],
-        input: Process::Redirect::Close, output: stdout_io, error: Process::Redirect::Close)
-      status.success?.must_equal(true)
-      parsed = JSON.parse(stdout_io.to_s)
+      ok, stdout = run_shim_script("publicip_spec.py",
+        "import json\n" \
+        "from ansible.module_utils.urls import open_url\n" \
+        "response = open_url('http://127.0.0.1:#{address.port}/',\n" \
+        "  headers={'Metadata-Flavor': 'Google'}, timeout=5)\n" \
+        "body = response.read()\n" \
+        "print(json.dumps({'body': body.decode(), 'is_bytes': isinstance(body, bytes)}))\n")
+      ok.must_equal(true)
+      parsed = JSON.parse(stdout)
       parsed["body"].as_s.must_equal("1.2.3.4")
       parsed["is_bytes"].as_bool.must_equal(true)
     ensure
       server.close
       server_done.receive
     end
-    FileUtils.rm_r(work_dir)
   end
 
   it "shims ansible.module_utils.basic for a new-style module on a target without ansible-core" do
-    skip("python3 not available") unless File.exists?("/usr/bin/python3")
+    skip_unless_python3
     # The exact shape that hard-failed on every fresh target
     # (newrelic.newrelic-infra's own library/merge_yaml.py): a new-style
     # module whose `from ansible.module_utils.basic import
@@ -1048,29 +1068,21 @@ describe Krikri::PythonModuleRunner do
     # module's own directory, and the script dir is sys.path[0], so the
     # shim resolves the import even on a controller WITH ansible-core
     # installed - the same shadowing the plugin relies on.
-    work_dir = File.join(Dir.tempdir, "krikri-shim-spec-#{Random.rand(1_000_000)}")
-    Dir.mkdir_p(work_dir)
-    Krikri::PythonModuleRunner.write_module_utils_bundle(work_dir)
-    module_path = File.join(work_dir, "merge_yaml_spec.py")
-    File.write(module_path, "from ansible.module_utils.basic import AnsibleModule\n" \
-                            "module = AnsibleModule(argument_spec={'value': {'type': 'dict', 'required': True},\n" \
-                            "  'create': {'type': 'bool', 'default': True}}, supports_check_mode=True)\n" \
-                            "module.exit_json(changed=True, merged=module.params['value'], create=module.params['create'])\n")
-    stdout_io = IO::Memory.new
-    err = IO::Memory.new
-    status = Process.run("/usr/bin/python3", [module_path],
-      input: IO::Memory.new(%({"ANSIBLE_MODULE_ARGS": {"value": {"a": 1}, "create": false}})),
-      output: stdout_io, error: err)
-    FileUtils.rm_r(work_dir)
-    status.success?.must_equal(true)
-    parsed = Krikri::PythonModuleRunner.parse_module_output(stdout_io.to_s).not_nil!
+    status_ok, parsed, _err = run_shim_module("merge_yaml_spec.py",
+      "from ansible.module_utils.basic import AnsibleModule\n" \
+      "module = AnsibleModule(argument_spec={'value': {'type': 'dict', 'required': True},\n" \
+      "  'create': {'type': 'bool', 'default': True}}, supports_check_mode=True)\n" \
+      "module.exit_json(changed=True, merged=module.params['value'], create=module.params['create'])\n",
+      %({"ANSIBLE_MODULE_ARGS": {"value": {"a": 1}, "create": false}}),
+      keep_err: true)
+    status_ok.must_equal(true)
     parsed["changed"].as_bool.must_equal(true)
     parsed["merged"].as_h["a"].as_i.must_equal(1)
     parsed["create"].as_bool.must_equal(false)
   end
 
   it "shim skips a module without supports_check_mode under check mode instead of running it" do
-    skip("python3 not available") unless File.exists?("/usr/bin/python3")
+    skip_unless_python3
     # Real basic.py closes AnsibleModule.__init__ with the check-mode
     # gate: a module that never declared supports_check_mode exits with
     # skipped=True and never reaches its own body, so a --check run can
@@ -1080,134 +1092,80 @@ describe Krikri::PythonModuleRunner do
     # script dir is sys.path[0], so the shim shadows any installed
     # ansible-core - the test exercises the shim path deterministically
     # even on a host that has ansible-core.
-    work_dir = File.join(Dir.tempdir, "krikri-shim-spec-#{Random.rand(1_000_000)}")
-    Dir.mkdir_p(work_dir)
-    Krikri::PythonModuleRunner.write_module_utils_bundle(work_dir)
-    marker = File.join(work_dir, "marker")
-    module_path = File.join(work_dir, "kk_touch.py")
-    File.write(module_path, "from ansible.module_utils.basic import AnsibleModule\n" \
-                            "module = AnsibleModule(argument_spec={})\n" \
-                            "open('#{marker}', 'w').write('created\\n')\n" \
-                            "module.exit_json(changed=True, msg='touched marker')\n")
-    stdout_io = IO::Memory.new
-    status = Process.run("/usr/bin/python3", [module_path],
-      input: IO::Memory.new(%({"ANSIBLE_MODULE_ARGS": {"_ansible_check_mode": true}})),
-      output: stdout_io, error: Process::Redirect::Close)
-    status.success?.must_equal(true)
-    parsed = Krikri::PythonModuleRunner.parse_module_output(stdout_io.to_s).not_nil!
+    marker = File.join(PluginSpecHelper.tmp_path("kk-touch-marker"), "marker")
+    status_ok, parsed, _err = run_shim_module("kk_touch.py",
+      "from ansible.module_utils.basic import AnsibleModule\n" \
+      "module = AnsibleModule(argument_spec={})\n" \
+      "open('#{marker}', 'w').write('created\\n')\n" \
+      "module.exit_json(changed=True, msg='touched marker')\n",
+      %({"ANSIBLE_MODULE_ARGS": {"_ansible_check_mode": true}}))
+    status_ok.must_equal(true)
     parsed["skipped"].as_bool.must_equal(true)
     parsed["msg"].as_s.must_equal("remote module (kk_touch) does not support check mode")
     parsed["changed"].as_bool.must_equal(false)
     File.exists?(marker).must_equal(false)
-    FileUtils.rm_r(work_dir)
   end
 
   it "shim still runs a module that declares supports_check_mode under check mode" do
-    skip("python3 not available") unless File.exists?("/usr/bin/python3")
+    skip_unless_python3
     # The gate only fires for modules that never opted in - a
     # check-mode-aware module keeps executing its own body under --check
     # and reports the change itself, the way real basic.py lets it.
-    work_dir = File.join(Dir.tempdir, "krikri-shim-spec-#{Random.rand(1_000_000)}")
-    Dir.mkdir_p(work_dir)
-    Krikri::PythonModuleRunner.write_module_utils_bundle(work_dir)
-    module_path = File.join(work_dir, "kk_touch_ok.py")
-    File.write(module_path, "from ansible.module_utils.basic import AnsibleModule\n" \
-                            "module = AnsibleModule(argument_spec={}, supports_check_mode=True)\n" \
-                            "module.exit_json(changed=True, msg='touched marker')\n")
-    stdout_io = IO::Memory.new
-    status = Process.run("/usr/bin/python3", [module_path],
-      input: IO::Memory.new(%({"ANSIBLE_MODULE_ARGS": {"_ansible_check_mode": true}})),
-      output: stdout_io, error: Process::Redirect::Close)
-    FileUtils.rm_r(work_dir)
-    status.success?.must_equal(true)
-    parsed = Krikri::PythonModuleRunner.parse_module_output(stdout_io.to_s).not_nil!
+    status_ok, parsed, _err = run_shim_module("kk_touch_ok.py",
+      "from ansible.module_utils.basic import AnsibleModule\n" \
+      "module = AnsibleModule(argument_spec={}, supports_check_mode=True)\n" \
+      "module.exit_json(changed=True, msg='touched marker')\n",
+      %({"ANSIBLE_MODULE_ARGS": {"_ansible_check_mode": true}}))
+    status_ok.must_equal(true)
     parsed["changed"].as_bool.must_equal(true)
     parsed["msg"].as_s.must_equal("touched marker")
     parsed.as_h.has_key?("skipped").must_equal(false)
   end
 
   it "shim fails a missing required argument through fail_json like real basic.py" do
-    skip("python3 not available") unless File.exists?("/usr/bin/python3")
-    work_dir = File.join(Dir.tempdir, "krikri-shim-spec-#{Random.rand(1_000_000)}")
-    Dir.mkdir_p(work_dir)
-    Krikri::PythonModuleRunner.write_module_utils_bundle(work_dir)
-    module_path = File.join(work_dir, "merge_yaml_spec_req.py")
-    File.write(module_path, "from ansible.module_utils.basic import AnsibleModule\n" \
-                            "module = AnsibleModule(argument_spec={'value': {'type': 'dict', 'required': True}})\n" \
-                            "module.exit_json(changed=False)\n")
-    stdout_io = IO::Memory.new
-    status = Process.run("/usr/bin/python3", [module_path],
-      input: IO::Memory.new(%({"ANSIBLE_MODULE_ARGS": {}})),
-      output: stdout_io, error: Process::Redirect::Close)
-    FileUtils.rm_r(work_dir)
-    status.success?.must_equal(false)
-    parsed = Krikri::PythonModuleRunner.parse_module_output(stdout_io.to_s).not_nil!
+    skip_unless_python3
+    status_ok, parsed, _err = run_shim_module("merge_yaml_spec_req.py",
+      "from ansible.module_utils.basic import AnsibleModule\n" \
+      "module = AnsibleModule(argument_spec={'value': {'type': 'dict', 'required': True}})\n" \
+      "module.exit_json(changed=False)\n",
+      %({"ANSIBLE_MODULE_ARGS": {}}))
+    status_ok.must_equal(false)
     parsed["failed"].as_bool.must_equal(true)
     parsed["msg"].as_s.must_include("missing required arguments")
   end
 
   it "shim rejects an unknown parameter with real's unsupported-parameters message" do
-    skip("python3 not available") unless File.exists?("/usr/bin/python3")
+    skip_unless_python3
     # issue #2710: real AnsibleModule fails the module on a key outside the
     # argument_spec, naming the module the action layer passed and the sorted
     # supported set - the shim used to copy the key into params and succeed.
-    work_dir = File.join(Dir.tempdir, "krikri-shim-spec-#{Random.rand(1_000_000)}")
-    Dir.mkdir_p(work_dir)
-    Krikri::PythonModuleRunner.write_module_utils_bundle(work_dir)
-    module_path = File.join(work_dir, "probelib_spec_unknown.py")
-    File.write(module_path, "from ansible.module_utils.basic import AnsibleModule\n" \
-                            "module = AnsibleModule(argument_spec={'text': {'type': 'str'}})\n" \
-                            "module.exit_json(changed=False)\n")
-    stdout_io = IO::Memory.new
-    status = Process.run("/usr/bin/python3", [module_path],
-      input: IO::Memory.new(%({"ANSIBLE_MODULE_ARGS": {"bogus": 1, "_ansible_module_name": "probelib"}})),
-      output: stdout_io, error: Process::Redirect::Close)
-    FileUtils.rm_r(work_dir)
-    status.success?.must_equal(false)
-    parsed = Krikri::PythonModuleRunner.parse_module_output(stdout_io.to_s).not_nil!
+    status_ok, parsed, _err = run_shim_module("probelib_spec_unknown.py",
+      "from ansible.module_utils.basic import AnsibleModule\n" \
+      "module = AnsibleModule(argument_spec={'text': {'type': 'str'}})\n" \
+      "module.exit_json(changed=False)\n",
+      %({"ANSIBLE_MODULE_ARGS": {"bogus": 1, "_ansible_module_name": "probelib"}}))
+    status_ok.must_equal(false)
     parsed["failed"].as_bool.must_equal(true)
     parsed["msg"].as_s.must_equal(
       "Unsupported parameters for (probelib) module: bogus. Supported parameters include: text.")
   end
 
   it "shim does not reject an engine-internal krikri marker as a user param" do
-    skip("python3 not available") unless File.exists?("/usr/bin/python3")
-    work_dir = File.join(Dir.tempdir, "krikri-shim-spec-#{Random.rand(1_000_000)}")
-    Dir.mkdir_p(work_dir)
-    Krikri::PythonModuleRunner.write_module_utils_bundle(work_dir)
-    module_path = File.join(work_dir, "probelib_remote_marker.py")
-    File.write(module_path, "from ansible.module_utils.basic import AnsibleModule\n" \
-                            "module = AnsibleModule(argument_spec={'text': {'type': 'str'}})\n" \
-                            "module.exit_json(changed=False, text=module.params['text'])\n")
-    stdout_io = IO::Memory.new
-    status = Process.run("/usr/bin/python3", [module_path],
-      input: IO::Memory.new(%({"ANSIBLE_MODULE_ARGS": {"text": "hi", "__krikri_remote_tty": "1", "_ansible_module_name": "probe"}})),
-      output: stdout_io, error: Process::Redirect::Close)
-    FileUtils.rm_r(work_dir)
-    status.success?.must_equal(true)
-    parsed = Krikri::PythonModuleRunner.parse_module_output(stdout_io.to_s).not_nil!
+    skip_unless_python3
+    status_ok, parsed, _err = run_shim_module("probelib_remote_marker.py",
+      "from ansible.module_utils.basic import AnsibleModule\n" \
+      "module = AnsibleModule(argument_spec={'text': {'type': 'str'}})\n" \
+      "module.exit_json(changed=False, text=module.params['text'])\n",
+      %({"ANSIBLE_MODULE_ARGS": {"text": "hi", "__krikri_remote_tty": "1", "_ansible_module_name": "probe"}}))
+    status_ok.must_equal(true)
     parsed["text"].as_s.must_equal("hi")
   end
 
   it "shim enforces choices and coerces spec defaults like real basic.py" do
-    skip("python3 not available") unless File.exists?("/usr/bin/python3")
-
-    run_shim_module = ->(body : String, args : String) do
-      work_dir = File.join(Dir.tempdir, "krikri-shim-spec-#{Random.rand(1_000_000)}")
-      Dir.mkdir_p(work_dir)
-      Krikri::PythonModuleRunner.write_module_utils_bundle(work_dir)
-      module_path = File.join(work_dir, "shim_spec_probe.py")
-      File.write(module_path, body)
-      stdout_io = IO::Memory.new
-      status = Process.run("/usr/bin/python3", [module_path],
-        input: IO::Memory.new(args),
-        output: stdout_io, error: Process::Redirect::Close)
-      FileUtils.rm_r(work_dir)
-      {status.success?, Krikri::PythonModuleRunner.parse_module_output(stdout_io.to_s).not_nil!}
-    end
+    skip_unless_python3
 
     # An out-of-spec choice is a module failure with validation.py's wording.
-    ok, parsed = run_shim_module.call(
+    ok, parsed, _err = run_shim_module("shim_spec_probe.py",
       "from ansible.module_utils.basic import AnsibleModule\n" \
       "module = AnsibleModule(argument_spec={'color': {'type': 'str', 'choices': ['red', 'blue']}})\n" \
       "module.exit_json(changed=False)\n",
@@ -1217,7 +1175,7 @@ describe Krikri::PythonModuleRunner do
 
     # A spec default is coerced to its declared type, as real does before the
     # module body reads params.
-    ok, parsed = run_shim_module.call(
+    ok, parsed, _err = run_shim_module("shim_spec_probe.py",
       "from ansible.module_utils.basic import AnsibleModule\n" \
       "module = AnsibleModule(argument_spec={'num': {'type': 'int', 'default': '5'}, " \
       "'flag': {'type': 'bool', 'default': 'yes'}})\n" \
@@ -1231,42 +1189,34 @@ describe Krikri::PythonModuleRunner do
   end
 
   it "shim exposes AnsibleModule._diff for collection wrappers that copy it" do
-    skip("python3 not available") unless File.exists?("/usr/bin/python3")
+    skip_unless_python3
     # amazon.aws' AnsibleAWSModule copies `self._module._diff` right
     # after constructing its AnsibleModule (real basic.py always
     # carries the PASS_VARS attribute). Without it a library/ module
     # built on AnsibleAWSModule died with "'AnsibleModule' object has
     # no attribute '_diff'" before it read the params the task passed
     # (issue #955).
-    work_dir = File.join(Dir.tempdir, "krikri-shim-spec-#{Random.rand(1_000_000)}")
-    Dir.mkdir_p(work_dir)
-    Krikri::PythonModuleRunner.write_module_utils_bundle(work_dir)
-    module_path = File.join(work_dir, "dict_info_spec.py")
-    File.write(module_path, "from ansible.module_utils.basic import AnsibleModule\n" \
-                            "class AnsibleAWSModule:\n" \
-                            "    def __init__(self, **kwargs):\n" \
-                            "        self._module = AnsibleModule(**kwargs)\n" \
-                            "        self._diff = self._module._diff\n" \
-                            "    @property\n" \
-                            "    def params(self):\n" \
-                            "        return self._module.params\n" \
-                            "    def exit_json(self, **kwargs):\n" \
-                            "        self._module.exit_json(**kwargs)\n" \
-                            "module = AnsibleAWSModule(argument_spec={'tags': {'type': 'dict', 'required': True}})\n" \
-                            "module.exit_json(changed=False, got=module.params['tags'], diff=module._diff)\n")
-    stdout_io = IO::Memory.new
-    status = Process.run("/usr/bin/python3", [module_path],
-      input: IO::Memory.new(%({"ANSIBLE_MODULE_ARGS": {"tags": {"Name": "demo"}, "_ansible_diff": false}})),
-      output: stdout_io, error: Process::Redirect::Close)
-    FileUtils.rm_r(work_dir)
-    status.success?.must_equal(true)
-    parsed = Krikri::PythonModuleRunner.parse_module_output(stdout_io.to_s).not_nil!
+    status_ok, parsed, _err = run_shim_module("dict_info_spec.py",
+      "from ansible.module_utils.basic import AnsibleModule\n" \
+      "class AnsibleAWSModule:\n" \
+      "    def __init__(self, **kwargs):\n" \
+      "        self._module = AnsibleModule(**kwargs)\n" \
+      "        self._diff = self._module._diff\n" \
+      "    @property\n" \
+      "    def params(self):\n" \
+      "        return self._module.params\n" \
+      "    def exit_json(self, **kwargs):\n" \
+      "        self._module.exit_json(**kwargs)\n" \
+      "module = AnsibleAWSModule(argument_spec={'tags': {'type': 'dict', 'required': True}})\n" \
+      "module.exit_json(changed=False, got=module.params['tags'], diff=module._diff)\n",
+      %({"ANSIBLE_MODULE_ARGS": {"tags": {"Name": "demo"}, "_ansible_diff": false}}))
+    status_ok.must_equal(true)
     parsed["got"]["Name"].as_s.must_equal("demo")
     parsed["diff"].as_bool.must_equal(false)
   end
 
   it "shim exposes AnsibleModule._verbosity from _ansible_verbosity, defaulting to 0" do
-    skip("python3 not available") unless File.exists?("/usr/bin/python3")
+    skip_unless_python3
     # A custom module reads `module._verbosity` for the play's -v level
     # (the gpg_key module does exactly this); real basic.py always
     # carries the PASS_VARS attribute - `_verbosity` from
@@ -1274,96 +1224,69 @@ describe Krikri::PythonModuleRunner do
     # in PASS_BOOLS). Without it the module died with "'AnsibleModule'
     # object has no attribute '_verbosity'" before it could report
     # anything (issue #1108).
-    work_dir = File.join(Dir.tempdir, "krikri-shim-spec-#{Random.rand(1_000_000)}")
-    Dir.mkdir_p(work_dir)
-    Krikri::PythonModuleRunner.write_module_utils_bundle(work_dir)
-    module_path = File.join(work_dir, "verb.py")
-    File.write(module_path, "from ansible.module_utils.basic import AnsibleModule\n" \
-                            "module = AnsibleModule(argument_spec={})\n" \
-                            "module.exit_json(changed=False, verbosity=module._verbosity)\n")
-    stdout_io = IO::Memory.new
-    status = Process.run("/usr/bin/python3", [module_path],
-      input: IO::Memory.new(%({"ANSIBLE_MODULE_ARGS": {"_ansible_verbosity": 2}})),
-      output: stdout_io, error: Process::Redirect::Close)
-    status.success?.must_equal(true)
-    parsed = Krikri::PythonModuleRunner.parse_module_output(stdout_io.to_s).not_nil!
+    body = "from ansible.module_utils.basic import AnsibleModule\n" \
+           "module = AnsibleModule(argument_spec={})\n" \
+           "module.exit_json(changed=False, verbosity=module._verbosity)\n"
+    _ok, parsed, _err = run_shim_module("verb.py", body,
+      %({"ANSIBLE_MODULE_ARGS": {"_ansible_verbosity": 2}}))
     parsed["verbosity"].as_i.must_equal(2)
 
     # An args payload without the key keeps the real default of 0.
-    default_io = IO::Memory.new
-    Process.run("/usr/bin/python3", [module_path],
-      input: IO::Memory.new(%({"ANSIBLE_MODULE_ARGS": {}})),
-      output: default_io, error: Process::Redirect::Close)
-    FileUtils.rm_r(work_dir)
-    Krikri::PythonModuleRunner.parse_module_output(default_io.to_s).not_nil!["verbosity"].as_i.must_equal(0)
+    _ok2, parsed2, _err2 = run_shim_module("verb.py", body,
+      %({"ANSIBLE_MODULE_ARGS": {}}))
+    parsed2["verbosity"].as_i.must_equal(0)
   end
 
   it "shim supports AnsibleModule.log() for role-private modules that call it" do
-    skip("python3 not available") unless File.exists?("/usr/bin/python3")
+    skip_unless_python3
     # The exact shape that AttributeError'd on every fresh target
     # (linux-system-roles.firewall/.kdump's own library/sr_fingerprint.py,
     # whose main() calls module.log(log_message)): real basic.py logs to
     # syslog/journal with the ident 'ansible-<module_name>' and never
     # fails the module over it.
-    work_dir = File.join(Dir.tempdir, "krikri-shim-spec-#{Random.rand(1_000_000)}")
-    Dir.mkdir_p(work_dir)
-    Krikri::PythonModuleRunner.write_module_utils_bundle(work_dir)
-    module_path = File.join(work_dir, "sr_fingerprint.py")
-    File.write(module_path, "from ansible.module_utils.basic import AnsibleModule\n" \
-                            "module = AnsibleModule(argument_spec={'value': {'type': 'str', 'required': True}})\n" \
-                            "module.log('fingerprinting value %s' % module.params['value'])\n" \
-                            "module.log(b'bytes message too')\n" \
-                            "module.exit_json(changed=False, logged=True)\n")
-    stdout_io = IO::Memory.new
-    err = IO::Memory.new
-    status = Process.run("/usr/bin/python3", [module_path],
-      input: IO::Memory.new(%({"ANSIBLE_MODULE_ARGS": {"value": "abc"}})),
-      output: stdout_io, error: err)
-    FileUtils.rm_r(work_dir)
-    status.success?.must_equal(true)
+    status_ok, parsed, err = run_shim_module("sr_fingerprint.py",
+      "from ansible.module_utils.basic import AnsibleModule\n" \
+      "module = AnsibleModule(argument_spec={'value': {'type': 'str', 'required': True}})\n" \
+      "module.log('fingerprinting value %s' % module.params['value'])\n" \
+      "module.log(b'bytes message too')\n" \
+      "module.exit_json(changed=False, logged=True)\n",
+      %({"ANSIBLE_MODULE_ARGS": {"value": "abc"}}),
+      keep_err: true)
+    status_ok.must_equal(true)
     err.to_s.wont_include("AttributeError")
-    parsed = Krikri::PythonModuleRunner.parse_module_output(stdout_io.to_s).not_nil!
     parsed.as_h.has_key?("failed").must_equal(false)
     parsed["logged"].as_bool.must_equal(true)
   end
 
   it "shim supports AnsibleModule.get_bin_path for role-private modules that call it" do
-    skip("python3 not available") unless File.exists?("/usr/bin/python3")
+    skip_unless_python3
     # The exact shape that AttributeError'd on a real host
     # (linux-system-roles.systemd's own library/systemd_units.py, whose
     # units() calls self.module.get_bin_path("systemctl",
     # opt_dirs=[...]) before anything can exit_json - so the module
     # printed no result JSON and the task hard-FAILED while
     # ansible-playbook succeeded).
-    work_dir = File.join(Dir.tempdir, "krikri-shim-spec-#{Random.rand(1_000_000)}")
-    Dir.mkdir_p(work_dir)
-    Krikri::PythonModuleRunner.write_module_utils_bundle(work_dir)
-    module_path = File.join(work_dir, "systemd_units.py")
-    File.write(module_path, "from ansible.module_utils.basic import AnsibleModule\n" \
-                            "module = AnsibleModule(argument_spec={'user': {'type': 'str', 'default': 'root'}})\n" \
-                            "bin = module.get_bin_path('python3', opt_dirs=['/nowhere'])\n" \
-                            "found = bool(bin)\n" \
-                            "try:\n" \
-                            "    module.get_bin_path('definitely-missing-bin-xyz', opt_dirs=['/nowhere'])\n" \
-                            "    raised = False\n" \
-                            "except ValueError:\n" \
-                            "    raised = True\n" \
-                            "module.exit_json(changed=False, found=found, missing_raises_valueerror=raised)\n")
-    stdout_io = IO::Memory.new
-    err = IO::Memory.new
-    status = Process.run("/usr/bin/python3", [module_path],
-      input: IO::Memory.new(%({"ANSIBLE_MODULE_ARGS": {}})),
-      output: stdout_io, error: err)
-    FileUtils.rm_r(work_dir)
-    status.success?.must_equal(true)
+    status_ok, parsed, err = run_shim_module("systemd_units.py",
+      "from ansible.module_utils.basic import AnsibleModule\n" \
+      "module = AnsibleModule(argument_spec={'user': {'type': 'str', 'default': 'root'}})\n" \
+      "bin = module.get_bin_path('python3', opt_dirs=['/nowhere'])\n" \
+      "found = bool(bin)\n" \
+      "try:\n" \
+      "    module.get_bin_path('definitely-missing-bin-xyz', opt_dirs=['/nowhere'])\n" \
+      "    raised = False\n" \
+      "except ValueError:\n" \
+      "    raised = True\n" \
+      "module.exit_json(changed=False, found=found, missing_raises_valueerror=raised)\n",
+      %({"ANSIBLE_MODULE_ARGS": {}}),
+      keep_err: true)
+    status_ok.must_equal(true)
     err.to_s.wont_include("AttributeError")
-    parsed = Krikri::PythonModuleRunner.parse_module_output(stdout_io.to_s).not_nil!
     parsed["found"].as_bool.must_equal(true)
     parsed["missing_raises_valueerror"].as_bool.must_equal(true)
   end
 
   it "shim run_command ignores a missing cwd and fails like real basic.py on a missing binary" do
-    skip("python3 not available") unless File.exists?("/usr/bin/python3")
+    skip_unless_python3
     # The exact shape that died with a raw Python traceback on a target
     # without ansible-core (the manageiq role's run_command(['rails', ...],
     # cwd='/var/www/miq/vmdb') runs before that checkout exists, issue
@@ -1373,20 +1296,12 @@ describe Krikri::PythonModuleRunner do
     # empty stdout/stderr, the shlex-quoted cmd, and the exception str
     # composed into the task error header on the controller side (the
     # _ansible_error_exception transport the Crystal side reads).
-    work_dir = File.join(Dir.tempdir, "krikri-shim-spec-#{Random.rand(1_000_000)}")
-    Dir.mkdir_p(work_dir)
-    Krikri::PythonModuleRunner.write_module_utils_bundle(work_dir)
-    module_path = File.join(work_dir, "run_command_cwd_spec.py")
-    File.write(module_path, "from ansible.module_utils.basic import AnsibleModule\n" \
-                            "module = AnsibleModule(argument_spec={})\n" \
-                            "module.run_command(['definitely-not-a-binary-xyz'], cwd='/nonexistent/dir')\n")
-    stdout_io = IO::Memory.new
-    status = Process.run("/usr/bin/python3", [module_path],
-      input: IO::Memory.new(%({"ANSIBLE_MODULE_ARGS": {}})),
-      output: stdout_io, error: Process::Redirect::Close)
-    FileUtils.rm_r(work_dir)
-    status.success?.must_equal(false)
-    parsed = Krikri::PythonModuleRunner.parse_module_output(stdout_io.to_s).not_nil!
+    status_ok, parsed, _err = run_shim_module("run_command_cwd_spec.py",
+      "from ansible.module_utils.basic import AnsibleModule\n" \
+      "module = AnsibleModule(argument_spec={})\n" \
+      "module.run_command(['definitely-not-a-binary-xyz'], cwd='/nonexistent/dir')\n",
+      %({"ANSIBLE_MODULE_ARGS": {}}))
+    status_ok.must_equal(false)
     parsed["failed"].as_bool.must_equal(true)
     parsed["msg"].as_s.must_equal("Error executing command.")
     parsed["rc"].as_i.must_equal(2)
@@ -1402,7 +1317,7 @@ describe Krikri::PythonModuleRunner do
   end
 
   it "shim provides ansible.module_utils._text for modules importing to_native" do
-    skip("python3 not available") unless File.exists?("/usr/bin/python3")
+    skip_unless_python3
     # The exact shape that ModuleNotFoundError'd at import time on a
     # fresh Atlantic host (linux-system-roles.nbde_server's own
     # library/nbde_server_tang.py, which does `from
@@ -1410,53 +1325,37 @@ describe Krikri::PythonModuleRunner do
     # - before AnsibleModule is ever constructed, so nothing could
     # exit_json and the module printed no result JSON while
     # ansible-playbook succeeded).
-    work_dir = File.join(Dir.tempdir, "krikri-shim-spec-#{Random.rand(1_000_000)}")
-    Dir.mkdir_p(work_dir)
-    Krikri::PythonModuleRunner.write_module_utils_bundle(work_dir)
-    module_path = File.join(work_dir, "nbde_server_tang_spec.py")
-    File.write(module_path, "from ansible.module_utils.basic import AnsibleModule\n" \
-                            "from ansible.module_utils._text import to_native, to_bytes\n" \
-                            "native = to_native(Exception('boom'))\n" \
-                            "back = to_native(to_bytes('caf\\u00e9'))\n" \
-                            "module = AnsibleModule(argument_spec={})\n" \
-                            "module.exit_json(changed=False, native=native, roundtrip=back)\n")
-    stdout_io = IO::Memory.new
-    err = IO::Memory.new
-    status = Process.run("/usr/bin/python3", [module_path],
-      input: IO::Memory.new(%({"ANSIBLE_MODULE_ARGS": {}})),
-      output: stdout_io, error: err)
-    FileUtils.rm_r(work_dir)
-    status.success?.must_equal(true)
+    status_ok, parsed, err = run_shim_module("nbde_server_tang_spec.py",
+      "from ansible.module_utils.basic import AnsibleModule\n" \
+      "from ansible.module_utils._text import to_native, to_bytes\n" \
+      "native = to_native(Exception('boom'))\n" \
+      "back = to_native(to_bytes('caf\\u00e9'))\n" \
+      "module = AnsibleModule(argument_spec={})\n" \
+      "module.exit_json(changed=False, native=native, roundtrip=back)\n",
+      %({"ANSIBLE_MODULE_ARGS": {}}),
+      keep_err: true)
+    status_ok.must_equal(true)
     err.to_s.wont_include("ModuleNotFoundError")
-    parsed = Krikri::PythonModuleRunner.parse_module_output(stdout_io.to_s).not_nil!
     parsed["native"].as_s.must_include("boom")
     parsed["roundtrip"].as_s.must_equal("café")
   end
 
   it "shim records AnsibleModule.deprecate as a structured deprecation, not a warning (issue #3333)" do
-    skip("python3 not available") unless File.exists?("/usr/bin/python3")
+    skip_unless_python3
     # Real 2.21.6 AnsibleModule.deprecate(msg, version=..., help_text=...)
     # records a structured deprecation (surfaced as a `deprecations`
     # entry plus the engine-internal console text), never a
     # `DEPRECATED: ` warnings string. Live-verified against 2.21.6's
     # raw fail_json/exit_json dumps.
-    work_dir = File.join(Dir.tempdir, "krikri-shim-spec-#{Random.rand(1_000_000)}")
-    Dir.mkdir_p(work_dir)
-    Krikri::PythonModuleRunner.write_module_utils_bundle(work_dir)
-    module_path = File.join(work_dir, "deprecate_spec.py")
-    File.write(module_path, "from ansible.module_utils.basic import AnsibleModule\n" \
-                            "module = AnsibleModule(argument_spec={})\n" \
-                            "module.deprecate('widget is old', version='2.30', help_text='Use widget2.')\n" \
-                            "module.exit_json(changed=False, stdout='out', stderr='')\n")
-    stdout_io = IO::Memory.new
-    err = IO::Memory.new
-    status = Process.run("/usr/bin/python3", [module_path],
-      input: IO::Memory.new(%({"ANSIBLE_MODULE_ARGS": {}})),
-      output: stdout_io, error: err)
-    FileUtils.rm_r(work_dir)
-    status.success?.must_equal(true)
+    status_ok, parsed, err = run_shim_module("deprecate_spec.py",
+      "from ansible.module_utils.basic import AnsibleModule\n" \
+      "module = AnsibleModule(argument_spec={})\n" \
+      "module.deprecate('widget is old', version='2.30', help_text='Use widget2.')\n" \
+      "module.exit_json(changed=False, stdout='out', stderr='')\n",
+      %({"ANSIBLE_MODULE_ARGS": {}}),
+      keep_err: true)
+    status_ok.must_equal(true)
     err.to_s.must_equal("")
-    parsed = Krikri::PythonModuleRunner.parse_module_output(stdout_io.to_s).not_nil!
     parsed.as_h.has_key?("warnings").must_equal(false)
     parsed["deprecations"].as_a.must_equal([
       JSON.parse({
@@ -1471,7 +1370,7 @@ describe Krikri::PythonModuleRunner do
   end
 
   it "shim deprecates the ansible.module_utils._text imports like ansible-core 2.21" do
-    skip("python3 not available") unless File.exists?("/usr/bin/python3")
+    skip_unless_python3
     # ansible-core 2.21 answers each name imported from the `_text` shim
     # with its own deprecation (ansible/module_utils/_text.py's
     # __getattr__ -> _warnings.deprecate), so a role-private module
@@ -1480,22 +1379,15 @@ describe Krikri::PythonModuleRunner do
     # live-verified against ansible-core 2.21.6 (issue #1000). The console
     # line (the engine-internal marker the display prints from) merges
     # Display's removal tail and the shim's help text onto the msg.
-    work_dir = File.join(Dir.tempdir, "krikri-shim-spec-#{Random.rand(1_000_000)}")
-    Dir.mkdir_p(work_dir)
-    Krikri::PythonModuleRunner.write_module_utils_bundle(work_dir)
-    module_path = File.join(work_dir, "text_import_deprecation_spec.py")
-    File.write(module_path, "from ansible.module_utils.basic import AnsibleModule\n" \
-                            "from ansible.module_utils._text import to_bytes, to_native\n" \
-                            "module = AnsibleModule(argument_spec={})\n" \
-                            "module.exit_json(changed=False, ok=to_native(to_bytes('x')))\n")
-    stdout_io = IO::Memory.new
-    err = IO::Memory.new
-    status = Process.run("/usr/bin/python3", [module_path],
-      input: IO::Memory.new(%({"ANSIBLE_MODULE_ARGS": {}})),
-      output: stdout_io, error: err)
-    FileUtils.rm_r(work_dir)
-    status.success?.must_equal(true)
-    parsed = Krikri::PythonModuleRunner.parse_module_output(stdout_io.to_s).not_nil!
+    status_ok, parsed, err = run_shim_module("text_import_deprecation_spec.py",
+      "from ansible.module_utils.basic import AnsibleModule\n" \
+      "from ansible.module_utils._text import to_bytes, to_native\n" \
+      "module = AnsibleModule(argument_spec={})\n" \
+      "module.exit_json(changed=False, ok=to_native(to_bytes('x')))\n",
+      %({"ANSIBLE_MODULE_ARGS": {}}),
+      keep_err: true)
+    status_ok.must_equal(true)
+    err.to_s.must_equal("")
     parsed["ok"].as_s.must_equal("x")
     parsed["_ansible_core_deprecations"].as_a.map(&.as_s).must_equal([
       "Importing 'to_bytes' from 'ansible.module_utils._text' is deprecated. " \
@@ -1522,7 +1414,7 @@ describe Krikri::PythonModuleRunner do
   end
 
   it "shim provides ansible.module_utils.common._collections_compat and its module deprecation" do
-    skip("python3 not available") unless File.exists?("/usr/bin/python3")
+    skip_unless_python3
     # ansible-core 2.21 still ships `_collections_compat` (the collections
     # ABC shim) and deprecates the whole module on import, so a module
     # importing MutableSequence from it runs under ansible-playbook with
@@ -1530,23 +1422,15 @@ describe Krikri::PythonModuleRunner do
     # The shim bundle lacked the file, so the same module died with
     # "No module named 'ansible.module_utils.common._collections_compat'"
     # and its task FAILED where real succeeded.
-    work_dir = File.join(Dir.tempdir, "krikri-shim-spec-#{Random.rand(1_000_000)}")
-    Dir.mkdir_p(work_dir)
-    Krikri::PythonModuleRunner.write_module_utils_bundle(work_dir)
-    module_path = File.join(work_dir, "collections_compat_spec.py")
-    File.write(module_path, "from ansible.module_utils.basic import AnsibleModule\n" \
-                            "from ansible.module_utils.common._collections_compat import MutableSequence\n" \
-                            "module = AnsibleModule(argument_spec={})\n" \
-                            "module.exit_json(changed=False, is_seq=isinstance([], MutableSequence))\n")
-    stdout_io = IO::Memory.new
-    err = IO::Memory.new
-    status = Process.run("/usr/bin/python3", [module_path],
-      input: IO::Memory.new(%({"ANSIBLE_MODULE_ARGS": {}})),
-      output: stdout_io, error: err)
-    FileUtils.rm_r(work_dir)
-    status.success?.must_equal(true)
+    status_ok, parsed, err = run_shim_module("collections_compat_spec.py",
+      "from ansible.module_utils.basic import AnsibleModule\n" \
+      "from ansible.module_utils.common._collections_compat import MutableSequence\n" \
+      "module = AnsibleModule(argument_spec={})\n" \
+      "module.exit_json(changed=False, is_seq=isinstance([], MutableSequence))\n",
+      %({"ANSIBLE_MODULE_ARGS": {}}),
+      keep_err: true)
+    status_ok.must_equal(true)
     err.to_s.wont_include("ModuleNotFoundError")
-    parsed = Krikri::PythonModuleRunner.parse_module_output(stdout_io.to_s).not_nil!
     parsed["is_seq"].as_bool.must_equal(true)
     parsed["_ansible_core_deprecations"].as_a.map(&.as_s).must_equal([
       "The `ansible.module_utils.common._collections_compat` module is deprecated. " \
@@ -1563,7 +1447,7 @@ describe Krikri::PythonModuleRunner do
   end
 
   it "shim provides ansible.module_utils.common.text.converters for modules importing to_native" do
-    skip("python3 not available") unless File.exists?("/usr/bin/python3")
+    skip_unless_python3
     # The exact shape that ModuleNotFoundError'd at import time on a
     # fresh Atlantic host (bodsch.users' own library/multi_users.py,
     # round 813275, which does `from
@@ -1575,31 +1459,23 @@ describe Krikri::PythonModuleRunner do
     # before AnsibleModule is ever constructed, so the module printed no
     # result JSON while ansible-playbook succeeded (ok=8/failed=0
     # there vs ok=6/failed=1 here).
-    work_dir = File.join(Dir.tempdir, "krikri-shim-spec-#{Random.rand(1_000_000)}")
-    Dir.mkdir_p(work_dir)
-    Krikri::PythonModuleRunner.write_module_utils_bundle(work_dir)
-    module_path = File.join(work_dir, "multi_users_spec.py")
-    File.write(module_path, "from ansible.module_utils.basic import AnsibleModule\n" \
-                            "from ansible.module_utils.common.text.converters import to_native, to_bytes\n" \
-                            "native = to_native(Exception('boom'))\n" \
-                            "back = to_native(to_bytes('caf\\u00e9'))\n" \
-                            "module = AnsibleModule(argument_spec={})\n" \
-                            "module.exit_json(changed=False, native=native, roundtrip=back)\n")
-    stdout_io = IO::Memory.new
-    err = IO::Memory.new
-    status = Process.run("/usr/bin/python3", [module_path],
-      input: IO::Memory.new(%({"ANSIBLE_MODULE_ARGS": {}})),
-      output: stdout_io, error: err)
-    FileUtils.rm_r(work_dir)
-    status.success?.must_equal(true)
+    status_ok, parsed, err = run_shim_module("multi_users_spec.py",
+      "from ansible.module_utils.basic import AnsibleModule\n" \
+      "from ansible.module_utils.common.text.converters import to_native, to_bytes\n" \
+      "native = to_native(Exception('boom'))\n" \
+      "back = to_native(to_bytes('caf\\u00e9'))\n" \
+      "module = AnsibleModule(argument_spec={})\n" \
+      "module.exit_json(changed=False, native=native, roundtrip=back)\n",
+      %({"ANSIBLE_MODULE_ARGS": {}}),
+      keep_err: true)
+    status_ok.must_equal(true)
     err.to_s.wont_include("ModuleNotFoundError")
-    parsed = Krikri::PythonModuleRunner.parse_module_output(stdout_io.to_s).not_nil!
     parsed["native"].as_s.must_include("boom")
     parsed["roundtrip"].as_s.must_equal("café")
   end
 
   it "shim exports env_fallback and applies an argument-spec env fallback" do
-    skip("python3 not available") unless File.exists?("/usr/bin/python3")
+    skip_unless_python3
     # The exact shape that hard-failed issue #752: a custom module imports
     # env_fallback in the same line as AnsibleModule and declares
     # fallback=(env_fallback, ['MY_REGION']) - real ansible's bundled
@@ -1612,60 +1488,41 @@ describe Krikri::PythonModuleRunner do
     # sys.path[0], so the shim resolves the imports even on a host WITH
     # ansible-core installed - the test exercises the shim path
     # deterministically either way.
-    work_dir = File.join(Dir.tempdir, "krikri-shim-spec-#{Random.rand(1_000_000)}")
-    Dir.mkdir_p(work_dir)
-    Krikri::PythonModuleRunner.write_module_utils_bundle(work_dir)
-    module_path = File.join(work_dir, "envfb_spec.py")
-    File.write(module_path, "from ansible.module_utils.basic import AnsibleModule, env_fallback\n" \
-                            "module = AnsibleModule(argument_spec={'region': {'type': 'str',\n" \
-                            "  'fallback': (env_fallback, ['MY_REGION'])}}, supports_check_mode=True)\n" \
-                            "module.exit_json(changed=False, region=module.params['region'])\n")
-    stdout_io = IO::Memory.new
-    err = IO::Memory.new
-    env = ENV.to_h.to_a.reject { |(key, _)| key == "MY_REGION" }.to_h
-    status = Process.run("/usr/bin/python3", [module_path],
-      input: IO::Memory.new(%({"ANSIBLE_MODULE_ARGS": {}})),
-      env: env.merge({"MY_REGION" => "us-east-1"}),
-      output: stdout_io, error: err)
-    FileUtils.rm_r(work_dir)
-    status.success?.must_equal(true)
+    status_ok, parsed, err = run_shim_module("envfb_spec.py",
+      "from ansible.module_utils.basic import AnsibleModule, env_fallback\n" \
+      "module = AnsibleModule(argument_spec={'region': {'type': 'str',\n" \
+      "  'fallback': (env_fallback, ['MY_REGION'])}}, supports_check_mode=True)\n" \
+      "module.exit_json(changed=False, region=module.params['region'])\n",
+      %({"ANSIBLE_MODULE_ARGS": {}}),
+      env: (ENV.to_h.to_a.reject { |(key, _)| key == "MY_REGION" }.to_h).merge({"MY_REGION" => "us-east-1"}),
+      keep_err: true)
+    status_ok.must_equal(true)
     err.to_s.wont_include("ImportError")
-    parsed = Krikri::PythonModuleRunner.parse_module_output(stdout_io.to_s).not_nil!
     parsed["region"].as_s.must_equal("us-east-1")
   end
 
   it "shim leaves a not-found env fallback to the default and skips it for a passed param" do
-    skip("python3 not available") unless File.exists?("/usr/bin/python3")
+    skip_unless_python3
     # Real runs set_fallbacks (common/parameters.py) BEFORE _set_defaults
     # inside ModuleArgumentSpecValidator: a fallback strategy that raises
     # AnsibleFallbackNotFound leaves the param to the default path
     # (live-verified: env unset prints r.region null), while an
     # explicitly passed value never consults the fallback at all - the
     # same precedence basic.py's own unsafe_writes spec relies on.
-    work_dir = File.join(Dir.tempdir, "krikri-shim-spec-#{Random.rand(1_000_000)}")
-    Dir.mkdir_p(work_dir)
-    Krikri::PythonModuleRunner.write_module_utils_bundle(work_dir)
-    module_path = File.join(work_dir, "envfb_default_spec.py")
-    File.write(module_path, "from ansible.module_utils.basic import AnsibleModule, env_fallback\n" \
-                            "module = AnsibleModule(argument_spec={'region': {'type': 'str',\n" \
-                            "  'default': 'spec-default', 'fallback': (env_fallback, ['MY_REGION'])}},\n" \
-                            "  supports_check_mode=True)\n" \
-                            "module.exit_json(changed=False, region=module.params['region'])\n")
-    stdout_io = IO::Memory.new
-    err = IO::Memory.new
-    env = ENV.to_h.to_a.reject { |(key, _)| key == "MY_REGION" }.to_h
-    status = Process.run("/usr/bin/python3", [module_path],
-      input: IO::Memory.new(%({"ANSIBLE_MODULE_ARGS": {}})),
-      env: env,
-      output: stdout_io, error: err)
-    FileUtils.rm_r(work_dir)
-    status.success?.must_equal(true)
-    parsed = Krikri::PythonModuleRunner.parse_module_output(stdout_io.to_s).not_nil!
+    status_ok, parsed, _err = run_shim_module("envfb_default_spec.py",
+      "from ansible.module_utils.basic import AnsibleModule, env_fallback\n" \
+      "module = AnsibleModule(argument_spec={'region': {'type': 'str',\n" \
+      "  'default': 'spec-default', 'fallback': (env_fallback, ['MY_REGION'])}},\n" \
+      "  supports_check_mode=True)\n" \
+      "module.exit_json(changed=False, region=module.params['region'])\n",
+      %({"ANSIBLE_MODULE_ARGS": {}}),
+      env: ENV.to_h.to_a.reject { |(key, _)| key == "MY_REGION" }.to_h)
+    status_ok.must_equal(true)
     parsed["region"].as_s.must_equal("spec-default")
   end
 
   it "shim provides ansible.module_utils.common.dict_transformations for modules importing camel_dict_to_snake_dict" do
-    skip("python3 not available") unless File.exists?("/usr/bin/python3")
+    skip_unless_python3
     # The exact shape that hard-failed issue #779: a custom module imports
     # camel_dict_to_snake_dict from
     # ansible.module_utils.common.dict_transformations at top level and
@@ -1677,27 +1534,19 @@ describe Krikri::PythonModuleRunner do
     # result JSON. The camel/snake round trip and the ARNs
     # pluralization case below are the semantics real's own
     # dict_transformations.py ships.
-    work_dir = File.join(Dir.tempdir, "krikri-shim-spec-#{Random.rand(1_000_000)}")
-    Dir.mkdir_p(work_dir)
-    Krikri::PythonModuleRunner.write_module_utils_bundle(work_dir)
-    module_path = File.join(work_dir, "dict_trans_spec.py")
-    File.write(module_path, "from ansible.module_utils.basic import AnsibleModule\n" \
-                            "from ansible.module_utils.common.dict_transformations import camel_dict_to_snake_dict, snake_dict_to_camel_dict, dict_merge, recursive_diff\n" \
-                            "snake = camel_dict_to_snake_dict({'FooBar': 1, 'TargetGroupARNs': [2], 'Sub': {'BazQux': 3}})\n" \
-                            "camel = snake_dict_to_camel_dict({'foo_bar': 1}, capitalize_first=True)\n" \
-                            "merged = dict_merge({'a': {'x': 1}}, {'a': {'y': 2}, 'b': 3})\n" \
-                            "diffed = recursive_diff({'a': 1, 'b': 1}, {'b': 2, 'c': 3})\n" \
-                            "module = AnsibleModule(argument_spec={})\n" \
-                            "module.exit_json(changed=False, snake=snake, camel=camel, merged=merged, diffed=diffed)\n")
-    stdout_io = IO::Memory.new
-    err = IO::Memory.new
-    status = Process.run("/usr/bin/python3", [module_path],
-      input: IO::Memory.new(%({"ANSIBLE_MODULE_ARGS": {}})),
-      output: stdout_io, error: err)
-    FileUtils.rm_r(work_dir)
-    status.success?.must_equal(true)
+    status_ok, parsed, err = run_shim_module("dict_trans_spec.py",
+      "from ansible.module_utils.basic import AnsibleModule\n" \
+      "from ansible.module_utils.common.dict_transformations import camel_dict_to_snake_dict, snake_dict_to_camel_dict, dict_merge, recursive_diff\n" \
+      "snake = camel_dict_to_snake_dict({'FooBar': 1, 'TargetGroupARNs': [2], 'Sub': {'BazQux': 3}})\n" \
+      "camel = snake_dict_to_camel_dict({'foo_bar': 1}, capitalize_first=True)\n" \
+      "merged = dict_merge({'a': {'x': 1}}, {'a': {'y': 2}, 'b': 3})\n" \
+      "diffed = recursive_diff({'a': 1, 'b': 1}, {'b': 2, 'c': 3})\n" \
+      "module = AnsibleModule(argument_spec={})\n" \
+      "module.exit_json(changed=False, snake=snake, camel=camel, merged=merged, diffed=diffed)\n",
+      %({"ANSIBLE_MODULE_ARGS": {}}),
+      keep_err: true)
+    status_ok.must_equal(true)
     err.to_s.wont_include("ModuleNotFoundError")
-    parsed = Krikri::PythonModuleRunner.parse_module_output(stdout_io.to_s).not_nil!
     parsed["snake"].as_h["foo_bar"].as_i.must_equal(1)
     parsed["snake"].as_h["sub"].as_h["baz_qux"].as_i.must_equal(3)
     parsed["snake"].as_h["target_group_arns"].as_a.size.must_equal(1)
@@ -1710,7 +1559,7 @@ describe Krikri::PythonModuleRunner do
   end
 
   it "shim provides ansible.module_utils.parsing.convert_bool for modules importing boolean" do
-    skip("python3 not available") unless File.exists?("/usr/bin/python3")
+    skip_unless_python3
     # Surveyed beside issue #779 (dict_transformations) as the other
     # small pure module_utils file a role-private module imports
     # directly that the shim bundle lacked: real ansible ships
@@ -1719,25 +1568,17 @@ describe Krikri::PythonModuleRunner do
     # import boolean` runs fine there and died with ModuleNotFoundError
     # here. strict=False falls back to False for an unrecognized value
     # the way real's converter does.
-    work_dir = File.join(Dir.tempdir, "krikri-shim-spec-#{Random.rand(1_000_000)}")
-    Dir.mkdir_p(work_dir)
-    Krikri::PythonModuleRunner.write_module_utils_bundle(work_dir)
-    module_path = File.join(work_dir, "convert_bool_spec.py")
-    File.write(module_path, "from ansible.module_utils.basic import AnsibleModule\n" \
-                            "from ansible.module_utils.parsing.convert_bool import BOOLEANS_TRUE, boolean\n" \
-                            "module = AnsibleModule(argument_spec={})\n" \
-                            "module.exit_json(changed=False, yes=boolean('YES'), one=boolean(1),\n" \
-                            "                 lenient=boolean('maybe', strict=False),\n" \
-                            "                 truthy='y' in BOOLEANS_TRUE)\n")
-    stdout_io = IO::Memory.new
-    err = IO::Memory.new
-    status = Process.run("/usr/bin/python3", [module_path],
-      input: IO::Memory.new(%({"ANSIBLE_MODULE_ARGS": {}})),
-      output: stdout_io, error: err)
-    FileUtils.rm_r(work_dir)
-    status.success?.must_equal(true)
+    status_ok, parsed, err = run_shim_module("convert_bool_spec.py",
+      "from ansible.module_utils.basic import AnsibleModule\n" \
+      "from ansible.module_utils.parsing.convert_bool import BOOLEANS_TRUE, boolean\n" \
+      "module = AnsibleModule(argument_spec={})\n" \
+      "module.exit_json(changed=False, yes=boolean('YES'), one=boolean(1),\n" \
+      "                 lenient=boolean('maybe', strict=False),\n" \
+      "                 truthy='y' in BOOLEANS_TRUE)\n",
+      %({"ANSIBLE_MODULE_ARGS": {}}),
+      keep_err: true)
+    status_ok.must_equal(true)
     err.to_s.wont_include("ModuleNotFoundError")
-    parsed = Krikri::PythonModuleRunner.parse_module_output(stdout_io.to_s).not_nil!
     parsed["yes"].as_bool.must_equal(true)
     parsed["one"].as_bool.must_equal(true)
     parsed["lenient"].as_bool.must_equal(false)
@@ -1745,7 +1586,7 @@ describe Krikri::PythonModuleRunner do
   end
 
   it "shim provides ansible.module_utils.ansible_release for modules importing __version__" do
-    skip("python3 not available") unless File.exists?("/usr/bin/python3")
+    skip_unless_python3
     # Issue #843: amazon.aws' module_utils import ansible_release, so any
     # custom module built on them imports
     # `from ansible.module_utils.ansible_release import __version__`.
@@ -1757,24 +1598,16 @@ describe Krikri::PythonModuleRunner do
     # the same one the `ansible_version` magic variable reports - so a
     # module gating on the version sees what it would under real
     # ansible-playbook of that release.
-    work_dir = File.join(Dir.tempdir, "krikri-shim-spec-#{Random.rand(1_000_000)}")
-    Dir.mkdir_p(work_dir)
-    Krikri::PythonModuleRunner.write_module_utils_bundle(work_dir)
-    module_path = File.join(work_dir, "ansible_release_spec.py")
-    File.write(module_path, "from ansible.module_utils.basic import AnsibleModule\n" \
-                            "from ansible.module_utils.ansible_release import __version__, __author__, __codename__\n" \
-                            "module = AnsibleModule(argument_spec={})\n" \
-                            "module.exit_json(changed=False, version=__version__, author=__author__,\n" \
-                            "                 codename=__codename__, has_version=bool(__version__))\n")
-    stdout_io = IO::Memory.new
-    err = IO::Memory.new
-    status = Process.run("/usr/bin/python3", [module_path],
-      input: IO::Memory.new(%({"ANSIBLE_MODULE_ARGS": {}})),
-      output: stdout_io, error: err)
-    FileUtils.rm_r(work_dir)
-    status.success?.must_equal(true)
+    status_ok, parsed, err = run_shim_module("ansible_release_spec.py",
+      "from ansible.module_utils.basic import AnsibleModule\n" \
+      "from ansible.module_utils.ansible_release import __version__, __author__, __codename__\n" \
+      "module = AnsibleModule(argument_spec={})\n" \
+      "module.exit_json(changed=False, version=__version__, author=__author__,\n" \
+      "                 codename=__codename__, has_version=bool(__version__))\n",
+      %({"ANSIBLE_MODULE_ARGS": {}}),
+      keep_err: true)
+    status_ok.must_equal(true)
     err.to_s.wont_include("ModuleNotFoundError")
-    parsed = Krikri::PythonModuleRunner.parse_module_output(stdout_io.to_s).not_nil!
     parsed["has_version"].as_bool.must_equal(true)
     parsed["version"].as_s.must_equal(Krikri::ANSIBLE_TARGET_VERSION)
     parsed["author"].as_s.must_equal("Ansible, Inc.")
@@ -1782,7 +1615,7 @@ describe Krikri::PythonModuleRunner do
   end
 
   it "shim provides ansible.module_utils.six for modules importing it" do
-    skip("python3 not available") unless File.exists?("/usr/bin/python3")
+    skip_unless_python3
     # Issue #903's own repro: a custom module doing `from
     # ansible.module_utils.six import string_types`, the same import
     # amazon.aws' module_utils use. Real ansible bundles its vendored six
@@ -1794,33 +1627,25 @@ describe Krikri::PythonModuleRunner do
     # 'ansible.module_utils.six'" where ansible-playbook reported ok=1.
     # six ships as a package because modules import its `six.moves`
     # submodules too, so both shapes are exercised.
-    work_dir = File.join(Dir.tempdir, "krikri-shim-spec-#{Random.rand(1_000_000)}")
-    Dir.mkdir_p(work_dir)
-    Krikri::PythonModuleRunner.write_module_utils_bundle(work_dir)
-    module_path = File.join(work_dir, "six_spec.py")
-    File.write(module_path, "from ansible.module_utils.basic import AnsibleModule\n" \
-                            "from ansible.module_utils.six import string_types, text_type, binary_type, ensure_text\n" \
-                            "from ansible.module_utils.six.moves import reduce\n" \
-                            "from ansible.module_utils.six.moves.urllib.parse import urlparse\n" \
-                            "import ansible.module_utils.six as six\n" \
-                            "module = AnsibleModule(argument_spec={})\n" \
-                            "module.exit_json(changed=False,\n" \
-                            "                 is_str=isinstance('x', string_types),\n" \
-                            "                 text=ensure_text(b'spec'),\n" \
-                            "                 types_ok=(isinstance('x', text_type) and isinstance(b'x', binary_type)),\n" \
-                            "                 items=sorted(six.iteritems({'a': 1})),\n" \
-                            "                 reduced=reduce(lambda a, b: a + b, [1, 2]),\n" \
-                            "                 path=urlparse('http://h/p').path,\n" \
-                            "                 py3=six.PY3)\n")
-    stdout_io = IO::Memory.new
-    err = IO::Memory.new
-    status = Process.run("/usr/bin/python3", [module_path],
-      input: IO::Memory.new(%({"ANSIBLE_MODULE_ARGS": {}})),
-      output: stdout_io, error: err)
-    FileUtils.rm_r(work_dir)
-    status.success?.must_equal(true)
+    status_ok, parsed, err = run_shim_module("six_spec.py",
+      "from ansible.module_utils.basic import AnsibleModule\n" \
+      "from ansible.module_utils.six import string_types, text_type, binary_type, ensure_text\n" \
+      "from ansible.module_utils.six.moves import reduce\n" \
+      "from ansible.module_utils.six.moves.urllib.parse import urlparse\n" \
+      "import ansible.module_utils.six as six\n" \
+      "module = AnsibleModule(argument_spec={})\n" \
+      "module.exit_json(changed=False,\n" \
+      "                 is_str=isinstance('x', string_types),\n" \
+      "                 text=ensure_text(b'spec'),\n" \
+      "                 types_ok=(isinstance('x', text_type) and isinstance(b'x', binary_type)),\n" \
+      "                 items=sorted(six.iteritems({'a': 1})),\n" \
+      "                 reduced=reduce(lambda a, b: a + b, [1, 2]),\n" \
+      "                 path=urlparse('http://h/p').path,\n" \
+      "                 py3=six.PY3)\n",
+      %({"ANSIBLE_MODULE_ARGS": {}}),
+      keep_err: true)
+    status_ok.must_equal(true)
     err.to_s.wont_include("ModuleNotFoundError")
-    parsed = Krikri::PythonModuleRunner.parse_module_output(stdout_io.to_s).not_nil!
     parsed["is_str"].as_bool.must_equal(true)
     parsed["text"].as_s.must_equal("spec")
     parsed["types_ok"].as_bool.must_equal(true)
@@ -1831,7 +1656,7 @@ describe Krikri::PythonModuleRunner do
   end
 
   it "shim provides ansible.module_utils.common.warnings for modules importing warn" do
-    skip("python3 not available") unless File.exists?("/usr/bin/python3")
+    skip_unless_python3
     # Issue #908's own repro: a custom module importing warn from
     # ansible.module_utils.common.warnings. Real ansible ships that file in
     # the AnsiballZ payload and merges the recorded warning into the module
@@ -1839,26 +1664,18 @@ describe Krikri::PythonModuleRunner do
     # lacked the file, failing with ModuleNotFoundError. The shim records the
     # warning in a module-global store and basic.py pulls it into
     # result['warnings'] on exit_json, matching real's get_warnings() merge.
-    work_dir = File.join(Dir.tempdir, "krikri-shim-spec-#{Random.rand(1_000_000)}")
-    Dir.mkdir_p(work_dir)
-    Krikri::PythonModuleRunner.write_module_utils_bundle(work_dir)
-    module_path = File.join(work_dir, "warnings_spec.py")
-    File.write(module_path, "from ansible.module_utils.basic import AnsibleModule\n" \
-                            "from ansible.module_utils.common.warnings import warn, deprecate, get_warning_messages\n" \
-                            "module = AnsibleModule(argument_spec={})\n" \
-                            "warn('hello')\n" \
-                            "deprecate('gone', version='2.0')\n" \
-                            "recorded = get_warning_messages()\n" \
-                            "module.exit_json(changed=False, recorded=list(recorded))\n")
-    stdout_io = IO::Memory.new
-    err = IO::Memory.new
-    status = Process.run("/usr/bin/python3", [module_path],
-      input: IO::Memory.new(%({"ANSIBLE_MODULE_ARGS": {}})),
-      output: stdout_io, error: err)
-    FileUtils.rm_r(work_dir)
-    status.success?.must_equal(true)
+    status_ok, parsed, err = run_shim_module("warnings_spec.py",
+      "from ansible.module_utils.basic import AnsibleModule\n" \
+      "from ansible.module_utils.common.warnings import warn, deprecate, get_warning_messages\n" \
+      "module = AnsibleModule(argument_spec={})\n" \
+      "warn('hello')\n" \
+      "deprecate('gone', version='2.0')\n" \
+      "recorded = get_warning_messages()\n" \
+      "module.exit_json(changed=False, recorded=list(recorded))\n",
+      %({"ANSIBLE_MODULE_ARGS": {}}),
+      keep_err: true)
+    status_ok.must_equal(true)
     err.to_s.wont_include("ModuleNotFoundError")
-    parsed = Krikri::PythonModuleRunner.parse_module_output(stdout_io.to_s).not_nil!
     parsed["recorded"].as_a.map { |v| v.as_s }.must_equal(["hello"])
     parsed["warnings"].as_a.map { |v| v.as_s }.must_equal(["hello"])
   end
@@ -1898,7 +1715,7 @@ describe Krikri::PythonModuleRunner do
     # collection through ANSIBLE_COLLECTIONS_PATH only (its own env, no
     # process-wide mutation), which no python has on sys.path - the import
     # can only resolve through the PYTHONPATH the plugin now builds.
-    skip("python3 not available") unless File.exists?("/usr/bin/python3")
+    skip_unless_python3
     fixture_root = PluginSpecHelper.tmp_path("pymod-coll-path")
     mu = File.join(fixture_root, "ansible_collections", "testns", "coll", "plugins", "module_utils")
     Dir.mkdir_p(mu)
@@ -1953,7 +1770,7 @@ describe Krikri::PythonModuleRunner do
   end
 
   it "runs a module importing a collection module_utils from the staged payload alone" do
-    skip("python3 not available") unless File.exists?("/usr/bin/python3")
+    skip_unless_python3
     fixture_root = PluginSpecHelper.tmp_path("pymod-coll-stage")
     mu = File.join(fixture_root, "ansible_collections", "testns", "coll", "plugins", "module_utils")
     Dir.mkdir_p(mu)
