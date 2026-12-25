@@ -1,0 +1,2 @@
+# Destination for the template demo; specs override with a per-test tmp path.
+template_src_no_templates_dir_output: /tmp/template_src_no_templates_dir_output.txt
