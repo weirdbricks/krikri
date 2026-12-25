@@ -32,14 +32,19 @@ Fiber.yield
 
 JINJA_RENDERER_URL_LOOKUP_BASE = "http://#{JINJA_RENDERER_URL_LOOKUP_TEST_ADDRESS}"
 
+# Renderer over an empty scope, for the many filter/test specs below
+# that need no variables.
+private def empty_renderer
+  Krikri::VariableSubstitutor::JinjaRenderer.new({} of String => JSON::Any)
+end
+
+# Renderer over the given variable scope.
+private def renderer_for(vars : Hash(String, JSON::Any))
+  Krikri::VariableSubstitutor::JinjaRenderer.new(vars)
+end
+
 describe Krikri::VariableSubstitutor::JinjaRenderer do
   serial! # mutates process-global state (ENV / engine settings)
-
-  # Renderer over an empty scope, for the many filter/test specs below
-  # that need no variables.
-  def empty_renderer
-    Krikri::VariableSubstitutor::JinjaRenderer.new({} of String => JSON::Any)
-  end
 
   it "re-templates a variable whose own value is itself a {{ }} expression" do
     # Ansible recursively re-templates every variable value wherever it is
@@ -170,7 +175,7 @@ describe Krikri::VariableSubstitutor::JinjaRenderer do
     # function calls, so the filter got ONE list argument and rendered
     # x|['a', 'b'] - listed here with builtin filters so the spec does
     # not depend on a filter_plugins/*.py being importable.
-    renderer = Krikri::VariableSubstitutor::JinjaRenderer.new(Hash(String, JSON::Any).new)
+    renderer = empty_renderer
 
     renderer.render("{{ 'abc' | replace(*['a', 'x']) }}").must_equal("xbc")
     renderer.render("{{ ['a', 'b'] | join(*['-']) }}").must_equal("a-b")
@@ -356,7 +361,7 @@ describe Krikri::VariableSubstitutor::JinjaRenderer do
   it "renders the hash filter, Ansible's own filter" do
     # Values are Python hashlib's hex digests
     # (geerlingguy.supervisor's `{SHA}{{ supervisor_password|hash('sha1') }}`).
-    renderer = Krikri::VariableSubstitutor::JinjaRenderer.new({} of String => JSON::Any)
+    renderer = empty_renderer
     renderer.render(%({{ "mysecret" | hash('sha1') }})).must_equal("e9fe51f94eadabf54dbf2fbbd57188b9abee436e")
     renderer.render(%({{ "mysecret" | hash }})).must_equal("e9fe51f94eadabf54dbf2fbbd57188b9abee436e")
     renderer.render(%({{ "mysecret" | hash('md5') }})).must_equal("06c219e5bc8378f3a8a3f83b4b7e4649")
@@ -374,7 +379,7 @@ describe Krikri::VariableSubstitutor::JinjaRenderer do
     # render through TemplateActionPlugin's own per-render environment.)
     # The same backreference behavior through the hand-rolled evaluator
     # is covered separately in filter_core_test.cr/filter_engine_test.cr.
-    renderer = Krikri::VariableSubstitutor::JinjaRenderer.new({} of String => JSON::Any)
+    renderer = empty_renderer
     renderer.render(
       %({{ "OpenSSH_8.9p1 Ubuntu-3, OpenSSL 3.0.2 15 Mar 2022" | regex_replace('.*_([0-9]*.[0-9]).*', '\\1') }})
     ).must_equal("8.9")
@@ -979,8 +984,7 @@ describe Krikri::VariableSubstitutor::JinjaRenderer do
     exclusive!
 
     it "expanduser/expandvars expand ~ and $VAR from the controller's environment" do
-      v = Hash(String, JSON::Any).new
-      renderer = Krikri::VariableSubstitutor::JinjaRenderer.new(v)
+      renderer = empty_renderer
       original_home = ENV["HOME"]?
       ENV["HOME"] = "/home/testuser"
       begin
@@ -1252,7 +1256,7 @@ describe Krikri::VariableSubstitutor::JinjaRenderer do
     # plugin. The bare spelling does not resolve in real (ansible's lookup
     # loader only searches ansible.builtin plus its redirect table), so it
     # must keep failing as not-found.
-    renderer = Krikri::VariableSubstitutor::JinjaRenderer.new({} of String => JSON::Any)
+    renderer = empty_renderer
 
     # override_all pins the generated string to one character so the
     # comparison stays deterministic.
@@ -1524,8 +1528,7 @@ describe "JinjaRenderer.rerender_nested_templates scalar-vs-container parse-back
   it "exposes `environment` as a Jinja global mapped to the controller's OS env vars" do
     # Ansible's Templar always exposes the `environment` global
     # (GROG.debug-variable's `{{ environment | to_nice_json }}`).
-    v = Hash(String, JSON::Any).new
-    renderer = Krikri::VariableSubstitutor::JinjaRenderer.new(v)
+    renderer = empty_renderer
     ENV["KRIKRI_TEST_ENV_PROBE"] = "probe-value"
     renderer.render("{{ environment.KRIKRI_TEST_ENV_PROBE }}").must_equal("probe-value")
   ensure
@@ -1536,8 +1539,7 @@ describe "JinjaRenderer.rerender_nested_templates scalar-vs-container parse-back
     # gzevd.docuum's docuum.service.j2 uses `{%+ if ... +%}`: the `+`
     # modifier keeps the whitespace trim_blocks/lstrip_blocks would
     # otherwise strip, so the newline must survive on both sides.
-    v = Hash(String, JSON::Any).new
-    renderer = Krikri::VariableSubstitutor::JinjaRenderer.new(v)
+    renderer = empty_renderer
     rendered = renderer.render(
       "ExecStart=/usr/bin/docuum {%+ if true +%}\n" \
       "StandardOutput=syslog\n" \
@@ -1588,7 +1590,7 @@ describe "JinjaRenderer inline string-literal escapes" do
   # Only {{ }} passes through verbatim; {% %} statement literals and
   # real .j2 files still decode. All expectations are live-verified.
   private def renderer
-    Krikri::VariableSubstitutor::JinjaRenderer.new(Hash(String, JSON::Any).new)
+    empty_renderer
   end
 
   it "renders a digit escape as a literal backslash, not an octal control character" do
@@ -1632,7 +1634,7 @@ describe "out-of-range subscript strictness" do
   # so BOTH entry points fail the task, while `| default(...)` still
   # catches the failure the way Ansible answers it.
   it "raises on an out-of-range list index through evaluate_value!" do
-    renderer = Krikri::VariableSubstitutor::JinjaRenderer.new(
+    renderer = renderer_for(
       {"list_ints" => JSON.parse(%([3, 1, 2]))} of String => JSON::Any)
     assert_raises_message(KrikriJinja::TemplateError, "list object has no element 9") do
       renderer.evaluate_value!("list_ints[9]")
@@ -1640,7 +1642,7 @@ describe "out-of-range subscript strictness" do
   end
 
   it "raises on an integer subscript of a None base through evaluate_value!" do
-    renderer = Krikri::VariableSubstitutor::JinjaRenderer.new(
+    renderer = renderer_for(
       {"none_var" => JSON::Any.new(nil)} of String => JSON::Any)
     assert_raises_message(KrikriJinja::TemplateError, "None has no element 0") do
       renderer.evaluate_value!("none_var[0]")
@@ -1648,13 +1650,13 @@ describe "out-of-range subscript strictness" do
   end
 
   it "still lets default() consume an out-of-range index" do
-    renderer = Krikri::VariableSubstitutor::JinjaRenderer.new(
+    renderer = renderer_for(
       {"list_ints" => JSON.parse(%([3, 1, 2]))} of String => JSON::Any)
     renderer.evaluate_value!("list_ints[9] | default('x')").must_equal(JSON::Any.new("x"))
   end
 
   it "keeps an in-range negative index and a lenient dict-key miss working" do
-    renderer = Krikri::VariableSubstitutor::JinjaRenderer.new(
+    renderer = renderer_for(
       {"list_ints" => JSON.parse(%([3, 1, 2])), "dict_simple" => JSON.parse(%({"a": 1}))} of String => JSON::Any)
     renderer.evaluate_value!("list_ints[-1]").must_equal(JSON::Any.new(2_i64))
     renderer.evaluate_value!("dict_simple['missing']").must_be_nil
@@ -1668,13 +1670,13 @@ describe "lazy generator stringification" do
   # before stringification - `{{ l | unique ~ 'x' }}` renders
   # "['b', 'a']x", never the engine's internal generator repr.
   it "renders a `~`-concatenated generator result as a real list" do
-    renderer = Krikri::VariableSubstitutor::JinjaRenderer.new(
+    renderer = renderer_for(
       {"list_strs" => JSON.parse(%(["b", "a", "b"]))} of String => JSON::Any)
     renderer.render("{{ list_strs | unique ~ 'x' }}").must_equal("['b', 'a']x")
   end
 
   it "renders a bare generator result as a real list" do
-    renderer = Krikri::VariableSubstitutor::JinjaRenderer.new(
+    renderer = renderer_for(
       {"list_strs" => JSON.parse(%(["b", "a", "b"]))} of String => JSON::Any)
     renderer.render("{{ list_strs | unique }}").must_equal("['b', 'a']")
   end
@@ -1686,31 +1688,31 @@ end
 # dynamic.cnf.j2).
 describe "filter call boundaries materialize lazy generators (xolyu.mariadb)" do
   it "takes the length of a select() generator" do
-    renderer = Krikri::VariableSubstitutor::JinjaRenderer.new(
+    renderer = renderer_for(
       {"list_strs" => JSON.parse(%(["a", "b", "c"]))} of String => JSON::Any)
     renderer.evaluate_value!("list_strs | select('match', '^[ab]$') | length").must_equal(JSON::Any.new(2_i64))
   end
 
   it "takes the length of a reject() generator" do
-    renderer = Krikri::VariableSubstitutor::JinjaRenderer.new(
+    renderer = renderer_for(
       {"list_strs" => JSON.parse(%(["a", "b", "c"]))} of String => JSON::Any)
     renderer.evaluate_value!("list_strs | reject('match', '^[ab]$') | length").must_equal(JSON::Any.new(1_i64))
   end
 
   it "adds a select() generator to a plain list" do
-    renderer = Krikri::VariableSubstitutor::JinjaRenderer.new(
+    renderer = renderer_for(
       {"list_strs" => JSON.parse(%(["a", "b", "c"])), "handled" => JSON.parse(%(["z"]))} of String => JSON::Any)
     renderer.evaluate_value!("handled + (list_strs | select('match', '^[ab]$'))").must_equal(JSON.parse(%(["z", "a", "b"])))
   end
 
   it "takes the length of a map() generator" do
-    renderer = Krikri::VariableSubstitutor::JinjaRenderer.new(
+    renderer = renderer_for(
       {"list_strs" => JSON.parse(%(["a", "b", "c"]))} of String => JSON::Any)
     renderer.evaluate_value!("list_strs | map('upper') | length").must_equal(JSON::Any.new(3_i64))
   end
 
   it "still raises a deferred generator error, now at the consuming boundary" do
-    renderer = Krikri::VariableSubstitutor::JinjaRenderer.new(
+    renderer = renderer_for(
       {"list_strs" => JSON.parse(%(["a", "b", "c"]))} of String => JSON::Any)
     assert_raises(KrikriJinja::TemplateError) do
       renderer.evaluate_value!("list_strs | slice(0) | length")
@@ -1970,7 +1972,7 @@ describe "unknown filter wording by Jinja compiler frame (issue #2293)" do
   # named 'x' found."); every other construct resolves at compile time
   # ("Syntax error in template: No filter named 'x'.") (issue #2293).
   it "words a soft-frame filter name as a render failure on both render paths" do
-    renderer = Krikri::VariableSubstitutor::JinjaRenderer.new({} of String => JSON::Any)
+    renderer = empty_renderer
     template = "{% if 1|no_such_filter %}yes{% else %}no{% endif %}"
 
     assert_raises_message(Krikri::VariableSubstitutor::TemplateRenderError,
@@ -1984,7 +1986,7 @@ describe "unknown filter wording by Jinja compiler frame (issue #2293)" do
   end
 
   it "keeps the compile-time wording for a name outside a soft frame" do
-    renderer = Krikri::VariableSubstitutor::JinjaRenderer.new({} of String => JSON::Any)
+    renderer = empty_renderer
     template = "{% for i in [1] %}{{ i|no_such_filter }}{% endfor %}"
 
     assert_raises_message(Krikri::VariableSubstitutor::FilterEngine::UnknownFilterError,
