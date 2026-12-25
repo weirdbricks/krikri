@@ -42,3 +42,14 @@ playbook.yml...` runs a playbook under `ansible-playbook` and
 [krikri-playbook-generator](https://github.com/weirdbricks/krikri-playbook-generator)
 repo goes wider: it generates valid and deliberately mutated playbooks per
 module and compares both engines on them in fresh containers.
+
+## Contributing
+
+Contributions welcome! Please:
+
+1. Review the existing code structure and [KNOWN_MISSING.md](../KNOWN_MISSING.md)
+2. Verify any Ansible-compatibility claims against `ansible-playbook`
+   output, not just documentation
+3. Test your changes thoroughly (`scripts/minitest.sh`, and `compat/run.cr` for
+   plugin behavior changes)
+4. Submit a pull request with a clear description
