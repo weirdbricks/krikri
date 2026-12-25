@@ -371,9 +371,9 @@ module Krikri
         return
       end
 
-      # Real's action plugin rejects a non-mapping argument_spec with its
-      # own AnsibleActionFail BEFORE any option validation runs (issue
-      # #764, live-verified vs 2.19.11) - the collapsed one-segment [ERROR]
+      # Real's action plugin raises an AnsibleError for a non-mapping
+      # argument_spec BEFORE any option validation runs (issue #764,
+      # live-verified vs 2.21.6) - the collapsed one-segment [ERROR]
       # chain at the task's own Origin, fatal msg "Task failed: <msg>".
       # The parser captures the literal-value shapes' class name; the
       # string shapes are decided here.
@@ -402,7 +402,7 @@ module Krikri
         # without template markers rides it UNCHANGED - it is never
         # re-parsed as JSON/YAML, so even a JSON-shaped one
         # (`'{"a": {...}}'`) stays a tagged str and fails the dict check
-        # (live-verified vs 2.19.11).
+        # (live-verified vs 2.21.6).
         unless raw_spec.includes?("{{") || raw_spec.includes?("{%")
           return validate_args_spec_type_failure(task, host, "ansible.module_utils._internal._datatag._AnsibleTaggedStr")
         end
@@ -411,13 +411,19 @@ module Krikri
         rescue ex : UndefinedVariableError
           return validate_args_inline_finalization_value_failure(task, host, "argument_spec", ex.message || "", inline_source)
         end
-        parsed = Krikri.parse_json_or_python_literal(rendered)
+        parsed = if rendered.empty?
+                   VariableSubstitutor::Rerender.whole_span_structured(vars_context, raw_spec) ||
+                     VariableSubstitutor::Rerender.rendered_value(raw_spec, rendered)
+                 else
+                   Krikri.parse_json_or_python_literal(rendered)
+                 end
         if spec_hash = parsed.as_h?
           options = spec_hash
         else
           # The template resolved to a non-mapping value; the reported
           # class follows the RESOLVED type (a `{{ spec }}` resolving to
-          # a string fails as _AnsibleTaggedStr, live-verified).
+          # a string fails as _AnsibleTaggedStr, null as NoneType -
+          # live-verified vs 2.21.6).
           return validate_args_spec_type_failure(task, host, datatag_class_name(parsed))
         end
       elsif task.validate_argument_spec_inline?
@@ -463,13 +469,13 @@ module Krikri
       options = rendered_options if rendered_options
 
       # The action plugin validates combine_vars(args_from_task_vars,
-      # provided_arguments) in BOTH forms (2.19.11 source + live: an
+      # provided_arguments) in BOTH forms (2.21.6 source + live: an
       # inline task's required option is satisfied by a play var of the
       # same name) - the inline task's own `provided_arguments:` dict
       # merely wins over same-named vars.
       #
       # Before any of that, real rejects a non-mapping provided_arguments
-      # exactly like a non-mapping argument_spec (2.19.11 plugin source:
+      # exactly like a non-mapping argument_spec (2.21.6 plugin source:
       # the argument_spec check first, then provided_arguments'), so a
       # bare `provided_arguments: 49` fails the task instead of silently
       # validating the vars context alone.
@@ -483,7 +489,7 @@ module Krikri
       # normally while one yielding anything else fails with that type's
       # class. The resolution keeps the value's own type rather than
       # re-parsing its TEXT: a variable holding the string '{"a": 1}'
-      # stays a tagged str and fails (live-verified vs 2.19.11). An
+      # stays a tagged str and fails (live-verified vs 2.21.6). An
       # undefined name fails in the finalization shape, like every other
       # task arg.
       if raw_provided = task.validate_argument_spec_raw_provided
@@ -609,7 +615,7 @@ module Krikri
                  # line for this failure too - an <unknown>-Origin segment
                  # for the role-synthesized task (the failure carries no
                  # source location of its own), the task's own source
-                 # location for the inline form (live-captured 2.19.11).
+                 # location for the inline form (live-captured 2.21.6).
                  if task.validate_argument_spec_inline?
                    emit_validate_args_inline_failure_block(task, "Action failed: #{message}")
                  else
@@ -658,7 +664,7 @@ module Krikri
       # a bare ok just produced (issue #1081). The passing
       # registered shape keeps the action's full result - the msg real
       # registers ("The arg spec validation passed") and validate_args_context
-      # included, live-verified vs 2.19.11's registered debug-var shape - even
+      # included, live-verified vs 2.21.6's registered debug-var shape - even
       # though the display-visible result above omits the msg (the callback
       # never surfaces it under the ok line). register_result backfills
       # changed/failed and the failing shape's exception placeholder.
@@ -681,17 +687,18 @@ module Krikri
 
     # The failure shape for a validate-args var-value templating failure
     # (real's get_args_from_task_vars raises inside the action plugin, so
-    # the task executor's own wrapper - not the plugin's AnsibleActionFail
-    # path - builds the result): fatal msg "Task failed: <error>" with no
+    # the task executor's own wrapper - not the plugin's own type-check
+    # error path - builds the result): fatal msg "Task failed: <error>" with no
     # "Validation of arguments failed:" body and no argument_errors key
     # (deekayen.cert_checker's `cert_checker_email` default,
-    # round 5460361, live-verified vs 2.19.11).
+    # round 5460361, live-verified vs 2.21.6).
     private def validate_args_templating_failure(task : Task, host : Host, message : String, options : Hash(String, JSON::Any), value_origin : String? = nil) : Nil
       emit_validate_args_error_block(task, message, options, value_origin)
       result = JSON::Any.new({
-        "changed" => JSON::Any.new(false),
-        "failed"  => JSON::Any.new(true),
-        "msg"     => JSON::Any.new("Task failed: #{message}"),
+        "changed"                              => JSON::Any.new(false),
+        "failed"                               => JSON::Any.new(true),
+        "msg"                                  => JSON::Any.new("Task failed: #{message}"),
+        "_ansible_validate_args_error_emitted" => JSON::Any.new(true),
       } of String => JSON::Any)
       ignore_errors = resolve_task_ignore_errors(task, host: host)
       ResultDisplay.display_result(host, result, @diff_mode, ignore_errors: ignore_errors, module_name: task.module_name, delegate_target: delegate_display_target(task, host), source_task: task)
@@ -702,8 +709,8 @@ module Krikri
 
     # Real's validate_argument_spec action plugin rejects a non-mapping
     # argument_spec (and, with the same shape, provided_arguments) with its
-    # own AnsibleActionFail before any option validation runs (issue #764,
-    # live-verified vs 2.19.11): the collapsed one-segment [ERROR] chain at
+    # own AnsibleError before any option validation runs (issue #764,
+    # live-verified vs 2.21.6): the collapsed one-segment [ERROR] chain at
     # the task's own Origin (the _ansible_action_level route in
     # ResultDisplay) and the "Task failed: " brief in the fatal msg - no
     # argument_errors/argument_spec_data keys, unlike the
@@ -1000,9 +1007,9 @@ module Krikri
       line.size - line.lstrip.size
     end
 
-    # The Python class name real 2.19.11's datatag layer reports for a
+    # The Python class name real 2.21.6's datatag layer reports for a
     # RESOLVED value in "expected dict and got <class '...'>" (live-verified
-    # vs 2.19.11 on the issue #764 matrix: strings/integers/lists ride the
+    # vs 2.21.6 on the issue #764 matrix: strings/integers/lists ride the
     # tagged subclasses, bools stay plain and null is NoneType; floats
     # follow the same datatag rule).
     private def datatag_class_name(value : JSON::Any) : String
@@ -1033,9 +1040,8 @@ module Krikri
     # lazily, per task, after its when: - so a reached task fails there
     # (rc=2) with the two-segment "Cannot resolve '...' to an action or
     # module." [ERROR] chain (task-level Origin at the task's name line,
-    # cause's at the directive's module-name token - live-captured vs
-    # 2.19.11 on the xlab_si.nuage_create_entity repro and vs 2.21.6 on
-    # the `action: echo hi` one), while a when:-false task is an ordinary
+    # cause's at the directive's module-name token - live-verified vs
+    # 2.21.6), while a when:-false task is an ordinary
     # skip. The returned
     # result flows through the normal failure pipeline (display, stats,
     # halt) - the chain is emitted HERE so it precedes the fatal line,
@@ -1065,7 +1071,7 @@ module Krikri
     # segment carrying the bare message with the task's own Origin (the
     # _ansible_action_level + _ansible_error_detail pair the action-plugin
     # exception path uses), and the registered result keeps failed: true,
-    # changed: false (live-verified vs 2.19.11). The module name in the
+    # changed: false (live-verified vs 2.21.6). The module name in the
     # message is the AS-WRITTEN spelling.
     private def import_playbook_missing_interpreter_failure(task : Task) : JSON::Any
       name = task.unavailable_module || task.module_name
@@ -1174,13 +1180,15 @@ module Krikri
       puts text
     end
 
-    # The [ERROR] block real 2.19.11 prints before the fatal line for
+    # The [ERROR] block real 2.21.6 prints before the fatal line for
     # that same validate-args templating crash: the headline, a
-    # "Task failed." segment whose Origin is <unknown> (the exception
-    # carries no tagged origin of its own, so the segment body is the
-    # task's python-repr'd args run through textwrap.shorten's 120-char
-    # event truncation) and the bare template error with the DEFINING
-    # var layer's own Origin as the cause (live-captured 2.19.11).
+    # "Task failed." segment whose Origin is <unknown> for the ROLE form
+    # (the exception carries no tagged origin of its own, so the segment
+    # body is the task's python-repr'd args run through
+    # textwrap.shorten's 120-char event truncation) - or the task's own
+    # source Origin, with no repr body, for the INLINE form - and the
+    # bare template error with the DEFINING var layer's own Origin as
+    # the cause (live-captured vs 2.21.6).
     # VALUE_ORIGIN is the block for the spec option whose value was being
     # templated, when the caller knows it: real tags that value with the
     # position it was defined at, so its own declaration is the answer even
@@ -1190,11 +1198,16 @@ module Krikri
     @@validate_args_error_blocks_seen = Set(String).new
 
     private def emit_validate_args_error_block(task : Task, message : String, options : Hash(String, JSON::Any), value_origin : String? = nil) : Nil
+      inline_origin = task.validate_argument_spec_inline? ? validate_args_task_origin_block(task) : nil
       text = String.build do |io|
         io << "[ERROR]: Task failed: " << message << "\n"
         io << "\nTask failed.\n"
-        io << "Origin: <unknown>\n"
-        io << "\n" << Krikri::ResultDisplay.shorten_event_source(validate_args_action_repr(task, options)) << "\n"
+        if origin_block = inline_origin
+          io << origin_block
+        else
+          io << "Origin: <unknown>\n"
+          io << "\n" << Krikri::ResultDisplay.shorten_event_source(validate_args_action_repr(task, options)) << "\n"
+        end
         io << "\n<<< caused by >>>\n\n"
         io << message << "\n"
         if value_origin
@@ -1227,7 +1240,7 @@ module Krikri
       book_failure_halt(host) unless ignore_errors
     end
 
-    # The [ERROR] block real 2.19.11 prints before the fatal line when the
+    # The [ERROR] block real 2.21.6 prints before the fatal line when the
     # ROLE form's argument_spec itself fails to template during
     # finalization of the synthesized task's own args (issue #270,
     # kliwniloc.borgbackup: borg_server_host_url's `default: "{{ borg_
@@ -1383,12 +1396,12 @@ module Krikri
       end
     end
 
-    # The [ERROR] block real 2.19.11 prints before the fatal line when the
+    # The [ERROR] block real 2.21.6 prints before the fatal line when the
     # SPEC VALIDATION itself fails (not the templating crash above): a
     # single-level AnsibleActionFail with no cause chain, so the block is
     # just the headline, the <unknown>-Origin segment and the shortened
     # python-repr of the action call - no "Task failed." segment and no
-    # "caused by" stanza (live-captured vs 2.19.11, issue #103 role repro).
+    # "caused by" stanza (live-captured vs 2.21.6, issue #103 role repro).
     private def emit_validate_args_spec_failure_block(task : Task, message : String, options : Hash(String, JSON::Any)) : Nil
       text = String.build do |io|
         io << "[ERROR]: Task failed: " << message << "\n"
@@ -1403,29 +1416,35 @@ module Krikri
     # Same failure for the INLINE (user-written) task: real's segment
     # carries the task's own source location as the Origin (the name key's
     # position, like every other task-level error), with no repr body
-    # (live-captured vs 2.19.11, issue #103 inline repro).
+    # (live-captured vs 2.21.6, issue #103 inline repro).
     private def emit_validate_args_inline_failure_block(task : Task, message : String) : Nil
+      origin_block = validate_args_task_origin_block(task) || return
+      text = String.build do |io|
+        io << "[ERROR]: Task failed: " << message << "\n"
+        io << origin_block
+        io << "\n"
+      end
+      return unless @@validate_args_error_blocks_seen.add?(text)
+      puts text
+    end
+
+    # The task's own source-location context block (the name key's
+    # position, like every other task-level error), or nil when the file
+    # or position is unavailable. A nameless task's origin is the module
+    # key line itself - the same fallback emit_when_error_chain uses.
+    private def validate_args_task_origin_block(task : Task) : String?
       path = task.source_file || @playbook_file
-      return unless path && File.file?(path)
+      return nil unless path && File.file?(path)
 
       lines = File.read_lines(path)
       if located = locate_name_line(lines, task)
         name_idx, name_col = located
       else
-        # A nameless task's origin is the module key line itself - the
-        # same fallback emit_when_error_chain uses.
-        return unless task.source_line > 0 && task.source_line <= lines.size
+        return nil unless task.source_line > 0 && task.source_line <= lines.size
         name_idx = task.source_line - 1
         name_col = task.source_col > 0 ? task.source_col : (lines[name_idx].size - lines[name_idx].lstrip.size + 1)
       end
-
-      text = String.build do |io|
-        io << "[ERROR]: Task failed: " << message << "\n"
-        io << origin_context_block(path, lines, name_idx + 1, name_col)
-        io << "\n"
-      end
-      return unless @@validate_args_error_blocks_seen.add?(text)
-      puts text
+      origin_context_block(path, lines, name_idx + 1, name_col)
     end
 
     # Mirrors Python's repr() for the shapes an argument-spec value can
@@ -1457,7 +1476,7 @@ module Krikri
 
     # Python's own str() of a resolved value, for the lookup-plugin and
     # loop type error wordings ("got 'False' of type <class 'bool'>)",
-    # live-verified matrix vs 2.19.11). Python's str() of a container is
+    # live-verified matrix vs 2.21.6). Python's str() of a container is
     # its repr(), so a list/dict renders single-quoted with ", " separators
     # - ansible's dict lookup interpolates one into its type refusal
     # ("got '['one', 'two']' of type ...", live-verified vs 2.21.6).
@@ -1514,7 +1533,7 @@ module Krikri
         # with_items' scalar-wrapping and iterated once with the WHOLE repr
         # text as item. Ansible converts a template-resolved string that
         # looks like a Python list literal back into a real list and
-        # iterates its elements (live-verified vs 2.19: item=docker), so
+        # iterates its elements (live-verified vs 2.21.6: item=docker), so
         # recover the list the same way. Only attempted for bracket-shaped
         # text: a genuine string value starting with '[' that is not a
         # literal stays a scalar (the repair fails and the text is kept).
@@ -2333,7 +2352,7 @@ module Krikri
     # *inherited_when* is the enclosing block:'s own when: text - a block
     # whose when: was False hands it to every child's skip line, whose -v
     # dump carries it as false_condition exactly like a task-level
-    # when:-false skip (live-verified vs 2.19.11).
+    # when:-false skip (live-verified vs 2.21.6).
     private def print_skipped_tasks(tasks : Array(Task), host : Host, inherited_when : String? = nil, block_task : Task? = nil) : Nil
       tasks.each do |nested_task|
         # Real reaches every child of a when:-false block (each one's
@@ -2431,7 +2450,7 @@ module Krikri
         # single bare line a non-looped task gets: the inherited
         # condition is evaluated per loop item, so real prints ONE
         # `skipping: [host] => (item=...)` line per item plus the usual
-        # trailing `skipping: [host]` line (live-verified vs 2.19.11).
+        # trailing `skipping: [host]` line (live-verified vs 2.21.6).
         # A looped meta: is the exception - real ignores its loop on the
         # skip path entirely and prints the single meta skip line (or
         # nothing at all for the actions that reject a when: outright).
@@ -2520,7 +2539,7 @@ module Krikri
     # skip prints ONE `skipping: [host] => (item=...)` line per item
     # followed by the usual trailing `skipping: [host]` line - not the
     # single bare line a non-looped task gets (live-verified vs
-    # 2.19.11). The loop source is still resolved and rendered here,
+    # 2.21.6). The loop source is still resolved and rendered here,
     # exactly like the executed path would, because the per-item labels
     # show the RENDERED items - with the same two collapses real does
     # instead of printing per-item lines:
@@ -2573,7 +2592,7 @@ module Krikri
         # lookup term of the wrong type) FAILS the task even when the
         # inherited when: in play here is already False: real raises the
         # loop keyword's type error at task-keyword finalization, before
-        # any when: verdict (live-verified vs 2.19.11, round 5410000 -
+        # any when: verdict (live-verified vs 2.21.6, round 5410000 -
         # the plain-skip collapse below only covers an UNDEFINED source).
         # One clean failed task, banner already printed by the caller.
         emit_loop_source_error_block(task, ex)
@@ -2728,7 +2747,7 @@ module Krikri
     # displayed dump is just {false_condition[, item]}, while every other
     # module's is the full cleaned skip result - changed, skip_reason,
     # false_condition, plus ansible_loop_var + the item for loop items
-    # (live-verified vs 2.19.11 across debug/fail/set_fact/assert/file/
+    # (live-verified vs 2.21.6 across debug/fail/set_fact/assert/file/
     # command/include_tasks/include_role). A meta: child gets real's own
     # meta dump - msg/skip_reason naming the action and what was NOT done
     # (see meta_skip_dump).
@@ -3253,7 +3272,7 @@ module Krikri
       # An explicit None content (`content:` with no value, or a whole-span
       # null template) must NOT be swallowed by the src inliner: real's
       # content is None there, so the SRC path runs with the task's own
-      # src untouched (live-verified vs 2.19.11, issue #20) - an inlined
+      # src untouched (live-verified vs 2.21.6, issue #20) - an inlined
       # content would silently turn the task into a content copy. An
       # ABSENT content keeps inlining (the small-src optimization).
       return params if (inline_content = params["content"]?) && inline_content == Krikri::NONE_SENTINEL
@@ -3285,7 +3304,7 @@ module Krikri
       local_connection = PluginManager.local_connection?(host, vars_context, context_first: context_first)
       # A leading `~` takes _find_needle's absolute branch: unfrackpath
       # expands it for the existence check, while a miss still reports the
-      # literal `~` source with no searched list (live-verified vs 2.19.11).
+      # literal `~` source with no searched list (live-verified vs 2.21.6).
       relative_src = !src.starts_with?('/') && !src.starts_with?('~')
       lookup = controller_src_lookup(task, src)
       if relative_src
@@ -3764,7 +3783,7 @@ module Krikri
     #   "Task failed: Could not find or access '<src>' on the Ansible
     #   Controller.\nIf you are using a module and expect the file to
     #   exist on the remote, see the remote_src option"
-    # (verified live against ansible-core 2.19). A controller miss
+    # (verified live against ansible-core 2.21.6). A controller miss
     # must fail here rather than fall through to the plugin, whose
     # remote check could find a same-named file ON THE TARGET and
     # succeed where Ansible fails.
@@ -3903,7 +3922,7 @@ module Krikri
     # (unarchive action plugin, remote_src: false) - byte-identical so
     # divergence triage compares cleanly against a ansible-playbook
     # run of the same role. A relative src carries the full Searched-in
-    # list (live-verified against 2.19.11); an absolute one none.
+    # list (live-verified against 2.21.6); an absolute one none.
     private def controller_missing_unarchive_result(src : String, candidates : Array(String)) : JSON::Any
       result = JSON.parse({
         "changed" => false,
@@ -3998,7 +4017,7 @@ module Krikri
     # (a role-relative name isn't meaningful relative to the plugin
     # process's own cwd otherwise) and STILL staged: real's action plugin
     # runs its transferred copy even when controller == target
-    # (live-verified vs 2.19.11 over ansible_connection=local, issue
+    # (live-verified vs 2.21.6 over ansible_connection=local, issue
     # #1016), so the script's own $0 - and every shell error line quoting
     # it - reads the ansible-tmp staged path, never the controller-side
     # source path.
@@ -4014,7 +4033,7 @@ module Krikri
       # become "True"/"False" - and the file is searched for, and reported
       # missing ("Could not find or access '75'"), under that text. Without
       # this the internal marker prefix leaked into the message and every
-      # Searched-in path (live-verified vs 2.19.11).
+      # Searched-in path (live-verified vs 2.21.6).
       if native = Krikri.non_string_scalar(cmd)
         cmd = Krikri.python_str_scalar(native)
       end
@@ -4045,7 +4064,7 @@ module Krikri
         # carrying the loader's not-found text verbatim (no
         # "Task failed: " prefix; the Searched-in list for a relative
         # src, none for an absolute one - both live-verified against
-        # 2.19.11). Previously the task fell through to the plugin
+        # 2.21.6). Previously the task fell through to the plugin
         # binary and failed with an unrelated transfer message.
         return Krikri.mark_raised_action_exception(JSON.parse({
           "changed" => false,
@@ -4093,7 +4112,7 @@ module Krikri
       # Real grounds the transfer in its own per-task tmp dir
       # (`<remote_tmp>/ansible-tmp-<ts>-<pid>-<rand>/<basename>`,
       # remote_tmp defaulting to ~/.ansible/tmp and expanded REMOTE side;
-      # live-verified vs 2.19.11 on the issue-#298 role). Staging in the
+      # live-verified vs 2.21.6 on the issue-#298 role). Staging in the
       # same shape matters threefold over the old /tmp/.krikri-playbook-
       # script-* path: the script's bash error lines quote the script's
       # OWN $0, so the tmp dir appeared verbatim inside stdout/stderr
@@ -4309,7 +4328,7 @@ module Krikri
     # (boolean(strict=False) - see Krikri.lenient_boolean_true?): Ansible's
     # action assembles the fragments on the CONTROLLER and delegates the
     # placement to the copy module, so the action's controller-side touch
-    # points run before anything else - live-verified vs 2.19.11:
+    # points run before anything else - live-verified vs 2.21.6:
     # - _find_needle('files', src): a src that resolves nowhere fails the
     #   task right there with the loader's not-found text ("Task failed:
     #   Could not find or access ..." - Searched-in list for a relative
@@ -4348,7 +4367,7 @@ module Krikri
       # re.compile(regexp) sits between the isdir() check and the fragment
       # loop: a non-string LITERAL regexp (any non-None value - the check
       # is `if regexp is not None`, so falsy literals crash too) fails
-      # here, before the delimiter write could (live-verified vs 2.19.11).
+      # here, before the delimiter write could (live-verified vs 2.21.6).
       # An invalid regexp STRING raises Python's re.error bare error text
       # from the action plugin (live-verified vs 2.21.6: `regexp: "["`
       # fails `Task failed: unterminated character set at position 0`);
@@ -4591,7 +4610,7 @@ module Krikri
       final_params = params.dup
       final_params["_ansible_check_mode"] = resolve_task_check_mode(task, vars_context).to_s
       # A task-level `diff:` keyword overrides --diff for that task
-      # (live-verified vs 2.19.11: `diff: true` diffs without --diff,
+      # (live-verified vs 2.21.6: `diff: true` diffs without --diff,
       # `diff: false` suppresses the diff under --diff), so the plugin
       # computes its diff payload from the effective mode, not the CLI
       # flag alone; nil (keyword unset) keeps the flag. A templated
@@ -5055,7 +5074,7 @@ module Krikri
     # Python evaluates `dest.endswith(...)`/`source.endswith(...)` on the
     # NATIVE int/float/bool and raises AttributeError, which the task
     # executor wraps as fatal msg "Task failed: '<type>' object has no
-    # attribute '<attr>'" (live-verified vs 2.19.11: ints report
+    # attribute '<attr>'" (live-verified vs 2.21.6: ints report
     # _AnsibleTaggedInt, floats _AnsibleTaggedFloat, bools plain 'bool').
     # Mirrors the three crash points that precede src resolution/content
     # inlining, in Ansible's order:
@@ -5106,7 +5125,7 @@ module Krikri
     # an unsupported key fails there, and a dest that survives
     # validation is coerced by the module's `type: path` spec
     # (check_type_path -> str()) rather than crashing. Live-verified vs
-    # 2.19.11: `remote_src: true` + `dest: 89` + `backup: notabool`
+    # 2.21.6: `remote_src: true` + `dest: 89` + `backup: notabool`
     # reports the bool error, while the same dest with remote_src absent
     # or false crashes with startswith.
     private def copy_dest_expand_failure(task : Task, params : Hash(String, String)) : JSON::Any?
@@ -5130,7 +5149,7 @@ module Krikri
     # non-string YAML literal dest therefore crashes the ACTION plugin
     # there, and that crash is what the task reports: the copy module's
     # own spec checks (a typo'd option, a wrong-typed option) never run,
-    # so krikri must not let them report first (live-verified vs 2.19.11:
+    # so krikri must not let them report first (live-verified vs 2.21.6:
     # an int dest crashes with '_AnsibleTaggedInt' and a bool one with
     # plain 'bool' - and EVERY non-string literal crashes, 0 and false
     # included, because the action's presence check is a None check, not a
@@ -5201,7 +5220,7 @@ module Krikri
     # literal args (the parser marks those; see NON_STRING_PARAM_PREFIX)
     # at their own controller-side touch points, before the module or the
     # "dest must be an existing dir"/isdir checks - all live-verified vs
-    # 2.19.11:
+    # 2.21.6:
     # - unarchive creates (when truthy): _remote_expand_user(creates)'s
     #   `startswith('~')` - "'<type>' object has no attribute 'startswith'";
     # - unarchive dest: the same _remote_expand_user call (unarchive.py:66),
@@ -5212,15 +5231,19 @@ module Krikri
     #   `if '://' in source`. So a falsy remote_src (the default) crashes in
     #   that probe first with Python's "'<type>' is not iterable" TypeError
     #   (issue #940), while a truthy remote_src never enters the block and
-    #   lets the module's own path-typed spec coerce the literal. (2.19.11
-    #   ran expanduser before the probe for BOTH flavors - "expected str,
-    #   bytes or os.PathLike object, not <type>" - which this used to
-    #   mirror);
+    #   lets the module's own path-typed spec coerce the literal. (Older
+    #   ansible-core releases ran expanduser before the probe for BOTH
+    #   flavors - "expected str, bytes or os.PathLike object, not <type>"
+    #   - which this used to mirror);
     # - assemble src (only when the action takes its controller-side
     #   branch - remote_src present and boolean(strict=False) falsy, see
     #   assemble_action_local_path?; the default delegates to the module,
     #   whose path-typed spec coerces the literal to text instead):
-    #   _find_needle(src)'s startswith.
+    #   path_dwim_relative_stack's `source.split('/')` for a truthy
+    #   non-string ("'<type>' object has no attribute 'split'"), and
+    #   os.path.join's TypeError for a falsy one (0/0.0/false):
+    #   "join() argument must be str, bytes, or os.PathLike object, not
+    #   '<type>'".
     # Checked before the src staging paths so the marker text can never
     # leak into a Searched-in list or an upload path; the src/dest presence
     # guards keep Ansible's ordering when either is genuinely absent (real
@@ -5256,7 +5279,10 @@ module Krikri
         return nil unless params.has_key?("src") && params.has_key?("dest")
         return nil unless assemble_action_local_path?(params)
         if native = Krikri.non_string_scalar(params["src"]?)
-          return literal_attribute_crash_result(native, "startswith")
+          if Krikri.python_param_truthy?(params["src"]?)
+            return literal_attribute_crash_result(native, "split")
+          end
+          return literal_crash_result("join() argument must be str, bytes, or os.PathLike object, not '#{Krikri.python_scalar_type_name(native)}'")
         end
       end
       nil
@@ -5266,7 +5292,7 @@ module Krikri
     # and boolean(remote_src, strict=False) is not True - falsy spellings,
     # invalid spellings ('timjjr'), explicit None and non-1 native numbers
     # all land here (see Krikri.lenient_boolean_true? for the exact
-    # predicate, live-verified vs 2.19.11). An ABSENT remote_src takes the
+    # predicate, live-verified vs 2.21.6). An ABSENT remote_src takes the
     # module branch (the action's default is the string 'yes').
     private def assemble_action_local_path?(params : Hash(String, String)) : Bool
       return false unless params.has_key?("remote_src")
@@ -5318,7 +5344,7 @@ module Krikri
     #   `host_name: str` field validation of Ansible's own AddHost result
     #   dataclass (ActionBase#add_host -> _task.AddHost): a TASK failure,
     #   NOT a whole-run abort, with "Task failed: AddHost.host_name must
-    #   be <class 'str'> instead of <class '<type>'>". Ansible 2.19
+    #   be <class 'str'> instead of <class '<type>'>". Older releases
     #   aborted the run at inventory.add_host instead ("Invalid host name
     #   supplied, expected a string but got ..."), so that older shape is
     #   a version difference, not a dropped branch.
@@ -5413,7 +5439,7 @@ module Krikri
     # convert_bool.boolean() with its strict=True default BEFORE any fact
     # module runs. A value outside Ansible's BOOLEANS set raises the plain
     # TypeError "The value '<x>' is not a valid boolean. Valid booleans
-    # include: ..." which fails the whole task (live-verified vs 2.19.11:
+    # include: ..." which fails the whole task (live-verified vs 2.21.6:
     # 'gedqpg' and the int 5 fail with that message, while the float 1.0 and
     # an explicit YAML null pass - null hits the `parallel is None` branch
     # and takes the module-count default without converting). The failure's
@@ -5751,7 +5777,7 @@ module Krikri
       # in check mode the moment the checksums differ (copy.py:288-293:
       # "result['changed'] = True; return result"), so the copy module's
       # own spec never rejects the template-only leftovers under --check
-      # (live-verified vs 2.19.11). The module-level failures of the
+      # (live-verified vs 2.21.6). The module-level failures of the
       # template: delegation are therefore skipped in check mode; the
       # action-level ones (src/dest presence) still fire, exactly like
       # Ansible's action plugin. A truthy remote_src is the one exception:
@@ -5771,17 +5797,21 @@ module Krikri
       # bytes actually have to move. See copy_module_never_runs?.
       return nil if !action_level_only && copy_module_never_runs?(task, params, check_mode)
 
-      # Ansible's fail_json shape for an argument-spec rejection, live-verified
-      # vs ansible-core 2.19.11: the module's own kwargs lead (a copy
-      # module's always-present diff:[], then failed+msg), then the
-      # controller backfills changed, then exception
-      # ("(traceback unavailable)") - the same order PluginResult's own
-      # failed_default_order emits. Built in that order here rather than
-      # insertion-ordered by assignment.
+      # Ansible's fail_json shape for an argument-spec rejection: the
+      # module's own kwargs lead (a copy module's always-present diff:[],
+      # then failed+msg), then the controller backfills changed and
+      # exception ("(traceback unavailable)") - the same order
+      # PluginResult's own failed_default_order emits. Built in that order
+      # here rather than insertion-ordered by assignment; registered
+      # output then passes through ResultShape.normalize_registered!,
+      # which restacks it into 2.21.6's UnifiedTaskResult order
+      # (live-verified vs 2.21.6: changed, failed, warnings,
+      # ansible_facts, exception, msg, diff, checksum for a copy spec
+      # failure).
       result = {} of String => JSON::Any
       # copy's module-level failure keeps Ansible's always-present "diff" key
       # (an empty LIST): a registered failed copy shows "diff": [] for the
-      # argspec case too (live-verified vs 2.19.11) - the plugin's own
+      # argspec case too (live-verified vs 2.21.6) - the plugin's own
       # post-processing adds it to every copy result that reaches the
       # module binary, so the controller-simulated ones need it here.
       result["diff"] = JSON::Any.new([] of JSON::Any) if task.module_name == "ansible.builtin.copy" && !action_level_only
@@ -5791,7 +5821,7 @@ module Krikri
       # before the module runs and merges it into the failed result, so
       # the fatal dump carries "checksum" for these two modules - but
       # only where Ansible's action plugin actually reaches the
-      # checksum-merging tail (live-verified vs 2.19.11): template:'s
+      # checksum-merging tail (live-verified vs 2.21.6): template:'s
       # delegation reaches it unless the delegated copy took ITS
       # remote_src branch, which returns the module result directly
       # (copy.py:466-468) and never adds a checksum - only the _copy_file
@@ -5986,7 +6016,7 @@ module Krikri
     # for this task - in which case the copy module's own argument spec
     # (its `type: bool` conversions, its unsupported-parameter check)
     # never runs and can never fail the task. The ways that happens
-    # (copy.py, live-verified vs 2.19.11 and 2.21.6):
+    # (copy.py, live-verified vs 2.21.6):
     #
     # - remote_src is truthy: the opposite - the action plugin hands the
     #   whole task straight to the module (copy.py:466), so the module
@@ -6112,19 +6142,14 @@ module Krikri
     # eval_context for the SAME task's own changed_when:/failed_when: -
     # those must see the identical augmented shape, not the plugin's raw
     # result.
-    private def with_command_lines_augmented(result : JSON::Any, omit_command_lines : Bool = false) : JSON::Any
+    private def with_command_lines_augmented(result : JSON::Any) : JSON::Any
       result_hash = result.as_h.dup
 
-      # A result carrying the _ansible_omit_command_lines marker (pause -
-      # see the pause action plugin's own comment) opts out: Ansible's pause
-      # module has stdout/stderr but never derives *_lines from them
-      # (live-verified vs 2.19.11 registered pause shape). register_result
-      # strips the marker with every other _ansible_* key BEFORE calling
-      # here, so its presence is captured and passed in as the flag; the
-      # has_key? check covers call sites that still see the unstripped
-      # result (the changed_when/failed_when eval context).
-      return JSON::Any.new(result_hash) if omit_command_lines || result_hash.has_key?("_ansible_omit_command_lines")
-
+      # ansible-core 2.21.6 derives stdout_lines/stderr_lines for EVERY
+      # result carrying stdout/stderr (ansible._internal._task.
+      # UnifiedTaskResult.as_result_dict), pause included - a registered
+      # pause result carries both (live-verified vs 2.21.6, issue #2657).
+      #
       # Only derive a *_lines companion the result does not already
       # carry (real's as_result_dict guard): a job file's own
       # stdout_lines - even null - rides verbatim over the derived
@@ -6197,9 +6222,6 @@ module Krikri
       # executor_loops.cr.
       result_hash = result.as_h.dup
       apply_failed_key_order(result_hash)
-      # Capture the pause opt-out marker BEFORE the _ansible_* strip below
-      # removes it (see with_command_lines_augmented's comment).
-      omit_command_lines = result_hash.has_key?("_ansible_omit_command_lines")
       # The retry loop's "module succeeded, until never matched" marker has
       # to be read BEFORE the blanket _ansible_* strip below.
       no_exception_backfill = result_hash.has_key?("_ansible_no_exception_backfill")
@@ -6226,9 +6248,9 @@ module Krikri
       end
       # ansible-core 2.21's UnifiedTaskResult export: `changed` and
       # `failed` are plain bool properties - EVERY exported result carries
-      # both (false included; live-verified on when:-skipped solo and
-      # loop-item registers, which 2.19 left without `failed`), while
-      # `skipped`/`unreachable` export only when true (`result or None`).
+      # both (false included; live-verified vs 2.21.6 on when:-skipped solo
+      # and loop-item registers), while `skipped`/`unreachable` export
+      # only when true (`result or None`).
       result_hash["changed"] = JSON::Any.new(false) unless result_hash.has_key?("changed")
       result_hash["failed"] = JSON::Any.new(false) unless result_hash.has_key?("failed")
       # 2.21 keeps the controller-added `exception` placeholder on every
@@ -6257,10 +6279,10 @@ module Krikri
       # module's own keys keep their relative order in the tail (see
       # ResultShape's comment for the live-verified shape table). Applied
       # here, at the single point every registered result passes through -
-      # the same slot apply_failed_key_order occupies for the 2.19-era
+      # the slot apply_failed_key_order occupies for the legacy
       # module-order restore, whose tail this partition now wraps.
       ResultShape.normalize_registered!(result_hash)
-      with_command_lines_augmented(JSON::Any.new(result_hash), omit_command_lines: omit_command_lines)
+      with_command_lines_augmented(JSON::Any.new(result_hash))
     end
 
     # Applies the real key order a controller-side action failure's
@@ -6296,8 +6318,8 @@ module Krikri
       # ansible-core 2.21 dropped the controller-added
       # `exception: "(traceback unavailable)"` from results the failed_when
       # suppression un-fails (live-verified: a suppressed `fail:` register
-      # under 2.21.6 carries no `exception`, where 2.19 always had it) -
-      # the key belongs only to results that are actually failed.
+      # under 2.21.6 carries no `exception`) - the key belongs only to
+      # results that are actually failed.
       backfill_failure_exception(hash, suppress: !hash.delete("_ansible_no_exception_backfill").nil?)
       # A result whose display shape omits `changed` (debug:'s own
       # fatalization failure) but whose registered shape carries it - see

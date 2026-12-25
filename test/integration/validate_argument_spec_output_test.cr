@@ -333,6 +333,36 @@ describe "validate_argument_spec output parity" do
     output.must_include("ignored=5")
   end
 
+  it "reports NoneType when a template resolves argument_spec to null (issue #764)" do
+    status, output = run_playbook("pb.yml", {
+      "pb.yml" => "- hosts: all\n  gather_facts: false\n  vars:\n    spec_none: null\n  tasks:\n    - name: none template spec\n      ansible.builtin.validate_argument_spec:\n        argument_spec: \"{{ spec_none }}\"\n      ignore_errors: true\n",
+    })
+
+    # A whole-span template resolving to null stays None, not the empty
+    # string its text render produces (live-verified vs 2.21.6).
+    status.exit_code.must_equal(0)
+    output.must_include("[ERROR]: Task failed: Incorrect type for argument_spec, expected dict and got <class 'NoneType'>")
+    output.must_include("ignored=1")
+  end
+
+  it "prints the inline task-origin block once for a var-value templating crash" do
+    status, output = run_playbook("pb.yml", {
+      "pb.yml" => "- hosts: all\n  gather_facts: false\n  vars:\n    badval: \"{{ undef_var_xyz }}\"\n  tasks:\n    - name: crash\n      ansible.builtin.validate_argument_spec:\n        argument_spec:\n          badval: {type: str}\n      ignore_errors: true\n",
+    })
+
+    # Real 2.21.6 pins the ROLE form at Origin <unknown> with the action
+    # repr; the INLINE form carries the task's own Origin and emits one
+    # block (live-verified vs 2.21.6).
+    status.exit_code.must_equal(0)
+    output.must_include("[ERROR]: Task failed: 'undef_var_xyz' is undefined\n\nTask failed.\nOrigin: ")
+    output.must_include("pb.yml:6:7")
+    output.must_include("<<< caused by >>>\n\n'undef_var_xyz' is undefined\nOrigin: ")
+    output.must_include("pb.yml:4:13")
+    output.scan("[ERROR]: Task failed: 'undef_var_xyz' is undefined").size.must_equal(1)
+    output.wont_include("Origin: <unknown>")
+    output.wont_include("Module failed: Task failed:")
+  end
+
   it "rejects a non-mapping provided_arguments with the action's Incorrect type brief (issue #1263)" do
     status, output = run_playbook("pb.yml", {
       "pb.yml" => "- hosts: all\n  gather_facts: false\n  tasks:\n    - name: int provided\n      ansible.builtin.validate_argument_spec:\n        argument_spec: {}\n        provided_arguments: 49\n      ignore_errors: true\n    - name: string provided\n      ansible.builtin.validate_argument_spec:\n        argument_spec: {}\n        provided_arguments: hello\n      ignore_errors: true\n    - name: list provided\n      ansible.builtin.validate_argument_spec:\n        argument_spec: {}\n        provided_arguments: [a, b]\n      ignore_errors: true\n    - name: null provided\n      ansible.builtin.validate_argument_spec:\n        argument_spec: {}\n        provided_arguments: null\n      ignore_errors: true\n",
