@@ -2,7 +2,7 @@ require "yaml"
 require "colorize"
 
 module Krikri
-  VERSION = "0.9.4212"
+  VERSION = "0.9.4213"
 
   # The ansible-core release krikri's output is verified against, byte for
   # byte (see README "Compatibility target"). Also the value of the
