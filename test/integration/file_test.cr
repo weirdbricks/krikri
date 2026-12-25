@@ -4,8 +4,6 @@ require "system/user"
 require "system/group"
 require "socket"
 
-# The classic suite pre-created a shared spec/tmp/file in before_suite;
-# the minitest suite gives every test its own tmp_path subtree instead.
 private def tmp_path(name : String) : String
   PluginSpecHelper.tmp_path(name)
 end
@@ -24,6 +22,32 @@ private BACKDATED_EPOCH = Time.unix(1_000_000_000)
 
 private def current_username : String
   (System::User.find_by?(id: LibC.getuid.to_s) || raise "no passwd entry for uid #{LibC.getuid}").username
+end
+
+# getgid/getgroups are not bound by Crystal's stdlib (see
+# plugin_helpers/facts_gatherer.cr); bind them here for the
+# numeric-owner and recurse-group tests, avoiding `id -g`/`id -Gn` shells.
+lib LibC
+  fun getgid : GidT
+  fun getgroups(size : Int32, list : GidT*) : Int32
+end
+
+private def current_group_id : String
+  LibC.getgid.to_s
+end
+
+# Group names this process belongs to (effective gid first), by id.
+private def current_group_names : Array(String)
+  gids = Array(LibC::GidT).new(64) { 0_u32 }
+  count = LibC.getgroups(64, gids.to_unsafe)
+  ids = count > 0 ? gids[0, count] : [LibC.getgid]
+  ids.map { |gid| System::Group.find_by?(id: gid.to_s).try(&.name) }.compact
+end
+
+# An existing 0755 directory at `path`.
+private def mkdir0755(path : String) : Nil
+  Dir.mkdir_p(path)
+  File.chmod(path, 0o755)
 end
 
 # Permission bits incl. setuid/setgid/sticky, as the plugin reports them.
@@ -164,8 +188,7 @@ describe "file plugin" do
 
     it "diffs an existing directory's mode change (issue #1482)" do
       path = tmp_path("existingdir-diff")
-      Dir.mkdir_p(path)
-      File.chmod(path, 0o755)
+      mkdir0755(path)
 
       result = PluginSpecHelper.run("file", {"path" => path, "state" => "directory", "mode" => "0700", "_ansible_check_mode" => "true", "_ansible_diff" => "true"})
 
@@ -196,7 +219,7 @@ describe "file plugin" do
     end
 
     it "warns instead of failing in check mode when owner:/group: name an unknown user/group" do
-      # ansible-core 2.19 check mode resolves the names and warns
+      # Check mode resolves the names and warns
       # "failed to look up user X. Create user up to this point in real play".
       path = tmp_path("checkmode-unknown-owner")
       result = PluginSpecHelper.run("file", {"path" => path, "state" => "directory", "owner" => UNKNOWN_USER734, "group" => UNKNOWN_GROUP734, "_ansible_check_mode" => "true"})
@@ -209,8 +232,7 @@ describe "file plugin" do
     it "carries no msg when the directory's attributes already match (round900902 juju4.adduser)" do
       # No msg key on an unchanged directory: just the stat fields.
       path = tmp_path("unchanged_msg_dir")
-      Dir.mkdir_p(path)
-      File.chmod(path, 0o755)
+      mkdir0755(path)
 
       result = PluginSpecHelper.run("file", {"path" => path, "state" => "directory", "mode" => "0755"})
 
@@ -220,8 +242,7 @@ describe "file plugin" do
 
     it "reports a change without any msg when a directory's attributes change (Ansible's file module has none)" do
       path = tmp_path("changed_msg_dir")
-      Dir.mkdir_p(path)
-      File.chmod(path, 0o755)
+      mkdir0755(path)
 
       result = PluginSpecHelper.run("file", {"path" => path, "state" => "directory", "mode" => "0700"})
 
@@ -320,8 +341,8 @@ describe "file plugin" do
   end
 
   describe "present-but-empty path (round900912 rolehippie.storage)" do
-    # Live-verified against ansible-core 2.19.4: a path param that is
-    # present but resolves to '' fails - never a silent create. The
+    # A path param that is present but resolves to '' fails - never a
+    # silent create. The
     # message is state-specific, and the directory msg interpolates the
     # empty path to nothing ("issue creating  as" - double space) with
     # the errno text in Python's b'' bytes-repr, same convention as
@@ -446,8 +467,7 @@ describe "file plugin" do
       # No state: defaults to the path's current type; an explicit
       # state=file on a directory fails instead (next test).
       path = tmp_path("adir")
-      Dir.mkdir_p(path)
-      File.chmod(path, 0o755)
+      mkdir0755(path)
 
       result = PluginSpecHelper.run("file", {"path" => path, "mode" => "0700"})
 
@@ -458,8 +478,7 @@ describe "file plugin" do
 
     it "fails an explicit state: file on a directory like ensure_file_attributes" do
       path = tmp_path("file-on-dir")
-      Dir.mkdir_p(path)
-      File.chmod(path, 0o755)
+      mkdir0755(path)
 
       result = PluginSpecHelper.run("file", {"path" => path, "state" => "file", "mode" => "0700"})
 
@@ -610,7 +629,7 @@ describe "file plugin" do
       result = PluginSpecHelper.run("file", {"path" => path, "state" => "file", "mode" => "u+x"})
 
       assert_not_failed(result)
-      (File.info(path, follow_symlinks: false).permissions.value & 0o100).must_equal(0o100)
+      (mode_bits(path) & 0o100).must_equal(0o100)
     end
 
     it "fails on an invalid symbolic mode with Ansible's message" do
@@ -679,9 +698,7 @@ describe "file plugin" do
       result["failed"].as_bool.must_equal(true)
     end
 
-    # 2.21's get_state() switched from os.path.lexists to a raw os.lstat
-    # and treats EACCES as absent-with-warning; 2.19 kept it a silent
-    # absent. Live-verified vs 2.21.6.
+    # get_state() lstats and treats EACCES as absent-with-warning.
     it "warns when an unreadable ancestor makes the path look absent (2.21)" do
       # Root reads through mode 0000, so the EACCES this spec pins never
       # happens (CI runs the suite as root inside its container).
@@ -737,8 +754,7 @@ describe "file plugin" do
 
     it "succeeds recursing an existing directory with no state given" do
       path = tmp_path("exists-recurse-dir")
-      Dir.mkdir_p(path)
-      File.chmod(path, 0o755)
+      mkdir0755(path)
 
       result = PluginSpecHelper.run("file", {"path" => path, "mode" => "0750", "recurse" => "yes"})
 
@@ -750,8 +766,7 @@ describe "file plugin" do
     it "reports changed and fixes a nested file's attributes even when the directory itself already matches (recurse: true)" do
       # changed must reflect recursed children, not only the top path.
       path = tmp_path("recurse-nested-dir")
-      Dir.mkdir_p(path)
-      File.chmod(path, 0o755)
+      mkdir0755(path)
       nested = File.join(path, "nested.txt")
       File.write(nested, "hi")
       File.chmod(nested, 0o600)
@@ -767,8 +782,7 @@ describe "file plugin" do
       # Check mode compares a walked symlink's own lstat mode (changed);
       # the real run's chmod leaves it at 0777, so it reports ok (#1152, #2883).
       path = tmp_path("recurse-link-mode-dir")
-      Dir.mkdir_p(path)
-      File.chmod(path, 0o755)
+      mkdir0755(path)
       nested = File.join(path, "nested.txt")
       File.write(nested, "hi")
       File.chmod(nested, 0o755)
@@ -1433,7 +1447,7 @@ describe "file plugin" do
       path = tmp_path("numeric-owner-group-file.txt")
       File.write(path, "x")
       my_uid = LibC.getuid.to_s
-      my_gid = `id -g`.strip
+      my_gid = current_group_id
 
       result = PluginSpecHelper.run("file", {"path" => path, "state" => "file", "owner" => my_uid, "group" => my_gid})
       assert_not_failed(result)
@@ -1501,7 +1515,9 @@ describe "file plugin" do
       # The recurse walk reports the walked entry (/proc/version, via
       # its symlink), not the task's path (#2343).
       skip "must run unprivileged: root's chgrp of the target is not refused" if PluginSpecHelper.running_as_root?
-      group = `id -Gn`.split.find { |name| `getent group #{name} | cut -d: -f3`.strip != "0" }
+      group = current_group_names.find { |name|
+        (g = System::Group.find_by?(name: name)) && g.id != "0"
+      }
       skip "needs a group this user may chgrp into whose gid is not 0" unless group
       tree = tmp_path("recurse-chgrp-entry")
       Dir.mkdir_p(tree)
@@ -1765,10 +1781,10 @@ describe "file plugin" do
       # "path: /etc/traefik/" failure names "/etc/traefik" (issue #2031).
       root = tmp_path("nesteddir-trailing-slash")
       Dir.mkdir_p(root)
-      result = PluginSpecHelper.run("file", {"path" => "#{root}/leaf/", "state" => "directory", "group" => "nosuchgroup2031"})
+      result = PluginSpecHelper.run("file", {"path" => "#{root}/leaf/", "state" => "directory", "group" => UNKNOWN_GROUP734})
 
       result["failed"].as_bool.must_equal(true)
-      result["msg"].as_s.must_equal("chgrp failed: failed to look up group nosuchgroup2031")
+      result["msg"].as_s.must_equal(chgrp_lookup_failure)
       result["path"].as_s.must_equal("#{root}/leaf")
       result["state"].as_s.must_equal("directory")
     end
