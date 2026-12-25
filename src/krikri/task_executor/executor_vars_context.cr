@@ -155,11 +155,12 @@ module Krikri
       task : Task,
       keyword : String,
       expr : String,
-      vars_id : UInt64,
+      generation : UInt64,
       host_name : String?,
       alias_free : Bool,
       site : Bool,
-      origin_override : {String, Int32, Int32}?
+      origin_override : {String, Int32, Int32}?,
+      loop_fingerprint : String
 
     private struct KeywordRenderEntry
       getter result : KeywordRenderResult
@@ -3944,15 +3945,36 @@ module Krikri
       !text.nil? && template_marker?(text)
     end
 
+    # Loop bindings change per iteration without bumping @hv_generation
+    # (no fact/register write need occur), so fold the bound values into
+    # the keyword memo key: a keyword that reads `item` re-renders per
+    # distinct item instead of reusing an entry rendered for another item.
+    private def keyword_loop_fingerprint(task : Task, vars_context : Hash(String, JSON::Any)) : String
+      loop_name = vars_context["ansible_loop_var"]?.try(&.as_s?) || task.loop_var || "item"
+      parts = [
+        "#{loop_name}=#{vars_context[loop_name]?.try(&.to_json) || "-"}",
+        "ansible_loop=#{vars_context["ansible_loop"]?.try(&.to_json) || "-"}",
+      ]
+      if index_name = vars_context["ansible_index_var"]?.try(&.as_s?) || task.index_var
+        parts << "#{index_name}=#{vars_context[index_name]?.try(&.to_json) || "-"}"
+      end
+      parts.join('|')
+    end
+
     # The one keyword-template renderer every deferred keyword resolver
     # below goes through. Renders strictly once per (task, keyword,
-    # expression, vars context) and memoizes the outcome, so the several
-    # consumers of one keyword in a task - lenient resolver, strict
-    # undefined probe, warning path, inherited fallback - no longer run a
-    # side-effecting template again and again. Strict rendering is the
-    # superset: on success it produces the lenient path's same text, and
-    # an UndefinedVariableError maps back to lenient substitute()'s
-    # "undefined" sentinel through #lenient_value.
+    # expression, host vars generation, host, loop binding) and memoizes
+    # the outcome, so the several consumers of one keyword in a task -
+    # lenient resolver, strict undefined probe, warning path, inherited
+    # fallback - no longer run a side-effecting template again and again.
+    # The key deliberately uses @hv_generation rather than the vars
+    # hash's object_id: build_vars_context fabricates a fresh hash per
+    # call, so an object_id key misses exactly where duplicate renders
+    # happen (the handler display's fresh context after execution's own).
+    # Strict rendering is the superset: on success it produces the
+    # lenient path's same text, and an UndefinedVariableError maps back
+    # to lenient substitute()'s "undefined" sentinel through
+    # #lenient_value.
     private def render_keyword_template(task : Task, keyword : String, expr : String,
                                         vars_context : Hash(String, JSON::Any),
                                         site : Bool = true,
@@ -3960,9 +3982,11 @@ module Krikri
                                         alias_free : Bool = false,
                                         host : Host? = nil,
                                         substitutor : VarSubstitutor? = nil) : KeywordRenderResult
-      host_name = substitutor.try(&.host_name) || host.try(&.name)
-      key = KeywordRenderKey.new(task, keyword, expr, vars_context.object_id,
-        host_name, alias_free, site, origin_override)
+      host_name = substitutor.try(&.host_name) || host.try(&.name) ||
+                  vars_context["inventory_hostname"]?.try(&.as_s?)
+      key = KeywordRenderKey.new(task, keyword, expr, @hv_generation.to_u64,
+        host_name, alias_free, site, origin_override,
+        keyword_loop_fingerprint(task, vars_context))
       if cached = @keyword_render_cache[key]?
         return cached.result
       end
@@ -4075,38 +4099,27 @@ module Krikri
     # A whole `{{ ... }}` expression is evaluated for its TYPED value so a
     # rendered number prints unquoted in the conversion error, exactly
     # like real; mixed text (`port: "2{{ x }}"`) is a string by then.
-    # Memoized per (task, keyword, expression, vars context) like every
-    # other deferred keyword (issue #3296): build_vars_context asks for
-    # the value and the post-validation probe asks for the error, and a
-    # side-effecting template must run once, not once per consumer (and
-    # not once per host rebuild that reuses the same context object).
+    # Memoized per (task, keyword, expression, host vars generation,
+    # host, loop binding) like every other deferred keyword (issue #3296):
+    # build_vars_context asks for the value and the post-validation probe
+    # asks for the error, and a side-effecting template must run once,
+    # not once per consumer. The key uses @hv_generation instead of the
+    # vars hash's object_id because build_vars_context fabricates a fresh
+    # hash per call (the probe build and the execute build are different
+    # objects with identical contents), so an object_id key misses
+    # exactly where the duplicate renders happen. @hv_generation is the
+    # executor's host-vars generation - it bumps on every fact/register/
+    # set_fact/add_host write - so a cached entry is reused only while
+    # the host's vars are unchanged, and a loop item or a later task that
+    # writes a var this template reads re-renders under the new
+    # generation. The implicit Gathering Facts task passes its host the
+    # same way (its context is the per-host gather layer from
+    # gather_connection_var_layers).
     private def render_keyword_port_expr(task : Task, host : Host?, expr : String, vars_context : Hash(String, JSON::Any)) : KeywordPortRenderEntry
-      # Keyed on (task, host, @hv_generation) instead of the vars
-      # hash's object_id: build_vars_context fabricates a fresh hash
-      # per call (the probe build and the execute build are different
-      # objects with identical contents), so an object_id key misses
-      # exactly where the duplicate renders happen. @hv_generation is
-      # the executor's host-vars generation - it bumps on every fact/
-      # register/set_fact/add_host write - so a cached entry is reused
-      # only while the host's vars are unchanged, and a loop item or a
-      # later task that writes a var this template reads re-renders
-      # under the new generation. The implicit Gathering Facts task
-      # passes its host the same way (its context is the per-host
-      # gather layer from gather_connection_var_layers).
-      # Loop bindings change per iteration without bumping
-      # @hv_generation (no fact/register write need occur), so fold
-      # the loop var's value into the key: a port: that reads `item`
-      # re-renders per distinct item, while a side-effecting template
-      # that ignores it renders once.
-      loop_fingerprint = if host
-                           loop_name = vars_context["ansible_loop_var"]?.try(&.as_s?) || task.loop_var || "item"
-                           "#{loop_name}=#{vars_context[loop_name]?.try(&.to_json) || "-"}|#{vars_context["ansible_loop"]?.try(&.to_json) || "-"}"
-                         else
-                           ""
-                         end
-      cache_key = KeywordRenderKey.new(task, "port", "#{expr}\u0000#{loop_fingerprint}",
+      cache_key = KeywordRenderKey.new(task, "port", expr,
         @hv_generation.to_u64,
-        host.try(&.name), false, false, nil)
+        host.try(&.name) || vars_context["inventory_hostname"]?.try(&.as_s?),
+        false, false, nil, keyword_loop_fingerprint(task, vars_context))
       if cached = @keyword_port_memo[cache_key]?
         return cached
       end
