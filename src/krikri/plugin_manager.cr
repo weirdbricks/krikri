@@ -2119,13 +2119,7 @@ module Krikri
       # laniakea.galaxy_tools debug-of-registered-result divergence).
       # `_ansible_raise_escape`: _fixup_perms2 RAISES this one too, so an
       # until:/retries: task is never retried (issue #986).
-      JSON.parse({
-        "changed"               => false,
-        "failed"                => true,
-        "msg"                   => "Task failed: #{BECOME_CHOWN_FAILURE}",
-        "exception"             => "(traceback unavailable)",
-        "_ansible_raise_escape" => true,
-      }.to_json)
+      become_chown_failure_json(false)
     end
 
     # The three spellings sudo builds use for a become_user that is not in
@@ -2193,7 +2187,7 @@ module Krikri
         @@chown_probe_mutex.synchronize { @@chown_probe_cache[key] = ok }
       end
       return nil if ok
-      become_chown_failure_json
+      become_chown_failure_json(true)
     end
 
     # ansible raises this from _fixup_perms2 before the module runs, so
@@ -2201,17 +2195,18 @@ module Krikri
     # from reinterpreting it (the display strips it). Same raise class as
     # become_premature_end_result, hence the same `_ansible_raise_escape`
     # (issue #986).
-    private def self.become_chown_failure_json : JSON::Any
+    private def self.become_chown_failure_json(connection_failure : Bool) : JSON::Any
       # Same 2.19 exception-key treatment as become_chown_failure_result
       # above - the probe-detected shape is the same _fixup_perms2 fatal.
-      JSON.parse({
+      payload = {
         "changed"               => false,
         "failed"                => true,
         "msg"                   => "Task failed: #{BECOME_CHOWN_FAILURE}",
         "exception"             => "(traceback unavailable)",
         "_ansible_raise_escape" => true,
-        "_connection_failure"   => true,
-      }.to_json)
+      }
+      payload["_connection_failure"] = true if connection_failure
+      JSON.parse(payload.to_json)
     end
 
     # ansible's _fixup_perms2 runs on a controller-local connection too: a
@@ -2233,7 +2228,7 @@ module Krikri
       return nil unless AdminUsers.admin?(admin_users, local_username)
       return nil unless become_needed?(become, become_user, local_username)
       return nil if local_user_exists?(become_user)
-      become_chown_failure_json
+      become_chown_failure_json(true)
     end
 
     private def self.local_user_exists?(user : String) : Bool
