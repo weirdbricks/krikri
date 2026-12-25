@@ -1325,9 +1325,7 @@ module Krikri
     # referenced identifiers, or nil.
     private def direct_reference_expression?(source : String) : String?
       stripped = source.strip
-      return nil unless stripped.includes?("{{")
-      return nil unless stripped.starts_with?("{{") && stripped.ends_with?("}}")
-      return nil unless stripped.scan("{{").size == 1
+      return nil unless VariableSubstitutor::Rerender.whole_span_top_level?(stripped)
       return nil if stripped.includes?("{%") || stripped.includes?("{#")
       inner = VarSubstitutor.whole_span_expression(stripped)
       return nil if inner.empty? || inner.includes?("{{") || inner.includes?("}}")
@@ -10634,7 +10632,7 @@ module Krikri
     private def attach_assert_that_cause_origin(task : Task, result : JSON::Any) : JSON::Any
       index = result["_ansible_that_index"]?.try(&.as_i64?) || return result
       msg = result["msg"]?.try(&.as_s?) || return result
-      inner = msg.starts_with?("Task failed: ") ? msg["Task failed: ".size..] : msg
+      inner = strip_task_failed_prefix(msg)
       raw = ResultDisplay.assert_that_raw_text(task, index.to_i) || return result
       missing = ConditionalUndefinedCause.missing_name(inner, raw) || return result
       origin = conditional_undefined_cause_origin(task, missing, raw) || return result
@@ -10996,7 +10994,7 @@ module Krikri
     # {"msg": ...} fatal JSON). Var-render failures ("Failed to render
     # task vars") keep their pre-existing display shape.
     private def conditional_evaluation_failure?(msg : String) : Bool
-      inner = msg.starts_with?("Task failed: ") ? msg["Task failed: ".size..] : msg
+      inner = strip_task_failed_prefix(msg)
       inner = split_conditional_clause_label(inner)[1]
       inner.starts_with?("Error while evaluating conditional:") || inner.starts_with?("Conditional result (") ||
         inner.starts_with?("Syntax error in expression:") ||
@@ -11235,7 +11233,7 @@ module Krikri
     # for it there too.
     private def emit_when_error_chain(task : Task, msg : String, host : Host? = nil, clause_key : String = "when", clause_raw : String? = nil, loop_item : JSON::Any? = nil, loop_index : Int32? = nil, cause_text : String? = nil) : Nil
       msg = decorate_conditional_value_origin(task, msg, host, clause_key: clause_key, clause_raw: clause_raw, loop_item: loop_item, loop_index: loop_index)
-      inner = msg.starts_with?("Task failed: ") ? msg["Task failed: ".size..] : msg
+      inner = strip_task_failed_prefix(msg)
       # 2.21's clause label ("A 'when' expression failed: " / "An 'until'
       # expression failed: ") prefixes every stanza of the block, but the
       # wording-class pattern matches below key on the bare detail - so
@@ -11418,7 +11416,7 @@ module Krikri
       # No clause label: real's label comes from the task executor's
       # wrapper, which a meta: task's condition never passes through - and
       # "Task failed: " is that wrapper's own result prefix.
-      inner = msg.starts_with?("Task failed: ") ? msg["Task failed: ".size..] : msg
+      inner = strip_task_failed_prefix(msg)
       inner = split_conditional_clause_label(inner)[1]
 
       source_context = nil
