@@ -52,6 +52,7 @@ require "./src/krikri/task_executor"
 require "./src/krikri/ssm_rsync_rsh"
 require "./src/krikri/vault"
 require "./src/krikri/vault_cli"
+require "./src/krikri/vault_secrets"
 require "./src/krikri/ansible_config"
 require "./src/krikri/adhoc_cli"
 
@@ -571,7 +572,7 @@ module Krikri
       flush_cache = false
       plugin_path_args = [] of String
       vault_id_args = [] of String
-      vault_password_file = nil
+      vault_password_files = [] of String
       ask_vault_pass = false
 
       begin
@@ -737,6 +738,9 @@ module Krikri
             diff_mode = true
           end
           parser.on("-J", "--ask-vault-password", "Prompt for the vault password") do
+            unless vault_password_files.empty?
+              Krikri::VaultSecrets.option_conflict!("krikri-playbook", Krikri::VaultSecrets::ASK_OPTION_NAME, Krikri::VaultSecrets::PASSWORD_FILE_OPTION_NAME)
+            end
             ask_vault_pass = true
           end
           parser.on("--start-at-task=NAME", "Start the playbook at the task with this name, skipping everything before it") do |nval|
@@ -766,17 +770,26 @@ module Krikri
             Krikri::RunOptions.run_tags = tags
           end
 
-          parser.on("--vault-password-file=FILE", "Vault password file") do |file|
-            vault_password_file = file
+          parser.on("--vault-password-file=FILE", "Vault password file (repeatable)") do |file|
+            if ask_vault_pass
+              Krikri::VaultSecrets.option_conflict!("krikri-playbook", Krikri::VaultSecrets::PASSWORD_FILE_OPTION_NAME, Krikri::VaultSecrets::ASK_OPTION_NAME)
+            end
+            vault_password_files << file
           end
 
           # Ansible's own alias for --vault-password-file (ansible-core
           # 2.19.4's --help lists both spellings together).
           parser.on("--vault-pass-file=FILE", "Alias for --vault-password-file") do |file|
-            vault_password_file = file
+            if ask_vault_pass
+              Krikri::VaultSecrets.option_conflict!("krikri-playbook", Krikri::VaultSecrets::PASSWORD_FILE_OPTION_NAME, Krikri::VaultSecrets::ASK_OPTION_NAME)
+            end
+            vault_password_files << file
           end
 
           parser.on("--ask-vault-pass", "Prompt for the vault password") do
+            unless vault_password_files.empty?
+              Krikri::VaultSecrets.option_conflict!("krikri-playbook", Krikri::VaultSecrets::ASK_OPTION_NAME, Krikri::VaultSecrets::PASSWORD_FILE_OPTION_NAME)
+            end
             ask_vault_pass = true
           end
 
@@ -931,37 +944,18 @@ module Krikri
       playbook_display_path = playbook_file
       playbook_file = File.expand_path(playbook_file)
       inventory_file = File.exists?(inventory_file) ? File.expand_path(inventory_file) : inventory_file
-      if pf = vault_password_file
-        vault_password_file = File.exists?(pf) ? File.expand_path(pf) : pf
-      end
+      vault_password_files = vault_password_files.map { |password_file| Krikri::VaultSecrets.expand_password_file(password_file) }
+      # --vault-id sources are resolved when ansible loads them, against the
+      # invocation directory, so they are expanded before the chdir too.
+      vault_id_args = vault_id_args.map { |spec| Krikri::VaultSecrets.expand_vault_id(spec) }
       # Relative entries in ANSIBLE_*_PLUGINS resolve against the invocation
       # directory here, not the playbook's, so record it before the chdir.
       Krikri::PythonFilterRunner.invocation_dir = Dir.current
       Dir.cd(File.dirname(playbook_file))
 
-      # --vault-id label@source. The source is a password FILE, or "prompt"
-      # to ask. An unlabeled `--vault-id file` is the default identity.
-      vault_id_args.each do |spec|
-        label, _, source = spec.partition('@')
-        if source.empty?
-          label, source = "default", label
-        end
-
-        secret =
-          if source == "prompt"
-            Krikri::VaultCli.prompt_vault_password("Vault password (#{label}): ", label)
-          else
-            Krikri::VaultCli.read_password_file(source, label)
-          end
-
-        Krikri::Vault.add_vault_id(label, secret)
-      end
-
-      if password_file = vault_password_file
-        Krikri::Vault.password = Krikri::VaultCli.read_password_file(password_file)
-      elsif ask_vault_pass
-        Krikri::Vault.password = Krikri::VaultCli.prompt_vault_password
-      end
+      # --vault-id, --vault-password-file (and the configured
+      # ANSIBLE_VAULT_* settings), loaded as ansible-playbook does.
+      Krikri::VaultSecrets.install(vault_id_args, vault_password_files, ask_vault_pass)
 
       # Kept for the listing modes (--syntax-check/--list-tasks/--list-hosts/
       # --list-tags): ansible-playbook emits nothing but the listing

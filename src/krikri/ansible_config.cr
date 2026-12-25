@@ -197,10 +197,13 @@ module Krikri
 
     # String settings come out of the ini exactly as written (minus
     # surrounding quotes), while path settings get unfrackpath's
-    # treatment: `~` expansion, `{{CWD}}` substitution and resolution of a
+    # treatment: `$VAR` and `~` expansion, `{{CWD}}` substitution and resolution of a
     # relative path against *basedir* (unfrackpath(follow=False)).
     private def self.resolve_path(value : String, basedir : String) : String
       value = value.gsub("{{CWD}}", base_dir)
+      # os.path.expandvars, before `~` as unfrackpath does: a reference to an
+      # unset variable stays as written.
+      value = value.gsub(/\$(?:\{(\w+)\}|(\w+))/) { |ref| ENV[$1? || $2]? || ref }
       # File.expand_path only expands ~ as the whole path, so do
       # os.path.expanduser's job for "~/..." here.
       if value == "~"
@@ -439,6 +442,63 @@ module Krikri
         return boolean(from_env)
       end
       if from_ini = get("defaults", "show_custom_stats")
+        return boolean(from_ini)
+      end
+      false
+    end
+
+    # The vault settings ansible-core reads from its configuration as well
+    # as from the command line (base.yml's DEFAULT_VAULT_*). An env var is
+    # consulted whenever it is PRESENT, empty included, and outranks the
+    # ini value, as in ConfigManager. A `path` value resolves like the
+    # other path settings: env against the invocation directory, ini
+    # against the config file's own directory.
+
+    # DEFAULT_VAULT_PASSWORD_FILE: ANSIBLE_VAULT_PASSWORD_FILE /
+    # [defaults] vault_password_file. nil when unset or empty.
+    def self.vault_password_file : String?
+      if from_env = ENV["ANSIBLE_VAULT_PASSWORD_FILE"]?
+        return from_env.empty? ? nil : resolve_path(from_env, base_dir)
+      end
+      if from_ini = get("defaults", "vault_password_file")
+        return from_ini.empty? ? nil : resolve_path(from_ini, ini_base_dir)
+      end
+      nil
+    end
+
+    # DEFAULT_VAULT_IDENTITY_LIST: ANSIBLE_VAULT_IDENTITY_LIST /
+    # [defaults] vault_identity_list (`list`: ',' separated, items
+    # stripped and unquoted).
+    def self.vault_identity_list : Array(String)
+      raw = ENV["ANSIBLE_VAULT_IDENTITY_LIST"]? || get("defaults", "vault_identity_list")
+      return [] of String unless raw
+      raw.split(',').map { |item| unquote_list_item(item.strip) }.reject(&.empty?)
+    end
+
+    private def self.unquote_list_item(item : String) : String
+      return item[1..-2] if item.size >= 2 && (item.starts_with?('"') && item.ends_with?('"') || item.starts_with?('\'') && item.ends_with?('\''))
+      item
+    end
+
+    # DEFAULT_VAULT_IDENTITY: the label used where none is given.
+    # ANSIBLE_VAULT_IDENTITY / [defaults] vault_identity, "default" otherwise.
+    def self.vault_identity : String
+      ENV["ANSIBLE_VAULT_IDENTITY"]?.presence || get("defaults", "vault_identity").presence || "default"
+    end
+
+    # DEFAULT_VAULT_ENCRYPT_IDENTITY: the vault id encrypting uses when
+    # several are loaded. nil when neither source names one.
+    def self.vault_encrypt_identity : String?
+      ENV["ANSIBLE_VAULT_ENCRYPT_IDENTITY"]?.presence || get("defaults", "vault_encrypt_identity").presence
+    end
+
+    # DEFAULT_VAULT_ID_MATCH: ANSIBLE_VAULT_ID_MATCH / [defaults]
+    # vault_id_match. Off unless set true.
+    def self.vault_id_match? : Bool
+      if from_env = ENV["ANSIBLE_VAULT_ID_MATCH"]?
+        return boolean(from_env)
+      end
+      if from_ini = get("defaults", "vault_id_match")
         return boolean(from_ini)
       end
       false

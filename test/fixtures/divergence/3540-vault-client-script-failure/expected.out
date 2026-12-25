@@ -1,0 +1,2 @@
+[WARNING]: Error in vault password file loading (dev): Vault password client script <WORK>/x-client.sh did not find a secret for vault-id=dev: b'nope --vault-id dev\n'
+[ERROR]: Vault password client script <WORK>/x-client.sh did not find a secret for vault-id=dev: b'nope --vault-id dev\n'

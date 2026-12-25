@@ -11,6 +11,7 @@ require "./extra_vars_parser"
 require "./fact_cache"
 require "./vault"
 require "./vault_cli"
+require "./vault_secrets"
 require "./task_executor"
 
 # The ad-hoc CLI (`krikri`, the `ansible` counterpart) as a method, so it
@@ -55,7 +56,7 @@ module Krikri::AdhocCli
     connection_password_file = nil.as(String?)
     become_password_file = nil.as(String?)
     vault_id_args = [] of String
-    vault_password_file = nil.as(String?)
+    vault_password_files = [] of String
     flush_cache = false
     list_hosts_only = false
     module_path_args = [] of String
@@ -155,21 +156,33 @@ module Krikri::AdhocCli
           vault_id_args << v
         end
 
-        parser.on("--vault-password-file=FILE", "Vault password file") do |file|
-          vault_password_file = file
+        parser.on("--vault-password-file=FILE", "Vault password file (repeatable)") do |file|
+          if ask_vault_pass
+            Krikri::VaultSecrets.option_conflict!("krikri", Krikri::VaultSecrets::PASSWORD_FILE_OPTION_NAME, Krikri::VaultSecrets::ASK_OPTION_NAME)
+          end
+          vault_password_files << file
         end
 
         # Ansible's own alias for --vault-password-file (ansible-core
         # 2.19.4's --help lists both spellings together).
         parser.on("--vault-pass-file=FILE", "Alias for --vault-password-file") do |file|
-          vault_password_file = file
+          if ask_vault_pass
+            Krikri::VaultSecrets.option_conflict!("krikri", Krikri::VaultSecrets::PASSWORD_FILE_OPTION_NAME, Krikri::VaultSecrets::ASK_OPTION_NAME)
+          end
+          vault_password_files << file
         end
 
         parser.on("-J", "--ask-vault-password", "Prompt for the vault password") do
+          unless vault_password_files.empty?
+            Krikri::VaultSecrets.option_conflict!("krikri", Krikri::VaultSecrets::ASK_OPTION_NAME, Krikri::VaultSecrets::PASSWORD_FILE_OPTION_NAME)
+          end
           ask_vault_pass = true
         end
 
         parser.on("--ask-vault-pass", "Prompt for the vault password") do
+          unless vault_password_files.empty?
+            Krikri::VaultSecrets.option_conflict!("krikri", Krikri::VaultSecrets::ASK_OPTION_NAME, Krikri::VaultSecrets::PASSWORD_FILE_OPTION_NAME)
+          end
           ask_vault_pass = true
         end
 
@@ -284,30 +297,10 @@ module Krikri::AdhocCli
       exit 1
     end
 
-    # --vault-id label@source, processed exactly as krikri-playbook.cr does
-    # it: the source is a password FILE, or "prompt" to ask. An unlabeled
-    # `--vault-id file` is the default identity.
-    vault_id_args.each do |spec|
-      label, _, source = spec.partition('@')
-      if source.empty?
-        label, source = "default", label
-      end
-
-      secret =
-        if source == "prompt"
-          Krikri::VaultCli.prompt_vault_password("Vault password (#{label}): ", label)
-        else
-          Krikri::VaultCli.read_password_file(source, label)
-        end
-
-      Krikri::Vault.add_vault_id(label, secret)
-    end
-
-    if password_file = vault_password_file
-      Krikri::Vault.password = Krikri::VaultCli.read_password_file(password_file)
-    elsif ask_vault_pass
-      Krikri::Vault.password = Krikri::VaultCli.prompt_vault_password
-    end
+    # --vault-id and --vault-password-file, loaded as ansible's ad-hoc CLI
+    # does (krikri-playbook.cr makes the same call).
+    Krikri::VaultSecrets.install(vault_id_args.map { |spec| Krikri::VaultSecrets.expand_vault_id(spec) },
+      vault_password_files.map { |password_file| Krikri::VaultSecrets.expand_password_file(password_file) }, ask_vault_pass)
 
     # Resolve module_name to its AVAILABLE_PLUGINS FQCN, same as a playbook
     # task would - the plugin binary is looked up by FQCN, and Ansible

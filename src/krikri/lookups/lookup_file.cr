@@ -579,7 +579,7 @@ module Krikri
           # lookup('unvault', 'path/to/vaultfile') - Ansible's own
           # unvault lookup: decrypts a vault-encrypted FILE (on the
           # controller) using the RUN's own configured vault secret
-          # (Vault.password, set once from --vault-password-file/
+          # (every secret loaded from --vault-id/--vault-password-file/
           # --ask-vault-pass) - distinct from the `unvault` FILTER
           # above, which takes an explicit secret as a filter argument
           # instead.
@@ -594,9 +594,8 @@ module Krikri
           begin
             content = File.read(resolve_lookup_path(path))
             if Vault.encrypted?(content)
-              password = Vault.password
-              return "undefined" unless password
-              Vault.decrypt(content, password)
+              return "undefined" if Vault.candidate_passwords(content).empty?
+              Vault.maybe_decrypt(content)
             else
               content
             end

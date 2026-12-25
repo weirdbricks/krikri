@@ -1,5 +1,6 @@
 require "option_parser"
 require "./vault"
+require "./vault_secrets"
 require "./version"
 
 module Krikri
@@ -108,9 +109,12 @@ module Krikri
     # naming the source, then the same text as [ERROR], exit 1.
     # `ansible-playbook` and `ansible-vault` both get the pair from the
     # same setup_vault_secrets step, so both krikri CLIs print it here.
-    private def self.fail_secret(message : String, warning : String) : NoReturn
-      STDERR.puts "[WARNING]: #{warning}"
+    # *warned*: the warning already went out (a skipped secret), so only
+    # the [ERROR] is printed. *trailer* is what ansible prints after it.
+    def self.fail_secret(message : String, warning : String, trailer : String = "", warned : Bool = false) : NoReturn
+      STDERR.puts "[WARNING]: #{warning}" unless warned
       STDERR.puts "[ERROR]: #{message}"
+      STDERR.print(trailer, "\n") unless trailer.empty?
       exit 1
     end
 
@@ -118,7 +122,7 @@ module Krikri
     # EOF before a line (Python's getpass raises EOFError there), ""
     # means an empty line. What an empty secret means is the caller's
     # business - fatal for a vault password, "no password" for -k/-K.
-    private def self.read_secret(prompt : String) : String?
+    def self.read_secret(prompt : String) : String?
       # getpass cannot control the terminal when stdin is a pipe or a
       # file - the CI shape (`echo "$PW" | ... --ask-vault-pass`): it
       # warns, then reads the echoed line from stdin, with the prompt on
@@ -195,31 +199,26 @@ module Krikri
         fail_secret(message, "Error in vault password prompt (#{vault_id}): #{message}")
       end
 
+      # ansible checks the line for emptiness before it strips it, so a
+      # line of spaces is loaded as an empty secret (VaultSecrets.prompt).
       if password.empty?
         message = "Invalid vault password was provided"
         fail_secret(message, "Error in vault password prompt (#{vault_id}): #{message}")
       end
 
-      password
+      password.strip
     end
 
     # Public: reads a vault password file the way ansible's
     # FileVaultSecret does - a missing file or an empty password is a
     # fatal secret-loading error, not an empty secret handed to every
-    # later decrypt.
+    # later decrypt. The loading itself is VaultSecrets.load_file_secret,
+    # which setup_vault_secrets also uses (and which, unlike here, lets a
+    # failed file be skipped when another secret loads).
     def self.read_password_file(path : String, vault_id : String = "default") : String
-      unless File.exists?(path)
-        message = "The vault password file #{path} was not found"
-        fail_secret(message, "Error getting vault password file (#{vault_id}): #{message}")
-      end
-
-      password = File.read(path).strip
-      if password.empty?
-        message = "Invalid vault password was provided from file (#{path})"
-        fail_secret(message, "Error in vault password file loading (#{vault_id}): #{message}")
-      end
-
-      password
+      VaultSecrets.load_file_secret(path, vault_id, [] of VaultSecrets::Secret)
+    rescue ex : VaultSecrets::SecretError
+      fail_secret(ex.message.to_s, ex.warning, ex.trailer)
     end
 
     private def self.resolve_password(vault_password_file : String?) : String

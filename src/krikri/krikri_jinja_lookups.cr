@@ -743,13 +743,18 @@ module Krikri
         # text; a file that is not vault-armored needs no secret at all
         # (issue #2861). Requiring a password up front made a plain file
         # yield nothing, where real renders `plain\n` verbatim.
-        password = Krikri::Vault.password
         values = terms.map do |term|
           path = text(term)
           begin
             content = File.read(LookupPlugins.resolve_lookup_path(path, role_path))
             if Krikri::Vault.encrypted?(content)
-              password ? AnyValue.new(Krikri::Vault.decrypt(content, password)) : AnyValue.new(nil)
+              # Every loaded secret is tried (VaultLib.decrypt); none
+              # matching means no value, as before.
+              if Krikri::Vault.candidate_passwords(content).empty?
+                AnyValue.new(nil)
+              else
+                AnyValue.new(Krikri::Vault.maybe_decrypt(content))
+              end
             else
               AnyValue.new(content)
             end

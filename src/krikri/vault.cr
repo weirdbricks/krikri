@@ -3,6 +3,7 @@ require "openssl/hmac"
 require "json"
 require "yaml"
 require "krikri-jinja/krikri_jinja"
+require "./ansible_config"
 
 module Krikri
   # Vault - Ansible Vault (AES256) encrypt/decrypt.
@@ -58,43 +59,72 @@ module Krikri
     # Ansible itself treats the vault password: one secret for the run,
     # not a per-file argument.
     @@password : String? = nil
-    # --vault-id label@source: several passwords, each tagged with the
-    # identity it belongs to. A 1.2-format header names the identity it
-    # was encrypted with ("$ANSIBLE_VAULT;1.2;AES256;dev"), so that one
-    # is tried first; the rest are tried afterwards, which is what
-    # Ansible does and what makes an unlabeled or mislabeled blob still
-    # decrypt when any supplied identity fits.
-    @@vault_ids = Hash(String, String).new
+    # --vault-id label@source and password files: several passwords, each
+    # tagged with the identity it belongs to. Ansible tries them all in
+    # load order (a 1.2 header's label only narrows that when
+    # DEFAULT_VAULT_ID_MATCH is on), so an unlabeled or mislabeled blob
+    # still decrypts when any supplied identity fits.
+    # An ordered list, not a map: ansible keeps its (vault_id, secret)
+    # pairs in a list, so two secrets may share a label and both are tried.
+    @@vault_ids = [] of {String, String}
+    # DEFAULT_VAULT_ID_MATCH: with it on, a vault names its identity in the
+    # header and only the secret carrying that label is tried.
+    @@vault_id_match = false
 
     def self.password=(value : String?)
       @@password = value
     end
 
+    def self.vault_id_match=(value : Bool)
+      @@vault_id_match = value
+    end
+
     def self.add_vault_id(label : String, secret : String) : Nil
-      @@vault_ids[label] = secret
+      @@vault_ids << {label, secret}
       # The first identity also serves as the single-password fallback,
       # so everything that predates --vault-id keeps working.
       @@password ||= secret
     end
 
-    def self.vault_ids : Hash(String, String)
+    def self.vault_ids : Array({String, String})
       @@vault_ids
     end
 
-    # Every password worth trying for *content*, best candidate first.
+    # The vault id a blob's header names ($ANSIBLE_VAULT;1.2;AES256;<label>).
+    # A header with no id field (1.1) counts as the default identity, as
+    # ansible's parse_vaulttext_envelope does; an empty id field stays empty.
+    def self.header_vault_id(content : String) : String
+      header = content.lstrip.lines.first? || ""
+      parts = header.split(';')
+      return AnsibleConfig.vault_identity if parts.size < 4
+      parts[3].strip
+    end
+
+    # Every password worth trying for *content*, in the order ansible's
+    # VaultLib.decrypt tries them: the loaded secrets in load order, filtered
+    # by the vault id when DEFAULT_VAULT_ID_MATCH is on (a vault with no
+    # id then gets no candidate at all).
     def self.candidate_passwords(content : String) : Array(String)
       candidates = [] of String
 
-      # Header form: $ANSIBLE_VAULT;1.2;AES256;<label>
-      header = content.lstrip.lines.first?
-      if header && (parts = header.split(';')).size >= 4
-        label = parts[3].strip
-        @@vault_ids[label]?.try { |secret| candidates << secret }
+      if @@vault_id_match
+        label = header_vault_id(content)
+        unless label.empty?
+          @@vault_ids.each { |id, secret| candidates << secret if id == label }
+        end
+        @@password.try { |secret| candidates << secret } if @@vault_ids.empty?
+      else
+        @@vault_ids.each { |_, secret| candidates << secret unless candidates.includes?(secret) }
+        @@password.try { |secret| candidates << secret unless candidates.includes?(secret) }
       end
 
-      @@vault_ids.each_value { |secret| candidates << secret unless candidates.includes?(secret) }
-      @@password.try { |secret| candidates << secret unless candidates.includes?(secret) }
       candidates
+    end
+
+    # True when no secret at all is loaded: the "no vault secrets found"
+    # wording, as against secrets that were tried and rejected.
+    def self.no_secrets? : Bool
+      @@vault_ids.empty? && @@password.nil?
     end
 
     def self.password : String?
@@ -124,7 +154,12 @@ module Krikri
 
       candidates = candidate_passwords(content)
       if candidates.empty?
-        raise NoSecretsError.new("This content is vault-encrypted, but no vault password was provided (use --vault-password-file, --vault-id or --ask-vault-pass)")
+        # Secrets that were loaded but filtered out by DEFAULT_VAULT_ID_MATCH
+        # are "could not decrypt", not "none found" (VaultLib.decrypt).
+        if no_secrets?
+          raise NoSecretsError.new("This content is vault-encrypted, but no vault password was provided (use --vault-password-file, --vault-id or --ask-vault-pass)")
+        end
+        raise Error.new("Decryption failed (no vault secrets were found that could decrypt).")
       end
 
       last_error = nil
