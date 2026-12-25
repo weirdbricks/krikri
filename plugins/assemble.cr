@@ -1141,6 +1141,11 @@ module Krikri
       end
 
       dest_dir = File.dirname(dest)
+      # Python's os.path.dirname('out.txt') is '' (stat(b'') fails after
+      # the write), while dirname('./out.txt') is '.' (stats fine) -
+      # Crystal's File.dirname returns '.' for both, so the bare-name
+      # case is told apart by the basename check (issue #3444).
+      bare_dest = dest_dir == "." && dest == File.basename(dest)
       unless Dir.exists?(dest_dir)
         # The rename fails ENOENT (not one of atomic_move's workaround
         # errnos) and the module dies with the chained errno text. The
@@ -1153,7 +1158,7 @@ module Krikri
           "[Errno 2] No such file or directory: b'#{tmp_src}' -> b'#{dest}'")
       end
 
-      if dest_dir == "."
+      if bare_dest
         # A bare relative filename: the rename onto the bare name
         # succeeds (creating the file in the cwd), then the creating-
         # branch os.stat(os.path.dirname(b_dest)) stats b'' and fails.

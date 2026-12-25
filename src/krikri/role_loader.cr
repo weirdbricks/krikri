@@ -2049,6 +2049,15 @@ module Krikri
       end
       if hash = yaml.as_h?
         hash.each { |key, value| result[key.to_s] = Vault.maybe_decrypt_json(Vault.yaml_value_to_json(value, typed_keys: true)) }
+      elsif items = yaml.as_a?
+        # ansible accepts a list of mappings as a vars file, merged in
+        # order (the same shape PlaybookParser.check_vars_file_node
+        # validates for vars_files:).
+        items.each do |item|
+          next if item.raw.nil?
+          break unless item.raw.is_a?(Hash)
+          item.as_h.each { |key, value| result[key.to_s] = Vault.maybe_decrypt_json(Vault.yaml_value_to_json(value, typed_keys: true)) }
+        end
       end
 
       result

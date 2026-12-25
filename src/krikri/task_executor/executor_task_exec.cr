@@ -126,7 +126,9 @@ module Krikri
             rescue ex : YAML::ParseException
               raise YamlSyntaxError.new(path, text, ex)
             end
-            if hash = parsed.as_h?
+            if parsed.raw.nil?
+              # An empty/null vars file is an empty mapping in ansible.
+            elsif hash = parsed.as_h?
               hash.each do |key, value|
                 key_str = key.to_s
                 # Inline `!vault` values (ansible-vault encrypt_string)
@@ -145,6 +147,22 @@ module Krikri
               # there, and the per file+key dedup set makes this second
               # call a no-op for them).
               PlaybookParser.warn_reserved_toplevel_vars(path, hash.keys.map(&.to_s))
+            elsif items = parsed.as_a?
+              # ansible accepts a list of mappings, merged in order; a
+              # non-mapping item refuses the run the way the parse-time
+              # check does (issue #3444).
+              PlaybookParser.check_vars_file_node(path, parsed, text)
+              items.each do |item|
+                next if item.raw.nil?
+                item.as_h.each do |key, value|
+                  key_str = key.to_s
+                  merged[key_str] = Vault.maybe_decrypt_json(JSON.parse(value.to_json))
+                  VarOrigin.vars_file_origins(path, [key_str]).each { |k, origin| merged_origins[k] = origin }
+                end
+                PlaybookParser.warn_reserved_toplevel_vars(path, item.as_h.keys.map(&.to_s))
+              end
+            else
+              PlaybookParser.check_vars_file_node(path, parsed, text)
             end
           rescue ex : Vault::Error
             # Only a path resolved late (templated against host facts)

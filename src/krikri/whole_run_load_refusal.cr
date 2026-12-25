@@ -144,6 +144,7 @@ module Krikri
            PlaybookParser::InvalidIncludeAttributeError,
            IncludeDirectiveError,
            PlaybookParser::NonDictVarsError,
+           InvalidVarsFileError,
            PlaybookParser::LoopControlError,
            KeywordValueTypeError,
            RoleVarsNotDictError,
@@ -210,6 +211,7 @@ module Krikri
       when PlaybookParser::InvalidIncludeAttributeError then ex.render
       when IncludeDirectiveError                        then ex.render
       when PlaybookParser::NonDictVarsError             then ex.render
+      when InvalidVarsFileError          then ex.render
       when PlaybookParser::LoopControlError             then ex.render
       when RoleVarsNotDictError                         then ex.render
       when UnresolvedModuleError                        then ex.render

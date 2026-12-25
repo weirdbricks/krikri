@@ -149,4 +149,92 @@ describe "executor staging and vars_files rescues (issue #3444)" do
 
     (result.stdout + result.stderr).must_include("Module failed: invalid \\x escape at position 1")
   end
+  # Probe (remaining #3444 scope): a runtime vars_files entry that is a
+  # list of scalars. Real refuses the run rc=4 with "Invalid variable
+  # file contents." and the Origin at the list's first item; krikri used
+  # to skip it silently. The PLAY banner prints first here because the
+  # path only resolves per host at run time.
+  it "refuses a runtime non-dict vars_files entry" do
+    result = run_play("vf-nondict", <<-YAML, "f=list", {"list.yml" => "- a\n- b\n"})
+      - hosts: localhost
+        gather_facts: false
+        vars_files:
+          - "{{ f }}.yml"
+        tasks:
+          - debug: msg="marker={{ marker | default('UNSET') }}"
+      YAML
+
+    result.code.must_equal(4)
+    result.stderr.must_include("[ERROR]: Invalid variable file contents.")
+    result.stderr.must_include("Origin:")
+    result.stderr.must_include("Variable files must contain either a dictionary of variables, or a list of dictionaries.")
+    result.stdout.wont_include("marker=")
+  end
+
+  # Probe: a literal (parse-time) non-dict vars_files entry refuses
+  # before any PLAY output, rc=4.
+  it "refuses a literal non-dict vars_files entry at parse time" do
+    result = run_play("vf-nondict-literal", <<-YAML, "", {"list.yml" => "- a\n- b\n"})
+      - hosts: localhost
+        gather_facts: false
+        vars_files: [list.yml]
+        tasks:
+          - debug: msg="ran"
+      YAML
+
+    result.code.must_equal(4)
+    result.stderr.must_include("[ERROR]: Invalid variable file contents.")
+    result.stdout.wont_include("PLAY [localhost]")
+  end
+
+  # Probe: a list of mappings is a valid vars_files entry and merges
+  # in order.
+  it "loads a list-of-dicts vars_files entry in order" do
+    result = run_play("vf-listdicts", <<-YAML, "", {"list.yml" => "- a: 1\n- b: 2\n- a: 3\n"})
+      - hosts: localhost
+        gather_facts: false
+        vars_files: [list.yml]
+        tasks:
+          - debug: msg="a={{ a }} b={{ b }}"
+      YAML
+
+    result.code.must_equal(0)
+    result.stdout.must_include("a=3 b=2")
+  end
+
+  # Probe: a literal bad-YAML vars_files entry refuses at parse time
+  # rc=4 with the YAML render (no PLAY banner).
+  it "refuses a literal bad-YAML vars_files entry at parse time" do
+    result = run_play("vf-badyaml-literal", <<-YAML, "", {"bad.yml" => "a: [\n"})
+      - hosts: localhost
+        gather_facts: false
+        vars_files: [bad.yml]
+        tasks:
+          - debug: msg="ran"
+      YAML
+
+    result.code.must_equal(4)
+    result.stderr.must_include("[ERROR]: YAML parsing failed:")
+    result.stdout.wont_include("PLAY [localhost]")
+  end
+
+  # Probe: assemble dest ./out.txt - Python's dirname('./out.txt') is
+  # '.' so the post-write stat succeeds and real reports changed.
+  # Krikri treated every '.'-dirname dest as the bare-name b'' failure.
+  it "assembles to a ./-prefixed relative dest" do
+    result = run_play("assemble-dotdest", <<-YAML, "", {"frags/a.frag" => "one\n", "frags/b.frag" => "two\n"})
+      - hosts: localhost
+        gather_facts: false
+        tasks:
+          - assemble:
+              src: frags
+              dest: ./out.txt
+      YAML
+
+    result.code.must_equal(0)
+    result.stdout.must_include("changed: [localhost]")
+    dest = File.join(PluginSpecHelper.tmp_path("exec-rescue-assemble-dotdest"), "out.txt")
+    File.read(dest).must_equal("one\ntwo\n")
+  end
+
 end

@@ -2700,6 +2700,31 @@ module Krikri
   class VarsFilesUnreadableError < UnreadableFileError
   end
 
+  # Raised at PARSE time when a play's `vars_files:` entry resolves to a
+  # file whose top level is neither a mapping nor a list of mappings
+  # (or a list holding a non-mapping item). ansible-core's vars manager
+  # refuses the whole run at play finalization - rc=4, the block below
+  # before any PLAY output (live-verified vs 2.21.6):
+  #
+  #     [ERROR]: Invalid variable file contents.
+  #     Origin: /work/demo/list.yml:1:3
+  #
+  #     1 - a
+  #         ^ column 3
+  #
+  #     Variable files must contain either a dictionary of variables, or a list of dictionaries.
+  #
+  # The Origin points at the offending node (the list's first `-`, a
+  # scalar's first char, a non-dict list item's own start); ansible's
+  # SourceContext has no position for a bare number or bool node, so
+  # those render the file-level Origin (`<path>` / `<unknown>` +
+  # repr), exactly like the role-definition error (issue #3444).
+  class InvalidVarsFileError < RenderedError
+    def initialize(render : String)
+      super(render, fallback: "Invalid variable file contents.")
+    end
+  end
+
   class StaticImportUndefinedError < OptionalRenderError
     # The full [ERROR] block is nil when no source position is known -
     # krikri-playbook.cr then falls back to the generic parse-error print.
@@ -8586,13 +8611,78 @@ module Krikri
       rescue ex : IO::Error
         raise VarsFilesUnreadableError.new(path, ex)
       end
-      return unless Vault.encrypted?(text)
-      begin
-        Vault.maybe_decrypt(text)
-      rescue ex : Vault::Error
-        raise VarsFilesVaultError.new(path, Vault.decrypt_failure_message(ex))
-      end
+      plaintext = if Vault.encrypted?(text)
+                    begin
+                      Vault.maybe_decrypt(text)
+                    rescue ex : Vault::Error
+                      raise VarsFilesVaultError.new(path, Vault.decrypt_failure_message(ex))
+                    end
+                  else
+                    text
+                  end
+      check_vars_file_contents(path, plaintext)
       nil
+    end
+
+    # ansible-core's vars manager validates a vars_files entry's shape
+    # while finalizing the play: a mapping, or a list whose EVERY item
+    # is a mapping (an empty/null document is an empty mapping).
+    # Anything else refuses the run with InvalidVarsFileError. The
+    # runtime loader (TaskExecutor#load_vars_files) applies the same
+    # check to paths it resolves per host.
+    def self.check_vars_file_contents(path : String, text : String) : Nil
+      parsed = begin
+        YAML.parse(text)
+      rescue ex : YAML::ParseException
+        raise YamlSyntaxError.new(path, text, ex)
+      end
+      check_vars_file_node(path, parsed, text)
+      nil
+    end
+
+    # The shape check proper, over an already-parsed document. A list
+    # item that is not a mapping refuses at THAT item's position.
+    def self.check_vars_file_node(path : String, node : YAML::Any, text : String) : Nil
+      raw = node.raw
+      return if raw.nil? || raw.is_a?(Hash)
+      if items = node.as_a?
+        return if items.all? { |item| item.raw.nil? || item.raw.is_a?(Hash) }
+        bad = items.find { |item| !(item.raw.nil? || item.raw.is_a?(Hash)) } || items.first.not_nil!
+        bad_index = items.index(bad)
+        raise InvalidVarsFileError.new(invalid_vars_file_render(path, bad, text, bad_index))
+      end
+      raise InvalidVarsFileError.new(invalid_vars_file_render(path, node, text))
+    end
+
+    private def self.invalid_vars_file_render(path : String, node : YAML::Any, text : String, item_index : Int32? = nil) : String
+      message = "Invalid variable file contents."
+      raw = node.raw
+      if raw.is_a?(Bool)
+        return "[ERROR]: #{message}\nOrigin: <unknown>\n\n#{raw ? "True" : "False"}\n\nVariable files must contain either a dictionary of variables, or a list of dictionaries.\n\n"
+      end
+      if raw.is_a?(Int64) || raw.is_a?(Float64)
+        return "[ERROR]: #{message}\nOrigin: #{File.expand_path(path)}\n\nVariable files must contain either a dictionary of variables, or a list of dictionaries.\n\n"
+      end
+      if pos = vars_file_node_pos(text, node, item_index)
+        return "[ERROR]: #{message}\n#{ErrorBlock.origin_context(File.expand_path(path), pos[0], pos[1])}\n\nVariable files must contain either a dictionary of variables, or a list of dictionaries.\n\n"
+      end
+      "[ERROR]: #{message}\nOrigin: #{File.expand_path(path)}\n\nVariable files must contain either a dictionary of variables, or a list of dictionaries.\n\n"
+    end
+
+    # The (line, column) of *node*'s start mark in *text*, from a fresh
+    # source-map scan. A JSON document parses as JSON first in
+    # ansible's loader, so its nodes carry no position - the caller
+    # falls back to the file-level Origin then.
+    private def self.vars_file_node_pos(text : String, node : YAML::Any, item_index : Int32? = nil) : YamlSourceMap::Pos?
+      return nil if json_source_without_positions_text?(text)
+      map = YamlSourceMap.scan(text)
+      return map.at?(item_index.to_s) if item_index
+      map.at?("")
+    end
+
+    private def self.json_source_without_positions_text?(text : String) : Bool
+      parsed = JSON.parse(text) rescue nil
+      !parsed.nil?
     end
 
     # The variables ansible's VariableManager has at PLAYBOOK-LOAD time,
