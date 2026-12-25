@@ -30,7 +30,7 @@ end
 # Builds a small local repo with two commits on `main`, a "v1" tag on the
 # first commit, and a "feature" branch with a third commit - enough to
 # exercise clone, update, and version: (branch/tag/sha) checkout.
-private def build_fixture_repo(path : String) : Hash(String, String)
+private def populate_fixture_repo(path : String) : Hash(String, String)
   init_git_repo(path)
   run!("cd #{path} && echo one > file.txt && git add file.txt && git commit -q -m 'commit 1'")
   run!("cd #{path} && git tag v1")
@@ -49,6 +49,34 @@ private def build_fixture_repo(path : String) : Hash(String, String)
   run!("cd #{path} && git checkout -q main")
 
   {"first_sha" => first_sha, "second_sha" => second_sha}
+end
+
+# The template is built once per shard process and only copied from, never
+# handed to a test, so concurrent fibers each mutate an isolated copy under
+# their own tmp_path while paying for the ~10 git invocations only once.
+private module GitFixtureTemplate
+  @@mutex = Mutex.new
+  @@cached : {String, Hash(String, String)}? = nil
+
+  def self.fetch(&build : String -> Hash(String, String)) : {String, Hash(String, String)}
+    @@mutex.synchronize do
+      @@cached ||= begin
+        dir = File.join(Dir.tempdir, "krikri-git-fixture-template-#{Process.pid}")
+        PluginSpecHelper.force_rm_rf(dir)
+        Dir.mkdir_p(dir)
+        {dir, build.call(dir)}
+      end
+    end
+  end
+end
+
+private def build_fixture_repo(path : String) : Hash(String, String)
+  template_dir, shas = GitFixtureTemplate.fetch { |dir| populate_fixture_repo(dir) }
+  Dir.mkdir_p(path)
+  Dir.each_child(template_dir) do |entry|
+    FileUtils.cp_r(File.join(template_dir, entry), File.join(path, entry))
+  end
+  shas.dup
 end
 
 # Newer git blocks the file:// protocol for submodule operations by default
