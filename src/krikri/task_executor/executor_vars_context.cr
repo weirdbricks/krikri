@@ -7872,6 +7872,10 @@ module Krikri
     # widens the seed and never breaks the error display it runs on.
     private def lookup_vars_seed_suffix(text : String, vars_context : Hash(String, JSON::Any)?) : String
       return "" unless (ctx = vars_context)
+      # Hoisted out of the match loop (Refs #3299 perf follow-up): every
+      # iteration renders against this same ctx, which nothing here
+      # mutates, so one substitutor serves them all.
+      substitutor = VarSubstitutor.new(vars: ctx)
       suffix = ""
       pos = 0
       loop do
@@ -7879,7 +7883,7 @@ module Krikri
         break unless m
         pos = m.end(0)
         begin
-          rendered = VarSubstitutor.new(vars: ctx)
+          rendered = substitutor
             .substitute("{{ #{balanced_call_arg(text, pos)} }}", strict: false).strip
           if rendered.starts_with?("[") && rendered.ends_with?("]")
             names = JSON.parse(rendered).as_a?.try(&.compact_map(&.as_s?)) || [] of String
@@ -8370,6 +8374,10 @@ module Krikri
 
       reachable = candidate_reachable_keys(merged, reachable_from)
 
+      # One substitutor for the whole scan (Refs #3299 perf follow-up):
+      # merged is fully built above and only read below, so the
+      # per-candidate `VarSubstitutor.new` needs no fresh instance.
+      substitutor = VarSubstitutor.new(vars: merged)
       matches = [] of {String, FileVarOrigin, String?}
       merged.each do |key, value|
         next if skip_key && key == skip_key
@@ -8391,7 +8399,7 @@ module Krikri
           origin = origins[key]?
           next unless origin.is_a?(FileVarOrigin) && origin.column > 0 && File.file?(origin.path)
           begin
-            VarSubstitutor.new(vars: merged).substitute(raw, strict: true)
+            substitutor.substitute(raw, strict: true)
           rescue e : UndefinedVariableError
             next unless e.message == message
             matches << {key, origin, raw}
@@ -8427,7 +8435,7 @@ module Krikri
           # ambiguity the same way.
           origin = origins[key]?
           next unless origin.is_a?(FileVarOrigin) && origin.column > 0 && File.file?(origin.path)
-          next unless leaf_pos = failing_container_leaf_pos(key, value, message, required_text, merged, origin.path, first_leaf: first_leaf)
+          next unless leaf_pos = failing_container_leaf_pos(key, value, message, required_text, merged, origin.path, substitutor, first_leaf: first_leaf)
           matches << {key, FileVarOrigin.new(origin.path, leaf_pos[0], leaf_pos[1]), nil}
         end
       end
@@ -8634,9 +8642,9 @@ module Krikri
     # several failing leaves that first one is the Origin it reports
     # (issue #359) - a scan that stopped on ambiguity would mislabel the
     # stanza at an unrelated var instead.
-    private def failing_container_leaf_pos(key : String, value : JSON::Any, message : String, required_text : String?, vars : Hash(String, JSON::Any), file_path : String, first_leaf : Bool = false) : {Int32, Int32}?
+    private def failing_container_leaf_pos(key : String, value : JSON::Any, message : String, required_text : String?, vars : Hash(String, JSON::Any), file_path : String, substitutor : VarSubstitutor, first_leaf : Bool = false) : {Int32, Int32}?
       suffixes = [] of String
-      collect_failing_leaf_paths(value, message, required_text, vars, [] of String, suffixes)
+      collect_failing_leaf_paths(value, message, required_text, vars, [] of String, suffixes, substitutor)
       # FIRST_LEAF skips the exactly-one requirement: collect walks in
       # document order, so suffixes[0] is real's first failing leaf.
       return nil if suffixes.empty?
@@ -8653,15 +8661,15 @@ module Krikri
     # containers recurse). The same gates as the string scan above apply
     # per leaf; a scan failure of any other kind is skipped, never
     # propagated - this scan only runs on error-display paths.
-    private def collect_failing_leaf_paths(value : JSON::Any, message : String, required_text : String?, vars : Hash(String, JSON::Any), path : Array(String), matches : Array(String)) : Nil
+    private def collect_failing_leaf_paths(value : JSON::Any, message : String, required_text : String?, vars : Hash(String, JSON::Any), path : Array(String), matches : Array(String), substitutor : VarSubstitutor) : Nil
       case raw = value.raw
       when Array
         raw.each_with_index do |item, idx|
-          collect_failing_leaf_paths(item, message, required_text, vars, path + [idx.to_s], matches)
+          collect_failing_leaf_paths(item, message, required_text, vars, path + [idx.to_s], matches, substitutor)
         end
       when Hash
         raw.each do |key, item|
-          collect_failing_leaf_paths(item, message, required_text, vars, path + [key], matches)
+          collect_failing_leaf_paths(item, message, required_text, vars, path + [key], matches, substitutor)
         end
       when String
         return unless (raw.includes?("{{") || raw.includes?("{%") || raw.includes?("{#")) &&
@@ -8669,7 +8677,7 @@ module Krikri
         return if required_text && !whole_identifier_text?(raw, required_text)
         return if raw.includes?("lookup(") || raw.includes?("query(")
         begin
-          VarSubstitutor.new(vars: vars).substitute(raw, strict: true)
+          substitutor.substitute(raw, strict: true)
         rescue e : UndefinedVariableError
           matches << path.join("/") if e.message == message
         rescue ex
@@ -8729,6 +8737,9 @@ module Krikri
         vars_files_origins: @vars_files_origins_cache[vars_files_cache_key(host)]?)
 
       reachable = candidate_reachable_keys(merged, seed)
+      # One substitutor for the whole probe scan (Refs #3299 perf
+      # follow-up): merged is fully built above and only read below.
+      substitutor = VarSubstitutor.new(vars: merged)
       matches = [] of FileVarOrigin
       merged.each do |name, value|
         next if reachable && !reachable.includes?(name)
@@ -8737,7 +8748,7 @@ module Krikri
         origin = origins[name]?
         next unless origin.is_a?(FileVarOrigin) && origin.column > 0 && File.file?(origin.path)
         begin
-          VarSubstitutor.new(vars: merged).substitute(raw, strict: true)
+          substitutor.substitute(raw, strict: true)
         rescue VarSubstitutor::UndecryptableVaultError
           matches << origin
         rescue ex
