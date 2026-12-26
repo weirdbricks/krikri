@@ -1340,7 +1340,7 @@ module Krikri
         PythonLookupRunner.call_lookup_result(name, source, terms.map { |term| json(term) }, variables, options)
       rescue ex : PythonLookupRunner::LookupUnavailableError
         return AnyValue.new(nil) if ex.unavailable?
-        return AnyValue.new(nil) if kwargs["errors"]?.try { |value| text(value).downcase } == "ignore"
+        return AnyValue.new(nil) if !ex.load_time? && kwargs["errors"]?.try { |value| text(value).downcase } == "ignore"
         raise ex
       end
       # ansible's lookup()/query() accept only a Sequence from the plugin

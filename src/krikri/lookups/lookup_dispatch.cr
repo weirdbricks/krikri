@@ -402,7 +402,7 @@ module Krikri
           # convention as lookup_pipe's PipeLookupError; the generic
           # lookup errors='ignore' option keeps the empty-result
           # behavior instead (verified live against 2.19.4 there).
-          return "" if first_found_errors_ignore?(kwargs)
+          return "" if !ex.load_time? && first_found_errors_ignore?(kwargs)
           raise ex
         end
         # ansible's lookup()/query() accept only a Sequence from the

@@ -1,0 +1,99 @@
+# A lookup plugin that cannot be constructed or imported fails to LOAD: no
+# errors= value rescues it, and it is reported ahead of an undefined term.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: constructor raises AnsibleError
+      debug:
+        msg: "{{ lookup('init_ansible', 'a') }}"
+      ignore_errors: true
+    - name: errors=ignore does not rescue the constructor
+      debug:
+        msg: "{{ lookup('init_ansible', 'a', errors='ignore') }}"
+      ignore_errors: true
+    - name: errors=warn does not rescue the constructor
+      debug:
+        msg: "{% if true %}{{ query('init_plain', 'a', errors='warn') }}{% endif %}"
+      ignore_errors: true
+    - name: constructor failure beats an undefined term
+      debug:
+        msg: "{{ lookup('init_plain', nope) }}"
+      ignore_errors: true
+    - name: constructor failure beats an undefined term in a block
+      debug:
+        msg: "{% if true %}{{ query('init_ansible', nope, errors='ignore') }}{% endif %}"
+      ignore_errors: true
+    - name: full collection name
+      debug:
+        msg: "{{ lookup('acme.probe.init_plain', 'a', errors='ignore') }}"
+      ignore_errors: true
+    - name: missing module at import
+      debug:
+        msg: "{{ lookup('imp_missing', 'a', errors='ignore') }}"
+      ignore_errors: true
+    - name: syntax error at import
+      debug:
+        msg: "{{ query('imp_syntax', 'a', errors='ignore') }}"
+      ignore_errors: true
+    - name: other exception at import beats an undefined term
+      debug:
+        msg: "{{ lookup('imp_value', nope) }}"
+      ignore_errors: true
+    - name: no LookupModule class
+      debug:
+        msg: "{{ lookup('no_class', 'a', errors='ignore') }}"
+      ignore_errors: true
+    - name: no LookupModule class, full collection name
+      debug:
+        msg: "{{ query('acme.probe.no_class', 'a') }}"
+      ignore_errors: true
+    - name: abstract plugin is not found
+      debug:
+        msg: "{{ lookup('abstract', 'a', errors='ignore') }}"
+      ignore_errors: true
+    - name: raise from merges the cause
+      debug:
+        msg: "{{ lookup('c_from', 'a') }}"
+      ignore_errors: true
+    - name: raise in except splits
+      debug:
+        msg: "{{ lookup('c_ctx', 'a', errors='ignore') }}"
+      ignore_errors: true
+    - name: raise in except splits beside an undefined term
+      debug:
+        msg: "{% if true %}{{ lookup('c_ctx', nope) }}{% endif %}"
+      ignore_errors: true
+    - name: raise from None stays inline
+      debug:
+        msg: "{{ lookup('c_fromnone', 'a') }}"
+      ignore_errors: true
+    - name: no message at all
+      debug:
+        msg: "{{ lookup('c_empty', 'a') }}"
+      ignore_errors: true
+    - name: import raise from
+      debug:
+        msg: "{{ lookup('i_from', 'a') }}"
+      ignore_errors: true
+    - name: import raise in except
+      debug:
+        msg: "{{ lookup('i_ctx', 'a') }}"
+      ignore_errors: true
+    - name: default() does not rescue it
+      debug:
+        msg: "{{ lookup('c_ctx', 'a') | default('fallback') }}"
+      ignore_errors: true
+    - name: control, run() raising is rescued
+      debug:
+        msg: "{{ lookup('run_raises', 'a', errors='ignore') }}"
+      ignore_errors: true
+    - name: control, run() raising fails the task
+      debug:
+        msg: "{{ lookup('run_raises', 'a') }}"
+      ignore_errors: true
+    - name: in a condition
+      debug:
+        msg: not reached
+      when: lookup('init_plain', 'a', errors='ignore') | length > 0
+      ignore_errors: true

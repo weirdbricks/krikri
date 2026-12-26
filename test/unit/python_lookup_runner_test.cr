@@ -362,7 +362,7 @@ describe Krikri::PythonLookupRunner do
     Hash(String, JSON::Any).new
   end
 
-  it "reports kind not_found when the file has no LookupModule subclassing LookupBase" do
+  it "reports kind not_found when the LookupModule does not subclass LookupBase" do
     return unless ansible_importable
 
     role = File.join(Dir.tempdir, "krikri-pylookup-spec-#{Random.rand(1_000_000)}")
@@ -370,7 +370,7 @@ describe Krikri::PythonLookupRunner do
     source = write_lookup_plugin(role, "wrongclass.py", <<-PYTHON)
       from ansible.plugins.lookup import LookupBase
 
-      class NotALookup(LookupBase):
+      class LookupModule(object):
           pass
       PYTHON
 
@@ -384,28 +384,18 @@ describe Krikri::PythonLookupRunner do
     FileUtils.rm_r(role)
   end
 
-  it "reports a plugin file with a syntax error as a plugin error, not an unknown lookup" do
+  it "reports a plugin file with a syntax error as a load failure, not an unknown lookup" do
     return unless ansible_importable
 
-    role = File.join(Dir.tempdir, "krikri-pylookup-spec-#{Random.rand(1_000_000)}")
-    Dir.mkdir_p(role)
+    role = PluginSpecHelper.tmp_path("pylookup-load-syntax")
     source = write_lookup_plugin(role, "syntax.py", "this is not python (")
 
-    begin
+    ex = assert_raises(Krikri::PythonLookupRunner::LookupUnavailableError) do
       Krikri::PythonLookupRunner.call_lookup("syntax", source, [] of JSON::Any,
         empty_vars, empty_kwargs)
-      raise "expected LookupError"
-    rescue ex : Krikri::PythonLookupRunner::LookupUnavailableError
-      # A file that cannot even be imported is the plugin's own
-      # breakage - Ansible fails the task; this runner reports it
-      # as kind "error" (only the mechanism being absent degrades).
-      ex.kind.must_equal("error")
-      ex.unavailable?.must_equal(false)
-    rescue ex : Krikri::PythonLookupRunner::LookupError
-      # acceptable shape - the dispatched failure surfaced
-      ex.message.wont_be_nil
     end
-    FileUtils.rm_r(role)
+    ex.kind.must_equal("load")
+    ex.unavailable?.must_equal(false)
   end
 
   # Integers wider than Int64 (issue #695): the wrapper's stdout is
