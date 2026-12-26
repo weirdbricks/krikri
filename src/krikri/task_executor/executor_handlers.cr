@@ -456,6 +456,64 @@ module Krikri
       end
     end
 
+    # Handler include_tasks: results are parked here by each host's handler
+    # attempt and flushed as Ansible groups them (one `included:` line per
+    # file/item group listing all hosts, then the loaded tasks in lockstep).
+    @handler_include_deferred : Array(DeferredInclude)? = nil
+
+    # Start one handler's scope: a fresh deferred include collector.
+    private def begin_handler_scope : Nil
+      @handler_include_deferred = [] of DeferredInclude
+    end
+
+    # Finish one handler's scope: print its grouped `included:` lines and run
+    # each group's tasks across its hosts in lockstep, still inside the
+    # handler flush so those banners stay "RUNNING HANDLER [...]".
+    private def finish_handler_scope : Nil
+      records = @handler_include_deferred
+      @handler_include_deferred = nil
+      return unless records && !records.empty?
+      # --force-handlers lets a host that failed BEFORE the flush run its
+      # handlers, so the tasks a handler's include_tasks: pulls in run for
+      # that host too. run_task_batch filters on @halted_hosts, so lift the
+      # pre-flush halt for the record's hosts and restore it afterwards
+      # (a failure during the flush stays halted through @flush_halted_hosts).
+      temporarily_unhalted = [] of String
+      if @force_handlers
+        records.each do |record|
+          host_name = record.host.name
+          next unless @halted_hosts.includes?(host_name)
+          next if @unreachable_hosts.includes?(host_name)
+          next if @flush_halted_hosts.try(&.includes?(host_name))
+          @halted_hosts.delete(host_name)
+          temporarily_unhalted << host_name
+        end
+      end
+      previous = @in_handler_flush
+      @in_handler_flush = true
+      begin
+        flush_deferred_includes(records)
+      ensure
+        @in_handler_flush = previous
+        temporarily_unhalted.each do |host_name|
+          @halted_hosts.add(host_name) unless @flush_halted_hosts.try(&.includes?(host_name))
+        end
+      end
+    end
+
+    # After a run_once/bypass-host-loop handler ran on its elected host,
+    # copy an explicit run_once: register: to the other hosts (real's
+    # get_task_hosts; the implied bypass form does not copy it).
+    private def handler_run_once_finished(handler : Task, host : Host) : Nil
+      @run_once_elected[handler] = host.name
+      return unless handler.run_once?
+      @hosts.each do |other|
+        next if other.name == host.name
+        next if @unreachable_hosts.includes?(other.name)
+        copy_run_once_register(handler, other)
+      end
+    end
+
     private def run_handlers : Nil
       # Create callback for handler execution
       # This allows HandlerRunner to execute handlers without duplicating logic
@@ -986,6 +1044,8 @@ module Krikri
       looped_when_failed = false
       any_iteration_ran = false
       deferred_iterations = [] of Array(Task)
+      loop_entries = [] of JSON::Any
+      collector = @handler_include_deferred
 
       loop_items.each_with_index do |item, idx|
         sleep_before_loop_item(handler, host, idx)
@@ -1015,6 +1075,7 @@ module Krikri
               # (issue #2894).
               puts "skipping: [#{host.name}]#{skipped[:suffix]}#{skipped_line_suffix_for(handler, host, handler.when_condition, skipped[:item], index_var_for(handler, host.name), skipped[:index], no_log: skipped_no_log?(handler, vars_context))}".colorize(:cyan)
             end
+            loop_entries << include_loop_skip_entry(handler, host, item, idx)
             next
           end
         end
@@ -1032,10 +1093,16 @@ module Krikri
         item_label = include_item_display_label(handler, item, vars_context, host)
         label_obj = handler.loop_kw.label ? JSON::Any.new(item_label) : item
         suffix = Krikri.python_falsy?(label_obj) ? "" : " => (item=#{item_label})"
-        puts "included: #{resolved_path} for #{host.name}#{suffix}".colorize(:cyan)
+        if collector
+          collector << DeferredInclude.new(host, resolved_path,
+            suffix.empty? ? nil : item_label, item.to_json, included_tasks)
+        else
+          puts "included: #{resolved_path} for #{host.name}#{suffix}".colorize(:cyan)
+        end
         @results[host.name]["ok"] += 1
         any_iteration_ran = true
         deferred_iterations << included_tasks
+        loop_entries << include_loop_success_entry(handler, host, item, idx)
       end
 
       if looped_when_failed
@@ -1059,18 +1126,23 @@ module Krikri
         @results[host.name]["skipped"] += 1
       end
 
+      register_include_loop_aggregate(handler, host, loop_entries, false) unless looped_when_failed
+
       # The two-phase run: every iteration's included: line printed above,
       # now the iterations' task lists run in order - all inside the
       # handler flush, so their banners are "RUNNING HANDLER [...]" (see
-      # @in_handler_flush's own comment).
-      previous_flush_banner = @in_handler_flush
-      @in_handler_flush = true
-      begin
-        deferred_iterations.each do |included_tasks|
-          run_task_list(included_tasks, host)
+      # @in_handler_flush's own comment). With a flush scope active the
+      # groups run after every host's include statement has been collected.
+      unless collector
+        previous_flush_banner = @in_handler_flush
+        @in_handler_flush = true
+        begin
+          deferred_iterations.each do |included_tasks|
+            run_task_list(included_tasks, host)
+          end
+        ensure
+          @in_handler_flush = previous_flush_banner
         end
-      ensure
-        @in_handler_flush = previous_flush_banner
       end
 
       # Every iteration's ok/skip/failure was booked into @results
@@ -1267,6 +1339,7 @@ module Krikri
             # leaves its index_var binding in vars_context.
             puts Krikri::Oneline.skip_line(connection_host, "#{skipped[:suffix]}#{skipped_line_suffix_for(handler, host, handler.when_condition, skipped[:item], index_var_for(handler, host.name), skipped[:index], no_log: skipped_no_log?(handler, vars_context))}").colorize(:cyan)
           end
+          register_skip_result(handler, host) unless task_has_loop?(handler)
           return JSON.parse({
             "changed" => false,
             "failed"  => false,
@@ -1303,26 +1376,33 @@ module Krikri
         end
 
         # Real's callback prints the include statement's own result line
-        # as `included: <path> for <host>` right under the RUNNING
+        # as `included: <path> for <hosts>` right under the RUNNING
         # HANDLER banner - NOT the `ok: [host]` line an ordinary handler
         # result gets (live-verified vs 2.19.11; the flush still counts
         # the include as one `ok` in the PLAY RECAP). Same cyan shape the
         # regular-task include path prints (run_include_tasks_once).
         # Prints even for a comment-only (empty) file - real still shows
-        # the included: line for one (live-verified vs 2.19.11).
-        puts "included: #{resolved_path} for #{host.name}".colorize(:cyan)
+        # the included: line for one (live-verified vs 2.19.11). With a
+        # handler flush scope active the line and the loaded tasks are
+        # parked so hosts sharing one file group onto a single line.
+        register_include_result(handler, host)
+        if collector = @handler_include_deferred
+          collector << DeferredInclude.new(host, resolved_path, nil, "", included_tasks)
+        else
+          puts "included: #{resolved_path} for #{host.name}".colorize(:cyan)
 
-        # Everything this file pulls in runs INSIDE the handler flush:
-        # every banner under it - these tasks', nested include_tasks:'
-        # and blocks' - is "RUNNING HANDLER [...]", not "TASK [...]"
-        # (see @in_handler_flush's own comment). Restored so later
-        # handlers in the same flush banner normally.
-        previous_flush_banner = @in_handler_flush
-        @in_handler_flush = true
-        begin
-          run_task_list(included_tasks, host)
-        ensure
-          @in_handler_flush = previous_flush_banner
+          # Everything this file pulls in runs INSIDE the handler flush:
+          # every banner under it - these tasks', nested include_tasks:'
+          # and blocks' - is "RUNNING HANDLER [...]", not "TASK [...]"
+          # (see @in_handler_flush's own comment). Restored so later
+          # handlers in the same flush banner normally.
+          previous_flush_banner = @in_handler_flush
+          @in_handler_flush = true
+          begin
+            run_task_list(included_tasks, host)
+          ensure
+            @in_handler_flush = previous_flush_banner
+          end
         end
 
         # The `included:` line above IS the include statement's display -

@@ -23,4 +23,19 @@ module Krikri
     "python3.14", "python3.13", "python3.12", "python3.11", "python3.10",
     "python3.9", "/usr/bin/python3", "python3",
   ]
+
+  # Whether an INTERPRETER_PYTHON value asks for discovery rather than naming
+  # a path. ansible-core 2.21.6 has only the bare `auto` and `auto_silent`
+  # modes (the auto_legacy* modes were removed and are treated as ordinary
+  # interpreter names, so they fail as missing paths), and an empty value
+  # behaves like auto.
+  def self.python_interpreter_discovery_mode?(value : String) : Bool
+    value.empty? || value == "auto" || value == "auto_silent"
+  end
+
+  # The `auto_silent` discovery mode suppresses the interpreter-discovery
+  # warning; every other value (including empty/auto) warns.
+  def self.python_interpreter_silent?(value : String?) : Bool
+    value == "auto_silent"
+  end
 end

@@ -1,0 +1,6 @@
+- name: same file task one
+  debug:
+    msg: "same one {{ inventory_hostname }}"
+- name: same file task two
+  debug:
+    msg: same two

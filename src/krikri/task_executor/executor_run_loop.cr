@@ -874,7 +874,7 @@ module Krikri
         if active_hosts.empty?
           unless pending_unreachable.empty?
             unless @adhoc || (task.include_role? && task.is_static_import?)
-              Krikri::OutputBanner.banner("TASK [#{render_task_display_label(task, hosts.first)}]")
+              Krikri::OutputBanner.banner("#{task_banner_kind} [#{render_task_display_label(task, hosts.first)}]")
               print_task_path(task)
             end
             flush_pending_probe_output(pending_probe_output)
@@ -923,7 +923,7 @@ module Krikri
           # banner and task path for the skipped shape.
           deferred_meta_banner = free_strategy? && task.meta?
           unless deferred_meta_banner
-            Krikri::OutputBanner.banner("TASK [#{task_display_label}]")
+            Krikri::OutputBanner.banner("#{task_banner_kind} [#{task_display_label}]")
           end
           # The profile_tasks aggregate callback's per-task timestamp line
           # fires here too - banner or no banner (under the oneline stdout
@@ -4416,23 +4416,27 @@ module Krikri
       return nil if NO_INTERPRETER_MODULES.includes?(task.action_name || task.module_name)
       return nil if PluginManager.controller_only?(task.module_name)
 
-      configured = nil
-      if raw = vars_context["ansible_python_interpreter"]?
-        begin
-          configured = render_task_var_value(raw, vars_context, host.name).as_s?
-        rescue UndefinedVariableError
-          # An unrenderable interpreter var fails real's module run
-          # through its own templating error later, not through this
-          # check - leave the task to the ordinary dispatch.
-          configured = nil
+      configured : String? = nil
+      if vars_context.has_key?("ansible_python_interpreter")
+        if raw = vars_context["ansible_python_interpreter"]?
+          begin
+            configured = render_task_var_value(raw, vars_context, host.name).as_s?
+          rescue UndefinedVariableError
+            # An unrenderable interpreter var fails real's module run
+            # through its own templating error later, not through this
+            # check - leave the task to the ordinary dispatch.
+            configured = nil
+          end
         end
+      else
+        configured = AnsibleConfig.python_interpreter_setting
       end
 
       # A YAML null (or an omit-rendered value, both carried as the
       # sentinel) is not an interpreter real would run anything under:
       # _get_shebang's falsy value re-enters discovery, so the task runs.
       explicit = configured
-      explicit = nil if explicit.try { |value| value.empty? || value == Krikri::NONE_SENTINEL || value.starts_with?("auto") }
+      explicit = nil if explicit.try { |value| value == Krikri::NONE_SENTINEL || Krikri.python_interpreter_discovery_mode?(value) }
       # A module source this engine runs as python (a role-private or
       # playbook-adjacent library/ file) is launched by real through its
       # OWN interpreter line, which beats both the discovery fact and
@@ -4577,7 +4581,14 @@ module Krikri
       rescue IO::Error
         return nil
       end
-      PythonModuleRunner.shebang_launch_text(source, vars_context)
+      shebang_vars = vars_context
+      unless shebang_vars.has_key?("ansible_python_interpreter")
+        if setting = AnsibleConfig.python_interpreter_setting
+          shebang_vars = shebang_vars.dup
+          shebang_vars["ansible_python_interpreter"] = JSON::Any.new(setting)
+        end
+      end
+      PythonModuleRunner.shebang_launch_text(source, shebang_vars)
     end
 
     # Whether *task* runs the fact gatherer (setup and its gather_facts

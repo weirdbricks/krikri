@@ -119,10 +119,11 @@ module Krikri
     # Ansible's interpreter discovery effectively performs before
     # failing with rc 127. A leading "~/" is the invoking user's home;
     # anything containing "/" must exist as an executable file, while a
-    # bare name must resolve on PATH. "auto" and its variants are
-    # discovery requests, not paths - Ansible never reports them missing.
+    # bare name must resolve on PATH. The discovery modes (auto,
+    # auto_silent, or an empty value) are not paths - Ansible never reports
+    # them missing; the removed auto_legacy* names are ordinary paths.
     def interpreter_missing?(path : String) : Bool
-      return false if path.starts_with?("auto")
+      return false if Krikri.python_interpreter_discovery_mode?(path)
       if path.starts_with?("~/") && (home = ENV["HOME"]?)
         path = "#{home}/#{path[2..]}"
       end
@@ -4327,10 +4328,13 @@ module Krikri
       # ("/bin/sh: 1: <path>: not found") when that interpreter is
       # missing - it never falls back to another python. Mirror that
       # instead of gathering under whatever interpreter this machine has.
-      configured_interpreter = configured_python_interpreter(params)
+      interpreter_setting = configured_python_interpreter(params)
+      discovery_mode = interpreter_setting && Krikri.python_interpreter_discovery_mode?(interpreter_setting)
+      configured_interpreter = discovery_mode ? nil : interpreter_setting
       if configured_interpreter && interpreter_missing?(configured_interpreter)
         return missing_interpreter_failure(configured_interpreter)
       end
+      discovery_silent = Krikri.python_interpreter_silent?(interpreter_setting)
 
       # Interpreter resolution for the module itself: a configured
       # ansible_python_interpreter wins and discovery never runs (real
@@ -4361,11 +4365,11 @@ module Krikri
         python_bin, found_any = discover_python_interpreter(fallback)
         discovered_interpreter = python_bin
         if !found_any
-          messages, displays = discovery_warning_messages(host_name, python_bin, false, false, fallback)
+          messages, displays = discovery_warning_messages(host_name, python_bin, false, discovery_silent, fallback)
           discovery_warning_msgs.concat(messages)
           discovery_warnings.concat(displays)
         elsif first_gather
-          messages, displays = discovery_warning_messages(host_name, python_bin, true, false, fallback)
+          messages, displays = discovery_warning_messages(host_name, python_bin, true, discovery_silent, fallback)
           discovery_warning_msgs.concat(messages)
           discovery_warnings.concat(displays)
         end

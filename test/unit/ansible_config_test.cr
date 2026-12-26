@@ -28,6 +28,7 @@ private ANSIBLE_ENV_KEYS = %w[
   ANSIBLE_DEPRECATION_WARNINGS
   ANSIBLE_ALLOW_EMBEDDED_TEMPLATES
   ANSIBLE_SHOW_CUSTOM_STATS
+  ANSIBLE_PYTHON_INTERPRETER
   ANSIBLE_COLLECTIONS_PATH
   ANSIBLE_COLLECTIONS_PATHS
   ANSIBLE_HOME
@@ -66,6 +67,23 @@ end
 
 describe "ansible.cfg reading" do
   exclusive!
+
+  it "reads INTERPRETER_PYTHON from env over [defaults] interpreter_python" do
+    with_ansible_cfg("[defaults]\ninterpreter_python = /usr/bin/python3\n") do
+      Krikri::AnsibleConfig.python_interpreter_setting.must_equal("/usr/bin/python3")
+
+      ENV["ANSIBLE_PYTHON_INTERPRETER"] = "auto_silent"
+      Krikri::AnsibleConfig.python_interpreter_setting.must_equal("auto_silent")
+
+      # A present but empty env var still outranks the ini and means discovery.
+      ENV["ANSIBLE_PYTHON_INTERPRETER"] = ""
+      Krikri::AnsibleConfig.python_interpreter_setting.must_equal("")
+    end
+
+    with_ansible_cfg("[defaults]\n") do
+      Krikri::AnsibleConfig.python_interpreter_setting.must_be_nil
+    end
+  end
 
   it "resolves [defaults] inventory against the config file's directory" do
     with_ansible_cfg("[defaults]\ninventory = ./inv.ini\n") do |dir|

@@ -1,0 +1,37 @@
+
+PLAY [h1] **********************************************************************
+
+TASK [env path wins over the ini] **********************************************
+ok: [h1]
+
+TASK [show h1] *****************************************************************
+ok: [h1] => {
+    "msg": "exe=/usr/bin/python3 disc=NONE"
+}
+
+PLAY [h2] **********************************************************************
+
+TASK [var auto_silent wins over the env] ***************************************
+ok: [h2]
+
+TASK [show h2] *****************************************************************
+ok: [h2] => {
+    "msg": "exe=/usr/bin/python3.13 disc=/usr/bin/python3.13"
+}
+
+PLAY [h3] **********************************************************************
+
+TASK [var auto wins over the env] **********************************************
+ok: [h3]
+
+TASK [show h3] *****************************************************************
+ok: [h3] => {
+    "msg": "exe=/usr/bin/python3.13 disc=/usr/bin/python3.13"
+}
+
+PLAY RECAP *********************************************************************
+h1                         : ok=2    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+h2                         : ok=2    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+h3                         : ok=2    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+
+[WARNING]: Host 'h3' is using the discovered Python interpreter at '/usr/bin/python3.13', but future installation of another Python interpreter could cause a different interpreter to be discovered. See https://docs.ansible.com/ansible-core/2.21/reference_appendices/interpreter_discovery.html for more information.

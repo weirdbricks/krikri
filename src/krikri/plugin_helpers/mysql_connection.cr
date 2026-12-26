@@ -277,7 +277,7 @@ module Krikri
       private def self.probe_interpreter(vars : Hash(String, JSON::Any)?) : String?
         if raw = vars.try(&.["ansible_python_interpreter"]?).try(&.as_s?)
           stripped = raw.strip
-          return stripped if !stripped.empty? && !stripped.starts_with?("auto")
+          return stripped unless Krikri.python_interpreter_discovery_mode?(stripped)
         end
         if discovered = vars.try(&.["discovered_interpreter_python"]?).try(&.as_s?)
           stripped = discovered.strip

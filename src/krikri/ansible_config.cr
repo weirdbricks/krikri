@@ -475,6 +475,20 @@ module Krikri
       false
     end
 
+    # INTERPRETER_PYTHON: ANSIBLE_PYTHON_INTERPRETER / [defaults]
+    # interpreter_python. The ansible_python_interpreter variable outranks
+    # both and is resolved by the interpreter callers before this fallback;
+    # nil here means neither source set the option (ansible's default auto
+    # then applies). An env var that is PRESENT wins even when empty, and an
+    # empty value means discovery rather than the ini's path (as in the
+    # ConfigManager sources, issue #3582).
+    def self.python_interpreter_setting : String?
+      if ENV.has_key?("ANSIBLE_PYTHON_INTERPRETER")
+        return ENV["ANSIBLE_PYTHON_INTERPRETER"].strip
+      end
+      get("defaults", "interpreter_python").try(&.strip)
+    end
+
     # The vault settings ansible-core reads from its configuration as well
     # as from the command line (base.yml's DEFAULT_VAULT_*). An env var is
     # consulted whenever it is PRESENT, empty included, and outranks the

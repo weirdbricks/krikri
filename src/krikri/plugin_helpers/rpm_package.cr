@@ -228,8 +228,8 @@ module Krikri
       private def interpreter_discovery_runs? : Bool
         return false if @vars["discovered_interpreter_python"]?.try(&.as_s?)
         interpreter = @vars["ansible_python_interpreter"]?.try(&.as_s?)
-        return true if interpreter.nil? || interpreter.empty?
-        interpreter.starts_with?("auto")
+        return true if interpreter.nil?
+        Krikri.python_interpreter_discovery_mode?(interpreter)
       end
 
       # Runs ansible's discovery bootstrap on the machine this plugin

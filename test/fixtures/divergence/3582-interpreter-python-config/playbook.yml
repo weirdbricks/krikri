@@ -1,0 +1,36 @@
+# INTERPRETER_PYTHON: ANSIBLE_PYTHON_INTERPRETER outranks the ini; the
+# ansible_python_interpreter variable outranks both; auto warns and
+# auto_silent discovers without the warning.
+- hosts: h1
+  gather_facts: false
+  tasks:
+    - name: env path wins over the ini
+      sysinfo:
+      register: s1
+    - name: show h1
+      debug:
+        msg: "exe={{ s1.executable }} disc={{ ansible_facts.discovered_interpreter_python | default('NONE') }}"
+
+- hosts: h2
+  gather_facts: false
+  vars:
+    ansible_python_interpreter: auto_silent
+  tasks:
+    - name: var auto_silent wins over the env
+      sysinfo:
+      register: s2
+    - name: show h2
+      debug:
+        msg: "exe={{ s2.executable }} disc={{ ansible_facts.discovered_interpreter_python | default('NONE') }}"
+
+- hosts: h3
+  gather_facts: false
+  vars:
+    ansible_python_interpreter: auto
+  tasks:
+    - name: var auto wins over the env
+      sysinfo:
+      register: s3
+    - name: show h3
+      debug:
+        msg: "exe={{ s3.executable }} disc={{ ansible_facts.discovered_interpreter_python | default('NONE') }}"

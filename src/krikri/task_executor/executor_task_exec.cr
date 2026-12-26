@@ -5189,6 +5189,15 @@ module Krikri
           pruned[key] = v
         end
       end
+      # INTERPRETER_PYTHON's env/ini sources: the ansible_python_interpreter
+      # variable outranks them, so a plugin that resolves the interpreter
+      # from its wire vars still gets the configured value when the play
+      # did not pin one (issue #3582).
+      unless vars_context.has_key?("ansible_python_interpreter")
+        if setting = AnsibleConfig.python_interpreter_setting
+          pruned["ansible_python_interpreter"] = JSON::Any.new(setting)
+        end
+      end
       # The dnf-family backend resolution and its result-fact
       # attach mirror the dnf ACTION plugin's own
       # `ansible_facts.pkg_mgr` resolve - the NESTED spelling

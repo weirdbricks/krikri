@@ -44,6 +44,21 @@ module Krikri
     # against the host's live vars.
     property no_log_resolver : Proc(Task, Host, Bool)? = nil
 
+    # Whether the linear strategy runs this handler on the first notified
+    # host only: a BYPASS_HOST_LOOP action (pause/add_host) or run_once:
+    # (free/host_pinned keeps its warn-and-run-on-every-host behavior).
+    property bypass_host_loop_elected : Proc(Task, Bool)? = nil
+
+    # Called after the elected host ran a run_once handler, so the executor
+    # can copy an explicit run_once: register: to the other hosts.
+    property handler_run_once_completed : Proc(Task, Host, Nil)? = nil
+
+    # Per-handler hooks the executor uses to collect handler include_tasks:
+    # results across hosts and flush them grouped after every host of that
+    # handler has loaded its file.
+    property handler_scope_begin : Proc(Nil)? = nil
+    property handler_scope_end : Proc(Nil)? = nil
+
     private def handler_no_log?(handler : Task, host : Host) : Bool
       (resolver = no_log_resolver) ? resolver.call(handler, host) : handler.no_log?
     end
@@ -227,12 +242,23 @@ module Krikri
       2.times do |pass|
         @handlers.each_with_index do |handler, handler_index|
           unusable = unusable_handlers.try(&.includes?(handler)) || false
-          @hosts.each do |host|
-            run_handler_on_host(handler, handler_index, host, pass,
-              execute_callback, results, diff_mode, name_resolver, skip_host,
-              ignore_errors_resolver, delegate_resolver, attachments[host.name],
-              already_ran[host.name], second_pass[host.name], bannered,
-              debugger, debug_strategy, unusable)
+          handler_scope_begin.try &.call
+          begin
+            elected_host = elected_handler_host(handler, handler_index, pass, name_resolver,
+              skip_host, attachments, already_ran, second_pass, unusable)
+            @hosts.each do |host|
+              next if elected_host && host.name != elected_host.name
+              run_handler_on_host(handler, handler_index, host, pass,
+                execute_callback, results, diff_mode, name_resolver, skip_host,
+                ignore_errors_resolver, delegate_resolver, attachments[host.name],
+                already_ran[host.name], second_pass[host.name], bannered,
+                debugger, debug_strategy, unusable)
+            end
+            if elected_host && (completed = handler_run_once_completed)
+              completed.call(handler, elected_host)
+            end
+          ensure
+            handler_scope_end.try &.call
           end
         end
 
@@ -248,6 +274,41 @@ module Krikri
       @flush_name_resolver = nil
       @flush_unusable_handlers = nil
       clear_notified!
+    end
+
+    # The host a run_once/BYPASS_HOST_LOOP handler runs on (the first one
+    # that would execute it), or nil when this handler is not host-loop
+    # bypassing or no host is eligible.
+    private def elected_handler_host(handler : Task, handler_index : Int32, pass : Int32,
+                                     name_resolver : Proc(Task, Host, String)?,
+                                     skip_host : Proc(String, Bool)?,
+                                     attachments : Hash(String, Set(Int32)),
+                                     already_ran : Hash(String, Set(String)),
+                                     second_pass : Hash(String, Set(Int32)),
+                                     unusable : Bool) : Host?
+      pred = bypass_host_loop_elected
+      return nil unless pred && pred.call(handler)
+      @hosts.find do |host|
+        handler_eligible?(handler, handler_index, host, pass, name_resolver,
+          skip_host, attachments[host.name], already_ran[host.name],
+          second_pass[host.name], unusable)
+      end
+    end
+
+    # Whether *handler* would run on *host* for *pass*, without mutating the
+    # already-ran state - used by the run_once/bypass-host-loop election to
+    # pick the first host that will really execute it.
+    private def handler_eligible?(handler : Task, handler_index : Int32, host : Host,
+                                  pass : Int32,
+                                  name_resolver : Proc(Task, Host, String)?,
+                                  skip_host : Proc(String, Bool)?,
+                                  attached : Set(Int32),
+                                  already_ran : Set(String),
+                                  second_pass : Set(Int32),
+                                  unusable : Bool) : Bool
+      return false if skip_host.try(&.call(host.name))
+      ran_key = unusable ? "\u0000#{handler.name}" : (name_resolver.try(&.call(handler, host)) || handler.name)
+      eligible_this_pass?(pass, handler_index, ran_key, attached, already_ran, second_pass)
     end
 
     # Runs *handler* on *host* for *pass* if eligible; returns true when

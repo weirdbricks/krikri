@@ -1,0 +1,120 @@
+- hosts: h1,h2
+  gather_facts: false
+  tasks:
+    - name: notify every handler kind on both hosts
+      debug:
+        msg: notify
+      changed_when: true
+      notify:
+        - pause both
+        - add both
+        - include same
+        - include diff
+        - include loop
+        - include when
+        - add when
+        - listen add
+        - topic
+        - run once
+        - pause loop
+    - name: flush
+      meta: flush_handlers
+    - name: registered results
+      debug:
+        msg: "add={{ add_reg | default('UNDEF') }} inc={{ inc_reg | default('UNDEF') }} loop={{ loop_inc_reg | default('UNDEF') }} once={{ once_reg | default('UNDEF') }} when={{ when_reg | default('UNDEF') }}"
+  handlers:
+    - name: pause both
+      pause:
+        seconds: 0
+    - name: add both
+      add_host:
+        name: added_both
+        groups: added
+      register: add_reg
+    - name: include same
+      include_tasks: inc_same.yml
+      register: inc_reg
+    - name: include diff
+      include_tasks: "{{ inc_file }}"
+    - name: include loop
+      include_tasks: "{{ item }}"
+      loop: [inc_same.yml, inc_h2.yml]
+      register: loop_inc_reg
+    - name: include when
+      include_tasks: inc_same.yml
+      when: inventory_hostname == 'h2'
+    - name: add when
+      add_host:
+        name: added_when
+        groups: added
+      when: inventory_hostname == 'h2'
+      register: when_reg
+    - name: listen add
+      listen: topic
+      add_host:
+        name: added_listen
+        groups: added
+    - name: listen include
+      listen: topic
+      include_tasks: inc_h2.yml
+    - name: run once
+      debug:
+        msg: once
+      run_once: true
+      register: once_reg
+    - name: pause loop
+      pause:
+        seconds: 0
+      loop: [a, b]
+
+- hosts: h1,h2
+  gather_facts: false
+  tasks:
+    - name: notify only the second host
+      debug:
+        msg: only second
+      changed_when: inventory_hostname == 'h2'
+      notify:
+        - pause second
+        - add second
+        - include second
+    - name: flush
+      meta: flush_handlers
+    - name: show second registers
+      debug:
+        msg: "add={{ add_second | default('UNDEF') }} inc={{ inc_second | default('UNDEF') }}"
+  handlers:
+    - name: pause second
+      pause:
+        seconds: 0
+    - name: add second
+      add_host:
+        name: added_second
+        groups: added
+      register: add_second
+    - name: include second
+      include_tasks: inc_same.yml
+      register: inc_second
+
+- hosts: h1,h2
+  gather_facts: false
+  force_handlers: true
+  tasks:
+    - name: notify before a failure
+      debug:
+        msg: notify
+      changed_when: true
+      notify:
+        - add force
+        - include force
+    - name: fail on the first host
+      fail:
+        msg: boom
+      when: inventory_hostname == 'h1'
+  handlers:
+    - name: add force
+      add_host:
+        name: added_force
+        groups: added
+    - name: include force
+      include_tasks: inc_same.yml

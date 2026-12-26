@@ -1,0 +1,3 @@
+- name: h1 file task
+  debug:
+    msg: "from h1 file {{ inventory_hostname }}"

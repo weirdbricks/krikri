@@ -362,13 +362,14 @@ module Krikri
     # from too, and krikri stores the role layers unrendered, so the value
     # may itself be Jinja (e.g. "{{ pypy_dir }}/bin/python").
     private def effective_python_interpreter(host : Host, vars_context : Hash(String, JSON::Any)) : String?
-      raw = vars_context["ansible_python_interpreter"]?
-      return nil unless raw
+      if vars_context.has_key?("ansible_python_interpreter")
+        raw = vars_context["ansible_python_interpreter"]?
+        return nil unless raw
 
-      rendered = render_task_var_value(raw, vars_context, host.name)
-      value = rendered.as_s?
-      return nil unless value && !value.empty?
-      value
+        rendered = render_task_var_value(raw, vars_context, host.name)
+        return rendered.as_s?
+      end
+      AnsibleConfig.python_interpreter_setting
     end
 
     # "Plugin execution failed on remote" alone hides why the plugin died,
@@ -1131,17 +1132,20 @@ module Krikri
       return nil if discovered_stored_for?(fact_host_name)
       key = interpreter_discovery_key(host, exec_host, vars_context) || return nil
       return nil if @interpreter_discovery_done.includes?(key)
-      raw = vars_context["ansible_python_interpreter"]?
-      configured = nil
-      if raw
-        begin
-          configured = render_task_var_value(raw, vars_context, host.name).as_s?
-        rescue
-          return nil
+      configured : String? = nil
+      if vars_context.has_key?("ansible_python_interpreter")
+        if raw = vars_context["ansible_python_interpreter"]?
+          begin
+            configured = render_task_var_value(raw, vars_context, host.name).as_s?
+          rescue
+            return nil
+          end
         end
+      else
+        configured = AnsibleConfig.python_interpreter_setting
       end
-      return nil if configured && !configured.empty? && !configured.starts_with?("auto")
-      silent = configured.try(&.ends_with?("auto_silent")) == true
+      return nil if configured && !Krikri.python_interpreter_discovery_mode?(configured)
+      silent = Krikri.python_interpreter_silent?(configured)
       fallback = FactsGatherer.interpreter_fallback_from_vars(vars_context)
       interpreter, found_any = FactsGatherer.discover_python_interpreter(fallback)
       warnings, display_warnings = FactsGatherer.discovery_warning_messages(host.name, interpreter, found_any, silent, fallback)

@@ -1,0 +1,223 @@
+
+PLAY [h1,h2] *******************************************************************
+
+TASK [notify every handler kind on both hosts] *********************************
+changed: [h1] => {
+    "msg": "notify"
+}
+changed: [h2] => {
+    "msg": "notify"
+}
+
+TASK [flush] *******************************************************************
+
+TASK [flush] *******************************************************************
+
+RUNNING HANDLER [pause both] ***************************************************
+Pausing for 1 seconds
+ok: [h1]
+
+RUNNING HANDLER [add both] *****************************************************
+changed: [h1]
+
+RUNNING HANDLER [include same] *************************************************
+included: <WORK>/inc_same.yml for h1, h2
+
+RUNNING HANDLER [same file task one] *******************************************
+ok: [h1] => {
+    "msg": "same one h1"
+}
+ok: [h2] => {
+    "msg": "same one h2"
+}
+
+RUNNING HANDLER [same file task two] *******************************************
+ok: [h1] => {
+    "msg": "same two"
+}
+ok: [h2] => {
+    "msg": "same two"
+}
+
+RUNNING HANDLER [include diff] *************************************************
+included: <WORK>/inc_h1.yml for h1
+included: <WORK>/inc_h2.yml for h2
+
+RUNNING HANDLER [h1 file task] *************************************************
+ok: [h1] => {
+    "msg": "from h1 file h1"
+}
+
+RUNNING HANDLER [h2 file task] *************************************************
+ok: [h2] => {
+    "msg": "from h2 file h2"
+}
+
+RUNNING HANDLER [include loop] *************************************************
+included: <WORK>/inc_same.yml for h1, h2 => (item=inc_same.yml)
+included: <WORK>/inc_h2.yml for h1, h2 => (item=inc_h2.yml)
+
+RUNNING HANDLER [same file task one] *******************************************
+ok: [h1] => {
+    "msg": "same one h1"
+}
+ok: [h2] => {
+    "msg": "same one h2"
+}
+
+RUNNING HANDLER [same file task two] *******************************************
+ok: [h1] => {
+    "msg": "same two"
+}
+ok: [h2] => {
+    "msg": "same two"
+}
+
+RUNNING HANDLER [h2 file task] *************************************************
+ok: [h1] => {
+    "msg": "from h2 file h1"
+}
+ok: [h2] => {
+    "msg": "from h2 file h2"
+}
+
+RUNNING HANDLER [include when] *************************************************
+skipping: [h1]
+included: <WORK>/inc_same.yml for h2
+
+RUNNING HANDLER [same file task one] *******************************************
+ok: [h2] => {
+    "msg": "same one h2"
+}
+
+RUNNING HANDLER [same file task two] *******************************************
+ok: [h2] => {
+    "msg": "same two"
+}
+
+RUNNING HANDLER [add when] *****************************************************
+skipping: [h1]
+
+RUNNING HANDLER [listen add] ***************************************************
+changed: [h1]
+
+RUNNING HANDLER [listen include] ***********************************************
+included: <WORK>/inc_h2.yml for h1, h2
+
+RUNNING HANDLER [h2 file task] *************************************************
+ok: [h1] => {
+    "msg": "from h2 file h1"
+}
+ok: [h2] => {
+    "msg": "from h2 file h2"
+}
+
+RUNNING HANDLER [run once] *****************************************************
+ok: [h1] => {
+    "msg": "once"
+}
+
+RUNNING HANDLER [pause loop] ***************************************************
+Pausing for 1 seconds
+ok: [h1] => (item=a)
+Pausing for 1 seconds
+ok: [h1] => (item=b)
+
+TASK [registered results] ******************************************************
+ok: [h1] => {
+    "msg": "add={'changed': True, 'failed': False, 'add_host': {'host_name': 'added_both', 'groups': ['added'], 'host_vars': {}}} inc={'changed': False, 'failed': False} loop={'changed': False, 'failed': False, 'msg': 'All items completed', 'results': [{'changed': False, 'failed': False, 'ansible_loop_var': 'item', 'item': 'inc_same.yml'}, {'changed': False, 'failed': False, 'ansible_loop_var': 'item', 'item': 'inc_h2.yml'}]} once={'changed': False, 'failed': False, 'msg': 'once'} when={'changed': False, 'failed': False, 'skipped': True, 'skip_reason': 'Conditional result was False', 'false_condition': \"inventory_hostname == 'h2'\"}"
+}
+ok: [h2] => {
+    "msg": "add=UNDEF inc={'changed': False, 'failed': False} loop={'changed': False, 'failed': False, 'msg': 'All items completed', 'results': [{'changed': False, 'failed': False, 'ansible_loop_var': 'item', 'item': 'inc_same.yml'}, {'changed': False, 'failed': False, 'ansible_loop_var': 'item', 'item': 'inc_h2.yml'}]} once={'changed': False, 'failed': False, 'msg': 'once'} when=UNDEF"
+}
+
+PLAY [h1,h2] *******************************************************************
+
+TASK [notify only the second host] *********************************************
+ok: [h1] => {
+    "msg": "only second"
+}
+changed: [h2] => {
+    "msg": "only second"
+}
+
+TASK [flush] *******************************************************************
+
+TASK [flush] *******************************************************************
+
+RUNNING HANDLER [pause second] *************************************************
+Pausing for 1 seconds
+ok: [h2]
+
+RUNNING HANDLER [add second] ***************************************************
+changed: [h2]
+
+RUNNING HANDLER [include second] ***********************************************
+included: <WORK>/inc_same.yml for h2
+
+RUNNING HANDLER [same file task one] *******************************************
+ok: [h2] => {
+    "msg": "same one h2"
+}
+
+RUNNING HANDLER [same file task two] *******************************************
+ok: [h2] => {
+    "msg": "same two"
+}
+
+TASK [show second registers] ***************************************************
+ok: [h1] => {
+    "msg": "add=UNDEF inc=UNDEF"
+}
+ok: [h2] => {
+    "msg": "add={'changed': True, 'failed': False, 'add_host': {'host_name': 'added_second', 'groups': ['added'], 'host_vars': {}}} inc={'changed': False, 'failed': False}"
+}
+
+PLAY [h1,h2] *******************************************************************
+
+TASK [notify before a failure] *************************************************
+changed: [h1] => {
+    "msg": "notify"
+}
+changed: [h2] => {
+    "msg": "notify"
+}
+
+TASK [fail on the first host] **************************************************
+[ERROR]: Task failed: Action failed: boom
+Origin: <WORK>/playbook.yml:110:7
+
+108         - add force
+109         - include force
+110     - name: fail on the first host
+          ^ column 7
+
+fatal: [h1]: FAILED! => {"changed": false, "msg": "boom"}
+skipping: [h2]
+
+RUNNING HANDLER [add force] ****************************************************
+changed: [h1]
+
+RUNNING HANDLER [include force] ************************************************
+included: <WORK>/inc_same.yml for h1, h2
+
+RUNNING HANDLER [same file task one] *******************************************
+ok: [h1] => {
+    "msg": "same one h1"
+}
+ok: [h2] => {
+    "msg": "same one h2"
+}
+
+RUNNING HANDLER [same file task two] *******************************************
+ok: [h1] => {
+    "msg": "same two"
+}
+ok: [h2] => {
+    "msg": "same two"
+}
+
+PLAY RECAP *********************************************************************
+h1                         : ok=26   changed=5    unreachable=0    failed=1    skipped=2    rescued=0    ignored=0   
+h2                         : ok=28   changed=4    unreachable=0    failed=0    skipped=1    rescued=0    ignored=0   
+

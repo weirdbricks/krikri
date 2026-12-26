@@ -851,6 +851,22 @@ module Krikri
         check_free_strategy_bypass_host_loop!(handler)
         warn_free_strategy_run_once(handler)
       end
+      # Linear's handler loop runs a BYPASS_HOST_LOOP action (pause,
+      # add_host) or an explicit run_once: handler on the first host that
+      # would execute it; free/host_pinned refuses the former and warns
+      # then runs the latter on every host.
+      @handler_runner.bypass_host_loop_elected = ->(handler : Task) : Bool {
+        !free_strategy? && bypass_host_loop_elected?(handler)
+      }
+      @handler_runner.handler_run_once_completed = ->(handler : Task, host : Host) : Nil {
+        handler_run_once_finished(handler, host)
+      }
+      @handler_runner.handler_scope_begin = -> {
+        begin_handler_scope
+      }
+      @handler_runner.handler_scope_end = -> {
+        finish_handler_scope
+      }
     end
 
     # The directory module/collection/plugin SOURCE files resolve against:
