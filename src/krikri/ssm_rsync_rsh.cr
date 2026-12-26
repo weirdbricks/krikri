@@ -230,19 +230,20 @@ module Krikri
       changed = Shell.quote_arg("#{NAME}: staging path changed owner mid-setup")
       unsafe_file = Shell.quote_arg("#{NAME}: staged bridge is a symlink, not a regular file, or foreign-owned")
       String.build do |io|
+        io << RemoteStaging.staging_check_functions << "\n"
         io << "for D in " << q_base << ' ' << q_dir << "; do "
-        io << "if [ -L \"$D\" ] || { [ -e \"$D\" ] && [ \"$(stat -c %u \"$D\")\" != \"$(id -u)\" ]; }; then "
+        io << "if krikri_staging_unsafe \"$D\"; then "
         io << "echo " << foreign << " >&2; exit #{UNSAFE_STAGING_EXIT}; fi; done; "
         io << "mkdir -p " << q_dir << " || exit #{UNSAFE_STAGING_EXIT}; "
         io << "for D in " << q_base << ' ' << q_dir << "; do "
-        io << "if [ \"$(stat -c %u \"$D\")\" != \"$(id -u)\" ]; then "
+        io << "if [ -L \"$D\" ] || [ \"$(krikri_owner_uid \"$D\")\" != \"$(id -u)\" ]; then "
         io << "echo " << changed << " >&2; exit #{UNSAFE_STAGING_EXIT}; fi; "
         io << "chmod 711 \"$D\"; done; "
         io << "for F in " << q_dir << "/krikri-ssm-pipe-* " << q_dir << "/krikri-ssm-rsync-*; do "
         io << "[ \"$F\" = " << q_remote << " ] && continue; "
         io << "[ -n \"$(find \"$F\" -maxdepth 0 -mmin +60 2>/dev/null)\" ] && rm -f \"$F\"; done; "
         io << "if [ -e " << q_remote << " ]; then "
-        io << "if [ -L " << q_remote << " ] || [ ! -f " << q_remote << " ] || [ \"$(stat -c %u " << q_remote << ")\" != \"$(id -u)\" ]; then "
+        io << "if [ -L " << q_remote << " ] || [ ! -f " << q_remote << " ] || [ \"$(krikri_owner_uid " << q_remote << ")\" != \"$(id -u)\" ]; then "
         io << "echo " << unsafe_file << " >&2; exit #{UNSAFE_STAGING_EXIT}; fi; "
         io << "exit 0; fi; exit 1"
       end

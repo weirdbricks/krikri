@@ -526,8 +526,10 @@ module Krikri
     # implements the same gate - see there).
     def apt_cache_mtime(exec_remote : Proc(String, NamedTuple(exit_code: Int32, stdout: String, stderr: String)))
       result = exec_remote.call(
-        "stat -c %Y /var/lib/apt/periodic/update-success-stamp 2>/dev/null || " \
-        "stat -c %Y /var/lib/apt/lists 2>/dev/null || echo 0"
+        "p=/var/lib/apt/periodic/update-success-stamp; " \
+        "[ -e \"$p\" ] || p=/var/lib/apt/lists; " \
+        "t=$(stat -c %Y \"$p\" 2>/dev/null || stat -f %m \"$p\" 2>/dev/null) || t=; " \
+        "case \"$t\" in ''|*[!0-9]*) echo 0;; *) echo \"$t\";; esac"
       )
       result[:stdout].strip.to_i? || 0
     end

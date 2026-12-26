@@ -1,4 +1,5 @@
 require "process"
+require "./own_process_group"
 
 # Runs a raw: command on the controller for a local connection.
 #
@@ -41,11 +42,11 @@ module Krikri
       end
 
       # The task's timeout kill must take the whole command tree down, so
-      # the run gets its own process group (setsid) and the kill targets
+      # the run gets its own process group (see OwnProcessGroup) and the kill targets
       # that group - the same spawn shape PluginManager's local dispatch
       # uses for a `timeout:` task.
-      process = Process.new("setsid", ["--", "/bin/sh"] + shell_args,
-        input: input, output: stdout, error: stderr)
+      argv = OwnProcessGroup.argv(["/bin/sh"] + shell_args)
+      process = Process.new(argv.first, argv[1..], input: input, output: stdout, error: stderr)
       feed(process, stdin_script)
       completed = Channel(Process::Status).new(1)
       spawn do

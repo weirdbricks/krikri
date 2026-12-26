@@ -86,6 +86,29 @@ describe "plugin arch awareness (issue #1)" do
       end
     end
 
+    it "fails early with a clear message when a Linux controller meets a Darwin target" do
+      dir = PluginSpecHelper.tmp_path("arch-plugins-darwin-none-#{Random::Secure.hex(4)}")
+      begin
+        Dir.mkdir_p(dir)
+        Krikri::PluginManager.controller_os = "linux"
+        Krikri::PluginManager.build_arch = "x86_64"
+        Krikri::PluginManager.executable_path_for_spec = File.join(dir, "krikri-playbook")
+        key = Krikri::PluginManager.platform_key("aarch64", "Darwin")
+        key.must_equal("darwin-aarch64")
+        error = nil
+        begin
+          Krikri::PluginManager.local_plugin_path_for_spec("command", key)
+        rescue e : Krikri::PluginArchUnsupportedError
+          error = e.message.to_s
+        end
+        message = error.to_s
+        message.includes?("no darwin-aarch64 plugin binaries available").must_equal(true, message)
+        message.includes?("plugins-darwin-aarch64").must_equal(true, message)
+      ensure
+        FileUtils.rm_rf(dir)
+      end
+    end
+
     it "points a macOS controller at the multiarch bundle when Linux plugins are missing" do
       # The generic remedy tells the user to download the LINUX release
       # tarball and keep only its plugins/ dir - on a Mac that tarball is

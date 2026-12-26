@@ -3926,7 +3926,7 @@ module Krikri
       script = <<-SCRIPT
         p=#{shell_single_quote(dest)}
         [ -d "$p" ] && p="$p/#{basename.gsub("'", "'\\''")}"
-        if [ -f "$p" ]; then sha1sum "$p" | cut -d' ' -f1; else echo NOFILE; fi
+        if [ -f "$p" ]; then { sha1sum "$p" 2>/dev/null || shasum -a 1 "$p"; } | cut -d' ' -f1; else echo NOFILE; fi
         SCRIPT
 
       conn ||= ConnectionSettings.resolve(host, vars_context)
