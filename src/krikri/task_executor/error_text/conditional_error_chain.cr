@@ -329,6 +329,9 @@ module Krikri
         # The cause record carries no Origin of its own (live-verified vs
         # 2.21.6: the block ends at the cause text, then a blank line).
         cause_stanza = cause_text + "\n"
+      elsif load_failure = LookupLoadFailure.split(clause_label + inner)
+        mid = load_failure[0]
+        cause_stanza = load_failure[1] + "\n"
       elsif !clause_label.empty? &&
             (inner.starts_with?("Conditional result (") ||
             inner.starts_with?(ConditionalEvaluator::EMPTY_CONDITIONAL_MESSAGE) ||

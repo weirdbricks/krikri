@@ -4,6 +4,7 @@ require "./spawn_error"
 require "./controller_python"
 require "./collection_index"
 require "./plugin_helpers/python_lib_gate"
+require "./lookup_load_failure"
 # run_wrapper funnels the load's controller-context deprecations through
 # ResultDisplay.emit_core_deprecation (run-wide dedup plus the one-time
 # "deprecation_warnings=False" hint) - a leaf-file require, so a compile
@@ -357,6 +358,7 @@ module Krikri
 
       def initialize(@kind : String, message : String, @chained : Bool = false)
         super(message)
+        LookupLoadFailure.keep_inline(message) if kind == "load" && !chained
       end
 
       # Whether no dispatch happened at all (the mechanism is absent on

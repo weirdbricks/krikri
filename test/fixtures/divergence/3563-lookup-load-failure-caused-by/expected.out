@@ -1,0 +1,265 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [in a task argument] ******************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.set_fact' failed: Error while resolving value for 'b': The lookup plugin 'wrapped_import' failed to load: wrapped_import needs krikri_no_such_library
+
+Task failed.
+Origin: <WORK>/playbook.yml:7:7
+
+5   gather_facts: false
+6   tasks:
+7     - name: in a task argument
+        ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.set_fact' failed.
+Origin: <WORK>/playbook.yml:8:7
+
+6   tasks:
+7     - name: in a task argument
+8       set_fact:
+        ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'b': The lookup plugin 'wrapped_import' failed to load.
+Origin: <WORK>/playbook.yml:9:12
+
+7     - name: in a task argument
+8       set_fact:
+9         b: "{{ lookup('wrapped_import') }}"
+             ^ column 12
+
+<<< caused by >>>
+
+wrapped_import needs krikri_no_such_library
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Finalization of task args for 'ansible.builtin.set_fact' failed: Error while resolving value for 'b': The lookup plugin 'wrapped_import' failed to load: wrapped_import needs krikri_no_such_library"}
+...ignoring
+
+TASK [in a condition] **********************************************************
+[ERROR]: Task failed: A 'when' expression failed: The lookup plugin 'wrapped_import' failed to load: wrapped_import needs krikri_no_such_library
+
+Task failed.
+Origin: <WORK>/playbook.yml:12:7
+
+10       ignore_errors: true
+11
+12     - name: in a condition
+         ^ column 7
+
+<<< caused by >>>
+
+A 'when' expression failed: The lookup plugin 'wrapped_import' failed to load.
+Origin: <WORK>/playbook.yml:15:13
+
+13       debug:
+14         msg: not reached
+15       when: lookup('wrapped_import') | length > 0
+               ^ column 13
+
+<<< caused by >>>
+
+wrapped_import needs krikri_no_such_library
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: A 'when' expression failed: The lookup plugin 'wrapped_import' failed to load: wrapped_import needs krikri_no_such_library"}
+...ignoring
+
+TASK [in a condition through a task variable] **********************************
+[ERROR]: Task failed: A 'when' expression failed: The lookup plugin 'wrapped_import' failed to load: wrapped_import needs krikri_no_such_library
+
+Task failed.
+Origin: <WORK>/playbook.yml:18:7
+
+16       ignore_errors: true
+17
+18     - name: in a condition through a task variable
+         ^ column 7
+
+<<< caused by >>>
+
+A 'when' expression failed: The lookup plugin 'wrapped_import' failed to load.
+Origin: <WORK>/playbook.yml:21:13
+
+19       debug:
+20         msg: not reached
+21       when: value
+               ^ column 13
+
+<<< caused by >>>
+
+wrapped_import needs krikri_no_such_library
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: A 'when' expression failed: The lookup plugin 'wrapped_import' failed to load: wrapped_import needs krikri_no_such_library"}
+...ignoring
+
+TASK [in debug var] ************************************************************
+[ERROR]: Task failed: Error while resolving `var` expression: The lookup plugin 'wrapped_import' failed to load: wrapped_import needs krikri_no_such_library
+
+Task failed.
+Origin: <WORK>/playbook.yml:26:7
+
+24       ignore_errors: true
+25
+26     - name: in debug var
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving `var` expression: The lookup plugin 'wrapped_import' failed to load.
+Origin: <WORK>/playbook.yml:28:14
+
+26     - name: in debug var
+27       debug:
+28         var: lookup('wrapped_import')
+                ^ column 14
+
+<<< caused by >>>
+
+wrapped_import needs krikri_no_such_library
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Error while resolving `var` expression: The lookup plugin 'wrapped_import' failed to load: wrapped_import needs krikri_no_such_library"}
+...ignoring
+
+TASK [in loop] *****************************************************************
+[ERROR]: The lookup plugin 'wrapped_import' failed to load: wrapped_import needs krikri_no_such_library
+
+The lookup plugin 'wrapped_import' failed to load.
+Origin: <WORK>/playbook.yml:34:13
+
+32       debug:
+33         msg: not reached
+34       loop: "{{ lookup('wrapped_import') }}"
+               ^ column 13
+
+<<< caused by >>>
+
+wrapped_import needs krikri_no_such_library
+
+fatal: [localhost]: FAILED! => {"msg": "The lookup plugin 'wrapped_import' failed to load: wrapped_import needs krikri_no_such_library"}
+...ignoring
+
+TASK [in with_items] ***********************************************************
+[ERROR]: The lookup plugin 'wrapped_import' failed to load: wrapped_import needs krikri_no_such_library
+
+The lookup plugin 'wrapped_import' failed to load.
+Origin: <WORK>/playbook.yml:40:19
+
+38       debug:
+39         msg: not reached
+40       with_items: "{{ lookup('wrapped_import') }}"
+                     ^ column 19
+
+<<< caused by >>>
+
+wrapped_import needs krikri_no_such_library
+
+fatal: [localhost]: FAILED! => {"msg": "The lookup plugin 'wrapped_import' failed to load: wrapped_import needs krikri_no_such_library"}
+...ignoring
+
+TASK [in a template file] ******************************************************
+[ERROR]: Task failed: The lookup plugin 'wrapped_import' failed to load: wrapped_import needs krikri_no_such_library
+
+Task failed.
+Origin: <WORK>/playbook.yml:43:7
+
+41       ignore_errors: true
+42
+43     - name: in a template file
+         ^ column 7
+
+<<< caused by >>>
+
+The lookup plugin 'wrapped_import' failed to load.
+Origin: <WORK>/plain.j2
+
+<<< caused by >>>
+
+wrapped_import needs krikri_no_such_library
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: The lookup plugin 'wrapped_import' failed to load: wrapped_import needs krikri_no_such_library"}
+...ignoring
+
+TASK [inside a block tag of a template file] ***********************************
+[ERROR]: Task failed: The lookup plugin 'wrapped_import' failed to load: wrapped_import needs krikri_no_such_library
+
+Task failed.
+Origin: <WORK>/playbook.yml:49:7
+
+47       ignore_errors: true
+48
+49     - name: inside a block tag of a template file
+         ^ column 7
+
+<<< caused by >>>
+
+The lookup plugin 'wrapped_import' failed to load.
+Origin: <WORK>/block.j2
+
+<<< caused by >>>
+
+wrapped_import needs krikri_no_such_library
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: The lookup plugin 'wrapped_import' failed to load: wrapped_import needs krikri_no_such_library"}
+...ignoring
+
+TASK [a bare ImportError in a condition] ***************************************
+[ERROR]: Task failed: A 'when' expression failed: The lookup plugin 'bare_import' failed to load: No module named 'krikri_no_such_library'
+
+Task failed.
+Origin: <WORK>/playbook.yml:55:7
+
+53       ignore_errors: true
+54
+55     - name: a bare ImportError in a condition
+         ^ column 7
+
+<<< caused by >>>
+
+A 'when' expression failed: The lookup plugin 'bare_import' failed to load: No module named 'krikri_no_such_library'
+Origin: <WORK>/playbook.yml:58:13
+
+56       debug:
+57         msg: not reached
+58       when: lookup('bare_import')
+               ^ column 13
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: A 'when' expression failed: The lookup plugin 'bare_import' failed to load: No module named 'krikri_no_such_library'"}
+...ignoring
+
+TASK [a bare ImportError in loop] **********************************************
+[ERROR]: The lookup plugin 'bare_import' failed to load: No module named 'krikri_no_such_library'
+Origin: <WORK>/playbook.yml:64:13
+
+62       debug:
+63         msg: not reached
+64       loop: "{{ lookup('bare_import') }}"
+               ^ column 13
+
+fatal: [localhost]: FAILED! => {"msg": "The lookup plugin 'bare_import' failed to load: No module named 'krikri_no_such_library'"}
+...ignoring
+
+TASK [a bare ImportError in a template file] ***********************************
+[ERROR]: Task failed: The lookup plugin 'bare_import' failed to load: No module named 'krikri_no_such_library'
+
+Task failed.
+Origin: <WORK>/playbook.yml:67:7
+
+65       ignore_errors: true
+66
+67     - name: a bare ImportError in a template file
+         ^ column 7
+
+<<< caused by >>>
+
+The lookup plugin 'bare_import' failed to load: No module named 'krikri_no_such_library'
+Origin: <WORK>/bare.j2
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: The lookup plugin 'bare_import' failed to load: No module named 'krikri_no_such_library'"}
+...ignoring
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=11   changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=11  
+

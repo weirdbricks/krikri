@@ -623,19 +623,11 @@ module Krikri
       end
 
       # A lookup that fails while its plugin loads (a missing Python
-      # library) splits like the test-plugin case: the middle stanza
-      # shortens to "...failed to load." and the loader's reason becomes an
-      # Origin-less innermost stanza (live-captured 2.19 on hashi_vault).
-      # Only when the plugin's own load error carried a cause at all -
-      # ansible's Display walks that chain, so a plugin file whose
-      # module-level `import pandas` raises the bare ImportError keeps the
-      # whole reason INLINE on the params stanza (live-verified vs 2.21.6,
-      # issue #2496). `lookup_load_chained` is nil for a message built
-      # without the dispatched plugin's own error, which keeps the split.
-      if plugin_cause.nil? && ex.lookup_load_chained != false &&
-         (m = msg.match(/\A(Error while resolving value for '[^']+': The lookup plugin '[^']+' failed to load): (.+)\z/m))
-        l3 = m[1] + "."
-        plugin_cause = m[2]
+      # library) splits like the test-plugin case above - see
+      # LookupLoadFailure for when it stays whole.
+      if plugin_cause.nil? && msg.starts_with?("Error while resolving value for ") &&
+         (load_failure = LookupLoadFailure.split(msg))
+        l3, plugin_cause = load_failure
       end
 
       # A lookup whose RUN failure wrapped an underlying exception splits

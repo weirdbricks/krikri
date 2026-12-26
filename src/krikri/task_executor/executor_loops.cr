@@ -1651,13 +1651,20 @@ module Krikri
 
                String.build do |io|
                  io << "[ERROR]: " << msg << "\n"
+                 if load_failure = LookupLoadFailure.split(msg)
+                   io << "\n" << load_failure[0] << "\n"
+                 end
                  io << origin_context_block(path, lines, pos[0] + 1, pos[1])
                  io << "\n"
+                 if load_failure
+                   io << "<<< caused by >>>\n\n" << load_failure[1] << "\n\n"
+                 end
                end
              elsif ex.is_a?(LoopLookupError)
+               body_message, cause_message = LookupLoadFailure.split(msg) || {ex.body_message, ex.cause_message}
                String.build do |io|
                  io << "[ERROR]: " << msg << "\n"
-                 if body = ex.body_message
+                 if body = body_message
                    io << "\n"
                    io << body << "\n"
                    io << "Origin: <unknown>\n"
@@ -1666,7 +1673,7 @@ module Krikri
                    io << "\n"
                    io << "<<< caused by >>>\n"
                    io << "\n"
-                   io << ex.cause_message.to_s << "\n"
+                   io << cause_message.to_s << "\n"
                    io << "\n"
                  else
                    io << "Origin: <unknown>\n"

@@ -1,0 +1,71 @@
+# A lookup plugin that fails to load, in the places its [ERROR] chain is
+# rendered by different code.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: in a task argument
+      set_fact:
+        b: "{{ lookup('wrapped_import') }}"
+      ignore_errors: true
+
+    - name: in a condition
+      debug:
+        msg: not reached
+      when: lookup('wrapped_import') | length > 0
+      ignore_errors: true
+
+    - name: in a condition through a task variable
+      debug:
+        msg: not reached
+      when: value
+      vars:
+        value: "{{ lookup('wrapped_import') }}"
+      ignore_errors: true
+
+    - name: in debug var
+      debug:
+        var: lookup('wrapped_import')
+      ignore_errors: true
+
+    - name: in loop
+      debug:
+        msg: not reached
+      loop: "{{ lookup('wrapped_import') }}"
+      ignore_errors: true
+
+    - name: in with_items
+      debug:
+        msg: not reached
+      with_items: "{{ lookup('wrapped_import') }}"
+      ignore_errors: true
+
+    - name: in a template file
+      template:
+        src: plain.j2
+        dest: ./out
+      ignore_errors: true
+
+    - name: inside a block tag of a template file
+      template:
+        src: block.j2
+        dest: ./out
+      ignore_errors: true
+
+    - name: a bare ImportError in a condition
+      debug:
+        msg: not reached
+      when: lookup('bare_import')
+      ignore_errors: true
+
+    - name: a bare ImportError in loop
+      debug:
+        msg: not reached
+      loop: "{{ lookup('bare_import') }}"
+      ignore_errors: true
+
+    - name: a bare ImportError in a template file
+      template:
+        src: bare.j2
+        dest: ./out
+      ignore_errors: true

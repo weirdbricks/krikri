@@ -1,5 +1,6 @@
 require "../vault"
 require "../keyword_message"
+require "../lookup_load_failure"
 require "./output_routing"
 
 module Krikri
@@ -205,6 +206,10 @@ module Krikri
         messages, link = collapse_messages(event)
 
         msg = deduplicate_message_parts(messages)
+        # Only a cause record splits: the first one is the header's own
+        # text, which real keeps folded.
+        load_failure = LookupLoadFailure.split(msg) unless segments.empty?
+        msg = load_failure[0] if load_failure
         segment = message_lines(msg, event.help_text, event.source_context).join('\n') + '\n'
         # An event that captured CHILD events prints them under a boxed
         # "Sub-Event N of M" listing after its own message (real's
@@ -220,6 +225,7 @@ module Krikri
           segment += format_event_children("Sub-Event", children.map { |child| format_event_verbose_message(child) })
         end
         segments << segment
+        segments << "\n#{DIRECT_CAUSE}\n\n" << load_failure[1] + "\n" if load_failure
 
         if (child = link.chain) && link.chain_follow?
           segments << "\n#{link.chain_reason}\n\n"

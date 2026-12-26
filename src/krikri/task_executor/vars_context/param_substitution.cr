@@ -51,15 +51,6 @@ module Krikri
       if (storage = cause.as?(UndefinedVariableError)) && (repr = storage.storage_refusal_repr)
         err.storage_refusal_repr = repr
       end
-      # A failed lookup plugin LOAD only splits its reason into an
-      # Origin-less innermost stanza when the plugin's own load error
-      # carried a cause ansible's Display can walk: a plugin file whose
-      # module-level `import pandas` fails stays inline on the params
-      # stanza, community.hashi_vault's wrapped hvac import splits
-      # (issue #2496).
-      if cause.is_a?(Krikri::PythonLookupRunner::LookupUnavailableError) && cause.kind == "load"
-        err.lookup_load_chained = cause.chained?
-      end
       err
     end
 
