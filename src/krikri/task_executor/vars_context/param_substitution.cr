@@ -229,10 +229,10 @@ module Krikri
       stripped_value, whole_single_span, native_msg_param, set_stats_data_param, uri_body_param, copy_content_param, ini_values_param =
         task_param_families(key, value, module_name, uri_body_module, copy_content_module)
       VarSubstitutor.set_current_task_param(task.source_file, task.source_line, key, value, free_form: task.free_form_param?(key)) if task
-      pair_final, substituted_value, native_typed = task_param_substitute_wrapped(key, value, substitutor, native_containers, module_name, task, stripped_value, whole_single_span, native_msg_param, set_stats_data_param, uri_body_param, copy_content_param, ini_values_param)
+      pair_final, substituted_value, native_typed, block_tag_has_output = task_param_substitute_wrapped(key, value, substitutor, native_containers, module_name, task, stripped_value, whole_single_span, native_msg_param, set_stats_data_param, uri_body_param, copy_content_param, ini_values_param)
       return {key, substituted_value} if pair_final
 
-      substituted_value = task_param_apply_sentinel_marks(value, substitutor, stripped_value, whole_single_span, substituted_value)
+      substituted_value = task_param_apply_sentinel_marks(value, substitutor, stripped_value, whole_single_span, substituted_value, block_tag_has_output)
       substituted_value = task_param_apply_mode_rescue(key, value, substitutor, module_name, substituted_value)
 
       substituted_value = task_param_apply_omit_and_fact_marks(key, value, native_containers, task, params, whole_single_span, native_typed, substituted_value)
@@ -395,7 +395,7 @@ module Krikri
     # block-tag boolean re-mark and the ini_file/sudoers scalar mark.
     # Runs inside the caller's begin/rescue so its failures keep the
     # same finalization wrapping.
-    private def task_param_generic_substitution(key : String, value : String, substitutor : VarSubstitutor, native_containers : Bool, module_name : String?, stripped_value : String, whole_single_span : Bool, native_typed : String?, native_msg_param : Bool, set_stats_data_param : Bool, ini_values_param : Bool) : String
+    private def task_param_generic_substitution(key : String, value : String, substitutor : VarSubstitutor, native_containers : Bool, module_name : String?, stripped_value : String, whole_single_span : Bool, native_typed : String?, native_msg_param : Bool, set_stats_data_param : Bool, ini_values_param : Bool) : {String, Bool}
       # A MIXED value (literal text around the span) under
       # native_containers still renders to TEXT in real ansible-core -
       # native typing requires the whole value to be one span - so it
@@ -430,8 +430,10 @@ module Krikri
       # block_tag_native_param_wire converts it into this param
       # family's wire form below.
       block_tag_value = value.includes?("{%") || value.includes?("{#")
+      block_tag_has_output = false
       substituted_value = native_typed || substitutor.substitute(value, strict: true, output: !whole_single_span, native: native_containers || block_tag_value)
       if block_tag_value && !native_containers && !native_typed && (block_native = Krikri.native_typed_scalar(substituted_value))
+        block_tag_has_output = true
         substituted_value = block_tag_native_param_wire(
           block_native, substituted_value, module_name, key,
           keep_marker: native_msg_param || set_stats_data_param)
@@ -466,12 +468,12 @@ module Krikri
          (value.includes?("{{") || value.includes?("{%") || value.includes?("{#"))
         substituted_value = Krikri::NON_STRING_PARAM_PREFIX + substituted_value.to_json
       end
-      substituted_value
+      {substituted_value, block_tag_has_output}
     end
 
     # substitute_one_task_param's post-render sentinel repairs (issue
     # 3295 leftover): the empty block-tag/None/`"[]"` wire marks.
-    private def task_param_apply_sentinel_marks(value : String, substitutor : VarSubstitutor, stripped_value : String, whole_single_span : Bool, substituted_value : String) : String
+    private def task_param_apply_sentinel_marks(value : String, substitutor : VarSubstitutor, stripped_value : String, whole_single_span : Bool, substituted_value : String, block_tag_has_output : Bool = false) : String
       # A block-tag template (`{%`/`{#`) that renders to a literally
       # EMPTY string is an explicit NULL, not an empty-string value:
       # ansible-core's Jinja native-environment concat returns None
@@ -499,7 +501,11 @@ module Krikri
       # below - a block tag that's only PART of a larger value and
       # happens to contribute nothing keeps the surrounding literal
       # text.
-      if VariableSubstitutor::Rerender.zero_output_blank?(value, substituted_value)
+      # A block tag that DID emit an output node rendering the empty string
+      # (`{% if true %}{{ e }}{% endif %}`) is a real empty-string value, not
+      # the zero-output None; block_tag_has_output records that the chunk
+      # capture saw an output node.
+      if !block_tag_has_output && VariableSubstitutor::Rerender.zero_output_blank?(value, substituted_value)
         substituted_value = Krikri::NONE_SENTINEL
       end
 
@@ -857,10 +863,10 @@ module Krikri
     # chain, generic substitution and the full finalization rescue
     # ladder, verbatim. The caller registers the current-param fiber
     # context before calling; the ensure here pops it.
-    private def task_param_substitute_wrapped(key : String, value : String, substitutor : VarSubstitutor, native_containers : Bool, module_name : String?, task : Task?, stripped_value : String, whole_single_span : Bool, native_msg_param : Bool, set_stats_data_param : Bool, uri_body_param : Bool, copy_content_param : Bool, ini_values_param : Bool) : {Bool, String, String?}
+    private def task_param_substitute_wrapped(key : String, value : String, substitutor : VarSubstitutor, native_containers : Bool, module_name : String?, task : Task?, stripped_value : String, whole_single_span : Bool, native_msg_param : Bool, set_stats_data_param : Bool, uri_body_param : Bool, copy_content_param : Bool, ini_values_param : Bool) : {Bool, String, String?, Bool}
       begin
         if pair = task_param_container_wire(key, substitutor, module_name, stripped_value, uri_body_param, copy_content_param)
-          return {true, pair[1], nil}
+          return {true, pair[1], nil, false}
         end
         # inside the begin: native_typed_value's strict-undefined check must
         # get the same "Error while resolving value for '<key>'" wrapper
@@ -882,9 +888,10 @@ module Krikri
         if !native_typed && (container = Krikri.non_string_scalar(stripped_value)) &&
            (container.raw.is_a?(Hash) || container.raw.is_a?(Array)) &&
            (stripped_value.includes?("{{") || stripped_value.includes?("{%") || stripped_value.includes?("{#"))
-          return {true, Krikri::NON_STRING_PARAM_PREFIX + render_json_container_leaves(substitutor, container).to_json, native_typed}
+          return {true, Krikri::NON_STRING_PARAM_PREFIX + render_json_container_leaves(substitutor, container).to_json, native_typed, false}
         end
-        {false, task_param_generic_substitution(key, value, substitutor, native_containers, module_name, stripped_value, whole_single_span, native_typed, native_msg_param, set_stats_data_param, ini_values_param), native_typed}
+        generic, block_tag_has_output = task_param_generic_substitution(key, value, substitutor, native_containers, module_name, stripped_value, whole_single_span, native_typed, native_msg_param, set_stats_data_param, ini_values_param)
+        {false, generic, native_typed, block_tag_has_output}
       rescue e : UndefinedVariableError
         # ansible-core 2.19 wraps every undefined module-arg
         # reference with the param it failed on: the task's fatal msg

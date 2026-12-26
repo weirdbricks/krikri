@@ -790,11 +790,11 @@ module Krikri
       # is-defined test consumes the sentinel like ansible's undefined marker.
       private def enforce_strict_lookup_undefined(tolerant : Bool = false) : Nil
         if undef_var = @lookup_undef_default
-        @lookup_undef_default = nil
-        if !tolerant && VarSubstitutor.strict_span_active?
-          raise UndefinedVariableError.new("The environment variable '#{undef_var}' is not set.")
+          @lookup_undef_default = nil
+          if !tolerant && VarSubstitutor.strict_span_active?
+            raise UndefinedVariableError.new("The environment variable '#{undef_var}' is not set.")
+          end
         end
-      end
         if term = @lookup_undefined_term
           @lookup_undefined_term = nil
           if !tolerant
@@ -2301,6 +2301,9 @@ module Krikri
         end
         value = resolve_plus_operand_literal(expr)
         return value if value
+        if unary = unary_sign_operand(expr, strict)
+          return unary
+        end
         value = resolve_plus_operand_tilde(expr)
         return value if value
         value = resolve_plus_operand_mult_div(expr)
@@ -2379,6 +2382,39 @@ module Krikri
         end
 
         resolved || JSON::Any.new(nil)
+      end
+
+      # A leading unary `-`/`+` on a non-literal operand (`-n`, `-n + 1`,
+      # `2 + -n`): Python applies it to the resolved operand as a number, so
+      # strings/lists raise the unary TypeError instead of the old
+      # unresolved-lookup NoneType. Only reached after a negative numeric
+      # literal was handled by #resolve_plus_operand_literal.
+      private def unary_sign_operand(expr : String, strict : Bool) : JSON::Any?
+        return nil unless expr.size > 1 && (expr[0] == '-' || expr[0] == '+')
+        operand_expr = expr[1..].strip
+        return nil if operand_expr.empty?
+        sign = expr[0]
+        operand = resolve_plus_operand(operand_expr, strict: strict)
+        raw = operand.raw
+        if digits = raw.as?(String).try { |text| Krikri.bigint_digits(text) }
+          if sign == '-'
+            flipped = digits.starts_with?('-') ? digits[1..] : "-#{digits}"
+            return JSON::Any.new(Krikri.bigint_sentinel(flipped))
+          end
+          return JSON::Any.new(Krikri.bigint_sentinel(digits))
+        end
+        case raw
+        when Int64
+          return JSON::Any.new(sign == '-' ? -raw : raw)
+        when Float64
+          return JSON::Any.new(sign == '-' ? -raw : raw)
+        when Bool
+          int = raw ? 1i64 : 0i64
+          return JSON::Any.new(sign == '-' ? -int : int)
+        else
+          op_name = sign == '-' ? "unary -" : "unary +"
+          raise PlusMinusOperandError.new("bad operand type for #{op_name}: '#{python_type_name(operand)}'")
+        end
       end
 
       private def resolve_plus_operand_literal(expr : String) : JSON::Any?

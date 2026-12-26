@@ -530,6 +530,8 @@ module Krikri
       raise RenderExpressionError.new(ex.message.to_s)
     rescue ex : ConditionalEvaluator::OrderingTypeError
       raise RenderExpressionError.new(ex.message.to_s)
+    rescue ex : Krikri::UndefinedVariableError
+      raise ConditionalEvaluator::UndefinedVariableError.new(ex.message, ex.blamed_name)
     end
 
     private def failure_result(failing : JSON::Any, failing_index : Int32) : ActionResult

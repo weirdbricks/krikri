@@ -1,0 +1,397 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [undefined operand of abs fails] ******************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': 'nope' is undefined
+
+Task failed.
+Origin: <WORK>/playbook.yml:14:7
+
+12     tn: "{{ n + 1 }}"
+13   tasks:
+14     - name: undefined operand of abs fails
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:15:7
+
+13   tasks:
+14     - name: undefined operand of abs fails
+15       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg'.
+Origin: <WORK>/playbook.yml:16:14
+
+14     - name: undefined operand of abs fails
+15       debug:
+16         msg: "{{ bad | abs }}"
+                ^ column 14
+
+<<< caused by >>>
+
+'nope' is undefined
+Origin: <WORK>/playbook.yml:5:10
+
+3   gather_facts: false
+4   vars:
+5     bad: "{{ nope }}"
+           ^ column 10
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': 'nope' is undefined"}
+...ignoring
+
+TASK [undefined parenthesized operand of abs fails] ****************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': 'nope' is undefined
+
+Task failed.
+Origin: <WORK>/playbook.yml:18:7
+
+16         msg: "{{ bad | abs }}"
+17       ignore_errors: true
+18     - name: undefined parenthesized operand of abs fails
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:19:7
+
+17       ignore_errors: true
+18     - name: undefined parenthesized operand of abs fails
+19       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg'.
+Origin: <WORK>/playbook.yml:20:14
+
+18     - name: undefined parenthesized operand of abs fails
+19       debug:
+20         msg: "{{ (bad) | abs }}"
+                ^ column 14
+
+<<< caused by >>>
+
+'nope' is undefined
+Origin: <WORK>/playbook.yml:5:10
+
+3   gather_facts: false
+4   vars:
+5     bad: "{{ nope }}"
+           ^ column 10
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': 'nope' is undefined"}
+...ignoring
+
+TASK [non-number operand of abs fails] *****************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.abs' failed: bad operand type for abs(): 'str'
+
+Task failed.
+Origin: <WORK>/playbook.yml:22:7
+
+20         msg: "{{ (bad) | abs }}"
+21       ignore_errors: true
+22     - name: non-number operand of abs fails
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:23:7
+
+21       ignore_errors: true
+22     - name: non-number operand of abs fails
+23       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The filter plugin 'ansible.builtin.abs' failed: bad operand type for abs(): 'str'
+Origin: <WORK>/playbook.yml:24:14
+
+22     - name: non-number operand of abs fails
+23       debug:
+24         msg: "{{ 'a' | abs }}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.abs' failed: bad operand type for abs(): 'str'"}
+...ignoring
+
+TASK [abs rescued by default] **************************************************
+ok: [localhost] => {
+    "msg": "zz"
+}
+
+TASK [ordering list against int fails] *****************************************
+[ERROR]: Task failed: A 'when' expression failed: Error rendering expression: '<' not supported between instances of '_AnsibleLazyTemplateList' and '_AnsibleTaggedStr'
+
+Task failed.
+Origin: <WORK>/playbook.yml:29:7
+
+27       debug:
+28         msg: "{{ bad | abs | default('zz') }}"
+29     - name: ordering list against int fails
+         ^ column 7
+
+<<< caused by >>>
+
+A 'when' expression failed: Error rendering expression: '<' not supported between instances of '_AnsibleLazyTemplateList' and '_AnsibleTaggedStr'
+Origin: <WORK>/playbook.yml:32:13
+
+30       debug:
+31         msg: ran
+32       when: not (l + [nope] < l | max)
+               ^ column 13
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: A 'when' expression failed: Error rendering expression: '<' not supported between instances of '_AnsibleLazyTemplateList' and '_AnsibleTaggedStr'"}
+...ignoring
+
+TASK [lazy map list is undefined] **********************************************
+skipping: [localhost]
+
+TASK [lazy map list is not defined] ********************************************
+skipping: [localhost]
+
+TASK [lazy map list is undefined test] *****************************************
+ok: [localhost] => {
+    "msg": "ran"
+}
+
+TASK [lazy map list default] ***************************************************
+ok: [localhost] => {
+    "msg": "zz"
+}
+
+TASK [lazy map list type_debug] ************************************************
+ok: [localhost] => {
+    "msg": "list"
+}
+
+TASK [lazy map list length] ****************************************************
+ok: [localhost] => {
+    "msg": 2
+}
+
+TASK [undefined loop source with false when skips] *****************************
+skipping: [localhost]
+
+TASK [out-of-range loop source with false when skips] **************************
+skipping: [localhost]
+
+TASK [dict loop source with undefined leaf and false when skips] ***************
+skipping: [localhost]
+
+TASK [non-list loop source with false when fails] ******************************
+[ERROR]: The `loop` value must resolve to a 'list', not 'int'.
+Origin: <WORK>/playbook.yml:73:13
+
+71       debug:
+72         msg: "{{ item }}"
+73       loop: "{{ n }}"
+               ^ column 13
+
+Provide a list of items/templates, or a template resolving to a list.
+
+fatal: [localhost]: FAILED! => {"msg": "The `loop` value must resolve to a 'list', not 'int'."}
+...ignoring
+
+TASK [undefined loop source with true when fails] ******************************
+[ERROR]: Task failed: 'nope' is undefined
+
+Task failed.
+Origin: <WORK>/playbook.yml:76:7
+
+74       when: false
+75       ignore_errors: true
+76     - name: undefined loop source with true when fails
+         ^ column 7
+
+<<< caused by >>>
+
+'nope' is undefined
+Origin: <WORK>/playbook.yml:5:10
+
+3   gather_facts: false
+4   vars:
+5     bad: "{{ nope }}"
+           ^ column 10
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: 'nope' is undefined"}
+...ignoring
+
+TASK [out-of-range loop source with true when fails] ***************************
+[ERROR]: Task failed: object of type 'list' has no attribute 9
+
+Task failed.
+Origin: <WORK>/playbook.yml:81:7
+
+79       loop: "{{ bad }}"
+80       ignore_errors: true
+81     - name: out-of-range loop source with true when fails
+         ^ column 7
+
+<<< caused by >>>
+
+object of type 'list' has no attribute 9
+Origin: <WORK>/playbook.yml:84:13
+
+82       debug:
+83         msg: "{{ item }}"
+84       loop: "{{ l[9] }}"
+               ^ column 13
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: object of type 'list' has no attribute 9"}
+...ignoring
+
+TASK [templated leaf loop source with false when skips] ************************
+skipping: [localhost]
+
+TASK [undefined loop source when that fails shows the loop error] **************
+[ERROR]: Task failed: 'nope' is undefined
+
+Task failed.
+Origin: <WORK>/playbook.yml:91:7
+
+89       loop: "{{ deep.k[1] }}"
+90       when: false
+91     - name: undefined loop source when that fails shows the loop error
+         ^ column 7
+
+<<< caused by >>>
+
+'nope' is undefined
+Origin: <WORK>/playbook.yml:5:10
+
+3   gather_facts: false
+4   vars:
+5     bad: "{{ nope }}"
+           ^ column 10
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: 'nope' is undefined"}
+...ignoring
+
+TASK [loop when using the unbound item skips] **********************************
+skipping: [localhost]
+
+TASK [unary minus with filter total] *******************************************
+ok: [localhost] => {
+    "msg": 0
+}
+
+TASK [unary minus with filter in mixed text] ***********************************
+ok: [localhost] => {
+    "msg": "p a q 0"
+}
+
+TASK [unary minus definedness] *************************************************
+ok: [localhost] => {
+    "msg": "ran"
+}
+
+TASK [replace undefined argument rescued by default] ***************************
+ok: [localhost] => {
+    "msg": "zz"
+}
+
+TASK [replace undefined argument without default fails] ************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': 'nope' is undefined
+
+Task failed.
+Origin: <WORK>/playbook.yml:115:7
+
+113       debug:
+114         msg: "{{ (a | replace('a', bad)) | default('zz') }}"
+115     - name: replace undefined argument without default fails
+          ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:116:7
+
+114         msg: "{{ (a | replace('a', bad)) | default('zz') }}"
+115     - name: replace undefined argument without default fails
+116       debug:
+          ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg'.
+Origin: <WORK>/playbook.yml:117:14
+
+115     - name: replace undefined argument without default fails
+116       debug:
+117         msg: "{{ a | replace('a', bad) }}"
+                 ^ column 14
+
+<<< caused by >>>
+
+'nope' is undefined
+Origin: <WORK>/playbook.yml:5:10
+
+3   gather_facts: false
+4   vars:
+5     bad: "{{ nope }}"
+           ^ column 10
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': 'nope' is undefined"}
+...ignoring
+
+TASK [replace undefined count argument rescued by default] *********************
+ok: [localhost] => {
+    "msg": "zz"
+}
+
+TASK [filter chain on undefined rescued by default] ****************************
+ok: [localhost] => {
+    "msg": "zz"
+}
+
+TASK [int filter on undefined rescued by default] ******************************
+ok: [localhost] => {
+    "msg": "zz"
+}
+
+TASK [length filter on undefined rescued by default] ***************************
+ok: [localhost] => {
+    "msg": "zz"
+}
+
+TASK [ternary on undefined rescued by default] *********************************
+ok: [localhost] => {
+    "msg": "zz"
+}
+
+TASK [list filter with undefined item rescued by default] **********************
+ok: [localhost] => {
+    "msg": "zz"
+}
+
+TASK [templated variable in a chained comparison] ******************************
+ok: [localhost] => {
+    "msg": "ran"
+}
+
+TASK [type test on a negated variable] *****************************************
+ok: [localhost] => {
+    "changed": false,
+    "msg": "All assertions passed"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=26   changed=0    unreachable=0    failed=0    skipped=7    rescued=0    ignored=9   
+
+[ERROR]: A 'when' expression failed: Error while evaluating conditional: 'nope' is undefined
+Origin: <WORK>/playbook.yml:95:13
+
+93         msg: "{{ item }}"
+94       loop: "{{ bad }}"
+95       when: nope == 'x'
+               ^ column 13
+

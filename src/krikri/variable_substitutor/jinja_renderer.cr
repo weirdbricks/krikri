@@ -179,10 +179,23 @@ module Krikri
       # Fresh capture arrays per render, so a previous render's chunks never
       # leak into this one's verdict (render_measured! also clears them when
       # a render! retry re-enters it).
+      @render_output_nodes : Int64 = 0_i64
+      @render_nil_output_nodes : Int64 = 0_i64
+
+      def output_node_rendered? : Bool
+        @render_output_nodes > 0
+      end
+
+      def nil_output_node_rendered? : Bool
+        @render_nil_output_nodes > 0
+      end
+
       private def start_chunk_capture : Nil
         @render_chunks = [] of KrikriJinja::AnyValue
         @render_chunk_texts = [] of String
         @render_node_output = nil
+        @render_output_nodes = 0_i64
+        @render_nil_output_nodes = 0_i64
       end
 
       def render_capturing_chunks!(text : String) : String
@@ -318,6 +331,8 @@ module Krikri
       private def render_captured_value(engine : KrikriJinja::Engine, template : KrikriJinja::Nodes::TemplateNode,
                                         accesses : Hash(String, Array(Array(String))?) | Nil, environment : Hash(String, KrikriJinja::AnyValue),
                                         chunks : Array(KrikriJinja::AnyValue), texts : Array(String)?) : String
+        outputs_before = KrikriJinja.output_node_render_count
+        nil_outputs_before = KrikriJinja.nil_output_finalize_count
         value = JinjaRenderer.decode_marked_value(
           VariableSubstitutor::ExpressionReadPaths.with_accesses(accesses, @vars) do
             engine.render_parsed_value(
@@ -327,6 +342,8 @@ module Krikri
             )
           end
         )
+        @render_output_nodes += KrikriJinja.output_node_render_count - outputs_before
+        @render_nil_output_nodes += KrikriJinja.nil_output_finalize_count - nil_outputs_before
         if (raw = value.raw).is_a?(String)
           return JinjaRenderer.decode_marked_text(raw)
         end
@@ -487,8 +504,19 @@ module Krikri
       # a second time.
       def self.strict_render_undefined_failure(text : String, vars : Hash(String, JSON::Any),
                                                renderer : JinjaRenderer? = nil) : Krikri::StrictUndefinedFailure?
-        failure, slice_swallowed = strict_render_probe_verdict(text, vars, renderer)
-        return failure if failure
+        failure, _clean = strict_render_undefined_probe(text, vars, renderer)
+        failure
+      end
+
+      # Like #strict_render_undefined_failure, plus whether the strict probe
+      # rendered the text cleanly (no undefined consumed, no declined engine
+      # error). Callers with their own static pre-scan use the clean verdict
+      # to avoid flagging a name in an operand short-circuiting never reaches.
+      def self.strict_render_undefined_probe(text : String, vars : Hash(String, JSON::Any),
+                                             renderer : JinjaRenderer? = nil) : {Krikri::StrictUndefinedFailure?, Bool}
+        failure, slice_swallowed, clean = strict_render_probe_verdict(text, vars, renderer)
+        return {failure, false} if failure
+        return {nil, clean} unless slice_swallowed
         # A slice consumed the missing attribute (the engine's slice
         # evaluation raises a bare "cannot slice" that drops the
         # undefined's own hint), so the first probe could not name the
@@ -500,11 +528,10 @@ module Krikri
         # Quoted/nested bracket tokens are left alone (a quoted key is
         # never a slice), and a rewrite that still can't name a miss
         # simply declines like the first pass did.
-        return nil unless slice_swallowed
         rewritten = text.gsub(/\[[^\[\]'"]*\]/) { |bracket| bracket.includes?(':') ? "[0]" : bracket }
-        return nil unless rewritten != text
-        failure2, _ = strict_render_probe_verdict(rewritten, vars, renderer)
-        failure2
+        return {nil, false} unless rewritten != text
+        failure2, _, clean2 = strict_render_probe_verdict(rewritten, vars, renderer)
+        {failure2, failure2.nil? && clean2}
       end
 
       # One strict render of *text*; {structured failure, nil} for an
@@ -513,32 +540,32 @@ module Krikri
       # engine reports that as a kind=Runtime "cannot slice ..." without
       # the hint, so the caller can run its hint-recovering second pass).
       private def self.strict_render_probe_verdict(text : String, vars : Hash(String, JSON::Any),
-                                                   renderer : JinjaRenderer? = nil) : {Krikri::StrictUndefinedFailure?, Bool}
+                                                   renderer : JinjaRenderer? = nil) : {Krikri::StrictUndefinedFailure?, Bool, Bool}
         (renderer || new(vars)).render_strict_probe(text)
-        {nil, false}
+        {nil, false, true}
       rescue e : KrikriJinja::TemplateError
         Rerender.re_raise_recursion(e)
-        return {nil, true} if e.kind == KrikriJinja::ErrorKind::Runtime &&
-                              e.raw_message.matches?(/cannot slice KrikriJinja::(Strict)?Undefined\z/)
-        return {nil, false} unless e.kind == KrikriJinja::ErrorKind::Undefined
+        return {nil, true, false} if e.kind == KrikriJinja::ErrorKind::Runtime &&
+                                     e.raw_message.matches?(/cannot slice KrikriJinja::(Strict)?Undefined\z/)
+        return {nil, false, false} unless e.kind == KrikriJinja::ErrorKind::Undefined
         msg = e.raw_message
         # Same decline as Krikri.strict_undefined_probe_message: the
         # engine's plain container wording for a subscript miss is rewritten
         # elsewhere, while a message naming ansible's own lazy container is
         # a consumed filter marker and keeps that exact text (issue #2805).
         if msg.includes?("has no element") && !msg.includes?(Krikri::LAZY_TEMPLATE_DICT_TYPE) && !msg.includes?(Krikri::LAZY_TEMPLATE_LIST_TYPE)
-          return {nil, false}
+          return {nil, false, false}
         end
-        return {nil, false} if msg.matches?(/has no attribute '\d+'\z/)
+        return {nil, false, false} if msg.matches?(/has no attribute '\d+'\z/)
         # The engine's attribute-miss wording -> ansible-core's, empty
         # string key included (the lazy-dict shape, see
         # Krikri.dict_attribute_miss_message).
         wording = Krikri.jinja_attribute_miss_wording(msg)
         blamed = Krikri.undefined_message_blamed_name(msg)
-        {Krikri::StrictUndefinedFailure.new(wording, blamed, wording.includes?("has no attribute")), false}
+        {Krikri::StrictUndefinedFailure.new(wording, blamed, wording.includes?("has no attribute")), false, false}
       rescue e
         Rerender.re_raise_recursion(e)
-        {nil, false}
+        {nil, false, false}
       end
 
       # The instance half of .strict_render_undefined_message: one strict
@@ -1718,8 +1745,53 @@ module Krikri
       # produced the template's own characters as a list instead of
       # rendering it first (linux-system-roles.postgresql, round
       # 981063). Returns nil for an undefined result.
-      def self.evaluate_structured(source : String, vars : Hash(String, JSON::Any), strict : Bool = false) : JSON::Any?
-        value = VarSubstitutor.with_prepared_value_scope do
+      # The strict undefined VALUE an expression evaluates to, if any: the
+      # strict probe needs it because a filter that propagates its undefined
+      # operand (see the marker-aware filter dispatch) returns the marker as
+      # the expression's result rather than raising.
+      def self.evaluate_structured_undefined(source : String, vars : Hash(String, JSON::Any)) : KrikriJinja::Undefined?
+        value = evaluate_structured_value(source, vars, strict: true)
+        if value.raw.is_a?(KrikriJinja::Undefined)
+          return first_undefined_in_value(value)
+        end
+        result = KrikriJinja.to_json_any(restore_deferred_members(value))
+        VarSubstitutor.taint_result(vars, source, result)
+        if !Krikri::ResultDisplay.container_read_deprecation_suppressed? &&
+           Krikri::ResultDisplay.deprecated_skipped_reason_read?(result)
+          Krikri::ResultDisplay.emit_skipped_reason_deprecation(VarSubstitutor.current_deprecation_origin("skipped_reason"))
+        end
+        first_undefined_in_value(value)
+      rescue e : KrikriJinja::TemplateError
+        if wrapped = Krikri::EnginePluginArgumentError.from_template_error(e, source)
+          raise wrapped
+        end
+        raise e
+      end
+
+      # The first strict undefined anywhere in an evaluated value - a filter
+      # that propagated its marker leaves it nested in a list/dict, where a
+      # consumer (rendering, to_json_any) still fails with that marker's
+      # message.
+      private def self.first_undefined_in_value(value : KrikriJinja::AnyValue) : KrikriJinja::Undefined?
+        raw = value.raw
+        return raw if raw.is_a?(KrikriJinja::Undefined)
+        items = case raw
+                when Array                       then raw
+                when Hash                        then raw.values
+                when KrikriJinja::TupleValue     then raw.items
+                when KrikriJinja::GeneratorValue then raw.items
+                end
+        return nil unless items
+        items.each do |item|
+          if found = first_undefined_in_value(item)
+            return found
+          end
+        end
+        nil
+      end
+
+      private def self.evaluate_structured_value(source : String, vars : Hash(String, JSON::Any), strict : Bool) : KrikriJinja::AnyValue
+        VarSubstitutor.with_prepared_value_scope do
           force_whole_structure_leaves!(source, vars)
           node = KrikriJinja.parse_expression(TuplePlusRewrite.rewrite(source))
           resolver = JinjaVarResolver.new(vars, VarSubstitutor.new(vars: vars), strict)
@@ -1746,6 +1818,10 @@ module Krikri
             host_context: JinjaHostContext.new(vars)
           )
         end
+      end
+
+      def self.evaluate_structured(source : String, vars : Hash(String, JSON::Any), strict : Bool = false) : JSON::Any?
+        value = evaluate_structured_value(source, vars, strict)
         return nil if value.raw.is_a?(KrikriJinja::Undefined)
         result = KrikriJinja.to_json_any(restore_deferred_members(value))
         VarSubstitutor.taint_result(vars, source, result)

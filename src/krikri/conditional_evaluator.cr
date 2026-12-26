@@ -77,12 +77,11 @@ module Krikri
     # test; accept it here so the quoted operator argument (`'>='`) is
     # not mistaken for a top-level comparison operator (misparse
     # hard-failed the common `x is version_compare(min, '>=')` idiom).
-    REGEX_VERSION_TEST      = /\A(.+?)\s+is\s+(version|version_compare)\(/
-    REGEX_MATCH_SEARCH_TEST = /^(.+?)\s+is\s+(not\s+)?(match|search)\((.+)\)\s*$/
-    REGEX_SUBSET_TEST       = /^(.+?)\s+is\s+(not\s+)?(issubset|issuperset|subset|superset|contains)\((.+)\)\s*$/
-    REGEX_SAME_FILE_TEST    = /^(.+?)\s+is\s+(not\s+)?(?:is_)?same_file\((.+)\)\s*$/
-    REGEX_GENERIC_IS_TEST   = /\bis\s+(not\s+)?\w/
-    REGEX_BARE_CALL         = /\A\w+\s*\(.*\)\z/
+    REGEX_VERSION_TEST    = /\A(.+?)\s+is\s+(version|version_compare)\(/
+    REGEX_SUBSET_TEST     = /^(.+?)\s+is\s+(not\s+)?(issubset|issuperset|subset|superset|contains)\((.+)\)\s*$/
+    REGEX_SAME_FILE_TEST  = /^(.+?)\s+is\s+(not\s+)?(?:is_)?same_file\((.+)\)\s*$/
+    REGEX_GENERIC_IS_TEST = /\bis\s+(not\s+)?\w/
+    REGEX_BARE_CALL       = /\A\w+\s*\(.*\)\z/
     # The whole-expression bare `lookup('env', LITERAL)`: its lineage origin
     # is the tagged "<environment variable 'LITERAL'>" -
     # the only lookup origin shape this engine emits in strict-conditional
@@ -1056,27 +1055,8 @@ module Krikri
       measured
     end
 
-    # Supplies vars to krikri-jinja one name at a time, memoized per render so
-    # a condition pays only for names it reads. No re-templating of a value's
-    # own `{{ }}` text and no fact deprecations (JinjaVarResolver does both,
-    # which would change results here). Memoization keeps identity stable.
-    private class RawVarsResolver < KrikriJinja::VariableResolver
-      def initialize(@vars : Hash(String, JSON::Any))
-        @memo = {} of String => KrikriJinja::AnyValue
-      end
-
-      def resolve(name : String) : KrikriJinja::AnyValue?
-        if (memo = @memo[name]?)
-          return memo
-        end
-        raw = @vars[name]?
-        return nil unless raw
-        @memo[name] = KrikriJinja.from_json_any(raw)
-      end
-    end
-
-    # Renders through the krikri-jinja default engine with lazy vars
-    # (RawVarsResolver). *source* is the wrapped expression text so alias names
+    # Renders through the krikri-jinja default engine with lazy vars. *source*
+    # is the wrapped expression text so alias names
     # (default vs d) resolve. Argument-validation TypeErrors map to the
     # plugin-failure exception (see EnginePluginArgumentError).
     # A definedness test on a CALL or literal operand (`lookup('env', bad)
@@ -1100,7 +1080,8 @@ module Krikri
 
     private def self.render_engine_template(template : String, vars : Hash(String, JSON::Any), source : String) : String
       engine = KrikriJinja.default_engine.with_host_context(JinjaHostContext.new(vars))
-      engine.render_parsed(engine.parsed_template(template), resolver: RawVarsResolver.new(vars))
+      resolver = VariableSubstitutor::JinjaVarResolver.new(vars, VarSubstitutor.new(vars: vars))
+      engine.render_parsed(engine.parsed_template(template), resolver: resolver)
     rescue e : KrikriJinja::TemplateError
       if wrapped = Krikri::EnginePluginArgumentError.from_template_error(e, source)
         raise wrapped
@@ -1221,10 +1202,10 @@ module Krikri
         end
         if touched
           LookupReplay.replaying_from(mark) do
-            rendered = VariableSubstitutor::JinjaRenderer.new(vars, true).render("{{ 'True' if (#{condition}) else 'False' }}")
+            rendered = render_engine_template("{{ 'True' if (#{condition}) else 'False' }}", vars, condition)
           end
         else
-          rendered = VariableSubstitutor::JinjaRenderer.new(vars, true).render("{{ 'True' if (#{condition}) else 'False' }}")
+          rendered = render_engine_template("{{ 'True' if (#{condition}) else 'False' }}", vars, condition)
         end
         return rendered.strip == "True"
       end
@@ -1320,11 +1301,7 @@ module Krikri
       # else it would have to guess at (a `~` join, a chained comparison, a
       # leading unary sign) is handed to the krikri-jinja engine whole.
       if engine_owned_condition?(condition)
-        rendered = if !condition.includes?("|") && !condition.matches?(/\bis\s+/)
-                     render_engine_template("{{ 'True' if (#{condition}) else 'False' }}", vars, condition)
-                   else
-                     VariableSubstitutor::JinjaRenderer.new(vars, true).render("{{ 'True' if (#{condition}) else 'False' }}")
-                   end
+        rendered = render_engine_template("{{ 'True' if (#{condition}) else 'False' }}", vars, condition)
         return rendered.strip == "True"
       end
 
@@ -1390,12 +1367,13 @@ module Krikri
         # Jinja2 accepts an empty call on a test (`x is sequence()`,
         # eagleusb.consul_acl, issue #724) as the same test; the "()" must
         # not be left glued to the variable name or it never resolves.
-        if condition.includes?(" is not #{test_name}")
-          var_name = condition.gsub(" is not #{test_name}", "").strip.rchop("()")
-          return !matches_type_test?(vars, var_name, test_name)
-        elsif condition.includes?(" is #{test_name}")
-          var_name = condition.gsub(" is #{test_name}", "").strip.rchop("()")
-          return matches_type_test?(vars, var_name, test_name)
+        # Only the TOP-LEVEL test owns the condition: a nested `'ab' is
+        # mapping` inside a ternary operand must not shadow the outer test.
+        if tt = top_level_type_test(condition, test_name)
+          var_name, negate = tt
+          validate_type_test_operand(var_name, vars, raise_undefined)
+          result = matches_type_test?(vars, var_name, test_name)
+          return negate ? !result : result
         end
       end
 
@@ -1519,14 +1497,12 @@ module Krikri
       # the pattern/flags are expressions, resolved via evaluate_value. A pattern
       # that fails to compile is a test-plugin failure, with PCRE2 errors
       # translated to Python's re.error wording.
-      if test_match = condition.match(REGEX_MATCH_SEARCH_TEST)
-        var_expr = test_match[1].strip
-        negate = !test_match[2]?.nil?
-        anchored = test_match[3] == "match"
+      if ms = top_level_match_search_test(condition)
+        var_expr, negate, anchored = ms[0], ms[1], ms[2] == "match"
         # Arguments bind by signature (pattern, ignorecase, multiline) - pattern
         # positionally or as `pattern=` kwarg, flags likewise. Never read the
         # whole list as one expression (an empty pattern matches everything).
-        positional, kwargs = split_test_call_args(test_match[4].strip)
+        positional, kwargs = split_test_call_args(ms[3].strip)
         # The pattern argument is itself an expression (quoted literal or bare
         # variable): resolve via evaluate_value like var_expr, never treat a bare
         # word as literal regex text.
@@ -1632,7 +1608,7 @@ module Krikri
         return rendered.strip == "True"
       end
       if condition.match(REGEX_GENERIC_IS_TEST)
-        rendered = VariableSubstitutor::JinjaRenderer.new(vars, true).render("{{ (#{condition}) }}")
+        rendered = render_engine_template("{{ (#{condition}) }}", vars, condition)
         return rendered.strip == "True"
       end
 
@@ -2090,6 +2066,29 @@ module Krikri
       nil
     end
 
+    # The top-level `X is [not] match(...)`/`search(...)` split, respecting
+    # paren depth so a nested test in an operand (`(ts if x is match('a')
+    # else b) is match('a')`) is not mistaken for the outer test.
+    private def self.top_level_match_search_test(condition : String) : {String, Bool, String, String}?
+      idx = top_level_operator_index(condition, " is ")
+      return nil unless idx
+      rest = condition[(idx + 4)..].strip
+      negate = false
+      if rest.starts_with?("not ")
+        negate = true
+        rest = rest[4..].strip
+      end
+      name = if rest.starts_with?("match(")
+               "match"
+             elsif rest.starts_with?("search(")
+               "search"
+             else
+               return nil
+             end
+      return nil unless rest.ends_with?(')')
+      {condition[0, idx].strip, negate, name, rest[(name.size + 1)...(rest.size - 1)]}
+    end
+
     # Jinja2 call-argument parsing for the regex tests: positionals in
     # signature order plus trailing kwargs.
     private def self.split_test_call_args(args : String) : {Array(String), Hash(String, String)}
@@ -2395,8 +2394,7 @@ module Krikri
           vars, expression)
         return rendered.strip == "True"
       end
-      rendered = VariableSubstitutor::JinjaRenderer.new(vars, true)
-        .render("{{ 'True' if (#{expression}) else 'False' }}")
+      rendered = render_engine_template("{{ 'True' if (#{expression}) else 'False' }}", vars, expression)
       rendered.strip == "True"
     end
 
@@ -2636,10 +2634,53 @@ module Krikri
     # reference whose NAME the test asks about. A literal or call carries a
     # VALUE; nil lets those fall through to engine delegation (`'a' is
     # defined` is True; issue #2928).
+    # The top-level `X is [not] <test_name>` split (with optional `()`),
+    # paren/quote-depth aware so a nested test inside an operand is skipped.
+    private def self.top_level_type_test(condition : String, test_name : String) : {String, Bool}?
+      idx = top_level_operator_index(condition, " is ")
+      return nil unless idx
+      rest = condition[(idx + 4)..].strip
+      negate = false
+      if rest.starts_with?("not ")
+        negate = true
+        rest = rest[4..].strip
+      end
+      return nil unless rest == test_name || rest == "#{test_name}()"
+      operand = condition[0, idx].strip
+      # `-n` is an expression, not a variable of that name: the engine's.
+      return nil if operand.matches?(/\A[-+]\s*[^\d.\s]/)
+      {operand, negate}
+    end
+
+    # A type test (`X is string`) consumes an undefined/missing reference just
+    # like a bare truthiness check, so an out-of-range subscript (`l[9] is not
+    # string`) or a missing plain reference must fail the condition under
+    # strict when:/assert: rather than answer from the lenient nil lookup.
+    private def self.validate_type_test_operand(var_name : String, vars : Hash(String, JSON::Any), raise_undefined : Bool) : Nil
+      return unless raise_undefined
+      return if var_name.empty? || var_name.includes?("|") || var_name.includes?("(")
+      return if literal_operand?(var_name)
+      return unless var_name.matches?(/\A[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*|\[[^\[\]]*\])*\z/)
+      evaluate_value(var_name, vars, true)
+    end
+
     private def self.defined_test_operand(condition : String, suffix : String, positive : Bool) : Tuple(String, Bool)?
       return nil unless condition.includes?(suffix)
-      operand = condition.gsub(suffix, "").strip
+      # Only a TOP-LEVEL test owns the condition: `num is not undefined`
+      # nested inside a larger operand (`... if num is not undefined ...`)
+      # must not shadow the outer expression's own test.
+      idx = top_level_operator_index(condition, " is ")
+      return nil unless idx
+      return nil unless condition[idx..].strip == suffix.strip
+      operand = condition[0, idx].strip
       return nil if operand.includes?("(") || literal_operand?(operand)
+      # A unary sign on a variable (`-n is not undefined`) is an expression
+      # operand, not a variable literally named "-n": let the engine test
+      # evaluate it.
+      if operand.size > 1 && (operand[0] == '-' || operand[0] == '+') &&
+         !operand[1].ascii_number? && operand[1] != '.'
+        return nil
+      end
       {operand, positive}
     end
 
@@ -4431,8 +4472,16 @@ module Krikri
         # quote/nesting-aware so a comma inside a quoted element stays inside.
         items = (split_top_level(inner, ',') || inner.split(',')).map(&.strip).reject(&.empty?)
         return items.map { |item|
-          val = evaluate_value(item, vars, raise_undefined)
-          val.is_a?(String) ? val : val.to_s
+          # A list literal holds its elements without consuming them: real
+          # keeps the undefined marker for a missing name / template value
+          # and only fails when a consumer (comparison of equal-length lists,
+          # rendering) reads it.
+          val = evaluate_value(item, vars, false)
+          if val.nil? && !vars.has_key?(item) && item.matches?(/\A[A-Za-z_][A-Za-z0-9_]*\z/)
+            "#{Krikri::UNDEFINED_MARKER_SENTINEL}:#{item}"
+          else
+            val.is_a?(String) ? val : val.to_s
+          end
         }
       end
 
@@ -4687,6 +4736,19 @@ module Krikri
     # equalities Python allows are bool/int and int/float. The old numeric-
     # string fallback (which made "9" == 9 true) is fixed at its source.
     private def self.values_equal?(left : String | Int64 | Float64 | Bool | Nil | Array(String), right : String | Int64 | Float64 | Bool | Nil | Array(String)) : Bool
+      if left.is_a?(Array(String)) && right.is_a?(Array(String))
+        return false if left.size != right.size
+        left.zip(right).each do |(lhs, rhs)|
+          [lhs, rhs].each do |side|
+            if side.starts_with?("#{Krikri::UNDEFINED_MARKER_SENTINEL}:")
+              name = side.split(':', 2)[1]
+              raise UndefinedVariableError.new("'#{name}' is undefined", name)
+            end
+          end
+          return false unless lhs == rhs
+        end
+        return true
+      end
       return true if left == right
 
       # A BIGINT_SENTINEL string IS a Python int: digits vs wide ints,
@@ -4735,7 +4797,13 @@ module Krikri
       right_marked = right.is_a?(String) && !!Krikri.bigint_digits(right)
       mixed = (left.is_a?(String) && !left_marked && ordering_number?(right)) ||
               (ordering_number?(left) && right.is_a?(String) && !right_marked)
-      return unless mixed
+      # Python only orders sequences against sequences and numbers against
+      # numbers: list vs int, dict vs int and None against anything are
+      # TypeErrors. The old fallback silently string-compared them, turning
+      # `[a, b] < 3` into a false condition.
+      incompatible = (left.is_a?(Array(String)) != right.is_a?(Array(String))) ||
+                     left.nil? || right.nil?
+      return unless mixed || incompatible
 
       raise OrderingTypeError.new(
         "'#{operator}' not supported between instances of '#{ordering_type_name(left, left_expr)}' and '#{ordering_type_name(right, right_expr)}'")
@@ -4763,6 +4831,8 @@ module Krikri
       when Int64   then "int"
       when Float64 then "float"
       when Bool    then "bool"
+      when Array   then "_AnsibleLazyTemplateList"
+      when Nil     then "NoneType"
       else              "object"
       end
     end

@@ -127,6 +127,11 @@ module Krikri
   end
 end
 
+class Fiber
+  property krikri_output_nodes = 0_i64
+  property krikri_nil_outputs = 0_i64
+end
+
 module KrikriJinja
   # The engine resolves tuple attribute access by numeric index only. Real
   # Jinja's _GroupTuple also exposes its namedtuple field names, so resolve
@@ -140,6 +145,44 @@ module KrikriJinja
 end
 
 module KrikriJinja
+  # Count `{{ }}` output-node evaluations per fiber so a renderer can tell a
+  # block-tag template that emitted an empty output node (`{{ e }}`) from one
+  # that emitted no output nodes at all (both render to empty text, but real
+  # keeps "" vs None), and count output nodes whose value was None before
+  # finalization (real keeps None, not "").
+  # The counts live on the fiber itself, so they go away with it.
+  def self.note_output_node_render : Nil
+    Fiber.current.krikri_output_nodes += 1
+  end
+
+  def self.output_node_render_count : Int64
+    Fiber.current.krikri_output_nodes
+  end
+
+  def self.note_nil_output_finalize : Nil
+    Fiber.current.krikri_nil_outputs += 1
+  end
+
+  def self.nil_output_finalize_count : Int64
+    Fiber.current.krikri_nil_outputs
+  end
+
+  # A strict undefined reaching Python %-formatting consumes the marker,
+  # whose message names the missing value (real ansible's int filter leaves
+  # the marker for `%` to trip on). The base CondExprUndefined is not strict
+  # and still formats as "".
+  def self.py_format(fmt : String, args : Array(AnyValue), tuple_arg : Bool = true) : String
+    args.each do |arg|
+      items = arg.raw.is_a?(TupleValue) ? arg.raw.as(TupleValue).items : [arg]
+      items.each do |item|
+        if (undefined = item.raw.as?(Undefined)) && !undefined.is_a?(CondExprUndefined)
+          raise TemplateError.new(KrikriJinja.undefined_message(undefined), 0, kind: ErrorKind::Undefined)
+        end
+      end
+    end
+    previous_def
+  end
+
   # ansible-core's AnsibleEnvironment is built WITH its None->'' finalize, so
   # every `{{ }}` node it compiles renders through it - a macro body's own
   # nodes included.
@@ -162,6 +205,11 @@ module KrikriJinja
   end
 
   class Evaluator
+    private def render_output(node : Nodes::OutputNode)
+      KrikriJinja.note_output_node_render
+      previous_def
+    end
+
     # A macro body is rendered by an evaluator the engine builds WITHOUT its
     # host engine (MacroCallable#call passes neither engine nor finalize), so
     # a None from a macro call must still finalize as empty rather than
@@ -170,6 +218,84 @@ module KrikriJinja
     def initialize(@ctx, engine : Engine? = nil, buf : ::IO? = nil)
       previous_def
       @engine.finalize = ANSIBLE_OUTPUT_FINALIZE if @engine.finalize.nil?
+    end
+
+    # Filters ansible marks accept_args_markers: they receive Marker
+    # arguments and decide themselves (default picks its fallback, mandatory
+    # reports the missing name, ternary passes arguments through, type_debug
+    # names the marker). Every other filter returns the first marker among
+    # its arguments WITHOUT running (ansible's _invoke_plugin).
+    ARG_MARKER_TOLERANT_FILTERS = Set{"default", "d", "type_debug", "mandatory", "ternary"}
+    # Filters that inspect a Marker value without consuming it: default/
+    # d choose their fallback, type_debug names it, mandatory reports it.
+    VALUE_MARKER_TOLERANT_FILTERS = Set{"default", "d", "type_debug", "mandatory"}
+
+    private def marker_filter_name(name : String) : String
+      short = name.count('.') >= 2 ? name.rpartition('.')[2] : name
+      short.downcase
+    end
+
+    # A CondExprUndefined (false else-less inline conditional) is Jinja's
+    # base Undefined, not an ansible Marker: filters receive it as a value
+    # (`int` fails with the no-else reason, `default` passes it through,
+    # `bool` coerces it to False with a deprecation).
+    private def marker_value?(raw) : Bool
+      raw.is_a?(Undefined) && !raw.is_a?(CondExprUndefined)
+    end
+
+    private def first_undefined_marker(args : Array(AnyValue), kwargs : Hash(String, AnyValue)) : AnyValue?
+      args.each { |arg| return arg if marker_value?(arg.raw) }
+      kwargs.each_value { |arg| return arg if marker_value?(arg.raw) }
+      nil
+    end
+
+    # ansible's _invoke_plugin semantics for a filter call: a filter not
+    # marked accept_args_markers returns the first Marker among its args
+    # before running, and a Marker consumed inside the filter call becomes
+    # the call's result (MarkerError is caught and the source marker
+    # returned). Without that, `(a | replace('a', bad)) | default('zz')`
+    # failed eagerly instead of letting default rescue the marker, and
+    # `bad | abs` silently fabricated a value in the hand-rolled fallback.
+    private def eval_filter(expr : Nodes::FilterNode) : AnyValue
+      value = eval(expr.target)
+      f = @ctx.filter(expr.name) ||
+          raise TemplateError.new("unknown filter #{expr.name.inspect}", expr.line)
+      args, kwargs = eval_call_arguments(expr.args, expr.kwargs)
+      ArgValidation.validate_filter(expr.name, args, kwargs)
+      name = marker_filter_name(expr.name)
+      arg_marker = first_undefined_marker(args, kwargs)
+      if arg_marker && !ARG_MARKER_TOLERANT_FILTERS.includes?(name)
+        return arg_marker
+      end
+      value_marker = marker_value?(value.raw) ? value : nil
+      if value_marker && !value.raw.as(Undefined).strict? &&
+         name.in?("list", "length") && !Krikri::VarSubstitutor.strict_span_active?
+        # Outside a task/condition strict span the engine's long-standing
+        # lenient filter results (`missing | list` -> [], `missing | length`
+        # -> 0) are preserved; inside one the ansible marker semantics apply.
+        value_marker = nil
+      end
+      if value_marker && !VALUE_MARKER_TOLERANT_FILTERS.includes?(name)
+        return value_marker
+      end
+      result = begin
+        f.call(value, args, kwargs, @ctx)
+      rescue e : TemplateError
+        if e.kind == ErrorKind::Undefined &&
+           !e.raw_message.starts_with?("The filter plugin '") &&
+           name != "mandatory"
+          if marker = arg_marker || value_marker
+            return marker
+          end
+          hint = e.raw_message.sub(/\Aline \d+: /, "")
+          marker = StrictUndefined.new(nil, chainable: true)
+          marker.hint = hint
+          return AnyValue.new(marker)
+        end
+        raise e
+      end
+      raw = result.raw
+      raw.is_a?(GeneratorValue) ? AnyValue.new(raw.materialize) : result
     end
   end
 end
@@ -1046,20 +1172,25 @@ module Krikri
       # `regex`/`search` match anywhere, `match` anchors at the start
       # (Python's re.search / re.match).
       {"regex", "search", "match"}.each do |test_name|
-        KrikriJinjaFilters.register_json_test(test_name) do |value, args, kwargs|
-          pattern = py_str(args[0]? || kwargs["pattern"]? || JSON::Any.new(""))
+        # Native (not JSON-level): str() of the operands consumes a deferred
+        # lazy-container leaf, whose strict marker must raise its missing-name
+        # hint instead of being restored to raw template text by the JSON
+        # conversion.
+        KrikriJinja.register_default_test(test_name) do |value, args, kwargs, _ctx|
+          pattern = args[0]? || kwargs["pattern"]?
+          pattern_text = pattern ? KrikriJinja.stringify(pattern) : ""
           options = Regex::Options::None
-          options |= Regex::Options::IGNORE_CASE if (args[1]? || kwargs["ignorecase"]?).try { |flag| py_truthy(flag) }
+          options |= Regex::Options::IGNORE_CASE if (args[1]? || kwargs["ignorecase"]?).try { |flag| py_truthy(jsonify_deferred(flag)) }
           # Python's re.M (what Ansible's test kwargs build) only moves
           # ^/$ to line boundaries; `.` must NOT cross newlines. Crystal's
           # Regex::Options::MULTILINE maps to PCRE MULTILINE|DOTALL (Ruby
           # semantics), so MULTILINE_ONLY is the Python-equivalent here.
-          options |= Regex::Options::MULTILINE_ONLY if (args[2]? || kwargs["multiline"]?).try { |flag| py_truthy(flag) }
+          options |= Regex::Options::MULTILINE_ONLY if (args[2]? || kwargs["multiline"]?).try { |flag| py_truthy(jsonify_deferred(flag)) }
           # re.match only ever anchors the START of the subject, even under
           # re.M - an outer `^` would become "any line start" once the
           # multiline flag is set, so this wrap has to be `\A`.
-          pattern = "\\A(?:#{pattern})" if test_name == "match"
-          !!(py_str(value) =~ VariableSubstitutor::FilterEngine.cached_regex(pattern, options))
+          pattern_text = "\\A(?:#{pattern_text})" if test_name == "match"
+          !!(KrikriJinja.stringify(value) =~ VariableSubstitutor::FilterEngine.cached_regex(pattern_text, options))
         end
       end
 
@@ -1181,8 +1312,10 @@ module Krikri
       # ansible's finalization sees the Python scalar (issue #2824).
       value = Krikri::VariableSubstitutor::JinjaRenderer.decode_marked_value(value)
       case raw = value.raw
-      when UndefFunction           then raise FunctionStorageError.new(raw.repr)
-      when Nil                     then KrikriJinja::AnyValue.new("")
+      when UndefFunction then raise FunctionStorageError.new(raw.repr)
+      when Nil
+        KrikriJinja.note_nil_output_finalize
+        KrikriJinja::AnyValue.new("")
       when GroupTupleValue         then value
       when KrikriJinja::TupleValue then KrikriJinja::AnyValue.new(raw.items.map { |item| tuples_to_lists(item) })
       when Array, Hash             then tuples_to_lists(value)
@@ -1488,6 +1621,19 @@ module Krikri
       # resolves. Registered as the same sentinel every other path compares
       # against, and derive_engine copies it into derived engines.
       KrikriJinja.default_engine.register_global("omit", Krikri::OMIT_SENTINEL)
+      # range() consumes integer arguments, so an undefined marker argument
+      # reports the missing name (real's marker trips in int conversion)
+      # instead of an internal-class TypeError; the base CondExprUndefined
+      # keeps the plain conversion failure.
+      original_range = KrikriJinja::BUILTIN_GLOBALS["range"]
+      KrikriJinja.default_engine.register_global("range", KrikriJinja::AnyValue.new(KrikriJinja::SimpleCallable.new("range") do |args, kwargs, ctx|
+        args.each do |arg|
+          if (undefined = arg.raw.as?(KrikriJinja::Undefined)) && !undefined.is_a?(KrikriJinja::CondExprUndefined)
+            raise KrikriJinja::TemplateError.new(KrikriJinja.undefined_message(undefined), 0, kind: KrikriJinja::ErrorKind::Undefined)
+          end
+        end
+        original_range.raw.as(KrikriJinja::SimpleCallable).call(args, kwargs, ctx)
+      end))
       # `undef(hint=...)` is a Jinja GLOBAL in every templating context, not
       # a variable: it RETURNS a strict undefined carrying the hint as its
       # failure message - `| default('x')` catches it and `is defined` is
@@ -2097,6 +2243,29 @@ module Krikri
         dictsort_builtin.call(value, args, kwargs, context)
       end
 
+      # abs accepts only numbers (and bools, which Python treats as ints):
+      # a str/list/dict/None operand fails with Python's TypeError wording
+      # instead of the engine's generic message (and the hand-rolled
+      # chain's old `numeric(...) || 0.0` silently answered 0.0).
+      KrikriJinja.register_default_filter("abs") do |value, _args, _kwargs, _ctx|
+        case raw = value.raw
+        when KrikriJinja::Undefined
+          value
+        when Int64
+          KrikriJinja::AnyValue.new(raw.abs)
+        when KrikriJinja::BigIntValue
+          KrikriJinja::AnyValue.new(raw.absolute)
+        when Float64
+          KrikriJinja::AnyValue.new(raw.abs)
+        when Bool
+          KrikriJinja::AnyValue.new(raw ? 1i64 : 0i64)
+        else
+          raise KrikriJinja::TemplateError.new(
+            PluginFailure.message("filter", "ansible.builtin.abs",
+              "bad operand type for abs(): '#{sum_operand_type(raw)}'"), 0)
+        end
+      end
+
       round_builtin = KrikriJinja::BUILTIN_FILTERS["round"]
       KrikriJinja.register_default_filter("round") do |value, args, kwargs, context|
         method = (args[1]? || kwargs["method"]?).try { |arg| KrikriJinja.stringify(arg) } || "common"
@@ -2427,7 +2596,24 @@ module Krikri
           unless iterable_filter_operand?(value)
             raise iterable_filter_failure(filter_name, value)
           end
-          iterable_builtin.call(value, args, kwargs, ctx)
+          result = iterable_builtin.call(value, args, kwargs, ctx)
+          if filter_name == "list"
+            # Materializing a lazy sequence whose element is an undefined
+            # marker trips ansible's marker, making the whole call result
+            # that undefined: `is defined` is false, `default` rescues it,
+            # and rendering names the missing attribute (live-verified vs
+            # 2.21.6 with `ls | map(attribute='v') | list`).
+            if items = result.raw.as?(Array)
+              if item = items.find { |entry| entry.raw.is_a?(KrikriJinja::Undefined) }
+                raw = item.raw.as(KrikriJinja::Undefined)
+                next item if raw.strict?
+                marker = KrikriJinja::StrictUndefined.new(raw.name, raw.chainable)
+                marker.hint = raw.hint
+                next KrikriJinja::AnyValue.new(marker)
+              end
+            end
+          end
+          result
         end
       end
 

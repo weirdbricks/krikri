@@ -1,0 +1,143 @@
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    bad: "{{ nope }}"
+    l: [a, b]
+    ls: [{n: x, v: 1}, {n: y}]
+    deep: {'k': [1, "{{ bad }}"]}
+    n: 2
+    a: a
+    s: ab
+    tn: "{{ n + 1 }}"
+  tasks:
+    - name: undefined operand of abs fails
+      debug:
+        msg: "{{ bad | abs }}"
+      ignore_errors: true
+    - name: undefined parenthesized operand of abs fails
+      debug:
+        msg: "{{ (bad) | abs }}"
+      ignore_errors: true
+    - name: non-number operand of abs fails
+      debug:
+        msg: "{{ 'a' | abs }}"
+      ignore_errors: true
+    - name: abs rescued by default
+      debug:
+        msg: "{{ bad | abs | default('zz') }}"
+    - name: ordering list against int fails
+      debug:
+        msg: ran
+      when: not (l + [nope] < l | max)
+      ignore_errors: true
+    - name: lazy map list is undefined
+      debug:
+        msg: ran
+      when: ls | map(attribute='v') | list is not undefined
+    - name: lazy map list is not defined
+      debug:
+        msg: ran
+      when: ls | map(attribute='v') | list is defined
+    - name: lazy map list is undefined test
+      debug:
+        msg: ran
+      when: ls | map(attribute='v') | list is undefined
+    - name: lazy map list default
+      debug:
+        msg: "{{ ls | map(attribute='v') | list | default('zz') }}"
+    - name: lazy map list type_debug
+      debug:
+        msg: "{{ (ls | map(attribute='v')) | type_debug }}"
+    - name: lazy map list length
+      debug:
+        msg: "{{ (ls | map(attribute='v')) | length }}"
+    - name: undefined loop source with false when skips
+      debug:
+        msg: "{{ item }}"
+      loop: "{{ bad }}"
+      when: false
+    - name: out-of-range loop source with false when skips
+      debug:
+        msg: "{{ item }}"
+      loop: "{{ l[9] }}"
+      when: false
+    - name: dict loop source with undefined leaf and false when skips
+      debug:
+        msg: "{{ item }}"
+      loop: "{{ {'x': bad} }}"
+      when: false
+    - name: non-list loop source with false when fails
+      debug:
+        msg: "{{ item }}"
+      loop: "{{ n }}"
+      when: false
+      ignore_errors: true
+    - name: undefined loop source with true when fails
+      debug:
+        msg: "{{ item }}"
+      loop: "{{ bad }}"
+      ignore_errors: true
+    - name: out-of-range loop source with true when fails
+      debug:
+        msg: "{{ item }}"
+      loop: "{{ l[9] }}"
+      ignore_errors: true
+    - name: templated leaf loop source with false when skips
+      debug:
+        msg: "{{ item }}"
+      loop: "{{ deep.k[1] }}"
+      when: false
+    - name: undefined loop source when that fails shows the loop error
+      debug:
+        msg: "{{ item }}"
+      loop: "{{ bad }}"
+      when: nope == 'x'
+      ignore_errors: true
+    - name: loop when using the unbound item skips
+      debug:
+        msg: "{{ item }}"
+      loop: "{{ bad }}"
+      when: item is defined
+    - name: unary minus with filter total
+      debug:
+        msg: "{{ -n + ls | length }}"
+    - name: unary minus with filter in mixed text
+      debug:
+        msg: "p {{ 'a' }} q {{ -n + ls | length }}"
+    - name: unary minus definedness
+      debug:
+        msg: ran
+      when: -n is not undefined
+    - name: replace undefined argument rescued by default
+      debug:
+        msg: "{{ (a | replace('a', bad)) | default('zz') }}"
+    - name: replace undefined argument without default fails
+      debug:
+        msg: "{{ a | replace('a', bad) }}"
+      ignore_errors: true
+    - name: replace undefined count argument rescued by default
+      debug:
+        msg: "{{ a | replace('a', 'x', bad) | default('zz') }}"
+    - name: filter chain on undefined rescued by default
+      debug:
+        msg: "{{ bad | upper | default('zz') }}"
+    - name: int filter on undefined rescued by default
+      debug:
+        msg: "{{ bad | int | default('zz') }}"
+    - name: length filter on undefined rescued by default
+      debug:
+        msg: "{{ bad | length | default('zz') }}"
+    - name: ternary on undefined rescued by default
+      debug:
+        msg: "{{ bad | ternary('a', 'b') | default('zz') }}"
+    - name: list filter with undefined item rescued by default
+      debug:
+        msg: "{{ [bad] | list | default('zz') }}"
+    - name: templated variable in a chained comparison
+      debug:
+        msg: ran
+      when: 0 <= 1 <= tn
+    - name: type test on a negated variable
+      assert:
+        that: "-tn is number"

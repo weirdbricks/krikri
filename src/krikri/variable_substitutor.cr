@@ -928,6 +928,13 @@ module Krikri
 
     filter_name = filter_step_name(parts[1])
     return nil if UNDEFINED_TOLERANT_FILTERS.includes?(filter_name)
+    # A marker-propagating filter before a later tolerant one (`x | list |
+    # default('zz')`) leaves the fallback reachable, so it is not fatal;
+    # mandatory itself raises its plugin error before any later default.
+    if filter_name != "mandatory" &&
+       parts[2..].any? { |step| UNDEFINED_TOLERANT_FILTERS.includes?(filter_step_name(step)) }
+      return nil
+    end
 
     return nil if VariableSubstitutor::VariableLookup.new(vars).resolve(source)
     # Real Ansible imports every `filter_plugins/*.py` file when it COMPILES
@@ -2524,8 +2531,19 @@ module Krikri
     # once), so they narrow to the members *expr* actually reaches -
     # otherwise a loop item's tagged member would warn again here for a
     # clause that reads only its siblings (issue #2183).
-    VariableSubstitutor::ExpressionReadPaths.with_scope(expr, vars) do
-      VariableSubstitutor::JinjaRenderer.evaluate_structured(expr, vars, strict: true)
+    undefined = VariableSubstitutor::ExpressionReadPaths.with_scope(expr, vars) do
+      VariableSubstitutor::JinjaRenderer.evaluate_structured_undefined(expr, vars)
+    end
+    if undefined
+      # A filter that consumes its undefined operand propagates the marker as
+      # the call's result (ansible's _invoke_plugin catches MarkerError and
+      # returns the marker), so the expression evaluates to an undefined
+      # value instead of raising. Outside a tolerant consumer, that undefined
+      # result is the same failure the template engine would raise when the
+      # span finalizes. A false else-less inline conditional is excluded: it
+      # has its own storage-refusal wording (issue #2916).
+      return nil if undefined.is_a?(KrikriJinja::CondExprUndefined)
+      return strict_undefined_failure_for_message(KrikriJinja.undefined_message(undefined), expr, vars)
     end
     nil
   rescue e : Krikri::FilterPluginError | Krikri::TestPluginError
@@ -2545,7 +2563,15 @@ module Krikri
       raise failure
     end
     return nil unless e.kind == KrikriJinja::ErrorKind::Undefined
-    msg = e.raw_message
+    strict_undefined_failure_for_message(e.raw_message, expr, vars)
+  rescue e : UndefinedVariableError | Krikri::LookupPluginError | Krikri::FirstFoundLookupError | Krikri::PipeLookupError | RenderExpressionError | VariableSubstitutor::UnknownTestError | VariableSubstitutor::FilterEngine::UnknownFilterError | VariableSubstitutor::TemplateSyntaxError | VariableSubstitutor::JinjaDelegationDepthError
+    VariableSubstitutor::Rerender.re_raise_recursion(e)
+    nil
+  end
+
+  # Maps one undefined-failure message to the shared StrictUndefinedFailure
+  # wording, applying the mandatory-plugin, dict-miss and chain rewrites.
+  private def self.strict_undefined_failure_for_message(msg : String, expr : String, vars : Hash(String, JSON::Any)) : StrictUndefinedFailure?
     # `missing | mandatory` reaches the mandatory FILTER PLUGIN in ansible,
     # which fails the task with its own wrapper (not the plain undefined
     # wording) - live-verified vs 2.21.6 for when:, failed_when:, until:
@@ -2624,9 +2650,6 @@ module Krikri
     end
     blamed = undefined_fallback_blamed_name(expr, vars) || undefined_message_blamed_name(msg)
     StrictUndefinedFailure.new(msg, blamed, msg.includes?("has no attribute"))
-  rescue e : UndefinedVariableError | Krikri::LookupPluginError | Krikri::FirstFoundLookupError | Krikri::PipeLookupError | RenderExpressionError | VariableSubstitutor::UnknownTestError | VariableSubstitutor::FilterEngine::UnknownFilterError | VariableSubstitutor::TemplateSyntaxError | VariableSubstitutor::JinjaDelegationDepthError
-    VariableSubstitutor::Rerender.re_raise_recursion(e)
-    nil
   end
 
   def self.strict_undefined_probe_message(expr : String, vars : Hash(String, JSON::Any)) : String?
@@ -7516,7 +7539,6 @@ module Krikri
         if detail = renderer.template_parse_error_detail(text)
           raise VariableSubstitutor::TemplateSyntaxError.new(TemplateSyntaxErrorText.wrap(detail))
         end
-        scan_strict_block_tags_for_undefined(text)
       end
       if strict && (stray = renderer.stray_end_tag_message(text) || Krikri::TemplateDoTagScanner.do_tag_error(text))
         raise VariableSubstitutor::TemplateSyntaxError.new(TemplateSyntaxErrorText.wrap(stray))
@@ -7547,10 +7569,25 @@ module Krikri
         mark = replay.mark
         if strict
           shared = text.matches?(LOOKUP_CALL) ? renderer : nil
-          failure = VariableSubstitutor::JinjaRenderer.strict_render_undefined_failure(text, @vars, shared)
+          failure, clean = VariableSubstitutor::JinjaRenderer.strict_render_undefined_probe(text, @vars, shared)
           if failure
             raise UndefinedVariableError.new(failure.message, failure.blamed_name, failure.attribute_miss?)
           end
+          # The strict probe is exact runtime semantics; the static scan only
+          # adds its error wording for shapes the probe declined (an unknown
+          # filter name, an engine gap). When the probe rendered cleanly, a
+          # name in an operand Jinja short-circuited (a chained comparison, a
+          # ternary) must not be flagged.
+          # The probe cleanly rendering only excuses a static name in an
+          # operand Jinja short-circuited (chained comparison, inline
+          # conditional); other clean renders keep the scan's checks for
+          # engine-global shadows (`{% if q is defined %}` where q resolves
+          # to a global rather than a variable).
+          probe_excuses_scan = clean && block_tag_conditions(text).any? do |cond|
+            cond.includes?(" if ") || cond.includes?(" else ") ||
+              cond.matches?(/(?:<=|>=|==|!=|<|>).*?(?:<=|>=|==|!=|<|>)/)
+          end
+          scan_strict_block_tags_for_undefined(text) unless probe_excuses_scan
           if replay.advanced_since?(mark)
             output = ""
             replay.replay_from(mark) do
@@ -7568,6 +7605,15 @@ module Krikri
         memo[memo_key] = VariableSubstitutor::SpanEvaluation.new(JSON::Any.new(result), nil)
       end
       result
+    end
+
+    # The condition text of each `{% if %}`/`{% elif %}` tag, for deciding
+    # whether the strict probe's clean render came from a short-circuited
+    # operand (an inline conditional or a chained comparison).
+    private def block_tag_conditions(text : String) : Array(String)
+      conditions = [] of String
+      text.scan(/\{%-?\s*(?:if|elif)\s+(.*?)-?%\}/m) { |match| conditions << match[1] }
+      conditions
     end
 
     LOOKUP_CALL = /\b(?:lookup|query|q)\s*\(/
@@ -7634,7 +7680,7 @@ module Krikri
       if chunks.size == 1 && renderer.sole_output_chunk? && (typed = native_block_chunk_value(chunks.first))
         return Krikri::NATIVE_TYPED_PREFIX + Krikri.encode_native_wire_json(typed)
       end
-      return nil if chunks.empty? && rendered_block.empty?
+      return nil if chunks.empty? && rendered_block.empty? && (!renderer.output_node_rendered? || renderer.nil_output_node_rendered?)
       Krikri::NATIVE_TYPED_PREFIX + rendered_block.to_json
     end
 

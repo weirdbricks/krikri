@@ -311,10 +311,10 @@ module Krikri
     # re-rendered (see the re-render below), except an `!unsafe`-tagged
     # or verbatim value, which stays literal.
     private def resolve_template_value(template : String, vars_context : Hash(String, JSON::Any)) : JSON::Any?
-      match = template.strip.match(/\A\{\{\s*([A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*)\s*\}\}\z/)
+      match = template.strip.match(/\A\{\{\s*([A-Za-z_][A-Za-z0-9_]*(?:(?:\.[A-Za-z_][A-Za-z0-9_]*)|(?:\[\s*(?:-?\d+|'[^']*'|"[^"]*")\s*\]))*)\s*\}\}\z/)
       return nil unless match
 
-      parts = match[1].split(".")
+      parts = loop_reference_segments(match[1])
       current = vars_context[parts[0]]?
       # ansible renders a loop source's own value through the templar, so a
       # bare `{{ play_hosts }}` source is a READ of the deprecated magic
@@ -355,7 +355,13 @@ module Krikri
       end
       parts[1..].each do |part|
         break unless current
-        current = current.as_h?.try(&.[part]?)
+        current = if hash = current.as_h?
+                    hash[part]?
+                  elsif array = current.as_a?
+                    if idx = part.to_i64?
+                      (idx >= 0 && idx < array.size) ? array[idx.to_i] : nil
+                    end
+                  end
       end
 
       # A stored value that is itself unrendered template text is
@@ -410,6 +416,41 @@ module Krikri
       raise Krikri.strict_undefined_error(match[1], vars_context) if current.nil?
 
       current
+    end
+
+    # Splits a loop source's simple variable reference (`deep.k[1]`) into its
+    # root and hash/index segments so the stored leaf can be walked and
+    # re-rendered like a plain dotted reference.
+    private def loop_reference_segments(reference : String) : Array(String)
+      segments = [] of String
+      i = 0
+      while i < reference.size
+        char = reference[i]
+        if char == '.'
+          i += 1
+          start = i
+          while i < reference.size && (reference[i].ascii_alphanumeric? || reference[i] == '_')
+            i += 1
+          end
+          segments << reference[start...i]
+        elsif char == '['
+          close = reference.index(']', i) || reference.size
+          inner = reference[(i + 1)...close].strip
+          if inner.size >= 2 && ((inner.starts_with?('\'') && inner.ends_with?('\'')) ||
+             (inner.starts_with?('"') && inner.ends_with?('"')))
+            inner = inner[1...-1]
+          end
+          segments << inner
+          i = close + 1
+        else
+          start = i
+          while i < reference.size && (reference[i].ascii_alphanumeric? || reference[i] == '_')
+            i += 1
+          end
+          segments << reference[start...i]
+        end
+      end
+      segments
     end
 
     # The re-render of a loop source whose bare `{{ name }}` reference

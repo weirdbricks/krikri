@@ -576,7 +576,13 @@ module Krikri
           if digits = value.raw.as?(String).try { |text| Krikri.bigint_digits(text) }
             JSON::Any.new(Krikri.bigint_sentinel(digits.lstrip('-')))
           else
-            JSON::Any.new(numeric(value).abs)
+            case raw = value.raw
+            when Int64, Int32 then JSON::Any.new(raw.abs)
+            when Bool         then JSON::Any.new(raw ? 1i64 : 0i64)
+            when Float64      then JSON::Any.new(raw.abs)
+            else
+              raise "bad operand type for abs(): '#{sum_operand_type(value)}'"
+            end
           end
         when "map"
           # map(attribute='x') or map('filtername', ...args) - real
@@ -758,8 +764,13 @@ module Krikri
           else
             total = numeric(start_value)
             any_float = start_value.raw.is_a?(Float64)
+            left_type = any_float ? "float" : "int"
             items.each do |item|
               any_float ||= item.raw.is_a?(Float64)
+              left_type = "float" if any_float
+              unless item.raw.is_a?(Int64 | Int32 | Float64 | Bool)
+                raise "unsupported operand type(s) for +: '#{left_type}' and '#{sum_operand_type(item)}'"
+              end
               total += numeric(item)
             end
             # Jinja2 keeps sum() of all-int items an int (`[1,2,3] |
