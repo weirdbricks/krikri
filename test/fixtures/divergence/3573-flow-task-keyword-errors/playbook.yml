@@ -1,0 +1,54 @@
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - {name: w, ignore_errors: true, debug: {msg: x}, when: nope}
+    - {name: wl, ignore_errors: true, debug: {msg: x}, when: [true, nope]}
+    - {name: e, ignore_errors: true, command: 'true', environment: {A: "{{ nope }}"}}
+    - {name: es, ignore_errors: true, command: 'true', environment: "{{ nope }}"}
+    - {name: f, ignore_errors: true, command: 'true', failed_when: nope}
+    - {name: c, ignore_errors: true, command: 'true', changed_when: nope}
+    - {name: u, ignore_errors: true, command: 'true', register: r, until: nope, retries: 1, delay: 0}
+    - {name: l, ignore_errors: true, debug: {msg: x}, loop: "{{ nope }}"}
+    - {name: a, ignore_errors: true, assert: {that: nope}}
+    - {name: al, ignore_errors: true, assert: {that: [true, nope]}}
+    - {name: v, ignore_errors: true, vars: {qq: "{{ nope }}"}, debug: {msg: "{{ qq }}"}}
+    - {name: bu, ignore_errors: true, command: 'true', become: true, become_user: "{{ nope }}"}
+    - {block: [{name: fb, ignore_errors: true, debug: {msg: x}, when: nope}]}
+    - {block: [{block: [{name: fbe, ignore_errors: true, command: 'true', environment: {A: "{{ nope }}"}}]}]}
+    - {block: [{name: bw, ignore_errors: true, debug: {msg: x}}], when: nope}
+    - {block: [{name: be, ignore_errors: true, command: 'true'}], environment: {A: "{{ nope }}"}}
+    - {ignore_errors: true, debug: {msg: x}, when: nope}
+    - name: lw
+      ignore_errors: true
+      debug: {msg: x}
+      when:
+        - true
+        - nope
+    - {name: ml,
+       ignore_errors: true,
+       debug: {msg: x},
+       when: nope}
+    - {ignore_errors: true,
+       command: 'true',
+       environment: {A: "{{ nope }}"}}
+    - {
+      name: ml3, ignore_errors: true,
+          command: 'true',
+        failed_when: nope
+    }
+    - name: blockflowval
+      ignore_errors: true
+      assert: {
+        that: [
+          nope ]}
+    - name: blockflowenv
+      ignore_errors: true
+      command: 'true'
+      environment: {
+        A: "{{ nope }}"
+      }
+    - {include_tasks: included.yml}
+- hosts: localhost
+  gather_facts: false
+  roles:
+    - r1

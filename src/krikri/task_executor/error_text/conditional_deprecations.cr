@@ -414,7 +414,7 @@ module Krikri
 
       origins = nil
       clauses.each do |clause|
-        next unless pos = locate_conditional_origin(lines, name_idx, key, clause)
+        next unless pos = locate_conditional_origin(task, lines, name_idx, key, clause)
         (origins ||= Hash(String, {String, Int32, Int32}).new)[clause] = {File.expand_path(path), pos[0] + 1, pos[1]}
       end
       origins
@@ -447,7 +447,7 @@ module Krikri
                         {pos[0] - 1, pos[1]}
                       end
                     else
-                      locate_conditional_origin(lines, name_idx, key, raw)
+                      locate_conditional_origin(task, lines, name_idx, key, raw)
                     end
       return nil unless located_key
       key_idx, column = located_key
@@ -516,7 +516,10 @@ module Krikri
     # line). Best-effort: the parser doesn't track per-task source
     # positions, so the task is located by its `- name:` line (same
     # approach as locate_name_line's callers).
-    private def locate_conditional_origin(lines : Array(String), name_idx : Int32, key : String, raw : String) : {Int32, Int32}?
+    private def locate_conditional_origin(task : Task, lines : Array(String), name_idx : Int32, key : String, raw : String) : {Int32, Int32}?
+      if inline = mid_line_keyword_value(task, key, raw)
+        return inline
+      end
       anchor = lines[name_idx]
       anchor_indent = anchor.size - anchor.lstrip.size
       # The task's keywords ("when:"/"when" callers pass) stand at the

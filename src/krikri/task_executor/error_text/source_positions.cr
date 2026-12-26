@@ -113,6 +113,47 @@ module Krikri
       lines[line - 1][0, col - 1].strip.in?("", "-") ? nil : mapped
     end
 
+    # A task keyword the line scanners cannot read - one sharing its line
+    # with earlier text (`- {name: x, when: y}`) or anywhere in a flow task,
+    # where indentation says nothing: {map, value path}. `that` is looked up
+    # under the assert module key. nil for block style, which stays with the
+    # scanners.
+    private def mid_line_keyword(task : Task, key : String) : {YamlSourceMap, String}?
+      path = task.source_file || @playbook_file
+      return nil unless path && task.source_line > 0 && task.source_col > 0 && File.file?(path)
+      map = cached_yaml_source_map(path)
+      parent = if key == "that"
+                 mapped_module_key(task, "ansible.builtin.assert").try(&.[2])
+               else
+                 map.path_at?(task.source_line, task.source_col)
+               end
+      return nil unless parent
+      value_path = "#{parent}/#{key}"
+      pos = map.key_at?(value_path) || return nil
+      lines = cached_file_lines(path)
+      opens_line = lines[pos[0] - 1][0, pos[1] - 1].strip.in?("", "-")
+      opens_line && lines[task.source_line - 1][task.source_col - 1]? != '{' ? nil : {map, value_path}
+    end
+
+    # The {line index, column} of a mid-line keyword's value - for a list,
+    # of the item whose text is *clause*.
+    private def mid_line_keyword_value(task : Task, key : String, clause : String? = nil) : {Int32, Int32}?
+      map, value_path = mid_line_keyword(task, key) || return nil
+      found = nil
+      if clause
+        index = 0
+        while item = map.at?("#{value_path}/#{index}")
+          if map.text_at?("#{value_path}/#{index}").try(&.strip) == clause.strip
+            found = item
+            break
+          end
+          index += 1
+        end
+      end
+      found ||= map.at?(value_path)
+      found.try { |(line, col)| {line - 1, col} }
+    end
+
     # The failing value's position for a mid-line module key. A k=v or
     # free-form string has no key of its own, so it falls back to the
     # module's value.
@@ -220,6 +261,9 @@ module Krikri
       return nil unless task.has_explicit_name?
       first : {Int32, Int32}? = nil
       lines.each_with_index do |line, idx|
+      # A flow task's name key is mid-line: the scan below would miss it and
+      # settle for another task of the same name.
+      return nil if task.source_line > 0 && task.source_col > 0 && lines[task.source_line - 1]?.try(&.[task.source_col - 1]?) == '{'
         stripped = line.strip
         next unless stripped.starts_with?("- ")
         # YAML lets whitespace sit between a key and its colon, and ansible

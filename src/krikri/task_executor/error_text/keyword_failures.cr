@@ -252,6 +252,12 @@ module Krikri
       path = task.source_file
       return nil unless path && task.source_line > 0 && File.file?(path)
       lines = cached_file_lines(path)
+      if inline = mid_line_keyword(task, keyword)
+        map, value_path = inline
+        line, column = map.at?(value_path) || return nil
+        text = map.text_at?(value_path) || lines[line - 1][(column - 1)..]
+        return {path, line, column, text}
+      end
       start_idx = task.source_line - 1
       key_needle = /\A[ \t]*#{Regex.escape(keyword)}[ \t]*:/
       (start_idx...lines.size).each do |idx|

@@ -1801,6 +1801,9 @@ module Krikri
           (task.loop_kw.together_sources ? "with_together" : nil) ||
           (task.loop_kw.filetree ? "with_community.general.filetree" : nil) ||
           "loop"
+      if inline = mid_line_keyword_value(task, kind)
+        return inline
+      end
       from_idx =
         if base = locate_name_line(lines, task)
           base[0]

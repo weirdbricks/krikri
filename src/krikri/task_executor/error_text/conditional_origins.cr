@@ -842,7 +842,7 @@ module Krikri
       origin_line = task_origin_line(lines, task)
       return nil unless origin_line
       name_idx = origin_line[0]
-      locate_conditional_origin(lines, name_idx, key, clause)
+      locate_conditional_origin(task, lines, name_idx, key, clause)
         .try { |(idx, col)| {File.expand_path(path), idx + 1, col} }
     end
 

@@ -7146,6 +7146,9 @@ module Krikri
     private def timeout_keyword_value_origin(task : Task) : String?
       path = task.source_file
       return nil unless path && task.source_line > 0 && File.file?(path)
+      if inline = mid_line_keyword_value(task, "timeout")
+        return ErrorBlock.origin_context(path, inline[0] + 1, inline[1])
+      end
       lines = File.read_lines(path)
       ((task.source_line - 1)...lines.size).each do |idx|
         line = lines[idx]

@@ -3111,11 +3111,20 @@ module Krikri
     def self.assert_that_position(lines : Array(String), start_idx : Int32, index : Int32) : {Int32, Int32}?
       (start_idx...lines.size).each do |idx|
         line = lines[idx]
-        key_at = line.index("that:")
-        next unless key_at && line[0...key_at].strip.empty?
-        rest = line[(key_at + 5)..]
+        found = line.match(/(?:"that"|'that'|that)[ \t]*:/)
+        next unless found
+        key_at = found.begin(0)
+        key_end = found.end(0)
+        unless line[0...key_at].strip.empty?
+          next unless line[0...key_at].includes?('{')
+          if pos = flow_assert_that_position(lines, idx, index)
+            return pos
+          end
+          next
+        end
+        rest = line[key_end..]
         unless rest.strip.empty?
-          value_start = key_at + 5 + (rest.size - rest.lstrip.size)
+          value_start = key_end + (rest.size - rest.lstrip.size)
           # A FLOW sequence (`that: ["a", false]`) is ONE node, while real
           # labels the failing ITEM's own token - the value token is the
           # `[` one column left of it (live-verified vs 2.21.6, issue
@@ -3174,6 +3183,15 @@ module Krikri
         return nil
       end
       assert_that_kv_position(lines, start_idx, index)
+    end
+
+    # A `that` key written inside a flow mapping, which only the parser's
+    # own marks can place.
+    private def self.flow_assert_that_position(lines : Array(String), idx : Int32, index : Int32) : {Int32, Int32}?
+      map = YamlSourceMap.scan(lines.join('\n'))
+      path = map.all_nodes.map(&.[0]).find { |node| node.ends_with?("/that") && map.key_at?(node).try(&.[0]) == idx + 1 }
+      return nil unless path
+      map.at?("#{path}/#{index}") || map.at?(path)
     end
 
     # A free-form `assert: that=...` module-args string carries its one
