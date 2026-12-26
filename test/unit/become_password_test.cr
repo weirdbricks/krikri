@@ -169,7 +169,7 @@ describe "become password command construction (become_password_test.cr)" do
       script.includes?(wrapper).must_equal(true)
       script.includes?(%(echo $? > "$D/0.rc")).must_equal(true)
       # The wrapper stays the tail of the usual base64 payload pipe.
-      script.includes?(" | base64 -d | if sudo -n -u deploy -- true").must_equal(true)
+      script.includes?(" | krikri_b64d | if sudo -n -u deploy -- true").must_equal(true)
       step.become_user.must_equal("deploy")
     end
   end

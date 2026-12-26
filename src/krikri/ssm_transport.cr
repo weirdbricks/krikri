@@ -246,7 +246,7 @@ module Krikri
         # `head` was reading, and the agent dropped it.
         io << "; ( printf '%s%s\\n' " << Shell.quote_arg(markers.ready_first) << ' '
         io << Shell.quote_arg(markers.ready_second) << " >&2; exec head -c "
-        io << wrapped_encoded_size(payload.bytesize.to_i64) << " ) | base64 -d | bash"
+        io << wrapped_encoded_size(payload.bytesize.to_i64) << " ) | { base64 -d 2>/dev/null || base64 -D; } | bash"
         io << "; printf '\\n%s\\n%s\\n' \"$?\" " << Shell.quote_arg(markers.finish)
       end
       session.write(line + "\n")
@@ -601,7 +601,7 @@ module Krikri
         # once `head` is reading.
         io << "; ( printf '%s%s\\n' " << Shell.quote_arg(markers.ready_first) << ' '
         io << Shell.quote_arg(markers.ready_second) << " >&2; exec head -c " << payload_size
-        io << " ) | base64 -d | " << decoder << " > " << q_tmp
+        io << " ) | { base64 -d 2>/dev/null || base64 -D; } | " << decoder << " > " << q_tmp
         io << " && " << chmod << "mv -f " << q_tmp << ' ' << q_dest
         io << "; rc=$?"
         io << "; [ $rc -eq 0 ] || rm -f " << q_tmp << " 2>/dev/null"

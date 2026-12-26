@@ -584,7 +584,7 @@ module Krikri
       # does (mkdtemp + compose.yaml). JSON flow syntax IS valid YAML, so
       # Compose parses this identically to the Ansible module's safe_dump.
       private def write_definition(definition : JSON::Any) : String
-        dir = remote_exec("mktemp -d -t ansible.XXXXXX")[:stdout].strip
+        dir = remote_exec("mktemp -d \"${TMPDIR:-/tmp}/ansible.XXXXXX\"")[:stdout].strip
         File.write(File.join(dir, "compose.yaml"), definition.to_json)
         dir
       end

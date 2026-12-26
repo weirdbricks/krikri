@@ -29,5 +29,37 @@ module Krikri
       user = remote_user.presence || "root"
       "#{BASE}-#{dir_tag(user)}/plugins"
     end
+
+    # POSIX sh helper printing a path's numeric owner uid, failing when it
+    # cannot be read or the answer is not digits. GNU coreutils and busybox
+    # `stat -c %u` succeed on Linux; BSD/macOS stat rejects `-c` and answers
+    # `-f %u`. GNU `stat -f` instead means "filesystem" and prints prose, so
+    # the digits-only check keeps the fallback fail-closed (issue #3583).
+    OWNER_UID_FUNCTION = <<-SH
+      krikri_owner_uid() {
+        u=$(stat -c %u "$1" 2>/dev/null || stat -f %u "$1" 2>/dev/null) || u=
+        case "$u" in ''|*[!0-9]*) return 1 ;; esac
+        printf '%s' "$u"
+      }
+      SH
+
+    # Shared by the plugin staging, batch staging and SSM staging scripts:
+    # refuses a symlink or foreign-owned path, and fails closed when the
+    # owner cannot be read. A non-existent path is not unsafe here; the
+    # post-mkdir checks call krikri_owner_uid directly so a missing dir is
+    # refused too.
+    STAGING_CHECK_FUNCTIONS = <<-SH
+      #{OWNER_UID_FUNCTION}
+      krikri_staging_unsafe() {
+        [ -L "$1" ] && return 0
+        [ -e "$1" ] || return 1
+        [ "$(krikri_owner_uid "$1")" = "$(id -u)" ] || return 0
+        return 1
+      }
+      SH
+
+    def self.staging_check_functions : String
+      STAGING_CHECK_FUNCTIONS
+    end
   end
 end

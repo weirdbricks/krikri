@@ -337,7 +337,7 @@ module Krikri
     # question once per (host, become_user) instead.
     private def self.chown_probe_script(become_user : String) : String
       q = Shell.quote_arg(become_user)
-      "t=$(mktemp) && chown #{q} \"$t\" 2>/dev/null; rc=$?; rm -f \"$t\"; exit $rc"
+      "t=$(mktemp 2>/dev/null || mktemp \"${TMPDIR:-/tmp}/krikri-chown.XXXXXX\") && chown #{q} \"$t\" 2>/dev/null; rc=$?; rm -f \"$t\"; exit $rc"
     end
 
     # chown's own refusal - a user that does not exist is refused exactly

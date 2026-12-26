@@ -1774,6 +1774,8 @@ module Krikri
         # (see its typed rescue) - one clean failed task with the
         # actionable message, never a crash or a bogus UNREACHABLE.
         return JSON.parse({"changed" => false, "failed" => true, "msg" => ex.message.to_s}.to_json)
+      rescue ex : PluginStagingRefusalError
+        return PluginManager.staging_refusal_unreachable_result(ex, vars, exec_host)
       rescue ex : SshCommandNotExecutableError
         # Same controller-error shape execute_remote_plugin returns: an
         # un-spawnable ssh command line FAILS the task (exit 2), it is
@@ -1870,7 +1872,7 @@ module Krikri
       # fold on the finished read below, since a shell worker cannot edit
       # the JSON it produces.
       worker = <<-WORKER
-        ( umask 077; echo '#{module_encoded}' | base64 -d > #{dir}/#{jid}.mod )
+        ( umask 077; echo '#{module_encoded}' | { base64 -d 2>/dev/null || base64 -D; } > #{dir}/#{jid}.mod )
         if command -v timeout >/dev/null 2>&1; then
           timeout -s KILL #{limit} sh #{dir}/#{jid}.mod > #{dir}/#{jid}.tmp 2> #{dir}/#{jid}.err &
         else
@@ -1894,8 +1896,8 @@ module Krikri
         mkdir -p #{dir}
         printf '#{ASYNC_DIR_MARKER}%s\\n' #{dir}
         echo '{"started": true, "finished": false, "ansible_job_id": "#{jid}"}' > #{dir}/#{jid}
-        ( umask 077; echo '#{encoded}' | base64 -d > #{dir}/#{jid}.config.json )
-        ( umask 077; echo '#{worker_encoded}' | base64 -d > #{dir}/#{jid}.run )
+        ( umask 077; echo '#{encoded}' | { base64 -d 2>/dev/null || base64 -D; } > #{dir}/#{jid}.config.json )
+        ( umask 077; echo '#{worker_encoded}' | { base64 -d 2>/dev/null || base64 -D; } > #{dir}/#{jid}.run )
         detach=""
         command -v setsid >/dev/null 2>&1 && detach=setsid
         nohup $detach sh #{dir}/#{jid}.run </dev/null >/dev/null 2>&1 &
@@ -1971,7 +1973,7 @@ module Krikri
           # arrive verbatim: a traceback's newlines and quoting must not
           # go through the shell's own output handling.
           raw = SSHManager.exec_script(connection_host, user,
-            "base64 #{dir}/#{jid}.err 2>/dev/null | tr -d '\\n'",
+            "base64 < #{dir}/#{jid}.err 2>/dev/null | tr -d '\\n'",
             conn.port, identity_file: identity_file, extra_args: extra_args,
             ssh_executable: conn.ssh_executable, connection: conn)[:stdout].strip
           captured = decode_async_stderr(raw)

@@ -263,10 +263,11 @@ describe Krikri::BatchScript do
     script.wont_include("chmod 700 \"$P\" 2>/dev/null || true")
 
     # The per-batch dir gets the same owner+symlink check the parent has
-    # (the old asymmetry: parent verified, child blindly trusted).
-    script.must_include(%(if [ -L "$D" ] || [ "$(stat -c %u "$D" 2>/dev/null)" != "$(id -u)" ]))
+    # (the old asymmetry: parent verified, child blindly trusted), through
+    # the portable owner helper (issue #3583).
+    script.must_include(%(if [ -L "$D" ] || [ "$(krikri_owner_uid "$D")" != "$(id -u)" ]))
     # ...as does the per-user base the parent now lives under.
-    script.must_include(%(if [ -L "$B" ] || { [ -e "$B" ] && [ "$(stat -c %u "$B" 2>/dev/null)" != "$(id -u)" ]; }))
+    script.must_include(%(if krikri_staging_unsafe "$B"; then ))
   end
 
   it "restores the captured login umask after setup, before the first step runs" do
