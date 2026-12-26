@@ -473,7 +473,15 @@ module Krikri
 
 
       def _prepare_collection_paths(payload):
-          for root in payload.get("collection_paths") or []:
+          # The payload lists the collection roots in real's search order
+          # (configured COLLECTIONS_PATHS, then sys.path - user site-packages
+          # before the distro trees). Inserting each at sys.path[0] in that
+          # order would leave the LAST root first, so walk it backwards: the
+          # module_utils imports the loaded plugin file makes must resolve
+          # from the same release real resolves the plugin file from, not
+          # from an older distro copy shadowed by a user-site install
+          # (issue #3548).
+          for root in reversed(payload.get("collection_paths") or []):
               if root and root not in sys.path:
                   sys.path.insert(0, root)
           path = payload.get("path")

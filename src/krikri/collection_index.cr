@@ -116,19 +116,34 @@ module Krikri
     # Base directories that may contain an `ansible/` package. Globbed
     # rather than hardcoded so point releases (/usr/lib/python3.11 vs
     # python3.12) both match.
+    #
+    # The order mirrors the controller python's own sys.path, because real's
+    # collection finder searches the configured COLLECTIONS_PATHS entries and
+    # then appends sys.path (AnsibleCollectionFinder's scan_sys_paths), so a
+    # collection installed in TWO trees resolves from the user site-packages
+    # copy first - a `pip install --user` upgrade shadows the distro
+    # package, exactly like any other python import. Emitting the system
+    # trees first made krikri load a plugin file from an older distro
+    # collection while real loaded the user-site one, and the two releases'
+    # differing deprecated module_utils imports then diverged the
+    # deprecation-warning trailer (issue #3548: kubernetes.core 6.1.0's
+    # lookup/k8s.py still imports `ansible.module_utils.common.
+    # _collections_compat`, 6.6.0 does not, so krikri printed the shim's
+    # [DEPRECATION WARNING] block against a controller whose real run was
+    # silent).
     private def self.package_bases : Array(String)
       bases = [] of String
-      ["/usr/lib", "/usr/local/lib", "/opt"].each do |prefix|
+      if home = ENV["HOME"]?
+        Dir.glob("#{home}/.local/lib/python3*/site-packages").each do |candidate|
+          bases << candidate if Dir.exists?(candidate)
+        end
+      end
+      ["/usr/local/lib", "/usr/lib", "/opt"].each do |prefix|
         Dir.glob("#{prefix}/python3*").each do |pydir|
           ["dist-packages", "site-packages"].each do |leaf|
             candidate = File.join(pydir, leaf)
             bases << candidate if Dir.exists?(candidate)
           end
-        end
-      end
-      if home = ENV["HOME"]?
-        Dir.glob("#{home}/.local/lib/python3*/site-packages").each do |candidate|
-          bases << candidate if Dir.exists?(candidate)
         end
       end
       bases.uniq!

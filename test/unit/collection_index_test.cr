@@ -569,6 +569,39 @@ describe Krikri::CollectionIndex do
     end
   end
 
+  # Issue #3548: real's collection finder searches the configured
+  # COLLECTIONS_PATHS and then appends sys.path, whose user site-packages
+  # entry precedes the distro trees - so a `pip install --user` collection
+  # shadows the distro-package copy, like any other python import. A
+  # user-site tree therefore has to land before every /usr tree in the
+  # execution roots, or an executed python plugin's FILE loads from an
+  # older distro release real never sees (and its deprecated module_utils
+  # imports deprecate against a run real kept silent).
+  it "orders a user-site collection tree ahead of the system trees" do
+    home = PluginSpecHelper.tmp_path("collection-index-user-site-order")
+    user_root = File.join(home, ".local", "lib", "python3.13", "site-packages",
+      "ansible_collections")
+    FileUtils.mkdir_p(user_root)
+    prev_home = ENV["HOME"]?
+    begin
+      ENV["HOME"] = home
+      Krikri::CollectionIndex.reset!
+      roots = Krikri::CollectionIndex.roots
+      user_index = roots.index(user_root)
+      flunk("expected the user-site tree among the roots") unless user_index
+      # The configured defaults (~/.ansible/collections and the
+      # /usr/share one) legitimately sit ahead of sys.path; the distro
+      # package trees must not.
+      roots[0...user_index].any? do |root|
+        root.starts_with?("/usr/lib/") || root.starts_with?("/usr/local/lib/") ||
+          root.starts_with?("/opt/")
+      end.must_equal(false)
+    ensure
+      prev_home ? (ENV["HOME"] = prev_home) : ENV.delete("HOME")
+      Krikri::CollectionIndex.reset!
+    end
+  end
+
   # A malformed meta/main.yml must not poison the per-role memo: the parse
   # failure answers "no collections" for that call, and once the file is
   # fixed the next call re-reads it (issue #3405). The good read IS
