@@ -1,0 +1,22 @@
+[{"hosts": "localhost", "gather_facts": false, "vars_files": ["vars.json"], "vars": {"pv": "{{ nope_pv }}"}, "tasks": [
+ {"name": "fromfile", "debug": {"msg": "{{ jv }}"}},
+ {"name": "a", "ignore_errors": true, "debug": {"msg": "{{ nope }}"}},
+ {"ignore_errors": true, "debug": {"msg": "{{ nope }}"}},
+ {"name": "w", "ignore_errors": true, "debug": {"msg": "x"}, "when": "nope"},
+ {"name": "wl", "ignore_errors": true, "debug": {"msg": "x"}, "when": ["true", "nope"]},
+ {"name": "e", "ignore_errors": true, "command": "true", "environment": {"A": "{{ nope }}"}},
+ {"name": "f", "ignore_errors": true, "command": "true", "failed_when": "nope"},
+ {"name": "c", "ignore_errors": true, "command": "true", "changed_when": "nope"},
+ {"name": "u", "ignore_errors": true, "command": "true", "register": "r", "until": "nope", "retries": 1, "delay": 0},
+ {"name": "l", "ignore_errors": true, "debug": {"msg": "x"}, "loop": "{{ nope }}"},
+ {"name": "as", "ignore_errors": true, "assert": {"that": "nope"}},
+ {"name": "af", "ignore_errors": true, "assert": {"that": "1 == 2"}},
+ {"name": "bu", "ignore_errors": true, "command": "true", "become": true, "become_user": "{{ nope }}"},
+ {"name": "pv", "ignore_errors": true, "debug": {"msg": "{{ pv }}"}},
+ {"name": "nb", "ignore_errors": true, "debug": {"msg": "x"}, "when": "1"},
+ {"name": "lk", "ignore_errors": true, "debug": {"msg": "{{ lookup('file', '/nonexist') }}"}},
+ {"name": "fm", "ignore_errors": true, "command": "/nonexist"},
+ {"name": "mm", "ignore_errors": true, "ansible.builtin.copy": {"content": "a"}},
+ {"include_tasks": "included.json"},
+ {"include_tasks": "not_json.yml"}
+]}]

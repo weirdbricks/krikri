@@ -1,0 +1,107 @@
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: task
+      ignore_errors: true
+      command: 'true'
+      environment: {A: "{{ lookup('file', '/nonexist') }}"}
+    - name: taskblockform
+      ignore_errors: true
+      command: 'true'
+      environment:
+        B: ok
+        A: "{{ lookup('file', '/nonexist') }}"
+    - name: tasklist
+      ignore_errors: true
+      command: 'true'
+      environment:
+        - B: ok
+        - A: "{{ lookup('file', '/nonexist') }}"
+    - name: taskstr
+      ignore_errors: true
+      command: 'true'
+      environment: "{{ lookup('file', '/nonexist') }}"
+    - name: filt
+      ignore_errors: true
+      command: 'true'
+      environment:
+        A: "{{ 'x' | b64decode }}"
+    - name: undef
+      ignore_errors: true
+      command: 'true'
+      environment:
+        A: "{{ nope }}"
+    - name: undeflist
+      ignore_errors: true
+      command: 'true'
+      environment:
+        - A: "{{ nope }}"
+    - {name: flowlk, ignore_errors: true, command: 'true', environment: {A: "{{ lookup('file', '/nonexist') }}"}}
+    - block:
+        - name: blockenv
+          ignore_errors: true
+          command: 'true'
+      environment:
+        A: "{{ lookup('file', '/nonexist') }}"
+    - block:
+        - name: blockundef
+          ignore_errors: true
+          command: 'true'
+      environment:
+        A: "{{ nope }}"
+    - block:
+        - name: bothlayers
+          ignore_errors: true
+          command: 'true'
+          environment: {C: d}
+      environment:
+        A: "{{ nope }}"
+- hosts: localhost
+  gather_facts: false
+  environment:
+    A: "{{ lookup('file', '/nonexist') }}"
+  tasks:
+    - name: playenv
+      ignore_errors: true
+      command: 'true'
+- hosts: localhost
+  gather_facts: false
+  environment:
+    A: "{{ nope }}"
+  tasks:
+    - name: playundef
+      ignore_errors: true
+      command: 'true'
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: listenv
+      command: env
+      environment:
+        - Q: one
+        - R: two
+      register: o
+      changed_when: false
+    - debug: {msg: "{{ o.stdout_lines | select('match', '^[QR]=') | sort }}"}
+    - name: looplk
+      ignore_errors: true
+      command: 'true'
+      loop: [1, 2]
+      environment:
+        A: "{{ lookup('file', '/nonexist') }}"
+    - include_role: {name: r1}
+    - name: rescued
+      block:
+        - name: rq
+          command: 'true'
+          environment: {A: "{{ lookup('file', '/nonexist') }}"}
+      rescue:
+        - debug: {msg: "{{ ansible_failed_result.msg }}"}
+    - name: trigger
+      command: 'true'
+      notify: hh
+  handlers:
+    - name: hh
+      ignore_errors: true
+      command: 'true'
+      environment: {A: "{{ lookup('file', '/nonexist') }}"}

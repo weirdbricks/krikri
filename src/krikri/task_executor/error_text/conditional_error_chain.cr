@@ -136,7 +136,7 @@ module Krikri
         {raw: raw, path: role_clause[0], lines: cached_file_lines(role_clause[0]),
          idx: role_clause[1] - 1, col: role_clause[2]}
       else
-        key_line = locate_conditional_origin(task_pos[:lines], task_pos[:idx], clause_key, raw)
+        key_line = locate_conditional_origin(task, task_pos[:lines], task_pos[:idx], clause_key, raw)
         # A statically-imported task's failing `when:` lives on the
         # IMPORTING file's import_tasks: line, not in the task's own file
         # (the parser ANDed it in), so the own-file scan finds nothing -
@@ -307,6 +307,7 @@ module Krikri
       # Ansible's Display dedups by full formatted message; the Origin's
       # file:line makes the text task-unique, so a looped task's failing
       # items display the chain once.
+      text = ErrorBlock.collapse_positionless(text)
       return unless @@when_error_chain_seen.add?(text)
       puts text
     end

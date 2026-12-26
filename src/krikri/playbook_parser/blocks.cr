@@ -159,6 +159,8 @@ module Krikri
       saved_become_method = play.become_method
       saved_keyword_origins = play.inherited_keyword_origins
       saved_become_invalid = play.become_invalid
+      saved_templated_keywords = play.templated_keywords
+      play.templated_keywords = layer_templated_keywords(saved_templated_keywords, task_hash)
       saved_invalid_keywords = play.invalid_keywords
       play.invalid_keywords = layer_invalid_keywords(saved_invalid_keywords, task_hash) do |keyword|
         keyword_value_origin_tuple(source_file, source_map, source_prefix, source_index, keyword)
@@ -296,10 +298,11 @@ module Krikri
       # and resolves at execution.
       saved_environment_layers = play.environment_layers
       saved_environment_origins = play.environment_layer_origins
-      if block_env = parse_environment_value(task_hash["environment"]?)
-        play.environment_layers = saved_environment_layers + [block_env]
+      block_env = parse_environment_layers(task_hash["environment"]?)
+      unless block_env.empty?
+        play.environment_layers = saved_environment_layers + block_env
         play.environment_layer_origins = saved_environment_origins +
-                                         [environment_entry_origins(task_hash["environment"]?, source_file, source_map, task_source_prefix(source_prefix, source_index))]
+                                         environment_layer_origins(task_hash["environment"]?, source_file, source_map, task_source_prefix(source_prefix, source_index))
       end
       # ensure-restore, not fall-through-restore: if a child parse raises
       # (a typed bypass like RemovedActionError rethrown through
@@ -321,6 +324,7 @@ module Krikri
         play.port_origin = saved_port_origin
         play.become_invalid = saved_become_invalid
         play.invalid_keywords = saved_invalid_keywords
+        play.templated_keywords = saved_templated_keywords
         play.inherited_keyword_origins = saved_keyword_origins
         play.check_mode = saved_check_mode
         play.check_mode_expr = saved_check_mode_expr

@@ -561,7 +561,6 @@ module Krikri
     # a table is only being read.
     class ParseMemo
       property depth = 0
-      getter json_sources = {} of String => Bool
       getter collection_plugin_answers = {} of String => Bool
       getter library_source_answers = {} of String => Bool
       getter json_texts = {} of String => Bool

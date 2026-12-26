@@ -100,6 +100,10 @@ module Krikri
       path = task.source_file
       return false unless path && task.source_line > 0 && File.file?(path)
       lines = cached_file_lines(path)
+      if mapped = mid_line_module_key(lines, task, short_name)
+        value = mapped[0].at?(mapped[2])
+        return !!value && lines[value[0] - 1][value[1] - 1] != '{'
+      end
       short = Regex.escape(short_name)
       matcher = /\A(?:ansible\.(?:builtin|legacy)\.)?#{short}:/
       ((task.source_line - 1)...Math.min(lines.size, task.source_line + KEYWORD_SCAN_LINE_WINDOW)).each do |idx|
@@ -263,11 +267,8 @@ module Krikri
       # 625, live-captured), NOT the "Finalization of task args" chain
       # below - a keyword failure is not a task-arg one, and the middle
       # link carries no Origin with the raw value's python repr instead.
-      env_prefix = KeywordMessage.brief_prefix("environment")
-      if msg.starts_with?(env_prefix)
-        env_name = msg[env_prefix.size..].match(/\A'([A-Za-z_][A-Za-z0-9_]*)' is undefined\z/).try(&.[1])
-        return nil unless env_name
-        return environment_keyword_undefined_block(task, env_name, path, lines)
+      if ex.is_a?(EnvironmentKeywordError)
+        return environment_keyword_block(task, ex, path, lines)
       end
       l3 = msg
       module_name = finalization_module_name(task)
@@ -328,7 +329,10 @@ module Krikri
       # split the module name off, so the failure's span starts at the
       # value's first character - the module token itself, the same
       # position the middle stanza already carries.
-      param_idx, param_col = if raw_params_failure
+      inline_value = free_form_directive ? nil : inline_module_value_position(lines, task, module_name, err_key)
+      param_idx, param_col = if inline_value
+                               inline_value
+                             elsif raw_params_failure
                                if free_form_directive
                                  {module_idx, module_col}
                                else
@@ -358,7 +362,16 @@ module Krikri
       # A block-style MAPPING or LIST param chains one level DEEPER still:
       # see finalization_mapping_split (extracted verbatim, issue #3295
       # leftover) for the full live-captured rationale.
-      l3, mapping_key_pos, mapping_val_stanza = finalization_mapping_split(ex, msg, l3, lines, path, module_idx, chain_stanza, template_miss_cause, storage_cause)
+      l3, mapping_key_pos, mapping_val_stanza = finalization_mapping_split(ex, msg, l3, lines, path, module_idx, chain_stanza, template_miss_cause, storage_cause, inline_value)
+
+      # A JSON source gives the action no Origin at all: real shows the
+      # name as written instead, and never merges it with the task's.
+      action_context = nil
+      if ErrorBlock.positionless_source?(path)
+        two_level = false
+        written = mapped_module_key(task, module_name).try(&.[2].split('/').last)
+        action_context = "Origin: <unknown>\n\n#{written || task.action_name || module_name}\n"
+      end
 
       text = String.build do |io|
         io << "[ERROR]: " << l1 << "\n"
@@ -370,7 +383,7 @@ module Krikri
           io << origin_context_block(path, lines, name_idx + 1, name_col)
           io << "\n<<< caused by >>>\n\n"
           io << l2 << "\n"
-          io << origin_context_block(path, lines, module_idx + 1, module_col)
+          io << (action_context || origin_context_block(path, lines, module_idx + 1, module_col))
         end
         # A free-form directive's middle stanza already carries the full
         # message, so ansible's chain ends there - no third level at all
@@ -387,7 +400,7 @@ module Krikri
       # by full formatted message; the Origin's file:line makes the text
       # task-unique, so a looped task's failing items display the chain
       # once) - applied by the caller at print time.
-      text
+      ErrorBlock.collapse_positionless(text)
     end
 
     # finalization_error_block_text's module-position resolution
@@ -395,6 +408,13 @@ module Krikri
     # {name_idx, name_col, named, module_idx, module_col, two_level}
     # or nil when no position resolves (the caller returns nil).
     private def finalization_module_position(lines : Array(String), task : Task, module_name : String, free_form_directive : Bool) : {Int32, Int32, Bool, Int32, Int32, Bool}?
+      # Ansible's task Origin is the task mapping's start and its action
+      # Origin the module key, two levels only when those coincide.
+      if !free_form_directive && (mapped = mapped_module_key(task, module_name))
+        key = mapped[3]
+        return {task.source_line - 1, task.source_col, true, key[0] - 1, key[1],
+                key == {task.source_line, task.source_col}}
+      end
       origin_line = task_origin_line(lines, task)
       return unless origin_line
       name_idx, name_col, named = origin_line
@@ -470,7 +490,7 @@ module Krikri
     # finalization_error_block_text's block-mapping split (issue
     # 3295 leftover): extracted verbatim. Returns the possibly
     # shortened l3 plus the mapping positions/stanza.
-    private def finalization_mapping_split(ex : UndefinedVariableError, msg : String, l3 : String, lines : Array(String), path : String, module_idx : Int32, chain_stanza : String?, template_miss_cause : String?, storage_cause : String?) : {String, {Int32, Int32}?, String?}
+    private def finalization_mapping_split(ex : UndefinedVariableError, msg : String, l3 : String, lines : Array(String), path : String, module_idx : Int32, chain_stanza : String?, template_miss_cause : String?, storage_cause : String?, inline_value : {Int32, Int32}?) : {String, {Int32, Int32}?, String?}
       # A block-style MAPPING or LIST param chains one level DEEPER still
       # (ansible-core 2.19.11 live-captured on issue #265,
       # opichon.mysql-backup's docker_container env, and issue #323,
@@ -520,7 +540,7 @@ module Krikri
           mapping_val_stanza = inner_msg + "\n" +
                                origin_context_block(path, lines, mp[1][0] + 1, mp[1][1])
         elsif ex.span &&
-              (fp = flow_container_value_failure_origin(lines, module_idx, param_key, ex.span))
+              (fp = flow_container_value_failure_origin(lines, module_idx, param_key, ex.span, inline_value))
           # A FLOW-style container splits the same way, but stanza 3
           # keeps the flow value's own position (already param_idx/
           # param_col) and only the fourth link is new (live-captured
@@ -720,86 +740,56 @@ module Krikri
       {l3, plugin_cause, vault_cause, storage_cause, template_miss_cause}
     end
 
-    # The [ERROR] chain ansible-core 2.19 prints for an undefined variable
-    # under the environment: keyword (issue #625, live-captured): "Task
-    # failed." Origin'd at the task's name: key, then "Error processing
-    # keyword 'environment'." with Origin: <unknown> followed by the task's
-    # RAW environment value wrapped as a one-element list in python repr
-    # form, then the bare "'x' is undefined" Origin'd at the failing
-    # value's first character (string form: the quote after `environment:`;
-    # dict form: the entry whose value templates the missing name).
-    private def environment_keyword_undefined_block(task : Task, undefined_name : String, path : String, lines : Array(String)) : String?
-      return nil unless name_line = locate_name_line(lines, task)
-      return nil unless value_pos = environment_value_position(lines, task, undefined_name)
-      # The value this segment dumps carries no Origin of its own, so real
-      # renders it through SourceContext.from_value: python repr, then
-      # textwrap.shorten's 120-column event truncation - a long PATH entry
-      # prints as `.../bin:{{ [...]` and never as the whole string.
-      repr = if raw_text = task.environment_raw
-               ResultDisplay.shorten_event_repr(JSON::Any.new([JSON::Any.new(raw_text)]))
-             elsif env_hash = task.environment
-               ResultDisplay.shorten_event_repr(JSON::Any.new([JSON::Any.new(env_hash.transform_values { |v| JSON::Any.new(v) })]))
-             else
-               return nil
-             end
+    # The [ERROR] chain ansible-core 2.19 prints for a failure under the
+    # environment: keyword (issue #625): "Task failed." at the task, "Error
+    # processing keyword 'environment'." with `Origin: <unknown>` and the
+    # RAW layer list in python repr, then the failure at the value that
+    # raised.
+    private def environment_keyword_block(task : Task, ex : EnvironmentKeywordError, path : String, lines : Array(String)) : String?
+      return nil unless task_line = task_origin_line(lines, task)
+      return nil unless value_context = environment_value_context(task, ex, path)
 
-      String.build do |io|
-        io << "[ERROR]: " << KeywordMessage.brief("environment", "'#{undefined_name}' is undefined") << "\n"
-        io << "\nTask failed.\n"
-        io << origin_context_block(path, lines, name_line[0] + 1, name_line[1])
-        io << "\n<<< caused by >>>\n\n"
-        io << KeywordMessage.middle("environment") << "\n"
-        io << "Origin: <unknown>\n\n"
-        io << repr << "\n"
-        io << "\n<<< caused by >>>\n\n"
-        io << "'" << undefined_name << "' is undefined\n"
-        io << origin_context_block(path, lines, value_pos[0] + 1, value_pos[1])
-        # ansible-core 2.19 leaves a blank line between this block and the
-        # fatal: line (live-captured, both forms), like the finalization chain
-        io << "\n"
-      end
+      keyword_node = ErrorBlock.keyword_chain("environment", ex.conversion,
+        "Origin: <unknown>\n\n#{ResultDisplay.shorten_event_repr(environment_layer_values(task))}", value_context)
+      node = ErrorBlock::Node.new("Task failed.",
+        source_context: ErrorBlock.origin_context(File.expand_path(path), task_line[0] + 1, task_line[1]))
+      node.with_chain(ErrorBlock::DIRECT_CAUSE, true, keyword_node)
+      "[ERROR]: " + ErrorBlock.format_event(node)
     end
 
-    # The failing environment: VALUE's source position, scanned forward
-    # from the task's own line the way keyword_value_origin scans. A value
-    # written inline after `environment:` is the string form - its first
-    # non-space character is the Origin column; a value on deeper-indented
-    # entry lines is the dict form - the entry whose value templates the
-    # undefined name owns the Origin, at that value's first character.
-    private def environment_value_position(lines : Array(String), task : Task, undefined_name : String) : {Int32, Int32}?
-      return nil unless task.source_line > 0 && task.source_line <= lines.size
-      start_idx = task.source_line - 1
-      key_needle = /\A[ \t]*environment[ \t]*:/
-      (start_idx...lines.size).each do |idx|
-        line = lines[idx]
-        break if idx > start_idx && next_task_marker?(lines, start_idx, line)
-        key_match = line.match(key_needle)
-        next unless key_match
-        col = key_match.end(0)
-        while col < line.size && line[col] == ' '
-          col += 1
+    # The Origin of the environment value that raised. Layers are searched
+    # where they can be written: the task, then each enclosing block and the
+    # play, then (for an included or role file) the playbook.
+    private def environment_value_context(task : Task, ex : EnvironmentKeywordError, path : String) : String?
+      suffix = ex.failed_key.try { |key| "/#{Regex.escape(key)}" } || ""
+      needle = /\A(?:\/\d+)?#{suffix}\z/
+      scope = cached_yaml_source_map(path).path_at?(task.source_line, task.source_col)
+      while scope
+        if context = environment_leaf_context(path, "#{scope}/environment", needle, ex.failed_value)
+          return context
         end
-        return {idx, col + 1} if col < line.size && line[col] != '#'
-        indent = line.size - line.lstrip.size
-        ((idx + 1)...lines.size).each do |entry_idx|
-          entry = lines[entry_idx]
-          break if next_task_marker?(lines, idx, entry)
-          next if entry.strip.empty?
-          break if entry.size - entry.lstrip.size <= indent
-          entry_colon = entry.index(':')
-          next unless entry_colon
-          value_col = entry_colon + 1
-          while value_col < entry.size && entry[value_col] == ' '
-            value_col += 1
-          end
-          next unless value_col < entry.size
-          value_text = entry[value_col..]
-          next unless value_text.includes?("{{") && whole_identifier_text?(value_text, undefined_name)
-          return {entry_idx, value_col + 1}
+        scope = scope.rpartition('/')[0].presence
+      end
+      {path, @playbook_file}.each do |file|
+        next unless file && File.file?(file)
+        if context = environment_leaf_context(file, nil, needle, ex.failed_value)
+          return context
         end
-        return nil
       end
       nil
+    end
+
+    private def environment_leaf_context(path : String, prefix : String?, needle : Regex, value : String) : String?
+      map = cached_yaml_source_map(path)
+      found = map.all_nodes.find do |(node, _)|
+        rest = if prefix
+                 node.starts_with?(prefix) ? node[prefix.size..] : nil
+               elsif at = node.rindex("/environment")
+                 node[(at + "/environment".size)..]
+               end
+        !!rest && needle.matches?(rest) && map.text_at?(node) == value
+      end
+      found.try { |(_, pos)| ErrorBlock.origin_context(File.expand_path(path), pos[0], pos[1]) }
     end
 
     # Batch-build (execute_batch_group / execute_looped_task_batched)

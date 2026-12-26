@@ -234,6 +234,12 @@ module Krikri
     property debugger_invalid : String? = nil
     # Every value-checked keyword this task sees - see InheritedKeyword.
     property inherited_invalid : Hash(String, InheritedKeyword) = Hash(String, InheritedKeyword).new
+    # The raw text of each templated keyword in effect for this task (play,
+    # block, then its own), for the post-validation that has to template all
+    # of them whether or not anything reads the value. *parent_* is without
+    # the task's own, which is what an include hands down to its children.
+    property templated_keywords : Hash(String, String) = Hash(String, String).new
+    property parent_templated_keywords : Hash(String, String) = Hash(String, String).new
     # Block- and task-scope `module_defaults:` - see Play#module_defaults.
     property module_defaults : Hash(String, Hash(String, String)) = Hash(String, Hash(String, String)).new
     # The merged `module_defaults` in force for this task's scope, stamped
@@ -379,6 +385,7 @@ module Krikri
     # loop_control.index_var: exposes the zero-based loop index under this name
     # for results[index] lookups against the current item.
     property index_var : String?
+    property loop_control_templates : Hash(String, String)? = nil
 
     # until: / retries: / delay: - retry a task until a condition passes.
     property until_condition : String?
@@ -642,6 +649,7 @@ module Krikri
     property include_apply_become_method : String?
     property include_apply_check_mode : Bool?
     property include_apply_check_mode_expr : String?
+    property include_apply_templated_keywords : Hash(String, String)? = nil
     property include_apply_vars : Hash(String, JSON::Any)?
     property include_apply_when : String?
     property include_apply_when_list : Array(String)?

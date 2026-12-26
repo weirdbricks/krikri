@@ -235,7 +235,7 @@ module Krikri
         result = render_keyword_template(task, "become", expr, vars_context,
           site: true, alias_free: true, host: host, substitutor: substitutor)
         if ex = result.error
-          raise TaskKeywordError.new("become", ex.message, blamed_name: ex.blamed_name) if ex.is_a?(UndefinedVariableError)
+          raise task_keyword_error("become", ex) if keyword_render_failure?(ex)
           raise ex
         end
         result.value
@@ -330,7 +330,7 @@ module Krikri
       result = render_keyword_template(task, keyword, raw, vars_context,
         site: site, alias_free: true, host: host, substitutor: substitutor)
       if ex = result.error
-        raise TaskKeywordError.new(keyword, ex.message, blamed_name: ex.blamed_name) if ex.is_a?(UndefinedVariableError)
+        raise task_keyword_error(keyword, ex) if keyword_render_failure?(ex)
         raise ex
       end
       rendered = result.value

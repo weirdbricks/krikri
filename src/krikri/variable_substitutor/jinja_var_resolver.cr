@@ -158,10 +158,27 @@ module Krikri
 
       private def box_prepared(name : String, raw : JSON::Any, prepared : JSON::Any?,
                                boxed_cell : Array(KrikriJinja::AnyValue?)) : KrikriJinja::AnyValue
-        if @strict
-          return KrikriJinja::AnyValue.new(KrikriJinja::StrictUndefined.new(name, chainable: true)) unless prepared
-        else
-          return KrikriJinja::AnyValue.new(KrikriJinja::Undefined.new(name)) unless prepared
+        unless prepared
+          unless @strict
+            return KrikriJinja::AnyValue.new(KrikriJinja::Undefined.new(name))
+          end
+          undefined = KrikriJinja::StrictUndefined.new(name, chainable: true)
+          if (raw_text = raw.raw).is_a?(String) && Krikri.templated_text?(raw_text)
+            # The variable's own template bottomed out at a missing name:
+            # carry that innermost failure as the strict undefined's hint,
+            # so consuming it reports what real names (`'nope' is
+            # undefined` from `bad: '{{ nope }}'`), not the outer variable.
+            if failure = strict_resolve_hint(raw_text)
+              # Only a plain missing-name bottom-out becomes the hint; an
+              # operand/runtime failure from the template keeps its own
+              # evaluation path (e.g. issue #1822's UndefinedMarker concat).
+              if failure.message.matches?(/\A'[^']+' is undefined\z/)
+                undefined.hint = failure.message
+                undefined.name = failure.blamed_name if failure.blamed_name
+              end
+            end
+          end
+          return KrikriJinja::AnyValue.new(undefined)
         end
         # The read's own provenance: a filter that deprecates its INPUT
         # (from_yaml/from_yaml_all) prints the tag of the value it got, which
@@ -178,6 +195,26 @@ module Krikri
         AnsibleValueTags.mark(value, yaml_tagged_variable?(name, value))
         value
       end
+
+      private def strict_resolve_hint(raw : String) : Krikri::StrictUndefinedFailure?
+        depth = (@@strict_hint_depth[Fiber.current]? || 0)
+        return nil if depth >= 16
+        @@strict_hint_depth[Fiber.current] = depth + 1
+        begin
+          JinjaRenderer.strict_render_undefined_failure(raw, @raw_vars)
+        rescue e
+          VariableSubstitutor::Rerender.re_raise_recursion(e)
+          nil
+        ensure
+          if depth == 0
+            @@strict_hint_depth.delete(Fiber.current)
+          else
+            @@strict_hint_depth[Fiber.current] = depth
+          end
+        end
+      end
+
+      @@strict_hint_depth = {} of Fiber => Int32
 
       # Whether a resolved variable's value reaches a filter as an
       # ansible-tagged Python object. Static YAML/CLI/layer values are tagged

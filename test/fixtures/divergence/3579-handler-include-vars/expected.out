@@ -1,0 +1,183 @@
+
+PLAY [h1,h2] *******************************************************************
+
+TASK [r : notify the role handler] *********************************************
+changed: [h1] => {
+    "msg": "notify"
+}
+changed: [h2] => {
+    "msg": "notify"
+}
+
+TASK [notify] ******************************************************************
+changed: [h1] => {
+    "msg": "notify"
+}
+changed: [h2] => {
+    "msg": "notify"
+}
+
+TASK [meta] ********************************************************************
+
+TASK [meta] ********************************************************************
+
+RUNNING HANDLER [r : role include_vars] ****************************************
+ok: [h1]
+ok: [h2]
+
+RUNNING HANDLER [load file] ****************************************************
+ok: [h1]
+ok: [h2]
+
+RUNNING HANDLER [load dir] *****************************************************
+ok: [h1]
+ok: [h2]
+
+RUNNING HANDLER [load named] ***************************************************
+ok: [h1]
+ok: [h2]
+
+RUNNING HANDLER [load loop] ****************************************************
+ok: [h1] => (item=vars.yml)
+ok: [h1] => (item=more/dir.yml)
+ok: [h2] => (item=vars.yml)
+ok: [h2] => (item=more/dir.yml)
+
+RUNNING HANDLER [load when] ****************************************************
+ok: [h1]
+skipping: [h2]
+
+RUNNING HANDLER [listening include_vars] ***************************************
+ok: [h1]
+ok: [h2]
+
+RUNNING HANDLER [listening set_fact] *******************************************
+ok: [h1]
+ok: [h2]
+
+RUNNING HANDLER [listening group_by] *******************************************
+changed: [h1]
+changed: [h2]
+
+RUNNING HANDLER [listening set_stats] ******************************************
+ok: [h1]
+ok: [h2]
+
+RUNNING HANDLER [show what was registered] *************************************
+ok: [h1] => {
+    "listened": {
+        "ansible_facts": {
+            "from_file": 1
+        },
+        "ansible_included_var_files": [
+            "<WORK>/vars.yml"
+        ],
+        "changed": false,
+        "failed": false
+    }
+}
+ok: [h2] => {
+    "listened": {
+        "ansible_facts": {
+            "from_file": 1
+        },
+        "ansible_included_var_files": [
+            "<WORK>/vars.yml"
+        ],
+        "changed": false,
+        "failed": false
+    }
+}
+
+RUNNING HANDLER [show the groups] **********************************************
+ok: [h1] => {
+    "groups.from_handler": [
+        "h1",
+        "h2"
+    ]
+}
+ok: [h2] => {
+    "groups.from_handler": [
+        "h1",
+        "h2"
+    ]
+}
+
+TASK [what the handlers loaded] ************************************************
+ok: [h1] => {
+    "msg": [
+        1,
+        2,
+        {
+            "from_file": 1
+        },
+        3,
+        1
+    ]
+}
+ok: [h2] => {
+    "msg": [
+        1,
+        2,
+        {
+            "from_file": 1
+        },
+        3,
+        1
+    ]
+}
+
+PLAY [h1,h2] *******************************************************************
+
+TASK [include_vars task that reports a change notifies] ************************
+changed: [h1]
+changed: [h2]
+
+RUNNING HANDLER [chain] ********************************************************
+changed: [h1]
+changed: [h2]
+
+RUNNING HANDLER [check the arguments] ******************************************
+ok: [h1]
+ok: [h2]
+
+PLAY [h1,h2] *******************************************************************
+
+TASK [notify handlers that fail] ***********************************************
+changed: [h1] => {
+    "msg": "notify"
+}
+changed: [h2] => {
+    "msg": "notify"
+}
+
+RUNNING HANDLER [missing file, ignored] ****************************************
+[ERROR]: Task failed: Action failed: Unknown error.
+Origin: <WORK>/playbook.yml:96:7
+
+94         - missing file
+95   handlers:
+96     - name: missing file, ignored
+         ^ column 7
+
+fatal: [h1]: FAILED! => {"ansible_facts": {}, "ansible_included_var_files": [], "changed": false, "message": "Could not find or access 'nope.yml'\nSearched in:\n\t<WORK>/vars/nope.yml\n\t<WORK>/nope.yml\n\t<WORK>/vars/nope.yml\n\t<WORK>/nope.yml on the Ansible Controller.", "msg": "Task failed: Action failed: Unknown error."}
+...ignoring
+fatal: [h2]: FAILED! => {"ansible_facts": {}, "ansible_included_var_files": [], "changed": false, "message": "Could not find or access 'nope.yml'\nSearched in:\n\t<WORK>/vars/nope.yml\n\t<WORK>/nope.yml\n\t<WORK>/vars/nope.yml\n\t<WORK>/nope.yml on the Ansible Controller.", "msg": "Task failed: Action failed: Unknown error."}
+...ignoring
+
+RUNNING HANDLER [missing file] *************************************************
+[ERROR]: Task failed: Action failed: Unknown error.
+Origin: <WORK>/playbook.yml:99:7
+
+97       include_vars: nope.yml
+98       ignore_errors: true
+99     - name: missing file
+         ^ column 7
+
+fatal: [h1]: FAILED! => {"ansible_facts": {}, "ansible_included_var_files": [], "changed": false, "message": "Could not find or access 'nope.yml'\nSearched in:\n\t<WORK>/vars/nope.yml\n\t<WORK>/nope.yml\n\t<WORK>/vars/nope.yml\n\t<WORK>/nope.yml on the Ansible Controller.", "msg": "Task failed: Action failed: Unknown error."}
+fatal: [h2]: FAILED! => {"ansible_facts": {}, "ansible_included_var_files": [], "changed": false, "message": "Could not find or access 'nope.yml'\nSearched in:\n\t<WORK>/vars/nope.yml\n\t<WORK>/nope.yml\n\t<WORK>/vars/nope.yml\n\t<WORK>/nope.yml on the Ansible Controller.", "msg": "Task failed: Action failed: Unknown error."}
+
+PLAY RECAP *********************************************************************
+h1                         : ok=20   changed=6    unreachable=0    failed=1    skipped=0    rescued=0    ignored=1   
+h2                         : ok=19   changed=6    unreachable=0    failed=1    skipped=1    rescued=0    ignored=1   
+

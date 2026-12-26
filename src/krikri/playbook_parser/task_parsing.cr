@@ -246,6 +246,16 @@ module Krikri
       safe_yaml_to_string(value)
     end
 
+    # The layers one `environment:` statement adds. Ansible's keyword is
+    # itself a list, so each element of the list form is a layer of its own.
+    private def self.parse_environment_layers(value : YAML::Any?) : Array(Hash(String, String) | String)
+      layers = [] of Hash(String, String) | String
+      (value.try(&.as_a?) || [value]).each do |element|
+        parse_environment_value(element).try { |layer| layers << layer }
+      end
+      layers
+    end
+
     # C.MODULE_REQUIRE_ARGS - the free-form actions mod_args skips in its
     # `_ansible_` prefix check.
     RESERVED_PARAM_FREEFORM_ACTIONS = Set{

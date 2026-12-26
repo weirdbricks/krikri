@@ -245,13 +245,21 @@ module Krikri
       substituted = if whole = whole_template_substituted(condition, substitutor)
                       whole
                     elsif ConditionalEvaluator.render_embedded_constants?(condition)
-                      substitutor.substitute(condition)
+                      substitute_item(condition, substitutor)
                     else
                       # ALLOW_EMBEDDED_TEMPLATES off: the item's embedded
                       # constants stay verbatim (issue #2948).
                       condition
                     end
       evaluate_that(substituted, condition)
+    end
+
+    # A lookup with an undefined term raises the templating class, which
+    # the conditional rescue arms below do not take (issue #3575).
+    private def substitute_item(condition : String, substitutor : VarSubstitutor) : String
+      substitutor.substitute(condition)
+    rescue ex : UndefinedVariableError
+      raise ConditionalEvaluator::UndefinedVariableError.new(ex.message, ex.blamed_name)
     end
 
     private def evaluate_conditions(conditions : Array(JSON::Any), substitutor : VarSubstitutor) : ActionResult?
@@ -292,7 +300,7 @@ module Krikri
             break
           end
         end
-      rescue ex : ConditionalEvaluator::TemplateDelimiterError | ConditionalEvaluator::UntrustedExpressionError | Krikri::LookupPluginError | FilterPluginError | TestPluginError
+      rescue ex : ConditionalEvaluator::TemplateDelimiterError | ConditionalEvaluator::UntrustedExpressionError | Krikri::ExpressionFailure | VariableSubstitutor::FilterEngine::FilterFailureError
         # Every one of these reaches assert: as real's two-level chain, the
         # fatal msg prefixed with the plain "Task failed: " and no
         # conditional wrapper (the second Origin always points at the
@@ -310,7 +318,10 @@ module Krikri
         #   * a filter/test plugin's own RUNTIME failure (the version test's
         #     "Version comparison failed: ..." among them; probe: `assert:
         #     that: "'9.3.0' is version('x.y.z', '>=')"`). Also used to
-        #     escape uncaught, found via vbotka.freebsd_packages.
+        #     escape uncaught, found via vbotka.freebsd_packages. A filter
+        #     that ran and raised belongs here too (live-verified vs 2.21.6),
+        #     ahead of the compile-time arm below, which would otherwise
+        #     take it: FilterFailureError subclasses UnknownFilterError.
         return that_index_error("Task failed: #{ConditionalEvaluator.conditional_failure_detail(ex, raw_clause_at(conditions, current_index))}", current_index)
       rescue ex : ConditionalEvaluator::UndefinedVariableError
         # ansible-core 2.19.11 prefixes assert:'s undefined-
@@ -318,18 +329,6 @@ module Krikri
         # non-bool one (live-verified: `assert: that: x` on an undefined
         # var → fatal msg "Task failed: Error while evaluating
         # conditional: 'x' is undefined").
-        return that_index_error("Task failed: #{ConditionalEvaluator.conditional_failure_detail(ex, raw_clause_at(conditions, current_index))}", current_index)
-      rescue ex : VariableSubstitutor::FilterEngine::FilterFailureError
-        # A filter that RAN and raised - the same split the when: paths
-        # make (executor_run_loop's FilterFailureError arms): a built-in/
-        # role-local filter's own failure keeps the plugin wrapper real
-        # prints for it ("Task failed: The filter plugin
-        # 'ansible.builtin.password_hash' failed: ...", live-verified vs
-        # 2.21.6), while a bare runtime failure (first/last on an empty
-        # sequence) is conditional-evaluation wording (live-verified).
-        # FilterFailureError subclasses UnknownFilterError, so without
-        # this arm it landed in the compile-time "Syntax error in
-        # expression:" bucket below.
         return that_index_error("Task failed: #{ConditionalEvaluator.conditional_failure_detail(ex, raw_clause_at(conditions, current_index))}", current_index)
       rescue ex : VariableSubstitutor::FilterEngine::UnknownFilterError | VariableSubstitutor::UnknownTestError
         # A compile-time-rejected filter/test name in a `that:` item is

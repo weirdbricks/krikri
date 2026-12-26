@@ -1,0 +1,723 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [w] ***********************************************************************
+[ERROR]: Task failed: A 'when' expression failed: Error while evaluating conditional: 'nope' is undefined
+
+Task failed.
+Origin: <WORK>/playbook.yml:4:7
+
+2   gather_facts: false
+3   tasks:
+4     - {name: w, ignore_errors: true, debug: {msg: x}, when: nope}
+        ^ column 7
+
+<<< caused by >>>
+
+A 'when' expression failed: Error while evaluating conditional: 'nope' is undefined
+Origin: <WORK>/playbook.yml:4:61
+
+2   gather_facts: false
+3   tasks:
+4     - {name: w, ignore_errors: true, debug: {msg: x}, when: nope}
+                                                              ^ column 61
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: A 'when' expression failed: Error while evaluating conditional: 'nope' is undefined"}
+...ignoring
+
+TASK [wl] **********************************************************************
+[ERROR]: Task failed: A 'when' expression failed: Error while evaluating conditional: 'nope' is undefined
+
+Task failed.
+Origin: <WORK>/playbook.yml:5:7
+
+3   tasks:
+4     - {name: w, ignore_errors: true, debug: {msg: x}, when: nope}
+5     - {name: wl, ignore_errors: true, debug: {msg: x}, when: [true, nope]}
+        ^ column 7
+
+<<< caused by >>>
+
+A 'when' expression failed: Error while evaluating conditional: 'nope' is undefined
+Origin: <WORK>/playbook.yml:5:69
+
+3   tasks:
+4     - {name: w, ignore_errors: true, debug: {msg: x}, when: nope}
+5     - {name: wl, ignore_errors: true, debug: {msg: x}, when: [true, nope]}
+                                                                      ^ column 69
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: A 'when' expression failed: Error while evaluating conditional: 'nope' is undefined"}
+...ignoring
+
+TASK [e] ***********************************************************************
+[ERROR]: Task failed: Error processing keyword 'environment': 'nope' is undefined
+
+Task failed.
+Origin: <WORK>/playbook.yml:6:7
+
+4     - {name: w, ignore_errors: true, debug: {msg: x}, when: nope}
+5     - {name: wl, ignore_errors: true, debug: {msg: x}, when: [true, nope]}
+6     - {name: e, ignore_errors: true, command: 'true', environment: {A: "{{ nope }}"}}
+        ^ column 7
+
+<<< caused by >>>
+
+Error processing keyword 'environment'.
+Origin: <unknown>
+
+[{'A': '{{ nope }}'}]
+
+<<< caused by >>>
+
+'nope' is undefined
+Origin: <WORK>/playbook.yml:6:72
+
+4     - {name: w, ignore_errors: true, debug: {msg: x}, when: nope}
+5     - {name: wl, ignore_errors: true, debug: {msg: x}, when: [true, nope]}
+6     - {name: e, ignore_errors: true, command: 'true', environment: {A: "{{ nope }}"}}
+                                                                         ^ column 72
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Error processing keyword 'environment': 'nope' is undefined"}
+...ignoring
+
+TASK [es] **********************************************************************
+[ERROR]: Task failed: Error processing keyword 'environment': 'nope' is undefined
+
+Task failed.
+Origin: <WORK>/playbook.yml:7:7
+
+5     - {name: wl, ignore_errors: true, debug: {msg: x}, when: [true, nope]}
+6     - {name: e, ignore_errors: true, command: 'true', environment: {A: "{{ nope }}"}}
+7     - {name: es, ignore_errors: true, command: 'true', environment: "{{ nope }}"}
+        ^ column 7
+
+<<< caused by >>>
+
+Error processing keyword 'environment'.
+Origin: <unknown>
+
+['{{ nope }}']
+
+<<< caused by >>>
+
+'nope' is undefined
+Origin: <WORK>/playbook.yml:7:69
+
+5     - {name: wl, ignore_errors: true, debug: {msg: x}, when: [true, nope]}
+6     - {name: e, ignore_errors: true, command: 'true', environment: {A: "{{ nope }}"}}
+7     - {name: es, ignore_errors: true, command: 'true', environment: "{{ nope }}"}
+                                                                      ^ column 69
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Error processing keyword 'environment': 'nope' is undefined"}
+...ignoring
+
+TASK [f] ***********************************************************************
+[ERROR]: Task failed: Action failed: A 'failed_when' expression failed: Error while evaluating conditional: 'nope' is undefined
+
+Task failed: Action failed.
+Origin: <WORK>/playbook.yml:8:7
+
+6     - {name: e, ignore_errors: true, command: 'true', environment: {A: "{{ nope }}"}}
+7     - {name: es, ignore_errors: true, command: 'true', environment: "{{ nope }}"}
+8     - {name: f, ignore_errors: true, command: 'true', failed_when: nope}
+        ^ column 7
+
+<<< caused by >>>
+
+A 'failed_when' expression failed: Error while evaluating conditional: 'nope' is undefined
+Origin: <WORK>/playbook.yml:8:68
+
+6     - {name: e, ignore_errors: true, command: 'true', environment: {A: "{{ nope }}"}}
+7     - {name: es, ignore_errors: true, command: 'true', environment: "{{ nope }}"}
+8     - {name: f, ignore_errors: true, command: 'true', failed_when: nope}
+                                                                     ^ column 68
+
+fatal: [localhost]: FAILED! => {"changed": true, "cmd": ["true"], "delta": "<TIME>", "end": "<TIME>", "failed_when_result": "Error while evaluating conditional: 'nope' is undefined", "msg": "Task failed: Action failed: A 'failed_when' expression failed: Error while evaluating conditional: 'nope' is undefined", "rc": 0, "start": "<TIME>", "stderr": "", "stderr_lines": [], "stdout": "", "stdout_lines": []}
+...ignoring
+
+TASK [c] ***********************************************************************
+[ERROR]: Task failed: Action failed: A 'changed_when' expression failed: Error while evaluating conditional: 'nope' is undefined
+
+Task failed: Action failed.
+Origin: <WORK>/playbook.yml:9:7
+
+7     - {name: es, ignore_errors: true, command: 'true', environment: "{{ nope }}"}
+8     - {name: f, ignore_errors: true, command: 'true', failed_when: nope}
+9     - {name: c, ignore_errors: true, command: 'true', changed_when: nope}
+        ^ column 7
+
+<<< caused by >>>
+
+A 'changed_when' expression failed: Error while evaluating conditional: 'nope' is undefined
+Origin: <WORK>/playbook.yml:9:69
+
+7     - {name: es, ignore_errors: true, command: 'true', environment: "{{ nope }}"}
+8     - {name: f, ignore_errors: true, command: 'true', failed_when: nope}
+9     - {name: c, ignore_errors: true, command: 'true', changed_when: nope}
+                                                                      ^ column 69
+
+fatal: [localhost]: FAILED! => {"changed": true, "changed_when_result": "Error while evaluating conditional: 'nope' is undefined", "cmd": ["true"], "delta": "<TIME>", "end": "<TIME>", "msg": "Task failed: Action failed: A 'changed_when' expression failed: Error while evaluating conditional: 'nope' is undefined", "rc": 0, "start": "<TIME>", "stderr": "", "stderr_lines": [], "stdout": "", "stdout_lines": []}
+...ignoring
+
+TASK [u] ***********************************************************************
+[ERROR]: Task failed: An 'until' expression failed: Error while evaluating conditional: 'nope' is undefined
+
+Task failed.
+Origin: <WORK>/playbook.yml:10:7
+
+ 8     - {name: f, ignore_errors: true, command: 'true', failed_when: nope}
+ 9     - {name: c, ignore_errors: true, command: 'true', changed_when: nope}
+10     - {name: u, ignore_errors: true, command: 'true', register: r, until: nope, retries: 1, delay: 0}
+         ^ column 7
+
+<<< caused by >>>
+
+An 'until' expression failed: Error while evaluating conditional: 'nope' is undefined
+Origin: <WORK>/playbook.yml:10:75
+
+ 8     - {name: f, ignore_errors: true, command: 'true', failed_when: nope}
+ 9     - {name: c, ignore_errors: true, command: 'true', changed_when: nope}
+10     - {name: u, ignore_errors: true, command: 'true', register: r, until: nope, retries: 1, delay: 0}
+                                                                             ^ column 75
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: An 'until' expression failed: Error while evaluating conditional: 'nope' is undefined"}
+...ignoring
+
+TASK [l] ***********************************************************************
+[ERROR]: Task failed: 'nope' is undefined
+
+Task failed.
+Origin: <WORK>/playbook.yml:11:7
+
+ 9     - {name: c, ignore_errors: true, command: 'true', changed_when: nope}
+10     - {name: u, ignore_errors: true, command: 'true', register: r, until: nope, retries: 1, delay: 0}
+11     - {name: l, ignore_errors: true, debug: {msg: x}, loop: "{{ nope }}"}
+         ^ column 7
+
+<<< caused by >>>
+
+'nope' is undefined
+Origin: <WORK>/playbook.yml:11:61
+
+ 9     - {name: c, ignore_errors: true, command: 'true', changed_when: nope}
+10     - {name: u, ignore_errors: true, command: 'true', register: r, until: nope, retries: 1, delay: 0}
+11     - {name: l, ignore_errors: true, debug: {msg: x}, loop: "{{ nope }}"}
+                                                               ^ column 61
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: 'nope' is undefined"}
+...ignoring
+
+TASK [a] ***********************************************************************
+[ERROR]: Task failed: Error while evaluating conditional: 'nope' is undefined
+
+Task failed.
+Origin: <WORK>/playbook.yml:12:7
+
+10     - {name: u, ignore_errors: true, command: 'true', register: r, until: nope, retries: 1, delay: 0}
+11     - {name: l, ignore_errors: true, debug: {msg: x}, loop: "{{ nope }}"}
+12     - {name: a, ignore_errors: true, assert: {that: nope}}
+         ^ column 7
+
+<<< caused by >>>
+
+Error while evaluating conditional: 'nope' is undefined
+Origin: <WORK>/playbook.yml:12:53
+
+10     - {name: u, ignore_errors: true, command: 'true', register: r, until: nope, retries: 1, delay: 0}
+11     - {name: l, ignore_errors: true, debug: {msg: x}, loop: "{{ nope }}"}
+12     - {name: a, ignore_errors: true, assert: {that: nope}}
+                                                       ^ column 53
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Error while evaluating conditional: 'nope' is undefined"}
+...ignoring
+
+TASK [al] **********************************************************************
+[ERROR]: Task failed: Error while evaluating conditional: 'nope' is undefined
+
+Task failed.
+Origin: <WORK>/playbook.yml:13:7
+
+11     - {name: l, ignore_errors: true, debug: {msg: x}, loop: "{{ nope }}"}
+12     - {name: a, ignore_errors: true, assert: {that: nope}}
+13     - {name: al, ignore_errors: true, assert: {that: [true, nope]}}
+         ^ column 7
+
+<<< caused by >>>
+
+Error while evaluating conditional: 'nope' is undefined
+Origin: <WORK>/playbook.yml:13:61
+
+11     - {name: l, ignore_errors: true, debug: {msg: x}, loop: "{{ nope }}"}
+12     - {name: a, ignore_errors: true, assert: {that: nope}}
+13     - {name: al, ignore_errors: true, assert: {that: [true, nope]}}
+                                                               ^ column 61
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Error while evaluating conditional: 'nope' is undefined"}
+...ignoring
+
+TASK [v] ***********************************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': 'nope' is undefined
+
+Task failed.
+Origin: <WORK>/playbook.yml:14:7
+
+12     - {name: a, ignore_errors: true, assert: {that: nope}}
+13     - {name: al, ignore_errors: true, assert: {that: [true, nope]}}
+14     - {name: v, ignore_errors: true, vars: {qq: "{{ nope }}"}, debug: {msg: "{{ qq }}"}}
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:14:64
+
+12     - {name: a, ignore_errors: true, assert: {that: nope}}
+13     - {name: al, ignore_errors: true, assert: {that: [true, nope]}}
+14     - {name: v, ignore_errors: true, vars: {qq: "{{ nope }}"}, debug: {msg: "{{ qq }}"}}
+                                                                  ^ column 64
+
+<<< caused by >>>
+
+Error while resolving value for 'msg'.
+Origin: <WORK>/playbook.yml:14:77
+
+12     - {name: a, ignore_errors: true, assert: {that: nope}}
+13     - {name: al, ignore_errors: true, assert: {that: [true, nope]}}
+14     - {name: v, ignore_errors: true, vars: {qq: "{{ nope }}"}, debug: {msg: "{{ qq }}"}}
+                                                                               ^ column 77
+
+<<< caused by >>>
+
+'nope' is undefined
+Origin: <WORK>/playbook.yml:14:49
+
+12     - {name: a, ignore_errors: true, assert: {that: nope}}
+13     - {name: al, ignore_errors: true, assert: {that: [true, nope]}}
+14     - {name: v, ignore_errors: true, vars: {qq: "{{ nope }}"}, debug: {msg: "{{ qq }}"}}
+                                                   ^ column 49
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': 'nope' is undefined"}
+...ignoring
+
+TASK [bu] **********************************************************************
+[ERROR]: Task failed: Error processing keyword 'become_user': 'nope' is undefined
+
+Task failed.
+Origin: <WORK>/playbook.yml:15:7
+
+13     - {name: al, ignore_errors: true, assert: {that: [true, nope]}}
+14     - {name: v, ignore_errors: true, vars: {qq: "{{ nope }}"}, debug: {msg: "{{ qq }}"}}
+15     - {name: bu, ignore_errors: true, command: 'true', become: true, become_user: "{{ nope }}"}
+         ^ column 7
+
+<<< caused by >>>
+
+Error processing keyword 'become_user': 'nope' is undefined
+Origin: <WORK>/playbook.yml:15:83
+
+13     - {name: al, ignore_errors: true, assert: {that: [true, nope]}}
+14     - {name: v, ignore_errors: true, vars: {qq: "{{ nope }}"}, debug: {msg: "{{ qq }}"}}
+15     - {name: bu, ignore_errors: true, command: 'true', become: true, become_user: "{{ nope }}"}
+                                                                                     ^ column 83
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Error processing keyword 'become_user': 'nope' is undefined"}
+...ignoring
+
+TASK [fb] **********************************************************************
+[ERROR]: Task failed: A 'when' expression failed: Error while evaluating conditional: 'nope' is undefined
+
+Task failed.
+Origin: <WORK>/playbook.yml:16:16
+
+14     - {name: v, ignore_errors: true, vars: {qq: "{{ nope }}"}, debug: {msg: "{{ qq }}"}}
+15     - {name: bu, ignore_errors: true, command: 'true', become: true, become_user: "{{ nope }}"}
+16     - {block: [{name: fb, ignore_errors: true, debug: {msg: x}, when: nope}]}
+                  ^ column 16
+
+<<< caused by >>>
+
+A 'when' expression failed: Error while evaluating conditional: 'nope' is undefined
+Origin: <WORK>/playbook.yml:16:71
+
+14     - {name: v, ignore_errors: true, vars: {qq: "{{ nope }}"}, debug: {msg: "{{ qq }}"}}
+15     - {name: bu, ignore_errors: true, command: 'true', become: true, become_user: "{{ nope }}"}
+16     - {block: [{name: fb, ignore_errors: true, debug: {msg: x}, when: nope}]}
+                                                                         ^ column 71
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: A 'when' expression failed: Error while evaluating conditional: 'nope' is undefined"}
+...ignoring
+
+TASK [fbe] *********************************************************************
+[ERROR]: Task failed: Error processing keyword 'environment': 'nope' is undefined
+
+Task failed.
+Origin: <WORK>/playbook.yml:17:25
+
+15     - {name: bu, ignore_errors: true, command: 'true', become: true, become_user: "{{ nope }}"}
+16     - {block: [{name: fb, ignore_errors: true, debug: {msg: x}, when: nope}]}
+17     - {block: [{block: [{name: fbe, ignore_errors: true, command: 'true', environment: {A: "{{ nope }}"}}]}]}
+                           ^ column 25
+
+<<< caused by >>>
+
+Error processing keyword 'environment'.
+Origin: <unknown>
+
+[{'A': '{{ nope }}'}]
+
+<<< caused by >>>
+
+'nope' is undefined
+Origin: <WORK>/playbook.yml:17:92
+
+15     - {name: bu, ignore_errors: true, command: 'true', become: true, become_user: "{{ nope }}"}
+16     - {block: [{name: fb, ignore_errors: true, debug: {msg: x}, when: nope}]}
+17     - {block: [{block: [{name: fbe, ignore_errors: true, command: 'true', environment: {A: "{{ nope }}"}}]}]}
+                                                                                              ^ column 92
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Error processing keyword 'environment': 'nope' is undefined"}
+...ignoring
+
+TASK [bw] **********************************************************************
+[ERROR]: Task failed: A 'when' expression failed: Error while evaluating conditional: 'nope' is undefined
+
+Task failed.
+Origin: <WORK>/playbook.yml:18:16
+
+16     - {block: [{name: fb, ignore_errors: true, debug: {msg: x}, when: nope}]}
+17     - {block: [{block: [{name: fbe, ignore_errors: true, command: 'true', environment: {A: "{{ nope }}"}}]}]}
+18     - {block: [{name: bw, ignore_errors: true, debug: {msg: x}}], when: nope}
+                  ^ column 16
+
+<<< caused by >>>
+
+A 'when' expression failed: Error while evaluating conditional: 'nope' is undefined
+Origin: <WORK>/playbook.yml:18:73
+
+16     - {block: [{name: fb, ignore_errors: true, debug: {msg: x}, when: nope}]}
+17     - {block: [{block: [{name: fbe, ignore_errors: true, command: 'true', environment: {A: "{{ nope }}"}}]}]}
+18     - {block: [{name: bw, ignore_errors: true, debug: {msg: x}}], when: nope}
+                                                                           ^ column 73
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: A 'when' expression failed: Error while evaluating conditional: 'nope' is undefined"}
+...ignoring
+
+TASK [be] **********************************************************************
+[ERROR]: Task failed: Error processing keyword 'environment': 'nope' is undefined
+
+Task failed.
+Origin: <WORK>/playbook.yml:19:16
+
+17     - {block: [{block: [{name: fbe, ignore_errors: true, command: 'true', environment: {A: "{{ nope }}"}}]}]}
+18     - {block: [{name: bw, ignore_errors: true, debug: {msg: x}}], when: nope}
+19     - {block: [{name: be, ignore_errors: true, command: 'true'}], environment: {A: "{{ nope }}"}}
+                  ^ column 16
+
+<<< caused by >>>
+
+Error processing keyword 'environment'.
+Origin: <unknown>
+
+[{'A': '{{ nope }}'}]
+
+<<< caused by >>>
+
+'nope' is undefined
+Origin: <WORK>/playbook.yml:19:84
+
+17     - {block: [{block: [{name: fbe, ignore_errors: true, command: 'true', environment: {A: "{{ nope }}"}}]}]}
+18     - {block: [{name: bw, ignore_errors: true, debug: {msg: x}}], when: nope}
+19     - {block: [{name: be, ignore_errors: true, command: 'true'}], environment: {A: "{{ nope }}"}}
+                                                                                      ^ column 84
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Error processing keyword 'environment': 'nope' is undefined"}
+...ignoring
+
+TASK [debug] *******************************************************************
+[ERROR]: Task failed: A 'when' expression failed: Error while evaluating conditional: 'nope' is undefined
+
+Task failed.
+Origin: <WORK>/playbook.yml:20:7
+
+18     - {block: [{name: bw, ignore_errors: true, debug: {msg: x}}], when: nope}
+19     - {block: [{name: be, ignore_errors: true, command: 'true'}], environment: {A: "{{ nope }}"}}
+20     - {ignore_errors: true, debug: {msg: x}, when: nope}
+         ^ column 7
+
+<<< caused by >>>
+
+A 'when' expression failed: Error while evaluating conditional: 'nope' is undefined
+Origin: <WORK>/playbook.yml:20:52
+
+18     - {block: [{name: bw, ignore_errors: true, debug: {msg: x}}], when: nope}
+19     - {block: [{name: be, ignore_errors: true, command: 'true'}], environment: {A: "{{ nope }}"}}
+20     - {ignore_errors: true, debug: {msg: x}, when: nope}
+                                                      ^ column 52
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: A 'when' expression failed: Error while evaluating conditional: 'nope' is undefined"}
+...ignoring
+
+TASK [lw] **********************************************************************
+[ERROR]: Task failed: A 'when' expression failed: Error while evaluating conditional: 'nope' is undefined
+
+Task failed.
+Origin: <WORK>/playbook.yml:21:7
+
+19     - {block: [{name: be, ignore_errors: true, command: 'true'}], environment: {A: "{{ nope }}"}}
+20     - {ignore_errors: true, debug: {msg: x}, when: nope}
+21     - name: lw
+         ^ column 7
+
+<<< caused by >>>
+
+A 'when' expression failed: Error while evaluating conditional: 'nope' is undefined
+Origin: <WORK>/playbook.yml:26:11
+
+24       when:
+25         - true
+26         - nope
+             ^ column 11
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: A 'when' expression failed: Error while evaluating conditional: 'nope' is undefined"}
+...ignoring
+
+TASK [ml] **********************************************************************
+[ERROR]: Task failed: A 'when' expression failed: Error while evaluating conditional: 'nope' is undefined
+
+Task failed.
+Origin: <WORK>/playbook.yml:27:7
+
+25         - true
+26         - nope
+27     - {name: ml,
+         ^ column 7
+
+<<< caused by >>>
+
+A 'when' expression failed: Error while evaluating conditional: 'nope' is undefined
+Origin: <WORK>/playbook.yml:30:14
+
+28        ignore_errors: true,
+29        debug: {msg: x},
+30        when: nope}
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: A 'when' expression failed: Error while evaluating conditional: 'nope' is undefined"}
+...ignoring
+
+TASK [command] *****************************************************************
+[ERROR]: Task failed: Error processing keyword 'environment': 'nope' is undefined
+
+Task failed.
+Origin: <WORK>/playbook.yml:31:7
+
+29        debug: {msg: x},
+30        when: nope}
+31     - {ignore_errors: true,
+         ^ column 7
+
+<<< caused by >>>
+
+Error processing keyword 'environment'.
+Origin: <unknown>
+
+[{'A': '{{ nope }}'}]
+
+<<< caused by >>>
+
+'nope' is undefined
+Origin: <WORK>/playbook.yml:33:25
+
+31     - {ignore_errors: true,
+32        command: 'true',
+33        environment: {A: "{{ nope }}"}}
+                           ^ column 25
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Error processing keyword 'environment': 'nope' is undefined"}
+...ignoring
+
+TASK [ml3] *********************************************************************
+[ERROR]: Task failed: Action failed: A 'failed_when' expression failed: Error while evaluating conditional: 'nope' is undefined
+
+Task failed: Action failed.
+Origin: <WORK>/playbook.yml:34:7
+
+32        command: 'true',
+33        environment: {A: "{{ nope }}"}}
+34     - {
+         ^ column 7
+
+<<< caused by >>>
+
+A 'failed_when' expression failed: Error while evaluating conditional: 'nope' is undefined
+Origin: <WORK>/playbook.yml:37:22
+
+35       name: ml3, ignore_errors: true,
+36           command: 'true',
+37         failed_when: nope
+                        ^ column 22
+
+fatal: [localhost]: FAILED! => {"changed": true, "cmd": ["true"], "delta": "<TIME>", "end": "<TIME>", "failed_when_result": "Error while evaluating conditional: 'nope' is undefined", "msg": "Task failed: Action failed: A 'failed_when' expression failed: Error while evaluating conditional: 'nope' is undefined", "rc": 0, "start": "<TIME>", "stderr": "", "stderr_lines": [], "stdout": "", "stdout_lines": []}
+...ignoring
+
+TASK [blockflowval] ************************************************************
+[ERROR]: Task failed: Error while evaluating conditional: 'nope' is undefined
+
+Task failed.
+Origin: <WORK>/playbook.yml:39:7
+
+37         failed_when: nope
+38     }
+39     - name: blockflowval
+         ^ column 7
+
+<<< caused by >>>
+
+Error while evaluating conditional: 'nope' is undefined
+Origin: <WORK>/playbook.yml:43:11
+
+41       assert: {
+42         that: [
+43           nope ]}
+             ^ column 11
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Error while evaluating conditional: 'nope' is undefined"}
+...ignoring
+
+TASK [blockflowenv] ************************************************************
+[ERROR]: Task failed: Error processing keyword 'environment': 'nope' is undefined
+
+Task failed.
+Origin: <WORK>/playbook.yml:44:7
+
+42         that: [
+43           nope ]}
+44     - name: blockflowenv
+         ^ column 7
+
+<<< caused by >>>
+
+Error processing keyword 'environment'.
+Origin: <unknown>
+
+[{'A': '{{ nope }}'}]
+
+<<< caused by >>>
+
+'nope' is undefined
+Origin: <WORK>/playbook.yml:48:12
+
+46       command: 'true'
+47       environment: {
+48         A: "{{ nope }}"
+              ^ column 12
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Error processing keyword 'environment': 'nope' is undefined"}
+...ignoring
+
+TASK [include_tasks] ***********************************************************
+included: <WORK>/included.yml for localhost
+
+TASK [iw] **********************************************************************
+[ERROR]: Task failed: A 'when' expression failed: Error while evaluating conditional: 'nope' is undefined
+
+Task failed.
+Origin: <WORK>/included.yml:1:3
+
+1 - {name: iw, ignore_errors: true, debug: {msg: x}, when: nope}
+    ^ column 3
+
+<<< caused by >>>
+
+A 'when' expression failed: Error while evaluating conditional: 'nope' is undefined
+Origin: <WORK>/included.yml:1:58
+
+1 - {name: iw, ignore_errors: true, debug: {msg: x}, when: nope}
+                                                           ^ column 58
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: A 'when' expression failed: Error while evaluating conditional: 'nope' is undefined"}
+...ignoring
+
+TASK [ie] **********************************************************************
+[ERROR]: Task failed: Error processing keyword 'environment': 'nope' is undefined
+
+Task failed.
+Origin: <WORK>/included.yml:2:3
+
+1 - {name: iw, ignore_errors: true, debug: {msg: x}, when: nope}
+2 - {name: ie, ignore_errors: true, command: 'true', environment: {A: "{{ nope }}"}}
+    ^ column 3
+
+<<< caused by >>>
+
+Error processing keyword 'environment'.
+Origin: <unknown>
+
+[{'A': '{{ nope }}'}]
+
+<<< caused by >>>
+
+'nope' is undefined
+Origin: <WORK>/included.yml:2:69
+
+1 - {name: iw, ignore_errors: true, debug: {msg: x}, when: nope}
+2 - {name: ie, ignore_errors: true, command: 'true', environment: {A: "{{ nope }}"}}
+                                                                      ^ column 69
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Error processing keyword 'environment': 'nope' is undefined"}
+...ignoring
+
+PLAY [localhost] ***************************************************************
+
+TASK [r1 : rw] *****************************************************************
+[ERROR]: Task failed: A 'when' expression failed: Error while evaluating conditional: 'nope' is undefined
+
+Task failed.
+Origin: <WORK>/roles/r1/tasks/main.yml:1:3
+
+1 - {name: rw, ignore_errors: true, debug: {msg: x}, when: nope}
+    ^ column 3
+
+<<< caused by >>>
+
+A 'when' expression failed: Error while evaluating conditional: 'nope' is undefined
+Origin: <WORK>/roles/r1/tasks/main.yml:1:58
+
+1 - {name: rw, ignore_errors: true, debug: {msg: x}, when: nope}
+                                                           ^ column 58
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: A 'when' expression failed: Error while evaluating conditional: 'nope' is undefined"}
+...ignoring
+
+TASK [r1 : re] *****************************************************************
+[ERROR]: Task failed: Error processing keyword 'environment': 'nope' is undefined
+
+Task failed.
+Origin: <WORK>/roles/r1/tasks/main.yml:2:3
+
+1 - {name: rw, ignore_errors: true, debug: {msg: x}, when: nope}
+2 - {name: re, ignore_errors: true, command: 'true', environment: {A: "{{ nope }}"}}
+    ^ column 3
+
+<<< caused by >>>
+
+Error processing keyword 'environment'.
+Origin: <unknown>
+
+[{'A': '{{ nope }}'}]
+
+<<< caused by >>>
+
+'nope' is undefined
+Origin: <WORK>/roles/r1/tasks/main.yml:2:69
+
+1 - {name: rw, ignore_errors: true, debug: {msg: x}, when: nope}
+2 - {name: re, ignore_errors: true, command: 'true', environment: {A: "{{ nope }}"}}
+                                                                      ^ column 69
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Error processing keyword 'environment': 'nope' is undefined"}
+...ignoring
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=28   changed=3    unreachable=0    failed=0    skipped=0    rescued=0    ignored=27  
+

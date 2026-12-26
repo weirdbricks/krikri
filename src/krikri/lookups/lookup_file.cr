@@ -139,11 +139,7 @@ module Krikri
         # 90013: the scanned hostnames don't resolve) feed the literal
         # text "undefined" into known_hosts's `key:` as if it were a
         # real key, so the play ran seven tasks past Ansible's
-        # hard stop. errors='ignore' - Ansible's generic lookup
-        # error option, verified live against 2.19.4 (`lookup('pipe',
-        # 'exit 7', errors='ignore')` renders empty rather than
-        # failing) - keeps the old empty-result behavior.
-        return "" if !status.success? && first_found_errors_ignore?(kwargs)
+        # hard stop.
         raise PipeLookupError.new(
           "The lookup plugin 'pipe' failed: lookup_plugin.pipe(#{command}) returned #{status.exit_code}") unless status.success?
         # ansible's pipe.py appends `to_text(stdout).rstrip()`, so a
@@ -196,7 +192,7 @@ module Krikri
         # adds an error_as_warning line; [] under wantlist=True has no
         # meaning in this scalar evaluator, the empty render matches
         # lookup_pipe's ignore branch above).
-        return missing_template_result(path, kwargs) unless File.exists?(resolved_path)
+        return missing_template_result(path) unless File.exists?(resolved_path)
 
         # template_vars=dict(...) - Ansible's own template lookup
         # plugin merges this kwarg's dict into the vars available to
@@ -373,32 +369,14 @@ module Krikri
 
       # Ansible's template lookup fails a file it cannot find, and
       # find_file_in_search_path warns "Unable to find '<term>' in
-      # expected paths" before that decision, for every errors mode
-      # (live-verified vs 2.19.11). Render failures keep their
-      # rescue-to-"undefined" in lookup_template - that rescue used to
-      # swallow the missing file too, so a strictly-expected lookup put
-      # the literal "undefined" into the task arg instead of Ansible's
-      # task failure (issue #248). Under the generic errors= option,
-      # 'warn' and 'ignore' go on with a None result (warn merely
-      # adds an error_as_warning line; [] under wantlist=True has no
-      # meaning in this scalar evaluator, the empty render matches
-      # lookup_pipe's ignore branch above); this helper returns ""
-      # for those and raises for everything else.
-      private def missing_template_result(path : String, kwargs : Array(String)) : String
+      # expected paths" before that, for every errors mode (live-verified
+      # vs 2.19.11). Render failures keep their rescue-to-"undefined" in
+      # lookup_template - that rescue used to swallow the missing file too
+      # (issue #248).
+      private def missing_template_result(path : String) : NoReturn
         ResultDisplay.emit_display_warning(
           "Unable to find '#{path}' in expected paths (use -vvvvv to see paths)"
         )
-        mode = kwargs.find(&.strip.starts_with?("errors=")).try do |kwarg|
-          kwarg.strip.partition('=').last.strip.delete("'\"").downcase
-        end
-        if mode == "warn"
-          ResultDisplay.emit_display_warning(
-            "An error occurred while running the lookup plugin 'template': the template file #{path} could not be found for the lookup"
-          )
-          return ""
-        elsif mode == "ignore"
-          return ""
-        end
         # template.py raises with the term AS GIVEN ("the template
         # file %s could not be found for the lookup" % term, never
         # the role-joined search candidate; live-verified 2.19.11)
@@ -489,7 +467,6 @@ module Krikri
           # sentinel let a failing command degrade to the generic
           # loop-source failure (or literal "undefined" text) instead
           # of ansible's hard task failure.
-          return "" if !status.success? && first_found_errors_ignore?(kwargs)
           raise PythonLookupRunner::LookupError.new(
             "The lookup plugin 'lines' failed: lookup_plugin.lines(#{command}) returned #{status.exit_code}") unless status.success?
           # One entry per line: a plain lookup() comma-joins them, query()/

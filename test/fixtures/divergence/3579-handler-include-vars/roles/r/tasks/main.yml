@@ -1,0 +1,5 @@
+- name: notify the role handler
+  debug:
+    msg: notify
+  changed_when: true
+  notify: role include_vars

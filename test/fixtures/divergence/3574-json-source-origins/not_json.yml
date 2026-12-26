@@ -1,0 +1,2 @@
+[{"name": "trailing comma, so YAML", "ignore_errors": true, "debug": {"msg": "{{ nope }}"}},
+]

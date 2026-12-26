@@ -2201,7 +2201,7 @@ module Krikri
         begin
           rendered = VarSubstitutor.new(vars: vars_context, host_name: host.name).substitute(label, strict: true, output: true)
           return rendered if rendered
-        rescue ex : UndefinedVariableError | VariableSubstitutor::TemplateSyntaxError
+        rescue ex : UndefinedVariableError | VariableSubstitutor::TemplateSyntaxError | ExpressionFailure | VariableSubstitutor::FilterEngine::FilterFailureError
           if warn
             ResultDisplay.emit_loop_label_failure_warning(task.source_file, task.source_line, label, ex.message || label)
           end

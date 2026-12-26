@@ -1,0 +1,559 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [task] ********************************************************************
+[ERROR]: Task failed: Error processing keyword 'environment': The lookup plugin 'file' failed: Unable to access the file '/nonexist': File not found. Use -vvvvv to see paths searched.
+
+Task failed.
+Origin: <WORK>/playbook.yml:4:7
+
+2   gather_facts: false
+3   tasks:
+4     - name: task
+        ^ column 7
+
+<<< caused by >>>
+
+Error processing keyword 'environment'.
+Origin: <unknown>
+
+[{'A': "{{ lookup('file', '/nonexist') }}"}]
+
+<<< caused by >>>
+
+The lookup plugin 'file' failed: Unable to access the file '/nonexist': File not found. Use -vvvvv to see paths searched.
+Origin: <WORK>/playbook.yml:7:24
+
+5       ignore_errors: true
+6       command: 'true'
+7       environment: {A: "{{ lookup('file', '/nonexist') }}"}
+                         ^ column 24
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Error processing keyword 'environment': The lookup plugin 'file' failed: Unable to access the file '/nonexist': File not found. Use -vvvvv to see paths searched."}
+...ignoring
+
+TASK [taskblockform] ***********************************************************
+[ERROR]: Task failed: Error processing keyword 'environment': The lookup plugin 'file' failed: Unable to access the file '/nonexist': File not found. Use -vvvvv to see paths searched.
+
+Task failed.
+Origin: <WORK>/playbook.yml:8:7
+
+6       command: 'true'
+7       environment: {A: "{{ lookup('file', '/nonexist') }}"}
+8     - name: taskblockform
+        ^ column 7
+
+<<< caused by >>>
+
+Error processing keyword 'environment'.
+Origin: <unknown>
+
+[{'B': 'ok', 'A': "{{ lookup('file', '/nonexist') }}"}]
+
+<<< caused by >>>
+
+The lookup plugin 'file' failed: Unable to access the file '/nonexist': File not found. Use -vvvvv to see paths searched.
+Origin: <WORK>/playbook.yml:13:12
+
+11       environment:
+12         B: ok
+13         A: "{{ lookup('file', '/nonexist') }}"
+              ^ column 12
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Error processing keyword 'environment': The lookup plugin 'file' failed: Unable to access the file '/nonexist': File not found. Use -vvvvv to see paths searched."}
+...ignoring
+
+TASK [tasklist] ****************************************************************
+[ERROR]: Task failed: Error processing keyword 'environment': The lookup plugin 'file' failed: Unable to access the file '/nonexist': File not found. Use -vvvvv to see paths searched.
+
+Task failed.
+Origin: <WORK>/playbook.yml:14:7
+
+12         B: ok
+13         A: "{{ lookup('file', '/nonexist') }}"
+14     - name: tasklist
+         ^ column 7
+
+<<< caused by >>>
+
+Error processing keyword 'environment'.
+Origin: <unknown>
+
+[{'B': 'ok'}, {'A': "{{ lookup('file', '/nonexist') }}"}]
+
+<<< caused by >>>
+
+The lookup plugin 'file' failed: Unable to access the file '/nonexist': File not found. Use -vvvvv to see paths searched.
+Origin: <WORK>/playbook.yml:19:14
+
+17       environment:
+18         - B: ok
+19         - A: "{{ lookup('file', '/nonexist') }}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Error processing keyword 'environment': The lookup plugin 'file' failed: Unable to access the file '/nonexist': File not found. Use -vvvvv to see paths searched."}
+...ignoring
+
+TASK [taskstr] *****************************************************************
+[ERROR]: Task failed: Error processing keyword 'environment': The lookup plugin 'file' failed: Unable to access the file '/nonexist': File not found. Use -vvvvv to see paths searched.
+
+Task failed.
+Origin: <WORK>/playbook.yml:20:7
+
+18         - B: ok
+19         - A: "{{ lookup('file', '/nonexist') }}"
+20     - name: taskstr
+         ^ column 7
+
+<<< caused by >>>
+
+Error processing keyword 'environment'.
+Origin: <unknown>
+
+["{{ lookup('file', '/nonexist') }}"]
+
+<<< caused by >>>
+
+The lookup plugin 'file' failed: Unable to access the file '/nonexist': File not found. Use -vvvvv to see paths searched.
+Origin: <WORK>/playbook.yml:23:20
+
+21       ignore_errors: true
+22       command: 'true'
+23       environment: "{{ lookup('file', '/nonexist') }}"
+                      ^ column 20
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Error processing keyword 'environment': The lookup plugin 'file' failed: Unable to access the file '/nonexist': File not found. Use -vvvvv to see paths searched."}
+...ignoring
+
+TASK [filt] ********************************************************************
+[ERROR]: Task failed: Error processing keyword 'environment': The filter plugin 'ansible.builtin.b64decode' failed: Invalid base64-encoded string: number of data characters (1) cannot be 1 more than a multiple of 4
+
+Task failed.
+Origin: <WORK>/playbook.yml:24:7
+
+22       command: 'true'
+23       environment: "{{ lookup('file', '/nonexist') }}"
+24     - name: filt
+         ^ column 7
+
+<<< caused by >>>
+
+Error processing keyword 'environment'.
+Origin: <unknown>
+
+[{'A': "{{ 'x' | b64decode }}"}]
+
+<<< caused by >>>
+
+The filter plugin 'ansible.builtin.b64decode' failed: Invalid base64-encoded string: number of data characters (1) cannot be 1 more than a multiple of 4
+Origin: <WORK>/playbook.yml:28:12
+
+26       command: 'true'
+27       environment:
+28         A: "{{ 'x' | b64decode }}"
+              ^ column 12
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Error processing keyword 'environment': The filter plugin 'ansible.builtin.b64decode' failed: Invalid base64-encoded string: number of data characters (1) cannot be 1 more than a multiple of 4"}
+...ignoring
+
+TASK [undef] *******************************************************************
+[ERROR]: Task failed: Error processing keyword 'environment': 'nope' is undefined
+
+Task failed.
+Origin: <WORK>/playbook.yml:29:7
+
+27       environment:
+28         A: "{{ 'x' | b64decode }}"
+29     - name: undef
+         ^ column 7
+
+<<< caused by >>>
+
+Error processing keyword 'environment'.
+Origin: <unknown>
+
+[{'A': '{{ nope }}'}]
+
+<<< caused by >>>
+
+'nope' is undefined
+Origin: <WORK>/playbook.yml:33:12
+
+31       command: 'true'
+32       environment:
+33         A: "{{ nope }}"
+              ^ column 12
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Error processing keyword 'environment': 'nope' is undefined"}
+...ignoring
+
+TASK [undeflist] ***************************************************************
+[ERROR]: Task failed: Error processing keyword 'environment': 'nope' is undefined
+
+Task failed.
+Origin: <WORK>/playbook.yml:34:7
+
+32       environment:
+33         A: "{{ nope }}"
+34     - name: undeflist
+         ^ column 7
+
+<<< caused by >>>
+
+Error processing keyword 'environment'.
+Origin: <unknown>
+
+[{'A': '{{ nope }}'}]
+
+<<< caused by >>>
+
+'nope' is undefined
+Origin: <WORK>/playbook.yml:38:14
+
+36       command: 'true'
+37       environment:
+38         - A: "{{ nope }}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Error processing keyword 'environment': 'nope' is undefined"}
+...ignoring
+
+TASK [flowlk] ******************************************************************
+[ERROR]: Task failed: Error processing keyword 'environment': The lookup plugin 'file' failed: Unable to access the file '/nonexist': File not found. Use -vvvvv to see paths searched.
+
+Task failed.
+Origin: <WORK>/playbook.yml:39:7
+
+37       environment:
+38         - A: "{{ nope }}"
+39     - {name: flowlk, ignore_errors: true, command: 'true', environment: {A: "{{ lookup('file', '/nonexist') }}"}}
+         ^ column 7
+
+<<< caused by >>>
+
+Error processing keyword 'environment'.
+Origin: <unknown>
+
+[{'A': "{{ lookup('file', '/nonexist') }}"}]
+
+<<< caused by >>>
+
+The lookup plugin 'file' failed: Unable to access the file '/nonexist': File not found. Use -vvvvv to see paths searched.
+Origin: <WORK>/playbook.yml:39:77
+
+37       environment:
+38         - A: "{{ nope }}"
+39     - {name: flowlk, ignore_errors: true, command: 'true', environment: {A: "{{ lookup('file', '/nonexist') }}"}}
+                                                                               ^ column 77
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Error processing keyword 'environment': The lookup plugin 'file' failed: Unable to access the file '/nonexist': File not found. Use -vvvvv to see paths searched."}
+...ignoring
+
+TASK [blockenv] ****************************************************************
+[ERROR]: Task failed: Error processing keyword 'environment': The lookup plugin 'file' failed: Unable to access the file '/nonexist': File not found. Use -vvvvv to see paths searched.
+
+Task failed.
+Origin: <WORK>/playbook.yml:41:11
+
+39     - {name: flowlk, ignore_errors: true, command: 'true', environment: {A: "{{ lookup('file', '/nonexist') }}"}}
+40     - block:
+41         - name: blockenv
+             ^ column 11
+
+<<< caused by >>>
+
+Error processing keyword 'environment'.
+Origin: <unknown>
+
+[{'A': "{{ lookup('file', '/nonexist') }}"}]
+
+<<< caused by >>>
+
+The lookup plugin 'file' failed: Unable to access the file '/nonexist': File not found. Use -vvvvv to see paths searched.
+Origin: <WORK>/playbook.yml:45:12
+
+43           command: 'true'
+44       environment:
+45         A: "{{ lookup('file', '/nonexist') }}"
+              ^ column 12
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Error processing keyword 'environment': The lookup plugin 'file' failed: Unable to access the file '/nonexist': File not found. Use -vvvvv to see paths searched."}
+...ignoring
+
+TASK [blockundef] **************************************************************
+[ERROR]: Task failed: Error processing keyword 'environment': 'nope' is undefined
+
+Task failed.
+Origin: <WORK>/playbook.yml:47:11
+
+45         A: "{{ lookup('file', '/nonexist') }}"
+46     - block:
+47         - name: blockundef
+             ^ column 11
+
+<<< caused by >>>
+
+Error processing keyword 'environment'.
+Origin: <unknown>
+
+[{'A': '{{ nope }}'}]
+
+<<< caused by >>>
+
+'nope' is undefined
+Origin: <WORK>/playbook.yml:51:12
+
+49           command: 'true'
+50       environment:
+51         A: "{{ nope }}"
+              ^ column 12
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Error processing keyword 'environment': 'nope' is undefined"}
+...ignoring
+
+TASK [bothlayers] **************************************************************
+[ERROR]: Task failed: Error processing keyword 'environment': 'nope' is undefined
+
+Task failed.
+Origin: <WORK>/playbook.yml:53:11
+
+51         A: "{{ nope }}"
+52     - block:
+53         - name: bothlayers
+             ^ column 11
+
+<<< caused by >>>
+
+Error processing keyword 'environment'.
+Origin: <unknown>
+
+[{'A': '{{ nope }}'}, {'C': 'd'}]
+
+<<< caused by >>>
+
+'nope' is undefined
+Origin: <WORK>/playbook.yml:58:12
+
+56           environment: {C: d}
+57       environment:
+58         A: "{{ nope }}"
+              ^ column 12
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Error processing keyword 'environment': 'nope' is undefined"}
+...ignoring
+
+PLAY [localhost] ***************************************************************
+
+TASK [playenv] *****************************************************************
+[ERROR]: Task failed: Error processing keyword 'environment': The lookup plugin 'file' failed: Unable to access the file '/nonexist': File not found. Use -vvvvv to see paths searched.
+
+Task failed.
+Origin: <WORK>/playbook.yml:64:7
+
+62     A: "{{ lookup('file', '/nonexist') }}"
+63   tasks:
+64     - name: playenv
+         ^ column 7
+
+<<< caused by >>>
+
+Error processing keyword 'environment'.
+Origin: <unknown>
+
+[{'A': "{{ lookup('file', '/nonexist') }}"}]
+
+<<< caused by >>>
+
+The lookup plugin 'file' failed: Unable to access the file '/nonexist': File not found. Use -vvvvv to see paths searched.
+Origin: <WORK>/playbook.yml:62:8
+
+60   gather_facts: false
+61   environment:
+62     A: "{{ lookup('file', '/nonexist') }}"
+          ^ column 8
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Error processing keyword 'environment': The lookup plugin 'file' failed: Unable to access the file '/nonexist': File not found. Use -vvvvv to see paths searched."}
+...ignoring
+
+PLAY [localhost] ***************************************************************
+
+TASK [playundef] ***************************************************************
+[ERROR]: Task failed: Error processing keyword 'environment': 'nope' is undefined
+
+Task failed.
+Origin: <WORK>/playbook.yml:72:7
+
+70     A: "{{ nope }}"
+71   tasks:
+72     - name: playundef
+         ^ column 7
+
+<<< caused by >>>
+
+Error processing keyword 'environment'.
+Origin: <unknown>
+
+[{'A': '{{ nope }}'}]
+
+<<< caused by >>>
+
+'nope' is undefined
+Origin: <WORK>/playbook.yml:70:8
+
+68   gather_facts: false
+69   environment:
+70     A: "{{ nope }}"
+          ^ column 8
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Error processing keyword 'environment': 'nope' is undefined"}
+...ignoring
+
+PLAY [localhost] ***************************************************************
+
+TASK [listenv] *****************************************************************
+ok: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": [
+        "Q=one",
+        "R=two"
+    ]
+}
+
+TASK [looplk] ******************************************************************
+[ERROR]: Task failed: Error processing keyword 'environment': The lookup plugin 'file' failed: Unable to access the file '/nonexist': File not found. Use -vvvvv to see paths searched.
+
+Task failed.
+Origin: <WORK>/playbook.yml:86:7
+
+84       changed_when: false
+85     - debug: {msg: "{{ o.stdout_lines | select('match', '^[QR]=') | sort }}"}
+86     - name: looplk
+         ^ column 7
+
+<<< caused by >>>
+
+Error processing keyword 'environment'.
+Origin: <unknown>
+
+[{'A': "{{ lookup('file', '/nonexist') }}"}]
+
+<<< caused by >>>
+
+The lookup plugin 'file' failed: Unable to access the file '/nonexist': File not found. Use -vvvvv to see paths searched.
+Origin: <WORK>/playbook.yml:91:12
+
+89       loop: [1, 2]
+90       environment:
+91         A: "{{ lookup('file', '/nonexist') }}"
+              ^ column 12
+
+failed: [localhost] (item=1) => {"ansible_loop_var": "item", "changed": false, "item": 1, "msg": "Task failed: Error processing keyword 'environment': The lookup plugin 'file' failed: Unable to access the file '/nonexist': File not found. Use -vvvvv to see paths searched."}
+failed: [localhost] (item=2) => {"ansible_loop_var": "item", "changed": false, "item": 2, "msg": "Task failed: Error processing keyword 'environment': The lookup plugin 'file' failed: Unable to access the file '/nonexist': File not found. Use -vvvvv to see paths searched."}
+...ignoring
+
+TASK [include_role : r1] *******************************************************
+included: r1 for localhost
+
+TASK [r1 : roleenv] ************************************************************
+[ERROR]: Task failed: Error processing keyword 'environment': 'nope' is undefined
+
+Task failed.
+Origin: <WORK>/roles/r1/tasks/main.yml:1:3
+
+1 - name: roleenv
+    ^ column 3
+
+<<< caused by >>>
+
+Error processing keyword 'environment'.
+Origin: <unknown>
+
+[{'A': '{{ nope }}'}]
+
+<<< caused by >>>
+
+'nope' is undefined
+Origin: <WORK>/roles/r1/tasks/main.yml:5:8
+
+3   command: 'true'
+4   environment:
+5     A: "{{ nope }}"
+         ^ column 8
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Error processing keyword 'environment': 'nope' is undefined"}
+...ignoring
+
+TASK [rq] **********************************************************************
+[ERROR]: Task failed: Error processing keyword 'environment': The lookup plugin 'file' failed: Unable to access the file '/nonexist': File not found. Use -vvvvv to see paths searched.
+
+Task failed.
+Origin: <WORK>/playbook.yml:95:11
+
+93     - name: rescued
+94       block:
+95         - name: rq
+             ^ column 11
+
+<<< caused by >>>
+
+Error processing keyword 'environment'.
+Origin: <unknown>
+
+[{'A': "{{ lookup('file', '/nonexist') }}"}]
+
+<<< caused by >>>
+
+The lookup plugin 'file' failed: Unable to access the file '/nonexist': File not found. Use -vvvvv to see paths searched.
+Origin: <WORK>/playbook.yml:97:28
+
+95         - name: rq
+96           command: 'true'
+97           environment: {A: "{{ lookup('file', '/nonexist') }}"}
+                              ^ column 28
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Error processing keyword 'environment': The lookup plugin 'file' failed: Unable to access the file '/nonexist': File not found. Use -vvvvv to see paths searched."}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "Task failed: Error processing keyword 'environment': The lookup plugin 'file' failed: Unable to access the file '/nonexist': File not found. Use -vvvvv to see paths searched."
+}
+
+TASK [trigger] *****************************************************************
+changed: [localhost]
+
+RUNNING HANDLER [hh] ***********************************************************
+[ERROR]: Task failed: Error processing keyword 'environment': The lookup plugin 'file' failed: Unable to access the file '/nonexist': File not found. Use -vvvvv to see paths searched.
+
+Task failed.
+Origin: <WORK>/playbook.yml:104:7
+
+102       notify: hh
+103   handlers:
+104     - name: hh
+          ^ column 7
+
+<<< caused by >>>
+
+Error processing keyword 'environment'.
+Origin: <unknown>
+
+[{'A': "{{ lookup('file', '/nonexist') }}"}]
+
+<<< caused by >>>
+
+The lookup plugin 'file' failed: Unable to access the file '/nonexist': File not found. Use -vvvvv to see paths searched.
+Origin: <WORK>/playbook.yml:107:24
+
+105       ignore_errors: true
+106       command: 'true'
+107       environment: {A: "{{ lookup('file', '/nonexist') }}"}
+                           ^ column 24
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Error processing keyword 'environment': The lookup plugin 'file' failed: Unable to access the file '/nonexist': File not found. Use -vvvvv to see paths searched."}
+...ignoring
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=21   changed=1    unreachable=0    failed=0    skipped=0    rescued=1    ignored=16  
+

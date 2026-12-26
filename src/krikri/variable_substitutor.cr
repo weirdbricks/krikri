@@ -1,5 +1,8 @@
 require "json"
+require "./lookups/lookup_failure_origin"
+require "./lookup_replay"
 require "./keyword_message"
+require "./expression_failure"
 require "./plugin_failure"
 require "./attribute_miss_wording"
 require "./variable_substitutor/templated_origin_span"
@@ -185,6 +188,9 @@ module Krikri
     # does not live in the task's own source - only a block's `name:`
     # needs it today (see BlockNameKeywordError).
     getter keyword_origin : String?
+    # A plugin that raised inside the keyword has no conversion to show, so
+    # its chain collapses like a direct undefined name's does.
+    property? plugin_failure : Bool = false
 
     def initialize(@keyword : String, conversion : String? = "", @keyword_origin : String? = nil, blamed_name : String? = nil)
       @conversion = conversion || ""
@@ -193,6 +199,17 @@ module Krikri
 
     def self.message_for(keyword : String, conversion : String?) : String
       KeywordMessage.brief(keyword, conversion)
+    end
+  end
+
+  # A failure inside `environment:`. *failed_value* is the unrendered text of
+  # the entry (or string layer) that raised, so the chain can point at it.
+  class EnvironmentKeywordError < TaskKeywordError
+    getter failed_key : String?
+    getter failed_value : String
+
+    def initialize(conversion : String?, @failed_key : String?, @failed_value : String, blamed_name : String? = nil)
+      super("environment", conversion, blamed_name: blamed_name)
     end
   end
 
@@ -453,7 +470,8 @@ module Krikri
   # using first_found.", verified live against 2.19.4), NOT the "undefined"
   # sentinel string the code path used to return (which became "include_
   # vars: file not found: undefined" at the include_vars: consumer).
-  class FirstFoundLookupError < Exception
+  class FirstFoundLookupError < ExpressionFailure
+    include LookupFailureOrigin
   end
 
   # Raised by the pipe lookup (ExpressionEvaluator's #lookup_pipe) when
@@ -465,7 +483,8 @@ module Krikri
   # the known_hosts module as a literal "undefined" key, letting the
   # play run seven tasks past Ansible's hard stop). Ansible
   # raises regardless of how much stdout the command already produced.
-  class PipeLookupError < Exception
+  class PipeLookupError < ExpressionFailure
+    include LookupFailureOrigin
   end
 
   # Raised by a lookup plugin that RAN and failed for a reason real
@@ -484,7 +503,9 @@ module Krikri
   # `lookup('file', deployssl_pem_cert_src)` - real reports "Task failed:
   # The lookup plugin 'file' failed: ..." while this engine either
   # reported "'cert_pubkey_fingerprint' is undefined" or crashed.
-  class LookupPluginError < Exception
+  class LookupPluginError < ExpressionFailure
+    include LookupFailureOrigin
+
     # The plugin's underlying error when ansible's chain shows it as its own
     # innermost stanza - an ansible-core config-manager rejection such as
     # merge_variables' invalid `override` choice (issue #2799), the same shape
@@ -7404,7 +7425,16 @@ module Krikri
       # scan_strict_block_tags_for_undefined's own comment for
       # why this isn't solved by passing a strict undefined class
       # to the Jinja engine instead.
-      scan_strict_block_tags_for_undefined(text) if strict
+      # A compile-time template syntax error (an unclosed `{% if %}`) wins
+      # over any undefined name inside it - real Jinja compiles before it
+      # evaluates, so `{% if x %}` with no endif reports the missing endif,
+      # not "'x' is undefined" (issue #3578).
+      if strict
+        if detail = renderer.template_parse_error_detail(text)
+          raise VariableSubstitutor::TemplateSyntaxError.new(TemplateSyntaxErrorText.wrap(detail))
+        end
+        scan_strict_block_tags_for_undefined(text)
+      end
       if strict && (stray = renderer.stray_end_tag_message(text) || Krikri::TemplateDoTagScanner.do_tag_error(text))
         raise VariableSubstitutor::TemplateSyntaxError.new(TemplateSyntaxErrorText.wrap(stray))
       end
@@ -7418,13 +7448,24 @@ module Krikri
       # strict-undefined environment and reports exactly that message; it
       # never fires for lenient guards (`is defined`, `| default`) because
       # those consume no undefined value, and is skipped entirely when the
-      # text carries a side-effecting lookup (same no-double-execute
-      # convention the expression probes use). Probe-only run cost: this
+      # text calls a lookup, probe and render share the call results, so the
+      # lookup still runs once (issue #3577). Probe-only run cost: this
       # method is only ever reached for `{%`/`{#`-bearing text.
-      if strict && !Krikri.probe_has_side_effecting_call?(text) &&
-         (failure = VariableSubstitutor::JinjaRenderer.strict_render_undefined_failure(text, @vars))
-        raise UndefinedVariableError.new(failure.message, failure.blamed_name, failure.attribute_miss?)
+      LookupReplay.scope do |replay|
+        if strict
+          shared = text.matches?(LOOKUP_CALL) ? renderer : nil
+          if failure = VariableSubstitutor::JinjaRenderer.strict_render_undefined_failure(text, @vars, shared)
+            raise UndefinedVariableError.new(failure.message, failure.blamed_name, failure.attribute_miss?)
+          end
+          replay.replaying = true
+        end
+        render_probed_block_tag_text(text, strict, renderer, capture_chunks)
       end
+    end
+
+    LOOKUP_CALL = /\b(?:lookup|query|q)\s*\(/
+
+    private def render_probed_block_tag_text(text : String, strict : Bool, renderer, capture_chunks : Bool) : String
       @@block_tag_escalation_depth += 1
       rendered = begin
         if capture_chunks && strict

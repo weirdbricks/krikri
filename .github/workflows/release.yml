@@ -399,7 +399,9 @@ jobs:
       # release rather than relying on someone to remember.
       - name: Update README version badge
         run: |
-          VERSION="${GITHUB_REF_NAME#v}"
+          # From the checked-out main, not the tag: main may have moved on
+          # while the release was building.
+          VERSION="$(sed -n -E 's/.*VERSION = "([^"]+)".*/\1/p' src/krikri/version.cr)"
           sed -i -E "s#(badge/version-)[^-]+(-blue)#\1${VERSION}\2#" README.md
 
       # Formula/krikri-multiarch.rb pins the same version/url/sha256 the

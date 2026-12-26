@@ -83,6 +83,91 @@ module Krikri
       fallback.try { |(idx, col)| {idx, col, false} }
     end
 
+    # The task's mapping and its module key as the YAML parser saw them.
+    # The line scanners only find a key that opens its line, so a flow task
+    # (`- {name: x, debug: {...}}`) or one whose `name`/module key is not
+    # written first resolved to the wrong level. nil for shapes with no
+    # module key of their own (`local_action:`, merge keys).
+    private def mapped_module_key(task : Task, module_name : String) : {YamlSourceMap, String, String, YamlSourceMap::Pos}?
+      path = task.source_file || @playbook_file
+      return nil unless path && task.source_line > 0 && task.source_col > 0
+      map = cached_yaml_source_map(path)
+      task_path = map.path_at?(task.source_line, task.source_col) || return nil
+      # include_tasks carries an engine-internal module_name and no
+      # action_name, so the reported name's short form is tried too.
+      {task.action_name, task.module_name, module_name, module_name.split(".").last}.each do |name|
+        next unless name
+        module_path = "#{task_path}/#{name}"
+        if pos = map.key_at?(module_path)
+          return {map, task_path, module_path, pos}
+        end
+      end
+      nil
+    end
+
+    # mapped_module_key only for a module key sharing its line with earlier
+    # text, which the line scanners cannot read.
+    private def mid_line_module_key(lines : Array(String), task : Task, module_name : String) : {YamlSourceMap, String, String, YamlSourceMap::Pos}?
+      mapped = mapped_module_key(task, module_name) || return nil
+      line, col = mapped[3]
+      lines[line - 1][0, col - 1].strip.in?("", "-") ? nil : mapped
+    end
+
+    # A task keyword the line scanners cannot read - one sharing its line
+    # with earlier text (`- {name: x, when: y}`) or anywhere in a flow task,
+    # where indentation says nothing: {map, value path}. `that` is looked up
+    # under the assert module key. nil for block style, which stays with the
+    # scanners.
+    private def mid_line_keyword(task : Task, key : String) : {YamlSourceMap, String}?
+      path = task.source_file || @playbook_file
+      return nil unless path && task.source_line > 0 && task.source_col > 0 && File.file?(path)
+      map = cached_yaml_source_map(path)
+      parent = if key == "that"
+                 mapped_module_key(task, "ansible.builtin.assert").try(&.[2])
+               else
+                 map.path_at?(task.source_line, task.source_col)
+               end
+      return nil unless parent
+      value_path = "#{parent}/#{key}"
+      pos = map.key_at?(value_path) || return nil
+      lines = cached_file_lines(path)
+      opens_line = lines[pos[0] - 1][0, pos[1] - 1].strip.in?("", "-")
+      opens_line && lines[task.source_line - 1][task.source_col - 1]? != '{' ? nil : {map, value_path}
+    end
+
+    # The {line index, column} of a mid-line keyword's value - for a list,
+    # of the item whose text is *clause*.
+    private def mid_line_keyword_value(task : Task, key : String, clause : String? = nil) : {Int32, Int32}?
+      map, value_path = mid_line_keyword(task, key) || return nil
+      found = nil
+      if clause
+        index = 0
+        while item = map.at?("#{value_path}/#{index}")
+          if map.text_at?("#{value_path}/#{index}").try(&.strip) == clause.strip
+            found = item
+            break
+          end
+          index += 1
+        end
+      end
+      found ||= map.at?(value_path)
+      found.try { |(line, col)| {line - 1, col} }
+    end
+
+    # The failing value's position for a mid-line module key. A k=v or
+    # free-form string has no key of its own, so it falls back to the
+    # module's value.
+    private def inline_module_value_position(lines : Array(String), task : Task, module_name : String, err_key : String?) : {Int32, Int32}?
+      map, task_path, module_path, _ = mid_line_module_key(lines, task, module_name) || return nil
+      found = nil
+      if err_key
+        found = map.at?("#{module_path}/#{err_key}") || map.at?("#{task_path}/args/#{err_key}")
+        found ||= map.at?("#{module_path}/file") if err_key == "_raw_params"
+      end
+      found ||= map.at?(module_path)
+      found.try { |(line, col)| {line - 1, col} }
+    end
+
     # The module key's own line/col, by name (located) or the task's
     # stamped position (nameless tasks).
     private def module_key_position(lines : Array(String), task : Task) : {Int32, Int32}?
@@ -143,6 +228,8 @@ module Krikri
     # caret line under the target column - byte-for-byte
     # ansible-core 2.19 _error_utils.SourceContext.from_origin.
     private def origin_context_block(path : String, lines : Array(String), line_num : Int, column : Int) : String
+      return "Origin: #{File.expand_path(path)}\n" if ErrorBlock.positionless_source?(path)
+
       String.build do |io|
         io << "Origin: " << File.expand_path(path) << ":" << line_num << ":" << column << "\n"
         io << "\n"
@@ -174,6 +261,9 @@ module Krikri
       # ansible never Origins an unnamed task at a `name` key it does not
       # have, and the callers' nameless fallbacks take over (issue #2513).
       return nil unless task.has_explicit_name?
+      # A flow task's name key is mid-line: the scan below would miss it and
+      # settle for another task of the same name.
+      return nil if task.source_line > 0 && task.source_col > 0 && lines[task.source_line - 1]?.try(&.[task.source_col - 1]?) == '{'
       first : {Int32, Int32}? = nil
       lines.each_with_index do |line, idx|
         stripped = line.strip

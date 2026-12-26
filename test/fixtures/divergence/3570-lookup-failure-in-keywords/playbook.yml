@@ -1,0 +1,170 @@
+# A lookup, filter or test plugin that raises inside a task keyword fails that
+# one task, for that one host: ignore_errors, rescue, always, later tasks and
+# the recap all work as for any other failure.
+- hosts: h1
+  gather_facts: false
+  tasks:
+    - name: failed_when
+      debug:
+        msg: hi
+      failed_when: lookup('file', '/nonexist') == 'x'
+      ignore_errors: true
+    - name: failed_when on a failed module, templated
+      fail:
+        msg: module failed
+      failed_when: "{{ lookup('boom') }}"
+      ignore_errors: true
+    - name: changed_when with a plugin that cannot load
+      debug:
+        msg: hi
+      changed_when: lookup('noload')
+      register: changed_result
+      ignore_errors: true
+    - name: what was registered
+      debug:
+        var: changed_result
+    - name: until does not retry
+      debug:
+        msg: hi
+      until: lookup('boom') == 'x'
+      retries: 2
+      delay: 0
+      register: until_result
+      ignore_errors: true
+    - name: what until registered
+      debug:
+        var: until_result
+    - name: until inside a loop
+      debug:
+        msg: "{{ item }}"
+      loop: [a, b]
+      until: item == 'a' or 'x' | from_json
+      retries: 1
+      delay: 0
+      ignore_errors: true
+    - name: changed_when inside a loop
+      debug:
+        msg: "{{ item }}"
+      loop: [a, b]
+      changed_when: item == 'b' and lookup('boom') == 'x'
+      ignore_errors: true
+    - name: templated when
+      debug:
+        msg: hi
+      when: "{{ lookup('boom') }}"
+      ignore_errors: true
+    - name: first_found in a condition
+      debug:
+        msg: hi
+      failed_when: lookup('first_found', ['/nonexist'])
+      ignore_errors: true
+    - name: assert
+      assert:
+        that:
+          - lookup('boom') == 'x'
+      ignore_errors: true
+    - name: loop source
+      debug:
+        msg: hi
+      loop: "{{ lookup('file', '/nonexist') }}"
+      ignore_errors: true
+    - name: with_items source
+      debug:
+        msg: hi
+      with_items: "{{ lookup('file', '/nonexist') }}"
+      ignore_errors: true
+    - name: include_vars
+      include_vars: "{{ lookup('file', '/nonexist') }}"
+      ignore_errors: true
+    - name: include_tasks
+      include_tasks: "{{ lookup('boom') }}"
+      ignore_errors: true
+    - name: include_role vars stay lazy
+      include_role:
+        name: r
+      vars:
+        unused: "{{ lookup('boom') }}"
+    - name: delegate_to
+      debug:
+        msg: hi
+      delegate_to: "{{ lookup('boom') }}"
+      ignore_errors: true
+    - name: become
+      debug:
+        msg: hi
+      become: "{{ lookup('boom') }}"
+      ignore_errors: true
+    - name: async
+      command: "true"
+      async: "{{ lookup('file', '/nonexist') }}"
+      ignore_errors: true
+    - name: timeout
+      debug:
+        msg: hi
+      timeout: "{{ 'x' | from_json }}"
+      ignore_errors: true
+    - name: no_log
+      debug:
+        msg: hi
+      no_log: "{{ lookup('boom') }}"
+      ignore_errors: true
+    - name: ignore_errors itself
+      debug:
+        msg: hi
+      ignore_errors: "{{ lookup('boom') }}"
+      register: never_ignored
+      failed_when: false
+    - name: unreachable after the failure above
+      debug:
+        msg: not reached
+
+- hosts: h2
+  gather_facts: false
+  tasks:
+    - block:
+        - name: rescued
+          debug:
+            msg: hi
+          failed_when: lookup('boom') == 'x'
+      rescue:
+        - name: rescue runs
+          debug:
+            msg: "{{ ansible_failed_result.msg }}"
+      always:
+        - name: always runs
+          debug:
+            msg: always
+    - name: label only warns
+      debug:
+        msg: hi
+      loop: [a]
+      loop_control:
+        label: "{{ lookup('boom') }}"
+    - name: notify handlers
+      debug:
+        msg: hi
+      changed_when: true
+      notify:
+        - handler include
+        - handler condition
+
+  handlers:
+    - name: handler include
+      include_tasks: "{{ lookup('boom') }}"
+      ignore_errors: true
+    - name: handler condition
+      debug:
+        msg: hi
+      failed_when: lookup('boom') == 'x'
+      ignore_errors: true
+
+- hosts: h1,h2
+  gather_facts: false
+  tasks:
+    - name: each host fails on its own
+      debug:
+        msg: hi
+      failed_when: inventory_hostname == 'h1' and lookup('boom') == 'x'
+    - name: the other host goes on
+      debug:
+        msg: after

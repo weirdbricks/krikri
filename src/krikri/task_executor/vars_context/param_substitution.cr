@@ -956,7 +956,13 @@ module Krikri
         if detail = TestPluginError.executed_detail(e.raw_message)
           raise resolving_value_error(key, detail, TestPluginError.new(detail))
         end
-        raise e
+        # Any other engine failure belongs to the same chain: re-raised as
+        # is, it printed the engine's "line N: " framing. Block-tag text
+        # carrying a lookup skips the strict probe, so an undefined term
+        # arrives here, worded bare like every other undefined name.
+        undefined = e.kind == KrikriJinja::ErrorKind::Undefined
+        detail = undefined ? Krikri.jinja_attribute_miss_wording(e.raw_message) : "Error rendering template: #{e.raw_message}"
+        raise resolving_value_error(key, detail, e)
       rescue e : ConditionalEvaluator::OrderingTypeError | VariableSubstitutor::ComparisonTypeError
         # An ordering comparison (`<`, `<=`, `>`, `>=`) between a string
         # and a number is Python's TypeError, and real ansible-core
@@ -1111,6 +1117,42 @@ module Krikri
     # for a when:-skipped task (finalization never runs) and NOT
     # suppressed by `no_log:` (which only censors the task's result).
     @@argsplat_warning_seen = Set(String).new
+
+    # A templated `args:` is finalized with the task's args, so what it raises
+    # fails finalization, with the value's own position as the cause. Its value
+    # is not merged into the params. The failed result, or nil.
+    private def templated_args_failure(task : Task, substitutor : VarSubstitutor) : JSON::Any?
+      return nil unless expr = task.templated_keywords["args"]?
+      origin = keyword_value_origin(task, "args")
+      text = "[WARNING]: Using a template for task args is unsafe in some situations " \
+             "(see https://docs.ansible.com/ansible/devel/reference_appendices/faq.html#argsplat-unsafe).\n#{origin}\n\n"
+      STDERR.print text if @@argsplat_warning_seen.add?(text)
+      substitutor.substitute(expr, strict: true)
+      nil
+    rescue ex
+      raise ex unless keyword_render_failure?(ex)
+      message = ex.message.to_s
+      wrapped = "Finalization of task args for '#{finalization_module_name(task)}' failed"
+      failed = finalization_failure_json(UndefinedVariableError.new(message), task)
+      TaskExecutor.stash_finalization_error_block(failed,
+        "[ERROR]: Task failed: #{wrapped}: #{message}\n\n#{args_failure_links(task, wrapped)}" \
+        "\n\n<<< caused by >>>\n\n#{message}\n#{origin}\n\n")
+      failed
+    end
+
+    # Real blames the task and then its module key; the two collapse into one
+    # link when they share a position (`- debug:` as the task's first key).
+    private def args_failure_links(task : Task, wrapped : String) : String
+      task_link = ResultDisplay.error_origin_context(task)
+      collapsed = "Task failed: #{wrapped}.\n#{task_link}"
+      path = task.source_file
+      return collapsed unless path && task.source_line > 0 && File.file?(path)
+      lines = cached_file_lines(path)
+      mod_idx, mod_col = module_key_position(lines, task) || return collapsed
+      return collapsed if mod_idx + 1 == task.source_line
+      "Task failed.\n#{task_link}\n\n<<< caused by >>>\n\n#{wrapped}.\n" \
+      "#{ErrorBlock.origin_context(path, mod_idx + 1, mod_col)}"
+    end
 
     private def emit_argsplat_warning(task : Task) : Nil
       text = argsplat_warning_text(task)

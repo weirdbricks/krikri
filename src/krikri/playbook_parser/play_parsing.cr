@@ -159,6 +159,18 @@ module Krikri
           play_keyword_origin(source_file, source_map, index, keyword)
         end
       end
+      if play_hash = yaml.as_h?
+        play.templated_keywords = layer_templated_keywords(play.templated_keywords, play_hash)
+        chained = play.templated_keywords.keys
+        {"become_user", "become_flags", "ignore_errors"}.each do |keyword|
+          chained << keyword if template_expression(play_hash[keyword]?)
+        end
+        chained.each do |keyword|
+          if origin = play_keyword_origin(source_file, source_map, index, keyword)
+            play.record_keyword_origin(keyword, origin)
+          end
+        end
+      end
       play.become_expr = yaml.as_h?.try { |task_hash| become_expr(task_hash) }
       if play.become_invalid || play.become_expr
         if origin = play_keyword_origin(source_file, source_map, index, "become")
@@ -212,9 +224,10 @@ module Krikri
       # `environment: {PATH: ...}` applies to every task, so a bare
       # `command:` with argv finds its binary on the given PATH). A
       # task's or block's own environment: wins per variable.
-      if play_env = parse_environment_value(yaml["environment"]?)
-        play.environment_layers = [play_env]
-        play.environment_layer_origins = [environment_entry_origins(yaml["environment"]?, source_file, source_map, index.to_s)]
+      play_env = parse_environment_layers(yaml["environment"]?)
+      unless play_env.empty?
+        play.environment_layers = play_env
+        play.environment_layer_origins = environment_layer_origins(yaml["environment"]?, source_file, source_map, index.to_s)
       end
 
       # vars_prompt: each entry is a mapping with at least a name; the

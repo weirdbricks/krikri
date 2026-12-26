@@ -7,6 +7,7 @@ require "./lookups/file_parse_lookups"
 require "./lookups/fileglob_resolver"
 require "./lookups/subelements_lookup"
 require "./lookups/merge_variables_lookup"
+require "./lookups/lookup_errors_option"
 require "./plugin_helpers/ansible_splitlines"
 require "./engine_plugin_argument_error"
 require "./lookup_plugins"
@@ -17,6 +18,7 @@ require "./jinja_host_context"
 require "./template_search_path_loader"
 require "./vault"
 require "./unsafe_values"
+require "./lookup_replay"
 require "./variable_substitutor/filter_engine"
 require "./lookups/inventory_pattern"
 require "./template_lookup_recursion"
@@ -78,8 +80,13 @@ module Krikri
                        poisoned
                      end
           else
-            result = lookup(name, prepare_lookup_terms(args[1..], ctx), kwargs, ctx, query_mode,
-              spelled_name: text(args[0]))
+            # The replay wraps the errors= handling, so its warning prints once.
+            result = LookupReplay.call(function_name, args, kwargs) do
+              terms = prepare_lookup_terms(args[1..], ctx)
+              with_lookup_errors(text(args[0]), kwargs, query_mode) do
+                lookup(name, terms, kwargs, ctx, query_mode, spelled_name: text(args[0]))
+              end
+            end
             # ansible-core's _invoke_lookup does ",".join(result) and, on
             # the TypeError that a non-string element raises, returns the
             # result's single element when it holds exactly one - so a
@@ -236,61 +243,34 @@ module Krikri
       value.raw.as?(String)
     end
 
-    # A lookup plugin's empty result under the generic errors= option:
-    # ansible's _invoke_lookup discards the whole run, so query()/wantlist
-    # hand back [], and a plain lookup() None.
-    private def self.lookup_error_result(query_mode : Bool, kwargs : Hash(String, AnyValue)) : AnyValue
+    # Runs a lookup under the generic errors= option. ansible's
+    # _invoke_lookup discards the whole run on a swallowed failure, so
+    # query()/wantlist hand back [], and a plain lookup() None.
+    private def self.with_lookup_errors(plugin : String, kwargs : Hash(String, AnyValue),
+                                        query_mode : Bool, & : -> AnyValue) : AnyValue
+      yield
+    rescue ex : PythonLookupRunner::LookupError | Krikri::FirstFoundLookupError
+      errors = kwargs["errors"]?.try(&.raw.as?(String))
+      raise ex unless LookupErrorsOption.swallows?(plugin, errors, ex)
       (query_mode || truthy?(kwargs["wantlist"]?)) ? AnyValue.new([] of AnyValue) : AnyValue.new(nil)
-    end
-
-    # The generic lookup errors= option, normalized (Templar consumes it,
-    # never the plugin).
-    private def self.lookup_errors_option(kwargs : Hash(String, AnyValue)) : String?
-      kwargs["errors"]?.try { |value| text(value).strip.downcase }
-    end
-
-    # The generic errors= option on a lookup plugin failure: warn warns and
-    # continues, ignore just continues, both with the run's empty result;
-    # strict returns nil so the caller raises its own error.
-    private def self.lookup_failure_result(plugin : String, detail : String,
-                                           errors_option : String?, query_mode : Bool,
-                                           kwargs : Hash(String, AnyValue)) : AnyValue?
-      return nil unless errors_option.in?("warn", "ignore")
-      if errors_option == "warn"
-        ResultDisplay.emit_display_warning(
-          "An error occurred while running the lookup plugin '#{plugin}': #{detail}")
-      end
-      lookup_error_result(query_mode, kwargs)
     end
 
     # pipe.py / lines.py: run each term through `/bin/sh -c` and return each
     # term's stdout; a non-zero exit (or spawn failure) raises the plugin's
-    # own failure wording, while the generic errors= option discards the
-    # whole run (nil) like the other lookup arms.
-    private def self.run_shell_lookup_terms(plugin : String, terms : Array(AnyValue),
-                                            kwargs : Hash(String, AnyValue)) : Array(String)?
-      errors_option = lookup_errors_option(kwargs)
-      outputs = [] of String
-      terms.each do |term|
+    # own failure wording.
+    private def self.run_shell_lookup_terms(plugin : String, terms : Array(AnyValue)) : Array(String)
+      terms.map do |term|
         command = text(term)
         output = IO::Memory.new
         status = Process.run("/bin/sh", ["-c", command], output: output, error: Process::Redirect::Close) rescue nil
         unless status.try(&.success?)
           rc = status.try(&.exit_code) || 1
-          detail = "lookup_plugin.#{plugin}(#{command}) returned #{rc}"
-          if errors_option == "warn"
-            ResultDisplay.emit_display_warning(
-              "An error occurred while running the lookup plugin '#{plugin}': #{detail}")
-            return nil
-          end
-          return nil if errors_option == "ignore"
           raise Krikri::PythonLookupRunner::LookupError.new(
-            "The lookup plugin '#{plugin}' failed: #{detail}"
+            "The lookup plugin '#{plugin}' failed: lookup_plugin.#{plugin}(#{command}) returned #{rc}"
           )
         end
-        outputs << output.to_s
+        output.to_s
       end
-      outputs
     end
 
     # The string keyword options handed to a natively implemented lookup
@@ -646,13 +626,9 @@ module Krikri
         # read ("Unable to access the file '<path>': File not found. Use
         # -vvvvv to see paths searched."), failing the task's arg
         # finalization (issue #829; issue #294 for the hand-rolled
-        # evaluator's matching raise). Under the generic errors= option,
-        # warn warns and carries on and ignore just carries on, both
-        # returning an empty result; only strict, the default, fails - the
-        # same split the template lookup below makes. The message keeps the
-        # term AS GIVEN (ansible prints the un-expanded
-        # '~/.ssh/id_ecdsa.pub' shape), like the template raise below.
-        errors_option = lookup_errors_option(kwargs)
+        # evaluator's matching raise). The message keeps the term AS GIVEN
+        # (ansible prints the un-expanded '~/.ssh/id_ecdsa.pub' shape),
+        # like the template raise below.
         values = [] of AnyValue
         terms.each do |term|
           if term.raw.nil?
@@ -674,52 +650,33 @@ module Krikri
             values << AnyValue.new(content)
             next
           end
-          detail = "Unable to access the file '#{path}': File not found. Use -vvvvv to see paths searched."
-          if failure = lookup_failure_result("file", detail, errors_option, query_mode, kwargs)
-            return failure
-          end
           raise Krikri::PythonLookupRunner::LookupError.new(
-            "The lookup plugin 'file' failed: #{detail}"
+            "The lookup plugin 'file' failed: Unable to access the file '#{path}': File not found. Use -vvvvv to see paths searched."
           )
         end
         lookup_sequence(values, query_mode, kwargs)
       when "pipe"
         # Both pipe.py and lines.py run once per term and RAISE on a
         # non-zero exit code ("lookup_plugin.<name>(<cmd>) returned <rc>"),
-        # failing the task. The generic errors= option goes on with an
-        # empty result (warn warns first) - the same split the file case
-        # above makes.
-        if outputs = run_shell_lookup_terms("pipe", terms, kwargs)
-          # ansible's pipe.py appends `to_text(stdout).rstrip()`, so ALL
-          # trailing whitespace goes, not just one newline.
-          lookup_sequence(outputs.map { |output| AnyValue.new(output.rstrip) }, query_mode, kwargs)
-        else
-          lookup_error_result(query_mode, kwargs)
-        end
+        # failing the task.
+        # ansible's pipe.py appends `to_text(stdout).rstrip()`, so ALL
+        # trailing whitespace goes, not just one newline.
+        outputs = run_shell_lookup_terms("pipe", terms)
+        lookup_sequence(outputs.map { |output| AnyValue.new(output.rstrip) }, query_mode, kwargs)
       when "lines"
-        if outputs = run_shell_lookup_terms("lines", terms, kwargs)
-          # lines.py returns `[to_text(l) for l in stdout.splitlines()]`:
-          # interior blank lines stay as "" entries.
-          lines = outputs.flat_map do |output|
-            Krikri::PluginHelpers::AnsibleSplitlines.split(output).map { |line| AnyValue.new(line) }
-          end
-          lookup_sequence(lines, query_mode, kwargs)
-        else
-          lookup_error_result(query_mode, kwargs)
+        # lines.py returns `[to_text(l) for l in stdout.splitlines()]`:
+        # interior blank lines stay as "" entries.
+        lines = run_shell_lookup_terms("lines", terms).flat_map do |output|
+          Krikri::PluginHelpers::AnsibleSplitlines.split(output).map { |line| AnyValue.new(line) }
         end
+        lookup_sequence(lines, query_mode, kwargs)
       when "template"
         # Ansible names the template lookup's deprecated options once,
         # before the plugin's own per-term loop runs.
         ResultDisplay.emit_template_lookup_option_deprecations(kwargs.keys)
         values = [] of AnyValue
         terms.each do |term|
-          rendered = lookup_template(ctx, text(term), kwargs, role_path, query_mode)
-          raw = rendered.raw
-          # lookup_template returns nil/[] for the generic errors= modes'
-          # not-found outcome; the plugin's whole run is discarded there,
-          # so no earlier term's result survives either.
-          return lookup_error_result(query_mode, kwargs) if raw.nil? || (raw.is_a?(Array) && raw.empty?)
-          values << rendered
+          values << lookup_template(ctx, text(term), kwargs, role_path)
         end
         lookup_sequence(values, query_mode, kwargs)
       when "password"
@@ -919,7 +876,7 @@ module Krikri
         # _invoke_lookup it, so wantlist=True and query() keep that list
         # (`['/abs/path']`) while a plain lookup() comma-joins it to the
         # bare path (issue #2862).
-        found = lookup_first_found(ctx, first, kwargs, role_path, spelled_name)
+        found = lookup_first_found(ctx, first, role_path, spelled_name)
         return found if found.raw.is_a?(Array)
         lookup_sequence([found], query_mode, kwargs)
       when "sequence"
@@ -1028,12 +985,6 @@ module Krikri
       begin
         result = Krikri::OnePasswordLookup.run(term_values, options)
       rescue ex : Krikri::OnePasswordLookup::Error
-        # The generic lookup errors= option swallows a dispatched plugin
-        # failure (the same split the file/template arms make).
-        if failure = lookup_failure_result(name, ex.message || "",
-             lookup_errors_option(kwargs), query_mode, kwargs)
-          return failure
-        end
         raise PythonLookupRunner::LookupError.new("The lookup plugin '#{name}' failed: #{ex.message}")
       end
       converted = KrikriJinja.from_json_any(JSON::Any.new(result))
@@ -1047,8 +998,7 @@ module Krikri
     end
 
     private def self.lookup_template(ctx : KrikriJinja::Context, path : String,
-                                     kwargs : Hash(String, AnyValue), role_path : String?,
-                                     query_mode : Bool) : AnyValue
+                                     kwargs : Hash(String, AnyValue), role_path : String?) : AnyValue
       resolved = LookupPlugins.resolve_template_lookup_path(path, role_path)
       unless File.exists?(resolved)
         # find_file_in_search_path prints this warning for a lookup file
@@ -1058,16 +1008,6 @@ module Krikri
         ResultDisplay.emit_display_warning(
           "Unable to find '#{path}' in expected paths (use -vvvvv to see paths)"
         )
-        # The generic lookup errors= option decides what the missing
-        # file does (live-verified 2.19.11 against every mode): only
-        # strict, the default, fails the task; warn warns and carries
-        # on, ignore just carries on, and both return None ([] under
-        # wantlist=True), never the raise (issue #248).
-        detail = "the template file #{path} could not be found for the lookup"
-        if failure = lookup_failure_result("template", detail,
-             lookup_errors_option(kwargs), query_mode, kwargs)
-          return failure
-        end
         # template.py raises with the term AS GIVEN ("the template file
         # %s could not be found for the lookup" % term, never the
         # search-path-joined candidate: live-verified 2.19.11 for an
@@ -1075,7 +1015,7 @@ module Krikri
         # and the generic wrapper prefixes the message as "The lookup
         # plugin 'template' failed: ..." (issue #248).
         raise Krikri::PythonLookupRunner::LookupError.new(
-          "The lookup plugin 'template' failed: #{detail}"
+          "The lookup plugin 'template' failed: the template file #{path} could not be found for the lookup"
         )
       end
       content = File.read(resolved)
@@ -1173,11 +1113,8 @@ module Krikri
 
     # `first_found` with a `{files:, paths:, skip:}` term: the first
     # existing file under the (rendered) search paths; no match raises
-    # unless skip is set OR the caller passed `errors='ignore'` - the
-    # generic lookup errors option (first_found's own `errors:` sub-key
-    # aside), which makes Ansible's plugin return None instead of raising.
-    # An errors= kwarg value other than 'ignore' keeps the raise.
-    private def self.lookup_first_found(ctx : KrikriJinja::Context, term : AnyValue, kwargs : Hash(String, AnyValue), role_path : String?, spelled_name : String? = nil) : AnyValue
+    # unless skip is set.
+    private def self.lookup_first_found(ctx : KrikriJinja::Context, term : AnyValue, role_path : String?, spelled_name : String? = nil) : AnyValue
       hash = term.raw.as?(Hash(String, AnyValue))
       # first_found accepts three term shapes: the {files:, paths:, skip:}
       # dict, a plain LIST of candidate filenames (recursively flattened by
@@ -1203,9 +1140,6 @@ module Krikri
         end
       end
       return AnyValue.new([] of AnyValue) if truthy?(hash.try(&.["skip"]?))
-      if lookup_errors_option(kwargs) == "ignore"
-        return AnyValue.new(nil)
-      end
       raise Krikri::FirstFoundLookupError.new(
         "The lookup plugin '#{spelled_name || "first_found"}' failed: No file was found when using first_found."
       )
@@ -1340,21 +1274,14 @@ module Krikri
         PythonLookupRunner.call_lookup_result(name, source, terms.map { |term| json(term) }, variables, options)
       rescue ex : PythonLookupRunner::LookupUnavailableError
         return AnyValue.new(nil) if ex.unavailable?
-        return AnyValue.new(nil) if !ex.load_time? && kwargs["errors"]?.try { |value| text(value).downcase } == "ignore"
         raise ex
       end
       # ansible's lookup()/query() accept only a Sequence from the plugin
       # (is_sequence excludes str/bytes): anything else raises
-      # "returned <class 'X'> instead of <class 'list'>" inside the same
-      # try the generic errors= option guards, so warn/ignore carry on
-      # with None ([] under wantlist/query) instead of failing the task.
+      # "returned <class 'X'> instead of <class 'list'>".
       unless outcome.sequence
-        detail = "returned #{outcome.type_repr} instead of <class 'list'>"
-        if failure = lookup_failure_result(name, detail,
-             lookup_errors_option(kwargs), query_mode, kwargs)
-          return failure
-        end
-        raise PythonLookupRunner::LookupError.new("The lookup plugin '#{name}' failed: #{detail}")
+        raise PythonLookupRunner::LookupError.new(
+          "The lookup plugin '#{name}' failed: returned #{outcome.type_repr} instead of <class 'list'>")
       end
       result = KrikriJinja.from_json_any(outcome.value)
       items = result.raw.as?(Array(AnyValue))

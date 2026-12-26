@@ -350,6 +350,7 @@ module Krikri
     # scalar instead of being converted.
     private def check_strategy_keyword_omit!(task : Task, keyword : String, hosts : Array(Host)) : Nil
       expr = keyword == "run_once" ? task.run_once_expr : task.any_errors_fatal_expr
+      expr ||= task.templated_keywords[keyword]?
       return unless expr
       hosts.each do |host|
         vars = begin
@@ -363,13 +364,25 @@ module Krikri
         rendered = begin
           VarSubstitutor.new(vars: vars, host_name: host.name).substitute(expr, strict: true)
         rescue ex
-          # The execution path reports the template failure; only expected
-          # render failures skip this strategy-keyword check.
+          # The strategy is what templates this keyword, so a failure here
+          # ends the run; no task result exists for it to fail.
+          if keyword_render_failure?(ex)
+            raise StrategyOmitFatalError.new(ex.message.to_s, strategy_keyword_render(task, keyword, ex.message.to_s))
+          end
           raise ex unless render_failure?(ex)
           next
         end
         next unless rendered == Krikri::OMIT_SENTINEL
         raise StrategyOmitFatalError.new("A template was resolved to an Omit scalar.", strategy_omit_render(task, keyword))
+      end
+    end
+
+    private def strategy_keyword_render(task : Task, keyword : String, message : String) : String
+      String.build do |io|
+        io << "[ERROR]: " << message << "\n"
+        if context = keyword_value_origin(task, keyword)
+          io << context << "\n\n"
+        end
       end
     end
 
@@ -1279,8 +1292,10 @@ module Krikri
 
       return execute_include_tasks(task, host) if task.include_tasks?
       return execute_include_role(task, host) if task.include_role?
-      return execute_include_vars(task, host) if task.include_vars?
-      return execute_validate_argument_spec(task, host) if task.validate_argument_spec?
+      if task.include_vars? || task.validate_argument_spec?
+        execute_self_booking_action(task, host)
+        return
+      end
 
       # An earlier group member's trigger may have already built this
       # exact context while preparing this task's own batch step
@@ -1609,6 +1624,11 @@ module Krikri
           raise WhenEvaluationError.new(ex.message)
         end
         raise ex
+      rescue ex : Krikri::ExpressionFailure | VariableSubstitutor::FilterEngine::FilterFailureError
+        raise WhenEvaluationError.new(ex.message) if strict
+        # The lenient pre-loop probe cannot report: each item's own strict
+        # resolution does.
+        return host
       end
 
       # Ansible fails the task when delegate_to: templates to an empty
@@ -1983,7 +2003,7 @@ module Krikri
                                   else
                                     when_condition
                                   end
-        rescue ex : VariableSubstitutor::FilterEngine::FilterFailureError | VariableSubstitutor::FilterEngine::UnknownFilterError | VariableSubstitutor::UnknownTestError | PlusMinusOperandError
+        rescue ex : VariableSubstitutor::FilterEngine::FilterFailureError | VariableSubstitutor::FilterEngine::UnknownFilterError | VariableSubstitutor::UnknownTestError | PlusMinusOperandError | Krikri::PipeLookupError | Krikri::FirstFoundLookupError | Krikri::PythonLookupRunner::LookupError | Krikri::LookupPluginError | UndefinedVariableError
           # A filter that RAN and failed mid-render (first/last on an empty
           # sequence) is a conditional-evaluation failure in real, not the
           # "Syntax error in template:" wording an unresolvable FILTER NAME
@@ -3781,6 +3801,9 @@ module Krikri
           return {task, substituted_params, substituted_env, keyword_failure_json(error, task)}
         end
         task = resolve_templated_action(task, substitutor) if resolve_action
+        if failed = templated_args_failure(task, substitutor)
+          return {task, substituted_params, substituted_env, failed}
+        end
         substituted_params = expand_templated_args(substitute_task_params(task.params, substitutor, native_containers: task.module_name.ends_with?("set_fact"), module_name: task.module_name, task: task), substitutor, task)
       rescue ex : BlockNameKeywordError
         return {task, substituted_params, substituted_env, block_name_keyword_failure_json(ex, task)}
@@ -4327,10 +4350,11 @@ module Krikri
       if resolved.nil? && (raw = task.async_raw)
         begin
           resolved = substitute_async_value(substitutor.substitute(raw, strict: true))
-        rescue ex : UndefinedVariableError
+        rescue ex
+          raise ex unless keyword_render_failure?(ex)
           # The YAML keyword is spelled async:, but real's Task field (and
           # therefore the failure text) calls it async_val.
-          raise TaskKeywordError.new("async_val", ex.message, keyword_value_origin(task, "async"), ex.blamed_name)
+          raise task_keyword_error("async_val", ex, keyword_value_origin(task, "async"))
         end
       end
       resolved
@@ -4684,6 +4708,9 @@ module Krikri
       # via ssh") instead of Ansible's one clean failed task.
       if (conn_type = dispatch_vars["ansible_connection"]?.try(&.as_s?)) &&
          PluginManager.connection_plugin_not_found?(conn_type, PluginManager.playbook_dir_from(dispatch_vars))
+        if failure = connection_keyword_failure(task, host, vars_context)
+          return failure
+        end
         return apply_changed_failed_when(task, JSON.parse({
           "changed" => false,
           "failed"  => true,
@@ -4823,8 +4850,9 @@ module Krikri
       if resolved_poll.nil? && (raw_poll = task.poll_raw)
         begin
           resolved_poll = substitute_async_value(substitutor.substitute(raw_poll, strict: true))
-        rescue ex : UndefinedVariableError
-          return keyword_failure_json(TaskKeywordError.new("poll", ex.message, blamed_name: ex.blamed_name), task)
+        rescue ex
+          raise ex unless keyword_render_failure?(ex)
+          return keyword_failure_json(task_keyword_error("poll", ex), task)
         end
       end
       if resolved_async && (resolved_async != task.async_seconds || resolved_poll != task.poll_seconds)
@@ -6471,7 +6499,7 @@ module Krikri
         # Tolerating shapes (`default(...)`, `is defined`) still pass the
         # strict span's own probe and keep rendering as before.
         substitutor.substitute(clause, strict: true)
-      rescue e : UndefinedVariableError | RenderExpressionError | VariableSubstitutor::FilterEngine::UnknownFilterError | VariableSubstitutor::UnknownTestError
+      rescue e : UndefinedVariableError | RenderExpressionError | VariableSubstitutor::FilterEngine::UnknownFilterError | VariableSubstitutor::UnknownTestError | Krikri::ExpressionFailure
         # Render-phase failures word themselves once at the shared wording
         # table (a whole-template clause gets "Error rendering template:" /
         # "Syntax error in template:"; a bare undefined name keeps the
@@ -6660,7 +6688,7 @@ module Krikri
         emit_conditional_delimiters_deprecation(pending_delimiters_deprecation)
         ConditionalEvaluator.evaluate(rendered_condition, eval_context, strict: true, raise_undefined: true)
       end
-    rescue e : ConditionalEvaluator::ConditionalBooleanError | ConditionalEvaluator::UndefinedVariableError | ConditionalEvaluator::UntrustedExpressionError | Krikri::FilterPluginError | Krikri::TestPluginError | VariableSubstitutor::FilterEngine::UnknownFilterError | ChangedFailedWhenRenderSyntaxError | RenderExpressionError
+    rescue e : ConditionalEvaluator::ConditionalBooleanError | ConditionalEvaluator::UndefinedVariableError | ConditionalEvaluator::UntrustedExpressionError | Krikri::ExpressionFailure | VariableSubstitutor::FilterEngine::UnknownFilterError | ChangedFailedWhenRenderSyntaxError | RenderExpressionError
       hash["failed"] = JSON::Any.new(true)
       detail = changed_failed_when_error_text(task, clause_key, clause, host, e)
       hash["#{clause_key}_result"] = JSON::Any.new(detail)
@@ -6953,7 +6981,12 @@ module Krikri
     # by the caller BEFORE the failure is returned instead of a dispatch.
     private def resolve_task_timeout(task : Task, substitutor : VarSubstitutor) : {Int64?, JSON::Any?}
       if expr = task.timeout_kw.expr
-        rendered = substitutor.substitute(expr)
+        rendered = begin
+          substitutor.substitute(expr)
+        rescue ex
+          raise ex unless keyword_render_failure?(ex)
+          return {nil, keyword_failure_json(task_keyword_error("timeout", ex), task)}
+        end
         return resolve_inherited_task_timeout(task, substitutor) if rendered == Krikri::OMIT_SENTINEL
         if period = rendered.strip.to_i64?
           return validate_task_timeout(period)
@@ -7134,6 +7167,9 @@ module Krikri
     private def timeout_keyword_value_origin(task : Task) : String?
       path = task.source_file
       return nil unless path && task.source_line > 0 && File.file?(path)
+      if inline = mid_line_keyword_value(task, "timeout")
+        return ErrorBlock.origin_context(path, inline[0] + 1, inline[1])
+      end
       lines = File.read_lines(path)
       ((task.source_line - 1)...lines.size).each do |idx|
         line = lines[idx]
@@ -7413,6 +7449,10 @@ module Krikri
                                task.no_log_parent_scope
       inherited.check_mode = task.include_apply_check_mode
       inherited.check_mode_expr = task.include_apply_check_mode_expr
+      inherited.templated_keywords = task.parent_templated_keywords
+      if applied = task.include_apply_templated_keywords
+        inherited.templated_keywords = inherited.templated_keywords.merge(applied)
+      end
       inherited.run_once_expr = task.run_once_expr
       inherited.any_errors_fatal_expr = task.any_errors_fatal_expr
       # `throttle:` is parent-inherited in real too, and every task a static

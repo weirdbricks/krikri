@@ -1,0 +1,471 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [reset the counters] ******************************************************
+ok: [localhost]
+
+TASK [filter argument] *********************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': 'nope' is undefined
+
+Task failed.
+Origin: <WORK>/playbook.yml:11:7
+
+ 9       shell: rm -f cnt_*
+10       changed_when: false
+11     - name: filter argument
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:12:7
+
+10       changed_when: false
+11     - name: filter argument
+12       debug: {msg: "{% for i in [1] %}{{ lookup('pipe', 'echo ok') | replace(nope, 'x') }}{% endfor %}"}
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': 'nope' is undefined
+Origin: <WORK>/playbook.yml:12:20
+
+10       changed_when: false
+11     - name: filter argument
+12       debug: {msg: "{% for i in [1] %}{{ lookup('pipe', 'echo ok') | replace(nope, 'x') }}{% endfor %}"}
+                      ^ column 20
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': 'nope' is undefined"}
+...ignoring
+
+TASK [test argument] ***********************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': 'nope' is undefined
+
+Task failed.
+Origin: <WORK>/playbook.yml:14:7
+
+12       debug: {msg: "{% for i in [1] %}{{ lookup('pipe', 'echo ok') | replace(nope, 'x') }}{% endfor %}"}
+13       ignore_errors: true
+14     - name: test argument
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:15:7
+
+13       ignore_errors: true
+14     - name: test argument
+15       debug: {msg: "{% for i in [1] %}{{ lookup('pipe', 'echo ok') is match(nope) }}{% endfor %}"}
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': 'nope' is undefined
+Origin: <WORK>/playbook.yml:15:20
+
+13       ignore_errors: true
+14     - name: test argument
+15       debug: {msg: "{% for i in [1] %}{{ lookup('pipe', 'echo ok') is match(nope) }}{% endfor %}"}
+                      ^ column 20
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': 'nope' is undefined"}
+...ignoring
+
+TASK [function argument] *******************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': 'nope' is undefined
+
+Task failed.
+Origin: <WORK>/playbook.yml:17:7
+
+15       debug: {msg: "{% for i in [1] %}{{ lookup('pipe', 'echo ok') is match(nope) }}{% endfor %}"}
+16       ignore_errors: true
+17     - name: function argument
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:18:7
+
+16       ignore_errors: true
+17     - name: function argument
+18       debug: {msg: "{% for i in [1] %}{{ lookup('pipe', 'echo ok') }}{{ dict(a=nope) }}{% endfor %}"}
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': 'nope' is undefined
+Origin: <WORK>/playbook.yml:18:20
+
+16       ignore_errors: true
+17     - name: function argument
+18       debug: {msg: "{% for i in [1] %}{{ lookup('pipe', 'echo ok') }}{{ dict(a=nope) }}{% endfor %}"}
+                      ^ column 20
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': 'nope' is undefined"}
+...ignoring
+
+TASK [concatenation] ***********************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': 'nope' is undefined
+
+Task failed.
+Origin: <WORK>/playbook.yml:20:7
+
+18       debug: {msg: "{% for i in [1] %}{{ lookup('pipe', 'echo ok') }}{{ dict(a=nope) }}{% endfor %}"}
+19       ignore_errors: true
+20     - name: concatenation
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:21:7
+
+19       ignore_errors: true
+20     - name: concatenation
+21       debug: {msg: "{% for i in [1] %}{{ lookup('pipe', 'echo ok') ~ nope }}{% endfor %}"}
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': 'nope' is undefined
+Origin: <WORK>/playbook.yml:21:20
+
+19       ignore_errors: true
+20     - name: concatenation
+21       debug: {msg: "{% for i in [1] %}{{ lookup('pipe', 'echo ok') ~ nope }}{% endfor %}"}
+                      ^ column 20
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': 'nope' is undefined"}
+...ignoring
+
+TASK [comparison] **************************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': 'nope' is undefined
+
+Task failed.
+Origin: <WORK>/playbook.yml:23:7
+
+21       debug: {msg: "{% for i in [1] %}{{ lookup('pipe', 'echo ok') ~ nope }}{% endfor %}"}
+22       ignore_errors: true
+23     - name: comparison
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:24:7
+
+22       ignore_errors: true
+23     - name: comparison
+24       debug: {msg: "{% for i in [1] %}{% if lookup('pipe', 'echo ok') < nope %}y{% endif %}{% endfor %}"}
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': 'nope' is undefined
+Origin: <WORK>/playbook.yml:24:20
+
+22       ignore_errors: true
+23     - name: comparison
+24       debug: {msg: "{% for i in [1] %}{% if lookup('pipe', 'echo ok') < nope %}y{% endif %}{% endfor %}"}
+                      ^ column 20
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': 'nope' is undefined"}
+...ignoring
+
+TASK [attribute] ***************************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': object of type 'dict' has no attribute 'zzz'
+
+Task failed.
+Origin: <WORK>/playbook.yml:26:7
+
+24       debug: {msg: "{% for i in [1] %}{% if lookup('pipe', 'echo ok') < nope %}y{% endif %}{% endfor %}"}
+25       ignore_errors: true
+26     - name: attribute
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:27:7
+
+25       ignore_errors: true
+26     - name: attribute
+27       debug: {msg: "{% for i in [1] %}{{ lookup('pipe', 'echo ok') }}{{ d.zzz }}{% endfor %}"}
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': object of type 'dict' has no attribute 'zzz'
+Origin: <WORK>/playbook.yml:27:20
+
+25       ignore_errors: true
+26     - name: attribute
+27       debug: {msg: "{% for i in [1] %}{{ lookup('pipe', 'echo ok') }}{{ d.zzz }}{% endfor %}"}
+                      ^ column 20
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': object of type 'dict' has no attribute 'zzz'"}
+...ignoring
+
+TASK [subscript of undefined] **************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': 'nope' is undefined
+
+Task failed.
+Origin: <WORK>/playbook.yml:29:7
+
+27       debug: {msg: "{% for i in [1] %}{{ lookup('pipe', 'echo ok') }}{{ d.zzz }}{% endfor %}"}
+28       ignore_errors: true
+29     - name: subscript of undefined
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:30:7
+
+28       ignore_errors: true
+29     - name: subscript of undefined
+30       debug: {msg: "{% for i in [1] %}{{ lookup('pipe', 'echo ok') }}{{ nope.x }}{% endfor %}"}
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': 'nope' is undefined
+Origin: <WORK>/playbook.yml:30:20
+
+28       ignore_errors: true
+29     - name: subscript of undefined
+30       debug: {msg: "{% for i in [1] %}{{ lookup('pipe', 'echo ok') }}{{ nope.x }}{% endfor %}"}
+                      ^ column 20
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': 'nope' is undefined"}
+...ignoring
+
+TASK [if condition] ************************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': 'nope' is undefined
+
+Task failed.
+Origin: <WORK>/playbook.yml:32:7
+
+30       debug: {msg: "{% for i in [1] %}{{ lookup('pipe', 'echo ok') }}{{ nope.x }}{% endfor %}"}
+31       ignore_errors: true
+32     - name: if condition
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:33:7
+
+31       ignore_errors: true
+32     - name: if condition
+33       debug: {msg: "{% for i in [1] %}{% if nope %}y{% endif %}{{ lookup('pipe', 'echo ok') }}{% endfor %}"}
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': 'nope' is undefined
+Origin: <WORK>/playbook.yml:33:20
+
+31       ignore_errors: true
+32     - name: if condition
+33       debug: {msg: "{% for i in [1] %}{% if nope %}y{% endif %}{{ lookup('pipe', 'echo ok') }}{% endfor %}"}
+                      ^ column 20
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': 'nope' is undefined"}
+...ignoring
+
+TASK [loop source] *************************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': 'nope' is undefined
+
+Task failed.
+Origin: <WORK>/playbook.yml:35:7
+
+33       debug: {msg: "{% for i in [1] %}{% if nope %}y{% endif %}{{ lookup('pipe', 'echo ok') }}{% endfor %}"}
+34       ignore_errors: true
+35     - name: loop source
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:36:7
+
+34       ignore_errors: true
+35     - name: loop source
+36       debug: {msg: "{% for i in [1] %}{% for j in nope %}{% endfor %}{{ lookup('pipe', 'echo ok') }}{% endfor %}"}
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': 'nope' is undefined
+Origin: <WORK>/playbook.yml:36:20
+
+34       ignore_errors: true
+35     - name: loop source
+36       debug: {msg: "{% for i in [1] %}{% for j in nope %}{% endfor %}{{ lookup('pipe', 'echo ok') }}{% endfor %}"}
+                      ^ column 20
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': 'nope' is undefined"}
+...ignoring
+
+TASK [query function] **********************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': 'nope' is undefined
+
+Task failed.
+Origin: <WORK>/playbook.yml:38:7
+
+36       debug: {msg: "{% for i in [1] %}{% for j in nope %}{% endfor %}{{ lookup('pipe', 'echo ok') }}{% endfor %}"}
+37       ignore_errors: true
+38     - name: query function
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:39:7
+
+37       ignore_errors: true
+38     - name: query function
+39       debug: {msg: "{% for i in [1] %}{{ q('pipe', 'echo ok') | join(nope) }}{% endfor %}"}
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': 'nope' is undefined
+Origin: <WORK>/playbook.yml:39:20
+
+37       ignore_errors: true
+38     - name: query function
+39       debug: {msg: "{% for i in [1] %}{{ q('pipe', 'echo ok') | join(nope) }}{% endfor %}"}
+                      ^ column 20
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': 'nope' is undefined"}
+...ignoring
+
+TASK [mixed text] **************************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': 'nope' is undefined
+
+Task failed.
+Origin: <WORK>/playbook.yml:41:7
+
+39       debug: {msg: "{% for i in [1] %}{{ q('pipe', 'echo ok') | join(nope) }}{% endfor %}"}
+40       ignore_errors: true
+41     - name: mixed text
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:42:7
+
+40       ignore_errors: true
+41     - name: mixed text
+42       debug: {msg: "a {{ lookup('pipe', 'echo ok') | replace(nope, 'x') }} b {% if true %}{% endif %}"}
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': 'nope' is undefined
+Origin: <WORK>/playbook.yml:42:20
+
+40       ignore_errors: true
+41     - name: mixed text
+42       debug: {msg: "a {{ lookup('pipe', 'echo ok') | replace(nope, 'x') }} b {% if true %}{% endif %}"}
+                      ^ column 20
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': 'nope' is undefined"}
+...ignoring
+
+TASK [default rescues] *********************************************************
+ok: [localhost] => {
+    "msg": "ok"
+}
+
+TASK [is defined] **************************************************************
+ok: [localhost] => {
+    "msg": "okFalse"
+}
+
+TASK [untaken branch] **********************************************************
+ok: [localhost] => {
+    "msg": "ok"
+}
+
+TASK [short circuit] ***********************************************************
+ok: [localhost] => {
+    "msg": "FalseTrue"
+}
+
+TASK [lookup runs once] ********************************************************
+ok: [localhost] => {
+    "msg": "ok"
+}
+
+TASK [query runs once] *********************************************************
+ok: [localhost] => {
+    "msg": [
+        "ok"
+    ]
+}
+
+TASK [lookup runs once on failure] *********************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': 'nope' is undefined
+
+Task failed.
+Origin: <WORK>/playbook.yml:62:7
+
+60       debug: {msg: "{% for i in [1] %}{{ q('pipe', 'echo x >> cnt_q; echo ok') }}{% endfor %}"}
+61       ignore_errors: true
+62     - name: lookup runs once on failure
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:63:7
+
+61       ignore_errors: true
+62     - name: lookup runs once on failure
+63       debug: {msg: "{% for i in [1] %}{{ lookup('pipe', 'echo x >> cnt_fail; echo ok') }}{{ nope }}{% endfor %}"}
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': 'nope' is undefined
+Origin: <WORK>/playbook.yml:63:20
+
+61       ignore_errors: true
+62     - name: lookup runs once on failure
+63       debug: {msg: "{% for i in [1] %}{{ lookup('pipe', 'echo x >> cnt_fail; echo ok') }}{{ nope }}{% endfor %}"}
+                      ^ column 20
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': 'nope' is undefined"}
+...ignoring
+
+TASK [variable holding a lookup runs once] *************************************
+ok: [localhost] => {
+    "msg": "okok"
+}
+
+TASK [set_fact runs the lookup once] *******************************************
+ok: [localhost]
+
+TASK [count] *******************************************************************
+ok: [localhost]
+
+TASK [each lookup ran once] ****************************************************
+ok: [localhost] => {
+    "counts.stdout_lines": [
+        "cnt_fail:1",
+        "cnt_held:1",
+        "cnt_lookup:1",
+        "cnt_q:1",
+        "cnt_set_fact:1"
+    ]
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=23   changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=12  
+

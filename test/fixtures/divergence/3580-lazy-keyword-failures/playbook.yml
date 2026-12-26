@@ -1,0 +1,209 @@
+# Real templates every keyword of a task that runs, whether or not the task
+# reads the value, so one that raises fails the task. A skipped task does not.
+- hosts: h1
+  gather_facts: false
+  tasks:
+    - name: retries without until
+      debug:
+        msg: hi
+      retries: "{{ lookup('file', '/nonexist') }}"
+      ignore_errors: true
+    - name: retries with until
+      debug:
+        msg: hi
+      until: true
+      retries: "{{ 'x' | from_json }}"
+      ignore_errors: true
+    - name: delay without retries
+      debug:
+        msg: hi
+      delay: "{{ nope }}"
+      ignore_errors: true
+    - name: check_mode
+      debug:
+        msg: hi
+      check_mode: "{{ lookup('file', '/nonexist') }}"
+      ignore_errors: true
+    - name: diff
+      debug:
+        msg: hi
+      diff: "{{ 'x' | from_json }}"
+      ignore_errors: true
+    - name: remote_user
+      debug:
+        msg: hi
+      remote_user: "{{ lookup('file', '/nonexist') }}"
+      ignore_errors: true
+    - name: port
+      debug:
+        msg: hi
+      port: "{{ 'x' | from_json }}"
+      ignore_errors: true
+    - name: connection
+      debug:
+        msg: hi
+      connection: "{{ lookup('file', '/nonexist') }}"
+      ignore_errors: true
+    - name: delegate_facts
+      debug:
+        msg: hi
+      delegate_facts: "{{ nope }}"
+      ignore_errors: true
+    - name: ignore_unreachable
+      debug:
+        msg: hi
+      ignore_unreachable: "{{ lookup('file', '/nonexist') }}"
+      ignore_errors: true
+    - name: debugger
+      debug:
+        msg: hi
+      debugger: "{{ 'x' | from_json }}"
+      ignore_errors: true
+    - name: become_method without become
+      debug:
+        msg: hi
+      become_method: "{{ lookup('file', '/nonexist') }}"
+      ignore_errors: true
+    - name: become_exe without become
+      debug:
+        msg: hi
+      become_exe: "{{ nope }}"
+      ignore_errors: true
+    - name: poll without async
+      debug:
+        msg: hi
+      poll: "{{ lookup('file', '/nonexist') }}"
+      ignore_errors: true
+    - name: timeout
+      debug:
+        msg: hi
+      timeout: "{{ nope }}"
+      ignore_errors: true
+    - name: args
+      debug:
+        msg: hi
+      args: "{{ lookup('file', '/nonexist') }}"
+      ignore_errors: true
+    - name: args, raising filter
+      debug:
+        msg: hi
+      args: "{{ 'x' | from_json }}"
+      ignore_errors: true
+    - name: loop_control.pause
+      debug:
+        msg: hi
+      loop: [a]
+      loop_control:
+        pause: "{{ lookup('file', '/nonexist') }}"
+      ignore_errors: true
+    - name: loop_control.extended
+      debug:
+        msg: hi
+      loop: [a]
+      loop_control:
+        extended: "{{ lookup('file', '/nonexist') }}"
+      ignore_errors: true
+    - name: loop_control.index_var
+      debug:
+        msg: hi
+      loop: [a]
+      loop_control:
+        index_var: "{{ lookup('file', '/nonexist') }}"
+      ignore_errors: true
+    - name: loop_control.loop_var
+      debug:
+        msg: hi
+      loop: [a]
+      loop_control:
+        loop_var: "{{ lookup('file', '/nonexist') }}"
+      ignore_errors: true
+    - name: include_vars name
+      include_vars:
+        file: vars.yml
+        name: "{{ lookup('file', '/nonexist') }}"
+      ignore_errors: true
+    - name: include_tasks apply
+      include_tasks:
+        file: included.yml
+        apply:
+          check_mode: "{{ lookup('file', '/nonexist') }}"
+      ignore_errors: true
+    - name: skipped tasks template nothing
+      debug:
+        msg: hi
+      when: false
+      retries: "{{ lookup('file', '/nonexist') }}"
+      check_mode: "{{ lookup('file', '/nonexist') }}"
+      remote_user: "{{ lookup('file', '/nonexist') }}"
+      args: "{{ lookup('file', '/nonexist') }}"
+    - block:
+        - name: block check_mode
+          debug:
+            msg: hi
+      check_mode: "{{ lookup('file', '/nonexist') }}"
+      rescue:
+        - name: rescued
+          debug:
+            msg: rescued
+          check_mode: false
+
+- hosts: h1
+  gather_facts: false
+  check_mode: "{{ lookup('file', '/nonexist') }}"
+  tasks:
+    - name: play check_mode
+      debug:
+        msg: hi
+      ignore_errors: true
+
+- hosts: h1
+  gather_facts: false
+  port: "{{ lookup('file', '/nonexist') }}"
+  tasks:
+    - name: play port
+      debug:
+        msg: hi
+      ignore_errors: true
+
+- hosts: h1
+  gather_facts: false
+  remote_user: "{{ lookup('file', '/nonexist') }}"
+  tasks:
+    - name: play remote_user
+      debug:
+        msg: hi
+      ignore_errors: true
+
+- hosts: h1,h2
+  gather_facts: false
+  tasks:
+    - block:
+        - name: a block's ignore_errors that raises ignores nothing
+          debug:
+            msg: hi
+          when: inventory_hostname == 'h2'
+      ignore_errors: "{{ lookup('file', '/nonexist') }}"
+    - name: only the other host gets here
+      debug:
+        msg: after
+
+- hosts: h1
+  gather_facts: false
+  tasks:
+    - name: notify
+      command: "true"
+      notify: h
+  handlers:
+    - name: h
+      debug:
+        msg: hi
+      args: "{{ lookup('file', '/nonexist') }}"
+      ignore_errors: true
+
+- hosts: h1
+  gather_facts: false
+  tasks:
+    - name: run_once ends the run
+      debug:
+        msg: hi
+      run_once: "{{ lookup('file', '/nonexist') }}"

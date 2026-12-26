@@ -64,12 +64,12 @@ describe "homebrew formulas" do
       .must_equal(true, "krikri-multiarch formula does not install krikri-lint")
   end
 
-  it "install krikri-vault in both formulas, only where the pinned tarball has it" do
-    # krikri-vault is not in the pinned release tarball yet, so an
-    # unconditional bin.install would fail brew install; each formula must
-    # guard it with File.exist? (the multiarch one on its per-arch path).
-    File.read(FORMULAS["krikri"]).includes?("bin.install \"krikri-vault\" if File.exist?(\"krikri-vault\")")
-      .must_equal(true, "krikri formula does not install krikri-vault behind a File.exist? guard")
+  it "install krikri-vault in both formulas" do
+    # release.yml writes krikri.rb with a plain bin.install: every tarball
+    # since v0.9.4241 has the binary. The multiarch formula keeps the
+    # File.exist? guard it got while the pinned bundle lacked it.
+    File.read(FORMULAS["krikri"]).includes?("bin.install \"krikri-vault\"")
+      .must_equal(true, "krikri formula does not install krikri-vault")
     File.read(FORMULAS["krikri-multiarch"]).includes?("bin.install \"\#{arch}/krikri-vault\" if File.exist?(\"\#{arch}/krikri-vault\")")
       .must_equal(true, "krikri-multiarch formula does not install krikri-vault behind a File.exist? guard")
   end

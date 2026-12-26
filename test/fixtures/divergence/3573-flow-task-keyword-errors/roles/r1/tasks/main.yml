@@ -1,0 +1,2 @@
+- {name: rw, ignore_errors: true, debug: {msg: x}, when: nope}
+- {name: re, ignore_errors: true, command: 'true', environment: {A: "{{ nope }}"}}

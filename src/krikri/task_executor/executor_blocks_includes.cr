@@ -208,7 +208,12 @@ module Krikri
         # ansible only has ignore_unreachable: for that, and leaving it
         # un-halted made every later task report the same unreachable
         # again (live-verified vs 2.21.6).
-        halt_if_failed(task, host, block_failed[host.name] || lost, force_halt: lost, new_failure: false)
+        # A block's templated ignore_errors: that raises cannot un-halt the
+        # host: each child already failed on that keyword.
+        unreadable = block_failed[host.name] && task.ignore_errors_kw.expr &&
+                     ignore_errors_keyword_undefined_error(task, build_vars_context(task, host))
+        halt_if_failed(task, host, block_failed[host.name] || lost, force_halt: lost, new_failure: false,
+          ignore_errors: unreadable ? false : nil)
       end
     end
 
@@ -339,7 +344,7 @@ module Krikri
           with_include_tasks_path_site(task) do
             substitutor.substitute(task.include_file.as(String), strict: true)
           end
-        rescue ex : UndefinedVariableError
+        rescue ex : UndefinedVariableError | ExpressionFailure | VariableSubstitutor::FilterEngine::FilterFailureError
           # Ansible fails the include task at task-args finalization when
           # its path template references an undefined variable, before any
           # file lookup happens - a non-strict render turns the var into
@@ -347,7 +352,7 @@ module Krikri
           # missing instead (live-verified vs 2.19.11). A failed include
           # shows what it captured, so the held readings print here.
           hold_include_statement_readings(host)
-          fail_include_tasks_undefined_var(task, host, ex)
+          fail_include_tasks_path_render(task, host, ex)
           next
         rescue ex
           ResultDisplay.finish_deferred_fact_deprecations(flush: true)
@@ -670,8 +675,12 @@ module Krikri
       case raw = value.raw
       when String
         return value unless raw.includes?("{{") || raw.includes?("{%") || raw.includes?("{#")
-        if native = evaluate_bare_mustache_preserving_type(raw, vars_context)
-          return native
+        begin
+          if native = evaluate_bare_mustache_preserving_type(raw, vars_context)
+            return native
+          end
+        rescue ExpressionFailure
+          return value
         end
         substitutor = VarSubstitutor.new(vars: vars_context, host_name: host_name)
         # An invocation var whose render hits an UNDEFINED variable stays
@@ -681,7 +690,9 @@ module Krikri
         # keep the lenient render.
         rendered = begin
           substitutor.substitute(raw, strict: true)
-        rescue UndefinedVariableError
+        rescue UndefinedVariableError | ExpressionFailure | VariableSubstitutor::FilterEngine::FilterFailureError
+          # A lookup that raises is lazy the same way: it fails the child
+          # task that reads the var, or nothing when none does.
           return value
         rescue
           substitutor.substitute(raw)
@@ -1142,6 +1153,24 @@ module Krikri
       paths.each { |path| PlaybookParser.warn_reserved_toplevel_vars_file(path) }
     end
 
+    # Runs a controller-side action that books its own result, then notifies.
+    # Those actions report nothing back, so "changed and did not fail" (what
+    # real's strategy notifies on) is read off the recap counters. Returns it.
+    private def execute_self_booking_action(task : Task, host : Host) : Bool
+      stats = @results[host.name]
+      before = {stats["changed"], stats["failed"], stats["ignored"]}
+      if task.include_vars?
+        execute_include_vars(task, host)
+      else
+        execute_validate_argument_spec(task, host)
+      end
+      changed = stats["changed"] > before[0] && stats["failed"] == before[1] && stats["ignored"] == before[2]
+      if changed && (notify_list = task.notify)
+        notify_handlers(task, host, notify_list)
+      end
+      changed
+    end
+
     private def execute_include_vars(task : Task, host : Host) : Nil
       # Real runs the whole task inside a DeferredWarningContext (executor/
       # task_executor.py's _execute), so every deprecation its controller-side
@@ -1364,7 +1393,7 @@ module Krikri
           substitutor = VarSubstitutor.new(vars: item_context, host_name: host.name)
           candidate = begin
             render_include_vars_path(substitutor, task, task.include_vars_kw.origin_key, task.include_vars_kw.file || "")
-          rescue ex : UndefinedVariableError | FirstFoundLookupError
+          rescue ex : UndefinedVariableError | ExpressionFailure | VariableSubstitutor::FilterEngine::FilterFailureError
             # Ansible templates include_vars's own path strictly: an
             # undefined path var fails THIS task rather than looking up
             # "file not found: undefined".
@@ -1706,7 +1735,7 @@ module Krikri
       end
       candidate = begin
         render_include_vars_path(substitutor, task, task.include_vars_kw.origin_key, task.include_vars_kw.file || "")
-      rescue ex : UndefinedVariableError | FirstFoundLookupError
+      rescue ex : UndefinedVariableError | ExpressionFailure | VariableSubstitutor::FilterEngine::FilterFailureError
         # Ansible fails the include_vars task ITSELF when its path
         # template references an undefined variable ("Error while resolving
         # value for '_raw_params': 'users' is undefined", rc=2), not
@@ -1862,8 +1891,9 @@ module Krikri
       raw_dir = task.include_vars_kw.dir || ""
       candidate = begin
         render_include_vars_path(substitutor, task, task.include_vars_kw.origin_key, raw_dir)
-      rescue ex : UndefinedVariableError
-        finish_include_vars_failure(task, host, ex.message || "is undefined", blamed_name: ex.blamed_name)
+      rescue ex : UndefinedVariableError | ExpressionFailure | VariableSubstitutor::FilterEngine::FilterFailureError
+        finish_include_vars_failure(task, host, ex.message || "is undefined",
+          blamed_name: ex.is_a?(UndefinedVariableError) ? ex.blamed_name : nil)
         return
       end
       # Real's _set_dir_defaults files the bare-string `ignore_files:`
@@ -3718,7 +3748,7 @@ module Krikri
         with_include_tasks_path_site(task) do
           substitutor.substitute(task.include_file.as(String), strict: true)
         end
-      rescue ex : UndefinedVariableError
+      rescue ex : UndefinedVariableError | ExpressionFailure | VariableSubstitutor::FilterEngine::FilterFailureError
         # Same undefined-path failure shape as the batched include path
         # above (live-verified vs 2.19.11). Returns :ok because the
         # failure's stats are booked inside the helper - the looped
@@ -3726,7 +3756,7 @@ module Krikri
         # failed include's result shows what it captured, readings
         # included, so they print here.
         hold_include_statement_readings(host)
-        fail_include_tasks_undefined_var(task, host, ex)
+        fail_include_tasks_path_render(task, host, ex)
         return :ok
       rescue ex
         ResultDisplay.finish_deferred_fact_deprecations(flush: true)
@@ -3977,13 +4007,12 @@ module Krikri
     # the ordinary finalization-failure shape (ignore_errors: applies, the
     # host halts only when the failure stands), unlike the missing-file
     # failure below whose ignore_errors: never applies.
-    private def fail_include_tasks_undefined_var(task : Task, host : Host, ex : UndefinedVariableError) : Nil
+    private def fail_include_tasks_path_render(task : Task, host : Host, ex : Exception) : Nil
       replay_include_statement_readings(host)
       # include_tasks is free-form, so its failing arg is always
       # _raw_params - the same key convention the include_vars path's
       # undefined branch uses.
-      wrapped = UndefinedVariableError.new("Error while resolving value for '_raw_params': #{ex.message}", ex.blamed_name)
-      wrapped.value_resolution_wrapped = true
+      wrapped = resolving_value_error("_raw_params", ex.message.to_s, ex)
       emit_finalization_error_block(task, wrapped, host)
       result = finalization_failure_json(wrapped, task)
       if register_name = task.register

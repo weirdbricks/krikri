@@ -444,47 +444,25 @@ module Krikri
     end
 
     # retemplated_loop_source_value's pure block-tag branch (issue
-    # 3295 leftover): extracted verbatim; the renderer construction,
-    # whole-template render and single-chunk typed-value scan are
-    # unchanged, only relocated.
+    # 3295 leftover): the render now goes through the shared strict,
+    # chunk-capturing block-tag renderer (issue #3578).
     private def retemplated_loop_block_tag_value(raw : String, vars_context : Hash(String, JSON::Any)) : JSON::Any
-      # Ansible's native templating types a rendered template by
-      # RUNTIME output chunks, not by static AST: when the taken
-      # branch contributes exactly ONE `{{ }}` expression chunk and
-      # no text of its own, that chunk keeps its native type (a
-      # `{% if %}{{ a_real_list }}{% else %}['dummy']{% endif %}`
-      # over a present fact iterates as a list - HanXHX.debian_
-      # bootstrap's warm phase); literal text - including the
-      # `['dummy']` else-branch of that same template - finalizes
-      # as a plain STRING however list-looking it reads (the cold
-      # phase then hard-fails "The `loop` value must resolve to a
-      # 'list', not 'str'."; live-verified vs 2.19.11, issue #379).
-      # Re-parsing the rendered text unconditionally (the old
-      # behavior) silently iterated the cold case.
-      renderer = VariableSubstitutor::JinjaRenderer.new(vars_context)
-      rendered = renderer.render(raw)
-      value = VariableSubstitutor::Rerender.rendered_value(raw, rendered)
-      raw.scan(/\{\{(.*?)\}\}/m) do |span_match|
-        span = span_match[1].strip
-        next if span.empty?
-        # The span's alone-rendered display equals the whole
-        # template's render iff that expression was the only output
-        # chunk the taken path emitted (literal text or untrimmed
-        # whitespace around it would make the two differ - exactly
-        # ansible's multi-chunk finalization staying a string).
-        next unless renderer.render("{{ #{span} }}") == rendered
-        typed = begin
-          VariableSubstitutor::JinjaRenderer.evaluate_structured(span, vars_context)
-        rescue ex
-          raise ex unless structured_evaluate_failure?(ex)
-          nil
-        end
-        if typed
-          value = typed
-          break
-        end
+      render_loop_block_tag_source(raw, vars_context)
+    end
+
+    # A loop source written as block-tag Jinja (`{% if %}...{% endif %}`,
+    # `{% set l = [...] %}{{ l }}`): ansible templates the whole source in
+    # one templar operation, so a consumed undefined fails the task (even
+    # one reached through a stored variable) and native typing keeps a
+    # single output node's type, with a zero-output render becoming None.
+    # The strict chunk-capturing substitute owns both rules.
+    private def render_loop_block_tag_source(raw : String, vars_context : Hash(String, JSON::Any)) : JSON::Any
+      rendered = VarSubstitutor.new(vars: vars_context).substitute(raw, strict: true, native: true)
+      if typed = Krikri.native_typed_scalar(rendered)
+        return typed
       end
-      value
+      return JSON::Any.new(nil) if VariableSubstitutor::Rerender.zero_output_blank?(raw, rendered)
+      JSON::Any.new(rendered)
     end
 
     # retemplated_loop_source_value's non-block-tag fallback (issue

@@ -1,0 +1,309 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [undefined name in an if] *************************************************
+[ERROR]: Task failed: 'nope' is undefined
+
+Task failed.
+Origin: <WORK>/playbook.yml:13:7
+
+11     v2: "{% if true %}{{ bad }}{% endif %}"
+12   tasks:
+13     - name: undefined name in an if
+         ^ column 7
+
+<<< caused by >>>
+
+'nope' is undefined
+Origin: <WORK>/playbook.yml:15:13
+
+13     - name: undefined name in an if
+14       debug: {msg: x}
+15       loop: "{% if true %}{{ nope }}{% endif %}"
+               ^ column 13
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: 'nope' is undefined"}
+...ignoring
+
+TASK [undefined attribute in an if] ********************************************
+[ERROR]: Task failed: object of type 'dict' has no attribute 'zz'
+
+Task failed.
+Origin: <WORK>/playbook.yml:17:7
+
+15       loop: "{% if true %}{{ nope }}{% endif %}"
+16       ignore_errors: true
+17     - name: undefined attribute in an if
+         ^ column 7
+
+<<< caused by >>>
+
+object of type 'dict' has no attribute 'zz'
+Origin: <WORK>/playbook.yml:19:13
+
+17     - name: undefined attribute in an if
+18       debug: {msg: x}
+19       loop: "{% if true %}{{ d.zz }}{% endif %}"
+               ^ column 13
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: object of type 'dict' has no attribute 'zz'"}
+...ignoring
+
+TASK [undefined name in a for] *************************************************
+[ERROR]: Task failed: 'nope' is undefined
+
+Task failed.
+Origin: <WORK>/playbook.yml:21:7
+
+19       loop: "{% if true %}{{ d.zz }}{% endif %}"
+20       ignore_errors: true
+21     - name: undefined name in a for
+         ^ column 7
+
+<<< caused by >>>
+
+'nope' is undefined
+Origin: <WORK>/playbook.yml:23:13
+
+21     - name: undefined name in a for
+22       debug: {msg: x}
+23       loop: "{% for x in nope %}{{ x }}{% endfor %}"
+               ^ column 13
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: 'nope' is undefined"}
+...ignoring
+
+TASK [undefined name in a set] *************************************************
+[ERROR]: Task failed: 'nope' is undefined
+
+Task failed.
+Origin: <WORK>/playbook.yml:25:7
+
+23       loop: "{% for x in nope %}{{ x }}{% endfor %}"
+24       ignore_errors: true
+25     - name: undefined name in a set
+         ^ column 7
+
+<<< caused by >>>
+
+'nope' is undefined
+Origin: <WORK>/playbook.yml:27:13
+
+25     - name: undefined name in a set
+26       debug: {msg: x}
+27       loop: "{% set a = nope %}{{ a }}"
+               ^ column 13
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: 'nope' is undefined"}
+...ignoring
+
+TASK [false branch does not consume the undefined] *****************************
+[ERROR]: The `loop` value must resolve to a 'list', not 'NoneType'.
+Origin: <WORK>/playbook.yml:31:13
+
+29     - name: false branch does not consume the undefined
+30       debug: {msg: "<{{ item }}>"}
+31       loop: "{% if false %}{{ nope }}{% endif %}"
+               ^ column 13
+
+Provide a list of items/templates, or a template resolving to a list.
+
+fatal: [localhost]: FAILED! => {"msg": "The `loop` value must resolve to a 'list', not 'NoneType'."}
+...ignoring
+
+TASK [default inside a block tag] **********************************************
+ok: [localhost] => (item=1) => {
+    "msg": "<1>"
+}
+
+TASK [block tag yields a list] *************************************************
+ok: [localhost] => (item=1) => {
+    "msg": "<1>"
+}
+ok: [localhost] => (item=2) => {
+    "msg": "<2>"
+}
+
+TASK [block tag yields a string] ***********************************************
+[ERROR]: The `loop` value must resolve to a 'list', not 'str'.
+Origin: <WORK>/playbook.yml:43:13
+
+41     - name: block tag yields a string
+42       debug: {msg: "<{{ item }}>"}
+43       loop: "{% if true %}abc{% endif %}"
+               ^ column 13
+
+Provide a list of items/templates, or a template resolving to a list.
+
+fatal: [localhost]: FAILED! => {"msg": "The `loop` value must resolve to a 'list', not 'str'."}
+...ignoring
+
+TASK [block tag yields a dict] *************************************************
+[ERROR]: The `loop` value must resolve to a 'list', not 'dict'.
+Origin: <WORK>/playbook.yml:47:13
+
+45     - name: block tag yields a dict
+46       debug: {msg: "<{{ item }}>"}
+47       loop: "{% set m = {'a': 1} %}{{ m }}"
+               ^ column 13
+
+Provide a list of items/templates, or a template resolving to a list.
+
+fatal: [localhost]: FAILED! => {"msg": "The `loop` value must resolve to a 'list', not 'dict'."}
+...ignoring
+
+TASK [with_items undefined in an if] *******************************************
+[ERROR]: Task failed: 'nope' is undefined
+
+Task failed.
+Origin: <WORK>/playbook.yml:49:7
+
+47       loop: "{% set m = {'a': 1} %}{{ m }}"
+48       ignore_errors: true
+49     - name: with_items undefined in an if
+         ^ column 7
+
+<<< caused by >>>
+
+'nope' is undefined
+Origin: <WORK>/playbook.yml:51:19
+
+49     - name: with_items undefined in an if
+50       debug: {msg: "<{{ item }}>"}
+51       with_items: "{% if true %}{{ nope }}{% endif %}"
+                     ^ column 19
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: 'nope' is undefined"}
+...ignoring
+
+TASK [with_items false branch is None] *****************************************
+ok: [localhost] => (item=None) => {
+    "msg": "<>"
+}
+
+TASK [filter failure inside a block tag] ***************************************
+[ERROR]: The filter plugin 'ansible.builtin.from_json' failed: Expecting value: line 1 column 1 (char 0)
+Origin: <WORK>/playbook.yml:59:13
+
+57     - name: filter failure inside a block tag
+58       debug: {msg: "<{{ item }}>"}
+59       loop: "{% if true %}{{ 'x' | from_json }}{% endif %}"
+               ^ column 13
+
+fatal: [localhost]: FAILED! => {"msg": "The filter plugin 'ansible.builtin.from_json' failed: Expecting value: line 1 column 1 (char 0)"}
+...ignoring
+
+TASK [stored-var undefined in a list source] ***********************************
+[ERROR]: Task failed: 'nope' is undefined
+
+Task failed.
+Origin: <WORK>/playbook.yml:61:7
+
+59       loop: "{% if true %}{{ 'x' | from_json }}{% endif %}"
+60       ignore_errors: true
+61     - name: stored-var undefined in a list source
+         ^ column 7
+
+<<< caused by >>>
+
+'nope' is undefined
+Origin: <WORK>/playbook.yml:10:10
+
+ 8     l: [a, b]
+ 9     ok: '{{ l[0] }}'
+10     bad: '{{ nope }}'
+            ^ column 10
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: 'nope' is undefined"}
+...ignoring
+
+TASK [stored-var block-tag undefined source] ***********************************
+[ERROR]: Task failed: 'nope' is undefined
+
+Task failed.
+Origin: <WORK>/playbook.yml:65:7
+
+63       loop: "{% if true %}{{ [ok, bad] }}{% endif %}"
+64       ignore_errors: true
+65     - name: stored-var block-tag undefined source
+         ^ column 7
+
+<<< caused by >>>
+
+'nope' is undefined
+Origin: <WORK>/playbook.yml:10:10
+
+ 8     l: [a, b]
+ 9     ok: '{{ l[0] }}'
+10     bad: '{{ nope }}'
+            ^ column 10
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: 'nope' is undefined"}
+...ignoring
+
+TASK [with_items filter failure inside a block tag] ****************************
+[ERROR]: The filter plugin 'ansible.builtin.from_json' failed: Expecting value: line 1 column 1 (char 0)
+Origin: <WORK>/playbook.yml:71:19
+
+69     - name: with_items filter failure inside a block tag
+70       debug: {msg: "<{{ item }}>"}
+71       with_items: "{% if true %}{{ 'x' | from_json }}{% endif %}"
+                     ^ column 19
+
+fatal: [localhost]: FAILED! => {"msg": "The filter plugin 'ansible.builtin.from_json' failed: Expecting value: line 1 column 1 (char 0)"}
+...ignoring
+
+TASK [with_items stored-var undefined in a list source] ************************
+[ERROR]: Task failed: 'nope' is undefined
+
+Task failed.
+Origin: <WORK>/playbook.yml:73:7
+
+71       with_items: "{% if true %}{{ 'x' | from_json }}{% endif %}"
+72       ignore_errors: true
+73     - name: with_items stored-var undefined in a list source
+         ^ column 7
+
+<<< caused by >>>
+
+'nope' is undefined
+Origin: <WORK>/playbook.yml:10:10
+
+ 8     l: [a, b]
+ 9     ok: '{{ l[0] }}'
+10     bad: '{{ nope }}'
+            ^ column 10
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: 'nope' is undefined"}
+...ignoring
+
+TASK [with_items stored-var block-tag undefined source] ************************
+[ERROR]: Task failed: 'nope' is undefined
+
+Task failed.
+Origin: <WORK>/playbook.yml:77:7
+
+75       with_items: "{% if true %}{{ [ok, bad] }}{% endif %}"
+76       ignore_errors: true
+77     - name: with_items stored-var block-tag undefined source
+         ^ column 7
+
+<<< caused by >>>
+
+'nope' is undefined
+Origin: <WORK>/playbook.yml:10:10
+
+ 8     l: [a, b]
+ 9     ok: '{{ l[0] }}'
+10     bad: '{{ nope }}'
+            ^ column 10
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: 'nope' is undefined"}
+...ignoring
+
+TASK [when false skips before the loop source] *********************************
+skipping: [localhost]
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=17   changed=0    unreachable=0    failed=0    skipped=1    rescued=0    ignored=14  
+

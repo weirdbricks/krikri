@@ -1,0 +1,67 @@
+# An undefined lookup term inside a block tag is the ordinary undefined
+# variable failure of the arg-finalization chain.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: lookup term in an if
+      debug:
+        msg: "{% if true %}{{ lookup('env', nope) }}{% endif %}"
+      ignore_errors: true
+    - name: query term in a for
+      debug:
+        msg: "{% for x in query('env', nope) %}{{ x }}{% endfor %}"
+      ignore_errors: true
+    - name: lookup term in a set
+      debug:
+        msg: "{% set a = lookup('env', nope) %}{{ a }}"
+      ignore_errors: true
+    - name: errors=ignore does not rescue the term
+      debug:
+        msg: "{% if true %}{{ lookup('env', nope, errors='ignore') }}{% endif %}"
+      ignore_errors: true
+    - name: python lookup
+      debug:
+        msg: "{% if true %}{{ lookup('echo_terms', nope) }}{% endif %}"
+      ignore_errors: true
+    - name: file lookup
+      debug:
+        msg: "{% if true %}{{ lookup('file', nope) }}{% endif %}"
+      ignore_errors: true
+    - name: first_found query
+      debug:
+        msg: "{% for x in query('first_found', nope) %}{{ x }}{% endfor %}"
+      ignore_errors: true
+    - name: missing attribute in a term
+      vars:
+        d: {}
+      debug:
+        msg: "{% if true %}{{ lookup('env', d.zz) }}{% endif %}"
+      ignore_errors: true
+    - name: missing index in a term
+      vars:
+        d: []
+      debug:
+        msg: "{% if true %}{{ lookup('env', d[3]) }}{% endif %}"
+      ignore_errors: true
+    - name: set_fact
+      set_fact:
+        a: "{% if true %}{{ lookup('env', nope) }}{% endif %}"
+      ignore_errors: true
+    - name: command
+      command:
+        cmd: "echo {% if true %}{{ lookup('env', nope) }}{% endif %}"
+      ignore_errors: true
+    - name: free-form command
+      command: "echo {% if true %}{{ lookup('env', nope) }}{% endif %}"
+      ignore_errors: true
+    - name: copy content
+      copy:
+        dest: ./never-written
+        content: "{% if true %}{{ lookup('env', nope) }}{% endif %}"
+      ignore_errors: true
+    - name: loop item body
+      loop: [1]
+      debug:
+        msg: "{% if true %}{{ lookup('env', nope) }}{% endif %}"
+      ignore_errors: true

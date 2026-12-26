@@ -1,0 +1,77 @@
+- hosts: localhost
+  gather_facts: false
+  vars:
+    d: {a: 1}
+    l: [1]
+    held: "{{ lookup('pipe', 'echo x >> cnt_held; echo ok') }}"
+  tasks:
+    - name: reset the counters
+      shell: rm -f cnt_*
+      changed_when: false
+    - name: filter argument
+      debug: {msg: "{% for i in [1] %}{{ lookup('pipe', 'echo ok') | replace(nope, 'x') }}{% endfor %}"}
+      ignore_errors: true
+    - name: test argument
+      debug: {msg: "{% for i in [1] %}{{ lookup('pipe', 'echo ok') is match(nope) }}{% endfor %}"}
+      ignore_errors: true
+    - name: function argument
+      debug: {msg: "{% for i in [1] %}{{ lookup('pipe', 'echo ok') }}{{ dict(a=nope) }}{% endfor %}"}
+      ignore_errors: true
+    - name: concatenation
+      debug: {msg: "{% for i in [1] %}{{ lookup('pipe', 'echo ok') ~ nope }}{% endfor %}"}
+      ignore_errors: true
+    - name: comparison
+      debug: {msg: "{% for i in [1] %}{% if lookup('pipe', 'echo ok') < nope %}y{% endif %}{% endfor %}"}
+      ignore_errors: true
+    - name: attribute
+      debug: {msg: "{% for i in [1] %}{{ lookup('pipe', 'echo ok') }}{{ d.zzz }}{% endfor %}"}
+      ignore_errors: true
+    - name: subscript of undefined
+      debug: {msg: "{% for i in [1] %}{{ lookup('pipe', 'echo ok') }}{{ nope.x }}{% endfor %}"}
+      ignore_errors: true
+    - name: if condition
+      debug: {msg: "{% for i in [1] %}{% if nope %}y{% endif %}{{ lookup('pipe', 'echo ok') }}{% endfor %}"}
+      ignore_errors: true
+    - name: loop source
+      debug: {msg: "{% for i in [1] %}{% for j in nope %}{% endfor %}{{ lookup('pipe', 'echo ok') }}{% endfor %}"}
+      ignore_errors: true
+    - name: query function
+      debug: {msg: "{% for i in [1] %}{{ q('pipe', 'echo ok') | join(nope) }}{% endfor %}"}
+      ignore_errors: true
+    - name: mixed text
+      debug: {msg: "a {{ lookup('pipe', 'echo ok') | replace(nope, 'x') }} b {% if true %}{% endif %}"}
+      ignore_errors: true
+    - name: default rescues
+      debug: {msg: "{% for i in [1] %}{{ nope | default(lookup('pipe', 'echo ok')) }}{% endfor %}"}
+      ignore_errors: true
+    - name: is defined
+      debug: {msg: "{% for i in [1] %}{{ lookup('pipe', 'echo ok') }}{{ nope is defined }}{% endfor %}"}
+      ignore_errors: true
+    - name: untaken branch
+      debug: {msg: "{% for i in [1] %}{% if false %}{{ nope }}{% endif %}{{ lookup('pipe', 'echo ok') }}{% endfor %}"}
+      ignore_errors: true
+    - name: short circuit
+      debug: {msg: "{% for i in [1] %}{{ lookup('pipe', 'echo ok') and (false and nope) }}{{ true or nope }}{% endfor %}"}
+      ignore_errors: true
+    - name: lookup runs once
+      debug: {msg: "{% for i in [1] %}{{ lookup('pipe', 'echo x >> cnt_lookup; echo ok') }}{% endfor %}"}
+      ignore_errors: true
+    - name: query runs once
+      debug: {msg: "{% for i in [1] %}{{ q('pipe', 'echo x >> cnt_q; echo ok') }}{% endfor %}"}
+      ignore_errors: true
+    - name: lookup runs once on failure
+      debug: {msg: "{% for i in [1] %}{{ lookup('pipe', 'echo x >> cnt_fail; echo ok') }}{{ nope }}{% endfor %}"}
+      ignore_errors: true
+    - name: variable holding a lookup runs once
+      debug: {msg: "{% for i in [1] %}{{ lookup('pipe', 'echo ok') }}{{ held }}{% endfor %}"}
+      ignore_errors: true
+    - name: set_fact runs the lookup once
+      set_fact:
+        sf: "{% for i in [1] %}{{ lookup('pipe', 'echo x >> cnt_set_fact; echo ok') }}{% endfor %}"
+    - name: count
+      shell: grep -c x cnt_* && rm -f cnt_*
+      register: counts
+      changed_when: false
+    - name: each lookup ran once
+      debug:
+        var: counts.stdout_lines

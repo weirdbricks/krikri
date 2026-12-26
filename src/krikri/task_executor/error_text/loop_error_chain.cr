@@ -13,6 +13,7 @@ module Krikri
         io << cause_context if cause_context
         io << "\n"
       end
+      text = ErrorBlock.collapse_positionless(text)
       return unless @@error_chain_seen.add?(text)
       puts text
     end
@@ -67,13 +68,13 @@ module Krikri
       if m = inner.to_s.match(/\A'([A-Za-z_][A-Za-z0-9_]*)' is undefined\z/)
         if origin = undef_chain_var_origin(task, m[1], reachable_from: task.delegate_to.to_s, host: host)
           cause_context = origin_context_for_file(origin)
-        elsif task.delegate_to && (pos = locate_delegate_to_line(lines, name_idx, task.delegate_to.to_s))
+        elsif task.delegate_to && (pos = locate_delegate_to_line(task, lines, name_idx, task.delegate_to.to_s))
           cause_context = origin_context_block(path, lines, pos[0] + 1, pos[1])
         end
       elsif inner.to_s.matches?(/\A(object of type '[^']+'|'#{Regex.escape(Krikri::LAZY_TEMPLATE_DICT_TYPE)} object') has no attribute .+\z/) &&
             (origin = value_failure_var_origin(task, inner.to_s, reachable_from: task.delegate_to.to_s, first_leaf: true, host: host))
         cause_context = origin_context_for_file(origin)
-      elsif task.delegate_to && (pos = locate_delegate_to_line(lines, name_idx, task.delegate_to.to_s))
+      elsif task.delegate_to && (pos = locate_delegate_to_line(task, lines, name_idx, task.delegate_to.to_s))
         cause_context = origin_context_block(path, lines, pos[0] + 1, pos[1])
       end
 
@@ -85,8 +86,8 @@ module Krikri
     # line. The caret stays on the value token itself - the opening quote
     # of a quoted template - which is where real 2.19.11 points it
     # (live-verified vs 2.19.11, issue #661, delegate_to: "{{ ... }}").
-    private def locate_delegate_to_line(lines : Array(String), name_idx : Int32, raw : String) : {Int32, Int32}?
-      locate_conditional_origin(lines, name_idx, "delegate_to", raw)
+    private def locate_delegate_to_line(task : Task, lines : Array(String), name_idx : Int32, raw : String) : {Int32, Int32}?
+      locate_conditional_origin(task, lines, name_idx, "delegate_to", raw)
     end
 
     # A literal `with_items:`/`loop:` list has no loop-source template to

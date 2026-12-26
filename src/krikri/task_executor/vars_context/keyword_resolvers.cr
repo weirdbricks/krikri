@@ -20,7 +20,13 @@ module Krikri
 
       def lenient_value : String
         if failure = @error
-          return LENIENT_UNDEFINED_SENTINEL if failure.is_a?(UndefinedVariableError)
+          # A plugin that raised reads like an undefined name here: the
+          # lenient resolvers fall back to their parse-time value, and the
+          # strict keyword probes are what fail the task.
+          if failure.is_a?(UndefinedVariableError) || failure.is_a?(ExpressionFailure) ||
+             failure.is_a?(VariableSubstitutor::FilterEngine::FilterFailureError)
+            return LENIENT_UNDEFINED_SENTINEL
+          end
           raise failure
         end
         value
@@ -262,7 +268,36 @@ module Krikri
       # settings are only read when those plugins load, so they lose to
       # every keyword conversion and to a connection plugin that does not
       # resolve at all (issues #2877, #2878).
-      connection_plugin_option_invalid_error(task, host, vars_context)
+      templated_keyword_failure(task, host, vars_context) ||
+        connection_plugin_option_invalid_error(task, host, vars_context)
+    end
+
+    private def connection_keyword_failure(task : Task, host : Host, vars_context : Hash(String, JSON::Any)) : JSON::Any?
+      return nil unless expr = task.templated_keywords["connection"]?
+      result = render_keyword_template(task, "connection", expr, vars_context, host: host)
+      return nil unless (ex = result.error) && keyword_render_failure?(ex)
+      keyword_failure_json(task_keyword_error("connection", ex), task)
+    end
+
+    # Real post-validates every keyword of a task that passed its when:,
+    # whether or not the task reads the value (retries: without until:,
+    # delay: without retries:, become_method: without become:), so one that
+    # raises fails the task. The resolvers that consume these fall back to a
+    # default instead, and run_once:/any_errors_fatal:/args: fail elsewhere.
+    private def templated_keyword_failure(task : Task, host : Host, vars_context : Hash(String, JSON::Any)) : TaskKeywordError?
+      PlaybookParser::TEMPLATED_KEYWORDS.each do |keyword|
+        next if keyword.in?("run_once", "any_errors_fatal", "args")
+        next unless expr = task.templated_keywords[keyword]?
+        # port: was already rendered for its value; re-render only a failure
+        # that resolver read as an evaluator gap (a raising filter).
+        next if keyword == "port" && (port = task.port_kw.expr) &&
+                !render_keyword_port_expr(task, host, port, vars_context).error
+        result = render_keyword_template(task, keyword, expr, vars_context, host: host)
+        if (ex = result.error) && keyword_render_failure?(ex)
+          return task_keyword_error(keyword, ex)
+        end
+      end
+      nil
     end
 
     # The pre/post pair above for callers whose task has no environment:
@@ -402,6 +437,20 @@ module Krikri
       parts.join('|')
     end
 
+    # What fails a task from inside a templated keyword: an undefined name,
+    # or a lookup/filter/test plugin that raised. Real words both "Error
+    # processing keyword 'x': ..."; anything else is left to the caller.
+    private def keyword_render_failure?(ex : Exception) : Bool
+      ex.is_a?(UndefinedVariableError) || ex.is_a?(ExpressionFailure) ||
+        ex.is_a?(VariableSubstitutor::FilterEngine::FilterFailureError)
+    end
+
+    private def task_keyword_error(keyword : String, ex : Exception, origin : String? = nil) : TaskKeywordError
+      error = TaskKeywordError.new(keyword, ex.message, origin, ex.as?(UndefinedVariableError).try(&.blamed_name))
+      error.plugin_failure = !ex.is_a?(UndefinedVariableError)
+      error
+    end
+
     # The one keyword-template renderer every deferred keyword resolver
     # below goes through. Renders strictly once per (task, keyword,
     # expression, host vars generation, host, loop binding) and memoizes
@@ -505,7 +554,7 @@ module Krikri
       return {number: nil, invalid: nil, error: nil} unless expr = task.port_kw.expr
       outcome = render_keyword_port_expr(task, host, expr, vars_context)
       if failure = outcome.error
-        return {number: nil, invalid: nil, error: TaskKeywordError.new("port", failure.message, blamed_name: failure.blamed_name)} if failure.is_a?(UndefinedVariableError)
+        return {number: nil, invalid: nil, error: task_keyword_error("port", failure)} if keyword_render_failure?(failure)
         raise failure unless render_failure?(failure)
         # An evaluator gap (unknown filter, syntax) degrades to "unset"
         # rather than inventing a conversion error real words differently.

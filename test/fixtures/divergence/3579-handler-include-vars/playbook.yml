@@ -1,0 +1,100 @@
+# Controller-side actions with no plugin binary, run as handlers: by name, by
+# listen:, on two hosts, and in a role's handlers with its own vars/ path.
+- hosts: h1,h2
+  gather_facts: false
+  roles:
+    - r
+  tasks:
+    - name: notify
+      debug:
+        msg: notify
+      changed_when: true
+      notify:
+        - load file
+        - load dir
+        - load named
+        - load loop
+        - load when
+        - topic
+    - meta: flush_handlers
+    - name: what the handlers loaded
+      debug:
+        msg: "{{ [from_file, from_dir, named, from_role, sf] }}"
+
+  handlers:
+    - name: load file
+      include_vars: vars.yml
+    - name: load dir
+      include_vars:
+        dir: more
+    - name: load named
+      include_vars:
+        file: vars.yml
+        name: named
+    - name: load loop
+      include_vars: "{{ item }}"
+      loop: [vars.yml, more/dir.yml]
+      register: looped
+    - name: load when
+      include_vars: vars.yml
+      when: inventory_hostname == 'h1'
+    - name: listening include_vars
+      listen: topic
+      include_vars: vars.yml
+      register: listened
+    - name: listening set_fact
+      listen: topic
+      set_fact:
+        sf: 1
+    - name: listening group_by
+      listen: topic
+      group_by:
+        key: from_handler
+    - name: listening set_stats
+      listen: topic
+      set_stats:
+        data:
+          seen: 1
+    - name: show what was registered
+      listen: topic
+      debug:
+        var: listened
+    - name: show the groups
+      listen: topic
+      debug:
+        var: groups.from_handler
+
+- hosts: h1,h2
+  gather_facts: false
+  tasks:
+    - name: include_vars task that reports a change notifies
+      include_vars: vars.yml
+      changed_when: true
+      notify: chain
+  handlers:
+    - name: chain
+      include_vars: vars.yml
+      changed_when: true
+      notify: check the arguments
+    - name: check the arguments
+      validate_argument_spec:
+        argument_spec:
+          from_file:
+            type: int
+
+- hosts: h1,h2
+  gather_facts: false
+  tasks:
+    - name: notify handlers that fail
+      debug:
+        msg: notify
+      changed_when: true
+      notify:
+        - missing file, ignored
+        - missing file
+  handlers:
+    - name: missing file, ignored
+      include_vars: nope.yml
+      ignore_errors: true
+    - name: missing file
+      include_vars: nope.yml

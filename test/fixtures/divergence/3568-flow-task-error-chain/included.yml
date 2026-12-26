@@ -1,0 +1,1 @@
+- {name: flow in an included file, ignore_errors: true, debug: {msg: "{{ nope }}"}}

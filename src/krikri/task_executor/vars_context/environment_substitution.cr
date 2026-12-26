@@ -17,6 +17,8 @@ module Krikri
       return nil if task.inherited_environment.empty? && !task.environment && !task.environment_raw
 
       merged = Hash(String, String).new
+      # The entry being rendered, for the failure's Origin.
+      current : {String?, String} = {nil, ""}
       begin
         # Ansible's environment: keyword is extend=True down the
         # play > block > task chain: every layer's dict merges onto the
@@ -27,30 +29,39 @@ module Krikri
           if layer.is_a?(Hash(String, String))
             origins = task.inherited_environment_origins[index]?
             layer.each do |key, value|
+              current = {key, value}
               resolved_key, resolved_value = substitute_environment_entry(key, value, substitutor, origins.try(&.[key]?))
               merged[resolved_key] = resolved_value
             end
-          elsif resolved = substitute_environment_raw(layer, substitutor, task)
-            merged.merge!(resolved)
+          else
+            current = {nil, layer.as(String)}
+            if resolved = substitute_environment_raw(layer.as(String), substitutor, task)
+              merged.merge!(resolved)
+            end
           end
         end
 
         if env = task.environment
           env.each do |key, value|
+            current = {key, value}
             resolved_key, resolved_value = substitute_environment_entry(
               key, value, substitutor, {task.source_file, task.source_line})
             merged[resolved_key] = resolved_value
           end
         elsif raw = task.environment_raw
+          current = {nil, raw}
           merged.merge!(substitute_environment_raw(raw, substitutor, task) || Hash(String, String).new)
         end
         merged
-      rescue e : UndefinedVariableError
+      rescue e : UndefinedVariableError | ExpressionFailure | VariableSubstitutor::FilterEngine::FilterFailureError
         # ansible-core 2.19 prefixes the fatal msg with "Task failed: "
         # (live-captured), the same wrapping the name:/become: keyword
         # failures use - finalize_args_failure_message passes an
         # already-prefixed message through unchanged.
-        raise TaskKeywordError.new("environment", e.message, blamed_name: e.blamed_name)
+        error = EnvironmentKeywordError.new(e.message, current[0], current[1],
+          e.as?(UndefinedVariableError).try(&.blamed_name))
+        error.plugin_failure = !e.is_a?(UndefinedVariableError)
+        raise error
       end
     end
 
@@ -188,6 +199,13 @@ module Krikri
     # (unrendered) text, the same way Ansible shows the template
     # itself, not its result.
     private def warn_unparsed_environment(task : Task) : Nil
+      repr = ResultDisplay.python_repr(environment_layer_values(task))
+      ResultDisplay.emit_display_warning("could not parse environment value, skipping: #{repr}")
+    end
+
+    # The keyword's whole value as ansible holds it: every layer, outermost
+    # first, unrendered.
+    private def environment_layer_values(task : Task) : JSON::Any
       layers = [] of JSON::Any
       task.inherited_environment.each do |layer|
         layers << case layer
@@ -206,8 +224,7 @@ module Krikri
       elsif raw = task.environment_raw
         layers << JSON::Any.new(raw)
       end
-      repr = ResultDisplay.python_repr(JSON::Any.new(layers))
-      ResultDisplay.emit_display_warning("could not parse environment value, skipping: #{repr}")
+      JSON::Any.new(layers)
     end
 
     # An enclosing block:'s `name:` keyword - strict-undefined templating

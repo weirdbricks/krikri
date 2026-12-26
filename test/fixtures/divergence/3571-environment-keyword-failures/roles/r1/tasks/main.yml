@@ -1,0 +1,5 @@
+- name: roleenv
+  ignore_errors: true
+  command: 'true'
+  environment:
+    A: "{{ nope }}"

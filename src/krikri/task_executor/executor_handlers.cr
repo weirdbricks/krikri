@@ -559,6 +559,15 @@ module Krikri
         return execute_meta_handler(handler, host, vars_context)
       end
 
+      # include_vars: and validate_argument_spec: run on the controller and
+      # have no plugin binary either (issue #3579). Their task path does its
+      # own when:, loop, display, recap and halt, so the handler takes it
+      # whole and HandlerRunner has nothing left to record.
+      if handler.include_vars? || handler.validate_argument_spec?
+        changed = execute_self_booking_action(handler, host)
+        return JSON.parse({"changed" => changed, "handler_include_counted" => true}.to_json)
+      end
+
       # The handler's own when: is checked per item inside
       # #execute_handler_plugin_attempt (see there) - evaluating it here,
       # before loop resolution, would leave a looped handler's `item`
@@ -898,8 +907,13 @@ module Krikri
     #                    regular-task path via #fail_include_non_list)
     private def load_handler_include_file(handler : Task, host : Host, vars_context : Hash(String, JSON::Any)) : {String, Array(Task), Bool}
       path_substitutor = VarSubstitutor.new(vars: vars_context, host_name: host.name)
-      file_rel = with_include_tasks_path_site(handler) do
-        path_substitutor.substitute(handler.include_file.as(String))
+      file_rel = begin
+        with_include_tasks_path_site(handler) do
+          path_substitutor.substitute(handler.include_file.as(String))
+        end
+      rescue ex : ExpressionFailure | VariableSubstitutor::FilterEngine::FilterFailureError
+        fail_include_tasks_path_render(handler, host, ex)
+        return {"", [] of Task, true}
       end
       resolved_path = PlaybookParser.resolve_include_path(file_rel, handler.include_file_dir.as(String), File.expand_path(@playbook_dir))
 
@@ -1136,6 +1150,9 @@ module Krikri
       # the plugin never chose (issues #1541, #1658).
       if (conn_type = dispatch_vars["ansible_connection"]?.try(&.as_s?)) &&
          PluginManager.connection_plugin_not_found?(conn_type, PluginManager.playbook_dir_from(dispatch_vars))
+        if failure = connection_keyword_failure(handler, host, vars_context)
+          return failure
+        end
         return JSON.parse({
           "changed" => false,
           "failed"  => true,
@@ -1399,6 +1416,11 @@ module Krikri
           register_handler_result(handler, host, result)
           return result
         end
+        if failed = templated_args_failure(handler, substitutor)
+          TaskExecutor.flush_deferred_finalization_error_block(failed)
+          register_handler_result(handler, host, failed)
+          return failed
+        end
         substituted_params = expand_templated_args(substitute_task_params(handler.params, substitutor, native_containers: handler.module_name.ends_with?("set_fact"), module_name: handler.module_name, task: handler), substitutor, handler)
       rescue ex
         # Real renders an undefined arg exactly as it does for a regular
@@ -1424,6 +1446,20 @@ module Krikri
 
       if handler.module_name == "ansible.builtin.reboot"
         return finish_handler_result(handler, host, vars_context, execute_reboot(substituted_params, exec_host, dispatch_vars, resolve_task_check_mode(handler, dispatch_vars), handler, substitutor, host, context_first: exec_host == host))
+      end
+
+      # group_by: and set_stats: are the other controller-side actions with no
+      # plugin binary (issue #3579), dispatched as execute_task_once does.
+      case handler.module_name
+      when "ansible.builtin.group_by"
+        result = execute_group_by(substituted_params, host)
+        @hv_generation += 1
+        return finish_handler_result(handler, host, vars_context, result)
+      when "ansible.builtin.set_stats"
+        return finish_handler_result(handler, host, vars_context, execute_set_stats(substituted_params, host, vars_context))
+      end
+      if violation = add_host_literal_type_failure(handler, substituted_params)
+        return finish_handler_result(handler, host, vars_context, violation)
       end
 
       # Role-relative src: resolution and remote staging, as for a
