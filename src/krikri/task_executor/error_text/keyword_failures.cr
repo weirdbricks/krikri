@@ -155,6 +155,7 @@ module Krikri
           "conversion"        => JSON::Any.new(ex.conversion),
           "origin"            => JSON::Any.new(origin),
           "conversion_origin" => JSON::Any.new(conversion_origin),
+          "plugin_failure"    => JSON::Any.new(ex.plugin_failure?),
         } of String => JSON::Any)
         return result
       end

@@ -1,4 +1,5 @@
 require "json"
+require "./expression_failure"
 require "./ansible_config"
 require "./python_re_error"
 require "./attribute_miss_wording"
@@ -31,7 +32,7 @@ module Krikri
 
   # A FILTER plugin's runtime failure - same wrapper shape as the test
   # plugin one ("The filter plugin '<fqcn>' failed: <cause>").
-  class FilterPluginError < Exception
+  class FilterPluginError < ExpressionFailure
     getter cause_text : String
 
     # The chain record real prints AFTER its wrapper line, when the plugin's
@@ -50,7 +51,7 @@ module Krikri
   # "The test plugin '<fqcn>' failed: <cause>" (issue #1365). Only a cause
   # raised inside the plugin's own `except` gets a separate innermost stanza;
   # a validation error stays on the wrapper line (cause_text nil).
-  class TestPluginError < Exception
+  class TestPluginError < ExpressionFailure
     getter cause_text : String?
 
     def initialize(message : String, @cause_text : String? = nil)
@@ -197,7 +198,7 @@ module Krikri
            Krikri::TestPluginError,
            Krikri::LookupPluginError
         ex.message.to_s
-      when PythonLookupRunner::LookupError
+      when PythonLookupRunner::LookupError, Krikri::PipeLookupError, Krikri::FirstFoundLookupError
         message = ex.message.to_s
         message.starts_with?("The lookup plugin '") ? message : "#{CONDITIONAL_EVALUATION_PREFIX}#{message}"
       when VariableSubstitutor::FilterEngine::FilterFailureError

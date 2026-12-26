@@ -898,8 +898,13 @@ module Krikri
     #                    regular-task path via #fail_include_non_list)
     private def load_handler_include_file(handler : Task, host : Host, vars_context : Hash(String, JSON::Any)) : {String, Array(Task), Bool}
       path_substitutor = VarSubstitutor.new(vars: vars_context, host_name: host.name)
-      file_rel = with_include_tasks_path_site(handler) do
-        path_substitutor.substitute(handler.include_file.as(String))
+      file_rel = begin
+        with_include_tasks_path_site(handler) do
+          path_substitutor.substitute(handler.include_file.as(String))
+        end
+      rescue ex : ExpressionFailure | VariableSubstitutor::FilterEngine::FilterFailureError
+        fail_include_tasks_path_render(handler, host, ex)
+        return {"", [] of Task, true}
       end
       resolved_path = PlaybookParser.resolve_include_path(file_rel, handler.include_file_dir.as(String), File.expand_path(@playbook_dir))
 

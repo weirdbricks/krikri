@@ -2279,7 +2279,8 @@ module Krikri
           # chain with the bare middle.
           keyword_name = kw["keyword"]?.try(&.as_s?) || ""
           conversion_origin = kw["conversion_origin"]?.try(&.as_s?)
-          if conversion.ends_with?(" is undefined") && (conversion_origin.nil? || conversion_origin == origin_text)
+          if kw["plugin_failure"]?.try(&.as_bool?) ||
+             (conversion.ends_with?(" is undefined") && (conversion_origin.nil? || conversion_origin == origin_text))
             ErrorBlock.emit(ErrorBlock::Node.new("Task failed.", source_context: origin)
               .with_chain(ErrorBlock::DIRECT_CAUSE, true,
                 ErrorBlock.keyword_brief_node(keyword_name, conversion, origin_text)))

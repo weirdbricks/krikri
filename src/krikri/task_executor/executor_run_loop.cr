@@ -1609,6 +1609,11 @@ module Krikri
           raise WhenEvaluationError.new(ex.message)
         end
         raise ex
+      rescue ex : Krikri::ExpressionFailure | VariableSubstitutor::FilterEngine::FilterFailureError
+        raise WhenEvaluationError.new(ex.message) if strict
+        # The lenient pre-loop probe cannot report: each item's own strict
+        # resolution does.
+        return host
       end
 
       # Ansible fails the task when delegate_to: templates to an empty
@@ -1983,7 +1988,7 @@ module Krikri
                                   else
                                     when_condition
                                   end
-        rescue ex : VariableSubstitutor::FilterEngine::FilterFailureError | VariableSubstitutor::FilterEngine::UnknownFilterError | VariableSubstitutor::UnknownTestError | PlusMinusOperandError
+        rescue ex : VariableSubstitutor::FilterEngine::FilterFailureError | VariableSubstitutor::FilterEngine::UnknownFilterError | VariableSubstitutor::UnknownTestError | PlusMinusOperandError | Krikri::PipeLookupError | Krikri::FirstFoundLookupError | Krikri::PythonLookupRunner::LookupError | Krikri::LookupPluginError
           # A filter that RAN and failed mid-render (first/last on an empty
           # sequence) is a conditional-evaluation failure in real, not the
           # "Syntax error in template:" wording an unresolvable FILTER NAME
@@ -4327,10 +4332,11 @@ module Krikri
       if resolved.nil? && (raw = task.async_raw)
         begin
           resolved = substitute_async_value(substitutor.substitute(raw, strict: true))
-        rescue ex : UndefinedVariableError
+        rescue ex
+          raise ex unless keyword_render_failure?(ex)
           # The YAML keyword is spelled async:, but real's Task field (and
           # therefore the failure text) calls it async_val.
-          raise TaskKeywordError.new("async_val", ex.message, keyword_value_origin(task, "async"), ex.blamed_name)
+          raise task_keyword_error("async_val", ex, keyword_value_origin(task, "async"))
         end
       end
       resolved
@@ -4823,8 +4829,9 @@ module Krikri
       if resolved_poll.nil? && (raw_poll = task.poll_raw)
         begin
           resolved_poll = substitute_async_value(substitutor.substitute(raw_poll, strict: true))
-        rescue ex : UndefinedVariableError
-          return keyword_failure_json(TaskKeywordError.new("poll", ex.message, blamed_name: ex.blamed_name), task)
+        rescue ex
+          raise ex unless keyword_render_failure?(ex)
+          return keyword_failure_json(task_keyword_error("poll", ex), task)
         end
       end
       if resolved_async && (resolved_async != task.async_seconds || resolved_poll != task.poll_seconds)
@@ -6471,7 +6478,7 @@ module Krikri
         # Tolerating shapes (`default(...)`, `is defined`) still pass the
         # strict span's own probe and keep rendering as before.
         substitutor.substitute(clause, strict: true)
-      rescue e : UndefinedVariableError | RenderExpressionError | VariableSubstitutor::FilterEngine::UnknownFilterError | VariableSubstitutor::UnknownTestError
+      rescue e : UndefinedVariableError | RenderExpressionError | VariableSubstitutor::FilterEngine::UnknownFilterError | VariableSubstitutor::UnknownTestError | Krikri::ExpressionFailure
         # Render-phase failures word themselves once at the shared wording
         # table (a whole-template clause gets "Error rendering template:" /
         # "Syntax error in template:"; a bare undefined name keeps the
@@ -6660,7 +6667,7 @@ module Krikri
         emit_conditional_delimiters_deprecation(pending_delimiters_deprecation)
         ConditionalEvaluator.evaluate(rendered_condition, eval_context, strict: true, raise_undefined: true)
       end
-    rescue e : ConditionalEvaluator::ConditionalBooleanError | ConditionalEvaluator::UndefinedVariableError | ConditionalEvaluator::UntrustedExpressionError | Krikri::FilterPluginError | Krikri::TestPluginError | VariableSubstitutor::FilterEngine::UnknownFilterError | ChangedFailedWhenRenderSyntaxError | RenderExpressionError
+    rescue e : ConditionalEvaluator::ConditionalBooleanError | ConditionalEvaluator::UndefinedVariableError | ConditionalEvaluator::UntrustedExpressionError | Krikri::ExpressionFailure | VariableSubstitutor::FilterEngine::UnknownFilterError | ChangedFailedWhenRenderSyntaxError | RenderExpressionError
       hash["failed"] = JSON::Any.new(true)
       detail = changed_failed_when_error_text(task, clause_key, clause, host, e)
       hash["#{clause_key}_result"] = JSON::Any.new(detail)
@@ -6953,7 +6960,12 @@ module Krikri
     # by the caller BEFORE the failure is returned instead of a dispatch.
     private def resolve_task_timeout(task : Task, substitutor : VarSubstitutor) : {Int64?, JSON::Any?}
       if expr = task.timeout_kw.expr
-        rendered = substitutor.substitute(expr)
+        rendered = begin
+          substitutor.substitute(expr)
+        rescue ex
+          raise ex unless keyword_render_failure?(ex)
+          return {nil, keyword_failure_json(task_keyword_error("timeout", ex), task)}
+        end
         return resolve_inherited_task_timeout(task, substitutor) if rendered == Krikri::OMIT_SENTINEL
         if period = rendered.strip.to_i64?
           return validate_task_timeout(period)

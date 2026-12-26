@@ -20,7 +20,13 @@ module Krikri
 
       def lenient_value : String
         if failure = @error
-          return LENIENT_UNDEFINED_SENTINEL if failure.is_a?(UndefinedVariableError)
+          # A plugin that raised reads like an undefined name here: the
+          # lenient resolvers fall back to their parse-time value, and the
+          # strict keyword probes are what fail the task.
+          if failure.is_a?(UndefinedVariableError) || failure.is_a?(ExpressionFailure) ||
+             failure.is_a?(VariableSubstitutor::FilterEngine::FilterFailureError)
+            return LENIENT_UNDEFINED_SENTINEL
+          end
           raise failure
         end
         value
@@ -402,6 +408,20 @@ module Krikri
       parts.join('|')
     end
 
+    # What fails a task from inside a templated keyword: an undefined name,
+    # or a lookup/filter/test plugin that raised. Real words both "Error
+    # processing keyword 'x': ..."; anything else is left to the caller.
+    private def keyword_render_failure?(ex : Exception) : Bool
+      ex.is_a?(UndefinedVariableError) || ex.is_a?(ExpressionFailure) ||
+        ex.is_a?(VariableSubstitutor::FilterEngine::FilterFailureError)
+    end
+
+    private def task_keyword_error(keyword : String, ex : Exception, origin : String? = nil) : TaskKeywordError
+      error = TaskKeywordError.new(keyword, ex.message, origin, ex.as?(UndefinedVariableError).try(&.blamed_name))
+      error.plugin_failure = !ex.is_a?(UndefinedVariableError)
+      error
+    end
+
     # The one keyword-template renderer every deferred keyword resolver
     # below goes through. Renders strictly once per (task, keyword,
     # expression, host vars generation, host, loop binding) and memoizes
@@ -505,7 +525,7 @@ module Krikri
       return {number: nil, invalid: nil, error: nil} unless expr = task.port_kw.expr
       outcome = render_keyword_port_expr(task, host, expr, vars_context)
       if failure = outcome.error
-        return {number: nil, invalid: nil, error: TaskKeywordError.new("port", failure.message, blamed_name: failure.blamed_name)} if failure.is_a?(UndefinedVariableError)
+        return {number: nil, invalid: nil, error: task_keyword_error("port", failure)} if keyword_render_failure?(failure)
         raise failure unless render_failure?(failure)
         # An evaluator gap (unknown filter, syntax) degrades to "unset"
         # rather than inventing a conversion error real words differently.

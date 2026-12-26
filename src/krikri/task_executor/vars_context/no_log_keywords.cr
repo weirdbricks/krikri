@@ -294,7 +294,7 @@ module Krikri
     private def keyword_template_undefined_error(task : Task, keyword : String, expr : String, vars_context : Hash(String, JSON::Any)) : TaskKeywordError?
       result = render_keyword_template(task, keyword, expr, vars_context, site: true)
       if ex = result.error
-        return TaskKeywordError.new(keyword, ex.message, blamed_name: ex.blamed_name) if ex.is_a?(UndefinedVariableError)
+        return task_keyword_error(keyword, ex) if keyword_render_failure?(ex)
         raise ex unless render_failure?(ex)
       end
       nil

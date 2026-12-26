@@ -339,7 +339,7 @@ module Krikri
           with_include_tasks_path_site(task) do
             substitutor.substitute(task.include_file.as(String), strict: true)
           end
-        rescue ex : UndefinedVariableError
+        rescue ex : UndefinedVariableError | ExpressionFailure | VariableSubstitutor::FilterEngine::FilterFailureError
           # Ansible fails the include task at task-args finalization when
           # its path template references an undefined variable, before any
           # file lookup happens - a non-strict render turns the var into
@@ -347,7 +347,7 @@ module Krikri
           # missing instead (live-verified vs 2.19.11). A failed include
           # shows what it captured, so the held readings print here.
           hold_include_statement_readings(host)
-          fail_include_tasks_undefined_var(task, host, ex)
+          fail_include_tasks_path_render(task, host, ex)
           next
         rescue ex
           ResultDisplay.finish_deferred_fact_deprecations(flush: true)
@@ -670,8 +670,12 @@ module Krikri
       case raw = value.raw
       when String
         return value unless raw.includes?("{{") || raw.includes?("{%") || raw.includes?("{#")
-        if native = evaluate_bare_mustache_preserving_type(raw, vars_context)
-          return native
+        begin
+          if native = evaluate_bare_mustache_preserving_type(raw, vars_context)
+            return native
+          end
+        rescue ExpressionFailure
+          return value
         end
         substitutor = VarSubstitutor.new(vars: vars_context, host_name: host_name)
         # An invocation var whose render hits an UNDEFINED variable stays
@@ -681,7 +685,9 @@ module Krikri
         # keep the lenient render.
         rendered = begin
           substitutor.substitute(raw, strict: true)
-        rescue UndefinedVariableError
+        rescue UndefinedVariableError | ExpressionFailure | VariableSubstitutor::FilterEngine::FilterFailureError
+          # A lookup that raises is lazy the same way: it fails the child
+          # task that reads the var, or nothing when none does.
           return value
         rescue
           substitutor.substitute(raw)
@@ -1364,7 +1370,7 @@ module Krikri
           substitutor = VarSubstitutor.new(vars: item_context, host_name: host.name)
           candidate = begin
             render_include_vars_path(substitutor, task, task.include_vars_kw.origin_key, task.include_vars_kw.file || "")
-          rescue ex : UndefinedVariableError | FirstFoundLookupError
+          rescue ex : UndefinedVariableError | ExpressionFailure | VariableSubstitutor::FilterEngine::FilterFailureError
             # Ansible templates include_vars's own path strictly: an
             # undefined path var fails THIS task rather than looking up
             # "file not found: undefined".
@@ -1706,7 +1712,7 @@ module Krikri
       end
       candidate = begin
         render_include_vars_path(substitutor, task, task.include_vars_kw.origin_key, task.include_vars_kw.file || "")
-      rescue ex : UndefinedVariableError | FirstFoundLookupError
+      rescue ex : UndefinedVariableError | ExpressionFailure | VariableSubstitutor::FilterEngine::FilterFailureError
         # Ansible fails the include_vars task ITSELF when its path
         # template references an undefined variable ("Error while resolving
         # value for '_raw_params': 'users' is undefined", rc=2), not
@@ -1862,8 +1868,9 @@ module Krikri
       raw_dir = task.include_vars_kw.dir || ""
       candidate = begin
         render_include_vars_path(substitutor, task, task.include_vars_kw.origin_key, raw_dir)
-      rescue ex : UndefinedVariableError
-        finish_include_vars_failure(task, host, ex.message || "is undefined", blamed_name: ex.blamed_name)
+      rescue ex : UndefinedVariableError | ExpressionFailure | VariableSubstitutor::FilterEngine::FilterFailureError
+        finish_include_vars_failure(task, host, ex.message || "is undefined",
+          blamed_name: ex.is_a?(UndefinedVariableError) ? ex.blamed_name : nil)
         return
       end
       # Real's _set_dir_defaults files the bare-string `ignore_files:`
@@ -3718,7 +3725,7 @@ module Krikri
         with_include_tasks_path_site(task) do
           substitutor.substitute(task.include_file.as(String), strict: true)
         end
-      rescue ex : UndefinedVariableError
+      rescue ex : UndefinedVariableError | ExpressionFailure | VariableSubstitutor::FilterEngine::FilterFailureError
         # Same undefined-path failure shape as the batched include path
         # above (live-verified vs 2.19.11). Returns :ok because the
         # failure's stats are booked inside the helper - the looped
@@ -3726,7 +3733,7 @@ module Krikri
         # failed include's result shows what it captured, readings
         # included, so they print here.
         hold_include_statement_readings(host)
-        fail_include_tasks_undefined_var(task, host, ex)
+        fail_include_tasks_path_render(task, host, ex)
         return :ok
       rescue ex
         ResultDisplay.finish_deferred_fact_deprecations(flush: true)
@@ -3977,13 +3984,12 @@ module Krikri
     # the ordinary finalization-failure shape (ignore_errors: applies, the
     # host halts only when the failure stands), unlike the missing-file
     # failure below whose ignore_errors: never applies.
-    private def fail_include_tasks_undefined_var(task : Task, host : Host, ex : UndefinedVariableError) : Nil
+    private def fail_include_tasks_path_render(task : Task, host : Host, ex : Exception) : Nil
       replay_include_statement_readings(host)
       # include_tasks is free-form, so its failing arg is always
       # _raw_params - the same key convention the include_vars path's
       # undefined branch uses.
-      wrapped = UndefinedVariableError.new("Error while resolving value for '_raw_params': #{ex.message}", ex.blamed_name)
-      wrapped.value_resolution_wrapped = true
+      wrapped = resolving_value_error("_raw_params", ex.message.to_s, ex)
       emit_finalization_error_block(task, wrapped, host)
       result = finalization_failure_json(wrapped, task)
       if register_name = task.register

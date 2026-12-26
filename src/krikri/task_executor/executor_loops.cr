@@ -1488,23 +1488,13 @@ module Krikri
       raise LoopLookupError.new(TemplateSyntaxErrorText.wrap(ex.message.to_s), origin_known: true)
     rescue ex : VariableSubstitutor::TemplateSyntaxError
       raise LoopLookupError.new(ex.message || TemplateSyntaxErrorText::BARE, origin_known: true)
-    rescue ex : FirstFoundLookupError
-      # Same channel again: a templated `loop: "{{ query('first_found',
-      # params) }}"` whose lookup finds nothing (and has no skip: true)
-      # is a task failure in Ansible, never a silent empty loop. The
-      # lookup failed INSIDE the loop source's own template here, so its
-      # [ERROR] block's Origin points at the loop keyword's VALUE token
-      # (origin_known: true - issue #12), unlike
-      # the with_first_found: keyword's bodyless Origin: <unknown> shape.
-      raise LoopLookupError.new(ex.message || "lookup failed", origin_known: true)
-    rescue ex : PythonLookupRunner::LookupError
-      # Any OTHER lookup plugin failing inside the loop source's own
-      # template (`loop: "{{ query('ini', 'k file=/missing.ini') }}"`)
-      # fails the task the same way, also never when:-shielded - real
-      # runs the loop source's lookup before any conditional (the fatal's
-      # Origin pins the loop keyword's VALUE token, no invoke_lookup()
-      # frame - dilerous.vxflex_createcluster's missing conf.txt, issue
-      # #774).
+    rescue ex : Krikri::ExpressionFailure
+      # A lookup (or plugin) failing inside the loop source's own template
+      # is a task failure, never a silent empty loop, and never
+      # when:-shielded - real runs the loop source before any conditional.
+      # Its Origin is the loop keyword's VALUE token (origin_known: true,
+      # issues #12 and #774), unlike the with_first_found: keyword's
+      # bodyless Origin: <unknown> shape.
       raise LoopLookupError.new(ex.message || "lookup failed", origin_known: true)
     rescue ex : UndefinedVariableError
       # Real templates delegate_to: before when:, so a failing delegate
@@ -1537,7 +1527,7 @@ module Krikri
         rescue err : WhenEvaluationError
           when_probe_error = err
           false
-        rescue ConditionalEvaluator::UndefinedVariableError | ConditionalEvaluator::ConditionalBooleanError | ConditionalEvaluator::UntrustedExpressionError | ConditionalEvaluator::OrderingTypeError | KrikriJinja::TemplateError | Krikri::FilterPluginError | Krikri::TestPluginError | VariableSubstitutor::FilterEngine::UnknownFilterError | VariableSubstitutor::UnknownTestError | RenderExpressionError
+        rescue ConditionalEvaluator::UndefinedVariableError | ConditionalEvaluator::ConditionalBooleanError | ConditionalEvaluator::UntrustedExpressionError | ConditionalEvaluator::OrderingTypeError | KrikriJinja::TemplateError | Krikri::ExpressionFailure | VariableSubstitutor::FilterEngine::UnknownFilterError | VariableSubstitutor::UnknownTestError | RenderExpressionError
           false
         end
         return nil if skippable
@@ -2232,7 +2222,7 @@ module Krikri
           rescue err : WhenEvaluationError
             emit_deferred_loop_when_error_block(task, host, err) if emit_when_error
             false
-          rescue ConditionalEvaluator::UndefinedVariableError | ConditionalEvaluator::ConditionalBooleanError | ConditionalEvaluator::UntrustedExpressionError | ConditionalEvaluator::OrderingTypeError | KrikriJinja::TemplateError | Krikri::FilterPluginError | Krikri::TestPluginError | VariableSubstitutor::FilterEngine::UnknownFilterError | VariableSubstitutor::UnknownTestError | RenderExpressionError
+          rescue ConditionalEvaluator::UndefinedVariableError | ConditionalEvaluator::ConditionalBooleanError | ConditionalEvaluator::UntrustedExpressionError | ConditionalEvaluator::OrderingTypeError | KrikriJinja::TemplateError | Krikri::ExpressionFailure | VariableSubstitutor::FilterEngine::UnknownFilterError | VariableSubstitutor::UnknownTestError | RenderExpressionError
             # Same unwrapped engine errors as resolve_loop_items_or_raise's
             # twin probe: never a clean verdict, so the item error wins.
             # Anything else is a programming error and propagates.
@@ -4422,7 +4412,7 @@ module Krikri
                 ConditionalEvaluator.evaluate(substituted_condition, vars_context, strict: true, raise_undefined: true)
               end
               break if condition_met
-            rescue ex : VariableSubstitutor::FilterEngine::UnknownFilterError | VariableSubstitutor::UnknownTestError | UndefinedVariableError | ConditionalEvaluator::UndefinedVariableError | ConditionalEvaluator::ConditionalBooleanError | ConditionalEvaluator::OrderingTypeError | ConditionalEvaluator::UntrustedExpressionError | RenderExpressionError | Krikri::FilterPluginError | Krikri::TestPluginError
+            rescue ex : VariableSubstitutor::FilterEngine::UnknownFilterError | VariableSubstitutor::UnknownTestError | UndefinedVariableError | ConditionalEvaluator::UndefinedVariableError | ConditionalEvaluator::ConditionalBooleanError | ConditionalEvaluator::OrderingTypeError | ConditionalEvaluator::UntrustedExpressionError | RenderExpressionError | Krikri::ExpressionFailure
               # An ansible-compiled until: condition fails the WHOLE task the
               # first time it raises: one fatal "Task failed: An 'until'
               # expression failed: <detail>" after the first attempt's run,

@@ -1,4 +1,5 @@
 require "json"
+require "./expression_failure"
 require "./bigint_json"
 require "./spawn_error"
 require "./controller_python"
@@ -66,7 +67,7 @@ module Krikri
     # wrapper response). Callers surface it as a real lookup failure
     # (Ansible fails the task with the plugin's own error) - it is
     # never an "unknown lookup" condition.
-    class LookupError < Exception
+    class LookupError < Krikri::ExpressionFailure
       # The plugin's wrapped exception text when ansible's chain shows it
       # as its own innermost stanza (ini's rejected `type`, issue #2748).
       property cause_record : String?
