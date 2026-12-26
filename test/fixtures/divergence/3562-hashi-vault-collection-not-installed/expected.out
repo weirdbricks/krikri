@@ -1,0 +1,238 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [short name in set_fact] **************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.set_fact' failed: Error while resolving value for 'b': The lookup plugin 'hashi_vault' was not found.
+
+Task failed.
+Origin: <WORK>/playbook.yml:7:7
+
+5   gather_facts: false
+6   tasks:
+7     - name: short name in set_fact
+        ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.set_fact' failed.
+Origin: <WORK>/playbook.yml:8:7
+
+6   tasks:
+7     - name: short name in set_fact
+8       set_fact:
+        ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'b': The lookup plugin 'hashi_vault' was not found.
+Origin: <WORK>/playbook.yml:9:12
+
+7     - name: short name in set_fact
+8       set_fact:
+9         b: "{{ lookup('hashi_vault', secret='x') }}"
+             ^ column 12
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Finalization of task args for 'ansible.builtin.set_fact' failed: Error while resolving value for 'b': The lookup plugin 'hashi_vault' was not found."}
+...ignoring
+
+TASK [full name in set_fact] ***************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.set_fact' failed: Error while resolving value for 'b': The lookup plugin 'community.hashi_vault.hashi_vault' was not found.
+
+Task failed.
+Origin: <WORK>/playbook.yml:12:7
+
+10       ignore_errors: true
+11
+12     - name: full name in set_fact
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.set_fact' failed.
+Origin: <WORK>/playbook.yml:13:7
+
+11
+12     - name: full name in set_fact
+13       set_fact:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'b': The lookup plugin 'community.hashi_vault.hashi_vault' was not found.
+Origin: <WORK>/playbook.yml:14:12
+
+12     - name: full name in set_fact
+13       set_fact:
+14         b: "{{ lookup('community.hashi_vault.hashi_vault', 'secret=x') }}"
+              ^ column 12
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Finalization of task args for 'ansible.builtin.set_fact' failed: Error while resolving value for 'b': The lookup plugin 'community.hashi_vault.hashi_vault' was not found."}
+...ignoring
+
+TASK [errors=ignore does not hide it] ******************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The lookup plugin 'hashi_vault' was not found.
+
+Task failed.
+Origin: <WORK>/playbook.yml:17:7
+
+15       ignore_errors: true
+16
+17     - name: errors=ignore does not hide it
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:18:7
+
+16
+17     - name: errors=ignore does not hide it
+18       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The lookup plugin 'hashi_vault' was not found.
+Origin: <WORK>/playbook.yml:19:14
+
+17     - name: errors=ignore does not hide it
+18       debug:
+19         msg: "{{ lookup('hashi_vault', 'secret=x', errors='ignore') }}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The lookup plugin 'hashi_vault' was not found."}
+...ignoring
+
+TASK [default() does not hide it] **********************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The lookup plugin 'community.hashi_vault.hashi_vault' was not found.
+
+Task failed.
+Origin: <WORK>/playbook.yml:22:7
+
+20       ignore_errors: true
+21
+22     - name: default() does not hide it
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:23:7
+
+21
+22     - name: default() does not hide it
+23       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The lookup plugin 'community.hashi_vault.hashi_vault' was not found.
+Origin: <WORK>/playbook.yml:24:14
+
+22     - name: default() does not hide it
+23       debug:
+24         msg: "{{ query('community.hashi_vault.hashi_vault', 'secret=x') | default('fallback') }}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The lookup plugin 'community.hashi_vault.hashi_vault' was not found."}
+...ignoring
+
+TASK [inside a block tag] ******************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The lookup plugin 'hashi_vault' was not found.
+
+Task failed.
+Origin: <WORK>/playbook.yml:27:7
+
+25       ignore_errors: true
+26
+27     - name: inside a block tag
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:28:7
+
+26
+27     - name: inside a block tag
+28       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The lookup plugin 'hashi_vault' was not found.
+Origin: <WORK>/playbook.yml:29:14
+
+27     - name: inside a block tag
+28       debug:
+29         msg: "{% if true %}{{ lookup('hashi_vault', 'secret=x') }}{% endif %}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The lookup plugin 'hashi_vault' was not found."}
+...ignoring
+
+TASK [in a condition] **********************************************************
+[ERROR]: Task failed: A 'when' expression failed: The lookup plugin 'hashi_vault' was not found.
+
+Task failed.
+Origin: <WORK>/playbook.yml:32:7
+
+30       ignore_errors: true
+31
+32     - name: in a condition
+         ^ column 7
+
+<<< caused by >>>
+
+A 'when' expression failed: The lookup plugin 'hashi_vault' was not found.
+Origin: <WORK>/playbook.yml:35:13
+
+33       debug:
+34         msg: not reached
+35       when: lookup('hashi_vault', 'secret=x') | length > 0
+               ^ column 13
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: A 'when' expression failed: The lookup plugin 'hashi_vault' was not found."}
+...ignoring
+
+TASK [short name in a template file] *******************************************
+[ERROR]: Task failed: The lookup plugin 'hashi_vault' was not found.
+
+Task failed.
+Origin: <WORK>/playbook.yml:38:7
+
+36       ignore_errors: true
+37
+38     - name: short name in a template file
+         ^ column 7
+
+<<< caused by >>>
+
+The lookup plugin 'hashi_vault' was not found.
+Origin: <WORK>/short.j2
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: The lookup plugin 'hashi_vault' was not found."}
+...ignoring
+
+TASK [full name in a template file] ********************************************
+[ERROR]: Task failed: The lookup plugin 'community.hashi_vault.hashi_vault' was not found.
+
+Task failed.
+Origin: <WORK>/playbook.yml:44:7
+
+42       ignore_errors: true
+43
+44     - name: full name in a template file
+         ^ column 7
+
+<<< caused by >>>
+
+The lookup plugin 'community.hashi_vault.hashi_vault' was not found.
+Origin: <WORK>/fqcn.j2
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: The lookup plugin 'community.hashi_vault.hashi_vault' was not found."}
+...ignoring
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=8    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=8   
+

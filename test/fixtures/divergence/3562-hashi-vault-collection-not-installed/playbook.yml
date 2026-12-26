@@ -1,0 +1,48 @@
+# community.hashi_vault is not installed: the lookup is not found, and hvac
+# never comes into it.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: short name in set_fact
+      set_fact:
+        b: "{{ lookup('hashi_vault', secret='x') }}"
+      ignore_errors: true
+
+    - name: full name in set_fact
+      set_fact:
+        b: "{{ lookup('community.hashi_vault.hashi_vault', 'secret=x') }}"
+      ignore_errors: true
+
+    - name: errors=ignore does not hide it
+      debug:
+        msg: "{{ lookup('hashi_vault', 'secret=x', errors='ignore') }}"
+      ignore_errors: true
+
+    - name: default() does not hide it
+      debug:
+        msg: "{{ query('community.hashi_vault.hashi_vault', 'secret=x') | default('fallback') }}"
+      ignore_errors: true
+
+    - name: inside a block tag
+      debug:
+        msg: "{% if true %}{{ lookup('hashi_vault', 'secret=x') }}{% endif %}"
+      ignore_errors: true
+
+    - name: in a condition
+      debug:
+        msg: not reached
+      when: lookup('hashi_vault', 'secret=x') | length > 0
+      ignore_errors: true
+
+    - name: short name in a template file
+      template:
+        src: short.j2
+        dest: ./out
+      ignore_errors: true
+
+    - name: full name in a template file
+      template:
+        src: fqcn.j2
+        dest: ./out
+      ignore_errors: true

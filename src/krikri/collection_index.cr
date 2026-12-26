@@ -103,7 +103,8 @@ module Krikri
       # already-installed `ansible_collections` subtree is a root; the
       # python interpreter that `python3 -c "import sysconfig"` names is
       # covered by the glob below.
-      package_bases.each do |base|
+      bases = AnsibleConfig.collections_scan_sys_path? ? package_bases : [] of String
+      bases.each do |base|
         candidate = File.join(base, "ansible_collections")
         roots << candidate if Dir.exists?(candidate)
       end

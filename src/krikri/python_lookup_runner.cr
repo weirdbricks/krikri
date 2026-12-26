@@ -180,12 +180,13 @@ module Krikri
     # process's STDERR (same pattern as PythonFilterRunner's).
     class_property warning_sink : IO = STDERR
 
-    # community.hashi_vault's lookup is not implemented, but ansible's
-    # loader imports `hvac` before the lookup runs, so on a controller
-    # python3 without it the task fails at load time with this message
-    # (the host whose Python is named is the controller itself). With hvac
-    # present ansible would go on to reach a Vault server, which krikri
-    # cannot do either, so only the missing-library case is reproducible.
+    # ansible's loader constructs community.hashi_vault's lookup, which
+    # raises without `hvac`, so that is a LOAD failure: errors= cannot
+    # rescue it. The wrapper below would report a constructor failure as a
+    # run failure, and on a controller without ansible it cannot import the
+    # plugin at all, hence this probe (the host whose Python is named is the
+    # controller itself). Callers ask only when the plugin file exists;
+    # without it the answer is the ordinary "was not found".
     def hashi_vault_load_failure(name : String?, python : String? = python_executable) : String?
       return nil unless name && name.in?("hashi_vault", "community.hashi_vault.hashi_vault")
       return nil unless python

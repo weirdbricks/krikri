@@ -331,6 +331,19 @@ module Krikri
       end.uniq!
     end
 
+    # COLLECTIONS_SCAN_SYS_PATH: off, installed python packages' own
+    # ansible_collections trees are invisible to ansible's loader, so a
+    # lookup that only exists there is "not found" (issue #3562).
+    def self.collections_scan_sys_path? : Bool
+      if from_env = ENV["ANSIBLE_COLLECTIONS_SCAN_SYS_PATH"]?
+        return boolean(from_env)
+      end
+      if from_ini = get("defaults", "collections_scan_sys_path")
+        return boolean(from_ini)
+      end
+      true
+    end
+
     # [defaults] library / ANSIBLE_LIBRARY (`pathspec`) - ansible's
     # DEFAULT_MODULE_PATH. Like roles_path this replaces the default list.
     def self.library_paths : Array(String)?

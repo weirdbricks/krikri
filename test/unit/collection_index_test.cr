@@ -198,6 +198,29 @@ describe Krikri::CollectionIndex do
     end
   end
 
+  # Issue #3562: ansible's sys.path scan can be turned off.
+  it "drops python package collection trees when the sys.path scan is off" do
+    home = PluginSpecHelper.tmp_path("collection-index-scan-sys-path")
+    tree = File.join(home, ".local", "lib", "python3.13", "site-packages", "ansible_collections")
+    FileUtils.mkdir_p(tree)
+    prev_home = ENV["HOME"]?
+    prev_scan = ENV["ANSIBLE_COLLECTIONS_SCAN_SYS_PATH"]?
+    begin
+      ENV["HOME"] = home
+      ENV.delete("ANSIBLE_COLLECTIONS_SCAN_SYS_PATH")
+      Krikri::CollectionIndex.reset!
+      Krikri::CollectionIndex.roots.must_include(tree)
+
+      ENV["ANSIBLE_COLLECTIONS_SCAN_SYS_PATH"] = "false"
+      Krikri::CollectionIndex.reset!
+      Krikri::CollectionIndex.roots.wont_include(tree)
+    ensure
+      prev_home ? (ENV["HOME"] = prev_home) : ENV.delete("HOME")
+      prev_scan ? (ENV["ANSIBLE_COLLECTIONS_SCAN_SYS_PATH"] = prev_scan) : ENV.delete("ANSIBLE_COLLECTIONS_SCAN_SYS_PATH")
+      Krikri::CollectionIndex.reset!
+    end
+  end
+
   it "does not read a planted ansible-core package for its builtin name set" do
     # A fake install whose modules/ carries a name ansible-core never had,
     # and whose config/ carries a redirect the real runtime does not: if

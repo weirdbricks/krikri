@@ -1317,14 +1317,17 @@ module Krikri
       # JinjaRenderer#render! re-raises as a hard task failure - same
       # message shape the hand-rolled dispatch raises.
       unless source
-        if message = PythonLookupRunner.hashi_vault_load_failure(name)
-          raise PythonLookupRunner::LookupError.new(message)
-        end
         if message = CollectionIndex.lookup_removal_message(name)
           raise PythonLookupRunner::LookupUnavailableError.new("load",
             "The lookup plugin '#{name}' failed to load: #{message}", chained: false)
         end
         raise PythonLookupRunner::LookupError.new("The lookup plugin '#{name}' was not found.")
+      end
+
+      # Before the plugin runs, so errors= cannot swallow what ansible
+      # raises at load.
+      if message = PythonLookupRunner.hashi_vault_load_failure(name)
+        raise PythonLookupRunner::LookupError.new(message)
       end
 
       options = {} of String => JSON::Any

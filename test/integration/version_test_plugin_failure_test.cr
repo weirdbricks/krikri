@@ -115,24 +115,34 @@ describe "test plugin failure finalization chain" do
     File.delete(playbook) if playbook && File.exists?(playbook)
   end
 
+  # A scratch collection for the lookup file (without it the lookup is simply
+  # "not found", issue #3562) and an `hvac` that cannot be imported, so the
+  # result does not depend on what the controller has installed.
   it "splits a hashi_vault load failure into its own innermost stanza" do
-    hvac_present = Process.run("python3", ["-c", "import hvac"], output: Process::Redirect::Close, error: Process::Redirect::Close).success?
-    unless hvac_present
-      playbook = File.tempname("hashi-vault-fail", ".yml")
-      File.write(playbook, <<-YAML)
-        - hosts: localhost
-          gather_facts: false
-          tasks:
-            - debug: msg="{{ lookup('hashi_vault', 'secret=kv/data/x') }}"
-        YAML
-      output = IO::Memory.new
-      Process.run(BINARY, ["-i", INVENTORY, playbook], output: output, error: output)
-      text = output.to_s
+    root = PluginSpecHelper.tmp_path("hashi-vault-fail")
+    lookup_dir = File.join(root, "ansible_collections", "community", "hashi_vault", "plugins", "lookup")
+    Dir.mkdir_p(lookup_dir)
+    File.write(File.join(lookup_dir, "hashi_vault.py"), "# never imported\n")
+    Dir.mkdir_p(File.join(root, "nohvac"))
+    File.write(File.join(root, "nohvac", "hvac.py"), "raise ImportError('hidden')\n")
+    playbook = File.join(root, "play.yml")
+    File.write(playbook, <<-YAML)
+      - hosts: localhost
+        gather_facts: false
+        tasks:
+          - debug: msg="{{ lookup('hashi_vault', 'secret=kv/data/x') }}"
+            ignore_errors: true
+          - debug:
+              msg: "{% if true %}{{ lookup('community.hashi_vault.hashi_vault', 'secret=x', errors='ignore') }}{% endif %}"
+      YAML
+    output = IO::Memory.new
+    status = Process.run(BINARY, ["-i", INVENTORY, playbook], output: output, error: output,
+      env: {"ANSIBLE_COLLECTIONS_PATH" => root, "PYTHONPATH" => File.join(root, "nohvac")})
+    text = output.to_s
 
-      text.must_include("Error while resolving value for 'msg': The lookup plugin 'hashi_vault' failed to load.\nOrigin: #{playbook}:4:14")
-      text.must_match(/<<< caused by >>>\n\nFailed to import the required Python library \(hvac\) on .+'s Python .+\n\nfatal: /)
-    end
-  ensure
-    File.delete(playbook) if playbook && File.exists?(playbook)
+    text.must_include("Error while resolving value for 'msg': The lookup plugin 'hashi_vault' failed to load.\nOrigin: #{playbook}:4:14")
+    text.must_match(/<<< caused by >>>\n\nFailed to import the required Python library \(hvac\) on .+'s Python .+\n\nfatal: /)
+    text.must_include("The lookup plugin 'community.hashi_vault.hashi_vault' failed to load.")
+    status.exit_code.must_equal(2)
   end
 end

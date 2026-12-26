@@ -326,6 +326,8 @@ module Krikri
       end
 
       private def hashi_vault_lookup_failure(original : String?) : Nil
+        return unless original && PythonLookupRunner.find_source(original,
+                        @vars["role_path"]?.try(&.as_s?), @vars["playbook_dir"]?.try(&.as_s?))
         if message = PythonLookupRunner.hashi_vault_load_failure(original)
           raise PythonLookupRunner::LookupError.new(message)
         end
