@@ -1005,8 +1005,8 @@ module Krikri
          !whole_condition_is_defined_test?(condition)
         failure = Krikri.strict_undefined_probe_failure(condition, vars)
         if failure
-        raise UndefinedVariableError.new(failure.message, failure.blamed_name)
-      end
+          raise UndefinedVariableError.new(failure.message, failure.blamed_name)
+        end
       end
       touched = LookupReplay.advanced_since?(mark)
       # A Python list-method call's runtime failure (".index('z') is not
@@ -1020,7 +1020,7 @@ module Krikri
           if touched && replay && mark
             replay.replay_from(mark) { VariableSubstitutor::JinjaRenderer.evaluate_structured(condition, vars, strict: true) }
           else
-          VariableSubstitutor::JinjaRenderer.evaluate_structured(condition, vars, strict: true)
+            VariableSubstitutor::JinjaRenderer.evaluate_structured(condition, vars, strict: true)
           end
           touched = true
         rescue e : KrikriJinja::TemplateError
@@ -1079,6 +1079,25 @@ module Krikri
     # (RawVarsResolver). *source* is the wrapped expression text so alias names
     # (default vs d) resolve. Argument-validation TypeErrors map to the
     # plugin-failure exception (see EnginePluginArgumentError).
+    # A definedness test on a CALL or literal operand (`lookup('env', bad)
+    # is defined`) is evaluated strictly on the engine's lazy resolver: a
+    # bare undefined term reaches the lookup as its undefined marker, so
+    # the guard answers False and the task skips, while a consumed
+    # undefined inside the operand (`lookup('env', 'HOME' ~ nope)`) still
+    # fails the task with its own message (real's behavior).
+    private def self.evaluate_strict_defined_test(condition : String, vars : Hash(String, JSON::Any)) : Bool
+      value = VariableSubstitutor::JinjaRenderer.evaluate_structured(condition, vars, strict: true)
+      value.try(&.as_bool?) || false
+    rescue e : KrikriJinja::TemplateError
+      if wrapped = Krikri::EnginePluginArgumentError.from_template_error(e, condition)
+        raise wrapped
+      end
+      if e.kind == KrikriJinja::ErrorKind::Undefined && e.raw_message.matches?(/\A'[^']+' is undefined\z/)
+        raise UndefinedVariableError.new(e.raw_message, Krikri.undefined_message_blamed_name(e.raw_message))
+      end
+      raise e
+    end
+
     private def self.render_engine_template(template : String, vars : Hash(String, JSON::Any), source : String) : String
       engine = KrikriJinja.default_engine.with_host_context(JinjaHostContext.new(vars))
       engine.render_parsed(engine.parsed_template(template), resolver: RawVarsResolver.new(vars))
@@ -1202,7 +1221,7 @@ module Krikri
         end
         if touched
           LookupReplay.replaying_from(mark) do
-        rendered = VariableSubstitutor::JinjaRenderer.new(vars, true).render("{{ 'True' if (#{condition}) else 'False' }}")
+            rendered = VariableSubstitutor::JinjaRenderer.new(vars, true).render("{{ 'True' if (#{condition}) else 'False' }}")
           end
         else
           rendered = VariableSubstitutor::JinjaRenderer.new(vars, true).render("{{ 'True' if (#{condition}) else 'False' }}")
@@ -1295,6 +1314,18 @@ module Krikri
 
       if TestPrecedence.nested?(condition)
         return evaluate_nested_test(condition, vars, strict)
+      end
+
+      # The text splitting below understands one plain comparison; anything
+      # else it would have to guess at (a `~` join, a chained comparison, a
+      # leading unary sign) is handed to the krikri-jinja engine whole.
+      if engine_owned_condition?(condition)
+        rendered = if !condition.includes?("|") && !condition.matches?(/\bis\s+/)
+                     render_engine_template("{{ 'True' if (#{condition}) else 'False' }}", vars, condition)
+                   else
+                     VariableSubstitutor::JinjaRenderer.new(vars, true).render("{{ 'True' if (#{condition}) else 'False' }}")
+                   end
+        return rendered.strip == "True"
       end
 
       # Route each candidate on a TOKEN-level occurrence only
@@ -1594,6 +1625,9 @@ module Krikri
       # answer false.
       if (match = condition.match(/\bis\s+(?:not\s+)?(\w+)/)) &&
          KrikriJinja::BUILTIN_TESTS.has_key?(match[1])
+        if match[1].in?("defined", "undefined")
+          return evaluate_strict_defined_test(condition, vars)
+        end
         rendered = render_engine_template("{{ (#{condition}) }}", vars, condition)
         return rendered.strip == "True"
       end
@@ -1643,8 +1677,8 @@ module Krikri
               strict_conditional_value_type(renderer, condition, vars, raise_undefined)
             end
           else
-          strict_conditional_value_type(renderer, condition, vars, raise_undefined)
-        end
+            strict_conditional_value_type(renderer, condition, vars, raise_undefined)
+          end
           touched = true
         end
         rendered = ""
@@ -1653,7 +1687,7 @@ module Krikri
             rendered = renderer.render("{{ 'True' if (#{condition}) else 'False' }}")
           end
         else
-        rendered = renderer.render("{{ 'True' if (#{condition}) else 'False' }}")
+          rendered = renderer.render("{{ 'True' if (#{condition}) else 'False' }}")
         end
         rendered.strip == "True"
       end
@@ -1862,21 +1896,21 @@ module Krikri
       when Hash
         raise ConditionalBooleanError.for_result(!value.empty?, "dict")
       when String
-      if value == Krikri::OMIT_SENTINEL
-        # Same Omit treatment #evaluate_truthiness gives a String result:
-        # the Omit wording, not a
-        # generic type error, is what the task reports.
-        raise ConditionalBooleanError.omit_scalar
+        if value == Krikri::OMIT_SENTINEL
+          # Same Omit treatment #evaluate_truthiness gives a String result:
+          # the Omit wording, not a
+          # generic type error, is what the task reports.
+          raise ConditionalBooleanError.omit_scalar
+        end
+        # "undefined" is the unresolved-lookup sentinel and "True"/"False"
+        # a preserved-boolean-template's rendering - the same carve-outs
+        # the bare variable's String gate keeps, never typing them as the
+        # call's own non-boolean result.
+        unless value == "undefined" || value == "True" || value == "False"
+          raise ConditionalBooleanError.for_result(!value.empty?, "str",
+            strict_boolean_origin_clause(expr, vars, raise_undefined))
+        end
       end
-      # "undefined" is the unresolved-lookup sentinel and "True"/"False"
-      # a preserved-boolean-template's rendering - the same carve-outs
-      # the bare variable's String gate keeps, never typing them as the
-      # call's own non-boolean result.
-      unless value == "undefined" || value == "True" || value == "False"
-        raise ConditionalBooleanError.for_result(!value.empty?, "str",
-          strict_boolean_origin_clause(expr, vars, raise_undefined))
-      end
-    end
     end
 
     # The ` at "<origin>"` clause for the strict boolean error. Only the
@@ -2203,6 +2237,86 @@ module Krikri
 
       equal = value.nil? || value.raw.nil?
       operator == "==" ? equal : !equal
+    end
+
+    # Whether *condition* uses expression syntax the text splitters below
+    # cannot faithfully group: a `~` join, a chained comparison, or a unary
+    # sign. Only comparison conditions qualify - the engine verdict is a
+    # boolean there, so no strict type check of a raw value is needed.
+    private def self.engine_owned_condition?(condition : String) : Bool
+      compares = 0
+      has_tilde = false
+      has_unary = false
+      depth = 0
+      in_quotes = false
+      quote = ' '
+      i = 0
+      while i < condition.size
+        char = condition[i]
+        if in_quotes
+          if char == '\\'
+            i += 2
+            next
+          end
+          in_quotes = false if char == quote
+          i += 1
+          next
+        end
+        if char == '\'' || char == '"'
+          in_quotes = true
+          quote = char
+          i += 1
+          next
+        end
+        if char == '(' || char == '[' || char == '{'
+          depth += 1
+          i += 1
+          next
+        elsif char == ')' || char == ']' || char == '}'
+          depth -= 1 if depth > 0
+          i += 1
+          next
+        end
+        if depth == 0
+          if char == '~'
+            has_tilde = true
+            i += 1
+            next
+          end
+          if char == '=' || char == '!' || char == '<' || char == '>'
+            if i + 1 < condition.size && condition[i + 1] == '='
+              compares += 1
+              i += 2
+              next
+            elsif char == '<' || char == '>'
+              compares += 1
+              i += 1
+              next
+            end
+          end
+        end
+        if (char == '-' || char == '+') && unary_sign_at?(condition, i)
+          has_unary = true
+        end
+        i += 1
+      end
+      compares > 0 && (has_tilde || compares >= 2 || has_unary)
+    end
+
+    private def self.unary_sign_at?(condition : String, index : Int32) : Bool
+      j = index - 1
+      while j >= 0 && condition[j].whitespace?
+        j -= 1
+      end
+      return true if j < 0
+      prev = condition[j]
+      return true if "([{,:=<>!&|+-*/%~".includes?(prev)
+      return false unless prev.alphanumeric? || prev == '_'
+      k = j
+      while k >= 0 && (condition[k].alphanumeric? || condition[k] == '_')
+        k -= 1
+      end
+      condition[(k + 1)..j].in?("and", "or", "not", "in", "is", "if", "else", "elif")
     end
 
     # Evaluate comparison operators.
@@ -4361,21 +4475,21 @@ module Krikri
           rendered = ""
           rendered = LookupReplay.with_variable(vars, raw) do
             probe_mark = LookupReplay.mark
-          # Under raise_undefined the value renders STRICTLY (innermost missing
-          # name in the message); the lenient render would bake the sentinel in.
-          strict_probe_templated_value(vars, value, raise_undefined, expr)
-          # Bare-indirection native typing (Rerender.bare_indirection_value):
-          # without it a rendered "3" re-types as Int64 and `== '3'` answers false.
-          # Skipped under strict so a str result still reaches the boolean gate.
-          unless strict
+            # Under raise_undefined the value renders STRICTLY (innermost missing
+            # name in the message); the lenient render would bake the sentinel in.
+            strict_probe_templated_value(vars, value, raise_undefined, expr)
+            # Bare-indirection native typing (Rerender.bare_indirection_value):
+            # without it a rendered "3" re-types as Int64 and `== '3'` answers false.
+            # Skipped under strict so a str result still reaches the boolean gate.
+            unless strict
               if direct = VariableSubstitutor::Rerender.bare_indirection_value(vars, raw)
                 return json_any_to_value(direct)
+              end
             end
-          end
             if LookupReplay.advanced_since?(probe_mark)
               LookupReplay.replaying_from(probe_mark) { rendered = render_raw_template_string(vars, raw, expr) }
             else
-          rendered = render_raw_template_string(vars, raw, expr)
+              rendered = render_raw_template_string(vars, raw, expr)
             end
             if LookupReplay.advanced_since?(probe_mark)
               LookupReplay.replaying_from(probe_mark) do

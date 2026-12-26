@@ -1,0 +1,59 @@
+- hosts: localhost
+  gather_facts: false
+  vars:
+    va: A
+    lazy: "{{ lookup('file', '/nonexist') }}"
+    bad: "{{ nope }}"
+  tasks:
+    - name: failing control lookup
+      debug:
+        msg: "{{ lookup('vars', 'va') }}"
+    - name: nested lookup argument
+      debug:
+        msg: "[{{ lookup('env', lookup('file', '/nonexist')) }}]"
+      ignore_errors: true
+    - name: variable holding a template in query
+      debug:
+        msg: "{{ query('file', lazy) }}"
+      ignore_errors: true
+    - name: keyword argument holding a template
+      debug:
+        msg: "{{ lookup('file', '/etc/hostname', rstrip=lazy) }}"
+      ignore_errors: true
+    - name: filter argument undefined
+      debug:
+        msg: "{{ lookup('env', 'HOME') | replace(nope, 'x') }}"
+      ignore_errors: true
+    - name: filter argument undefined with vars lookup
+      debug:
+        msg: "{{ lookup('vars', 'va') | replace(nope, 'x') }}"
+      ignore_errors: true
+    - name: tilde in lookup argument
+      debug:
+        msg: "{{ lookup('env', 'HOME' ~ nope) }}"
+      ignore_errors: true
+    - name: variable template in lookup argument
+      debug:
+        msg: "{{ lookup('env', bad) }}"
+      ignore_errors: true
+    - name: undefined variable in lookup term
+      debug:
+        msg: "{{ lookup('env', 'EA' ~ nope) }}"
+      ignore_errors: true
+    - name: block tag containing lazy lookup
+      debug:
+        msg: "{% if true %}{{ lookup('file', '/nonexist') }}{% endif %}"
+      ignore_errors: true
+    - name: block tag containing lazy variable
+      debug:
+        msg: "{% if true %}{{ lazy }}{% endif %}"
+      ignore_errors: true
+    - name: defined test on bad variable
+      debug:
+        msg: ran
+      when: lookup('env', bad) is defined
+    - name: defined test on tilde lookup term
+      debug:
+        msg: ran
+      when: lookup('env', 'HOME' ~ nope) is defined
+      ignore_errors: true

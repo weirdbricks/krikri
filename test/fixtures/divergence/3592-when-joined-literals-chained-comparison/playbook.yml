@@ -1,0 +1,45 @@
+- hosts: localhost
+  gather_facts: false
+  vars:
+    s: ab
+    n: 2
+  tasks:
+    - name: joined literals on the right
+      debug:
+        msg: ran
+      when: s == 'a' ~ 'b'
+    - name: joined literals on the left
+      debug:
+        msg: ran
+      when: "'a' ~ 'b' == s"
+    - name: filter result compared to joined literals
+      debug:
+        msg: ran
+      when: s | upper == 'A' ~ 'B'
+    - name: chained comparison true
+      debug:
+        msg: ran
+      when: 1 < n < 3
+    - name: chained comparison false
+      debug:
+        msg: ran
+      when: 1 < n < 2
+    - name: chained comparison inclusive
+      debug:
+        msg: ran
+      when: 0 <= n <= 2
+    - name: leading unary minus equality
+      debug:
+        msg: ran
+      when: -n == -2
+    - name: leading unary minus ordering
+      debug:
+        msg: ran
+      when: -n < 0
+    - name: unary minus false
+      debug:
+        msg: ran
+      when: -n == 2
+    - name: joined literals in a message
+      debug:
+        msg: "{{ 'A' ~ 'B' }}"

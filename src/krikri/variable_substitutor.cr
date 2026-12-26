@@ -2649,9 +2649,9 @@ module Krikri
   # without moving that counter, so strict_probe_candidate? is ORed in. The
   # probe stays the sole authority - a miss signal is only a hint - and a
   # side-effecting lookup(...)/query(...) is never evaluated twice.
-  def self.consumed_miss_failure(expr : String, vars : Hash(String, JSON::Any), signal_before : Int32) : StrictUndefinedFailure?
+  def self.consumed_miss_failure(expr : String, vars : Hash(String, JSON::Any), signal_before : Int32, share_lookups : Bool = false) : StrictUndefinedFailure?
     return nil unless KrikriJinja.miss_count > signal_before || strict_probe_candidate?(expr, vars)
-    return nil if probe_has_side_effecting_call?(expr)
+    return nil if probe_has_side_effecting_call?(expr) && (!share_lookups || expr.matches?(/\bundef\s*\(/))
 
     # The probe resolves every name *expr* reads, and a variable whose own
     # stored value is still template text gets re-rendered while it does.
@@ -5982,7 +5982,7 @@ module Krikri
       raw = vars[name]?
       return unless raw && raw.raw.is_a?(String)
       resolver.resolve(name)
-    rescue ex : KrikriJinja::TemplateError | UndefinedVariableError | Krikri::FilterPluginError | Krikri::TestPluginError | Krikri::LookupPluginError | Krikri::FirstFoundLookupError | Krikri::PipeLookupError | RenderExpressionError | VariableSubstitutor::UnknownTestError | VariableSubstitutor::FilterEngine::UnknownFilterError | VariableSubstitutor::TemplateSyntaxError | VariableSubstitutor::JinjaDelegationDepthError
+    rescue ex : KrikriJinja::TemplateError | UndefinedVariableError | Krikri::FilterPluginError | Krikri::TestPluginError | Krikri::LookupPluginError | Krikri::FirstFoundLookupError | Krikri::PipeLookupError | Krikri::PythonLookupRunner::LookupError | RenderExpressionError | VariableSubstitutor::UnknownTestError | VariableSubstitutor::FilterEngine::UnknownFilterError | VariableSubstitutor::TemplateSyntaxError | VariableSubstitutor::JinjaDelegationDepthError
       # A recursive loop keeps propagating: swallowing it let the shared
       # re-templating depth guard's paired exits underflow below its cap
       # (see Rerender.re_raise_recursion), spinning the cycle forever.
@@ -6847,6 +6847,20 @@ module Krikri
           VariableSubstitutor::ExpressionEvaluator.new(@vars).evaluate_structured(expr)
         rescue e : VariableSubstitutor::FilterEngine::ExtractMissError
           extract_miss_tolerant_value(expr) || raise e
+        rescue e : KrikriJinja::TemplateError
+          failure = if mark && (replay = LookupReplay.current)
+                      f = nil.as(Krikri::StrictUndefinedFailure?)
+                      replay.replay_from(mark) do
+                        f = Krikri.consumed_miss_failure(expr, @vars, signal_before, share_lookups: true)
+                      end
+                      f
+                    else
+                      Krikri.consumed_miss_failure(expr, @vars, signal_before)
+                    end
+          if failure && !failure.attribute_miss?
+            raise UndefinedVariableError.new(failure.message, failure.blamed_name)
+          end
+          raise e
         end
       end
       touched = LookupReplay.advanced_since?(mark)
@@ -6866,10 +6880,10 @@ module Krikri
                   end
         raise undefined_storage_refusal if no_else
       end
-      failure = if touched
+      failure = if mark && (replay = LookupReplay.current)
                   f = nil.as(Krikri::StrictUndefinedFailure?)
-                  LookupReplay.replaying_from(mark) do
-                    f = Krikri.consumed_miss_failure(expr, @vars, signal_before)
+                  replay.replay_from(mark) do
+                    f = Krikri.consumed_miss_failure(expr, @vars, signal_before, share_lookups: true)
                   end
                   f
                 else
@@ -7213,17 +7227,33 @@ module Krikri
           # 2.19) or tolerated.
           signal_before = KrikriJinja.miss_count
           rendered = ""
-          if LookupReplay.advanced_since?(mark) && (replay = LookupReplay.current) && mark
-            replay.replay_from(mark) do
+          begin
+            if LookupReplay.advanced_since?(mark) && (replay = LookupReplay.current) && mark
+              replay.replay_from(mark) do
+                rendered = evaluate_stripped_span_eval(stripped, output, evaluator, signal_before)
+              end
+            else
               rendered = evaluate_stripped_span_eval(stripped, output, evaluator, signal_before)
             end
-          else
-            rendered = evaluate_stripped_span_eval(stripped, output, evaluator, signal_before)
+          rescue ex : KrikriJinja::TemplateError
+            failure = if (replay = LookupReplay.current) && mark
+                        f = nil.as(Krikri::StrictUndefinedFailure?)
+                        replay.replay_from(mark) do
+                          f = Krikri.consumed_miss_failure(stripped, @vars, signal_before, share_lookups: true)
+                        end
+                        f
+                      else
+                        Krikri.consumed_miss_failure(stripped, @vars, signal_before)
+                      end
+            if failure && !failure.attribute_miss?
+              raise UndefinedVariableError.new(failure.message, failure.blamed_name)
+            end
+            raise ex
           end
-          failure = if LookupReplay.advanced_since?(mark) && (replay = LookupReplay.current) && mark
+          failure = if (replay = LookupReplay.current) && mark
                       f = nil.as(Krikri::StrictUndefinedFailure?)
                       replay.replay_from(mark) do
-                        f = Krikri.consumed_miss_failure(stripped, @vars, signal_before)
+                        f = Krikri.consumed_miss_failure(stripped, @vars, signal_before, share_lookups: true)
                       end
                       f
                     else
@@ -7706,7 +7736,16 @@ module Krikri
 
     private def substitute_impl_guarded(text : String, strict : Bool = false, output : Bool = false, native : Bool = false) : String
       if text.includes?("{%") || text.includes?("{#")
-        rendered_block = render_block_tag_text(text, strict, renderer, capture_chunks: native)
+        self.class.enter_deferred_leaf_scope(text) if strict
+        rendered_block = begin
+          rendered = render_block_tag_text(text, strict, renderer, capture_chunks: native)
+          if strict && (leak = self.class.deferred_leaf_leak_info(rendered, text))
+            raise UndefinedVariableError.new(leak[0], leak[1])
+          end
+          rendered
+        ensure
+          self.class.exit_deferred_leaf_scope if strict
+        end
         UnsafeValues.mark_unsafe(rendered_block) if self.class.reads_untrusted?(@vars, @host_name, text)
         UnsafeValues.mark_derived(rendered_block)
         # ansible-core 2.19+ types a block-tag value by its RUNTIME output
@@ -8452,6 +8491,13 @@ module Krikri
       rest.matches?(/\Ais\s+(?:not\s+)?(?:defined|undefined)(?![A-Za-z0-9_])/)
     end
 
+    # A name after `is`/`is not` is a Jinja TEST name, resolved against the
+    # test library (and reported as "No test named 'x'."), never a variable.
+    private def block_tag_ref_is_test_name?(expr : String, match_start : Int32) : Bool
+      before = expr[0, match_start]
+      before.matches?(/\bis\s+(?:not\s+)?\z/)
+    end
+
     # Spans of *text* inside single/double-quoted string literals, with a
     # backslash escaping the next character. Jinja string contents never
     # contain real variable references, so only their EXTENT matters to
@@ -8754,6 +8800,7 @@ module Krikri
       return true if block_tag_ref_is_kwarg_name(expr, match_end)
       return true if block_tag_ref_is_defaulted(expr, match_end)
       return true if block_tag_ref_is_defined_test(expr, match_end)
+      return true if block_tag_ref_is_test_name?(expr, match_start)
       return true if block_tag_ref_is_filter_call(expr, match_start)
       return true if block_tag_ref_is_unused_default_argument(expr, match_start)
       false
@@ -9446,6 +9493,12 @@ module Krikri
         end
       end
       self.class.with_stored_value_render { substitute_impl(raw, true) }
+      false
+    rescue e : Krikri::LookupPluginError | Krikri::PipeLookupError | Krikri::FirstFoundLookupError | Krikri::PythonLookupRunner::LookupError | Krikri::FilterPluginError | Krikri::TestPluginError
+      VariableSubstitutor::Rerender.re_raise_recursion(e)
+      # A variable whose own template fails a plugin is still "defined" for
+      # the undefined verdict; the read that consumes it raises the plugin's
+      # own failure.
       false
     rescue e : UndefinedVariableError
       # Inside a strict templating operation the SPECIFIC failure must

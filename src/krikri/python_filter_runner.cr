@@ -270,6 +270,143 @@ module Krikri
       compile_frame_filters(node, false)
     end
 
+    def self.collect_compile_time_test_calls(node : KrikriJinja::Nodes::Node) : Array(String)
+      names = [] of String
+      compile_test_node(node, false, names)
+      names
+    end
+
+    def self.collect_compile_time_expression_test_calls(expr : KrikriJinja::Nodes::ExprNode) : Array(String)
+      names = [] of String
+      compile_test_expr(expr, false, names)
+      names
+    end
+
+    private def self.compile_test_node(node : KrikriJinja::Nodes::Node, soft : Bool, names : Array(String)) : Nil
+      case node
+      when KrikriJinja::Nodes::TemplateNode
+        compile_test_list(node.body, soft, names)
+      when KrikriJinja::Nodes::OutputNode, KrikriJinja::Nodes::DoNode
+        compile_test_expr(node.expr, soft, names)
+      when KrikriJinja::Nodes::IfNode
+        node.branches.each do |(cond, body)|
+          compile_test_expr(cond, true, names)
+          compile_test_list(body, true, names)
+        end
+        compile_test_body(node.orelse, true, names)
+      when KrikriJinja::Nodes::ForNode
+        compile_test_expr(node.iter, soft, names)
+        compile_test_opt(node.test, false, names)
+        compile_test_list(node.body, false, names)
+        compile_test_body(node.orelse, false, names)
+      when KrikriJinja::Nodes::SetNode
+        compile_test_args(node.filter_args, node.filter_kwargs, false, names)
+        compile_test_opt(node.expr, soft, names)
+        compile_test_body(node.body, false, names)
+      when KrikriJinja::Nodes::CallNode
+        compile_test_expr(node.macro_expr, soft, names)
+        compile_test_args(node.args, node.kwargs, soft, names)
+        compile_test_body(node.body, false, names)
+      when KrikriJinja::Nodes::WithNode
+        node.bindings.each { |(_, value)| compile_test_expr(value, soft, names) }
+        compile_test_list(node.body, false, names)
+      when KrikriJinja::Nodes::FilterBlockNode
+        compile_test_expr(node.filter, false, names)
+        compile_test_list(node.body, false, names)
+      when KrikriJinja::Nodes::BlockNode, KrikriJinja::Nodes::AutoescapeNode
+        compile_test_list(node.body, false, names)
+      when KrikriJinja::Nodes::MacroNode
+        node.params.each { |(_, default)| compile_test_opt(default, false, names) }
+        compile_test_list(node.body, false, names)
+      when KrikriJinja::Nodes::IncludeNode, KrikriJinja::Nodes::ExtendsNode, KrikriJinja::Nodes::ImportNode
+        compile_test_expr(node.template, soft, names)
+      end
+      nil
+    end
+
+    private def self.compile_test_expr(expr : KrikriJinja::Nodes::ExprNode, soft : Bool, names : Array(String)) : Nil
+      return if soft
+      case expr
+      when KrikriJinja::Nodes::CondExprNode
+        nil
+      when KrikriJinja::Nodes::TestNode
+        names << expr.name
+        compile_test_expr(expr.target, false, names)
+        compile_test_args(expr.args, expr.kwargs, false, names)
+      when KrikriJinja::Nodes::FilterNode
+        compile_test_expr(expr.target, false, names)
+        compile_test_args(expr.args, expr.kwargs, false, names)
+      else
+        compile_test_expr_compound(expr, names)
+      end
+      nil
+    end
+
+    private def self.compile_test_expr_compound(expr : KrikriJinja::Nodes::ExprNode, names : Array(String)) : Nil
+      case expr
+      when KrikriJinja::Nodes::BinOpNode
+        compile_test_expr(expr.left, false, names)
+        compile_test_expr(expr.right, false, names)
+      when KrikriJinja::Nodes::UnaryOpNode
+        compile_test_expr(expr.operand, false, names)
+      when KrikriJinja::Nodes::CompareNode
+        compile_test_expr(expr.left, false, names)
+        expr.comparators.each { |operand| compile_test_expr(operand, false, names) }
+      when KrikriJinja::Nodes::ListExprNode, KrikriJinja::Nodes::TupleExprNode
+        expr.items.each { |item| compile_test_expr(item, false, names) }
+      when KrikriJinja::Nodes::DictExprNode
+        expr.keys.each { |key| compile_test_expr(key, false, names) }
+        expr.values.each { |value| compile_test_expr(value, false, names) }
+      else
+        compile_test_expr_access(expr, names)
+      end
+      nil
+    end
+
+    private def self.compile_test_expr_access(expr : KrikriJinja::Nodes::ExprNode, names : Array(String)) : Nil
+      case expr
+      when KrikriJinja::Nodes::GetattrNode
+        compile_test_expr(expr.obj, false, names)
+      when KrikriJinja::Nodes::GetitemNode
+        compile_test_expr(expr.obj, false, names)
+        compile_test_expr(expr.key, false, names)
+      when KrikriJinja::Nodes::SliceNode
+        compile_test_expr(expr.obj, false, names)
+        compile_test_opt(expr.start, false, names)
+        compile_test_opt(expr.stop, false, names)
+        compile_test_opt(expr.step, false, names)
+      when KrikriJinja::Nodes::CallExprNode
+        compile_test_expr(expr.func, false, names)
+        compile_test_args(expr.args, expr.kwargs, false, names)
+      when KrikriJinja::Nodes::ConcatNode
+        expr.parts.each { |part| compile_test_expr(part, false, names) }
+      end
+      nil
+    end
+
+    private def self.compile_test_body(body : Array(KrikriJinja::Nodes::Node)?, soft : Bool, names : Array(String)) : Nil
+      body.try(&.each { |child| compile_test_node(child, soft, names) })
+      nil
+    end
+
+    private def self.compile_test_list(body : Array(KrikriJinja::Nodes::Node), soft : Bool, names : Array(String)) : Nil
+      body.each { |child| compile_test_node(child, soft, names) }
+      nil
+    end
+
+    private def self.compile_test_opt(expr : KrikriJinja::Nodes::ExprNode?, soft : Bool, names : Array(String)) : Nil
+      compile_test_expr(expr, soft, names) if expr
+      nil
+    end
+
+    private def self.compile_test_args(args : Array(KrikriJinja::Nodes::ExprNode),
+                                       kwargs : Array(Tuple(String, KrikriJinja::Nodes::ExprNode)),
+                                       soft : Bool, names : Array(String)) : Nil
+      args.each { |arg| compile_test_expr(arg, soft, names) }
+      kwargs.each { |(_, value)| compile_test_expr(value, soft, names) }
+      nil
+    end
+
     # The render-side triggers: a parsed template/expression whose AST
     # contains a filter call runs the scan once (already-scanned dirs
     # are skipped inside). The AST walk is the exact gate - a naive

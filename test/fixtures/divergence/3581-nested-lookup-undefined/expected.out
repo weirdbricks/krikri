@@ -1,0 +1,388 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [failing control lookup] **************************************************
+ok: [localhost] => {
+    "msg": "A"
+}
+
+TASK [nested lookup argument] **************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The lookup plugin 'file' failed: Unable to access the file '/nonexist': File not found. Use -vvvvv to see paths searched.
+
+Task failed.
+Origin: <WORK>/playbook.yml:11:7
+
+ 9       debug:
+10         msg: "{{ lookup('vars', 'va') }}"
+11     - name: nested lookup argument
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:12:7
+
+10         msg: "{{ lookup('vars', 'va') }}"
+11     - name: nested lookup argument
+12       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The lookup plugin 'file' failed: Unable to access the file '/nonexist': File not found. Use -vvvvv to see paths searched.
+Origin: <WORK>/playbook.yml:13:14
+
+11     - name: nested lookup argument
+12       debug:
+13         msg: "[{{ lookup('env', lookup('file', '/nonexist')) }}]"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The lookup plugin 'file' failed: Unable to access the file '/nonexist': File not found. Use -vvvvv to see paths searched."}
+...ignoring
+
+TASK [variable holding a template in query] ************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The lookup plugin 'file' failed: Unable to access the file '/nonexist': File not found. Use -vvvvv to see paths searched.
+
+Task failed.
+Origin: <WORK>/playbook.yml:15:7
+
+13         msg: "[{{ lookup('env', lookup('file', '/nonexist')) }}]"
+14       ignore_errors: true
+15     - name: variable holding a template in query
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:16:7
+
+14       ignore_errors: true
+15     - name: variable holding a template in query
+16       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The lookup plugin 'file' failed: Unable to access the file '/nonexist': File not found. Use -vvvvv to see paths searched.
+Origin: <WORK>/playbook.yml:17:14
+
+15     - name: variable holding a template in query
+16       debug:
+17         msg: "{{ query('file', lazy) }}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The lookup plugin 'file' failed: Unable to access the file '/nonexist': File not found. Use -vvvvv to see paths searched."}
+...ignoring
+
+TASK [keyword argument holding a template] *************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The lookup plugin 'file' failed: Unable to access the file '/nonexist': File not found. Use -vvvvv to see paths searched.
+
+Task failed.
+Origin: <WORK>/playbook.yml:19:7
+
+17         msg: "{{ query('file', lazy) }}"
+18       ignore_errors: true
+19     - name: keyword argument holding a template
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:20:7
+
+18       ignore_errors: true
+19     - name: keyword argument holding a template
+20       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The lookup plugin 'file' failed: Unable to access the file '/nonexist': File not found. Use -vvvvv to see paths searched.
+Origin: <WORK>/playbook.yml:21:14
+
+19     - name: keyword argument holding a template
+20       debug:
+21         msg: "{{ lookup('file', '/etc/hostname', rstrip=lazy) }}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The lookup plugin 'file' failed: Unable to access the file '/nonexist': File not found. Use -vvvvv to see paths searched."}
+...ignoring
+
+TASK [filter argument undefined] ***********************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': 'nope' is undefined
+
+Task failed.
+Origin: <WORK>/playbook.yml:23:7
+
+21         msg: "{{ lookup('file', '/etc/hostname', rstrip=lazy) }}"
+22       ignore_errors: true
+23     - name: filter argument undefined
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:24:7
+
+22       ignore_errors: true
+23     - name: filter argument undefined
+24       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': 'nope' is undefined
+Origin: <WORK>/playbook.yml:25:14
+
+23     - name: filter argument undefined
+24       debug:
+25         msg: "{{ lookup('env', 'HOME') | replace(nope, 'x') }}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': 'nope' is undefined"}
+...ignoring
+
+TASK [filter argument undefined with vars lookup] ******************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': 'nope' is undefined
+
+Task failed.
+Origin: <WORK>/playbook.yml:27:7
+
+25         msg: "{{ lookup('env', 'HOME') | replace(nope, 'x') }}"
+26       ignore_errors: true
+27     - name: filter argument undefined with vars lookup
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:28:7
+
+26       ignore_errors: true
+27     - name: filter argument undefined with vars lookup
+28       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': 'nope' is undefined
+Origin: <WORK>/playbook.yml:29:14
+
+27     - name: filter argument undefined with vars lookup
+28       debug:
+29         msg: "{{ lookup('vars', 'va') | replace(nope, 'x') }}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': 'nope' is undefined"}
+...ignoring
+
+TASK [tilde in lookup argument] ************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': 'nope' is undefined
+
+Task failed.
+Origin: <WORK>/playbook.yml:31:7
+
+29         msg: "{{ lookup('vars', 'va') | replace(nope, 'x') }}"
+30       ignore_errors: true
+31     - name: tilde in lookup argument
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:32:7
+
+30       ignore_errors: true
+31     - name: tilde in lookup argument
+32       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': 'nope' is undefined
+Origin: <WORK>/playbook.yml:33:14
+
+31     - name: tilde in lookup argument
+32       debug:
+33         msg: "{{ lookup('env', 'HOME' ~ nope) }}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': 'nope' is undefined"}
+...ignoring
+
+TASK [variable template in lookup argument] ************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': 'nope' is undefined
+
+Task failed.
+Origin: <WORK>/playbook.yml:35:7
+
+33         msg: "{{ lookup('env', 'HOME' ~ nope) }}"
+34       ignore_errors: true
+35     - name: variable template in lookup argument
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:36:7
+
+34       ignore_errors: true
+35     - name: variable template in lookup argument
+36       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg'.
+Origin: <WORK>/playbook.yml:37:14
+
+35     - name: variable template in lookup argument
+36       debug:
+37         msg: "{{ lookup('env', bad) }}"
+                ^ column 14
+
+<<< caused by >>>
+
+'nope' is undefined
+Origin: <WORK>/playbook.yml:6:10
+
+4     va: A
+5     lazy: "{{ lookup('file', '/nonexist') }}"
+6     bad: "{{ nope }}"
+           ^ column 10
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': 'nope' is undefined"}
+...ignoring
+
+TASK [undefined variable in lookup term] ***************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': 'nope' is undefined
+
+Task failed.
+Origin: <WORK>/playbook.yml:39:7
+
+37         msg: "{{ lookup('env', bad) }}"
+38       ignore_errors: true
+39     - name: undefined variable in lookup term
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:40:7
+
+38       ignore_errors: true
+39     - name: undefined variable in lookup term
+40       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': 'nope' is undefined
+Origin: <WORK>/playbook.yml:41:14
+
+39     - name: undefined variable in lookup term
+40       debug:
+41         msg: "{{ lookup('env', 'EA' ~ nope) }}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': 'nope' is undefined"}
+...ignoring
+
+TASK [block tag containing lazy lookup] ****************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The lookup plugin 'file' failed: Unable to access the file '/nonexist': File not found. Use -vvvvv to see paths searched.
+
+Task failed.
+Origin: <WORK>/playbook.yml:43:7
+
+41         msg: "{{ lookup('env', 'EA' ~ nope) }}"
+42       ignore_errors: true
+43     - name: block tag containing lazy lookup
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:44:7
+
+42       ignore_errors: true
+43     - name: block tag containing lazy lookup
+44       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The lookup plugin 'file' failed: Unable to access the file '/nonexist': File not found. Use -vvvvv to see paths searched.
+Origin: <WORK>/playbook.yml:45:14
+
+43     - name: block tag containing lazy lookup
+44       debug:
+45         msg: "{% if true %}{{ lookup('file', '/nonexist') }}{% endif %}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The lookup plugin 'file' failed: Unable to access the file '/nonexist': File not found. Use -vvvvv to see paths searched."}
+...ignoring
+
+TASK [block tag containing lazy variable] **************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The lookup plugin 'file' failed: Unable to access the file '/nonexist': File not found. Use -vvvvv to see paths searched.
+
+Task failed.
+Origin: <WORK>/playbook.yml:47:7
+
+45         msg: "{% if true %}{{ lookup('file', '/nonexist') }}{% endif %}"
+46       ignore_errors: true
+47     - name: block tag containing lazy variable
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:48:7
+
+46       ignore_errors: true
+47     - name: block tag containing lazy variable
+48       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The lookup plugin 'file' failed: Unable to access the file '/nonexist': File not found. Use -vvvvv to see paths searched.
+Origin: <WORK>/playbook.yml:49:14
+
+47     - name: block tag containing lazy variable
+48       debug:
+49         msg: "{% if true %}{{ lazy }}{% endif %}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The lookup plugin 'file' failed: Unable to access the file '/nonexist': File not found. Use -vvvvv to see paths searched."}
+...ignoring
+
+TASK [defined test on bad variable] ********************************************
+skipping: [localhost]
+
+TASK [defined test on tilde lookup term] ***************************************
+[ERROR]: Task failed: A 'when' expression failed: Error while evaluating conditional: 'nope' is undefined
+
+Task failed.
+Origin: <WORK>/playbook.yml:55:7
+
+53         msg: ran
+54       when: lookup('env', bad) is defined
+55     - name: defined test on tilde lookup term
+         ^ column 7
+
+<<< caused by >>>
+
+A 'when' expression failed: Error while evaluating conditional: 'nope' is undefined
+Origin: <WORK>/playbook.yml:58:13
+
+56       debug:
+57         msg: ran
+58       when: lookup('env', 'HOME' ~ nope) is defined
+               ^ column 13
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: A 'when' expression failed: Error while evaluating conditional: 'nope' is undefined"}
+...ignoring
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=12   changed=0    unreachable=0    failed=0    skipped=1    rescued=0    ignored=11  
+

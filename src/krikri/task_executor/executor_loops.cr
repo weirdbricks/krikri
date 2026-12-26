@@ -756,8 +756,7 @@ module Krikri
         lists = LoopResolver.source_terms(value).map { |entry| LoopResolver.source_term_elements(entry) }
         LoopResolver.with_together(lists)
       when "with_indexed_items"
-        list = value.as_a?
-        return nil unless list
+        list = value.as_a? || [value]
         LoopResolver.with_indexed_items(list)
       end
     end
@@ -1044,7 +1043,11 @@ module Krikri
           result << source
           next
         end
-        value = resolve_template_value(raw, vars_context)
+        value = if raw.includes?("{%") || raw.includes?("{#")
+                  render_loop_block_tag_source(raw, vars_context)
+                else
+                  resolve_template_value(raw, vars_context)
+                end
 
         # A complex template - `"{{ sys_accs_cond | default([]) |
         # difference(os_ignore_users) | list }}"` (dev-sec os_hardening's
@@ -1063,8 +1066,7 @@ module Krikri
         # one username).
         stripped = raw.strip
         if !value && stripped.starts_with?("{{") && stripped.ends_with?("}}")
-          bare = VarSubstitutor.whole_span_expression(stripped)
-          rendered = expression_evaluator_for(vars_context).evaluate(bare)
+          rendered = substitutor.substitute(stripped, strict: true)
           # A source whose `when:` clause skipped its registering task
           # renders through the bare-variable path to the literal string
           # `"undefined"` (e.g. `{{ mysql_users_wo_passwords.query_result }}`

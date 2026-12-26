@@ -1,0 +1,77 @@
+- hosts: localhost
+  gather_facts: false
+  vars:
+    bad: "{{ nope }}"
+    deep:
+      k: [1, "{{ bad }}"]
+    dl: ["{{ bad }}"]
+    strv: abc
+    nonev: null
+    l: [10, 20]
+  tasks:
+    - name: block tag condition reading deep variable
+      debug:
+        msg: "{% if bad == 'x' %}a{% endif %}"
+      ignore_errors: true
+    - name: flattened block tag deep list
+      debug:
+        msg: "{{ item }}"
+      with_flattened: "{% if true %}{{ deep.k }}{% endif %}"
+      ignore_errors: true
+    - name: flattened inline list with undefined
+      debug:
+        msg: "{{ item }}"
+      with_flattened: "{{ [bad] }}"
+      ignore_errors: true
+    - name: flattened block tag condition with undefined
+      debug:
+        msg: "{{ item }}"
+      with_flattened: "{% if bad == 'x' %}a{% endif %}"
+      ignore_errors: true
+    - name: flattened variable list with template leaf
+      debug:
+        msg: "{{ item }}"
+      with_flattened: "{{ dl }}"
+      ignore_errors: true
+    - name: loop inline template leaf
+      debug:
+        msg: "{{ item }}"
+      loop: ["{{ bad }}"]
+      ignore_errors: true
+    - name: indexed block tag single string
+      debug:
+        msg: "{{ item }}"
+      with_indexed_items: "{% if true %}str{% endif %}"
+      ignore_errors: true
+    - name: indexed block tag none
+      debug:
+        msg: "{{ item }}"
+      with_indexed_items: "{% if false %}str{% endif %}"
+      ignore_errors: true
+    - name: indexed string variable
+      debug:
+        msg: "{{ item }}"
+      with_indexed_items: "{{ strv }}"
+      ignore_errors: true
+    - name: indexed null variable
+      debug:
+        msg: "{{ item }}"
+      with_indexed_items: "{{ nonev }}"
+      ignore_errors: true
+    - name: indexed list variable
+      debug:
+        msg: "{{ item }}"
+      with_indexed_items: "{{ l }}"
+      ignore_errors: true
+    - name: set block keeps list type
+      debug:
+        msg: "{% set q %}{{ l }}{% endset %}{{ q }}"
+      ignore_errors: true
+    - name: unknown test in block tag
+      debug:
+        msg: "{% if 1 is notest %}a{% endif %}"
+      ignore_errors: true
+    - name: unknown test in expression
+      debug:
+        msg: "{{ 1 is notest }}"
+      ignore_errors: true

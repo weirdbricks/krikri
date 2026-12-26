@@ -24,8 +24,11 @@ module Krikri
     BARE = "Syntax error in template"
 
     # The one place the prefix is spelled: every emitter wraps its own
-    # jinja-side detail with this.
+    # jinja-side detail with this. A name only reached while rendering (an
+    # unknown test in a branch) already carries its runtime wording, which
+    # real never calls a syntax error.
     def self.wrap(detail : String) : String
+      return detail if detail.starts_with?("Error rendering template: ")
       PREFIX + detail
     end
 

@@ -80,6 +80,9 @@ describe "alternatives install guard" do
 end
 
 describe "dnf_versionlock validation order" do
+  # Other tests put a fake dnf on PATH for a moment.
+  serial!
+
   it "fails with the choices message for an invalid state, before the dnf binary check" do
     result = PluginSpecHelper.run("dnf_versionlock", {
       "name"  => "bash",

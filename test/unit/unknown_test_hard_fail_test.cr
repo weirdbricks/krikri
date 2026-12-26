@@ -58,7 +58,7 @@ describe "unknown test names hard-fail like Jinja2/Ansible" do
     # generic unknown-filter mapping with a discarded name.
     renderer = Krikri::VariableSubstitutor::JinjaRenderer.new(vars)
     assert_raises_message(Krikri::VariableSubstitutor::UnknownTestError,
-      "No test named 'list'.") do
+      "Error rendering template: No test named 'list' found.") do
       renderer.render(%({% if lst is list %}yes{% endif %}))
     end
   end

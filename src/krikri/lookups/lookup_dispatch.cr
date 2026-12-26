@@ -275,6 +275,9 @@ module Krikri
           return "undefined"
         end
 
+        validate_lookup_terms_strict(parts[1..])
+        validate_lookup_kwargs_strict(kwargs)
+
         if replay = LookupReplay.current
           if replay.key_override
             text, list_form = replay.hand_rolled_call do
@@ -352,6 +355,68 @@ module Krikri
           lookup_plugin_tombstone_failure(original_lookup_type, lookup_type) ||
           missing_lookup_failure(original_lookup_type, lookup_type) ||
           "undefined"
+      end
+
+      # Ansible templates every lookup term (and keyword-argument value)
+      # before the plugin runs, strictly: a consumed undefined fails the
+      # templating there. The hand-rolled dispatch below is lenient, so an
+      # expression that fits no single plugin's own evaluation (a `~`
+      # concat, a variable whose value is a template, a filter argument)
+      # would silently become another value (issue #3581).
+      private def validate_lookup_terms_strict(terms : Array(String)) : Nil
+        terms.each { |term| validate_lookup_expression_strict(term) }
+      end
+
+      private def validate_lookup_kwargs_strict(kwargs : Array(String)) : Nil
+        kwargs.each do |kwarg|
+          key, sep, value = kwarg.strip.partition('=')
+          next unless sep == "="
+          validate_lookup_expression_strict(value) unless key.strip.empty?
+        end
+      end
+
+      private def validate_lookup_expression_strict(expr : String) : Nil
+        stripped = expr.strip
+        return if stripped.empty? || quoted_string_literal(stripped)
+        return if stripped.matches?(/\Aundef\s*\(/)
+        return if Krikri.probe_has_side_effecting_call?(stripped)
+        JinjaRenderer.evaluate_structured(stripped, @vars, strict: true)
+      rescue ex : Krikri::FilterPluginError | Krikri::TestPluginError
+        raise ex
+      rescue ex : KrikriJinja::TemplateError
+        raise_strict_lookup_term_error(ex, expr.strip)
+      rescue ex
+        # A lookup/filter failure the engine surfaced directly is real's own
+        # task failure; anything else is an evaluator capability gap left to
+        # the dispatch below.
+        if ex.is_a?(Krikri::LookupPluginError) || ex.is_a?(Krikri::PipeLookupError) ||
+           ex.is_a?(Krikri::FirstFoundLookupError) || ex.is_a?(Krikri::PythonLookupRunner::LookupError)
+          raise ex
+        end
+      end
+
+      private def raise_strict_lookup_term_error(ex : KrikriJinja::TemplateError, expr : String) : Nil
+        if detail = Krikri::LookupPluginError.executed_detail(ex.message)
+          error = Krikri::LookupPluginError.new(detail)
+          error.cause_record = Krikri::MergeVariablesLookup.config_cause_record(detail)
+          raise error
+        end
+        if detail = Krikri::PluginFailure.executed_filter_detail(ex.raw_message)
+          wrapper, chained = Krikri::PluginFailure.split_chain(detail)
+          cause = chained || begin
+            idx = wrapper.rindex(": ")
+            idx ? wrapper[(idx + 2)..] : detail
+          end
+          raise Krikri::FilterPluginError.new(detail, cause)
+        end
+        if ex.kind == KrikriJinja::ErrorKind::Undefined
+          msg = ex.raw_message
+          if failure = Krikri.chain_failure_failure(msg, @vars)
+            raise LookupUndefinedMarkerError.new(failure.message, failure.blamed_name, failure.attribute_miss?)
+          end
+          raise LookupUndefinedMarkerError.new(Krikri.jinja_attribute_miss_wording(msg),
+            Krikri.undefined_message_blamed_name(msg))
+        end
       end
 
       # The first lookup term or name that is a bare name with no variable

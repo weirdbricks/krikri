@@ -57,7 +57,6 @@ changed: [h1]
 changed: [h2]
 
 TASK [ends the play] ***********************************************************
-skipping: [h2]
 [ERROR]: Task failed: Module failed: The command exited with a non-zero return code.
 Origin: <WORK>/playbook.yml:32:7
 
@@ -67,6 +66,7 @@ Origin: <WORK>/playbook.yml:32:7
          ^ column 7
 
 fatal: [h1]: FAILED! => {"changed": true, "cmd": ["false"], "delta": "<TIME>", "end": "<TIME>", "msg": "The command exited with a non-zero return code.", "rc": 1, "start": "<TIME>", "stderr": "", "stderr_lines": [], "stdout": "", "stdout_lines": []}
+skipping: [h2]
 
 PLAY RECAP *********************************************************************
 h1                         : ok=11   changed=11   unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   

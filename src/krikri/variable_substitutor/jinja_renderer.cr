@@ -270,51 +270,33 @@ module Krikri
         # VarSubstitutor.emit_template_frame_open_reads.
         VarSubstitutor.emit_template_frame_open_reads(template, @vars, jinja_resolver)
         engine = render_engine
-        if chunks = @render_chunks
+        chunks = @render_chunks
+        texts = @render_chunk_texts
+        if chunks
           # A render! retry (unknown filter/test registered, then re-rendered)
           # re-enters render_measured! - the failed attempt's partial chunks
           # must not survive into the retry's verdict.
           chunks.clear
-          # A derived engine copy, never the shared default: mutating the
-          # default's finalize would race every concurrent render. The copy
-          # carries the same filters/tests/globals/loader; the finalize hook
-          # records the PRE-finalize chunk (a None chunk stays None, a tuple
-          # stays a tuple - exactly what ansible's native_concat sees) and
-          # then chains the engine's own finalize so the rendered TEXT keeps
-          # its ansible shape (None renders "", tuples render as lists).
-          engine = engine.with_undefined(KrikriJinja::Undefined.new(nil, chainable: true))
-          original = engine.finalize
-          texts = @render_chunk_texts
           texts.clear if texts
-          engine.finalize = ->(value : KrikriJinja::AnyValue) {
-            # A dict's iteration hands its marked keys out as VALUES, and
-            # real ansible prints/keeps the Python scalar (issue #2824).
-            # Decode before the chunk is recorded, so a native-typed
-            # single-chunk render keeps the decoded type.
-            value = JinjaRenderer.decode_marked_value(value)
-            chunks << value
-            finalized = original ? original.call(value) : value
-            # The exact text this output node contributes, so a chunk-typing
-            # caller can tell a one-node render from one sharing its output
-            # with literal text (see #sole_output_chunk?).
-            texts << KrikriJinja.stringify(finalized) if texts
-            finalized
-          }
         end
         accesses = if text.includes?("vars") || text.includes?("lookup") || text.includes?("query")
                      {} of String => Array(Array(String))?
                    else
                      VariableSubstitutor::ExpressionReadPaths.template_node_read_accesses(template, @vars)
                    end
-        rendered = JinjaRenderer.decode_marked_text(
-          VariableSubstitutor::ExpressionReadPaths.with_accesses(accesses, @vars) do
-            engine.render_parsed(
-              template, {"environment" => KrikriJinja::AnyValue.new(environment)},
-              resolver: jinja_resolver, undefined: KrikriJinja::Undefined.new(nil, chainable: true),
-              host_context: jinja_host_context
-            )
-          end
-        )
+        rendered = if chunks
+                     render_captured_value(engine, template, accesses, environment, chunks, texts)
+                   else
+                     JinjaRenderer.decode_marked_text(
+                       VariableSubstitutor::ExpressionReadPaths.with_accesses(accesses, @vars) do
+                         engine.render_parsed(
+                           template, {"environment" => KrikriJinja::AnyValue.new(environment)},
+                           resolver: jinja_resolver, undefined: KrikriJinja::Undefined.new(nil, chainable: true),
+                           host_context: jinja_host_context
+                         )
+                       end
+                     )
+                   end
         @render_node_output = rendered if @render_chunk_texts
         # trim_blocks eats the newline after a block tag that ENDS its
         # line, so a folded `>` scalar whose source ends in a bare
@@ -331,6 +313,27 @@ module Krikri
           rendered += "\n" * missing
         end
         rendered
+      end
+
+      private def render_captured_value(engine : KrikriJinja::Engine, template : KrikriJinja::Nodes::TemplateNode,
+                                        accesses : Hash(String, Array(Array(String))?) | Nil, environment : Hash(String, KrikriJinja::AnyValue),
+                                        chunks : Array(KrikriJinja::AnyValue), texts : Array(String)?) : String
+        value = JinjaRenderer.decode_marked_value(
+          VariableSubstitutor::ExpressionReadPaths.with_accesses(accesses, @vars) do
+            engine.render_parsed_value(
+              template, {"environment" => KrikriJinja::AnyValue.new(environment)},
+              resolver: jinja_resolver, undefined: KrikriJinja::Undefined.new(nil, chainable: true),
+              host_context: jinja_host_context
+            )
+          end
+        )
+        if (raw = value.raw).is_a?(String)
+          return JinjaRenderer.decode_marked_text(raw)
+        end
+        chunks << value
+        captured = KrikriJinja.stringify(value)
+        texts << captured if texts
+        captured
       end
 
       private def trailing_newline_count(string : String) : Int32
@@ -686,6 +689,9 @@ module Krikri
 
         remaining = outcome.unwrap_error
         if test_name = self.class.unknown_feature_name(remaining, "test")
+          unless compile_time_test_name?(text, test_name)
+            raise UnknownTestError.new("Error rendering template: No test named '#{test_name}' found.", test_name)
+          end
           raise UnknownTestError.new("No test named '#{test_name}'.", test_name)
         end
         if filter_name = UnknownFilter.name_from_engine_error(remaining)
@@ -713,6 +719,16 @@ module Krikri
       private def compile_time_filter_name?(text : String, name : String) : Bool
         Krikri::PythonFilterRunner.collect_compile_time_filter_calls(cached_template(text))
           .any? { |(call_name, _line)| call_name == name }
+      end
+
+      private def compile_time_test_name?(text : String, name : String) : Bool
+        if Krikri.templated_text?(text)
+          Krikri::PythonFilterRunner.collect_compile_time_test_calls(cached_template(text)).includes?(name)
+        else
+          Krikri::PythonFilterRunner.collect_compile_time_expression_test_calls(cached_expression(text)).includes?(name)
+        end
+      rescue
+        true
       end
 
       # A filter plugin's OWN runtime TypeError is a hard task failure in

@@ -1,0 +1,292 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [block tag condition reading deep variable] *******************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': 'nope' is undefined
+
+Task failed.
+Origin: <WORK>/playbook.yml:12:7
+
+10     l: [10, 20]
+11   tasks:
+12     - name: block tag condition reading deep variable
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:13:7
+
+11   tasks:
+12     - name: block tag condition reading deep variable
+13       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg'.
+Origin: <WORK>/playbook.yml:14:14
+
+12     - name: block tag condition reading deep variable
+13       debug:
+14         msg: "{% if bad == 'x' %}a{% endif %}"
+                ^ column 14
+
+<<< caused by >>>
+
+'nope' is undefined
+Origin: <WORK>/playbook.yml:4:10
+
+2   gather_facts: false
+3   vars:
+4     bad: "{{ nope }}"
+           ^ column 10
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': 'nope' is undefined"}
+...ignoring
+
+TASK [flattened block tag deep list] *******************************************
+[ERROR]: Task failed: 'nope' is undefined
+
+Task failed.
+Origin: <WORK>/playbook.yml:16:7
+
+14         msg: "{% if bad == 'x' %}a{% endif %}"
+15       ignore_errors: true
+16     - name: flattened block tag deep list
+         ^ column 7
+
+<<< caused by >>>
+
+'nope' is undefined
+Origin: <WORK>/playbook.yml:4:10
+
+2   gather_facts: false
+3   vars:
+4     bad: "{{ nope }}"
+           ^ column 10
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: 'nope' is undefined"}
+...ignoring
+
+TASK [flattened inline list with undefined] ************************************
+[ERROR]: Task failed: 'nope' is undefined
+
+Task failed.
+Origin: <WORK>/playbook.yml:21:7
+
+19       with_flattened: "{% if true %}{{ deep.k }}{% endif %}"
+20       ignore_errors: true
+21     - name: flattened inline list with undefined
+         ^ column 7
+
+<<< caused by >>>
+
+'nope' is undefined
+Origin: <WORK>/playbook.yml:4:10
+
+2   gather_facts: false
+3   vars:
+4     bad: "{{ nope }}"
+           ^ column 10
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: 'nope' is undefined"}
+...ignoring
+
+TASK [flattened block tag condition with undefined] ****************************
+[ERROR]: Task failed: 'nope' is undefined
+
+Task failed.
+Origin: <WORK>/playbook.yml:26:7
+
+24       with_flattened: "{{ [bad] }}"
+25       ignore_errors: true
+26     - name: flattened block tag condition with undefined
+         ^ column 7
+
+<<< caused by >>>
+
+'nope' is undefined
+Origin: <WORK>/playbook.yml:4:10
+
+2   gather_facts: false
+3   vars:
+4     bad: "{{ nope }}"
+           ^ column 10
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: 'nope' is undefined"}
+...ignoring
+
+TASK [flattened variable list with template leaf] ******************************
+[ERROR]: Task failed: 'nope' is undefined
+
+Task failed.
+Origin: <WORK>/playbook.yml:31:7
+
+29       with_flattened: "{% if bad == 'x' %}a{% endif %}"
+30       ignore_errors: true
+31     - name: flattened variable list with template leaf
+         ^ column 7
+
+<<< caused by >>>
+
+'nope' is undefined
+Origin: <WORK>/playbook.yml:4:10
+
+2   gather_facts: false
+3   vars:
+4     bad: "{{ nope }}"
+           ^ column 10
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: 'nope' is undefined"}
+...ignoring
+
+TASK [loop inline template leaf] ***********************************************
+[ERROR]: Task failed: 'nope' is undefined
+
+Task failed.
+Origin: <WORK>/playbook.yml:36:7
+
+34       with_flattened: "{{ dl }}"
+35       ignore_errors: true
+36     - name: loop inline template leaf
+         ^ column 7
+
+<<< caused by >>>
+
+'nope' is undefined
+Origin: <WORK>/playbook.yml:4:10
+
+2   gather_facts: false
+3   vars:
+4     bad: "{{ nope }}"
+           ^ column 10
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: 'nope' is undefined"}
+...ignoring
+
+TASK [indexed block tag single string] *****************************************
+ok: [localhost] => (item=[0, 'str']) => {
+    "msg": [
+        0,
+        "str"
+    ]
+}
+
+TASK [indexed block tag none] **************************************************
+ok: [localhost] => (item=[0, None]) => {
+    "msg": [
+        0,
+        null
+    ]
+}
+
+TASK [indexed string variable] *************************************************
+ok: [localhost] => (item=[0, 'abc']) => {
+    "msg": [
+        0,
+        "abc"
+    ]
+}
+
+TASK [indexed null variable] ***************************************************
+ok: [localhost] => (item=[0, None]) => {
+    "msg": [
+        0,
+        null
+    ]
+}
+
+TASK [indexed list variable] ***************************************************
+ok: [localhost] => (item=[0, 10]) => {
+    "msg": [
+        0,
+        10
+    ]
+}
+ok: [localhost] => (item=[1, 20]) => {
+    "msg": [
+        1,
+        20
+    ]
+}
+
+TASK [set block keeps list type] ***********************************************
+ok: [localhost] => {
+    "msg": [
+        10,
+        20
+    ]
+}
+
+TASK [unknown test in block tag] ***********************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': Error rendering template: No test named 'notest' found.
+
+Task failed.
+Origin: <WORK>/playbook.yml:70:7
+
+68         msg: "{% set q %}{{ l }}{% endset %}{{ q }}"
+69       ignore_errors: true
+70     - name: unknown test in block tag
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:71:7
+
+69       ignore_errors: true
+70     - name: unknown test in block tag
+71       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': Error rendering template: No test named 'notest' found.
+Origin: <WORK>/playbook.yml:72:14
+
+70     - name: unknown test in block tag
+71       debug:
+72         msg: "{% if 1 is notest %}a{% endif %}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': Error rendering template: No test named 'notest' found."}
+...ignoring
+
+TASK [unknown test in expression] **********************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': Syntax error in template: No test named 'notest'.
+
+Task failed.
+Origin: <WORK>/playbook.yml:74:7
+
+72         msg: "{% if 1 is notest %}a{% endif %}"
+73       ignore_errors: true
+74     - name: unknown test in expression
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:75:7
+
+73       ignore_errors: true
+74     - name: unknown test in expression
+75       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': Syntax error in template: No test named 'notest'.
+Origin: <WORK>/playbook.yml:76:14
+
+74     - name: unknown test in expression
+75       debug:
+76         msg: "{{ 1 is notest }}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': Syntax error in template: No test named 'notest'."}
+...ignoring
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=14   changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=8   
+

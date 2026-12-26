@@ -1,0 +1,52 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [joined literals on the right] ********************************************
+ok: [localhost] => {
+    "msg": "ran"
+}
+
+TASK [joined literals on the left] *********************************************
+ok: [localhost] => {
+    "msg": "ran"
+}
+
+TASK [filter result compared to joined literals] *******************************
+ok: [localhost] => {
+    "msg": "ran"
+}
+
+TASK [chained comparison true] *************************************************
+ok: [localhost] => {
+    "msg": "ran"
+}
+
+TASK [chained comparison false] ************************************************
+skipping: [localhost]
+
+TASK [chained comparison inclusive] ********************************************
+ok: [localhost] => {
+    "msg": "ran"
+}
+
+TASK [leading unary minus equality] ********************************************
+ok: [localhost] => {
+    "msg": "ran"
+}
+
+TASK [leading unary minus ordering] ********************************************
+ok: [localhost] => {
+    "msg": "ran"
+}
+
+TASK [unary minus false] *******************************************************
+skipping: [localhost]
+
+TASK [joined literals in a message] ********************************************
+ok: [localhost] => {
+    "msg": "AB"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=8    changed=0    unreachable=0    failed=0    skipped=2    rescued=0    ignored=0   
+
