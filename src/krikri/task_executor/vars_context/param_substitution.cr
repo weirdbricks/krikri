@@ -956,7 +956,13 @@ module Krikri
         if detail = TestPluginError.executed_detail(e.raw_message)
           raise resolving_value_error(key, detail, TestPluginError.new(detail))
         end
-        raise e
+        # Any other engine failure belongs to the same chain: re-raised as
+        # is, it printed the engine's "line N: " framing. Block-tag text
+        # carrying a lookup skips the strict probe, so an undefined term
+        # arrives here, worded bare like every other undefined name.
+        undefined = e.kind == KrikriJinja::ErrorKind::Undefined
+        detail = undefined ? Krikri.jinja_attribute_miss_wording(e.raw_message) : "Error rendering template: #{e.raw_message}"
+        raise resolving_value_error(key, detail, e)
       rescue e : ConditionalEvaluator::OrderingTypeError | VariableSubstitutor::ComparisonTypeError
         # An ordering comparison (`<`, `<=`, `>`, `>=`) between a string
         # and a number is Python's TypeError, and real ansible-core
