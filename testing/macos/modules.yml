@@ -91,6 +91,14 @@
       debug: {msg: "{{ waited.state }}"}
     - name: get_url from a file
       get_url: {url: "file://{{ playbook_dir }}/tree/one.txt", dest: "{{ work }}/got"}
+    - name: time limit
+      shell: sleep 30 & sleep 30
+      timeout: 2
+      changed_when: false
+      ignore_errors: true
+      register: limited
+    - name: time limit result
+      debug: {msg: "{{ limited is failed }}"}
     - name: command on a pty
       expect:
         command: sh -c 'test -t 0 && read -p "name? " n </dev/tty && echo "hi $n"'
