@@ -244,10 +244,6 @@ module Krikri
       class DockerError < Exception
       end
 
-      def self.fail!(msg : String) : Nil
-        raise Fail.new(msg)
-      end
-
       def self.valid_volume_permissions?(mode : String) : Bool
         return false if mode.empty?
         mode.split(',').all? { |part| VOLUME_PERMISSIONS.includes?(part) }
@@ -269,21 +265,6 @@ module Krikri
         arr = parsed.try(&.as_a?)
         return nil unless arr
         arr.map { |item| item.as_s? || python_str(item) }
-      end
-
-      def self.dict_param(raw : String?) : Hash(String, String)?
-        return nil unless raw
-        if items = literal_items(raw)
-          result = Hash(String, String).new
-          items.each do |item|
-            key, _, value = item.partition('=')
-            result[key] = value
-          end
-          return result
-        end
-        parsed = JSON.parse(raw) rescue nil
-        h = parsed.try(&.as_h?)
-        h ? h.transform_values { |value_entry| value_entry.as_s? || value_entry.raw.to_s } : Hash(String, String).new
       end
 
       def self.raw_list_json(raw : String?) : Array(JSON::Any)?

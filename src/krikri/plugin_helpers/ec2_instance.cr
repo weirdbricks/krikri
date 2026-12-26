@@ -92,10 +92,6 @@ module Krikri
         @@poll_interval = value
       end
 
-      def self.poll_interval : Float64
-        @@poll_interval
-      end
-
       # -- Describe-result parsing ------------------------------------------
 
       # DescribeInstancesResponse -> flat instance list across

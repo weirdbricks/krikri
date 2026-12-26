@@ -636,36 +636,6 @@ module Krikri
       end
     end
 
-    private def format_array(value : JSON::Any) : String
-      array = value.as_a
-      if array.all? { |item| item.as_s? || item.as_i? || item.as_bool? }
-        "[" + array.map { |item| format_value(item) }.join(", ") + "]"
-      else
-        value.to_pretty_json
-      end
-    end
-
-    private def format_value(value : JSON::Any) : String
-      case value.raw
-      when String
-        value.as_s
-      when Int64, Int32
-        value.as_i64.to_s
-      when Float64
-        value.as_f.to_s
-      when Bool
-        value.as_bool.to_s
-      when Nil
-        "null"
-      when Array
-        format_array(value)
-      when Hash
-        value.to_pretty_json
-      else
-        value.to_s
-      end
-    end
-
     private def result_json(changed : Bool, failed : Bool, msg : String, extra : Hash(String, JSON::Any) = Hash(String, JSON::Any).new, key_order : Array(String)? = nil, include_empty_msg : Bool = false) : JSON::Any
       ActionResult.plugin_result_json(changed, failed, msg, extra, key_order: key_order, include_empty_msg: include_empty_msg)
     end

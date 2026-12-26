@@ -82,10 +82,6 @@ module Krikri
         @@transport = proc
       end
 
-      def self.transport? : Proc(String, String, String)?
-        @@transport
-      end
-
       # Region resolution, with real's missing-region wording: the
       # module's `region` param first, then AWS_REGION/AWS_DEFAULT_REGION
       # - the same fallback chain - and the failure is the NoRegionError
@@ -152,14 +148,6 @@ module Krikri
         root = KXML.parse(body).root
         raise Error.raw("EC2 #{action}: empty response") unless root
         root
-      end
-
-      # Convenience wrapper: resolve everything, one call, flat params.
-      def self.call(region : String?, action : String, params : Hash(String, String) | Array(Tuple(String, String)),
-                    module_name : String) : KXML::Element
-        credentials = resolve_credentials?
-        resolved_region = resolve_region(region, module_name)
-        call(resolved_region, action, to_form_params(params), credentials)
       end
 
       # The AWSErrorHandler description real spells out per SDK function -

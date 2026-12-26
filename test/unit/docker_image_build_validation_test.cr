@@ -28,7 +28,7 @@ require "../minitest_helper"
 #   (differs between processes), so only the wording shape is pinned
 describe "docker_image_build plugin argument validation" do
   # Mirrors real's own precondition chain for the check below (see
-  # PluginHelpers::DockerCliProbe.buildx_check): the `docker info
+  # PluginHelpers::DockerCliProbe.buildx_version): the `docker info
   # --format` probe must succeed (a live daemon) AND report the buildx
   # client plugin in ClientInfo.Plugins, or the module fails at that
   # gate before ever reaching the path validation this spec pins.

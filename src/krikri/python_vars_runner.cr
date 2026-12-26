@@ -275,17 +275,6 @@ module Krikri
       origin.is_a?(FileVarOrigin) && origin.path.includes?("/host_vars/")
     end
 
-    # Where warning lines go when a spec captures them - forwarding to the
-    # shared sink keeps the old per-runner seam working now that every
-    # plugin loader emits through PluginLoadWarning.
-    def self.warning_sink : IO?
-      PluginLoadWarning.warning_sink
-    end
-
-    def self.warning_sink=(io : IO?)
-      PluginLoadWarning.warning_sink = io
-    end
-
     private def emit_plugin_error(path : String, error : String) : Nil
       (PluginLoadWarning.warning_sink || STDERR).puts "[WARNING]: Vars plugin (#{File.expand_path(path)}) failed: #{error}"
     end

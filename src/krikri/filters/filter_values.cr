@@ -277,43 +277,6 @@ module Krikri
         end
       end
 
-      private def python_json_dump(value : JSON::Any, io : IO) : Nil
-        case raw = value.raw
-        when Nil
-          io << "null"
-        when Bool
-          io << raw
-        when String
-          if digits = Krikri.bigint_digits(raw)
-            io << digits
-          else
-            raw.to_json(io)
-          end
-        when Int64, Int32, Float64
-          io << raw
-        when Array
-          io << '['
-          raw.each_with_index do |item, index|
-            io << ", " if index > 0
-            python_json_dump(item, io)
-          end
-          io << ']'
-        when Hash
-          io << '{'
-          first = true
-          raw.each do |key, item|
-            io << ", " unless first
-            first = false
-            (Krikri.key_marker_str(key) || key).to_json(io)
-            io << ": "
-            python_json_dump(item, io)
-          end
-          io << '}'
-        else
-          raw.to_s.to_json(io)
-        end
-      end
-
       private def numeric(value : JSON::Any) : Float64
         case value.raw
         when Int64, Int32

@@ -644,11 +644,6 @@ module Krikri
       Opts.list_param(@params[field]?)
     end
 
-    private def dict_param(field : String) : Hash(String, String)?
-      return nil unless has?(field)
-      Opts.dict_param(@params[field]?)
-    end
-
     private def raw_json_array(field : String) : Array(JSON::Any)?
       return nil unless has?(field)
       Opts.raw_list_json(@params[field]?)

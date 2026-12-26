@@ -215,10 +215,6 @@ module Krikri
       }
       FILTER_ERROR_LIST = "md5, blowfish, sha256, sha512"
 
-      def self.supported?(algorithm : String) : Bool
-        ALGORITHMS.has_key?(algorithm)
-      end
-
       # get_encrypted_password(): the filter-level name mapping plus its own
       # rejection of anything outside the passlib-era set (live-verified vs
       # 2.21.6, whose controller has passlib installed - without it the name

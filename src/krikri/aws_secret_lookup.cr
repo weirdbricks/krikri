@@ -54,10 +54,6 @@ module Krikri
       @@transport = proc
     end
 
-    def self.transport? : Proc(String, String, Tuple(Int32, String))?
-      @@transport
-    end
-
     # Runs the lookup over *terms* (secret names, possibly `nested` dotted
     # paths), returning the plugin's result list. Warnings (on_missing/
     # on_denied/on_deleted = "warn") travel through the optional block.

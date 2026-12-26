@@ -197,17 +197,6 @@ module Krikri
 
         {expanded, args}
       end
-
-      # JSON::Any bind value down to crystal-pg's accepted set - JSON
-      # numbers are always Float64-or-Int64 from parse; keep everything
-      # else as its rendered string (matching the module's own string
-      # passthrough for arrays etc.).
-      def self.bind_value(value : JSON::Any)
-        case value.raw
-        when Nil, Bool, Int64, Float64, String then value.raw
-        else                                        value.to_s
-        end
-      end
     end
   end
 end

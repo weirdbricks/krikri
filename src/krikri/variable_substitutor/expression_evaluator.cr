@@ -155,22 +155,16 @@ module Krikri
         render_via_jinja_value(expr)
       end
 
-      # #evaluate_structured's boxed twin (see
-      # JinjaRenderer#evaluate_value_typed!): the engine's own value next to
-      # its JSON form, for a caller that must keep the Python type the JSON
-      # form demotes.
-      def evaluate_structured_typed(expr : String) : Tuple(KrikriJinja::AnyValue, JSON::Any)?
-        delegate_to_jinja { jinja_renderer.evaluate_value_typed!(expr) }
-      end
-
-      # #evaluate_structured_typed keeping an undefined result as its engine
+      # #evaluate_structured's boxed twin (the engine's own value next to its
+      # JSON form, for a caller that must keep the Python type the JSON form
+      # demotes), keeping an undefined result as its engine
       # value, so a stored variable template that bottoms out at an unset
       # name is told apart from a genuine None (see whole_span_evaluation).
       def evaluate_structured_with_undefined(expr : String) : Tuple(KrikriJinja::AnyValue, JSON::Any)?
         delegate_to_jinja { jinja_renderer.evaluate_value_with_undefined_typed!(expr) }
       end
 
-      # #evaluate_structured_typed for a stored variable value: a false
+      # The same boxed form for a stored variable value: a false
       # else-less inline conditional comes back as its engine value instead
       # of nil, so the variable keeps Jinja's Undefined (issue #2889).
       def evaluate_structured_typed_preserving_cond_undefined(expr : String) : Tuple(KrikriJinja::AnyValue, JSON::Any)?

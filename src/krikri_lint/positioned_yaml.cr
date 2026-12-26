@@ -71,10 +71,6 @@ module Krikri
         n.start_column > 0 ? n.start_column : 1
       end
 
-      def scalar?(node : YAML::Nodes::Node?) : Bool
-        node.is_a?(YAML::Nodes::Scalar)
-      end
-
       def scalar_value(node : YAML::Nodes::Node) : String?
         node.as?(YAML::Nodes::Scalar).try(&.value)
       end

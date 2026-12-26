@@ -79,11 +79,6 @@ module Krikri
       @@control_dir_ready = true
     end
 
-    # Get connection pool statistics
-    def self.stats : Hash(String, Int32)
-      @@stats
-    end
-
     # --- connection password (sshpass) support ---------------------------
     #
     # `-k`/`--ask-pass`/`--connection-password-file` and inventory
@@ -451,13 +446,6 @@ module Krikri
           repr << "b'" << arg.gsub('\\', "\\\\").gsub('\'', "\\'") << '\''
         end
         repr << ']'
-      end
-    end
-
-    # Reset statistics
-    def self.reset_stats : Nil
-      @@stats.each_key do |key|
-        @@stats[key] = 0
       end
     end
 
@@ -1535,37 +1523,13 @@ module Krikri
       SshCommandNotExecutableError.spawn_errno_string?(first_line[prefix.size..])
     end
 
-    # Close specific connection
-    def self.close_connection(host : String, user : String, port : Int32? = nil) : Nil
-      SsmRegistry.close_connection(host, host)
-
-      paths = @@control_paths[{host, user, port}]?.try(&.to_a) || [get_control_path(host, user, port)]
-      paths.each do |control_path|
-        if File.exists?(control_path)
-          exit_control_master(control_path, user, host)
-          File.delete(control_path) if File.exists?(control_path)
-        end
-      end
-    end
-
-    # Close all connections
-    def self.close_all : Nil
-      SsmRegistry.close_all(bounded: 2.seconds)
-      return unless Dir.exists?(@@control_path_dir)
-
-      # Remove all control sockets
-      Dir.glob("#{@@control_path_dir}/*").each do |socket_path|
-        File.delete(socket_path) if File.exists?(socket_path)
-      end
-    end
-
     # Memoized per (host, user, port, options signature, remote user) - the
     # sha1 digest and path never change for the same key, and every transport
     # call on a host would otherwise recompute them.
     @@control_path_cache = Hash({String, String, Int32?, String, String?}, String).new
 
     # Every ControlPath ever opened per (host, user, port), so the
-    # connection-teardown paths (reset_connection, close_connection) can
+    # connection-teardown path (reset_connection) can
     # reach masters they have no daemon key for - a one-shot exec's
     # master would otherwise outlive its task and get silently reused
     # by a later task whose connection options differ.
@@ -1601,10 +1565,6 @@ module Krikri
     # where a nil port or remote user formats as Python's "None". *user*
     # stays the real identity for bookkeeping; *identity_user* is the
     # connection's remote_user option for the hash.
-    private def self.get_control_path(host : String, user : String, port : Int32?, sig : String = "") : String
-      get_control_path(host, user, port, sig, user)
-    end
-
     private def self.get_control_path(host : String, user : String, port : Int32?, sig : String, identity_user : String?) : String
       cache_key = {host, user, port, sig, identity_user}
       @@control_path_cache.fetch(cache_key) do

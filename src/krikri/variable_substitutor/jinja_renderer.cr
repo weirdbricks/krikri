@@ -1839,7 +1839,7 @@ module Krikri
           # No collecting walk: leave the raw template text so an access
           # that never reads this leaf succeeds (issue #422), and record
           # it so a strict span that DOES see the text in its output can
-          # fail on the read (VarSubstitutor#deferred_leaf_leak).
+          # fail on the read (VarSubstitutor.deferred_leaf_leak_info).
           blamed = e.blamed_name || Krikri.undefined_message_blamed_name(message)
           VarSubstitutor.record_deferred_leaf(raw, message, blamed)
           return value

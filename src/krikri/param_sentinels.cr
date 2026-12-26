@@ -987,14 +987,6 @@ module Krikri
     JSON::Any.new(hash)
   end
 
-  private def self.encode_config_wire_value(value : Array(V)) : JSON::Any forall V
-    JSON::Any.new(value.map { |item| encode_config_wire_value(item) })
-  end
-
-  private def self.encode_config_wire_value(value : Float64) : JSON::Any
-    encode_nonfinite_wire_value(JSON::Any.new(value))
-  end
-
   private def self.encode_config_wire_value(value : String | Int | Bool | Nil) : JSON::Any
     JSON::Any.new(value)
   end

@@ -126,28 +126,6 @@ module Krikri
         end
       end
 
-      def netmask_pattern? : Bool
-        return false if ip == 0
-        trailing_zeros(ip) + ip.popcount == width
-      end
-
-      def hostmask_pattern? : Bool
-        inv = ~ip & max_int
-        return false if inv == 0
-        trailing_zeros(inv) + inv.popcount == width
-      end
-
-      def trailing_zeros(n : UInt128) : Int32
-        return width if n == 0
-        count = 0
-        m = n
-        while m & 1 == 0
-          count += 1
-          m >>= 1
-        end
-        count
-      end
-
       # the "type" query's own answer for this net - a /32-or-/128
       # network ('192.168.0.1/32') is an ADDRESS per _type_query's
       # size==1 branch, which ipsubnet's branches key on (real code

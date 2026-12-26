@@ -121,11 +121,5 @@ module Krikri
       name = group_key.lchop("group/")
       name.includes?('.') ? name : "ansible.builtin.#{name}"
     end
-
-    # Test seam: forget the derived table (the baked data itself is a
-    # constant).
-    def self.reset! : Nil
-      @@groups = nil
-    end
   end
 end

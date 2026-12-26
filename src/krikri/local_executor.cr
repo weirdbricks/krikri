@@ -321,11 +321,6 @@ module Krikri
       end
     end
 
-    # Copy file locally
-    def self.copy_file(src : String, dest : String) : Nil
-      FileUtils.cp(src, dest)
-    end
-
     # Check if file exists
     def self.file_exists?(path : String) : Bool
       File.exists?(path)

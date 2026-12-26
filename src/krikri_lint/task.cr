@@ -41,10 +41,6 @@ module Krikri
         end
       end
 
-      def path : String
-        file.path
-      end
-
       def line : Int32
         NodeUtil.line(@node)
       end
@@ -176,11 +172,6 @@ module Krikri
         if (entry = NodeUtil.entry(@node, key)) && (v = NodeUtil.scalar_value(entry[1]))
           v
         end
-      end
-
-      # Resolved canonical module, or nil when not a known builtin.
-      def builtin_alias : String?
-        MODERNIZATION.builtin_alias(module_name)
       end
 
       # Module name with ansible.builtin./ansible.legacy. prefix stripped.

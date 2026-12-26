@@ -59,14 +59,6 @@ module Krikri
       # same path twice, and both tracebacks show).
       INTERPRETERS = ["/usr/libexec/platform-python", "/usr/bin/python3", "/usr/bin/python"]
 
-      # Included into a plugin class, so @vars is the task's variable context
-      # and the module interpreter is the one ansible_python_interpreter or
-      # discovery selects - the same interpreter real would run the module
-      # under, and therefore the same sys.executable.
-      private def probe_python_dnf_bindings : Nil
-        python_dnf_bindings_present?
-      end
-
       # The ladder's verdict + stderr combined (see the module comment):
       # true when some candidate imports dnf, false when every candidate
       # that exists failed. The spec seam short-circuits the walk.

@@ -71,12 +71,6 @@ module Krikri
         caret = (lead ? 3 : 0) + (column - start)
         {text, caret}
       end
-
-      # Non-positioned server errors (connection auth failures, SET ROLE)
-      # still need the same primary message text psycopg2 reports.
-      def self.message(ex : PQ::PQError, query : String? = nil) : String
-        format(ex, query)
-      end
     end
   end
 end

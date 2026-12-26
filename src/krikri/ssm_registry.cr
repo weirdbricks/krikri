@@ -249,12 +249,7 @@ module Krikri
       dropped.each { |session| terminate_quietly(session) }
     end
 
-    # Explicit alias for the plan's "reset/terminate" lifecycle wording.
-    def self.terminate(host_name : String) : Nil
-      reset(host_name)
-    end
-
-    # close_connection's SSM analogue. The SSH method receives the
+    # Drops one host's sessions. The caller may pass the
     # connect address, not the inventory name, so match either the
     # host-name key or the session's resolved target.
     def self.close_connection(host_name : String, target : String? = nil) : Nil

@@ -817,20 +817,12 @@ module Krikri
       value ? PluginHelpers::MysqlInfoConvert.convert(value) : JSON::Any.new(nil)
     end
 
-    private def collect_settings(db : DB::Database) : JSON::Any
-      JSON::Any.new(global_variables(db))
-    end
-
     private def global_variables(db : DB::Database) : Hash(String, JSON::Any)
       settings = {} of String => JSON::Any
       rows(db, "SHOW GLOBAL VARIABLES").each do |row|
         settings[key_text(row["Variable_name"]?)] = convert(row["Value"]?)
       end
       settings
-    end
-
-    private def collect_version(db : DB::Database) : JSON::Any
-      fetch_version(db)
     end
 
     # AnsibleModule setup order for this spec (no required /
@@ -856,10 +848,6 @@ module Krikri
       end
 
       nil
-    end
-
-    private def fetch_version(db : DB::Database) : JSON::Any
-      JSON::Any.new(PluginHelpers::MysqlInfoVersion.parse(db.query_one("SELECT VERSION()", as: String)))
     end
 
     # Ansible parses the version out of the `version` SETTING, not a

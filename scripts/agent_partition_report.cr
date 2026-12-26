@@ -147,7 +147,7 @@ module AgentPartition
     private def task_feature_reason(task : Krikri::Task) : String?
       return "delegate_to" if task.delegate_to
       return "connection: override" if task.connection
-      return "run_once" if task.run_once
+      return "run_once" if task.run_once?
       return "async" if task.async_seconds
       return "until: (controller retry loop)" if task.until_condition
       nil

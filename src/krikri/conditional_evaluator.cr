@@ -3641,17 +3641,6 @@ module Krikri
       raise StringEscapeError.new("#{reason}\n  line 1: #{codec}")
     end
 
-    # Loose-version comparison delegated to FilterCore (shared with the
-    # krikri-jinja filters) with test-plugin framing around its error.
-    private def self.compare_versions(a : String, b : String, test_name : String) : Int32
-      VariableSubstitutor::FilterCore.loose_version_cmp(a, b)
-    rescue ex : VariableSubstitutor::FilterCore::VersionCompareError
-      text = PluginFailure.message("test", "ansible.builtin.#{test_name}",
-        "Version comparison failed: #{ex.message}")
-      _, cause = PluginFailure.split_chain(text)
-      raise TestPluginError.new(text, cause)
-    end
-
     private def self.evaluate_in(condition : String, vars : Hash(String, JSON::Any), raise_undefined : Bool = false) : Bool
       # #split_by_operator is quote/paren-aware; a plain split on " in "
       # would cut a quoted literal containing the word "in" at its FIRST

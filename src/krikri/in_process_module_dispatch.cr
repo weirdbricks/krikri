@@ -21,10 +21,6 @@ module Krikri
       @@handler = handler
     end
 
-    def self.available? : Bool
-      !@@handler.nil?
-    end
-
     # Runs the named module plugin with *config* in THIS process and
     # returns its result JSON, or nil when no dispatch table is wired in
     # (or the name is no plugin this binary carries).

@@ -28,9 +28,6 @@ module Krikri
         start_col : Int32,
         end_line : Int32,
         end_col : Int32 do
-        def zero_width_at_line_start? : Bool
-          start_col == 0 && end_col == 0
-        end
       end
 
       WHITESPACE      = [' ', '\t']

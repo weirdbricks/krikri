@@ -440,10 +440,6 @@ module Krikri
           "Extra data: line #{line_of(@pos)} column #{column_of(@pos)} (char #{@pos})"
         end
 
-        private def expecting(msg : String) : String
-          "#{msg}: line #{line_of(@pos)} column #{column_of(@pos)} (char #{@pos})"
-        end
-
         private def expecting_value : String
           expecting_value_at(@pos)
         end
@@ -515,35 +511,6 @@ module Krikri
         end
       end
 
-      # Real's buildx-plugin gate (docker_image_build.py's
-      # ImageBuilder.__init__) and compose-plugin fallback
-      # (_compose_v2.py's get_compose_version_from_api) share one
-      # mechanism, get_client_plugin_info(name): `docker info
-      # --format '{{ json . }}'` (call_cli_json, check_rc=True), then a
-      # scan of ClientInfo.Plugins for Name == <name>. #plugin_check
-      # below is that mechanism parameterised; #buildx_check keeps its
-      # name for the image-build caller.
-      # The other failure arms real can reach first, same mechanisms as
-      # the version probe:
-      # - non-zero rc: run_command(check_rc=True)'s shape (msg = stderr);
-      # - unparseable stdout: call_cli_json's own fail_json("Error while
-      #   parsing JSON output of <cmd>: <exc>\nJSON output: ...\n\nError
-      #   output:\n<stderr>", cmd=..., rc=..., stdout=..., stderr=...) -
-      #   kwargs lead, so the same key shape as the run_command failure
-      #   (the exception text is Python simplejson's, not Crystal's);
-      # - ClientInfo absent/not a dict: "Cannot determine Docker client
-      #   information. Are you maybe using podman instead of docker?".
-      # The plugin-version comparisons real does next (LooseVersion vs
-      # 0.6.0 for secrets of type=env/value, vs 0.13.0 for more than one
-      # output) fire in docker_image_build's own #buildx_version caller
-      # (issue #2597: secrets/outputs are implemented there now, so the
-      # version gates are live).
-      def self.buildx_check(run : Runner, cli : String, docker_host : String?, cli_context : String?, params : Hash(String, String) = {} of String => String) : Failure?
-        check = plugin_check(run, cli, docker_host, cli_context, "buildx", params)
-        return check if check
-        nil
-      end
-
       # buildx's result record for docker_image_build: the Failure the
       # plugin gate produces (nil when buildx is present) plus the
       # plugin's Version with leading "v"s stripped (real's
@@ -589,14 +556,14 @@ module Krikri
         "'#{kind}' object has no attribute 'lstrip'"
       end
 
-      # The `docker info` payload behind #plugin_check, or the Failure
+      # The `docker info` payload behind #buildx_version, or the Failure
       # that call produces (rc / JSON / ClientInfo arms) - split out so
       # the compose fallback can read the plugin's Version from the
       # SAME info call real's get_client_plugin_info makes, instead of
       # re-running info a second time. A non-dict top level is real's
       # ClientInfo check failing (cli_info.get on a non-dict would
       # AttributeError in real; the podman wording is the closest
-      # reachable shape - see #plugin_check).
+      # reachable shape).
       def self.plugin_info(run : Runner, cli : String, docker_host : String?, cli_context : String?, params : Hash(String, String) = {} of String => String) : {JSON::Any, JSON::Any} | Failure
         args = base_args(cli, docker_host, cli_context, params) + ["info", "--format", "{{ json . }}"]
         cmd = args.map { |arg| shlex_quote(arg) }.join(" ")
@@ -628,33 +595,6 @@ module Krikri
         end
 
         {info, client_info}
-      end
-
-      # get_client_plugin_info(tool): runs `docker info --format
-      # '{{ json . }}'` through the full _cli_base prefix, then scans
-      # ClientInfo.Plugins for Name == *tool*. Returns nil when the
-      # plugin is present, otherwise the Failure real's caller fails
-      # with - the run_command / call_cli_json shapes for a failing or
-      # unparseable info call, the podman-suspicion wording when
-      # ClientInfo is absent/not a dict, and a plain fail_json
-      # "Docker CLI <cli> does not have the <tool> plugin installed"
-      # when the scan finds nothing (cli = get_cli(): the docker_cli
-      # param, else the resolved PATH entry).
-      def self.plugin_check(run : Runner, cli : String, docker_host : String?, cli_context : String?, tool : String, params : Hash(String, String) = {} of String => String) : Failure?
-        payload = plugin_info(run, cli, docker_host, cli_context, params)
-        return payload if payload.is_a?(Failure)
-        _info, client_info = payload
-
-        plugins = client_info.as_h["Plugins"]?
-        plugins = nil unless plugins && plugins.raw.is_a?(Array)
-        has_plugin = plugins.try(&.as_a.any? do |plugin|
-          next false unless plugin.raw.is_a?(Hash)
-          name = plugin.as_h["Name"]?
-          name.try(&.as_s?) == tool
-        end)
-        return nil if has_plugin
-
-        plain_failure("Docker CLI #{cli} does not have the #{tool} plugin installed")
       end
 
       private def self.plain_failure(msg : String) : Failure

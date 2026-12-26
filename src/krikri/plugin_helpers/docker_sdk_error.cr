@@ -133,17 +133,6 @@ module Krikri
         end
       end
 
-      # Real docker_login validates registry credentials with the daemon's
-      # POST /auth (docker_login.py's _login) and quotes the SDK's APIError
-      # text in its "Logging into ... failed - ..." failure. Returns nil
-      # when the daemon accepted the credentials, otherwise that SDK text.
-      def self.registry_auth_error(client : KrikriDocker::Client, params : Hash(String, String), registry_url : String, username : String, password : String) : String?
-        KrikriDocker::API.new(client).sys.auth(username, password, registry_url)
-        nil
-      rescue ex : KrikriDocker::Errors::DockerAPIError
-        api_error_text(client, params, ex)
-      end
-
       # Real's AnsibleDockerClientBase (module_utils/common_api.py) wraps
       # every exception escaping the SDK Client's __init__ in
       # "Error connecting: %s" - and that __init__'s api_version property

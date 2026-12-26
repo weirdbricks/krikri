@@ -31,10 +31,6 @@ module Krikri
       end
     end
 
-    def self.any? : Bool
-      !@@global.empty? || !@@per_host.empty?
-    end
-
     def self.empty? : Bool
       @@global.empty? && @@per_host.empty?
     end

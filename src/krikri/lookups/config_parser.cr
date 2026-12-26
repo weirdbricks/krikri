@@ -57,10 +57,6 @@ module Krikri
         @case_sensitive ? name : name.downcase
       end
 
-      def has_section?(section : String) : Bool
-        section == DEFAULT_SECTION || @sections.has_key?(section)
-      end
-
       # configparser's read_file(): parse one source into this parser.
       # *source* is what its exceptions print, '<???>' for the StringIO
       # the lookup plugin hands it.

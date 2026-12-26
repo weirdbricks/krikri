@@ -45,10 +45,6 @@ module Krikri
     @@nanos = Hash(String, Int64).new(0_i64)
     @@depth = Hash({UInt64, String}, Int32).new(0)
 
-    def self.enabled? : Bool
-      @@enabled
-    end
-
     # Called from the CLI when `--timing-profile` is given. Also
     # (re)starts the wall clock, so the denominator is "time since the
     # flags were parsed" rather than "since the process image loaded".
@@ -108,14 +104,6 @@ module Krikri
         @@counts[bucket] += 1
         @@nanos[bucket] += (Time.instant - started).total_nanoseconds.to_i64
       end
-    end
-
-    # For a span that cannot be expressed as a block (the caller
-    # already holds a start and an end).
-    def self.record_span(bucket : String, elapsed : Time::Span) : Nil
-      return unless @@enabled
-      @@counts[bucket] += 1
-      @@nanos[bucket] += elapsed.total_nanoseconds.to_i64
     end
 
     # {bucket key, label, indent}. `indent: 1` means "this is a slice

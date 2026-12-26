@@ -202,40 +202,6 @@ module Krikri
     private def lookup_variable(var_name : String) : JSON::Any?
       VariableSubstitutor::VariableLookup.new(@vars).resolve(var_name)
     end
-
-    # Format a JSON::Any value for display
-    private def format_value(value : JSON::Any) : String
-      case value.raw
-      when String
-        value.as_s
-      when Int64, Int32
-        # as_i is Int32-only, raises "Arithmetic overflow" for a value
-        # like a large uid (2147483659) - see playbook_parser/module_params.cr's own
-        # identical fix for the same root cause.
-        value.as_i64.to_s
-      when Float64
-        value.as_f.to_s
-      when Bool
-        value.as_bool.to_s
-      when Nil
-        "null"
-      when Array
-        # For arrays, check if they're simple values or complex
-        array = value.as_a
-        if array.all? { |item| item.as_s? || item.as_i? || item.as_bool? }
-          # Simple array - format as list
-          "[" + array.map { |item| format_value(item) }.join(", ") + "]"
-        else
-          # Complex array - use JSON
-          value.to_pretty_json
-        end
-      when Hash
-        # Pretty print JSON for complex types
-        value.to_pretty_json
-      else
-        value.to_s
-      end
-    end
   end
 end
 

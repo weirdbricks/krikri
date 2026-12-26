@@ -149,10 +149,6 @@ module Krikri
         spec["type"]?.try(&.as_s?) || "str"
       end
 
-      def default_of(spec : JSON::Any) : JSON::Any?
-        spec["default"]?
-      end
-
       # Non-null defaults, as _set_defaults' first pass materializes
       # them before the required/type/value checks.
       def defaults(options : Array(Tuple(String, JSON::Any))) : Hash(String, JSON::Any)

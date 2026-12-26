@@ -2713,10 +2713,6 @@ module Krikri
     end
   end
 
-  def self.chain_failure_message(msg : String, vars : Hash(String, JSON::Any)) : String?
-    chain_failure_failure(msg, vars).try(&.message)
-  end
-
   # Whether *expr* references any variable whose stored value is itself
   # template text - a cheap syntactic pre-filter for the strict probe's
   # second trigger. The engine's miss signal does not fire when a
@@ -3536,7 +3532,7 @@ module Krikri
     @@deferred_leaf_expressions = {} of Fiber => Array(String?)
 
     # *expression* is the template text the operation evaluates, when the
-    # caller has it: see #deferred_leaf_message.
+    # caller has it: see #deferred_leaf_leak_info.
     def self.enter_deferred_leaf_scope(expression : String? = nil) : Nil
       push_fiber_stack(@@deferred_leaf_scopes, Hash(String, {String, String?}).new)
       push_fiber_stack(@@deferred_leaf_expressions, expression)
@@ -3569,12 +3565,6 @@ module Krikri
       nil
     end
 
-    # The recorded message of the leaf the current templating operation
-    # left unrendered as *raw*, or nil when *raw* is ordinary text.
-    def self.deferred_leaf_message(raw : String) : String?
-      deferred_leaf_info(raw).try(&.[0])
-    end
-
     private def self.literal_in_scope?(raw : String) : Bool
       return false unless expressions = @@deferred_leaf_expressions[Fiber.current]?
       expressions.any? { |expression| expression && quoted_literal_of?(expression, raw) }
@@ -3589,7 +3579,7 @@ module Krikri
     # chain fallback outside a task-arg strict span) still needs the
     # leaves its container walk deferred recorded for a whole-structure
     # consumer later in the chain. Reusing an active scope keeps that
-    # scope's own deferred_leaf_leak check complete.
+    # scope's own deferred_leaf_leak_info check complete.
     def self.with_deferred_leaf_scope(expression : String? = nil, & : -> T) : T forall T
       return yield if @@deferred_leaf_scopes[Fiber.current]?
       enter_deferred_leaf_scope(expression)
@@ -3612,23 +3602,17 @@ module Krikri
       !@@deferred_leaf_scopes[Fiber.current]?.nil?
     end
 
-    # The message of the first deferred leaf whose raw template text is
-    # still present in *rendered*, or nil when the span never consumed
-    # one. See #enter_deferred_leaf_scope. A serialized container member
-    # counts as consumed once the container is the span's result: ansible
-    # finalizes every member of a container it renders into a task arg or
-    # stores in a fact (a quoted `"{{ x }}"` inside the JSON form is that
-    # member, not untouched text), so a whole-dict read or a `| list` over
-    # a deferred member fails with the missing name. A stored VALUE's own
-    # render stays lazy (a `when: BOOT.install` only reads that key; issue
-    # #422/#2966), and a leaf whose text *expression* writes as a quoted
-    # literal of its own is left to the read that consumes it.
-    def self.deferred_leaf_leak(rendered : String, expression : String) : String?
-      deferred_leaf_leak_info(rendered, expression).try(&.[0])
-    end
-
-    # #deferred_leaf_leak carrying the leaf's blamed name alongside its
-    # message, so a strict-span raise preserves both structurally.
+    # The message and blamed name of the first deferred leaf whose raw
+    # template text is still present in *rendered*, or nil when the span
+    # never consumed one. See #enter_deferred_leaf_scope. A serialized
+    # container member counts as consumed once the container is the span's
+    # result: ansible finalizes every member of a container it renders into
+    # a task arg or stores in a fact (a quoted `"{{ x }}"` inside the JSON
+    # form is that member, not untouched text), so a whole-dict read or a
+    # `| list` over a deferred member fails with the missing name. A stored
+    # VALUE's own render stays lazy (a `when: BOOT.install` only reads that
+    # key; issue #422/#2966), and a leaf whose text *expression* writes as a
+    # quoted literal of its own is left to the read that consumes it.
     def self.deferred_leaf_leak_info(rendered : String, expression : String) : {String, String?}?
       return nil unless stack = @@deferred_leaf_scopes[Fiber.current]?
       return nil unless Krikri.templated_text?(rendered)
@@ -6807,35 +6791,6 @@ module Krikri
       @magic_vars_added = false
     end
 
-    def initialize(vars : Hash(String, String | JSON::Any) = {} of String => String | JSON::Any,
-                   host_name : String? = nil,
-                   facts : Hash(String, JSON::Any) = {} of String => JSON::Any) : Nil
-      # Convert all vars to JSON::Any
-      @vars = Hash(String, JSON::Any).new
-      vars.each do |key, value|
-        @vars[key] = case value
-                     when JSON::Any
-                       value
-                     when String
-                       JSON::Any.new(value)
-                     else
-                       JSON.parse(value.to_json)
-                     end
-      end
-
-      # Prefer the context's own inventory_hostname over the literal
-      # "localhost" when a caller omits host_name: (several internal
-      # re-render helpers do); defaulting to "localhost" would clobber it
-      # for the lifetime of this instance.
-      @host_name = host_name || @vars["inventory_hostname"]?.try(&.as_s?) || "localhost"
-
-      # This constructor builds a fresh @vars from scratch, so no dup is
-      # ever needed.
-      @facts = facts
-      @vars_owned = true
-      @magic_vars_added = false
-    end
-
     # Lazy: dup @vars before mutating it so a caller's hash is never
     # modified. Subsequent calls are a no-op.
     private def ensure_owned! : Nil
@@ -8039,10 +7994,6 @@ module Krikri
     # failure being scanned for. *original* is the same operand with its
     # string literals intact (the scan text has them stripped, offsets
     # aside), for the literal arm only.
-    private def static_logical_outcome(text : String, from : Int32, stop : Int32) : Bool?
-      static_logical_outcome(text, from, stop, text)
-    end
-
     private def static_logical_outcome(text : String, from : Int32, stop : Int32, original : String) : Bool?
       segment = text[from...stop].strip
       orig_segment = original[from...stop].strip
@@ -9324,7 +9275,7 @@ module Krikri
       # miss flows OUT of the value unconsumed and the consumer decides -
       # so demote to undefined instead of raising. A genuine consumption
       # still fails with the innermost attribute wording, recovered from
-      # the demoted "'wb' is undefined" by Krikri.chain_failure_message.
+      # the demoted "'wb' is undefined" by Krikri.chain_failure_failure.
       # Only demote when that chain can recover the wording (no block
       # tags, not unsafe text); anything else keeps the direct raise.
       if VarSubstitutor.strict_span_active? && e.attribute_miss?

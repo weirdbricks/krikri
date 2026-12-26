@@ -67,11 +67,6 @@ module Krikri
         KeywordMessage.conversion(@value_repr, "bool")
       end
 
-      # Ansible's middle cause link: "Error processing keyword '<kw>'."
-      def keyword_message : String
-        KeywordMessage.middle(@keyword)
-      end
-
       # Ansible's collapsed brief - the whole chain joined with ": ", which
       # is what the "[ERROR]:" line shows and what a fatal dump carries.
       def brief : String

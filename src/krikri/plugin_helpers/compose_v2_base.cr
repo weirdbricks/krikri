@@ -473,10 +473,6 @@ module Krikri
                        "status" => JSON::Any.new(event.status.to_s)})
       end
 
-      private def project_label : String
-        @params["project_name"]? || @params["project_src"]? || ""
-      end
-
       private def base_cli : String
         "docker"
       end

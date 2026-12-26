@@ -199,16 +199,6 @@ module Krikri
         res
       end
 
-      # ENOENT convenience of #exec_failure.
-      def not_found(exe : String, cmd : String) : Krikri::PluginResult
-        exec_failure(exe, 2, cmd)
-      end
-
-      # EACCES convenience of #exec_failure.
-      def permission_denied(exe : String, cmd : String) : Krikri::PluginResult
-        exec_failure(exe, 13, cmd)
-      end
-
       # Non-zero exit under check_rc=True (the sanitized stderr becomes
       # the msg). basic.py's _return_formatted derives stdout_lines/
       # stderr_lines from the raw output for every fail_json that
@@ -222,14 +212,6 @@ module Krikri
           stdout_lines: AnsibleSplitlines.split(stdout),
           stderr_lines: AnsibleSplitlines.split(stderr),
         )
-      end
-
-      # Real the Ansible module get_bin_path's ValueError
-      # when the binary is nowhere to be found. Real surfaces it as a
-      # bare fail_json-style msg (live-verified vs 2.19.11: the fatal
-      # msg carries no "Task failed:" chain prefix).
-      def bin_path_missing(name : String, searched_paths : String) : String
-        %(Failed to find required executable "#{name}" in paths: #{searched_paths})
       end
 
       # True when *exe* (an executable override param, used VERBATIM like

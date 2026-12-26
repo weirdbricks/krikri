@@ -154,15 +154,6 @@ module Krikri
       {% end %}
     end
 
-    # Whether *ex* is a TLS-layer error for the selected backend.
-    def self.tls_error?(ex : Exception) : Bool
-      {% if USE_BERYL %}
-        ex.is_a?(Crystal::Beryl::Error) || ex.is_a?(Crystal::Beryl::TLS::ConnectionFailed)
-      {% else %}
-        ex.is_a?(OpenSSL::SSL::Error)
-      {% end %}
-    end
-
     # Whether *ex* is specifically a rejected certificate chain.
     def self.certificate_error?(ex : Exception) : Bool
       {% if USE_BERYL %}

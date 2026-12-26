@@ -642,20 +642,6 @@ module Krikri
       end
     end
 
-    # Validates that every key in *overlay* is a POSIX identifier;
-    # raises ArgumentError naming the first offender. Shared by
-    # #apply_task_environment_overlay and #task_environment so the two
-    # paths can never drift on what a legal env name is.
-    private def validate_environment_keys!(overlay : Hash(String, String)) : Nil
-      overlay.each_key do |key|
-        next if key.matches?(/\A[A-Za-z_][A-Za-z0-9_]*\z/)
-        raise ArgumentError.new(
-          "Invalid environment variable name #{key.inspect} in task " \
-          "environment: keys must match [A-Za-z_][A-Za-z0-9_]*"
-        )
-      end
-    end
-
     # The process environment this plugin's task overrode (see
     # #apply_task_environment_overlay), saved before the overlay so the
     # daemon's next request starts from the process's own environment

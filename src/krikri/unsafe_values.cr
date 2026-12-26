@@ -207,13 +207,6 @@ module Krikri
       @@derived_texts.includes?(raw)
     end
 
-    # Whether *raw* is tainted data for a value-context gate: an author
-    # !unsafe/execution text OR final rendered output, unless the author
-    # declared the same text untagged under this exact binding.
-    def self.value_verbatim?(name : String?, raw : String, site : String? = nil) : Bool
-      unsafe_for?(name, raw, site)
-    end
-
     # Canonical declaration-site key shared with FileVarOrigin#site_key.
     def self.site_key(path : String?, line : Int32, column : Int32) : String?
       return nil unless path
@@ -364,19 +357,6 @@ module Krikri
       return unless text.includes?("{{") || text.includes?("{%") || text.includes?("{#")
       return if @@execution_texts.includes?(text)
       @@derived_texts.add(text)
-    end
-
-    # Records every brace-bearing string leaf inside *value* as final
-    # rendered output.
-    def self.mark_rendered_value(value : JSON::Any) : Nil
-      case raw = value.raw
-      when String
-        mark_rendered_output(raw)
-      when Array
-        raw.each { |element| mark_rendered_value(element) }
-      when Hash
-        raw.each_value { |element| mark_rendered_value(element) }
-      end
     end
 
     def self.mark_derived(text : String) : Nil

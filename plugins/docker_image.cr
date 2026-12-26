@@ -367,15 +367,9 @@ module Krikri
       JSON::Any.new(values.map { |value| JSON::Any.new(value) })
     end
 
-    # Existence check via the raw JSON inspect rather than the typed
-    # Image model: we only need a yes/no answer.
-    private def image_exists?(client : KrikriDocker::Client, ref : String) : Bool
-      !image_id(client, ref).nil?
-    end
-
     # The image's own "Id" field (a "sha256:..." digest) from the raw JSON
-    # inspect - same minimal-trust approach as image_exists?. nil if the
-    # image doesn't exist.
+    # inspect rather than the typed Image model. nil if the image doesn't
+    # exist.
     #
     # Used for force_source:'s own idempotency re-check - verified
     # against Ansible's own `present()` source: after a forced

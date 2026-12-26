@@ -6,10 +6,6 @@ module Krikri
       MEDIUM
       HIGH
       VERY_HIGH
-
-      def self.parse_lint(value : String) : Severity?
-        parse?(value.upcase.gsub("-", "_"))
-      end
     end
   end
 end

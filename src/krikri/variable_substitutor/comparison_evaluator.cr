@@ -153,13 +153,6 @@ module Krikri
         nil
       end
 
-      # Legacy String-typed form of #evaluate_simple_value_typed, kept for
-      # API compatibility - every internal consumer now uses the typed
-      # resolver directly.
-      def evaluate_simple_value(expr : String) : String | Int64 | Bool | Nil
-        json_any_to_value(evaluate_simple_value_typed(expr))
-      end
-
       # Structured (JSON::Any) resolution of a single comparison operand -
       # the same resolution order the legacy String-typed version used
       # (quoted literal, boolean literal, numeric literal, filter-chain/
@@ -557,26 +550,6 @@ module Krikri
         return nil unless current
 
         rerender_if_templated(current, expr)
-      end
-
-      # Converts a resolved JSON::Any (a filter chain's result) into this
-      # evaluator's own value union, mirroring how lookup_simple_variable/
-      # lookup_nested_variable already convert a plain lookup.
-      private def json_any_to_value(value : JSON::Any) : String | Int64 | Bool | Nil
-        case value.raw
-        when String
-          value.as_s
-        when Int64, Int32
-          value.as_i64
-        when Float64
-          value.as_f.to_s
-        when Bool
-          value.as_bool
-        when Nil
-          nil
-        else
-          value.to_s
-        end
       end
     end
   end

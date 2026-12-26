@@ -7234,13 +7234,6 @@ module Krikri
       end
     end
 
-    # Execute a task once per loop item, aggregating the per-item results
-    # into a single registered variable (`{"changed": .., "results": [...]}`),
-    # matching Ansible's shape for looped, registered tasks.
-    private def inherit_when_condition(condition : String, tasks : Array(Task)?) : Nil
-      inherit_when_condition(condition, nil, tasks)
-    end
-
     private def inherit_when_condition(condition : String, condition_list : Array(String)?, tasks : Array(Task)?, non_string_clauses : Array(String)? = nil) : Nil
       return unless tasks
 

@@ -30,10 +30,6 @@ module Krikri
         @@client_encoding = encoding.upcase
       end
 
-      def self.client_encoding : String
-        @@client_encoding
-      end
-
       def self.latin1?(encoding : String = @@client_encoding) : Bool
         encoding == "LATIN1" || encoding == "ISO-8859-1" || encoding == "ISO88591"
       end

@@ -2,7 +2,7 @@ require "yaml"
 require "colorize"
 
 module Krikri
-  VERSION = "0.9.4234"
+  VERSION = "0.9.4235"
 
   # The ansible-core release krikri's output is verified against, byte for
   # byte (see README "Compatibility target"). Also the value of the
@@ -195,11 +195,5 @@ module Krikri
         str << '\n'
       end
     end.chomp('\n')
-  end
-
-  def self.banner : String
-    String.build do |str|
-      str << "KRIKRI v#{VERSION}"
-    end
   end
 end

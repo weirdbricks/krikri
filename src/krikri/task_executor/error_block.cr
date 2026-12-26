@@ -183,10 +183,6 @@ module Krikri
       @@seen.clear
     end
 
-    def self.seen?(text : String) : Bool
-      @@seen.includes?(text)
-    end
-
     # Matches `_event_formatting.format_event` (no traceback).
     def self.format_event(event : Node) : String
       msg = format_event_verbose_message(event)

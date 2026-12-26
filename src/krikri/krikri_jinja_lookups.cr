@@ -1013,17 +1013,6 @@ module Krikri
       end
     end
 
-    private def self.plugin_option_json_text(raw : JSON::Any) : String
-      case raw.raw
-      when Nil     then ""
-      when String  then raw.as_s
-      when Bool    then raw.as_bool ? "true" : "false"
-      when Int64   then raw.to_s
-      when Float64 then raw.to_s
-      else              raw.to_json
-      end
-    end
-
     # community.general.onepassword - natively implemented (same reason
     # as aws_secret above: the collection is deliberately supported and
     # the lookup wraps the `op` CLI on the controller, where

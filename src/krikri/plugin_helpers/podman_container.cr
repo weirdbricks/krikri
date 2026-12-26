@@ -502,16 +502,8 @@ module Krikri
           list_of(key).each { |item| cmd << "#{flag}=#{PodmanContainer.python_str(item)}" }
         end
 
-        private def add_dict_pair_colon(cmd : Array(String), flag : String, key : String) : Nil
-          hash_of(key).each { |k, v| cmd << flag << "#{k}:#{PodmanContainer.python_str(v)}" }
-        end
-
         private def add_dict_pair_equal(cmd : Array(String), flag : String, key : String) : Nil
           hash_of(key).each { |k, v| cmd << flag << "#{k}=#{PodmanContainer.python_str(v)}" }
-        end
-
-        private def add_dict_eq(cmd : Array(String), flag : String, key : String) : Nil
-          hash_of(key).each { |k, v| cmd << "#{flag}=#{k}=#{PodmanContainer.python_str(v)}" }
         end
 
         # Python's str.join() over a dict item tuple rejects a non-str

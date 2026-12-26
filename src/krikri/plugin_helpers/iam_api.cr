@@ -51,10 +51,6 @@ module Krikri
         @@transport = proc
       end
 
-      def self.transport? : Proc(String, String)?
-        @@transport
-      end
-
       # One IAM Query API call. *credentials* nil means "neither the
       # module params nor the environment had any" - the NoCredentialsError
       # text is raised at signing time, inside the call whose wrap the

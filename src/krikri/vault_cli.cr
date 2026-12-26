@@ -535,41 +535,6 @@ module Krikri
       ask_pass ? "BECOME password[defaults to SSH password]: " : "BECOME password: "
     end
 
-    # Public: a vault password prompt, applying the check ansible applies
-    # to a secret as it loads it - an empty (or absent) password is fatal
-    # up front instead of a later decryption failure rendered as
-    # "Unknown error.". `vault_id` labels the prompt and the warning the
-    # way ansible does for --vault-id LABEL@prompt.
-    def self.prompt_vault_password(prompt : String = "Vault password: ", vault_id : String = "default") : String
-      password = read_secret(prompt)
-
-      if password.nil?
-        message = "EOFError (ctrl-d) on prompt for (#{vault_id})"
-        fail_secret(message, "Error in vault password prompt (#{vault_id}): #{message}")
-      end
-
-      # ansible checks the line for emptiness before it strips it, so a
-      # line of spaces is loaded as an empty secret (VaultSecrets.prompt).
-      if password.empty?
-        message = "Invalid vault password was provided"
-        fail_secret(message, "Error in vault password prompt (#{vault_id}): #{message}")
-      end
-
-      password.strip
-    end
-
-    # Public: reads a vault password file the way ansible's
-    # FileVaultSecret does - a missing file or an empty password is a
-    # fatal secret-loading error, not an empty secret handed to every
-    # later decrypt. The loading itself is VaultSecrets.load_file_secret,
-    # which setup_vault_secrets also uses (and which, unlike here, lets a
-    # failed file be skipped when another secret loads).
-    def self.read_password_file(path : String, vault_id : String = "default") : String
-      VaultSecrets.load_file_secret(path, vault_id, [] of VaultSecrets::Secret)
-    rescue ex : VaultSecrets::SecretError
-      fail_secret(ex.message.to_s, ex.warning, ex.trailer)
-    end
-
     # The encrypting and rekeying subcommands take their secrets through
     # VaultSecrets, as ansible's setup_vault_secrets does; the common options
     # were parsed above.
