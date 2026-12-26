@@ -1,0 +1,7 @@
+# Writes the facts that must not depend on the engine to $FACTS_OUT.
+- hosts: all
+  tasks:
+    - copy:
+        dest: "{{ lookup('env', 'FACTS_OUT') }}"
+        content: "{{ ansible_facts | to_nice_json }}"
+      delegate_to: localhost

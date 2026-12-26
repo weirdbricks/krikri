@@ -1,0 +1,98 @@
+# Core modules on a macOS controller and target. Both engines run it from the
+# same directory with an empty `work/` and their output must be identical.
+- hosts: all
+  gather_facts: false
+  vars:
+    work: "{{ playbook_dir }}/work"
+  tasks:
+    - name: directories
+      file: {path: "{{ work }}/{{ item }}", state: directory, mode: "0750"}
+      loop: [a, a/b]
+    - name: copy content
+      copy: {content: "one\ntwo\n", dest: "{{ work }}/a/file", mode: "0640"}
+    - name: copy again
+      copy: {content: "one\ntwo\n", dest: "{{ work }}/a/file", mode: "0640"}
+    - name: copy a tree
+      copy: {src: tree/, dest: "{{ work }}/tree/"}
+    - name: template
+      template: {src: t.j2, dest: "{{ work }}/t"}
+      vars: {who: mac}
+    - name: symlink
+      file: {src: "{{ work }}/a/file", dest: "{{ work }}/link", state: link}
+    - name: hard link
+      file: {src: "{{ work }}/a/file", dest: "{{ work }}/hard", state: hard}
+    - name: set times
+      file:
+        path: "{{ work }}/a/file"
+        modification_time: "202001020304.05"
+        access_time: "202001020304.05"
+    - name: stat file
+      stat: {path: "{{ work }}/a/file"}
+      register: st
+    - name: stat link
+      stat: {path: "{{ work }}/link"}
+      register: ln
+    - name: stat values
+      debug:
+        msg:
+          - "{{ st.stat | dict2items | rejectattr('key', 'in', ['ctime', 'birthtime', 'inode', 'dev', 'version']) | items2dict }}"
+          - "{{ ln.stat.islnk }} {{ ln.stat.lnk_target | basename }} {{ ln.stat.mode }}"
+    - name: stat numbers match the system's own stat
+      # -c is only for trying this file on Linux.
+      command: "stat {{ (lookup('pipe', 'uname') == 'Darwin') | ternary('-f', '-c') }} '%i %d' {{ work }}/a/file"
+      register: sys
+      changed_when: false
+    - name: compare with the system's own stat
+      assert:
+        that:
+          - st.stat.inode == sys.stdout.split()[0] | int
+          - st.stat.dev == sys.stdout.split()[1] | int
+        quiet: true
+    - name: lineinfile
+      lineinfile: {path: "{{ work }}/a/file", regexp: "^two", line: "TWO"}
+    - name: blockinfile
+      blockinfile: {path: "{{ work }}/a/file", block: "x\ny"}
+    - name: replace
+      replace: {path: "{{ work }}/a/file", regexp: "TWO", replace: "2"}
+    - name: slurp
+      slurp: {src: "{{ work }}/a/file"}
+    - name: find
+      find: {paths: "{{ work }}/tree", recurse: true, patterns: "*.txt"}
+      register: found
+    - name: found
+      debug: {msg: "{{ found.files | map(attribute='path') | map('basename') | sort }}"}
+    - name: unarchive
+      unarchive: {src: "{{ playbook_dir }}/work/in.tgz", dest: "{{ work }}/a/b"}
+    - name: command
+      command: printf 'x y'
+      register: cmd
+    - name: command result
+      debug: {msg: "{{ cmd.stdout }} {{ cmd.rc }}"}
+    - name: shell
+      shell: "echo out; echo err >&2; exit 3"
+      register: sh
+      failed_when: sh.rc != 3
+      changed_when: false
+    - name: shell result
+      debug: {msg: "{{ sh.stdout }} {{ sh.stderr }}"}
+    - name: async
+      command: sleep 1
+      async: 20
+      poll: 1
+      register: later
+    - name: async result
+      debug: {msg: "{{ later.finished }} {{ later.rc }}"}
+    - name: lookups
+      debug: {msg: "{{ lookup('pipe', 'echo p') }} {{ lookup('file', 'tree/one.txt') }} {{ lookup('fileglob', 'tree/*.txt') | basename }}"}
+    - name: wait_for a file
+      wait_for: {path: "{{ work }}/t", timeout: 5}
+      register: waited
+    - name: waited
+      debug: {msg: "{{ waited.state }}"}
+    - name: get_url from a file
+      get_url: {url: "file://{{ playbook_dir }}/tree/one.txt", dest: "{{ work }}/got"}
+    - name: remove
+      file: {path: "{{ work }}/tree", state: absent}
+    - name: fails with a clean error
+      copy: {src: nope, dest: "{{ work }}/x"}
+      ignore_errors: true

@@ -1,0 +1,85 @@
+name: macOS tests
+
+# Runs krikri on real Macs and compares it with ansible-core there: nobody on
+# the project has one, and CI's macOS type check (ci.yml) cannot see a wrong
+# struct layout, a missing symbol or a broken plugin upload.
+
+on:
+  workflow_dispatch: {}
+  push:
+    branches: [main, "ci/macos*"]
+    paths:
+      - "**.cr"
+      - "shard.*"
+      - "build.sh"
+      - "testing/macos/**"
+      - "scripts/macos_*"
+      - ".github/workflows/macos-test.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: macos-test-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  macos:
+    name: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-15, macos-15-intel]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # The same compiler and libraries as release.yml's macOS job; its
+      # comments explain why not Homebrew's crystal.
+      - name: Install Crystal
+        run: |
+          brew install bdw-gc libffi pcre2 openssl@3 gmp libyaml xz
+          echo "PKG_CONFIG_PATH=$(brew --prefix openssl@3)/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}" >> "$GITHUB_ENV"
+          echo "CRYSTAL_LIBRARY_PATH=$(brew --prefix openssl@3)/lib${CRYSTAL_LIBRARY_PATH:+:$CRYSTAL_LIBRARY_PATH}" >> "$GITHUB_ENV"
+          curl -fsSL -o "$RUNNER_TEMP/crystal.tar.gz" \
+            "https://github.com/crystal-lang/crystal/releases/download/1.22.3/crystal-1.22.3-1-darwin-universal.tar.gz"
+          tar -xzf "$RUNNER_TEMP/crystal.tar.gz" -C "$RUNNER_TEMP"
+          ln -s "$RUNNER_TEMP/crystal-1.22.3-1/embedded/bin/shards" \
+            "$RUNNER_TEMP/crystal-1.22.3-1/bin/shards"
+          echo "$RUNNER_TEMP/crystal-1.22.3-1/bin" >> "$GITHUB_PATH"
+
+      - name: Install ansible-core
+        run: |
+          python3 -m venv "$RUNNER_TEMP/ansible"
+          "$RUNNER_TEMP/ansible/bin/pip" install --quiet ansible-core==2.21.6
+          echo "$RUNNER_TEMP/ansible/bin" >> "$GITHUB_PATH"
+
+      - name: Build
+        run: |
+          shards install --without-development
+          ./build.sh --openssl
+
+      - name: Local connection
+        run: scripts/macos_parity.sh local
+
+      - name: Allow a key login to this machine
+        if: always()
+        run: |
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          [ -f ~/.ssh/id_ed25519 ] || ssh-keygen -q -t ed25519 -N '' -f ~/.ssh/id_ed25519
+          cat ~/.ssh/id_ed25519.pub >> ~/.ssh/authorized_keys
+          chmod 600 ~/.ssh/authorized_keys
+          sudo launchctl load -w /System/Library/LaunchDaemons/ssh.plist || true
+          ssh -o BatchMode=yes -o StrictHostKeyChecking=accept-new 127.0.0.1 true
+
+      - name: SSH connection
+        if: always()
+        run: scripts/macos_parity.sh ssh
+
+      - name: Keep the outputs
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: macos-parity-${{ matrix.runner }}
+          path: macos-parity

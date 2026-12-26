@@ -97,3 +97,7 @@ __pycache__/
 /.minitest_shard_*.hash
 
 /ws
+
+# scripts/macos_parity.sh
+/macos-parity/
+/testing/macos/work/
