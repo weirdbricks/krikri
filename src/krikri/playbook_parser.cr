@@ -192,7 +192,9 @@ module Krikri
         message = "A playbook must be a list of plays, got a <class '#{type_name}'> instead: #{path}"
         render = String.build do |io|
           io << "[ERROR]: " << message << "\n"
-          if File.file?(path)
+          if ErrorBlock.positionless_source?(path)
+            io << "Origin: " << File.expand_path(path) << "\n\n"
+          elsif File.file?(path)
             io << "Origin: " << File.expand_path(path) << ":1:1\n"
             io << "\n"
             first_line = source_lines(path).try(&.first?).try(&.chomp)

@@ -184,6 +184,7 @@ module Krikri
       line = pos[0]
       return "" unless line > 0
       col = pos[1]
+      return "Origin: #{File.expand_path(source_file)}\n\n" if ErrorBlock.positionless_source?(source_file)
       String.build do |io|
         io << "Origin: " << File.expand_path(source_file) << ":" << line << ":" << col << "\n"
         io << "\n"

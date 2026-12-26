@@ -1,0 +1,249 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [fromfile] ****************************************************************
+ok: [localhost] => {
+    "msg": "defined"
+}
+
+TASK [a] ***********************************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': 'nope' is undefined
+
+Task failed.
+Origin: <WORK>/playbook.yml
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <unknown>
+
+debug
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': 'nope' is undefined
+Origin: <WORK>/playbook.yml
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': 'nope' is undefined"}
+...ignoring
+
+TASK [debug] *******************************************************************
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': 'nope' is undefined"}
+...ignoring
+
+TASK [w] ***********************************************************************
+[ERROR]: Task failed: A 'when' expression failed: Error while evaluating conditional: 'nope' is undefined
+Origin: <WORK>/playbook.yml
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: A 'when' expression failed: Error while evaluating conditional: 'nope' is undefined"}
+...ignoring
+
+TASK [wl] **********************************************************************
+fatal: [localhost]: FAILED! => {"msg": "Task failed: A 'when' expression failed: Error while evaluating conditional: 'nope' is undefined"}
+...ignoring
+
+TASK [e] ***********************************************************************
+[ERROR]: Task failed: Error processing keyword 'environment': 'nope' is undefined
+
+Task failed.
+Origin: <WORK>/playbook.yml
+
+<<< caused by >>>
+
+Error processing keyword 'environment'.
+Origin: <unknown>
+
+[{'A': '{{ nope }}'}]
+
+<<< caused by >>>
+
+'nope' is undefined
+Origin: <WORK>/playbook.yml
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Error processing keyword 'environment': 'nope' is undefined"}
+...ignoring
+
+TASK [f] ***********************************************************************
+[ERROR]: Task failed: Action failed: A 'failed_when' expression failed: Error while evaluating conditional: 'nope' is undefined
+Origin: <WORK>/playbook.yml
+
+fatal: [localhost]: FAILED! => {"changed": true, "cmd": ["true"], "delta": "<TIME>", "end": "<TIME>", "failed_when_result": "Error while evaluating conditional: 'nope' is undefined", "msg": "Task failed: Action failed: A 'failed_when' expression failed: Error while evaluating conditional: 'nope' is undefined", "rc": 0, "start": "<TIME>", "stderr": "", "stderr_lines": [], "stdout": "", "stdout_lines": []}
+...ignoring
+
+TASK [c] ***********************************************************************
+[ERROR]: Task failed: Action failed: A 'changed_when' expression failed: Error while evaluating conditional: 'nope' is undefined
+Origin: <WORK>/playbook.yml
+
+fatal: [localhost]: FAILED! => {"changed": true, "changed_when_result": "Error while evaluating conditional: 'nope' is undefined", "cmd": ["true"], "delta": "<TIME>", "end": "<TIME>", "msg": "Task failed: Action failed: A 'changed_when' expression failed: Error while evaluating conditional: 'nope' is undefined", "rc": 0, "start": "<TIME>", "stderr": "", "stderr_lines": [], "stdout": "", "stdout_lines": []}
+...ignoring
+
+TASK [u] ***********************************************************************
+[ERROR]: Task failed: An 'until' expression failed: Error while evaluating conditional: 'nope' is undefined
+Origin: <WORK>/playbook.yml
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: An 'until' expression failed: Error while evaluating conditional: 'nope' is undefined"}
+...ignoring
+
+TASK [l] ***********************************************************************
+[ERROR]: Task failed: 'nope' is undefined
+Origin: <WORK>/playbook.yml
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: 'nope' is undefined"}
+...ignoring
+
+TASK [as] **********************************************************************
+[ERROR]: Task failed: Error while evaluating conditional: 'nope' is undefined
+Origin: <WORK>/playbook.yml
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Error while evaluating conditional: 'nope' is undefined"}
+...ignoring
+
+TASK [af] **********************************************************************
+[ERROR]: Task failed: Action failed: Assertion failed
+Origin: <WORK>/playbook.yml
+
+fatal: [localhost]: FAILED! => {
+    "assertion": "1 == 2",
+    "changed": false,
+    "evaluated_to": false,
+    "msg": "Assertion failed"
+}
+...ignoring
+
+TASK [bu] **********************************************************************
+[ERROR]: Task failed: Error processing keyword 'become_user': 'nope' is undefined
+Origin: <WORK>/playbook.yml
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Error processing keyword 'become_user': 'nope' is undefined"}
+...ignoring
+
+TASK [pv] **********************************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': 'nope_pv' is undefined
+
+Task failed.
+Origin: <WORK>/playbook.yml
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <unknown>
+
+debug
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': 'nope_pv' is undefined
+Origin: <WORK>/playbook.yml
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': 'nope_pv' is undefined"}
+...ignoring
+
+TASK [nb] **********************************************************************
+[ERROR]: Task failed: A 'when' expression failed: Conditional result (True) was derived from value of type 'int' at '<WORK>/playbook.yml'. Conditionals must have a boolean result.
+
+Task failed: A 'when' expression failed.
+Origin: <WORK>/playbook.yml
+
+<<< caused by >>>
+
+Conditional result (True) was derived from value of type 'int' at '<WORK>/playbook.yml'. Conditionals must have a boolean result.
+Origin: <WORK>/playbook.yml
+
+Broken conditionals can be temporarily allowed with the `ALLOW_BROKEN_CONDITIONALS` configuration option.
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: A 'when' expression failed: Conditional result (True) was derived from value of type 'int' at '<WORK>/playbook.yml'. Conditionals must have a boolean result."}
+...ignoring
+
+TASK [lk] **********************************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The lookup plugin 'file' failed: Unable to access the file '/nonexist': File not found. Use -vvvvv to see paths searched.
+
+Task failed.
+Origin: <WORK>/playbook.yml
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <unknown>
+
+debug
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The lookup plugin 'file' failed: Unable to access the file '/nonexist': File not found. Use -vvvvv to see paths searched.
+Origin: <WORK>/playbook.yml
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The lookup plugin 'file' failed: Unable to access the file '/nonexist': File not found. Use -vvvvv to see paths searched."}
+...ignoring
+
+TASK [fm] **********************************************************************
+[ERROR]: Task failed: Module failed: Error executing command: [Errno 2] No such file or directory: b'/nonexist'
+Origin: <WORK>/playbook.yml
+
+fatal: [localhost]: FAILED! => {"changed": false, "cmd": "/nonexist", "msg": "Error executing command.", "rc": 2, "stderr": "", "stderr_lines": [], "stdout": "", "stdout_lines": []}
+...ignoring
+
+TASK [mm] **********************************************************************
+[ERROR]: Task failed: Action failed: dest is required
+Origin: <WORK>/playbook.yml
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "dest is required"}
+...ignoring
+
+TASK [include_tasks] ***********************************************************
+included: <WORK>/included.json for localhost
+
+TASK [inc] *********************************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': 'nope' is undefined
+
+Task failed.
+Origin: <WORK>/included.json
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <unknown>
+
+debug
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': 'nope' is undefined
+Origin: <WORK>/included.json
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': 'nope' is undefined"}
+...ignoring
+
+TASK [include_tasks] ***********************************************************
+included: <WORK>/not_json.yml for localhost
+
+TASK [trailing comma, so YAML] *************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': 'nope' is undefined
+
+Task failed.
+Origin: <WORK>/not_json.yml:1:2
+
+1 [{"name": "trailing comma, so YAML", "ignore_errors": true, "debug": {"msg": "{{ nope }}"}},
+   ^ column 2
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/not_json.yml:1:61
+
+1 [{"name": "trailing comma, so YAML", "ignore_errors": true, "debug": {"msg": "{{ nope }}"}},
+                                                              ^ column 61
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': 'nope' is undefined
+Origin: <WORK>/not_json.yml:1:78
+
+1 [{"name": "trailing comma, so YAML", "ignore_errors": true, "debug": {"msg": "{{ nope }}"}},
+                                                                               ^ column 78
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': 'nope' is undefined"}
+...ignoring
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=22   changed=2    unreachable=0    failed=0    skipped=0    rescued=0    ignored=19  
+

@@ -13,6 +13,7 @@ module Krikri
         io << cause_context if cause_context
         io << "\n"
       end
+      text = ErrorBlock.collapse_positionless(text)
       return unless @@error_chain_seen.add?(text)
       puts text
     end

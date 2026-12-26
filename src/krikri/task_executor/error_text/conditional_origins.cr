@@ -27,7 +27,14 @@ module Krikri
     # and compound-expression branches below locate the ORIGINATING
     # clause's value token, so changed_when:/failed_when: and until:
     # callers pass their own clause key and raw text, not the when: shape.
-    private def decorate_conditional_value_origin(task : Task, msg : String, host : Host? = nil, operand : String? = nil, clause_key : String = "when", clause_raw : String? = nil, loop_item : JSON::Any? = nil, loop_index : Int32? = nil, vars : Hash(String, JSON::Any)? = nil) : String
+    private def decorate_conditional_value_origin(*args, **options) : String
+      # A value from a JSON file is named by path alone.
+      positioned_conditional_value_origin(*args, **options).gsub(/ at '([^'\n]+?)(?::\d+){1,2}'/) do |match|
+        ErrorBlock.positionless_source?($1) ? " at '#{$1}'" : match
+      end
+    end
+
+    private def positioned_conditional_value_origin(task : Task, msg : String, host : Host? = nil, operand : String? = nil, clause_key : String = "when", clause_raw : String? = nil, loop_item : JSON::Any? = nil, loop_index : Int32? = nil, vars : Hash(String, JSON::Any)? = nil) : String
       return msg unless msg.includes?("Conditionals must have a boolean result")
       return msg if msg.includes?(" at '") || msg.includes?(" at \"")
       # A YAML null's strict check reports no origin: real 2.19 has no

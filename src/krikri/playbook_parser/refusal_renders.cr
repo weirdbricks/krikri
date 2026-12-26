@@ -859,14 +859,7 @@ module Krikri
     # krikri's libyaml source map records positions for JSON flow style
     # too, so this check replicates real's position loss instead.
     private def self.json_source_without_positions?(path : String) : Bool
-      memo = parse_memo
-      if memo && (known = memo.json_sources[path]?)
-        return known
-      end
-      parsed = JSON.parse(File.read(path)) rescue nil
-      answer = !parsed.nil?
-      memo.json_sources[path] = answer if memo
-      answer
+      ErrorBlock.positionless_source?(path)
     end
 
     # ansible-core's Base._load_vars refuses a non-mapping (non-null)

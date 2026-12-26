@@ -228,6 +228,8 @@ module Krikri
     # caret line under the target column - byte-for-byte
     # ansible-core 2.19 _error_utils.SourceContext.from_origin.
     private def origin_context_block(path : String, lines : Array(String), line_num : Int, column : Int) : String
+      return "Origin: #{File.expand_path(path)}\n" if ErrorBlock.positionless_source?(path)
+
       String.build do |io|
         io << "Origin: " << File.expand_path(path) << ":" << line_num << ":" << column << "\n"
         io << "\n"
@@ -259,11 +261,11 @@ module Krikri
       # ansible never Origins an unnamed task at a `name` key it does not
       # have, and the callers' nameless fallbacks take over (issue #2513).
       return nil unless task.has_explicit_name?
-      first : {Int32, Int32}? = nil
-      lines.each_with_index do |line, idx|
       # A flow task's name key is mid-line: the scan below would miss it and
       # settle for another task of the same name.
       return nil if task.source_line > 0 && task.source_col > 0 && lines[task.source_line - 1]?.try(&.[task.source_col - 1]?) == '{'
+      first : {Int32, Int32}? = nil
+      lines.each_with_index do |line, idx|
         stripped = line.strip
         next unless stripped.starts_with?("- ")
         # YAML lets whitespace sit between a key and its colon, and ansible

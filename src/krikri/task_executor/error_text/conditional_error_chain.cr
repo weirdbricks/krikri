@@ -307,6 +307,7 @@ module Krikri
       # Ansible's Display dedups by full formatted message; the Origin's
       # file:line makes the text task-unique, so a looped task's failing
       # items display the chain once.
+      text = ErrorBlock.collapse_positionless(text)
       return unless @@when_error_chain_seen.add?(text)
       puts text
     end

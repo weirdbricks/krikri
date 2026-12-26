@@ -293,7 +293,10 @@ module Krikri
           # include_role:'s bool-keyword conversion failure, whose
           # last two links both point at the same value and still
           # print as two segments.
-          break if !child.source_context.nil? || child.help_text != event.help_text
+          # A path-only Origin is the exception: every link read from a
+          # JSON file renders the same one, and real merges those.
+          break unless child.help_text == event.help_text &&
+                       positionless_context?(child.source_context, event.source_context)
         end
 
         break if child.chain && link.chain_reason != child.chain_reason
@@ -303,6 +306,11 @@ module Krikri
       end
 
       {messages, link}
+    end
+
+    private def self.positionless_context?(context : String?, head : String?) : Bool
+      return false unless context && context == head
+      !!context.match(/\AOrigin: ([^\n]+)\z/).try { |match| positionless_source?(match[1]) }
     end
 
     # Matches `_event_utils.deduplicate_message_parts`.
@@ -353,6 +361,56 @@ module Krikri
       lines
     end
 
+    # ansible's loader tries `json.loads` on a whole file before YAML, so
+    # everything read from a file that is JSON - whatever its name - has a
+    # path-only Origin: no line, column or excerpt. Only loader-read
+    # extensions count; a JSON template is not loaded this way.
+    LOADER_EXTENSIONS = {"", ".json", ".yml", ".yaml"}
+
+    @@positionless = {} of String => {Time, Int64, Bool}
+
+    def self.positionless_source?(path : String) : Bool
+      return false unless File.extname(path).downcase.in?(LOADER_EXTENSIONS)
+      return false unless (info = File.info?(path)) && info.file?
+      if (known = @@positionless[path]?) && known[0] == info.modification_time && known[1] == info.size
+        return known[2]
+      end
+      answer = begin
+        !!JSON.parse(File.read(path))
+      rescue JSON::ParseException | OverflowError | IO::Error | File::Error
+        false
+      end
+      @@positionless[path] = {info.modification_time, info.size, answer}
+      answer
+    end
+
+    # format_event's collapse rule for a hand-rendered chain: adjacent
+    # links with the same source context merge into one. Only path-only
+    # Origins can be equal this way, so positioned blocks pass through.
+    def self.collapse_positionless(text : String) : String
+      header_end = text.index("\n\n")
+      return text unless header_end && text.starts_with?("[ERROR]: ")
+      records = text[(header_end + 2)..].split("\n#{DIRECT_CAUSE}\n\n").map(&.rstrip('\n'))
+      runs = records.chunk_while do |left, right|
+        origin = positionless_record(left)
+        !!origin && origin[1] == positionless_record(right).try(&.[1])
+      end.to_a
+      return text if runs.size == records.size
+      merged = runs.map do |run|
+        next run.first if run.size == 1
+        parts = run.compact_map { |record| positionless_record(record) }
+        "#{deduplicate_message_parts(parts.map(&.[0]))}\nOrigin: #{parts.first[1]}"
+      end
+      return "[ERROR]: #{merged.first}\n\n" if merged.size == 1
+      "#{text[0, header_end]}\n\n#{merged.join("\n\n#{DIRECT_CAUSE}\n\n")}\n\n"
+    end
+
+    # {message, path} of a chain link that ends in a path-only Origin.
+    private def self.positionless_record(record : String) : {String, String}?
+      return unless match = record.match(/\A(.*)\nOrigin: ([^\n]+)\z/m)
+      positionless_source?(match[2]) ? {match[1], match[2]} : nil
+    end
+
     # Matches `_error_utils.SourceContext.from_origin` + `#to_s`:
     # `Origin: path:line:col`, a blank line, then up to 2 lines of
     # context before the target line (right-aligned line numbers, tabs
@@ -360,6 +418,8 @@ module Krikri
     # marker) and the caret line under the target column. Returns the
     # block WITHOUT a trailing newline.
     def self.origin_context(path : String, line_num : Int, col_num : Int?, show_content : Bool = true) : String
+      return "Origin: #{path}" if positionless_source?(path)
+
       origin_label = String.build do |io|
         io << path
         io << ':' << line_num if line_num > 0

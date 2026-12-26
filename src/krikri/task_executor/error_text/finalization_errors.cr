@@ -364,6 +364,15 @@ module Krikri
       # leftover) for the full live-captured rationale.
       l3, mapping_key_pos, mapping_val_stanza = finalization_mapping_split(ex, msg, l3, lines, path, module_idx, chain_stanza, template_miss_cause, storage_cause, inline_value)
 
+      # A JSON source gives the action no Origin at all: real shows the
+      # name as written instead, and never merges it with the task's.
+      action_context = nil
+      if ErrorBlock.positionless_source?(path)
+        two_level = false
+        written = mapped_module_key(task, module_name).try(&.[2].split('/').last)
+        action_context = "Origin: <unknown>\n\n#{written || task.action_name || module_name}\n"
+      end
+
       text = String.build do |io|
         io << "[ERROR]: " << l1 << "\n"
         if two_level
@@ -374,7 +383,7 @@ module Krikri
           io << origin_context_block(path, lines, name_idx + 1, name_col)
           io << "\n<<< caused by >>>\n\n"
           io << l2 << "\n"
-          io << origin_context_block(path, lines, module_idx + 1, module_col)
+          io << (action_context || origin_context_block(path, lines, module_idx + 1, module_col))
         end
         # A free-form directive's middle stanza already carries the full
         # message, so ansible's chain ends there - no third level at all
@@ -391,7 +400,7 @@ module Krikri
       # by full formatted message; the Origin's file:line makes the text
       # task-unique, so a looped task's failing items display the chain
       # once) - applied by the caller at print time.
-      text
+      ErrorBlock.collapse_positionless(text)
     end
 
     # finalization_error_block_text's module-position resolution
@@ -770,15 +779,6 @@ module Krikri
       nil
     end
 
-    # Batch-build (execute_batch_group / execute_looped_task_batched)
-    # prepares every member UP FRONT, before the earlier members' results
-    # display - printing the [ERROR] chain block during that preparation
-    # put it ahead of the PREVIOUS task's changed: line (issue #14,
-    # pylabs.nginx: the block surfaced under the previous task's header,
-    # ahead of its own result line). Instead the rendered text rides the
-    # failed result on this private marker - the same pattern as
-    # _ansible_loop_error_emitted - and the display path
-    # (finish_single_task / finish_looped_task) prints it just before the
     private def environment_leaf_context(path : String, prefix : String?, needle : Regex, value : String) : String?
       map = cached_yaml_source_map(path)
       found = map.all_nodes.find do |(node, _)|
@@ -792,6 +792,15 @@ module Krikri
       found.try { |(_, pos)| ErrorBlock.origin_context(File.expand_path(path), pos[0], pos[1]) }
     end
 
+    # Batch-build (execute_batch_group / execute_looped_task_batched)
+    # prepares every member UP FRONT, before the earlier members' results
+    # display - printing the [ERROR] chain block during that preparation
+    # put it ahead of the PREVIOUS task's changed: line (issue #14,
+    # pylabs.nginx: the block surfaced under the previous task's header,
+    # ahead of its own result line). Instead the rendered text rides the
+    # failed result on this private marker - the same pattern as
+    # _ansible_loop_error_emitted - and the display path
+    # (finish_single_task / finish_looped_task) prints it just before the
     # fatal/failed line, under the failing task's own banner.
     def self.stash_finalization_error_block(result : JSON::Any, text : String) : Nil
       result.as_h?.try &.[]=("_ansible_finalization_error_block", JSON::Any.new(text))
