@@ -567,8 +567,8 @@ module Krikri
     # uses for a foreign-owned or symlinked staging tree (75, distinct
     # from ssh's 255 and from any `mkdir` failure).
     STAGING_UNSAFE_EXIT_CODE = 75
-    # mkdir of the staging dir failed; the command's own text is on stderr.
-    STAGING_MKDIR_EXIT_CODE = 71
+    # A staging command failed on the target; its own text is on stderr.
+    STAGING_FAILED_EXIT_CODE = 71
 
     # Upload a set of plugins to a specific host.
     #
@@ -627,7 +627,7 @@ module Krikri
             exit #{STAGING_UNSAFE_EXIT_CODE}
           fi
         done
-        mkdir -p #{q_dir} || exit #{STAGING_MKDIR_EXIT_CODE}
+        mkdir -p #{q_dir} || exit #{STAGING_FAILED_EXIT_CODE}
         for D in #{q_base} #{q_dir}; do
           if [ -L "$D" ] || [ "$(krikri_owner_uid "$D")" != "$(id -u)" ]; then
             echo "KRIKRI-STAGING-UNSAFE: #{q_base} changed owner mid-setup (now owner uid $(krikri_owner_uid "$D" 2>/dev/null), connecting user uid $(id -u))" >&2
@@ -636,7 +636,7 @@ module Krikri
           chmod 711 "$D"
         done
         for f in #{q_dir}/*.md5; do
-          [ -f "$f" ] && echo "$(basename "$f" .md5) $(cat "$f")"
+          [ -f "$f" ] && [ -x "${f%.md5}" ] && echo "$(basename "$f" .md5) $(cat "$f")"
         done
         # Issue #1 (arch awareness): probe the target's CPU architecture
         # on the SSH channel this round trip already opened - the marker
@@ -677,7 +677,7 @@ module Krikri
         detail = {list_result[:stderr], list_result[:stdout]}.map(&.strip).find { |text| !text.empty? } || ""
         raise SSHManager::SshTransportFailureError.new(detail)
       end
-      if list_result[:exit_code] == STAGING_MKDIR_EXIT_CODE
+      if list_result[:exit_code] == STAGING_FAILED_EXIT_CODE
         # No staging dir (a full disk, a read-only filesystem): ansible's
         # failed tmpdir creation is unreachable too (issue #3595).
         detail = {list_result[:stderr], list_result[:stdout]}.map(&.strip).find { |text| !text.empty? } || "staging command failed"
@@ -838,7 +838,7 @@ module Krikri
       write_script = String.build do |str|
         if !rsync_ok && !representatives.empty?
           representatives.each do |plugin_name|
-            str << "chmod 755 " << Shell.single_quote("#{staging_dir}/#{plugin_name}") << "\n"
+            str << "chmod 755 " << Shell.single_quote("#{staging_dir}/#{plugin_name}") << " || exit #{STAGING_FAILED_EXIT_CODE}\n"
           end
         end
         by_md5.each do |md5, names|
@@ -852,7 +852,14 @@ module Krikri
           str << "echo " << Shell.single_quote(local_md5s[plugin_name].to_s) << " > " << Shell.single_quote("#{staging_dir}/#{plugin_name}.md5") << "\n"
         end
       end
-      SSHManager.exec_script(connection_host, user, write_script, conn.port, identity_file: identity_file, extra_args: extra_args, ssh_executable: conn.ssh_executable, connection: conn)
+      finish = SSHManager.exec_script(connection_host, user, write_script, conn.port, identity_file: identity_file, extra_args: extra_args, ssh_executable: conn.ssh_executable, connection: conn)
+      # A connection lost here leaves a plugin that is not executable. It must
+      # not be recorded as uploaded, or every later run would fail on it.
+      unless finish[:exit_code] == 0
+        detail = {finish[:stderr], finish[:stdout]}.map(&.strip).find { |text| !text.empty? } || ""
+        raise SSHManager::SshTransportFailureError.new(detail) if SSHManager.connection_level_failure?(finish[:exit_code], finish[:stderr], finish[:stdout])
+        raise SSHManager::RemoteStagingFailureError.new(detail)
+      end
 
       plugins_to_upload.each { |name| @@uploaded_plugins[host_key].add(name) }
 

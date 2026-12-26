@@ -115,7 +115,7 @@ describe "su become method" do
     it "words an expired become wait the way ansible's local connection does" do
       skip "plugin binaries not built (run ./build.sh first)" unless File.exists?(File.join(PluginSpecHelper::PLUGINS_DIR, "ping"))
       result = nil.as(JSON::Any?)
-      with_fake_su(%(printf 'started'; printf 'Password:' >&2; sleep 11)) do |_argv_log|
+      with_fake_su(%(printf 'started'; printf 'Password:' >&2; exec sleep 20)) do |_argv_log|
         result = local_su_result
       end
       r = result.as(JSON::Any)
