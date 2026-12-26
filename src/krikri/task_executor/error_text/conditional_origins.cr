@@ -887,7 +887,7 @@ module Krikri
     # (the tested value's defining site, live-verified vs 2.19.11: the
     # item's `when: sslpath | dirname == ''` VALUE start, e.g. 20:17).
     # Best-effort like the other locators: only a literal inline list
-    # (loop_literal_kind set by the parser) with the item entries in
+    # (loop_kw.literal_kind set by the parser) with the item entries in
     # block form ("- " lines) can be located; a templated loop:, a flow
     # list or an inline-mapping item returns nil and the caller keeps
     # its fallback labeling rather than guessing. with_items: flattens

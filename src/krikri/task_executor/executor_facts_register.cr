@@ -1216,6 +1216,15 @@ module Krikri
       nil
     end
 
+    # Merge a task result's `ansible_facts` (if any) into the host's stores;
+    # set_fact and every other module returning ansible_facts come through
+    # here. `high_precedence` (true only for set_fact - see the @set_facts
+    # ivar comment) writes @set_facts, the layer build_vars_context applies
+    # at the very top of the ladder, and reaches @facts only for a
+    # `cacheable: yes` set_fact. Other modules' facts go to @facts, the low
+    # "host facts" tier below play vars - matching Ansible's own precedence
+    # for the two cases instead of treating every ansible_facts-returning
+    # module like set_fact.
     private def merge_ansible_facts(host : Host, result : JSON::Any, high_precedence : Bool = false, task : Task? = nil) : Nil
       # Real applies a task's ansible_facts (and its set_fact value) only
       # when the result is neither failed, unreachable nor skipped: the

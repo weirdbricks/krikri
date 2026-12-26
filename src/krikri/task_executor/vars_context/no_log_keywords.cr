@@ -2,8 +2,8 @@ require "../executor_vars_context"
 
 module Krikri
   class TaskExecutor
-    # Runtime resolution of a templated `ignore_errors:` (Task#
-    # ignore_errors_expr, parsed alongside the eager fallback guess in
+    # Runtime resolution of a templated `ignore_errors:`
+    # (Task#ignore_errors_kw.expr, parsed alongside the eager fallback guess in
     # PlaybookParser.parse_ignore_errors). Mirrors resolve_task_check_mode
     # above: the parse-time guess defaults templated values to TRUE,
     # which is exactly backwards for the idiom's dominant real-world form

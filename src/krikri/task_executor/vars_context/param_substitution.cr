@@ -572,7 +572,7 @@ module Krikri
       # `mode:` piped through a variable (`mode: "{{ redis_conf_mode
       # }}"`, geerlingguy.redis's own style) loses its octal-ness the
       # same way a *direct* unquoted `mode: 0770` literal does (see
-      # playbook_parser.cr's own #parse_task_params octal-mode comment)
+      # PlaybookParser.mode_octal_rescue_applies?'s own comment)
       # - Crystal's YAML parser already decimal-converted the variable's
       # defining `redis_conf_mode: 0640` at vars-file parse time,
       # so #substitute above just stringifies that decimal (Int64 416)

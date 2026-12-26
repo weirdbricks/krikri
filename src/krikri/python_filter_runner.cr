@@ -161,7 +161,7 @@ module Krikri
 
     # A strict-undefined PROBE render (TaskExecutor's
     # strict_var_value_miss_message, wrapped in #within_probe_render by its
-    # two executor_vars_context call sites) is krikri-only speculation:
+    # two TaskExecutor call sites) is krikri-only speculation:
     # real never templates the value being probed, so a compile the probe
     # makes is not a compile real makes. The fact/vars reads already stay
     # silent under VarSubstitutor.suppress_eager_scope_deprecations, but a

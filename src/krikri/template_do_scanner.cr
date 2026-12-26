@@ -38,7 +38,7 @@ module Krikri
   module TemplateDoTagScanner
     # Jinja's parser wording for the tag itself, before any "Jinja was
     # looking for" suffix (see #do_message). Shared so the raise sites that
-    # only test for this prefix (executor_vars_context's origin scan,
+    # only test for this prefix (TaskExecutor's value-failure origin scan,
     # template_action_plugin's do-tag crash shape) do not respell it.
     UNKNOWN_TAG_DO = "Encountered unknown tag 'do'"
 

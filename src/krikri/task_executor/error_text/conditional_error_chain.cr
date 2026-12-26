@@ -41,7 +41,7 @@ module Krikri
     # failure's block for every wording class EXCEPT the compile/runtime
     # ones that end the block at the Origin (live-verified vs 2.19.11).
     # The suppressed set is DERIVED from the evaluation-failure prefixes
-    # above (CONDITIONAL_HINT_SUPPRESSED_PREFIXES), so a new wording
+    # (CONDITIONAL_HINT_SUPPRESSED_PREFIXES), so a new wording
     # class joins both lists by construction. *inner* is the bare detail
     # the callers already stripped the wrapper/label from.
     private def conditional_hint_suppressed?(inner : String) : Bool

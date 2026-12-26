@@ -132,8 +132,8 @@ module Krikri
     # what order this preserves. @play_vars is fixed for this
     # TaskExecutor's whole lifetime (assigned once, in #initialize -
     # `grep -n '@play_vars\s*='` finds no other write); host.vars never
-    # mutates mid-play either (audited the same way for item #16 above -
-    # every `host.vars[...]` site in this file is a READ); leaving
+    # mutates mid-play either (every `host.vars[...]` site in TaskExecutor
+    # is a READ); leaving
     # @registered_vars[host.name] as this cache's only real input,
     # already covered by @hv_generation's own invalidation contract.
     private def base_context_a_for(host : Host) : Hash(String, JSON::Any)
@@ -192,7 +192,7 @@ module Krikri
     # THIS method's own small hash - which has no idea what baseA already
     # put in vars_context - would set them unconditionally instead,
     # clobbering the real inventory value; caught by
-    # `cli_spec.cr`'s own "does not overwrite an inventory ansible_host
+    # `test/integration/cli_test.cr`'s own "does not overwrite an inventory ansible_host
     # with the inventory name" spec. Cheap enough (3 conditional
     # assignments) to just apply directly against the real vars_context
     # in #build_vars_context instead of caching. All real inputs here are
@@ -239,21 +239,15 @@ module Krikri
     # separately from the flat `ansible_os_family`-style keys already in
     # @facts[host.name].
     #
-    # Invalidation contract: @facts[host.name] has exactly 3 real
-    # mutation sites in this file (audited directly, not assumed -
-    # `grep -n '@facts\[.*\]\s*=\|@facts\[.*\]\.clear' executor.cr`) -
-    # gather_facts's full replace, merge_ansible_facts's per-key write
-    # (the path set_fact:/package_facts:/etc all go through), and meta:
-    # clear_facts's #clear. Every one of the 3 deletes this host's cache
-    # entry (`@facts_dict_cache.delete(host.name)`) in the same
-    # statement that mutates @facts, so the next call here always sees a
-    # cache miss and rebuilds from the fresh @facts contents - there is
-    # no 4th mutation site to miss (unlike the general vars_context
-    # caching in item #1 of SUGGESTED_PERFORMANCE_IMPROVEMENTS.md, which
-    # this deliberately does NOT attempt: task.vars/role_vars/
-    # role_defaults vary per TASK, not just per host, and that item's own
-    # writeup flags exactly why a full-context cache needs a much more
-    # exhaustive invalidation audit than this narrow one).
+    # Invalidation contract: a site that mutates @facts[host.name] (a
+    # gather's merge, a cache restore, merge_ansible_facts's per-key write
+    # that set_fact:/package_facts:/etc all go through, meta: clear_facts's
+    # #clear) deletes this host's cache entry
+    # (`@facts_dict_cache.delete(host.name)`) with it, so the next call here
+    # sees a cache miss and rebuilds from the fresh @facts contents. A full
+    # vars_context cache is deliberately NOT attempted: task.vars/role_vars/
+    # role_defaults vary per TASK, not just per host, and would need a far
+    # more exhaustive invalidation audit than this narrow one.
     private def facts_dict_for(host_name : String) : Hash(String, JSON::Any)
       @facts_dict_cache[host_name] ||= begin
         facts_dict = Hash(String, JSON::Any).new(initial_capacity: 128)
@@ -486,7 +480,8 @@ module Krikri
         # view carries ONLY actually-defined vars (inventory + facts +
         # registered), and `{{ ansible_host }}` falls back to the
         # inventory hostname through the CONNECTION-var path
-        # (vars_context["ansible_host"] ||= host.name further down), not
+        # (vars_context["ansible_host"] ||= host.name, see
+        # #apply_identity_magic_vars), not
         # through hostvars. Verified live against ansible-core 2.19.11:
         # a host whose inventory defines no ansible_host has NO
         # ansible_host key in hostvars[h] (and
@@ -509,7 +504,7 @@ module Krikri
       # exactly that absence from a play targeting a remote host and failed
       # here with "object of type 'dict' has no attribute 'localhost'" - this
       # is the hostvars-visibility slice of implicit localhost only, not the
-      # inventory-loader-level gap noted above apply_path_magic_vars (the
+      # inventory-loader-level gap noted on #apply_path_magic_vars (the
       # loader still defaults to inventory.ini instead of implicit localhost
       # when -i is omitted). An explicitly inventory-defined localhost keeps
       # its real entry untouched, matching Ansible's explicit-over-

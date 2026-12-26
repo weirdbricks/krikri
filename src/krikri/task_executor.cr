@@ -1,11 +1,16 @@
 # TaskExecutor - Main entry point
 # This file maintains backward compatibility by importing the refactored components
 #
-# The implementation has been split into:
-# - task_executor/executor.cr       - Main TaskExecutor class
-# - task_executor/variable_context.cr - Variable context building
-# - task_executor/result_display.cr  - Result display and formatting
-# - task_executor/handler_runner.cr  - Handler notification and execution
+# TaskExecutor is one class reopened across the files under task_executor/:
+# - executor.cr              - the class itself and its state
+# - executor_*.cr            - run loop, task execution, blocks/includes,
+#                              loops, handlers, facts/register, display
+# - executor_vars_context.cr - vars context building; requires its parts in
+#   vars_context/ (magic and connection vars, hostvars views, keyword
+#   resolvers, param templating) and error_text/ (source origins and the
+#   [ERROR] / deprecation / warning text)
+# - result_display.cr        - result display and formatting
+# - handler_runner.cr        - handler notification and execution
 
 require "./output_banner"
 require "./profile_tasks"

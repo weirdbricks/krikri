@@ -48,7 +48,7 @@ module Krikri
       rescue e : UndefinedVariableError
         # ansible-core 2.19 prefixes the fatal msg with "Task failed: "
         # (live-captured), the same wrapping the name:/become: keyword
-        # failures above use - finalize_args_failure_message passes an
+        # failures use - finalize_args_failure_message passes an
         # already-prefixed message through unchanged.
         raise TaskKeywordError.new("environment", e.message, blamed_name: e.blamed_name)
       end

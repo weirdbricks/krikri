@@ -320,7 +320,7 @@ module Krikri
     private def apply_role_defaults_tier(task : Task, vars_context : Hash(String, JSON::Any)) : Nil
       # Play-wide role layers. Ansible's precedence here was
       # established against ansible-core 2.19.4 with a three-way matrix
-      # (see role_scope_spec.cr, which encodes every case), and the
+      # (see test/integration/role_scope_test.cr, which encodes every case), and the
       # ladder it produced is, low to high:
       #
       #   all roles' defaults < this role's own defaults < play vars
@@ -629,8 +629,8 @@ module Krikri
 
     # build_vars_context's registered + role-vars + task.vars tiers
     # (issue #3295): formerly inline between the role-defaults tiers
-    # above and base_context_b_for below; extracted verbatim with
-    # its precedence order unchanged.
+    # and the base_context_b_for seeding; extracted verbatim with its
+    # precedence order unchanged.
     private def apply_registered_and_role_vars(task : Task, host : Host, vars_context : Hash(String, JSON::Any)) : Nil
       registered = @registered_vars[host.name]
 

@@ -149,7 +149,7 @@ module Krikri
     # with the same strict boolean() every bool keyword goes through, so
     # a task whose keyword value is not a boolean - a literal
     # (`diff: banana`, `diff: 2`, recorded at parse time in
-    # Task#diff_mode_invalid/Task#check_mode_invalid) or a template that
+    # Task#diff_mode_kw.invalid/Task#check_mode_kw.invalid) or a template that
     # RENDERS to a non-bool (`diff: "{{ x }}"` with x=banana) - fails the
     # task with its own "Error processing keyword 'diff'" conversion
     # error instead of running. nil when both keywords are valid; a

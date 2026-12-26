@@ -2,17 +2,6 @@ require "../executor_vars_context"
 
 module Krikri
   class TaskExecutor
-    # Merge a task result's `ansible_facts` (if any) into the host's fact
-    # store, the same generic mechanism gather_facts_for_all_hosts already
-    # uses for the "facts" plugin's result - set_fact (and anything else
-    # that returns ansible_facts) rides this without any special-casing.
-    # `high_precedence` (true only for set_fact - see the @set_facts
-    # ivar comment) additionally mirrors the write into @set_facts, the
-    # subset build_vars_context applies at the very top of the ladder;
-    # everything else in @facts is filled in at the low "host facts"
-    # tier instead, below play vars - matching Ansible's own
-    # precedence for the two cases instead of treating every
-    # ansible_facts-returning module like set_fact.
     private def resolve_first_found(task : Task, host : Host, vars_context : Hash(String, JSON::Any)) : Array(JSON::Any)?
       candidates = task.loop_kw.first_found
       return nil unless candidates

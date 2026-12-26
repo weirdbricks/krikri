@@ -551,8 +551,8 @@ module Krikri
 
     # See the parse-time mode_octal_rescue_applies? in PlaybookParser for
     # the rationale; the module name here may still be as-written or nil,
-    # so it resolves through the same loader the raw-command check above
-    # uses before consulting the argspec table.
+    # so it resolves through the same loader the raw-command check in
+    # #substitute_task_params uses before consulting the argspec table.
     private def templated_mode_octal_rescue_applies?(module_name : String?) : Bool
       return true unless module_name
       resolved = PlaybookParser.resolve_module_name(module_name) || module_name

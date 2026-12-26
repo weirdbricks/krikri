@@ -238,11 +238,9 @@ module Krikri
       #
       # Applied after facts (build_vars_context merges base_context_b_for -
       # included_vars + facts - immediately before calling this), with the
-      # same precedence rules VarSubstitutor#add_magic_variables uses - see
-      # there for why only inventory_hostname is unconditional. These 3 magic
-
-      # keys stay uncached and are applied directly - see base_context_b_for's
-      # own comment for why.
+      # same precedence rules VarSubstitutor#ensure_magic_vars! uses. These
+      # magic keys stay uncached and are applied directly - see
+      # base_context_b_for's own comment for why.
       apply_identity_magic_vars(vars_context, task, host, task_job_vars)
 
       apply_run_option_magic_vars(vars_context, host, connection_default, task_job_vars)
@@ -264,7 +262,7 @@ module Krikri
       # failed with "'ansible_connection' is undefined" instead of
       # evaluating true, on every plain SSH host. `||=` so an explicit
       # inventory-set value (already merged into vars_context via
-      # base_context_b_for above) or a prior magic-var write is never
+      # base_context_b_for) or a prior magic-var write is never
       # clobbered; the task's own `connection:` keyword in
       # build_vars_context still overrides unconditionally since that's
       # this ONE task's own explicit override.

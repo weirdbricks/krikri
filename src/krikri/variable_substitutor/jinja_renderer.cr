@@ -1783,7 +1783,7 @@ module Krikri
         # literal is Python's repr, so the string's own content has to
         # be the repr form, not the JSON-compact internal one (the same
         # convention the module-arg finalization path records at
-        # executor_vars_context.cr's native_containers branch).
+        # TaskExecutor#task_param_generic_substitution's native_containers branch).
         whole_span = VarSubstitutor.single_top_level_span?(raw.strip)
         # A block-tag leaf keeps its single output node's native type too
         # (issue #2815): a role var `"{% set l = ['a','b'] %}{{ l }}"` used

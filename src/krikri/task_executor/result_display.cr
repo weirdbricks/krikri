@@ -40,7 +40,7 @@ require "../flow_sequence_source"
 # required it).
 require "../become_messages"
 # The deprecation hint below claims Krikri::DeprecationHint's process-wide
-# once-flag; the parse-time emitters (playbook_parser, executor_vars_context)
+# once-flag; the parse-time emitters (playbook_parser, TaskExecutor)
 # require it directly, but a compile whose file slice pulls only this file
 # (a suite shard, the fat plugin) would otherwise die on "undefined constant".
 require "../deprecation_hint"

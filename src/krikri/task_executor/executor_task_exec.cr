@@ -65,7 +65,7 @@ module Krikri
     end
 
     # Loads and merges this host's vars_files into one hash (later files
-    # win), for the vars-context builders in executor_vars_context.cr.
+    # win), for the vars-context builders (executor_vars_context.cr and its parts).
     # Cached per (host, hostvars generation) - see vars_files_cache_key.
     private def load_vars_files(host : Host) : Hash(String, JSON::Any)
       # Keyed on the hostvars generation, not just the host: this runs
