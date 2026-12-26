@@ -175,6 +175,7 @@ module Krikri
         io << "umask 077\n"
         io << "B=" << Shell.single_quote(base) << "\n"
         io << "P=" << Shell.single_quote(prefix) << "\n"
+        io << RemoteStaging.staging_check_functions << "\n"
         # Parent dir checks: same threat class the plugin staging path
         # defends against (a local user pre-creating the directory before
         # our first run, then reading - or swapping - everything we put
@@ -187,10 +188,10 @@ module Krikri
         # fail closed: a chmod that can't take effect means someone else
         # owns the directory, and the owner check that follows aborts.
         io << "if [ -e \"$P\" ] && ! [ -d \"$P\" ]; then echo 'krikri batch dir parent is not a directory' >&2; exit 75; fi\n"
-        io << "if [ -L \"$B\" ] || { [ -e \"$B\" ] && [ \"$(stat -c %u \"$B\" 2>/dev/null)\" != \"$(id -u)\" ]; }; then echo 'krikri batch dir base unsafe (symlink or foreign owner)' >&2; exit 75; fi\n"
+        io << "if krikri_staging_unsafe \"$B\"; then echo 'krikri batch dir base unsafe (symlink or foreign owner)' >&2; exit 75; fi\n"
         io << "mkdir -p \"$P\"\n"
         io << "chmod 700 \"$P\"\n"
-        io << "if [ -L \"$P\" ] || [ \"$(stat -c %u \"$P\" 2>/dev/null)\" != \"$(id -u)\" ]; then echo 'krikri batch dir parent unsafe (symlink or foreign owner)' >&2; exit 75; fi\n"
+        io << "if [ -L \"$P\" ] || [ \"$(krikri_owner_uid \"$P\")\" != \"$(id -u)\" ]; then echo 'krikri batch dir parent unsafe (symlink or foreign owner)' >&2; exit 75; fi\n"
         # Sweep stale batch dirs: dump's rm -rf only runs on normal
         # completion - a SIGKILLed SSH connection orphans the dir (and
         # its step output) on the host indefinitely. Only dirs older
@@ -205,7 +206,7 @@ module Krikri
         # makes pre-creating this exact path impractical, but the
         # asymmetry (parent verified, child blindly trusted) was its own
         # finding - same check, same style.
-        io << "if [ -L \"$D\" ] || [ \"$(stat -c %u \"$D\" 2>/dev/null)\" != \"$(id -u)\" ]; then echo 'krikri batch dir unsafe (symlink or foreign owner)' >&2; exit 75; fi\n"
+        io << "if [ -L \"$D\" ] || [ \"$(krikri_owner_uid \"$D\")\" != \"$(id -u)\" ]; then echo 'krikri batch dir unsafe (symlink or foreign owner)' >&2; exit 75; fi\n"
         io << dump_function << "\n"
         io << env_fingerprint_function << "\n"
         # $D is chmod 700 explicitly, so step .out/.err stay owner-private
@@ -218,7 +219,7 @@ module Krikri
             io << "if [ \"$(env_fingerprint)\" != \"$ENV_SIG\" ]; then rm -rf \"$D\"; echo 'RESTART " << idx << "'; exit 0; fi\n"
           end
           encoded = Base64.strict_encode(step.config_json)
-          io << "echo " << shell_single_quote(encoded) << " | base64 -d | " << step.plugin_target
+          io << "echo " << shell_single_quote(encoded) << " | krikri_b64d | " << step.plugin_target
           io << " > \"$D/#{idx}.out\" 2> \"$D/#{idx}.err\"\n"
           io << "echo $? > \"$D/#{idx}.rc\"\n"
 
@@ -270,21 +271,24 @@ module Krikri
 
     private def self.env_fingerprint_function : String
       <<-BASH
+      krikri_stat_line() {
+        stat -c '%n %s %y' "$1" 2>/dev/null || stat -f '%N %z %Sm' "$1" 2>/dev/null
+      }
       env_fingerprint() {
         {
           for f in "${HOME:-}/.bashrc" "${HOME:-}/.bash_profile" "${HOME:-}/.bash_login" "${HOME:-}/.profile" "${HOME:-}/.bash_aliases" "${HOME:-}/.bash_env" /etc/bashrc /etc/bash.bashrc /etc/profile /etc/environment /etc/zshrc /etc/zprofile /etc/zshenv; do
-            if [ -e "$f" ]; then stat -c '%n %s %y' "$f" 2>/dev/null; else printf '%s -\\n' "$f"; fi
+            if [ -e "$f" ]; then krikri_stat_line "$f"; else printf '%s -\\n' "$f"; fi
           done
           for d in "${HOME:-}/.bashrc.d" "${HOME:-}/.profile.d" /etc/profile.d /etc/environment.d; do
             if [ -e "$d" ]; then
-              stat -c '%n %s %y' "$d" 2>/dev/null
-              for f in "$d"/*; do [ -e "$f" ] || continue; stat -c '%n %s %y' "$f" 2>/dev/null; done
+              krikri_stat_line "$d"
+              for f in "$d"/*; do [ -e "$f" ] || continue; krikri_stat_line "$f"; done
             else
               printf '%s -\\n' "$d"
             fi
           done
           if [ -n "${BASH_ENV:-}" ]; then
-            if [ -e "$BASH_ENV" ]; then stat -c '%n %s %y' "$BASH_ENV" 2>/dev/null; else printf '%s -\\n' "$BASH_ENV"; fi
+            if [ -e "$BASH_ENV" ]; then krikri_stat_line "$BASH_ENV"; else printf '%s -\\n' "$BASH_ENV"; fi
           fi
         } 2>/dev/null
       }
@@ -293,15 +297,21 @@ module Krikri
 
     private def self.dump_function : String
       <<-BASH
+      krikri_b64d() {
+        base64 -d 2>/dev/null || base64 -D
+      }
+      krikri_b64e() {
+        base64 -w0 2>/dev/null || { base64 -b 0 2>/dev/null || base64; } | tr -d '\\n'
+      }
       dump_one() {
         n=$1
         [ -e "$D/$n.rc" ] || return 0
         rc=$(cat "$D/$n.rc")
         printf 'OUT %s %s ' "$n" "$rc"
-        base64 -w0 "$D/$n.out"
+        krikri_b64e < "$D/$n.out"
         printf '\\n'
         printf 'ERR %s ' "$n"
-        base64 -w0 "$D/$n.err"
+        krikri_b64e < "$D/$n.err"
         printf '\\n'
         rm -f "$D/$n.rc" "$D/$n.out" "$D/$n.err"
       }

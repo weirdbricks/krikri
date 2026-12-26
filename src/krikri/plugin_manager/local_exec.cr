@@ -48,7 +48,7 @@ module Krikri
     # down (the shell module runs its command as the plugin's own child -
     # a bare SIGKILL to the plugin binary would orphan the `sh -c` and
     # everything under it), so only then does the spawn pay for the
-    # `setsid` wrapper: the spawn gets its own session/process group, so
+    # OwnProcessGroup wrapper: the spawn gets its own process group, so
     # the kill targets the group. The normal path keeps the exact spawn
     # shape it always had. *argv* is the command and its arguments (no
     # shell involved, so no member needs escaping); *output*/*error* are
@@ -56,21 +56,13 @@ module Krikri
     # `Process::Redirect::Pipe` for a caller that drains the process's own
     # pipes itself.
     private def self.spawn_local_plugin(argv : Array(String), task_timeout : Int64?, output : Process::Stdio, error : Process::Stdio) : Process
-      if task_timeout_applies?(task_timeout)
-        Process.new("setsid", ["--"] + argv,
-          input: Process::Redirect::Pipe,
-          output: output,
-          error: error,
-          env: local_plugin_env
-        )
-      else
-        Process.new(argv.first, argv[1..],
-          input: Process::Redirect::Pipe,
-          output: output,
-          error: error,
-          env: local_plugin_env
-        )
-      end
+      argv = OwnProcessGroup.argv(argv) if task_timeout_applies?(task_timeout)
+      Process.new(argv.first, argv[1..],
+        input: Process::Redirect::Pipe,
+        output: output,
+        error: error,
+        env: local_plugin_env
+      )
     end
 
     private def self.execute_local_plugin_impl(plugin_name : String, config : String, become : Bool, become_user : String?, become_password : String? = nil, task_timeout : Int64? = nil, become_flags : String? = nil, become_method : String? = nil, *, stderr_capture : IO? = nil) : JSON::Any

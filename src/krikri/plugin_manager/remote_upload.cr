@@ -609,16 +609,17 @@ module Krikri
       q_dir = Shell.single_quote(staging_dir)
       q_base = Shell.single_quote(staging_base)
       list_script = <<-SCRIPT
+        #{RemoteStaging.staging_check_functions}
         for D in #{q_base} #{q_dir}; do
-          if [ -L "$D" ] || { [ -e "$D" ] && [ "$(stat -c %u "$D")" != "$(id -u)" ]; }; then
-            echo "KRIKRI-STAGING-UNSAFE: #{q_base} is foreign-owned (owner uid $(stat -c %u "$D" 2>/dev/null), connecting user uid $(id -u)) or a symlink on this host" >&2
+          if krikri_staging_unsafe "$D"; then
+            echo "KRIKRI-STAGING-UNSAFE: #{q_base} is foreign-owned (owner uid $(krikri_owner_uid "$D" 2>/dev/null), connecting user uid $(id -u)) or a symlink on this host" >&2
             exit #{STAGING_UNSAFE_EXIT_CODE}
           fi
         done
         mkdir -p #{q_dir}
         for D in #{q_base} #{q_dir}; do
-          if [ "$(stat -c %u "$D")" != "$(id -u)" ]; then
-            echo "KRIKRI-STAGING-UNSAFE: #{q_base} changed owner mid-setup (now owner uid $(stat -c %u "$D" 2>/dev/null), connecting user uid $(id -u))" >&2
+          if [ -L "$D" ] || [ "$(krikri_owner_uid "$D")" != "$(id -u)" ]; then
+            echo "KRIKRI-STAGING-UNSAFE: #{q_base} changed owner mid-setup (now owner uid $(krikri_owner_uid "$D" 2>/dev/null), connecting user uid $(id -u))" >&2
             exit #{STAGING_UNSAFE_EXIT_CODE}
           fi
           chmod 711 "$D"
@@ -648,8 +649,8 @@ module Krikri
         reason = list_result[:stderr].strip
         reason = reason.sub("KRIKRI-STAGING-UNSAFE: ", "")
         reason = "a foreign-owned or symlinked staging dir" if reason.empty?
-        raise "Refusing to use plugin staging dir #{staging_base} on #{connection_host}: " \
-              "#{reason}. #{staging_refusal_remedy(staging_base)}"
+        raise PluginStagingRefusalError.new("Refusing to use plugin staging dir #{staging_base} on #{connection_host}: " \
+                                            "#{reason}. #{staging_refusal_remedy(staging_base)}")
       end
       # This listing is the task's FIRST remote operation (Ansible's
       # equivalent is the tmpdir creation exec), so a transport failure

@@ -69,8 +69,8 @@ module Krikri
           echo "id:${ID:-}"
           echo "like:${ID_LIKE:-}"
           [ -e /run/ostree-booted ] && echo "ostree"
-          [ -e /usr/bin/dnf ] && echo "dnf_bin:$(readlink -f /usr/bin/dnf)"
-          [ -e /usr/bin/microdnf ] && echo "microdnf_bin:$(readlink -f /usr/bin/microdnf)"
+          [ -e /usr/bin/dnf ] && echo "dnf_bin:$(readlink -f /usr/bin/dnf 2>/dev/null || readlink /usr/bin/dnf 2>/dev/null || echo /usr/bin/dnf)"
+          [ -e /usr/bin/microdnf ] && echo "microdnf_bin:$(readlink -f /usr/bin/microdnf 2>/dev/null || readlink /usr/bin/microdnf 2>/dev/null || echo /usr/bin/microdnf)"
           for p in #{command_paths}; do
             [ -e "$p" ] && echo "path:$p"
           done

@@ -156,7 +156,7 @@ module Krikri
       # sends the script over ssh's own stdin instead; base64 keeps a
       # `'` or newline in the JSON from breaking the remote echo line.
       encoded = Base64.strict_encode(config)
-      script = "echo #{Shell.single_quote(encoded)} | base64 -d | #{target}\n"
+      script = "echo #{Shell.single_quote(encoded)} | { base64 -d 2>/dev/null || base64 -D; } | #{target}\n"
       # The exec gets whatever of the budget the upload did not spend
       # (`started` was set after the upload above); the killed-exec
       # classification below then turns the SIGKILLed transport result

@@ -39,6 +39,8 @@ module Krikri
       # runtime (include_tasks:/include_role:) needs an upload the
       # pre-run pass never made.
       plugin_unavailable_result(ex)
+    rescue ex : PluginStagingRefusalError
+      staging_refusal_unreachable_result(ex, vars, host)
     rescue ex : SshCommandNotExecutableError
       # Ansible books an un-spawnable ssh command line (the
       # ansible_ssh_executable binary is missing or not executable) as a

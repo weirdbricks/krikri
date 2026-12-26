@@ -3,6 +3,7 @@ require "base64"
 require "digest/md5"
 require "colorize"
 require "file_utils"
+require "./own_process_group"
 require "./bigint_json"
 require "./remote_staging"
 require "./ssh_manager"
@@ -56,12 +57,32 @@ module Krikri
   class PluginBinaryNotFoundError < PluginUnavailableError
   end
 
+  # The remote staging tree refused the ownership/symlink hardening check
+  # (issue #2849, made portable for BSD/macOS in #3583). Its own class so
+  # the lazy-upload paths can book the host UNREACHABLE instead of letting
+  # a plain Exception end the run with a Crystal backtrace.
+  class PluginStagingRefusalError < Exception
+  end
+
   # Plugin Manager - Handles plugin execution locally or remotely
   # For remote hosts, uploads plugin binary and executes it there
   class PluginManager
     # Set verbose mode
     def self.verbose=(value : Bool)
       @@verbose = value
+    end
+
+    # Unreachable result shape for a staging-dir refusal on a lazy upload:
+    # the pre-upload pass already books any exception as UNREACHABLE, and
+    # per-task/loop paths must produce the same result so other hosts go on.
+    def self.staging_refusal_unreachable_result(ex : Exception, vars : Hash(String, JSON::Any)?, host : Host) : JSON::Any
+      detail = ex.message.to_s.strip
+      JSON.parse({
+        "changed"     => false,
+        "msg"         => SSHUnreachableMsg.unreachable_msg(detail, vars, host),
+        "stderr"      => detail,
+        "unreachable" => true,
+      }.to_json)
     end
 
     # Whether *plugin_name* is an externally supplied module plugin (issue
