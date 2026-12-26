@@ -28,9 +28,15 @@ module Krikri
     # against the arguments it validates). hash's hashlib ValueError and
     # strftime's rejected epoch argument are the pinned FILTER cases: the
     # core filter lets the builtin exception bubble, so its own text is a
-    # second, Origin-less stanza (issue #2771).
+    # second, Origin-less stanza (issue #2771). The version test's
+    # "Invalid version type" belongs here too: ansible raises it from
+    # inside `except KeyError` on `type_map[version_type]`, so Display
+    # chains it as its own record - unlike the directly-raised invalid
+    # operator / strict+version_type conflict, which stay inline
+    # (live-verified vs 2.21.6, issue #3549).
     def self.chained_cause?(cause : String) : Bool
       cause.starts_with?("Version comparison failed: ") ||
+        cause.starts_with?("Invalid version type (") ||
         cause.starts_with?("unsupported hash type ") ||
         cause.starts_with?("Invalid value for epoch value (")
     end
