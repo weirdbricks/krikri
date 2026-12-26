@@ -195,6 +195,21 @@ describe Krikri::PythonLookupRunner do
     FileUtils.rm_r(root)
   end
 
+  it "ignores plugin stdout noise before the wrapper response (issue #3554)" do
+    role = PluginSpecHelper.tmp_path("pylookup-stdout-noise")
+    source = write_lookup_plugin(role, "noisy.py", <<-PYTHON)
+      from ansible.plugins.lookup import LookupBase
+
+      class LookupModule(LookupBase):
+          def run(self, terms, variables=None, **kwargs):
+              print("noise before the wrapper response")
+              return ["ok"]
+      PYTHON
+    outcome = Krikri::PythonLookupRunner.call_lookup_result("noisy", source,
+      [JSON::Any.new("x")], {} of String => JSON::Any, {} of String => JSON::Any)
+    outcome.value.to_json.must_equal("[\"ok\"]")
+  end
+
   # ---- dispatch ----
 
   it "round-trips a custom lookup plugin's run(terms, variables, **kwargs) result" do

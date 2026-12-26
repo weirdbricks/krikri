@@ -374,9 +374,15 @@ module Krikri
       return nil unless captured
       return nil unless captured[:status].success?
 
-      # BigJson, not JSON.parse: a lookup result with an integer wider
-      # than Int64 made plain JSON.parse raise "Invalid Int64".
-      parsed = (Krikri::BigJson.parse(captured[:stdout]) rescue nil)
+      # The wrapper always answers with one JSON line on the LAST line of
+      # stdout; a plugin that prints its own noise first (community.mongodb's
+      # lookup prints its exception before re-raising, issue #3554) must not
+      # corrupt the protocol. BigJson, not JSON.parse: a lookup result with
+      # an integer wider than Int64 made plain JSON.parse raise
+      # "Invalid Int64".
+      last_line = captured[:stdout].lines.reject(&.blank?).last?
+      return nil unless last_line
+      parsed = (Krikri::BigJson.parse(last_line) rescue nil)
       return nil unless parsed && parsed.as_h?
       # The load's controller-context deprecations (see
       # ControllerPython#stderr_deprecations) are on stderr only, so print

@@ -1,0 +1,1 @@
+[ERROR]: The 'kubernetes.core.openshift' lookup plugin has been removed. The openshift lookup plugin was slated for deprecation in Ansible 2.10 and has been removed. Use kubernetes.core.k8s instead. This feature was removed from collection 'kubernetes.core' version 0.1.0.

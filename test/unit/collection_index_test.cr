@@ -350,6 +350,82 @@ describe Krikri::CollectionIndex do
     Krikri::CollectionIndex.lookup_plugin_fqcn("ansible.builtin.file").must_be_nil
   end
 
+  # Issue #3554: ansible_builtin_runtime.yml redirects these bare lookup
+  # names into tree-less captured collections (routing/version data only).
+  # The captured lookup inventory proves the plugin exists, so bare names
+  # resolve (and with_<name>: is accepted) instead of reading as a miss.
+  it "resolves bare lookups redirected into tree-less captured collections (issue #3554)" do
+    %w[k8s conjur_variable grafana_dashboard mongodb laps_password].each do |name|
+      Krikri::CollectionIndex.bare_lookup_resolves?(name).must_equal(true)
+    end
+  end
+
+  # Genuine misses stay misses: no builtin lookup plugin, no redirect.
+  it "keeps bare lookups with no builtin redirect a miss (issue #3554)" do
+    Krikri::CollectionIndex.bare_lookup_resolves?("random_string").must_equal(false)
+    Krikri::CollectionIndex.bare_lookup_resolves?("nonexistent_lookup").must_equal(false)
+  end
+
+  # A redirect into a captured tree-less collection that ships no lookup
+  # plugin (and tombstoned none) is a redirect-miss, not undecidable.
+  it "keeps a redirect into a tree-less collection with no provider a miss" do
+    Krikri::CollectionIndex.bare_lookup_resolves?("cpm_metering").must_equal(false)
+  end
+
+  # Captured collection plugin_routing.lookup tombstones (issue #3554):
+  # openshift in kubernetes.core and manifold in community.general. The
+  # message is ansible-core's exact removed-plugin wording.
+  it "reports lookup tombstones with ansible's removal message (issue #3554)" do
+    openshift = "The 'kubernetes.core.openshift' lookup plugin has been removed. " \
+                "The openshift lookup plugin was slated for deprecation in Ansible 2.10 and has been removed. " \
+                "Use kubernetes.core.k8s instead. This feature was removed from collection 'kubernetes.core' version 0.1.0."
+    manifold = "The 'community.general.manifold' lookup plugin has been removed. " \
+               "Company was acquired in 2021 and service was ceased afterwards. " \
+               "This feature was removed from collection 'community.general' version 11.0.0."
+    Krikri::CollectionIndex.lookup_removal_message("openshift").must_equal(openshift)
+    Krikri::CollectionIndex.lookup_removal_message("kubernetes.core.openshift").must_equal(openshift)
+    Krikri::CollectionIndex.lookup_removal_message("manifold").must_equal(manifold)
+    Krikri::CollectionIndex.lookup_removal_message("community.general.manifold").must_equal(manifold)
+    Krikri::CollectionIndex.lookup_removal_message("k8s").must_be_nil
+    Krikri::CollectionIndex.lookup_removal_message("random_string").must_be_nil
+    Krikri::CollectionIndex.lookup_removal_message("nope.nope.php_version").must_be_nil
+  end
+
+  it "accepts with_k8s as a loop keyword (issue #3554)" do
+    pb = Krikri::PlaybookParser.parse_string(<<-YAML)
+      - hosts: all
+        gather_facts: false
+        tasks:
+          - name: With k8s
+            debug:
+              msg: "{{ item }}"
+            with_k8s: [cluster_info=api_groups]
+      YAML
+    pb.plays[0].tasks[0].loop_kw.lookup_plugin.must_equal("k8s")
+  end
+
+  it "refuses a tombstoned with_<lookup>: at load with rc=1 (issue #3554)" do
+    error : Krikri::RemovedLookupError? = nil
+    begin
+      Krikri::PlaybookParser.parse_string(<<-YAML)
+        - hosts: all
+          gather_facts: false
+          tasks:
+            - name: With openshift
+              debug:
+                msg: "{{ item }}"
+              with_openshift: [x]
+        YAML
+    rescue ex : Krikri::RemovedLookupError
+      error = ex
+    end
+    ex = error.not_nil!("expected a RemovedLookupError")
+    ex.exit_code.must_equal(1)
+    ex.message.must_equal("The 'kubernetes.core.openshift' lookup plugin has been removed. " \
+                          "The openshift lookup plugin was slated for deprecation in Ansible 2.10 and has been removed. " \
+                          "Use kubernetes.core.k8s instead. This feature was removed from collection 'kubernetes.core' version 0.1.0.")
+  end
+
   # ------------------------------------------------------------------
   # Action-plugin scope: which collection action plugins real IMPORTS (it
   # only searches the collections the task scopes).

@@ -1,0 +1,6 @@
+- hosts: target
+  gather_facts: false
+  tasks:
+    - name: OpenShift lookup
+      set_fact:
+        x: "{{ lookup('openshift', 'x') }}"

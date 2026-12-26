@@ -1,0 +1,41 @@
+
+PLAY [target] ******************************************************************
+
+TASK [Get information about the cluster] ***************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.set_fact' failed: Error while resolving value for 'api_groups': The lookup plugin 'k8s' failed: Requires the Kubernetes Python client. Try `pip install kubernetes`. Detail: No module named 'kubernetes'
+
+Task failed.
+Origin: <WORK>/playbook.yml:4:7
+
+2   gather_facts: false
+3   tasks:
+4     - name: Get information about the cluster
+        ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.set_fact' failed.
+Origin: <WORK>/playbook.yml:5:7
+
+3   tasks:
+4     - name: Get information about the cluster
+5       set_fact:
+        ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'api_groups': The lookup plugin 'k8s' failed: Requires the Kubernetes Python client. Try `pip install kubernetes`. Detail: No module named 'kubernetes'
+Origin: <WORK>/playbook.yml:6:21
+
+4     - name: Get information about the cluster
+5       set_fact:
+6         api_groups: "{{ lookup('k8s', cluster_info='api_groups') }}"
+                      ^ column 21
+
+fatal: [testhost]: FAILED! => {"changed": false, "msg": "Task failed: Finalization of task args for 'ansible.builtin.set_fact' failed: Error while resolving value for 'api_groups': The lookup plugin 'k8s' failed: Requires the Kubernetes Python client. Try `pip install kubernetes`. Detail: No module named 'kubernetes'"}
+
+PLAY RECAP *********************************************************************
+testhost                   : ok=0    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+
+[WARNING]: Deprecation warnings can be disabled by setting `deprecation_warnings=False` in ansible.cfg.
+[DEPRECATION WARNING]: The `ansible.module_utils.common._collections_compat` module is deprecated. This feature will be removed from ansible-core version 2.24. Use `collections.abc` from the Python standard library instead.

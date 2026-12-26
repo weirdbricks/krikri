@@ -255,12 +255,17 @@ module Krikri
     # name (bare `dig`/`onepassword` resolve through their redirects, while
     # bare `random_string`/`random_pet`/`merge_variables` fail), so the
     # captured collections' lookup names are deliberately not consulted
-    # here - issues #2762/#2763.
+    # here - issues #2762/#2763. A redirect target in a tree-less captured
+    # collection is settled through the captured lookup inventory
+    # (`CollectionRuntimeData.lookup_providers`), which is the lookup twin
+    # of the #3407 action-chain fix; nil means the capture could not decide
+    # (an empty captured tree, a redirect cycle) and callers must stay
+    # permissive.
     def self.bare_lookup_resolves?(name : String) : Bool?
       return nil if name.empty? || name.includes?(".")
       return true if builtin_lookup_names.includes?(name)
       if target = baked_redirects("lookup")[name]?
-        return true if lookup_chain_resolves?(target, Set(String).new)
+        return lookup_chain_resolves?(target, Set(String).new)
       end
       false
     end
@@ -299,27 +304,68 @@ module Krikri
       current
     end
 
+    # The removal message of the lookup tombstone *name* resolves to, or
+    # nil when it resolves to no removed plugin. A bare name takes the
+    # builtin runtime's lookup redirect first, then each target
+    # collection's own plugin_routing.lookup tombstones (issue #3554:
+    # `openshift` lands on kubernetes.core's removed-plugin entry).
+    def self.lookup_removal_message(name : String) : String?
+      return nil if name.empty? || name.includes?("{{")
+      fqcn = lookup_plugin_fqcn(name) || return nil
+      parts = fqcn.split('.')
+      return nil if parts.size < 3 || builtin_core_namespace?(parts[0], parts[1])
+      leaf = parts[2..].join('.')
+      record = CollectionRuntimeData.collection("#{parts[0]}.#{parts[1]}") || return nil
+      record.lookup_tombstones[leaf]?.try { |tombstone| tombstone[:message] }
+    end
+
     # Follows a lookup routing target through collection redirect tables
     # (the captured environment's own plugin_routing.lookup chains): does
-    # the chain land on a lookup plugin file?
-    private def self.lookup_chain_resolves?(fqcn : String, seen : Set(String)) : Bool
-      return false if seen.includes?(fqcn) || seen.size > MAX_REDIRECT_HOPS
+    # the chain land on a lookup plugin file? nil when the capture cannot
+    # decide (a redirect cycle, an empty captured file tree), matching the
+    # #3407 action-chain contract.
+    #
+    # A tree-less captured collection (routing/version data only) settles
+    # through the captured lookup inventory (CollectionRuntimeData.
+    # lookup_providers, which covers every captured collection's
+    # plugins/lookup files and redirect-resolved names), its own lookup
+    # redirects, and its tombstones - the same shape #3407 gave the action
+    # chain (issue #3554: bare `k8s`, `conjur_variable`, `grafana_dashboard`,
+    # `mongodb` and `laps_password` redirect into tree-less collections whose
+    # lookup files real's installed release ships). A tombstone entry is a
+    # found-but-removed plugin, so it resolves here; callers that need the
+    # removal message ask lookup_removal_message. A redirect into a
+    # collection release that ships no plugin (and has no tombstone) stays a
+    # definite miss, never undecidable.
+    private def self.lookup_chain_resolves?(fqcn : String, seen : Set(String)) : Bool?
+      return nil if seen.includes?(fqcn) || seen.size > MAX_REDIRECT_HOPS
       seen << fqcn
       parts = fqcn.split('.')
-      return false if parts.size < 3
+      return nil if parts.size < 3
       leaf = parts[2..].join('.')
       if parts[0] == "ansible" && parts[1] == "builtin"
         return builtin_lookup_names.includes?(leaf)
       end
-      fq = "#{parts[0]}.#{parts[1]}"
+      lookup_collection_chain_resolves?("#{parts[0]}.#{parts[1]}", leaf, seen)
+    end
+
+    # One collection hop of #lookup_chain_resolves?: its tombstone and own
+    # lookup redirect first (real's loader consults routing metadata before
+    # importing a file), then the captured file tree or the lookup inventory
+    # for a tree-less collection.
+    private def self.lookup_collection_chain_resolves?(fq : String, leaf : String, seen : Set(String)) : Bool?
       record = CollectionRuntimeData.collection(fq)
-      if paths = record.try(&.paths)
-        return true if paths.includes?("plugins/lookup/#{leaf}.py")
-      end
-      if target = record.try(&.redirects["lookup"]?.try(&.[leaf]?))
+      return false unless record
+      return true if record.lookup_tombstones.has_key?(leaf)
+      if target = record.redirects["lookup"]?.try(&.[leaf]?)
         return lookup_chain_resolves?(target, seen)
       end
-      false
+      if paths = record.paths
+        return true if paths.includes?("plugins/lookup/#{leaf}.py")
+        return nil if paths.empty?
+        return false
+      end
+      CollectionRuntimeData.lookup_providers.includes?(leaf)
     end
 
     # The ansible_builtin_runtime.yml redirect tables (bare name or FQCN key

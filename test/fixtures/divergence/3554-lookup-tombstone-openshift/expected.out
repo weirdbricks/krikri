@@ -1,0 +1,39 @@
+
+PLAY [target] ******************************************************************
+
+TASK [OpenShift lookup] ********************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.set_fact' failed: Error while resolving value for 'x': The lookup plugin 'openshift' failed to load: The 'kubernetes.core.openshift' lookup plugin has been removed. The openshift lookup plugin was slated for deprecation in Ansible 2.10 and has been removed. Use kubernetes.core.k8s instead. This feature was removed from collection 'kubernetes.core' version 0.1.0.
+
+Task failed.
+Origin: <WORK>/playbook.yml:4:7
+
+2   gather_facts: false
+3   tasks:
+4     - name: OpenShift lookup
+        ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.set_fact' failed.
+Origin: <WORK>/playbook.yml:5:7
+
+3   tasks:
+4     - name: OpenShift lookup
+5       set_fact:
+        ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'x': The lookup plugin 'openshift' failed to load: The 'kubernetes.core.openshift' lookup plugin has been removed. The openshift lookup plugin was slated for deprecation in Ansible 2.10 and has been removed. Use kubernetes.core.k8s instead. This feature was removed from collection 'kubernetes.core' version 0.1.0.
+Origin: <WORK>/playbook.yml:6:12
+
+4     - name: OpenShift lookup
+5       set_fact:
+6         x: "{{ lookup('openshift', 'x') }}"
+             ^ column 12
+
+fatal: [testhost]: FAILED! => {"changed": false, "msg": "Task failed: Finalization of task args for 'ansible.builtin.set_fact' failed: Error while resolving value for 'x': The lookup plugin 'openshift' failed to load: The 'kubernetes.core.openshift' lookup plugin has been removed. The openshift lookup plugin was slated for deprecation in Ansible 2.10 and has been removed. Use kubernetes.core.k8s instead. This feature was removed from collection 'kubernetes.core' version 0.1.0."}
+
+PLAY RECAP *********************************************************************
+testhost                   : ok=0    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+
