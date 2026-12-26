@@ -1,0 +1,20 @@
+# A python lookup plugin gets a real Templar over the play variables, so
+# templating in __init__ and run() works instead of dying on None. Strings
+# from a registered result or an !unsafe scalar stay untrusted DATA, so the
+# plugin's Templar returns them verbatim instead of rendering their braces.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    x: hello
+    nested: "{{ x }}"
+    built: "literal {{ x }}"
+    unsafe_var: !unsafe "{{ 6 * 7 }}"
+  tasks:
+    - name: register a value that looks like an expression
+      command: echo "{{ '{{' }} 6 * 7 {{ '}}' }}"
+      register: reg
+      changed_when: false
+    - name: lookup templar
+      debug:
+        msg: "{{ lookup('templar_probe', nested, reg.stdout, unsafe_var) }}"

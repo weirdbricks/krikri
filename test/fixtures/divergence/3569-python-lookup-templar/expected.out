@@ -1,0 +1,14 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [register a value that looks like an expression] **************************
+ok: [localhost]
+
+TASK [lookup templar] **********************************************************
+ok: [localhost] => {
+    "msg": "ctor_literal={{ x }},ctor_var=hello,avail_x=hello,avail_nested={{ x }},term0=hello,var_nested=hello,var_built=literal hello,literal={{ x }},term_registered={{ 6 * 7 }},var_registered={{ 6 * 7 }},line_registered=['{{ 6 * 7 }}'],term_unsafe={{ 6 * 7 }},var_unsafe={{ 6 * 7 }}"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=2    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+

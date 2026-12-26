@@ -36,12 +36,11 @@ require "./task_executor/result_display"
 # interpreter Ansible itself needs on the controller): a small
 # wrapper script is fed the plugin source paths plus the call as JSON
 # on stdin, imports the plugin file, finds its `LookupModule` class,
-# instantiates it (Ansible's own PluginLoader passes
-# loader/templar; every real-world plugin this scope covers only uses
-# inherited `LookupBase` instance methods like `_flatten`, which
-# `LookupBase.__init__` sets up fine with its own `loader=None,
-# templar=None` defaults), and invokes `run` with the resolved terms/
-# kwargs plus the current task vars as the `variables` dict - printed
+# instantiates it with the loader/templar Ansible's own loader passes
+# (the Templar built over the play variables when the real `ansible`
+# package is importable, lazily so plugins that never touch it pay
+# nothing), and invokes `run` with the resolved terms/kwargs plus the
+# current task vars as the `variables` dict - printed
 # back as a JSON-encoded result. Nothing runs unless a
 # `lookup_plugins/<name>.py` source actually exists for the current
 # role/playbook. A plugin that RAN and raised fails the task with its own
@@ -247,6 +246,56 @@ module Krikri
       sequence : Bool,
       type_repr : String
 
+    # The paths, inside `variables`, of the strings a plugin's Templar may
+    # render: author text that holds a Jinja marker. Registered results,
+    # facts, set_fact values and `!unsafe` text are data - rendering them
+    # would let a managed host run lookups on the controller - so they are
+    # left out, and the wrapper leaves every string it is not told about
+    # untrusted. Terms and options are never listed: krikri has already
+    # templated them, so a marker still in one is data too.
+    private def trusted_variable_paths(variables : Hash(String, JSON::Any)) : Array(Array(JSON::Any))
+      found = [] of Array(JSON::Any)
+      host_name = VarSubstitutor.host_from_vars(variables)
+      variables.each do |name, value|
+        path = [JSON::Any.new(name)]
+        case name
+        when "hostvars"
+          value.as_h?.try &.each do |other_host, host_vars|
+            host_vars.as_h?.try &.each do |key, item|
+              collect_trusted_paths(item, path + [JSON::Any.new(other_host), JSON::Any.new(key)], other_host, key, found)
+            end
+          end
+        when "vars"
+          value.as_h?.try &.each do |key, item|
+            collect_trusted_paths(item, path + [JSON::Any.new(key)], host_name, key, found)
+          end
+        else
+          collect_trusted_paths(value, path, host_name, name, found)
+        end
+      end
+      found
+    end
+
+    private def collect_trusted_paths(value : JSON::Any, path : Array(JSON::Any), host_name : String?, owner : String,
+                                      found : Array(Array(JSON::Any))) : Nil
+      case raw = value.raw
+      when String
+        found << path if Krikri.templated_text?(raw) && !untrusted_text?(raw, host_name, owner)
+      when Array
+        raw.each_with_index { |item, index| collect_trusted_paths(item, path + [JSON::Any.new(index.to_i64)], host_name, owner, found) }
+      when Hash
+        raw.each { |key, item| collect_trusted_paths(item, path + [JSON::Any.new(key)], host_name, owner, found) }
+      end
+    end
+
+    private def untrusted_text?(raw : String, host_name : String?, owner : String) : Bool
+      return true if VarSubstitutor.resolved_var_name?(host_name, owner)
+      return true if UnsafeValues.unsafe_for?(owner, raw, VarSubstitutor.published_var_site(host_name, owner))
+      # Text that embeds hostile text, as opposed to an author's own string
+      # that happens to equal it (unsafe_for? has just cleared that one).
+      !UnsafeValues.unsafe_text?(raw) && UnsafeValues.contains_unsafe?(raw)
+    end
+
     def call_lookup_result(name : String, source : String, terms : Array(JSON::Any),
                            variables : Hash(String, JSON::Any), kwargs : Hash(String, JSON::Any)) : LookupOutcome
       result = begin
@@ -257,6 +306,7 @@ module Krikri
           "variables"        => variables,
           "kwargs"           => kwargs,
           "collection_paths" => collection_python_paths.map { |entry| JSON::Any.new(entry) },
+          "trusted"          => trusted_variable_paths(variables),
         })
       rescue ex : SpawnError
         # The wrapper never RAN - carry the spawn text into the error
@@ -449,9 +499,11 @@ module Krikri
     # a very common plugin idiom; and the constructor receives a real
     # DataLoader, so `self._loader.path_dwim_relative(...)` (what
     # `find_file_in_search_path` is built on) works instead of dying on
-    # `None`. `_templar` stays None, the one piece this wrapper cannot
-    # fake. Both are best-effort: any failure leaves the plugin
-    # instantiated exactly as before.
+    # `None`, plus a Templar over the play variables (lazily built when
+    # `ansible.template` is not already imported, so a plugin that never
+    # touches it pays nothing); only the author's own strings are tagged
+    # as templates for it, see #trusted_variable_paths. Both are best-effort: any
+    # failure leaves the plugin instantiated with None in that slot.
     WRAPPER = <<-'PYTHON'
       import importlib.util
       import json
@@ -801,7 +853,84 @@ module Krikri
           return "ansible.plugins.lookup." + parts[-1]
 
 
-      def _instantiate(module, plugin_class, name):
+      def _tag_trusted_data(value, trusted):
+          # Ansible tags the strings it read from a playbook, role or vars
+          # file with TrustedAsTemplate, and its Templar returns any other
+          # string unrendered. JSON drops the tags, so krikri lists the
+          # paths of the strings that had one; nothing else is tagged.
+          if _shimmed or not trusted:
+              return value
+          try:
+              from ansible._internal._datatag._tags import TrustedAsTemplate
+              tag = TrustedAsTemplate().tag
+          except Exception:
+              return value
+          for path in trusted:
+              container = value
+              for step in path[:-1]:
+                  container = container[step]
+              container[path[-1]] = tag(container[path[-1]])
+          return value
+
+
+      class _LazyTemplar(object):
+          # Ansible hands a lookup a real Templar over the play variables.
+          # Build it on first use: importing ansible.template adds ~60ms to
+          # every wrapper process, which would tax plugins that never touch
+          # it.
+          def __init__(self, loader, variables):
+              object.__setattr__(self, "_krikri_loader", loader)
+              object.__setattr__(self, "_krikri_variables", variables)
+              object.__setattr__(self, "_krikri_real", None)
+
+          def _krikri_templar(self):
+              real = object.__getattribute__(self, "_krikri_real")
+              if real is None:
+                  from ansible.template import Templar
+                  real = Templar(
+                      loader=object.__getattribute__(self, "_krikri_loader"),
+                      variables=object.__getattribute__(self, "_krikri_variables"))
+                  object.__setattr__(self, "_krikri_real", real)
+              return real
+
+          def __getattr__(self, name):
+              try:
+                  real = self._krikri_templar()
+              except Exception:
+                  raise AttributeError(
+                      "'NoneType' object has no attribute '%s'" % name)
+              return getattr(real, name)
+
+          def __setattr__(self, name, value):
+              setattr(self._krikri_templar(), name, value)
+
+          def __bool__(self):
+              try:
+                  self._krikri_templar()
+              except Exception:
+                  return False
+              return True
+
+          def __repr__(self):
+              try:
+                  return repr(self._krikri_templar())
+              except Exception:
+                  return "None"
+
+
+      def _make_templar(loader, variables):
+          if _shimmed:
+              return None
+          try:
+              if "ansible.template" in sys.modules:
+                  from ansible.template import Templar
+                  return Templar(loader=loader, variables=variables)
+              return _LazyTemplar(loader, variables)
+          except Exception:
+              return None
+
+
+      def _instantiate(module, plugin_class, name, variables):
           _register_config(module, name)
           loader = None
           try:
@@ -809,11 +938,12 @@ module Krikri
               loader = DataLoader()
           except Exception:
               pass
+          templar = _make_templar(loader, variables)
           # Like ansible's loader: _load_name is set before the constructor,
           # which runs exactly once and may itself use it.
           instance = object.__new__(plugin_class)
           instance._load_name = name
-          instance.__init__(loader=loader, templar=None)
+          instance.__init__(loader=loader, templar=templar)
           return instance
 
 
@@ -853,10 +983,12 @@ module Krikri
                       {"ok": False, "kind": "not_found",
                        "error": "no LookupModule subclass of LookupBase in %s" % path}))
                   return
+              variables = _tag_trusted_data(payload.get("variables") or {}, payload.get("trusted"))
               # Construction belongs to the load: ansible's loader does both
               # before errors= or the lookup terms come into play.
               instance = _instantiate(module, plugin_class,
-                                      os.path.basename(path).rsplit(".", 1)[0])
+                                      os.path.basename(path).rsplit(".", 1)[0],
+                                      variables)
           except Exception as exc:
               # A plugin importing more of ansible than the stand-in
               # provides cannot run on this controller: degrade exactly as
@@ -881,8 +1013,7 @@ module Krikri
                                            "sequence": True,
                                            "type": "<class 'NoneType'>"}))
               return
-          result = instance.run(payload.get("terms") or [],
-                                variables=payload.get("variables") or {},
+          result = instance.run(payload.get("terms") or [], variables=variables,
                                 **(payload.get("kwargs") or {}))
           sys.stdout.write(json.dumps({"ok": True, "result": result,
                                        "sequence": _is_sequence(result),
