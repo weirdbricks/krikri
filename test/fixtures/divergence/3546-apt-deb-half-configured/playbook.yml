@@ -1,0 +1,36 @@
+---
+# kurron.plex's "Install Plex" task (issue #3546): a deb: install whose
+# postinst failed on the cold run leaves the package in dpkg STATE F
+# (Status-Abbrev "iF"). Ansible's warm rerun checks python-apt's
+# Package.installed (`current_ver is not None`), true for iF, so it skips
+# the install; krikri must skip it too instead of rerunning dpkg -i.
+- hosts: local
+  gather_facts: false
+  environment:
+    PATH: "{{ playbook_dir }}/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+    APT_CONFIG: "{{ playbook_dir }}/apt.conf"
+  tasks:
+    - name: Build a minimal .deb in the scratch tree
+      ansible.builtin.command:
+        cmd: "dpkg-deb --build --root-owner-group {{ playbook_dir }}/pkg {{ playbook_dir }}/krikri-spec-deb_1.0_all.deb"
+        creates: "{{ playbook_dir }}/krikri-spec-deb_1.0_all.deb"
+
+    - name: Create an empty apt lists directory in the scratch tree
+      ansible.builtin.file:
+        path: "{{ playbook_dir }}/lists"
+        state: directory
+        mode: "0755"
+
+    - name: Write an apt config pointing at the shipped half-configured status DB
+      ansible.builtin.copy:
+        dest: "{{ playbook_dir }}/apt.conf"
+        content: |
+          Dir::State::status "{{ playbook_dir }}/status";
+          Dir::State::lists "{{ playbook_dir }}/lists";
+          Dir::Cache::pkgcache "";
+          Dir::Cache::srcpkgcache "";
+
+    - name: Install Plex
+      ansible.builtin.apt:
+        deb: "{{ playbook_dir }}/krikri-spec-deb_1.0_all.deb"
+        state: present

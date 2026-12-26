@@ -1,0 +1,9 @@
+Package: krikri-spec-deb
+Status: install ok half-configured
+Priority: optional
+Section: misc
+Installed-Size: 1
+Maintainer: spec <spec@local>
+Architecture: all
+Version: 1.0
+Description: krikri apt deb spec fixture

@@ -1,0 +1,5 @@
+Package: krikri-spec-deb
+Version: 1.0
+Architecture: all
+Maintainer: spec <spec@local>
+Description: krikri apt deb spec fixture

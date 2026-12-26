@@ -1,0 +1,18 @@
+
+PLAY [local] *******************************************************************
+
+TASK [Build a minimal .deb in the scratch tree] ********************************
+changed: [localhost]
+
+TASK [Create an empty apt lists directory in the scratch tree] *****************
+changed: [localhost]
+
+TASK [Write an apt config pointing at the shipped half-configured status DB] ***
+changed: [localhost]
+
+TASK [Install Plex] ************************************************************
+ok: [localhost]
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=4    changed=3    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+

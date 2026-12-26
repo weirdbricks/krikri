@@ -42,6 +42,31 @@ module Krikri
       @apt_policy_memo = nil
     end
 
+    # dpkg-query's `${db:Status-Abbrev}` is desired action, current STATE,
+    # then the error flag (the query splits on whitespace, dropping a blank
+    # error flag). ansible apt.py's package_status() asks python-apt's
+    # `current_state == CURSTATE_INSTALLED`, which is STATE 'i' alone.
+    private def dpkg_state_installed?(abbrev : String) : Bool
+      abbrev[1]? == 'i'
+    end
+
+    # python-apt's Package.installed / Package.is_installed - what apt.py's
+    # deb: path and DebPackage.check ask - is `current_ver is not None`,
+    # which dpkg fills for every state except not-installed ('n') and
+    # config-files ('c'): half-installed ('H'), unpacked ('U'),
+    # half-configured ('F') and the trigger states all have a current
+    # version. Reading STATE 'i' only made a warm deb: rerun reinstall a
+    # half-configured package Ansible skips.
+    private def apt_package_installed?(abbrev : String) : Bool
+      state = abbrev[1]?
+      !state.nil? && state != 'n' && state != 'c'
+    end
+
+    private def apt_package_installed?(status : {Bool, String?, String}?) : Bool
+      return false unless status
+      apt_package_installed?(status[2])
+    end
+
     # One `dpkg-query` round trip for the WHOLE package list instead of
     # one `dpkg -l <pkg>` per package (N+1 remote commands on every
     # multi-package apt task). Returns installed-ness, the installed
@@ -84,13 +109,14 @@ module Krikri
         next unless parts.size == 3
         name = parts[2].strip
         bare = name.split(":").first
-        # dpkg's Status-Abbrev is the one-letter DESIRED action followed
-        # by the one-letter current STATE, and "installed" is what both
-        # python-apt and apt-get's no-op check key on - the desired
-        # action is irrelevant. Keying on the whole "ii" pair misreads
-        # held packages (abbrev "hi") as absent (#413).
-        installed = parts[0].ends_with?("i")
-        status = {installed, installed ? parts[1] : nil, parts[0]}
+        # The STATE letter, not the whole pair and not the desired action:
+        # a hold-pinned "hi" package is as installed as "ii" for apt.py's
+        # package_status() (issue #413). The version stays attached even
+        # when this state-i bit is false, because the deb: path's
+        # python-apt current_ver rule (#apt_package_installed?) also needs
+        # it for half-configured/unpacked states.
+        installed = dpkg_state_installed?(parts[0])
+        status = {installed, parts[1], parts[0]}
         # A plain name (sudo) prints as itself; a co-installable multi-arch
         # one as `<name>:<arch>`, whose bare form the virtual/provider
         # lookups still ask for. First line wins for a bare duplicate.
@@ -247,7 +273,7 @@ module Krikri
       statuses_by_name = dpkg_installed_status(bare_status_names)
       entries.each do |entry|
         status = statuses_by_name[entry.pkg_name]?
-        entry.installed_version = (status && status[0]) ? status[1] : nil
+        entry.installed_version = (status && apt_package_installed?(status)) ? status[1] : nil
       end
 
       conflict_names = Set(String).new
@@ -531,7 +557,7 @@ module Krikri
           alternatives.each do |alt|
             base_name = alt.name.split(':').first
             status = statuses[alt.name]? || statuses[base_name]?
-            next unless status && status[0] && (installed_ver = status[1])
+            next unless status && apt_package_installed?(status) && (installed_ver = status[1])
             matches = if (oper = alt.oper) && (version = alt.version)
                         compare[{installed_ver, oper, version}]? || false
                       else
@@ -555,7 +581,7 @@ module Krikri
         alternatives.each do |alt|
           base_name = alt.name.split(':').first
           status = statuses[alt.name]? || statuses[base_name]?
-          next unless status && status[0] && (installed_ver = status[1])
+          next unless status && apt_package_installed?(status) && (installed_ver = status[1])
           if (oper = alt.oper) && (version = alt.version)
             pairs << {installed_ver, oper, version}
           end
@@ -613,7 +639,7 @@ module Krikri
         parts = line.split('\t')
         next unless parts.size == 5
         abbrev = parts[0].rstrip
-        next unless abbrev.size >= 2 && abbrev[1] == 'i'
+        next unless apt_package_installed?(abbrev)
         name = parts[1].strip
         next if name.empty?
         lines << {name, parts[2], parts[3], parts[4]}
@@ -726,7 +752,7 @@ module Krikri
         alternatives.each do |alternative|
           next unless (alt_oper = alternative.oper) && (alt_version = alternative.version)
           st = statuses[alternative.name.split(":").first]?
-          next unless st && st[0] && (st_version = st[1])
+          next unless st && apt_package_installed?(st) && (st_version = st[1])
           compare_pairs << {st_version, alt_oper, alt_version}
           sat_pair_group << group_idx
         end
@@ -742,7 +768,7 @@ module Krikri
         group_satisfied[group_idx] = alternatives.any? do |alternative|
           next false if alternative.oper || alternative.version
           st = statuses[alternative.name.split(":").first]?
-          st && st[0]
+          apt_package_installed?(st)
         end
         unsatisfied << alternatives unless group_satisfied[group_idx]
       end
@@ -790,7 +816,7 @@ module Krikri
             providers = providers_map[alternative.name]?
             next unless providers && providers.size == 1
             provider = providers[0].split(":").first
-            next if provider_statuses[provider]?.try(&.[0])
+            next if apt_package_installed?(provider_statuses[provider]?)
             pres = provider_candidates[provider]?
             next unless pres && pres[0] && (pres_version = pres[1])
             prov_pair_slot[{group_idx, alt_idx}] = res_pairs.size
@@ -805,7 +831,7 @@ module Krikri
             next false unless res && res[0]
             next false unless res[1].nil? || !alternative.oper
             providers = providers_map[alternative.name]?
-            providers && providers.any? { |provider| provider_statuses[provider.split(":").first]?.try(&.[0]) }
+            providers && providers.any? { |provider| apt_package_installed?(provider_statuses[provider.split(":").first]?) }
           end
           next if provider_satisfied
           pick : String? = nil
@@ -861,7 +887,7 @@ module Krikri
           cached, candidate = candidates[alt.name]? || {false, nil}
           next unless cached
           status = statuses[base_name]?
-          if status && status[0] && (installed_ver = status[1]) &&
+          if status && apt_package_installed?(status) && (installed_ver = status[1]) &&
              (oper = alt.oper) && (ver = alt.version) &&
              (compare[{installed_ver, oper, ver}]? || false)
             break
@@ -889,7 +915,7 @@ module Krikri
           oper = alt.oper
           ver = alt.version
           status = statuses[base_name]?
-          if status && status[0] && (installed_ver = status[1]) && oper && ver
+          if status && apt_package_installed?(status) && (installed_ver = status[1]) && oper && ver
             pairs << {installed_ver, oper, ver}
           end
           if candidate && oper && ver
