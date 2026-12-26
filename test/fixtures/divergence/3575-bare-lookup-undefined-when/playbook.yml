@@ -1,0 +1,187 @@
+- hosts: localhost
+  gather_facts: false
+  vars:
+    d: {a: 1}
+  tasks:
+    - name: reset the counters
+      shell: rm -f good_pipe*
+      changed_when: false
+    - name: bare lookup
+      debug: {msg: ran}
+      when: lookup('env', nope)
+      ignore_errors: true
+    - name: bare query
+      debug: {msg: ran}
+      when: query('env', nope)
+      ignore_errors: true
+    - name: bare q
+      debug: {msg: ran}
+      when: q('env', nope)
+      ignore_errors: true
+    - name: python lookup plugin
+      debug: {msg: ran}
+      when: lookup('pylk', nope)
+      ignore_errors: true
+    - name: vars lookup
+      debug: {msg: ran}
+      when: lookup('vars', nope)
+      ignore_errors: true
+    - name: first_found lookup
+      debug: {msg: ran}
+      when: lookup('first_found', nope)
+      ignore_errors: true
+    - name: missing attribute
+      debug: {msg: ran}
+      when: lookup('env', d.zzz)
+      ignore_errors: true
+    - name: not
+      debug: {msg: ran}
+      when: not lookup('env', nope)
+      ignore_errors: true
+    - name: bool filter
+      debug: {msg: ran}
+      when: lookup('env', nope) | bool
+      ignore_errors: true
+    - name: length filter
+      debug: {msg: ran}
+      when: lookup('env', nope) | length > 0
+      ignore_errors: true
+    - name: comparison
+      debug: {msg: ran}
+      when: lookup('env', nope) != ''
+      ignore_errors: true
+    - name: ternary
+      debug: {msg: ran}
+      when: lookup('env', nope) if true else false
+      ignore_errors: true
+    - name: parenthesized
+      debug: {msg: ran}
+      when: (lookup('env', nope))
+      ignore_errors: true
+    - name: and
+      debug: {msg: ran}
+      when: true and lookup('env', nope)
+      ignore_errors: true
+    - name: or
+      debug: {msg: ran}
+      when: false or lookup('env', nope)
+      ignore_errors: true
+    - name: list form
+      debug: {msg: ran}
+      when:
+        - true
+        - lookup('env', nope)
+      ignore_errors: true
+    - name: templated when
+      debug: {msg: ran}
+      when: "{{ lookup('env', nope) }}"
+      ignore_errors: true
+    - name: loop items
+      debug: {msg: ran}
+      loop: [a, b]
+      when: lookup('env', item ~ nope)
+      ignore_errors: true
+    - name: or short circuit
+      debug: {msg: ran}
+      when: true or lookup('env', nope)
+      ignore_errors: true
+    - name: and short circuit
+      debug: {msg: ran}
+      when: false and lookup('env', nope)
+      ignore_errors: true
+    - name: failed_when
+      debug: {msg: ran}
+      failed_when: lookup('env', nope)
+      ignore_errors: true
+    - name: changed_when
+      debug: {msg: ran}
+      changed_when: lookup('env', nope)
+      ignore_errors: true
+    - name: until
+      debug: {msg: ran}
+      until: lookup('env', nope)
+      retries: 1
+      delay: 0
+      ignore_errors: true
+    - name: assert
+      assert:
+        that: lookup('env', nope)
+      ignore_errors: true
+    - name: comparison with an undefined term part
+      debug: {msg: ran}
+      loop: [a]
+      when: "lookup('env', item ~ nope) != ''"
+      ignore_errors: true
+    - name: undefined filter argument compared
+      debug: {msg: ran}
+      loop: [a]
+      when: "lookup('env', 'HOME') | replace(nope, 'x') == ''"
+      ignore_errors: true
+    - name: undefined filter argument then length
+      debug: {msg: ran}
+      loop: [a]
+      when: "lookup('env', 'HOME') | replace(nope, 'x') | length > 0"
+      ignore_errors: true
+    - name: concatenated term
+      debug: {msg: ran}
+      loop: [a]
+      when: "lookup('env', 'HOME' ~ nope)"
+      ignore_errors: true
+    - name: concatenated term then bool
+      debug: {msg: ran}
+      loop: [a]
+      when: "lookup('env', 'HOME' ~ nope) | bool"
+      ignore_errors: true
+    - name: concatenated term after and
+      debug: {msg: ran}
+      loop: [a]
+      when: "true and lookup('env', 'HOME' ~ nope)"
+      ignore_errors: true
+    - name: concatenated term after not
+      debug: {msg: ran}
+      loop: [a]
+      when: "not lookup('env', 'HOME' ~ nope)"
+      ignore_errors: true
+    - name: compared with undefined
+      debug: {msg: ran}
+      loop: [a]
+      when: "lookup('env', 'HOME') == nope"
+      ignore_errors: true
+    - name: undefined inside in
+      debug: {msg: ran}
+      loop: [a]
+      when: "nope in lookup('env', 'HOME')"
+      ignore_errors: true
+    - name: templated changed_when
+      debug: {msg: ran}
+      changed_when: "{{ lookup('env', nope) }}"
+      ignore_errors: true
+    - name: templated failed_when
+      debug: {msg: ran}
+      failed_when: "{{ lookup('env', nope) }}"
+      ignore_errors: true
+    - name: templated until
+      debug: {msg: ran}
+      until: "{{ lookup('env', nope) }}"
+      retries: 1
+      delay: 0
+      ignore_errors: true
+    - name: templated assert
+      assert:
+        that: "{{ lookup('env', nope) }}"
+      ignore_errors: true
+    - name: defined lookups still pass
+      debug: {msg: ran}
+      when:
+        - lookup('env', 'HOME') | length > 0
+        - lookup('env', 'NOPE_UNSET') == ''
+        - lookup('env', 'NOPE_UNSET') | default('d', true) == 'd'
+        - lookup('env', 'HOME') is defined
+        - "'x' not in lookup('env', 'NOPE_UNSET')"
+        - lookup('pipe', 'echo x >> good_pipe; echo ok') == 'ok'
+        - lookup('pipe', 'echo x >> good_pipe2; echo true') | bool
+    - name: count
+      shell: grep -c x good_pipe*; rm -f good_pipe*
+      register: c
+      changed_when: false
+    - debug: {var: c.stdout_lines}

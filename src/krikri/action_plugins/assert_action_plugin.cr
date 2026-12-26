@@ -245,13 +245,21 @@ module Krikri
       substituted = if whole = whole_template_substituted(condition, substitutor)
                       whole
                     elsif ConditionalEvaluator.render_embedded_constants?(condition)
-                      substitutor.substitute(condition)
+                      substitute_item(condition, substitutor)
                     else
                       # ALLOW_EMBEDDED_TEMPLATES off: the item's embedded
                       # constants stay verbatim (issue #2948).
                       condition
                     end
       evaluate_that(substituted, condition)
+    end
+
+    # A lookup with an undefined term raises the templating class, which
+    # the conditional rescue arms below do not take (issue #3575).
+    private def substitute_item(condition : String, substitutor : VarSubstitutor) : String
+      substitutor.substitute(condition)
+    rescue ex : UndefinedVariableError
+      raise ConditionalEvaluator::UndefinedVariableError.new(ex.message, ex.blamed_name)
     end
 
     private def evaluate_conditions(conditions : Array(JSON::Any), substitutor : VarSubstitutor) : ActionResult?

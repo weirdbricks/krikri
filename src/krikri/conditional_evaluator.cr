@@ -1,5 +1,6 @@
 require "json"
 require "./expression_failure"
+require "./lookup_replay"
 require "./ansible_config"
 require "./python_re_error"
 require "./attribute_miss_wording"
@@ -972,7 +973,9 @@ module Krikri
       # attribute in a filter/test/ternary/`in`). Strictly additive - it only
       # raises with ansible's message; on decline (tolerated shape, engine gap,
       # side-effecting lookup) the evaluation below proceeds unchanged.
-      if raise_undefined && !Krikri.probe_has_side_effecting_call?(condition) &&
+      # A lookup that only reads may run twice, so it does not switch the
+      # probe off: `lookup('env', item ~ nope) != ''` needs it (issue #3575).
+      if raise_undefined && (!Krikri.probe_has_side_effecting_call?(condition) || only_read_lookups?(condition)) &&
          !whole_condition_is_defined_test?(condition) &&
          (failure = Krikri.strict_undefined_probe_failure(condition, vars))
         raise UndefinedVariableError.new(failure.message, failure.blamed_name)
@@ -1544,16 +1547,40 @@ module Krikri
       # text as a name and the call never executes. Delegate via a boolean
       # ternary so list/dict/string/int results get real Python truthiness.
       if condition =~ REGEX_BARE_CALL
+        return evaluate_bare_call(condition, vars, strict, raise_undefined)
+      end
+
+      # Handle bare variable (truthiness check)
+      evaluate_truthiness(condition, vars, strict, raise_undefined, python_truthiness)
+    end
+
+    LOOKUP_CALL_SITE = /\b(?:lookup|query|q)\s*\(/
+    READ_LOOKUP_CALL = /\b(?:lookup|query|q)\s*\(\s*['"](?:ansible\.(?:builtin|legacy)\.)?(?:env|vars|varnames|file|fileglob|first_found|items|list|dict|flattened|together|nested|subelements|sequence|indexed_items|ini|csvfile|config)['"]/
+
+    # Whether every lookup *condition* calls is a built-in that only reads.
+    # errors= is left out: its warning would print once per evaluation.
+    private def self.only_read_lookups?(condition : String) : Bool
+      !condition.includes?("errors=") &&
+        condition.scan(LOOKUP_CALL_SITE).size == condition.scan(READ_LOOKUP_CALL).size
+    end
+
+    # The strict probe first, so an undefined lookup term fails instead of
+    # rendering falsy (issue #3575); the replay keeps the lookup to one run.
+    private def self.evaluate_bare_call(condition : String, vars : Hash(String, JSON::Any), strict : Bool, raise_undefined : Bool) : Bool
+      LookupReplay.scope do |replay|
+        if raise_undefined
+          if failure = Krikri.strict_undefined_probe_failure(condition, vars)
+            raise UndefinedVariableError.new(failure.message, failure.blamed_name)
+          end
+          replay.replaying = true
+        end
         renderer = VariableSubstitutor::JinjaRenderer.new(vars, true)
         if strict && !allow_broken_conditionals?
           strict_conditional_value_type(renderer, condition, vars, raise_undefined)
         end
         rendered = renderer.render("{{ 'True' if (#{condition}) else 'False' }}")
-        return rendered.strip == "True"
+        rendered.strip == "True"
       end
-
-      # Handle bare variable (truthiness check)
-      evaluate_truthiness(condition, vars, strict, raise_undefined, python_truthiness)
     end
 
     # The engine's value for an expression with a test nested inside another

@@ -1,0 +1,892 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [reset the counters] ******************************************************
+ok: [localhost]
+
+TASK [bare lookup] *************************************************************
+[ERROR]: Task failed: A 'when' expression failed: Error while evaluating conditional: 'nope' is undefined
+
+Task failed.
+Origin: <WORK>/playbook.yml:9:7
+
+7       shell: rm -f good_pipe*
+8       changed_when: false
+9     - name: bare lookup
+        ^ column 7
+
+<<< caused by >>>
+
+A 'when' expression failed: Error while evaluating conditional: 'nope' is undefined
+Origin: <WORK>/playbook.yml:11:13
+
+ 9     - name: bare lookup
+10       debug: {msg: ran}
+11       when: lookup('env', nope)
+               ^ column 13
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: A 'when' expression failed: Error while evaluating conditional: 'nope' is undefined"}
+...ignoring
+
+TASK [bare query] **************************************************************
+[ERROR]: Task failed: A 'when' expression failed: Error while evaluating conditional: 'nope' is undefined
+
+Task failed.
+Origin: <WORK>/playbook.yml:13:7
+
+11       when: lookup('env', nope)
+12       ignore_errors: true
+13     - name: bare query
+         ^ column 7
+
+<<< caused by >>>
+
+A 'when' expression failed: Error while evaluating conditional: 'nope' is undefined
+Origin: <WORK>/playbook.yml:15:13
+
+13     - name: bare query
+14       debug: {msg: ran}
+15       when: query('env', nope)
+               ^ column 13
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: A 'when' expression failed: Error while evaluating conditional: 'nope' is undefined"}
+...ignoring
+
+TASK [bare q] ******************************************************************
+[ERROR]: Task failed: A 'when' expression failed: Error while evaluating conditional: 'nope' is undefined
+
+Task failed.
+Origin: <WORK>/playbook.yml:17:7
+
+15       when: query('env', nope)
+16       ignore_errors: true
+17     - name: bare q
+         ^ column 7
+
+<<< caused by >>>
+
+A 'when' expression failed: Error while evaluating conditional: 'nope' is undefined
+Origin: <WORK>/playbook.yml:19:13
+
+17     - name: bare q
+18       debug: {msg: ran}
+19       when: q('env', nope)
+               ^ column 13
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: A 'when' expression failed: Error while evaluating conditional: 'nope' is undefined"}
+...ignoring
+
+TASK [python lookup plugin] ****************************************************
+[ERROR]: Task failed: A 'when' expression failed: Error while evaluating conditional: 'nope' is undefined
+
+Task failed.
+Origin: <WORK>/playbook.yml:21:7
+
+19       when: q('env', nope)
+20       ignore_errors: true
+21     - name: python lookup plugin
+         ^ column 7
+
+<<< caused by >>>
+
+A 'when' expression failed: Error while evaluating conditional: 'nope' is undefined
+Origin: <WORK>/playbook.yml:23:13
+
+21     - name: python lookup plugin
+22       debug: {msg: ran}
+23       when: lookup('pylk', nope)
+               ^ column 13
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: A 'when' expression failed: Error while evaluating conditional: 'nope' is undefined"}
+...ignoring
+
+TASK [vars lookup] *************************************************************
+[ERROR]: Task failed: A 'when' expression failed: Error while evaluating conditional: 'nope' is undefined
+
+Task failed.
+Origin: <WORK>/playbook.yml:25:7
+
+23       when: lookup('pylk', nope)
+24       ignore_errors: true
+25     - name: vars lookup
+         ^ column 7
+
+<<< caused by >>>
+
+A 'when' expression failed: Error while evaluating conditional: 'nope' is undefined
+Origin: <WORK>/playbook.yml:27:13
+
+25     - name: vars lookup
+26       debug: {msg: ran}
+27       when: lookup('vars', nope)
+               ^ column 13
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: A 'when' expression failed: Error while evaluating conditional: 'nope' is undefined"}
+...ignoring
+
+TASK [first_found lookup] ******************************************************
+[ERROR]: Task failed: A 'when' expression failed: Error while evaluating conditional: 'nope' is undefined
+
+Task failed.
+Origin: <WORK>/playbook.yml:29:7
+
+27       when: lookup('vars', nope)
+28       ignore_errors: true
+29     - name: first_found lookup
+         ^ column 7
+
+<<< caused by >>>
+
+A 'when' expression failed: Error while evaluating conditional: 'nope' is undefined
+Origin: <WORK>/playbook.yml:31:13
+
+29     - name: first_found lookup
+30       debug: {msg: ran}
+31       when: lookup('first_found', nope)
+               ^ column 13
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: A 'when' expression failed: Error while evaluating conditional: 'nope' is undefined"}
+...ignoring
+
+TASK [missing attribute] *******************************************************
+[ERROR]: Task failed: A 'when' expression failed: Error while evaluating conditional: object of type 'dict' has no attribute 'zzz'
+
+Task failed.
+Origin: <WORK>/playbook.yml:33:7
+
+31       when: lookup('first_found', nope)
+32       ignore_errors: true
+33     - name: missing attribute
+         ^ column 7
+
+<<< caused by >>>
+
+A 'when' expression failed: Error while evaluating conditional: object of type 'dict' has no attribute 'zzz'
+Origin: <WORK>/playbook.yml:35:13
+
+33     - name: missing attribute
+34       debug: {msg: ran}
+35       when: lookup('env', d.zzz)
+               ^ column 13
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: A 'when' expression failed: Error while evaluating conditional: object of type 'dict' has no attribute 'zzz'"}
+...ignoring
+
+TASK [not] *********************************************************************
+[ERROR]: Task failed: A 'when' expression failed: Error while evaluating conditional: 'nope' is undefined
+
+Task failed.
+Origin: <WORK>/playbook.yml:37:7
+
+35       when: lookup('env', d.zzz)
+36       ignore_errors: true
+37     - name: not
+         ^ column 7
+
+<<< caused by >>>
+
+A 'when' expression failed: Error while evaluating conditional: 'nope' is undefined
+Origin: <WORK>/playbook.yml:39:13
+
+37     - name: not
+38       debug: {msg: ran}
+39       when: not lookup('env', nope)
+               ^ column 13
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: A 'when' expression failed: Error while evaluating conditional: 'nope' is undefined"}
+...ignoring
+
+TASK [bool filter] *************************************************************
+[ERROR]: Task failed: A 'when' expression failed: Error while evaluating conditional: 'nope' is undefined
+
+Task failed.
+Origin: <WORK>/playbook.yml:41:7
+
+39       when: not lookup('env', nope)
+40       ignore_errors: true
+41     - name: bool filter
+         ^ column 7
+
+<<< caused by >>>
+
+A 'when' expression failed: Error while evaluating conditional: 'nope' is undefined
+Origin: <WORK>/playbook.yml:43:13
+
+41     - name: bool filter
+42       debug: {msg: ran}
+43       when: lookup('env', nope) | bool
+               ^ column 13
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: A 'when' expression failed: Error while evaluating conditional: 'nope' is undefined"}
+...ignoring
+
+TASK [length filter] ***********************************************************
+[ERROR]: Task failed: A 'when' expression failed: Error while evaluating conditional: 'nope' is undefined
+
+Task failed.
+Origin: <WORK>/playbook.yml:45:7
+
+43       when: lookup('env', nope) | bool
+44       ignore_errors: true
+45     - name: length filter
+         ^ column 7
+
+<<< caused by >>>
+
+A 'when' expression failed: Error while evaluating conditional: 'nope' is undefined
+Origin: <WORK>/playbook.yml:47:13
+
+45     - name: length filter
+46       debug: {msg: ran}
+47       when: lookup('env', nope) | length > 0
+               ^ column 13
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: A 'when' expression failed: Error while evaluating conditional: 'nope' is undefined"}
+...ignoring
+
+TASK [comparison] **************************************************************
+[ERROR]: Task failed: A 'when' expression failed: Error while evaluating conditional: 'nope' is undefined
+
+Task failed.
+Origin: <WORK>/playbook.yml:49:7
+
+47       when: lookup('env', nope) | length > 0
+48       ignore_errors: true
+49     - name: comparison
+         ^ column 7
+
+<<< caused by >>>
+
+A 'when' expression failed: Error while evaluating conditional: 'nope' is undefined
+Origin: <WORK>/playbook.yml:51:13
+
+49     - name: comparison
+50       debug: {msg: ran}
+51       when: lookup('env', nope) != ''
+               ^ column 13
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: A 'when' expression failed: Error while evaluating conditional: 'nope' is undefined"}
+...ignoring
+
+TASK [ternary] *****************************************************************
+[ERROR]: Task failed: A 'when' expression failed: Error while evaluating conditional: 'nope' is undefined
+
+Task failed.
+Origin: <WORK>/playbook.yml:53:7
+
+51       when: lookup('env', nope) != ''
+52       ignore_errors: true
+53     - name: ternary
+         ^ column 7
+
+<<< caused by >>>
+
+A 'when' expression failed: Error while evaluating conditional: 'nope' is undefined
+Origin: <WORK>/playbook.yml:55:13
+
+53     - name: ternary
+54       debug: {msg: ran}
+55       when: lookup('env', nope) if true else false
+               ^ column 13
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: A 'when' expression failed: Error while evaluating conditional: 'nope' is undefined"}
+...ignoring
+
+TASK [parenthesized] ***********************************************************
+[ERROR]: Task failed: A 'when' expression failed: Error while evaluating conditional: 'nope' is undefined
+
+Task failed.
+Origin: <WORK>/playbook.yml:57:7
+
+55       when: lookup('env', nope) if true else false
+56       ignore_errors: true
+57     - name: parenthesized
+         ^ column 7
+
+<<< caused by >>>
+
+A 'when' expression failed: Error while evaluating conditional: 'nope' is undefined
+Origin: <WORK>/playbook.yml:59:13
+
+57     - name: parenthesized
+58       debug: {msg: ran}
+59       when: (lookup('env', nope))
+               ^ column 13
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: A 'when' expression failed: Error while evaluating conditional: 'nope' is undefined"}
+...ignoring
+
+TASK [and] *********************************************************************
+[ERROR]: Task failed: A 'when' expression failed: Error while evaluating conditional: 'nope' is undefined
+
+Task failed.
+Origin: <WORK>/playbook.yml:61:7
+
+59       when: (lookup('env', nope))
+60       ignore_errors: true
+61     - name: and
+         ^ column 7
+
+<<< caused by >>>
+
+A 'when' expression failed: Error while evaluating conditional: 'nope' is undefined
+Origin: <WORK>/playbook.yml:63:13
+
+61     - name: and
+62       debug: {msg: ran}
+63       when: true and lookup('env', nope)
+               ^ column 13
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: A 'when' expression failed: Error while evaluating conditional: 'nope' is undefined"}
+...ignoring
+
+TASK [or] **********************************************************************
+[ERROR]: Task failed: A 'when' expression failed: Error while evaluating conditional: 'nope' is undefined
+
+Task failed.
+Origin: <WORK>/playbook.yml:65:7
+
+63       when: true and lookup('env', nope)
+64       ignore_errors: true
+65     - name: or
+         ^ column 7
+
+<<< caused by >>>
+
+A 'when' expression failed: Error while evaluating conditional: 'nope' is undefined
+Origin: <WORK>/playbook.yml:67:13
+
+65     - name: or
+66       debug: {msg: ran}
+67       when: false or lookup('env', nope)
+               ^ column 13
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: A 'when' expression failed: Error while evaluating conditional: 'nope' is undefined"}
+...ignoring
+
+TASK [list form] ***************************************************************
+[ERROR]: Task failed: A 'when' expression failed: Error while evaluating conditional: 'nope' is undefined
+
+Task failed.
+Origin: <WORK>/playbook.yml:69:7
+
+67       when: false or lookup('env', nope)
+68       ignore_errors: true
+69     - name: list form
+         ^ column 7
+
+<<< caused by >>>
+
+A 'when' expression failed: Error while evaluating conditional: 'nope' is undefined
+Origin: <WORK>/playbook.yml:73:11
+
+71       when:
+72         - true
+73         - lookup('env', nope)
+             ^ column 11
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: A 'when' expression failed: Error while evaluating conditional: 'nope' is undefined"}
+...ignoring
+
+TASK [templated when] **********************************************************
+[ERROR]: Task failed: A 'when' expression failed: Error while evaluating conditional: 'nope' is undefined
+
+Task failed.
+Origin: <WORK>/playbook.yml:75:7
+
+73         - lookup('env', nope)
+74       ignore_errors: true
+75     - name: templated when
+         ^ column 7
+
+<<< caused by >>>
+
+A 'when' expression failed: Error while evaluating conditional: 'nope' is undefined
+Origin: <WORK>/playbook.yml:77:13
+
+75     - name: templated when
+76       debug: {msg: ran}
+77       when: "{{ lookup('env', nope) }}"
+               ^ column 13
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: A 'when' expression failed: Error while evaluating conditional: 'nope' is undefined"}
+...ignoring
+
+TASK [loop items] **************************************************************
+[ERROR]: Task failed: A 'when' expression failed: Error while evaluating conditional: 'nope' is undefined
+
+Task failed.
+Origin: <WORK>/playbook.yml:79:7
+
+77       when: "{{ lookup('env', nope) }}"
+78       ignore_errors: true
+79     - name: loop items
+         ^ column 7
+
+<<< caused by >>>
+
+A 'when' expression failed: Error while evaluating conditional: 'nope' is undefined
+Origin: <WORK>/playbook.yml:82:13
+
+80       debug: {msg: ran}
+81       loop: [a, b]
+82       when: lookup('env', item ~ nope)
+               ^ column 13
+
+failed: [localhost] (item=a) => {"msg": "Task failed: A 'when' expression failed: Error while evaluating conditional: 'nope' is undefined"}
+failed: [localhost] (item=b) => {"msg": "Task failed: A 'when' expression failed: Error while evaluating conditional: 'nope' is undefined"}
+fatal: [localhost]: FAILED! => {"msg": "One or more items failed"}
+...ignoring
+
+TASK [or short circuit] ********************************************************
+ok: [localhost] => {
+    "msg": "ran"
+}
+
+TASK [and short circuit] *******************************************************
+skipping: [localhost]
+
+TASK [failed_when] *************************************************************
+[ERROR]: Task failed: Action failed: A 'failed_when' expression failed: Error while evaluating conditional: 'nope' is undefined
+
+Task failed: Action failed.
+Origin: <WORK>/playbook.yml:92:7
+
+90       when: false and lookup('env', nope)
+91       ignore_errors: true
+92     - name: failed_when
+         ^ column 7
+
+<<< caused by >>>
+
+A 'failed_when' expression failed: Error while evaluating conditional: 'nope' is undefined
+Origin: <WORK>/playbook.yml:94:20
+
+92     - name: failed_when
+93       debug: {msg: ran}
+94       failed_when: lookup('env', nope)
+                      ^ column 20
+
+fatal: [localhost]: FAILED! => {
+    "msg": "ran"
+}
+...ignoring
+
+TASK [changed_when] ************************************************************
+[ERROR]: Task failed: Action failed: A 'changed_when' expression failed: Error while evaluating conditional: 'nope' is undefined
+
+Task failed: Action failed.
+Origin: <WORK>/playbook.yml:96:7
+
+94       failed_when: lookup('env', nope)
+95       ignore_errors: true
+96     - name: changed_when
+         ^ column 7
+
+<<< caused by >>>
+
+A 'changed_when' expression failed: Error while evaluating conditional: 'nope' is undefined
+Origin: <WORK>/playbook.yml:98:21
+
+96     - name: changed_when
+97       debug: {msg: ran}
+98       changed_when: lookup('env', nope)
+                       ^ column 21
+
+fatal: [localhost]: FAILED! => {
+    "msg": "ran"
+}
+...ignoring
+
+TASK [until] *******************************************************************
+[ERROR]: Task failed: An 'until' expression failed: Error while evaluating conditional: 'nope' is undefined
+
+Task failed.
+Origin: <WORK>/playbook.yml:100:7
+
+ 98       changed_when: lookup('env', nope)
+ 99       ignore_errors: true
+100     - name: until
+          ^ column 7
+
+<<< caused by >>>
+
+An 'until' expression failed: Error while evaluating conditional: 'nope' is undefined
+Origin: <WORK>/playbook.yml:102:14
+
+100     - name: until
+101       debug: {msg: ran}
+102       until: lookup('env', nope)
+                 ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: An 'until' expression failed: Error while evaluating conditional: 'nope' is undefined"}
+...ignoring
+
+TASK [assert] ******************************************************************
+[ERROR]: Task failed: Error while evaluating conditional: 'nope' is undefined
+
+Task failed.
+Origin: <WORK>/playbook.yml:106:7
+
+104       delay: 0
+105       ignore_errors: true
+106     - name: assert
+          ^ column 7
+
+<<< caused by >>>
+
+Error while evaluating conditional: 'nope' is undefined
+Origin: <WORK>/playbook.yml:108:15
+
+106     - name: assert
+107       assert:
+108         that: lookup('env', nope)
+                  ^ column 15
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Error while evaluating conditional: 'nope' is undefined"}
+...ignoring
+
+TASK [comparison with an undefined term part] **********************************
+[ERROR]: Task failed: A 'when' expression failed: Error while evaluating conditional: 'nope' is undefined
+
+Task failed.
+Origin: <WORK>/playbook.yml:110:7
+
+108         that: lookup('env', nope)
+109       ignore_errors: true
+110     - name: comparison with an undefined term part
+          ^ column 7
+
+<<< caused by >>>
+
+A 'when' expression failed: Error while evaluating conditional: 'nope' is undefined
+Origin: <WORK>/playbook.yml:113:13
+
+111       debug: {msg: ran}
+112       loop: [a]
+113       when: "lookup('env', item ~ nope) != ''"
+                ^ column 13
+
+failed: [localhost] (item=a) => {"msg": "Task failed: A 'when' expression failed: Error while evaluating conditional: 'nope' is undefined"}
+fatal: [localhost]: FAILED! => {"msg": "One or more items failed"}
+...ignoring
+
+TASK [undefined filter argument compared] **************************************
+[ERROR]: Task failed: A 'when' expression failed: Error while evaluating conditional: 'nope' is undefined
+
+Task failed.
+Origin: <WORK>/playbook.yml:115:7
+
+113       when: "lookup('env', item ~ nope) != ''"
+114       ignore_errors: true
+115     - name: undefined filter argument compared
+          ^ column 7
+
+<<< caused by >>>
+
+A 'when' expression failed: Error while evaluating conditional: 'nope' is undefined
+Origin: <WORK>/playbook.yml:118:13
+
+116       debug: {msg: ran}
+117       loop: [a]
+118       when: "lookup('env', 'HOME') | replace(nope, 'x') == ''"
+                ^ column 13
+
+failed: [localhost] (item=a) => {"msg": "Task failed: A 'when' expression failed: Error while evaluating conditional: 'nope' is undefined"}
+fatal: [localhost]: FAILED! => {"msg": "One or more items failed"}
+...ignoring
+
+TASK [undefined filter argument then length] ***********************************
+[ERROR]: Task failed: A 'when' expression failed: Error while evaluating conditional: 'nope' is undefined
+
+Task failed.
+Origin: <WORK>/playbook.yml:120:7
+
+118       when: "lookup('env', 'HOME') | replace(nope, 'x') == ''"
+119       ignore_errors: true
+120     - name: undefined filter argument then length
+          ^ column 7
+
+<<< caused by >>>
+
+A 'when' expression failed: Error while evaluating conditional: 'nope' is undefined
+Origin: <WORK>/playbook.yml:123:13
+
+121       debug: {msg: ran}
+122       loop: [a]
+123       when: "lookup('env', 'HOME') | replace(nope, 'x') | length > 0"
+                ^ column 13
+
+failed: [localhost] (item=a) => {"msg": "Task failed: A 'when' expression failed: Error while evaluating conditional: 'nope' is undefined"}
+fatal: [localhost]: FAILED! => {"msg": "One or more items failed"}
+...ignoring
+
+TASK [concatenated term] *******************************************************
+[ERROR]: Task failed: A 'when' expression failed: Error while evaluating conditional: 'nope' is undefined
+
+Task failed.
+Origin: <WORK>/playbook.yml:125:7
+
+123       when: "lookup('env', 'HOME') | replace(nope, 'x') | length > 0"
+124       ignore_errors: true
+125     - name: concatenated term
+          ^ column 7
+
+<<< caused by >>>
+
+A 'when' expression failed: Error while evaluating conditional: 'nope' is undefined
+Origin: <WORK>/playbook.yml:128:13
+
+126       debug: {msg: ran}
+127       loop: [a]
+128       when: "lookup('env', 'HOME' ~ nope)"
+                ^ column 13
+
+failed: [localhost] (item=a) => {"msg": "Task failed: A 'when' expression failed: Error while evaluating conditional: 'nope' is undefined"}
+fatal: [localhost]: FAILED! => {"msg": "One or more items failed"}
+...ignoring
+
+TASK [concatenated term then bool] *********************************************
+[ERROR]: Task failed: A 'when' expression failed: Error while evaluating conditional: 'nope' is undefined
+
+Task failed.
+Origin: <WORK>/playbook.yml:130:7
+
+128       when: "lookup('env', 'HOME' ~ nope)"
+129       ignore_errors: true
+130     - name: concatenated term then bool
+          ^ column 7
+
+<<< caused by >>>
+
+A 'when' expression failed: Error while evaluating conditional: 'nope' is undefined
+Origin: <WORK>/playbook.yml:133:13
+
+131       debug: {msg: ran}
+132       loop: [a]
+133       when: "lookup('env', 'HOME' ~ nope) | bool"
+                ^ column 13
+
+failed: [localhost] (item=a) => {"msg": "Task failed: A 'when' expression failed: Error while evaluating conditional: 'nope' is undefined"}
+fatal: [localhost]: FAILED! => {"msg": "One or more items failed"}
+...ignoring
+
+TASK [concatenated term after and] *********************************************
+[ERROR]: Task failed: A 'when' expression failed: Error while evaluating conditional: 'nope' is undefined
+
+Task failed.
+Origin: <WORK>/playbook.yml:135:7
+
+133       when: "lookup('env', 'HOME' ~ nope) | bool"
+134       ignore_errors: true
+135     - name: concatenated term after and
+          ^ column 7
+
+<<< caused by >>>
+
+A 'when' expression failed: Error while evaluating conditional: 'nope' is undefined
+Origin: <WORK>/playbook.yml:138:13
+
+136       debug: {msg: ran}
+137       loop: [a]
+138       when: "true and lookup('env', 'HOME' ~ nope)"
+                ^ column 13
+
+failed: [localhost] (item=a) => {"msg": "Task failed: A 'when' expression failed: Error while evaluating conditional: 'nope' is undefined"}
+fatal: [localhost]: FAILED! => {"msg": "One or more items failed"}
+...ignoring
+
+TASK [concatenated term after not] *********************************************
+[ERROR]: Task failed: A 'when' expression failed: Error while evaluating conditional: 'nope' is undefined
+
+Task failed.
+Origin: <WORK>/playbook.yml:140:7
+
+138       when: "true and lookup('env', 'HOME' ~ nope)"
+139       ignore_errors: true
+140     - name: concatenated term after not
+          ^ column 7
+
+<<< caused by >>>
+
+A 'when' expression failed: Error while evaluating conditional: 'nope' is undefined
+Origin: <WORK>/playbook.yml:143:13
+
+141       debug: {msg: ran}
+142       loop: [a]
+143       when: "not lookup('env', 'HOME' ~ nope)"
+                ^ column 13
+
+failed: [localhost] (item=a) => {"msg": "Task failed: A 'when' expression failed: Error while evaluating conditional: 'nope' is undefined"}
+fatal: [localhost]: FAILED! => {"msg": "One or more items failed"}
+...ignoring
+
+TASK [compared with undefined] *************************************************
+[ERROR]: Task failed: A 'when' expression failed: Error while evaluating conditional: 'nope' is undefined
+
+Task failed.
+Origin: <WORK>/playbook.yml:145:7
+
+143       when: "not lookup('env', 'HOME' ~ nope)"
+144       ignore_errors: true
+145     - name: compared with undefined
+          ^ column 7
+
+<<< caused by >>>
+
+A 'when' expression failed: Error while evaluating conditional: 'nope' is undefined
+Origin: <WORK>/playbook.yml:148:13
+
+146       debug: {msg: ran}
+147       loop: [a]
+148       when: "lookup('env', 'HOME') == nope"
+                ^ column 13
+
+failed: [localhost] (item=a) => {"msg": "Task failed: A 'when' expression failed: Error while evaluating conditional: 'nope' is undefined"}
+fatal: [localhost]: FAILED! => {"msg": "One or more items failed"}
+...ignoring
+
+TASK [undefined inside in] *****************************************************
+[ERROR]: Task failed: A 'when' expression failed: Error rendering expression: 'in <string>' requires string as left operand, not UndefinedMarker
+
+Task failed.
+Origin: <WORK>/playbook.yml:150:7
+
+148       when: "lookup('env', 'HOME') == nope"
+149       ignore_errors: true
+150     - name: undefined inside in
+          ^ column 7
+
+<<< caused by >>>
+
+A 'when' expression failed: Error rendering expression: 'in <string>' requires string as left operand, not UndefinedMarker
+Origin: <WORK>/playbook.yml:153:13
+
+151       debug: {msg: ran}
+152       loop: [a]
+153       when: "nope in lookup('env', 'HOME')"
+                ^ column 13
+
+failed: [localhost] (item=a) => {"msg": "Task failed: A 'when' expression failed: Error rendering expression: 'in <string>' requires string as left operand, not UndefinedMarker"}
+fatal: [localhost]: FAILED! => {"msg": "One or more items failed"}
+...ignoring
+
+TASK [templated changed_when] **************************************************
+[ERROR]: Task failed: Action failed: A 'changed_when' expression failed: Error while evaluating conditional: 'nope' is undefined
+
+Task failed: Action failed.
+Origin: <WORK>/playbook.yml:155:7
+
+153       when: "nope in lookup('env', 'HOME')"
+154       ignore_errors: true
+155     - name: templated changed_when
+          ^ column 7
+
+<<< caused by >>>
+
+A 'changed_when' expression failed: Error while evaluating conditional: 'nope' is undefined
+Origin: <WORK>/playbook.yml:157:21
+
+155     - name: templated changed_when
+156       debug: {msg: ran}
+157       changed_when: "{{ lookup('env', nope) }}"
+                        ^ column 21
+
+fatal: [localhost]: FAILED! => {
+    "msg": "ran"
+}
+...ignoring
+
+TASK [templated failed_when] ***************************************************
+[ERROR]: Task failed: Action failed: A 'failed_when' expression failed: Error while evaluating conditional: 'nope' is undefined
+
+Task failed: Action failed.
+Origin: <WORK>/playbook.yml:159:7
+
+157       changed_when: "{{ lookup('env', nope) }}"
+158       ignore_errors: true
+159     - name: templated failed_when
+          ^ column 7
+
+<<< caused by >>>
+
+A 'failed_when' expression failed: Error while evaluating conditional: 'nope' is undefined
+Origin: <WORK>/playbook.yml:161:20
+
+159     - name: templated failed_when
+160       debug: {msg: ran}
+161       failed_when: "{{ lookup('env', nope) }}"
+                       ^ column 20
+
+fatal: [localhost]: FAILED! => {
+    "msg": "ran"
+}
+...ignoring
+
+TASK [templated until] *********************************************************
+[ERROR]: Task failed: An 'until' expression failed: Error while evaluating conditional: 'nope' is undefined
+
+Task failed.
+Origin: <WORK>/playbook.yml:163:7
+
+161       failed_when: "{{ lookup('env', nope) }}"
+162       ignore_errors: true
+163     - name: templated until
+          ^ column 7
+
+<<< caused by >>>
+
+An 'until' expression failed: Error while evaluating conditional: 'nope' is undefined
+Origin: <WORK>/playbook.yml:165:14
+
+163     - name: templated until
+164       debug: {msg: ran}
+165       until: "{{ lookup('env', nope) }}"
+                 ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: An 'until' expression failed: Error while evaluating conditional: 'nope' is undefined"}
+...ignoring
+
+TASK [templated assert] ********************************************************
+[ERROR]: Task failed: Error while evaluating conditional: 'nope' is undefined
+
+Task failed.
+Origin: <WORK>/playbook.yml:169:7
+
+167       delay: 0
+168       ignore_errors: true
+169     - name: templated assert
+          ^ column 7
+
+<<< caused by >>>
+
+Error while evaluating conditional: 'nope' is undefined
+Origin: <WORK>/playbook.yml:171:15
+
+169     - name: templated assert
+170       assert:
+171         that: "{{ lookup('env', nope) }}"
+                  ^ column 15
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Error while evaluating conditional: 'nope' is undefined"}
+...ignoring
+
+TASK [defined lookups still pass] **********************************************
+ok: [localhost] => {
+    "msg": "ran"
+}
+
+TASK [count] *******************************************************************
+ok: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "c.stdout_lines": [
+        "good_pipe:1",
+        "good_pipe2:1"
+    ]
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=40   changed=0    unreachable=0    failed=0    skipped=1    rescued=0    ignored=35  
+

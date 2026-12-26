@@ -1988,7 +1988,7 @@ module Krikri
                                   else
                                     when_condition
                                   end
-        rescue ex : VariableSubstitutor::FilterEngine::FilterFailureError | VariableSubstitutor::FilterEngine::UnknownFilterError | VariableSubstitutor::UnknownTestError | PlusMinusOperandError | Krikri::PipeLookupError | Krikri::FirstFoundLookupError | Krikri::PythonLookupRunner::LookupError | Krikri::LookupPluginError
+        rescue ex : VariableSubstitutor::FilterEngine::FilterFailureError | VariableSubstitutor::FilterEngine::UnknownFilterError | VariableSubstitutor::UnknownTestError | PlusMinusOperandError | Krikri::PipeLookupError | Krikri::FirstFoundLookupError | Krikri::PythonLookupRunner::LookupError | Krikri::LookupPluginError | UndefinedVariableError
           # A filter that RAN and failed mid-render (first/last on an empty
           # sequence) is a conditional-evaluation failure in real, not the
           # "Syntax error in template:" wording an unresolvable FILTER NAME

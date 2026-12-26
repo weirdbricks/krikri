@@ -18,6 +18,7 @@ require "./jinja_host_context"
 require "./template_search_path_loader"
 require "./vault"
 require "./unsafe_values"
+require "./lookup_replay"
 require "./variable_substitutor/filter_engine"
 require "./lookups/inventory_pattern"
 require "./template_lookup_recursion"
@@ -79,9 +80,12 @@ module Krikri
                        poisoned
                      end
           else
-            terms = prepare_lookup_terms(args[1..], ctx)
-            result = with_lookup_errors(text(args[0]), kwargs, query_mode) do
-              lookup(name, terms, kwargs, ctx, query_mode, spelled_name: text(args[0]))
+            # The replay wraps the errors= handling, so its warning prints once.
+            result = LookupReplay.call(function_name, args, kwargs) do
+              terms = prepare_lookup_terms(args[1..], ctx)
+              with_lookup_errors(text(args[0]), kwargs, query_mode) do
+                lookup(name, terms, kwargs, ctx, query_mode, spelled_name: text(args[0]))
+              end
             end
             # ansible-core's _invoke_lookup does ",".join(result) and, on
             # the TypeError that a non-string element raises, returns the
