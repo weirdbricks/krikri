@@ -49,6 +49,11 @@ even when `playbook.yml` only runs the one divergent task.
 The task body was lifted verbatim from `work/roles/djzager.hello_world_k8s/tasks/main.yml:3`; its parameters are
 verbatim, so any role variables they reference are not defined here.
 
+The kubernetes.core 6.6.0 lookup plugin and its `module_utils` are in `envcoll/`
+(`env.txt` puts it on `ANSIBLE_COLLECTIONS_PATH`), so the replay does not depend
+on the host having that collection: without it real ansible says the plugin was
+not found, which `3548-missing-collection-lookup` covers.
+
 ## Divergent block
 
 ### ansible

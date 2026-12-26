@@ -1,0 +1,26 @@
+---
+# A lookup named in a collection krikri has captured data for, but whose plugin
+# file is not on the controller (the same as an uninstalled collection).
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: set_fact from a missing collection lookup
+      set_fact:
+        api_groups: "{{ lookup('kubernetes.core.k8s_not_there', cluster_info='api_groups') }}"
+      ignore_errors: true
+
+    - name: default() does not hide it
+      debug:
+        msg: "{{ lookup('community.general.not_there', 'x') | default('fallback') }}"
+      ignore_errors: true
+
+    - name: neither does errors=ignore
+      debug:
+        msg: "{{ query('kubernetes.core.k8s_not_there', 'x', errors='ignore') }}"
+      ignore_errors: true
+
+    - name: in a condition
+      debug:
+        msg: not reached
+      when: lookup('kubernetes.core.k8s_not_there', 'x') | length > 0

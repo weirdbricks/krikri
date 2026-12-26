@@ -197,6 +197,9 @@ module Krikri
            Krikri::TestPluginError,
            Krikri::LookupPluginError
         ex.message.to_s
+      when PythonLookupRunner::LookupError
+        message = ex.message.to_s
+        message.starts_with?("The lookup plugin '") ? message : "#{CONDITIONAL_EVALUATION_PREFIX}#{message}"
       when VariableSubstitutor::FilterEngine::FilterFailureError
         message = ex.message.to_s
         message.starts_with?("The filter plugin '") ? message : "#{CONDITIONAL_EVALUATION_PREFIX}#{message}"

@@ -60,6 +60,7 @@ module Krikri
       "Syntax error in expression:",
       "Syntax error in expression.",
       "The filter plugin ",
+      "The lookup plugin ",
       "The test plugin ",
       "Error rendering expression:",
       "Error rendering template:",

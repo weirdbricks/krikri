@@ -259,6 +259,11 @@ module Krikri
       got_patch < patch
     end
 
+    # Is the bare *name* one of ansible-core's own lookup plugins?
+    def self.builtin_lookup?(name : String) : Bool
+      builtin_lookup_names.includes?(name)
+    end
+
     # Could real's plugin loader resolve a BARE lookup plugin name
     # (`query('dig', ...)`)? Bare lookup (and filter) names resolve through
     # ansible.builtin's own lookups plus the builtin runtime's

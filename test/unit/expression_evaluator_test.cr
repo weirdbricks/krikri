@@ -3155,6 +3155,24 @@ describe Krikri::VariableSubstitutor::ExpressionEvaluator do
       ex.message.must_equal("The lookup plugin 'nonexistent_lookup' was not found.")
     end
 
+    it "fails a lookup of a captured collection that is not installed (issue #3548)" do
+      # krikri's baked tables know these names, but real fails to find a
+      # plugin whose collection is absent, and so must krikri. A host that
+      # has the collection answers with the plugin itself, so a name is only
+      # checked where its file is missing; the last three exist nowhere.
+      names = ["k8s", "consul_kv", "grafana_dashboard", "aws_ssm",
+               "kubernetes.core.k8s", "kubernetes.core.not_there",
+               "community.general.not_there", "community.okd.not_there"]
+      missing = names.reject { |name| Krikri::PythonLookupRunner.find_source(name, nil, nil) }
+      (missing.size >= 3).must_equal(true)
+      missing.each do |name|
+        ex = assert_raises(Krikri::PythonLookupRunner::LookupError) do
+          evaluator.evaluate("lookup('#{name}', 'x')")
+        end
+        ex.message.must_equal("The lookup plugin '#{name}' was not found.")
+      end
+    end
+
     it "fails a tombstoned lookup with ansible's removal message (issue #3554)" do
       openshift = "The lookup plugin 'openshift' failed to load: The 'kubernetes.core.openshift' lookup plugin has been removed. " \
                   "The openshift lookup plugin was slated for deprecation in Ansible 2.10 and has been removed. " \

@@ -274,10 +274,10 @@ module Krikri
           evaluate_lookup_onepassword(lookup_type, parts, kwargs, query_mode,
             spelled_name: original_lookup_type) ||
           hashi_vault_lookup_failure(original_lookup_type) ||
-          evaluate_custom_python_lookup(lookup_type, parts, kwargs, query_mode) ||
+          evaluate_custom_python_lookup(python_lookup_name(original_lookup_type, lookup_type),
+            parts, kwargs, query_mode) ||
           lookup_plugin_tombstone_failure(original_lookup_type, lookup_type) ||
-          unknown_fqcn_lookup_failure(original_lookup_type, lookup_type) ||
-          unknown_bare_lookup_failure(original_lookup_type, lookup_type) ||
+          missing_lookup_failure(original_lookup_type, lookup_type) ||
           "undefined"
       end
 
@@ -331,55 +331,30 @@ module Krikri
         end
       end
 
-      # ansible-core 2.19 hard-fails a lookup whose fully-qualified name
-      # names a collection that is not installed ("The lookup plugin
-      # 'nope.nope.php_version' was not found." - task-fatal at arg
-      # finalization for geoffreyvanwyk.moodle's own
-      # lookup('geoffreyvanwyk.moodle.php_version', ...)); falling through
-      # the whole dispatch to the "undefined" sentinel instead let the
-      # task silently succeed with the lookup's consumer holding the
-      # literal text "undefined". Only a fully-qualified ns.coll.name
-      # whose collection krikri's captured tables do not know at all fails
-      # here: bare names keep the fallback, ansible.builtin/ansible.legacy
-      # and community.general are stripped above (and never fail), and a
-      # known collection may still carry lookups this evaluator does not
-      # implement - those keep the "undefined" degradation exactly as
-      # before. The collection set is krikri's OWN baked reference data, so
-      # the verdict is identical whether or not the controller has any
-      # collections installed. ansible's own errors= option cannot rescue
-      # this either - the plugin loader's not-found failure happens before
-      # any plugin run could be wrapped.
-      private def unknown_fqcn_lookup_failure(original : String?, stripped : String?) : Nil
-        return unless name = stripped
-        return unless name.matches?(/\A\w+\.\w+\.\w+\z/)
-        namespace, collection, _leaf = name.split('.', 3)
-        return if Krikri::CollectionIndex.known_collection?(namespace, collection)
-        raise PythonLookupRunner::LookupError.new("The lookup plugin '#{original}' was not found.")
+      # The name to look a python plugin file up by: community.general's
+      # prefix is only stripped for the native cases, and its plugins that
+      # have no bare-name redirect are found by their full name alone.
+      private def python_lookup_name(original : String?, stripped : String?) : String?
+        original.try(&.starts_with?("community.general.")) ? original : stripped
       end
 
-      # Same not-found failure for a BARE name that cannot be found
-      # anywhere ("The lookup plugin 'nonexistent_lookup' was not
-      # found." - task-fatal, issue #751): the dispatch used to fall
-      # through to the "undefined" sentinel, which a query() collapses
-      # to an empty list and a plain lookup() to the literal text, so a
-      # typo'd lookup name silently emptied its consumer. Real's loader
-      # resolves a bare lookup name through ansible.builtin, the builtin
-      # runtime's lookup redirects and EVERY collection's plugins/lookup
-      # (live-verified vs 2.19.11: bare `dig` runs community.general's
-      # plugin); krikri answers all three from its own baked tables
-      # (CollectionIndex.bare_lookup_resolves?), so the raise fires
-      # identically on a controller with no collections installed at all
-      # - a name the captured collections provide (or an ansible-core
-      # lookup file this evaluator does not natively implement) keeps the
-      # "undefined" degradation, and a playbook-adjacent/role-local custom
-      # lookup_plugins/<name>.py source keeps running the real plugin
-      # through the custom-python dispatch above.
-      private def unknown_bare_lookup_failure(original : String?, stripped : String?) : Nil
-        return unless name = stripped
-        return unless name.matches?(/\A\w+\z/)
+      # A lookup nothing above ran and whose plugin file is nowhere on this
+      # controller fails the task, as ansible's loader does ("The lookup
+      # plugin 'k8s' was not found."), before any errors= option applies.
+      # That includes a name krikri's captured tables know but whose
+      # collection is not installed here: real cannot load it either, and
+      # the "undefined" sentinel it used to become let the task succeed
+      # with a wrong value (issues #511, #751, #3548).
+      #
+      # Two cases keep the sentinel: a plugin file that exists but could not
+      # be run (no python3), and an ansible-core lookup krikri does not
+      # implement, which real always has.
+      private def missing_lookup_failure(original : String?, stripped : String?) : Nil
+        return unless name = python_lookup_name(original, stripped)
+        return unless name.matches?(/\A\w+(\.\w+\.\w+)?\z/)
+        return if CollectionIndex.builtin_lookup?(name)
         return if PythonLookupRunner.find_source(name,
                     @vars["role_path"]?.try(&.as_s?), @vars["playbook_dir"]?.try(&.as_s?))
-        return unless CollectionIndex.bare_lookup_resolves?(name) == false
         raise PythonLookupRunner::LookupError.new("The lookup plugin '#{original}' was not found.")
       end
 
