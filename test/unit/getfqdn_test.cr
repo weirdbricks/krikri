@@ -35,6 +35,16 @@ describe Krikri::PluginHelpers::Getfqdn do
     end
   end
 
+  describe "#lookup_with_libc" do
+    # What a Mac uses, which has no getent; the calls are the same here.
+    it "names an address and gives up on an unknown name like getent" do
+      getfqdn = Krikri::PluginHelpers::Getfqdn
+      getfqdn.lookup_with_libc("127.0.0.1").must_equal(getfqdn.lookup("127.0.0.1"))
+      getfqdn.lookup_with_libc("127.0.0.1").wont_equal("")
+      getfqdn.lookup_with_libc("nosuch.invalid").must_equal("")
+    end
+  end
+
   describe "#lookup" do
     it "returns empty when there is no resolver answer at all" do
       # An empty name gets no resolver answer on any host (getent exits
