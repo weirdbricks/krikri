@@ -1,0 +1,256 @@
+
+PLAY [version_compare operand types] *******************************************
+
+TASK [true operand stringifies as Python True] *********************************
+ok: [localhost] => {
+    "msg": "bool-true-match"
+}
+
+TASK [false operand is empty input] ********************************************
+[ERROR]: Task failed: A 'when' expression failed: The test plugin 'ansible.builtin.version_compare' failed: Input version value cannot be empty
+
+Task failed.
+Origin: <WORK>/playbook.yml:13:7
+
+11       when: "true is version_compare('True', '==')"
+12
+13     - name: false operand is empty input
+         ^ column 7
+
+<<< caused by >>>
+
+A 'when' expression failed: The test plugin 'ansible.builtin.version_compare' failed: Input version value cannot be empty
+Origin: <WORK>/playbook.yml:15:13
+
+13     - name: false operand is empty input
+14       debug: msg=false-empty
+15       when: "false is version_compare('4.2.1', '<')"
+               ^ column 13
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: A 'when' expression failed: The test plugin 'ansible.builtin.version_compare' failed: Input version value cannot be empty"}
+...ignoring
+
+TASK [zero operand is empty input] *********************************************
+[ERROR]: Task failed: A 'when' expression failed: The test plugin 'ansible.builtin.version_compare' failed: Input version value cannot be empty
+
+Task failed.
+Origin: <WORK>/playbook.yml:18:7
+
+16       ignore_errors: true
+17
+18     - name: zero operand is empty input
+         ^ column 7
+
+<<< caused by >>>
+
+A 'when' expression failed: The test plugin 'ansible.builtin.version_compare' failed: Input version value cannot be empty
+Origin: <WORK>/playbook.yml:20:13
+
+18     - name: zero operand is empty input
+19       debug: msg=zero-empty
+20       when: "0 is version_compare('4.2.1', '<')"
+               ^ column 13
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: A 'when' expression failed: The test plugin 'ansible.builtin.version_compare' failed: Input version value cannot be empty"}
+...ignoring
+
+TASK [empty list operand is empty input] ***************************************
+[ERROR]: Task failed: A 'when' expression failed: The test plugin 'ansible.builtin.version_compare' failed: Input version value cannot be empty
+
+Task failed.
+Origin: <WORK>/playbook.yml:23:7
+
+21       ignore_errors: true
+22
+23     - name: empty list operand is empty input
+         ^ column 7
+
+<<< caused by >>>
+
+A 'when' expression failed: The test plugin 'ansible.builtin.version_compare' failed: Input version value cannot be empty
+Origin: <WORK>/playbook.yml:25:13
+
+23     - name: empty list operand is empty input
+24       debug: msg=empty-list
+25       when: "[] is version_compare('4.2.1', '<')"
+               ^ column 13
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: A 'when' expression failed: The test plugin 'ansible.builtin.version_compare' failed: Input version value cannot be empty"}
+...ignoring
+
+TASK [empty dict operand is empty input] ***************************************
+[ERROR]: Task failed: A 'when' expression failed: The test plugin 'ansible.builtin.version_compare' failed: Input version value cannot be empty
+
+Task failed.
+Origin: <WORK>/playbook.yml:28:7
+
+26       ignore_errors: true
+27
+28     - name: empty dict operand is empty input
+         ^ column 7
+
+<<< caused by >>>
+
+A 'when' expression failed: The test plugin 'ansible.builtin.version_compare' failed: Input version value cannot be empty
+Origin: <WORK>/playbook.yml:30:13
+
+28     - name: empty dict operand is empty input
+29       debug: msg=empty-dict
+30       when: "{} is version_compare('4.2.1', '<')"
+               ^ column 13
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: A 'when' expression failed: The test plugin 'ansible.builtin.version_compare' failed: Input version value cannot be empty"}
+...ignoring
+
+TASK [false compare target is empty] *******************************************
+[ERROR]: Task failed: A 'when' expression failed: The test plugin 'ansible.builtin.version_compare' failed: Version parameter to compare against cannot be empty
+
+Task failed.
+Origin: <WORK>/playbook.yml:33:7
+
+31       ignore_errors: true
+32
+33     - name: false compare target is empty
+         ^ column 7
+
+<<< caused by >>>
+
+A 'when' expression failed: The test plugin 'ansible.builtin.version_compare' failed: Version parameter to compare against cannot be empty
+Origin: <WORK>/playbook.yml:35:13
+
+33     - name: false compare target is empty
+34       debug: msg=false-target
+35       when: "'4.2.1' is version_compare(false, '<')"
+               ^ column 13
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: A 'when' expression failed: The test plugin 'ansible.builtin.version_compare' failed: Version parameter to compare against cannot be empty"}
+...ignoring
+
+TASK [zero compare target is empty] ********************************************
+[ERROR]: Task failed: A 'when' expression failed: The test plugin 'ansible.builtin.version_compare' failed: Version parameter to compare against cannot be empty
+
+Task failed.
+Origin: <WORK>/playbook.yml:38:7
+
+36       ignore_errors: true
+37
+38     - name: zero compare target is empty
+         ^ column 7
+
+<<< caused by >>>
+
+A 'when' expression failed: The test plugin 'ansible.builtin.version_compare' failed: Version parameter to compare against cannot be empty
+Origin: <WORK>/playbook.yml:40:13
+
+38     - name: zero compare target is empty
+39       debug: msg=zero-target
+40       when: "'4.2.1' is version_compare(0, '<')"
+               ^ column 13
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: A 'when' expression failed: The test plugin 'ansible.builtin.version_compare' failed: Version parameter to compare against cannot be empty"}
+...ignoring
+
+TASK [missing version argument beats empty input] ******************************
+[ERROR]: Task failed: A 'when' expression failed: The test plugin 'ansible.builtin.version_compare' failed: version_compare() missing 1 required positional argument: 'version'
+
+Task failed.
+Origin: <WORK>/playbook.yml:43:7
+
+41       ignore_errors: true
+42
+43     - name: missing version argument beats empty input
+         ^ column 7
+
+<<< caused by >>>
+
+A 'when' expression failed: The test plugin 'ansible.builtin.version_compare' failed: version_compare() missing 1 required positional argument: 'version'
+Origin: <WORK>/playbook.yml:45:13
+
+43     - name: missing version argument beats empty input
+44       debug: msg=missing-version
+45       when: "'' is version_compare()"
+               ^ column 13
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: A 'when' expression failed: The test plugin 'ansible.builtin.version_compare' failed: version_compare() missing 1 required positional argument: 'version'"}
+...ignoring
+
+TASK [missing version argument beats strict conflict] **************************
+[ERROR]: Task failed: A 'when' expression failed: The test plugin 'ansible.builtin.version_compare' failed: version_compare() missing 1 required positional argument: 'version'
+
+Task failed.
+Origin: <WORK>/playbook.yml:48:7
+
+46       ignore_errors: true
+47
+48     - name: missing version argument beats strict conflict
+         ^ column 7
+
+<<< caused by >>>
+
+A 'when' expression failed: The test plugin 'ansible.builtin.version_compare' failed: version_compare() missing 1 required positional argument: 'version'
+Origin: <WORK>/playbook.yml:50:13
+
+48     - name: missing version argument beats strict conflict
+49       debug: msg=missing-version-strict
+50       when: "'' is version_compare(strict=True, version_type='loose')"
+               ^ column 13
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: A 'when' expression failed: The test plugin 'ansible.builtin.version_compare' failed: version_compare() missing 1 required positional argument: 'version'"}
+...ignoring
+
+TASK [bool compare target stringifies as Python True] **************************
+ok: [localhost] => {
+    "msg": "bool-target-match"
+}
+
+TASK [dict compare target uses Python repr] ************************************
+ok: [localhost] => {
+    "msg": "dict-right"
+}
+
+TASK [template path dict compare target uses Python repr] **********************
+ok: [localhost] => {
+    "msg": true
+}
+
+TASK [list literal uses Python repr] *******************************************
+ok: [localhost] => {
+    "msg": "list-literal"
+}
+
+TASK [dict literal uses Python repr] *******************************************
+ok: [localhost] => {
+    "msg": "dict-literal"
+}
+
+TASK [bool version_type uses Python str] ***************************************
+[ERROR]: Task failed: A 'when' expression failed: The test plugin 'ansible.builtin.version_compare' failed: Invalid version type (True). Must be one of 'loose', 'strict', 'semver', 'semantic', 'pep440'
+
+Task failed.
+Origin: <WORK>/playbook.yml:73:7
+
+71       when: "{'a': 1} is version_compare(dtext, '==')"
+72
+73     - name: bool version_type uses Python str
+         ^ column 7
+
+<<< caused by >>>
+
+A 'when' expression failed: The test plugin 'ansible.builtin.version_compare' failed.
+Origin: <WORK>/playbook.yml:75:13
+
+73     - name: bool version_type uses Python str
+74       debug: msg=vertype-bool
+75       when: "'1.0' is version_compare('2.0', '<', version_type=True)"
+               ^ column 13
+
+<<< caused by >>>
+
+Invalid version type (True). Must be one of 'loose', 'strict', 'semver', 'semantic', 'pep440'
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: A 'when' expression failed: The test plugin 'ansible.builtin.version_compare' failed: Invalid version type (True). Must be one of 'loose', 'strict', 'semver', 'semantic', 'pep440'"}
+...ignoring
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=15   changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=9   
+

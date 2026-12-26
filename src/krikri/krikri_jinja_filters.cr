@@ -13,6 +13,7 @@ require "./python_test_runner"
 require "./jinja_host_context"
 require "./variable_substitutor/filter_engine"
 require "./py_random"
+require "./py_dump"
 require "./random_filter"
 require "./vault"
 require "./task_executor/result_display"
@@ -779,6 +780,23 @@ module Krikri
       end
     end
 
+    # Python's to_text() for a version-test operand: str() of a bool is
+    # "True"/"False" (Crystal's Bool#to_s is lowercase), floats follow
+    # Python's str(float), and containers render through Python repr. A
+    # BIGINT_SENTINEL string IS an int too wide for Int64, so its digits
+    # print bare. Shared by the template-file path and the when: evaluator.
+    def self.version_operand_text(value : JSON::Any) : String
+      case raw = value.raw
+      when Nil          then "None"
+      when Bool         then raw ? "True" : "False"
+      when Int64, Int32 then raw.to_s
+      when Float64      then Krikri::PyDump.py_float_str(raw)
+      when String       then Krikri.bigint_digits(raw) || raw
+      when Array, Hash  then ResultDisplay.python_repr(value)
+      else                   value.to_s
+      end
+    end
+
     # ansible-core's mandatory() uses its msg argument verbatim when it is
     # truthy, and otherwise quotes the UNDEFINED variable's name - for a
     # missing attribute that is the attribute, not the root object
@@ -969,9 +987,9 @@ module Krikri
             # components - a bare `ansible_version` dict fails the task
             # (timorunge.sssd, live-verified vs 2.21.6).
             fail_test.call("Input version value cannot be empty") unless py_truthy(value)
-            left = value.raw.is_a?(Hash) || value.raw.is_a?(Array) ? ResultDisplay.python_repr(value) : py_str(value)
+            left = version_operand_text(value)
             fail_test.call("Version parameter to compare against cannot be empty") unless py_truthy(compare_to)
-            compare_text = py_str(compare_to)
+            compare_text = version_operand_text(compare_to)
             mode = "loose"
             if strict_given && (strict_val = strict) && py_truthy(strict_val)
               mode = "strict"

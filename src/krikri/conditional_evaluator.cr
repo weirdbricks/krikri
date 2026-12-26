@@ -3319,12 +3319,22 @@ module Krikri
       end
       strict_expr = kwargs["strict"] if kwargs.has_key?("strict") && !strict_expr
       version_type_expr = kwargs["version_type"] if kwargs.has_key?("version_type") && !version_type_expr
+      # Missing required `version` is a Python call-binding error: it fires
+      # before the body's strict/version_type conflict and empty checks.
+      compare_to_raw = compare_to_expr.try(&.strip)
+      if compare_to_raw.nil?
+        version_test_fail(test_name, "version_compare() missing 1 required positional argument: 'version'")
+      end
 
       resolve_arg = ->(expr : String) : JSON::Any {
         if quoted_literal?(expr)
           JSON::Any.new(unquote_literal(expr))
         elsif expr == "True" || expr == "False" || expr == "None"
           JSON::Any.new(expr == "True" ? true : (expr == "False" ? false : nil))
+        elsif (literal = version_operand_literal_json(expr))
+          literal
+        elsif (resolved = resolve_json(expr, vars)) && (resolved.raw.is_a?(Hash) || resolved.raw.is_a?(Array))
+          resolved
         else
           # evaluate_value returns a scalar/list union, not JSON::Any - re-wrap.
           case v = evaluate_value(expr, vars, raise_undefined)
@@ -3346,32 +3356,32 @@ module Krikri
         version_test_fail(test_name, "Cannot specify both 'strict' and 'version_type'")
       end
 
-      left_value = evaluate_value(left_expr.strip, vars, raise_undefined)
-      # The operand goes through Python to_text()/str(): a container comes
-      # out as its repr, and the LooseVersion comparison then dies on mixed
-      # components - compact JSON would wrongly answer a branch instead.
-      left = if (resolved = resolve_json(left_expr, vars)) && (resolved.raw.is_a?(Hash) || resolved.raw.is_a?(Array))
-               ResultDisplay.python_repr(resolved)
-             else
-               left_value.to_s
-             end
-      if left_value.nil? || left.empty?
+      # Ansible tests each operand's own Python truthiness BEFORE to_text()
+      # (`0`, `false`, `[]`, `{}`, `""` and None are all "empty"); after
+      # that it goes through Python str()/to_text(), where a bool is
+      # "True"/"False" and a container is its repr - compact JSON would
+      # wrongly answer a branch instead.
+      left_json = if literal = version_operand_literal_json(left_expr)
+                    literal
+                  else
+                    left_value = evaluate_value(left_expr.strip, vars, raise_undefined)
+                    version_operand_json(left_value, resolve_json(left_expr, vars))
+                  end
+      unless KrikriJinjaFilters.py_truthy(left_json)
         version_test_fail(test_name, "Input version value cannot be empty")
       end
-      compare_to_raw = compare_to_expr.try(&.strip)
-      if compare_to_raw.nil?
-        version_test_fail(test_name, "version_compare() missing 1 required positional argument: 'version'")
-      end
       compare_to = resolve_arg.call(compare_to_raw)
-      if compare_to.raw.nil? || compare_to.to_s.empty?
+      unless KrikriJinjaFilters.py_truthy(compare_to)
         version_test_fail(test_name, "Version parameter to compare against cannot be empty")
       end
+      left = KrikriJinjaFilters.version_operand_text(left_json)
+      compare_text = KrikriJinjaFilters.version_operand_text(compare_to)
 
       mode = "loose"
       if (strict_resolved = strict_value) && strict_given && python_truthy?(strict_resolved)
         mode = "strict"
       elsif (version_type_resolved = version_type_value) && version_type_given
-        vt = version_type_resolved.to_s
+        vt = KrikriJinjaFilters.version_operand_text(version_type_resolved)
         case vt
         when "loose"
           mode = "loose"
@@ -3404,10 +3414,10 @@ module Krikri
       end
 
       cmp = case mode
-            when "strict" then VariableSubstitutor::FilterCore.strict_version_cmp(left, compare_to.to_s)
-            when "semver" then VariableSubstitutor::FilterCore.semver_cmp(left, compare_to.to_s)
-            when "pep440" then VariableSubstitutor::FilterCore.pep440_cmp(left, compare_to.to_s)
-            else               VariableSubstitutor::FilterCore.loose_version_cmp(left, compare_to.to_s)
+            when "strict" then VariableSubstitutor::FilterCore.strict_version_cmp(left, compare_text)
+            when "semver" then VariableSubstitutor::FilterCore.semver_cmp(left, compare_text)
+            when "pep440" then VariableSubstitutor::FilterCore.pep440_cmp(left, compare_text)
+            else               VariableSubstitutor::FilterCore.loose_version_cmp(left, compare_text)
             end
 
       case op
@@ -3422,6 +3432,36 @@ module Krikri
       # Everything FilterCore's comparison cores raise arrives wrapped in
       # Ansible's "Version comparison failed: ..." framing.
       version_test_fail(test_name, "Version comparison failed: #{ex.message}")
+    end
+
+    # A bare list/dict LITERAL operand's JSON value (`[1, 2]`,
+    # `{'a': 1}`, `[]`, `{}`). evaluate_value only special-cases `{}` and
+    # stringifies list elements, losing Python's int/bool repr; parse the
+    # literal the way the engine's own literal handling does, and only
+    # accept a container result (anything else falls back to the normal
+    # expression evaluator).
+    private def self.version_operand_literal_json(expr : String) : JSON::Any?
+      text = unwrap_all_outer_parens(expr.strip)
+      return nil unless (text.starts_with?('[') && text.ends_with?(']')) ||
+                        (text.starts_with?('{') && text.ends_with?('}'))
+      parsed = Krikri.parse_json_or_python_literal(text)
+      parsed.raw.is_a?(Array) || parsed.raw.is_a?(Hash) ? parsed : nil
+    end
+
+    # The JSON-shaped value of a version-test operand: the resolved
+    # structured value when it is a container (evaluate_value's scalar
+    # union has no Hash case and stringifies arrays), otherwise
+    # evaluate_value's own result re-wrapped.
+    private def self.version_operand_json(value : String | Int64 | Float64 | Bool | Nil | Array(String), resolved : JSON::Any?) : JSON::Any
+      if resolved && (resolved.raw.is_a?(Hash) || resolved.raw.is_a?(Array))
+        return resolved
+      end
+      case value
+      when Array(String)
+        JSON::Any.new(value.map { |part| JSON::Any.new(part) })
+      else
+        JSON::Any.new(value)
+      end
     end
 
     # Python truthiness for a resolved kwarg: `strict=""` selects
