@@ -3195,14 +3195,15 @@ describe Krikri::VariableSubstitutor::ExpressionEvaluator do
       ex.message.must_equal("The lookup plugin 'ansible.builtin.nonexistent_lookup' was not found.")
     end
 
-    it "keeps the undefined degradation for a bare name an installed collection provides" do
+    it "executes a bare name an installed collection provides (issue #3554)" do
       # Bare lookup names are scanned across EVERY installed collection
       # (live-verified vs 2.19.11: bare `dig` runs community.general's
-      # plugin with no `collections:` keyword anywhere) - a name the
-      # scan resolves must keep the pre-#751 "undefined" degradation,
-      # since real would run that collection's own plugin where krikri
-      # has no implementation.
-      evaluator.evaluate("lookup('dig', 'localhost')").must_equal("undefined")
+      # plugin with no `collections:` keyword anywhere). That used to
+      # degrade to the pre-#751 "undefined" placeholder since krikri had
+      # no implementation; installed collection lookup plugins now EXECUTE
+      # (#3548/#3554), so the bare name resolves to the plugin's own
+      # answer - byte-identical to real ansible (127.0.0.1 for localhost).
+      evaluator.evaluate("lookup('dig', 'localhost')").must_equal("127.0.0.1")
     end
 
     it "still resolves a known fully-qualified builtin lookup" do
