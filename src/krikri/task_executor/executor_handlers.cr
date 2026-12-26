@@ -1216,7 +1216,7 @@ module Krikri
       rescue ex : WhenEvaluationError
         return when_error_result(ex, handler, host, pre_keyword_failure: true)
       end
-      dispatch_vars = exec_host == host ? vars_context : delegated_dispatch_vars(host, exec_host, vars_context)
+      dispatch_vars = exec_host == host ? vars_context : delegated_dispatch_vars(handler, host, exec_host, vars_context)
 
       # Same connection-plugin resolution a regular task gets (see
       # execute_task_once's own check): a fired handler whose connection
@@ -1531,7 +1531,7 @@ module Krikri
       end
 
       if handler.module_name == "ansible.builtin.reboot"
-        return finish_handler_result(handler, host, vars_context, execute_reboot(substituted_params, exec_host, dispatch_vars, resolve_task_check_mode(handler, dispatch_vars), handler, substitutor, host, context_first: exec_host == host))
+        return finish_handler_result(handler, host, vars_context, execute_reboot(substituted_params, exec_host, dispatch_vars, resolve_task_check_mode(handler, dispatch_vars), handler, substitutor, host, context_first: true))
       end
 
       # group_by: and set_stats: are the other controller-side actions with no
@@ -1551,7 +1551,7 @@ module Krikri
       # Role-relative src: resolution and remote staging, as for a
       # regular task.
       substituted_params = resolve_role_relative_src(handler, substituted_params)
-      copied = inline_copy_source_content(handler, substituted_params, exec_host, dispatch_vars, context_first: exec_host == host)
+      copied = inline_copy_source_content(handler, substituted_params, exec_host, dispatch_vars, context_first: true)
       if copied.is_a?(JSON::Any)
         return finish_handler_result(handler, host, vars_context, copied)
       end
@@ -1563,7 +1563,7 @@ module Krikri
       if violation = unarchive_assemble_literal_type_failure(handler, substituted_params)
         return finish_handler_result(handler, host, vars_context, violation)
       end
-      staged = stage_controller_side_src(handler, substituted_params, exec_host, dispatch_vars, context_first: exec_host == host)
+      staged = stage_controller_side_src(handler, substituted_params, exec_host, dispatch_vars, context_first: true)
       if staged.is_a?(JSON::Any)
         return finish_handler_result(handler, host, vars_context, staged)
       end
@@ -1717,9 +1717,19 @@ module Krikri
           end
         end
       end
-      if PluginManager.remote_execution?(handler.module_name, exec_host, dispatch_vars, context_first: exec_host == host)
+      if PluginManager.remote_execution?(handler.module_name, exec_host, dispatch_vars, context_first: true)
         wire_vars = dispatch_vars.dup
         wire_vars["ansible_connection"] = JSON::Any.new("local")
+      elsif exec_host != host
+        # See execute_task_once's identical branch: a locally-dispatched
+        # delegated plugin must treat this controller process as local,
+        # while a controller-only plugin dials the delegate itself.
+        wire_vars["ansible_connection"] =
+          if PluginManager.controller_only?(handler.module_name)
+            dispatch_vars["ansible_connection"]? || JSON::Any.new("local")
+          else
+            JSON::Any.new("local")
+          end
       end
 
       # Same interpreter-missing gate as execute_task_once's dispatch
@@ -1770,7 +1780,7 @@ module Krikri
       # plugin dispatch with no binary and crashed the whole run with
       # "Plugin binary not found: <name>" (issue #2835).
       if handler.unavailable_module && (py_source = python_module_source_for(handler))
-        result = execute_python_module(handler, File.read(py_source), substituted_params, exec_host, dispatch_vars, wire_vars, become, become_user, substituted_become_user, substituted_env, dispatch_timeout, substituted_become_flags, daemon_scope_for(host, exec_host), context_first: exec_host == host, become_method: substituted_become_method)
+        result = execute_python_module(handler, File.read(py_source), substituted_params, exec_host, dispatch_vars, wire_vars, become, become_user, substituted_become_user, substituted_env, dispatch_timeout, substituted_become_flags, daemon_scope_for(host, exec_host), context_first: true, become_method: substituted_become_method)
         if period = marker_task_timeout(result)
           return task_timeout_result(period)
         end
@@ -1788,7 +1798,7 @@ module Krikri
         become_user,
         dispatch_timeout,
         substituted_become_flags,
-        context_first: exec_host == host,
+        context_first: true,
         become_method: substituted_become_method
       )
 

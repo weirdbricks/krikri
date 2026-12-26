@@ -149,9 +149,9 @@ describe "unresolvable connection type fails the task like Ansible" do
     output.wont_include("unreachable=1", output)
   end
 
-  it "fails via a task-level connection: override too" do
-    status, output = run_playbook(<<-YAML)
-      - hosts: localhost
+  it "fails via a task-level connection: too, unless the host has the variable (issue #3590)" do
+    status, output = run_playbook(<<-YAML, ["-i", "novar,"])
+      - hosts: localhost:novar
         gather_facts: false
         tasks:
           - name: task-level bad connection
@@ -161,6 +161,8 @@ describe "unresolvable connection type fails the task like Ansible" do
       YAML
     status.success?.must_equal(false, output)
     output.must_include("the connection plugin 'community.grafana.grafana' was not found", output)
+    output.must_include("fatal: [novar]: FAILED!", output)
+    output.must_include("ok: [localhost]", output)
   end
 
   it "still fails Gathering Facts (not unreachable) when the play gathers facts" do

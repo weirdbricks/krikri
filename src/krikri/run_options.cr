@@ -28,5 +28,10 @@ module Krikri
     # `{{ ansible_user }}`/`{{ ansible_ssh_user }}` from it when no variable
     # defines a user, exactly like PlayContext.update_vars.
     class_property remote_user : String? = nil
+    # The parsed -c/--connection value. Ansible treats it as the DEFAULT of
+    # the play's connection: keyword, which outranks nothing but the ssh
+    # fallback and is inherited by delegated tasks whose delegate defines no
+    # ansible_connection variable of its own (issue #3590).
+    class_property connection_override : String? = nil
   end
 end

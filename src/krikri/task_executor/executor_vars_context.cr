@@ -521,14 +521,14 @@ module Krikri
     end
 
     # The connection: a task asks for, or its enclosing block or play, or nil
-    # when none does. An ansible_connection variable outranks an inherited
-    # one. A value that renders to omit falls back to the inherited one as
-    # written: real never templates that, so a template there names no plugin.
+    # when none does. An ansible_connection variable outranks all of them. A
+    # value that renders to omit falls back to the inherited one as written:
+    # real never templates that, so a template there names no plugin.
     private def connection_keyword(task : Task, host : Host, vars_context : Hash(String, JSON::Any)) : String?
+      return nil if var_layer_defines?(task, host, "ansible_connection")
       own = task.connection
       return own if own && !omitted_keyword?(own, vars_context)
       return nil unless inherited = task.block_connection || @connection
-      return nil if task.delegate_to || var_layer_defines?(task, host, "ansible_connection")
       return inherited unless template_marker?(inherited) && (own || omitted_keyword?(inherited, vars_context))
       "{% raw %}#{inherited}{% endraw %}"
     end

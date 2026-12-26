@@ -61,7 +61,17 @@ module Krikri
       inventory = @inventory
       return nil unless inventory
       resolved = inventory.get_hosts(delegate_name)
-      resolved.empty? ? nil : resolved.first
+      return resolved.first unless resolved.empty?
+      # Real's implicit localhost answers every C.LOCALHOST alias
+      # (localhost, 127.0.0.1, ::1) with the same Host - carrying
+      # ansible_connection=local and its own interpreter - so a delegated
+      # task to any of them sees those host vars at the lowest variable
+      # tier (a task/play ansible_connection var still outranks them).
+      if delegate_name == "127.0.0.1" || delegate_name == "::1"
+        aliased = inventory.get_hosts("localhost")
+        return aliased.first unless aliased.empty?
+      end
+      nil
     end
 
     # The delegate's connection details as ansible resolves them for a
@@ -189,6 +199,67 @@ module Krikri
       unless origin_defines_connection_var?(task, host, "ansible_connection")
         vars_context["ansible_connection"] = JSON::Any.new(delegate_connection_from(delegate_name))
       end
+    end
+
+    # The connection plugin a delegated task's DISPATCH uses. Real's
+    # TaskExecutor._execute_internal picks it from cvars (the delegate's
+    # get_vars(play, host=delegate, task)) when that defines
+    # ansible_connection, else from the task's inherited `connection:`
+    # keyword (task > block > play, whose default is -c), else ssh. The
+    # origin host's own inventory ansible_connection is NOT in the
+    # delegate's vars and so never applies - while a play/task/extra var
+    # or the delegate's own inventory var does (issue #3590).
+    private def delegated_dispatch_connection(task : Task, host : Host, exec_host : Host, vars_context : Hash(String, JSON::Any)) : String
+      delegate = literal_delegate_host(exec_host.name)
+      delegated = delegated_vars_for(task, host, delegate, exec_host.name)
+      if raw = delegated["ansible_connection"]?
+        if text = raw.as_s?
+          unless text.empty?
+            return render_delegated_connection_value(text, delegated, host)
+          end
+        end
+      end
+      if keyword = delegated_connection_keyword(task, host, vars_context)
+        return keyword
+      end
+      if cli = RunOptions.connection_override
+        return cli
+      end
+      if host.connection_from_cli? && (value = host.vars["ansible_connection"]?.try(&.as_s?))
+        return value
+      end
+      if exec_host.connection_from_cli? && (value = exec_host.vars["ansible_connection"]?.try(&.as_s?))
+        return value
+      end
+      "ssh"
+    end
+
+    private def render_delegated_connection_value(text : String, delegated : Hash(String, JSON::Any), host : Host) : String
+      return text unless template_marker?(text)
+      begin
+        VarSubstitutor.new(vars: delegated, host_name: host.name).substitute(text)
+      rescue
+        text
+      end
+    end
+
+    # The connection: keyword a delegated task inherits from its own task,
+    # enclosing block or play (the CLI default is handled after this by
+    # #delegated_dispatch_connection). Real post-validates task.connection
+    # against the origin task vars, so a template renders in that context;
+    # a keyword that templates to omit falls back to the inherited one.
+    private def delegated_connection_keyword(task : Task, host : Host, vars_context : Hash(String, JSON::Any)) : String?
+      own = task.connection
+      if own && !omitted_keyword?(own, vars_context)
+        return render_delegated_connection_value(own, vars_context, host)
+      end
+      return nil unless inherited = task.block_connection || @connection
+      source = if template_marker?(inherited) && (own || omitted_keyword?(inherited, vars_context))
+                 "{% raw %}#{inherited}{% endraw %}"
+               else
+                 inherited
+               end
+      render_delegated_connection_value(source, vars_context, host)
     end
 
     # A templated delegate_to: names its host only once the task's whole
@@ -321,7 +392,14 @@ module Krikri
       @all_role_defaults.each { |key, value| delegated[key] ||= value } unless @all_role_defaults.empty?
       @dyn_public_defaults.each { |key, value| delegated[key] ||= value } unless @dyn_public_defaults.empty?
       if delegate
-        delegate.vars.each { |key, value| delegated[key] = value }
+        delegate.vars.each do |key, value|
+          # -c's value lives in host.vars as a connection DEFAULT, not the
+          # host's own variable; real's delegate get_vars() does not carry
+          # it (ansible_delegated_vars[delegate] has no ansible_connection
+          # under -c local unless the delegate itself defines one).
+          next if key == "ansible_connection" && delegate.connection_from_cli?
+          delegated[key] = value
+        end
         set_fact_keys = @set_facts[delegate.name]?
         @facts[delegate.name]?.try do |facts|
           facts.each do |key, value|

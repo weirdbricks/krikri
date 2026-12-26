@@ -1,0 +1,70 @@
+
+PLAY [kpg_origin] **************************************************************
+
+TASK [play connection local delegates to an inventory host] ********************
+changed: [kpg_origin -> kpg_plain]
+
+TASK [play connection local delegates to a host not in inventory] **************
+changed: [kpg_origin -> kpg_missing]
+
+TASK [play connection local delegates to a templated name] *********************
+changed: [kpg_origin -> kpg_plain]
+
+TASK [play connection local with a loop item delegate] *************************
+changed: [kpg_origin -> kpg_plain] => (item=kpg_plain)
+changed: [kpg_origin -> kpg_missing] => (item=kpg_missing)
+
+TASK [delegate ansible_connection=local outranks the play keyword] *************
+changed: [kpg_origin -> kpg_localvar]
+
+TASK [delegate ansible_connection=ssh outranks the play keyword] ***************
+[ERROR]: Task failed: Failed to connect to the host via ssh: ssh: connect to host 127.0.0.1 port 1: Connection refused
+Origin: <WORK>/playbook.yml:30:7
+
+28       delegate_to: kpg_localvar
+29       connection: ssh
+30     - name: delegate ansible_connection=ssh outranks the play keyword
+         ^ column 7
+
+fatal: [kpg_origin -> kpg_sshvar]: UNREACHABLE! => {"changed": false, "msg": "Task failed: Failed to connect to the host via ssh: ssh: connect to host 127.0.0.1 port 1: Connection refused", "unreachable": true}
+...ignoring
+
+PLAY [kpg_origin] **************************************************************
+
+TASK [task inside block connection local] **************************************
+changed: [kpg_origin -> kpg_plain]
+
+TASK [second task inside block connection local] *******************************
+changed: [kpg_origin -> kpg_missing]
+
+TASK [task connection local delegates to an inventory host] ********************
+changed: [kpg_origin -> kpg_plain]
+
+PLAY [kpg_origin] **************************************************************
+
+TASK [play var ansible_connection local delegates to an inventory host] ********
+changed: [kpg_origin -> kpg_plain]
+
+PLAY [kpg_origin] **************************************************************
+
+TASK [play connection ssh delegates to implicit localhost] *********************
+changed: [kpg_origin -> localhost]
+
+TASK [play connection ssh delegates to a delegate with ansible_connection=local] ***
+changed: [kpg_origin -> kpg_localvar]
+
+TASK [play connection ssh with a delegate that has no connection var] **********
+[ERROR]: Task failed: Failed to connect to the host via ssh: ssh: connect to host 127.0.0.1 port 1: Connection refused
+Origin: <WORK>/playbook.yml:76:7
+
+74       command: echo delegate-local
+75       delegate_to: kpg_localvar
+76     - name: play connection ssh with a delegate that has no connection var
+         ^ column 7
+
+fatal: [kpg_origin -> kpg_plain]: UNREACHABLE! => {"changed": false, "msg": "Task failed: Failed to connect to the host via ssh: ssh: connect to host 127.0.0.1 port 1: Connection refused", "unreachable": true}
+...ignoring
+
+PLAY RECAP *********************************************************************
+kpg_origin                 : ok=13   changed=11   unreachable=0    failed=0    skipped=0    rescued=0    ignored=2   
+

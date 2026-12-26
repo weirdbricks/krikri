@@ -1360,6 +1360,7 @@ module Krikri
         apply_host_var(inventory, "ansible_ssh_private_key_file", key_file)
       end
       if conn = connection_override
+        Krikri::RunOptions.connection_override = conn
         # -c sets the connection DEFAULT; a host's own ansible_connection variable
         # beats it (TaskExecutor._get_connection reads the variable over
         # play_context.connection, live-verified vs 2.21.6: `-c local` with an

@@ -1683,17 +1683,18 @@ module Krikri
     # own vars, so the delegate's own values win here; ansible_host/
     # ansible_ssh_host are dropped outright when the delegate defines
     # none - the origin's injected value must never name the ssh target,
-    # and ansible falls back to the delegate's own name. The same
-    # fallback rule the not-in-inventory delegate applies: the
-    # delegate's own connection setting, local for the localhost
-    # spellings, ssh otherwise - a delegate never inherits the origin's
-    # connection plugin. Keys the delegate does not define keep the
-    # origin context's value (unchanged behavior; only ansible_host,
-    # which build_vars_context fabricates for every origin host, and
-    # ansible_connection are dropped, so a task-level connection var
-    # override on the delegated task itself still applies where
+    # and ansible falls back to the delegate's own name. The effective
+    # connection plugin follows real's current_connection rule: the
+    # delegate's variable layers (play/task/extra vars, then the
+    # delegate's own inventory var, never the origin's own inventory var)
+    # outrank the task/block/play connection: keyword (with the -c
+    # default), then ssh (issue #3590). Keys the delegate does not define
+    # keep the origin context's value (unchanged behavior; only
+    # ansible_host, which build_vars_context fabricates for every origin
+    # host, and ansible_connection are dropped, so a task-level connection
+    # var override on the delegated task itself still applies where
     # ansible's own task-vars tier would put it).
-    private def delegated_dispatch_vars(host : Host, exec_host : Host, vars_context : Hash(String, JSON::Any)) : Hash(String, JSON::Any)
+    private def delegated_dispatch_vars(task : Task, host : Host, exec_host : Host, vars_context : Hash(String, JSON::Any)) : Hash(String, JSON::Any)
       dispatch = vars_context.dup
       dispatch.delete("ansible_host")
       dispatch.delete("ansible_ssh_host")
@@ -1704,7 +1705,7 @@ module Krikri
         dispatch["ansible_host"] = JSON::Any.new(exec_host.name)
       end
       dispatch["ansible_connection"] =
-        exec_host.vars["ansible_connection"]? || JSON::Any.new("ssh")
+        JSON::Any.new(delegated_dispatch_connection(task, host, exec_host, vars_context))
       # Which Python runs the module is the DELEGATE's business in real
       # ansible - that is how `delegate_to: localhost` ends up under the
       # implicit localhost's own interpreter (issue #1005) - so the
@@ -4706,7 +4707,7 @@ module Krikri
       # when:/failed_when: evaluation below keep the ORIGIN's context -
       # ansible templates a delegated task's args against the task's own
       # (origin) vars and books the result on the origin host.
-      dispatch_vars = exec_host == host ? vars_context : delegated_dispatch_vars(host, exec_host, vars_context)
+      dispatch_vars = exec_host == host ? vars_context : delegated_dispatch_vars(task, host, exec_host, vars_context)
 
       # ansible post-validates PlayContext right after `when:` and before
       # the connection plugin resolves, so this keyword failure wins over
@@ -4897,7 +4898,7 @@ module Krikri
       end
 
       if task.module_name == "ansible.builtin.reboot"
-        result = execute_reboot(substituted_params, exec_host, dispatch_vars, resolve_task_check_mode(task, dispatch_vars), task, substitutor, host, context_first: exec_host == host)
+        result = execute_reboot(substituted_params, exec_host, dispatch_vars, resolve_task_check_mode(task, dispatch_vars), task, substitutor, host, context_first: true)
         return apply_changed_failed_when(task, result, vars_context, host)
       end
 
@@ -4931,7 +4932,7 @@ module Krikri
       if violation = copy_literal_type_failure(task, substituted_params)
         return apply_changed_failed_when(task, violation, vars_context, host)
       end
-      copied = inline_copy_source_content(task, substituted_params, exec_host, dispatch_vars)
+      copied = inline_copy_source_content(task, substituted_params, exec_host, dispatch_vars, context_first: true)
       if copied.is_a?(JSON::Any)
         return apply_changed_failed_when(task, copied, vars_context, host)
       end
@@ -4949,7 +4950,7 @@ module Krikri
       if violation = unarchive_assemble_literal_type_failure(task, substituted_params)
         return apply_changed_failed_when(task, violation, vars_context, host)
       end
-      staged = stage_controller_side_src(task, substituted_params, exec_host, dispatch_vars)
+      staged = stage_controller_side_src(task, substituted_params, exec_host, dispatch_vars, context_first: true)
       if staged.is_a?(JSON::Any)
         return apply_changed_failed_when(task, staged, vars_context, host)
       end
@@ -5163,7 +5164,7 @@ module Krikri
       # PluginManager.become_premature_end_result. The `sudo -n` probe
       # only runs once the cheaper arms have already singled out a local
       # sudo dispatch with no configured become password.
-      goes_remote = PluginManager.remote_execution?(task.module_name, exec_host, dispatch_vars, context_first: exec_host == host)
+      goes_remote = PluginManager.remote_execution?(task.module_name, exec_host, dispatch_vars, context_first: true)
       controller_only = PluginManager.controller_only?(task.module_name)
       become_password = Passwords.become(dispatch_vars, host)
       sudo_noninteractive = false
@@ -5206,9 +5207,23 @@ module Krikri
           end
         end
       end
-      if PluginManager.remote_execution?(task.module_name, exec_host, dispatch_vars, context_first: exec_host == host)
+      if goes_remote
         wire_vars = dispatch_vars.dup
         wire_vars["ansible_connection"] = JSON::Any.new("local")
+      elsif exec_host != host
+        # A delegated task that runs LOCALLY still carries the origin's
+        # magic ansible_connection in wire_vars (real's task vars keep e.g.
+        # ssh there for a delegate with no connection var even under a play
+        # `connection: local`), but this plugin process runs on the
+        # controller and must treat its filesystem as local. A
+        # controller-only plugin (fetch/wait_for_connection) instead dials
+        # the delegate itself, so it needs the resolved connection.
+        wire_vars["ansible_connection"] =
+          if PluginManager.controller_only?(task.module_name)
+            dispatch_vars["ansible_connection"]? || JSON::Any.new("local")
+          else
+            JSON::Any.new("local")
+          end
       end
 
       # Remote raw must look like real's `ssh -tt` capture: ONE stream
@@ -5303,7 +5318,7 @@ module Krikri
         # hosts take the SSH fire-and-forget path inside execute_async
         # (needs the substitutor/become_user context the local path
         # re-derives itself).
-        async_result = execute_async(task, exec_host, config, dispatch_vars, substitutor, substituted_become_user, context_first: exec_host == host)
+        async_result = execute_async(task, exec_host, config, dispatch_vars, substitutor, substituted_become_user, context_first: true)
         poll_value = task.poll_seconds || AnsibleConfig.poll_interval
         async_wrapped = !poll_value.nil? && poll_value > 0
         return apply_changed_failed_when(task, stamp_interpreter_discovery(task, host, exec_host, vars_context, async_result, async_wrapped), vars_context, host)
@@ -5333,7 +5348,7 @@ module Krikri
       # when_passes? let it through (see its own comment), so a python
       # module behind a false when: still skips normally.
       if task.unavailable_module && (py_source = python_module_source_for(task))
-        result = execute_python_module(task, File.read(py_source), substituted_params, exec_host, dispatch_vars, wire_vars, become, become_user, substituted_become_user, substituted_env, dispatch_timeout, substituted_become_flags, daemon_scope_for(host, exec_host), context_first: exec_host == host, become_method: substituted_become_method)
+        result = execute_python_module(task, File.read(py_source), substituted_params, exec_host, dispatch_vars, wire_vars, become, become_user, substituted_become_user, substituted_env, dispatch_timeout, substituted_become_flags, daemon_scope_for(host, exec_host), context_first: true, become_method: substituted_become_method)
         if period = marker_task_timeout(result)
           return task_timeout_result(period)
         end
@@ -5367,7 +5382,7 @@ module Krikri
         # design, so the task's params must not reach it - otherwise the
         # shim's unsupported-parameter validation would fail the task with an
         # argspec message instead of the family's missing-library text.
-        result = execute_python_module(task, gate_source, {} of String => String, exec_host, dispatch_vars, wire_vars, become, become_user, substituted_become_user, substituted_env, dispatch_timeout, substituted_become_flags, daemon_scope_for(host, exec_host), context_first: exec_host == host, become_method: substituted_become_method)
+        result = execute_python_module(task, gate_source, {} of String => String, exec_host, dispatch_vars, wire_vars, become, become_user, substituted_become_user, substituted_env, dispatch_timeout, substituted_become_flags, daemon_scope_for(host, exec_host), context_first: true, become_method: substituted_become_method)
         if period = marker_task_timeout(result)
           return task_timeout_result(period)
         end
@@ -5395,7 +5410,7 @@ module Krikri
         dispatch_timeout,
         substituted_become_flags,
         daemon_scope_for(host, exec_host),
-        context_first: exec_host == host,
+        context_first: true,
         become_method: substituted_become_method
       )
 

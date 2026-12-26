@@ -1,0 +1,79 @@
+# Issue #3590: a delegated task inherits its task/block/play `connection:`
+# keyword unless the delegate's own vars define ansible_connection. A
+# delegate with no connection var runs locally under `connection: local`
+# here, while its own ansible_connection variable (or a play/task/extra
+# var) still wins. always-fail stands in for a dead ssh endpoint.
+- hosts: kpg_origin
+  gather_facts: false
+  connection: local
+  vars:
+    delegate_target: kpg_plain
+    ansible_python_interpreter: /usr/bin/python3
+  tasks:
+    - name: play connection local delegates to an inventory host
+      command: echo play-local
+      delegate_to: kpg_plain
+    - name: play connection local delegates to a host not in inventory
+      command: echo play-local-missing
+      delegate_to: kpg_missing
+    - name: play connection local delegates to a templated name
+      command: echo play-local-templated
+      delegate_to: "{{ delegate_target }}"
+    - name: play connection local with a loop item delegate
+      command: echo "{{ item }}"
+      delegate_to: "{{ item }}"
+      loop: [kpg_plain, kpg_missing]
+    - name: delegate ansible_connection=local outranks the play keyword
+      command: echo delegate-local-var
+      delegate_to: kpg_localvar
+      connection: ssh
+    - name: delegate ansible_connection=ssh outranks the play keyword
+      command: echo delegate-ssh-var
+      delegate_to: kpg_sshvar
+      ignore_unreachable: true
+
+- hosts: kpg_origin
+  gather_facts: false
+  vars:
+    ansible_python_interpreter: /usr/bin/python3
+  tasks:
+    - name: block connection local delegates to an inventory host
+      block:
+        - name: task inside block connection local
+          command: echo block-local
+          delegate_to: kpg_plain
+        - name: second task inside block connection local
+          command: echo block-local-2
+          delegate_to: kpg_missing
+      connection: local
+    - name: task connection local delegates to an inventory host
+      command: echo task-local
+      delegate_to: kpg_plain
+      connection: local
+
+- hosts: kpg_origin
+  gather_facts: false
+  vars:
+    ansible_connection: local
+    ansible_python_interpreter: /usr/bin/python3
+  tasks:
+    - name: play var ansible_connection local delegates to an inventory host
+      command: echo playvar-local
+      delegate_to: kpg_plain
+
+- hosts: kpg_origin
+  gather_facts: false
+  connection: ssh
+  vars:
+    ansible_python_interpreter: /usr/bin/python3
+  tasks:
+    - name: play connection ssh delegates to implicit localhost
+      command: echo implicit-localhost
+      delegate_to: localhost
+    - name: play connection ssh delegates to a delegate with ansible_connection=local
+      command: echo delegate-local
+      delegate_to: kpg_localvar
+    - name: play connection ssh with a delegate that has no connection var
+      command: echo play-ssh-default
+      delegate_to: kpg_plain
+      ignore_unreachable: true
