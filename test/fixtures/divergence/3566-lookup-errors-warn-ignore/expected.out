@@ -1,0 +1,615 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [warn] ********************************************************************
+ok: [localhost] => {}
+
+TASK [query ignore] ************************************************************
+ok: [localhost] => {
+    "msg": []
+}
+
+TASK [q warn] ******************************************************************
+ok: [localhost] => {
+    "msg": []
+}
+
+TASK [wantlist] ****************************************************************
+ok: [localhost] => {
+    "msg": []
+}
+
+TASK [query cannot turn wantlist off] ******************************************
+ok: [localhost] => {
+    "msg": []
+}
+
+TASK [warn then default] *******************************************************
+ok: [localhost] => {
+    "msg": "d"
+}
+
+TASK [length of query] *********************************************************
+ok: [localhost] => {
+    "msg": 0
+}
+
+TASK [length of lookup] ********************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.length' failed: object of type 'NoneType' has no len()
+
+Task failed.
+Origin: <WORK>/playbook.yml:35:7
+
+33       debug:
+34         msg: "{{ query('run_raises', 'a', errors='ignore') | length }}"
+35     - name: length of lookup
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:36:7
+
+34         msg: "{{ query('run_raises', 'a', errors='ignore') | length }}"
+35     - name: length of lookup
+36       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The filter plugin 'ansible.builtin.length' failed: object of type 'NoneType' has no len()
+Origin: <WORK>/playbook.yml:37:14
+
+35     - name: length of lookup
+36       debug:
+37         msg: "{{ lookup('run_raises', 'a', errors='ignore') | length }}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.length' failed: object of type 'NoneType' has no len()"}
+...ignoring
+
+TASK [cause raised while handling another] *************************************
+ok: [localhost] => {}
+
+TASK [not a list] **************************************************************
+ok: [localhost] => {}
+
+TASK [errors from a variable] **************************************************
+ok: [localhost] => {}
+
+TASK [block] *******************************************************************
+ok: [localhost] => {
+    "msg": "|[]"
+}
+
+TASK [template file] ***********************************************************
+ok: [localhost] => {
+    "msg": "T=|[]\n"
+}
+
+TASK [set_fact] ****************************************************************
+ok: [localhost]
+
+TASK [set_fact result] *********************************************************
+ok: [localhost] => {
+    "msg": [
+        true,
+        []
+    ]
+}
+
+TASK [values are matched exactly] **********************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The lookup plugin 'run_raises' failed: run refused
+
+Task failed.
+Origin: <WORK>/playbook.yml:61:7
+
+59       debug:
+60         msg: "{{ [a is none, b] }}"
+61     - name: values are matched exactly
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:62:7
+
+60         msg: "{{ [a is none, b] }}"
+61     - name: values are matched exactly
+62       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The lookup plugin 'run_raises' failed: run refused
+Origin: <WORK>/playbook.yml:63:14
+
+61     - name: values are matched exactly
+62       debug:
+63         msg: "{{ lookup('run_raises', 'a', errors='Warn') }}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The lookup plugin 'run_raises' failed: run refused"}
+...ignoring
+
+TASK [file] ********************************************************************
+ok: [localhost] => {}
+
+TASK [file under its full name] ************************************************
+ok: [localhost] => {}
+
+TASK [file list] ***************************************************************
+ok: [localhost] => {
+    "msg": []
+}
+
+TASK [pipe] ********************************************************************
+ok: [localhost] => {}
+
+TASK [lines] *******************************************************************
+ok: [localhost] => {
+    "msg": []
+}
+
+TASK [first_found] *************************************************************
+ok: [localhost] => {}
+
+TASK [first_found list] ********************************************************
+ok: [localhost] => {
+    "msg": []
+}
+
+TASK [missing template] ********************************************************
+ok: [localhost] => {}
+
+TASK [dict] ********************************************************************
+ok: [localhost] => {
+    "msg": []
+}
+
+TASK [sequence] ****************************************************************
+ok: [localhost] => {}
+
+TASK [loop over a failed query] ************************************************
+skipping: [localhost]
+
+TASK [condition] ***************************************************************
+ok: [localhost] => {
+    "msg": "reached"
+}
+
+TASK [nested native outer] *****************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The lookup plugin 'file' failed: Unable to access the file '/nonexistent-3566': File not found. Use -vvvvv to see paths searched.
+
+Task failed.
+Origin: <WORK>/playbook.yml:104:7
+
+102       when: query('run_raises', 'a', errors='ignore') | length == 0
+103     # A nested lookup's failure is never the outer lookup's to swallow.
+104     - name: nested native outer
+          ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:105:7
+
+103     # A nested lookup's failure is never the outer lookup's to swallow.
+104     - name: nested native outer
+105       debug:
+          ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The lookup plugin 'file' failed: Unable to access the file '/nonexistent-3566': File not found. Use -vvvvv to see paths searched.
+Origin: <WORK>/playbook.yml:106:14
+
+104     - name: nested native outer
+105       debug:
+106         msg: "[{{ lookup('env', lookup('file', '/nonexistent-3566'), errors='ignore') }}]"
+                 ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The lookup plugin 'file' failed: Unable to access the file '/nonexistent-3566': File not found. Use -vvvvv to see paths searched."}
+...ignoring
+
+TASK [nested python outer] *****************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The lookup plugin 'file' failed: Unable to access the file '/nonexistent-3566': File not found. Use -vvvvv to see paths searched.
+
+Task failed.
+Origin: <WORK>/playbook.yml:108:7
+
+106         msg: "[{{ lookup('env', lookup('file', '/nonexistent-3566'), errors='ignore') }}]"
+107       ignore_errors: true
+108     - name: nested python outer
+          ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:109:7
+
+107       ignore_errors: true
+108     - name: nested python outer
+109       debug:
+          ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The lookup plugin 'file' failed: Unable to access the file '/nonexistent-3566': File not found. Use -vvvvv to see paths searched.
+Origin: <WORK>/playbook.yml:110:14
+
+108     - name: nested python outer
+109       debug:
+110         msg: "[{{ lookup('run_raises', lookup('file', '/nonexistent-3566'), errors='warn') }}]"
+                 ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The lookup plugin 'file' failed: Unable to access the file '/nonexistent-3566': File not found. Use -vvvvv to see paths searched."}
+...ignoring
+
+TASK [nested query] ************************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The lookup plugin 'pipe' failed: lookup_plugin.pipe(exit 3) returned 3
+
+Task failed.
+Origin: <WORK>/playbook.yml:112:7
+
+110         msg: "[{{ lookup('run_raises', lookup('file', '/nonexistent-3566'), errors='warn') }}]"
+111       ignore_errors: true
+112     - name: nested query
+          ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:113:7
+
+111       ignore_errors: true
+112     - name: nested query
+113       debug:
+          ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The lookup plugin 'pipe' failed: lookup_plugin.pipe(exit 3) returned 3
+Origin: <WORK>/playbook.yml:114:14
+
+112     - name: nested query
+113       debug:
+114         msg: "{{ query('file', lookup('pipe', 'exit 3'), errors='ignore') }}"
+                 ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The lookup plugin 'pipe' failed: lookup_plugin.pipe(exit 3) returned 3"}
+...ignoring
+
+TASK [lazy variable term] ******************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The lookup plugin 'file' failed: Unable to access the file '/nonexistent-3566': File not found. Use -vvvvv to see paths searched.
+
+Task failed.
+Origin: <WORK>/playbook.yml:116:7
+
+114         msg: "{{ query('file', lookup('pipe', 'exit 3'), errors='ignore') }}"
+115       ignore_errors: true
+116     - name: lazy variable term
+          ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:117:7
+
+115       ignore_errors: true
+116     - name: lazy variable term
+117       debug:
+          ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The lookup plugin 'file' failed: Unable to access the file '/nonexistent-3566': File not found. Use -vvvvv to see paths searched.
+Origin: <WORK>/playbook.yml:118:14
+
+116     - name: lazy variable term
+117       debug:
+118         msg: "{{ query('file', lazy, errors='ignore') }}"
+                 ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The lookup plugin 'file' failed: Unable to access the file '/nonexistent-3566': File not found. Use -vvvvv to see paths searched."}
+...ignoring
+
+TASK [nested in a block] *******************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The lookup plugin 'file' failed: Unable to access the file '/nonexistent-3566': File not found. Use -vvvvv to see paths searched.
+
+Task failed.
+Origin: <WORK>/playbook.yml:120:7
+
+118         msg: "{{ query('file', lazy, errors='ignore') }}"
+119       ignore_errors: true
+120     - name: nested in a block
+          ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:121:7
+
+119       ignore_errors: true
+120     - name: nested in a block
+121       debug:
+          ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The lookup plugin 'file' failed: Unable to access the file '/nonexistent-3566': File not found. Use -vvvvv to see paths searched.
+Origin: <WORK>/playbook.yml:122:14
+
+120     - name: nested in a block
+121       debug:
+122         msg: "{% if true %}{{ lookup('pipe', lookup('file', '/nonexistent-3566'), errors='ignore') }}{% endif %}"
+                 ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The lookup plugin 'file' failed: Unable to access the file '/nonexistent-3566': File not found. Use -vvvvv to see paths searched."}
+...ignoring
+
+TASK [nested keyword] **********************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The lookup plugin 'file' failed: Unable to access the file '/nonexistent-3566': File not found. Use -vvvvv to see paths searched.
+
+Task failed.
+Origin: <WORK>/playbook.yml:124:7
+
+122         msg: "{% if true %}{{ lookup('pipe', lookup('file', '/nonexistent-3566'), errors='ignore') }}{% endif %}"
+123       ignore_errors: true
+124     - name: nested keyword
+          ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:125:7
+
+123       ignore_errors: true
+124     - name: nested keyword
+125       debug:
+          ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The lookup plugin 'file' failed: Unable to access the file '/nonexistent-3566': File not found. Use -vvvvv to see paths searched.
+Origin: <WORK>/playbook.yml:126:14
+
+124     - name: nested keyword
+125       debug:
+126         msg: "[{{ lookup('env', 'NOPE_3566', default=lookup('file', '/nonexistent-3566'), errors='ignore') }}]"
+                 ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The lookup plugin 'file' failed: Unable to access the file '/nonexistent-3566': File not found. Use -vvvvv to see paths searched."}
+...ignoring
+
+TASK [nested errors value] *****************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The lookup plugin 'file' failed: Unable to access the file '/nonexistent-3566': File not found. Use -vvvvv to see paths searched.
+
+Task failed.
+Origin: <WORK>/playbook.yml:128:7
+
+126         msg: "[{{ lookup('env', 'NOPE_3566', default=lookup('file', '/nonexistent-3566'), errors='ignore') }}]"
+127       ignore_errors: true
+128     - name: nested errors value
+          ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:129:7
+
+127       ignore_errors: true
+128     - name: nested errors value
+129       debug:
+          ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The lookup plugin 'file' failed: Unable to access the file '/nonexistent-3566': File not found. Use -vvvvv to see paths searched.
+Origin: <WORK>/playbook.yml:130:14
+
+128     - name: nested errors value
+129       debug:
+130         msg: "[{{ lookup('file', '/nonexistent-3566b', errors=lazy) }}]"
+                 ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The lookup plugin 'file' failed: Unable to access the file '/nonexistent-3566': File not found. Use -vvvvv to see paths searched."}
+...ignoring
+
+TASK [nested in first_found params] ********************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The lookup plugin 'file' failed: Unable to access the file '/nonexistent-3566': File not found. Use -vvvvv to see paths searched.
+
+Task failed.
+Origin: <WORK>/playbook.yml:132:7
+
+130         msg: "[{{ lookup('file', '/nonexistent-3566b', errors=lazy) }}]"
+131       ignore_errors: true
+132     - name: nested in first_found params
+          ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:133:7
+
+131       ignore_errors: true
+132     - name: nested in first_found params
+133       debug:
+          ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The lookup plugin 'file' failed: Unable to access the file '/nonexistent-3566': File not found. Use -vvvvv to see paths searched.
+Origin: <WORK>/playbook.yml:134:14
+
+132     - name: nested in first_found params
+133       debug:
+134         msg: "[{{ lookup('first_found', lazy_files, errors='ignore') }}]"
+                 ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The lookup plugin 'file' failed: Unable to access the file '/nonexistent-3566': File not found. Use -vvvvv to see paths searched."}
+...ignoring
+
+TASK [undefined in first_found params] *****************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': 'nope_3566' is undefined
+
+Task failed.
+Origin: <WORK>/playbook.yml:136:7
+
+134         msg: "[{{ lookup('first_found', lazy_files, errors='ignore') }}]"
+135       ignore_errors: true
+136     - name: undefined in first_found params
+          ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:137:7
+
+135       ignore_errors: true
+136     - name: undefined in first_found params
+137       debug:
+          ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg'.
+Origin: <WORK>/playbook.yml:138:14
+
+136     - name: undefined in first_found params
+137       debug:
+138         msg: "[{{ lookup('first_found', undefined_files, errors='ignore') }}]"
+                 ^ column 14
+
+<<< caused by >>>
+
+'nope_3566' is undefined
+Origin: <WORK>/playbook.yml:12:15
+
+10       files: ["{{ lookup('file', '/nonexistent-3566') }}"]
+11     undefined_files:
+12       files: ["{{ nope_3566 }}"]
+                 ^ column 15
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': 'nope_3566' is undefined"}
+...ignoring
+
+TASK [nested in a template file] ***********************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The lookup plugin 'file' failed: Unable to access the file '/nonexistent-3566': File not found. Use -vvvvv to see paths searched.
+
+Task failed.
+Origin: <WORK>/playbook.yml:140:7
+
+138         msg: "[{{ lookup('first_found', undefined_files, errors='ignore') }}]"
+139       ignore_errors: true
+140     - name: nested in a template file
+          ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:141:7
+
+139       ignore_errors: true
+140     - name: nested in a template file
+141       debug:
+          ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The lookup plugin 'file' failed: Unable to access the file '/nonexistent-3566': File not found. Use -vvvvv to see paths searched.
+Origin: <WORK>/playbook.yml:142:14
+
+140     - name: nested in a template file
+141       debug:
+142         msg: "[{{ lookup('template', 'inner.j2', errors='ignore') }}]"
+                 ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The lookup plugin 'file' failed: Unable to access the file '/nonexistent-3566': File not found. Use -vvvvv to see paths searched."}
+...ignoring
+
+TASK [nested ignored inside] ***************************************************
+ok: [localhost] => {
+    "msg": [
+        ""
+    ]
+}
+
+TASK [errors from a task variable] *********************************************
+ok: [localhost] => {
+    "msg": []
+}
+
+TASK [wantlist warn] ***********************************************************
+ok: [localhost] => {
+    "msg": []
+}
+
+TASK [concatenated] ************************************************************
+ok: [localhost] => {
+    "msg": "ab"
+}
+
+TASK [undefined result] ********************************************************
+ok: [localhost] => {
+    "msg": "d"
+}
+
+TASK [nested lazy variable in set_fact] ****************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.set_fact' failed: Error while resolving value for 'z': The lookup plugin 'file' failed: Unable to access the file '/nonexistent-3566': File not found. Use -vvvvv to see paths searched.
+
+Task failed.
+Origin: <WORK>/playbook.yml:164:7
+
+162         msg: "{{ lookup('vars', 'nope_3566', errors='ignore') | default('d') }}"
+163       ignore_errors: true
+164     - name: nested lazy variable in set_fact
+          ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.set_fact' failed.
+Origin: <WORK>/playbook.yml:165:7
+
+163       ignore_errors: true
+164     - name: nested lazy variable in set_fact
+165       set_fact:
+          ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'z': The lookup plugin 'file' failed: Unable to access the file '/nonexistent-3566': File not found. Use -vvvvv to see paths searched.
+Origin: <WORK>/playbook.yml:166:12
+
+164     - name: nested lazy variable in set_fact
+165       set_fact:
+166         z: "{{ lookup('pipe', lazy, errors='ignore') }}"
+               ^ column 12
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Finalization of task args for 'ansible.builtin.set_fact' failed: Error while resolving value for 'z': The lookup plugin 'file' failed: Unable to access the file '/nonexistent-3566': File not found. Use -vvvvv to see paths searched."}
+...ignoring
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=43   changed=0    unreachable=0    failed=0    skipped=1    rescued=0    ignored=13  
+
+[WARNING]: An error occurred while running the lookup plugin 'run_raises': run refused
+[WARNING]: An error occurred while running the lookup plugin 'run_raises': bad value
+[WARNING]: An error occurred while running the lookup plugin 'run_raises': outer failed: invalid literal for int() with base 10: 'x'
+[WARNING]: An error occurred while running the lookup plugin 'run_raises': outer failed again
+
+An error occurred while running the lookup plugin 'run_raises'.
+
+<<< caused by >>>
+
+outer failed again
+
+[WARNING]: An error occurred while running the lookup plugin 'run_raises': returned <class 'str'> instead of <class 'list'>
+[WARNING]: An error occurred while running the lookup plugin 'file': Unable to access the file '/nonexistent-3566': File not found. Use -vvvvv to see paths searched.
+[WARNING]: An error occurred while running the lookup plugin 'ansible.builtin.file': Unable to access the file '/nonexistent-3566b': File not found. Use -vvvvv to see paths searched.
+[WARNING]: An error occurred while running the lookup plugin 'pipe': lookup_plugin.pipe(exit 3) returned 3
+[WARNING]: An error occurred while running the lookup plugin 'first_found': No file was found when using first_found.
+[WARNING]: Unable to find 'nonexistent-3566.j2' in expected paths (use -vvvvv to see paths)
+[WARNING]: An error occurred while running the lookup plugin 'template': the template file nonexistent-3566.j2 could not be found for the lookup
+[WARNING]: An error occurred while running the lookup plugin 'dict': the 'dict' lookup plugin expects a dictionary, got 'a' of type <class 'str'>)
+[WARNING]: An error occurred while running the lookup plugin 'sequence': to count backwards make stride negative
+[WARNING]: An error occurred while running the lookup plugin 'file': Unable to access the file '/nonexistent-3566c': File not found. Use -vvvvv to see paths searched.

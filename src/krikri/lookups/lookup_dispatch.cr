@@ -4,6 +4,7 @@ require "../collection_index"
 require "../aws_secret_lookup"
 require "../onepassword_lookup"
 require "./lookup_terms"
+require "./lookup_errors_option"
 
 module Krikri
   module VariableSubstitutor
@@ -221,6 +222,12 @@ module Krikri
         # term.
         raw_lookup_type = raw_parts[0]?.try { |part| quoted_string_literal(part.strip) }.try(&.as_s?)
         null_carry_file_lookup = raw_lookup_type.try(&.in?("file", "ansible.builtin.file", "ansible.legacy.file")) || false
+        # errors= guards run() only, never the evaluation of terms and
+        # keywords. The arms here interleave the two, so such a call is the
+        # engine's - except first_found, whose arm is the strict one about an
+        # undefined value in its params, as ansible is.
+        return lookup_via_engine(query_mode ? "query" : "lookup", args) if engine_errors_call?(raw_parts)
+
         parts, kwargs = split_lookup_keyword_args(
           raw_parts.map { |part| rerender_double_templated_literal(part, null_carry_file_lookup) },
         )
@@ -262,6 +269,51 @@ module Krikri
           raise UndefinedVariableError.new("'#{undefined_name}' is undefined", undefined_name)
         end
 
+        begin
+          dispatch_lookup(lookup_type, original_lookup_type, parts, kwargs, query_mode)
+        rescue ex : PythonLookupRunner::LookupError | LookupPluginError | FirstFoundLookupError | PipeLookupError
+          # Also marks a strict failure as nested for any lookup around this one.
+          raise ex unless LookupErrorsOption.swallows?(original_lookup_type || "", lookup_errors_option(kwargs), ex)
+          return "" unless query_mode || kwargs.any? { |part| part.strip.downcase.starts_with?("wantlist=true") }
+          @lookup_list_form = true
+          "[]"
+        end
+      end
+
+      # Whether an errors= call is one to hand to the engine.
+      private def engine_errors_call?(parts : Array(String)) : Bool
+        name = parts[0]?.try { |part| quoted_string_literal(part.strip) }.try(&.as_s?)
+        return false if name.try(&.sub(/^ansible\.(builtin|legacy)\./, "")) == "first_found"
+        split_lookup_keyword_args(parts)[1].any? { |kwarg| kwarg.partition('=')[0].strip == "errors" }
+      end
+
+      # The errors= keyword's value; nil (strict) unless it is a string.
+      private def lookup_errors_option(kwargs : Array(String)) : String?
+        kwargs.each do |kwarg|
+          key, _, value = kwarg.strip.partition('=')
+          return evaluate_lookup_term(value).as_s? if key.strip == "errors"
+        end
+        nil
+      end
+
+      # The engine's answer in this evaluator's string form ("" for None).
+      private def lookup_via_engine(function : String, args : String) : String
+        boxed = evaluate_structured_with_undefined("#{function}(#{args})")
+        return "undefined" if !boxed || boxed[0].raw.is_a?(KrikriJinja::Undefined)
+        value = boxed[1]
+        return "" if value.raw.nil?
+        @lookup_list_form = true if value.raw.is_a?(Array)
+        @lookup.format_value(value)
+      rescue ex : KrikriJinja::TemplateError
+        # The engine wraps whatever the lookup raised; give the task failure
+        # back as the lookup error it is, already past its own errors=.
+        failure = PythonLookupRunner::LookupError.new(ex.raw_message)
+        failure.left_a_lookup = true
+        raise failure
+      end
+
+      private def dispatch_lookup(lookup_type : String?, original_lookup_type : String?,
+                                  parts : Array(String), kwargs : Array(String), query_mode : Bool) : String
         evaluate_lookup_scalar(lookup_type, parts, kwargs, query_mode,
           spelled_name: original_lookup_type) ||
           evaluate_lookup_file(lookup_type, parts, kwargs, query_mode) ||
@@ -397,29 +449,13 @@ module Krikri
           outcome = PythonLookupRunner.call_lookup_result(lookup_type, source, terms, variables, options)
         rescue ex : PythonLookupRunner::LookupUnavailableError
           return nil if ex.unavailable?
-          # A dispatched plugin failure is a real task failure in
-          # Ansible (the plugin's own error) - same hard-failure
-          # convention as lookup_pipe's PipeLookupError; the generic
-          # lookup errors='ignore' option keeps the empty-result
-          # behavior instead (verified live against 2.19.4 there).
-          return "" if !ex.load_time? && first_found_errors_ignore?(kwargs)
           raise ex
         end
         # ansible's lookup()/query() accept only a Sequence from the
-        # plugin (is_sequence excludes str/bytes): anything else raises
-        # "returned <class 'X'> instead of <class 'list'>" inside the
-        # same try the generic errors= option guards, so warn/ignore
-        # carry on with an empty result instead of failing the task.
+        # plugin (is_sequence excludes str/bytes).
         unless outcome.sequence
-          detail = "returned #{outcome.type_repr} instead of <class 'list'>"
-          if first_found_errors_ignore?(kwargs) || lookup_errors_warn?(kwargs)
-            if lookup_errors_warn?(kwargs)
-              ResultDisplay.emit_display_warning(
-                "An error occurred while running the lookup plugin '#{lookup_type}': #{detail}")
-            end
-            return ""
-          end
-          raise PythonLookupRunner::LookupError.new("The lookup plugin '#{lookup_type}' failed: #{detail}")
+          raise PythonLookupRunner::LookupError.new(
+            "The lookup plugin '#{lookup_type}' failed: returned #{outcome.type_repr} instead of <class 'list'>")
         end
         result = outcome.value
 
@@ -508,17 +544,6 @@ module Krikri
         begin
           result = Krikri::OnePasswordLookup.run(terms, options)
         rescue ex : Krikri::OnePasswordLookup::Error
-          # Ansible's generic lookup errors= option swallows a dispatched
-          # plugin failure: warn warns and carries on, ignore just carries
-          # on, both with an empty result (the same split the file/template
-          # lookups make).
-          if first_found_errors_ignore?(kwargs) || lookup_errors_warn?(kwargs)
-            if lookup_errors_warn?(kwargs)
-              ResultDisplay.emit_display_warning(
-                "An error occurred while running the lookup plugin '#{name}': #{ex.message}")
-            end
-            return ""
-          end
           raise PythonLookupRunner::LookupError.new("The lookup plugin '#{name}' failed: #{ex.message}")
         end
         lookup_scalar_result(result, kwargs, query_mode)
@@ -536,6 +561,7 @@ module Krikri
       private def evaluate_query(args : String) : String
         parts = expand_trailing_star_arg(split_top_level_commas(args))
         lookup_type = parts[0]?.try { |part| quoted_string_literal(part.strip) }.try(&.as_s?)
+        return lookup_via_engine("query", args) if engine_errors_call?(parts)
 
         if lookup_type == "first_found"
           # kwargs split AFTER the type is read - `errors='ignore'`
@@ -554,13 +580,9 @@ module Krikri
             result = VarSubstitutor.with_lookup_params_container(term, @vars) do
               evaluate_first_found(params)
             end
-          rescue ex : FirstFoundLookupError | UndefinedVariableError
-            # Ansible's generic lookup `errors='ignore'` option
-            # swallows lookup errors and returns an empty result - with
-            # the LIST term form there is no `skip:` sub-key, so this is
-            # the only way the calling role can tolerate a no-match host.
-            return "[]" if first_found_errors_ignore?(kwargs)
-            raise ex
+          rescue ex : FirstFoundLookupError
+            raise ex unless LookupErrorsOption.swallows?("first_found", lookup_errors_option(kwargs), ex)
+            return "[]"
           end
           return "[]" if result == "undefined" || result == "[]"
           return [result].to_json
@@ -581,20 +603,6 @@ module Krikri
 
         parsed = (JSON.parse(raw) rescue nil)
         parsed.try(&.as_a?) ? raw : [raw].to_json
-      end
-
-      private def first_found_errors_ignore?(kwargs : Array(String)) : Bool
-        kwargs.any? do |kwarg|
-          key, _, value = kwarg.strip.partition('=')
-          key.strip.downcase == "errors" && value.strip.delete("'\"").downcase == "ignore"
-        end
-      end
-
-      private def lookup_errors_warn?(kwargs : Array(String)) : Bool
-        kwargs.any? do |kwarg|
-          key, _, value = kwarg.strip.partition('=')
-          key.strip.downcase == "errors" && value.strip.delete("'\"").downcase == "warn"
-        end
       end
 
       # Renders a single `lookup('list'/'items'/'together'/'nested', ...)`

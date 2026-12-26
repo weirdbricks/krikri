@@ -49,19 +49,10 @@ module Krikri
         term = parts[1]?
         params = term.try { |part| first_found_params(part) }
         return "undefined" unless params
-        begin
-          # The params variable's own leaves carry their declarations
-          # into this render (see #with_lookup_params_container).
-          result = VarSubstitutor.with_lookup_params_container(term, @vars) do
-            evaluate_first_found(params, spelled_name)
-          end
-        rescue ex : FirstFoundLookupError | UndefinedVariableError
-          # The generic lookup `errors='ignore'` option: same
-          # empty-result tolerance the query()/with_ path already
-          # honors (Ansible swallows the lookup error - a plain
-          # lookup renders EMPTY, not "[]").
-          return "" if first_found_errors_ignore?(kwargs)
-          raise ex
+        # The params variable's own leaves carry their declarations
+        # into this render (see #with_lookup_params_container).
+        result = VarSubstitutor.with_lookup_params_container(term, @vars) do
+          evaluate_first_found(params, spelled_name)
         end
         # first_found returns a one-element LIST; wantlist=True keeps it.
         # Ignoring the option made `lookup(..., wantlist=True)` a bare

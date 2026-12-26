@@ -1,0 +1,167 @@
+# errors= covers anything a lookup's run() raises: 'warn' warns, 'ignore' is
+# silent, both give None ([] under query/wantlist), any other value is strict.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    mode: warn
+    lazy: "{{ lookup('file', '/nonexistent-3566') }}"
+    lazy_files:
+      files: ["{{ lookup('file', '/nonexistent-3566') }}"]
+    undefined_files:
+      files: ["{{ nope_3566 }}"]
+  tasks:
+    - name: warn
+      debug:
+        msg: "{{ lookup('run_raises', 'a', errors='warn') }}"
+    - name: query ignore
+      debug:
+        msg: "{{ query('run_raises', 'a', errors='ignore') }}"
+    - name: q warn
+      debug:
+        msg: "{{ q('run_raises', 'value', errors='warn') }}"
+    - name: wantlist
+      debug:
+        msg: "{{ lookup('run_raises', 'a', errors='ignore', wantlist=True) }}"
+    - name: query cannot turn wantlist off
+      debug:
+        msg: "{{ query('run_raises', 'a', errors='ignore', wantlist=False) }}"
+    - name: warn then default
+      debug:
+        msg: "{{ lookup('run_raises', 'from', errors='warn') | default('d', true) }}"
+    - name: length of query
+      debug:
+        msg: "{{ query('run_raises', 'a', errors='ignore') | length }}"
+    - name: length of lookup
+      debug:
+        msg: "{{ lookup('run_raises', 'a', errors='ignore') | length }}"
+      ignore_errors: true
+    - name: cause raised while handling another
+      debug:
+        msg: "{{ lookup('run_raises', 'ctx', errors='warn') }}"
+    - name: not a list
+      debug:
+        msg: "{{ lookup('run_raises', 'str', errors='warn') }}"
+    - name: errors from a variable
+      debug:
+        msg: "{{ lookup('run_raises', 'value', errors=mode) }}"
+    - name: block
+      debug:
+        msg: "{% if true %}{{ lookup('run_raises', 'a', errors='ignore') }}|{{ query('run_raises', 'a', errors='ignore') }}{% endif %}"
+    - name: template file
+      debug:
+        msg: "{{ lookup('template', 'errors.j2') }}"
+    - name: set_fact
+      set_fact:
+        a: "{{ lookup('run_raises', 'a', errors='ignore') }}"
+        b: "{{ query('run_raises', 'a', errors='ignore') }}"
+    - name: set_fact result
+      debug:
+        msg: "{{ [a is none, b] }}"
+    - name: values are matched exactly
+      debug:
+        msg: "{{ lookup('run_raises', 'a', errors='Warn') }}"
+      ignore_errors: true
+    - name: file
+      debug:
+        msg: "{{ lookup('file', '/nonexistent-3566', errors='warn') }}"
+    - name: file under its full name
+      debug:
+        msg: "{{ lookup('ansible.builtin.file', '/nonexistent-3566b', errors='warn') }}"
+    - name: file list
+      debug:
+        msg: "{{ query('file', '/nonexistent-3566', errors='ignore') }}"
+    - name: pipe
+      debug:
+        msg: "{{ lookup('pipe', 'exit 3', errors='warn') }}"
+    - name: lines
+      debug:
+        msg: "{{ query('lines', 'exit 3', errors='ignore') }}"
+    - name: first_found
+      debug:
+        msg: "{{ lookup('first_found', 'nonexistent-3566', errors='warn') }}"
+    - name: first_found list
+      debug:
+        msg: "{{ query('first_found', 'nonexistent-3566', errors='ignore') }}"
+    - name: missing template
+      debug:
+        msg: "{{ lookup('template', 'nonexistent-3566.j2', errors='warn') }}"
+    - name: dict
+      debug:
+        msg: "{{ query('dict', 'a', errors='warn') }}"
+    - name: sequence
+      debug:
+        msg: "{{ lookup('sequence', 'start=2 end=1 stride=1', errors='warn') }}"
+    - name: loop over a failed query
+      debug:
+        msg: "{{ item }}"
+      loop: "{{ query('run_raises', 'a', errors='ignore') }}"
+    - name: condition
+      debug:
+        msg: reached
+      when: query('run_raises', 'a', errors='ignore') | length == 0
+    # A nested lookup's failure is never the outer lookup's to swallow.
+    - name: nested native outer
+      debug:
+        msg: "[{{ lookup('env', lookup('file', '/nonexistent-3566'), errors='ignore') }}]"
+      ignore_errors: true
+    - name: nested python outer
+      debug:
+        msg: "[{{ lookup('run_raises', lookup('file', '/nonexistent-3566'), errors='warn') }}]"
+      ignore_errors: true
+    - name: nested query
+      debug:
+        msg: "{{ query('file', lookup('pipe', 'exit 3'), errors='ignore') }}"
+      ignore_errors: true
+    - name: lazy variable term
+      debug:
+        msg: "{{ query('file', lazy, errors='ignore') }}"
+      ignore_errors: true
+    - name: nested in a block
+      debug:
+        msg: "{% if true %}{{ lookup('pipe', lookup('file', '/nonexistent-3566'), errors='ignore') }}{% endif %}"
+      ignore_errors: true
+    - name: nested keyword
+      debug:
+        msg: "[{{ lookup('env', 'NOPE_3566', default=lookup('file', '/nonexistent-3566'), errors='ignore') }}]"
+      ignore_errors: true
+    - name: nested errors value
+      debug:
+        msg: "[{{ lookup('file', '/nonexistent-3566b', errors=lazy) }}]"
+      ignore_errors: true
+    - name: nested in first_found params
+      debug:
+        msg: "[{{ lookup('first_found', lazy_files, errors='ignore') }}]"
+      ignore_errors: true
+    - name: undefined in first_found params
+      debug:
+        msg: "[{{ lookup('first_found', undefined_files, errors='ignore') }}]"
+      ignore_errors: true
+    - name: nested in a template file
+      debug:
+        msg: "[{{ lookup('template', 'inner.j2', errors='ignore') }}]"
+      ignore_errors: true
+    - name: nested ignored inside
+      debug:
+        msg: "{{ query('env', lookup('file', '/nonexistent-3566', errors='ignore') | default('NOPE_3566', true)) }}"
+      ignore_errors: true
+    - name: errors from a task variable
+      debug:
+        msg: "{{ query('file', '/nonexistent-3566', errors=mode) }}"
+      ignore_errors: true
+    - name: wantlist warn
+      debug:
+        msg: "{{ lookup('file', '/nonexistent-3566c', errors='warn', wantlist=True) }}"
+      ignore_errors: true
+    - name: concatenated
+      debug:
+        msg: "a{{ lookup('file', '/nonexistent-3566', errors='ignore') }}b"
+      ignore_errors: true
+    - name: undefined result
+      debug:
+        msg: "{{ lookup('vars', 'nope_3566', errors='ignore') | default('d') }}"
+      ignore_errors: true
+    - name: nested lazy variable in set_fact
+      set_fact:
+        z: "{{ lookup('pipe', lazy, errors='ignore') }}"
+      ignore_errors: true

@@ -1,4 +1,5 @@
 require "json"
+require "./lookups/lookup_failure_origin"
 require "./keyword_message"
 require "./expression_failure"
 require "./plugin_failure"
@@ -458,6 +459,7 @@ module Krikri
   # sentinel string the code path used to return (which became "include_
   # vars: file not found: undefined" at the include_vars: consumer).
   class FirstFoundLookupError < ExpressionFailure
+    include LookupFailureOrigin
   end
 
   # Raised by the pipe lookup (ExpressionEvaluator's #lookup_pipe) when
@@ -470,6 +472,7 @@ module Krikri
   # play run seven tasks past Ansible's hard stop). Ansible
   # raises regardless of how much stdout the command already produced.
   class PipeLookupError < ExpressionFailure
+    include LookupFailureOrigin
   end
 
   # Raised by a lookup plugin that RAN and failed for a reason real
@@ -489,6 +492,8 @@ module Krikri
   # The lookup plugin 'file' failed: ..." while this engine either
   # reported "'cert_pubkey_fingerprint' is undefined" or crashed.
   class LookupPluginError < ExpressionFailure
+    include LookupFailureOrigin
+
     # The plugin's underlying error when ansible's chain shows it as its own
     # innermost stanza - an ansible-core config-manager rejection such as
     # merge_variables' invalid `override` choice (issue #2799), the same shape

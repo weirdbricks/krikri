@@ -1,5 +1,6 @@
 require "json"
 require "./expression_failure"
+require "./lookups/lookup_failure_origin"
 require "./bigint_json"
 require "./spawn_error"
 require "./controller_python"
@@ -68,6 +69,8 @@ module Krikri
     # (Ansible fails the task with the plugin's own error) - it is
     # never an "unknown lookup" condition.
     class LookupError < Krikri::ExpressionFailure
+      include LookupFailureOrigin
+
       # The plugin's wrapped exception text when ansible's chain shows it
       # as its own innermost stanza (ini's rejected `type`, issue #2748).
       property cause_record : String?
@@ -283,7 +286,7 @@ module Krikri
                   else                "The lookup plugin '#{name}' failed#{detail.empty? ? "." : ": #{detail}"}"
                   end
         raise LookupUnavailableError.new(kind, message,
-          chained: kind == "load" && result["chained"]?.try(&.as_bool?) == true)
+          chained: result["chained"]?.try(&.as_bool?) == true)
       end
       LookupOutcome.new(
         value: result["result"]? || JSON::Any.new(nil),
@@ -896,8 +899,10 @@ module Krikri
       except BaseException as exc:
           # Ansible reports only the exception's own message as the
           # lookup failure's cause, never the exception class name.
-          sys.stdout.write(json.dumps(
-              {"ok": False, "kind": "error", "error": "%s" % exc}))
+          # A `raise ... from` cause is part of ansible's message.
+          failure = _load_failure(exc)
+          failure["kind"] = "error"
+          sys.stdout.write(json.dumps(failure))
       PYTHON
   end
 end
