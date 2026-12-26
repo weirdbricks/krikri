@@ -17,6 +17,8 @@ fails=0
 mkdir -p "$out"
 
 export ANSIBLE_NOCOLOR=1 ANSIBLE_HOST_KEY_CHECKING=False
+# The cryptography package warns on import; that is not ansible output.
+export PYTHONWARNINGS="ignore:DSA is deprecated"
 # Real ansible forks workers, which the Objective-C runtime can abort.
 export OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES
 unset ANSIBLE_GATHERING ANSIBLE_CACHE_PLUGIN ANSIBLE_CACHE_PLUGIN_CONNECTION
