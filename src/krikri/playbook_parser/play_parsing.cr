@@ -212,9 +212,10 @@ module Krikri
       # `environment: {PATH: ...}` applies to every task, so a bare
       # `command:` with argv finds its binary on the given PATH). A
       # task's or block's own environment: wins per variable.
-      if play_env = parse_environment_value(yaml["environment"]?)
-        play.environment_layers = [play_env]
-        play.environment_layer_origins = [environment_entry_origins(yaml["environment"]?, source_file, source_map, index.to_s)]
+      play_env = parse_environment_layers(yaml["environment"]?)
+      unless play_env.empty?
+        play.environment_layers = play_env
+        play.environment_layer_origins = environment_layer_origins(yaml["environment"]?, source_file, source_map, index.to_s)
       end
 
       # vars_prompt: each entry is a mapping with at least a name; the

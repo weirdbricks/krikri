@@ -201,6 +201,17 @@ module Krikri
     end
   end
 
+  # A failure inside `environment:`. *failed_value* is the unrendered text of
+  # the entry (or string layer) that raised, so the chain can point at it.
+  class EnvironmentKeywordError < TaskKeywordError
+    getter failed_key : String?
+    getter failed_value : String
+
+    def initialize(conversion : String?, @failed_key : String?, @failed_value : String, blamed_name : String? = nil)
+      super("environment", conversion, blamed_name: blamed_name)
+    end
+  end
+
   # A task KEYWORD's rendered value that ansible's boolean() refuses
   # (`become: "{{ ansible_user_id }}"` resolving to a username - issue
   # #143). Same shape and purpose as TaskKeywordError: carries the

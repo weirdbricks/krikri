@@ -296,10 +296,11 @@ module Krikri
       # and resolves at execution.
       saved_environment_layers = play.environment_layers
       saved_environment_origins = play.environment_layer_origins
-      if block_env = parse_environment_value(task_hash["environment"]?)
-        play.environment_layers = saved_environment_layers + [block_env]
+      block_env = parse_environment_layers(task_hash["environment"]?)
+      unless block_env.empty?
+        play.environment_layers = saved_environment_layers + block_env
         play.environment_layer_origins = saved_environment_origins +
-                                         [environment_entry_origins(task_hash["environment"]?, source_file, source_map, task_source_prefix(source_prefix, source_index))]
+                                         environment_layer_origins(task_hash["environment"]?, source_file, source_map, task_source_prefix(source_prefix, source_index))
       end
       # ensure-restore, not fall-through-restore: if a child parse raises
       # (a typed bypass like RemovedActionError rethrown through

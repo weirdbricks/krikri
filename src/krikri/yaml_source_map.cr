@@ -70,6 +70,10 @@ module Krikri
       @key_positions[path]?
     end
 
+    def text_at?(path : String) : String?
+      @leaf_texts[path]?
+    end
+
     # The first (document-order) source-map path whose recorded position
     # equals (line, column) - for recovering the PATH of a node whose
     # position is already known (a VarOrigin's value token), so a chain of
@@ -113,6 +117,11 @@ module Krikri
         return {path, pos} if pos[0] >= line
       end
       nil
+    end
+
+    # Every node with its path, in document order.
+    def all_nodes : Array({String, Pos})
+      @positions.to_a
     end
 
     # Every node under *prefix* (the path itself included) WITH its path,
