@@ -700,7 +700,8 @@ module Krikri
     end
 
     # A list param arrives comma-joined (a literal YAML list, via
-    # playbook_parser's #stringify_value) or as a JSON-array string
+    # #stringify_value in
+    # playbook_parser/module_params.cr) or as a JSON-array string
     # (a whole-value `{{ list_var }}` template resolved to an Array
     # and rendered by VariableLookup#format_value). Splitting the
     # JSON form on "," produced garbage elements that broke the tar

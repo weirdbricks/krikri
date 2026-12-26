@@ -301,7 +301,7 @@ carries a temporary override for `weirdbricks/krikri-docker#1`
 
 **Adding a new plugin** (e.g. a new module) needs registering in *two* places:
 1. `plugins/<name>.cr` - the plugin itself (see any existing one for the `BasePlugin` pattern).
-2. `src/krikri/playbook_parser.cr`'s `AVAILABLE_PLUGINS` array - module-name dispatch.
+2. `src/krikri/module_registry.cr`'s `AVAILABLE_PLUGINS` set - module-name dispatch.
 
 `build.sh` auto-discovers plugins from `plugins/*.cr`, so the old third-place
 registration (and its past sync drift, e.g. the `apt_key` omission) is gone.

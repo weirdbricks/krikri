@@ -1375,7 +1375,7 @@ module Krikri
 
       # with_fileglob/with_file need a substitutor (for {{ vars }} in the
       # pattern) and the filesystem, so they can only be resolved here,
-      # not at parse time. loop_template is a loop:/with_*: keyword given
+      # not at parse time. loop_kw.template is a loop:/with_*: keyword given
       # as "{{ some_var }}" instead of a literal list/dict - also only
       # resolvable once the variable context exists.
       #
@@ -3575,7 +3575,7 @@ module Krikri
     # ever needing a remote call (only possible today via an action
     # plugin - e.g. template: - failing to render, or an invalid
     # become_user:), or a BatchScript::Step ready to send otherwise.
-    # Resolves a task's real become: value, re-rendering task.become_expr
+    # Resolves a task's real become: value, re-rendering task.become_kw.expr
     # against live vars if the YAML source was a templated expression
     # (`become: "{{ vault_privileged_install }}"`) rather than a literal
     # boolean. Parse time has no host/role vars context to render this
@@ -6946,7 +6946,7 @@ module Krikri
     # is none (keyword absent, or 0 - ansible-core's TASK_TIMEOUT default).
     # Parse-time inheritance (task > block > roles:-entry > play) has
     # already folded the outer levels into Task#timeout; a templated
-    # value (Task#timeout_expr) renders per host here. The second tuple
+    # value (Task#timeout_kw.expr) renders per host here. The second tuple
     # element is a pre-built failed-task result for a value that could
     # not be resolved to an integer (Ansible's post_validate conversion
     # error) or falls outside the alarm's 0..100000000 range - checked
@@ -7613,8 +7613,8 @@ module Krikri
     #     already uses for its own (different) when:-inheritance corner
     #     case.
     #
-    # become:/become_user: need no extra handling - playbook_parser.cr's
-    # parse_block_task already resolves those onto every block_tasks/
+    # become:/become_user: need no extra handling - parse_block_task
+    # (playbook_parser/blocks.cr) already resolves those onto every block_tasks/
     # rescue_tasks/always_tasks entry at PARSE time (ambient save/
     # restore around the three child-list parses). Block-level when:/
     # vars:/role context are the two runtime-only exceptions

@@ -144,7 +144,7 @@ describe "import_role: with when: expands and propagates onto every one of the r
 
   it "does not evaluate a child's own when: (which would raise on an unregistered var) once the parent gate is false - short-circuit AND" do
     # Guards the "parent when: PREPENDED not appended" ordering
-    # (playbook_parser.cr's try_parse_import_tasks already documents
+    # (try_parse_import_tasks in playbook_parser/import_tasks.cr already documents
     # this for import_tasks: - the identical fix for import_role: here
     # must short-circuit the same way, or a child referencing a
     # register: from a task the parent gate skipped would abort the

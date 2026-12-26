@@ -29,7 +29,8 @@ module Krikri
     # starts with ANY of the variable/block/comment start markers AND ends
     # with ANY of the three end markers - the two lists are checked
     # independently, so a mixed pair (`{{ x %}`) counts too. Used for the
-    # `{% ... %}`/`{# ... #}` string-args marker above; the `{{ }}`-only
+    # `{% ... %}`/`{# ... #}` string-args marker in parse_module_params
+    # (module_params.cr); the `{{ }}`-only
     # possibly_all_template? stays the sentinel's own (resolution-driving)
     # condition.
     private def self.starts_and_ends_with_jinja_delimiters?(s : String) : Bool

@@ -44,7 +44,7 @@ module Krikri
       # keyword, used throughout konstruktoid-hardening (PATH overrides
       # around several `command:`/`shell:` tasks, `DEBIAN_FRONTEND:
       # noninteractive` around package installs). Previously not in
-      # special_keys at all, so the parser misread "environment" itself
+      # SPECIAL_KEYS at all, so the parser misread "environment" itself
       # as the *module name* to dispatch on - failing plugin resolution
       # ("Plugin not available: environment") and silently skipping the
       # entire task, not just the env-var setting. Values are kept as
@@ -89,14 +89,12 @@ module Krikri
         task.loop_kw.template = loop_scalar
       elsif loop_yaml = task_hash["loop"]?.try(&.as_a?)
         task.loop_kw.items = loop_yaml.map { |item| JSON.parse(item.to_json) }
-        task.loop_kw.items = task.loop_kw.items
         # Literal lists need no templating, but ansible still pins an
         # undefined-item failure's Origin under the keyword that carried
         # the list (with_items: vs loop:) - issue #228.
         task.loop_kw.literal_kind = "loop"
       elsif with_items = task_hash["with_items"]?.try(&.as_a?)
         task.loop_kw.items = with_items.map { |item| JSON.parse(item.to_json) }
-        task.loop_kw.items = task.loop_kw.items
         task.loop_kw.items_needs_flatten = true
         task.loop_kw.literal_kind = "with_items"
       elsif with_list = task_hash["with_list"]?
@@ -107,7 +105,6 @@ module Krikri
         # literal item - real wraps non-lists (`with_items: strongswan` ->
         # item=strongswan; probed vs 2.19.11, round 5410000).
         task.loop_kw.items = [with_items_scalar]
-        task.loop_kw.items = task.loop_kw.items
       elsif parse_native_loop_keywords(task, task_hash)
         # Every dedicated legacy lookup keyword (with_dict:, with_nested:,
         # with_together:, with_sequence:, with_indexed_items:,
@@ -377,7 +374,6 @@ module Krikri
             task.port_kw.inherited_value = play.port
             task.port_kw.inherited_expr = play.port_expr
             task.port_kw.inherited_invalid = play.port_invalid
-            task.port_kw.inherited_origin = play.port_origin
           end
           task.port_kw.value = own_port.number
           task.port_kw.expr = own_port.expr
@@ -417,7 +413,6 @@ module Krikri
           task.timeout_kw.inherited_value = play.task_timeout
           task.timeout_kw.inherited_expr = play.task_timeout_expr
           task.timeout_kw.inherited_invalid = play.task_timeout_invalid
-          task.timeout_kw.inherited_origin = play.task_timeout_origin
         end
         task.timeout_kw.value = own_timeout
         task.timeout_kw.expr = own_timeout_expr

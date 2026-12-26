@@ -1035,7 +1035,7 @@ module Krikri
 
     # A list-typed option's wire value: a templated list arrives as its JSON
     # array text while a literal YAML list is comma-joined by the parser
-    # (playbook_parser's generic list branch), which is also exactly what
+    # (the parser's generic list branch, playbook_parser/module_params.cr), which is also exactly what
     # Ansible's check_type_list does to a STRING - split on "," (no trim).
     private def list_param_values(raw : String) : Array(String)
       if raw.lstrip.starts_with?('[')

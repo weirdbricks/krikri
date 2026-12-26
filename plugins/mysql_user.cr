@@ -299,7 +299,8 @@ module Krikri
     # passed" % type(priv))`, ahead of the driver gate and any connection.
     # A list of plain strings only survives the strings-only wire as its
     # comma join, so the parser marks list/dict priv values as native (see
-    # playbook_parser's mysql_user branch). Falsy values (`0`, `false`, an
+    # the mysql_user entry in
+    # playbook_parser/module_params.cr). Falsy values (`0`, `false`, an
     # empty list) pass real's check too and fail later inside
     # privileges_unpack, so they are left alone here.
     private def priv_type_error : PluginResult?

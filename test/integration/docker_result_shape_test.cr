@@ -621,7 +621,7 @@ end
 # Ansible's env:/labels: are dict-typed options that Ansible also
 # accepts as a list of KEY=VALUE strings; an element containing a comma
 # must survive as one entry (the parser JSON-encodes that list form - see
-# the docker_container list branch in playbook_parser).
+# the docker_container list branch in playbook_parser/module_params.cr).
 describe "docker result shape: docker_container list-form env" do
   serial!
 

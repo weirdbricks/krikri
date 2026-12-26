@@ -137,10 +137,9 @@ module Krikri
       tasks
     end
 
-    # import_tasks: resolves at PARSE time, splicing tasks into the caller;
-    # its when:/tags: apply to each inlined task; loop: is refused (StaticImportLoopError).
-    # Returns nil for non-import_tasks: nodes. (resolve_include_path below tries
-    # file_dir first, then a leading tasks/ stripped - no tasks/tasks doubling.)
+    # Resolves an include/import task file path: file_dir first, then a
+    # leading tasks/ stripped (no tasks/tasks doubling), then the role's
+    # task tree and root.
     def self.resolve_include_path(file_rel : String, file_dir : String, missing_dir : String? = nil) : String
       direct = File.expand_path(file_rel, file_dir)
       if File.exists?(direct)
@@ -358,7 +357,7 @@ module Krikri
       # `include:` (bare, ansible.builtin.include, or ansible.legacy.
       # include - NOT include_tasks:/include_role:/include_vars:, which
       # are unrelated, still-valid directives already excluded via
-      # special_keys above) was removed from ansible-core entirely after
+      # SPECIAL_KEYS above) was removed from ansible-core entirely after
       # 2023-05-16 - ansible-playbook refuses to even START the run
       # when a playbook uses it, rather than skipping just that one task.
       # See RemovedActionError's own comment for why this needs to
@@ -472,7 +471,7 @@ module Krikri
       # idiom for command/shell's own stdin:/chdir:/creates:/etc when
       # the module's own value is a bare command string rather than a
       # dict (`command: "wg pubkey"` / `args: {stdin: "{{ key }}"}`).
-      # Previously not in special_keys at all (risking being misread as
+      # Previously not in SPECIAL_KEYS at all (risking being misread as
       # the module name itself if it happened to sort first) and never
       # merged into task.params regardless - githubixx.ansible_role_
       # wireguard's own public-key derivation feeds the private key via
@@ -823,7 +822,7 @@ module Krikri
       # PARSER's own rc=4, not RemovedActionError's rc=1 - see
       # ConflictingActionStatementsError's own comment. Not a per-task
       # failure. Excluded from the module-name search below
-      # (rather than added to special_keys) so one of these appearing
+      # (rather than added to SPECIAL_KEYS) so one of these appearing
       # BEFORE the Ansible module key in the YAML can't get mistaken for the
       # module itself either.
       module_name = nil

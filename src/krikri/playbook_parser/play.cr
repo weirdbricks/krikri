@@ -70,7 +70,7 @@ module Krikri
     # Raw text of a become: value ansible's boolean() refuses, for the
     # CURRENT parse window's ambient default: the play's own become:, or a
     # block:/import_tasks: line's. A task that did not write its own
-    # become: copies it (Task#become_invalid) and fails when it runs
+    # become: copies it (Task#become_kw.invalid) and fails when it runs
     # (issue #1497).
     property become_invalid : String? = nil
     # Source positions of the become-family keyword values the CURRENT
@@ -121,7 +121,7 @@ module Krikri
     # own check_mode: wins over it; nil means unset, inherit the --check
     # CLI flag. check_mode_expr is the raw text when the play-level value
     # is a templated expression, resolved per task at runtime (same
-    # shape as Task#check_mode_expr).
+    # shape as Task#check_mode_kw.expr).
     property? check_mode : Bool?
     property check_mode_expr : String?
     # `diff:` at play scope - ansible's Base declares diff as an inherited

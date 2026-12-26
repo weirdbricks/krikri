@@ -1229,8 +1229,7 @@ module Krikri
         # bare [ERROR] fallback, or its own no-render shape) and its exit
         # code, independent of the rescue-site class hierarchy (issue #3479).
         # The rc=1 classes unified here, each live-verified vs 2.21.6 (or
-        # 2.19.x where noted): InvalidStrategyError (unknown strategy, PLAY
-        # banner to stdout, Origin to stderr), StaticImportRoleUndefinedError
+        # 2.19.x where noted): StaticImportRoleUndefinedError
         # (plain undefined-variable error, not parser-error 4),
         # RemovedActionError (include: action plugin removed, issue #12),
         # RoleNotFoundError (roles:/meta dependency on a missing role),

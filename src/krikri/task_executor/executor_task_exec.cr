@@ -3187,7 +3187,7 @@ module Krikri
       task.loop_kw.nested_sources.try(&.each { |source| sources << source })
       task.loop_kw.together_sources.try(&.each { |source| sources << source })
       task.loop_kw.filetree.try(&.each { |source| sources << source })
-      # loop_flattened's sources keep their YAML shape; only the string
+      # loop_kw.flattened's sources keep their YAML shape; only the string
       # ones are template source (a literal nested list is data).
       task.loop_kw.flattened.try(&.each do |source|
         if str = source.as_s?

@@ -62,7 +62,7 @@ private INVENTORY = File.expand_path("../fixtures/inventory-explicit-localhost.i
 # `{{ r | to_json }}` into a file (writing through copy: keeps the display
 # layer's own JSON escaping out of the comparison), then returns the parsed
 # object. Used for the `filter:` list wire, which only a real playbook task
-# produces (playbook_parser.cr hands the plugin JSON-encoded members).
+# produces (playbook_parser/module_params.cr hands the plugin JSON-encoded members).
 private def registered_info(port : Int32, filter_yaml : String) : JSON::Any
   dump = PluginSpecHelper.tmp_path("mysql-info-filter-dump.json")
   playbook = PluginSpecHelper.tmp_path("mysql-info-filter-play.yml")

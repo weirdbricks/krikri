@@ -210,7 +210,7 @@ module Krikri
         # attribute 'os_family'", it does not fall through to default.yml).
         # `skip: true` (real first_found's own skip param) is the only thing
         # that turns any lookup error into "no match" - same rule as the
-        # with_first_found: KEYWORD form's loop_first_found_skip handling.
+        # with_first_found: KEYWORD form's loop_kw.first_found_skip handling.
         skip_errors = params_hash["skip"]?.try(&.as_bool?) == true
         begin
           # An explicit paths: sub-key resolves through the usual

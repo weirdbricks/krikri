@@ -945,7 +945,8 @@ module Krikri
     # explicit null is never coerced - real's `if set_children is not
     # None`/`if add_children:` gates see None - so the callers gate on
     # #param_given? first. The wire forms: a literal list rides the
-    # whole-value marker (playbook_parser's xml branch), a whole-span
+    # whole-value marker (the XmlChildren wire strategy in
+    # playbook_parser/module_params.cr), a whole-span
     # templated container arrives as a native JSON array, and a
     # literal/templated empty container as "[]" text.
     private def children_param(raw : Hash(String, JSON::Any), key : String) : Array(JSON::Any)?

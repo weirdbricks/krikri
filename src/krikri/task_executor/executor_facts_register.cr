@@ -1554,7 +1554,7 @@ module Krikri
     # (Display.warning's dedup). The Origin scan is
     # ResultDisplay.mapping_key_origin's; merge_ansible_facts runs in
     # concurrent per-host fibers, so the dedup set needs the mutex like
-    # playbook_parser.cr's @@reserved_toplevel_var_warnings.
+    # @@warning_dedup_toplevel in playbook_parser/warnings.cr.
     @@reserved_set_fact_warnings = Set(String).new
     RESERVED_SET_FACT_WARN_MUTEX = Mutex.new
 

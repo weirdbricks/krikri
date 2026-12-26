@@ -991,7 +991,7 @@ module Krikri
 
       # Known at parse time, before facts gathering - Ansible's own
       # constraint for what import_tasks:'s own file path may reference
-      # (see try_parse_import_tasks in playbook_parser.cr). role_vars
+      # (see try_parse_import_tasks in playbook_parser/import_tasks.cr). role_vars
       # wins over defaults, matching normal precedence.
       #
       # role_path is a magic var Ansible always has available here

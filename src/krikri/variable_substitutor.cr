@@ -6448,7 +6448,7 @@ module Krikri
     # with_nested:/with_together: task: each one is its own templated term
     # list, and a term that is exactly one container reference (bare or
     # dotted) hands its leaves to the cartesian product/zip still tagged,
-    # exactly like the single loop_template handled by
+    # exactly like the single loop_kw.template handled by
     # #with_preparing_loop_source_container above. Real then
     # reports the read at the leaf's declaration where the loop source
     # does not name the fact itself (issue #1223's with_nested over a

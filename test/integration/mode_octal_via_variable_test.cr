@@ -17,7 +17,7 @@ describe "mode: piped through a variable that's itself an unquoted-octal YAML li
     # (like Ansible's) resolves the unquoted leading-zero literal
     # to the *decimal* Int64 1528 at vars-file parse time - a leading-
     # zero direct `mode: 0640` literal already gets its octal digits
-    # recovered (see playbook_parser.cr's own comment on that fix), but
+    # recovered (see playbook_parser/module_params.cr's own comment on that fix), but
     # piping the same decimal-converted int through a variable and a
     # bare `{{ }}` template bypassed that recovery entirely:
     # #substitute_task_params just stringified the decimal Int64 as

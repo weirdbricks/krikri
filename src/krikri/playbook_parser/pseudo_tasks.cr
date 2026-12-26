@@ -11,8 +11,8 @@ module Krikri
     INCLUDE_VARS_FILE_ARGS = ["file", "_raw_params"]
     INCLUDE_VARS_ALL_ARGS  = ["name", "hash_behaviour"]
 
-    # The inline `validate_argument_spec:` task (see the dispatch comment
-    # above): the action's own args are `argument_spec` (required - a
+    # The inline `validate_argument_spec:` task (see the dispatch comment in
+    # parse_special_directive_task, task_parsing.cr): the action's own args are `argument_spec` (required - a
     # literal dict here, or a Jinja string kept raw for execution-time
     # templating) and `provided_arguments` (optional). Everything else
     # (when:/ignore_errors:/tags:/vars:/register:/notify:) goes through
@@ -270,59 +270,58 @@ module Krikri
       # with_first_found: is the loop form this module is almost always
       # paired with - "load whichever of these files exists".
       if with_first_found = task_hash["with_first_found"]?
-      task.loop_kw.first_found = parse_first_found(with_first_found)
-      task.loop_kw.first_found_skip = first_found_skip?(with_first_found)
-      task.loop_kw.first_found_string_form = first_found_string_form?(with_first_found)
-      task.loop_kw.first_found_paths = parse_first_found_paths(with_first_found)
+        task.loop_kw.first_found = parse_first_found(with_first_found)
+        task.loop_kw.first_found_skip = first_found_skip?(with_first_found)
+        task.loop_kw.first_found_string_form = first_found_string_form?(with_first_found)
+        task.loop_kw.first_found_paths = parse_first_found_paths(with_first_found)
       elsif with_fileglob = task_hash["with_fileglob"]?
-      # `with_fileglob:` (geerlingguy.php_versions' own "Include OS-
-      # specific variables." - `include_vars: "{{ item }}" with_
-      # fileglob: ["{{ role_path }}/vars/{{ ansible_facts.os_family
-      # }}.yml", ...]`) was never recognized here at all - unlike the
-      # generic task parser (which sets task.loop_fileglob for every
-      # OTHER module), this dedicated include_vars: parser only ever
-      # checked with_first_found:/loop:. `item` stayed completely
-      # unbound, so `include_vars: "{{ item }}"` rendered to the
-      # literal text "undefined" - failing with "include_vars: file
-      # not found: undefined" instead of globbing the vars/ directory
-      # the way Ansible does. Found benchmarking round168's
-      # geerlingguy.php_versions on Ubuntu 22.04.
-      task.loop_kw.fileglob = with_fileglob.as_a?.try(&.map(&.as_s)) || [with_fileglob.as_s]
+        # `with_fileglob:` (geerlingguy.php_versions' own "Include OS-
+        # specific variables." - `include_vars: "{{ item }}" with_
+        # fileglob: ["{{ role_path }}/vars/{{ ansible_facts.os_family
+        # }}.yml", ...]`) was never recognized here at all - unlike the
+        # generic task parser (which sets task.loop_kw.fileglob for every
+        # OTHER module), this dedicated include_vars: parser only ever
+        # checked with_first_found:/loop:. `item` stayed completely
+        # unbound, so `include_vars: "{{ item }}"` rendered to the
+        # literal text "undefined" - failing with "include_vars: file
+        # not found: undefined" instead of globbing the vars/ directory
+        # the way Ansible does. Found benchmarking round168's
+        # geerlingguy.php_versions on Ubuntu 22.04.
+        task.loop_kw.fileglob = with_fileglob.as_a?.try(&.map(&.as_s)) || [with_fileglob.as_s]
       elsif loop_yaml = task_hash["loop"]?.try(&.as_a?)
-      task.loop_kw.items = loop_yaml.map { |item| JSON.parse(item.to_json) }
-      # The keyword a literal item list was written under is what
-      # attributes a top-level fact read inside an item: the item render
-      # is part of loop-SOURCE resolution, and real pins the block at the
-      # element that named the fact (issue #2075, PowerDNS.pdns' looped
-      # include_vars: printed none where real prints one).
-      task.loop_kw.literal_kind = "loop"
+        task.loop_kw.items = loop_yaml.map { |item| JSON.parse(item.to_json) }
+        # The keyword a literal item list was written under is what
+        # attributes a top-level fact read inside an item: the item render
+        # is part of loop-SOURCE resolution, and real pins the block at the
+        # element that named the fact (issue #2075, PowerDNS.pdns' looped
+        # include_vars: printed none where real prints one).
+        task.loop_kw.literal_kind = "loop"
       elsif template_loop = find_loop_template(task_hash)
-      # A TEMPLATED loop: (`loop: "{{ query(...) }}"`) isn't a literal
-      # YAML list, so resolve it via find_loop_template like every other
-      # task-parsing path (round 165).
-      task.loop_kw.template_kind = template_loop[0]
-      task.loop_kw.template = template_loop[1]
-      task.loop_kw.template_array_wrapped = template_loop[2]
+        # A TEMPLATED loop: (`loop: "{{ query(...) }}"`) isn't a literal
+        # YAML list, so resolve it via find_loop_template like every other
+        # task-parsing path (round 165).
+        task.loop_kw.template_kind = template_loop[0]
+        task.loop_kw.template = template_loop[1]
+        task.loop_kw.template_array_wrapped = template_loop[2]
       elsif with_items = task_hash["with_items"]?.try(&.as_a?)
-      # A literal with_items: array must parse here too (include once per item,
-      # issue #264), placed after find_loop_template so the one-element
-      # whole-template array form is still recognized as a template source.
-      task.loop_kw.items = with_items.map { |item| JSON.parse(item.to_json) }
-      task.loop_kw.items = task.loop_kw.items
-      task.loop_kw.items_needs_flatten = true
-      task.loop_kw.literal_kind = "with_items"
+        # A literal with_items: array must parse here too (include once per item,
+        # issue #264), placed after find_loop_template so the one-element
+        # whole-template array form is still recognized as a template source.
+        task.loop_kw.items = with_items.map { |item| JSON.parse(item.to_json) }
+        task.loop_kw.items_needs_flatten = true
+        task.loop_kw.literal_kind = "with_items"
       elsif with_list = task_hash["with_list"]?
-      # with_list: IS loop: under its legacy name - see parse_with_list_items.
-      task.loop_kw.items = parse_with_list_items(with_list)
+        # with_list: IS loop: under its legacy name - see parse_with_list_items.
+        task.loop_kw.items = parse_with_list_items(with_list)
       elsif with_items_scalar = scalar_with_items_value(task_hash)
-      # A BARE scalar with_items:/with_list: source (no {{ }}) is ONE
-      # literal item - real wraps non-lists (`with_items: strongswan` ->
-      # item=strongswan; probed vs 2.19.11, round 5410000).
-      task.loop_kw.items = [with_items_scalar]
+        # A BARE scalar with_items:/with_list: source (no {{ }}) is ONE
+        # literal item - real wraps non-lists (`with_items: strongswan` ->
+        # item=strongswan; probed vs 2.19.11, round 5410000).
+        task.loop_kw.items = [with_items_scalar]
       elsif generic_lookup = find_generic_lookup_loop(task_hash)
-      task.loop_kw.lookup_plugin = generic_lookup[0]
-      task.loop_kw.lookup_terms = generic_lookup[1]
-      task.loop_kw.lookup_scalar = generic_lookup[2]
+        task.loop_kw.lookup_plugin = generic_lookup[0]
+        task.loop_kw.lookup_terms = generic_lookup[1]
+        task.loop_kw.lookup_scalar = generic_lookup[2]
       end
     end
 

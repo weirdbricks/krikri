@@ -174,7 +174,7 @@ module Krikri
         # caused-by Origin is that first leaf's position - not the first
         # textually-matching var elsewhere in the file (issue #359,
         # Rheinwerk.update_sshd_config).
-        # A literal item list has no loop_template to seed from, so the
+        # A literal item list has no loop_kw.template to seed from, so the
         # all-layers scan below sees every var that references the name
         # and stays ambiguous; the first failing item's chain decides it.
         # A lookup('template') miss already knows its own file, which
@@ -232,7 +232,7 @@ module Krikri
           cause_context = origin_context_for_file(origin)
         elsif task.loop_kw.template.nil? &&
               (origin = literal_loop_item_value_failure_origin(task, inner.to_s, host))
-          # A literal item list has no loop_template to seed the scan from,
+          # A literal item list has no loop_kw.template to seed the scan from,
           # so each entry's own text supplies the reachability seed in turn
           # (issue #1846). A source that carries the miss itself
           # (`loop: "{{ d.ns }}"` over a dict literal, issue #239) still

@@ -191,7 +191,7 @@ module Krikri
       source_prefix = ctx.source_prefix
       source_index = ctx.source_index
       playbook_dir = ctx.playbook_dir
-      # See parse_include_tasks above for the rationale; import_role:
+      # See parse_include_tasks (include_tasks.cr) for the rationale; import_role:
       # (the is_static branch, also called from this same function) is
       # intentionally NOT validate_include_keys'd, mirroring Ansible's
       # ImportRole inheriting the full Task FieldAttributes. This check
@@ -276,7 +276,7 @@ module Krikri
         name_path_dn = role_args.has_key?("name") ? "#{directive_prefix_dn}/name" : "#{directive_prefix_dn}/role"
         # RoleDefinition._load_role_name refuses a missing, null or
         # non-string inner name with rc=1 (AnsibleError, not the
-        # parser-error 4 of the Invalid role definition above) - the
+        # parser-error 4 of the Invalid role definition below) - the
         # Origin points at the name: VALUE.
         if inner_name.nil? || inner_name.raw.nil? || !(inner_name_str = inner_name.as_s?)
           pos = source_map.try(&.at?(name_path_dn)) || source_map.try(&.at?(directive_prefix_dn))
@@ -316,7 +316,7 @@ module Krikri
         # (rc=4, no play banner); a dynamic include_role: only reaches
         # RoleInclude.load at RUN time - after its task banner has printed
         # - so the task is built with the raw value (see
-        # include_role_nonstring_name) and the executor aborts the run
+        # include_role_kw.nonstring_name) and the executor aborts the run
         # there, the way real's escaped exception does.
         name_key = role_args.has_key?("name") ? "name" : "role"
         directive_prefix = "#{task_source_prefix(source_prefix, source_index)}/#{action}"

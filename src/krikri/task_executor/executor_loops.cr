@@ -318,7 +318,7 @@ module Krikri
       kind = task.loop_kw.template_kind
       return nil unless kind
 
-      # with_sequence: has no loop_template string: its term list (or the
+      # with_sequence: has no loop_kw.template string: its term list (or the
       # plugin's typed-term refusal) was carried from the parse instead.
       if kind == "with_sequence"
         return resolve_loop_sequence(task, vars_context)
@@ -1190,7 +1190,7 @@ module Krikri
 
     # with_nested: resolve each raw source string (a `{{ var }}` list
     # reference, a filter chain, a literal scalar, or a JSON-serialized
-    # literal sub-array - see loop_nested_sources) against the variable
+    # literal sub-array - see loop_kw.nested_sources) against the variable
     # context, turn each into its element list, and take the cartesian
     # product via LoopResolver.with_nested. Mirrors resolve_loop_flattened's
     # own defer-until-runtime design; strictness mirrors resolve_loop_

@@ -951,7 +951,7 @@ echo -e "${YELLOW}🔌 Building plugins...${NC}"
 # to drift into anymore. Only STANDALONE_PLUGINS and FAT_EXTRA_MODULES
 # below stay hand-listed (they describe build SHAPES, not membership);
 # test/unit/available_plugins_test.cr cross-checks the third list
-# (playbook_parser.cr's AVAILABLE_PLUGINS) against this same directory.
+# (module_registry.cr's AVAILABLE_PLUGINS) against this same directory.
 PLUGINS=()
 for plugin_source in plugins/*.cr; do
     PLUGINS+=("$(basename "$plugin_source" .cr)")

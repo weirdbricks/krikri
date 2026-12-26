@@ -271,17 +271,6 @@ module Krikri
     end
   end
 
-  # An unknown `strategy:`. Ansible reports it and exits 1, not the
-  # parser-error 4 it uses for a malformed playbook. Real wraps it in an
-  # Origin block at the play mapping (live-verified vs 2.21.6), so it
-  # carries its pre-built render like its sibling OptionalRenderErrors
-  # (issue #3484).
-  class InvalidStrategyError < OptionalRenderError
-    def exit_code : Int32
-      1
-    end
-  end
-
   # A third-party strategy plugin that Ansible's loader would find but
   # this engine cannot execute (see PlaybookParser.strategy_plugin_source):
   # Python control-plane code driving Ansible's own iterator. Running the

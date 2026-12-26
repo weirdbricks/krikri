@@ -1201,7 +1201,7 @@ module Krikri
       end
 
       # A real `loop:` runs here before the single-invocation path below.
-      # A literal YAML list populates task.loop_items; the templated form
+      # A literal YAML list populates task.loop_kw.items; the templated form
       # (e.g. query('first_found', ...)) needs the general-purpose
       # resolve_loop_template fallback, otherwise the task falls through
       # to the single-invocation path with no `item` bound.
@@ -1592,7 +1592,7 @@ module Krikri
         if items.empty?
           # Real's first_found lookup plugin defaults `skip:` to false: with
           # no candidate found the task FAILS. `skip: true` (parsed into
-          # loop_first_found_skip) is the only thing that makes Ansible
+          # loop_kw.first_found_skip) is the only thing that makes Ansible
           # tolerate a miss.
           if task.loop_kw.first_found_skip?
             puts Krikri::Oneline.skip_line(host.name).colorize(:cyan)
@@ -3198,7 +3198,7 @@ module Krikri
       # Must mirror the general task path's fallback chain (see the
       # equivalent block above execute_looped_task): a bare scalar-template
       # `loop: "{{ var }}"` on an include_tasks: only populates
-      # task.loop_items in its literal YAML-list form, so the template form
+      # task.loop_kw.items in its literal YAML-list form, so the template form
       # needs resolve_loop_template to avoid falling through to the
       # single-run `else` branch below with no `item` bound.
       #
@@ -4905,8 +4905,8 @@ module Krikri
       end
 
       # Same parent-when-PREPENDED propagation import_tasks: already
-      # applies to its own flattened tasks (playbook_parser.cr's
-      # try_parse_import_tasks - see that code's own comment on why
+      # applies to its own flattened tasks (try_parse_import_tasks in
+      # playbook_parser/import_tasks.cr - see that code's own comment on why
       # prepended, not appended, matters for short-circuit evaluation
       # order) - import_role: needed the identical fix, applied here at
       # runtime since (unlike import_tasks:, resolved fully at parse

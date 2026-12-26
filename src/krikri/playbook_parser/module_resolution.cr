@@ -556,7 +556,7 @@ module Krikri
     # ends. Nothing is kept across parses: a task can rewrite a file
     # between two runtime includes, and two same-second same-length
     # writes share an mtime+size, so the mtime-validated source_lines
-    # cache below stays the cross-parse cache. The tables are keyed by
+    # cache (warnings.cr) stays the cross-parse cache. The tables are keyed by
     # their full argument tuples rendered as one string; no IO runs while
     # a table is only being read.
     class ParseMemo
@@ -564,7 +564,6 @@ module Krikri
       getter json_sources = {} of String => Bool
       getter collection_plugin_answers = {} of String => Bool
       getter library_source_answers = {} of String => Bool
-      getter answered_names = {} of String => Bool
       getter json_texts = {} of String => Bool
       getter loaded_vars_files = {} of String => Hash(String, JSON::Any)
       getter reserved_key_regexes = {} of String => Regex
@@ -572,6 +571,7 @@ module Krikri
       getter parsed_playbooks = {} of String => {String, YAML::Any}
       getter parse_time_vars_cache = {} of String => {Hash(String, JSON::Any), String}
     end
+
     @@parse_memos = {} of Fiber => ParseMemo
 
     private def self.parse_memo : ParseMemo?

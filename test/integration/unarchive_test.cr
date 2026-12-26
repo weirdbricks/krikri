@@ -693,8 +693,8 @@ describe "unarchive plugin" do
     # (round 22): `extra_opts:` in that role's own task is a `{{ }}`-
     # TEMPLATED expression (`"{{ _common_binary_unarchive_opts |
     # default(omit, true) }}"`), not a literal YAML list - a literal
-    # list gets comma-joined by playbook_parser.cr's own #stringify_
-    # value at parse time (the shape every other test in this file
+    # list gets comma-joined by #stringify_value
+    # (playbook_parser/module_params.cr) at parse time (the shape every other test in this file
     # passes), but a templated expression that resolves to an array at
     # RUNTIME instead goes through VariableLookup#format_value, which
     # renders an Array as `value.to_json` - a JSON-array string

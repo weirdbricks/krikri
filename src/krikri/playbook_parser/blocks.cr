@@ -127,8 +127,8 @@ module Krikri
       # (A block's own `vars:` - inherited by every task nested inside
       # it, Ansible scoping; was never parsed at all here before,
       # found via linux-system-roles/logging's `Check logging inputs`
-      # block - is parsed by parse_common_task_attributes above, shared
-      # with every other branch.)
+      # block - is parsed by parse_common_task_attributes (task_keywords.cr),
+      # shared with every other branch.)
 
       # A block's own `notify:` fires once if any task nested inside it
       # (block/rescue/always) changes, even when none of those nested

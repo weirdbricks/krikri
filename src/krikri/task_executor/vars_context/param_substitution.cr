@@ -1018,7 +1018,7 @@ module Krikri
     #
     # The location block is best-effort: the parser doesn't track
     # per-task source positions, so the task is located by scanning the
-    # Expands a `_templated_args` param (see playbook_parser.cr's
+    # Expands a `_templated_args` param (see playbook_parser/module_params.cr's
     # whole-args-template branch, calvinbui.ansible_apt's
     # `apt: "{{ item }}"`): the value has already been substituted
     # (native whole-span rendering carries the double-quoted JSON form),

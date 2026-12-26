@@ -105,7 +105,7 @@ module Krikri
     # - block?/include_tasks?/include_role?: structural/dynamic, handled
     #   by TaskExecutor's own recursive block/include machinery, not by
     #   sending a flattened script.
-    # - looped (loop_items/loop_fileglob/loop_template_kind): each
+    # - looped (loop_kw.items/loop_kw.fileglob/loop_kw.template_kind): each
     #   iteration already goes through its own execute_task_once call;
     #   batching N *iterations* of one task is a distinct, separate
     #   opportunity from batching N *different* tasks (out of scope for
@@ -405,8 +405,8 @@ module Krikri
     end
 
     private def self.needs_controller_control_flow?(task : Task) : Bool
-      # loop_nested_sources/loop_flattened/loop_subelements_list/
-      # loop_first_found/loop_file: loop keywords whose SOURCE LIST only
+      # loop_kw.nested_sources/loop_kw.flattened/loop_kw.subelements_list/
+      # loop_kw.first_found/loop_kw.file: loop keywords whose SOURCE LIST only
       # resolves once the variable context exists (a with_nested: whose
       # entries are `{{ var }}` references, a with_flattened:/with_
       # subelements:/with_first_found:/with_file: source) set none of the

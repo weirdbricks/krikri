@@ -872,7 +872,7 @@ module Krikri
 
     # The first with_subelements: term when it is a list/dict literal, or nil
     # for anything else (which reaches the lookup as the literal text
-    # written). See Task#loop_subelements_literal.
+    # written). See LoopKeywords#subelements_literal.
     private def self.subelements_literal_term(term : YAML::Any?) : JSON::Any?
       return nil unless term
       return nil unless term.as_a? || term.as_h?
@@ -884,7 +884,7 @@ module Krikri
     # element, or ONE term plus the scalar marker for any other value. The
     # scalar marker is what keeps `"{{ [parents, 'key'] }}"` (the plugin's
     # two terms once resolved) distinct from `"{{ parents }}"` (one list
-    # term, which the plugin refuses) - see Task#loop_subelements_terms.
+    # term, which the plugin refuses) - see LoopKeywords#subelements_terms.
     private def self.parse_subelements_source(task : Task, value : YAML::Any) : Nil
       if seq = value.as_a?
         task.loop_kw.subelements_terms = seq.map { |term| JSON.parse(term.to_json) }

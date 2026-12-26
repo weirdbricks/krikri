@@ -225,7 +225,7 @@ module Krikri
           # own type refusal - the lookup validates every term before any
           # item is produced, so the task never runs partially, and the
           # error's bodyless Origin: <unknown> block is executor-shaped.
-          # Keep the raw terms and defer, like loop_nested_sources above.
+          # Keep the raw terms and defer, like with_nested: below.
           task.loop_kw.dict_terms = JSON.parse(with_dict_terms.to_json)
         end
       elsif with_dict_term = scalar_with_dict_value(task_hash)

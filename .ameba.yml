@@ -22,8 +22,6 @@ Lint/Formatting:
   - test/unit/ec2_instance_test.cr
   - test/unit/nsupdate_message_test.cr
   - src/krikri/conditional_evaluator.cr
-  - src/krikri/playbook_parser/module_resolution.cr
-  - src/krikri/playbook_parser/pseudo_tasks.cr
   - src/krikri/plugin_helpers/dpkg_divert_command.cr
   - src/krikri/plugin_helpers/lvol_size.cr
   - src/krikri/plugin_helpers/nsupdate_message.cr

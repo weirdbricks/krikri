@@ -1751,7 +1751,7 @@ because anyone intends to fix them.
 - The legacy free-form `action: "<templated module name> key=val ..."` syntax is implemented (free-form
   string, its `{module: ..., args: {...}}` dict form, and a runtime-templated module name via
   `TaskExecutor#resolve_templated_action`); `weareinteractive.users_oh_my_zsh`'s shape is covered by
-  `playbook_parser.cr`'s `ACTION_DIRECTIVE_KEYS` branch.
+  the parser's `ACTION_DIRECTIVE_KEYS` branch (`playbook_parser/task_parsing.cr`).
 - `docker_*`'s `api_version:` pin - not implemented, not planned: `krikri-docker` (the project's
   fork of `docr`) sends unversioned endpoint URLs throughout, and they negotiate fine against current
   Docker/Podman. The value is still VALIDATED at client construction the way real's vendored SDK does

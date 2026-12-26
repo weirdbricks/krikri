@@ -2,6 +2,9 @@ require "../playbook_parser"
 
 module Krikri
   class PlaybookParser
+    # import_tasks: resolves at PARSE time, splicing tasks into the caller;
+    # its when:/tags: apply to each inlined task; loop: is refused
+    # (StaticImportLoopError). Returns nil for non-import_tasks: nodes.
     private def self.try_parse_import_tasks(yaml : YAML::Any, play : Play, ctx : ParseContext) : Array(Task)?
       file_dir = ctx.file_dir
       known_vars = ctx.known_vars

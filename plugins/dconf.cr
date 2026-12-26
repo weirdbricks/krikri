@@ -101,7 +101,8 @@ module Krikri
     # `value: 0` reaches the module as the YAML int and is written as "0",
     # and a list/dict param as its Python str() (`['a', 'b']`, `{'a': 1}`).
     # The parser preserves a native container list/dict on the wire (see
-    # playbook_parser.cr's dconf branch) so an all-string list is not
+    # the dconf entry in
+    # playbook_parser/module_params.cr) so an all-string list is not
     # confused with a plain comma-joined string.
     private def desired_value_text : String?
       return nil if explicit_null_param?("value")

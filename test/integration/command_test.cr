@@ -330,8 +330,8 @@ describe "command plugin" do
   # quoting entirely - the plugin never recognized it at all, so every
   # argv:-only task failed "Missing required parameter: cmd" before this
   # fix. The JSON-array wire format here matches what
-  # playbook_parser.cr's own argv special case now encodes it as (see
-  # that file's RAW_COMMAND_MODULES branch) - PluginSpecHelper bypasses
+  # the parser's own argv special case encodes it as (see
+  # playbook_parser/module_params.cr's RAW_COMMAND_MODULES branch) - PluginSpecHelper bypasses
   # the parser and hands the plugin binary its wire params directly.
   it "accepts argv: as an alternative to cmd:, with no shell splitting on its elements" do
     result = PluginSpecHelper.run("command", {"argv" => ["echo", "hello world with spaces"].to_json})
