@@ -1,0 +1,17 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [install setuptools with pip] *********************************************
+[ERROR]: Task failed: Module failed: Unable to find any of  to use.  pip needs to be installed.
+Origin: <WORK>/playbook.yml:12:7
+
+10     python_module: setuptools
+11   tasks:
+12     - name: "install {{ python_module }} with pip"
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Unable to find any of  to use.  pip needs to be installed."}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=0    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+

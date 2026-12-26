@@ -971,12 +971,13 @@ module Krikri
     #    `python3` exists but lacks the pip module while a versioned
     #    interpreter has it.
     #
-    # `sh -c 'command -v ...'` rather than a bare `which ...`: the
-    # LocalExecutor fast path execs argv[0] directly when the command
-    # carries no shell metacharacters (single quotes don't count as
-    # one - Process.parse_arguments handles them), so the shell
-    # builtin resolves correctly without a full bash hop, AND the
-    # check keeps working on hosts with no `which` binary at all.
+    # Both bare-name lookups go through PluginHelpers::GetBinPath, the
+    # shared copy of basic.py's get_bin_path: a command -v probe
+    # accepted an EMPTY executable (command -v with no operand exits 0
+    # and prints nothing), so `executable: ''` resolved to an empty pip
+    # path and krikri ran `freeze` instead of failing with ansible's
+    # "Unable to find any of  to use.  pip needs to be installed."
+    # (issue #3552).
     private def discover_system_pip : String | PluginResult
       if executable = @params["executable"]?
         if executable.starts_with?("/")
@@ -993,26 +994,28 @@ module Krikri
           return executable
         end
 
-        found = remote_exec("sh -c #{Shell.single_quote("command -v #{executable}")}")
-        unless found[:exit_code] == 0
-          return PluginResult.new(changed: false, failed: true, msg: "Unable to find any of #{executable} to use.  pip needs to be installed.")
-        end
         # get_bin_path returns the PATH-resolved absolute path and that
         # resolved path is what Ansible publishes in the `cmd` of a
         # failing install - reporting the bare name krikri diverged on
         # (agarthetiger.ansible_mini_pitft, issue #1215).
-        return found[:stdout].strip
+        return resolve_pip_on_path(executable)
       end
 
       if interpreter = discover_pip_module_interpreter
         return "#{interpreter} -m pip"
       end
 
-      found = remote_exec("sh -c 'command -v pip3'")
-      unless found[:exit_code] == 0
-        return PluginResult.new(changed: false, failed: true, msg: "Unable to find any of pip3 to use.  pip needs to be installed.")
-      end
-      found[:stdout].strip
+      resolve_pip_on_path("pip3")
+    end
+
+    # pip.py's `_get_pip` failure for a bare candidate name, shared by the
+    # executable: lookup and the pip3 fallback (issue #3552). An empty
+    # candidate must fail here: get_bin_path("") finds nothing, while a
+    # shell `command -v` with no operand succeeded with empty output.
+    private def resolve_pip_on_path(name : String) : String | PluginResult
+      found, _searched = PluginHelpers::GetBinPath.find(->(cmd : String) { remote_exec(cmd) }, name)
+      found || PluginResult.new(changed: false, failed: true,
+        msg: "Unable to find any of #{name} to use.  pip needs to be installed.")
     end
 
     # One shell loop over the `-m pip` candidate interpreters (a single

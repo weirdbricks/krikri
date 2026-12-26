@@ -47,6 +47,24 @@ describe "pip: state=latest argv and executable resolution" do
       result["cmd"].as_a.map(&.as_s).must_equal([script, "install", "setuptools"])
     end
   end
+
+  # Issue #3552 (afonsog.k8s_base): a templated executable: that resolves
+  # to "" makes ansible's get_bin_path("") find nothing and fail with
+  # "Unable to find any of  to use."; a `command -v ''` probe succeeded
+  # with empty output and ran a bogus `freeze` in check mode instead.
+  it "fails like pip.py when executable: is empty in check mode" do
+    result = PluginSpecHelper.run("pip", {
+      "name"                => "setuptools",
+      "state"               => "present",
+      "executable"          => "",
+      "_ansible_check_mode" => "true",
+    })
+
+    result["failed"].as_bool.must_equal(true)
+    result["changed"].as_bool.must_equal(false)
+    result["msg"].as_s.must_equal("Unable to find any of  to use.  pip needs to be installed.")
+    result["cmd"]?.must_be_nil
+  end
 end
 
 # Installs a failing fake pip as `pip3` in its own dir on the CHILD's
