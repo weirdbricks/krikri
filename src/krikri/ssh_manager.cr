@@ -1477,7 +1477,19 @@ module Krikri
           error: err_io
         )
       end
-      {exit_code: status.exit_code? || 255, stdout: out_io.to_s, stderr: err_io.to_s}
+      # Python's Popen.returncode: a normally-exited child's status, or the
+      # negative signal number. ssh.py's _handle_error treats only 255 as
+      # the ssh transport failing (and logs 1..254); a negative return code
+      # is neither, so a signal-killed scp is a transfer failure, not an
+      # unreachable host (issue #3594).
+      exit_code = if status.normal_exit?
+                    status.exit_code
+                  elsif signal = status.exit_signal?
+                    -signal.to_i
+                  else
+                    255
+                  end
+      {exit_code: exit_code, stdout: out_io.to_s, stderr: err_io.to_s}
     end
 
     # Runs one scp operation under real's _ssh_retry wrapper and raises
@@ -1496,7 +1508,13 @@ module Krikri
     # (issue #1683).
     private def self.raise_transfer_failure(message : String, result : NamedTuple(exit_code: Int32, stdout: String, stderr: String), ssh_executable : String?) : Nil
       detail = (result[:stderr] + result[:stdout]).strip
-      detail = "no output" if detail.empty?
+      if detail.empty?
+        detail = if (code = result[:exit_code]) < 0
+                   "terminated by signal #{Signal.new(-code)} (#{-code})"
+                 else
+                   "no output"
+                 end
+      end
       if transfer_ssh_spawn_failure?(detail, ssh_executable)
         raise SshCommandNotExecutableError.from_transfer_report(ssh_executable || "ssh")
       end

@@ -11,7 +11,7 @@ private BINARY       = File.join(PROJECT_ROOT, "bin", "krikri-playbook")
 # play on the controller. These run the full binary against an inventory
 # host whose ssh connection is refused instantly (127.0.0.1 port 1), so
 # "did it go remote" shows up in the recap without any dial-out wait.
-private def run_playbook_issue684(playbook_body : String, inventory_line : String = "farhost ansible_host=127.0.0.1 ansible_port=1 ansible_user=root", extra_args : Array(String) = [] of String) : String
+private def run_playbook_issue684(playbook_body : String, inventory_line : String = "farhost ansible_host=127.0.0.1 ansible_port=1 ansible_user=root", extra_args : Array(String) = [] of String, env : Hash(String, String)? = nil) : String
   root = PluginSpecHelper.tmp_path("plugin_manager_local_connection_issue684")
   FileUtils.rm_rf(root) if Dir.exists?(root)
   Dir.mkdir_p(root)
@@ -21,7 +21,7 @@ private def run_playbook_issue684(playbook_body : String, inventory_line : Strin
   File.write(playbook, playbook_body)
   out_io = IO::Memory.new
   err_io = IO::Memory.new
-  Process.run(BINARY, ["-i", inventory] + extra_args + [playbook], output: out_io, error: err_io)
+  Process.run(BINARY, ["-i", inventory] + extra_args + [playbook], output: out_io, error: err_io, env: env)
   out_io.to_s
 ensure
   FileUtils.rm_rf(root) if root && Dir.exists?(root)
@@ -280,8 +280,18 @@ describe "a local become staging dir wiped mid-run (issue #1109)" do
     # resolves via lookup('env', 'USER') - interpolated here so the test
     # never depends on $USER being set) and become_flags: '--login' pins
     # the one-shot local exec path, the only local path that stages.
-    user = Krikri::PluginManager.local_username || raise "cannot determine invoking user"
-    recap = issue684_recap(run_playbook_issue684(<<-YAML, "localhost ansible_connection=local"))
+    #
+    # A unique username (through the same getpass env order krikri reads,
+    # with become_user matching it so no sudo is needed) puts this run's
+    # staging tree at a private /var/tmp/.krikri-playbook-<tag> path. The
+    # wipe below is destructive: with the shared real user's tree it deleted
+    # the plugins a sibling shard's ssh upload was writing, making rsync
+    # fail mid-transfer and the scp fallback report an empty ssh transport
+    # failure (issue #3594).
+    user = PluginSpecHelper.unique_remote_user("k1109")
+    env = {"LOGNAME" => user, "USER" => user, "LNAME" => user, "USERNAME" => user}
+    staging_base = PluginSpecHelper.remote_staging_base(user)
+    recap = issue684_recap(run_playbook_issue684(<<-YAML, "localhost ansible_connection=local", env: env))
       - hosts: all
         gather_facts: false
         tasks:
@@ -292,12 +302,6 @@ describe "a local become staging dir wiped mid-run (issue #1109)" do
             become_flags: '--login'
 
           - name: target plugin cache is wiped
-            # Retried because sibling shards are separate OS processes
-            # sharing this same per-user staging dir: one of their local
-            # tasks staging a plugin while this walk runs makes GNU
-            # `rm -rf` exit "Directory not empty" mid-removal, failing the
-            # play. All the test needs is that the cache IS gone before
-            # the next become task.
             shell: rm -rf /var/tmp/.krikri-playbook-#{Krikri::PluginManager.staging_dir_tag(user)}
             register: wipe
             until: wipe is success
@@ -315,6 +319,8 @@ describe "a local become staging dir wiped mid-run (issue #1109)" do
     recap.must_include("changed=3")
     recap.must_include("unreachable=0")
     recap.must_include("failed=0")
+  ensure
+    PluginSpecHelper.force_rm_rf(staging_base) if staging_base
   end
 end
 

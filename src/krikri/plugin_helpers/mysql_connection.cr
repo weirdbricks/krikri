@@ -194,6 +194,9 @@ module Krikri
             DB.open(uri)
           rescue ex : MySql::Connection::PacketError
             raise ConnectFailure.new(ex)
+          rescue ex : DB::ConnectionLost
+            # The server hung up during the handshake: a failed connect too.
+            raise DB::ConnectionRefused.new("lost during the handshake", cause: ex)
           end
         begin
           yield db
@@ -219,7 +222,7 @@ module Krikri
         case ex
         when DB::ConnectionRefused
           connection_failed_result(params, vars, check_option_file: check_option_file,
-            connect_timed_out: ex.cause.is_a?(IO::TimeoutError))
+            connect_timed_out: ex.cause.is_a?(IO::TimeoutError), detail_override: hang_up_detail(ex))
         when ConnectFailure
           if detail = DbErrors.pymysql_error(ex.message || "")
             connection_failed_result(params, vars, check_option_file: check_option_file, detail_override: detail)
@@ -229,6 +232,21 @@ module Krikri
         else
           raise ex
         end
+      end
+
+      # PyMySQL's text for a server that hung up during the handshake, nil for
+      # any other failure (MySQLdb words it differently, not verified here).
+      private def self.hang_up_detail(ex : DB::ConnectionRefused) : String?
+        lost = ex.cause.as?(DB::ConnectionLost)
+        return nil unless lost && lost.cause.is_a?(IO::EOFError)
+        mysqldb_connector_on_host? ? nil : lost_detail(0)
+      end
+
+      # PyMySQL's OperationalError(2013) for a connection that was accepted and
+      # then closed (errno 0) or reset.
+      def self.lost_detail(errno : Int32) : String
+        reason = errno.zero? ? "" : " (#{python_errno_text(errno)})"
+        "(2013, 'Lost connection to MySQL server during query#{reason}')"
       end
 
       # mysql_info.py's variant of the same, which names the connector.
@@ -241,7 +259,7 @@ module Krikri
         case ex
         when DB::ConnectionRefused
           info_connection_failed_result(params, vars, connector,
-            connect_timed_out: ex.cause.is_a?(IO::TimeoutError))
+            connect_timed_out: ex.cause.is_a?(IO::TimeoutError), detail_override: hang_up_detail(ex))
         when ConnectFailure
           if detail = DbErrors.pymysql_error(ex.message || "")
             info_connection_failed_result(params, vars, connector, detail_override: detail)
@@ -466,8 +484,11 @@ module Krikri
       #   (2003, "Can't connect to MySQL server on '<host>' ([Errno 113] No
       #   route to host)")
       #     - the kernel refused it at once, Python's OSError text.
-      # A probe that learns neither (the port came back up between the failed
-      # dial and this one) leaves the tail empty, as before.
+      # The probe can also be accepted. The driver raises ConnectionRefused for
+      # a reset during the handshake too, so the probe waits for the server's
+      # greeting: a listener that resets or closes it did the same to the
+      # driver, and one that greets came up after the refused dial (issue
+      # #3594). One that says nothing leaves the tail empty.
       #
       # `connect_timed_out` (the shard's connect-timeout marker: its
       # ConnectionRefused carries the IO::TimeoutError as its cause) short-
@@ -492,7 +513,7 @@ module Krikri
         return tcp_timeout_detail(host) if connect_timed_out && !mysqldb
         socket = error_dial_socket(login_host, login_unix_socket, config_file, os_family, mysqldb, exists)
         return socket_failure_detail(socket, host, mysqldb, exists) if socket
-        tcp_failure_detail(host, mysqldb, tcp_probe.call(host, login_port || "3306"))
+        tcp_failure_detail(host, mysqldb, tcp_probe.call(host, login_port || "3306"), connect_timed_out)
       end
 
       # The 2003 wording for a connect that outlived connect_timeout.
@@ -529,12 +550,12 @@ module Krikri
       end
 
       # What the probe connect established about a dial that already failed:
-      # `errno` is the kernel's answer (Python's OSError text follows), and
-      # `timed_out` is a connect that outlived the driver's own deadline,
-      # which PyMySQL words as str(TimeoutError('timed out')). When it learned
-      # neither (the port came back up between the failed dial and this one),
-      # the tail stays empty.
-      record ConnectProbe, errno : Int32? = nil, timed_out : Bool = false
+      # `errno` is the kernel's answer (Python's OSError text follows),
+      # `timed_out` is a connect that outlived the driver's own deadline
+      # (which PyMySQL words as str(TimeoutError('timed out'))), `greeted` a
+      # server that is up now, and `lost` the errno of a connection that was
+      # accepted and then dropped (0 when it was closed without one).
+      record ConnectProbe, errno : Int32? = nil, timed_out : Bool = false, greeted : Bool = false, lost : Int32? = nil
 
       # Upper bound on the connect-failure probe. Real's driver waits its own
       # connect_timeout (30s by default) before it words a bounded connect as
@@ -545,11 +566,15 @@ module Krikri
 
       # The 2003 wording for a failed TCP dial, or nil when the probe learned
       # nothing (see #connect_error_detail).
-      def self.tcp_failure_detail(host : String, mysqldb : Bool, probe : ConnectProbe) : String?
+      def self.tcp_failure_detail(host : String, mysqldb : Bool, probe : ConnectProbe, connect_timed_out : Bool = false) : String?
         # MySQLdb's own timeout wording is not verified here, so it keeps the
         # probe and its empty tail when the deadline expired.
         return (mysqldb ? nil : tcp_timeout_detail(host)) if probe.timed_out
-        errno = probe.errno || return nil
+        if lost = probe.lost
+          return mysqldb ? nil : lost_detail(lost)
+        end
+        errno = probe.greeted && !connect_timed_out ? Errno::ECONNREFUSED.value : probe.errno
+        return nil unless errno
         return nil if mysqldb && errno < 0
         return %((2003, "Can't connect to MySQL server on '#{host}' (#{errno})")) if mysqldb
         %((2003, "Can't connect to MySQL server on '#{host}' (#{python_errno_text(errno)})"))
@@ -575,6 +600,21 @@ module Krikri
         timeout < PROBE_TIMEOUT ? timeout : PROBE_TIMEOUT
       end
 
+      # How long the probe waits for a server's greeting, which is its first
+      # packet and comes at once.
+      GREETING_TIMEOUT = 2.seconds
+
+      private def self.greeting_probe(socket : Socket) : ConnectProbe
+        socket.read_timeout = GREETING_TIMEOUT
+        socket.read_byte ? ConnectProbe.new(greeted: true) : ConnectProbe.new(lost: 0)
+      rescue IO::TimeoutError
+        ConnectProbe.new
+      rescue ex : IO::Error
+        ConnectProbe.new(lost: ex.os_error.as?(Errno).try(&.value) || 0)
+      ensure
+        socket.close
+      end
+
       # Repeats a failed dial to learn what the kernel said (see
       # #connect_error_detail). The errno of a fresh connect, or EAI_NONAME
       # when the host does not resolve, or a deadline expiry, or nothing when
@@ -590,12 +630,14 @@ module Krikri
           return ConnectProbe.new(errno: EAI_NONAME_ERRNO)
         end
         begin
-          SocketConnect.open(host, dial.to_s, probe_deadline(connect_timeout)).close
-          ConnectProbe.new
+          greeting_probe(SocketConnect.open(host, dial.to_s, probe_deadline(connect_timeout)))
         rescue IO::TimeoutError
           ConnectProbe.new(timed_out: true)
         rescue ex : Socket::ConnectError
-          ConnectProbe.new(errno: ex.os_error.as?(Errno).try(&.value))
+          errno = ex.os_error.as?(Errno)
+          # Accepted and reset before the connect was even seen to finish.
+          return ConnectProbe.new(lost: Errno::ECONNRESET.value) if errno == Errno::ECONNRESET
+          ConnectProbe.new(errno: errno.try(&.value))
         rescue ::Socket::Addrinfo::Error
           ConnectProbe.new(errno: EAI_NONAME_ERRNO)
         rescue

@@ -499,6 +499,7 @@ describe Krikri::PluginHelpers::MysqlConnection do
     NO_SOCKET = ->(_path : String) { false }
     REFUSED   = ->(_host : String, _port : String) { Krikri::PluginHelpers::MysqlConnection::ConnectProbe.new(errno: Errno::ECONNREFUSED.value) }
     NO_PROBE  = ->(_host : String, _port : String) { Krikri::PluginHelpers::MysqlConnection::ConnectProbe.new }
+    GREETED   = ->(_host : String, _port : String) { Krikri::PluginHelpers::MysqlConnection::ConnectProbe.new(greeted: true) }
     TIMED_OUT = ->(_host : String, _port : String) { Krikri::PluginHelpers::MysqlConnection::ConnectProbe.new(timed_out: true) }
 
     it "words a missing default socket the way libmariadb does (issue #1563)" do
@@ -554,6 +555,50 @@ describe Krikri::PluginHelpers::MysqlConnection do
       Krikri::PluginHelpers::MysqlConnection.connect_error_detail(
         login_host: "db.example.com", mysqldb: false, tcp_probe: NO_PROBE
       ).must_be_nil
+    end
+
+    it "words a retry that connected as the first dial's refusal (issue #3594)" do
+      # The port came up between the driver's failed dial and the probe's
+      # retry. Real's one dial failed against the closed port, so its errno
+      # is the refusal the driver raised DB::ConnectionRefused for; the
+      # tail must not be empty just because the retry reached a listener.
+      Krikri::PluginHelpers::MysqlConnection.connect_error_detail(
+        login_host: "127.0.0.1", mysqldb: false, tcp_probe: GREETED
+      ).must_equal(%((2003, "Can't connect to MySQL server on '127.0.0.1' ([Errno 111] Connection refused)")))
+      Krikri::PluginHelpers::MysqlConnection.connect_error_detail(
+        login_host: "127.0.0.1", mysqldb: true, tcp_probe: GREETED
+      ).must_equal(%((2003, "Can't connect to MySQL server on '127.0.0.1' (111)")))
+      # A known timeout is not a refusal - MySQLdb's timeout wording stays
+      # unverified, so a retry that connects does not turn it into ECONNREFUSED.
+      Krikri::PluginHelpers::MysqlConnection.connect_error_detail(
+        login_host: "127.0.0.1", connect_timed_out: true, mysqldb: true, tcp_probe: GREETED
+      ).must_be_nil
+    end
+
+    it "tells a refusal from a dropped connection by the second dial (issue #3594)" do
+      # Each text is what real printed for the same listener (2.21.6, PyMySQL).
+      {
+        "greets"   => %((2003, "Can't connect to MySQL server on '127.0.0.1' ([Errno 111] Connection refused)")),
+        "hangs up" => "(2013, 'Lost connection to MySQL server during query')",
+        "resets"   => "(2013, 'Lost connection to MySQL server during query ([Errno 104] Connection reset by peer)')",
+      }.each do |behaviour, expected|
+        server = TCPServer.new("127.0.0.1", 0)
+        port = (server.local_address || raise "unexpected nil").port
+        spawn do
+          if client = server.accept?
+            client.write(Bytes[74]) if behaviour == "greets"
+            client.linger = 0 if behaviour == "resets"
+            client.close
+          end
+        end
+        begin
+          Krikri::PluginHelpers::MysqlConnection.connect_error_detail(
+            login_host: "127.0.0.1", login_port: port.to_s, mysqldb: false
+          ).must_equal(expected)
+        ensure
+          server.close
+        end
+      end
     end
 
     it "words a PyMySQL connect timeout with Python's TimeoutError text, no re-probe (live-verified, issue #1961)" do

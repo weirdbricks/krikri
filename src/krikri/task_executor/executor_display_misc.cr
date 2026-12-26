@@ -147,13 +147,17 @@ module Krikri
       # connection-failure wrap the dispatch rescues add, and the
       # "Failed to upload <local> to <remote>: " prefix the upload
       # machinery raises with.
-      stripped = stripped.sub(/\AFailed to connect to the host via ssh: /, "")
-      stripped = stripped.sub(/\AFailed to upload \S+ to \S+: /, "")
+      unframed = stripped.sub(/\AFailed to connect to the host via ssh: /, "")
+      unframed = unframed.sub(/\AFailed to upload \S+ to \S+: /, "")
       # scp's own session-close line trails the auth failure on this
       # engine's scp transfer; ansible's ssh connection plugin has no scp
       # session of its own, so its stderr never carries one.
-      stripped = stripped.gsub(/\n?scp: Connection closed\z/, "")
-      stripped[/\bssh: .*$/m]?.try(&.strip) || stripped.chomp
+      detail = unframed.gsub(/\n?scp: Connection closed\z/, "")
+      detail = detail[/\bssh: .*$/m]?.try(&.strip) || detail.chomp
+      # When the session-close line was the ONLY thing scp printed, stripping
+      # it must not leave the empty tail of a truly silent ssh death (issue
+      # #2106): report what the failed transfer actually said (issue #3594).
+      detail.empty? ? unframed.chomp : detail
     end
 
     # Ansible templates a task's `name:` leniently through
