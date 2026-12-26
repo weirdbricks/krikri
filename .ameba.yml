@@ -22,7 +22,8 @@ Lint/Formatting:
   - test/unit/ec2_instance_test.cr
   - test/unit/nsupdate_message_test.cr
   - src/krikri/conditional_evaluator.cr
-  - src/krikri/playbook_parser.cr
+  - src/krikri/playbook_parser/module_resolution.cr
+  - src/krikri/playbook_parser/pseudo_tasks.cr
   - src/krikri/plugin_helpers/dpkg_divert_command.cr
   - src/krikri/plugin_helpers/lvol_size.cr
   - src/krikri/plugin_helpers/nsupdate_message.cr
@@ -151,6 +152,22 @@ Metrics/CyclomaticComplexity:
   - src/krikri/lookup_plugins.cr
   - src/krikri/jmespath.cr
   - src/krikri/playbook_parser.cr
+  - src/krikri/playbook_parser/blocks.cr
+  - src/krikri/playbook_parser/errors.cr
+  - src/krikri/playbook_parser/free_form_params.cr
+  - src/krikri/playbook_parser/import_playbook.cr
+  - src/krikri/playbook_parser/import_tasks.cr
+  - src/krikri/playbook_parser/include_role.cr
+  - src/krikri/playbook_parser/include_tasks.cr
+  - src/krikri/playbook_parser/loops.cr
+  - src/krikri/playbook_parser/module_params.cr
+  - src/krikri/playbook_parser/module_resolution.cr
+  - src/krikri/playbook_parser/play_parsing.cr
+  - src/krikri/playbook_parser/pseudo_tasks.cr
+  - src/krikri/playbook_parser/refusal_renders.cr
+  - src/krikri/playbook_parser/task_keywords.cr
+  - src/krikri/playbook_parser/task_parsing.cr
+  - src/krikri/playbook_parser/warnings.cr
   - src/krikri/plugin_helpers/acl_command.cr
   - src/krikri/plugin_helpers/distribution_facts.cr
   - src/krikri/plugin_helpers/ec2_info.cr
