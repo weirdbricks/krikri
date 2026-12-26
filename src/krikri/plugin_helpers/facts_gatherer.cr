@@ -51,26 +51,53 @@ lib LibC
   fun getloadavg(loadavg : Float64*, nelem : Int32) : Int32
 
   # statvfs(2) replaces the old per-mount `stat -f` subprocess in the
-  # mount-space facts (same numbers, no fork). The layout is glibc/musl
-  # x86_64 + aarch64's struct statvfs; the trailing __f_spare padding is
-  # declared so the libc write never runs past the allocation.
-  struct Statvfs
-    f_bsize : ULong
-    f_frsize : ULong
-    f_blocks : ULong
-    f_bfree : ULong
-    f_bavail : ULong
-    f_files : ULong
-    f_ffree : ULong
-    f_favail : ULong
-    f_fsid : ULong
-    f_flag : ULong
-    f_namemax : ULong
-    __f_spare : StaticArray(UInt32, 6)
-  end
+  # mount-space facts (same numbers, no fork). Darwin's fsblkcnt_t and
+  # fsfilcnt_t are unsigned int (xnu bsd/sys/_types.h), so the glibc/musl
+  # x86_64 + aarch64 layout would read every count from the wrong offset
+  # there. glibc's trailing __f_spare padding is declared so the libc write
+  # never runs past the allocation.
+  {% if flag?(:darwin) %}
+    struct Statvfs
+      f_bsize : ULong
+      f_frsize : ULong
+      f_blocks : UInt32
+      f_bfree : UInt32
+      f_bavail : UInt32
+      f_files : UInt32
+      f_ffree : UInt32
+      f_favail : UInt32
+      f_fsid : ULong
+      f_flag : ULong
+      f_namemax : ULong
+    end
+  {% else %}
+    struct Statvfs
+      f_bsize : ULong
+      f_frsize : ULong
+      f_blocks : ULong
+      f_bfree : ULong
+      f_bavail : ULong
+      f_files : ULong
+      f_ffree : ULong
+      f_favail : ULong
+      f_fsid : ULong
+      f_flag : ULong
+      f_namemax : ULong
+      __f_spare : StaticArray(UInt32, 6)
+    end
+  {% end %}
 
   fun statvfs(path : Char*, buf : Statvfs*) : Int32
 end
+
+{% if flag?(:darwin) %}
+  # Nothing runs the macOS build before a release, so pin the hand-written
+  # layout where `crystal build --no-codegen --target *-apple-darwin` sees
+  # it: a size other than sys/statvfs.h's 64 bytes matches no overload.
+  private def check_darwin_statvfs_size(size : StaticArray(UInt8, 64)); end
+
+  check_darwin_statvfs_size(StaticArray(UInt8, sizeof(LibC::Statvfs)).new(0_u8))
+{% end %}
 
 module Krikri
   # The fact-gathering body, wrapped in a module (`extend self` keeps
