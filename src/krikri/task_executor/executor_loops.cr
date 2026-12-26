@@ -339,13 +339,13 @@ module Krikri
       # rendered values.
       task.loop_kw.items_needs_flatten = true if kind == "with_items"
 
-      # A BARE (no {{ }}) scalar loop: source is LITERAL text to real's
-      # templar (no templating markers -> no evaluation -> "strongswan"
+      # A BARE (no {{ }}/{% %}/{# #}) scalar loop: source is LITERAL text to
+      # real's templar (no templating markers -> no evaluation -> "strongswan"
       # itself), and the typing check then fails it:
       # "The `loop` value must resolve to a 'list', not 'str'."
       # The variable-resolution path
       # below would wrongly look the word up as a variable.
-      if kind == "loop" && !template.includes?("{{")
+      if kind == "loop" && !Krikri.templated_text?(template)
         raise LoopTypeError.new("The `loop` value must resolve to a 'list', not 'str'.")
       end
 
@@ -363,7 +363,16 @@ module Krikri
         # render (see #render_loop_items_strict_or_raise) keeps one Origin
         # resolver for both reads.
         with_loop_source_container(template, vars_context) do
-          resolve_template_value(template, vars_context)
+          # Block-tag Jinja is a template render, not a bare reference or a
+          # `{{ }}` expression: the hand-rolled evaluator misread
+          # `{% if %}...{% endif %}` as a dict literal (it starts with `{`
+          # and ends with `}`), and a lenient render lost consumed
+          # undefineds and native types (issue #3578).
+          if template.includes?("{%") || template.includes?("{#")
+            render_loop_block_tag_source(template, vars_context)
+          else
+            resolve_template_value(template, vars_context)
+          end
         end
       rescue ex : Krikri::FilterPluginError
         # A filter PLUGIN that failed inside the source's own value (a
@@ -1464,23 +1473,26 @@ module Krikri
       end
       yield
     rescue ex : VariableSubstitutor::FilterEngine::FilterFailureError
-      # A filter that EXISTS but failed while running keeps the generic
-      # "Task failed:" shape below - FilterFailureError subclasses
-      # UnknownFilterError, so without this narrower rescue first it
-      # would be mislabeled a template syntax error. ansible-core only
-      # reports "Syntax error in template: No filter named 'x'."
-      # for a filter name it cannot resolve at all (issue #119).
-      raise WhenEvaluationError.new(ex.message)
-    rescue ex : VariableSubstitutor::FilterEngine::UnknownFilterError
+      # A filter PLUGIN failure (`The filter plugin '...' failed: ...`) is
+      # real's BARE lookup-shaped failure at the loop keyword's VALUE token
+      # (issue #3578); a bare built-in message like first's "No first item,
+      # sequence was empty." keeps the generic "Task failed:" chain.
+      message = ex.message.to_s
+      if message.starts_with?("The filter plugin '") || message.starts_with?("The test plugin '") ||
+         message.starts_with?("The lookup plugin '")
+        raise LoopLookupError.new(message, origin_known: true)
+      end
+      raise WhenEvaluationError.new(message)
+    rescue ex : VariableSubstitutor::FilterEngine::UnknownFilterError | VariableSubstitutor::UnknownTestError
       # Same degrade-to-failed-task treatment as the UndefinedVariableError
-      # case below - a loop: source referencing a filter this engine
+      # case below - a loop: source referencing a filter/test this engine
       # doesn't implement (a role-local filter_plugins/ module krikri
       # can't execute at all - a real, understood scope limit) would
       # otherwise propagate as an unrescued exception all the way out of
       # #run and crash the ENTIRE krikri-playbook process instead of just
       # failing this one
       # task, losing every other host/task the run would otherwise have
-      # completed. ansible-core reports the unknown filter as a
+      # completed. ansible-core reports the unknown filter/test as a
       # template syntax error pinned at the loop keyword's VALUE token
       # with a BARE registered msg (no "Task failed:" prefix) - the same
       # LoopLookupError(origin_known: true) shape the FirstFoundLookupError
@@ -1488,6 +1500,29 @@ module Krikri
       raise LoopLookupError.new(TemplateSyntaxErrorText.wrap(ex.message.to_s), origin_known: true)
     rescue ex : VariableSubstitutor::TemplateSyntaxError
       raise LoopLookupError.new(ex.message || TemplateSyntaxErrorText::BARE, origin_known: true)
+    rescue ex : KrikriJinja::TemplateError
+      # No engine error may escape the loop-source render and kill the
+      # whole run (issue #3578). Translate each class into the task failure
+      # the hand-rolled `{{ }}` path produces: an undefined consumption
+      # fails the task with its cause chain, a plugin failure keeps the
+      # bare lookup-shaped wording, a compile error keeps its syntax
+      # wording, and any other runtime template error fails the task.
+      msg = ex.raw_message.sub(/\Aline \d+: /, "")
+      if msg.starts_with?("The filter plugin '") || msg.starts_with?("The test plugin '") ||
+         msg.starts_with?("The lookup plugin '")
+        raise LoopLookupError.new(msg, origin_known: true)
+      end
+      if detail = PluginFailure.executed_filter_detail(msg)
+        raise LoopLookupError.new(detail, origin_known: true)
+      end
+      if ex.kind == KrikriJinja::ErrorKind::Undefined
+        if failure = Krikri.chain_failure_failure(msg, vars_context)
+          raise when_error_for(UndefinedVariableError.new(failure.message, failure.blamed_name, failure.attribute_miss?))
+        end
+        wording = Krikri.jinja_attribute_miss_wording(msg)
+        raise when_error_for(UndefinedVariableError.new(wording, Krikri.undefined_message_blamed_name(wording)))
+      end
+      raise WhenEvaluationError.new(msg.empty? ? "expression evaluation failed" : msg)
     rescue ex : Krikri::ExpressionFailure
       # A lookup (or plugin) failing inside the loop source's own template
       # is a task failure, never a silent empty loop, and never

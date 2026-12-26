@@ -3019,7 +3019,9 @@ module Krikri
         rescue JSON::ParseException
           # json.loads' own wording, so the failure reads the same as
           # ansible's from_json filter (see Krikri::PyJson).
-          raise KrikriJinja::TemplateError.new(Krikri::PyJson.error_message(text), 0)
+          raise KrikriJinja::TemplateError.new(
+            PluginFailure.message("filter", "ansible.builtin.from_json",
+              Krikri::PyJson.error_message(text)), 0)
         end
       end
 

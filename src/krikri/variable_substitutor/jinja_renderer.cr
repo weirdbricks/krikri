@@ -539,14 +539,31 @@ module Krikri
 
       # The instance half of .strict_render_undefined_message: one strict
       # render of *text*; raises on undefined consumption (caught by the
-      # class method above), propagates nothing else.
+      # class method above), propagates nothing else. The resolver is strict
+      # too: a stored variable whose own template bottoms out at a missing
+      # name would otherwise arrive as a LENIENT Undefined that a list
+      # literal like `[ok, bad]` stores without consuming, so the probe saw
+      # no failure and the real render silently produced None (issue #3578).
       protected def render_strict_probe(text : String) : String
         environment = ENV.to_h.transform_values { |value| KrikriJinja::AnyValue.new(value) }
         KrikriJinja.default_engine.render_parsed(
           cached_template(text), {"environment" => KrikriJinja::AnyValue.new(environment)},
-          resolver: jinja_resolver, undefined: KrikriJinja.ansible_strict_undefined,
+          resolver: JinjaVarResolver.new(@vars, VarSubstitutor.new(vars: @vars), true),
+          undefined: KrikriJinja.ansible_strict_undefined,
           host_context: jinja_host_context
         )
+      end
+
+      # A template-compile parser failure translated to Jinja2's own
+      # wording, before any strict-undefined name scan runs: a malformed
+      # tag (`{% if x %}` with no endif) is a COMPILE error that wins over
+      # the condition's undefined name on real ansible (issue #3578).
+      def template_parse_error_detail(text : String) : String?
+        cached_template(text)
+        nil
+      rescue e : KrikriJinja::TemplateError
+        Rerender.re_raise_recursion(e)
+        TemplateSyntaxErrorText.template_parse_detail(e.raw_message, text)
       end
 
       # Render a template containing Jinja2 control structures

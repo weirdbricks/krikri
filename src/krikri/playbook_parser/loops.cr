@@ -16,7 +16,7 @@ module Krikri
     # Whether a loop source string is a template to resolve at run time - a
     # `!unsafe` one is a literal term like any other string.
     private def self.templated_source?(key : String, text : String) : Bool
-      text.includes?("{{") && !UnsafeValues.unsafe_for?(key, text)
+      Krikri.templated_text?(text) && !UnsafeValues.unsafe_for?(key, text)
     end
 
     # The scalar (non-array, non-{{ }}) with_items:/with_list: value as ONE
@@ -27,7 +27,7 @@ module Krikri
         next unless value
         next if value.as_a? || value.as_h?
         if str = value.as_s?
-          next if str.includes?("{{")
+          next if Krikri.templated_text?(str)
           return JSON::Any.new(str)
         elsif i = value.as_i?
           return JSON::Any.new(i.to_i64)
@@ -50,7 +50,7 @@ module Krikri
       value = task_hash["with_dict"]?
       return nil unless value
       return nil if value.raw.nil? || value.as_a? || value.as_h?
-      return nil if value.as_s?.try(&.includes?("{{"))
+      return nil if (text = value.as_s?) && Krikri.templated_text?(text)
       JSON.parse(value.to_json)
     end
 
@@ -153,7 +153,7 @@ module Krikri
         next unless value
         # Direct scalar form: `with_items: "{{ some_list | ... }}"`
         if str = value.as_s?
-          return {key, str, false} if str.includes?("{{")
+          return {key, str, false} if Krikri.templated_text?(str)
           next
         end
         # Single-element array form: `with_items: ["{{ some_list | ... }}"]`.

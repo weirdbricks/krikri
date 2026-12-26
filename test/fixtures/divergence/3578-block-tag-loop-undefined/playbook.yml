@@ -1,0 +1,84 @@
+# An undefined variable inside a block-tag loop source is the ordinary
+# loop-source failure, not a "loop value resolves to a dict" type error.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    d: {}
+    l: [a, b]
+    ok: '{{ l[0] }}'
+    bad: '{{ nope }}'
+    v2: "{% if true %}{{ bad }}{% endif %}"
+  tasks:
+    - name: undefined name in an if
+      debug: {msg: x}
+      loop: "{% if true %}{{ nope }}{% endif %}"
+      ignore_errors: true
+    - name: undefined attribute in an if
+      debug: {msg: x}
+      loop: "{% if true %}{{ d.zz }}{% endif %}"
+      ignore_errors: true
+    - name: undefined name in a for
+      debug: {msg: x}
+      loop: "{% for x in nope %}{{ x }}{% endfor %}"
+      ignore_errors: true
+    - name: undefined name in a set
+      debug: {msg: x}
+      loop: "{% set a = nope %}{{ a }}"
+      ignore_errors: true
+    - name: false branch does not consume the undefined
+      debug: {msg: "<{{ item }}>"}
+      loop: "{% if false %}{{ nope }}{% endif %}"
+      ignore_errors: true
+    - name: default inside a block tag
+      debug: {msg: "<{{ item }}>"}
+      loop: "{% if true %}{{ nope | default([1]) }}{% endif %}"
+      ignore_errors: true
+    - name: block tag yields a list
+      debug: {msg: "<{{ item }}>"}
+      loop: "{% set l = [1, 2] %}{{ l }}"
+      ignore_errors: true
+    - name: block tag yields a string
+      debug: {msg: "<{{ item }}>"}
+      loop: "{% if true %}abc{% endif %}"
+      ignore_errors: true
+    - name: block tag yields a dict
+      debug: {msg: "<{{ item }}>"}
+      loop: "{% set m = {'a': 1} %}{{ m }}"
+      ignore_errors: true
+    - name: with_items undefined in an if
+      debug: {msg: "<{{ item }}>"}
+      with_items: "{% if true %}{{ nope }}{% endif %}"
+      ignore_errors: true
+    - name: with_items false branch is None
+      debug: {msg: "<{{ item }}>"}
+      with_items: "{% if false %}{{ nope }}{% endif %}"
+      ignore_errors: true
+    - name: filter failure inside a block tag
+      debug: {msg: "<{{ item }}>"}
+      loop: "{% if true %}{{ 'x' | from_json }}{% endif %}"
+      ignore_errors: true
+    - name: stored-var undefined in a list source
+      debug: {msg: "<{{ item }}>"}
+      loop: "{% if true %}{{ [ok, bad] }}{% endif %}"
+      ignore_errors: true
+    - name: stored-var block-tag undefined source
+      debug: {msg: "<{{ item }}>"}
+      loop: "{{ v2 }}"
+      ignore_errors: true
+    - name: with_items filter failure inside a block tag
+      debug: {msg: "<{{ item }}>"}
+      with_items: "{% if true %}{{ 'x' | from_json }}{% endif %}"
+      ignore_errors: true
+    - name: with_items stored-var undefined in a list source
+      debug: {msg: "<{{ item }}>"}
+      with_items: "{% if true %}{{ [ok, bad] }}{% endif %}"
+      ignore_errors: true
+    - name: with_items stored-var block-tag undefined source
+      debug: {msg: "<{{ item }}>"}
+      with_items: "{{ v2 }}"
+      ignore_errors: true
+    - name: when false skips before the loop source
+      debug: {msg: "<{{ item }}>"}
+      loop: "{% if true %}{{ nope }}{% endif %}"
+      when: false

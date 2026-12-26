@@ -7425,7 +7425,16 @@ module Krikri
       # scan_strict_block_tags_for_undefined's own comment for
       # why this isn't solved by passing a strict undefined class
       # to the Jinja engine instead.
-      scan_strict_block_tags_for_undefined(text) if strict
+      # A compile-time template syntax error (an unclosed `{% if %}`) wins
+      # over any undefined name inside it - real Jinja compiles before it
+      # evaluates, so `{% if x %}` with no endif reports the missing endif,
+      # not "'x' is undefined" (issue #3578).
+      if strict
+        if detail = renderer.template_parse_error_detail(text)
+          raise VariableSubstitutor::TemplateSyntaxError.new(TemplateSyntaxErrorText.wrap(detail))
+        end
+        scan_strict_block_tags_for_undefined(text)
+      end
       if strict && (stray = renderer.stray_end_tag_message(text) || Krikri::TemplateDoTagScanner.do_tag_error(text))
         raise VariableSubstitutor::TemplateSyntaxError.new(TemplateSyntaxErrorText.wrap(stray))
       end
