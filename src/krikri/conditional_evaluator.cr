@@ -17,6 +17,7 @@ require "./variable_substitutor/jinja_renderer"
 require "./vault"
 require "./timing_profile"
 require "./debug_messages"
+require "./unicode_names_data"
 
 module Krikri
   # ConditionalEvaluator - Evaluates Ansible when: conditions
@@ -256,6 +257,14 @@ module Krikri
     # expression Jinja cannot parse (see #template_delimiter_error). The
     # message is the fully composed "Syntax error in expression. ..." text.
     class TemplateDelimiterError < Exception
+    end
+
+    # Raised when a conditional-expression string literal carries an escape
+    # sequence Python's unicode-escape codec rejects. Jinja lexes expression
+    # literals with that codec, so real fails the clause at compile time with
+    # "Syntax error in expression: <detail>". Subclasses UnknownTestError so
+    # every path that already words a compile-time expression error handles it.
+    class StringEscapeError < VariableSubstitutor::UnknownTestError
     end
 
     # Ansible's TemplateTrustCheckFailedError wording verbatim: templating
@@ -3441,58 +3450,155 @@ module Krikri
       end
     end
 
-    # Decode Jinja2/Python string-literal escapes (\n, \t, \\, \', \",
-    # \x##, \u####) in a quoted literal's interior, so `'line-one\nline-two'`
-    # compares against a real newline. Unknown escapes stay literal (lenient;
-    # real Python raises "bad escape").
+    # Decode Jinja2/Python string-literal escapes in a quoted literal's
+    # interior, matching Python's unicode-escape codec, so `'line-one\nline-two'`
+    # compares against a real newline and `'\1'` against U+0001. Jinja lexes
+    # expression literals with that codec, so its full escape set (numeric
+    # octal, \x/\u/\U hex, \N{name}) applies and truncated/malformed forms are
+    # compile-time syntax errors. Unknown escapes stay literal.
     private def self.decode_jinja_escapes(text : String) : String
       return text unless text.includes?('\\')
 
+      # Python encodes the literal with ascii/backslashreplace before decoding,
+      # so non-ASCII characters become \u/\U escapes and error positions count
+      # those bytes. Mirroring that step keeps both value and positions exact.
+      decode_unicode_escapes(ascii_backslashreplace(text))
+    end
+
+    private def self.ascii_backslashreplace(text : String) : String
       String.build do |buf|
-        i = 0
-        while i < text.size
-          char = text[i]
-          if char != '\\' || i + 1 >= text.size
+        text.each_char do |char|
+          codepoint = char.ord
+          if codepoint < 0x80
             buf << char
-            i += 1
+          elsif codepoint <= 0xFF
+            buf << "\\x" << codepoint.to_s(16).rjust(2, '0')
+          elsif codepoint <= 0xFFFF
+            buf << "\\u" << codepoint.to_s(16).rjust(4, '0')
+          else
+            buf << "\\U" << codepoint.to_s(16).rjust(8, '0')
+          end
+        end
+      end
+    end
+
+    private def self.decode_unicode_escapes(text : String) : String
+      chars = text.chars
+      String.build do |buf|
+        index = 0
+        while index < chars.size
+          char = chars[index]
+          if char != '\\' || index + 1 >= chars.size
+            buf << char
+            index += 1
             next
           end
 
-          case text[i + 1]
-          when '\\' then buf << '\\'
-          when '\'' then buf << '\''
-          when '"'  then buf << '"'
-          when 'n'  then buf << '\n'
-          when 't'  then buf << '\t'
-          when 'r'  then buf << '\r'
-          when 'a'  then buf << '\a'
-          when 'b'  then buf << '\b'
-          when 'f'  then buf << '\f'
-          when 'v'  then buf << '\v'
+          case marker = chars[index + 1]
+          when '\\', '\'', '"', 'a', 'b', 'f', 'n', 'r', 't', 'v'
+            buf << simple_escape(marker)
+            index += 2
+          when '0'..'7'
+            value, next_index = octal_escape(chars, index)
+            buf << value.unsafe_chr
+            index = next_index
           when 'x'
-            if i + 3 < text.size && text[i + 2].hex? && text[i + 3].hex?
-              buf << (text[i + 2].to_i(16) * 16 + text[i + 3].to_i(16)).chr
-              i += 4
-              next
-            end
-            buf << '\\'
-            buf << 'x'
+            value, next_index = hex_escape(chars, index, 2, "truncated \\xXX escape")
+            buf << value.unsafe_chr
+            index = next_index
           when 'u'
-            hex = text[(i + 2)..].chars.first(4)
-            if hex.size == 4 && hex.all?(&.hex?)
-              buf << (hex.join.to_i(16)).chr
-              i += 6
-              next
-            end
-            buf << '\\'
-            buf << 'u'
+            value, next_index = hex_escape(chars, index, 4, "truncated \\uXXXX escape")
+            buf << value.unsafe_chr
+            index = next_index
+          when 'U'
+            value, next_index = hex_escape(chars, index, 8, "truncated \\UXXXXXXXX escape")
+            buf << value.unsafe_chr
+            index = next_index
+          when 'N'
+            value, next_index = named_escape(chars, index)
+            buf << value.unsafe_chr
+            index = next_index
           else
-            buf << '\\'
-            buf << text[i + 1]
+            buf << '\\' << marker
+            index += 2
           end
-          i += 2
         end
       end
+    end
+
+    private def self.simple_escape(marker : Char) : Char
+      case marker
+      when 'a' then '\a'
+      when 'b' then '\b'
+      when 'f' then '\f'
+      when 'n' then '\n'
+      when 'r' then '\r'
+      when 't' then '\t'
+      when 'v' then '\v'
+      else          marker
+      end
+    end
+
+    # CPython reads at most three octal digits and accepts values above 0xFF
+    # (\777 is U+01FF), emitting the digit value as a code point.
+    private def self.octal_escape(chars : Array(Char), start : Int32) : {Int32, Int32}
+      value = 0
+      index = start + 1
+      digits = 0
+      while index < chars.size && digits < 3 && chars[index] >= '0' && chars[index] <= '7'
+        value = value * 8 + (chars[index].ord - '0'.ord)
+        index += 1
+        digits += 1
+      end
+      {value, index}
+    end
+
+    private def self.hex_escape(chars : Array(Char), start : Int32, digits : Int32, reason : String) : {Int32, Int32}
+      value = 0
+      index = start + 2
+      consumed = 0
+      while consumed < digits
+        raise_escape_error(start, index, reason) if index >= chars.size
+        digit = hex_digit(chars[index])
+        raise_escape_error(start, index, reason) unless digit
+        value = value * 16 + digit
+        index += 1
+        consumed += 1
+      end
+      raise_escape_error(start, index, "illegal Unicode character") if value > 0x10FFFF
+      {value, index}
+    end
+
+    private def self.hex_digit(char : Char) : Int32?
+      case char
+      when '0'..'9' then char.ord - '0'.ord
+      when 'a'..'f' then char.ord - 'a'.ord + 10
+      when 'A'..'F' then char.ord - 'A'.ord + 10
+      end
+    end
+
+    private def self.named_escape(chars : Array(Char), start : Int32) : {Int32, Int32}
+      if start + 2 >= chars.size || chars[start + 2] != '{'
+        raise_escape_error(start, start + 2, "malformed \\N character escape")
+      end
+      close = (start + 3...chars.size).find { |position| chars[position] == '}' }
+      raise_escape_error(start, chars.size, "malformed \\N character escape") if close.nil?
+      close = close.as(Int32)
+      raise_escape_error(start, close, "malformed \\N character escape") if close == start + 3
+      name = chars[(start + 3)...close].join
+      codepoint = Krikri::UnicodeNames.lookup(name)
+      raise_escape_error(start, close + 1, "unknown Unicode character name") unless codepoint
+      {codepoint, close + 1}
+    end
+
+    # ansible's brief error chain concatenates Jinja's TemplateSyntaxError
+    # (reason + its "  line 1" location suffix) with the codec cause via
+    # "left: right", and its expression wrapper prepends "Syntax error in
+    # expression: " to the result.
+    private def self.raise_escape_error(start : Int32, stop : Int32, reason : String) : NoReturn
+      position = stop <= start + 1 ? "position #{start}" : "position #{start}-#{stop - 1}"
+      codec = "'unicodeescape' codec can't decode bytes in #{position}: #{reason}"
+      raise StringEscapeError.new("#{reason}\n  line 1: #{codec}")
     end
 
     # Loose-version comparison delegated to FilterCore (shared with the

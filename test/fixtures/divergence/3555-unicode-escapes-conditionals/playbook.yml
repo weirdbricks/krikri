@@ -1,0 +1,33 @@
+---
+# Conditional-expression string literals are lexed with Python's
+# unicode-escape codec, so octal, \N{name} and \U######## escapes decode
+# before comparison (issue #3555).
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    ctrl1: "\x01"
+    ctrlff: "\u00ff"
+    alpha: "α"
+  tasks:
+    - name: octal escape in when
+      ansible.builtin.debug:
+        msg: ran
+      when: "'\\1' == ctrl1"
+
+    - name: octal escape in assert
+      ansible.builtin.assert:
+        that:
+          - "'\\1' == ctrl1"
+          - "'\\101' == 'A'"
+          - "'\\377' == ctrlff"
+
+    - name: named unicode escape in when
+      ansible.builtin.debug:
+        msg: ran
+      when: "'\\N{GREEK SMALL LETTER ALPHA}' == alpha"
+
+    - name: long unicode escape in when
+      ansible.builtin.debug:
+        msg: ran
+      when: "'\\U00000041' == 'A'"

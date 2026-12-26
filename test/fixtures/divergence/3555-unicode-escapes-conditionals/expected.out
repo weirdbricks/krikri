@@ -1,0 +1,27 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [octal escape in when] ****************************************************
+ok: [localhost] => {
+    "msg": "ran"
+}
+
+TASK [octal escape in assert] **************************************************
+ok: [localhost] => {
+    "changed": false,
+    "msg": "All assertions passed"
+}
+
+TASK [named unicode escape in when] ********************************************
+ok: [localhost] => {
+    "msg": "ran"
+}
+
+TASK [long unicode escape in when] *********************************************
+ok: [localhost] => {
+    "msg": "ran"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=4    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+
