@@ -1801,8 +1801,7 @@ because anyone intends to fix them.
   `when:` skipped the meta task), while `end_host` is per-host only; `clear_host_errors` exempts a host
   from later plays and from the run's exit code but does NOT resume it in the CURRENT play;
   `refresh_inventory` re-reads a dynamic script's output in place but does NOT add newly-discovered
-  hosts to the CURRENT play's host loop, only a LATER play's; `end_batch` behaves like `end_play` while
-  `serial:` batching isn't modeled.
+  hosts to the CURRENT play's host loop, only a LATER play's.
 - `config`/`inventory_hostnames` lookups are implemented; `inventory_hostnames` needed no inventory
   plumbing - Ansible's plugin builds its throwaway InventoryManager purely from `variables['groups']` and
   runs the standard host-pattern machinery over THAT (`ExpressionEvaluator#lookup_inventory_hostnames`,
