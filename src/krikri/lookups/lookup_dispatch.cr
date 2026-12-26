@@ -270,11 +270,11 @@ module Krikri
           evaluate_lookup_misc(lookup_type, parts, kwargs, query_mode,
             spelled_name: original_lookup_type) ||
           evaluate_lookup_file_parsers(lookup_type, parts, kwargs, query_mode) ||
-          evaluate_custom_python_lookup(lookup_type, parts, kwargs, query_mode) ||
           evaluate_lookup_aws_secret(lookup_type, parts, kwargs, query_mode) ||
           evaluate_lookup_onepassword(lookup_type, parts, kwargs, query_mode,
             spelled_name: original_lookup_type) ||
           hashi_vault_lookup_failure(original_lookup_type) ||
+          evaluate_custom_python_lookup(lookup_type, parts, kwargs, query_mode) ||
           unknown_fqcn_lookup_failure(original_lookup_type, lookup_type) ||
           unknown_bare_lookup_failure(original_lookup_type, lookup_type) ||
           "undefined"

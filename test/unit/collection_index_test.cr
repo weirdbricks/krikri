@@ -342,6 +342,14 @@ describe Krikri::CollectionIndex do
     Krikri.builtin_runtime_redirects[2]["redis"]?.must_equal("community.general.redis")
   end
 
+  it "resolves a bare lookup name through the builtin lookup redirect to its collection FQCN" do
+    Krikri::CollectionIndex.lookup_plugin_fqcn("dig").must_equal("community.general.dig")
+    Krikri::CollectionIndex.lookup_plugin_fqcn("k8s").must_equal("kubernetes.core.k8s")
+    Krikri::CollectionIndex.lookup_plugin_fqcn("kubernetes.core.k8s").must_equal("kubernetes.core.k8s")
+    Krikri::CollectionIndex.lookup_plugin_fqcn("random_string").must_be_nil
+    Krikri::CollectionIndex.lookup_plugin_fqcn("ansible.builtin.file").must_be_nil
+  end
+
   # ------------------------------------------------------------------
   # Action-plugin scope: which collection action plugins real IMPORTS (it
   # only searches the collections the task scopes).

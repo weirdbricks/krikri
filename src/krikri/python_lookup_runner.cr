@@ -2,6 +2,7 @@ require "json"
 require "./bigint_json"
 require "./spawn_error"
 require "./controller_python"
+require "./collection_index"
 require "./plugin_helpers/python_lib_gate"
 # run_wrapper funnels the load's controller-context deprecations through
 # ResultDisplay.emit_core_deprecation (run-wide dedup plus the one-time
@@ -47,13 +48,14 @@ require "./task_executor/result_display"
 # a file that exposes no `LookupModule` - so roles WITHOUT custom lookup
 # plugins (the overwhelming majority) behave bit-for-bit identically.
 #
-# Deliberately scoped to role-private `lookup_plugins/` directories,
-# the playbook-adjacent `lookup_plugins/` and the `lookup_plugins/` of
-# every role loaded this run (Ansible's most common search roots,
-# mirroring PythonFilterRunner#find_sources and
-# PythonModuleRunner#find_source); third-party COLLECTION lookup
-# plugins are still the unchanged scope cut - those live inside
-# installed collections, not in the playbook tree this runner can see.
+# Scoped to role-private `lookup_plugins/` directories, the
+# playbook-adjacent `lookup_plugins/`, the `lookup_plugins/` of every
+# role loaded this run, Ansible's configured lookup directories, and
+# installed/playbook-adjacent collection lookup plugins reached by
+# their FQCN or a bare name redirected to one (issue #3553: the
+# kubernetes.core.k8s lookup used to fall through to the undefined
+# sentinel because no source lookup ever visited
+# `ansible_collections/<ns>/<coll>/plugins/lookup/`).
 module Krikri
   module PythonLookupRunner
     extend self
@@ -105,7 +107,57 @@ module Krikri
         path = File.join(root, "#{name}.py")
         return path if File.file?(path)
       end
+      collection_lookup_source(name, playbook_dir)
+    end
+
+    # A collection lookup plugin's file, resolved through the canonical
+    # FQCN real's loader would use. The playbook-adjacent
+    # `collections/ansible_collections` tree is play input and comes
+    # before the controller's configured collection roots, the same
+    # precedence real's collection loader gives it.
+    private def collection_lookup_source(name : String, playbook_dir : String?) : String?
+      return nil unless fqcn = CollectionIndex.lookup_plugin_fqcn(name)
+      parts = fqcn.split('.')
+      return nil if parts.size < 3
+      namespace, collection = parts[0], parts[1]
+      leaf = parts[2..].join('.')
+      nested = parts[2..].join(File::SEPARATOR)
+      collection_lookup_trees(playbook_dir).each do |tree|
+        dir = File.join(tree, namespace, collection, "plugins", "lookup")
+        path = File.join(dir, "#{leaf}.py")
+        return path if File.file?(path)
+        nested_path = File.join(dir, "#{nested}.py")
+        return nested_path if nested_path != path && File.file?(nested_path)
+      end
       nil
+    end
+
+    # Directories that CONTAIN an `ansible_collections/` tree where a
+    # collection lookup plugin may live. A configured root may already
+    # point at the `ansible_collections` directory itself.
+    private def collection_lookup_trees(playbook_dir : String?) : Array(String)
+      trees = [] of String
+      if playbook_dir && !playbook_dir.empty?
+        trees << File.join(playbook_dir, "collections", "ansible_collections")
+      end
+      CollectionIndex.roots.each do |root|
+        trimmed = root.chomp('/')
+        trees << (File.basename(trimmed) == "ansible_collections" ? trimmed : File.join(trimmed, "ansible_collections"))
+      end
+      trees.uniq
+    end
+
+    # The controller collection roots as Python sys.path entries: a root
+    # containing `ansible_collections/` is used as-is, while one pointing
+    # AT the tree contributes its parent (Python imports
+    # `ansible_collections.ns.coll...` from the parent).
+    def collection_python_paths : Array(String)
+      paths = CollectionIndex.roots.flat_map do |root|
+        trimmed = root.chomp('/')
+        File.basename(trimmed) == "ansible_collections" ? [File.dirname(trimmed)] : [trimmed]
+      end
+      paths.uniq!
+      paths
     end
 
     # Ansible's configured lookup plugin directories, searched LAST (its
@@ -194,11 +246,12 @@ module Krikri
                            variables : Hash(String, JSON::Any), kwargs : Hash(String, JSON::Any)) : LookupOutcome
       result = begin
         run_wrapper({
-          "path"      => source,
-          "name"      => name,
-          "terms"     => terms,
-          "variables" => variables,
-          "kwargs"    => kwargs,
+          "path"             => source,
+          "name"             => name,
+          "terms"            => terms,
+          "variables"        => variables,
+          "kwargs"           => kwargs,
+          "collection_paths" => collection_python_paths.map { |entry| JSON::Any.new(entry) },
         })
       rescue ex : SpawnError
         # The wrapper never RAN - carry the spawn text into the error
@@ -257,9 +310,10 @@ module Krikri
     def load_error(name : String, source : String) : LookupUnavailableError?
       result = begin
         run_wrapper({
-          "path"      => source,
-          "name"      => name,
-          "load_only" => true,
+          "path"             => source,
+          "name"             => name,
+          "load_only"        => true,
+          "collection_paths" => collection_python_paths.map { |entry| JSON::Any.new(entry) },
         })
       rescue SpawnError
         return nil
@@ -393,6 +447,32 @@ module Krikri
           # plugin file whose module-level `import pandas` fails raises the
           # bare ImportError and has no chain at all.
           return exc.__cause__ is not None or exc.__context__ is not None
+
+
+      def _add_collection_path(path):
+          # A collection plugin imports its own
+          # ansible_collections.<ns>.<coll>.plugins.module_utils modules;
+          # real's controller has the collection root on sys.path, while
+          # this wrapper only receives the plugin file's path.
+          directory = os.path.dirname(os.path.abspath(path))
+          while directory and os.path.basename(directory) != "ansible_collections":
+              parent = os.path.dirname(directory)
+              if parent == directory:
+                  break
+              directory = parent
+          if os.path.basename(directory) == "ansible_collections":
+              root = os.path.dirname(directory)
+              if root and root not in sys.path:
+                  sys.path.insert(0, root)
+
+
+      def _prepare_collection_paths(payload):
+          for root in payload.get("collection_paths") or []:
+              if root and root not in sys.path:
+                  sys.path.insert(0, root)
+          path = payload.get("path")
+          if path:
+              _add_collection_path(path)
 
 
       def _install_ansible_shim():
@@ -694,6 +774,7 @@ module Krikri
                             % _unavailable}))
               return
           try:
+              _prepare_collection_paths(payload)
               module = _load_plugin(payload.get("path"))
           except ImportError as exc:
               # A plugin importing more of ansible than the stand-in

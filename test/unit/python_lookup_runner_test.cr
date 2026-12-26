@@ -153,6 +153,24 @@ describe Krikri::PythonLookupRunner do
     FileUtils.rm_r(pb)
   end
 
+  it "finds a collection FQCN lookup plugin in a playbook-adjacent collection" do
+    pb = PluginSpecHelper.tmp_path("pylookup-collection-fqcn")
+    plugin = File.join(pb, "collections", "ansible_collections", "acme", "demos",
+      "plugins", "lookup", "echo.py")
+    FileUtils.mkdir_p(File.dirname(plugin))
+    File.write(plugin, "# collection lookup plugin")
+    Krikri::PythonLookupRunner.find_source("acme.demos.echo", nil, pb).must_equal(plugin)
+  end
+
+  it "finds a bare lookup name redirected to its collection plugin" do
+    pb = PluginSpecHelper.tmp_path("pylookup-collection-bare-redirect")
+    plugin = File.join(pb, "collections", "ansible_collections", "community", "general",
+      "plugins", "lookup", "dig.py")
+    FileUtils.mkdir_p(File.dirname(plugin))
+    File.write(plugin, "# redirected collection lookup plugin")
+    Krikri::PythonLookupRunner.find_source("dig", nil, pb).must_equal(plugin)
+  end
+
   it "finds a lookup plugin in a loaded dependency role's registered lookup_plugins/ root" do
     # Ansible's add_all_plugin_dirs puts a meta dependency's
     # lookup_plugins/ on the search path for the rest of the run
