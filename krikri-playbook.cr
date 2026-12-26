@@ -33,6 +33,7 @@ require "option_parser"
 require "colorize"
 require "json"
 require "./src/krikri/version"
+require "./src/krikri/color_mode"
 require "./src/krikri/yaml_bigint"
 require "./src/krikri/unsafe_values"
 require "./src/krikri/timing_profile"
@@ -306,6 +307,7 @@ module Krikri
       # ansible loads ansible.cfg, and resolves every relative path in it, from
       # the directory it was started in - before any playbook-relative chdir.
       Krikri::AnsibleConfig.base_dir = Dir.current
+      Krikri::ColorMode.apply
 
       # ansible-core resolves DEFAULT_FORKS (ANSIBLE_FORKS or the ini's
       # [defaults] forks) while importing its own constants module, so a value
@@ -794,7 +796,6 @@ module Krikri
           end
 
           parser.on("--version", "Show version information") do
-            Colorize.enabled = true if ENV["ANSIBLE_FORCE_COLOR"]? == "1"
             puts Krikri.version_info(color: Colorize.enabled?)
             exit
           end

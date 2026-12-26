@@ -2,6 +2,7 @@ require "./vault"
 require "./vault_editor"
 require "./vault_secrets"
 require "./version"
+require "./color_mode"
 require "./vault_encrypt_string"
 
 module Krikri
@@ -167,6 +168,7 @@ module Krikri
 
     def self.run(args : Array(String), program : String = "krikri-playbook vault") : Nil
       @@program = program
+      ColorMode.apply
       subcommand = args[0]?
       unless subcommand
         argparse_error(nil, "the following arguments are required: action")
@@ -202,10 +204,7 @@ module Krikri
       end
     end
 
-    # Same shape as krikri-lint's --version: colour only on a terminal, or when
-    # ANSIBLE_FORCE_COLOR=1 asks for it.
     private def self.print_version : Nil
-      Colorize.enabled = true if ENV["ANSIBLE_FORCE_COLOR"]? == "1"
       puts Krikri.version_info(STANDALONE_NAME, Krikri::VERSION,
         "Ansible Vault encryption and decryption (ansible-vault counterpart)",
         color: Colorize.enabled?)
@@ -259,10 +258,10 @@ module Krikri
       exit code
     end
 
-    # ansible paints every error line red on a terminal, each line on its
-    # own escape pair; off a terminal the text stays plain.
+    # ansible paints every error line red when colour is on, each line on its
+    # own escape pair.
     private def self.error_text(line : String) : String
-      STDERR.tty? ? "\e[0;31m#{line}\e[0m" : line
+      Colorize.enabled? ? "\e[0;31m#{line}\e[0m" : line
     end
 
     private def self.fail_options(message : String) : NoReturn

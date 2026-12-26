@@ -1,6 +1,7 @@
 require "option_parser"
 require "colorize"
 require "./version"
+require "./color_mode"
 require "./yaml_bigint"
 require "./unsafe_values"
 require "./playbook_parser"
@@ -23,10 +24,7 @@ require "./task_executor"
 # in krikri.cr (a subset of krikri-playbook.cr's).
 module Krikri::AdhocCli
   def self.run : Nil # ameba:disable Metrics/CyclomaticComplexity
-    # Colorize is tty-gated by default (non-tty output stays plain, matching
-    # Ansible's isatty check); ANSIBLE_FORCE_COLOR=1 forces it back on
-    # for the same piped-output use cases Ansible supports it for.
-    Colorize.enabled = true if ENV["ANSIBLE_FORCE_COLOR"]? == "1"
+    Krikri::ColorMode.apply
 
     pattern = ""
     module_name = "command"

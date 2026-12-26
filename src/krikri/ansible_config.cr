@@ -402,6 +402,21 @@ module Krikri
       raw.try(&.strip).try(&.to_i?)
     end
 
+    # ANSIBLE_NOCOLOR: NO_COLOR / ANSIBLE_NOCOLOR / [defaults] nocolor.
+    # NO_COLOR outranks ansible's own name (ConfigManager keeps the last
+    # listed env entry), and a set-but-empty variable counts: it is false
+    # and hides the ini value.
+    def self.nocolor? : Bool
+      raw = ENV["NO_COLOR"]? || ENV["ANSIBLE_NOCOLOR"]? || get("defaults", "nocolor")
+      raw ? boolean(raw) : false
+    end
+
+    # ANSIBLE_FORCE_COLOR: env / [defaults] force_color, same coercion.
+    def self.force_color? : Bool
+      raw = ENV["ANSIBLE_FORCE_COLOR"]? || get("defaults", "force_color")
+      raw ? boolean(raw) : false
+    end
+
     # DEPRECATION_WARNINGS: [defaults] deprecation_warnings /
     # ANSIBLE_DEPRECATION_WARNINGS - the setting ansible-playbook's own
     # "Deprecation warnings can be disabled by setting
