@@ -430,6 +430,25 @@ describe "apt plugin deb: URL download-then-install" do
     end
   end
 
+  it "skips the install when the deb's package is half-configured (issue #3546)" do
+    # A failing postinst leaves dpkg STATE 'F' (Status-Abbrev "iF").
+    # python-apt's Package.installed only asks `current_ver is not None`,
+    # so Ansible's warm deb: rerun skips it; STATE-'i'-only logic
+    # reinstalled via dpkg -i and failed the run.
+    with_deb_fixture_shims(dpkg_query_lines: "iF 1.0 krikri-spec-deb") do |env, fixture, dpkg_log, apt_log|
+      result = run_apt_deb(env, fixture)
+
+      falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
+      result["changed"].as_bool.must_equal(false)
+      result["msg"]?.must_be_nil
+      result["stdout"].as_s.must_equal("")
+      result["stderr"].as_s.must_equal("")
+      result["diff"].as_s.must_equal("")
+      dpkg_install_calls(dpkg_log).empty?.must_equal(true)
+      File.exists?(apt_log).must_equal(false)
+    end
+  end
+
   it "registers Ansible's dpkg failure shape when a dep-free deb's dpkg -i fails (no apt-get fallback)" do
     # Real install_deb never falls back to `apt-get install <deb>`: the
     # dependency pre-install goes through install() BEFORE the dpkg run,
@@ -559,6 +578,18 @@ describe "apt plugin deb: dependency pre-install" do
     # ("hi") does - so it never lands in missing_deps and no apt-get runs.
     with_deb_fixture_shims(depends: "dep-a (>= 1.0)",
       dpkg_query_lines: "hi 1.0 dep-a") do |env, fixture, dpkg_log, apt_log|
+      result = run_apt_deb(env, fixture)
+
+      falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
+      result["changed"].as_bool.must_equal(true)
+      File.exists?(apt_log).must_equal(false)
+      dpkg_install_calls(dpkg_log).size.must_equal(1)
+    end
+  end
+
+  it "satisfies a versioned dependency from a half-configured package without touching apt-get (issue #3546)" do
+    with_deb_fixture_shims(depends: "dep-a (>= 1.0)",
+      dpkg_query_lines: "iF 1.0 dep-a") do |env, fixture, dpkg_log, apt_log|
       result = run_apt_deb(env, fixture)
 
       falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
@@ -745,6 +776,17 @@ describe "apt plugin deb: byte-parity fixes (issue 3202)" do
     end
   end
 
+  it "treats a satisfied Recommended from a half-configured package as installed (issue #3546)" do
+    with_deb_fixture_shims(recommends: "rec-a (>= 1.0)",
+      dpkg_query_lines: "iF 1.0 rec-a", apt_candidate_names: "rec-a") do |env, fixture, dpkg_log, apt_log|
+      result = run_apt_deb(env, fixture, extra: {"install_recommends" => "true"})
+
+      falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
+      File.exists?(apt_log).must_equal(false)
+      dpkg_install_calls(dpkg_log).size.must_equal(1)
+    end
+  end
+
   it "reports python-apt's archive-construction wording for an archive without a control member" do
     with_deb_fixture_shims do |env, fixture, _, _|
       bad = File.join(File.dirname(fixture), "magic-only.deb")
@@ -844,6 +886,16 @@ describe "apt plugin deb: byte-parity fixes (issue 3202)" do
     end
   end
 
+  it "fails a deb that conflicts with a half-configured package (issue #3546)" do
+    with_deb_fixture_shims(conflicts: "hello", dpkg_query_lines: "iF 1.0 hello") do |env, fixture, dpkg_log, _|
+      result = run_apt_deb(env, fixture)
+
+      result["failed"].as_bool.must_equal(true)
+      result["msg"].as_s.must_equal("Conflicts with the installed package 'hello'")
+      dpkg_install_calls(dpkg_log).empty?.must_equal(true)
+    end
+  end
+
   it "allows a conflict the deb replaces" do
     with_deb_fixture_shims(conflicts: "hello", replaces: "hello", dpkg_query_lines: "ii 1.0 hello") do |env, fixture, dpkg_log, _|
       result = run_apt_deb(env, fixture)
@@ -886,6 +938,18 @@ describe "apt plugin deb: existing-package breaks guard (issue 3215)" do
       result["msg"].as_s.must_equal(
         "Breaks existing package 'krikri-spec-smc' dependency krikri-spec-deb (= 0.9)")
       result.as_h.keys.must_equal(["failed", "msg", "changed", "exception"])
+      dpkg_install_calls(dpkg_log).empty?.must_equal(true)
+    end
+  end
+
+  it "fails a deb that breaks a half-configured package's dependency (issue #3546)" do
+    status_db = "iF\tkrikri-spec-smc\t\tkrikri-spec-deb (= 0.9)\t"
+    with_deb_fixture_shims(dpkg_status_db: status_db) do |env, fixture, dpkg_log, _|
+      result = run_apt_deb(env, fixture)
+
+      result["failed"].as_bool.must_equal(true)
+      result["msg"].as_s.must_equal(
+        "Breaks existing package 'krikri-spec-smc' dependency krikri-spec-deb (= 0.9)")
       dpkg_install_calls(dpkg_log).empty?.must_equal(true)
     end
   end
