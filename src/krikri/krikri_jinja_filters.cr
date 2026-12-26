@@ -805,43 +805,15 @@ module Krikri
       "value"
     end
 
-    # LooseVersion component parse for the `version` test -
-    # ansible-core's version comparison walks distutils LooseVersion's
-    # component list: digit runs become ints, [a-z]+ runs stay strings,
-    # literal dots are kept as components, and EVERYTHING else is
-    # dropped. List comparison: prefix-exhaustion is less, and the first
-    # int-vs-str mismatch is a TypeError ("'<' not supported between
-    # instances of 'str' and 'int'" - always '<', Python list ordering
-    # bottoms out in __lt__ no matter which operator was asked for).
-    def self.loose_version_components(s : String) : Array(Int64 | String)
-      parts = [] of Int64 | String
-      s.scan(/\d+|[a-z]+|\./).each do |match|
-        text = match[0]
-        parts << (text.matches?(/\d+/) ? text.to_i64 : text)
-      end
-      parts
-    end
-
+    # The `version` test shares FilterCore's LooseVersion comparison with
+    # the `when:` evaluator, so both keep unmatched spans as string components
+    # and report the same TypeError real ansible raises (issue #3556).
     def self.compare_versions(a : String, b : String) : Int32
-      a_parts = loose_version_components(a)
-      b_parts = loose_version_components(b)
-      Math.max(a_parts.size, b_parts.size).times do |i|
-        x = a_parts[i]?
-        y = b_parts[i]?
-        return -1 if x.nil?
-        return 1 if y.nil?
-        x_int = x.is_a?(Int64)
-        y_int = y.is_a?(Int64)
-        cmp = if x_int == y_int
-                x_int ? (x.as(Int64) <=> y.as(Int64)) : (x.as(String) <=> y.as(String))
-              else
-                raise KrikriJinja::TemplateError.new(
-                  "Version comparison failed: '<' not supported between instances of '#{x_int ? "int" : "str"}' and '#{y_int ? "int" : "str"}'", 0
-                )
-              end
-        return cmp unless cmp == 0
-      end
-      0
+      VariableSubstitutor::FilterCore.loose_version_cmp(a, b)
+    rescue ex : VariableSubstitutor::FilterCore::VersionCompareError
+      raise KrikriJinja::TemplateError.new(
+        "Version comparison failed: #{ex.message}", 0
+      )
     end
 
     # A registered async/connection result's integer-or-bool flag.
