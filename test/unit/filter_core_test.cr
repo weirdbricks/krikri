@@ -7,6 +7,26 @@ require "../../src/krikri/variable_substitutor/filter_core"
 # drifted: the Jinja engine copy used Crystal's native gsub backref expansion,
 # the engine copy a hand-rolled `\\d` substitution).
 describe Krikri::VariableSubstitutor::FilterCore do
+  # issue #3556: LooseVersion.parse keeps unmatched spans as string
+  # components (Python's re.split capturing group), so a leading control
+  # character, newline, uppercase letter or space meets the leading int of
+  # the other version and raises the TypeError real ansible reports instead
+  # of being dropped. Trailing text only makes the list longer.
+  it "keeps unmatched LooseVersion spans as string components" do
+    core = Krikri::VariableSubstitutor::FilterCore
+    ["\x01", "\n4.2.1", "V4.2.1", " 4.2.1"].each do |value|
+      ex = assert_raises(Krikri::VariableSubstitutor::FilterCore::VersionCompareError) do
+        core.loose_version_cmp(value, "4.2.1")
+      end
+      ex.message.must_equal("'<' not supported between instances of 'str' and 'int'")
+    end
+    core.loose_version_cmp("4.2.1\n", "4.2.1").must_equal(1)
+    ex = assert_raises(Krikri::VariableSubstitutor::FilterCore::VersionCompareError) do
+      core.loose_version_cmp("1.0", "1-0")
+    end
+    ex.message.must_equal("'<' not supported between instances of 'int' and 'str'")
+  end
+
   it "regex_replace substitutes every match with backreferences" do
     Krikri::VariableSubstitutor::FilterCore.regex_replace("v1.12.1", "^v?([0-9.]+)$", "\\1")
       .must_equal("1.12.1")

@@ -1,0 +1,33 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [version test] ************************************************************
+[ERROR]: Task failed: A 'when' expression failed: The test plugin 'ansible.builtin.version_compare' failed: Version comparison failed: '<' not supported between instances of 'str' and 'int'
+
+Task failed.
+Origin: <WORK>/playbook.yml:10:7
+
+ 8     v: "\x01"
+ 9   tasks:
+10     - name: version test
+         ^ column 7
+
+<<< caused by >>>
+
+A 'when' expression failed: The test plugin 'ansible.builtin.version_compare' failed.
+Origin: <WORK>/playbook.yml:12:13
+
+10     - name: version test
+11       debug: {msg: ran}
+12       when: "v is version_compare('4.2.1', operator='<')"
+               ^ column 13
+
+<<< caused by >>>
+
+Version comparison failed: '<' not supported between instances of 'str' and 'int'
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: A 'when' expression failed: The test plugin 'ansible.builtin.version_compare' failed: Version comparison failed: '<' not supported between instances of 'str' and 'int'"}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=0    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+

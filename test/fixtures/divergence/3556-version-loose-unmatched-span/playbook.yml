@@ -1,0 +1,12 @@
+---
+# Issue #3556: LooseVersion keeps unmatched spans (here a control character)
+# as string components, so the version test raises the str/int TypeError real
+# ansible reports instead of dropping the character and evaluating true.
+- hosts: localhost
+  gather_facts: false
+  vars:
+    v: "\x01"
+  tasks:
+    - name: version test
+      debug: {msg: ran}
+      when: "v is version_compare('4.2.1', operator='<')"

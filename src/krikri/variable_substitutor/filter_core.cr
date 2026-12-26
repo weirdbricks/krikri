@@ -1635,18 +1635,17 @@ module Krikri
       # side, KrikriJinja::TemplateError on the template-file side).
       class VersionCompareError < Exception; end
 
-      # LooseVersion component parse shared by the two evaluator copies
-      # that used to be independently-maintained twins (conditional_
-      # evaluator.cr and krikri_jinja_filters.cr): digit runs are ints,
-      # [a-z]+ runs are strings, literal dots are components, everything
-      # else is dropped.
+      # distutils LooseVersion.parse splits with re.split(r'(\d+ | [a-z]+ |
+      # \.)', vstring, flags=re.VERBOSE) and keeps every non-empty piece
+      # except literal dots, so an unmatched span - whitespace, newline,
+      # uppercase, punctuation, control characters - is a string component
+      # too. Keeping it matters: real ansible raises the str/int TypeError as
+      # soon as such a component meets an int, instead of dropping it and
+      # evaluating the comparison anyway (issue #3556).
       def self.loose_version_components(s : String) : Array(Int64 | String)
-        parts = [] of Int64 | String
-        s.scan(/\d+|[a-z]+|\./).each do |match|
-          text = match[0]
-          parts << (text.matches?(/\d+/) ? text.to_i64 : text)
-        end
-        parts
+        s.split(/(\d+|[a-z]+|\.)/)
+          .reject { |part| part.empty? || part == "." }
+          .map { |part| part.to_i64? || part }
       end
 
       # distutils LooseVersion comparison: prefix-exhausted list is less,
@@ -1656,33 +1655,12 @@ module Krikri
         compare_version_component_lists(loose_version_components(a), loose_version_components(b))
       end
 
-      # community.general.version_sort is sorted(value, key=LooseVersion,
-      # reverse=reverse). Its LooseVersion build splits on the same
-      # digit/lowercase/dot runs as loose_version_components, but unlike that
-      # helper it KEEPS non-matching runs (hyphens, uppercase, ...) as string
-      # components and drops the dots. Python list ordering also compares
-      # int and str components only within a type, refusing a mix with its
-      # TypeError (issue #3012).
-      def self.loose_version_sort_components(s : String) : Array(Int64 | String)
-        tokens = [] of String
-        cursor = 0
-        s.scan(/\d+|[a-z]+|\./) do |match|
-          start = match.byte_begin
-          tokens << s.byte_slice(cursor, start - cursor) if start > cursor
-          token = match[0]
-          tokens << token unless token == "."
-          cursor = match.byte_end
-        end
-        tokens << s.byte_slice(cursor, s.bytesize - cursor) if cursor < s.bytesize
-        tokens.map do |token|
-          token.matches?(/\A\d+\z/) ? token.to_i64.as(Int64 | String) : token.as(Int64 | String)
-        end
-      end
-
-      # The ordering of two LooseVersion component lists - shared by
-      # loose_version_cmp and version_sort: prefix-exhausted list is less,
-      # first int-vs-str mismatch is Python's TypeError text (always '<' -
-      # list ordering bottoms out in __lt__ regardless of the operator).
+      # The ordering of two LooseVersion component lists - used by both
+      # loose_version_cmp and version_sort (whose sorted(value,
+      # key=LooseVersion, reverse=reverse) parses components the same way,
+      # issue #3012): prefix-exhausted list is less, first int-vs-str
+      # mismatch is Python's TypeError text (always '<' - list ordering
+      # bottoms out in __lt__ regardless of the operator).
       private def self.compare_version_component_lists(a : Array(Int64 | String), b : Array(Int64 | String)) : Int32
         [a.size, b.size].max.times do |i|
           x = a[i]?
@@ -1725,7 +1703,7 @@ module Krikri
         keyed = items.map_with_index do |item, index|
           text = item.as_s?
           raise "expected string or bytes-like object, got '#{sorted_operand_type_name(item)}'" unless text
-          {item, loose_version_sort_components(text), index}
+          {item, loose_version_components(text), index}
         end
         keyed.sort! do |left, right|
           comparison = compare_version_component_lists(left[1], right[1])
