@@ -16,7 +16,7 @@ module Krikri
     # connection vars).
     private def resolve_task_become(task : Task, host : Host, vars_context : Hash(String, JSON::Any), substitutor : VarSubstitutor) : Bool
       become = resolve_task_become_flag(task, host, vars_context, substitutor)
-      check_task_become_method(vars_context, host, substitutor) if become
+      check_task_become_method(vars_context, host) if become
       become
     end
 
@@ -99,7 +99,7 @@ module Krikri
     # gate mirrors ansible's `if cvars.get('ansible_become_method')`: a
     # null/false/empty/zero raw var skips the check and keeps the sudo
     # default.
-    private def check_task_become_method(vars_context : Hash(String, JSON::Any), host : Host, substitutor : VarSubstitutor) : Nil
+    private def check_task_become_method(vars_context : Hash(String, JSON::Any), host : Host) : Nil
       raw = vars_context["ansible_become_method"]?
       return unless ansible_var_truthy?(raw)
       return unless (method_raw = raw)

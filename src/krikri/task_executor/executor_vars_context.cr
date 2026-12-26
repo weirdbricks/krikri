@@ -282,7 +282,7 @@ module Krikri
       # left ansible_ssh_user holding the inventory's stale value, which the
       # connection's legacy-spelling-first rule then dialed (issue #2875).
       #
-      apply_vars_files_and_role_defaults(task, host, vars_context)
+      apply_vars_files_and_role_defaults(host, vars_context)
 
       apply_role_defaults_tier(task, vars_context)
 
@@ -616,7 +616,7 @@ module Krikri
     # build_vars_context's vars_files + role-defaults tiers (issue
     # 3295): extracted verbatim; the apply order here is the
     # precedence ladder (see the retained comments).
-    private def apply_vars_files_and_role_defaults(task : Task, host : Host, vars_context : Hash(String, JSON::Any)) : Nil
+    private def apply_vars_files_and_role_defaults(host : Host, vars_context : Hash(String, JSON::Any)) : Nil
       # vars_files: sit ABOVE play vars and below role/task vars -
       # Ansible's documented order, verified live: a name set in both
       # `vars:` and a vars_file resolves to the FILE's value, and a later

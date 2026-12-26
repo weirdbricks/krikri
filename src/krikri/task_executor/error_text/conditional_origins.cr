@@ -87,7 +87,7 @@ module Krikri
       # (from_yaml parses a string, never a file), so real prints
       # `'<unknown>:<line>:<col>'` for a conditional testing it (issue
       # 2195, live-verified vs 2.21.6).
-      if (h = host) && (parsed = parsed_document_origin(task, h, raw, context_for))
+      if (h = host) && (parsed = parsed_document_origin(h, raw, context_for))
         return with_origin_clause(msg, "'#{parsed}'")
       end
       # Real templates a conditional written as one whole `{{ }}` span
@@ -357,13 +357,13 @@ module Krikri
     # The tag survives only while the tested value IS that node: a filter
     # that builds a new value drops it, so the caller keeps the when-token
     # labelling for those (see #parsed_document_preserving_filter?).
-    private def parsed_document_origin(task : Task, host : Host, raw : String, context_for : Proc(Host, Hash(String, JSON::Any))) : String?
+    private def parsed_document_origin(host : Host, raw : String, context_for : Proc(Host, Hash(String, JSON::Any))) : String?
       return nil unless (operand = document_path_operand(raw))
       parts, filters = operand
       leaf = path_leaf_value(context_for.call(host)[parts[0]]?, parts[1..])
       return nil unless leaf
       return nil unless filters.all? { |filter| parsed_document_preserving_filter?(filter, leaf.as_s?) }
-      return nil unless (document = parsed_document_text(task, host, parts[0], context_for))
+      return nil unless (document = parsed_document_text(host, parts[0], context_for))
       return nil unless (pos = YamlSourceMap.scan(document).at?(parts[1..].join("/")))
       "<unknown>:#{pos[0]}:#{pos[1]}"
     end
@@ -416,7 +416,7 @@ module Krikri
     # feeding argument-free filters is re-read: a call in the chain can run
     # a command or reach outside the variables (`pipe`, `lookup`), and
     # recovering the text must never repeat such a side effect.
-    private def parsed_document_text(task : Task, host : Host, name : String, context_for : Proc(Host, Hash(String, JSON::Any))) : String?
+    private def parsed_document_text(host : Host, name : String, context_for : Proc(Host, Hash(String, JSON::Any))) : String?
       return nil unless (write = VarSubstitutor.set_fact_value_text(host.name, name))
       stripped = write.strip
       return nil unless stripped.size > 4 && stripped.starts_with?("{{") && stripped.ends_with?("}}")

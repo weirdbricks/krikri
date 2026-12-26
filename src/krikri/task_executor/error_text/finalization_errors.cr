@@ -358,7 +358,7 @@ module Krikri
       # A block-style MAPPING or LIST param chains one level DEEPER still:
       # see finalization_mapping_split (extracted verbatim, issue #3295
       # leftover) for the full live-captured rationale.
-      l3, mapping_key_pos, mapping_val_stanza = finalization_mapping_split(task, ex, msg, l3, lines, path, module_idx, param_idx, param_col, chain_stanza, template_miss_cause, storage_cause)
+      l3, mapping_key_pos, mapping_val_stanza = finalization_mapping_split(ex, msg, l3, lines, path, module_idx, chain_stanza, template_miss_cause, storage_cause)
 
       text = String.build do |io|
         io << "[ERROR]: " << l1 << "\n"
@@ -470,7 +470,7 @@ module Krikri
     # finalization_error_block_text's block-mapping split (issue
     # 3295 leftover): extracted verbatim. Returns the possibly
     # shortened l3 plus the mapping positions/stanza.
-    private def finalization_mapping_split(task : Task, ex : UndefinedVariableError, msg : String, l3 : String, lines : Array(String), path : String, module_idx : Int32, param_idx : Int32, param_col : Int32, chain_stanza : String?, template_miss_cause : String?, storage_cause : String?) : {String, {Int32, Int32}?, String?}
+    private def finalization_mapping_split(ex : UndefinedVariableError, msg : String, l3 : String, lines : Array(String), path : String, module_idx : Int32, chain_stanza : String?, template_miss_cause : String?, storage_cause : String?) : {String, {Int32, Int32}?, String?}
       # A block-style MAPPING or LIST param chains one level DEEPER still
       # (ansible-core 2.19.11 live-captured on issue #265,
       # opichon.mysql-backup's docker_container env, and issue #323,

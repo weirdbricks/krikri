@@ -243,9 +243,9 @@ module Krikri
 
       # keys stay uncached and are applied directly - see base_context_b_for's
       # own comment for why.
-      apply_identity_magic_vars(vars_context, task, host, connection_default, task_job_vars)
+      apply_identity_magic_vars(vars_context, task, host, task_job_vars)
 
-      apply_run_option_magic_vars(vars_context, task, host, connection_default, task_job_vars)
+      apply_run_option_magic_vars(vars_context, host, connection_default, task_job_vars)
 
       # The play `connection:` keyword and the smart->ssh default below are
       # PlayContext state, which a delegate's set predates - see this
@@ -308,7 +308,7 @@ module Krikri
     # 3295 leftover): extracted verbatim; order and fill-only shapes
     # retained relative to the identity tier before and the connection
     # tier after.
-    private def apply_run_option_magic_vars(vars_context : Hash(String, JSON::Any), task : Task, host : Host, connection_default : Bool, task_job_vars : Bool) : Nil
+    private def apply_run_option_magic_vars(vars_context : Hash(String, JSON::Any), host : Host, connection_default : Bool, task_job_vars : Bool) : Nil
       # `ansible_facts` - the same facts again, under their unprefixed
       # names, as one dict. Ansible exposes every fact both ways
       # (`ansible_os_family` *and* `ansible_facts.os_family`), and the
@@ -419,7 +419,7 @@ module Krikri
     # extracted verbatim - these assignments keep their exact order
     # and fill-only/precedence shapes relative to the facts/hostvars
     # tiers that follow in the caller.
-    private def apply_identity_magic_vars(vars_context : Hash(String, JSON::Any), task : Task, host : Host, connection_default : Bool, task_job_vars : Bool) : Nil
+    private def apply_identity_magic_vars(vars_context : Hash(String, JSON::Any), task : Task, host : Host, task_job_vars : Bool) : Nil
       vars_context["inventory_hostname"] = JSON::Any.new(host.name)
       # inventory_hostname_short - everything before the first dot. Was
       # entirely missing, so `{{ inventory_hostname_short }}` raised.

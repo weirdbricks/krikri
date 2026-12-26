@@ -74,10 +74,6 @@ module Krikri
       end
     end
 
-    private def resolve_inherited_check_mode(task : Task, vars : Hash(String, JSON::Any)) : Bool
-      resolve_inherited_bool_mode(task, "check_mode", task.check_mode_kw.inherited_expr, task.check_mode_kw.inherited_value, @check_mode, vars)
-    end
-
     # The deferred-evaluation shape check_mode:/diff: share: a templated
     # keyword resolves against live vars, a rendered omit resets to the
     # inherited value, and a strict boolean() conversion decides (issue
@@ -144,7 +140,7 @@ module Krikri
 
     # Real's Base.post_validate_attribute resets a diff: attribute whose
     # template resolved to omit back to its inherited/default value, the
-    # same path resolve_inherited_check_mode mirrors.
+    # same path check_mode:'s inherited fallback takes.
     private def resolve_inherited_diff_mode(task : Task, vars : Hash(String, JSON::Any)) : Bool
       resolve_inherited_bool_mode(task, "diff", task.diff_mode_kw.inherited_expr, task.diff_mode_kw.inherited_value, @diff_mode, vars)
     end
