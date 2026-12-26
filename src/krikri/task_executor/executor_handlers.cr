@@ -559,6 +559,15 @@ module Krikri
         return execute_meta_handler(handler, host, vars_context)
       end
 
+      # include_vars: and validate_argument_spec: run on the controller and
+      # have no plugin binary either (issue #3579). Their task path does its
+      # own when:, loop, display, recap and halt, so the handler takes it
+      # whole and HandlerRunner has nothing left to record.
+      if handler.include_vars? || handler.validate_argument_spec?
+        changed = execute_self_booking_action(handler, host)
+        return JSON.parse({"changed" => changed, "handler_include_counted" => true}.to_json)
+      end
+
       # The handler's own when: is checked per item inside
       # #execute_handler_plugin_attempt (see there) - evaluating it here,
       # before loop resolution, would leave a looped handler's `item`
@@ -1429,6 +1438,20 @@ module Krikri
 
       if handler.module_name == "ansible.builtin.reboot"
         return finish_handler_result(handler, host, vars_context, execute_reboot(substituted_params, exec_host, dispatch_vars, resolve_task_check_mode(handler, dispatch_vars), handler, substitutor, host, context_first: exec_host == host))
+      end
+
+      # group_by: and set_stats: are the other controller-side actions with no
+      # plugin binary (issue #3579), dispatched as execute_task_once does.
+      case handler.module_name
+      when "ansible.builtin.group_by"
+        result = execute_group_by(substituted_params, host)
+        @hv_generation += 1
+        return finish_handler_result(handler, host, vars_context, result)
+      when "ansible.builtin.set_stats"
+        return finish_handler_result(handler, host, vars_context, execute_set_stats(substituted_params, host, vars_context))
+      end
+      if violation = add_host_literal_type_failure(handler, substituted_params)
+        return finish_handler_result(handler, host, vars_context, violation)
       end
 
       # Role-relative src: resolution and remote staging, as for a

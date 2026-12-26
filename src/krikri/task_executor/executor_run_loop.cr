@@ -1279,8 +1279,10 @@ module Krikri
 
       return execute_include_tasks(task, host) if task.include_tasks?
       return execute_include_role(task, host) if task.include_role?
-      return execute_include_vars(task, host) if task.include_vars?
-      return execute_validate_argument_spec(task, host) if task.validate_argument_spec?
+      if task.include_vars? || task.validate_argument_spec?
+        execute_self_booking_action(task, host)
+        return
+      end
 
       # An earlier group member's trigger may have already built this
       # exact context while preparing this task's own batch step

@@ -1148,6 +1148,24 @@ module Krikri
       paths.each { |path| PlaybookParser.warn_reserved_toplevel_vars_file(path) }
     end
 
+    # Runs a controller-side action that books its own result, then notifies.
+    # Those actions report nothing back, so "changed and did not fail" (what
+    # real's strategy notifies on) is read off the recap counters. Returns it.
+    private def execute_self_booking_action(task : Task, host : Host) : Bool
+      stats = @results[host.name]
+      before = {stats["changed"], stats["failed"], stats["ignored"]}
+      if task.include_vars?
+        execute_include_vars(task, host)
+      else
+        execute_validate_argument_spec(task, host)
+      end
+      changed = stats["changed"] > before[0] && stats["failed"] == before[1] && stats["ignored"] == before[2]
+      if changed && (notify_list = task.notify)
+        notify_handlers(task, host, notify_list)
+      end
+      changed
+    end
+
     private def execute_include_vars(task : Task, host : Host) : Nil
       # Real runs the whole task inside a DeferredWarningContext (executor/
       # task_executor.py's _execute), so every deprecation its controller-side
