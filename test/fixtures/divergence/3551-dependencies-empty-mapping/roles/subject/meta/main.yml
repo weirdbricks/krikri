@@ -1,0 +1,15 @@
+galaxy_info:
+  role_name: apache2
+  author: salandur
+  description: Apache2 webserver
+  company: salandur
+  license: MIT
+  min_ansible_version: "2.9"
+  platforms:
+    - name: Debian
+      versions:
+        - all
+    - name: Ubuntu
+      versions:
+        - all
+dependencies: {}

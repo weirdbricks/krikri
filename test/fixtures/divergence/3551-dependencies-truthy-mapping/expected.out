@@ -1,0 +1,6 @@
+[ERROR]: Expected role dependencies to be a list.
+Origin: <WORK>/roles/subject/meta/main.yml:1:1
+
+1 galaxy_info:
+  ^ column 1
+

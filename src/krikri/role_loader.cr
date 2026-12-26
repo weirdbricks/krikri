@@ -1346,17 +1346,20 @@ module Krikri
         "#{ERROR_PREFIX}the 'meta/main.yml' for role #{File.basename(role_dir)} is not a dictionary\n")
     end
 
-    # The `dependencies:` list of a meta mapping. An absent or null value is
-    # no dependencies; any other non-list value is ansible's refusal, with
-    # its Origin at the key.
+    # The `dependencies:` list of a meta mapping. Ansible's RoleMetadata
+    # `_load_dependencies` guards with `if ds:` - Python truthiness - so
+    # every falsy value (absent, null, false, 0, 0.0, "", [], {}) is no
+    # dependencies, not just null. Any truthy non-list value is ansible's
+    # refusal, with its Origin at the meta document's root mapping (the
+    # parser error's `obj=self._ds`), not at the `dependencies:` key.
     private def self.meta_dependencies(meta_path : String, meta : YAML::Any) : Array(YAML::Any)?
       value = meta["dependencies"]?
-      return nil if value.nil? || value.raw.nil?
+      return nil if value.nil?
+      return nil if PlaybookParser.tasks_document_falsy?(value)
       return value.as_a if value.as_a?
       message = "Expected role dependencies to be a list."
-      lines = File.read_lines(meta_path)
-      line = lines.index(&.starts_with?("dependencies:"))
-      render = PlaybookParser.origin_error_render_at(message, meta_path, cached_source_map(meta_path), line ? {line + 1, 1} : nil)
+      map = cached_source_map(meta_path)
+      render = PlaybookParser.origin_error_render_at(message, meta_path, map, map.at?(""))
       raise InvalidRoleDefinitionError.new(render)
     end
 
