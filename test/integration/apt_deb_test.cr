@@ -270,24 +270,27 @@ describe "apt plugin deb: URL download-then-install" do
         # The download step ran, against the URL, exactly once.
         requests.count.must_equal(1)
 
-        # The install consumed a private /tmp staging file, not the URL,
-        # and one that still existed when dpkg-deb -f read it. The real
-        # dpkg-deb -f succeeded above (the fixture's Package:
-        # krikri-spec-deb metadata drove the idempotency probe), and the
-        # install went through Ansible's `dpkg <options> -i <deb>` shape.
+        # The install consumed a private staging file under ansible's
+        # module tmpdir (`~/.ansible/tmp/ansible-tmp-...`, fetch_file's
+        # dir=module.tmpdir), not the URL, and one that still existed
+        # when dpkg-deb -f read it. The real dpkg-deb -f succeeded above
+        # (the fixture's Package: krikri-spec-deb metadata drove the
+        # idempotency probe), and the install went through Ansible's
+        # `dpkg <options> -i <deb>` shape. issue #3557: the /tmp staging
+        # shape leaked through krikri-role-tester's masks in the dpkg
+        # failure message.
         install_calls = dpkg_install_calls(dpkg_log)
         install_calls.size.must_equal(1)
         install_line = install_calls.first
         install_line.must_include("--force-confdef --force-confold")
         install_line.wont_include(url)
         temp_path = install_line.split(" ").last
-        temp_path.starts_with?(File.join(Dir.tempdir, "krikri-spec-deb_1.0_all")).must_equal(true)
-        # Command-line dpkg refuses non-.deb files with "Unsupported file
-        # ... given on commandline", so the temp path keeps the suffix.
-        temp_path.ends_with?(".deb").must_equal(true)
+        File.basename(File.dirname(temp_path)).must_match(/^ansible-tmp-[\d.]+-\d+-\d+$/)
+        File.basename(temp_path).must_match(/^krikri-spec-deb_1\.0_all[a-z0-9_]{8}\.deb$/)
         # Ansible's add_cleanup_file semantics: the temp is removed
         # at module exit, not before the install.
         File.exists?(temp_path).must_equal(false)
+        File.exists?(File.dirname(temp_path)).must_equal(false)
         # The apt-get dependency fallback never ran for a dep-free deb.
         File.exists?(apt_log).must_equal(false)
       end
@@ -463,6 +466,28 @@ describe "apt plugin deb: URL download-then-install" do
       # pre-install has nothing to do when the deb declares no Depends.
       dpkg_install_calls(dpkg_log).size.must_equal(1)
       File.exists?(apt_log).must_equal(false)
+    end
+  end
+
+  it "quotes the ansible-tmp staging path, never /tmp, in a failed URL deb install's msg (issue #3557)" do
+    # Real install_deb builds `dpkg <options> -i <staged> failed` from
+    # fetch_file's staging path under the module tmpdir
+    # (`~/.ansible/tmp/ansible-tmp-...`), which krikri-role-tester's
+    # masks reduce to <TMP>; krikri's old Dir.tempdir staging leaked
+    # `/tmp/<stem>5mq88lgb.deb` through (kurron.plex round).
+    with_deb_fixture_shims(dpkg_install_exit: 1) do |env, fixture, _, _|
+      with_local_deb_server(fixture) do |url, _requests|
+        result = run_apt_deb(env, fixture, deb: url)
+
+        result["failed"].as_bool.must_equal(true)
+        msg = result["msg"].as_s
+        msg.must_match(/\Adpkg --force-confdef --force-confold -i \S+ failed\z/)
+        msg.wont_match(%r{ -i /tmp/})
+        staged = msg.split(" ")[-2]
+        File.basename(File.dirname(staged)).must_match(/^ansible-tmp-[\d.]+-\d+-\d+$/)
+        File.exists?(staged).must_equal(false)
+        File.exists?(File.dirname(staged)).must_equal(false)
+      end
     end
   end
 

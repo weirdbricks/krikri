@@ -1,0 +1,11 @@
+#!/bin/sh
+case "$1" in
+  --field|--compare-versions|--print-architecture|--print-foreign-architectures)
+    exec /usr/bin/dpkg "$@"
+    ;;
+  -i|--force-confdef*)
+    echo "dpkg-shim: simulated install failure" >&2
+    exit 1
+    ;;
+esac
+exit 1

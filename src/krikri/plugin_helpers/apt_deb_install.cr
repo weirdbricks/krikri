@@ -154,6 +154,7 @@ module Krikri
           PluginHelpers::HTTPDownload.download(deb_source, path, download_options)
         rescue ex
           File.delete(path) rescue nil
+          PluginHelpers::FetchTempfile.cleanup_module_tmpdir(File.dirname(path))
           return PluginResult.new(
             changed: false,
             failed: true,
@@ -166,15 +167,21 @@ module Krikri
       begin
         install_deb_files(path, lock_timeout)
       ensure
-        File.delete(downloaded_tmp) if downloaded_tmp
+        if downloaded_tmp
+          File.delete(downloaded_tmp) rescue nil
+          PluginHelpers::FetchTempfile.cleanup_module_tmpdir(File.dirname(downloaded_tmp))
+        end
       end
     end
 
-    # ansible.module_utils.urls.fetch_file stages downloads in a
-    # tempfile named _split_multiext(basename(urlpath), count=2) plus
-    # 8 random chars; the basename appears in dpkg's "Preparing to
-    # unpack .../<name> ..." output. The shared MultiextSplit and
-    # FetchTempfile helpers own that shape (see unarchive's staging).
+    # fetch_file stages downloads in the module tmpdir
+    # (`~/.ansible/tmp/ansible-tmp-<time>-<pid>-<rand48>`, created
+    # 0700), NEVER in Dir.tempdir: the staged path is quoted verbatim
+    # in install_deb's `dpkg ... -i <path> failed` message, and the
+    # /tmp shape leaked through krikri-role-tester's masks as a
+    # permanent divergence (issue #3557, kurron.plex). The shared
+    # FetchTempfile/MultiextSplit helpers own the name shape (see
+    # unarchive's staging).
     private def staged_download_path(source : String) : String
       uri_path = source
       begin
@@ -182,7 +189,7 @@ module Krikri
       rescue URI::Error
       end
       stem, ext = PluginHelpers::MultiextSplit.split(File.basename(uri_path))
-      PluginHelpers::FetchTempfile.create(stem, ext)
+      PluginHelpers::FetchTempfile.create(stem, ext, PluginHelpers::FetchTempfile.module_tmpdir)
     end
 
     # The same fetch_file-shaped download unarchive uses: ansible's own

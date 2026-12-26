@@ -34,7 +34,7 @@ describe "PluginHelpers::FetchTempfile" do
     end
   end
 
-  it "creates an empty 0600 file in the process temp dir" do
+  it "creates an empty 0600 file in the given dir, defaulting to the process temp dir" do
     path = Krikri::PluginHelpers::FetchTempfile.create("pkg", ".rpm")
     begin
       File.info(path).permissions.value.to_s(8).must_equal("600")
@@ -42,6 +42,37 @@ describe "PluginHelpers::FetchTempfile" do
       File.dirname(path).must_equal(Dir.tempdir)
     ensure
       File.delete(path) rescue nil
+    end
+    dir = PluginSpecHelper.tmp_path("fetch-tempfile-dir")
+    FileUtils.mkdir_p(dir)
+    stated = Krikri::PluginHelpers::FetchTempfile.create("pkg", ".rpm", dir)
+    begin
+      File.dirname(stated).must_equal(dir)
+    ensure
+      File.delete(stated) rescue nil
+    end
+  end
+
+  it "module_tmpdir recreates ansible's ansible-tmp dir shape and cleans up" do
+    # fetch_file stages under module.tmpdir
+    # (`~/.ansible/tmp/ansible-tmp-<time>-<pid>-<rand48>`), which
+    # krikri-role-tester's ansible-remote-tmp mask reduces to <TMP>;
+    # a Dir.tempdir staging leaked through as a permanent divergence
+    # (issue #3557).
+    tmpdir = Krikri::PluginHelpers::FetchTempfile.module_tmpdir
+    begin
+      File.basename(tmpdir).must_match(/^ansible-tmp-[\d.]+-\d+-\d+$/)
+      File.dirname(tmpdir)
+        .must_equal(File.join(Krikri::NeedleLookup.expand_user("~"), ".ansible", "tmp"))
+      File.info(tmpdir).permissions.value.to_s(8).must_equal("700")
+      path = Krikri::PluginHelpers::FetchTempfile.create("pkg", ".deb", tmpdir)
+      File.dirname(path).must_equal(tmpdir)
+      File.delete(path)
+      Krikri::PluginHelpers::FetchTempfile.cleanup_module_tmpdir(tmpdir)
+      File.exists?(tmpdir).must_equal(false)
+    ensure
+      File.delete(File.join(tmpdir, Dir.children(tmpdir).try(&.first) || "")) rescue nil
+      Krikri::PluginHelpers::FetchTempfile.cleanup_module_tmpdir(tmpdir)
     end
   end
 

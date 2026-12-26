@@ -1,0 +1,4 @@
+#!/bin/sh
+# Empty status DB: no package is installed, so install_deb proceeds to
+# the dpkg -i that this case's dpkg shim fails.
+exit 0

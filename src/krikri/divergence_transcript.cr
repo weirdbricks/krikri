@@ -154,6 +154,18 @@ module Krikri
     STAGED_ANSIBLE_TMP = /(\/\.ansible\/tmp\/)ansible-tmp-[\d.]+-\d+-\d+(?=\/)/
     STAGED_ANSIBLE_RND = "\\1ansible-tmp-<RND>"
 
+    # fetch_file's staged download (issue #3557): the URL download apt's
+    # `deb:` / dnf's remote-rpm paths install from is named
+    # `<stem><rand8><ext>` (tempfile.NamedTemporaryFile under the module
+    # tmpdir above), and apt's `dpkg ... -i <path> failed` message quotes
+    # it verbatim - the 8 random characters differ on every run of either
+    # engine. real stages the file in its module tmpdir, which
+    # STAGED_ANSIBLE_TMP already collapses; only the suffix is replaced
+    # here, so the stem, the `.deb`/`.rpm` suffix and both messages around
+    # it still compare, and a path outside the module tmpdir (a local
+    # `deb:` path the role names itself) is untouched.
+    FETCH_FILE_RAND8 = %r{(\/\.ansible\/tmp\/ansible-tmp-[\d.]+-\d+-\d+\/[^\s"']*?)[a-z0-9_]{8}(\.(?:deb|rpm))(?![a-z0-9_])}
+
     # Ansible's per-module ansiballz payload directory (issue #3120): the
     # wrapper stages the module payload in
     # `tempfile.mkdtemp(prefix='ansible_<module>_payload_')` under the
@@ -409,6 +421,7 @@ module Krikri
       text = text.gsub(STAGED_VALIDATE_ANSIBLE, STAGED_VALIDATE_PATH)
       text = text.gsub(STAGED_VALIDATE_KRIKRI, STAGED_VALIDATE_PATH)
       text = text.gsub(STAGED_ANSIBLE_HOME, ANSIBLE_HOME)
+      text = text.gsub(FETCH_FILE_RAND8, "\\1<RND>\\2")
       text = text.gsub(STAGED_ANSIBLE_TMP, STAGED_ANSIBLE_RND)
       text = text.gsub(ANSIBLE_PAYLOAD_DIR, ANSIBLE_PAYLOAD_RND)
       text = text.gsub(ANSIBLE_MODULE_LOCATION, "\\1#{ANSIBLE_ENV_VALUE}")

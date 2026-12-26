@@ -279,6 +279,21 @@ describe "divergence transcript" do
     Krikri::DivergenceTranscript.normalize(untouched, "").must_equal(untouched)
   end
 
+  it "masks fetch_file's random suffix on a staged deb/rpm, but no role-named path (issue #3557)" do
+    # apt's `deb:` URL installs fetch_file's download, staged as
+    # `<stem><rand8>.deb` inside the module tmpdir, and the failure msg
+    # quotes that path verbatim - the 8 random chars move on every run
+    # of either engine. A local deb: path the role names itself (no
+    # module tmpdir above it) must keep comparing byte for byte.
+    recorded = "dpkg --force-confold -i /home/u/.ansible/tmp/ansible-tmp-1796377327.1617637-2374483-162505585278327/plexmediaserver_1.5.6.3790-4613ce077_amd645mq88lgb.deb failed\n"
+    replayed = "dpkg --force-confold -i /tmp/case/home/.ansible/tmp/ansible-tmp-1796390854.32979-3169169-204308426691228/plexmediaserver_1.5.6.3790-4613ce077_amd64aaaaaaaa.deb failed\n"
+    normalized = Krikri::DivergenceTranscript.normalize(recorded, "")
+    normalized.must_equal(Krikri::DivergenceTranscript.normalize(replayed, ""))
+    normalized.must_equal("dpkg --force-confold -i <ANSIBLE_HOME>/.ansible/tmp/ansible-tmp-<RND>/plexmediaserver_1.5.6.3790-4613ce077_amd64<RND>.deb failed\n")
+    local = "dpkg --force-confold -i /tmp/plexmediaserver_1.5.6.3790-4613ce077_amd645mq88lgb.deb failed\n"
+    Krikri::DivergenceTranscript.normalize(local, "").must_equal(local)
+  end
+
   it "masks the staged file a validate: command was handed, on both engines (issue #2482)" do
     # Each engine stages the source at a random path and then names THAT path
     # in the failure's `cmd` (run_command echoes the argv it exec'd), so the two

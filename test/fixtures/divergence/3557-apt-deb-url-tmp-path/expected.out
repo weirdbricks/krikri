@@ -1,0 +1,26 @@
+
+PLAY [local] *******************************************************************
+
+TASK [Build a minimal .deb in the scratch tree] ********************************
+changed: [localhost]
+
+TASK [Create an empty apt lists directory in the scratch tree] *****************
+changed: [localhost]
+
+TASK [Write an apt config pointing at the shipped empty status DB] *************
+changed: [localhost]
+
+TASK [Install Plex] ************************************************************
+[ERROR]: Task failed: Module failed: dpkg --force-confdef --force-confold -i <ANSIBLE_HOME>/.ansible/tmp/ansible-tmp-<RND>/krikri-spec-deb_1.0_all<RND>.deb failed
+Origin: <WORK>/playbook.yml:33:7
+
+31           Dir::Cache::srcpkgcache "";
+32
+33     - name: Install Plex
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "dpkg --force-confdef --force-confold -i <ANSIBLE_HOME>/.ansible/tmp/ansible-tmp-<RND>/krikri-spec-deb_1.0_all<RND>.deb failed", "stderr": "dpkg-shim: simulated install failure\n", "stderr_lines": ["dpkg-shim: simulated install failure"], "stdout": "", "stdout_lines": []}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=3    changed=3    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+

@@ -54,7 +54,10 @@ module Krikri
           # Ansible deletes its fetched temp via add_cleanup_file at module
           # exit, so the staged RPM lives for the whole install and is only
           # removed here, after the transaction result is built.
-          staged.each { |path| File.delete(path) rescue nil }
+          staged.each do |path|
+            File.delete(path) rescue nil
+            PluginHelpers::FetchTempfile.cleanup_module_tmpdir(File.dirname(path))
+          end
         end
       end
 
@@ -113,10 +116,14 @@ module Krikri
       # The staged name follows ansible's fetch_file
       # (module_utils/urls.py): prefix/suffix from
       # _split_multiext(basename(url), count=2) around an 8-character
-      # random middle (tempfile.NamedTemporaryFile).
+      # random middle (tempfile.NamedTemporaryFile), staged in the
+      # module tmpdir (`~/.ansible/tmp/ansible-tmp-...`) like
+      # fetch_file's dir=module.tmpdir — dnf quotes the staged path in
+      # its own error text, and the /tmp shape never reduces under
+      # krikri-role-tester's masks (issue #3557's apt twin).
       private def stage_remote_rpm(url : String, staged : Array(String)) : String
         stem, ext = PluginHelpers::MultiextSplit.split(File.basename(URI.parse(url).path))
-        path = PluginHelpers::FetchTempfile.create(stem, ext)
+        path = PluginHelpers::FetchTempfile.create(stem, ext, PluginHelpers::FetchTempfile.module_tmpdir)
         staged << path
         PluginHelpers::HTTPDownload.download(url, path, remote_rpm_download_options)
         path

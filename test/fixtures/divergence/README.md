@@ -117,6 +117,14 @@ the normalized transcript to `expected.out`. Capture rules:
     `cmd` (run_command echoes the argv it exec'd), so such a case could
     otherwise only replay where it was recorded. The command's words, its
     quoting and every result key around the path are still compared.
+  - fetch_file's random suffix on a staged package download (issue #3557):
+    apt's `deb:` URL (and dnf's remote-rpm path) installs the download
+    staged as `<stem><rand8>.deb`/`.rpm` inside the module tmpdir above,
+    and the failure message quotes that path (`dpkg ... -i <path> failed`),
+    so the 8 random characters move on every run of either engine. Only
+    those characters are rewritten, to `<RND>`; the tmpdir, the file stem,
+    the `.deb`/`.rpm` suffix and a local `deb:` path the role names itself
+    (no module tmpdir above it) are untouched and still compare.
   - the recording machine's own name in `missing_required_lib`'s
     `on <hostname>'s Python <interpreter>` text (issue #2029): both engines
     report the run machine (`platform.node()`/the target's own uname), so a
