@@ -477,8 +477,13 @@ module Krikri
       # The structured verdict behind #strict_render_undefined_message:
       # wording plus the blamed name/attribute-miss flag raise sites carry
       # on UndefinedVariableError without re-parsing messages later.
-      def self.strict_render_undefined_failure(text : String, vars : Hash(String, JSON::Any)) : Krikri::StrictUndefinedFailure?
-        failure, slice_swallowed = strict_render_probe_verdict(text, vars)
+      #
+      # *renderer*: probe through the instance that will render the value,
+      # so a variable prepared here (which may run a lookup) is not prepared
+      # a second time.
+      def self.strict_render_undefined_failure(text : String, vars : Hash(String, JSON::Any),
+                                               renderer : JinjaRenderer? = nil) : Krikri::StrictUndefinedFailure?
+        failure, slice_swallowed = strict_render_probe_verdict(text, vars, renderer)
         return failure if failure
         # A slice consumed the missing attribute (the engine's slice
         # evaluation raises a bare "cannot slice" that drops the
@@ -494,7 +499,7 @@ module Krikri
         return nil unless slice_swallowed
         rewritten = text.gsub(/\[[^\[\]'"]*\]/) { |bracket| bracket.includes?(':') ? "[0]" : bracket }
         return nil unless rewritten != text
-        failure2, _ = strict_render_probe_verdict(rewritten, vars)
+        failure2, _ = strict_render_probe_verdict(rewritten, vars, renderer)
         failure2
       end
 
@@ -503,8 +508,9 @@ module Krikri
       # failed on a SLICE applied to an undefined value instead (the
       # engine reports that as a kind=Runtime "cannot slice ..." without
       # the hint, so the caller can run its hint-recovering second pass).
-      private def self.strict_render_probe_verdict(text : String, vars : Hash(String, JSON::Any)) : {Krikri::StrictUndefinedFailure?, Bool}
-        new(vars).render_strict_probe(text)
+      private def self.strict_render_probe_verdict(text : String, vars : Hash(String, JSON::Any),
+                                                   renderer : JinjaRenderer? = nil) : {Krikri::StrictUndefinedFailure?, Bool}
+        (renderer || new(vars)).render_strict_probe(text)
         {nil, false}
       rescue e : KrikriJinja::TemplateError
         Rerender.re_raise_recursion(e)

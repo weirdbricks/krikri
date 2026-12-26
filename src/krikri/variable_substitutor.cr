@@ -1,5 +1,6 @@
 require "json"
 require "./lookups/lookup_failure_origin"
+require "./lookup_replay"
 require "./keyword_message"
 require "./expression_failure"
 require "./plugin_failure"
@@ -7438,13 +7439,24 @@ module Krikri
       # strict-undefined environment and reports exactly that message; it
       # never fires for lenient guards (`is defined`, `| default`) because
       # those consume no undefined value, and is skipped entirely when the
-      # text carries a side-effecting lookup (same no-double-execute
-      # convention the expression probes use). Probe-only run cost: this
+      # text calls a lookup, probe and render share the call results, so the
+      # lookup still runs once (issue #3577). Probe-only run cost: this
       # method is only ever reached for `{%`/`{#`-bearing text.
-      if strict && !Krikri.probe_has_side_effecting_call?(text) &&
-         (failure = VariableSubstitutor::JinjaRenderer.strict_render_undefined_failure(text, @vars))
-        raise UndefinedVariableError.new(failure.message, failure.blamed_name, failure.attribute_miss?)
+      LookupReplay.scope do |replay|
+        if strict
+          shared = text.matches?(LOOKUP_CALL) ? renderer : nil
+          if failure = VariableSubstitutor::JinjaRenderer.strict_render_undefined_failure(text, @vars, shared)
+            raise UndefinedVariableError.new(failure.message, failure.blamed_name, failure.attribute_miss?)
+          end
+          replay.replaying = true
+        end
+        render_probed_block_tag_text(text, strict, renderer, capture_chunks)
       end
+    end
+
+    LOOKUP_CALL = /\b(?:lookup|query|q)\s*\(/
+
+    private def render_probed_block_tag_text(text : String, strict : Bool, renderer, capture_chunks : Bool) : String
       @@block_tag_escalation_depth += 1
       rendered = begin
         if capture_chunks && strict
