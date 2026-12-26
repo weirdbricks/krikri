@@ -3838,7 +3838,7 @@ module Krikri
     # once the file is really present on the target, no other change is
     # needed there beyond deleting the scratch copy afterward (via the
     # `__cleanup_after_copy` marker param).
-    private def stage_large_copy_source(params : Hash(String, String), src : String, host : Host, vars_context : Hash(String, JSON::Any)) : Hash(String, String)
+    private def stage_large_copy_source(params : Hash(String, String), src : String, host : Host, vars_context : Hash(String, JSON::Any)) : Hash(String, String) | JSON::Any
       conn = ConnectionSettings.resolve(host, vars_context)
 
       if match = precomputed_copy_match(params, src, host, vars_context, conn)
@@ -3859,6 +3859,11 @@ module Krikri
           ssh_executable: conn.ssh_executable,
           connection: conn
         )
+      rescue ex : SSHManager::TransferFailureError
+        # ansible's put_file failure: 255 is UNREACHABLE, any other status
+        # FAILS the task with "failed to transfer file to ..." (issue
+        # #3595) - never silently run the plugin against a controller path.
+        return PluginManager.transfer_failure_result(ex, vars_context, host)
       rescue
         # A failed transfer of any class leaves src at the controller path,
         # as it always has; the plugin then reports its own error for it.
@@ -3978,7 +3983,7 @@ module Krikri
     # files in Crystal, so a vault-encrypted file inside a copied
     # directory is transferred as ciphertext. Left unhandled - no real
     # role round has hit a vaulted file inside a directory copy.
-    private def stage_directory_copy_source(params : Hash(String, String), src : String, host : Host, vars_context : Hash(String, JSON::Any)) : Hash(String, String)
+    private def stage_directory_copy_source(params : Hash(String, String), src : String, host : Host, vars_context : Hash(String, JSON::Any)) : Hash(String, String) | JSON::Any
       conn = ConnectionSettings.resolve(host, vars_context)
       remote_tmp = "/tmp/.krikri-playbook-copy-dir-#{Random::Secure.hex(8)}"
 
@@ -3996,6 +4001,8 @@ module Krikri
           ssh_executable: conn.ssh_executable,
           connection: conn
         )
+      rescue ex : SSHManager::TransferFailureError
+        return PluginManager.transfer_failure_result(ex, vars_context, host)
       rescue
         # A failed transfer of any class keeps src at the controller path,
         # as it always has; the plugin then reports its own error for it.
@@ -4155,6 +4162,9 @@ module Krikri
           ssh_executable: conn.ssh_executable,
           connection: conn
         )
+      rescue ex : SSHManager::TransferFailureError
+        remove_decrypted_staging(decrypted_staged)
+        return PluginManager.transfer_failure_result(ex, vars_context, host)
       rescue
         # A failed transfer of any class keeps src at the controller path,
         # as it always has; the plugin then reports its own error for it.
@@ -4254,6 +4264,8 @@ module Krikri
       remote_tmp = "/tmp/.krikri-playbook-patch-src-#{Random::Secure.hex(8)}-#{File.basename(resolved_local)}"
       begin
         upload_via_connection(conn, resolved_local, remote_tmp)
+      rescue ex : SSHManager::TransferFailureError
+        return PluginManager.transfer_failure_result(ex, vars_context, host)
       rescue
         # A failed transfer of any class keeps the controller path, as it
         # always has; the module then reports its own error for it.
@@ -4445,6 +4457,18 @@ module Krikri
             resolved["__script_pty_term"] = term
           end
           return resolved
+        rescue ex : SSHManager::TransferFailureError
+          SSHManager.exec_script(
+            conn.conn_host,
+            conn.user,
+            "rm -rf #{shell_single_quote(made)}",
+            conn.port,
+            identity_file: conn.identity_file,
+            extra_args: conn.ssh_extra_options,
+            ssh_executable: conn.ssh_executable,
+            connection: conn
+          )
+          return PluginManager.transfer_failure_result(ex, vars_context, host)
         rescue
           # An upload through a freshly created per-task dir that never
           # completed (SSHManager.upload raises a plain Exception for a
@@ -4469,6 +4493,8 @@ module Krikri
 
       begin
         upload_via_connection(conn, resolved_local, remote_tmp)
+      rescue ex : SSHManager::TransferFailureError
+        return PluginManager.transfer_failure_result(ex, vars_context, host)
       rescue
         # A failed transfer of any class keeps the controller path, as it
         # always has (the shell then reports the missing file).
@@ -4712,6 +4738,8 @@ module Krikri
           ssh_executable: conn.ssh_executable,
           connection: conn
         )
+      rescue ex : SSHManager::TransferFailureError
+        return PluginManager.transfer_failure_result(ex, vars_context, host)
       rescue
         # A failed transfer of any class keeps src at the controller path,
         # as it always has; the module then reports its own error for it.

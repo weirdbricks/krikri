@@ -85,6 +85,28 @@ module Krikri
       }.to_json)
     end
 
+    # A transfer failure's task result, classified by ansible-core's
+    # ssh.py rule: exit 255 (and only that) is UNREACHABLE, every other
+    # nonzero or signal status is a FAILED task with the transfer error
+    # (issue #3595).
+    def self.transfer_failure_result(ex : SSHManager::TransferFailureError, vars : Hash(String, JSON::Any)?, host : Host) : JSON::Any
+      if ex.connection_failure?
+        detail = ex.message.to_s.strip
+        JSON.parse({
+          "changed"     => false,
+          "msg"         => SSHUnreachableMsg.unreachable_msg(detail, vars, host),
+          "stderr"      => detail,
+          "unreachable" => true,
+        }.to_json)
+      else
+        JSON.parse({
+          "changed" => false,
+          "failed"  => true,
+          "msg"     => ex.task_failure_msg,
+        }.to_json)
+      end
+    end
+
     # Whether *plugin_name* is an externally supplied module plugin (issue
     # #1755) rather than one of krikri's own compiled binaries.
     def self.runtime_plugin?(plugin_name : String) : Bool

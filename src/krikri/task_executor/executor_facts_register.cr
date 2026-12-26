@@ -262,6 +262,14 @@ module Krikri
               .with_chain(ErrorBlock::DIRECT_CAUSE, true,
                 ErrorBlock.keyword_chain("port", KeywordMessage.conversion(port_failure, "int"), origin, origin)))
             puts_gather_fatal(host, gather_fatal_json(error_message))
+          elsif error_message && error_message.starts_with?("Task failed: failed to transfer file to ")
+            # A failed module transfer on the implicit Gathering Facts task
+            # is raised by the connection plugin, not the setup module: real
+            # prints the collapsed "Task failed: failed to transfer file ..."
+            # block with no Origin (the implicit task has none) over the
+            # standard FAILED line (issue #3595).
+            ErrorBlock.emit(ErrorBlock::Node.new(error_message))
+            puts_gather_fatal(host, gather_fatal_json(error_message))
           elsif error_message && error_message.includes?(PluginManager::BECOME_METHOD_EMPTY)
             # The become-method failure dies in real's task executor
             # (become_loader's ValueError) before any module runs: the

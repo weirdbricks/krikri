@@ -46,11 +46,13 @@ describe "copy: binary src is never inlined as JSON-transported content:" do
       .probe(task, params, host, {} of String => JSON::Any)
 
     # The corruption ONLY happens when the bytes ride through JSON as
-    # `content:` - so a binary source must never be inlined. (The staging
-    # upload itself fails against the unreachable host and returns the
-    # params as-is; the assertion is about the routing, not the upload.)
-    resolved["content"]?.must_be_nil
-    resolved["src"]?.must_equal(bin_src)
+    # `content:` - so a binary source must never be inlined. Taking the
+    # upload path shows here as that upload failing: the host is unreachable
+    # (issue #3595).
+    resolved.must_be_instance_of(JSON::Any)
+    failure = resolved.as(JSON::Any)
+    failure["unreachable"].as_bool.must_equal(true)
+    failure["msg"].as_s.must_include("Failed to connect to the host via scp:")
   ensure
     File.delete(bin_src) if bin_src && File.exists?(bin_src)
   end

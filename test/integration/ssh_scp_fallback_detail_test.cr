@@ -74,7 +74,9 @@ describe "scp fallback keeps its stderr detail (issue #3594)" do
 
     status.exit_code.must_equal(4, text)
     text.includes?("UNREACHABLE!").must_equal(true, text)
-    text.includes?("Failed to connect to the host via ssh: scp: Connection closed").must_equal(true, text)
+    # ssh.py _file_transport_command's 255 lead names the transfer method
+    # (real: "Failed to connect to the host via scp:"; issue #3595).
+    text.includes?("Failed to connect to the host via scp: scp: Connection closed").must_equal(true, text)
   ensure
     PluginSpecHelper.force_rm_rf(staging_base) if staging_base
     PluginSpecHelper.force_rm_rf(dir) if dir

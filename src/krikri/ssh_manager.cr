@@ -359,6 +359,8 @@ module Krikri
     # keep propagating (a missing local file, a staging-dir safety
     # refusal, an engine bug). Message-only, no exit code to gate on.
     def self.connection_level_exception?(ex : Exception) : Bool
+      return ex.connection_failure? if ex.is_a?(TransferFailureError)
+      return true if ex.is_a?(RemoteStagingFailureError)
       return true if ex.is_a?(SshTransportFailureError)
       connection_level_exception_message?(ex.message.to_s)
     end
@@ -857,6 +859,56 @@ module Krikri
     # dial over the dead master's control socket masked the real
     # "Connection refused" with "Shared connection ... closed."
     class SshTransportFailureError < Exception
+    end
+
+    # A remote-side upload-staging command (mkdir/cat of the staging
+    # round trip) exited nonzero. ansible's own _make_tmp_path turns any
+    # remote tmpdir-creation failure into AnsibleConnectionFailure, so it
+    # stays an unreachable result carrying the remote side's stderr (a
+    # full remote disk's "No space left on device" must not be swallowed).
+    class RemoteStagingFailureError < Exception
+      def initialize(detail : String)
+        super(detail)
+      end
+    end
+
+    # A plugin/file transfer's own failure (scp exited nonzero, or was
+    # killed by a signal). ansible-core's ssh.py _file_transport_command
+    # raises AnsibleConnectionFailure only for exit 255 and an
+    # AnsibleError("failed to transfer file to <in> <out>:\n<stdout>\n<stderr>")
+    # for any other status, which fails the task; treating every transfer
+    # failure as UNREACHABLE dropped the host from the play instead of
+    # letting ignore_errors/rescue/following tasks work (issue #3595).
+    class TransferFailureError < Exception
+      getter exit_code : Int32
+      getter stdout : String
+      getter stderr : String
+      getter in_path : String
+      getter out_path : String
+      getter method : String
+
+      def initialize(@in_path : String, @out_path : String, @stdout : String, @stderr : String, @exit_code : Int32, @method : String)
+        super(build_message)
+      end
+
+      def connection_failure? : Bool
+        @exit_code == 255
+      end
+
+      # The failed task's msg: ansible's executor wraps a raised
+      # AnsibleError in "Task failed: " (its ssh.py raises "failed to
+      # transfer file to <in> <out>:\n<stdout>\n<stderr>").
+      def task_failure_msg : String
+        "Task failed: #{message}"
+      end
+
+      private def build_message : String
+        if connection_failure?
+          "Failed to connect to the host via #{@method}: #{@stderr}".rstrip
+        else
+          "failed to transfer file to #{@in_path} #{@out_path}:\n#{@stdout}\n#{@stderr}".rstrip
+        end
+      end
     end
 
     # Raised by #run_io_with_timeout when a daemon pipe operation exceeds
@@ -1414,8 +1466,7 @@ module Krikri
 
       # Real's put_file rides the same _ssh_retry wrapper as its execs, so a
       # refused dial is retried here too (issue #2880).
-      scp_transfer(scp_cmd, password, "transport.scp_upload",
-        "Failed to upload #{local_path} to #{host}:#{remote_path}", ssh_executable, host, connection)
+      scp_transfer(scp_cmd, password, "transport.scp_upload", local_path, remote_path, ssh_executable, host, connection)
 
       # Set permissions if different from default. Pass `mode: nil` to
       # suppress this entirely when the caller is uploading a batch of
@@ -1459,8 +1510,7 @@ module Krikri
         host_key_checking: host_key_checking_for(host, user, port, connection))
 
       # Same _ssh_retry wrapper real puts around fetch_file (issue #2880).
-      scp_transfer(scp_cmd, password, "transport.scp_download",
-        "Failed to download #{host}:#{remote_path} to #{local_path}", ssh_executable, host, connection)
+      scp_transfer(scp_cmd, password, "transport.scp_download", remote_path, local_path, ssh_executable, host, connection)
     end
 
     # One scp attempt at the transfer (upload or download), from spawn to
@@ -1493,32 +1543,28 @@ module Krikri
     end
 
     # Runs one scp operation under real's _ssh_retry wrapper and raises
-    # its transfer failure.
+    # its transfer failure (issue #3595).
     private def self.scp_transfer(scp_cmd : Array(String), password : String?, profile_name : String,
-                                  failure_message : String, ssh_executable : String?, host : String,
+                                  in_path : String, out_path : String, ssh_executable : String?, host : String,
                                   connection : ConnectionSettings?) : Nil
       result = with_ssh_retries(host, retries_for(connection), scp_cmd) do
         run_scp_once(scp_cmd, password, profile_name)
       end
-      raise_transfer_failure(failure_message, result, ssh_executable) unless result[:exit_code] == 0
+      raise_transfer_failure(in_path, out_path, result, ssh_executable) unless result[:exit_code] == 0
     end
 
     # Raises the failure for a nonzero scp transfer, turning a relayed
     # child-ssh exec failure into the controller-error type ansible uses
-    # (issue #1683).
-    private def self.raise_transfer_failure(message : String, result : NamedTuple(exit_code: Int32, stdout: String, stderr: String), ssh_executable : String?) : Nil
+    # (issue #1683) and otherwise classifying it by real's ssh.py rule:
+    # exit 255 is a connection failure (UNREACHABLE), any other nonzero or
+    # negative status is a transfer failure that fails the task (issue
+    # #3595).
+    private def self.raise_transfer_failure(in_path : String, out_path : String, result : NamedTuple(exit_code: Int32, stdout: String, stderr: String), ssh_executable : String?) : Nil
       detail = (result[:stderr] + result[:stdout]).strip
-      if detail.empty?
-        detail = if (code = result[:exit_code]) < 0
-                   "terminated by signal #{Signal.new(-code)} (#{-code})"
-                 else
-                   "no output"
-                 end
-      end
       if transfer_ssh_spawn_failure?(detail, ssh_executable)
         raise SshCommandNotExecutableError.from_transfer_report(ssh_executable || "ssh")
       end
-      raise "#{message}: #{detail}"
+      raise TransferFailureError.new(in_path, out_path, result[:stdout], result[:stderr], result[:exit_code], "scp")
     end
 
     # The child ssh a transfer spawns (scp's `-S` binary, else scp's own

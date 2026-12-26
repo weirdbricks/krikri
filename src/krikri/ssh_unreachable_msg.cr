@@ -34,6 +34,11 @@ module Krikri
       # its own text instead of the "Make sure this host can be reached
       # over ssh" lead.
       return detail if SsmUnreachableMsg.unreachable_text?(detail) || SsmUnreachableMsg.windows_text?(detail)
+      # A caller may hand an already-worded transfer failure ("Failed to
+      # connect to the host via scp: ...", from ssh.py's
+      # _file_transport_command for exit 255): its method word is scp, not
+      # ssh, and wrapping it again would double the lead (issue #3595).
+      return detail if detail.starts_with?("Failed to connect to the host via ")
 
       if pipelining
         %(Data could not be sent to remote host "#{connection_host}". Make sure this host can be reached over ssh: #{detail})

@@ -67,11 +67,9 @@ describe "unarchive: remote_src:false controller-side src: staging" do
   end
 
   it "resolves and stages a controller-present src: as before (no regression, wezhai.minio shape)" do
-    # The happy path: the file genuinely exists on the controller. On an
-    # unreachable remote the SCP upload itself fails and falls back to
-    # params-unchanged (pre-existing behavior) - the assertion is that
-    # the controller-miss FAILURE path never fired and no failed-result
-    # JSON came back, i.e. the file lookup succeeded.
+    # The file exists on the controller, so the lookup succeeds and the
+    # upload starts; against an unreachable host that is what fails, not the
+    # "could not find" miss (issue #3595).
     src = SPEC_ARCHIVE
     host = Krikri::Host.new("unreachable-spec-host", "root", 1)
     params = {"src" => src, "dest" => "/opt/spec"}
@@ -79,8 +77,10 @@ describe "unarchive: remote_src:false controller-side src: staging" do
     staged = UnarchiveStageProbeExecutor.new([host] of Krikri::Host, [unarchive_task] of Krikri::Task)
       .probe(unarchive_task, params, host, {} of String => JSON::Any)
 
-    staged.must_be_instance_of(Hash(String, String))
-    staged.as(Hash(String, String))["src"]?.must_equal(src)
+    staged.must_be_instance_of(JSON::Any)
+    failure = staged.as(JSON::Any)
+    failure["unreachable"].as_bool.must_equal(true)
+    failure["msg"].as_s.must_include("Failed to connect to the host via scp:")
   end
 
   it "resolves the absolute path with no staging flags on a local connection (controller==target)" do

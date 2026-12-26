@@ -3338,6 +3338,10 @@ module Krikri
         failed = JSON.parse({"changed" => false, "failed" => true, "msg" => ex.message.to_s}.to_json)
         resend.each { |idx| interpreted[idx] = failed }
         return interpreted
+      rescue ex : SSHManager::TransferFailureError
+        failed = PluginManager.transfer_failure_result(ex, host.vars, host)
+        resend.each { |idx| interpreted[idx] = failed }
+        return interpreted
       rescue ex : PluginStagingRefusalError
         unreachable = PluginManager.staging_refusal_unreachable_result(ex, host.vars, host)
         resend.each { |idx| interpreted[idx] = unreachable }
@@ -4164,6 +4168,8 @@ module Krikri
         # produce for a refused staging tree (issue #3583) - this path
         # also serves looped tasks (execute_looped_task_batched).
         return PluginManager.staging_refusal_unreachable_result(ex, vars_context, host)
+      rescue ex : SSHManager::TransferFailureError
+        return PluginManager.transfer_failure_result(ex, vars_context, host)
       rescue ex : SshCommandNotExecutableError
         # Same controller-error shape execute_remote_plugin returns: an
         # un-spawnable ssh command line FAILS the task (exit 2), it is

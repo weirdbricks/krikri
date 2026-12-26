@@ -41,6 +41,8 @@ module Krikri
       plugin_unavailable_result(ex)
     rescue ex : PluginStagingRefusalError
       staging_refusal_unreachable_result(ex, vars, host)
+    rescue ex : SSHManager::TransferFailureError
+      transfer_failure_result(ex, vars, host)
     rescue ex : SshCommandNotExecutableError
       # Ansible books an un-spawnable ssh command line (the
       # ansible_ssh_executable binary is missing or not executable) as a

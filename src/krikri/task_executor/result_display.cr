@@ -2221,6 +2221,19 @@ module Krikri
         end
         return
       end
+      # A file transfer that failed with a non-255 status (ansible's
+      # ssh.py _file_transport_command raises a plain AnsibleError from
+      # inside the connection plugin, not a module fail_json): real's
+      # block is the single collapsed "Task failed: failed to transfer
+      # file to <in> <out>:..." segment over the task's Origin, with no
+      # "Module failed:" middle (issue #3595).
+      if msg.starts_with?("Task failed: failed to transfer file to ")
+        if origin = error_origin_context(source_task)
+          ErrorBlock.emit(ErrorBlock::Node.new("Task failed.", source_context: origin)
+            .with_chain(ErrorBlock::DIRECT_CAUSE, true, ErrorBlock::Node.new(msg["Task failed: ".size..])))
+        end
+        return
+      end
       # A templated `timeout:` that resolved to a non-integer (the
       # executor's task_timeout_conversion_failure): the brief is real's
       # exact wording; the chain is a best-effort two-link approximation

@@ -9,8 +9,11 @@ module Krikri
   # openrsync-crystal-ssh runs the ssh child, so krikri needs no local rsync
   # binary except for the synchronize module's own rsync CLI contract.
   #
-  # The remote end still needs a stock `rsync --server`; every failure here
-  # returns false so PluginManager keeps its per-file scp fallback.
+  # The remote end still needs a stock `rsync --server`; a server-absent or
+  # protocol-start failure returns false so PluginManager keeps its per-file
+  # scp fallback, while a remote transfer-side failure (full/read-only disk)
+  # raises TransferFailureError so its own stderr fails the task instead of
+  # being lost to a retry that cannot fix it (issue #3595).
   class SSHManager
     # The core transfer options equivalent to the old argv:
     # `rsync -az --no-o --no-g --chmod=<mode>`. Owner/group preservation is
@@ -106,6 +109,12 @@ module Krikri
         ssh_executable, host_key_checking
       )
 
+      reported_in = local_sources.first? || ""
+      reported_out = if remote_sink.ends_with?('/') && !reported_in.empty?
+                       "#{remote_sink}#{File.basename(reported_in)}"
+                     else
+                       remote_sink
+                     end
       begin
         outcome = TimingProfile.measure("transport.rsync", "transport") do
           OpenRsyncCrystalSsh::Transport.connect(options, :sender,
@@ -117,10 +126,29 @@ module Krikri
             OpenRsyncCrystalCore::Sender.new(session, options, local_sources).run
           end
         end
-        outcome.ok?
+        return true if outcome.ok?
+        status = outcome.status
+        failure_stderr = outcome.stderr
+      rescue ex : OpenRsyncCrystalSsh::RemoteFailure
+        status = ex.status
+        failure_stderr = ex.stderr
       rescue
-        false
+        # ssh itself never got a session, rsync is missing, or the
+        # protocol did not start: the caller's scp fallback handles it.
+        return false
       end
+      if status != 255 && status >= 0 && rsync_transfer_failure_stderr?(failure_stderr)
+        raise TransferFailureError.new(reported_in, reported_out, "", failure_stderr, status, "rsync")
+      end
+      false
+    end
+
+    # Remote failures an scp retry cannot get past. Anything else, such as a
+    # refused rsync binary, may still work with scp.
+    REMOTE_DISK_FAILURES = {"No space left on device", "Disk quota exceeded", "Read-only file system"}
+
+    private def self.rsync_transfer_failure_stderr?(stderr : String) : Bool
+      REMOTE_DISK_FAILURES.any? { |text| stderr.includes?(text) }
     end
 
     # Upload one file using the in-process rsync protocol.

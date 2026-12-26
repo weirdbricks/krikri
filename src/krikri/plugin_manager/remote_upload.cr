@@ -384,6 +384,13 @@ module Krikri
             # the same upload failure and produce that shape.
             next
           end
+          if ex.is_a?(SSHManager::TransferFailureError) && !ex.connection_failure?
+            # A transfer that ran and failed (disk full, scp error): ansible
+            # fails the TASK, not the host, so leave the host in the play
+            # and let the first task's dispatch report the transfer error
+            # (issue #3595). Only exit 255 is UNREACHABLE.
+            next
+          end
           next if unreachable.has_key?(host_name)
           message = ex.message.to_s
           # The FULL transport error, not its first line: ansible's
@@ -560,6 +567,8 @@ module Krikri
     # uses for a foreign-owned or symlinked staging tree (75, distinct
     # from ssh's 255 and from any `mkdir` failure).
     STAGING_UNSAFE_EXIT_CODE = 75
+    # mkdir of the staging dir failed; the command's own text is on stderr.
+    STAGING_MKDIR_EXIT_CODE = 71
 
     # Upload a set of plugins to a specific host.
     #
@@ -618,7 +627,7 @@ module Krikri
             exit #{STAGING_UNSAFE_EXIT_CODE}
           fi
         done
-        mkdir -p #{q_dir}
+        mkdir -p #{q_dir} || exit #{STAGING_MKDIR_EXIT_CODE}
         for D in #{q_base} #{q_dir}; do
           if [ -L "$D" ] || [ "$(krikri_owner_uid "$D")" != "$(id -u)" ]; then
             echo "KRIKRI-STAGING-UNSAFE: #{q_base} changed owner mid-setup (now owner uid $(krikri_owner_uid "$D" 2>/dev/null), connecting user uid $(id -u))" >&2
@@ -667,6 +676,12 @@ module Krikri
         # #2106).
         detail = {list_result[:stderr], list_result[:stdout]}.map(&.strip).find { |text| !text.empty? } || ""
         raise SSHManager::SshTransportFailureError.new(detail)
+      end
+      if list_result[:exit_code] == STAGING_MKDIR_EXIT_CODE
+        # No staging dir (a full disk, a read-only filesystem): ansible's
+        # failed tmpdir creation is unreachable too (issue #3595).
+        detail = {list_result[:stderr], list_result[:stdout]}.map(&.strip).find { |text| !text.empty? } || "staging command failed"
+        raise SSHManager::RemoteStagingFailureError.new(detail)
       end
       target_arch : String? = nil
       target_os = ""

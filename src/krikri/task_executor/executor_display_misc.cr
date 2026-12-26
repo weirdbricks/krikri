@@ -149,6 +149,11 @@ module Krikri
       # machinery raises with.
       unframed = stripped.sub(/\AFailed to connect to the host via ssh: /, "")
       unframed = unframed.sub(/\AFailed to upload \S+ to \S+: /, "")
+      # A transfer failure already carries its own complete lead ("Failed
+      # to connect to the host via scp: ..." from ssh.py's
+      # _file_transport_command, issue #3595): keep it verbatim rather than
+      # letting the scp-session-tail strip or the "via ssh" wrap rewrite it.
+      return unframed.chomp if unframed.starts_with?("Failed to connect to the host via ")
       # scp's own session-close line trails the auth failure on this
       # engine's scp transfer; ansible's ssh connection plugin has no scp
       # session of its own, so its stderr never carries one.
@@ -1780,6 +1785,8 @@ module Krikri
         return JSON.parse({"changed" => false, "failed" => true, "msg" => ex.message.to_s}.to_json)
       rescue ex : PluginStagingRefusalError
         return PluginManager.staging_refusal_unreachable_result(ex, vars, exec_host)
+      rescue ex : SSHManager::TransferFailureError
+        return PluginManager.transfer_failure_result(ex, vars, exec_host)
       rescue ex : SshCommandNotExecutableError
         # Same controller-error shape execute_remote_plugin returns: an
         # un-spawnable ssh command line FAILS the task (exit 2), it is
