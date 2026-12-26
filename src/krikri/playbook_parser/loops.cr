@@ -553,6 +553,10 @@ module Krikri
       task.index_var = loop_control["index_var"]?.try(&.as_s?)
       task.loop_kw.label = loop_control["label"]?.try(&.as_s?)
       task.loop_kw.extended = parse_become_value(loop_control["extended"]?) || false
+      {"loop_var", "index_var", "pause", "extended"}.each do |attr|
+        next unless expr = template_expression(loop_control[attr]?)
+        (task.loop_control_templates ||= Hash(String, String).new)[attr] = expr
+      end
     end
   end
 end

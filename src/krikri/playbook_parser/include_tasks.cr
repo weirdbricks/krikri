@@ -251,6 +251,7 @@ module Krikri
       task.include_apply_become_method = args["become_method"]?.try { |v| safe_yaml_to_string(v) }
       task.include_apply_check_mode = parse_optional_bool_or_template(args["check_mode"]?)
       task.include_apply_check_mode_expr = template_expression(args["check_mode"]?)
+      task.include_apply_templated_keywords = layer_templated_keywords(Hash(String, String).new, args)
       if vars_yaml = args["vars"]?.try(&.as_h?)
         vars = Hash(String, JSON::Any).new
         vars_yaml.each { |key, value| vars[key.to_s] = Vault.maybe_decrypt_json(Vault.yaml_value_to_json(value, typed_keys: true)) }

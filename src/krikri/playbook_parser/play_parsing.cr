@@ -159,6 +159,18 @@ module Krikri
           play_keyword_origin(source_file, source_map, index, keyword)
         end
       end
+      if play_hash = yaml.as_h?
+        play.templated_keywords = layer_templated_keywords(play.templated_keywords, play_hash)
+        chained = play.templated_keywords.keys
+        {"become_user", "become_flags", "ignore_errors"}.each do |keyword|
+          chained << keyword if template_expression(play_hash[keyword]?)
+        end
+        chained.each do |keyword|
+          if origin = play_keyword_origin(source_file, source_map, index, keyword)
+            play.record_keyword_origin(keyword, origin)
+          end
+        end
+      end
       play.become_expr = yaml.as_h?.try { |task_hash| become_expr(task_hash) }
       if play.become_invalid || play.become_expr
         if origin = play_keyword_origin(source_file, source_map, index, "become")

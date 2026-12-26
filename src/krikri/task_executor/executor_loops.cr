@@ -1670,7 +1670,9 @@ module Krikri
         path && File.file?(path) ? {path, File.read_lines(path)} : nil
       end
 
-      text = if ex.is_a?(LoopLookupError) && ex.origin_known?
+      text = if ex.is_a?(LoopControlKeywordError)
+               "[ERROR]: #{msg}\n#{keyword_value_origin(task, ex.keyword)}\n\n"
+             elsif ex.is_a?(LoopLookupError) && ex.origin_known?
                return unless source_file && (pos = locate_loop_source_line(source_file[1], task))
                path, lines = source_file
 
@@ -2312,7 +2314,7 @@ module Krikri
       enclosing_conditional_false : Bool = false,
     ) : Array(JSON::Any)?
       loop_shared_sub = task.loop_kw.fileglob || task.loop_kw.file ? VarSubstitutor.new(vars: vars_context, host_name: host.name) : nil
-      resolve_loop_items_or_raise(task, host, vars_context, enclosing_conditional_false: enclosing_conditional_false) do
+      items = resolve_loop_items_or_raise(task, host, vars_context, enclosing_conditional_false: enclosing_conditional_false) do
         task.loop_kw.items || resolve_loop_dict_terms(task) ||
           resolve_first_found(task, host, vars_context) ||
           resolve_fileglob(task, host, vars_context, shared: loop_shared_sub) ||
@@ -2324,6 +2326,17 @@ module Krikri
           resolve_loop_subelements(task, vars_context) ||
           resolve_loop_filetree(task, host, vars_context, shared: loop_shared_sub) ||
           resolve_loop_lookup(task, vars_context)
+      end
+      check_loop_control_keywords(task, host, vars_context) if items && !items.empty?
+      items
+    end
+
+    # Real post-validates loop_control: once, after the loop source resolves.
+    private def check_loop_control_keywords(task : Task, host : Host, vars_context : Hash(String, JSON::Any)) : Nil
+      task.loop_control_templates.try &.each do |keyword, expr|
+        result = render_keyword_template(task, keyword, expr, vars_context, host: host)
+        next unless (ex = result.error) && keyword_render_failure?(ex)
+        raise LoopControlKeywordError.new(keyword, ex.message)
       end
     end
 
@@ -4629,8 +4642,6 @@ module Krikri
     private def templated_retry_float(raw : String, fallback : Float64, host : Host, vars_context : Hash(String, JSON::Any)) : Float64
       rendered = begin
         VarSubstitutor.new(vars: vars_context, host_name: host.name).substitute(raw, strict: true)
-      rescue e : UndefinedVariableError
-        raise TaskKeywordError.new("delay", e.message, blamed_name: e.blamed_name)
       rescue Exception
         return fallback
       end
@@ -4641,8 +4652,6 @@ module Krikri
     private def templated_retry_int(raw : String, fallback : Int32, keyword : String, host : Host, vars_context : Hash(String, JSON::Any)) : Int32
       rendered = begin
         VarSubstitutor.new(vars: vars_context, host_name: host.name).substitute(raw, strict: true)
-      rescue e : UndefinedVariableError
-        raise TaskKeywordError.new(keyword, e.message, blamed_name: e.blamed_name)
       rescue Exception
         return fallback
       end

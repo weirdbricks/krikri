@@ -395,6 +395,8 @@ module Krikri
       end
       task.debugger = task_hash["debugger"]?.try { |entry| safe_yaml_to_string(entry).strip }
       task.debugger_invalid = invalid_debugger_value(task_hash["debugger"]?)
+      task.parent_templated_keywords = play ? play.templated_keywords : task.templated_keywords
+      task.templated_keywords = layer_templated_keywords(task.parent_templated_keywords, task_hash)
       if play
         task.inherited_invalid = layer_invalid_keywords(play.invalid_keywords, task_hash) { nil }
         task.no_log = true if task.inherited_invalid["no_log"]?.try(&.value)
@@ -946,6 +948,32 @@ module Krikri
       layered
     end
 
+    # The keywords real templates for every task it runs, lazily read or not,
+    # that are not post-validated by their own probe (become:, timeout:,
+    # no_log: and the rest are). run_once: and any_errors_fatal: are
+    # templated by the strategy, args: at arg finalization.
+    TEMPLATED_KEYWORDS = {
+      "delegate_facts", "connection", "port", "remote_user", "ignore_unreachable",
+      "check_mode", "diff", "timeout", "debugger", "become_method", "become_flags", "become_exe",
+      "delay", "poll", "retries", "run_once", "any_errors_fatal", "args",
+    }
+
+    # *outer* overlaid with what *hash* writes: a template replaces the outer
+    # one and a literal shadows it.
+    def self.layer_templated_keywords(outer : Hash(String, String), hash : Hash(YAML::Any, YAML::Any)) : Hash(String, String)
+      layered = outer
+      TEMPLATED_KEYWORDS.each do |keyword|
+        next unless written = hash[keyword]?
+        layered = layered.dup if layered.same?(outer)
+        if expr = template_expression(written)
+          layered[keyword] = expr
+        else
+          layered.delete(keyword)
+        end
+      end
+      layered
+    end
+
     private def self.invalid_debugger_value(yaml : YAML::Any?) : String?
       return nil unless yaml
       return nil if template_expression(yaml)
@@ -1031,7 +1059,11 @@ module Krikri
     # block-level one applies to every child task), and PlayContext
     # templates it as an operation of its own, so its value token must be
     # locatable for the deprecation a fact read inside it prints.
-    AMBIENT_KEYWORD_ORIGINS = %w[become become_user become_flags remote_user]
+    AMBIENT_KEYWORD_ORIGINS = %w[
+      become become_user become_flags remote_user delegate_facts connection
+      ignore_unreachable check_mode diff debugger become_method become_exe delay
+      poll retries run_once any_errors_fatal
+    ]
 
     # Every such keyword a task/block/import mapping WROTE, paired
     # with its value token's position in *source_file*. Used to record the

@@ -1,0 +1,760 @@
+
+PLAY [h1] **********************************************************************
+
+TASK [retries without until] ***************************************************
+[ERROR]: Task failed: Error processing keyword 'retries': The lookup plugin 'file' failed: Unable to access the file '/nonexist': File not found. Use -vvvvv to see paths searched.
+
+Task failed.
+Origin: <WORK>/playbook.yml:6:7
+
+4   gather_facts: false
+5   tasks:
+6     - name: retries without until
+        ^ column 7
+
+<<< caused by >>>
+
+Error processing keyword 'retries': The lookup plugin 'file' failed: Unable to access the file '/nonexist': File not found. Use -vvvvv to see paths searched.
+Origin: <WORK>/playbook.yml:9:16
+
+7       debug:
+8         msg: hi
+9       retries: "{{ lookup('file', '/nonexist') }}"
+                 ^ column 16
+
+fatal: [h1]: FAILED! => {"msg": "Task failed: Error processing keyword 'retries': The lookup plugin 'file' failed: Unable to access the file '/nonexist': File not found. Use -vvvvv to see paths searched."}
+...ignoring
+
+TASK [retries with until] ******************************************************
+[ERROR]: Task failed: Error processing keyword 'retries': The filter plugin 'ansible.builtin.from_json' failed: Expecting value: line 1 column 1 (char 0)
+
+Task failed.
+Origin: <WORK>/playbook.yml:11:7
+
+ 9       retries: "{{ lookup('file', '/nonexist') }}"
+10       ignore_errors: true
+11     - name: retries with until
+         ^ column 7
+
+<<< caused by >>>
+
+Error processing keyword 'retries': The filter plugin 'ansible.builtin.from_json' failed: Expecting value: line 1 column 1 (char 0)
+Origin: <WORK>/playbook.yml:15:16
+
+13         msg: hi
+14       until: true
+15       retries: "{{ 'x' | from_json }}"
+                  ^ column 16
+
+fatal: [h1]: FAILED! => {"msg": "Task failed: Error processing keyword 'retries': The filter plugin 'ansible.builtin.from_json' failed: Expecting value: line 1 column 1 (char 0)"}
+...ignoring
+
+TASK [delay without retries] ***************************************************
+[ERROR]: Task failed: Error processing keyword 'delay': 'nope' is undefined
+
+Task failed.
+Origin: <WORK>/playbook.yml:17:7
+
+15       retries: "{{ 'x' | from_json }}"
+16       ignore_errors: true
+17     - name: delay without retries
+         ^ column 7
+
+<<< caused by >>>
+
+Error processing keyword 'delay': 'nope' is undefined
+Origin: <WORK>/playbook.yml:20:14
+
+18       debug:
+19         msg: hi
+20       delay: "{{ nope }}"
+                ^ column 14
+
+fatal: [h1]: FAILED! => {"msg": "Task failed: Error processing keyword 'delay': 'nope' is undefined"}
+...ignoring
+
+TASK [check_mode] **************************************************************
+[ERROR]: Task failed: Error processing keyword 'check_mode': The lookup plugin 'file' failed: Unable to access the file '/nonexist': File not found. Use -vvvvv to see paths searched.
+
+Task failed.
+Origin: <WORK>/playbook.yml:22:7
+
+20       delay: "{{ nope }}"
+21       ignore_errors: true
+22     - name: check_mode
+         ^ column 7
+
+<<< caused by >>>
+
+Error processing keyword 'check_mode': The lookup plugin 'file' failed: Unable to access the file '/nonexist': File not found. Use -vvvvv to see paths searched.
+Origin: <WORK>/playbook.yml:25:19
+
+23       debug:
+24         msg: hi
+25       check_mode: "{{ lookup('file', '/nonexist') }}"
+                     ^ column 19
+
+fatal: [h1]: FAILED! => {"msg": "Task failed: Error processing keyword 'check_mode': The lookup plugin 'file' failed: Unable to access the file '/nonexist': File not found. Use -vvvvv to see paths searched."}
+...ignoring
+
+TASK [diff] ********************************************************************
+[ERROR]: Task failed: Error processing keyword 'diff': The filter plugin 'ansible.builtin.from_json' failed: Expecting value: line 1 column 1 (char 0)
+
+Task failed.
+Origin: <WORK>/playbook.yml:27:7
+
+25       check_mode: "{{ lookup('file', '/nonexist') }}"
+26       ignore_errors: true
+27     - name: diff
+         ^ column 7
+
+<<< caused by >>>
+
+Error processing keyword 'diff': The filter plugin 'ansible.builtin.from_json' failed: Expecting value: line 1 column 1 (char 0)
+Origin: <WORK>/playbook.yml:30:13
+
+28       debug:
+29         msg: hi
+30       diff: "{{ 'x' | from_json }}"
+               ^ column 13
+
+fatal: [h1]: FAILED! => {"msg": "Task failed: Error processing keyword 'diff': The filter plugin 'ansible.builtin.from_json' failed: Expecting value: line 1 column 1 (char 0)"}
+...ignoring
+
+TASK [remote_user] *************************************************************
+[ERROR]: Task failed: Error processing keyword 'remote_user': The lookup plugin 'file' failed: Unable to access the file '/nonexist': File not found. Use -vvvvv to see paths searched.
+
+Task failed.
+Origin: <WORK>/playbook.yml:32:7
+
+30       diff: "{{ 'x' | from_json }}"
+31       ignore_errors: true
+32     - name: remote_user
+         ^ column 7
+
+<<< caused by >>>
+
+Error processing keyword 'remote_user': The lookup plugin 'file' failed: Unable to access the file '/nonexist': File not found. Use -vvvvv to see paths searched.
+Origin: <WORK>/playbook.yml:35:20
+
+33       debug:
+34         msg: hi
+35       remote_user: "{{ lookup('file', '/nonexist') }}"
+                      ^ column 20
+
+fatal: [h1]: FAILED! => {"msg": "Task failed: Error processing keyword 'remote_user': The lookup plugin 'file' failed: Unable to access the file '/nonexist': File not found. Use -vvvvv to see paths searched."}
+...ignoring
+
+TASK [port] ********************************************************************
+[ERROR]: Task failed: Error processing keyword 'port': The filter plugin 'ansible.builtin.from_json' failed: Expecting value: line 1 column 1 (char 0)
+
+Task failed.
+Origin: <WORK>/playbook.yml:37:7
+
+35       remote_user: "{{ lookup('file', '/nonexist') }}"
+36       ignore_errors: true
+37     - name: port
+         ^ column 7
+
+<<< caused by >>>
+
+Error processing keyword 'port': The filter plugin 'ansible.builtin.from_json' failed: Expecting value: line 1 column 1 (char 0)
+Origin: <WORK>/playbook.yml:40:13
+
+38       debug:
+39         msg: hi
+40       port: "{{ 'x' | from_json }}"
+               ^ column 13
+
+fatal: [h1]: FAILED! => {"msg": "Task failed: Error processing keyword 'port': The filter plugin 'ansible.builtin.from_json' failed: Expecting value: line 1 column 1 (char 0)"}
+...ignoring
+
+TASK [connection] **************************************************************
+[ERROR]: Task failed: Error processing keyword 'connection': The lookup plugin 'file' failed: Unable to access the file '/nonexist': File not found. Use -vvvvv to see paths searched.
+
+Task failed.
+Origin: <WORK>/playbook.yml:42:7
+
+40       port: "{{ 'x' | from_json }}"
+41       ignore_errors: true
+42     - name: connection
+         ^ column 7
+
+<<< caused by >>>
+
+Error processing keyword 'connection': The lookup plugin 'file' failed: Unable to access the file '/nonexist': File not found. Use -vvvvv to see paths searched.
+Origin: <WORK>/playbook.yml:45:19
+
+43       debug:
+44         msg: hi
+45       connection: "{{ lookup('file', '/nonexist') }}"
+                     ^ column 19
+
+fatal: [h1]: FAILED! => {"msg": "Task failed: Error processing keyword 'connection': The lookup plugin 'file' failed: Unable to access the file '/nonexist': File not found. Use -vvvvv to see paths searched."}
+...ignoring
+
+TASK [delegate_facts] **********************************************************
+[ERROR]: Task failed: Error processing keyword 'delegate_facts': 'nope' is undefined
+
+Task failed.
+Origin: <WORK>/playbook.yml:47:7
+
+45       connection: "{{ lookup('file', '/nonexist') }}"
+46       ignore_errors: true
+47     - name: delegate_facts
+         ^ column 7
+
+<<< caused by >>>
+
+Error processing keyword 'delegate_facts': 'nope' is undefined
+Origin: <WORK>/playbook.yml:50:23
+
+48       debug:
+49         msg: hi
+50       delegate_facts: "{{ nope }}"
+                         ^ column 23
+
+fatal: [h1]: FAILED! => {"msg": "Task failed: Error processing keyword 'delegate_facts': 'nope' is undefined"}
+...ignoring
+
+TASK [ignore_unreachable] ******************************************************
+[ERROR]: Task failed: Error processing keyword 'ignore_unreachable': The lookup plugin 'file' failed: Unable to access the file '/nonexist': File not found. Use -vvvvv to see paths searched.
+
+Task failed.
+Origin: <WORK>/playbook.yml:52:7
+
+50       delegate_facts: "{{ nope }}"
+51       ignore_errors: true
+52     - name: ignore_unreachable
+         ^ column 7
+
+<<< caused by >>>
+
+Error processing keyword 'ignore_unreachable': The lookup plugin 'file' failed: Unable to access the file '/nonexist': File not found. Use -vvvvv to see paths searched.
+Origin: <WORK>/playbook.yml:55:27
+
+53       debug:
+54         msg: hi
+55       ignore_unreachable: "{{ lookup('file', '/nonexist') }}"
+                             ^ column 27
+
+fatal: [h1]: FAILED! => {"msg": "Task failed: Error processing keyword 'ignore_unreachable': The lookup plugin 'file' failed: Unable to access the file '/nonexist': File not found. Use -vvvvv to see paths searched."}
+...ignoring
+
+TASK [debugger] ****************************************************************
+[ERROR]: Task failed: Error processing keyword 'debugger': The filter plugin 'ansible.builtin.from_json' failed: Expecting value: line 1 column 1 (char 0)
+
+Task failed.
+Origin: <WORK>/playbook.yml:57:7
+
+55       ignore_unreachable: "{{ lookup('file', '/nonexist') }}"
+56       ignore_errors: true
+57     - name: debugger
+         ^ column 7
+
+<<< caused by >>>
+
+Error processing keyword 'debugger': The filter plugin 'ansible.builtin.from_json' failed: Expecting value: line 1 column 1 (char 0)
+Origin: <WORK>/playbook.yml:60:17
+
+58       debug:
+59         msg: hi
+60       debugger: "{{ 'x' | from_json }}"
+                   ^ column 17
+
+fatal: [h1]: FAILED! => {"msg": "Task failed: Error processing keyword 'debugger': The filter plugin 'ansible.builtin.from_json' failed: Expecting value: line 1 column 1 (char 0)"}
+...ignoring
+
+TASK [become_method without become] ********************************************
+[ERROR]: Task failed: Error processing keyword 'become_method': The lookup plugin 'file' failed: Unable to access the file '/nonexist': File not found. Use -vvvvv to see paths searched.
+
+Task failed.
+Origin: <WORK>/playbook.yml:62:7
+
+60       debugger: "{{ 'x' | from_json }}"
+61       ignore_errors: true
+62     - name: become_method without become
+         ^ column 7
+
+<<< caused by >>>
+
+Error processing keyword 'become_method': The lookup plugin 'file' failed: Unable to access the file '/nonexist': File not found. Use -vvvvv to see paths searched.
+Origin: <WORK>/playbook.yml:65:22
+
+63       debug:
+64         msg: hi
+65       become_method: "{{ lookup('file', '/nonexist') }}"
+                        ^ column 22
+
+fatal: [h1]: FAILED! => {"msg": "Task failed: Error processing keyword 'become_method': The lookup plugin 'file' failed: Unable to access the file '/nonexist': File not found. Use -vvvvv to see paths searched."}
+...ignoring
+
+TASK [become_exe without become] ***********************************************
+[ERROR]: Task failed: Error processing keyword 'become_exe': 'nope' is undefined
+
+Task failed.
+Origin: <WORK>/playbook.yml:67:7
+
+65       become_method: "{{ lookup('file', '/nonexist') }}"
+66       ignore_errors: true
+67     - name: become_exe without become
+         ^ column 7
+
+<<< caused by >>>
+
+Error processing keyword 'become_exe': 'nope' is undefined
+Origin: <WORK>/playbook.yml:70:19
+
+68       debug:
+69         msg: hi
+70       become_exe: "{{ nope }}"
+                     ^ column 19
+
+fatal: [h1]: FAILED! => {"msg": "Task failed: Error processing keyword 'become_exe': 'nope' is undefined"}
+...ignoring
+
+TASK [poll without async] ******************************************************
+[ERROR]: Task failed: Error processing keyword 'poll': The lookup plugin 'file' failed: Unable to access the file '/nonexist': File not found. Use -vvvvv to see paths searched.
+
+Task failed.
+Origin: <WORK>/playbook.yml:72:7
+
+70       become_exe: "{{ nope }}"
+71       ignore_errors: true
+72     - name: poll without async
+         ^ column 7
+
+<<< caused by >>>
+
+Error processing keyword 'poll': The lookup plugin 'file' failed: Unable to access the file '/nonexist': File not found. Use -vvvvv to see paths searched.
+Origin: <WORK>/playbook.yml:75:13
+
+73       debug:
+74         msg: hi
+75       poll: "{{ lookup('file', '/nonexist') }}"
+               ^ column 13
+
+fatal: [h1]: FAILED! => {"msg": "Task failed: Error processing keyword 'poll': The lookup plugin 'file' failed: Unable to access the file '/nonexist': File not found. Use -vvvvv to see paths searched."}
+...ignoring
+
+TASK [timeout] *****************************************************************
+[ERROR]: Task failed: Error processing keyword 'timeout': 'nope' is undefined
+
+Task failed.
+Origin: <WORK>/playbook.yml:77:7
+
+75       poll: "{{ lookup('file', '/nonexist') }}"
+76       ignore_errors: true
+77     - name: timeout
+         ^ column 7
+
+<<< caused by >>>
+
+Error processing keyword 'timeout': 'nope' is undefined
+Origin: <WORK>/playbook.yml:80:16
+
+78       debug:
+79         msg: hi
+80       timeout: "{{ nope }}"
+                  ^ column 16
+
+fatal: [h1]: FAILED! => {"msg": "Task failed: Error processing keyword 'timeout': 'nope' is undefined"}
+...ignoring
+
+TASK [args] ********************************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: The lookup plugin 'file' failed: Unable to access the file '/nonexist': File not found. Use -vvvvv to see paths searched.
+
+Task failed.
+Origin: <WORK>/playbook.yml:82:7
+
+80       timeout: "{{ nope }}"
+81       ignore_errors: true
+82     - name: args
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:83:7
+
+81       ignore_errors: true
+82     - name: args
+83       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+The lookup plugin 'file' failed: Unable to access the file '/nonexist': File not found. Use -vvvvv to see paths searched.
+Origin: <WORK>/playbook.yml:85:13
+
+83       debug:
+84         msg: hi
+85       args: "{{ lookup('file', '/nonexist') }}"
+               ^ column 13
+
+fatal: [h1]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: The lookup plugin 'file' failed: Unable to access the file '/nonexist': File not found. Use -vvvvv to see paths searched."}
+...ignoring
+
+TASK [args, raising filter] ****************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: The filter plugin 'ansible.builtin.from_json' failed: Expecting value: line 1 column 1 (char 0)
+
+Task failed.
+Origin: <WORK>/playbook.yml:87:7
+
+85       args: "{{ lookup('file', '/nonexist') }}"
+86       ignore_errors: true
+87     - name: args, raising filter
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:88:7
+
+86       ignore_errors: true
+87     - name: args, raising filter
+88       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+The filter plugin 'ansible.builtin.from_json' failed: Expecting value: line 1 column 1 (char 0)
+Origin: <WORK>/playbook.yml:90:13
+
+88       debug:
+89         msg: hi
+90       args: "{{ 'x' | from_json }}"
+               ^ column 13
+
+fatal: [h1]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: The filter plugin 'ansible.builtin.from_json' failed: Expecting value: line 1 column 1 (char 0)"}
+...ignoring
+
+TASK [loop_control.pause] ******************************************************
+[ERROR]: Error processing keyword 'pause': The lookup plugin 'file' failed: Unable to access the file '/nonexist': File not found. Use -vvvvv to see paths searched.
+Origin: <WORK>/playbook.yml:97:16
+
+95       loop: [a]
+96       loop_control:
+97         pause: "{{ lookup('file', '/nonexist') }}"
+                  ^ column 16
+
+fatal: [h1]: FAILED! => {"msg": "Error processing keyword 'pause': The lookup plugin 'file' failed: Unable to access the file '/nonexist': File not found. Use -vvvvv to see paths searched."}
+...ignoring
+
+TASK [loop_control.extended] ***************************************************
+[ERROR]: Error processing keyword 'extended': The lookup plugin 'file' failed: Unable to access the file '/nonexist': File not found. Use -vvvvv to see paths searched.
+Origin: <WORK>/playbook.yml:104:19
+
+102       loop: [a]
+103       loop_control:
+104         extended: "{{ lookup('file', '/nonexist') }}"
+                      ^ column 19
+
+fatal: [h1]: FAILED! => {"msg": "Error processing keyword 'extended': The lookup plugin 'file' failed: Unable to access the file '/nonexist': File not found. Use -vvvvv to see paths searched."}
+...ignoring
+
+TASK [loop_control.index_var] **************************************************
+[ERROR]: Error processing keyword 'index_var': The lookup plugin 'file' failed: Unable to access the file '/nonexist': File not found. Use -vvvvv to see paths searched.
+Origin: <WORK>/playbook.yml:111:20
+
+109       loop: [a]
+110       loop_control:
+111         index_var: "{{ lookup('file', '/nonexist') }}"
+                       ^ column 20
+
+fatal: [h1]: FAILED! => {"msg": "Error processing keyword 'index_var': The lookup plugin 'file' failed: Unable to access the file '/nonexist': File not found. Use -vvvvv to see paths searched."}
+...ignoring
+
+TASK [loop_control.loop_var] ***************************************************
+[ERROR]: Error processing keyword 'loop_var': The lookup plugin 'file' failed: Unable to access the file '/nonexist': File not found. Use -vvvvv to see paths searched.
+Origin: <WORK>/playbook.yml:118:19
+
+116       loop: [a]
+117       loop_control:
+118         loop_var: "{{ lookup('file', '/nonexist') }}"
+                      ^ column 19
+
+fatal: [h1]: FAILED! => {"msg": "Error processing keyword 'loop_var': The lookup plugin 'file' failed: Unable to access the file '/nonexist': File not found. Use -vvvvv to see paths searched."}
+...ignoring
+
+TASK [include_vars name] *******************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.include_vars' failed: Error while resolving value for 'name': The lookup plugin 'file' failed: Unable to access the file '/nonexist': File not found. Use -vvvvv to see paths searched.
+
+Task failed.
+Origin: <WORK>/playbook.yml:120:7
+
+118         loop_var: "{{ lookup('file', '/nonexist') }}"
+119       ignore_errors: true
+120     - name: include_vars name
+          ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.include_vars' failed.
+Origin: <WORK>/playbook.yml:121:7
+
+119       ignore_errors: true
+120     - name: include_vars name
+121       include_vars:
+          ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'name': The lookup plugin 'file' failed: Unable to access the file '/nonexist': File not found. Use -vvvvv to see paths searched.
+Origin: <WORK>/playbook.yml:123:15
+
+121       include_vars:
+122         file: vars.yml
+123         name: "{{ lookup('file', '/nonexist') }}"
+                  ^ column 15
+
+fatal: [h1]: FAILED! => {"changed": false, "msg": "Task failed: Finalization of task args for 'ansible.builtin.include_vars' failed: Error while resolving value for 'name': The lookup plugin 'file' failed: Unable to access the file '/nonexist': File not found. Use -vvvvv to see paths searched."}
+...ignoring
+
+TASK [include_tasks apply] *****************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.include_tasks' failed: Error while resolving value for 'apply': The lookup plugin 'file' failed: Unable to access the file '/nonexist': File not found. Use -vvvvv to see paths searched.
+
+Task failed.
+Origin: <WORK>/playbook.yml:125:7
+
+123         name: "{{ lookup('file', '/nonexist') }}"
+124       ignore_errors: true
+125     - name: include_tasks apply
+          ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.include_tasks' failed.
+Origin: <WORK>/playbook.yml:126:7
+
+124       ignore_errors: true
+125     - name: include_tasks apply
+126       include_tasks:
+          ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'apply': The lookup plugin 'file' failed: Unable to access the file '/nonexist': File not found. Use -vvvvv to see paths searched.
+Origin: <WORK>/playbook.yml:129:11
+
+127         file: included.yml
+128         apply:
+129           check_mode: "{{ lookup('file', '/nonexist') }}"
+              ^ column 11
+
+fatal: [h1]: FAILED! => {"changed": false, "msg": "Task failed: Finalization of task args for 'ansible.builtin.include_tasks' failed: Error while resolving value for 'apply': The lookup plugin 'file' failed: Unable to access the file '/nonexist': File not found. Use -vvvvv to see paths searched."}
+...ignoring
+
+TASK [skipped tasks template nothing] ******************************************
+skipping: [h1]
+
+TASK [block check_mode] ********************************************************
+[ERROR]: Task failed: Error processing keyword 'check_mode': The lookup plugin 'file' failed: Unable to access the file '/nonexist': File not found. Use -vvvvv to see paths searched.
+
+Task failed.
+Origin: <WORK>/playbook.yml:140:11
+
+138       args: "{{ lookup('file', '/nonexist') }}"
+139     - block:
+140         - name: block check_mode
+              ^ column 11
+
+<<< caused by >>>
+
+Error processing keyword 'check_mode': The lookup plugin 'file' failed: Unable to access the file '/nonexist': File not found. Use -vvvvv to see paths searched.
+Origin: <WORK>/playbook.yml:143:19
+
+141           debug:
+142             msg: hi
+143       check_mode: "{{ lookup('file', '/nonexist') }}"
+                      ^ column 19
+
+fatal: [h1]: FAILED! => {"msg": "Task failed: Error processing keyword 'check_mode': The lookup plugin 'file' failed: Unable to access the file '/nonexist': File not found. Use -vvvvv to see paths searched."}
+
+TASK [rescued] *****************************************************************
+ok: [h1] => {
+    "msg": "rescued"
+}
+
+PLAY [h1] **********************************************************************
+
+TASK [play check_mode] *********************************************************
+[ERROR]: Task failed: Error processing keyword 'check_mode': The lookup plugin 'file' failed: Unable to access the file '/nonexist': File not found. Use -vvvvv to see paths searched.
+
+Task failed.
+Origin: <WORK>/playbook.yml:154:7
+
+152   check_mode: "{{ lookup('file', '/nonexist') }}"
+153   tasks:
+154     - name: play check_mode
+          ^ column 7
+
+<<< caused by >>>
+
+Error processing keyword 'check_mode': The lookup plugin 'file' failed: Unable to access the file '/nonexist': File not found. Use -vvvvv to see paths searched.
+Origin: <WORK>/playbook.yml:152:15
+
+150 - hosts: h1
+151   gather_facts: false
+152   check_mode: "{{ lookup('file', '/nonexist') }}"
+                  ^ column 15
+
+fatal: [h1]: FAILED! => {"msg": "Task failed: Error processing keyword 'check_mode': The lookup plugin 'file' failed: Unable to access the file '/nonexist': File not found. Use -vvvvv to see paths searched."}
+...ignoring
+
+PLAY [h1] **********************************************************************
+
+TASK [play port] ***************************************************************
+[ERROR]: Task failed: Error processing keyword 'port': The lookup plugin 'file' failed: Unable to access the file '/nonexist': File not found. Use -vvvvv to see paths searched.
+
+Task failed.
+Origin: <WORK>/playbook.yml:163:7
+
+161   port: "{{ lookup('file', '/nonexist') }}"
+162   tasks:
+163     - name: play port
+          ^ column 7
+
+<<< caused by >>>
+
+Error processing keyword 'port': The lookup plugin 'file' failed: Unable to access the file '/nonexist': File not found. Use -vvvvv to see paths searched.
+Origin: <WORK>/playbook.yml:161:9
+
+159 - hosts: h1
+160   gather_facts: false
+161   port: "{{ lookup('file', '/nonexist') }}"
+            ^ column 9
+
+fatal: [h1]: FAILED! => {"msg": "Task failed: Error processing keyword 'port': The lookup plugin 'file' failed: Unable to access the file '/nonexist': File not found. Use -vvvvv to see paths searched."}
+...ignoring
+
+PLAY [h1] **********************************************************************
+
+TASK [play remote_user] ********************************************************
+[ERROR]: Task failed: Error processing keyword 'remote_user': The lookup plugin 'file' failed: Unable to access the file '/nonexist': File not found. Use -vvvvv to see paths searched.
+
+Task failed.
+Origin: <WORK>/playbook.yml:172:7
+
+170   remote_user: "{{ lookup('file', '/nonexist') }}"
+171   tasks:
+172     - name: play remote_user
+          ^ column 7
+
+<<< caused by >>>
+
+Error processing keyword 'remote_user': The lookup plugin 'file' failed: Unable to access the file '/nonexist': File not found. Use -vvvvv to see paths searched.
+Origin: <WORK>/playbook.yml:170:16
+
+168 - hosts: h1
+169   gather_facts: false
+170   remote_user: "{{ lookup('file', '/nonexist') }}"
+                   ^ column 16
+
+fatal: [h1]: FAILED! => {"msg": "Task failed: Error processing keyword 'remote_user': The lookup plugin 'file' failed: Unable to access the file '/nonexist': File not found. Use -vvvvv to see paths searched."}
+...ignoring
+
+PLAY [h1,h2] *******************************************************************
+
+TASK [a block's ignore_errors that raises ignores nothing] *********************
+skipping: [h1]
+[ERROR]: Task failed: Error processing keyword 'ignore_errors': The lookup plugin 'file' failed: Unable to access the file '/nonexist': File not found. Use -vvvvv to see paths searched.
+
+Task failed.
+Origin: <WORK>/playbook.yml:181:11
+
+179   tasks:
+180     - block:
+181         - name: a block's ignore_errors that raises ignores nothing
+              ^ column 11
+
+<<< caused by >>>
+
+Error processing keyword 'ignore_errors': The lookup plugin 'file' failed: Unable to access the file '/nonexist': File not found. Use -vvvvv to see paths searched.
+Origin: <WORK>/playbook.yml:185:22
+
+183             msg: hi
+184           when: inventory_hostname == 'h2'
+185       ignore_errors: "{{ lookup('file', '/nonexist') }}"
+                         ^ column 22
+
+fatal: [h2]: FAILED! => {"msg": "Task failed: Error processing keyword 'ignore_errors': The lookup plugin 'file' failed: Unable to access the file '/nonexist': File not found. Use -vvvvv to see paths searched."}
+
+TASK [only the other host gets here] *******************************************
+ok: [h1] => {
+    "msg": "after"
+}
+
+PLAY [h1] **********************************************************************
+
+TASK [notify] ******************************************************************
+changed: [h1]
+
+RUNNING HANDLER [h] ************************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: The lookup plugin 'file' failed: Unable to access the file '/nonexist': File not found. Use -vvvvv to see paths searched.
+
+Task failed.
+Origin: <WORK>/playbook.yml:197:7
+
+195       notify: h
+196   handlers:
+197     - name: h
+          ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:198:7
+
+196   handlers:
+197     - name: h
+198       debug:
+          ^ column 7
+
+<<< caused by >>>
+
+The lookup plugin 'file' failed: Unable to access the file '/nonexist': File not found. Use -vvvvv to see paths searched.
+Origin: <WORK>/playbook.yml:200:13
+
+198       debug:
+199         msg: hi
+200       args: "{{ lookup('file', '/nonexist') }}"
+                ^ column 13
+
+fatal: [h1]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: The lookup plugin 'file' failed: Unable to access the file '/nonexist': File not found. Use -vvvvv to see paths searched."}
+...ignoring
+
+PLAY [h1] **********************************************************************
+[WARNING]: Using a template for task args is unsafe in some situations (see https://docs.ansible.com/ansible/devel/reference_appendices/faq.html#argsplat-unsafe).
+Origin: <WORK>/playbook.yml:85:13
+
+83       debug:
+84         msg: hi
+85       args: "{{ lookup('file', '/nonexist') }}"
+               ^ column 13
+
+[WARNING]: Using a template for task args is unsafe in some situations (see https://docs.ansible.com/ansible/devel/reference_appendices/faq.html#argsplat-unsafe).
+Origin: <WORK>/playbook.yml:90:13
+
+88       debug:
+89         msg: hi
+90       args: "{{ 'x' | from_json }}"
+               ^ column 13
+
+[WARNING]: Host 'h1' is using the discovered Python interpreter at '/usr/bin/python3.13', but future installation of another Python interpreter could cause a different interpreter to be discovered. See https://docs.ansible.com/ansible-core/2.21/reference_appendices/interpreter_discovery.html for more information.
+[WARNING]: Using a template for task args is unsafe in some situations (see https://docs.ansible.com/ansible/devel/reference_appendices/faq.html#argsplat-unsafe).
+Origin: <WORK>/playbook.yml:200:13
+
+198       debug:
+199         msg: hi
+200       args: "{{ lookup('file', '/nonexist') }}"
+                ^ column 13
+
+[ERROR]: The lookup plugin 'file' failed: Unable to access the file '/nonexist': File not found. Use -vvvvv to see paths searched.
+Origin: <WORK>/playbook.yml:209:17
+
+207       debug:
+208         msg: hi
+209       run_once: "{{ lookup('file', '/nonexist') }}"
+                    ^ column 17
+

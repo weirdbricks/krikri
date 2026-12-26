@@ -268,7 +268,36 @@ module Krikri
       # settings are only read when those plugins load, so they lose to
       # every keyword conversion and to a connection plugin that does not
       # resolve at all (issues #2877, #2878).
-      connection_plugin_option_invalid_error(task, host, vars_context)
+      templated_keyword_failure(task, host, vars_context) ||
+        connection_plugin_option_invalid_error(task, host, vars_context)
+    end
+
+    private def connection_keyword_failure(task : Task, host : Host, vars_context : Hash(String, JSON::Any)) : JSON::Any?
+      return nil unless expr = task.templated_keywords["connection"]?
+      result = render_keyword_template(task, "connection", expr, vars_context, host: host)
+      return nil unless (ex = result.error) && keyword_render_failure?(ex)
+      keyword_failure_json(task_keyword_error("connection", ex), task)
+    end
+
+    # Real post-validates every keyword of a task that passed its when:,
+    # whether or not the task reads the value (retries: without until:,
+    # delay: without retries:, become_method: without become:), so one that
+    # raises fails the task. The resolvers that consume these fall back to a
+    # default instead, and run_once:/any_errors_fatal:/args: fail elsewhere.
+    private def templated_keyword_failure(task : Task, host : Host, vars_context : Hash(String, JSON::Any)) : TaskKeywordError?
+      PlaybookParser::TEMPLATED_KEYWORDS.each do |keyword|
+        next if keyword.in?("run_once", "any_errors_fatal", "args")
+        next unless expr = task.templated_keywords[keyword]?
+        # port: was already rendered for its value; re-render only a failure
+        # that resolver read as an evaluator gap (a raising filter).
+        next if keyword == "port" && (port = task.port_kw.expr) &&
+                !render_keyword_port_expr(task, host, port, vars_context).error
+        result = render_keyword_template(task, keyword, expr, vars_context, host: host)
+        if (ex = result.error) && keyword_render_failure?(ex)
+          return task_keyword_error(keyword, ex)
+        end
+      end
+      nil
     end
 
     # The pre/post pair above for callers whose task has no environment:

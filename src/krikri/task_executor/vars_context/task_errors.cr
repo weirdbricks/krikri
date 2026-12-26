@@ -181,5 +181,15 @@ module Krikri
         super(message)
       end
     end
+
+    # A loop_control: keyword that raised. It fails the task where a loop
+    # source failure does, before any item runs.
+    class LoopControlKeywordError < LoopLookupError
+      getter keyword : String
+
+      def initialize(@keyword : String, message : String?)
+        super("Error processing keyword '#{@keyword}': #{message}")
+      end
+    end
   end
 end

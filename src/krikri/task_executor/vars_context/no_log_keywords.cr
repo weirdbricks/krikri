@@ -274,8 +274,30 @@ module Krikri
         return keyword_failure_json(error, task)
       end
       if error = ignore_errors_keyword_undefined_error(task, vars_context)
-        keyword_failure_json(error, task)
+        return keyword_failure_json(error, task)
       end
+      include_statement_arg_failure(task, host, vars_context)
+    end
+
+    # apply: and include_vars:' name: are the statement's own args, so what
+    # raises inside them fails its arg finalization.
+    private def include_statement_arg_failure(task : Task, host : Host, vars_context : Hash(String, JSON::Any)) : JSON::Any?
+      args = [] of {String, String}
+      task.include_apply_templated_keywords.try &.each_value { |expr| args << {"apply", expr} }
+      if (name = task.include_vars_kw.name) && template_marker?(name)
+        args << {"name", name}
+      end
+      args.each do |arg, expr|
+        result = render_keyword_template(task, arg, expr, vars_context, site: false, host: host)
+        next unless (ex = result.error) && keyword_render_failure?(ex)
+        error = UndefinedVariableError.new("Error while resolving value for '#{arg}': #{ex.message}")
+        failed = finalization_failure_json(error, task)
+        if text = finalization_error_block_text(task, error, host, vars_context)
+          TaskExecutor.stash_finalization_error_block(failed, text)
+        end
+        return failed
+      end
+      nil
     end
 
     # Ansible's keyword post-validation, shared by every templated task

@@ -1150,6 +1150,9 @@ module Krikri
       # the plugin never chose (issues #1541, #1658).
       if (conn_type = dispatch_vars["ansible_connection"]?.try(&.as_s?)) &&
          PluginManager.connection_plugin_not_found?(conn_type, PluginManager.playbook_dir_from(dispatch_vars))
+        if failure = connection_keyword_failure(handler, host, vars_context)
+          return failure
+        end
         return JSON.parse({
           "changed" => false,
           "failed"  => true,
@@ -1412,6 +1415,11 @@ module Krikri
           result = keyword_failure_json(error, handler)
           register_handler_result(handler, host, result)
           return result
+        end
+        if failed = templated_args_failure(handler, substitutor)
+          TaskExecutor.flush_deferred_finalization_error_block(failed)
+          register_handler_result(handler, host, failed)
+          return failed
         end
         substituted_params = expand_templated_args(substitute_task_params(handler.params, substitutor, native_containers: handler.module_name.ends_with?("set_fact"), module_name: handler.module_name, task: handler), substitutor, handler)
       rescue ex

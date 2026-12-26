@@ -208,7 +208,12 @@ module Krikri
         # ansible only has ignore_unreachable: for that, and leaving it
         # un-halted made every later task report the same unreachable
         # again (live-verified vs 2.21.6).
-        halt_if_failed(task, host, block_failed[host.name] || lost, force_halt: lost, new_failure: false)
+        # A block's templated ignore_errors: that raises cannot un-halt the
+        # host: each child already failed on that keyword.
+        unreadable = block_failed[host.name] && task.ignore_errors_kw.expr &&
+                     ignore_errors_keyword_undefined_error(task, build_vars_context(task, host))
+        halt_if_failed(task, host, block_failed[host.name] || lost, force_halt: lost, new_failure: false,
+          ignore_errors: unreadable ? false : nil)
       end
     end
 

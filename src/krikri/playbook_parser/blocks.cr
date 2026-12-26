@@ -159,6 +159,8 @@ module Krikri
       saved_become_method = play.become_method
       saved_keyword_origins = play.inherited_keyword_origins
       saved_become_invalid = play.become_invalid
+      saved_templated_keywords = play.templated_keywords
+      play.templated_keywords = layer_templated_keywords(saved_templated_keywords, task_hash)
       saved_invalid_keywords = play.invalid_keywords
       play.invalid_keywords = layer_invalid_keywords(saved_invalid_keywords, task_hash) do |keyword|
         keyword_value_origin_tuple(source_file, source_map, source_prefix, source_index, keyword)
@@ -322,6 +324,7 @@ module Krikri
         play.port_origin = saved_port_origin
         play.become_invalid = saved_become_invalid
         play.invalid_keywords = saved_invalid_keywords
+        play.templated_keywords = saved_templated_keywords
         play.inherited_keyword_origins = saved_keyword_origins
         play.check_mode = saved_check_mode
         play.check_mode_expr = saved_check_mode_expr

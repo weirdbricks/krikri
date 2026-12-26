@@ -350,6 +350,7 @@ module Krikri
     # scalar instead of being converted.
     private def check_strategy_keyword_omit!(task : Task, keyword : String, hosts : Array(Host)) : Nil
       expr = keyword == "run_once" ? task.run_once_expr : task.any_errors_fatal_expr
+      expr ||= task.templated_keywords[keyword]?
       return unless expr
       hosts.each do |host|
         vars = begin
@@ -363,13 +364,25 @@ module Krikri
         rendered = begin
           VarSubstitutor.new(vars: vars, host_name: host.name).substitute(expr, strict: true)
         rescue ex
-          # The execution path reports the template failure; only expected
-          # render failures skip this strategy-keyword check.
+          # The strategy is what templates this keyword, so a failure here
+          # ends the run; no task result exists for it to fail.
+          if keyword_render_failure?(ex)
+            raise StrategyOmitFatalError.new(ex.message.to_s, strategy_keyword_render(task, keyword, ex.message.to_s))
+          end
           raise ex unless render_failure?(ex)
           next
         end
         next unless rendered == Krikri::OMIT_SENTINEL
         raise StrategyOmitFatalError.new("A template was resolved to an Omit scalar.", strategy_omit_render(task, keyword))
+      end
+    end
+
+    private def strategy_keyword_render(task : Task, keyword : String, message : String) : String
+      String.build do |io|
+        io << "[ERROR]: " << message << "\n"
+        if context = keyword_value_origin(task, keyword)
+          io << context << "\n\n"
+        end
       end
     end
 
@@ -3788,6 +3801,9 @@ module Krikri
           return {task, substituted_params, substituted_env, keyword_failure_json(error, task)}
         end
         task = resolve_templated_action(task, substitutor) if resolve_action
+        if failed = templated_args_failure(task, substitutor)
+          return {task, substituted_params, substituted_env, failed}
+        end
         substituted_params = expand_templated_args(substitute_task_params(task.params, substitutor, native_containers: task.module_name.ends_with?("set_fact"), module_name: task.module_name, task: task), substitutor, task)
       rescue ex : BlockNameKeywordError
         return {task, substituted_params, substituted_env, block_name_keyword_failure_json(ex, task)}
@@ -4692,6 +4708,9 @@ module Krikri
       # via ssh") instead of Ansible's one clean failed task.
       if (conn_type = dispatch_vars["ansible_connection"]?.try(&.as_s?)) &&
          PluginManager.connection_plugin_not_found?(conn_type, PluginManager.playbook_dir_from(dispatch_vars))
+        if failure = connection_keyword_failure(task, host, vars_context)
+          return failure
+        end
         return apply_changed_failed_when(task, JSON.parse({
           "changed" => false,
           "failed"  => true,
@@ -7430,6 +7449,10 @@ module Krikri
                                task.no_log_parent_scope
       inherited.check_mode = task.include_apply_check_mode
       inherited.check_mode_expr = task.include_apply_check_mode_expr
+      inherited.templated_keywords = task.parent_templated_keywords
+      if applied = task.include_apply_templated_keywords
+        inherited.templated_keywords = inherited.templated_keywords.merge(applied)
+      end
       inherited.run_once_expr = task.run_once_expr
       inherited.any_errors_fatal_expr = task.any_errors_fatal_expr
       # `throttle:` is parent-inherited in real too, and every task a static
