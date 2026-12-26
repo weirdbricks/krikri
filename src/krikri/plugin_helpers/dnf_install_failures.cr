@@ -235,12 +235,58 @@ module Krikri
         "Cannot find a valid baseurl for repo",
       ]
 
+      # A repo configured skip_if_unavailable=True does NOT fail ansible's
+      # dnf module: fill_sack() logs its RepoError as a warning, appends
+      # the repo id to its error list, disables the repo and carries on to
+      # the module's own verdicts - after the loop it prints one "Ignoring
+      # repositories: <ids>" warning naming every repo it skipped. Issue
+      # #3550 (khorsmann.kamailio, Rocky 9): the role's kamailio-5.4.0 repo
+      # cannot download its repomd.xml, ansible marks `kamailio` missing
+      # and fails with its per-spec failures list, while krikri reported
+      # the skipped repo's warning line as the fatal metadata msg. A
+      # non-skippable repo aborts fill_sack where it is reached, so it is
+      # the last metadata error line and has no Ignoring entry; earlier
+      # skip warnings may precede it without their Ignoring line ever being
+      # printed, which the reverse scan keeps from masking the fatal one.
       def repo_metadata_failure_msg(output : String) : String?
         lines = output.lines.map(&.rstrip)
-        return nil unless line = lines.find { |candidate| REPO_LOAD_ERROR_TEXTS.any? { |text| candidate.includes?(text) } }
+        ignored = ignored_repo_ids(lines)
+        lines.reverse_each do |candidate|
+          next unless REPO_LOAD_ERROR_TEXTS.any? { |text| candidate.includes?(text) }
+          stripped = repo_load_error_line(candidate)
+          repo_id = repo_load_error_repo_id(stripped)
+          return stripped unless repo_id && ignored.includes?(repo_id)
+        end
+        nil
+      end
+
+      # The repo ids dnf reported skipping in its "Ignoring repositories:"
+      # warning line (one comma-separated list after the per-repo errors).
+      private def ignored_repo_ids(lines : Array(String)) : Set(String)
+        ids = Set(String).new
+        lines.each do |line|
+          if match = line.strip.match(/\AIgnoring repositories:\s*(.+)\z/)
+            match[1].split(',').each do |id|
+              id = id.strip
+              ids << id unless id.empty?
+            end
+          end
+        end
+        ids
+      end
+
+      private def repo_load_error_line(line : String) : String
         stripped = line.strip
         stripped = stripped[7..] if stripped.starts_with?("Error: ")
         stripped.strip
+      end
+
+      private def repo_load_error_repo_id(line : String) : String?
+        if match = line.match(/\AFailed to download metadata for repo '([^']+)'/)
+          match[1]
+        elsif match = line.match(/\ACannot find a valid baseurl for repo: (.+)\z/)
+          match[1].strip
+        end
       end
 
       # The registered result for that metadata failure: msg = libdnf's

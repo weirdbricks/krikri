@@ -933,6 +933,88 @@ describe "DnfInstallFailures repo_metadata_failure_msg (issue 2148)" do
   end
 end
 
+# Issue #3550 (khorsmann.kamailio, Rocky 9): the role's kamailio-5.4.0 repo
+# sets skip_if_unavailable=True and its repomd.xml cannot download, so dnf
+# logs the RepoError as a warning, names the repo in "Ignoring
+# repositories:" and continues; ansible's dnf module then marks kamailio
+# missing and fails with the per-spec failures list. krikri parsed the
+# warning as a fatal repo-metadata failure. The CLI output below is live
+# from dnf 4.14.0 (Ubuntu 24.04's package, the same release Rocky 9 ships).
+SKIPPABLE_REPO_MSG_3550     = "Failed to download metadata for repo 'kamailio-5.4.0': Cannot download repomd.xml: Cannot download repodata/repomd.xml: All mirrors were tried"
+SKIPPABLE_REPO_WARNING_3550 = "Errors during downloading metadata for repository 'kamailio-5.4.0':\n" \
+                              "  - Curl error (37): Couldn't read a file:// file for file:///nonexistent/kamailio/5.4.0/repodata/repomd.xml [Couldn't open file /nonexistent/kamailio/5.4.0/repodata/repomd.xml]\n" \
+                              "Error: #{SKIPPABLE_REPO_MSG_3550}\n" \
+                              "Ignoring repositories: kamailio-5.4.0\n"
+SKIPPABLE_REPO_MISSING_3550_STDOUT = "No match for argument: kamailio\n"
+SKIPPABLE_REPO_MISSING_3550_STDERR = SKIPPABLE_REPO_WARNING_3550 + "Error: Unable to find a match: kamailio\n"
+FATAL_REPO_MSG_3550                = "Failed to download metadata for repo 'kamailio-fatal': Cannot download repomd.xml: Cannot download repodata/repomd.xml: All mirrors were tried"
+FATAL_REPO_STDERR_3550             = "Error: #{FATAL_REPO_MSG_3550}\n"
+
+describe "DnfInstallFailures repo_metadata_failure_msg (issue 3550)" do
+  it "ignores a skippable repo's metadata error dnf logged as a warning" do
+    DNF_PARSE_HARNESS.repo_metadata_failure_msg(
+      SKIPPABLE_REPO_WARNING_3550 + MISSING_PKG_STDOUT + MISSING_PKG_STDERR).must_be_nil
+    DNF_PARSE_HARNESS.repo_metadata_failure_msg(SKIPPABLE_REPO_WARNING_3550 * 2).must_be_nil
+  end
+
+  it "ignores a skippable repo with no valid baseurl" do
+    stderr = "Error: Cannot find a valid baseurl for repo: powertools\n" \
+             "Ignoring repositories: powertools\n"
+    DNF_PARSE_HARNESS.repo_metadata_failure_msg(stderr).must_be_nil
+  end
+
+  it "reports the non-skippable repo's error that aborts fill_sack after skip warnings" do
+    stderr = "Error: Failed to download metadata for repo 'aaa-skip': Cannot download repomd.xml: Cannot download repodata/repomd.xml: All mirrors were tried\n" + FATAL_REPO_STDERR_3550
+    DNF_PARSE_HARNESS.repo_metadata_failure_msg(stderr).must_equal(FATAL_REPO_MSG_3550)
+  end
+end
+
+describe "dnf skippable repo metadata warning - ansible's per-spec failure shape (issue 3550)" do
+  exclusive! # PATH is process-wide: a serial! window leaked it to concurrent tests' children
+
+  it "reports the missing package from package: instead of the ignored repo's warning" do
+    with_failing_dnf_shim(SKIPPABLE_REPO_MISSING_3550_STDOUT, SKIPPABLE_REPO_MISSING_3550_STDERR) do
+      result = PluginSpecHelper.run("package",
+        {"name" => "kamailio", "state" => "present", "use" => "dnf"})
+
+      assert_install_failure(result, INSTALL_FAILURE_MSG_TEXT, ["No package kamailio available."],
+        keys: %w[msg failures results rc failed])
+    end
+  end
+
+  it "reports the same failure from the dnf plugin's install path" do
+    with_failing_dnf_shim(SKIPPABLE_REPO_MISSING_3550_STDOUT, SKIPPABLE_REPO_MISSING_3550_STDERR) do
+      result = PluginSpecHelper.run("dnf",
+        {"name" => "kamailio", "state" => "present"},
+        vars: {"ansible_pkg_mgr" => "dnf"})
+
+      assert_install_failure(result, INSTALL_FAILURE_MSG_TEXT, ["No package kamailio available."],
+        keys: %w[msg failures results rc failed])
+    end
+  end
+
+  it "still reports a non-skippable repo's metadata failure beside a skip warning" do
+    with_failing_dnf_shim("", SKIPPABLE_REPO_WARNING_3550 + FATAL_REPO_STDERR_3550) do
+      result = PluginSpecHelper.run("package",
+        {"name" => "kamailio", "state" => "present", "use" => "dnf"})
+
+      assert_bare_failure(result, FATAL_REPO_MSG_3550, %w[changed msg rc results failed])
+    end
+  end
+
+  it "keeps a removal ok when the fill_sack probe only logged a skipped repo warning" do
+    with_failing_dnf_shim("", SKIPPABLE_REPO_WARNING_3550) do
+      result = PluginSpecHelper.run("dnf",
+        {"name" => "cloud-init", "state" => "absent"},
+        vars: {"ansible_pkg_mgr" => "dnf"})
+
+      assert_not_failed(result)
+      result["changed"].as_bool.must_equal(false)
+      result["msg"].as_s.must_equal("Nothing to do")
+    end
+  end
+end
+
 # Issue #321 (Rocky 9, `package: name: [libunwind, lttng-ust, libcurl]`
 # where libunwind doesn't exist and libcurl conflicts with the installed
 # libcurl-minimal): real's dnf module marks the missing spec into its
