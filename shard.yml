@@ -1,5 +1,5 @@
 name: krikri
-version: 0.9.4240
+version: 0.9.4241
 
 description: |
   Fast, Ansible-compatible automation tool written in Crystal
@@ -43,7 +43,7 @@ dependencies:
     tag: v0.1.3
   openrsync-crystal-core:
     github: weirdbricks/openrsync-crystal-core
-    version: "~> 0.7.4"
+    version: "~> 0.7.6"
   openrsync-crystal-ssh:
     github: weirdbricks/openrsync-crystal-ssh
     tag: v0.1.2

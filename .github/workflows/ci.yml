@@ -59,6 +59,28 @@ jobs:
       - name: Build main executable and plugins
         run: .github/ci/container.sh exec ./build.sh
 
+      - name: Type-check the macOS targets
+        # macOS binaries are only built at release time (release.yml), so code
+        # that names a Linux-only struct field or binding stayed unnoticed
+        # until then (issue #3561). The compiler can type-check for darwin from
+        # Linux in a fraction of that job's time. These are the entry points
+        # `./build.sh --differential-fuzz` compiles there, including the two
+        # plugin sources the build step above generated. It does not link, so a
+        # symbol missing from the macOS libc still only shows up there.
+        run: |
+          .github/ci/container.sh exec sh -c '
+            set -e
+            for target in x86_64-apple-darwin aarch64-apple-darwin; do
+              for entry in krikri-playbook.cr krikri.cr krikri-lint.cr \
+                krikri-capture-case.cr krikri-ssm-pipe.cr \
+                plugins/.fat_plugin_generated.cr plugins/.action_plugin_generated.cr \
+                scripts/differential_fuzz.cr; do
+                echo "$target $entry"
+                crystal build --no-codegen --target "$target" "$entry"
+              done
+            done
+          '
+
       - name: Plugins load on the declared target baseline
         # The plugins are uploaded to the target and must start there. A
         # stock Ubuntu 24.04 image has no libxml2 (issues #1726/#1736) and

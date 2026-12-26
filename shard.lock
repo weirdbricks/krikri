@@ -4,6 +4,10 @@ shards:
     git: https://github.com/crystal-ameba/ameba.git
     version: 1.7.1
 
+  beryl:
+    git: https://github.com/amberframework/beryl.git
+    version: 0.2.14+git.commit.eb0a5eb6a8451dc29e582e73df839934a12eb53c
+
   bz2:
     git: https://github.com/weirdbricks/bz2.cr.git
     version: 0.2.0
@@ -46,7 +50,7 @@ shards:
 
   openrsync-crystal-core:
     git: https://github.com/weirdbricks/openrsync-crystal-core.git
-    version: 0.7.4
+    version: 0.7.6
 
   openrsync-crystal-ssh:
     git: https://github.com/weirdbricks/openrsync-crystal-ssh.git

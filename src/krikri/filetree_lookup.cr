@@ -35,13 +35,14 @@ require "./plugin_helpers/facts_gatherer"
 # bound and the when: raised "'item.state' is undefined" instead of
 # iterating the tree (round 300054's warm divergence).
 module Krikri::FiletreeLookup
-  # Lib bindings, mostly aliased to unique Crystal-side names: lib funs
-  # are effectively global in Crystal (the check keys on the C symbol,
-  # not the fun name). getgrgid and lstat have no other declaration
-  # anywhere, but get the alias treatment anyway for consistency. lstat
-  # is needed raw because File::Info surfaces no ctime and no numeric
-  # uid/gid, and file_props needs the raw uid/gid/mode/mtime/ctime tuple
-  # exactly like os.lstat. The uid->name lookup goes through
+  # getgrgid is bound under a unique Crystal-side name: lib funs are
+  # effectively global in Crystal (the check keys on the C symbol, not the
+  # fun name). lstat is called raw because File::Info surfaces no ctime and
+  # no numeric uid/gid, and file_props needs the raw
+  # uid/gid/mode/mtime/ctime tuple exactly like os.lstat. It goes through
+  # the standard library's binding, which picks the symbol matching its
+  # `struct stat`: on x86_64 macOS a plain `lstat` fills the legacy 32-bit
+  # inode layout instead. The uid->name lookup goes through
   # FactsGatherer.passwd_entry, which reads the platform's own struct
   # passwd (a hand-written glibc-shaped one breaks on macOS, issue #1544).
   lib LibFT
@@ -53,7 +54,6 @@ module Krikri::FiletreeLookup
     end
 
     fun ft_getgrgid = getgrgid(gid : UInt32) : FTGroup*
-    fun ft_lstat = lstat(path : UInt8*, buf : LibC::Stat*) : LibC::Int
   end
 
   # Resolves each source (a raw, already-{{ }}-substituted directory path)
@@ -159,7 +159,7 @@ module Krikri::FiletreeLookup
   # os.walk's own default); "" for anything unsupported/stat-failed.
   private def self.entry_state(path : String) : String
     stat = LibC::Stat.new
-    return "" unless LibFT.ft_lstat(path, pointerof(stat)) == 0
+    return "" unless LibC.lstat(path, pointerof(stat)) == 0
 
     case stat.st_mode & LibC::S_IFMT
     when LibC::S_IFLNK then "link"
@@ -174,7 +174,7 @@ module Krikri::FiletreeLookup
   # properties. A failed stat yields nil (Ansible module warns and skips).
   private def self.file_props(root : String, relpath : String, abspath : String) : Hash(String, JSON::Any)?
     stat = LibC::Stat.new
-    return nil unless LibFT.ft_lstat(abspath, pointerof(stat)) == 0
+    return nil unless LibC.lstat(abspath, pointerof(stat)) == 0
 
     mode = stat.st_mode
     is_link = (mode & LibC::S_IFMT) == LibC::S_IFLNK
