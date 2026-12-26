@@ -1642,6 +1642,8 @@ describe "DnfInstallFailures blanket_error_failure_msg (issue 3028)" do
 end
 
 describe "dnf download failure - ansible's DownloadError shape (issue 3028)" do
+  exclusive! # PATH is process-wide: a serial! window leaked it to concurrent tests' children
+
   it "reports the errmap msg with the resolved transaction in results" do
     with_failing_dnf_shim("", DOWNLOAD_FAILURE_STDERR, probe_results: PROBE_RESULTS) do
       result = PluginSpecHelper.run("dnf",
@@ -1654,6 +1656,8 @@ describe "dnf download failure - ansible's DownloadError shape (issue 3028)" do
 end
 
 describe "dnf staged-rpm untrusted key - ansible's blanket shape (issue 3028)" do
+  exclusive! # PATH is process-wide: a serial! window leaked it to concurrent tests' children
+
   it "reports the ValueError text verbatim with results []" do
     with_failing_dnf_shim("", COMMANDLINE_KEY_STDERR) do
       # A staged .rpm spec whose file is missing takes the plugin's own
@@ -1674,6 +1678,8 @@ describe "dnf staged-rpm untrusted key - ansible's blanket shape (issue 3028)" d
 end
 
 describe "dnf blanket Error line - ansible's blanket shape (issue 3028)" do
+  exclusive! # PATH is process-wide: a serial! window leaked it to concurrent tests' children
+
   it "reports the local-repo checksum text instead of the raw dump" do
     with_failing_dnf_shim("", BLANKET_CHECKSUM_STDERR) do
       result = PluginSpecHelper.run("dnf",

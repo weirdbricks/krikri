@@ -35,6 +35,8 @@ private def marker : String
 end
 
 describe "environment: key validation (command injection regression)" do
+  exclusive! # the overlay test changes this process's PATH, which other tests' children inherit
+
   it "rejects a key with shell metacharacters without executing it" do
     File.delete(marker) if File.exists?(marker)
 
