@@ -1,0 +1,31 @@
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - {name: filter after load failure, ignore_errors: true, debug: {msg: "{{ lookup('imp_missing', 'a') | default('f') }}"}}
+    - {name: named flow, ignore_errors: true, debug: {msg: "{{ nope }}"}}
+    - {ignore_errors: true, debug: {msg: "{{ nope }}"}}
+    - {debug: {msg: "{{ nope }}"}, ignore_errors: true}
+    - {name: kv string, ignore_errors: true, debug: "msg={{ nope }}"}
+    - {name: free form, ignore_errors: true, command: "echo {{ nope }}"}
+    - {name: kv in free form, ignore_errors: true, command: "echo creates={{ nope }}"}
+    - {name: args keyword, ignore_errors: true, command: id, args: {chdir: "{{ nope }}"}}
+    - {name: flow list, ignore_errors: true, debug: {msg: ["a", "{{ nope }}"]}}
+    - {name: nested flow map, ignore_errors: true, set_fact: {a: {b: "{{ nope }}"}}}
+    - {name: flow over lines,
+       ignore_errors: true,
+       debug: {msg: "{{ nope }}"}}
+    - {name: looped, ignore_errors: true, debug: {msg: "{{ nope }}"}, loop: [1]}
+    - {name: include, ignore_errors: true, include_tasks: "{{ nope }}.yml"}
+    - ignore_errors: true
+      debug:
+        msg: "{{ nope }}"
+    - ignore_errors: true
+      name: name and module not first
+      debug:
+        msg: "{{ nope }}"
+    - debug:
+        msg: "{{ nope }}"
+      name: module first
+      ignore_errors: true
+    - include_tasks: included.yml

@@ -100,6 +100,10 @@ module Krikri
       path = task.source_file
       return false unless path && task.source_line > 0 && File.file?(path)
       lines = cached_file_lines(path)
+      if mapped = mid_line_module_key(lines, task, short_name)
+        value = mapped[0].at?(mapped[2])
+        return !!value && lines[value[0] - 1][value[1] - 1] != '{'
+      end
       short = Regex.escape(short_name)
       matcher = /\A(?:ansible\.(?:builtin|legacy)\.)?#{short}:/
       ((task.source_line - 1)...Math.min(lines.size, task.source_line + KEYWORD_SCAN_LINE_WINDOW)).each do |idx|
@@ -328,7 +332,10 @@ module Krikri
       # split the module name off, so the failure's span starts at the
       # value's first character - the module token itself, the same
       # position the middle stanza already carries.
-      param_idx, param_col = if raw_params_failure
+      inline_value = free_form_directive ? nil : inline_module_value_position(lines, task, module_name, err_key)
+      param_idx, param_col = if inline_value
+                               inline_value
+                             elsif raw_params_failure
                                if free_form_directive
                                  {module_idx, module_col}
                                else
@@ -358,7 +365,7 @@ module Krikri
       # A block-style MAPPING or LIST param chains one level DEEPER still:
       # see finalization_mapping_split (extracted verbatim, issue #3295
       # leftover) for the full live-captured rationale.
-      l3, mapping_key_pos, mapping_val_stanza = finalization_mapping_split(ex, msg, l3, lines, path, module_idx, chain_stanza, template_miss_cause, storage_cause)
+      l3, mapping_key_pos, mapping_val_stanza = finalization_mapping_split(ex, msg, l3, lines, path, module_idx, chain_stanza, template_miss_cause, storage_cause, inline_value)
 
       text = String.build do |io|
         io << "[ERROR]: " << l1 << "\n"
@@ -395,6 +402,13 @@ module Krikri
     # {name_idx, name_col, named, module_idx, module_col, two_level}
     # or nil when no position resolves (the caller returns nil).
     private def finalization_module_position(lines : Array(String), task : Task, module_name : String, free_form_directive : Bool) : {Int32, Int32, Bool, Int32, Int32, Bool}?
+      # Ansible's task Origin is the task mapping's start and its action
+      # Origin the module key, two levels only when those coincide.
+      if !free_form_directive && (mapped = mapped_module_key(task, module_name))
+        key = mapped[3]
+        return {task.source_line - 1, task.source_col, true, key[0] - 1, key[1],
+                key == {task.source_line, task.source_col}}
+      end
       origin_line = task_origin_line(lines, task)
       return unless origin_line
       name_idx, name_col, named = origin_line
@@ -470,7 +484,7 @@ module Krikri
     # finalization_error_block_text's block-mapping split (issue
     # 3295 leftover): extracted verbatim. Returns the possibly
     # shortened l3 plus the mapping positions/stanza.
-    private def finalization_mapping_split(ex : UndefinedVariableError, msg : String, l3 : String, lines : Array(String), path : String, module_idx : Int32, chain_stanza : String?, template_miss_cause : String?, storage_cause : String?) : {String, {Int32, Int32}?, String?}
+    private def finalization_mapping_split(ex : UndefinedVariableError, msg : String, l3 : String, lines : Array(String), path : String, module_idx : Int32, chain_stanza : String?, template_miss_cause : String?, storage_cause : String?, inline_value : {Int32, Int32}?) : {String, {Int32, Int32}?, String?}
       # A block-style MAPPING or LIST param chains one level DEEPER still
       # (ansible-core 2.19.11 live-captured on issue #265,
       # opichon.mysql-backup's docker_container env, and issue #323,
@@ -520,7 +534,7 @@ module Krikri
           mapping_val_stanza = inner_msg + "\n" +
                                origin_context_block(path, lines, mp[1][0] + 1, mp[1][1])
         elsif ex.span &&
-              (fp = flow_container_value_failure_origin(lines, module_idx, param_key, ex.span))
+              (fp = flow_container_value_failure_origin(lines, module_idx, param_key, ex.span, inline_value))
           # A FLOW-style container splits the same way, but stanza 3
           # keeps the flow value's own position (already param_idx/
           # param_col) and only the fourth link is new (live-captured

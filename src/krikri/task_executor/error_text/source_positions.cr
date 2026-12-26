@@ -83,6 +83,50 @@ module Krikri
       fallback.try { |(idx, col)| {idx, col, false} }
     end
 
+    # The task's mapping and its module key as the YAML parser saw them.
+    # The line scanners only find a key that opens its line, so a flow task
+    # (`- {name: x, debug: {...}}`) or one whose `name`/module key is not
+    # written first resolved to the wrong level. nil for shapes with no
+    # module key of their own (`local_action:`, merge keys).
+    private def mapped_module_key(task : Task, module_name : String) : {YamlSourceMap, String, String, YamlSourceMap::Pos}?
+      path = task.source_file || @playbook_file
+      return nil unless path && task.source_line > 0 && task.source_col > 0
+      map = cached_yaml_source_map(path)
+      task_path = map.path_at?(task.source_line, task.source_col) || return nil
+      # include_tasks carries an engine-internal module_name and no
+      # action_name, so the reported name's short form is tried too.
+      {task.action_name, task.module_name, module_name, module_name.split(".").last}.each do |name|
+        next unless name
+        module_path = "#{task_path}/#{name}"
+        if pos = map.key_at?(module_path)
+          return {map, task_path, module_path, pos}
+        end
+      end
+      nil
+    end
+
+    # mapped_module_key only for a module key sharing its line with earlier
+    # text, which the line scanners cannot read.
+    private def mid_line_module_key(lines : Array(String), task : Task, module_name : String) : {YamlSourceMap, String, String, YamlSourceMap::Pos}?
+      mapped = mapped_module_key(task, module_name) || return nil
+      line, col = mapped[3]
+      lines[line - 1][0, col - 1].strip.in?("", "-") ? nil : mapped
+    end
+
+    # The failing value's position for a mid-line module key. A k=v or
+    # free-form string has no key of its own, so it falls back to the
+    # module's value.
+    private def inline_module_value_position(lines : Array(String), task : Task, module_name : String, err_key : String?) : {Int32, Int32}?
+      map, task_path, module_path, _ = mid_line_module_key(lines, task, module_name) || return nil
+      found = nil
+      if err_key
+        found = map.at?("#{module_path}/#{err_key}") || map.at?("#{task_path}/args/#{err_key}")
+        found ||= map.at?("#{module_path}/file") if err_key == "_raw_params"
+      end
+      found ||= map.at?(module_path)
+      found.try { |(line, col)| {line - 1, col} }
+    end
+
     # The module key's own line/col, by name (located) or the task's
     # stamped position (nameless tasks).
     private def module_key_position(lines : Array(String), task : Task) : {Int32, Int32}?

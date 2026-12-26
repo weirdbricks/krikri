@@ -250,14 +250,21 @@ module Krikri
     # (a key colon, a comma, or the opening bracket). Returns nil when
     # the param isn't a flow container or no line carries the failing
     # span, which keeps the previous three-stanza block.
-    private def flow_container_value_failure_origin(lines : Array(String), from_idx : Int32, key : String, span : String?) : {Int32, Int32}?
+    private def flow_container_value_failure_origin(lines : Array(String), from_idx : Int32, key : String, span : String?, value_at : {Int32, Int32}? = nil) : {Int32, Int32}?
       return nil unless span
       key_needle = /(?:["']#{Regex.escape(key)}["']|#{Regex.escape(key)})[ \t]*:/
       key_line_idx = nil
       value_start = nil
       key_indent = 0
       idx = from_idx + 1
-      while idx < lines.size
+      # A mid-line module key's params sit beside it, where this scan of
+      # the following lines never looks: the caller knows the value token.
+      if value_at && lines[value_at[0]][value_at[1] - 1].in?('{', '[')
+        key_line_idx = value_at[0]
+        value_start = value_at[1] - 1
+        key_indent = lines[key_line_idx].size - lines[key_line_idx].lstrip.size
+      end
+      while !key_line_idx && idx < lines.size
         line = lines[idx]
         break if next_task_marker?(lines, from_idx, line)
         if (m = key_needle.match(line)) && (key_idx = m.begin(0)) && (key_idx == 0 || line[key_idx - 1].whitespace?)

@@ -34,6 +34,8 @@ module Krikri
     alias DuplicateKey = Tuple(String, Int32, Int32)
 
     @positions = Hash(String, Pos).new
+    # A mapping KEY's own mark, keyed by the path of the value it names.
+    @key_positions = Hash(String, Pos).new
     # The scalar text of every recorded VALUE leaf, keyed like @positions.
     # A caller that must find which nested value of a container names
     # something (a deprecation Origin belongs to the leaf, not to the
@@ -62,6 +64,10 @@ module Krikri
 
     def at?(path : String) : Pos?
       @positions[path]?
+    end
+
+    def key_at?(path : String) : Pos?
+      @key_positions[path]?
     end
 
     # The first (document-order) source-map path whose recorded position
@@ -246,6 +252,7 @@ module Krikri
           @duplicate_keys << {text, pos(mark)[0], pos(mark)[1]} if parent.seen_keys.includes?(text)
           parent.seen_keys << text
           parent.pending_key = text
+          @key_positions[parent.path.empty? ? text : "#{parent.path}/#{text}"] = pos(mark)
         else
           parent.pending_key = "<key#{parent.index += 1}>"
         end
