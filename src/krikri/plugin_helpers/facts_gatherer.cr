@@ -9,6 +9,7 @@ require "./pkg_mgr_fact"
 require "./service_mgr_fact"
 require "./getfqdn"
 require "./controlling_tty"
+require "./darwin_facts"
 require "../interpreter_not_found"
 require "c/pwd"
 
@@ -440,6 +441,69 @@ module Krikri
       {!status.nil? && status.success?, output.to_s}
     end
 
+    private def capture_bytes_with_status(command : String, args : Array(String) = [] of String) : {Bool, Bytes}
+      output = IO::Memory.new
+      status = Process.run(command, args, output: output, error: Process::Redirect::Close) rescue nil
+      {!status.nil? && status.success?, output.to_slice.dup}
+    end
+
+    {% if flag?(:darwin) %}
+      private def darwin_fact_value(value : JSON::Any) : FactValue
+        case raw = value.raw
+        when String                  then raw
+        when Int64                   then raw
+        when Bool                    then raw
+        when Hash(String, JSON::Any) then raw
+        when Array(JSON::Any)
+          strings = raw.compact_map(&.as_s?)
+          strings.size == raw.size ? strings : [] of String
+        else
+          value.to_s
+        end
+      end
+
+      private def gather_darwin_network_facts(facts)
+        ifconfig = find_fact_binary("ifconfig")
+        route = find_fact_binary("route")
+        return unless ifconfig && route
+        _, default_v4 = capture_with_status(route, ["-n", "get", "default"])
+        _, default_v6 = capture_with_status(route, ["-n", "get", "-inet6", "default"])
+        _, ifconfig_output = capture_with_status(ifconfig, ["-a"])
+        PluginHelpers::DarwinFacts.network_facts(default_v4, default_v6, ifconfig_output).each do |key, value|
+          facts["ansible_#{key}"] = darwin_fact_value(value)
+        end
+      end
+
+      private def gather_darwin_hardware_facts(facts)
+        sysctl = find_fact_binary("sysctl")
+        return unless sysctl
+        sysctl_ok, sysctl_output = capture_with_status(sysctl, ["hw", "machdep", "kern", "hw.model"])
+        return unless sysctl_ok
+
+        vm_stat_output : String? = nil
+        if vm_stat = find_fact_binary("vm_stat")
+          ok, output = capture_with_status(vm_stat, [] of String)
+          vm_stat_output = output if ok
+        end
+
+        profile_output : String? = nil
+        parsed = PluginHelpers::DarwinFacts.parse_sysctl(sysctl_output)
+        unless parsed.has_key?("machdep.cpu.brand_string")
+          ok, output = capture_with_status("/usr/sbin/system_profiler", ["SPHardwareDataType"])
+          profile_output = output if ok
+        end
+
+        boot_ok, boot_raw = capture_bytes_with_status(sysctl, ["-b", "kern.boottime"])
+        boot_seconds = boot_ok ? PluginHelpers::DarwinFacts.parse_boottime_bytes(boot_raw) : nil
+
+        PluginHelpers::DarwinFacts.hardware_facts(
+          sysctl_output, vm_stat_output, profile_output, boot_seconds, Time.utc.to_unix.to_f64
+        ).each do |key, value|
+          facts["ansible_#{key}"] = darwin_fact_value(value)
+        end
+      end
+    {% end %}
+
     # The discovery candidate list is Krikri::INTERPRETER_FALLBACK
     # (plugin_helpers/interpreter_fallback.cr, ansible-core 2.21.6):
     # one `command -v` per candidate through the connection's /bin/sh,
@@ -867,7 +931,7 @@ module Krikri
       # hardware,!mount` on a real host STILL reports ansible_mounts
       # (podman-diff setup case W3) - only dropping hardware (or min-only
       # gathers) drops the mounts.
-      if families.includes?("mounts") || families.includes?("hardware")
+      if PLATFORM_SYSTEM != "Darwin" && (families.includes?("mounts") || families.includes?("hardware"))
         jobs << FactJob.new(nil, ->(f : FactSet) { gather_mount_facts(f) }, timed_family: "mounts")
       end
       jobs << FactJob.new(nil, ->(f : FactSet) { gather_virtualization_facts(f) }) if families.includes?("virtual")
@@ -950,7 +1014,8 @@ module Krikri
     # Gather hostname facts
     def gather_hostname(facts)
       hostname = System.hostname
-      facts["ansible_hostname"] = hostname
+      nodename_parts = hostname.split('.', 2)
+      facts["ansible_hostname"] = nodename_parts.first? || hostname
       facts["ansible_nodename"] = hostname
 
       # Ansible computes `ansible_fqdn` via Python's
@@ -1000,7 +1065,7 @@ module Krikri
       # `Initialize CA` task, one line past the ansible_fqdn fix above)
       # still failed "'ansible_domain' is undefined" instead of getting
       # Ansible's own empty-string default.
-      domain = fqdn.includes?(".") ? fqdn.sub(/^#{Regex.escape(hostname)}\./, "") : ""
+      domain = fqdn.split('.', 2)[1]? || ""
       facts["ansible_domain"] = domain
     end
 
@@ -1974,6 +2039,10 @@ module Krikri
     # section died. Annotate the message with the section name so the
     # next occurrence pinpoints itself.
     def gather_network_facts(facts)
+      {% if flag?(:darwin) %}
+        gather_darwin_network_facts(facts)
+        return
+      {% end %}
       # Ansible's LinuxNetwork.populate bails out to an empty dict
       # BEFORE any gathering when `get_bin_path('ip')` is None - no
       # interfaces, no default_ipv4, no addresses, nothing (network/
@@ -2503,6 +2572,10 @@ module Krikri
     end
 
     def gather_hardware_facts(facts)
+      {% if flag?(:darwin) %}
+        gather_darwin_hardware_facts(facts)
+        return
+      {% end %}
       # Memory facts - manual parsing of /proc/meminfo
       if File.exists?("/proc/meminfo")
         meminfo = File.read("/proc/meminfo")
@@ -3679,6 +3752,12 @@ module Krikri
     # the guest-everywhere mapping the old probe answered
     # (round823, Ansible-Security-Compliance/rhel7-role-hipaa).
     def gather_virtualization_facts(facts)
+      {% if flag?(:darwin) %}
+        PluginHelpers::DarwinFacts.virtualization_facts.each do |key, value|
+          facts["ansible_#{key}"] = darwin_fact_value(value)
+        end
+        return
+      {% end %}
       virtual = detect_virtualization_facts
       facts["ansible_virtualization_type"] = virtual.type
       facts["ansible_virtualization_role"] = virtual.role

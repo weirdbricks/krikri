@@ -45,6 +45,8 @@ module Krikri
         block_size : Int64,
         blocks : Int64,
         device_type : Int64,
+        flags : Int64? = nil,
+        generation : Int64? = nil,
       ) : Hash(String, JSON::Any)
         special_digit = (mode >> 9) & 0o7
         owner_digit = (mode >> 6) & 0o7
@@ -53,7 +55,7 @@ module Krikri
 
         file_mode = mode & LibC::S_IFMT
 
-        {
+        hash = {
           "exists"           => true,
           "path"             => path,
           "mode"             => "%04o" % (mode & 0o7777),
@@ -88,9 +90,16 @@ module Krikri
           "disk_usage_bytes" => blocks * 512,
           "block_size"       => block_size,
           "device_type"      => device_type,
-          "pw_name"          => pw_name,
-          "gr_name"          => gr_name,
         }.transform_values { |v| JSON.parse(v.to_json) }
+        if flags_value = flags
+          hash["flags"] = JSON::Any.new(flags_value)
+        end
+        if generation_value = generation
+          hash["generation"] = JSON::Any.new(generation_value)
+        end
+        hash["pw_name"] = JSON::Any.new(pw_name)
+        hash["gr_name"] = JSON::Any.new(gr_name)
+        hash
       end
 
       # Matches GNU `stat -c '%a'`: the type bits are stripped and the

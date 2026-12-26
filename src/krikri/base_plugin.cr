@@ -1711,6 +1711,13 @@ module Krikri
       pw_name = System::User.find_by?(id: stat.st_uid.to_s).try(&.username) || nss_user_name(stat.st_uid.to_s) || ""
       gr_name = System::Group.find_by?(id: stat.st_gid.to_s).try(&.name) || nss_group_name(stat.st_gid.to_s) || ""
 
+      flags : Int64? = nil
+      generation : Int64? = nil
+      {% if flag?(:darwin) %}
+        flags = stat.st_flags.to_i64
+        generation = stat.st_gen.to_i64
+      {% end %}
+
       PluginHelpers::StatFields.build(
         path,
         mode: stat.st_mode.to_i32,
@@ -1728,6 +1735,8 @@ module Krikri
         block_size: stat.st_blksize.to_i64,
         blocks: stat.st_blocks.to_i64,
         device_type: stat.st_rdev.to_i64,
+        flags: flags,
+        generation: generation,
       )
     end
 
