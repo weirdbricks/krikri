@@ -177,6 +177,23 @@ Metrics/CyclomaticComplexity:
   - src/krikri/task_executor/executor_run_loop.cr
   - src/krikri/task_executor/executor_task_exec.cr
   - src/krikri/task_executor/executor_vars_context.cr
+  - src/krikri/task_executor/error_text/conditional_deprecations.cr
+  - src/krikri/task_executor/error_text/conditional_error_chain.cr
+  - src/krikri/task_executor/error_text/conditional_origins.cr
+  - src/krikri/task_executor/error_text/finalization_errors.cr
+  - src/krikri/task_executor/error_text/keyword_failures.cr
+  - src/krikri/task_executor/error_text/loop_error_chain.cr
+  - src/krikri/task_executor/error_text/source_positions.cr
+  - src/krikri/task_executor/error_text/storage_warnings.cr
+  - src/krikri/task_executor/error_text/value_failure_origins.cr
+  - src/krikri/task_executor/error_text/var_origins.cr
+  - src/krikri/task_executor/vars_context/connection_vars.cr
+  - src/krikri/task_executor/vars_context/keyword_resolvers.cr
+  - src/krikri/task_executor/vars_context/loop_sources.cr
+  - src/krikri/task_executor/vars_context/magic_vars.cr
+  - src/krikri/task_executor/vars_context/native_typing.cr
+  - src/krikri/task_executor/vars_context/param_substitution.cr
+  - src/krikri/task_executor/vars_context/task_var_rendering.cr
   - src/krikri/task_executor/result_display.cr
   - src/krikri/template_action_plugin.cr
   - src/krikri/variable_substitutor.cr
@@ -311,7 +328,6 @@ Style/MultilineCurlyBlock:
   Excluded:
   - plugins/openssl_csr.cr
   - src/krikri/conditional_evaluator.cr
-  - src/krikri/task_executor/executor_vars_context.cr
   - src/krikri/variable_substitutor/expression_evaluator.cr
   - src/krikri/lookups/lookup_scalar.cr
 
