@@ -474,6 +474,73 @@ describe "playbook-adjacent lookup_plugins/*.py custom lookups (issue #778)" do
   end
 end
 
+describe "collection lookup plugins" do
+  it "executes a collection FQCN lookup plugin that imports its collection module_utils" do
+    root = File.tempname("collection-lookup-fqcn")
+    collection = File.join(root, "collections", "ansible_collections", "acme", "demos")
+    Dir.mkdir_p(File.join(collection, "plugins", "lookup"))
+    Dir.mkdir_p(File.join(collection, "plugins", "module_utils"))
+    File.write(File.join(collection, "plugins", "module_utils", "helper.py"), <<-PYTHON)
+      def decorate(value):
+          return "collection:" + str(value)
+      PYTHON
+    File.write(File.join(collection, "plugins", "lookup", "echo.py"), <<-PYTHON)
+      from ansible.plugins.lookup import LookupBase
+      from ansible_collections.acme.demos.plugins.module_utils.helper import decorate
+
+
+      class LookupModule(LookupBase):
+          def run(self, terms, variables=None, **kwargs):
+              return [decorate(term) for term in terms]
+      PYTHON
+
+    status, output = run_playbook(root, <<-YAML)
+      - hosts: localhost
+        connection: local
+        gather_facts: false
+        tasks:
+          - ansible.builtin.debug:
+              msg: "{{ query('acme.demos.echo', 'hi') }}"
+      YAML
+
+    status.success?.must_equal(true, output)
+    output.must_include("collection:hi", output)
+  ensure
+    FileUtils.rm_rf(root) if root
+  end
+
+  it "executes a bare lookup name redirected to its collection plugin" do
+    root = File.tempname("collection-lookup-bare-redirect")
+    collection = File.join(root, "collections", "ansible_collections", "community", "general")
+    Dir.mkdir_p(File.join(collection, "plugins", "lookup"))
+    File.write(File.join(collection, "plugins", "lookup", "dig.py"), <<-PYTHON)
+      from ansible.plugins.lookup import LookupBase
+
+
+      class LookupModule(LookupBase):
+          def run(self, terms, variables=None, **kwargs):
+              return ["dns:" + str(term) for term in self._flatten(terms)]
+      PYTHON
+
+    status, output = run_playbook(root, <<-YAML)
+      - hosts: localhost
+        connection: local
+        gather_facts: false
+        tasks:
+          - ansible.builtin.debug:
+              msg: "{{ lookup('dig', 'example.com') }}"
+          - ansible.builtin.debug:
+              msg: "{{ item }}"
+            with_dig: [example.com]
+      YAML
+
+    status.success?.must_equal(true, output)
+    output.scan("\"msg\": \"dns:example.com\"").size.must_equal(2, output)
+  ensure
+    FileUtils.rm_rf(root) if root
+  end
+end
+
 # The lookup-side twin of the filter case issue #1565 reported: a plugin
 # that imports `ansible.errors` before the deprecated `_text` name puts its
 # import in ansible's controller context, where real displays the

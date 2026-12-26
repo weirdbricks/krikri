@@ -265,6 +265,40 @@ module Krikri
       false
     end
 
+    # The collection FQCN real's lookup loader loads *name* from: a bare
+    # name resolves only through ansible_builtin_runtime.yml's lookup
+    # redirect table (`dig` -> `community.general.dig`; issue #3553), an
+    # FQCN is used as written, and either spelling follows the provider
+    # collection's own plugin_routing.lookup redirects. nil when no
+    # collection can own the name (ansible.builtin/legacy lookups live in
+    # ansible-core itself, and a bare name with no redirect is not found).
+    def self.lookup_plugin_fqcn(name : String) : String?
+      return nil if name.empty?
+      parts = name.split('.')
+      current : String? = nil
+      if parts.size == 1
+        current = baked_redirects("lookup")[name]?
+      elsif parts.size >= 3
+        current = name
+      end
+      return nil unless current
+
+      seen = Set{current}
+      while seen.size <= MAX_REDIRECT_HOPS
+        current_parts = current.split('.')
+        return nil if current_parts.any?(&.empty?)
+        return nil if current_parts.size < 3 || builtin_core_namespace?(current_parts[0], current_parts[1])
+        leaf = current_parts[2..].join('.')
+        collection = CollectionRuntimeData.collection("#{current_parts[0]}.#{current_parts[1]}")
+        target = collection.try(&.redirects["lookup"]?.try(&.[leaf]?))
+        break unless target
+        break if seen.includes?(target)
+        seen << target
+        current = target
+      end
+      current
+    end
+
     # Follows a lookup routing target through collection redirect tables
     # (the captured environment's own plugin_routing.lookup chains): does
     # the chain land on a lookup plugin file?

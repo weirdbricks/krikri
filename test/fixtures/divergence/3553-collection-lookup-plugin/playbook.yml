@@ -1,0 +1,6 @@
+- hosts: target
+  gather_facts: false
+  tasks:
+    - name: lookup case
+      set_fact:
+        v: "{{ lookup('kubernetes.core.k8s', cluster_info='api_groups') }}"
