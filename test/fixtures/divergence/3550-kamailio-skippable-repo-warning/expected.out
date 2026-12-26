@@ -1,0 +1,17 @@
+
+PLAY [Ensure kamailio is installed.] *******************************************
+
+TASK [Ensure kamailio is installed.] *******************************************
+[ERROR]: Task failed: Module failed: Failed to install some of the specified packages
+Origin: <WORK>/playbook.yml:18:7
+
+16     kamailio_package_name: kamailio
+17   tasks:
+18     - name: Ensure kamailio is installed.
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "failures": ["No package kamailio available."], "msg": "Failed to install some of the specified packages", "rc": 1, "results": []}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=0    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+

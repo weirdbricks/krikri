@@ -1,0 +1,21 @@
+#!/bin/sh
+case "$*" in
+  *" list "*|*" repoquery "*)
+    exit 1
+    ;;
+  *" makecache "*)
+    echo "Metadata cache created."
+    exit 0
+    ;;
+esac
+cat <<'KRIKRI_FAKE_DNF_STDOUT'
+No match for argument: kamailio
+KRIKRI_FAKE_DNF_STDOUT
+cat <<'KRIKRI_FAKE_DNF_STDERR' >&2
+Errors during downloading metadata for repository 'kamailio-5.4.0':
+  - Curl error (37): Couldn't read a file:// file for file:///nonexistent/kamailio/5.4.0/repodata/repomd.xml [Couldn't open file /nonexistent/kamailio/5.4.0/repodata/repomd.xml]
+Error: Failed to download metadata for repo 'kamailio-5.4.0': Cannot download repomd.xml: Cannot download repodata/repomd.xml: All mirrors were tried
+Ignoring repositories: kamailio-5.4.0
+Error: Unable to find a match: kamailio
+KRIKRI_FAKE_DNF_STDERR
+exit 1

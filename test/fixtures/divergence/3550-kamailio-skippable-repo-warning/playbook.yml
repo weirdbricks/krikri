@@ -1,0 +1,22 @@
+---
+# #3550 - khorsmann.kamailio's "Ensure kamailio is installed." task
+# (tasks/setup-RedHat.yml:24): its kamailio-5.4.0 repo sets
+# skip_if_unavailable=True and its repomd.xml cannot download on Rocky 9, so
+# ansible's dnf module warns and ignores the repo, then marks kamailio
+# missing and fails with the per-spec failures list. Task YAML is verbatim
+# apart from `use: dnf` (the role's Rocky target picks dnf from
+# ansible_pkg_mgr) and the role's kamailio_package_name default inlined.
+# fakebin/fakelibs give both engines the same dnf backend on the Debian
+# spec host.
+- name: Ensure kamailio is installed.
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    kamailio_package_name: kamailio
+  tasks:
+    - name: Ensure kamailio is installed.
+      package:
+        name: "{{ kamailio_package_name }}"
+        state: present
+        use: dnf
