@@ -88,13 +88,13 @@ module Krikri
     # probe; include_item_display_label censors a resolving no_log itself.
     # The sites still keep their own dump choice (see #3499).
     private def handler_skipped_item(handler : Task, vars_context : Hash(String, JSON::Any), host : Host, index : Int32? = nil, censored_label : Bool = true) : NamedTuple(item: JSON::Any?, shown: String?, index: Int32?, suffix: String)
-      item = vars_context[handler.loop_kw.var || "item"]?
+      item = vars_context[loop_var_name_for(handler, host.name)]?
       shown : String? = nil
       if item
         shown = (censored_label ? skipped_loop_item_censored_label(handler, vars_context) : nil) ||
                 include_item_display_label(handler, item, vars_context, host)
       end
-      idx = index || handler.index_var.try { |name| vars_context[name]?.try(&.as_i?).try(&.to_i32) }
+      idx = index || index_var_for(handler, host.name).try { |name| vars_context[name]?.try(&.as_i?).try(&.to_i32) }
       {item: item, shown: shown, index: idx, suffix: shown ? " => (item=#{shown}) " : ""}
     end
 
@@ -104,15 +104,15 @@ module Krikri
     # path in executor_loops.cr follows the same rule) - plus the
     # ansible_loop_var magic var and, when loop_control.index_var is
     # set, that var and its magic twin.
-    private def bind_loop_item(vars_context : Hash(String, JSON::Any), handler : Task, item : JSON::Any, idx : Int32) : Nil
-      loop_var = handler.loop_kw.var
+    private def bind_loop_item(vars_context : Hash(String, JSON::Any), handler : Task, host : Host, item : JSON::Any, idx : Int32) : Nil
+      loop_var = loop_var_for(handler, host.name)
       if loop_var
         vars_context[loop_var] = item
       else
         vars_context["item"] = item
       end
       vars_context["ansible_loop_var"] = JSON::Any.new(loop_var || "item")
-      if index_var = handler.index_var
+      if index_var = index_var_for(handler, host.name)
         vars_context[index_var] = JSON::Any.new(idx.to_i64)
         vars_context["ansible_index_var"] = JSON::Any.new(index_var)
       end
@@ -715,8 +715,8 @@ module Krikri
     ) : JSON::Any
       # *loop_items* arrive already strictly rendered and with_items:-
       # flattened from prepare_loop_items in #execute_handler_internal.
-      loop_var = handler.loop_kw.var
-      index_var = handler.index_var
+      loop_var = loop_var_for(handler, host.name)
+      index_var = index_var_for(handler, host.name)
       any_changed = false
       any_failed = false
       executed_count = 0
@@ -749,8 +749,9 @@ module Krikri
       end
 
       loop_items.each_with_index do |item, idx|
+        sleep_before_loop_item(handler, host, idx)
         vars_context = base_vars_context.dup
-        bind_loop_item(vars_context, handler, item, idx)
+        bind_loop_item(vars_context, handler, host, item, idx)
 
         result = execute_handler_plugin_once(handler, host, vars_context)
         merge_ansible_facts(host, result, handler.module_name.ends_with?("set_fact"), handler)
@@ -775,7 +776,7 @@ module Krikri
               "msg"              => JSON::Any.new(unreachable_msg),
               "unreachable"      => JSON::Any.new(true),
             })
-            append_loop_item_bindings(handler, dump.as_h, item, idx)
+            append_loop_item_bindings(handler, dump.as_h, item, idx, host.name)
             puts "failed: [#{host.name}] (item=#{include_item_display_label(handler, item, vars_context, host)}) => #{ResultDisplay.python_json_dump(dump)}".colorize(:red)
             unreachable_entries << unreachable_loop_entry(dump)
           end
@@ -940,6 +941,7 @@ module Krikri
       end
 
       inherited = Play.new("", "")
+      inherited.block_connection = handler.block_connection
       inherited.become = handler.become_kw.value?
       inherited.become_user = handler.become_kw.user
       inherited.no_log_scope = handler.no_log_parent_scope
@@ -986,8 +988,9 @@ module Krikri
       deferred_iterations = [] of Array(Task)
 
       loop_items.each_with_index do |item, idx|
+        sleep_before_loop_item(handler, host, idx)
         vars_context = base_vars_context.dup
-        bind_loop_item(vars_context, handler, item, idx)
+        bind_loop_item(vars_context, handler, host, item, idx)
 
         # The include statement's own when: is evaluated PER ITEM with
         # `item` bound (the non-looped path gets the same check inside
@@ -1010,7 +1013,7 @@ module Krikri
               # task's, so an include handler's line carries the full cleaned
               # skip result instead of the debug-shaped {false_condition}
               # (issue #2894).
-              puts "skipping: [#{host.name}]#{skipped[:suffix]}#{skipped_line_suffix_for(handler, host, handler.when_condition, skipped[:item], handler.index_var, skipped[:index], no_log: skipped_no_log?(handler, vars_context))}".colorize(:cyan)
+              puts "skipping: [#{host.name}]#{skipped[:suffix]}#{skipped_line_suffix_for(handler, host, handler.when_condition, skipped[:item], index_var_for(handler, host.name), skipped[:index], no_log: skipped_no_log?(handler, vars_context))}".colorize(:cyan)
             end
             next
           end
@@ -1085,7 +1088,7 @@ module Krikri
     # until:/retries:/delay: retries like a regular task, each loop item
     # independently (issues #620, #1175).
     private def execute_handler_plugin_once(handler : Task, host : Host, vars_context : Hash(String, JSON::Any)) : JSON::Any
-      if (plan = retry_plan(handler)) && !handler_skipped_before_attempt?(handler, host, vars_context)
+      if (plan = retry_plan(handler, host, vars_context)) && !handler_skipped_before_attempt?(handler, host, vars_context)
         result = run_until_retries(handler, host, vars_context, plan[0],
           attempt_body: -> { execute_handler_plugin_attempt(handler, host, vars_context) },
           retry_attempts: plan[1], retry_delay: plan[2])
@@ -1262,7 +1265,7 @@ module Krikri
             # plugin_once's own include dispatch below), and real prints its
             # full cleaned skip result at -v (issue #2894). The iteration
             # leaves its index_var binding in vars_context.
-            puts Krikri::Oneline.skip_line(connection_host, "#{skipped[:suffix]}#{skipped_line_suffix_for(handler, host, handler.when_condition, skipped[:item], handler.index_var, skipped[:index], no_log: skipped_no_log?(handler, vars_context))}").colorize(:cyan)
+            puts Krikri::Oneline.skip_line(connection_host, "#{skipped[:suffix]}#{skipped_line_suffix_for(handler, host, handler.when_condition, skipped[:item], index_var_for(handler, host.name), skipped[:index], no_log: skipped_no_log?(handler, vars_context))}").colorize(:cyan)
           end
           return JSON.parse({
             "changed" => false,
@@ -1416,12 +1419,14 @@ module Krikri
           register_handler_result(handler, host, result)
           return result
         end
-        if failed = templated_args_failure(handler, substitutor)
+        args_failure, args_extra = resolve_templated_args(handler, substitutor)
+        if failed = args_failure
           TaskExecutor.flush_deferred_finalization_error_block(failed)
           register_handler_result(handler, host, failed)
           return failed
         end
         substituted_params = expand_templated_args(substitute_task_params(handler.params, substitutor, native_containers: handler.module_name.ends_with?("set_fact"), module_name: handler.module_name, task: handler), substitutor, handler)
+        substituted_params = merge_templated_args_params(handler, substituted_params, args_extra)
       rescue ex
         # Real renders an undefined arg exactly as it does for a regular
         # task: the three-stanza [ERROR] chain under the RUNNING HANDLER
@@ -1747,7 +1752,7 @@ module Krikri
       # The per-item skip dump carries loop_control.index_var's pair too;
       # this path has no loop counter of its own, so read the binding the
       # iteration left in vars_context.
-      puts Krikri::Oneline.skip_line(host.name, "#{skipped[:suffix]}#{Krikri::ResultDisplay.skip_result_suffix(result, skipped[:item], handler.loop_kw.var, handler.index_var, skipped[:index], module_name: handler.module_name, no_log: resolve_task_no_log(handler, vars_context))}").colorize(:cyan)
+      puts Krikri::Oneline.skip_line(host.name, "#{skipped[:suffix]}#{Krikri::ResultDisplay.skip_result_suffix(result, skipped[:item], loop_var_for(handler, host.name), index_var_for(handler, host.name), skipped[:index], module_name: handler.module_name, no_log: resolve_task_no_log(handler, vars_context))}").colorize(:cyan)
     end
   end
 end

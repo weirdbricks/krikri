@@ -632,10 +632,10 @@ module Krikri
     # ansible restarted keepalived (issue #2480).
     private def propagate_include_loop_binding(include_task : Task, vars_context : Hash(String, JSON::Any), loaded : Array(Task), item_tagged_paths : Array(Array(String)) = [] of Array(String)) : Nil
       return if loaded.empty?
-      loop_var = include_task.loop_kw.var || "item"
+      loop_var = vars_context["ansible_loop_var"]?.try(&.as_s?) || include_task.loop_kw.var || "item"
       item_value = vars_context[loop_var]?
       return unless item_value
-      index_var = include_task.index_var
+      index_var = vars_context["ansible_index_var"]?.try(&.as_s?) || include_task.index_var
       index_value = index_var ? vars_context[index_var]? : nil
       loaded.each do |loaded_task|
         loaded_task.vars[loop_var] = item_value
@@ -744,15 +744,15 @@ module Krikri
     # uses (append_loop_item_bindings). 2.21.6's UnifiedTaskResult export no
     # longer carries include/include_args (see #register_include_result), and
     # register_result supplies changed/failed.
-    private def include_loop_success_entry(task : Task, item : JSON::Any, idx : Int32) : JSON::Any
+    private def include_loop_success_entry(task : Task, host : Host, item : JSON::Any, idx : Int32) : JSON::Any
       entry = Hash(String, JSON::Any).new
-      append_loop_item_bindings(task, entry, item, idx)
+      append_loop_item_bindings(task, entry, item, idx, host.name)
       JSON::Any.new(entry)
     end
 
     # A looped include's per-iteration when:-skip entry: the ordinary skipped
     # register shape plus the loop bindings (live-verified vs 2.19.11).
-    private def include_loop_skip_entry(task : Task, item : JSON::Any, idx : Int32) : JSON::Any
+    private def include_loop_skip_entry(task : Task, host : Host, item : JSON::Any, idx : Int32) : JSON::Any
       condition = @last_false_condition
       false_condition = condition == "false" ? JSON::Any.new(false) : JSON::Any.new(condition || "")
       entry = {
@@ -761,7 +761,7 @@ module Krikri
         "skip_reason"     => JSON::Any.new("Conditional result was False"),
         "false_condition" => false_condition,
       } of String => JSON::Any
-      append_loop_item_bindings(task, entry, item, idx)
+      append_loop_item_bindings(task, entry, item, idx, host.name)
       JSON::Any.new(entry)
     end
 
@@ -1296,7 +1296,7 @@ module Krikri
         # no entry.
         item_results = [] of JSON::Any
         unsafe_items = loop_items_derive_from_unsafe_data?(task, host.name)
-        warn_loop_var_collision(task, vars_context, loop_items)
+        warn_loop_var_collision(task, host, vars_context, loop_items)
         # Unsafe-derived items are already rendered data - the pass below
         # would be their second render, so it is skipped and the values are
         # marked instead (see loop_items_derive_from_unsafe_data?).
@@ -1320,22 +1320,25 @@ module Krikri
         mark_unsafe_loop_items(rendered_items) if unsafe_items
         rendered_items = flatten_with_items_one_level(rendered_items) if task.loop_kw.items_needs_flatten?
         rendered_items.each_with_index do |item, loop_index|
+          sleep_before_loop_item(task, host, loop_index)
           item_context = vars_context.dup
+          lv = loop_var_for(task, host.name)
+          index_var = index_var_for(task, host.name)
           # loop_control: { loop_var: some_name } REPLACES "item" -
           # ansible-core binds the item ONLY under the custom name
           # (`item | default('x')` reads unset alongside a loop_var;
           # live-verified against 2.19.11).
-          if lv = task.loop_kw.var
+          if lv
             item_context[lv] = item
           else
             item_context["item"] = item
           end
-          item_context["ansible_loop_var"] = JSON::Any.new(task.loop_kw.var || "item")
-          if index_var = task.index_var
+          item_context["ansible_loop_var"] = JSON::Any.new(lv || "item")
+          if index_var
             item_context[index_var] = JSON::Any.new(loop_index.to_i64)
             item_context["ansible_index_var"] = JSON::Any.new(index_var)
           end
-          item_context["ansible_loop"] = ansible_loop_vars(rendered_items, loop_index) if task.loop_kw.extended?
+          item_context["ansible_loop"] = ansible_loop_vars(rendered_items, loop_index) if loop_extended_for?(task, host.name)
           # task.vars (e.g. `__vars_file: "{{ role_path }}/vars/{{ item
           # }}"`) is stored unrendered in vars_context - it must be
           # re-rendered against THIS item before when: (which reads it
@@ -1366,11 +1369,11 @@ module Krikri
           # result per item - issue #1505).
           if result = include_keyword_failure(task, host, item_context)
             finish_single_task(task, host, result, vars_context: item_context,
-              item_label: item_label, loop_item: item, loop_var_name: task.loop_kw.var,
+              item_label: item_label, loop_item: item, loop_var_name: loop_var_for(task, host.name),
               delegate_target: delegate_display_target(task, host, item_context),
-              defer_stats: true, loop_index_var: task.index_var, loop_index: loop_index)
+              defer_stats: true, loop_index_var: index_var_for(task, host.name), loop_index: loop_index)
             failed = true
-            item_results << include_vars_item_entry(result, task, item, loop_index)
+            item_results << include_vars_item_entry(result, host, task, item, loop_index)
             next
           end
 
@@ -1385,7 +1388,7 @@ module Krikri
             end
             item_results << include_vars_item_entry(
               display_include_vars_item_arg_failure(task, host, item_context, item, item_label, message, loop_index),
-              task, item, loop_index)
+              host, task, item, loop_index)
             failed = true
             next
           end
@@ -1429,7 +1432,7 @@ module Krikri
               failed = true
             end
             any_changed = true if Krikri.result_changed_flag(result)
-            item_results << include_vars_item_entry(result, task, item, loop_index)
+            item_results << include_vars_item_entry(result, host, task, item, loop_index)
             next
           end
 
@@ -1443,7 +1446,7 @@ module Krikri
               failed = true
             end
             any_changed = true if Krikri.result_changed_flag(result)
-            item_results << include_vars_item_entry(result, task, item, loop_index)
+            item_results << include_vars_item_entry(result, host, task, item, loop_index)
             next
           rescue ex
             # A file that exists but fails to parse is the same per-item
@@ -1456,7 +1459,7 @@ module Krikri
               failed = true
             end
             any_changed = true if Krikri.result_changed_flag(result)
-            item_results << include_vars_item_entry(result, task, item, loop_index)
+            item_results << include_vars_item_entry(result, host, task, item, loop_index)
             next
           end
           # The reserved-name warning waits for the aggregate's success
@@ -1498,7 +1501,7 @@ module Krikri
           display_include_vars_verdict(task, host, result, item_context, item_label: item_label,
             loop_item: item, delegate_target: delegate_display_target(task, host, item_context),
             loop_index: loop_index)
-          item_results << include_vars_item_entry(result, task, item, loop_index)
+          item_results << include_vars_item_entry(result, host, task, item, loop_index)
         end
 
         if register_name = task.register
@@ -1632,11 +1635,12 @@ module Krikri
           end
           return
         end
-        vars_context["item"] = items.first unless task.loop_kw.var
+        lv = loop_var_for(task, host.name)
+        vars_context["item"] = items.first unless lv
         # loop_control: { loop_var: some_name } REPLACES "item" -
         # ansible-core binds the item ONLY under the custom name (live-
         # verified against 2.19.11).
-        if lv = task.loop_kw.var
+        if lv
           vars_context[lv] = items.first
         end
       end
@@ -2298,11 +2302,11 @@ module Krikri
     # finish_looped_task does for a generic looped task's entries, before
     # the aggregate's ResultShape normalization restacks them (fields lead,
     # loop wrapper next, the action's own keys last).
-    private def include_vars_item_entry(result : JSON::Any, task : Task, item : JSON::Any, loop_index : Int32) : JSON::Any
+    private def include_vars_item_entry(result : JSON::Any, host : Host, task : Task, item : JSON::Any, loop_index : Int32) : JSON::Any
       entry = result.as_h?.try(&.dup) || Hash(String, JSON::Any).new
       backfill_failure_exception(entry, suppress: entry.has_key?("_ansible_no_exception_backfill"))
       strip_private_result_keys(entry)
-      append_loop_item_bindings(task, entry, item, loop_index)
+      append_loop_item_bindings(task, entry, item, loop_index, host.name)
       JSON::Any.new(entry)
     end
 
@@ -2324,8 +2328,8 @@ module Krikri
         item_label: item_label, ignore_errors: ignore_errors,
         no_log: include_vars_no_log?(task, host), module_name: task.module_name,
         delegate_target: delegate_target, source_task: task,
-        loop_item: loop_item, loop_var_name: task.loop_kw.var,
-        loop_index_var: task.index_var, loop_index: loop_index)
+        loop_item: loop_item, loop_var_name: loop_var_for(task, host.name),
+        loop_index_var: index_var_for(task, host.name), loop_index: loop_index)
     end
 
     # The register a zero-item include_vars: loop leaves behind: real's
@@ -2764,7 +2768,7 @@ module Krikri
         "_ansible_action_level" => JSON::Any.new(true),
         "_ansible_error_detail" => JSON::Any.new(message),
       } of String => JSON::Any)
-      ResultDisplay.display_result(host, result_json, @diff_mode, item_label: item_label, ignore_errors: task.ignore_errors_kw.value?, no_log: include_vars_no_log?(task, host), module_name: task.module_name, delegate_target: delegate_display_target(task, host, item_context), source_task: task, loop_item: item, loop_var_name: task.loop_kw.var, loop_index_var: task.index_var, loop_index: loop_index)
+      ResultDisplay.display_result(host, result_json, @diff_mode, item_label: item_label, ignore_errors: task.ignore_errors_kw.value?, no_log: include_vars_no_log?(task, host), module_name: task.module_name, delegate_target: delegate_display_target(task, host, item_context), source_task: task, loop_item: item, loop_var_name: loop_var_for(task, host.name), loop_index_var: index_var_for(task, host.name), loop_index: loop_index)
       result_json
     end
 
@@ -3171,10 +3175,10 @@ module Krikri
     @@reserved_loop_var_warnings = Set(String).new
     RESERVED_LOOP_VAR_WARN_MUTEX = Mutex.new
 
-    private def warn_reserved_loop_var(task : Task) : Nil
+    private def warn_reserved_loop_var(task : Task, host : Host) : Nil
       return unless task.include_tasks?
       return unless task_has_loop?(task)
-      loop_var = task.loop_kw.var
+      loop_var = loop_var_for(task, host.name)
       return unless loop_var && PlaybookParser::RESERVED_VAR_NAMES.includes?(loop_var)
       path = task.source_file || @playbook_file
       return unless path && File.file?(path)
@@ -3279,9 +3283,9 @@ module Krikri
         # Real only warns about a reserved loop_var name once the loop
         # actually binds it - an undefined loop source never binds and
         # stays silent (live-verified vs 2.19.11, issue #239).
-        warn_reserved_loop_var(task)
-        loop_var = task.loop_kw.var
-        index_var = task.index_var
+        warn_reserved_loop_var(task, host)
+        loop_var = loop_var_for(task, host.name)
+        index_var = index_var_for(task, host.name)
         # One entry per (flattened) item: the paths of its own values that
         # ARE a deprecated fact's own value, so a read of one trips that
         # block again (see VarSubstitutor#emit_loop_item_fact_deprecation).
@@ -3314,7 +3318,7 @@ module Krikri
         # Only now is the loop really about to iterate, which is where real's
         # _run_loop performs its loop_control check - see
         # warn_loop_var_collision.
-        warn_loop_var_collision(task, base_vars_context, loop_items)
+        warn_loop_var_collision(task, host, base_vars_context, loop_items)
         if task.loop_kw.items_needs_flatten?
           # with_items:'s implicit flatten(levels=1) runs on the rendered
           # values, so each element of a spliced nested list inherits its
@@ -3347,6 +3351,7 @@ module Krikri
         # Per-iteration entries for the registered aggregate (issue #888).
         include_loop_entries = [] of JSON::Any
         loop_items.each_with_index do |item, idx|
+          sleep_before_loop_item(task, host, idx)
           vars_context = base_vars_context.dup
           # Already rendered by the strict loop-source pass above (which
           # also resolved each item's fact-read flag); binding the raw
@@ -3388,7 +3393,7 @@ module Krikri
             # (live-verified against 2.21.6: `tasks/main.yml:16:32` for
             # riemers.ansible-gitlab-runner's looped validate include,
             # issue #2177), never at the include line itself.
-            with_loop_item_fact_state(task, item_tagged_paths) do
+            with_loop_item_fact_state(task, host, item_tagged_paths) do
               render_task_vars(task, vars_context, host.name)
             end
           rescue ex : VariableSubstitutor::FilterEngine::UnknownFilterError
@@ -3611,8 +3616,8 @@ module Krikri
       end
     end
 
-    private def with_loop_item_fact_state(task : Task, item_tagged_paths : Array(Array(String)), & : -> T) : T forall T
-      with_loop_item_fact_state(task.loop_kw.var || "item", item_tagged_paths) { yield }
+    private def with_loop_item_fact_state(task : Task, host : Host, item_tagged_paths : Array(Array(String)), & : -> T) : T forall T
+      with_loop_item_fact_state(loop_var_for(task, host.name) || "item", item_tagged_paths) { yield }
     end
 
     # Runs *block* inside the loop-item fact state a looped include_tasks:
@@ -3630,7 +3635,7 @@ module Krikri
     private def run_include_tasks_once(task : Task, host : Host, vars_context : Hash(String, JSON::Any), item_label : String?, defer_when_stats : Bool = false, defer_run : Bool = false, collected : Array(Array(Task))? = nil, loop_entries : Array(JSON::Any)? = nil, loop_index : Int32? = nil, deferred : Array(DeferredInclude)? = nil, item_tagged_paths : Array(Array(String)) = [] of Array(String)) : Symbol
       if task.when_condition
         begin
-          when_result = with_loop_item_fact_state(task, item_tagged_paths) do
+          when_result = with_loop_item_fact_state(task, host, item_tagged_paths) do
             evaluate_include_when_items(task, vars_context, host)
           end
         rescue ex : WhenEvaluationError
@@ -3644,7 +3649,7 @@ module Krikri
           # chain (emit_chain_for_item) and Ansible's loop-item dump
           # shape (loop_item: the loop var's own binding), neither of
           # which the solo include path shows (issue #627).
-          loop_var_name = task.loop_kw.var || "item"
+          loop_var_name = loop_var_name_for(task, host.name)
           swallow_when_error(task, host, ex, item_label: item_label, defer_stats: defer_when_stats,
             emit_chain_for_item: !item_label.nil?, loop_item: vars_context[loop_var_name]?)
           return :failed
@@ -3686,9 +3691,9 @@ module Krikri
             # (issue #2894): include_tasks: is never debug:, so the item's
             # line carries the full cleaned skip result with its loop
             # bindings, not the debug-shaped {false_condition} dump.
-            item = vars_context[task.loop_kw.var || "item"]?
+            item = vars_context[loop_var_name_for(task, host.name)]?
             puts Krikri::Oneline.skip_line(connection_host,
-              "#{suffix}#{skipped_line_suffix_for(task, host, task.when_condition, item, task.index_var, loop_index, no_log: skipped_no_log?(task, vars_context))}").colorize(:cyan)
+              "#{suffix}#{skipped_line_suffix_for(task, host, task.when_condition, item, index_var_for(task, host.name), loop_index, no_log: skipped_no_log?(task, vars_context))}").colorize(:cyan)
           end
           # defer_when_stats (the looped caller): the per-item skip must NOT
           # bump the recap per iteration - Ansible recaps a looped
@@ -3699,8 +3704,8 @@ module Krikri
           # The skip registers too (issue #888): a looped caller collects
           # the entry for its aggregate instead of registering here.
           if entries = loop_entries
-            if item = vars_context[task.loop_kw.var || "item"]?
-              entries << include_loop_skip_entry(task, item, loop_index || 0)
+            if item = vars_context[loop_var_name_for(task, host.name)]?
+              entries << include_loop_skip_entry(task, host, item, loop_index || 0)
             end
           else
             register_skip_result(task, host)
@@ -3722,8 +3727,8 @@ module Krikri
           # one `failed: [host] (item=X) => {...}` line per item, with the
           # single loop-level booking left to the caller (issue #1499).
           finish_single_task(task, host, result, vars_context: vars_context,
-            item_label: item_label, loop_item: vars_context[task.loop_kw.var || "item"]?,
-            loop_var_name: task.loop_kw.var, defer_stats: true)
+            item_label: item_label, loop_item: vars_context[loop_var_name_for(task, host.name)]?,
+            loop_var_name: loop_var_for(task, host.name), defer_stats: true)
           return :failed_keyword
         end
         finish_single_task(task, host, result, vars_context: vars_context)
@@ -3800,7 +3805,7 @@ module Krikri
         # even with no loop item at all - included_line_item_label.
         included_label = included_line_item_label(task, item_label, included_line_label_value(task, item_label, vars_context), vars_context)
         if collector = deferred
-          item_discriminator = vars_context[task.loop_kw.var || "item"]?.try(&.to_json) || ""
+          item_discriminator = vars_context[loop_var_name_for(task, host.name)]?.try(&.to_json) || ""
           collector << DeferredInclude.new(host, resolved_path, included_label, item_discriminator, [] of Task)
         else
           suffix = included_label ? " => (item=#{included_label})" : ""
@@ -3809,8 +3814,8 @@ module Krikri
         drop_include_statement_readings(host)
         # The zero-task include still registers (issue #888).
         if entries = loop_entries
-          if item = vars_context[task.loop_kw.var || "item"]?
-            entries << include_loop_success_entry(task, item, loop_index || 0)
+          if item = vars_context[loop_var_name_for(task, host.name)]?
+            entries << include_loop_success_entry(task, host, item, loop_index || 0)
           end
         else
           register_include_result(task, host)
@@ -3876,7 +3881,7 @@ module Krikri
         # vars), so two items that only LOOK alike must stay separate
         # groups - and the item is baked into the loaded tasks, so only
         # hosts with an identical one can share a list.
-        item_discriminator = vars_context[task.loop_kw.var || "item"]?.try(&.to_json) || ""
+        item_discriminator = vars_context[loop_var_name_for(task, host.name)]?.try(&.to_json) || ""
         collector << DeferredInclude.new(host, resolved_path, included_label, item_discriminator, included_tasks)
       else
         suffix = included_label ? " => (item=#{included_label})" : ""
@@ -3886,8 +3891,8 @@ module Krikri
       # The successful include registers its result here (issue #888) - a
       # looped caller collects the entry for its aggregate instead.
       if entries = loop_entries
-        if item = vars_context[task.loop_kw.var || "item"]?
-          entries << include_loop_success_entry(task, item, loop_index || 0)
+        if item = vars_context[loop_var_name_for(task, host.name)]?
+          entries << include_loop_success_entry(task, host, item, loop_index || 0)
         end
       else
         register_include_result(task, host)
@@ -4145,7 +4150,7 @@ module Krikri
         # this include statement (live-verified vs 2.21.6, issue #2417).
         ErrorBlock.emit_rendered(render)
       else
-        emit_include_role_not_found_node(task, message, loop_index, lineage_origin)
+        emit_include_role_not_found_node(task, host, message, loop_index, lineage_origin)
       end
       if Krikri::Oneline.enabled?
         puts "#{connection_host} | FAILED! => #{ResultDisplay.dump_oneline_json(JSON.parse({"changed" => false, "msg" => message}.to_json))}".colorize(:red)
@@ -4161,13 +4166,13 @@ module Krikri
     # The "[ERROR]: The role 'x' was not found in: ..." block at the Origin
     # this include statement itself pins: the failing loop item, a templated
     # name's value lineage, or the name value.
-    private def emit_include_role_not_found_node(task : Task, message : String, loop_index : Int32?, lineage_origin : {String, Int32, Int32}?) : Nil
+    private def emit_include_role_not_found_node(task : Task, host : Host, message : String, loop_index : Int32?, lineage_origin : {String, Int32, Int32}?) : Nil
       # Real points the looped case's Origin at the failing ITEM's own
       # position - but only when the role name is exactly the loop
       # variable reference; any other name keeps the name-value Origin.
       loop_item_origin = nil
       if task_has_loop?(task) && (idx = loop_index) && (raw_name = task.include_role_kw.name)
-        loop_var = task.loop_kw.var || "item"
+        loop_var = loop_var_name_for(task, host.name)
         if raw_name =~ /\A\{\{\s*#{Regex.escape(loop_var)}\s*\}\}\z/
           loop_item_origin = task.include_role_kw.loop_item_origins.try(&.[idx]?)
         end
@@ -4483,8 +4488,8 @@ module Krikri
           return
         end
 
-        loop_var = task.loop_kw.var
-        index_var = task.index_var
+        loop_var = loop_var_for(task, host.name)
+        index_var = index_var_for(task, host.name)
         unsafe_items = loop_items_derive_from_unsafe_data?(task, host.name)
         if task.loop_kw.items_needs_flatten?
           # Unsafe-derived items are already rendered data - their render
@@ -4507,6 +4512,7 @@ module Krikri
         # blocks. A multi-host caller already defers through `deferred`.
         collected_tasks = deferred ? nil : [] of Array(Task)
         loop_items.each_with_index do |item, idx|
+          sleep_before_loop_item(task, host, idx)
           vars_context = base_vars_context.dup
           # Same loop_var-replaces-item rule as the task loop paths
           # (executor_loops.cr) - ansible-core binds the item ONLY
@@ -4635,9 +4641,9 @@ module Krikri
           if displayed
             # The include_role: sibling of the include_tasks: line above -
             # real dumps its skip module-keyed too (issue #2894).
-            item = vars_context[task.loop_kw.var || "item"]?
+            item = vars_context[loop_var_name_for(task, host.name)]?
             puts Krikri::Oneline.skip_line(connection_host,
-              "#{suffix}#{skipped_line_suffix_for(task, host, task.when_condition, item, task.index_var, loop_index, no_log: skipped_no_log?(task, vars_context))}").colorize(:cyan)
+              "#{suffix}#{skipped_line_suffix_for(task, host, task.when_condition, item, index_var_for(task, host.name), loop_index, no_log: skipped_no_log?(task, vars_context))}").colorize(:cyan)
           end
           # defer_when_stats (the looped caller): a per-item skip must not
           # bump the recap - real recaps a looped task ONCE, as skipped only
@@ -4646,8 +4652,8 @@ module Krikri
           # The skip registers too (issue #888): a looped caller collects
           # the entry for its aggregate instead of registering here.
           if entries = loop_entries
-            if item = vars_context[task.loop_kw.var || "item"]?
-              entries << include_loop_skip_entry(task, item, loop_index || 0)
+            if item = vars_context[loop_var_name_for(task, host.name)]?
+              entries << include_loop_skip_entry(task, host, item, loop_index || 0)
             end
           else
             register_skip_result(task, host)
@@ -4687,8 +4693,8 @@ module Krikri
             # for ignore_errors:) once, after the last item, with a single
             # trailing `...ignoring` - the caller does that part.
             finish_single_task(task, host, result, vars_context: vars_context,
-              item_label: item_label, loop_item: vars_context[task.loop_kw.var || "item"]?,
-              loop_var_name: task.loop_kw.var, defer_stats: true)
+              item_label: item_label, loop_item: vars_context[loop_var_name_for(task, host.name)]?,
+              loop_var_name: loop_var_for(task, host.name), defer_stats: true)
             return :failed_keyword
           end
           finish_single_task(task, host, result, vars_context: vars_context)
@@ -4712,8 +4718,8 @@ module Krikri
           replay_include_statement_readings(host)
           if item_label
             finish_single_task(task, host, result, vars_context: vars_context,
-              item_label: item_label, loop_item: vars_context[task.loop_kw.var || "item"]?,
-              loop_var_name: task.loop_kw.var, defer_stats: true)
+              item_label: item_label, loop_item: vars_context[loop_var_name_for(task, host.name)]?,
+              loop_var_name: loop_var_for(task, host.name), defer_stats: true)
             return :failed
           end
           finish_single_task(task, host, result, vars_context: vars_context)
@@ -5025,8 +5031,8 @@ module Krikri
         # The successful include registers its result here (issue #888) - a
         # looped caller collects the entry for its aggregate instead.
         if entries = loop_entries
-          if item = vars_context[task.loop_kw.var || "item"]?
-            entries << include_loop_success_entry(task, item, loop_index || 0)
+          if item = vars_context[loop_var_name_for(task, host.name)]?
+            entries << include_loop_success_entry(task, host, item, loop_index || 0)
           end
         else
           register_include_result(task, host)
@@ -5088,7 +5094,7 @@ module Krikri
         # list when those agree too - the same identity Ansible's
         # IncludedFile equality compares before it hands two hosts the
         # same blocks.
-        item_discriminator = vars_context[task.loop_kw.var || "item"]?.try(&.to_json) || ""
+        item_discriminator = vars_context[loop_var_name_for(task, host.name)]?.try(&.to_json) || ""
         discriminator = "#{rendered_include_vars.to_a.sort_by(&.[0]).to_json}\u0000#{runtime_tasks_from}\u0000#{task.include_role_kw.dir}\u0000#{item_discriminator}"
         collector << DeferredInclude.new(host, task.dict_role_params ? task.name.sub(/^[^ ]+ : /, "") : role_name, deferred_label, discriminator, included_tasks)
         return :ok

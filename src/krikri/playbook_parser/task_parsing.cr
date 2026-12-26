@@ -491,12 +491,18 @@ module Krikri
       # never being read.
       if args_yaml = task_hash["args"]?.try(&.as_h?)
         args_params = parse_module_params(YAML::Any.new(args_yaml), module_name)
+        typed_args = literal_param_values(YAML::Any.new(args_yaml), args_params)
+        merged_args = Hash(String, LiteralParam).new
         args_params.each do |key, value|
+          next if task.params.has_key?(key)
           task.params[key] = value
           task.args_supplied_keys << key
+          if typed = typed_args.try { |hash| hash[key]? }
+            merged_args[key] = typed
+          end
         end
-        if typed_args = literal_param_values(YAML::Any.new(args_yaml), args_params)
-          (task.literal_params ||= Hash(String, LiteralParam).new).merge!(typed_args)
+        unless merged_args.empty?
+          (task.literal_params ||= Hash(String, LiteralParam).new).merge!(merged_args)
         end
       end
 

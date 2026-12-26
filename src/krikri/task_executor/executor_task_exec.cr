@@ -2896,7 +2896,7 @@ module Krikri
         # and real still warned).
         emit_loop_item_label_fact_deprecation(task, loop_item_tagged_paths(task, host, idx, tagged_item_paths), vars_context) unless censored
         shown = censored || loop_item_display_label(task, item, idx, rendered_items, label_base_context, host)
-        suffix = skipped_loop_item_suffix_for(task, inherited_when, item, idx, no_log: item_no_log)
+        suffix = skipped_loop_item_suffix_for(task, inherited_when, item, idx, no_log: item_no_log, host_name: host.name)
         unless Krikri::Oneline.enabled?
           puts "skipping: [#{connection_host}] => (item=#{shown}) #{suffix}".colorize(:cyan)
         end
@@ -2932,7 +2932,7 @@ module Krikri
         aggregate["results"] = JSON::Any.new([] of JSON::Any)
         Krikri::ResultDisplay.mark_deprecated_skipped_reason("No items in the list")
       else
-        entries = items.map_with_index { |item, idx| JSON::Any.new(loop_item_skip_result(task, item, idx, inherited_when)) }
+        entries = items.map_with_index { |item, idx| JSON::Any.new(loop_item_skip_result(task, item, idx, inherited_when, host_name: host.name)) }
         aggregate["skipped"] = JSON::Any.new(true)
         aggregate["msg"] = JSON::Any.new("All items skipped")
         aggregate["results"] = JSON::Any.new(entries)
@@ -2964,7 +2964,7 @@ module Krikri
       elsif debug_module?(task)
         Krikri::ResultDisplay.skip_line_suffix(inherited_when, item)
       else
-        Krikri::ResultDisplay.skip_result_suffix(Krikri::ResultDisplay.skipped_result_dump(inherited_when), item, task.loop_kw.var, index_var_name, index)
+        Krikri::ResultDisplay.skip_result_suffix(Krikri::ResultDisplay.skipped_result_dump(inherited_when), item, loop_var_for(task, host.name), index_var_name, index)
       end
     end
 
@@ -3115,14 +3115,14 @@ module Krikri
     # loop_item_skip_result, minus the private flags skip_result_suffix
     # strips). Shared by the skipped-block printer and the executed
     # loop's own aggregation.
-    private def skipped_loop_item_suffix_for(task : Task, when_text : String?, item : JSON::Any, idx : Int32, no_log : Bool = false) : String
+    private def skipped_loop_item_suffix_for(task : Task, when_text : String?, item : JSON::Any, idx : Int32, no_log : Bool = false, host_name : String? = nil) : String
       if no_log
         return Krikri::ResultDisplay.no_log_censored_suffix(debug_module?(task) ? nil : false)
       end
       if debug_module?(task)
-        Krikri::ResultDisplay.skip_line_suffix_debug(when_text, item, idx, task.loop_kw.var, task.index_var)
+        Krikri::ResultDisplay.skip_line_suffix_debug(when_text, item, idx, loop_var_for(task, host_name), index_var_for(task, host_name))
       else
-        Krikri::ResultDisplay.skip_result_suffix(JSON::Any.new(loop_item_skip_result(task, item, idx, when_text)), item, task.loop_kw.var)
+        Krikri::ResultDisplay.skip_result_suffix(JSON::Any.new(loop_item_skip_result(task, item, idx, when_text, host_name: host_name)), item, loop_var_for(task, host_name))
       end
     end
 

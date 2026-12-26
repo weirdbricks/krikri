@@ -1500,7 +1500,7 @@ module Krikri
       # well - ansible's condition then defaults to `not failed` - which
       # is also the shape the ignored-strategy retry fallback takes
       # (see #retry_plan).
-      if plan = retry_plan(task)
+      if plan = retry_plan(task, host, vars_context)
         execute_task_with_retries(task, host, vars_context, plan, exec_host)
         return
       end
@@ -2461,7 +2461,7 @@ module Krikri
                         elsif debug_module?(task)
                           Krikri::ResultDisplay.skip_line_suffix(task.when_condition, item)
                         else
-                          Krikri::ResultDisplay.skip_result_suffix(Krikri::ResultDisplay.skipped_result_dump(task.when_condition), item, task.loop_kw.var)
+                          Krikri::ResultDisplay.skip_result_suffix(Krikri::ResultDisplay.skipped_result_dump(task.when_condition), item, loop_var_for(task, host.name))
                         end
           puts "skipping: [#{host.name}]#{suffix}#{dump_suffix}".colorize(:cyan)
         end
@@ -2712,7 +2712,7 @@ module Krikri
             # #627). A looped plain module task's when:-failed dump does
             # NOT carry them, so this stays keyed on the include path's
             # own opt-in (loop_item), not on item_label alone.
-            if loop_item && (loop_var_name = task.loop_kw.var || "item")
+            if loop_item && (loop_var_name = loop_var_name_for(task, host.name))
               dump = {
                 "ansible_loop_var" => JSON::Any.new(loop_var_name),
                 "changed"          => JSON::Any.new(false),
@@ -3805,10 +3805,12 @@ module Krikri
           return {task, substituted_params, substituted_env, keyword_failure_json(error, task)}
         end
         task = resolve_templated_action(task, substitutor) if resolve_action
-        if failed = templated_args_failure(task, substitutor)
+        args_failure, args_extra = resolve_templated_args(task, substitutor)
+        if failed = args_failure
           return {task, substituted_params, substituted_env, failed}
         end
         substituted_params = expand_templated_args(substitute_task_params(task.params, substitutor, native_containers: task.module_name.ends_with?("set_fact"), module_name: task.module_name, task: task), substitutor, task)
+        substituted_params = merge_templated_args_params(task, substituted_params, args_extra)
       rescue ex : BlockNameKeywordError
         return {task, substituted_params, substituted_env, block_name_keyword_failure_json(ex, task)}
       rescue ex
@@ -7423,6 +7425,7 @@ module Krikri
     # children block-level defaults that the task's own keyword beats.
     private def include_inherited_play(task : Task) : Play
       inherited = Play.new("", "")
+      inherited.block_connection = task.block_connection
       if apply_become = task.include_apply_become
         inherited.become = apply_become
       else

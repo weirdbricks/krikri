@@ -11,6 +11,15 @@ module Krikri
       parse_module_params(YAML::Any.new(s), module_name)
     end
 
+    # The wire encoding of a resolved templated `args:` mapping. Its values
+    # are already evaluated template output, never re-templated again, so
+    # they get the parser's literal-argument wire shapes (native typed
+    # scalars/containers, module-specific encodings) without the executor's
+    # per-param substitution pass.
+    def self.parse_templated_args_params(value : JSON::Any, module_name : String) : Hash(String, String)
+      parse_module_params(YAML.parse(value.to_json), module_name)
+    end
+
     # Ansible's is_possibly_all_template, narrowed to the variable
     # delimiters: true when the string STARTS with `{{` and ENDS with
     # `}}` (a folded `>` scalar keeps its trailing newline and so is not

@@ -1,0 +1,496 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [templated args dict] *****************************************************
+ok: [localhost] => {
+    "msg": "fromargs"
+}
+
+TASK [module own args win over args template] **********************************
+ok: [localhost] => {
+    "msg": "frommodule"
+}
+
+TASK [module own omit wins over args template] *********************************
+ok: [localhost] => {
+    "msg": "Hello world!"
+}
+
+TASK [literal args precedence module wins] *************************************
+ok: [localhost] => {
+    "msg": "frommodule"
+}
+
+TASK [templated args non dict list] ********************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Task args must resolve to a 'dict' not 'list'.
+
+Task failed.
+Origin: <WORK>/playbook.yml:28:7
+
+26       args:
+27         msg: fromargs
+28     - name: templated args non dict list
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:29:7
+
+27         msg: fromargs
+28     - name: templated args non dict list
+29       debug: {}
+         ^ column 7
+
+<<< caused by >>>
+
+Task args must resolve to a 'dict' not 'list'.
+Origin: <WORK>/playbook.yml:30:13
+
+28     - name: templated args non dict list
+29       debug: {}
+30       args: "{{ [1, 2] }}"
+               ^ column 13
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Task args must resolve to a 'dict' not 'list'."}
+...ignoring
+
+TASK [templated args non dict string] ******************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Task args must resolve to a 'dict' not 'str'.
+
+Task failed.
+Origin: <WORK>/playbook.yml:32:7
+
+30       args: "{{ [1, 2] }}"
+31       ignore_errors: true
+32     - name: templated args non dict string
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:33:7
+
+31       ignore_errors: true
+32     - name: templated args non dict string
+33       debug: {}
+         ^ column 7
+
+<<< caused by >>>
+
+Task args must resolve to a 'dict' not 'str'.
+Origin: <WORK>/playbook.yml:34:13
+
+32     - name: templated args non dict string
+33       debug: {}
+34       args: "{{ 'hello' }}"
+               ^ column 13
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Task args must resolve to a 'dict' not 'str'."}
+...ignoring
+
+TASK [templated args none] *****************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Task args must resolve to a 'dict' not 'NoneType'.
+
+Task failed.
+Origin: <WORK>/playbook.yml:36:7
+
+34       args: "{{ 'hello' }}"
+35       ignore_errors: true
+36     - name: templated args none
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:37:7
+
+35       ignore_errors: true
+36     - name: templated args none
+37       debug: {}
+         ^ column 7
+
+<<< caused by >>>
+
+Task args must resolve to a 'dict' not 'NoneType'.
+Origin: <WORK>/playbook.yml:38:13
+
+36     - name: templated args none
+37       debug: {}
+38       args: "{{ none }}"
+               ^ column 13
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Task args must resolve to a 'dict' not 'NoneType'."}
+...ignoring
+
+TASK [templated args omit] *****************************************************
+ok: [localhost] => {
+    "msg": "Hello world!"
+}
+
+TASK [templated args dict with omit key] ***************************************
+ok: [localhost] => {
+    "msg": "Hello world!"
+}
+
+TASK [templated args native int] ***********************************************
+ok: [localhost] => {
+    "msg": 7
+}
+
+TASK [templated args native list] **********************************************
+ok: [localhost] => {
+    "msg": [
+        "a",
+        "b"
+    ]
+}
+
+TASK [templated args value is not re-rendered] *********************************
+ok: [localhost] => {
+    "msg": "val {{ 2 + 3 }}"
+}
+
+TASK [templated args from registered data is not re-rendered] ******************
+changed: [localhost]
+
+TASK [registered dict as args data] ********************************************
+ok: [localhost] => {
+    "msg": "{{ 6 * 7 }}"
+}
+
+TASK [block args template] *****************************************************
+ok: [localhost] => {
+    "msg": "blockargs"
+}
+
+TASK [templated args in a with_items loop] *************************************
+ok: [localhost] => (item=x) => {
+    "msg": "item=x"
+}
+ok: [localhost] => (item=y) => {
+    "msg": "item=y"
+}
+
+TASK [loop var and index var templates in a task] ******************************
+ok: [localhost] => (item=a) => {
+    "msg": "a:0"
+}
+ok: [localhost] => (item=b) => {
+    "msg": "b:1"
+}
+
+TASK [block loop var template] *************************************************
+ok: [localhost] => (item=m) => {
+    "msg": "m"
+}
+ok: [localhost] => (item=n) => {
+    "msg": "n"
+}
+
+TASK [loop var template in a with loop] ****************************************
+ok: [localhost] => (item=p) => {
+    "msg": "p:0"
+}
+ok: [localhost] => (item=q) => {
+    "msg": "q:1"
+}
+
+TASK [include tasks loop with loop var template and args template] *************
+included: <WORK>/included.yml for localhost => (item=one)
+included: <WORK>/included.yml for localhost => (item=two)
+
+TASK [included task sees loop var and args template] ***************************
+ok: [localhost] => {
+    "msg": "one:0"
+}
+
+TASK [included task sees loop var and args template] ***************************
+ok: [localhost] => {
+    "msg": "two:1"
+}
+
+TASK [loop var omit falls back to item] ****************************************
+ok: [localhost] => (item=a) => {
+    "msg": "a"
+}
+ok: [localhost] => (item=b) => {
+    "msg": "b"
+}
+
+TASK [index var omit leaves no index binding] **********************************
+ok: [localhost] => (item=a) => {
+    "msg": "a"
+}
+ok: [localhost] => (item=b) => {
+    "msg": "b"
+}
+
+TASK [invalid loop var name] ***************************************************
+[ERROR]: Invalid 'loop_var': Invalid variable name 'bad name'.
+
+Invalid 'loop_var'.
+
+<<< caused by >>>
+
+Invalid variable name 'bad name'.
+Origin: <WORK>/playbook.yml:115:19
+
+113       loop: [a]
+114       loop_control:
+115         loop_var: "bad name"
+                      ^ column 19
+
+Variable names must be strings starting with a letter or underscore character, and contain only letters, numbers and underscores.
+
+fatal: [localhost]: FAILED! => {"msg": "Invalid 'loop_var': Invalid variable name 'bad name'."}
+...ignoring
+
+TASK [invalid index var name] **************************************************
+[ERROR]: Invalid 'index_var': Invalid variable name '1abc'.
+
+Invalid 'index_var'.
+
+<<< caused by >>>
+
+Invalid variable name '1abc'.
+Origin: <WORK>/playbook.yml:122:20
+
+120       loop: [a]
+121       loop_control:
+122         index_var: "1abc"
+                       ^ column 20
+
+Variable names must be strings starting with a letter or underscore character, and contain only letters, numbers and underscores.
+
+fatal: [localhost]: FAILED! => {"msg": "Invalid 'index_var': Invalid variable name '1abc'."}
+...ignoring
+
+TASK [invalid loop var jinja keyword] ******************************************
+[ERROR]: Invalid 'loop_var': Invalid variable name 'True'.
+
+Invalid 'loop_var'.
+
+<<< caused by >>>
+
+Invalid variable name 'True'.
+Origin: <WORK>/playbook.yml:129:19
+
+127       loop: [a]
+128       loop_control:
+129         loop_var: "True"
+                      ^ column 19
+
+Variable names must be strings starting with a letter or underscore character, and contain only letters, numbers and underscores.
+
+fatal: [localhost]: FAILED! => {"msg": "Invalid 'loop_var': Invalid variable name 'True'."}
+...ignoring
+
+TASK [invalid pause literal] ***************************************************
+[ERROR]: Error processing keyword 'pause': The value 'abc' could not be converted to 'float'.
+
+Error processing keyword 'pause'.
+Origin: <WORK>/playbook.yml:136:16
+
+134       loop: [a, b]
+135       loop_control:
+136         pause: "abc"
+                   ^ column 16
+
+<<< caused by >>>
+
+The value 'abc' could not be converted to 'float'.
+Origin: <WORK>/playbook.yml:136:16
+
+134       loop: [a, b]
+135       loop_control:
+136         pause: "abc"
+                   ^ column 16
+
+fatal: [localhost]: FAILED! => {"msg": "Error processing keyword 'pause': The value 'abc' could not be converted to 'float'."}
+...ignoring
+
+TASK [invalid pause template] **************************************************
+[ERROR]: Error processing keyword 'pause': The value 'abc' could not be converted to 'float'.
+
+Error processing keyword 'pause'.
+Origin: <WORK>/playbook.yml:143:16
+
+141       loop: [a, b]
+142       loop_control:
+143         pause: "{{ 'abc' }}"
+                   ^ column 16
+
+<<< caused by >>>
+
+The value 'abc' could not be converted to 'float'.
+Origin: <WORK>/playbook.yml:143:16
+
+141       loop: [a, b]
+142       loop_control:
+143         pause: "{{ 'abc' }}"
+                   ^ column 16
+
+fatal: [localhost]: FAILED! => {"msg": "Error processing keyword 'pause': The value 'abc' could not be converted to 'float'."}
+...ignoring
+
+TASK [pause between loop items] ************************************************
+ok: [localhost] => (item=1) => {
+    "msg": 1
+}
+ok: [localhost] => (item=2) => {
+    "msg": 2
+}
+ok: [localhost] => (item=3) => {
+    "msg": 3
+}
+
+TASK [notify loop control handlers] ********************************************
+changed: [localhost]
+
+TASK [meta] ********************************************************************
+
+RUNNING HANDLER [handler args template] ****************************************
+ok: [localhost] => {
+    "msg": "handlerargs"
+}
+
+RUNNING HANDLER [handler loop var template] ************************************
+ok: [localhost] => (item=h1) => {
+    "msg": "h1:0"
+}
+ok: [localhost] => (item=h2) => {
+    "msg": "h2:1"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=34   changed=2    unreachable=0    failed=0    skipped=0    rescued=0    ignored=8   
+
+[WARNING]: Using a template for task args is unsafe in some situations (see https://docs.ansible.com/ansible/devel/reference_appendices/faq.html#argsplat-unsafe).
+Origin: <WORK>/playbook.yml:14:13
+
+12     - name: templated args dict
+13       debug: {}
+14       args: "{{ {'msg': 'fromargs', 'verbosity': 0} }}"
+               ^ column 13
+
+[WARNING]: Using a template for task args is unsafe in some situations (see https://docs.ansible.com/ansible/devel/reference_appendices/faq.html#argsplat-unsafe).
+Origin: <WORK>/playbook.yml:18:13
+
+16       debug:
+17         msg: frommodule
+18       args: "{{ {'msg': 'fromargs'} }}"
+               ^ column 13
+
+[WARNING]: Using a template for task args is unsafe in some situations (see https://docs.ansible.com/ansible/devel/reference_appendices/faq.html#argsplat-unsafe).
+Origin: <WORK>/playbook.yml:22:13
+
+20       debug:
+21         msg: "{{ omit }}"
+22       args: "{{ {'msg': 'fromargs'} }}"
+               ^ column 13
+
+[WARNING]: Using a template for task args is unsafe in some situations (see https://docs.ansible.com/ansible/devel/reference_appendices/faq.html#argsplat-unsafe).
+Origin: <WORK>/playbook.yml:30:13
+
+28     - name: templated args non dict list
+29       debug: {}
+30       args: "{{ [1, 2] }}"
+               ^ column 13
+
+[WARNING]: Using a template for task args is unsafe in some situations (see https://docs.ansible.com/ansible/devel/reference_appendices/faq.html#argsplat-unsafe).
+Origin: <WORK>/playbook.yml:34:13
+
+32     - name: templated args non dict string
+33       debug: {}
+34       args: "{{ 'hello' }}"
+               ^ column 13
+
+[WARNING]: Using a template for task args is unsafe in some situations (see https://docs.ansible.com/ansible/devel/reference_appendices/faq.html#argsplat-unsafe).
+Origin: <WORK>/playbook.yml:38:13
+
+36     - name: templated args none
+37       debug: {}
+38       args: "{{ none }}"
+               ^ column 13
+
+[WARNING]: Using a template for task args is unsafe in some situations (see https://docs.ansible.com/ansible/devel/reference_appendices/faq.html#argsplat-unsafe).
+Origin: <WORK>/playbook.yml:42:13
+
+40     - name: templated args omit
+41       debug: {}
+42       args: "{{ omit }}"
+               ^ column 13
+
+[WARNING]: Using a template for task args is unsafe in some situations (see https://docs.ansible.com/ansible/devel/reference_appendices/faq.html#argsplat-unsafe).
+Origin: <WORK>/playbook.yml:45:13
+
+43     - name: templated args dict with omit key
+44       debug: {}
+45       args: "{{ {'msg': omit, 'verbosity': 0} }}"
+               ^ column 13
+
+[WARNING]: Using a template for task args is unsafe in some situations (see https://docs.ansible.com/ansible/devel/reference_appendices/faq.html#argsplat-unsafe).
+Origin: <WORK>/playbook.yml:48:13
+
+46     - name: templated args native int
+47       debug: {}
+48       args: "{{ {'msg': 7} }}"
+               ^ column 13
+
+[WARNING]: Using a template for task args is unsafe in some situations (see https://docs.ansible.com/ansible/devel/reference_appendices/faq.html#argsplat-unsafe).
+Origin: <WORK>/playbook.yml:51:13
+
+49     - name: templated args native list
+50       debug: {}
+51       args: "{{ {'msg': ['a', 'b']} }}"
+               ^ column 13
+
+[WARNING]: Using a template for task args is unsafe in some situations (see https://docs.ansible.com/ansible/devel/reference_appendices/faq.html#argsplat-unsafe).
+Origin: <WORK>/playbook.yml:54:13
+
+52     - name: templated args value is not re-rendered
+53       debug: {}
+54       args: "{{ {'msg': 'val {{ 2 + 3 }}'} }}"
+               ^ column 13
+
+[WARNING]: Using a template for task args is unsafe in some situations (see https://docs.ansible.com/ansible/devel/reference_appendices/faq.html#argsplat-unsafe).
+Origin: <WORK>/playbook.yml:60:13
+
+58     - name: registered dict as args data
+59       debug: {}
+60       args: "{{ ureg.stdout | from_json }}"
+               ^ column 13
+
+[WARNING]: Using a template for task args is unsafe in some situations (see https://docs.ansible.com/ansible/devel/reference_appendices/faq.html#argsplat-unsafe).
+Origin: <WORK>/playbook.yml:65:17
+
+63         - name: block args template
+64           debug: {}
+65           args: "{{ {'msg': 'blockargs'} }}"
+                   ^ column 17
+
+[WARNING]: Using a template for task args is unsafe in some situations (see https://docs.ansible.com/ansible/devel/reference_appendices/faq.html#argsplat-unsafe).
+Origin: <WORK>/playbook.yml:68:13
+
+66     - name: templated args in a with_items loop
+67       debug: {}
+68       args: "{{ {'msg': 'item=' ~ item} }}"
+               ^ column 13
+
+[WARNING]: Using a template for task args is unsafe in some situations (see https://docs.ansible.com/ansible/devel/reference_appendices/faq.html#argsplat-unsafe).
+Origin: <WORK>/included.yml:3:9
+
+1 - name: included task sees loop var and args template
+2   debug: {}
+3   args: "{{ {'msg': thing ~ ':' ~ i} }}"
+          ^ column 9
+
+[WARNING]: Using a template for task args is unsafe in some situations (see https://docs.ansible.com/ansible/devel/reference_appendices/faq.html#argsplat-unsafe).
+Origin: <WORK>/playbook.yml:161:13
+
+159     - name: handler args template
+160       debug: {}
+161       args: "{{ {'msg': 'handlerargs'} }}"
+                ^ column 13
+

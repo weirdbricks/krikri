@@ -1,0 +1,111 @@
+# A keyword template that resolves to ansible's omit sentinel uses the
+# keyword's inherited/default value: retries: falls back to the implicit
+# retry count only with until:, connection: to the block/play keyword,
+# the ansible_connection variable, or the default plugin.
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: retries omit with until uses the default attempts
+      command: "false"
+      retries: "{{ omit }}"
+      delay: 0
+      until: false
+      ignore_errors: true
+      register: retry_result
+    - name: show exhausted attempts
+      debug:
+        var: retry_result.attempts
+    - name: retries default filter omit without until runs once
+      command: "echo once"
+      retries: "{{ nope | default(omit) }}"
+      delay: 0
+    - name: delay omit uses the default delay
+      command: "echo delayed"
+      retries: 1
+      delay: "{{ omit }}"
+      until: true
+    - name: task connection omit falls back to ansible_connection
+      command: "echo task-omit"
+      connection: "{{ omit }}"
+    - name: task connection omit inherits the block literal
+      block:
+        - name: block literal fallback
+          command: "echo block-omit"
+          connection: "{{ omit }}"
+      connection: local
+    - name: task connection default filter inherits the block literal
+      block:
+        - name: block literal fallback filter
+          command: "echo block-omit-filter"
+          connection: "{{ nope | default(omit) }}"
+      connection: local
+    - name: notify omit handlers
+      command: "echo notify"
+      changed_when: true
+      notify:
+        - handler retries omit
+        - handler connection omit
+    - meta: flush_handlers
+  handlers:
+    - name: handler retries omit
+      debug:
+        msg: handler-retries
+      retries: "{{ omit }}"
+      delay: 0
+    - name: handler connection omit
+      command: "echo handler-connection"
+      connection: "{{ omit }}"
+
+- hosts: plain
+  gather_facts: false
+  tasks:
+    - name: block connection local with task omit
+      block:
+        - name: inside task omit
+          command: "echo inherited-omit"
+          connection: "{{ omit }}"
+      connection: local
+    - name: block connection literal local
+      block:
+        - name: inside block local
+          command: "echo block-local"
+      connection: local
+    - name: block connection reaches included files
+      block:
+        - include_tasks: included.yml
+      connection: local
+    - name: block connection omit stays the raw parent template
+      block:
+        - name: inside block omit
+          command: "echo block-omit-raw"
+      connection: "{{ omit }}"
+      ignore_errors: true
+    - name: task connection omit uses the default ssh connection
+      command: "echo default-ssh"
+      connection: "{{ omit }}"
+      ignore_errors: true
+
+- hosts: plain
+  gather_facts: false
+  connection: "{{ omit }}"
+  vars:
+    ansible_connection: local
+  tasks:
+    - name: play connection omit with ansible_connection local
+      command: "echo play-omit-local"
+    - name: block connection omit with ansible_connection local
+      block:
+        - name: inside block var local
+          command: "echo block-omit-local"
+      connection: "{{ omit }}"
+    - name: task connection omit with ansible_connection local
+      command: "echo task-omit-local"
+      connection: "{{ omit }}"
+
+- hosts: plain
+  gather_facts: false
+  connection: "{{ omit }}"
+  tasks:
+    - name: play connection omit stays the raw template without a variable
+      command: "echo play-omit-raw"
+      ignore_errors: true

@@ -429,6 +429,8 @@ module Krikri
     # being attributed to the current host's own inventory_hostname)
     # uses exactly this combination: connection: local, no delegate_to:.
     property connection : String?
+    # The connection: of the closest enclosing block that has one.
+    property block_connection : String? = nil
     # delegate_facts: - when true alongside delegate_to:, a module's
     # returned ansible_facts (set_fact:, fact-gathering modules) attach to
     # the delegate_to: target's own hostvars instead of the delegating

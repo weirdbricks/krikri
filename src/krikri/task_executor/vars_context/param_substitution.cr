@@ -1118,26 +1118,140 @@ module Krikri
     # suppressed by `no_log:` (which only censors the task's result).
     @@argsplat_warning_seen = Set(String).new
 
-    # A templated `args:` is finalized with the task's args, so what it raises
-    # fails finalization, with the value's own position as the cause. Its value
-    # is not merged into the params. The failed result, or nil.
-    private def templated_args_failure(task : Task, substitutor : VarSubstitutor) : JSON::Any?
-      return nil unless expr = task.templated_keywords["args"]?
+    # A templated `args:` mapping is evaluated ONCE here: the same value is
+    # validated and converted into the extra module params merged after the
+    # task's own arg substitution, so a lookup inside the template runs once.
+    # Module-own args outrank `args:` (ansible's ChainTemplar layers), and
+    # the resolved values are data - never templated a second time.
+    private def resolve_templated_args(task : Task, substitutor : VarSubstitutor) : {JSON::Any?, Hash(String, String)?}
+      return {nil, nil} unless expr = task.templated_keywords["args"]?
       origin = keyword_value_origin(task, "args")
       text = "[WARNING]: Using a template for task args is unsafe in some situations " \
              "(see https://docs.ansible.com/ansible/devel/reference_appendices/faq.html#argsplat-unsafe).\n#{origin}\n\n"
       STDERR.print text if @@argsplat_warning_seen.add?(text)
-      substitutor.substitute(expr, strict: true)
-      nil
-    rescue ex
-      raise ex unless keyword_render_failure?(ex)
-      message = ex.message.to_s
-      wrapped = "Finalization of task args for '#{finalization_module_name(task)}' failed"
-      failed = finalization_failure_json(UndefinedVariableError.new(message), task)
-      TaskExecutor.stash_finalization_error_block(failed,
-        "[ERROR]: Task failed: #{wrapped}: #{message}\n\n#{args_failure_links(task, wrapped)}" \
-        "\n\n<<< caused by >>>\n\n#{message}\n#{origin}\n\n")
-      failed
+      begin
+        stripped_expr = expr.strip
+        value = if single_template_span?(stripped_expr)
+                  inner = VarSubstitutor.whole_span_expression(stripped_expr)
+                  node = VariableSubstitutor::JinjaRenderer.parse_verbatim_expression(inner)
+                  if dict = node.as?(KrikriJinja::Nodes::DictExprNode)
+                    VariableSubstitutor::JinjaRenderer.evaluate_dict_expression_node(dict, inner, substitutor.vars)
+                  else
+                    substitutor.evaluate_structured_strict(inner)
+                  end
+                else
+                  VariableSubstitutor::JinjaRenderer.evaluate_template_native(expr, substitutor.vars, strict: true)
+                end
+        return {nil, nil} if value.try(&.as_s?) == Krikri::OMIT_SENTINEL
+        hash = value.try(&.as_h?)
+        unless hash
+          type_name = value ? Krikri.python_type_name(value) : "NoneType"
+          raise UndefinedVariableError.new("Task args must resolve to a 'dict' not '#{type_name}'.")
+        end
+        cleaned = strip_omit_from_args_value(JSON::Any.new(hash))
+        extra = PlaybookParser.parse_templated_args_params(cleaned, finalization_module_name(task))
+        extra.reject! { |key, _| task.params.has_key?(key) }
+        {nil, extra}
+      rescue ex
+        if ex.is_a?(KrikriJinja::TemplateError) && args_syntax_template_error?(ex)
+          begin
+            substitutor.substitute(expr, strict: true)
+          rescue error
+            ex = error
+          end
+        end
+        raise ex unless keyword_render_failure?(ex) || render_failure?(ex)
+        message = args_template_failure_message(ex)
+        wrapped = "Finalization of task args for '#{finalization_module_name(task)}' failed"
+        failed = finalization_failure_json(UndefinedVariableError.new(message), task)
+        TaskExecutor.stash_finalization_error_block(failed,
+          "[ERROR]: Task failed: #{wrapped}: #{message}\n\n#{args_failure_links(task, wrapped)}" \
+          "\n\n<<< caused by >>>\n\n#{message}\n#{origin}\n\n")
+        {failed.as(JSON::Any), nil}
+      end
+    end
+
+    # True when *text* is exactly one `{{ ... }}` tag (nested literal braces
+    # inside quoted strings ignored), so its inner expression can be evaluated
+    # structurally; a multi-span/literal-text template renders as a string.
+    private def single_template_span?(text : String) : Bool
+      return false unless text.starts_with?("{{") && text.ends_with?("}}")
+      i = 2
+      quote : Char? = nil
+      depth = 0
+      while i < text.size
+        ch = text[i]
+        if q = quote
+          if ch == '\\' && i + 1 < text.size
+            i += 2
+            next
+          end
+          quote = nil if ch == q
+        elsif ch == '\'' || ch == '"'
+          quote = ch
+        elsif ch == '{'
+          depth += 1
+        elsif ch == '}'
+          if depth > 0
+            depth -= 1
+          elsif i + 1 < text.size && text[i + 1] == '}'
+            return i + 2 == text.size
+          end
+        end
+        i += 1
+      end
+      false
+    end
+
+    private def args_syntax_template_error?(ex : KrikriJinja::TemplateError) : Bool
+      return true if ex.kind == KrikriJinja::ErrorKind::Syntax
+      raw = ex.raw_message
+      raw.starts_with?("unclosed") || raw.starts_with?("unknown filter") || raw.starts_with?("unknown test")
+    end
+
+    private def args_template_failure_message(ex : Exception) : String
+      message = ex.is_a?(KrikriJinja::TemplateError) ? ex.raw_message : ex.message.to_s
+      if matched = message.match(/\Aunknown filter "(.+)"\z/)
+        return TemplateSyntaxErrorText.wrap("No filter named '#{matched[1]}'.")
+      end
+      if matched = message.match(/\Aunknown test "(.+)"\z/)
+        return TemplateSyntaxErrorText.wrap("No test named '#{matched[1]}'.")
+      end
+      if !TemplateSyntaxErrorText.prefixed?(message) &&
+         (ex.is_a?(VariableSubstitutor::FilterEngine::UnknownFilterError) ||
+         message.starts_with?("No filter named") || message.starts_with?("No test named"))
+        message = TemplateSyntaxErrorText.wrap(message)
+      end
+      message
+    end
+
+    private def strip_omit_from_args_value(value : JSON::Any) : JSON::Any
+      case raw = value.raw
+      when Hash
+        cleaned = Hash(String, JSON::Any).new
+        raw.each do |key, entry|
+          next if entry.as_s? == Krikri::OMIT_SENTINEL
+          cleaned[key] = strip_omit_from_args_value(entry)
+        end
+        JSON::Any.new(cleaned)
+      when Array
+        JSON::Any.new(raw.compact_map do |entry|
+          next nil if entry.as_s? == Krikri::OMIT_SENTINEL
+          strip_omit_from_args_value(entry)
+        end)
+      else
+        value
+      end
+    end
+
+    private def merge_templated_args_params(task : Task, params : Hash(String, String), extra : Hash(String, String)?) : Hash(String, String)
+      return params unless extra && !extra.empty?
+      merged = params.dup
+      extra.each do |key, value|
+        next if task.params.has_key?(key)
+        merged[key] = value
+      end
+      merged
     end
 
     # Real blames the task and then its module key; the two collapse into one

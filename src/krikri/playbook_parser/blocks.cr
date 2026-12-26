@@ -182,6 +182,12 @@ module Krikri
       # it prints).
       saved_remote_user = play.remote_user
       play.remote_user = task_hash["remote_user"]?.try { |v| safe_yaml_to_string(v).strip } || play.remote_user
+      # connection: too, but kept apart from the play's own value, which
+      # reaches the tasks through the host's connection variables.
+      saved_block_connection = play.block_connection
+      if (block_connection = task_hash["connection"]?) && !block_connection.raw.nil?
+        play.block_connection = safe_yaml_to_string(block_connection)
+      end
       # port: rides the same ambient-default chain as remote_user: (task >
       # block > play). A block that writes its own value shadows the
       # enclosing scope for its children; an explicit null does not (real's
@@ -318,6 +324,7 @@ module Krikri
         play.become_flags = saved_become_flags
         play.become_method = saved_become_method
         play.remote_user = saved_remote_user
+        play.block_connection = saved_block_connection
         play.port = saved_port
         play.port_expr = saved_port_expr
         play.port_invalid = saved_port_invalid

@@ -406,6 +406,8 @@ module Krikri
     # `vars: {ansible_user: ...}` reads as a task-level one here too.
     private def self.play_tasks_have_connection_override?(tasks : Array(Task)) : Bool
       tasks.each do |task|
+        # A connection: keyword can keep the task off this host altogether.
+        return true if task.connection || task.block_connection
         return true if ConnectionSettings::CONNECTION_VAR_KEYS.any? { |key| task.vars.has_key?(key) }
         return true if (bt = task.block_tasks) && play_tasks_have_connection_override?(bt)
         return true if (rt = task.rescue_tasks) && play_tasks_have_connection_override?(rt)

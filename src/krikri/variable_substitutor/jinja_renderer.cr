@@ -1573,6 +1573,94 @@ module Krikri
         JSON::Any.new(prepared)
       end
 
+      # Native value of a full template string (block tags included), for
+      # callers resolving a templated value to a container: ansible's
+      # native_concat keeps a container when the render emitted exactly one
+      # `{{ }}` chunk and no literal text, else returns the rendered string.
+      def self.evaluate_template_native(source : String, vars : Hash(String, JSON::Any),
+                                        strict : Bool = true) : JSON::Any?
+        node = KrikriJinja::Parser.parse(
+          source,
+          KrikriJinja::LexerOptions.new(verbatim_expression_strings: true)
+        )
+        value = VarSubstitutor.with_prepared_value_scope do
+          force_whole_structure_leaves!(source, vars)
+          resolver = JinjaVarResolver.new(vars, VarSubstitutor.new(vars: vars), strict)
+          PythonFilterRunner.scan_for_filter_use(node, vars["playbook_dir"]?.try(&.as_s?))
+          KrikriJinja.default_engine.render_parsed_value(
+            node, resolver: resolver,
+            undefined: strict ? KrikriJinja.ansible_strict_undefined : KrikriJinja::Undefined.new(nil, chainable: true),
+            host_context: JinjaHostContext.new(vars)
+          )
+        end
+        return nil if value.raw.is_a?(KrikriJinja::Undefined)
+        result = KrikriJinja.to_json_any(restore_deferred_members(value))
+        VarSubstitutor.taint_result(vars, source, result)
+        result
+      end
+
+      # Parse one `{{ }}` expression with task-param (verbatim string)
+      # lexer options, for callers that need the AST (templated args:).
+      def self.parse_verbatim_expression(source : String) : KrikriJinja::Nodes::ExprNode
+        KrikriJinja.parse_expression(
+          TuplePlusRewrite.rewrite(source),
+          KrikriJinja::LexerOptions.new(verbatim_expression_strings: true)
+        )
+      end
+
+      # A dict literal in a templated `args:` value: evaluate each mapping
+      # value in sorted key order (ansible's ChainTemplar.get sorts keys and
+      # templates each value lazily), wrapping a failing value with the same
+      # "Error while resolving value for '<key>'" message. Real resolves a
+      # plain variable reference as data without touching it; only the
+      # literal-dict shape is evaluated here.
+      def self.evaluate_dict_expression_node(dict : KrikriJinja::Nodes::DictExprNode, source : String,
+                                             vars : Hash(String, JSON::Any), strict : Bool = true) : JSON::Any
+        evaluated = VarSubstitutor.with_prepared_value_scope do
+          force_whole_structure_leaves!(source, vars)
+          resolver = JinjaVarResolver.new(vars, VarSubstitutor.new(vars: vars), strict)
+          VarSubstitutor.emit_expression_fact_deprecations(dict, vars, resolver)
+          PythonFilterRunner.scan_for_filter_use(dict, vars["playbook_dir"]?.try(&.as_s?))
+          pairs = [] of {String, KrikriJinja::Nodes::ExprNode}
+          dict.keys.each_with_index do |key_node, idx|
+            key_value = KrikriJinja.default_engine.evaluate_parsed(key_node, resolver: resolver,
+              undefined: strict ? KrikriJinja.ansible_strict_undefined : KrikriJinja::Undefined.new(nil, chainable: true),
+              host_context: JinjaHostContext.new(vars))
+            pairs << {KrikriJinja.stringify(key_value), dict.values[idx]}
+          end
+          pairs.sort_by! { |pair| pair[0] }
+          result = Hash(String, JSON::Any).new
+          pairs.each do |key_text, value_node|
+            begin
+              value = KrikriJinja.default_engine.evaluate_parsed(value_node, resolver: resolver,
+                undefined: strict ? KrikriJinja.ansible_strict_undefined : KrikriJinja::Undefined.new(nil, chainable: true),
+                host_context: JinjaHostContext.new(vars))
+              result[key_text] = if value.raw.is_a?(KrikriJinja::Undefined)
+                                   JSON::Any.new(nil)
+                                 else
+                                   elide_omitted(KrikriJinja.to_json_any(restore_deferred_members(value)))
+                                 end
+            rescue e : Exception
+              detail = e.is_a?(KrikriJinja::TemplateError) ? e.raw_message : e.message.to_s
+              if matched = detail.match(/\Aunknown filter "(.+)"\z/)
+                raise TemplateSyntaxError.new(Krikri::TemplateSyntaxErrorText.wrap("No filter named '#{matched[1]}'."))
+              end
+              if matched = detail.match(/\Aunknown test "(.+)"\z/)
+                raise TemplateSyntaxError.new(Krikri::TemplateSyntaxErrorText.wrap("No test named '#{matched[1]}'."))
+              end
+              wrapped = UndefinedVariableError.new("Error while resolving value for '#{key_text}': #{detail}",
+                Krikri.undefined_message_blamed_name(detail))
+              wrapped.value_resolution_wrapped = true
+              raise wrapped
+            end
+          end
+          result
+        end
+        result = JSON::Any.new(evaluated)
+        VarSubstitutor.taint_result(vars, source, result)
+        result
+      end
+
       # Structured (typed) evaluation of a bare expression against the
       # LAZY variable scope every other evaluation path uses
       # (JinjaVarResolver -> prepare_var's recursive re-templating).

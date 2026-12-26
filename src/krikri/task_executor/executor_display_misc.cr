@@ -2219,7 +2219,7 @@ module Krikri
     # include_tasks warns, its running sibling prints no block at all).
     private def warn_include_item_label_failure(task : Task, vars_context : Hash(String, JSON::Any), host : Host) : Nil
       return unless task.loop_kw.label
-      return unless item = vars_context[task.loop_kw.var || "item"]?
+      return unless item = vars_context[loop_var_name_for(task, host.name)]?
       item_label_for(task, item, vars_context, host)
     end
 
@@ -2278,7 +2278,7 @@ module Krikri
     # bound item itself under loop_var or "item".
     private def included_line_label_value(task : Task, item_label : String?, vars_context : Hash(String, JSON::Any)) : JSON::Any?
       return JSON::Any.new(item_label) if task.loop_kw.label
-      bound = vars_context[(task.loop_kw.var || "item")]?
+      bound = vars_context[vars_context["ansible_loop_var"]?.try(&.as_s?) || task.loop_kw.var || "item"]?
       bound
     end
 

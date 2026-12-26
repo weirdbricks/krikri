@@ -1,0 +1,2 @@
+- name: inside the included file
+  command: "echo included"

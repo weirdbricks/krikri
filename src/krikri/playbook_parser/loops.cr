@@ -554,8 +554,11 @@ module Krikri
       task.loop_kw.label = loop_control["label"]?.try(&.as_s?)
       task.loop_kw.extended = parse_become_value(loop_control["extended"]?) || false
       {"loop_var", "index_var", "pause", "extended"}.each do |attr|
-        next unless expr = template_expression(loop_control[attr]?)
-        (task.loop_control_templates ||= Hash(String, String).new)[attr] = expr
+        if expr = template_expression(loop_control[attr]?)
+          (task.loop_control_templates ||= Hash(String, String).new)[attr] = expr
+        elsif attr == "pause" && (pause_yaml = loop_control[attr]?)
+          task.loop_kw.pause_raw = JSON.parse(pause_yaml.to_json)
+        end
       end
     end
   end

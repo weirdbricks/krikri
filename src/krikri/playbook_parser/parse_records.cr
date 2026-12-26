@@ -465,6 +465,10 @@ module Krikri
     # loop_control.extended - exposes the `ansible_loop` dict (index,
     # first/last, allitems, nextitem/previtem, ...) for the iteration.
     property? extended : Bool = false
+    # A literal loop_control.pause value, kept YAML-typed for the runtime
+    # float conversion (and its conversion error). A templated value lives
+    # in Task#loop_control_templates instead.
+    property pause_raw : JSON::Any? = nil
   end
 
   # include_vars: - only set when module_name == "_include_vars".

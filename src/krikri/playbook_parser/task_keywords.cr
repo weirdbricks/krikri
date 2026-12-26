@@ -339,6 +339,7 @@ module Krikri
       task.no_log_own_scope = written_no_log_scope(task_hash, source_file, source_map, source_prefix, source_index)
       if play
         task.no_log_parent_scope = play.no_log_scope
+        task.block_connection = play.block_connection
         if !task.no_log_explicit? && (scope = play.no_log_scope)
           scope.apply(task)
         end

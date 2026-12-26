@@ -304,7 +304,7 @@ module Krikri
 
       registered = publish_and_render_task_vars(task, host, vars_context, loop_lenient_vars)
 
-      apply_connection_user_and_extra_vars(task, vars_context, include_legacy_ssh_aliases)
+      apply_connection_user_and_extra_vars(task, host, vars_context, include_legacy_ssh_aliases)
 
       apply_templated_delegate_and_connection_keys(task, host, vars_context, include_legacy_ssh_aliases)
 
@@ -462,7 +462,7 @@ module Krikri
 
     # build_vars_context's connection/user/extra-vars/alias-fill
     # tiers (issue #3295 leftover): extracted verbatim; order retained.
-    private def apply_connection_user_and_extra_vars(task : Task, vars_context : Hash(String, JSON::Any), include_legacy_ssh_aliases : Bool) : Nil
+    private def apply_connection_user_and_extra_vars(task : Task, host : Host, vars_context : Hash(String, JSON::Any), include_legacy_ssh_aliases : Bool) : Nil
       # connection: local (or any other connection: override) on this
       # ONE task - independent of delegate_to:, which changes which
       # host's vars/facts apply rather than how the module runs. Every
@@ -475,8 +475,8 @@ module Krikri
       # module against the real target over SSH instead of locally on
       # the controller. Found via robertdebock.backup's own "Create
       # backup_directory" task.
-      if task_connection = task.connection
-        vars_context["ansible_connection"] = JSON::Any.new(task_connection)
+      if connection = connection_keyword(task, host, vars_context)
+        vars_context["ansible_connection"] = JSON::Any.new(connection)
       end
 
       # remote_user: - the connection user, surfaced as ansible_user
@@ -518,6 +518,27 @@ module Krikri
         vars_context["ansible_user"] = JSON::Any.new(env_user)
         vars_context["ansible_ssh_user"] = JSON::Any.new(env_user)
       end
+    end
+
+    # The connection: a task asks for, or its enclosing block or play, or nil
+    # when none does. An ansible_connection variable outranks an inherited
+    # one. A value that renders to omit falls back to the inherited one as
+    # written: real never templates that, so a template there names no plugin.
+    private def connection_keyword(task : Task, host : Host, vars_context : Hash(String, JSON::Any)) : String?
+      own = task.connection
+      return own if own && !omitted_keyword?(own, vars_context)
+      return nil unless inherited = task.block_connection || @connection
+      return nil if task.delegate_to || var_layer_defines?(task, host, "ansible_connection")
+      return inherited unless template_marker?(inherited) && (own || omitted_keyword?(inherited, vars_context))
+      "{% raw %}#{inherited}{% endraw %}"
+    end
+
+    private def omitted_keyword?(text : String, vars_context : Hash(String, JSON::Any)) : Bool
+      return false unless text.includes?("omit") && template_marker?(text)
+      VarSubstitutor.new(vars: vars_context).substitute(text) == Krikri::OMIT_SENTINEL
+    rescue
+      # The keyword's own post-validation reports what failed here.
+      false
     end
 
     # build_vars_context's templated-delegate naming, SSH-key

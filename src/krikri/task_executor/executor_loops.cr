@@ -1670,6 +1670,22 @@ module Krikri
         path && File.file?(path) ? {path, File.read_lines(path)} : nil
       end
 
+      if ex.is_a?(LoopControlInvalidNameError)
+        origin = keyword_value_origin(task, ex.keyword)
+        node = ErrorBlock::Node.new("Invalid '#{ex.keyword}'.")
+        node.with_chain(ErrorBlock::DIRECT_CAUSE, true,
+          ErrorBlock::Node.new("Invalid variable name '#{ex.name}'.",
+            source_context: origin,
+            help_text: "Variable names must be strings starting with a letter or underscore character, and contain only letters, numbers and underscores."))
+        ErrorBlock.emit(node)
+        return
+      end
+      if ex.is_a?(LoopControlConversionError)
+        origin = keyword_value_origin(task, ex.keyword)
+        ErrorBlock.emit(ErrorBlock.keyword_chain(ex.keyword, ex.conversion, origin, origin))
+        return
+      end
+
       text = if ex.is_a?(LoopControlKeywordError)
                "[ERROR]: #{msg}\n#{keyword_value_origin(task, ex.keyword)}\n\n"
              elsif ex.is_a?(LoopLookupError) && ex.origin_known?
@@ -2331,13 +2347,165 @@ module Krikri
       items
     end
 
-    # Real post-validates loop_control: once, after the loop source resolves.
-    private def check_loop_control_keywords(task : Task, host : Host, vars_context : Hash(String, JSON::Any)) : Nil
-      task.loop_control_templates.try &.each do |keyword, expr|
-        result = render_keyword_template(task, keyword, expr, vars_context, host: host)
-        next unless (ex = result.error) && keyword_render_failure?(ex)
-        raise LoopControlKeywordError.new(keyword, ex.message)
+    # The loop_control values resolved for one task on one host. Kept off
+    # Task: a task is shared by every host fiber, while loop_control
+    # templates resolve per host (and per task run).
+    private struct ResolvedLoopControl
+      getter loop_var : String?
+      getter index_var : String?
+      getter? extended : Bool
+      getter pause : Float64
+
+      def initialize(@loop_var : String?, @index_var : String?, @extended : Bool, @pause : Float64)
       end
+    end
+
+    @loop_control_resolutions = Hash({UInt64, String}, ResolvedLoopControl).new
+
+    private def resolved_loop_control(task : Task, host_name : String?) : ResolvedLoopControl
+      if host_name && (entry = @loop_control_resolutions[{task.object_id, host_name}]?)
+        return entry
+      end
+      ResolvedLoopControl.new(task.loop_kw.var, task.index_var, task.loop_kw.extended?, 0.0)
+    end
+
+    private def loop_var_for(task : Task, host_name : String?) : String?
+      resolved_loop_control(task, host_name).loop_var
+    end
+
+    private def loop_var_name_for(task : Task, host_name : String?) : String
+      loop_var_for(task, host_name) || "item"
+    end
+
+    private def index_var_for(task : Task, host_name : String?) : String?
+      resolved_loop_control(task, host_name).index_var
+    end
+
+    private def loop_extended_for?(task : Task, host_name : String?) : Bool
+      resolved_loop_control(task, host_name).extended?
+    end
+
+    private def loop_pause_for(task : Task, host_name : String?) : Float64
+      resolved_loop_control(task, host_name).pause
+    end
+
+    private def sleep_before_loop_item(task : Task, host : Host, idx : Int32) : Nil
+      return if idx == 0
+      pause = loop_pause_for(task, host.name)
+      sleep(pause.seconds) if pause > 0
+    end
+
+    # Real post-validates loop_control: once, after the loop source resolves,
+    # in LoopControl's attribute order (loop_var, index_var, label, pause,
+    # extended) and then validates the two variable names. The resolved values
+    # are what every loop path binds/displays.
+    private def check_loop_control_keywords(task : Task, host : Host, vars_context : Hash(String, JSON::Any)) : Nil
+      templates = task.loop_control_templates || Hash(String, String).new
+      loop_var = resolve_loop_control_name(task, "loop_var", templates, task.loop_kw.var, host, vars_context)
+      index_var = resolve_loop_control_name(task, "index_var", templates, task.index_var, host, vars_context)
+      pause = resolve_loop_control_pause(task, templates, host, vars_context)
+      extended = resolve_loop_control_extended(task, templates, host, vars_context)
+      if loop_var && !valid_loop_variable_name?(loop_var)
+        raise LoopControlInvalidNameError.new("loop_var", loop_var)
+      end
+      if index_var && !valid_loop_variable_name?(index_var)
+        raise LoopControlInvalidNameError.new("index_var", index_var)
+      end
+      @loop_control_resolutions[{task.object_id, host.name}] = ResolvedLoopControl.new(loop_var, index_var, extended, pause)
+    end
+
+    private def resolve_loop_control_name(task : Task, keyword : String, templates : Hash(String, String),
+                                          literal : String?, host : Host, vars_context : Hash(String, JSON::Any)) : String?
+      if expr = templates[keyword]?
+        result = render_keyword_template(task, keyword, expr, vars_context, host: host)
+        if ex = result.error
+          raise LoopControlKeywordError.new(keyword, loop_control_failure_message(ex)) if render_failure?(ex)
+          raise ex
+        end
+        rendered = result.value
+        return nil if rendered == Krikri::OMIT_SENTINEL
+        return rendered
+      end
+      literal
+    end
+
+    private def resolve_loop_control_pause(task : Task, templates : Hash(String, String),
+                                           host : Host, vars_context : Hash(String, JSON::Any)) : Float64
+      if expr = templates["pause"]?
+        result = render_keyword_template(task, "pause", expr, vars_context, host: host)
+        if ex = result.error
+          raise LoopControlKeywordError.new("pause", loop_control_failure_message(ex)) if render_failure?(ex)
+          raise ex
+        end
+        rendered = result.value
+        return 0.0 if rendered == Krikri::OMIT_SENTINEL
+        return convert_loop_pause_text(task, rendered)
+      end
+      return 0.0 unless raw = task.loop_kw.pause_raw
+      convert_loop_pause_raw(task, raw)
+    end
+
+    private def loop_pause_conversion_error(task : Task, value_repr : String) : LoopControlConversionError
+      LoopControlConversionError.new("pause", KeywordMessage.conversion(value_repr, "float"))
+    end
+
+    private def convert_loop_pause_text(task : Task, rendered : String) : Float64
+      stripped = rendered.strip
+      if parsed = stripped.to_f?
+        return parsed
+      end
+      return 1.0 if stripped.downcase == "true"
+      return 0.0 if stripped.downcase == "false"
+      raise loop_pause_conversion_error(task, ResultDisplay.python_repr(JSON::Any.new(rendered)))
+    end
+
+    private def convert_loop_pause_raw(task : Task, raw : JSON::Any) : Float64
+      case value = raw.raw
+      when Nil     then 0.0
+      when Bool    then value ? 1.0 : 0.0
+      when Int64   then value.to_f64
+      when Float64 then value
+      when String  then convert_loop_pause_text(task, value)
+      else              raise loop_pause_conversion_error(task, ResultDisplay.python_repr(raw))
+      end
+    end
+
+    private def resolve_loop_control_extended(task : Task, templates : Hash(String, String),
+                                              host : Host, vars_context : Hash(String, JSON::Any)) : Bool
+      if expr = templates["extended"]?
+        result = render_keyword_template(task, "extended", expr, vars_context, host: host)
+        if ex = result.error
+          raise LoopControlKeywordError.new("extended", loop_control_failure_message(ex)) if render_failure?(ex)
+          raise ex
+        end
+        rendered = result.value
+        return false if rendered == Krikri::OMIT_SENTINEL
+        decided = ansible_become_string_boolean(rendered)
+        return decided unless decided.nil?
+        raise LoopControlConversionError.new("extended", KeywordMessage.conversion(ResultDisplay.python_repr(JSON::Any.new(rendered)), "bool"))
+      end
+      task.loop_kw.extended?
+    end
+
+    private def loop_control_failure_message(ex : Exception) : String
+      message = ex.is_a?(KrikriJinja::TemplateError) ? ex.raw_message : ex.message.to_s
+      if matched = message.match(/\Aunknown filter "(.+)"\z/)
+        return TemplateSyntaxErrorText.wrap("No filter named '#{matched[1]}'.")
+      end
+      if matched = message.match(/\Aunknown test "(.+)"\z/)
+        return TemplateSyntaxErrorText.wrap("No test named '#{matched[1]}'.")
+      end
+      if !TemplateSyntaxErrorText.prefixed?(message) &&
+         (ex.is_a?(VariableSubstitutor::FilterEngine::UnknownFilterError) ||
+         message.starts_with?("No filter named") || message.starts_with?("No test named"))
+        message = TemplateSyntaxErrorText.wrap(message)
+      end
+      message
+    end
+
+    private def valid_loop_variable_name?(name : String) : Bool
+      return false unless name.matches?(/\A[A-Za-z_][A-Za-z0-9_]*\z/)
+      !{"True", "False", "None", "true", "false", "none", "not"}.includes?(name)
     end
 
     # The shared strict loop-item render: pushes the loop keyword's
@@ -2476,9 +2644,9 @@ module Krikri
     # Its msg names the VARIABLE, not the loop: Display.warning(msg:
     # f"The variable {var_value!r} is {conflict}."), with the same help
     # text and obj.
-    private def warn_loop_var_collision(task : Task, vars_context : Hash(String, JSON::Any), loop_items : Array(JSON::Any)) : Nil
+    private def warn_loop_var_collision(task : Task, host : Host, vars_context : Hash(String, JSON::Any), loop_items : Array(JSON::Any)) : Nil
       return if loop_items.empty?
-      loop_var = task.loop_kw.var || "item"
+      loop_var = loop_var_name_for(task, host.name)
       return unless vars_context.has_key?(loop_var)
       Krikri::ResultDisplay.emit_display_warning(
         "The variable '#{loop_var}' is already in use.\n" \
@@ -2499,8 +2667,8 @@ module Krikri
     # the loop's own names never clobber the fresh binding (an included
     # task inherits its outer loop's item under the same key).
     private def bind_loop_item_vars(task : Task, host : Host, vars_context : Hash(String, JSON::Any), item : JSON::Any, idx : Int32, all_items : Array(JSON::Any), set_fact_keys : Set(String)?) : Nil
-      loop_var = task.loop_kw.var
-      index_var = task.index_var
+      loop_var = loop_var_for(task, host.name)
+      index_var = index_var_for(task, host.name)
       vars_context["item"] = item unless loop_var
       vars_context[loop_var] = item if loop_var
       vars_context["ansible_loop_var"] = JSON::Any.new(loop_var || "item")
@@ -2508,7 +2676,7 @@ module Krikri
         vars_context[index_var] = JSON::Any.new(idx.to_i64)
         vars_context["ansible_index_var"] = JSON::Any.new(index_var)
       end
-      vars_context["ansible_loop"] = ansible_loop_vars(all_items, idx) if task.loop_kw.extended?
+      vars_context["ansible_loop"] = ansible_loop_vars(all_items, idx) if loop_extended_for?(task, host.name)
       task.vars.each do |key, raw_value|
         next if (key == "item" && loop_var.nil?) || key == loop_var || key == index_var || key == "ansible_loop_var" || key == "ansible_index_var"
         next if set_fact_keys.try(&.includes?(key)) || set_fact_outranks_task_var?(host.name, key)
@@ -2544,7 +2712,7 @@ module Krikri
       # The loop-source render succeeded and there is something to iterate,
       # which is exactly the point real's _run_loop (and its loop_control
       # check) is reached - see warn_loop_var_collision.
-      warn_loop_var_collision(task, base_vars_context, rendered_items)
+      warn_loop_var_collision(task, host, base_vars_context, rendered_items)
 
       # Per-item fact target, for delegate_to:/delegate_facts: - only ever
       # diverges from `host` in the non-batched branch below (batching is
@@ -2577,7 +2745,7 @@ module Krikri
       # this fiber, in iteration order, so the per-item fact state below can
       # ride one frame whose flag is set per item (see
       # VarSubstitutor#emit_loop_item_fact_deprecation).
-      VarSubstitutor.push_loop_item_fact_state(task.loop_kw.var || "item")
+      VarSubstitutor.push_loop_item_fact_state(loop_var_name_for(task, host.name))
       # Deprecation blocks raised while the iterations template their own
       # when:/args. Real's worker runs each item in its own
       # DeferredWarningContext, so those blocks ride the item's result and
@@ -2646,6 +2814,7 @@ module Krikri
           # only the last item).
           loop_set_fact_keys = Set(String).new
           rendered_items.each_with_index do |item, idx|
+            sleep_before_loop_item(task, host, idx)
             ResultDisplay.begin_task_deprecation_capture
             item_deprecation_start = ResultDisplay.task_deprecation_capture_size
             vars_context = running_vars_context.dup
@@ -2786,7 +2955,7 @@ module Krikri
             # live-verified vs 2.21.6: a looped yum task's items
             # each print their FAILED - RETRYING lines and carry
             # the attempts key in check mode).
-            result = if plan = retry_plan(task)
+            result = if plan = retry_plan(task, host, vars_context)
                        # Ansible retries each loop item independently
                        # under until:/retries:, so the loop_items branch
                        # must reach the until branch rather than return
@@ -2955,6 +3124,9 @@ module Krikri
       # the deadline (execute_task_once -> PluginManager.execute_plugin,
       # remote kill included).
       return false if task.timeout_kw.value || task.timeout_kw.expr
+      # loop_control.pause waits between iterations, which a shared SSH
+      # round trip cannot do: run these one at a time.
+      return false if loop_pause_for(task, host.name) != 0.0
       # An `async:` item is a DETACHED job the controller then polls, so each
       # iteration owns an ASYNC POLL/OK/FAILED line and a result carrying
       # ansible_job_id/results_file/started/finished. A batched loop runs
@@ -3255,7 +3427,7 @@ module Krikri
     private def emit_loop_item_label_fact_deprecation(task : Task, tagged : Array(Array(String)),
                                                       vars_context : Hash(String, JSON::Any)) : Nil
       return if tagged.empty?
-      loop_var = task.loop_kw.var || "item"
+      loop_var = vars_context["ansible_loop_var"]?.try(&.as_s?) || task.loop_kw.var || "item"
       if label = task.loop_kw.label
         return unless label_reads_tagged_path?(label, loop_var, tagged, vars_context)
         origin = ResultDisplay.param_value_origin(task.source_file, task.source_line, "label", text: label)
@@ -3320,17 +3492,19 @@ module Krikri
       # under "item" left `.filename` read off an Integer, so the label
       # failed and the item line printed `(item=None)` where real shows the
       # rendered label (issue #2201).
+      loop_var = loop_var_for(task, host.name)
+      index_var = index_var_for(task, host.name)
       item_context["item"] = item
-      if loop_var = task.loop_kw.var
+      if loop_var
         item_context[loop_var] = item
       end
-      item_context["ansible_loop_var"] = JSON::Any.new(task.loop_kw.var || "item")
-      item_context["ansible_loop"] = ansible_loop_vars(loop_items, idx) if task.loop_kw.extended?
+      item_context["ansible_loop_var"] = JSON::Any.new(loop_var || "item")
+      item_context["ansible_loop"] = ansible_loop_vars(loop_items, idx) if loop_extended_for?(task, host.name)
       # loop_control.index_var is bound during execution -
       # a label referencing it (`label: "LBL-{{ i }}"`)
       # rendered as "LBL-undefined" without the binding
       # here (the label sees the index).
-      if index_var = task.index_var
+      if index_var
         item_context[index_var] = JSON::Any.new(idx.to_i64)
         item_context["ansible_index_var"] = JSON::Any.new(index_var)
       end
@@ -3341,7 +3515,7 @@ module Krikri
       # loop_var real never binds `item`, so the task's own definition must
       # land here (issue #2201 above).
       task.vars.each do |key, raw_value|
-        next if (key == "item" && task.loop_kw.var.nil?) || key == task.loop_kw.var || key == task.index_var || key == "ansible_loop_var" || key == "ansible_index_var"
+        next if (key == "item" && loop_var.nil?) || key == loop_var || key == index_var || key == "ansible_loop_var" || key == "ansible_index_var"
         next if set_fact_outranks_task_var?(host.name, key)
         item_context[key] = raw_value
       end
@@ -3425,7 +3599,7 @@ module Krikri
         # prints nothing when exporting the item result raises (the
         # `displayed` verdict above, issue #2378).
         unless Krikri::Oneline.enabled? || !item_displayed
-          puts "skipping: [#{connection_host}] => (item=#{shown}) #{skipped_loop_item_suffix_for(task, skipped.false_condition || task.when_condition, item, idx, no_log: item_no_log)}".colorize(:cyan)
+          puts "skipping: [#{connection_host}] => (item=#{shown}) #{skipped_loop_item_suffix_for(task, skipped.false_condition || task.when_condition, item, idx, no_log: item_no_log, host_name: host.name)}".colorize(:cyan)
         end
         # Real records EVERY iterated item in the registered `results`,
         # the when:-false ones included - dropping them left a later
@@ -3433,7 +3607,7 @@ module Krikri
         # printing a single bare `skipping:` where Ansible prints one line
         # per skipped item (konstruktoid.hardening's audit loop over an
         # earlier all-skipped loop's results).
-        state.results << JSON::Any.new(loop_item_skip_result(task, item, idx, skipped.false_condition, skipped.deprecations))
+        state.results << JSON::Any.new(loop_item_skip_result(task, item, idx, skipped.false_condition, skipped.deprecations, host.name))
         return
       end
 
@@ -3488,7 +3662,7 @@ module Krikri
         item_no_log = resolve_loop_item_no_log(task, item, idx, loop_items, base_vars_context, host)
         item_shown = item_no_log ? "(censored due to no_log)" : item_label
         unless Krikri::Oneline.enabled?
-          puts "skipping: [#{connection_host}] => (item=#{item_shown}) #{Krikri::ResultDisplay.skip_result_suffix(result, loop_items[idx]?, task.loop_kw.var, module_name: task.module_name, no_log: item_no_log)}".colorize(:cyan)
+          puts "skipping: [#{connection_host}] => (item=#{item_shown}) #{Krikri::ResultDisplay.skip_result_suffix(result, loop_items[idx]?, loop_var_for(task, host.name), module_name: task.module_name, no_log: item_no_log)}".colorize(:cyan)
         end
       else
         state.executed_count += 1
@@ -3560,12 +3734,12 @@ module Krikri
           ))
           host_label = delegate_target ? "#{host.name} -> #{delegate_target}" : host.name
           dump = JSON::Any.new({
-            "ansible_loop_var" => JSON::Any.new(task.loop_kw.var || "item"),
+            "ansible_loop_var" => JSON::Any.new(loop_var_name_for(task, host.name)),
             "changed"          => JSON::Any.new(changed),
             "msg"              => JSON::Any.new(unreachable_msg),
             "unreachable"      => JSON::Any.new(true),
           })
-          append_loop_item_bindings(task, dump.as_h, item, idx)
+          append_loop_item_bindings(task, dump.as_h, item, idx, host.name)
           # Real's per-item dump strips the exception the block above
           # already displayed (only the aggregate fatal's own results
           # array keeps it).
@@ -3622,7 +3796,7 @@ module Krikri
         # stash_finalization_error_block) - print it in iteration order,
         # just before this item's failed line, where Ansible puts it.
         TaskExecutor.flush_deferred_finalization_error_block(result)
-        ResultDisplay.display_result(host, result, resolve_task_diff_mode(task, base_vars_context), item_label: item_label, ignore_errors: resolve_failure_ignore_errors(task, result, base_vars_context), no_log: resolve_loop_item_no_log(task, item, idx, loop_items, base_vars_context, host), module_name: task.module_name, delegate_target: delegate_target, source_task: task, loop_item: item, loop_var_name: task.loop_kw.var, loop_index_var: task.index_var, loop_index: idx)
+        ResultDisplay.display_result(host, result, resolve_task_diff_mode(task, base_vars_context), item_label: item_label, ignore_errors: resolve_failure_ignore_errors(task, result, base_vars_context), no_log: resolve_loop_item_no_log(task, item, idx, loop_items, base_vars_context, host), module_name: task.module_name, delegate_target: delegate_target, source_task: task, loop_item: item, loop_var_name: loop_var_for(task, host.name), loop_index_var: index_var_for(task, host.name), loop_index: idx)
       end
 
       result_hash = result.as_h.dup
@@ -3640,7 +3814,7 @@ module Krikri
       # normalize!'s loop-item restack to move ansible_loop_var/item
       # ahead of the payload and the derived lines last (issue #2657).
       result_hash = with_command_lines_augmented(JSON::Any.new(result_hash)).as_h
-      append_loop_item_bindings(task, result_hash, item, idx)
+      append_loop_item_bindings(task, result_hash, item, idx, host.name)
       state.results << JSON::Any.new(result_hash)
     end
 
@@ -3952,7 +4126,7 @@ module Krikri
           # so a later read of the aggregate trips the block again (see
           # VarSubstitutor#record_loop_result_tagged_paths).
           VarSubstitutor.record_loop_result_tagged_paths(host.name, register_name,
-            task.loop_kw.var || "item", tagged_item_paths || [] of Array(Array(String)))
+            loop_var_name_for(task, host.name), tagged_item_paths || [] of Array(Array(String)))
           @hv_generation += 1
         end
       end
@@ -4039,7 +4213,8 @@ module Krikri
     # 2.21 they are declared fields, so real exports them right after
     # `skipped`, ahead of the skip context (see ResultShape's LEAD_KEYS).
     private def loop_item_skip_result(task : Task, item : JSON::Any, idx : Int32, condition : String?,
-                                      deprecations : Array(JSON::Any) = [] of JSON::Any) : Hash(String, JSON::Any)
+                                      deprecations : Array(JSON::Any) = [] of JSON::Any,
+                                      host_name : String? = nil) : Hash(String, JSON::Any)
       # The bare literal `false` stays a bool, exactly as in the non-looped
       # shape (register_skip_result): a false_condition is the EXPRESSION
       # real echoes, and `false` was a bool before it was ever a string.
@@ -4054,7 +4229,7 @@ module Krikri
       entry["deprecations"] = JSON::Any.new(deprecations) unless deprecations.empty?
       entry["skip_reason"] = JSON::Any.new("Conditional result was False")
       entry["false_condition"] = false_condition
-      append_loop_item_bindings(task, entry, item, idx)
+      append_loop_item_bindings(task, entry, item, idx, host_name)
       entry
     end
 
@@ -4071,19 +4246,21 @@ module Krikri
     # Found benchmarking githubixx.containerd's own "Set
     # modprobe_location" (`loop_control: { loop_var: path }` +
     # `modprobe_locations.results | ... | map(attribute='path')`).
-    private def append_loop_item_bindings(task : Task, entry : Hash(String, JSON::Any), item : JSON::Any, idx : Int32) : Nil
+    private def append_loop_item_bindings(task : Task, entry : Hash(String, JSON::Any), item : JSON::Any, idx : Int32, host_name : String? = nil) : Nil
       # Real's result export drops a binding whose value is None, so a null
       # item contributes no loop-var key at all - only ansible_loop_var
       # survives (see ResultDisplay.merge_loop_item_bindings).
+      loop_var = loop_var_for(task, host_name)
+      index_var = index_var_for(task, host_name)
       unless item.raw.nil?
-        if loop_var = task.loop_kw.var
+        if loop_var
           entry[loop_var] = item
         else
           entry["item"] = item
         end
       end
-      entry["ansible_loop_var"] = JSON::Any.new(task.loop_kw.var || "item")
-      if index_var = task.index_var
+      entry["ansible_loop_var"] = JSON::Any.new(loop_var || "item")
+      if index_var
         entry[index_var] = JSON::Any.new(idx.to_i64)
         entry["ansible_index_var"] = JSON::Any.new(index_var)
       end
@@ -4160,11 +4337,15 @@ module Krikri
     # on debug, same commit. Reproducer reported upstream as
     # crystal-lang/crystal#18046; keep the explicit returns until that is
     # fixed and a release-built corpus replay is green without them.
-    private def retry_plan(task : Task) : {String?, Int32, Float64}?
+    private def retry_plan(task : Task, host : Host, vars_context : Hash(String, JSON::Any)) : {String?, Int32, Float64}?
       if until_condition = task.until_condition
         return {until_condition, task.retries, task.delay}
       end
-      if task.retries_explicit?
+      explicit = task.retries_explicit?
+      if explicit && (raw = task.retries_template)
+        explicit = false if render_retry_keyword(task, "retries", raw, host, vars_context) == Krikri::OMIT_SENTINEL
+      end
+      if explicit
         return {nil, task.retries, task.delay}
       end
       fallback = @strategy_retry_fallback
@@ -4237,14 +4418,14 @@ module Krikri
       delay_value = retry_delay || task.delay
       if raw = task.retries_template
         begin
-          retries_value = templated_retry_int(raw, retries_value, "retries", host, vars_context)
+          retries_value = templated_retry_int(raw, retries_value, "retries", host, vars_context, task)
         rescue ex : UndefinedVariableError
           return retry_keyword_failure_result(task, host, vars_context, ex)
         end
       end
       if raw = task.delay_template
         begin
-          delay_value = templated_retry_float(raw, delay_value, host, vars_context)
+          delay_value = templated_retry_float(raw, delay_value, host, vars_context, task)
         rescue ex : UndefinedVariableError
           return retry_keyword_failure_result(task, host, vars_context, ex)
         end
@@ -4639,25 +4820,24 @@ module Krikri
     # differently.
     # The delay twin of templated_retry_int: Ansible's delay field is
     # a float, so a templated fractional delay keeps its fraction.
-    private def templated_retry_float(raw : String, fallback : Float64, host : Host, vars_context : Hash(String, JSON::Any)) : Float64
-      rendered = begin
-        VarSubstitutor.new(vars: vars_context, host_name: host.name).substitute(raw, strict: true)
-      rescue Exception
-        return fallback
-      end
-      stripped = rendered.strip
-      stripped.to_f? || raise KeywordIntError.new("delay", stripped)
+    private def render_retry_keyword(task : Task, keyword : String, raw : String, host : Host, vars_context : Hash(String, JSON::Any)) : String?
+      expr = task.templated_keywords[keyword]? || raw
+      result = render_keyword_template(task, keyword, expr, vars_context, host: host)
+      return nil if result.error
+      result.value.strip
     end
 
-    private def templated_retry_int(raw : String, fallback : Int32, keyword : String, host : Host, vars_context : Hash(String, JSON::Any)) : Int32
-      rendered = begin
-        VarSubstitutor.new(vars: vars_context, host_name: host.name).substitute(raw, strict: true)
-      rescue Exception
-        return fallback
-      end
-      stripped = rendered.strip
-      (stripped.to_i? || stripped.to_f?.try(&.to_i)) ||
-        raise KeywordIntError.new(keyword, stripped)
+    private def templated_retry_float(raw : String, fallback : Float64, host : Host, vars_context : Hash(String, JSON::Any), task : Task) : Float64
+      rendered = render_retry_keyword(task, "delay", raw, host, vars_context) || return fallback
+      return fallback if rendered == Krikri::OMIT_SENTINEL
+      rendered.to_f? || raise KeywordIntError.new("delay", rendered)
+    end
+
+    private def templated_retry_int(raw : String, fallback : Int32, keyword : String, host : Host, vars_context : Hash(String, JSON::Any), task : Task) : Int32
+      rendered = render_retry_keyword(task, keyword, raw, host, vars_context) || return fallback
+      return fallback if rendered == Krikri::OMIT_SENTINEL
+      (rendered.to_i? || rendered.to_f?.try(&.to_i)) ||
+        raise KeywordIntError.new(keyword, rendered)
     end
 
     # The failed result for a retries:/delay: keyword-templating failure,

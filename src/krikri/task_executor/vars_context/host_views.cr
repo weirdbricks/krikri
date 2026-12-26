@@ -71,10 +71,10 @@ module Krikri
       if item = vars_context["item"]?
         ctx["item"] ||= item
       end
-      if (loop_var = task.loop_kw.var) && (value = vars_context[loop_var]?)
+      if (loop_var = loop_var_for(task, host.name)) && (value = vars_context[loop_var]?)
         ctx[loop_var] ||= value
       end
-      if (index_var = task.index_var) && (value = vars_context[index_var]?)
+      if (index_var = index_var_for(task, host.name)) && (value = vars_context[index_var]?)
         ctx[index_var] ||= value
       end
       if extended = vars_context["ansible_loop"]?

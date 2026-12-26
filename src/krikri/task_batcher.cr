@@ -253,7 +253,7 @@ module Krikri
     # group's shared connection; connection: re-routes the task the same
     # way. Both always run solo.
     private def self.runs_off_the_target?(task : Task) : Bool
-      !!task.delegate_to || !!task.connection
+      !!task.delegate_to || !!task.connection || !!task.block_connection
     end
 
     # fetch: and wait_for_connection: (PluginManager::CONTROLLER_ONLY_PLUGINS)

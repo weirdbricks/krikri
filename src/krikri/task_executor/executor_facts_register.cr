@@ -1461,7 +1461,7 @@ module Krikri
       return nil unless match
       name = match[1]
       chain = access_chain_segments(match[2])
-      if name == (task.loop_kw.var || "item")
+      if name == loop_var_name_for(task, host.name)
         return loop_item_fact_cache_origins(task, value, task_map, task_path)
       end
       origin = var_origin_for(task, host, name, runtime_marker: true)

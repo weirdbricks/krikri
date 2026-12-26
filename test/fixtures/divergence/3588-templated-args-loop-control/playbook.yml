@@ -1,0 +1,168 @@
+# Templated args: merges into the module args as data (module's own args
+# win, values are not re-rendered); templated loop_control.loop_var and
+# index_var bind the rendered names; loop_control.pause waits between items.
+- hosts: localhost
+  gather_facts: false
+  vars:
+    lv: thing
+    iv: i
+    argdict:
+      msg: from-var
+  tasks:
+    - name: templated args dict
+      debug: {}
+      args: "{{ {'msg': 'fromargs', 'verbosity': 0} }}"
+    - name: module own args win over args template
+      debug:
+        msg: frommodule
+      args: "{{ {'msg': 'fromargs'} }}"
+    - name: module own omit wins over args template
+      debug:
+        msg: "{{ omit }}"
+      args: "{{ {'msg': 'fromargs'} }}"
+    - name: literal args precedence module wins
+      debug:
+        msg: frommodule
+      args:
+        msg: fromargs
+    - name: templated args non dict list
+      debug: {}
+      args: "{{ [1, 2] }}"
+      ignore_errors: true
+    - name: templated args non dict string
+      debug: {}
+      args: "{{ 'hello' }}"
+      ignore_errors: true
+    - name: templated args none
+      debug: {}
+      args: "{{ none }}"
+      ignore_errors: true
+    - name: templated args omit
+      debug: {}
+      args: "{{ omit }}"
+    - name: templated args dict with omit key
+      debug: {}
+      args: "{{ {'msg': omit, 'verbosity': 0} }}"
+    - name: templated args native int
+      debug: {}
+      args: "{{ {'msg': 7} }}"
+    - name: templated args native list
+      debug: {}
+      args: "{{ {'msg': ['a', 'b']} }}"
+    - name: templated args value is not re-rendered
+      debug: {}
+      args: "{{ {'msg': 'val {{ 2 + 3 }}'} }}"
+    - name: templated args from registered data is not re-rendered
+      shell: "printf '%s' '{\"msg\": \"{{ '{{' }} 6 * 7 {{ '}}' }}\"}'"
+      register: ureg
+    - name: registered dict as args data
+      debug: {}
+      args: "{{ ureg.stdout | from_json }}"
+    - name: templated args in a block
+      block:
+        - name: block args template
+          debug: {}
+          args: "{{ {'msg': 'blockargs'} }}"
+    - name: templated args in a with_items loop
+      debug: {}
+      args: "{{ {'msg': 'item=' ~ item} }}"
+      with_items: [x, y]
+    - name: loop var and index var templates in a task
+      debug:
+        msg: "{{ thing }}:{{ i }}"
+      loop: [a, b]
+      loop_control:
+        loop_var: "{{ lv }}"
+        index_var: "{{ iv }}"
+    - name: loop var template in a block
+      block:
+        - name: block loop var template
+          debug:
+            msg: "{{ thing }}"
+          loop: [m, n]
+          loop_control:
+            loop_var: "{{ lv }}"
+    - name: loop var template in a with loop
+      debug:
+        msg: "{{ thing }}:{{ i }}"
+      with_items: [p, q]
+      loop_control:
+        loop_var: "{{ lv }}"
+        index_var: "{{ iv }}"
+    - name: include tasks loop with loop var template and args template
+      include_tasks: included.yml
+      loop: [one, two]
+      loop_control:
+        loop_var: "{{ lv }}"
+        index_var: "{{ iv }}"
+    - name: loop var omit falls back to item
+      debug:
+        msg: "{{ item }}"
+      loop: [a, b]
+      loop_control:
+        loop_var: "{{ omit }}"
+    - name: index var omit leaves no index binding
+      debug:
+        msg: "{{ item }}"
+      loop: [a, b]
+      loop_control:
+        index_var: "{{ omit }}"
+    - name: invalid loop var name
+      debug:
+        msg: "{{ item }}"
+      loop: [a]
+      loop_control:
+        loop_var: "bad name"
+      ignore_errors: true
+    - name: invalid index var name
+      debug:
+        msg: "{{ item }}"
+      loop: [a]
+      loop_control:
+        index_var: "1abc"
+      ignore_errors: true
+    - name: invalid loop var jinja keyword
+      debug:
+        msg: "{{ item }}"
+      loop: [a]
+      loop_control:
+        loop_var: "True"
+      ignore_errors: true
+    - name: invalid pause literal
+      debug:
+        msg: "{{ item }}"
+      loop: [a, b]
+      loop_control:
+        pause: "abc"
+      ignore_errors: true
+    - name: invalid pause template
+      debug:
+        msg: "{{ item }}"
+      loop: [a, b]
+      loop_control:
+        pause: "{{ 'abc' }}"
+      ignore_errors: true
+    - name: pause between loop items
+      debug:
+        msg: "{{ item }}"
+      loop: [1, 2, 3]
+      loop_control:
+        pause: 0.5
+    - name: notify loop control handlers
+      command: "echo notify"
+      changed_when: true
+      notify:
+        - handler args template
+        - handler loop var template
+    - meta: flush_handlers
+  handlers:
+    - name: handler args template
+      debug: {}
+      args: "{{ {'msg': 'handlerargs'} }}"
+    - name: handler loop var template
+      debug:
+        msg: "{{ thing }}:{{ i }}"
+      loop: [h1, h2]
+      loop_control:
+        loop_var: "{{ lv }}"
+        index_var: "{{ iv }}"

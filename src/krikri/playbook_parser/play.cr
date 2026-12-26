@@ -93,6 +93,8 @@ module Krikri
     # import_tasks: line whose children are being parsed: real validates an
     # inherited value on each task that reaches it, never on the writer.
     property invalid_keywords : Hash(String, InheritedKeyword) = Hash(String, InheritedKeyword).new
+    # The connection: of the blocks being parsed, nil outside them.
+    property block_connection : String? = nil
     # See Task#templated_keywords.
     property templated_keywords : Hash(String, String) = Hash(String, String).new
     property? gather_facts : Bool

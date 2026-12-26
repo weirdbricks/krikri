@@ -191,5 +191,29 @@ module Krikri
         super("Error processing keyword '#{@keyword}': #{message}")
       end
     end
+
+    # A loop_control: keyword whose templated value ansible's conversion
+    # refused (pause is the only converted loop_control attribute that is
+    # not a string). Its block is the two-link keyword chain.
+    class LoopControlConversionError < LoopLookupError
+      getter keyword : String
+      getter conversion : String
+
+      def initialize(@keyword : String, @conversion : String)
+        super(KeywordMessage.bare(@keyword, @conversion))
+      end
+    end
+
+    # loop_control.loop_var / index_var naming something ansible's
+    # validate_variable_name refuses. Raised after post_validate, with its
+    # own two-record event chain rather than the keyword conversion shape.
+    class LoopControlInvalidNameError < LoopLookupError
+      getter keyword : String
+      getter name : String
+
+      def initialize(@keyword : String, @name : String)
+        super("Invalid '#{@keyword}': Invalid variable name '#{@name}'.")
+      end
+    end
   end
 end

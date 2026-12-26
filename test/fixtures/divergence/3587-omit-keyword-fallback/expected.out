@@ -1,0 +1,109 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [retries omit with until uses the default attempts] ***********************
+FAILED - RETRYING: [localhost]: retries omit with until uses the default attempts (2 retries left).
+FAILED - RETRYING: [localhost]: retries omit with until uses the default attempts (1 retries left).
+FAILED - RETRYING: [localhost]: retries omit with until uses the default attempts (0 retries left).
+[ERROR]: Task failed: Module failed: The command exited with a non-zero return code.
+Origin: <WORK>/playbook.yml:8:7
+
+6   gather_facts: false
+7   tasks:
+8     - name: retries omit with until uses the default attempts
+        ^ column 7
+
+fatal: [localhost]: FAILED! => {"attempts": 3, "changed": true, "cmd": ["false"], "delta": "<TIME>", "end": "<TIME>", "msg": "The command exited with a non-zero return code.", "rc": 1, "start": "<TIME>", "stderr": "", "stderr_lines": [], "stdout": "", "stdout_lines": []}
+...ignoring
+
+TASK [show exhausted attempts] *************************************************
+ok: [localhost] => {
+    "retry_result.attempts": 3
+}
+
+TASK [retries default filter omit without until runs once] *********************
+changed: [localhost]
+
+TASK [delay omit uses the default delay] ***************************************
+changed: [localhost]
+
+TASK [task connection omit falls back to ansible_connection] *******************
+changed: [localhost]
+
+TASK [block literal fallback] **************************************************
+changed: [localhost]
+
+TASK [block literal fallback filter] *******************************************
+changed: [localhost]
+
+TASK [notify omit handlers] ****************************************************
+changed: [localhost]
+
+TASK [meta] ********************************************************************
+
+RUNNING HANDLER [handler retries omit] *****************************************
+ok: [localhost] => {
+    "msg": "handler-retries"
+}
+
+RUNNING HANDLER [handler connection omit] **************************************
+changed: [localhost]
+
+PLAY [plain] *******************************************************************
+
+TASK [inside task omit] ********************************************************
+changed: [plain]
+
+TASK [inside block local] ******************************************************
+changed: [plain]
+
+TASK [include_tasks] ***********************************************************
+included: <WORK>/included.yml for plain
+
+TASK [inside the included file] ************************************************
+changed: [plain]
+
+TASK [inside block omit] *******************************************************
+[ERROR]: Task failed: the connection plugin '{{ omit }}' was not found
+Origin: <WORK>/playbook.yml:79:11
+
+77     - name: block connection omit stays the raw parent template
+78       block:
+79         - name: inside block omit
+             ^ column 11
+
+fatal: [plain]: FAILED! => {"changed": false, "msg": "Task failed: the connection plugin '{{ omit }}' was not found"}
+...ignoring
+
+TASK [task connection omit uses the default ssh connection] ********************
+changed: [plain]
+
+PLAY [plain] *******************************************************************
+
+TASK [play connection omit with ansible_connection local] **********************
+changed: [plain]
+
+TASK [inside block var local] **************************************************
+changed: [plain]
+
+TASK [task connection omit with ansible_connection local] **********************
+changed: [plain]
+
+PLAY [plain] *******************************************************************
+
+TASK [play connection omit stays the raw template without a variable] **********
+[ERROR]: Task failed: the connection plugin '{{ omit }}' was not found
+Origin: <WORK>/playbook.yml:109:7
+
+107   connection: "{{ omit }}"
+108   tasks:
+109     - name: play connection omit stays the raw template without a variable
+          ^ column 7
+
+fatal: [plain]: FAILED! => {"changed": false, "msg": "Task failed: the connection plugin '{{ omit }}' was not found"}
+...ignoring
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=10   changed=8    unreachable=0    failed=0    skipped=0    rescued=0    ignored=1   
+plain                      : ok=10   changed=7    unreachable=0    failed=0    skipped=0    rescued=0    ignored=2   
+
