@@ -14,8 +14,8 @@ require "../template_syntax_error_text"
 
 module Krikri
   class TaskExecutor
-    private def run_free_for_host(host : Host) : Nil
-      @tasks.each do |task|
+    private def run_free_for_host(tasks : Array(Task), host : Host) : Nil
+      tasks.each do |task|
         break if @halted_hosts.includes?(host.name)
         # Real aborts the whole run at the first host that dequeues a
         # BYPASS_HOST_LOOP task (see #check_free_strategy_bypass_host_loop!),
@@ -64,7 +64,7 @@ module Krikri
       @strategy == "debug"
     end
 
-    # `strategy: free` - each host runs the WHOLE task list on its own,
+    # `strategy: free` - each host runs a section's task list on its own,
     # with no barrier between tasks, so a fast host races ahead while a
     # slow one is still on an earlier task. Verified against ansible-core
     # 2.21.6: with h1 sleeping in task 1, h2 prints its own banner and
@@ -73,12 +73,12 @@ module Krikri
     # Bounded by --forks, like every other fan-out here. Output is NOT
     # buffered per host: Ansible interleaves these lines as they
     # happen, which is the whole visible point of the strategy.
-    private def run_free : Nil
+    private def run_free(tasks : Array(Task)) : Nil
       hosts = @hosts
       return if hosts.empty?
 
       if hosts.size == 1 || @forks <= 1
-        hosts.each { |host| run_free_for_host(host) }
+        hosts.each { |host| run_free_for_host(tasks, host) }
         return
       end
 
@@ -90,7 +90,7 @@ module Krikri
         spawn do
           gate.receive
           begin
-            run_free_for_host(host)
+            run_free_for_host(tasks, host)
           rescue ex : BypassHostLoopFatalError
             # A worker fiber's uncaught exception is only reported at exit,
             # which would leave the rest of the play running - real kills

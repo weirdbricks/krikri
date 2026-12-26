@@ -314,6 +314,9 @@ module Krikri
     # force_handlers still runs the handlers of a host that failed BEFORE
     # the flush, so only a halt booked DURING the flush can stop them.
     @flush_halted_hosts : Set(String)? = nil
+    # What the flushes so far booked there: the play's later ones skip those
+    # hosts as well.
+    @handler_failed_hosts = Set(String).new
     # Hosts halted by a task failure whose block still owed a rescue:/
     # always: chain at that moment (see @block_chain_depth). Ansible
     # books a failure into _tqm._failed_hosts - the population its
@@ -883,14 +886,20 @@ module Krikri
         gather_facts_for_all_hosts
       end
 
-      if free_strategy?
-        run_free
-      else
-        run_task_batch(@tasks, @hosts)
+      # Real flushes the handlers after every section, an empty one too. The
+      # lists are kept for the whole play: ensure_grouped tells them apart by
+      # their object_id.
+      sections = Task::Section.values.map { |section| @tasks.select(&.section.==(section)) }
+      sections.each do |tasks|
+        if free_strategy?
+          run_free(tasks)
+        else
+          run_task_batch(tasks, @hosts)
+          # A play that ends over a failure runs no handlers.
+          abort_play?(@hosts)
+        end
+        run_handlers
       end
-
-      # Run handlers at the end of all tasks (Ansible behavior)
-      run_handlers
 
       # Ansible's linear strategy re-checks the max_fail_percentage:
       # threshold after EVERY result batch, so a failure in the play's

@@ -86,15 +86,20 @@ module Krikri
         # processes notifications in the HANDLERS state the same way) -
         # without this, a handler notifying one still AHEAD in definition
         # order would never become eligible and its target would only
-        # ever run through the backward-notification second pass.
+        # ever run in the next flush.
         attachments[host.name].concat(
           attachments_for_notification(host, handler_name, rendered_names[host.name], @flush_match_name_resolver || resolver, @flush_unusable_handlers))
       end
     end
 
+    # Handlers another handler notified after the flush had passed them, by
+    # host and index. Real leaves them for the next flush of the play, and
+    # drops them when there is none.
+    @pending_handlers = Hash(String, Set(Int32)).new { |pending, name| pending[name] = Set(Int32).new }
+
     # Check if any handlers were notified
     def any_notified? : Bool
-      @notified_handlers.values.any?(&.size.> 0)
+      @notified_handlers.values.any?(&.size.> 0) || @pending_handlers.values.any?(&.size.> 0)
     end
 
     # Clears every host's notified-handler set, so a subsequent #run
@@ -205,6 +210,7 @@ module Krikri
         @notified_handlers[host.name].each do |notification|
           targets.concat(attachments_for_notification(host, notification, per_host_names, match_name_resolver || name_resolver, unusable_handlers))
         end
+        targets.concat(@pending_handlers.delete(host.name) || Set(Int32).new)
         attachments[host.name] = targets
       end
       @flush_attachments = attachments
@@ -221,51 +227,26 @@ module Krikri
       already_ran = Hash(String, Set(String)).new
       @hosts.each { |host| already_ran[host.name] = Set(String).new }
 
-      # Handlers run in definition order. A handler notified by another
-      # handler that sits EARLIER in that order has already been passed
-      # by the time the notification lands, so Ansible makes ONE
-      # further pass for those - and exactly one: notifications raised
-      # during that second pass are dropped when the flush ends.
-      # Verified against ansible-core 2.19.4: a handler notifying an
-      # earlier one runs "H2 H1"; a self-notifying handler runs exactly
-      # TWICE; a backward chain C->B->A runs "C B" and never reaches A.
-      # Handlers that must run again in the second pass, by index: a
-      # handler is only eligible if it was notified AFTER it had already
-      # been reached in pass one. Keying on the index rather than the
-      # name keeps a duplicated handler name to the single copy pass one
-      # resolves. A notification for a handler still AHEAD in definition
-      # order is picked up by pass one itself and must not run twice
-      # ("first" notifying "second" runs H1 H2, not H1 H2 H2).
-      second_pass = Hash(String, Set(Int32)).new
-      @hosts.each { |host| second_pass[host.name] = Set(Int32).new }
-
-      2.times do |pass|
-        @handlers.each_with_index do |handler, handler_index|
-          unusable = unusable_handlers.try(&.includes?(handler)) || false
-          handler_scope_begin.try &.call
-          begin
-            elected_host = elected_handler_host(handler, handler_index, pass, name_resolver,
-              skip_host, attachments, already_ran, second_pass, unusable)
-            @hosts.each do |host|
-              next if elected_host && host.name != elected_host.name
-              run_handler_on_host(handler, handler_index, host, pass,
-                execute_callback, results, diff_mode, name_resolver, skip_host,
-                ignore_errors_resolver, delegate_resolver, attachments[host.name],
-                already_ran[host.name], second_pass[host.name], bannered,
-                debugger, debug_strategy, unusable)
-            end
-            if elected_host && (completed = handler_run_once_completed)
-              completed.call(handler, elected_host)
-            end
-          ensure
-            handler_scope_end.try &.call
+      @handlers.each_with_index do |handler, handler_index|
+        unusable = unusable_handlers.try(&.includes?(handler)) || false
+        handler_scope_begin.try &.call
+        begin
+          elected_host = elected_handler_host(handler, handler_index, name_resolver,
+            skip_host, attachments, already_ran, unusable)
+          @hosts.each do |host|
+            next if elected_host && host.name != elected_host.name
+            run_handler_on_host(handler, handler_index, host,
+              execute_callback, results, diff_mode, name_resolver, skip_host,
+              ignore_errors_resolver, delegate_resolver, attachments[host.name],
+              already_ran[host.name], bannered,
+              debugger, debug_strategy, unusable)
           end
+          if elected_host && (completed = handler_run_once_completed)
+            completed.call(handler, elected_host)
+          end
+        ensure
+          handler_scope_end.try &.call
         end
-
-        # Anything notified during the SECOND pass is discarded, matching
-        # Ansible - so the loop is bounded at two passes regardless
-        # of how handlers notify each other.
-        break if pass == 1
       end
 
       @in_flush = false
@@ -279,43 +260,39 @@ module Krikri
     # The host a run_once/BYPASS_HOST_LOOP handler runs on (the first one
     # that would execute it), or nil when this handler is not host-loop
     # bypassing or no host is eligible.
-    private def elected_handler_host(handler : Task, handler_index : Int32, pass : Int32,
+    private def elected_handler_host(handler : Task, handler_index : Int32,
                                      name_resolver : Proc(Task, Host, String)?,
                                      skip_host : Proc(String, Bool)?,
                                      attachments : Hash(String, Set(Int32)),
                                      already_ran : Hash(String, Set(String)),
-                                     second_pass : Hash(String, Set(Int32)),
                                      unusable : Bool) : Host?
       pred = bypass_host_loop_elected
       return nil unless pred && pred.call(handler)
       @hosts.find do |host|
-        handler_eligible?(handler, handler_index, host, pass, name_resolver,
+        handler_eligible?(handler, handler_index, host, name_resolver,
           skip_host, attachments[host.name], already_ran[host.name],
-          second_pass[host.name], unusable)
+          unusable)
       end
     end
 
-    # Whether *handler* would run on *host* for *pass*, without mutating the
+    # Whether *handler* would run on *host*, without mutating the
     # already-ran state - used by the run_once/bypass-host-loop election to
     # pick the first host that will really execute it.
     private def handler_eligible?(handler : Task, handler_index : Int32, host : Host,
-                                  pass : Int32,
                                   name_resolver : Proc(Task, Host, String)?,
                                   skip_host : Proc(String, Bool)?,
                                   attached : Set(Int32),
                                   already_ran : Set(String),
-                                  second_pass : Set(Int32),
                                   unusable : Bool) : Bool
       return false if skip_host.try(&.call(host.name))
       ran_key = unusable ? "\u0000#{handler.name}" : (name_resolver.try(&.call(handler, host)) || handler.name)
-      eligible_this_pass?(pass, handler_index, ran_key, attached, already_ran, second_pass)
+      eligible?(handler_index, ran_key, attached, already_ran)
     end
 
-    # Runs *handler* on *host* for *pass* if eligible; returns true when
+    # Runs *handler* on *host* if eligible; returns true when
     # the handler actually triggered (for the blank-line display after a
     # handler that ran on at least one host).
     private def run_handler_on_host(handler : Task, handler_index : Int32, host : Host,
-                                    pass : Int32,
                                     execute_callback : Proc(Task, Host, JSON::Any),
                                     results : Hash(String, Hash(String, Int32)),
                                     diff_mode : Bool,
@@ -325,7 +302,6 @@ module Krikri
                                     delegate_resolver : Proc(Task, Host, String?)?,
                                     attached : Set(Int32),
                                     already_ran : Set(String),
-                                    second_pass : Set(Int32),
                                     bannered : Set(Int32),
                                     debugger : String? = nil,
                                     debug_strategy : Bool = false,
@@ -339,8 +315,7 @@ module Krikri
       # already-ran key is the RAW name, since two failing names can banner
       # identically while real runs both.
       ran_key = unusable ? "\u0000#{handler.name}" : (name_resolver.try(&.call(handler, host)) || handler.name)
-      return false unless eligible_this_pass?(pass, handler_index, ran_key,
-                            attached, already_ran, second_pass)
+      return false unless eligible?(handler_index, ran_key, attached, already_ran)
       already_ran.add(ran_key)
       rendered_name = unusable ? (name_resolver.try(&.call(handler, host)) || handler.name) : ran_key
 
@@ -357,7 +332,7 @@ module Krikri
       # ansible-core 2.19.12: "RUNNING HANDLER [myrole : my
       # handler]") - reads handler.role_name directly rather
       # than folding into rendered_name, which
-      # should_run_handler?/eligible_this_pass? also use for
+      # should_run_handler?/eligible? also use for
       # notify: MATCHING; prefixing that shared value would
       # make a plain `notify: my handler` stop matching a
       # role handler's own bare notified name.
@@ -368,11 +343,9 @@ module Krikri
       # Execute handler using the callback
       result = execute_callback.call(handler, host)
 
-      # Anything this handler notified that sits at or BEFORE its
-      # own position has already been passed, so it needs the
-      # second pass. Collected during pass one only -
-      # Ansible drops notifications raised during the second.
-      if pass == 0 && (result["changed"]?.try(&.as_bool?) == true)
+      # What this handler notified at or before its own position has been
+      # passed already: it stays pending for the play's next flush.
+      if result["changed"]?.try(&.as_bool?) == true
         # Read from the handler's OWN notify: list rather than
         # diffing @notified_handlers - that is a Set, so a
         # handler re-notifying something already notified (most
@@ -382,12 +355,11 @@ module Krikri
           # Resolved exactly like a notification from a regular task
           # (#attachments_for_notification): rendered names, block order,
           # and listen: TOPICS all take part, so a handler notifying an
-          # earlier one by a topic that handler listens on still fires the
-          # second pass, and a duplicated name resolves to the ONE copy
-          # pass one would have run.
+          # earlier one by a topic that handler listens on still runs in
+          # the next flush, and a duplicated name resolves to ONE copy.
           attachments_for_notification(host, raised, flushed_rendered_names(host, name_resolver),
             name_resolver, @flush_unusable_handlers).each do |index|
-            second_pass.add(index) if index <= handler_index
+            @pending_handlers[host.name].add(index) if index <= handler_index
           end
         end
       end
@@ -472,21 +444,10 @@ module Krikri
       end
     end
 
-    # Whether *handler* runs for *host* on this pass. Pass one is the
-    # ordinary definition-order sweep, restricted to the handler copies
-    # the pending notifications actually attach to (see
-    # #attachments_for_notification); pass two runs only the handler
-    # copies a handler re-notified from BEHIND it, regardless of having
-    # already run - which is how a self-notifying handler ends up
-    # running twice. Pass two keys on the copy's index, not its name, so
-    # a duplicated name still runs only the one copy.
-    private def eligible_this_pass?(pass : Int32, handler_index : Int32,
-                                    rendered_name : String,
-                                    attached : Set(Int32),
-                                    already_ran : Set(String),
-                                    second_pass : Set(Int32)) : Bool
-      return second_pass.includes?(handler_index) unless pass == 0
-
+    # Whether a notification attached this handler and no handler of the same
+    # name ran in this flush (see #attachments_for_notification).
+    private def eligible?(handler_index : Int32, rendered_name : String,
+                          attached : Set(Int32), already_ran : Set(String)) : Bool
       !already_ran.includes?(rendered_name) && attached.includes?(handler_index)
     end
 

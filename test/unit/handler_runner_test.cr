@@ -208,12 +208,12 @@ describe Krikri::HandlerRunner do
     ran.must_equal([guarded])
   end
 
-  it "second-pass backward notification matches the earlier handler's RENDERED name" do
+  it "runs an earlier handler, matched by its RENDERED name, in the next flush" do
     # Regression: a handler re-notifying an EARLIER handler by the name
     # that name_resolver renders it to (the entire reason the resolver
     # exists - role handlers' names are frequently templates) used to be
     # matched against the raw `candidate.name` instead, never found its
-    # target, and the second pass silently didn't fire.
+    # target, and it silently never ran.
     host = make_host
     early = make_handler("Restart {{ svc }}")
     late = make_handler("late")
@@ -232,9 +232,11 @@ describe Krikri::HandlerRunner do
     }
     runner.run(callback, fresh_results(host), false, resolver)
 
-    # "late" ran once (notified); the backward notification it raised for
-    # "Restart mysvc" must resolve to `early` (defined before it) and run
-    # it exactly once in the second pass - not zero times.
+    # "late" has passed `early` already, which waits for the next flush.
+    counts.must_equal({"late" => 1})
+    runner.any_notified?.must_equal(true)
+    runner.run(callback, fresh_results(host), false, resolver)
+    runner.any_notified?.must_equal(false)
     counts["Restart {{ svc }}"].must_equal(1)
     counts["late"].must_equal(1)
   end

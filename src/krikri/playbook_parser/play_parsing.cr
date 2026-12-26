@@ -46,6 +46,9 @@ module Krikri
       validation_task = build_play_validate_argspec_task(play, yaml["validate_argspec"]?, explicit_name, source_file, source_map, index, playbook_dir)
       play.tasks = pre_tasks + role_tasks + own_tasks + post_tasks
       play.tasks.unshift(validation_task) if validation_task
+      pre_tasks.each(&.section = Task::Section::PreTasks)
+      post_tasks.each(&.section = Task::Section::PostTasks)
+      validation_task.try(&.section = Task::Section::PreTasks)
       apply_module_defaults(play.tasks, play.module_defaults)
       apply_module_defaults(play.handlers, play.module_defaults)
 

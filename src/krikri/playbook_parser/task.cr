@@ -429,6 +429,16 @@ module Krikri
     # being attributed to the current host's own inventory_hostname)
     # uses exactly this combination: connection: local, no delegate_to:.
     property connection : String?
+    # Which section of its play a top-level task came from. Handlers are
+    # flushed at the end of each one.
+    enum Section
+      PreTasks
+      Tasks # roles: and tasks:
+      PostTasks
+    end
+
+    property section : Section = Section::Tasks
+
     # The connection: of the closest enclosing block that has one.
     property block_connection : String? = nil
     # delegate_facts: - when true alongside delegate_to:, a module's

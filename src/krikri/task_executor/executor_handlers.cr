@@ -580,8 +580,8 @@ module Krikri
       #
       # The predicate reads @halted_hosts LIVE rather than snapshotting it
       # because a handler that fails halts its host mid-flush, and ansible
-      # then skips that host's remaining handlers of this same flush
-      # (issue #2033). --force-handlers does not lift that: it only lets a
+      # then skips that host's remaining handlers, those of the play's later
+      # flushes too (issue #2033). --force-handlers does not lift that: it only lets a
       # host that failed BEFORE the flush run handlers at all, so a halt
       # booked during the flush (tracked separately in
       # @flush_halted_hosts) always stops the rest.
@@ -591,12 +591,13 @@ module Krikri
         (@flush_halted_hosts.try(&.includes?(host_name)) || false)
       }
       previous_flush_halted_hosts = @flush_halted_hosts
-      @flush_halted_hosts = Set(String).new
+      flush_halted_hosts = @flush_halted_hosts = @handler_failed_hosts.dup
       begin
         @handler_runner.run(execute_callback, @results, @diff_mode, name_resolver,
           skip_handler_host, unusable_handlers, ignore_errors_resolver,
           delegate_resolver, @debugger, debug_strategy?, match_name_resolver)
       ensure
+        @handler_failed_hosts = flush_halted_hosts
         @flush_halted_hosts = previous_flush_halted_hosts
       end
     end

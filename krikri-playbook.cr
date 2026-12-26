@@ -1709,7 +1709,10 @@ module Krikri
         # below hands the same pair to every serial batch.
         play_basedir = File.dirname(File.expand_path(play.source_file || playbook_file))
         entry_basedir = File.dirname(playbook_file)
-        batches.each do |batch_hosts|
+        batches.each_with_index do |batch_hosts, batch_index|
+          # The first batch's banner is above, ahead of the play's own checks.
+          Krikri::OutputBanner.banner("PLAY [#{play.name}]") if batch_index > 0
+
           # Per-batch deltas, mirroring PlaybookExecutor's
           # previously_failed/previously_unreachable counters: a host that was
           # already unreachable before this batch must not count toward this

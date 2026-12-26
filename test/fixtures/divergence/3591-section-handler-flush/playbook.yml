@@ -1,0 +1,36 @@
+# Handlers are flushed after pre_tasks, after roles and tasks, and after
+# post_tasks, an empty section included. A handler that notifies an earlier
+# one leaves it to the next flush.
+- hosts: h1,h2
+  gather_facts: false
+  serial: 1
+  pre_tasks:
+    - {name: pre, command: "true", notify: first}
+  tasks:
+    - {name: main, command: "true", notify: first}
+  post_tasks:
+    - {name: post, command: "true"}
+  handlers:
+    - {name: first, command: "echo first"}
+
+- hosts: h1
+  gather_facts: false
+  pre_tasks:
+    - {name: notify the last one, command: "true", notify: third}
+  post_tasks:
+    - {name: after two flushes, command: "true"}
+  handlers:
+    - {name: first, command: "echo first"}
+    - {name: second, command: "echo second", notify: first}
+    - {name: third, command: "echo third", notify: second}
+
+- hosts: h1,h2
+  gather_facts: false
+  any_errors_fatal: true
+  pre_tasks:
+    - {name: notified, command: "true", notify: never}
+    - {name: ends the play, command: "false", when: inventory_hostname == 'h1'}
+  tasks:
+    - {name: not reached, command: "true"}
+  handlers:
+    - {name: never, command: "echo never"}

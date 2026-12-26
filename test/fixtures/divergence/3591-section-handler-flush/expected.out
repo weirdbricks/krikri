@@ -1,0 +1,74 @@
+
+PLAY [h1,h2] *******************************************************************
+
+TASK [pre] *********************************************************************
+changed: [h1]
+
+RUNNING HANDLER [first] ********************************************************
+changed: [h1]
+
+TASK [main] ********************************************************************
+changed: [h1]
+
+RUNNING HANDLER [first] ********************************************************
+changed: [h1]
+
+TASK [post] ********************************************************************
+changed: [h1]
+
+PLAY [h1,h2] *******************************************************************
+
+TASK [pre] *********************************************************************
+changed: [h2]
+
+RUNNING HANDLER [first] ********************************************************
+changed: [h2]
+
+TASK [main] ********************************************************************
+changed: [h2]
+
+RUNNING HANDLER [first] ********************************************************
+changed: [h2]
+
+TASK [post] ********************************************************************
+changed: [h2]
+
+PLAY [h1] **********************************************************************
+
+TASK [notify the last one] *****************************************************
+changed: [h1]
+
+RUNNING HANDLER [third] ********************************************************
+changed: [h1]
+
+RUNNING HANDLER [second] *******************************************************
+changed: [h1]
+
+TASK [after two flushes] *******************************************************
+changed: [h1]
+
+RUNNING HANDLER [first] ********************************************************
+changed: [h1]
+
+PLAY [h1,h2] *******************************************************************
+
+TASK [notified] ****************************************************************
+changed: [h1]
+changed: [h2]
+
+TASK [ends the play] ***********************************************************
+skipping: [h2]
+[ERROR]: Task failed: Module failed: The command exited with a non-zero return code.
+Origin: <WORK>/playbook.yml:32:7
+
+30   pre_tasks:
+31     - {name: notified, command: "true", notify: never}
+32     - {name: ends the play, command: "false", when: inventory_hostname == 'h1'}
+         ^ column 7
+
+fatal: [h1]: FAILED! => {"changed": true, "cmd": ["false"], "delta": "<TIME>", "end": "<TIME>", "msg": "The command exited with a non-zero return code.", "rc": 1, "start": "<TIME>", "stderr": "", "stderr_lines": [], "stdout": "", "stdout_lines": []}
+
+PLAY RECAP *********************************************************************
+h1                         : ok=11   changed=11   unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+h2                         : ok=6    changed=6    unreachable=0    failed=0    skipped=1    rescued=0    ignored=0   
+
