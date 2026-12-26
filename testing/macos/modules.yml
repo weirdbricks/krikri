@@ -91,6 +91,15 @@
       debug: {msg: "{{ waited.state }}"}
     - name: get_url from a file
       get_url: {url: "file://{{ playbook_dir }}/tree/one.txt", dest: "{{ work }}/got"}
+    - name: command on a pty
+      expect:
+        command: sh -c 'test -t 0 && read -p "name? " n </dev/tty && echo "hi $n"'
+        responses: {"name": mac}
+      register: pty
+      changed_when: false
+      when: lookup('pipe', 'uname') == 'Darwin'
+    - name: pty result
+      debug: {msg: "{{ pty.stdout | default('skipped') }}"}
     - name: remove
       file: {path: "{{ work }}/tree", state: absent}
     - name: fails with a clean error
