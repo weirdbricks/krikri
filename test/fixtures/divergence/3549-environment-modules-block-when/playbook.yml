@@ -1,0 +1,10 @@
+---
+- name: environment modules
+  hosts: localhost
+  gather_facts: false
+  vars:
+    modules_version: 4.2.1
+  tasks:
+    - name: run environment modules role
+      ansible.builtin.include_role:
+        name: jkglasbrenner.environment_modules

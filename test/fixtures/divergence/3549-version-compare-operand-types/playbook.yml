@@ -1,0 +1,76 @@
+---
+- name: version_compare operand types
+  hosts: localhost
+  gather_facts: false
+  vars:
+    d: {a: 1}
+    dtext: "{'a': 1}"
+  tasks:
+    - name: true operand stringifies as Python True
+      debug: msg=bool-true-match
+      when: "true is version_compare('True', '==')"
+
+    - name: false operand is empty input
+      debug: msg=false-empty
+      when: "false is version_compare('4.2.1', '<')"
+      ignore_errors: true
+
+    - name: zero operand is empty input
+      debug: msg=zero-empty
+      when: "0 is version_compare('4.2.1', '<')"
+      ignore_errors: true
+
+    - name: empty list operand is empty input
+      debug: msg=empty-list
+      when: "[] is version_compare('4.2.1', '<')"
+      ignore_errors: true
+
+    - name: empty dict operand is empty input
+      debug: msg=empty-dict
+      when: "{} is version_compare('4.2.1', '<')"
+      ignore_errors: true
+
+    - name: false compare target is empty
+      debug: msg=false-target
+      when: "'4.2.1' is version_compare(false, '<')"
+      ignore_errors: true
+
+    - name: zero compare target is empty
+      debug: msg=zero-target
+      when: "'4.2.1' is version_compare(0, '<')"
+      ignore_errors: true
+
+    - name: missing version argument beats empty input
+      debug: msg=missing-version
+      when: "'' is version_compare()"
+      ignore_errors: true
+
+    - name: missing version argument beats strict conflict
+      debug: msg=missing-version-strict
+      when: "'' is version_compare(strict=True, version_type='loose')"
+      ignore_errors: true
+
+    - name: bool compare target stringifies as Python True
+      debug: msg=bool-target-match
+      when: "'True' is version_compare(true, '==')"
+
+    - name: dict compare target uses Python repr
+      debug: msg=dict-right
+      when: "d is version_compare(dtext, '==')"
+
+    - name: template path dict compare target uses Python repr
+      debug:
+        msg: "{{ d is version_compare(dtext, '==') }}"
+
+    - name: list literal uses Python repr
+      debug: msg=list-literal
+      when: "[1,2] is version_compare('[1, 2]', '==')"
+
+    - name: dict literal uses Python repr
+      debug: msg=dict-literal
+      when: "{'a': 1} is version_compare(dtext, '==')"
+
+    - name: bool version_type uses Python str
+      debug: msg=vertype-bool
+      when: "'1.0' is version_compare('2.0', '<', version_type=True)"
+      ignore_errors: true

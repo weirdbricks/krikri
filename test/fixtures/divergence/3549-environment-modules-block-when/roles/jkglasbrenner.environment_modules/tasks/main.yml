@@ -1,0 +1,19 @@
+---
+- name: check for installation of environment modules
+  shell: "printf 'not a version' >&2; exit 0"
+  changed_when: false
+  failed_when: false
+  register: modules_installed_version
+
+- name: compile and install environment modules
+  when: "(modules_installed_version.rc != 0) or ((modules_installed_version.rc == 0) and (modules_installed_version.stderr | regex_replace(\"^.*?([0-9\\.]+).*?$\", \"\\1\") is version_compare(modules_version, operator='<')))"
+  block:
+    - name: download environment modules source
+      get_url:
+        url: "{{ modules_src_url }}"
+        checksum: "{{ modules_checksum }}"
+        dest: "/tmp/{{ modules_src_tar_gz }}"
+        owner: "{{ ansible_user }}"
+        group: "{{ ansible_user }}"
+        mode: 0644
+        timeout: "{{ modules_timeout_seconds }}"
