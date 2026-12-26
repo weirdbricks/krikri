@@ -1,6 +1,7 @@
 require "../minitest_helper"
 require "file_utils"
 require "../../src/krikri/variable_substitutor"
+require "../../src/krikri/collection_index"
 require "../../src/krikri/python_lookup_runner"
 
 # Role-local custom `lookup_plugins/*.py` support - see
@@ -769,6 +770,66 @@ describe "PythonLookupRunner without ansible installed (#1509)" do
     ensure
       previous ? (ENV["PATH"] = previous) : ENV.delete("PATH")
       FileUtils.rm_rf(dir)
+    end
+  end
+end
+
+# Issue #3548: a plugin FILE krikri resolves from one collection tree makes
+# its `ansible_collections.<ns>.<coll>.plugins.module_utils` imports through
+# the wrapper's sys.path, and real resolves those through the same ordered
+# collection paths it resolved the plugin file from (configured
+# COLLECTIONS_PATHS, then sys.path - user site-packages before the distro
+# trees). The wrapper used to insert each root at sys.path[0] in payload
+# order, which left the LAST root first, so a user-site copy's module_utils
+# silently resolved from an older distro tree real never reaches.
+describe "PythonLookupRunner wrapper keeps the collection root order (#3548)" do
+  # ENV["ANSIBLE_COLLECTIONS_PATH"] is process-wide and the roots memo is
+  # read in-process - quiesce the whole process for the window.
+  exclusive!
+
+  it "resolves a plugin's module_utils from the first collection root" do
+    return unless ansible_importable
+
+    root_a = PluginSpecHelper.tmp_path("pylookup-root-order-a")
+    root_b = PluginSpecHelper.tmp_path("pylookup-root-order-b")
+    [root_a, root_b].each do |root|
+      Dir.mkdir_p(File.join(root, "ansible_collections", "korder", "ktest",
+        "plugins", "module_utils"))
+    end
+    # The same module_utils file in BOTH trees, with a different answer in
+    # each: whichever tree's copy the import resolves names its root.
+    File.write(File.join(root_a, "ansible_collections", "korder", "ktest",
+      "plugins", "module_utils", "which.py"), "WHERE = 'first-root'\n")
+    File.write(File.join(root_b, "ansible_collections", "korder", "ktest",
+      "plugins", "module_utils", "which.py"), "WHERE = 'second-root'\n")
+    # The plugin FILE exists only in the first root - the second tree is
+    # there purely to be wrongly preferred for the module_utils import.
+    source = File.join(root_a, "ansible_collections", "korder", "ktest",
+      "plugins", "lookup")
+    Dir.mkdir_p(source)
+    source = File.join(source, "first.py")
+    File.write(source, <<-PYTHON)
+      from ansible.plugins.lookup import LookupBase
+      from ansible_collections.korder.ktest.plugins.module_utils.which import WHERE
+
+      class LookupModule(LookupBase):
+          def run(self, terms, variables=None, **kwargs):
+              return [WHERE]
+      PYTHON
+
+    previous = ENV["ANSIBLE_COLLECTIONS_PATH"]?
+    begin
+      ENV["ANSIBLE_COLLECTIONS_PATH"] = "#{root_a}:#{root_b}"
+      Krikri::CollectionIndex.reset!
+      outcome = Krikri::PythonLookupRunner.call_lookup_result("first", source,
+        [] of JSON::Any, {"omit" => JSON::Any.new("omit")} of String => JSON::Any,
+        {} of String => JSON::Any)
+      outcome.value.as_a.map(&.as_s).must_equal(["first-root"])
+    ensure
+      previous ? (ENV["ANSIBLE_COLLECTIONS_PATH"] = previous) : ENV.delete("ANSIBLE_COLLECTIONS_PATH")
+      Krikri::CollectionIndex.reset!
+      FileUtils.rm_r(root_a)
+      FileUtils.rm_r(root_b)
     end
   end
 end

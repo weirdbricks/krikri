@@ -1,0 +1,42 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [Gathering Facts] *********************************************************
+ok: [localhost]
+
+TASK [Get information about the cluster] ***************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.set_fact' failed: Error while resolving value for 'api_groups': The lookup plugin 'k8s' failed: Requires the Kubernetes Python client. Try `pip install kubernetes`. Detail: No module named 'kubernetes'
+
+Task failed.
+Origin: <WORK>/playbook.yml:8:7
+
+6   gather_facts: true
+7   tasks:
+8     - name: "Get information about the cluster"
+        ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.set_fact' failed.
+Origin: <WORK>/playbook.yml:9:7
+
+7   tasks:
+8     - name: "Get information about the cluster"
+9       set_fact:
+        ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'api_groups': The lookup plugin 'k8s' failed: Requires the Kubernetes Python client. Try `pip install kubernetes`. Detail: No module named 'kubernetes'
+Origin: <WORK>/playbook.yml:10:21
+
+ 8     - name: "Get information about the cluster"
+ 9       set_fact:
+10         api_groups: "{{ lookup('k8s', cluster_info='api_groups') }}"
+                       ^ column 21
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Finalization of task args for 'ansible.builtin.set_fact' failed: Error while resolving value for 'api_groups': The lookup plugin 'k8s' failed: Requires the Kubernetes Python client. Try `pip install kubernetes`. Detail: No module named 'kubernetes'"}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=1    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+
