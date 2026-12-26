@@ -159,7 +159,18 @@ module Krikri
       # in the lookup term ("The lookup plugin '<as spelled>' failed: ...",
       # live-verified vs 2.19.x - marvhh.proxmox_upgrade spells the FQCN and
       # real prints it), so the message must not hardcode the bare form.
-      private def evaluate_first_found(params : JSON::Any, spelled_name : String? = nil) : String
+      private def first_found_skip_option(kwargs : Array(String)) : Bool
+        kwargs.each do |kwarg|
+          key, sep, value = kwarg.strip.partition('=')
+          next unless sep && key.strip.downcase == "skip"
+          normalized = value.strip.downcase
+          return false if normalized.in?("false", "no", "0", "off", "")
+          return true if normalized.in?("true", "yes", "1", "on")
+        end
+        false
+      end
+
+      private def evaluate_first_found(params : JSON::Any, spelled_name : String? = nil, default_skip : Bool = false) : String
         params_hash = params.as_h?
         # Real first_found accepts two more term shapes besides the
         # {files:, paths:, skip:} DICT form: a plain LIST of candidate
@@ -211,7 +222,7 @@ module Krikri
         # `skip: true` (real first_found's own skip param) is the only thing
         # that turns any lookup error into "no match" - same rule as the
         # with_first_found: KEYWORD form's loop_kw.first_found_skip handling.
-        skip_errors = params_hash["skip"]?.try(&.as_bool?) == true
+        skip_errors = default_skip || params_hash["skip"]?.try(&.as_bool?) == true
         begin
           # An explicit paths: sub-key resolves through the usual
           # dual-base expansion (role root + role/tasks - see

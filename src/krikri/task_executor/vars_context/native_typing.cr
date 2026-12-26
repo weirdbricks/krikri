@@ -1,4 +1,5 @@
 require "../executor_vars_context"
+require "../../lookup_replay"
 
 module Krikri
   class TaskExecutor
@@ -39,6 +40,13 @@ module Krikri
     # get the sentinel back to elide the leaf with.
     private def native_typed_value(substitutor : VarSubstitutor, stripped_value : String,
                                    omit_as_sentinel : Bool = false) : String?
+      LookupReplay.scope do |_|
+        native_typed_value_unscoped(substitutor, stripped_value, omit_as_sentinel)
+      end
+    end
+
+    private def native_typed_value_unscoped(substitutor : VarSubstitutor, stripped_value : String,
+                                            omit_as_sentinel : Bool = false) : String?
       # An `!unsafe`-tagged literal is verbatim content, never an
       # expression: evaluating it here would render it AND run any side
       # effect it carries, exactly what the tag forbids. nil hands the
@@ -46,6 +54,7 @@ module Krikri
       # text untouched (issue #2908).
       return nil if UnsafeValues.verbatim?(stripped_value)
       expr = VarSubstitutor.whole_span_expression(stripped_value)
+      mark = LookupReplay.mark
       # evaluate_structured is lenient about undefined names
       # (`undefined_var['key'] | list` yields []), so the strict check
       # substitute would have run happens here first - and raises.
@@ -65,8 +74,21 @@ module Krikri
         # (`{{ d.missing == 'x' }}`, `{{ not d.missing }}`,
         # `{{ d.missing is none }}`, a ternary over one) must fail the
         # task like ansible-core 2.19, not finalize natively.
-        substitutor.evaluate_structured_strict(expr)
+        if LookupReplay.advanced_since?(mark)
+          value = nil.as(JSON::Any?)
+          LookupReplay.replaying_from(mark) do
+            value = substitutor.evaluate_structured_strict(expr)
+          end
+          value
+        else
+          substitutor.evaluate_structured_strict(expr)
+        end
       rescue e : KrikriJinja::TemplateError
+        # A pipe lookup that RAN and failed is real's own task failure: the
+        # plain-substitution fallback below would run the command a second time.
+        if e.raw_message.starts_with?("The lookup plugin 'pipe' failed:")
+          raise Krikri::LookupPluginError.new(e.raw_message)
+        end
         # A filter plugin that RAN and failed is real's own task failure, so
         # the plain-substitution fallback below would run where real stops
         # and hand the param the engine's demoted value (the yaml dumpers'
@@ -88,6 +110,12 @@ module Krikri
         end
         nil
       rescue ex
+        # A lookup that RAN and failed is the task's own failure, never a
+        # reason to retry it through the plain-substitution fallback.
+        if ex.is_a?(Krikri::PipeLookupError) || ex.is_a?(Krikri::FirstFoundLookupError) ||
+           ex.is_a?(Krikri::PythonLookupRunner::LookupError) || ex.is_a?(Krikri::LookupPluginError)
+          raise ex
+        end
         raise ex unless render_failure?(ex)
         nil
       end

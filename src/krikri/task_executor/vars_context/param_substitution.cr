@@ -900,6 +900,8 @@ module Krikri
         # the distinction, not the call path.
         detail = e.is_a?(PlusMinusOperandError) ? e.template_text : e.message.to_s
         raise resolving_value_error(key, detail, e)
+      rescue e : RenderExpressionError
+        raise resolving_value_error(key, "Error rendering template: #{e.message}", e)
       rescue e : VariableSubstitutor::FilterEngine::FilterFailureError
         # The filter was FOUND and dispatched - ansible-core 2.19 only
         # words the failure "Syntax error in template: No filter named

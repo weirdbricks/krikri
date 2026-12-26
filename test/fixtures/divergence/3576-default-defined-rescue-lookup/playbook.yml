@@ -1,0 +1,81 @@
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: default rescues an undefined lookup term
+      debug:
+        msg: "{{ lookup('env', nope) | default('d') }}"
+    - name: is defined in a block tag
+      debug:
+        msg: "{% if lookup('env', nope) is defined %}y{% else %}n{% endif %}"
+    - name: is undefined in a block tag
+      debug:
+        msg: "{% if lookup('env', nope) is undefined %}y{% else %}n{% endif %}"
+    - name: defined test renders a bool
+      debug:
+        msg: "{{ lookup('env', nope) is defined }}"
+    - name: query default rescues an undefined term
+      debug:
+        msg: "{{ query('env', nope) | default(['d']) }}"
+    - name: when is defined skips
+      debug:
+        msg: ran
+      when: "lookup('env', nope) is defined"
+    - name: when is undefined runs
+      debug:
+        msg: ran
+      when: "lookup('env', nope) is undefined"
+    - name: when default true runs
+      debug:
+        msg: ran
+      when: "lookup('env', nope) | default(true)"
+    - name: when default false skips
+      debug:
+        msg: ran
+      when: "lookup('env', nope) | default(false)"
+    - name: when default compared runs
+      debug:
+        msg: ran
+      when: "lookup('env', nope) | default('d') == 'd'"
+    - name: assert is not defined passes
+      assert:
+        that:
+          - "lookup('env', nope) is not defined"
+    - name: assert default true passes
+      assert:
+        that:
+          - "lookup('env', nope) | default(true)"
+    - name: loop over query default
+      debug:
+        msg: "{{ item }}"
+      loop: "{{ query('env', nope) | default([1]) }}"
+    - name: undefined lookup name default
+      debug:
+        msg: "{{ lookup(nope, 'x') | default('d') }}"
+    - name: undefined lookup name is defined
+      debug:
+        msg: "{{ lookup(nope, 'x') is defined }}"
+    - name: bare lookup term fails
+      debug:
+        msg: "{{ lookup('env', nope) }}"
+      ignore_errors: true
+    - name: bare lookup name fails
+      debug:
+        msg: "{{ lookup(nope, 'x') }}"
+      ignore_errors: true
+    - name: another lookup failure is not rescued
+      debug:
+        msg: "{{ lookup('file', '/nonexist') | default('d') }}"
+      ignore_errors: true
+    - name: when in consumes an undefined lookup term beside a pipe lookup
+      debug:
+        msg: ran
+      when: "lookup('env', nope) in [lookup('pipe', 'echo p2'), lookup('env', 'EB')]"
+      ignore_errors: true
+    - name: in operator consumes an undefined lookup term in msg
+      debug:
+        msg: "{{ lookup('env', nope) in ['EA', 'EB'] }}"
+      ignore_errors: true
+    - name: ternary condition consumes an undefined lookup term
+      debug:
+        msg: "{{ (lookup('env', nope) in ['EA']) | ternary('yes', 'no') }}"
+      ignore_errors: true

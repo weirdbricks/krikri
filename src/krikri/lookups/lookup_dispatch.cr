@@ -5,6 +5,7 @@ require "../aws_secret_lookup"
 require "../onepassword_lookup"
 require "./lookup_terms"
 require "./lookup_errors_option"
+require "../lookup_replay"
 
 module Krikri
   module VariableSubstitutor
@@ -213,6 +214,7 @@ module Krikri
         # sees always belongs to THIS call, never a previous one.
         @lookup_list_form = false
         @lookup_undef_default = nil
+        @lookup_undefined_term = nil
         raw_parts = expand_trailing_star_arg(split_top_level_commas(args))
         # The type as the raw split sees it, before the term rerender below
         # touches anything: the None-carry's file gate must know the dispatch
@@ -266,9 +268,28 @@ module Krikri
           if error = lookup_plugin_load_failure(lookup_type)
             raise error
           end
-          raise UndefinedVariableError.new("'#{undefined_name}' is undefined", undefined_name)
+          # An undefined term makes the lookup's own value undefined (not an
+          # immediate error), so default()/is defined can rescue it while a
+          # consumer still fails with the original missing name (issue #3576).
+          @lookup_undefined_term = undefined_name
+          return "undefined"
         end
 
+        if replay = LookupReplay.current
+          if replay.key_override
+            text, list_form = replay.hand_rolled_call do
+              result = dispatch_lookup_handling_errors(lookup_type, original_lookup_type, parts, kwargs, query_mode)
+              {result, @lookup_list_form}
+            end
+            @lookup_list_form = list_form
+            return text
+          end
+        end
+        dispatch_lookup_handling_errors(lookup_type, original_lookup_type, parts, kwargs, query_mode)
+      end
+
+      private def dispatch_lookup_handling_errors(lookup_type : String?, original_lookup_type : String?,
+                                                  parts : Array(String), kwargs : Array(String), query_mode : Bool) : String
         begin
           dispatch_lookup(lookup_type, original_lookup_type, parts, kwargs, query_mode)
         rescue ex : PythonLookupRunner::LookupError | LookupPluginError | FirstFoundLookupError | PipeLookupError
@@ -333,10 +354,11 @@ module Krikri
           "undefined"
       end
 
-      # The first lookup TERM that is a bare name with no variable behind
-      # it, or nil - ansible-core fails the task on it, see the caller.
+      # The first lookup term or name that is a bare name with no variable
+      # behind it, or nil - ansible-core returns an undefined marker for it
+      # (issue #3576).
       private def undefined_lookup_term_name(parts : Array(String)) : String?
-        parts.skip(1).each do |part|
+        parts.each do |part|
           name = part.strip
           next unless name.matches?(/\A[A-Za-z_][A-Za-z0-9_]*\z/)
           next if name.in?("True", "False", "None", "true", "false", "none")
@@ -571,6 +593,13 @@ module Krikri
           # raw list value keeps its nested {{ }} candidates intact for
           # evaluate_first_found's strict per-entry rendering.
           terms, kwargs = split_lookup_keyword_args(parts)
+          if undefined_name = undefined_lookup_term_name(parts)
+            if error = lookup_plugin_load_failure(lookup_type)
+              raise error
+            end
+            @lookup_undefined_term = undefined_name
+            return "undefined"
+          end
           term = terms[1]?
           params = term.try { |part| first_found_params(part) }
           return "[]" unless params
@@ -578,7 +607,7 @@ module Krikri
             # The params variable's own leaves carry their declarations
             # into this render (see #with_lookup_params_container).
             result = VarSubstitutor.with_lookup_params_container(term, @vars) do
-              evaluate_first_found(params)
+              evaluate_first_found(params, nil, first_found_skip_option(kwargs))
             end
           rescue ex : FirstFoundLookupError
             raise ex unless LookupErrorsOption.swallows?("first_found", lookup_errors_option(kwargs), ex)
@@ -589,6 +618,10 @@ module Krikri
         end
 
         raw = evaluate_lookup(args, query_mode: true)
+        # An undefined term makes query() return that undefined value, not
+        # an empty list: default()/is defined rescue it, while consuming it
+        # fails (issue #3576).
+        return raw if raw == "undefined" && @lookup_undefined_term
         # The same "undefined" sentinel #evaluate_lookup falls back to
         # for any lookup type it doesn't implement and that has no
         # role-local custom `lookup_plugins/<name>.py` behind it (those

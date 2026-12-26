@@ -62,6 +62,11 @@ module Krikri
       # already treats as a miss. Reset at every #evaluate_lookup entry,
       # like #lookup_list_form.
       property lookup_undef_default : String?
+      # Set when a lookup TERM itself was an undefined name: ansible returns
+      # that undefined marker as the lookup result, so a tolerant consumer
+      # (default()/is defined) rescues it while a strict one fails naming
+      # the missing variable (issue #3576). Reset per #evaluate_lookup.
+      property lookup_undefined_term : String?
       # When true this evaluator resolves its engine-delegated operands
       # (method-call args like `.split('\n')`, `~` concat operands) against
       # the decoding environment instead of the inline verbatim one - set
@@ -75,6 +80,7 @@ module Krikri
         @lookup = VariableLookup.new(@vars)
         @lookup_list_form = false
         @lookup_undef_default = nil
+        @lookup_undefined_term = nil
       end
 
       # Built lazily - most `{{ }}` spans never reach the boolean_logic?
@@ -108,6 +114,9 @@ module Krikri
       # the engine's Python-repr Finalizer.
       private def render_via_jinja_text(expr : String) : String
         delegate_to_jinja { jinja_renderer.render!("{{ #{expr} }}") }
+      rescue ex : KrikriJinja::TemplateError
+        raise_lookup_undefined_from_engine(ex, expr)
+        raise ex
       end
 
       # Same delegation-depth guard as #render_via_jinja_text, but returns
@@ -122,6 +131,30 @@ module Krikri
       # #render_via_jinja_text directly.
       private def render_via_jinja_value(expr : String) : JSON::Any?
         delegate_to_jinja { jinja_renderer.evaluate_value!(expr) }
+      rescue ex : KrikriJinja::TemplateError
+        raise_lookup_undefined_from_engine(ex, expr)
+        raise ex
+      end
+
+      # A lookup with an undefined term returns ansible's undefined marker
+      # (issue #3576). krikri-jinja fails every consumer of that marker, but
+      # its TemplateError must not be swallowed by this class's hand-rolled
+      # fallbacks: those carry only the string "undefined" sentinel and would
+      # silently compare/concat/filter it. Surface the engine's own verdict
+      # as the same UndefinedVariableError the hand-rolled lookup call raises.
+      private def raise_lookup_undefined_from_engine(ex : KrikriJinja::TemplateError, expr : String) : Nil
+        return unless Krikri.probe_has_side_effecting_call?(expr)
+        msg = ex.raw_message
+        if ex.kind == KrikriJinja::ErrorKind::Runtime &&
+           msg == "'in <string>' requires string as left operand, not UndefinedMarker"
+          raise RenderExpressionError.new(msg)
+        end
+        return unless ex.kind == KrikriJinja::ErrorKind::Undefined
+        return unless msg.matches?(/\A'[^']+' is undefined\z/)
+        if failure = Krikri.chain_failure_failure(msg, @vars)
+          raise LookupUndefinedMarkerError.new(failure.message, failure.blamed_name, failure.attribute_miss?)
+        end
+        raise LookupUndefinedMarkerError.new(Krikri.jinja_attribute_miss_wording(msg), Krikri.undefined_message_blamed_name(msg))
       end
 
       # Formats the raw engine result through this codebase's own JSON-compact
@@ -416,6 +449,13 @@ module Krikri
         result
       end
 
+      private def raise_ternary_undefined(ex : KrikriJinja::TemplateError, expr : String) : Nil
+        return unless Krikri.probe_has_side_effecting_call?(expr)
+        return unless ex.kind == KrikriJinja::ErrorKind::Undefined
+        wording = Krikri.jinja_attribute_miss_wording(ex.raw_message)
+        raise UndefinedVariableError.new(wording, Krikri.undefined_message_blamed_name(ex.raw_message))
+      end
+
       private def evaluate_text(expr : String) : String
         return evaluate_nested_test(expr) if nested_test?(expr)
 
@@ -440,7 +480,8 @@ module Krikri
             render_via_jinja_container_safe(expr)
           rescue ex : Krikri::FilterPluginError | Krikri::TestPluginError
             raise ex
-          rescue KrikriJinja::TemplateError
+          rescue ex : KrikriJinja::TemplateError
+            raise_ternary_undefined(ex, expr)
             evaluate_ternary(ternary)
           end
         elsif ternary_no_else = split_ternary_no_else(expr)
@@ -448,7 +489,8 @@ module Krikri
             render_via_jinja_container_safe(expr, undefined_sentinel: false)
           rescue ex : Krikri::FilterPluginError | Krikri::TestPluginError
             raise ex
-          rescue KrikriJinja::TemplateError
+          rescue ex : KrikriJinja::TemplateError
+            raise_ternary_undefined(ex, expr)
             evaluate_ternary_no_else(ternary_no_else)
           end
         elsif boolean_logic?(expr)
@@ -747,11 +789,17 @@ module Krikri
       # tolerate an undefined - a leading default()/d()/type_debug or an
       # is-defined test consumes the sentinel like ansible's undefined marker.
       private def enforce_strict_lookup_undefined(tolerant : Bool = false) : Nil
-        undef_var = @lookup_undef_default
-        return unless undef_var
+        if undef_var = @lookup_undef_default
         @lookup_undef_default = nil
         if !tolerant && VarSubstitutor.strict_span_active?
           raise UndefinedVariableError.new("The environment variable '#{undef_var}' is not set.")
+        end
+      end
+        if term = @lookup_undefined_term
+          @lookup_undefined_term = nil
+          if !tolerant
+            raise LookupUndefinedMarkerError.new("'#{term}' is undefined", term)
+          end
         end
       end
 
@@ -2382,6 +2430,9 @@ module Krikri
       end
 
       private def resolve_plus_operand_recursive(expr : String) : JSON::Any?
+        if expr.matches?(/\A(?:lookup|query|q)\s*\(.*\)\z/m)
+          return JSON::Any.new(evaluate(expr))
+        end
         # A filter chain or parenthesized sub-expression operand (`acc |
         # default([])` in `acc | default([]) + [item]`) needs the full
         # recursive evaluator, not the plain variable lookup below, which
@@ -3631,6 +3682,14 @@ module Krikri
                         first_filter.matches?(/\Ais\s+(not\s+)?defined\b/))
             enforce_strict_lookup_undefined(tolerant)
           end
+        end
+        if @lookup_undefined_term
+          first_filter = segments[1]?.try(&.strip)
+          filter_name = first_filter.try(&.split('(').first).try(&.strip.downcase)
+          tolerant = !first_filter.nil? &&
+                     (filter_name.in?("default", "d", "type_debug") ||
+                      first_filter.matches?(/\Ais\s+(not\s+)?defined\b/))
+          enforce_strict_lookup_undefined(tolerant)
         end
 
         root = VarSubstitutor.expression_root(var_expr)

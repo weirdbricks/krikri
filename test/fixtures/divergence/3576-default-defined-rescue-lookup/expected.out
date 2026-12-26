@@ -1,0 +1,275 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [default rescues an undefined lookup term] ********************************
+ok: [localhost] => {
+    "msg": "d"
+}
+
+TASK [is defined in a block tag] ***********************************************
+ok: [localhost] => {
+    "msg": "n"
+}
+
+TASK [is undefined in a block tag] *********************************************
+ok: [localhost] => {
+    "msg": "y"
+}
+
+TASK [defined test renders a bool] *********************************************
+ok: [localhost] => {
+    "msg": false
+}
+
+TASK [query default rescues an undefined term] *********************************
+ok: [localhost] => {
+    "msg": [
+        "d"
+    ]
+}
+
+TASK [when is defined skips] ***************************************************
+skipping: [localhost]
+
+TASK [when is undefined runs] **************************************************
+ok: [localhost] => {
+    "msg": "ran"
+}
+
+TASK [when default true runs] **************************************************
+ok: [localhost] => {
+    "msg": "ran"
+}
+
+TASK [when default false skips] ************************************************
+skipping: [localhost]
+
+TASK [when default compared runs] **********************************************
+ok: [localhost] => {
+    "msg": "ran"
+}
+
+TASK [assert is not defined passes] ********************************************
+ok: [localhost] => {
+    "changed": false,
+    "msg": "All assertions passed"
+}
+
+TASK [assert default true passes] **********************************************
+ok: [localhost] => {
+    "changed": false,
+    "msg": "All assertions passed"
+}
+
+TASK [loop over query default] *************************************************
+ok: [localhost] => (item=1) => {
+    "msg": 1
+}
+
+TASK [undefined lookup name default] *******************************************
+ok: [localhost] => {
+    "msg": "d"
+}
+
+TASK [undefined lookup name is defined] ****************************************
+ok: [localhost] => {
+    "msg": false
+}
+
+TASK [bare lookup term fails] **************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': 'nope' is undefined
+
+Task failed.
+Origin: <WORK>/playbook.yml:57:7
+
+55       debug:
+56         msg: "{{ lookup(nope, 'x') is defined }}"
+57     - name: bare lookup term fails
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:58:7
+
+56         msg: "{{ lookup(nope, 'x') is defined }}"
+57     - name: bare lookup term fails
+58       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': 'nope' is undefined
+Origin: <WORK>/playbook.yml:59:14
+
+57     - name: bare lookup term fails
+58       debug:
+59         msg: "{{ lookup('env', nope) }}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': 'nope' is undefined"}
+...ignoring
+
+TASK [bare lookup name fails] **************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': 'nope' is undefined
+
+Task failed.
+Origin: <WORK>/playbook.yml:61:7
+
+59         msg: "{{ lookup('env', nope) }}"
+60       ignore_errors: true
+61     - name: bare lookup name fails
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:62:7
+
+60       ignore_errors: true
+61     - name: bare lookup name fails
+62       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': 'nope' is undefined
+Origin: <WORK>/playbook.yml:63:14
+
+61     - name: bare lookup name fails
+62       debug:
+63         msg: "{{ lookup(nope, 'x') }}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': 'nope' is undefined"}
+...ignoring
+
+TASK [another lookup failure is not rescued] ***********************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The lookup plugin 'file' failed: Unable to access the file '/nonexist': File not found. Use -vvvvv to see paths searched.
+
+Task failed.
+Origin: <WORK>/playbook.yml:65:7
+
+63         msg: "{{ lookup(nope, 'x') }}"
+64       ignore_errors: true
+65     - name: another lookup failure is not rescued
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:66:7
+
+64       ignore_errors: true
+65     - name: another lookup failure is not rescued
+66       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The lookup plugin 'file' failed: Unable to access the file '/nonexist': File not found. Use -vvvvv to see paths searched.
+Origin: <WORK>/playbook.yml:67:14
+
+65     - name: another lookup failure is not rescued
+66       debug:
+67         msg: "{{ lookup('file', '/nonexist') | default('d') }}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The lookup plugin 'file' failed: Unable to access the file '/nonexist': File not found. Use -vvvvv to see paths searched."}
+...ignoring
+
+TASK [when in consumes an undefined lookup term beside a pipe lookup] **********
+[ERROR]: Task failed: A 'when' expression failed: Error while evaluating conditional: 'nope' is undefined
+
+Task failed.
+Origin: <WORK>/playbook.yml:69:7
+
+67         msg: "{{ lookup('file', '/nonexist') | default('d') }}"
+68       ignore_errors: true
+69     - name: when in consumes an undefined lookup term beside a pipe lookup
+         ^ column 7
+
+<<< caused by >>>
+
+A 'when' expression failed: Error while evaluating conditional: 'nope' is undefined
+Origin: <WORK>/playbook.yml:72:13
+
+70       debug:
+71         msg: ran
+72       when: "lookup('env', nope) in [lookup('pipe', 'echo p2'), lookup('env', 'EB')]"
+               ^ column 13
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: A 'when' expression failed: Error while evaluating conditional: 'nope' is undefined"}
+...ignoring
+
+TASK [in operator consumes an undefined lookup term in msg] ********************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': 'nope' is undefined
+
+Task failed.
+Origin: <WORK>/playbook.yml:74:7
+
+72       when: "lookup('env', nope) in [lookup('pipe', 'echo p2'), lookup('env', 'EB')]"
+73       ignore_errors: true
+74     - name: in operator consumes an undefined lookup term in msg
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:75:7
+
+73       ignore_errors: true
+74     - name: in operator consumes an undefined lookup term in msg
+75       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': 'nope' is undefined
+Origin: <WORK>/playbook.yml:76:14
+
+74     - name: in operator consumes an undefined lookup term in msg
+75       debug:
+76         msg: "{{ lookup('env', nope) in ['EA', 'EB'] }}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': 'nope' is undefined"}
+...ignoring
+
+TASK [ternary condition consumes an undefined lookup term] *********************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': 'nope' is undefined
+
+Task failed.
+Origin: <WORK>/playbook.yml:78:7
+
+76         msg: "{{ lookup('env', nope) in ['EA', 'EB'] }}"
+77       ignore_errors: true
+78     - name: ternary condition consumes an undefined lookup term
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:79:7
+
+77       ignore_errors: true
+78     - name: ternary condition consumes an undefined lookup term
+79       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': 'nope' is undefined
+Origin: <WORK>/playbook.yml:80:14
+
+78     - name: ternary condition consumes an undefined lookup term
+79       debug:
+80         msg: "{{ (lookup('env', nope) in ['EA']) | ternary('yes', 'no') }}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': 'nope' is undefined"}
+...ignoring
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=19   changed=0    unreachable=0    failed=0    skipped=2    rescued=0    ignored=6   
+

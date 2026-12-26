@@ -41,17 +41,15 @@ module Krikri
           # before it templates the lookup terms, so a plugin that cannot
           # load is reported ahead of an undefined term beside it
           # (issue #2496).
-          if args.any? { |arg| arg.raw.is_a?(KrikriJinja::Undefined) }
+          marker = nil.as(AnyValue?)
+          if undefined = args.compact_map { |arg| arg.raw.as?(KrikriJinja::Undefined) }.first?
             if error = lookup_plugin_load_failure(name, ctx)
               raise error
             end
-            # ansible-core fails the lookup argument's undefined name before the
-            # plugin runs; the lenient Undefined would otherwise stringify to ""
-            # and the plugin would run on an empty (then literal "undefined") term.
-            args.each do |arg|
-              next unless (undefined = arg.raw.as?(KrikriJinja::Undefined))
-              raise KrikriJinja::TemplateError.new(KrikriJinja.undefined_message(undefined), 0, kind: KrikriJinja::ErrorKind::Undefined)
-            end
+            # An undefined term or name makes the lookup result that undefined
+            # value, not an error: default()/is defined rescue it, while
+            # consuming it fails naming the original missing name (issue #3576).
+            marker = undefined_marker(undefined)
           end
           # ansible-core 2.19 poisons the whole lookup when an Undefined
           # marker reaches it as a kwarg (guidugli.postfix's
@@ -59,7 +57,9 @@ module Krikri
           # defined` probe): the call returns that marker without running
           # the plugin, so the is-defined guard answers False even for a
           # variable that exists. A literal default='x' still finds the var.
-          if (poisoned = kwargs.values.find { |kwarg| kwarg.raw.is_a?(KrikriJinja::Undefined) })
+          if marker
+            result = marker
+          elsif (poisoned = kwargs.values.find { |kwarg| kwarg.raw.is_a?(KrikriJinja::Undefined) })
             # ansible-core 2.21.6 (live-verified, issue #3463): the poison
             # only discards the call for a SCALAR lookup(). A query()/q()
             # or wantlist=True call returns the LIST holding the marker -
@@ -110,6 +110,12 @@ module Krikri
           result
         end
       end
+    end
+
+    private def self.undefined_marker(undefined : KrikriJinja::Undefined) : AnyValue
+      marker = KrikriJinja::StrictUndefined.new(undefined.name, chainable: true)
+      marker.hint = undefined.hint if undefined.hint
+      AnyValue.new(marker)
     end
 
     private def self.text(value : AnyValue) : String
@@ -876,7 +882,7 @@ module Krikri
         # _invoke_lookup it, so wantlist=True and query() keep that list
         # (`['/abs/path']`) while a plain lookup() comma-joins it to the
         # bare path (issue #2862).
-        found = lookup_first_found(ctx, first, role_path, spelled_name)
+        found = lookup_first_found(ctx, first, role_path, spelled_name, kwargs)
         return found if found.raw.is_a?(Array)
         lookup_sequence([found], query_mode, kwargs)
       when "sequence"
@@ -1114,7 +1120,8 @@ module Krikri
     # `first_found` with a `{files:, paths:, skip:}` term: the first
     # existing file under the (rendered) search paths; no match raises
     # unless skip is set.
-    private def self.lookup_first_found(ctx : KrikriJinja::Context, term : AnyValue, role_path : String?, spelled_name : String? = nil) : AnyValue
+    private def self.lookup_first_found(ctx : KrikriJinja::Context, term : AnyValue, role_path : String?, spelled_name : String? = nil,
+                                        kwargs : Hash(String, AnyValue) = {} of String => AnyValue) : AnyValue
       hash = term.raw.as?(Hash(String, AnyValue))
       # first_found accepts three term shapes: the {files:, paths:, skip:}
       # dict, a plain LIST of candidate filenames (recursively flattened by
@@ -1139,7 +1146,11 @@ module Krikri
           return AnyValue.new(File.expand_path(candidate)) if File.exists?(candidate)
         end
       end
-      return AnyValue.new([] of AnyValue) if truthy?(hash.try(&.["skip"]?))
+      skip = kwarg_bool(kwargs, "skip", false)
+      if hash && (hash_skip = hash["skip"]?)
+        skip = truthy?(hash_skip)
+      end
+      return AnyValue.new([] of AnyValue) if skip
       raise Krikri::FirstFoundLookupError.new(
         "The lookup plugin '#{spelled_name || "first_found"}' failed: No file was found when using first_found."
       )

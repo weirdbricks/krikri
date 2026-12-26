@@ -242,16 +242,18 @@ module Krikri
       reject_unsafe_conditional(condition)
       reject_multi_span_template_conditional(condition, substitutor)
       reject_template_delimiter(condition)
-      substituted = if whole = whole_template_substituted(condition, substitutor)
-                      whole
-                    elsif ConditionalEvaluator.render_embedded_constants?(condition)
-                      substitute_item(condition, substitutor)
-                    else
-                      # ALLOW_EMBEDDED_TEMPLATES off: the item's embedded
-                      # constants stay verbatim (issue #2948).
-                      condition
-                    end
-      evaluate_that(substituted, condition)
+      LookupReplay.scope do |_|
+        substituted = if whole = whole_template_substituted(condition, substitutor)
+                        whole
+                      elsif ConditionalEvaluator.render_embedded_constants?(condition)
+                        substitute_item(condition, substitutor)
+                      else
+                        # ALLOW_EMBEDDED_TEMPLATES off: the item's embedded
+                        # constants stay verbatim (issue #2948).
+                        condition
+                      end
+        evaluate_that(substituted, condition)
+      end
     end
 
     # A lookup with an undefined term raises the templating class, which
@@ -522,6 +524,7 @@ module Krikri
       # The parse probe only ever REPORTS a syntax failure - a clean
       # parse falls through to the ordinary evaluation unchanged.
       KrikriJinja.parse_expression(raw) unless ConditionalEvaluator.all_template_conditional?(raw.strip)
+      ConditionalEvaluator.raise_templated_undefined_condition(raw, substituted, @vars)
       ConditionalEvaluator.evaluate(substituted, @vars, strict: true, raise_undefined: true)
     rescue ex : PlusMinusOperandError
       raise RenderExpressionError.new(ex.message.to_s)

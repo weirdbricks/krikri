@@ -52,7 +52,7 @@ module Krikri
         # The params variable's own leaves carry their declarations
         # into this render (see #with_lookup_params_container).
         result = VarSubstitutor.with_lookup_params_container(term, @vars) do
-          evaluate_first_found(params, spelled_name)
+          evaluate_first_found(params, spelled_name, first_found_skip_option(kwargs))
         end
         # first_found returns a one-element LIST; wantlist=True keeps it.
         # Ignoring the option made `lookup(..., wantlist=True)` a bare

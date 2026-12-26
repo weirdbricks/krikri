@@ -1,0 +1,189 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [reset counters] **********************************************************
+ok: [localhost]
+
+TASK [bool lookup in a condition] **********************************************
+ok: [localhost] => {
+    "msg": "ran"
+}
+
+TASK [two lookups in one condition] ********************************************
+ok: [localhost] => {
+    "msg": "ran"
+}
+
+TASK [variable lookup used twice] **********************************************
+ok: [localhost] => {
+    "msg": "ran"
+}
+
+TASK [block template variable lookup] ******************************************
+ok: [localhost] => {
+    "msg": "ok"
+}
+
+TASK [loop item lookup in a condition] *****************************************
+ok: [localhost] => (item=a) => {
+    "msg": "ran"
+}
+ok: [localhost] => (item=b) => {
+    "msg": "ran"
+}
+
+TASK [query list conditional fails as a list] **********************************
+[ERROR]: Task failed: A 'when' expression failed: Conditional result (True) was derived from value of type 'list' at '<WORK>/playbook.yml:33:13'. Conditionals must have a boolean result.
+
+Task failed.
+Origin: <WORK>/playbook.yml:30:7
+
+28       loop: [a, b]
+29       when: "lookup('pipe', 'echo x >> cnt_w5_' ~ item ~ '; echo ' ~ item) == item"
+30     - name: query list conditional fails as a list
+         ^ column 7
+
+<<< caused by >>>
+
+A 'when' expression failed.
+Origin: <WORK>/playbook.yml:33:13
+
+31       debug:
+32         msg: ran
+33       when: "q('pipe', 'echo x >> cnt_w6; echo true')"
+               ^ column 13
+
+<<< caused by >>>
+
+Conditional result (True) was derived from value of type 'list' at '<WORK>/playbook.yml:33:13'. Conditionals must have a boolean result.
+Origin: <WORK>/playbook.yml:33:13
+
+31       debug:
+32         msg: ran
+33       when: "q('pipe', 'echo x >> cnt_w6; echo true')"
+               ^ column 13
+
+Broken conditionals can be temporarily allowed with the `ALLOW_BROKEN_CONDITIONALS` configuration option.
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: A 'when' expression failed: Conditional result (True) was derived from value of type 'list' at '<WORK>/playbook.yml:33:13'. Conditionals must have a boolean result."}
+...ignoring
+
+TASK [assert list lookups] *****************************************************
+ok: [localhost] => {
+    "changed": false,
+    "msg": "All assertions passed"
+}
+
+TASK [until counts its own lookup calls] ***************************************
+FAILED - RETRYING: [localhost]: until counts its own lookup calls (4 retries left).
+FAILED - RETRYING: [localhost]: until counts its own lookup calls (3 retries left).
+changed: [localhost]
+
+TASK [changed_when and failed_when lookups] ************************************
+changed: [localhost]
+
+TASK [failing lookup is not rescued by default] ********************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The lookup plugin 'pipe' failed: lookup_plugin.pipe(echo x >> cnt_fail; exit 7) returned 7
+
+Task failed.
+Origin: <WORK>/playbook.yml:49:7
+
+47       changed_when: "lookup('pipe', 'echo x >> cnt_w9c; echo 1') == '1'"
+48       failed_when: "lookup('pipe', 'echo x >> cnt_w9f; echo 2') == '1'"
+49     - name: failing lookup is not rescued by default
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:50:7
+
+48       failed_when: "lookup('pipe', 'echo x >> cnt_w9f; echo 2') == '1'"
+49     - name: failing lookup is not rescued by default
+50       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The lookup plugin 'pipe' failed: lookup_plugin.pipe(echo x >> cnt_fail; exit 7) returned 7
+Origin: <WORK>/playbook.yml:51:14
+
+49     - name: failing lookup is not rescued by default
+50       debug:
+51         msg: "{{ lookup('pipe', 'echo x >> cnt_fail; exit 7') | default('d') }}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The lookup plugin 'pipe' failed: lookup_plugin.pipe(echo x >> cnt_fail; exit 7) returned 7"}
+...ignoring
+
+TASK [untrusted pipe output stays text] ****************************************
+ok: [localhost] => {
+    "msg": "{{ 6 * 7 }}"
+}
+
+TASK [registered command output] ***********************************************
+changed: [localhost]
+
+TASK [untrusted command output stays text] *************************************
+ok: [localhost] => {
+    "msg": "{{ 6 * 7 }}"
+}
+
+TASK [untrusted command output in a condition] *********************************
+ok: [localhost] => {
+    "msg": "{{ 6 * 7 }}"
+}
+
+TASK [first_found skip option] *************************************************
+ok: [localhost] => {
+    "msg": "ran"
+}
+
+TASK [assert with an undefined lookup term] ************************************
+[ERROR]: Task failed: Error while evaluating conditional: 'nope' is undefined
+
+Task failed.
+Origin: <WORK>/playbook.yml:79:7
+
+77         msg: ran
+78       when: "lookup('first_found', ['/nonexist'], skip=true) == []"
+79     - name: assert with an undefined lookup term
+         ^ column 7
+
+<<< caused by >>>
+
+Error while evaluating conditional: 'nope' is undefined
+Origin: <WORK>/playbook.yml:82:13
+
+80       assert:
+81         that:
+82           - "lookup('env', nope)"
+               ^ column 13
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Error while evaluating conditional: 'nope' is undefined"}
+...ignoring
+
+TASK [count] *******************************************************************
+ok: [localhost]
+
+TASK [show counts] *************************************************************
+ok: [localhost] => {
+    "counts.stdout_lines": [
+        "cnt_fail=1",
+        "cnt_w1=1",
+        "cnt_w2=2",
+        "cnt_w3=1",
+        "cnt_w4=1",
+        "cnt_w5_a=1",
+        "cnt_w5_b=1",
+        "cnt_w6=1",
+        "cnt_w7=2",
+        "cnt_w8=3",
+        "cnt_w9c=1",
+        "cnt_w9f=1"
+    ]
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=19   changed=3    unreachable=0    failed=0    skipped=0    rescued=0    ignored=3   
+

@@ -1,0 +1,90 @@
+- hosts: localhost
+  gather_facts: false
+  vars:
+    wvar: "{{ lookup('pipe', 'echo x >> cnt_w3; echo 1') }}"
+    vblock: "{% if true %}{{ lookup('pipe', 'echo x >> cnt_w4; echo ok') }}{% endif %}"
+  tasks:
+    - name: reset counters
+      shell: rm -f cnt_*
+      changed_when: false
+    - name: bool lookup in a condition
+      debug:
+        msg: ran
+      when: "true and lookup('pipe', 'echo x >> cnt_w1; echo true') | bool"
+    - name: two lookups in one condition
+      debug:
+        msg: ran
+      when: "lookup('pipe', 'echo x >> cnt_w2; echo 1') != lookup('pipe', 'echo x >> cnt_w2; echo 2')"
+    - name: variable lookup used twice
+      debug:
+        msg: ran
+      when: "wvar == '1' and wvar != '2'"
+    - name: block template variable lookup
+      debug:
+        msg: "{{ vblock }}"
+    - name: loop item lookup in a condition
+      debug:
+        msg: ran
+      loop: [a, b]
+      when: "lookup('pipe', 'echo x >> cnt_w5_' ~ item ~ '; echo ' ~ item) == item"
+    - name: query list conditional fails as a list
+      debug:
+        msg: ran
+      when: "q('pipe', 'echo x >> cnt_w6; echo true')"
+      ignore_errors: true
+    - name: assert list lookups
+      assert:
+        that:
+          - "lookup('pipe', 'echo x >> cnt_w7; echo 1') == '1'"
+          - "true and lookup('pipe', 'echo x >> cnt_w7; echo 1') == '1'"
+    - name: until counts its own lookup calls
+      shell: "true"
+      until: "lookup('pipe', 'echo x >> cnt_w8; wc -l < cnt_w8') | int > 2"
+      retries: 5
+      delay: 0
+    - name: changed_when and failed_when lookups
+      command: "true"
+      changed_when: "lookup('pipe', 'echo x >> cnt_w9c; echo 1') == '1'"
+      failed_when: "lookup('pipe', 'echo x >> cnt_w9f; echo 2') == '1'"
+    - name: failing lookup is not rescued by default
+      debug:
+        msg: "{{ lookup('pipe', 'echo x >> cnt_fail; exit 7') | default('d') }}"
+      ignore_errors: true
+    - name: untrusted pipe output stays text
+      debug:
+        msg: >-
+          {{ lookup("pipe", "printf '%s%s 6 * 7 %s%s' '{' '{' '}' '}'") }}
+    - name: registered command output
+      command:
+        argv:
+          - printf
+          - '%s%s 6 * 7 %s%s'
+          - '{'
+          - '{'
+          - '}'
+          - '}'
+      register: regbraces
+    - name: untrusted command output stays text
+      debug:
+        msg: "{{ regbraces.stdout }}"
+    - name: untrusted command output in a condition
+      debug:
+        msg: "{{ regbraces.stdout }}"
+      when: >-
+        regbraces.stdout == lookup("pipe", "printf '%s%s 6 * 7 %s%s' '{' '{' '}' '}'")
+    - name: first_found skip option
+      debug:
+        msg: ran
+      when: "lookup('first_found', ['/nonexist'], skip=true) == []"
+    - name: assert with an undefined lookup term
+      assert:
+        that:
+          - "lookup('env', nope)"
+      ignore_errors: true
+    - name: count
+      shell: "for f in cnt_*; do echo \"$f=$(wc -l < $f)\"; done | sort"
+      register: counts
+      changed_when: false
+    - name: show counts
+      debug:
+        var: counts.stdout_lines

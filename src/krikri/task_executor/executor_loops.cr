@@ -1,4 +1,5 @@
 require "./executor"
+require "../lookup_replay"
 require "../filetree_lookup"
 require "../lookups/subelements_lookup"
 require "../template_syntax_error_text"
@@ -514,6 +515,9 @@ module Krikri
         # the sentinel into ONE loop item equal to the literal string
         # "undefined" and ran the task with it.
         if result == "undefined"
+          if failure = Krikri.strict_undefined_probe_failure(bare, vars_context)
+            raise UndefinedVariableError.new(failure.message, failure.blamed_name)
+          end
           raise Krikri.strict_undefined_error(bare, vars_context)
         end
 
@@ -2916,7 +2920,9 @@ module Krikri
             # executed items are displayed there too, so printing the
             # skip inline here would put every skip ahead of them
             # (Ansible prints in iteration order).
+            when_already_passed = task.when_condition.nil?
             if task.when_condition
+              precheck_errored = false
               passes = begin
                 # defer_unavailable_module: a when:-passing item on
                 # an unported module must NOT skip here - Ansible
@@ -2929,11 +2935,9 @@ module Krikri
                 # such task and halts the host, where skipping would
                 # only die later on a genuinely unresolvable module
                 # name in a deeper role).
-                # execute_task_once re-evaluates the when: with the
-                # same defer and owns both the finalization and
-                # the skip.
                 when_passes?(task, vars_context, host, item_label: item_label, defer_stats: true, defer_display: true, item: item, defer_unavailable_module: true)
               rescue WhenEvaluationError
+                precheck_errored = true
                 true # execute_task_once re-evaluates and turns the raise into a real failed result
               end
               unless passes
@@ -2949,6 +2953,7 @@ module Krikri
                 complete_sequential_loop_item(state, task, host, rendered_items, item, idx, nil, skipped, fact_hosts, base_vars_context, delegate_hosts, tagged_item_paths, item_deprecations, label_base_context)
                 next
               end
+              when_already_passed = !precheck_errored
             end
             # No check-mode gate here: real's per-item attempt
             # loop runs under --check too (issue #1175,
@@ -2963,7 +2968,7 @@ module Krikri
                        run_until_retries(task, host, vars_context, plan[0], item_exec_host, defer_loop_stats: true, item_label: item_label,
                          retry_attempts: plan[1], retry_delay: plan[2])
                      else
-                       execute_task_once(task, host, vars_context, item_label: item_label, exec_host: item_exec_host, defer_loop_stats: true, loop_item: item, loop_index: idx, defer_when_chain: true)
+                       execute_task_once(task, host, vars_context, item_label: item_label, exec_host: item_exec_host, defer_loop_stats: true, loop_item: item, loop_index: idx, defer_when_chain: true, when_passed: when_already_passed)
                      end
             # Real labels the item while it RECORDS the result (its worker's
             # _populate_item_label), i.e. inside that iteration's own
@@ -4628,20 +4633,25 @@ module Krikri
               # deprecation reports too, after the render, as in real
               # (issue #1800).
               condition_met = with_conditional_param_site(task, "until", condition) do
-                until_render_phase = true
-                substituted_condition = if ConditionalEvaluator.render_embedded_constants?(condition)
-                                          substitutor.substitute(condition)
-                                        else
-                                          condition
-                                        end
-                until_render_phase = false
-                emit_conditional_delimiters_deprecation(pending_delimiters_deprecation)
-                # strict/raise_undefined: real evaluates an until: like a when: -
-                # an undefined name raises, and the final result must be a real
-                # boolean (live-verified vs 2.21.6: `until: r.stdout` on
-                # "hi" fails "An 'until' expression failed: Conditional result
-                # (True) was derived from value of type 'str' ...").
-                ConditionalEvaluator.evaluate(substituted_condition, vars_context, strict: true, raise_undefined: true)
+                # One attempt shares its lookup results across the template
+                # render, the strict probe and the evaluation (issue #3585).
+                LookupReplay.scope do |_|
+                  until_render_phase = true
+                  substituted_condition = if ConditionalEvaluator.render_embedded_constants?(condition)
+                                            substitutor.substitute(condition)
+                                          else
+                                            condition
+                                          end
+                  until_render_phase = false
+                  emit_conditional_delimiters_deprecation(pending_delimiters_deprecation)
+                  ConditionalEvaluator.raise_templated_undefined_condition(condition, substituted_condition, vars_context)
+                  # strict/raise_undefined: real evaluates an until: like a when: -
+                  # an undefined name raises, and the final result must be a real
+                  # boolean (live-verified vs 2.21.6: `until: r.stdout` on
+                  # "hi" fails "An 'until' expression failed: Conditional result
+                  # (True) was derived from value of type 'str' ...").
+                  ConditionalEvaluator.evaluate(substituted_condition, vars_context, strict: true, raise_undefined: true)
+                end
               end
               break if condition_met
             rescue ex : VariableSubstitutor::FilterEngine::UnknownFilterError | VariableSubstitutor::UnknownTestError | UndefinedVariableError | ConditionalEvaluator::UndefinedVariableError | ConditionalEvaluator::ConditionalBooleanError | ConditionalEvaluator::OrderingTypeError | ConditionalEvaluator::UntrustedExpressionError | RenderExpressionError | Krikri::ExpressionFailure

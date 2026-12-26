@@ -13,6 +13,7 @@ require "./tuple_plus_rewrite"
 require "../krikri_jinja_filters"
 require "../unknown_filter"
 require "../ansible_value_tags"
+require "../lookup_replay"
 
 module Krikri
   # A container member whose own template bottoms out at an unset name
@@ -1335,6 +1336,12 @@ module Krikri
       # filter gets the object real's templar produced, not its JSON
       # reduction.
       def self.prepare_var(raw_value : JSON::Any, substitutor : VarSubstitutor, name : String = "", boxed_cell : Array(KrikriJinja::AnyValue?)? = nil) : JSON::Any?
+        LookupReplay.scope do |_|
+          prepare_var_unscoped(raw_value, substitutor, name, boxed_cell)
+        end
+      end
+
+      private def self.prepare_var_unscoped(raw_value : JSON::Any, substitutor : VarSubstitutor, name : String = "", boxed_cell : Array(KrikriJinja::AnyValue?)? = nil) : JSON::Any?
         base_name = name.split(/[\.\[]/, 2)[0]
         # Resolved-value carve-out (0.9.1267 gap, same one
         # re_template_from_variable?/raise_if_strict_undefined apply):
@@ -1392,38 +1399,60 @@ module Krikri
             # finalization - failing the task rather than rendering
             # anything) is `VarSubstitutor#raise_if_nested_value_undefined`,
             # which fires before this conversion is ever reached.
-            if (raw = raw_value.raw).is_a?(String) && substitutor.unresolvable_template?(raw)
-              return nil
+            rendered = if site_raw = raw_value.raw.as?(String)
+                         LookupReplay.with_variable(substitutor.vars, site_raw) do
+                           prepare_var_render(raw_value, substitutor, boxed_cell, base_name)
+                         end
+                       else
+                         prepare_var_render(raw_value, substitutor, boxed_cell, base_name)
+                       end
+            # Ansible 2.19.11 turns a variable whose stored text uses block
+            # tags (`{% for %}`/`{% if %}`) and renders to nothing into None,
+            # while `{{ "" }}` and a literal '' stay "" - so
+            # `v.rstrip(";")` fails with "'NoneType' has no attribute
+            # 'rstrip'" there. inofix.yapkg's `yapkg_list` (a for-loop over
+            # an empty list) hit this; krikri kept "" and ran the task
+            # Ansible fails.
+            if rendered && (src = raw_value.raw).is_a?(String) &&
+               (text = rendered.as_s?) && Rerender.zero_output_blank?(src, text)
+              return JSON::Any.new(nil)
             end
-
-            active = @@prepare_vars_active[Fiber.current] ||= Array(String).new
-            if active.includes?(base_name)
-              return raw_value
-            end
-            active.push(base_name)
-            begin
-              # The strict-span nested-leaf deferral (see
-              # #prepare_rerender_walk).
-              rendered = prepare_rerender_walk(raw_value, substitutor, boxed_cell, owner: base_name)
-              # Ansible 2.19.11 turns a variable whose stored text uses block
-              # tags (`{% for %}`/`{% if %}`) and renders to nothing into None,
-              # while `{{ "" }}` and a literal '' stay "" - so
-              # `v.rstrip(";")` fails with "'NoneType' has no attribute
-              # 'rstrip'" there. inofix.yapkg's `yapkg_list` (a for-loop over
-              # an empty list) hit this; krikri kept "" and ran the task
-              # Ansible fails.
-              if rendered && (src = raw_value.raw).is_a?(String) &&
-                 (text = rendered.as_s?) && Rerender.zero_output_blank?(src, text)
-                return JSON::Any.new(nil)
-              end
-              rendered
-            ensure
-              active.pop
-              @@prepare_vars_active.delete(Fiber.current) if active.empty?
-            end
+            rendered
           ensure
             VarSubstitutor.pop_preparing_var
           end
+        end
+      end
+
+      private def self.prepare_var_render(raw_value : JSON::Any, substitutor : VarSubstitutor,
+                                          boxed_cell : Array(KrikriJinja::AnyValue?)?, base_name : String) : JSON::Any?
+        probe_mark = nil.as(Int32?)
+        if (raw = raw_value.raw).is_a?(String)
+          probe_mark = LookupReplay.mark
+          if substitutor.unresolvable_template?(raw)
+            return nil
+          end
+        end
+
+        active = @@prepare_vars_active[Fiber.current] ||= Array(String).new
+        if active.includes?(base_name)
+          return raw_value
+        end
+        active.push(base_name)
+        begin
+          # The strict-span nested-leaf deferral (see #prepare_rerender_walk).
+          if probe_mark && LookupReplay.advanced_since?(probe_mark)
+            rendered = nil.as(JSON::Any?)
+            LookupReplay.replaying_from(probe_mark) do
+              rendered = prepare_rerender_walk(raw_value, substitutor, boxed_cell, owner: base_name)
+            end
+            rendered
+          else
+            prepare_rerender_walk(raw_value, substitutor, boxed_cell, owner: base_name)
+          end
+        ensure
+          active.pop
+          @@prepare_vars_active.delete(Fiber.current) if active.empty?
         end
       end
 

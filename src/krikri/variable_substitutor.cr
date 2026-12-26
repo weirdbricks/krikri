@@ -124,6 +124,13 @@ module Krikri
   # (path alone, no line/column - live-verified vs 2.21.6), not the
   # calling task param. Carries that path so the failure-chain display
   # can point there.
+  # A lookup()/query() with an undefined term yields ansible's undefined
+  # marker (issue #3576); a consumer that encounters it fails the task. Its
+  # own subclass lets the conditional evaluator turn it into its conditional
+  # error class without reclassifying unrelated undefined-variable errors.
+  class LookupUndefinedMarkerError < UndefinedVariableError
+  end
+
   class TemplateRenderUndefinedError < UndefinedVariableError
     getter template_path : String
 
@@ -2757,7 +2764,7 @@ module Krikri
   # run side-effecting lookups twice (the same convention
   # bracket_index_failure_message applies to its own probe).
   def self.probe_has_side_effecting_call?(expr : String) : Bool
-    expr.includes?("lookup(") || expr.includes?("query(")
+    expr.includes?("lookup(") || expr.includes?("query(") || expr.matches?(/\bq\s*\(/)
   end
 
   module VariableSubstitutor
@@ -6832,6 +6839,7 @@ module Krikri
     end
 
     private def evaluate_structured_strict_body(expr : String) : JSON::Any?
+      mark = LookupReplay.mark
       signal_before = KrikriJinja.miss_count
       self.class.enter_deferred_leaf_scope(expr)
       value = self.class.with_strict_span do
@@ -6841,15 +6849,33 @@ module Krikri
           extract_miss_tolerant_value(expr) || raise e
         end
       end
+      touched = LookupReplay.advanced_since?(mark)
       # A whole-expression result that IS a false else-less inline
       # conditional is not storable in ansible, unlike the marker an
       # unresolved name yields - only the engine's own value can tell the
       # two apart (issue #2916, live-verified vs ansible-core 2.21.6).
-      if (value.nil? || value.raw.nil?) && !Krikri.probe_has_side_effecting_call?(expr) &&
-         NoElseUndefined.marker?(VariableSubstitutor::JinjaRenderer.new(@vars).evaluate_undefined!(expr))
-        raise undefined_storage_refusal
+      if (value.nil? || value.raw.nil?) && !Krikri.probe_has_side_effecting_call?(expr)
+        no_else = if touched
+                    v = false
+                    LookupReplay.replaying_from(mark) do
+                      v = NoElseUndefined.marker?(VariableSubstitutor::JinjaRenderer.new(@vars).evaluate_undefined!(expr))
+                    end
+                    v
+                  else
+                    NoElseUndefined.marker?(VariableSubstitutor::JinjaRenderer.new(@vars).evaluate_undefined!(expr))
+                  end
+        raise undefined_storage_refusal if no_else
       end
-      if (failure = Krikri.consumed_miss_failure(expr, @vars, signal_before))
+      failure = if touched
+                  f = nil.as(Krikri::StrictUndefinedFailure?)
+                  LookupReplay.replaying_from(mark) do
+                    f = Krikri.consumed_miss_failure(expr, @vars, signal_before)
+                  end
+                  f
+                else
+                  Krikri.consumed_miss_failure(expr, @vars, signal_before)
+                end
+      if failure
         raise UndefinedVariableError.new(failure.message, failure.blamed_name)
       end
       # A strict whole-expression evaluation that read a DEFERRED container
@@ -7040,6 +7066,12 @@ module Krikri
     # JinjaRenderer#evaluate_value!'s comment for the same trap found
     # from the other side.
     def substitute(text : String, strict : Bool = false, output : Bool = false, native : Bool = false) : String
+      LookupReplay.scope do |_|
+        substitute_unscoped(text, strict, output, native)
+      end
+    end
+
+    private def substitute_unscoped(text : String, strict : Bool = false, output : Bool = false, native : Bool = false) : String
       self.class.reset_failing_span
       # Whole-span structured evaluations are memoized for the duration of
       # ONE top-level substitute() operation (per fiber - substitution never
@@ -7162,6 +7194,7 @@ module Krikri
 
     private def evaluate_stripped_span_body(stripped : String, strict : Bool, output : Bool, native : Bool, evaluator,
                                             whole_template : Bool = false) : String
+      mark = LookupReplay.mark
       raise_if_strict_undefined(stripped) if strict
       if native && (nv = native_scalar(stripped))
         nv
@@ -7179,60 +7212,24 @@ module Krikri
           # read was consumed (and therefore raises, like ansible-core
           # 2.19) or tolerated.
           signal_before = KrikriJinja.miss_count
-          rendered = self.class.with_strict_span do
-            begin
-              output ? evaluator.evaluate_output(stripped) : evaluator.evaluate(stripped)
-            rescue e : UndefinedVariableError
-              # A chain source whose own stored value is itself unrendered
-              # Jinja is rendered (strictly, under this active span) BEFORE
-              # the chain's first filter ever sees it - so the inner render's
-              # failure arrives here even for a span real ansible-core 2.19
-              # never fails: the templar renders a variable's value lazily AT
-              # ITS USE SITE (issue #495, live-verified vs 2.19: play var
-              # `user: "{{ app.value.django.user }}"` with `app` set nowhere
-              # renders `{{ user.gid|default('dflt') }}` to "dflt" and drops
-              # a `{{ user.gid|default(omit) }}` arg, while
-              # `{{ user.group.split(',')[0] }}` still fails with the
-              # innermost "'app' is undefined"). The failing root is defined
-              # - only its value bottoms out at a missing name - so the
-              # span-level probes above pass it by. When the span's own
-              # consumer is undefined-tolerant the same way those probes
-              # already honor (`default(...)` first, an `is defined` test),
-              # the engine's strict evaluation referees: the failing root
-              # reaches it as a chainable StrictUndefined, so the tolerant
-              # consumer answers and anything that CONSUMES the value still
-              # raises - with the innermost missing name, matching the
-              # non-tolerant raise this rescue re-throws.
-              if (fallback = tolerant_failing_base_render(stripped, e))
-                fallback
-              else
-                raise e
-              end
-            rescue e : VariableSubstitutor::FilterEngine::ExtractMissError
-              # Same referee for the extract getitem miss (issue #2340):
-              # ansible carries the marker through the chain, so a span
-              # whose consumer tolerates undefined answers instead of
-              # failing.
-              extract_miss_tolerant_render(stripped, e)
-            rescue e : VariableSubstitutor::FilterEngine::FilterFailureError
-              # A filter whose own body raised over a value the LENIENT
-              # pipeline had already fabricated from a missing attribute
-              # ("No first item, sequence was empty." over the empty list
-              # `select` built out of one) reports a failure real ansible
-              # never reaches: its undefined MARKER stops the chain at the
-              # miss, so the MISS owns the message (issue #2354,
-              # azavea.terraform's `checksums.content.split('\n') |
-              # select('search', ...) | list | first`). Same verdict the probe
-              # reaches below for a chain that does NOT raise - the signal
-              # gate keeps a genuine empty-sequence failure (no miss anywhere
-              # in the span) worded exactly as before.
-              if (failure = Krikri.consumed_miss_failure(stripped, @vars, signal_before))
-                raise UndefinedVariableError.new(failure.message, failure.blamed_name)
-              end
-              raise e
+          rendered = ""
+          if LookupReplay.advanced_since?(mark) && (replay = LookupReplay.current) && mark
+            replay.replay_from(mark) do
+              rendered = evaluate_stripped_span_eval(stripped, output, evaluator, signal_before)
             end
+          else
+            rendered = evaluate_stripped_span_eval(stripped, output, evaluator, signal_before)
           end
-          if (failure = Krikri.consumed_miss_failure(stripped, @vars, signal_before))
+          failure = if LookupReplay.advanced_since?(mark) && (replay = LookupReplay.current) && mark
+                      f = nil.as(Krikri::StrictUndefinedFailure?)
+                      replay.replay_from(mark) do
+                        f = Krikri.consumed_miss_failure(stripped, @vars, signal_before)
+                      end
+                      f
+                    else
+                      Krikri.consumed_miss_failure(stripped, @vars, signal_before)
+                    end
+          if failure
             raise UndefinedVariableError.new(failure.message, failure.blamed_name)
           end
           # A strict whole-template span that resolves to a false else-less
@@ -7282,6 +7279,62 @@ module Krikri
         end
       else
         output ? evaluator.evaluate_output(stripped) : evaluator.evaluate(stripped)
+      end
+    end
+
+    private def evaluate_stripped_span_eval(stripped : String, output : Bool, evaluator, signal_before : Int32) : String
+      self.class.with_strict_span do
+        begin
+          output ? evaluator.evaluate_output(stripped) : evaluator.evaluate(stripped)
+        rescue e : UndefinedVariableError
+          # A chain source whose own stored value is itself unrendered
+          # Jinja is rendered (strictly, under this active span) BEFORE
+          # the chain's first filter ever sees it - so the inner render's
+          # failure arrives here even for a span real ansible-core 2.19
+          # never fails: the templar renders a variable's value lazily AT
+          # ITS USE SITE (issue #495, live-verified vs 2.19: play var
+          # `user: "{{ app.value.django.user }}"` with `app` set nowhere
+          # renders `{{ user.gid|default('dflt') }}` to "dflt" and drops
+          # a `{{ user.gid|default(omit) }}` arg, while
+          # `{{ user.group.split(',')[0] }}` still fails with the
+          # innermost "'app' is undefined"). The failing root is defined
+          # - only its value bottoms out at a missing name - so the
+          # span-level probes above pass it by. When the span's own
+          # consumer is undefined-tolerant the same way those probes
+          # already honor (`default(...)` first, an `is defined` test),
+          # the engine's strict evaluation referees: the failing root
+          # reaches it as a chainable StrictUndefined, so the tolerant
+          # consumer answers and anything that CONSUMES the value still
+          # raises - with the innermost missing name, matching the
+          # non-tolerant raise this rescue re-throws.
+          if (fallback = tolerant_failing_base_render(stripped, e))
+            fallback
+          else
+            raise e
+          end
+        rescue e : VariableSubstitutor::FilterEngine::ExtractMissError
+          # Same referee for the extract getitem miss (issue #2340):
+          # ansible carries the marker through the chain, so a span
+          # whose consumer tolerates undefined answers instead of
+          # failing.
+          extract_miss_tolerant_render(stripped, e)
+        rescue e : VariableSubstitutor::FilterEngine::FilterFailureError
+          # A filter whose own body raised over a value the LENIENT
+          # pipeline had already fabricated from a missing attribute
+          # ("No first item, sequence was empty." over the empty list
+          # `select` built out of one) reports a failure real ansible
+          # never reaches: its undefined MARKER stops the chain at the
+          # miss, so the MISS owns the message (issue #2354,
+          # azavea.terraform's `checksums.content.split('\n') |
+          # select('search', ...) | list | first`). Same verdict the probe
+          # reaches below for a chain that does NOT raise - the signal
+          # gate keeps a genuine empty-sequence failure (no miss anywhere
+          # in the span) worded exactly as before.
+          if (failure = Krikri.consumed_miss_failure(stripped, @vars, signal_before))
+            raise UndefinedVariableError.new(failure.message, failure.blamed_name)
+          end
+          raise e
+        end
       end
     end
 
@@ -7451,16 +7504,40 @@ module Krikri
       # text calls a lookup, probe and render share the call results, so the
       # lookup still runs once (issue #3577). Probe-only run cost: this
       # method is only ever reached for `{%`/`{#`-bearing text.
-      LookupReplay.scope do |replay|
+      memo = self.class.span_memo
+      memo_key = if memo && !capture_chunks && !text.includes?(".update(") && text.matches?(LOOKUP_CALL)
+                   "block:#{strict}:#{self.class.span_memo_key(@vars, text)}"
+                 end
+      if memo_key && (cached = memo.try(&.[memo_key]?))
+        if cached_text = cached.json.as_s?
+          return cached_text
+        end
+      end
+      result = LookupReplay.scope do |replay|
+        mark = replay.mark
         if strict
           shared = text.matches?(LOOKUP_CALL) ? renderer : nil
-          if failure = VariableSubstitutor::JinjaRenderer.strict_render_undefined_failure(text, @vars, shared)
+          failure = VariableSubstitutor::JinjaRenderer.strict_render_undefined_failure(text, @vars, shared)
+          if failure
             raise UndefinedVariableError.new(failure.message, failure.blamed_name, failure.attribute_miss?)
           end
-          replay.replaying = true
+          if replay.advanced_since?(mark)
+            output = ""
+            replay.replay_from(mark) do
+              output = render_probed_block_tag_text(text, strict, renderer, capture_chunks)
+            end
+            output
+          else
+            render_probed_block_tag_text(text, strict, renderer, capture_chunks)
+          end
+        else
+          render_probed_block_tag_text(text, strict, renderer, capture_chunks)
         end
-        render_probed_block_tag_text(text, strict, renderer, capture_chunks)
       end
+      if memo && memo_key
+        memo[memo_key] = VariableSubstitutor::SpanEvaluation.new(JSON::Any.new(result), nil)
+      end
+      result
     end
 
     LOOKUP_CALL = /\b(?:lookup|query|q)\s*\(/
@@ -8592,8 +8669,85 @@ module Krikri
     # The full tolerance-guard chain for one scanned reference: true when
     # the token is a keyword, a filter/function/kwarg name, or guarded by
     # `| default(...)` / `is defined`-family tests.
+    # A reference that is a whole lookup()/query()/q() term returns the
+    # undefined marker, which default()/is defined rescue and a consumer
+    # fails on (issue #3576); the same name inside a larger term expression
+    # or container is consumed there and still fails.
+    private def inside_lookup_call?(expr : String, pos : Int32) : Bool
+      opens = [] of Tuple(Int32, Bool)
+      i = 0
+      while i < pos
+        case expr.byte_at(i).unsafe_chr
+        when '('
+          j = i - 1
+          while j >= 0 && expr.byte_at(j).unsafe_chr.whitespace?
+            j -= 1
+          end
+          finish = j
+          while j >= 0 && (expr.byte_at(j).unsafe_chr.alphanumeric? || expr.byte_at(j).unsafe_chr == '_')
+            j -= 1
+          end
+          name = finish >= j + 1 ? expr.byte_slice(j + 1, finish - j) : ""
+          opens << {i, name.in?("lookup", "query", "q")}
+        when ')'
+          opens.pop unless opens.empty?
+        end
+        i += 1
+      end
+      open_idx = opens.reverse_each.find { |entry| entry[1] }.try(&.[0])
+      return false unless open_idx
+      span = lookup_argument_span(expr, open_idx, pos)
+      return false unless span
+      segment = expr.byte_slice(span[0], span[1] - span[0]).strip
+      segment.matches?(/\A[A-Za-z_]\w*(?:\.[A-Za-z_]\w*|\[[^\]]*\])*\z/)
+    end
+
+    # The comma-delimited argument of a lookup call that contains *pos*,
+    # or nil when *pos* sits inside a nested bracket/call/dict.
+    private def lookup_argument_span(expr : String, open_idx : Int32, pos : Int32) : Tuple(Int32, Int32)?
+      depth = 0
+      quote : Char? = nil
+      escaped = false
+      start = open_idx + 1
+      i = start
+      while i < expr.size
+        char = expr.byte_at(i).unsafe_chr
+        if q = quote
+          if escaped
+            escaped = false
+          elsif char == '\\'
+            escaped = true
+          elsif char == q
+            quote = nil
+          end
+          i += 1
+          next
+        end
+        case char
+        when '\'', '"'
+          quote = char
+        when '(', '[', '{'
+          depth += 1
+        when ')', ']', '}'
+          if char == ')' && depth == 0
+            return {start, i} if pos >= start && pos < i
+            return nil
+          end
+          depth -= 1
+        when ','
+          if depth == 0
+            return {start, i} if pos >= start && pos < i
+            start = i + 1
+          end
+        end
+        i += 1
+      end
+      nil
+    end
+
     private def scan_inner_ref_skippable?(expr : String, ident : String, match_start : Int32, match_end : Int32) : Bool
       root = block_tag_ref_root(ident)
+      return true if inside_lookup_call?(expr, match_start)
       return true if SCAN_STRICT_BLOCK_TAG_KEYWORDS.includes?(ident) || SCAN_STRICT_BLOCK_TAG_KEYWORDS.includes?(root)
       return true if SCAN_STRICT_BLOCK_TAG_BUILTIN_FILTERS.includes?(ident)
       return true if block_tag_ref_is_function_call(expr, match_end)

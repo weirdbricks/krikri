@@ -434,6 +434,16 @@ module Krikri
       all_template_conditional?(conditional.strip) || AnsibleConfig.embedded_templates_enabled?
     end
 
+    # A whole-template conditional rendered to the unresolved-lookup sentinel
+    # must report the missing name it came from, not a variable literally
+    # called "undefined".
+    def self.raise_templated_undefined_condition(clause : String, substituted : String, vars : Hash(String, JSON::Any)) : Nil
+      return unless substituted == "undefined" && all_template_conditional?(clause.strip)
+      if failure = Krikri.strict_undefined_probe_failure(VarSubstitutor.whole_span_expression(clause), vars)
+        raise UndefinedVariableError.new(failure.message, failure.blamed_name)
+      end
+    end
+
     # Whether *conditional* carries a quoted string literal ('...' or
     # "...") whose own value contains a complete `{{ }}` span. Only spans
     # fully inside one quoted region count: a `{{` at the conditional's
@@ -944,6 +954,20 @@ module Krikri
     end
 
     def self.evaluate(condition : String, vars : Hash(String, JSON::Any), strict : Bool = false, raise_undefined : Bool = false, python_truthiness : Bool = false) : Bool
+      # One evaluation of one expression shares its lookup results with its
+      # probes and re-evaluations; a fresh scope per call keeps that sharing
+      # inside this host/item/attempt's evaluation of this clause.
+      LookupReplay.scope do |_|
+        evaluate_scope(condition, vars, strict, raise_undefined, python_truthiness)
+      end
+    rescue ex : Krikri::LookupUndefinedMarkerError
+      # The expression evaluator raises the task-arg error class for a
+      # consumed lookup undefined marker; a conditional's callers
+      # (when:/assert:/changed_when:) rescue ConditionalEvaluator's own.
+      raise UndefinedVariableError.new(ex.message, ex.blamed_name)
+    end
+
+    private def self.evaluate_scope(condition : String, vars : Hash(String, JSON::Any), strict : Bool, raise_undefined : Bool, python_truthiness : Bool) : Bool
       # Bracket the condition so per-access laziness applies as in module-arg
       # finalization (issue #422): untouched nested leaves defer instead of
       # failing the whole condition. Access points still fail a leaf that IS
@@ -975,11 +999,16 @@ module Krikri
       # side-effecting lookup) the evaluation below proceeds unchanged.
       # A lookup that only reads may run twice, so it does not switch the
       # probe off: `lookup('env', item ~ nope) != ''` needs it (issue #3575).
+      replay = LookupReplay.current
+      mark = replay.try(&.mark)
       if raise_undefined && (!Krikri.probe_has_side_effecting_call?(condition) || only_read_lookups?(condition)) &&
-         !whole_condition_is_defined_test?(condition) &&
-         (failure = Krikri.strict_undefined_probe_failure(condition, vars))
+         !whole_condition_is_defined_test?(condition)
+        failure = Krikri.strict_undefined_probe_failure(condition, vars)
+        if failure
         raise UndefinedVariableError.new(failure.message, failure.blamed_name)
       end
+      end
+      touched = LookupReplay.advanced_since?(mark)
       # A Python list-method call's runtime failure (".index('z') is not
       # in list") - the hand-rolled evaluator swallows it into the
       # undefined sentinel and the condition silently turns False; real
@@ -988,7 +1017,12 @@ module Krikri
       # surfaces it; a clean pass falls through to the normal evaluation.
       if raise_undefined && condition.gsub(/'[^']*'|"[^"]*"/, " ").matches?(/\.(index|count|extend|insert|pop|remove|reverse|sort)\s*\(/)
         begin
+          if touched && replay && mark
+            replay.replay_from(mark) { VariableSubstitutor::JinjaRenderer.evaluate_structured(condition, vars, strict: true) }
+          else
           VariableSubstitutor::JinjaRenderer.evaluate_structured(condition, vars, strict: true)
+          end
+          touched = true
         rescue e : KrikriJinja::TemplateError
           # indent's runtime TypeError on a non-string ("unsupported operand
           # type(s) for +=: 'NoneType' and 'str'") is Ansible's filter-plugin
@@ -1009,9 +1043,17 @@ module Krikri
           raise RenderExpressionError.new(e.message || "expression failed")
         end
       end
+      measured = false
       TimingProfile.measure("controller.conditionals", "controller") do
-        evaluate_measured(condition, vars, strict, raise_undefined, python_truthiness)
+        if touched && replay && mark
+          replay.replay_from(mark) do
+            measured = evaluate_measured(condition, vars, strict, raise_undefined, python_truthiness)
+          end
+        else
+          measured = evaluate_measured(condition, vars, strict, raise_undefined, python_truthiness)
+        end
       end
+      measured
     end
 
     # Supplies vars to krikri-jinja one name at a time, memoized per render so
@@ -1043,6 +1085,9 @@ module Krikri
     rescue e : KrikriJinja::TemplateError
       if wrapped = Krikri::EnginePluginArgumentError.from_template_error(e, source)
         raise wrapped
+      end
+      if e.kind == KrikriJinja::ErrorKind::Undefined && e.raw_message.matches?(/\A'[^']+' is undefined\z/)
+        raise UndefinedVariableError.new(e.raw_message, Krikri.undefined_message_blamed_name(e.raw_message))
       end
       raise e
     end
@@ -1138,15 +1183,30 @@ module Krikri
         # `when: lookup('env', 'JAVA_VERSION') if true else false`
         # with an empty env value fails the task with the exact str
         # wording; see strict_conditional_value_type).
+        mark = LookupReplay.mark
+        touched = false
         if strict && !allow_broken_conditionals?
           strict_conditional_value_type(VariableSubstitutor::JinjaRenderer.new(vars, true), condition, vars, raise_undefined)
+          touched = LookupReplay.advanced_since?(mark)
         end
+        rendered = ""
         if !condition.includes?("|") && !condition.match(/\bis\s+/)
-          rendered = render_engine_template("{{ 'True' if (#{condition}) else 'False' }}",
-            vars, condition)
+          if touched
+            LookupReplay.replaying_from(mark) do
+              rendered = render_engine_template("{{ 'True' if (#{condition}) else 'False' }}", vars, condition)
+            end
+          else
+            rendered = render_engine_template("{{ 'True' if (#{condition}) else 'False' }}", vars, condition)
+          end
           return rendered.strip == "True"
         end
+        if touched
+          LookupReplay.replaying_from(mark) do
         rendered = VariableSubstitutor::JinjaRenderer.new(vars, true).render("{{ 'True' if (#{condition}) else 'False' }}")
+          end
+        else
+          rendered = VariableSubstitutor::JinjaRenderer.new(vars, true).render("{{ 'True' if (#{condition}) else 'False' }}")
+        end
         return rendered.strip == "True"
       end
 
@@ -1568,17 +1628,33 @@ module Krikri
     # rendering falsy (issue #3575); the replay keeps the lookup to one run.
     private def self.evaluate_bare_call(condition : String, vars : Hash(String, JSON::Any), strict : Bool, raise_undefined : Bool) : Bool
       LookupReplay.scope do |replay|
+        mark = replay.mark
         if raise_undefined
-          if failure = Krikri.strict_undefined_probe_failure(condition, vars)
+          failure = Krikri.strict_undefined_probe_failure(condition, vars)
+          if failure
             raise UndefinedVariableError.new(failure.message, failure.blamed_name)
           end
-          replay.replaying = true
         end
+        touched = replay.advanced_since?(mark)
         renderer = VariableSubstitutor::JinjaRenderer.new(vars, true)
         if strict && !allow_broken_conditionals?
+          if touched
+            replay.replay_from(mark) do
+              strict_conditional_value_type(renderer, condition, vars, raise_undefined)
+            end
+          else
           strict_conditional_value_type(renderer, condition, vars, raise_undefined)
         end
+          touched = true
+        end
+        rendered = ""
+        if touched
+          replay.replay_from(mark) do
+            rendered = renderer.render("{{ 'True' if (#{condition}) else 'False' }}")
+          end
+        else
         rendered = renderer.render("{{ 'True' if (#{condition}) else 'False' }}")
+        end
         rendered.strip == "True"
       end
     end
@@ -1663,7 +1739,10 @@ module Krikri
     # operand by a non-strict pass, re-evaluate ONLY it under the caller's
     # strict, so an unreached operand's type never matters.
     private def self.evaluate_short_circuit_operator(parts : Array(String), vars : Hash(String, JSON::Any), strict : Bool, raise_undefined : Bool, is_or : Bool, python_truthiness : Bool = false) : Bool
+      replay = LookupReplay.current
+      deciding_mark : Int32? = nil
       deciding = short_circuit_deciding_operand(parts, is_or) do |part|
+        deciding_mark = replay.try(&.mark)
         # A quoted string LITERAL operand's own truthiness is Python's
         # bool(<its content>) - a non-empty string is truthy regardless
         # of what its text reads like - never the result of re-evaluating
@@ -1711,6 +1790,13 @@ module Krikri
           raise ConditionalBooleanError.for_result(!content.empty?, "str")
         end
         return !content.empty?
+      end
+      if mark = deciding_mark
+        passed = false
+        LookupReplay.replaying_from(mark) do
+          passed = evaluate(deciding.strip, vars, strict, raise_undefined, python_truthiness: python_truthiness)
+        end
+        return passed
       end
       evaluate(deciding.strip, vars, strict, raise_undefined, python_truthiness: python_truthiness)
     end
@@ -1761,8 +1847,21 @@ module Krikri
       # contract #evaluate's own strict-undefined probe follows. The arm's
       # own render below still decides the real outcome in that case.
       return if surrendered
-      value = resolved.try(&.raw)
-      return unless value.is_a?(String)
+      return unless resolved
+      case value = resolved.raw
+      when Bool
+        return
+      when Nil
+        raise ConditionalBooleanError.for_result(false, "NoneType")
+      when Int64, Int32
+        raise ConditionalBooleanError.for_result(value != 0, "int")
+      when Float64
+        raise ConditionalBooleanError.for_result(value != 0.0, "float")
+      when Array
+        raise ConditionalBooleanError.for_result(!value.empty?, "list")
+      when Hash
+        raise ConditionalBooleanError.for_result(!value.empty?, "dict")
+      when String
       if value == Krikri::OMIT_SENTINEL
         # Same Omit treatment #evaluate_truthiness gives a String result:
         # the Omit wording, not a
@@ -1777,6 +1876,7 @@ module Krikri
         raise ConditionalBooleanError.for_result(!value.empty?, "str",
           strict_boolean_origin_clause(expr, vars, raise_undefined))
       end
+    end
     end
 
     # The ` at "<origin>"` clause for the strict boolean error. Only the
@@ -4029,6 +4129,42 @@ module Krikri
       Krikri.strict_undefined_failure(expr, vars)
     end
 
+    private def self.lookup_call_site?(text : String) : Bool
+      text.includes?("lookup") || text.includes?("query") ||
+        (text.includes?("q") && text.matches?(/\bq\s*\(/))
+    end
+
+    private def self.lookup_call_count(text : String) : Int32
+      text.scan(LOOKUP_CALL_SITE).size
+    end
+
+    private def self.evaluate_structured_replayed(evaluator : VariableSubstitutor::ExpressionEvaluator, expr : String,
+                                                  replay : LookupReplay?, mark : Int32?, key : String?) : JSON::Any?
+      if replay && mark && replay.advanced_since?(mark)
+        structured = nil.as(JSON::Any?)
+        replay.replay_from(mark) do
+          structured = if key
+                         replay.with_key(key) { evaluator.evaluate_structured(expr) }
+                       else
+                         evaluator.evaluate_structured(expr)
+                       end
+        end
+        structured
+      elsif replay && key
+        replay.with_key(key) { evaluator.evaluate_structured(expr) }
+      else
+        evaluator.evaluate_structured(expr)
+      end
+    end
+
+    # The hand-rolled expression evaluator raises the task-arg error class;
+    # normalize it to this evaluator's own so conditional callers can catch it.
+    private def self.evaluate_expression(evaluator : VariableSubstitutor::ExpressionEvaluator, expr : String) : String
+      evaluator.evaluate(expr)
+    rescue ex : Krikri::LookupUndefinedMarkerError
+      raise UndefinedVariableError.new(ex.message, ex.blamed_name)
+    end
+
     # Evaluate a value (variable lookup or literal)
     private def self.evaluate_value(expr : String, vars : Hash(String, JSON::Any), raise_undefined : Bool = false, strict : Bool = false) : String | Int64 | Float64 | Bool | Nil | Array(String)
       expr = expr.strip
@@ -4071,6 +4207,8 @@ module Krikri
       # bare-`+` operands) are probed strictly under raise_undefined.
       if expr.matches?(/\[[^\[\]]*\s*:\s*[^\[\]]*\]/) || expr.includes?("|") || expr.includes?("(") || expr.includes?(" - ") || expr.includes?("~") ||
          expr.includes?("*") || expr.includes?("/") || expr.includes?("+") || top_level_percent?(expr)
+        prep_replay = LookupReplay.current
+        prep_mark = prep_replay.try(&.mark)
         # A filter chain fed by an undefined variable is fatal under strict
         # `when:`/`assert:` exactly as a bare reference is; `| default(...)` stays
         # lenient. Same allowlist check the templating/loop entry points use.
@@ -4091,7 +4229,20 @@ module Krikri
                                                        !expr.includes?("*") && !expr.includes?("/") && !expr.includes?(" - ")
 
         evaluator = VariableSubstitutor::ExpressionEvaluator.new(vars, true)
-        rendered = evaluator.evaluate(expr)
+        replay = LookupReplay.current
+        key = replay && lookup_call_site?(expr) && lookup_call_count(expr) == 1 ? expr : nil
+        mark = prep_mark || replay.try(&.mark)
+        rendered = if replay && mark && replay.advanced_since?(prep_mark) && prep_replay
+                     result = ""
+                     prep_replay.replay_from(mark) do
+                       result = key ? replay.with_key(key) { evaluate_expression(evaluator, expr) } : evaluate_expression(evaluator, expr)
+                     end
+                     result
+                   elsif replay && key
+                     replay.with_key(key) { evaluate_expression(evaluator, expr) }
+                   else
+                     evaluate_expression(evaluator, expr)
+                   end
 
         # An empty render is ambiguous: a genuine empty string vs a defined
         # None passed through a chain (`x | default()` on a null default). Only
@@ -4099,7 +4250,7 @@ module Krikri
         # them apart (a substituted `default('')` stays type 'str').
         if rendered.empty?
           begin
-            structured = evaluator.evaluate_structured(expr)
+            structured = evaluate_structured_replayed(evaluator, expr, replay, mark, key)
             return nil if structured && structured.raw.nil?
           rescue
             # Engine could not evaluate the chain - keep the string render.
@@ -4125,7 +4276,7 @@ module Krikri
         if parsed.raw.is_a?(Int64) || parsed.raw.is_a?(Float64) ||
            parsed.raw.is_a?(Array) || parsed.raw.is_a?(Hash)
           structured = begin
-            evaluator.evaluate_structured(expr)
+            evaluate_structured_replayed(evaluator, expr, replay, mark, key)
           rescue
             # Deliberate lenient fallback: keep the render-then-parse value.
             nil
@@ -4138,7 +4289,7 @@ module Krikri
         # text render cannot tell `{...}` from a string that merely parses as JSON.
         if strict && !allow_broken_conditionals? && parsed.raw.as?(Hash)
           structured_dict = begin
-            structured = evaluator.evaluate_structured(expr)
+            structured = evaluate_structured_replayed(evaluator, expr, replay, mark, key)
             structured && structured.raw.as?(Hash)
           rescue
             # Deliberate lenient fallback: the text verdict stands.
@@ -4206,6 +4357,10 @@ module Krikri
         # template text itself reads truthy.
         if (raw = value.raw).is_a?(String) &&
            (raw.includes?("{{") || raw.includes?("{%") || raw.includes?("{#"))
+          typed = nil.as(JSON::Any?)
+          rendered = ""
+          rendered = LookupReplay.with_variable(vars, raw) do
+            probe_mark = LookupReplay.mark
           # Under raise_undefined the value renders STRICTLY (innermost missing
           # name in the message); the lenient render would bake the sentinel in.
           strict_probe_templated_value(vars, value, raise_undefined, expr)
@@ -4213,18 +4368,31 @@ module Krikri
           # without it a rendered "3" re-types as Int64 and `== '3'` answers false.
           # Skipped under strict so a str result still reaches the boolean gate.
           unless strict
-            if typed = VariableSubstitutor::Rerender.bare_indirection_value(vars, raw)
-              return json_any_to_value(typed)
+              if direct = VariableSubstitutor::Rerender.bare_indirection_value(vars, raw)
+                return json_any_to_value(direct)
             end
           end
+            if LookupReplay.advanced_since?(probe_mark)
+              LookupReplay.replaying_from(probe_mark) { rendered = render_raw_template_string(vars, raw, expr) }
+            else
           rendered = render_raw_template_string(vars, raw, expr)
+            end
+            if LookupReplay.advanced_since?(probe_mark)
+              LookupReplay.replaying_from(probe_mark) do
+                typed = strict_typed_whole_span_value(vars, raw, rendered, raise_undefined)
+              end
+            else
+              typed = strict_typed_whole_span_value(vars, raw, rendered, raise_undefined)
+            end
+            rendered
+          end
           # Whole-value `{{ expr }}` keeps its native type: a bool result passes,
           # a string result (`{{ 'True' }}`, `{{ p and 'x' }}`) fails the strict gate
           # (issue #73). Where decidable, decide here; undecidable shapes keep the
           # render-then-retype path. A block-tag/multi-node template is always a str
           # (issue #2991: zero output nodes is None), raised here rather than via
           # the strict String gate's already-stringified carve-out.
-          if strict && (typed = strict_typed_whole_span_value(vars, raw, rendered, raise_undefined))
+          if typed
             case typed_raw = typed.raw
             when Bool
               # The only shape Ansible accepts, recovered where the type is known.
@@ -4233,11 +4401,17 @@ module Krikri
               # A block-tag-only template with zero output nodes is None (issue #2991).
               return nil
             when String
-              # Genuinely a str: raise here, since the re-typed "True"/"False" text
-              # would otherwise be exempted as a preserved bool.
-              unless typed_raw == "undefined" || typed_raw == Krikri::OMIT_SENTINEL
+              # Genuinely a str: raise under the strict gate, since the re-typed
+              # "True"/"False" text would otherwise read as a preserved bool.
+              if strict && !allow_broken_conditionals? &&
+                 typed_raw != "undefined" && typed_raw != Krikri::OMIT_SENTINEL
                 raise ConditionalBooleanError.for_result(!typed_raw.empty?, "str")
               end
+              return typed_raw
+            else
+              # Native typing: a whole-span template keeps the expression's type
+              # (a lookup's text "1" stays a str, not a re-parsed int).
+              return json_any_to_value(typed)
             end
           end
           json_any_to_value(Krikri.parse_json_or_python_literal(rendered))

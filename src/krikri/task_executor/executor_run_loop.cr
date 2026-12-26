@@ -1896,6 +1896,12 @@ module Krikri
     end
 
     private def evaluate_when(when_condition : String, vars_context : Hash(String, JSON::Any), host : Host, substitutor : VarSubstitutor? = nil, task : Task? = nil) : Bool
+      LookupReplay.scope do |_|
+        evaluate_when_unscoped(when_condition, vars_context, host, substitutor, task)
+      end
+    end
+
+    private def evaluate_when_unscoped(when_condition : String, vars_context : Hash(String, JSON::Any), host : Host, substitutor : VarSubstitutor? = nil, task : Task? = nil) : Bool
       # Real refuses a conditional whose raw YAML value is neither a string
       # nor a bare boolean before it compiles or templates anything
       # (Conditional._check_conditional); a bare `true`/`false` is accepted
@@ -2003,7 +2009,7 @@ module Krikri
                                   else
                                     when_condition
                                   end
-        rescue ex : VariableSubstitutor::FilterEngine::FilterFailureError | VariableSubstitutor::FilterEngine::UnknownFilterError | VariableSubstitutor::UnknownTestError | PlusMinusOperandError | Krikri::PipeLookupError | Krikri::FirstFoundLookupError | Krikri::PythonLookupRunner::LookupError | Krikri::LookupPluginError | UndefinedVariableError
+        rescue ex : VariableSubstitutor::FilterEngine::FilterFailureError | VariableSubstitutor::FilterEngine::UnknownFilterError | VariableSubstitutor::UnknownTestError | PlusMinusOperandError | Krikri::PipeLookupError | Krikri::FirstFoundLookupError | Krikri::PythonLookupRunner::LookupError | Krikri::LookupPluginError | UndefinedVariableError | RenderExpressionError
           # A filter that RAN and failed mid-render (first/last on an empty
           # sequence) is a conditional-evaluation failure in real, not the
           # "Syntax error in template:" wording an unresolvable FILTER NAME
@@ -2092,11 +2098,7 @@ module Krikri
           # value, `default('undefined')`), the sentinel is
           # indistinguishable from real's rendered string and the
           # re-evaluation below is what real does with it.
-          if substituted_condition == "undefined" && ConditionalEvaluator.all_template_conditional?(when_condition.strip)
-            if failure = Krikri.strict_undefined_probe_failure(VarSubstitutor.whole_span_expression(when_condition), vars_context)
-              raise ConditionalEvaluator::UndefinedVariableError.new(failure.message, failure.blamed_name)
-            end
-          end
+          ConditionalEvaluator.raise_templated_undefined_condition(when_condition, substituted_condition, vars_context)
           # strict: true - a task `when:` must end in a real boolean on
           # ansible-core 2.19 (see ConditionalEvaluator#evaluate_truthiness);
           # ANSIBLE_ALLOW_BROKEN_CONDITIONALS relaxes it there and here.
@@ -4625,6 +4627,7 @@ module Krikri
       loop_item : JSON::Any? = nil,
       loop_index : Int32? = nil,
       defer_when_chain : Bool = false,
+      when_passed : Bool = false,
     ) : JSON::Any?
       substitutor = shared || VarSubstitutor.new(vars: vars_context, host_name: host.name)
 
@@ -4649,7 +4652,7 @@ module Krikri
         pre_render_become_keywords(task, host, vars_context, substitutor)
 
       begin
-        return nil unless when_passes?(task, vars_context, host, item_label, shared: substitutor, defer_stats: defer_loop_stats, defer_unavailable_module: true)
+        return nil unless when_passed || when_passes?(task, vars_context, host, item_label, shared: substitutor, defer_stats: defer_loop_stats, defer_unavailable_module: true)
       rescue ex : WhenEvaluationError
         # Returning a real `failed: true` result here (not swallowing
         # and returning `false`/nil) lets it flow through the exact same
@@ -6706,9 +6709,12 @@ module Krikri
       end
       pending_delimiters_deprecation = conditional_delimiters_deprecation_text(task, clause, clause_key, eval_context)
       with_conditional_param_site(task, clause_key, clause) do
-        rendered_condition = substitute_conditional_rendering_errors(substitutor, clause)
-        emit_conditional_delimiters_deprecation(pending_delimiters_deprecation)
-        ConditionalEvaluator.evaluate(rendered_condition, eval_context, strict: true, raise_undefined: true)
+        LookupReplay.scope do |_|
+          rendered_condition = substitute_conditional_rendering_errors(substitutor, clause)
+          emit_conditional_delimiters_deprecation(pending_delimiters_deprecation)
+          ConditionalEvaluator.raise_templated_undefined_condition(clause, rendered_condition, eval_context)
+          ConditionalEvaluator.evaluate(rendered_condition, eval_context, strict: true, raise_undefined: true)
+        end
       end
     rescue e : ConditionalEvaluator::ConditionalBooleanError | ConditionalEvaluator::UndefinedVariableError | ConditionalEvaluator::UntrustedExpressionError | Krikri::ExpressionFailure | VariableSubstitutor::FilterEngine::UnknownFilterError | ChangedFailedWhenRenderSyntaxError | RenderExpressionError
       hash["failed"] = JSON::Any.new(true)
