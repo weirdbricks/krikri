@@ -48,23 +48,31 @@ lib LibPty
 end
 
 lib LibC
+  # poll(2)'s nfds_t: unsigned long on Linux, unsigned int on Darwin.
+  {% if flag?(:darwin) %}
+    alias ExpectNfdsT = UInt32
+  {% else %}
+    alias ExpectNfdsT = UInt64
+  {% end %}
+
   struct Pollfd
     fd : Int32
     events : Int16
     revents : Int16
   end
 
-  fun poll(fds : Pollfd*, nfds : UInt64, timeout : Int32) : Int32
+  fun poll(fds : Pollfd*, nfds : ExpectNfdsT, timeout : Int32) : Int32
   fun setsid : PidT
   fun ioctl(fd : Int, request : ULong, ...) : Int
 end
 
-# TIOCSCTTY (Linux asm-generic/ioctls.h) - makes the calling (session-
+# TIOCSCTTY (Linux asm-generic/ioctls.h; Darwin's is xnu bsd/sys/ttycom.h's
+# _IO('t', 97)) - makes the calling (session-
 # leader) process's open fd its controlling terminal. `arg: 0` means
 # "don't steal it from another session" (only relevant if some other
 # process already has it, which can't happen for a freshly allocated
 # pty).
-TIOCSCTTY = 0x540E_u64
+TIOCSCTTY = {% if flag?(:darwin) %} 0x20007461_u64 {% else %} 0x540E_u64 {% end %}
 
 module Krikri
   class ExpectPlugin < BasePlugin
@@ -703,7 +711,7 @@ module Krikri
       pfd.fd = amaster
       pfd.events = 1_i16 # POLLIN
       pfd.revents = 0_i16
-      LibC.poll(pointerof(pfd), 1_u64, remaining_ms)
+      LibC.poll(pointerof(pfd), 1, remaining_ms)
     end
 
     # One pexpect expect() step, repeated until the consumed tail holds no

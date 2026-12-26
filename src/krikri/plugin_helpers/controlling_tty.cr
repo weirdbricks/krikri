@@ -50,17 +50,19 @@ module Krikri
   # for a local run makes a /dev/tty reader that real answers with EOF -
   # sudo's password prompt - block forever instead (issue #1728).
   module ControllingTty
-    # Linux asm-generic/ioctls.h. `arg: 0` = don't steal the tty from
+    # Linux asm-generic/ioctls.h; Darwin's is _IO('t', 97) from xnu
+    # bsd/sys/ttycom.h. `arg: 0` = don't steal the tty from
     # another session (impossible for a pty we just allocated anyway).
     # Deliberately namespaced here rather than at top level: the
     # `expect` plugin defines its own top-level TIOCSCTTY and both land
     # in the same fat-plugin compilation unit.
-    TIOCSCTTY = 0x540E_u64
+    TIOCSCTTY = {% if flag?(:darwin) %} 0x20007461_u64 {% else %} 0x540E_u64 {% end %}
 
-    # Linux O_NOCTTY - opening a terminal with it must never make that
-    # terminal the caller's controlling one as a side effect (only the
-    # explicit TIOCSCTTY below is allowed to do that).
-    O_NOCTTY = 0o400
+    # Opening a terminal with O_NOCTTY must never make that terminal the
+    # caller's controlling one as a side effect (only the explicit
+    # TIOCSCTTY below is allowed to do that). Linux's value means
+    # O_NOFOLLOW on Darwin, hence the split.
+    O_NOCTTY = {% if flag?(:darwin) %} 0x20000 {% else %} 0o400 {% end %}
 
     @@attempted = false
     @@acquired = false
