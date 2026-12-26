@@ -1,0 +1,16 @@
+
+PLAY [target] ******************************************************************
+
+TASK [With k8s] ****************************************************************
+[ERROR]: The lookup plugin 'k8s' failed: Requires the Kubernetes Python client. Try `pip install kubernetes`. Detail: No module named 'kubernetes'
+Origin: <unknown>
+
+invoke_lookup()
+
+fatal: [testhost]: FAILED! => {"msg": "The lookup plugin 'k8s' failed: Requires the Kubernetes Python client. Try `pip install kubernetes`. Detail: No module named 'kubernetes'"}
+
+PLAY RECAP *********************************************************************
+testhost                   : ok=0    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+
+[WARNING]: Deprecation warnings can be disabled by setting `deprecation_warnings=False` in ansible.cfg.
+[DEPRECATION WARNING]: The `ansible.module_utils.common._collections_compat` module is deprecated. This feature will be removed from ansible-core version 2.24. Use `collections.abc` from the Python standard library instead.

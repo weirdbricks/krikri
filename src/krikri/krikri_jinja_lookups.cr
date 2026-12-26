@@ -1305,7 +1305,13 @@ module Krikri
       return nil if name.empty?
       source = PythonLookupRunner.find_source(name, scope_string(ctx, "role_path"),
         scope_string(ctx, "playbook_dir"))
-      return nil unless source
+      unless source
+        if message = CollectionIndex.lookup_removal_message(name)
+          return PythonLookupRunner::LookupUnavailableError.new("load",
+            "The lookup plugin '#{name}' failed to load: #{message}", chained: false)
+        end
+        return nil
+      end
       PythonLookupRunner.load_error(name, source)
     end
 
@@ -1325,8 +1331,12 @@ module Krikri
         if message = PythonLookupRunner.hashi_vault_load_failure(name)
           raise PythonLookupRunner::LookupError.new(message)
         end
+        if message = CollectionIndex.lookup_removal_message(name)
+          raise PythonLookupRunner::LookupUnavailableError.new("load",
+            "The lookup plugin '#{name}' failed to load: #{message}", chained: false)
+        end
+        raise PythonLookupRunner::LookupError.new("The lookup plugin '#{name}' was not found.")
       end
-      raise PythonLookupRunner::LookupError.new("The lookup plugin '#{name}' was not found.") unless source
 
       options = {} of String => JSON::Any
       kwargs.each do |key, value|

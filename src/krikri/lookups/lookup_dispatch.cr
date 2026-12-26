@@ -275,6 +275,7 @@ module Krikri
             spelled_name: original_lookup_type) ||
           hashi_vault_lookup_failure(original_lookup_type) ||
           evaluate_custom_python_lookup(lookup_type, parts, kwargs, query_mode) ||
+          lookup_plugin_tombstone_failure(original_lookup_type, lookup_type) ||
           unknown_fqcn_lookup_failure(original_lookup_type, lookup_type) ||
           unknown_bare_lookup_failure(original_lookup_type, lookup_type) ||
           "undefined"
@@ -300,9 +301,28 @@ module Krikri
       # imports cleanly.
       private def lookup_plugin_load_failure(name : String?) : PythonLookupRunner::LookupUnavailableError?
         return nil unless name
-        return nil unless source = PythonLookupRunner.find_source(name,
-                            @vars["role_path"]?.try(&.as_s?), @vars["playbook_dir"]?.try(&.as_s?))
+        source = PythonLookupRunner.find_source(name,
+          @vars["role_path"]?.try(&.as_s?), @vars["playbook_dir"]?.try(&.as_s?))
+        unless source
+          if message = CollectionIndex.lookup_removal_message(name)
+            return PythonLookupRunner::LookupUnavailableError.new("load",
+              "The lookup plugin '#{name}' failed to load: #{message}", chained: false)
+          end
+          return nil
+        end
         PythonLookupRunner.load_error(name, source)
+      end
+
+      # A lookup plugin whose collection metadata tombstoned it
+      # (kubernetes.core.openshift, community.general.manifold) fails at
+      # load time with ansible's removal message instead of the generic
+      # not-found wording (issue #3554).
+      private def lookup_plugin_tombstone_failure(original : String?, stripped : String?) : Nil
+        return unless name = original || stripped
+        if message = CollectionIndex.lookup_removal_message(name)
+          raise PythonLookupRunner::LookupUnavailableError.new("load",
+            "The lookup plugin '#{name}' failed to load: #{message}", chained: false)
+        end
       end
 
       private def hashi_vault_lookup_failure(original : String?) : Nil

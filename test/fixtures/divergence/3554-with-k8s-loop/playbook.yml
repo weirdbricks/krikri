@@ -1,0 +1,7 @@
+- hosts: target
+  gather_facts: false
+  tasks:
+    - name: With k8s
+      debug:
+        msg: "{{ item }}"
+      with_k8s: [cluster_info=api_groups]

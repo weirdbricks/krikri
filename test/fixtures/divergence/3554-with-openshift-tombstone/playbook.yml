@@ -1,0 +1,7 @@
+- hosts: target
+  gather_facts: false
+  tasks:
+    - name: With openshift
+      debug:
+        msg: "{{ item }}"
+      with_openshift: [x]

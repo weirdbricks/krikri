@@ -114,8 +114,11 @@ FOOTER = """  private def self.decode_data(gz : String) : String
     # Relative file paths under plugins/{modules,action,lookup}, or nil for
     # a collection krikri captured only routing/version data for.
     getter paths : Set(String)?
+    # lookup plugin leaf => its collection routing tombstone (removed_in_version
+    # and the rendered removal message), for collections that tombstoned one.
+    getter lookup_tombstones : Hash(String, {version: String, message: String})
 
-    def initialize(@version, @redirects, @action_groups, @paths)
+    def initialize(@version, @redirects, @action_groups, @paths, @lookup_tombstones)
     end
   end
 
@@ -136,8 +139,9 @@ FOOTER = """  private def self.decode_data(gz : String) : String
   # scripts/gen_collection_runtime_data.py, which documents them):
   #   V core-version | K fq | L lookup | C fq has-paths [version]
   #   E fq kind name target | G fq group n-members members... extends...
-  #   p fq path | A fq | a fq plugin events... | M module collection version
-  #   D module events...    (events: flattened (helper, function) pairs)
+  #   p fq path | T fq leaf version message | A fq | a fq plugin events...
+  #   M module collection version | D module events... (events: flattened
+  #   (helper, function) pairs)
   #   X captured-absent-module fqcn   Y pinned-absent-name fqcn
   private def self.load : Nil
     return if @@loaded
@@ -159,15 +163,17 @@ FOOTER = """  private def self.decode_data(gz : String) : String
     end
   end
 
-  # The C/E/G/p records: one collection and its redirects, action groups
-  # and plugin paths (a collection's own records follow its C line).
+  # The C/E/G/p/T records: one collection and its redirects, action groups,
+  # plugin paths and lookup tombstones (a collection's own records follow
+  # its C line).
   private def self.load_collection_record(f : Array(String)) : Nil
     case f[0]
     when "C"
       redirects = Hash(String, Hash(String, String)).new
       {"action", "lookup", "modules"}.each { |kind| redirects[kind] = Hash(String, String).new }
       @@collections[f[1]] = Collection.new(f[3]?, redirects,
-        Hash(String, {Array(String), Array(String)}).new, f[2] == "1" ? Set(String).new : nil)
+        Hash(String, {Array(String), Array(String)}).new, f[2] == "1" ? Set(String).new : nil,
+        Hash(String, {version: String, message: String}).new)
     when "E" then @@collections[f[1]].redirects[f[2]][f[3]] = f[4]
     when "G"
       split = 4 + f[3].to_i
@@ -176,6 +182,8 @@ FOOTER = """  private def self.decode_data(gz : String) : String
       if paths = @@collections[f[1]].paths
         paths << f[2]
       end
+    when "T"
+      @@collections[f[1]].lookup_tombstones[f[2]] = {version: f[3], message: f[4]}
     end
   end
 
@@ -396,6 +404,64 @@ def redirect_tables(coll_dir):
                 if isinstance(target, str) and target.strip():
                     tables[kind][name] = target.strip()
     return tables
+
+
+def _join_sentences(first, second):
+    first = (first or '').strip()
+    second = (second or '').strip()
+    if first and first[-1] not in ('!', '?', '.'):
+        first += '.'
+    if second and second[-1] not in ('!', '?', '.'):
+        second += '.'
+    if first and not second:
+        return first
+    if not first and second:
+        return second
+    return ' '.join((first, second))
+
+
+def _lookup_tombstone_message(collection, fq_name, warning_text, version, date):
+    warning = "The %r lookup plugin has been removed." % fq_name
+    if warning_text:
+        warning += " " + warning_text
+    if date:
+        when_fragment = "in a release after %s" % date
+    elif version:
+        when_fragment = "version %s" % version
+    else:
+        when_fragment = ''
+    parts = ["This feature was removed", "from", "collection %r" % collection, when_fragment]
+    deprecation = ' '.join(part for part in parts if part) + '.'
+    return _join_sentences(warning, deprecation)
+
+
+def lookup_tombstones(coll_dir, fq):
+    """The collection's plugin_routing.lookup tombstones: leaf name =>
+    removed_in_version plus ansible-core's rendered removal message."""
+    path = os.path.join(coll_dir, "meta", "runtime.yml")
+    out = {}
+    if not os.path.isfile(path):
+        return out
+    try:
+        parsed = yaml.safe_load(open(path)) or {}
+    except Exception:  # noqa: BLE001
+        return out
+    entries = ((parsed.get("plugin_routing") or {}).get("lookup") or {})
+    for name, entry in entries.items():
+        if not isinstance(entry, dict):
+            continue
+        tombstone = entry.get("tombstone")
+        if not isinstance(tombstone, dict):
+            continue
+        version = tombstone.get("removal_version") or ''
+        date = tombstone.get("removal_date") or ''
+        warning_text = tombstone.get("warning_text") or ''
+        out[name] = {
+            "version": str(version),
+            "message": _lookup_tombstone_message(
+                fq, "%s.%s" % (fq, name), str(warning_text), str(version), str(date)),
+        }
+    return out
 
 
 def action_groups(coll_dir):
@@ -888,6 +954,9 @@ def collect(pkg, ansible_version, preferred=None):
         }
         if fq in module_scope:
             entry["paths"] = plugin_paths(first)
+        tombstones = lookup_tombstones(first, fq)
+        if tombstones:
+            entry["lookup_tombstones"] = tombstones
         collections[fq] = entry
 
     # Every action plugin the captured collections (and ansible-core) ship,
@@ -963,7 +1032,8 @@ def _flat_events(events):
 #   C fq has-paths(0/1) [version]   (no version field = null)
 #   E fq kind name target     (redirect; every collection has all REDIRECT_KINDS)
 #   G fq group n-members members... extends...
-#   p fq path                 A fq (action plugin collection)
+#   p fq path                 T fq leaf version message (lookup tombstone)
+#   A fq (action plugin collection)
 #   a fq plugin events...     M module collection version
 #   D module events...        (events: flattened (helper, function) pairs)
 #   X fqcn (captured-release absent module)   Y fqcn (pinned-release absent name)
@@ -976,7 +1046,7 @@ def records(data):
     out += [_record("L", name) for name in data["lookup_providers"]]
     for fq in sorted(data["collections"]):
         entry = data["collections"][fq]
-        if set(entry) - {"version", "redirects", "action_groups", "paths"}:
+        if set(entry) - {"version", "redirects", "action_groups", "paths", "lookup_tombstones"}:
             sys.exit("collection %s has unknown keys %r" % (fq, sorted(entry)))
         if set(entry["redirects"]) != set(REDIRECT_KINDS):
             sys.exit("collection %s has redirect kinds %r" % (fq, sorted(entry["redirects"])))
@@ -994,6 +1064,11 @@ def records(data):
             out.append(_record("G", fq, name, str(len(group["members"])),
                                *group["members"], *group["extends"]))
         out += [_record("p", fq, path) for path in entry.get("paths") or []]
+        for leaf in sorted(entry.get("lookup_tombstones") or {}):
+            tombstone = entry["lookup_tombstones"][leaf]
+            if set(tombstone) != {"version", "message"}:
+                sys.exit("lookup tombstone %s/%s has keys %r" % (fq, leaf, sorted(tombstone)))
+            out.append(_record("T", fq, leaf, tombstone["version"], tombstone["message"]))
     for fq in sorted(data["action_plugins"]):
         out.append(_record("A", fq))
         for name in sorted(data["action_plugins"][fq]):
@@ -1042,6 +1117,9 @@ def parse_records(text):
                                                                 "extends": f[split:]}
         elif tag == "p":
             data["collections"][f[1]]["paths"].append(f[2])
+        elif tag == "T":
+            data["collections"][f[1]].setdefault("lookup_tombstones", {})[f[2]] = {
+                "version": f[3], "message": f[4]}
         elif tag == "A":
             data["action_plugins"][f[1]] = {}
         elif tag == "a":

@@ -3155,6 +3155,36 @@ describe Krikri::VariableSubstitutor::ExpressionEvaluator do
       ex.message.must_equal("The lookup plugin 'nonexistent_lookup' was not found.")
     end
 
+    it "fails a tombstoned lookup with ansible's removal message (issue #3554)" do
+      openshift = "The lookup plugin 'openshift' failed to load: The 'kubernetes.core.openshift' lookup plugin has been removed. " \
+                  "The openshift lookup plugin was slated for deprecation in Ansible 2.10 and has been removed. " \
+                  "Use kubernetes.core.k8s instead. This feature was removed from collection 'kubernetes.core' version 0.1.0."
+      ex = assert_raises(Krikri::PythonLookupRunner::LookupUnavailableError) do
+        evaluator.evaluate("lookup('openshift', 'x')")
+      end
+      ex.message.must_equal(openshift)
+      ex.kind.must_equal("load")
+      ex.chained?.must_equal(false)
+
+      manifold = "The lookup plugin 'community.general.manifold' failed to load: The 'community.general.manifold' lookup plugin has been removed. " \
+                 "Company was acquired in 2021 and service was ceased afterwards. " \
+                 "This feature was removed from collection 'community.general' version 11.0.0."
+      ex2 = assert_raises(Krikri::PythonLookupRunner::LookupUnavailableError) do
+        evaluator.evaluate("lookup('community.general.manifold', 'x')")
+      end
+      ex2.message.must_equal(manifold)
+    end
+
+    it "fails a tombstoned lookup on the krikri-jinja engine path (issue #3554)" do
+      renderer = Krikri::VariableSubstitutor::JinjaRenderer.new({} of String => JSON::Any)
+      ex = assert_raises(Krikri::PythonLookupRunner::LookupUnavailableError) do
+        renderer.render("{{ lookup('openshift', 'x') }}")
+      end
+      ex.message.must_equal("The lookup plugin 'openshift' failed to load: The 'kubernetes.core.openshift' lookup plugin has been removed. " \
+                            "The openshift lookup plugin was slated for deprecation in Ansible 2.10 and has been removed. " \
+                            "Use kubernetes.core.k8s instead. This feature was removed from collection 'kubernetes.core' version 0.1.0.")
+    end
+
     it "fails an ansible.builtin-prefixed unknown lookup with the name as spelled (issue #751)" do
       # Real (live-verified vs 2.19.11) words the same failure for the
       # fully-qualified spelling with the FQCN the task wrote, not the

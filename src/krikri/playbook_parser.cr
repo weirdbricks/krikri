@@ -2584,6 +2584,17 @@ module Krikri
     end
   end
 
+  # A `with_<lookup>:` keyword naming a lookup plugin a collected
+  # plugin_routing.lookup tombstone removed (issue #3554). Real's
+  # Task.preprocess_data asks the lookup loader for membership, which
+  # raises AnsiblePluginRemovedError at LOAD time: rc=1, a bare [ERROR]
+  # line with no Origin, before any play banner.
+  class RemovedLookupError < OptionalRenderError
+    def exit_code : Int32
+      1
+    end
+  end
+
   # Parser for Ansible YAML playbooks
   class PlaybookParser
     # The fiber the CLI itself runs on: it is the only fiber whose
@@ -7981,6 +7992,7 @@ module Krikri
       task_hash.each_key do |key|
         name = key.as_s?
         next unless name && name.starts_with?("with_")
+        raise_loop_lookup_tombstone(name)
         next if registered_loop_lookup?(name)
         message = invalid_attribute_message(name, kind)
         render = include_attribute_render(name, kind, source_file, source_map, task_source_prefix(source_prefix, source_index)) ||
@@ -8770,6 +8782,7 @@ module Krikri
       loop_present = (v = task_hash["loop"]?) && !v.raw.nil?
       task_hash.each do |key, value|
         key_str = key.to_s
+        raise_loop_lookup_tombstone(key_str) if key_str.starts_with?("with_")
         next unless loop_keyword_name?(key)
         if loop_present
           render = origin_error_render_at("duplicate loop in task: #{key_str.sub(/^with_/, "")}", source_file, source_map, source_map.try(&.at?(task_prefix)))
@@ -8858,9 +8871,24 @@ module Krikri
       hash.each_key do |key|
         name = key.as_s?
         next unless name && name.starts_with?("with_")
+        raise_loop_lookup_tombstone(name)
         return name unless registered_loop_lookup?(name)
       end
       nil
+    end
+
+    # A with_<lookup> whose lookup plugin a captured collection
+    # tombstoned raises at load time with the tombstone's removal message,
+    # the same refusal real's lookup loader raises while preprocessing the
+    # task (issue #3554).
+    private def self.raise_loop_lookup_tombstone(with_keyword : String) : Nil
+      return unless with_keyword.starts_with?("with_")
+      leaf = with_keyword[5..]
+      leaf = leaf.sub(/^ansible\.(builtin|legacy)\./, "")
+      return if leaf.empty?
+      if message = CollectionIndex.lookup_removal_message(leaf)
+        raise RemovedLookupError.new(message)
+      end
     end
 
     # Whether real treats a `with_<name>:` key as a loop keyword at all:
@@ -8873,10 +8901,14 @@ module Krikri
     # #2800).
     private def self.registered_loop_lookup?(with_keyword : String) : Bool
       leaf = with_keyword[5..]
+      return false if leaf.empty?
       # A collection-qualified lookup (with_community.general.filetree) is
       # a plugin real's loader can find; no local short-name table knows it.
       return true if leaf.includes?('.')
-      CollectionIndex.bare_lookup_resolves?(leaf) == true
+      # nil is undecidable (a tree-less captured redirect target the
+      # capture could not settle, an empty captured file tree) and stays
+      # permissive like the #3407 action-chain verdicts.
+      CollectionIndex.bare_lookup_resolves?(leaf) != false
     end
 
     # Task._preprocess_with_loop's two load errors, reproduced in
@@ -10453,6 +10485,7 @@ module Krikri
     # the task mapping start, not the key (live-verified vs 2.19.11).
     private def self.validate_include_keys(task_hash : Hash(YAML::Any, YAML::Any), kind : String, directive_key : String, source_file : String? = nil, source_map : YamlSourceMap? = nil, task_pos_prefix : String = "") : Nil
       key_strings = task_hash.keys.map(&.to_s)
+      key_strings.each { |key_str| raise_loop_lookup_tombstone(key_str) if key_str.starts_with?("with_") }
       illegal = key_strings.reject { |key_str| allowed_include_key?(key_str, directive_key, kind) }
       return if illegal.empty?
 
