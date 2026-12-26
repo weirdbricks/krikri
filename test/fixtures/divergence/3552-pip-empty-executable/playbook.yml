@@ -1,0 +1,16 @@
+# The afonsog.k8s_base task (tasks/install-pip-module.yml) with the
+# role's pip_binary_path rendered empty under --check: in check mode the
+# role's `find pip binary` shell task is skipped, so its registered
+# pip_binary carries no stdout and executable: reaches pip as "".
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    pip_binary_path: ""
+    python_module: setuptools
+  tasks:
+    - name: "install {{ python_module }} with pip"
+      pip:
+        name: "{{ python_module }}"
+        state: present
+        executable: "{{ pip_binary_path }}"
