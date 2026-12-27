@@ -274,7 +274,7 @@ module Krikri
         kwargs.each_value { |arg| consume_undefined(arg) }
         return value
       end
-      resolve_deferred_members(value)
+      resolve_deferred_members(KrikriJinja.filter_reads(short, value, args, kwargs))
       args.each { |arg| resolve_deferred_members(arg) }
       kwargs.each_value { |arg| resolve_deferred_members(arg) }
       value
