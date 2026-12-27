@@ -970,7 +970,11 @@ module Krikri
         # carrying a lookup skips the strict probe, so an undefined term
         # arrives here, worded bare like every other undefined name.
         undefined = e.kind == KrikriJinja::ErrorKind::Undefined
-        detail = undefined ? Krikri.jinja_attribute_miss_wording(e.raw_message) : "Error rendering template: #{e.raw_message}"
+        detail = if undefined
+                   Krikri.jinja_attribute_miss_wording(e.raw_message)
+                 else
+                   Krikri.template_type_error_wording(e.raw_message) || "Error rendering template: #{e.raw_message}"
+                 end
         raise resolving_value_error(key, detail, e)
       rescue e : ConditionalEvaluator::OrderingTypeError | VariableSubstitutor::ComparisonTypeError
         # An ordering comparison (`<`, `<=`, `>`, `>=`) between a string
