@@ -404,23 +404,15 @@ module Krikri
       options = KrikriJinja::LexerOptions.new(trim_blocks: true)
       parsed = nested_parsed(ctx, source, options)
       engine = nested_engine(ctx, options, loader)
-      # render_parsed_value captures chunks AFTER the engine finalize runs,
-      # and ansible's finalize maps a native None to the empty string - so a
-      # whole-template `{{ none }}` came back as "" (debug then printed an
-      # empty msg) where real's template lookup returns None (debug prints
-      # `{}`). Record the pre-finalize chunk values too; a single None chunk
-      # whose finalized text is "" is returned natively.
-      pre_chunks = [] of KrikriJinja::AnyValue
-      original_finalize = engine.finalize
-      engine.finalize = ->(value : KrikriJinja::AnyValue) {
-        pre_chunks << value
-        original_finalize ? original_finalize.call(value) : value
-      }
-      result = engine.render_parsed_value(
+      # ansible's finalize maps a native None to the empty string, so a
+      # whole-template `{{ none }}` would come back as "" (debug then printing
+      # an empty msg) where real's template lookup returns None.
+      rendered = engine.render_parsed_result(
         parsed, variables, resolver: ctx.resolver, undefined: ctx.undefined, host_context: ctx.host_context
       )
-      if result.raw.is_a?(String) && result.raw == "" && pre_chunks.size == 1 && pre_chunks[0].raw.nil?
-        return pre_chunks[0]
+      result = rendered.value
+      if result.raw == "" && rendered.result_nodes == 1 && rendered.none_outputs > 0
+        return AnyValue.new(nil)
       end
       result
     end

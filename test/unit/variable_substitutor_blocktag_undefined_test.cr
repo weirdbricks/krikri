@@ -477,9 +477,11 @@ describe "Krikri::VarSubstitutor strict short-circuit precedence (3449 review)" 
     end
   end
 
-  it "fails a reached undefined name after an inline if whose else is reached" do
+  # Jinja parses an `{% if %}` test without inline ifs, so this never reaches
+  # `missing` (ansible-core 2.21.6 says the same).
+  it "rejects an inline if in a block tag's test" do
     sub = Krikri::VarSubstitutor.new(vars: precedence_vars)
-    assert_raises_message(Krikri::UndefinedVariableError, /'missing' is undefined/) do
+    assert_raises_message(Krikri::VariableSubstitutor::TemplateSyntaxError, /expected token 'end of statement block', got 'if'/) do
       sub.substitute("{% if f and t if f else missing %}yes{% else %}no{% endif %}", strict: true)
     end
   end

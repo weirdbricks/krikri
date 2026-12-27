@@ -1,0 +1,428 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [w65] *********************************************************************
+[ERROR]: Task failed: A 'when' expression failed: Syntax error in expression: unexpected 'end of template'
+
+Task failed.
+Origin: <WORK>/playbook.yml:7:7
+
+5   gather_facts: false
+6   tasks:
+7     - name: w65
+        ^ column 7
+
+<<< caused by >>>
+
+A 'when' expression failed: Syntax error in expression: unexpected 'end of template'
+Origin: <WORK>/playbook.yml:10:13
+
+ 8       ansible.builtin.debug:
+ 9         msg: ran
+10       when: "1 +"
+               ^ column 13
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: A 'when' expression failed: Syntax error in expression: unexpected 'end of template'"}
+...ignoring
+
+TASK [w66] *********************************************************************
+[ERROR]: Task failed: A 'when' expression failed: Syntax error in expression: chunk after expression
+
+Task failed.
+Origin: <WORK>/playbook.yml:12:7
+
+10       when: "1 +"
+11       ignore_errors: true
+12     - name: w66
+         ^ column 7
+
+<<< caused by >>>
+
+A 'when' expression failed: Syntax error in expression: chunk after expression
+Origin: <WORK>/playbook.yml:15:13
+
+13       ansible.builtin.debug:
+14         msg: ran
+15       when: "a b"
+               ^ column 13
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: A 'when' expression failed: Syntax error in expression: chunk after expression"}
+...ignoring
+
+TASK [w67] *********************************************************************
+[ERROR]: Task failed: A 'when' expression failed: Syntax error in expression: unexpected end of template, expected ')'.
+
+Task failed.
+Origin: <WORK>/playbook.yml:17:7
+
+15       when: "a b"
+16       ignore_errors: true
+17     - name: w67
+         ^ column 7
+
+<<< caused by >>>
+
+A 'when' expression failed: Syntax error in expression: unexpected end of template, expected ')'.
+Origin: <WORK>/playbook.yml:20:13
+
+18       ansible.builtin.debug:
+19         msg: ran
+20       when: "(1, 2"
+               ^ column 13
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: A 'when' expression failed: Syntax error in expression: unexpected end of template, expected ')'."}
+...ignoring
+
+TASK [w68] *********************************************************************
+[ERROR]: Task failed: A 'when' expression failed: Syntax error in expression: unexpected char "'" at 0
+  line 1
+
+Task failed.
+Origin: <WORK>/playbook.yml:22:7
+
+20       when: "(1, 2"
+21       ignore_errors: true
+22     - name: w68
+         ^ column 7
+
+<<< caused by >>>
+
+A 'when' expression failed: Syntax error in expression: unexpected char "'" at 0
+  line 1
+Origin: <WORK>/playbook.yml:25:13
+
+23       ansible.builtin.debug:
+24         msg: ran
+25       when: "'abc"
+               ^ column 13
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: A 'when' expression failed: Syntax error in expression: unexpected char \"'\" at 0\n  line 1"}
+...ignoring
+
+TASK [w72] *********************************************************************
+[ERROR]: Task failed: A 'when' expression failed: Syntax error in template: unexpected 'end of print statement'
+
+Task failed.
+Origin: <WORK>/playbook.yml:27:7
+
+25       when: "'abc"
+26       ignore_errors: true
+27     - name: w72
+         ^ column 7
+
+<<< caused by >>>
+
+A 'when' expression failed: Syntax error in template: unexpected 'end of print statement'
+Origin: <WORK>/playbook.yml:30:13
+
+28       ansible.builtin.debug:
+29         msg: ran
+30       when: "{{ 1 + }}"
+               ^ column 13
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: A 'when' expression failed: Syntax error in template: unexpected 'end of print statement'"}
+...ignoring
+
+TASK [w73] *********************************************************************
+[ERROR]: Task failed: A 'when' expression failed: Syntax error in template: Expected an expression, got 'end of statement block'
+
+Task failed.
+Origin: <WORK>/playbook.yml:32:7
+
+30       when: "{{ 1 + }}"
+31       ignore_errors: true
+32     - name: w73
+         ^ column 7
+
+<<< caused by >>>
+
+A 'when' expression failed: Syntax error in template: Expected an expression, got 'end of statement block'
+Origin: <WORK>/playbook.yml:35:13
+
+33       ansible.builtin.debug:
+34         msg: ran
+35       when: "{% if %}"
+               ^ column 13
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: A 'when' expression failed: Syntax error in template: Expected an expression, got 'end of statement block'"}
+...ignoring
+
+TASK [w74] *********************************************************************
+[ERROR]: Task failed: A 'when' expression failed: Syntax error in expression: unexpected 'end of template'
+
+Task failed.
+Origin: <WORK>/playbook.yml:37:7
+
+35       when: "{% if %}"
+36       ignore_errors: true
+37     - name: w74
+         ^ column 7
+
+<<< caused by >>>
+
+A 'when' expression failed: Syntax error in expression: unexpected 'end of template'
+Origin: <WORK>/playbook.yml:40:13
+
+38       ansible.builtin.debug:
+39         msg: ran
+40       when: "a["
+               ^ column 13
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: A 'when' expression failed: Syntax error in expression: unexpected 'end of template'"}
+...ignoring
+
+TASK [w75] *********************************************************************
+[ERROR]: Task failed: A 'when' expression failed: Syntax error in expression: unexpected 'end of template'
+
+Task failed.
+Origin: <WORK>/playbook.yml:42:7
+
+40       when: "a["
+41       ignore_errors: true
+42     - name: w75
+         ^ column 7
+
+<<< caused by >>>
+
+A 'when' expression failed: Syntax error in expression: unexpected 'end of template'
+Origin: <WORK>/playbook.yml:45:13
+
+43       ansible.builtin.debug:
+44         msg: ran
+45       when: "1 == "
+               ^ column 13
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: A 'when' expression failed: Syntax error in expression: unexpected 'end of template'"}
+...ignoring
+
+TASK [w145] ********************************************************************
+[ERROR]: Task failed: A 'when' expression failed: Syntax error in expression: unexpected char '$' at 0
+  line 1
+
+Task failed.
+Origin: <WORK>/playbook.yml:47:7
+
+45       when: "1 == "
+46       ignore_errors: true
+47     - name: w145
+         ^ column 7
+
+<<< caused by >>>
+
+A 'when' expression failed: Syntax error in expression: unexpected char '$' at 0
+  line 1
+Origin: <WORK>/playbook.yml:50:13
+
+48       ansible.builtin.debug:
+49         msg: ran
+50       when: "$x"
+               ^ column 13
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: A 'when' expression failed: Syntax error in expression: unexpected char '$' at 0\n  line 1"}
+...ignoring
+
+TASK [w148] ********************************************************************
+[ERROR]: Task failed: A 'when' expression failed: Syntax error in expression: unexpected ']'
+  line 1
+
+Task failed.
+Origin: <WORK>/playbook.yml:52:7
+
+50       when: "$x"
+51       ignore_errors: true
+52     - name: w148
+         ^ column 7
+
+<<< caused by >>>
+
+A 'when' expression failed: Syntax error in expression: unexpected ']'
+  line 1
+Origin: <WORK>/playbook.yml:55:13
+
+53       ansible.builtin.debug:
+54         msg: ran
+55       when: "]"
+               ^ column 13
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: A 'when' expression failed: Syntax error in expression: unexpected ']'\n  line 1"}
+...ignoring
+
+TASK [w154] ********************************************************************
+[ERROR]: Task failed: A 'when' expression failed: Syntax error in template: unexpected '}', expected ')'
+
+Task failed.
+Origin: <WORK>/playbook.yml:57:7
+
+55       when: "]"
+56       ignore_errors: true
+57     - name: w154
+         ^ column 7
+
+<<< caused by >>>
+
+A 'when' expression failed: Syntax error in template: unexpected '}', expected ')'
+Origin: <WORK>/playbook.yml:60:13
+
+58       ansible.builtin.debug:
+59         msg: ran
+60       when: "{{ (1,2 }}"
+               ^ column 13
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: A 'when' expression failed: Syntax error in template: unexpected '}', expected ')'"}
+...ignoring
+
+TASK [l79] *********************************************************************
+[ERROR]: Syntax error in template: unexpected 'end of print statement'
+Origin: <WORK>/playbook.yml:65:13
+
+63       ansible.builtin.debug:
+64         msg: "{{ item }}"
+65       loop: "{{ 1 + }}"
+               ^ column 13
+
+fatal: [localhost]: FAILED! => {"msg": "Syntax error in template: unexpected 'end of print statement'"}
+...ignoring
+
+TASK [l80] *********************************************************************
+[ERROR]: Syntax error in template: expected token ',', got 'integer'
+Origin: <WORK>/playbook.yml:70:13
+
+68       ansible.builtin.debug:
+69         msg: "{{ item }}"
+70       loop: "{{ [1 2] }}"
+               ^ column 13
+
+fatal: [localhost]: FAILED! => {"msg": "Syntax error in template: expected token ',', got 'integer'"}
+...ignoring
+
+TASK [l86] *********************************************************************
+[ERROR]: Syntax error in template: Expected an expression, got 'end of statement block'
+Origin: <WORK>/playbook.yml:75:13
+
+73       ansible.builtin.debug:
+74         msg: "{{ item }}"
+75       loop: "{% for %}"
+               ^ column 13
+
+fatal: [localhost]: FAILED! => {"msg": "Syntax error in template: Expected an expression, got 'end of statement block'"}
+...ignoring
+
+TASK [d104] ********************************************************************
+[ERROR]: Task failed: Error while resolving `var` expression: Syntax error in expression: expected token ',', got 'integer'
+
+Task failed.
+Origin: <WORK>/playbook.yml:77:7
+
+75       loop: "{% for %}"
+76       ignore_errors: true
+77     - name: d104
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving `var` expression: Syntax error in expression: expected token ',', got 'integer'
+Origin: <WORK>/playbook.yml:79:14
+
+77     - name: d104
+78       ansible.builtin.debug:
+79         var: "[1 2]"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Error while resolving `var` expression: Syntax error in expression: expected token ',', got 'integer'"}
+...ignoring
+
+TASK [d149] ********************************************************************
+[ERROR]: Task failed: Error while resolving `var` expression: Syntax error in expression: unexpected ']'
+  line 1
+
+Task failed.
+Origin: <WORK>/playbook.yml:81:7
+
+79         var: "[1 2]"
+80       ignore_errors: true
+81     - name: d149
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving `var` expression: Syntax error in expression: unexpected ']'
+  line 1
+Origin: <WORK>/playbook.yml:83:14
+
+81     - name: d149
+82       ansible.builtin.debug:
+83         var: "]"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Error while resolving `var` expression: Syntax error in expression: unexpected ']'\n  line 1"}
+...ignoring
+
+TASK [t150] ********************************************************************
+[ERROR]: Task failed: Syntax error in expression: unexpected ']'
+  line 1
+
+Task failed.
+Origin: <WORK>/playbook.yml:85:7
+
+83         var: "]"
+84       ignore_errors: true
+85     - name: t150
+         ^ column 7
+
+<<< caused by >>>
+
+Syntax error in expression: unexpected ']'
+  line 1
+Origin: <WORK>/playbook.yml:87:15
+
+85     - name: t150
+86       ansible.builtin.assert:
+87         that: "]"
+                 ^ column 15
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Syntax error in expression: unexpected ']'\n  line 1"}
+...ignoring
+
+TASK [bare tuple in a when] ****************************************************
+[ERROR]: Task failed: A 'when' expression failed: Syntax error in expression: chunk after expression
+
+Task failed.
+Origin: <WORK>/playbook.yml:89:7
+
+87         that: "]"
+88       ignore_errors: true
+89     - name: bare tuple in a when
+         ^ column 7
+
+<<< caused by >>>
+
+A 'when' expression failed: Syntax error in expression: chunk after expression
+Origin: <WORK>/playbook.yml:92:13
+
+90       debug:
+91         msg: ran
+92       when: "1,2"
+               ^ column 13
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: A 'when' expression failed: Syntax error in expression: chunk after expression"}
+...ignoring
+
+TASK [bare tuple in task args and loop items] **********************************
+ok: [localhost] => (item={'opts': 'rw'}) => {
+    "msg": [
+        "rw",
+        "ne"
+    ]
+}
+
+TASK [bare tuple as a loop source] *********************************************
+ok: [localhost] => (item=1) => {
+    "msg": 1
+}
+ok: [localhost] => (item=2) => {
+    "msg": 2
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=20   changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=18  
+

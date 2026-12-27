@@ -1941,6 +1941,9 @@ module Krikri
       if delimiter = ConditionalEvaluator.template_delimiter_error(when_condition)
         raise WhenEvaluationError.new("Task failed: #{WHEN_EXPRESSION_FAILED_PREFIX}#{delimiter}", detail_kind: WhenEvaluationError::DetailKind::Other)
       end
+      if syntax = ConditionalEvaluator.compile_error(when_condition)
+        raise WhenEvaluationError.new("Task failed: #{WHEN_EXPRESSION_FAILED_PREFIX}#{syntax}", detail_kind: WhenEvaluationError::DetailKind::Other)
+      end
       # Ansible's conditional-as-template deprecation fires only after the
       # whole conditional templated (see
       # conditional_delimiters_deprecation_text): the render is where a

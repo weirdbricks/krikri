@@ -685,7 +685,16 @@ module Krikri
              @render_error_unknown_filter ||
              @render_error_unknown_var_filter ||
              @render_error_template_syntax
-        @render_error_type_error = ex.raw_message
+        # A syntax error here is in a file the template pulled in, and a
+        # "... found." one is a name Jinja only looks up while rendering:
+        # real words both as template errors.
+        @render_error_type_error = if ex.kind.syntax?
+                                     TemplateSyntaxErrorText.wrap(ex.raw_message)
+                                   elsif ex.raw_message.matches?(/\ANo (filter|test) named '[^']*' found\.\z/)
+                                     "Error rendering template: #{ex.raw_message}"
+                                   else
+                                     ex.raw_message
+                                   end
       end
       # A failed render still trips what the top-level frame's prologue
       # resolved before the failure (see #emit_template_deprecation_probes).
@@ -725,12 +734,12 @@ module Krikri
     private def render_tracking_output(engine : KrikriJinja::Engine, content : String,
                                        template_scope : TemplateRenderScope,
                                        template : KrikriJinja::Nodes::TemplateNode?) : {String, Int32, KrikriJinja::AnyValue?, Bool}
-      output_count = 0
+      hook_calls = 0
       native_value : KrikriJinja::AnyValue? = nil
       native_none = false
       previous_finalize = engine.finalize
       engine.finalize = ->(value : KrikriJinja::AnyValue) do
-        output_count += 1
+        hook_calls += 1
         # A mapping's iteration yields its marked keys as VALUES; real
         # writes the Python scalar into the file (issue #2824).
         value = VariableSubstitutor::JinjaRenderer.decode_marked_value(value)
@@ -744,20 +753,27 @@ module Krikri
         native_value = finalized
         finalized
       end
-      begin
+      output_count, rendered = begin
         scope = template_scope.engine_vars.transform_values { |value| engine_scope_value(value) }
         # The engine scope leaves out the names this file can only reach by
         # string; the resolver prepares one at its read, the way real
         # templates a variable where a template uses it (issue #2945).
-        rendered = if (resolver = template_scope.resolver) && (node = template)
-                     engine.render_parsed(node, scope, resolver: resolver)
-                   else
-                     engine.render_string(content, scope)
-                   end
+        result = if node = template
+                   engine.render_parsed_result(node, scope, resolver: template_scope.resolver)
+                 else
+                   engine.render_result(content, scope)
+                 end
+        # What reached the file itself: nodes captured by a macro, call, set
+        # or filter block are not items of the template's own output.
+        count = result.result_nodes.to_i32
+        if hook_calls != count
+          native_value = result.value
+          native_none = false
+        end
         # A marker embedded in the rendered TEXT (`d | list | join`, a
         # `{% for %}` body concatenating keys) never reached an output node
         # as a value, so decode it here (issue #2824).
-        rendered = VariableSubstitutor::JinjaRenderer.decode_marked_text(rendered)
+        {count, VariableSubstitutor::JinjaRenderer.decode_marked_text(result.text)}
       ensure
         engine.finalize = previous_finalize
       end

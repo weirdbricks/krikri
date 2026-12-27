@@ -617,7 +617,11 @@ module Krikri
         String.build do |io|
           i = 0
           while i < text.size
-            if text[i] == '\\' && i + 1 < text.size
+            # A control character the jinja-side bridge re-serialized.
+            if text[i] == '\\' && text[i + 1]? == 'u' && (code = text[i + 2, 4].to_i?(16)) && code < 0x20
+              io << code.unsafe_chr
+              i += 6
+            elsif text[i] == '\\' && i + 1 < text.size
               case text[i + 1]
               when '\\' then io << '\\'
               when '\'' then io << '\''

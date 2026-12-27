@@ -1,3 +1,4 @@
+require "./jinja_syntax_text"
 require "json"
 require "./expression_failure"
 require "./lookup_replay"
@@ -367,6 +368,29 @@ module Krikri
 
       suffix = stripped.index("}}", start) ? "expected token ':', got '}'" : "unexpected end of template, expected ':'."
       "Syntax error in expression. Template delimiters are not supported in expressions: #{suffix}"
+    end
+
+    # Real compiles a conditional before evaluating any operand: the wording
+    # for one Jinja's parser refuses, or nil. A clause that is wholly a
+    # template is compiled as one; other delimiter shapes have their own
+    # errors (#template_delimiter_error).
+    def self.compile_error(condition : String) : String?
+      stripped = condition.strip
+      if all_template_conditional?(stripped) || (stripped.starts_with?("{%") && stripped.ends_with?("%}"))
+        begin
+          KrikriJinja::Parser.parse(stripped)
+          nil
+        rescue e : KrikriJinja::TemplateError
+          TemplateSyntaxErrorText.wrap(e.raw_message) if e.kind.syntax?
+        end
+      elsif !stripped.starts_with?("#jinja2:") && !stripped.includes?("{{") && !stripped.includes?("{%") && !stripped.includes?("{#")
+        begin
+          KrikriJinja.parse_expression(stripped)
+          nil
+        rescue e : KrikriJinja::TemplateError
+          expression_syntax_error(JinjaSyntaxText.detail(e, stripped), stripped) if e.kind.syntax?
+        end
+      end
     end
 
     # Bare-expression compilation (constructed compose/keyed_groups via

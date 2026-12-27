@@ -1,0 +1,104 @@
+# Real compiles a conditional, loop source or assertion before evaluating any
+# of it: a malformed one is a syntax error, not an undefined value or a pass.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: w65
+      ansible.builtin.debug:
+        msg: ran
+      when: "1 +"
+      ignore_errors: true
+    - name: w66
+      ansible.builtin.debug:
+        msg: ran
+      when: "a b"
+      ignore_errors: true
+    - name: w67
+      ansible.builtin.debug:
+        msg: ran
+      when: "(1, 2"
+      ignore_errors: true
+    - name: w68
+      ansible.builtin.debug:
+        msg: ran
+      when: "'abc"
+      ignore_errors: true
+    - name: w72
+      ansible.builtin.debug:
+        msg: ran
+      when: "{{ 1 + }}"
+      ignore_errors: true
+    - name: w73
+      ansible.builtin.debug:
+        msg: ran
+      when: "{% if %}"
+      ignore_errors: true
+    - name: w74
+      ansible.builtin.debug:
+        msg: ran
+      when: "a["
+      ignore_errors: true
+    - name: w75
+      ansible.builtin.debug:
+        msg: ran
+      when: "1 == "
+      ignore_errors: true
+    - name: w145
+      ansible.builtin.debug:
+        msg: ran
+      when: "$x"
+      ignore_errors: true
+    - name: w148
+      ansible.builtin.debug:
+        msg: ran
+      when: "]"
+      ignore_errors: true
+    - name: w154
+      ansible.builtin.debug:
+        msg: ran
+      when: "{{ (1,2 }}"
+      ignore_errors: true
+    - name: l79
+      ansible.builtin.debug:
+        msg: "{{ item }}"
+      loop: "{{ 1 + }}"
+      ignore_errors: true
+    - name: l80
+      ansible.builtin.debug:
+        msg: "{{ item }}"
+      loop: "{{ [1 2] }}"
+      ignore_errors: true
+    - name: l86
+      ansible.builtin.debug:
+        msg: "{{ item }}"
+      loop: "{% for %}"
+      ignore_errors: true
+    - name: d104
+      ansible.builtin.debug:
+        var: "[1 2]"
+      ignore_errors: true
+    - name: d149
+      ansible.builtin.debug:
+        var: "]"
+      ignore_errors: true
+    - name: t150
+      ansible.builtin.assert:
+        that: "]"
+      ignore_errors: true
+    - name: bare tuple in a when
+      debug:
+        msg: ran
+      when: "1,2"
+      ignore_errors: true
+    - name: bare tuple in task args and loop items
+      debug:
+        msg: "{{ item.opts,noexec }}"
+      vars:
+        noexec: ne
+      loop:
+        - opts: rw
+    - name: bare tuple as a loop source
+      debug:
+        msg: "{{ item }}"
+      loop: "{{ 1,2 }}"

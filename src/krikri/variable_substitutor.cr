@@ -7232,6 +7232,7 @@ module Krikri
     private def evaluate_stripped_span_body(stripped : String, strict : Bool, output : Bool, native : Bool, evaluator,
                                             whole_template : Bool = false) : String
       mark = LookupReplay.mark
+      stripped = self.class.compile_span(" #{stripped} ", reject: strict).strip
       raise_if_strict_undefined(stripped) if strict
       if native && (nv = native_scalar(stripped))
         nv
@@ -9227,6 +9228,38 @@ module Krikri
       char.letter? || char.number? || char == '_'
     end
 
+    # Span bodies already known to compile, mapped to the form to evaluate.
+    @@compiled_spans = {} of String => String
+
+    # Jinja compiles a `{{ }}` span before evaluating any of it, so a
+    # malformed one fails however lenient the evaluation would be. Returns the
+    # expression to evaluate: a print statement also takes a bare tuple
+    # (`{{ a, b }}`), which the expression evaluators do not. It goes to them
+    # as a list, which is what real's finalization makes of it.
+    def self.compile_span(inner : String, reject : Bool = true) : String
+      if cached = @@compiled_spans[inner]?
+        return cached
+      end
+      evaluated = inner
+      begin
+        options = KrikriJinja::LexerOptions.new(verbatim_expression_strings: true)
+        node = KrikriJinja::Parser.parse("{{#{inner}}}", options).body.first?
+        if inner.includes?(',') && node.is_a?(KrikriJinja::Nodes::OutputNode) && node.expr.is_a?(KrikriJinja::Nodes::TupleExprNode)
+          begin
+            KrikriJinja.parse_expression(inner.strip, options)
+          rescue KrikriJinja::TemplateError
+            evaluated = "[#{inner.strip}]"
+          end
+        end
+      rescue e : KrikriJinja::TemplateError
+        if e.kind.syntax?
+          raise VariableSubstitutor::TemplateSyntaxError.new(TemplateSyntaxErrorText.wrap(e.raw_message)) if reject
+          return inner
+        end
+      end
+      @@compiled_spans[inner] = evaluated
+    end
+
     # strict: helper - raises UndefinedVariableError when *inner* (a single
     # `{{ }}` span's full content, already stripped) is a BARE variable
     # reference (see REGEX_BARE_VAR_REF) that resolves to nothing. Any
@@ -9257,13 +9290,7 @@ module Krikri
       # through (or crash on an empty operand). Let the engine parser
       # reject it. Compiled as a print statement, not a bare expression, for
       # the wording and character offsets real reports (OT-001).
-      begin
-        KrikriJinja::Parser.parse("{{ #{inner} }}")
-      rescue e : KrikriJinja::TemplateError
-        if e.kind.syntax?
-          raise VariableSubstitutor::TemplateSyntaxError.new(TemplateSyntaxErrorText.wrap(e.raw_message))
-        end
-      end
+      self.class.compile_span(" #{inner} ")
       unless inner.matches?(REGEX_BARE_VAR_REF)
         # Not a bare reference - but a filter chain STARTING from an
         # undefined bare reference is just as strictly fatal in
@@ -9703,6 +9730,13 @@ module Krikri
     # (`{{ -x }}`) stays part of the expression.
     def self.whole_span_expression(raw : String) : String
       inner, _, _ = apply_trim_markers(raw.strip[2..-3])
+      if inner.includes?(',')
+        begin
+          return compile_span(" #{inner.strip} ").strip
+        rescue VariableSubstitutor::TemplateSyntaxError
+          # The evaluation that follows words the failure.
+        end
+      end
       inner.strip
     end
 
@@ -9778,6 +9812,7 @@ module Krikri
             result = trim_builder_tail(result) if lstrip_marker
 
             begin
+              inner = self.class.compile_span(inner, reject: false)
               rendered = yield inner
             rescue e
               # Deliberate catch-all re-raise: provenance is attached to

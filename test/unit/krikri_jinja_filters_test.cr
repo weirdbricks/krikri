@@ -342,8 +342,13 @@ describe Krikri::KrikriJinjaFilters do
 
     render(%({{ 'foo "bar" baz' | regex_replace('"', 'Q') }}), vars, host_context: context)
       .must_equal("foo QbarQ baz")
-    render(%({{ 'vault_version: "v2026.10.1"' | regex_replace('.*"([^"]+)".*', '\\1') }}), vars, host_context: context)
+    # Doubled, as ansible does to a task argument's literals before Jinja
+    # reads them; a .j2 file's single `\1` is the control character U+0001
+    # on real ansible too.
+    render(%({{ 'vault_version: "v2026.10.1"' | regex_replace('.*"([^"]+)".*', '\\\\1') }}), vars, host_context: context)
       .must_equal("v2026.10.1")
+    render(%({{ 'ab' | regex_replace('(a)', '\\1') }}), vars, host_context: context)
+      .must_equal("\u0001b")
   end
 end
 

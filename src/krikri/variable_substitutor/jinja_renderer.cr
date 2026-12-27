@@ -330,19 +330,16 @@ module Krikri
       private def render_captured_value(engine : KrikriJinja::Engine, template : KrikriJinja::Nodes::TemplateNode,
                                         accesses : Hash(String, Array(Array(String))?) | Nil, environment : Hash(String, KrikriJinja::AnyValue),
                                         chunks : Array(KrikriJinja::AnyValue), texts : Array(String)?) : String
-        outputs_before = KrikriJinja.output_node_render_count
-        nil_outputs_before = KrikriJinja.nil_output_finalize_count
-        value = JinjaRenderer.decode_marked_value(
-          VariableSubstitutor::ExpressionReadPaths.with_accesses(accesses, @vars) do
-            engine.render_parsed_value(
-              template, {"environment" => KrikriJinja::AnyValue.new(environment)},
-              resolver: jinja_resolver, undefined: KrikriJinja::Undefined.new(nil, chainable: true),
-              host_context: jinja_host_context
-            )
-          end
-        )
-        @render_output_nodes += KrikriJinja.output_node_render_count - outputs_before
-        @render_nil_output_nodes += KrikriJinja.nil_output_finalize_count - nil_outputs_before
+        result = VariableSubstitutor::ExpressionReadPaths.with_accesses(accesses, @vars) do
+          engine.render_parsed_result(
+            template, {"environment" => KrikriJinja::AnyValue.new(environment)},
+            resolver: jinja_resolver, undefined: KrikriJinja::Undefined.new(nil, chainable: true),
+            host_context: jinja_host_context
+          )
+        end
+        value = JinjaRenderer.decode_marked_value(result.value)
+        @render_output_nodes += result.result_nodes
+        @render_nil_output_nodes += result.none_outputs
         if (raw = value.raw).is_a?(String)
           return JinjaRenderer.decode_marked_text(raw)
         end

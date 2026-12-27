@@ -327,6 +327,11 @@ module Krikri
 
       template = task.loop_kw.template
       return nil unless template
+      # Real compiles the loop source before resolving it, where the lenient
+      # resolvers below would read a malformed one as some other value.
+      if (source = template.strip).starts_with?("{{") && source.ends_with?("}}") && source.scan("{{").size == 1
+        VarSubstitutor.compile_span(source[2...-2])
+      end
 
       # with_items:'s implicit one-level flatten must splice a nested-list
       # ELEMENT, but the raw source list's elements can still be unrendered

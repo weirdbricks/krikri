@@ -31,6 +31,9 @@ module Krikri
   # 'GroupTuple' is unsupported in variable storage" warning (issue
   # #2730, live-verified against ansible-core 2.21.6).
   class GroupTupleValue < KrikriJinja::TupleValue
+    def initialize(items : Array(KrikriJinja::AnyValue))
+      super(items, ["grouper", "list"])
+    end
   end
 
   # Real's getattr on a lazy container hands back a genuine Python bound
@@ -127,46 +130,7 @@ module Krikri
   end
 end
 
-class Fiber
-  property krikri_output_nodes = 0_i64
-  property krikri_nil_outputs = 0_i64
-end
-
 module KrikriJinja
-  # The engine resolves tuple attribute access by numeric index only. Real
-  # Jinja's _GroupTuple also exposes its namedtuple field names, so resolve
-  # them for the pair type before falling back to the engine's own lookup.
-  def self.get_attr(obj : AnyValue, name : String?) : AnyValue?
-    if (raw = obj.raw).is_a?(::Krikri::GroupTupleValue) && (name == "grouper" || name == "list")
-      return raw.items[name == "grouper" ? 0 : 1]
-    end
-    previous_def
-  end
-end
-
-module KrikriJinja
-  # Count `{{ }}` output-node evaluations per fiber so a renderer can tell a
-  # block-tag template that emitted an empty output node (`{{ e }}`) from one
-  # that emitted no output nodes at all (both render to empty text, but real
-  # keeps "" vs None), and count output nodes whose value was None before
-  # finalization (real keeps None, not "").
-  # The counts live on the fiber itself, so they go away with it.
-  def self.note_output_node_render : Nil
-    Fiber.current.krikri_output_nodes += 1
-  end
-
-  def self.output_node_render_count : Int64
-    Fiber.current.krikri_output_nodes
-  end
-
-  def self.note_nil_output_finalize : Nil
-    Fiber.current.krikri_nil_outputs += 1
-  end
-
-  def self.nil_output_finalize_count : Int64
-    Fiber.current.krikri_nil_outputs
-  end
-
   # A strict undefined reaching Python %-formatting consumes the marker,
   # whose message names the missing value (real ansible's int filter leaves
   # the marker for `%` to trip on). The base CondExprUndefined is not strict
@@ -205,21 +169,6 @@ module KrikriJinja
   end
 
   class Evaluator
-    private def render_output(node : Nodes::OutputNode)
-      KrikriJinja.note_output_node_render
-      previous_def
-    end
-
-    # A macro body is rendered by an evaluator the engine builds WITHOUT its
-    # host engine (MacroCallable#call passes neither engine nor finalize), so
-    # a None from a macro call must still finalize as empty rather than
-    # printing Python's "None" (issue #2205). Real carries the finalize on
-    # the environment itself, so every output node has it.
-    def initialize(@ctx, engine : Engine? = nil, buf : ::IO? = nil)
-      previous_def
-      @engine.finalize = ANSIBLE_OUTPUT_FINALIZE if @engine.finalize.nil?
-    end
-
     # Filters ansible marks accept_args_markers: they receive Marker
     # arguments and decide themselves (default picks its fallback, mandatory
     # reports the missing name, ternary passes arguments through, type_debug
@@ -1305,10 +1254,8 @@ module Krikri
       # ansible's finalization sees the Python scalar (issue #2824).
       value = Krikri::VariableSubstitutor::JinjaRenderer.decode_marked_value(value)
       case raw = value.raw
-      when UndefFunction then raise FunctionStorageError.new(raw.repr)
-      when Nil
-        KrikriJinja.note_nil_output_finalize
-        KrikriJinja::AnyValue.new("")
+      when UndefFunction           then raise FunctionStorageError.new(raw.repr)
+      when Nil                     then KrikriJinja::AnyValue.new("")
       when GroupTupleValue         then value
       when KrikriJinja::TupleValue then KrikriJinja::AnyValue.new(raw.items.map { |item| tuples_to_lists(item) })
       when Array, Hash             then tuples_to_lists(value)
