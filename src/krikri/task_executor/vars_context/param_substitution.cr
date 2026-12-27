@@ -907,6 +907,11 @@ module Krikri
         # the distinction, not the call path.
         detail = e.is_a?(PlusMinusOperandError) ? e.template_text : e.message.to_s
         raise resolving_value_error(key, detail, e)
+      rescue e : ConditionalEvaluator::UndefinedVariableError
+        # A test (`{{ l is eq [...] }}`) answered by the conditional
+        # evaluator: the same failure under that class's own type.
+        message = e.message.to_s
+        raise resolving_value_error(key, message, UndefinedVariableError.new(message, e.blamed_name))
       rescue e : RenderExpressionError
         raise resolving_value_error(key, "Error rendering template: #{e.message}", e)
       rescue e : VariableSubstitutor::FilterEngine::FilterFailureError
