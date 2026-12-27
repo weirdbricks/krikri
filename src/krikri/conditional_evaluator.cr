@@ -11,6 +11,7 @@ require "./plugin_failure"
 require "./unknown_filter"
 require "./engine_plugin_argument_error"
 require "krikri-jinja/krikri_jinja"
+require "./engine_compat"
 require "./jinja_host_context"
 require "./variable_substitutor/filter_engine"
 require "./variable_substitutor/quote_scan_state"
@@ -4145,13 +4146,13 @@ module Krikri
       if resolved = VariableSubstitutor::VariableLookup.new(vars).resolve(condition)
         case raw = resolved.raw
         when Hash
-          render_container_leaves_strictly(resolved, vars)
+          render_container_leaves_strictly(resolved, vars) if strict
           if strict && !allow_broken_conditionals?
             raise ConditionalBooleanError.for_result(!raw.empty?, "dict")
           end
           return !raw.empty?
         when Array
-          render_container_leaves_strictly(resolved, vars)
+          render_container_leaves_strictly(resolved, vars) if strict
           if strict && !allow_broken_conditionals?
             raise ConditionalBooleanError.for_result(!raw.empty?, "list")
           end
@@ -4886,6 +4887,16 @@ module Krikri
               when Float64 then Krikri::BigJson.bigint_cmp_float(big, other)
               end
         return lbig ? cmp : -cmp if cmp
+      end
+
+      if left.is_a?(Array(String)) && right.is_a?(Array(String))
+        i = 0
+        while i < left.size && i < right.size
+          cmp = left[i] <=> right[i]
+          return cmp if cmp != 0
+          i += 1
+        end
+        return left.size <=> right.size
       end
 
       # Try numeric comparison first

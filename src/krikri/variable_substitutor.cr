@@ -9541,7 +9541,7 @@ module Krikri
            (inner.includes?('.') || inner.includes?('[')) &&
            !inner.includes?('(') && !inner.includes?('|') &&
            !inner.matches?(/\s(if|else)\s/) &&
-           Krikri.expression_resolves_to_undefined?(inner, @vars)
+           self.class.with_strict_span { Krikri.expression_resolves_to_undefined?(inner, @vars) }
           raise Krikri.strict_undefined_error(inner, @vars)
         end
         # Same strictness for an undefined root that is immediately

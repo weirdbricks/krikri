@@ -1807,6 +1807,7 @@ module Krikri
                 end
         return nil unless items
         items.each do |item|
+          next if item.raw.is_a?(Krikri::DeferredUndefined)
           if found = first_undefined_in_value(item)
             return found
           end

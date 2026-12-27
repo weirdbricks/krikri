@@ -1,0 +1,98 @@
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    l: ["{{ nope }}", b]
+    m: [b, "{{ nope }}"]
+    d: {k: "{{ nope }}", j: b}
+    z: b
+  tasks:
+    - name: "D l == []"
+      debug: {msg: "{{ l == [] }}"}
+      ignore_errors: true
+    - name: "W l == []"
+      debug: {msg: ran}
+      when: "l == []"
+      ignore_errors: true
+    - name: "D l != []"
+      debug: {msg: "{{ l != [] }}"}
+      ignore_errors: true
+    - name: "D l == l"
+      debug: {msg: "{{ l == l }}"}
+      ignore_errors: true
+    - name: "W l == l"
+      debug: {msg: ran}
+      when: "l == l"
+      ignore_errors: true
+    - name: "D l == ['x','b']"
+      debug: {msg: "{{ l == ['x','b'] }}"}
+      ignore_errors: true
+    - name: "D l == ['b']"
+      debug: {msg: "{{ l == ['b'] }}"}
+      ignore_errors: true
+    - name: "D m == ['c','c']"
+      debug: {msg: "{{ m == ['c','c'] }}"}
+      ignore_errors: true
+    - name: "D l[1] == 'b'"
+      debug: {msg: "{{ l[1] == 'b' }}"}
+      ignore_errors: true
+    - name: "W l[1] == 'b'"
+      debug: {msg: ran}
+      when: "l[1] == 'b'"
+      ignore_errors: true
+    - name: "D l[0] == 'b'"
+      debug: {msg: "{{ l[0] == 'b' }}"}
+      ignore_errors: true
+    - name: "D l[1] in ['b']"
+      debug: {msg: "{{ l[1] in ['b'] }}"}
+      ignore_errors: true
+    - name: "D d.k is defined"
+      debug: {msg: "{{ d.k is defined }}"}
+      ignore_errors: true
+    - name: "W d.k is defined"
+      debug: {msg: ran}
+      when: "d.k is defined"
+      ignore_errors: true
+    - name: "D d.k is undefined"
+      debug: {msg: "{{ d.k is undefined }}"}
+      ignore_errors: true
+    - name: "D l[0] is defined"
+      debug: {msg: "{{ l[0] is defined }}"}
+      ignore_errors: true
+    - name: "D l[1] is defined"
+      debug: {msg: "{{ l[1] is defined }}"}
+      ignore_errors: true
+    - name: "D d == d"
+      debug: {msg: "{{ d == d }}"}
+      ignore_errors: true
+    - name: "W d == d"
+      debug: {msg: ran}
+      when: "d == d"
+      ignore_errors: true
+    - name: "W l and true"
+      debug: {msg: ran}
+      when: "l and true"
+      ignore_errors: true
+    - name: "W not d"
+      debug: {msg: ran}
+      when: "not d"
+      ignore_errors: true
+    - name: "D l[1] ~ 'x'"
+      debug: {msg: "{{ l[1] ~ 'x' }}"}
+      ignore_errors: true
+    - name: "D l[1:] == ['b']"
+      debug: {msg: "{{ l[1:] == ['b'] }}"}
+      ignore_errors: true
+    - name: "D l < []"
+      debug: {msg: "{{ l < [] }}"}
+      ignore_errors: true
+    - name: "W l < []"
+      debug: {msg: ran}
+      when: "l < []"
+      ignore_errors: true
+    - name: "D l[1] > 'a'"
+      debug: {msg: "{{ l[1] > 'a' }}"}
+      ignore_errors: true
+    - name: "D l[1] if z == 'b' else 1"
+      debug: {msg: "{{ l[1] if z == 'b' else 1 }}"}
+      ignore_errors: true

@@ -1,0 +1,211 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [D l == []] ***************************************************************
+ok: [localhost] => {
+    "msg": false
+}
+
+TASK [W l == []] ***************************************************************
+skipping: [localhost]
+
+TASK [D l != []] ***************************************************************
+ok: [localhost] => {
+    "msg": true
+}
+
+TASK [D l == l] ****************************************************************
+ok: [localhost] => {
+    "msg": true
+}
+
+TASK [W l == l] ****************************************************************
+ok: [localhost] => {
+    "msg": "ran"
+}
+
+TASK [D l == ['x','b']] ********************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': 'nope' is undefined
+
+Task failed.
+Origin: <WORK>/playbook.yml:27:7
+
+25       when: "l == l"
+26       ignore_errors: true
+27     - name: "D l == ['x','b']"
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:28:7
+
+26       ignore_errors: true
+27     - name: "D l == ['x','b']"
+28       debug: {msg: "{{ l == ['x','b'] }}"}
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg'.
+Origin: <WORK>/playbook.yml:28:20
+
+26       ignore_errors: true
+27     - name: "D l == ['x','b']"
+28       debug: {msg: "{{ l == ['x','b'] }}"}
+                      ^ column 20
+
+<<< caused by >>>
+
+'nope' is undefined
+Origin: <WORK>/playbook.yml:5:9
+
+3   gather_facts: false
+4   vars:
+5     l: ["{{ nope }}", b]
+          ^ column 9
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': 'nope' is undefined"}
+...ignoring
+
+TASK [D l == ['b']] ************************************************************
+ok: [localhost] => {
+    "msg": false
+}
+
+TASK [D m == ['c','c']] ********************************************************
+ok: [localhost] => {
+    "msg": false
+}
+
+TASK [D l[1] == 'b'] ***********************************************************
+ok: [localhost] => {
+    "msg": true
+}
+
+TASK [W l[1] == 'b'] ***********************************************************
+ok: [localhost] => {
+    "msg": "ran"
+}
+
+TASK [D l[0] == 'b'] ***********************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': 'nope' is undefined
+
+Task failed.
+Origin: <WORK>/playbook.yml:43:7
+
+41       when: "l[1] == 'b'"
+42       ignore_errors: true
+43     - name: "D l[0] == 'b'"
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:44:7
+
+42       ignore_errors: true
+43     - name: "D l[0] == 'b'"
+44       debug: {msg: "{{ l[0] == 'b' }}"}
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg'.
+Origin: <WORK>/playbook.yml:44:20
+
+42       ignore_errors: true
+43     - name: "D l[0] == 'b'"
+44       debug: {msg: "{{ l[0] == 'b' }}"}
+                      ^ column 20
+
+<<< caused by >>>
+
+'nope' is undefined
+Origin: <WORK>/playbook.yml:5:9
+
+3   gather_facts: false
+4   vars:
+5     l: ["{{ nope }}", b]
+          ^ column 9
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': 'nope' is undefined"}
+...ignoring
+
+TASK [D l[1] in ['b']] *********************************************************
+ok: [localhost] => {
+    "msg": true
+}
+
+TASK [D d.k is defined] ********************************************************
+ok: [localhost] => {
+    "msg": false
+}
+
+TASK [W d.k is defined] ********************************************************
+skipping: [localhost]
+
+TASK [D d.k is undefined] ******************************************************
+ok: [localhost] => {
+    "msg": true
+}
+
+TASK [D l[0] is defined] *******************************************************
+ok: [localhost] => {
+    "msg": false
+}
+
+TASK [D l[1] is defined] *******************************************************
+ok: [localhost] => {
+    "msg": true
+}
+
+TASK [D d == d] ****************************************************************
+ok: [localhost] => {
+    "msg": true
+}
+
+TASK [W d == d] ****************************************************************
+ok: [localhost] => {
+    "msg": "ran"
+}
+
+TASK [W l and true] ************************************************************
+ok: [localhost] => {
+    "msg": "ran"
+}
+
+TASK [W not d] *****************************************************************
+skipping: [localhost]
+
+TASK [D l[1] ~ 'x'] ************************************************************
+ok: [localhost] => {
+    "msg": "bx"
+}
+
+TASK [D l[1:] == ['b']] ********************************************************
+ok: [localhost] => {
+    "msg": true
+}
+
+TASK [D l < []] ****************************************************************
+ok: [localhost] => {
+    "msg": false
+}
+
+TASK [W l < []] ****************************************************************
+skipping: [localhost]
+
+TASK [D l[1] > 'a'] ************************************************************
+ok: [localhost] => {
+    "msg": true
+}
+
+TASK [D l[1] if z == 'b' else 1] ***********************************************
+ok: [localhost] => {
+    "msg": "b"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=23   changed=0    unreachable=0    failed=0    skipped=4    rescued=0    ignored=2   
+
