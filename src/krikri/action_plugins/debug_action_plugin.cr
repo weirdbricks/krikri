@@ -197,6 +197,15 @@ module Krikri
     end
 
     private def debug_var(var_name : String) : ActionResult
+      VarSubstitutor.reset_failing_span
+      begin
+        debug_var_body(var_name)
+      ensure
+        VarSubstitutor.reset_failing_span
+      end
+    end
+
+    private def debug_var_body(var_name : String) : ActionResult
       @leaf_errors.clear
       # ansible's task-arg finalizer templates `var:` before the action runs,
       # but only a bare reference to a trusted variable (or a literal) keeps
@@ -242,6 +251,7 @@ module Krikri
           # rides the result for the warning block (see #leaf_errors).
           renderer = VariableSubstitutor::JinjaRenderer.new(@vars)
           errors_before = @leaf_errors.size
+          marker_trip = false
           marked = begin
             renderer.evaluate_value_with_undefined_markers!(var_name, @leaf_errors)
           rescue ex : KrikriJinja::TemplateError
@@ -251,9 +261,22 @@ module Krikri
             # non-undefined runtime failure (a filter plugin's own raise, a
             # division by zero) still fails the task.
             raise ex unless ex.kind == KrikriJinja::ErrorKind::Undefined
-            message = undefined_msg || Krikri.strict_undefined_message(var_name, @vars)
-            @leaf_errors << {message, nil}
+            marker_trip = true
+            message = Krikri.jinja_attribute_miss_wording(ex.raw_message)
+            message = undefined_msg || Krikri.strict_undefined_message(var_name, @vars) if message.empty?
+            origin = marker_trip_origin(var_name, message, prefer_direct: true)
+            @leaf_errors << {message, origin}
             JSON::Any.new("<< error #{@leaf_errors.size} - #{message} >>")
+          end
+          if !marker_trip && (marked_text = marked.as_s?) && marked_text.starts_with?("<< error ")
+            index = errors_before
+            while index < @leaf_errors.size
+              msg, origin = @leaf_errors[index]
+              if origin.nil? && (filled = marker_trip_origin(var_name, msg))
+                @leaf_errors[index] = {msg, filled}
+              end
+              index += 1
+            end
           end
           # The probe's message is the one real prints only when the whole
           # expression resolves to nothing (`nosuch`, `nosuch|upper`, a
@@ -262,10 +285,11 @@ module Krikri
           # 2.21.6: `var: "[a]"` is a one-element list holding the marker),
           # and a dict literal's undefined KEY beats both because keys
           # evaluate before values (`{a: zzz}` reports 'a', not 'zzz').
-          if undefined_msg
+          if undefined_msg && !marker_trip
             if marked.raw.is_a?(Array) || marked.raw.is_a?(Hash)
               var_value = marked
-            elsif renderer.undefined_dict_literal_key?(var_name) &&
+            elsif (renderer.undefined_dict_literal_key?(var_name) ||
+                  (@leaf_errors.size > errors_before && !@leaf_errors[errors_before][1].nil?)) &&
                   (marked_text = marked.as_s?) && marked_text.starts_with?("<< error ")
               var_value = marked
             else
@@ -318,6 +342,29 @@ module Krikri
       # module result whose text looks like a template executed the
       # template on the controller.
       unsafe = VarSubstitutor.unsafe_root?(@vars, var_name)
+
+      if !unsafe && var_value.as_s? == "undefined" && (stored = @vars[var_name]?.try(&.as_s?)) &&
+         stored.includes?("{{") && VarSubstitutor.single_top_level_span?(stored.strip)
+        expression = VarSubstitutor.whole_span_expression(stored.strip)
+        temp_errors = [] of Tuple(String, String?)
+        candidate = begin
+          VariableSubstitutor::JinjaRenderer.new(@vars)
+            .evaluate_value_with_undefined_markers!(expression, temp_errors)
+        rescue
+          nil
+        end
+        if candidate && candidate.as_s? != "undefined"
+          temp_errors = temp_errors.map do |(msg, origin)|
+            if origin.nil? && (filled = marker_trip_origin(stored, msg))
+              {msg, filled}
+            else
+              {msg, origin}
+            end
+          end
+          @leaf_errors.concat(temp_errors)
+          var_value = candidate
+        end
+      end
 
       begin
         rendered = unsafe ? var_value : render_lazy_templates(var_value, var_name)
@@ -372,12 +419,14 @@ module Krikri
         "_ansible_verbose_always" => JSON::Any.new(true),
         var_name                  => rendered,
       }
-      unless @leaf_errors.empty?
-        extra["_ansible_debug_var_errors"] = JSON::Any.new(@leaf_errors.map do |(error_msg, error_origin)|
-          origin_json = error_origin ? JSON::Any.new(error_origin) : JSON::Any.new(nil)
-          JSON::Any.new({"msg" => JSON::Any.new(error_msg), "origin" => origin_json})
-        end)
+      extra["_ansible_debug_var_errors"] = JSON::Any.new(@leaf_errors.map do |(error_msg, error_origin)|
+        origin_json = error_origin ? JSON::Any.new(error_origin) : JSON::Any.new(nil)
+        JSON::Any.new({"msg" => JSON::Any.new(error_msg), "origin" => origin_json})
+      end)
+      if origin = @params["_ansible_debug_var_origin"]?
+        extra["_ansible_debug_var_origin"] = JSON::Any.new(origin)
       end
+
       ActionResult.final(result_json(false, false, "", extra, key_order: [var_name, "failed", "changed"]))
     end
 
@@ -493,12 +542,22 @@ module Krikri
         # which renders any template still inside the result - a dict
         # whose values are themselves `{{ other }}` chains (the real
         # role's _envfile_default shape) comes out fully rendered.
+        alias_leaf = evaluate_alias_leaf_markers(raw)
+        if alias_leaf && alias_leaf[0] == :container && (leaf = alias_leaf[1]) && (leaf_errors = alias_leaf[2])
+          @leaf_errors.concat(leaf_errors)
+          return leaf
+        end
+        if (undefined_msg = leaf_undefined_message(raw))
+          origin_override = marker_trip_origin(raw, undefined_msg)
+          return JSON::Any.new(markerized_leaf(raw, undefined_msg, var_name, path, origin_override))
+        end
         structured = lazy_leaf_structured(raw)
-        if structured
+        if structured && structured.as_s? != "undefined"
           structured
         else
-          if (undefined_msg = leaf_undefined_message(raw))
-            return JSON::Any.new(markerized_leaf(raw, undefined_msg, var_name, path))
+          if alias_leaf && alias_leaf[0] == :scalar && (leaf = alias_leaf[1]) && (leaf_errors = alias_leaf[2])
+            @leaf_errors.concat(leaf_errors)
+            return leaf
           end
           substituted = VarSubstitutor.new(vars: @vars, host_name: @host.name).substitute(raw)
           # A block-tag template that rendered NO output is a native None in
@@ -534,17 +593,57 @@ module Krikri
       nil
     end
 
+    # Evaluates a single `{{ expr }}` leaf under the debug var marker mode
+    # to see whether it resolves to a container (an alias like `a: "{{ l }}"`)
+    # or a scalar marker (an alias to `d.k`). Returns {kind, value, errors}.
+    private def evaluate_alias_leaf_markers(raw : String) : {Symbol?, JSON::Any?, Array(Tuple(String, String?))}?
+      return nil if raw.includes?("lookup(") || raw.includes?("query(")
+      return nil unless VarSubstitutor.single_top_level_span?(raw.strip)
+      inner = VarSubstitutor.whole_span_expression(raw.strip)
+      temp_errors = [] of Tuple(String, String?)
+      begin
+        inner_value = VariableSubstitutor::JinjaRenderer.new(@vars)
+          .evaluate_value_with_undefined_markers!(inner, temp_errors)
+        scalar_marker = (text = inner_value.as_s?) && text.starts_with?("<< error ")
+        kind = if inner_value.raw.is_a?(Array) || inner_value.raw.is_a?(Hash)
+                 :container
+               elsif scalar_marker
+                 :scalar
+               end
+        return nil unless kind
+        temp_errors = fill_marker_origins(raw, temp_errors)
+        {kind, inner_value, temp_errors}
+      rescue ex : KrikriJinja::TemplateError
+        return nil unless ex.kind == KrikriJinja::ErrorKind::Undefined
+        message = Krikri.jinja_attribute_miss_wording(ex.raw_message)
+        origin = marker_trip_origin(raw, message, prefer_direct: true)
+        {:scalar, JSON::Any.new("<< error 1 - #{message} >>"), [{message, origin}]}
+      rescue
+        nil
+      end
+    end
+
+    private def fill_marker_origins(raw : String, errors : Array(Tuple(String, String?))) : Array(Tuple(String, String?))
+      errors.map do |(msg, origin)|
+        if origin.nil? && (filled = marker_trip_origin(raw, msg))
+          {msg, filled}
+        else
+          {msg, origin}
+        end
+      end
+    end
+
     # The marker text for one leaf that consumed an undefined: the whole
     # leaf when it is one `{{ }}` span or contains block tags (whose
     # consumed read this walk cannot place precisely), otherwise the leaf
     # with EACH undefined span replaced in place, so mixed text keeps its
     # literal parts around the markers (`"prefix {{ undef_leaf }} suffix"`,
     # live-verified vs 2.21.6).
-    private def markerized_leaf(raw : String, undefined_msg : String, var_name : String, path : Array(String)) : String
+    private def markerized_leaf(raw : String, undefined_msg : String, var_name : String, path : Array(String), origin_override : String? = nil) : String
       source = VariableSubstitutor::Rerender.template_source(raw)
       if VarSubstitutor.single_top_level_span?(source) ||
          raw.includes?("{%") || raw.includes?("{#")
-        return record_leaf_marker(undefined_msg, var_name, path)
+        return record_leaf_marker(undefined_msg, var_name, path, origin_override)
       end
       substituted = VarSubstitutor.new(vars: @vars, host_name: @host.name)
       String.build do |io|
@@ -577,9 +676,98 @@ module Krikri
     # Records one replaced undefined and returns its marker text. The
     # numbering is global across the whole result, matching the `error N`
     # line real's warning block prints for each.
-    private def record_leaf_marker(message : String, var_name : String, path : Array(String)) : String
-      @leaf_errors << {message, leaf_marker_origin(var_name, path)}
+    private def record_leaf_marker(message : String, var_name : String, path : Array(String), origin_override : String? = nil) : String
+      @leaf_errors << {message, origin_override || leaf_marker_origin(var_name, path)}
       "<< error #{@leaf_errors.size} - #{message} >>"
+    end
+
+    # The Origin of the undefined leaf whose marker tripped a whole-var:
+    # expression. The engine keeps only the message, so walk the variables
+    # the expression names for a templated leaf whose strict render fails
+    # with that same message (following a pure `{{ other }}` alias to the
+    # value it reads, as real's marker keeps the innermost leaf's tag).
+    private def marker_trip_origin(expr : String, message : String, prefer_direct : Bool = false) : String?
+      code = expr.gsub(/'[^']*'|"[^"]*"/, " ")
+      if prefer_direct && (m = message.match(/\A'([^']+)' is undefined\z/))
+        if code.matches?(/(?<![A-Za-z0-9_.])#{Regex.escape(m[1])}(?![A-Za-z0-9_])/) && !@vars.has_key?(m[1])
+          return nil
+        end
+      end
+      found = [] of String
+      code.scan(/[A-Za-z_][A-Za-z0-9_]*/) do |match|
+        name = match[0]
+        next unless @vars.has_key?(name)
+        if origin = undefined_leaf_origin_in(name, [] of String, message, Set(String).new)
+          found << origin
+        end
+      end
+      found.uniq!
+      found.size == 1 ? found[0] : nil
+    rescue
+      nil
+    end
+
+    private def undefined_leaf_origin_in(name : String, path : Array(String), message : String, seen : Set(String)) : String?
+      return nil unless seen.add?(name)
+      raw = @vars[name]?
+      return nil unless raw
+      undefined_value_origin(name, raw, path, message, seen)
+    end
+
+    private def undefined_value_origin(name : String, value : JSON::Any, path : Array(String), message : String, seen : Set(String)) : String?
+      case raw = value.raw
+      when String
+        if raw.includes?("{{") || raw.includes?("{%") || raw.includes?("{#")
+          if match = raw.strip.match(/\A\{\{\s*([A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*)\s*\}\}\z/)
+            target_parts = match[1].split('.')
+            root = target_parts[0]
+            target_path = target_parts[1..]
+            if @vars.has_key?(root)
+              target_value = descend_var(@vars[root], target_path)
+              if target_value && (origin = undefined_value_origin(root, target_value, target_path, message, seen))
+                return origin
+              end
+            end
+          end
+          if probe = VariableSubstitutor::JinjaRenderer.strict_render_undefined_message(raw, @vars)
+            if Krikri.jinja_attribute_miss_wording(probe) == message
+              return VarSubstitutor.published_var_origin(@host.name, name, path)
+            end
+          end
+        end
+        nil
+      when Array
+        raw.each_with_index do |item, index|
+          if origin = undefined_value_origin(name, item, path + [index.to_s], message, seen)
+            return origin
+          end
+        end
+        nil
+      when Hash
+        raw.each do |key, item|
+          if origin = undefined_value_origin(name, item, path + [key], message, seen)
+            return origin
+          end
+        end
+        nil
+      end
+    end
+
+    private def descend_var(value : JSON::Any, parts : Array(String)) : JSON::Any?
+      current = value
+      parts.each do |part|
+        case raw = current.raw
+        when Hash
+          current = raw[part]? || return nil
+        when Array
+          index = part.to_i?
+          return nil unless index && index >= 0 && index < raw.size
+          current = raw[index]
+        else
+          return nil
+        end
+      end
+      current
     end
 
     # The Origin block real blames for a replaced undefined inside a
@@ -589,10 +777,42 @@ module Krikri
     # expression path leaves it nil and the display uses the `var:`
     # argument's token instead.
     private def leaf_marker_origin(var_name : String, path : Array(String)) : String?
-      return nil unless var_name.matches?(/\A[A-Za-z_][A-Za-z0-9_]*\z/)
-      VarSubstitutor.published_var_origin(@host.name, var_name, path)
+      root, components = split_var_path(var_name)
+      return nil unless root
+      VarSubstitutor.published_var_origin(@host.name, root, components + path)
     rescue
       nil
+    end
+
+    private def split_var_path(text : String) : {String?, Array(String)}
+      match = text.match(/\A([A-Za-z_][A-Za-z0-9_]*)(.*)\z/) || return {nil, [] of String}
+      root = match[1]
+      rest = match[2]
+      components = [] of String
+      until rest.empty?
+        if rest.starts_with?('.')
+          rest = rest[1..]
+          part = rest.match(/\A[A-Za-z_][A-Za-z0-9_]*/) || return {nil, [] of String}
+          components << part[0]
+          rest = rest[part[0].size..]
+        elsif rest.starts_with?('[')
+          close = rest.index(']') || return {nil, [] of String}
+          inner = rest[1...close].strip
+          key = if (inner.size >= 2 && inner.starts_with?('\'') && inner.ends_with?('\'')) ||
+                   (inner.size >= 2 && inner.starts_with?('"') && inner.ends_with?('"'))
+                  inner[1..-2]
+                elsif inner.matches?(/\A-?\d+\z/)
+                  inner
+                else
+                  return {nil, [] of String}
+                end
+          components << key
+          rest = rest[(close + 1)..]
+        else
+          return {nil, [] of String}
+        end
+      end
+      {root, components}
     end
 
     # nil whenever the structured span evaluation does not apply or the

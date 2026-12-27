@@ -1,0 +1,176 @@
+- name: filters over an undefined list element
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    l1: ["{{ nope }}", b]
+  tasks:
+    - name: string
+      debug: {var: "l1 | string"}
+    - name: replace
+      debug: {var: "l1 | replace('b','c')"}
+    - name: upper
+      debug: {var: "l1 | upper"}
+    - name: join
+      debug: {var: "l1 | join(',')"}
+    - name: first
+      debug: {var: "l1 | first"}
+    - name: to_json
+      debug: {var: "l1 | to_json"}
+    - name: length
+      debug: {var: "l1 | length"}
+    - name: replace old is a list
+      debug: {var: "'abc' | replace('b', l1)"}
+    - name: plain list
+      debug: {var: l1}
+
+- name: multiple errors and nested containers
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    l2: ["{{ nope }}", "{{ nope2 }}"]
+    d2: {k: "{{ nope }}"}
+    b2: bee
+  tasks:
+    - name: two leaves
+      debug: {var: l2}
+    - name: nested literal
+      debug: {var: "{x: [l2, {y: l2}]}"}
+    - name: list mixed
+      debug: {var: "[nope, d2.k]"}
+    - name: list mixed reversed
+      debug: {var: "[d2.k, nope]"}
+    - name: dict value
+      debug: {var: "{a: nope}"}
+    - name: dict key missing
+      debug: {var: "{a: b2}"}
+    - name: nested dict key
+      debug: {var: "{c: {a: b2}}"}
+
+- name: variable defined through another variable
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    l3: ["{{ nope }}", other]
+    d3: {k: "{{ nope }}"}
+    a3: "{{ l3 }}"
+    b3: "{{ a3 }}"
+    c3: "{{ d3.k }}"
+    ind3: "{{ l3 }}"
+  tasks:
+    - name: alias list
+      debug: {var: a3}
+    - name: alias list filter
+      debug: {var: "a3 | string"}
+    - name: alias chain filter
+      debug: {var: "b3 | upper"}
+    - name: alias scalar
+      debug: {var: c3}
+    - name: alias scalar filter
+      debug: {var: "c3 | upper"}
+    - name: alias bare
+      debug: {var: ind3}
+
+- name: attribute misses and direct undefined names
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    l4: ["{{ nope }}", ok]
+    l24: ["{{ nope }}", "{{ nope2 }}"]
+    d4: {k: 1}
+  tasks:
+    - name: attr miss
+      debug: {var: "d4.missing"}
+    - name: attr miss filter
+      debug: {var: "d4.missing | string"}
+    - name: attr miss subscript
+      debug: {var: "d4['missing']"}
+    - name: attr miss on list
+      debug: {var: "l4.missing"}
+    - name: attr miss chain
+      debug: {var: "d4.missing.deep"}
+    - name: index out of range
+      debug: {var: "l24[9]"}
+    - name: direct name
+      debug: {var: "nope"}
+    - name: direct name filter
+      debug: {var: "nope | upper"}
+    - name: direct name attr
+      debug: {var: "nope.attr"}
+    - name: direct name index
+      debug: {var: "nope[0]"}
+    - name: direct names concat
+      debug: {var: "nope ~ '-' ~ nope2"}
+    - name: defined test
+      debug: {var: "nope is defined"}
+    - name: default filter
+      debug: {var: "nope | default('fallback')"}
+
+- name: fatal expression failures stay fatal
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    l5: ["{{ nope }}", ok]
+  tasks:
+    - name: bad filter argument
+      debug: {var: "l5 | replace('b')"}
+      ignore_errors: true
+    - name: unknown filter
+      debug: {var: "l5 | nosuchfilter"}
+      ignore_errors: true
+    - name: unknown test
+      debug: {var: "l5 is nosuchtest"}
+      ignore_errors: true
+    - name: syntax error
+      debug: {var: "l5 |"}
+      ignore_errors: true
+    - name: division by zero
+      debug: {var: "1 / 0"}
+      ignore_errors: true
+
+- name: debug msg stays fatal
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    l6: ["{{ nope }}", b]
+  tasks:
+    - name: msg filter over list
+      debug: {msg: "{{ l6 | string }}"}
+      ignore_errors: true
+    - name: msg first
+      debug: {msg: "{{ l6 | first }}"}
+      ignore_errors: true
+    - name: msg plain list
+      debug: {msg: "{{ l6 }}"}
+      ignore_errors: true
+    - name: msg upper
+      debug: {msg: "{{ l6 | upper }}"}
+      ignore_errors: true
+    - name: msg default
+      debug: {msg: "{{ l6 | default('x') }}"}
+      ignore_errors: true
+
+- name: loop register and verbosity
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    l7: ["{{ nope }}", b]
+  tasks:
+    - name: looped expression
+      debug: {var: "item ~ nope"}
+      loop: ["a", "b"]
+    - name: register marker
+      debug: {var: "l7 | string"}
+      register: r
+    - name: registered marker is plain data
+      debug: {var: "r['l7 | string']"}
+    - name: verbosity skipped
+      debug: {var: "l7 | upper", verbosity: 2}
+    - name: verbosity shown
+      debug: {var: "l7 | upper", verbosity: 0}
