@@ -1532,9 +1532,10 @@ module Krikri
         # of its own.
         template_reads_name?(matcher, node.macro_expr, bound) ||
           exprs_read_names?(matcher, node.args, bound) ||
+          node.call_params.any? { |param| (default = param[1]) && template_reads_name?(matcher, default, bound) } ||
           node.kwargs.any? { |kwarg| template_reads_name?(matcher, kwarg[1], bound) } ||
           (!@gate_render_failed &&
-            (node.body.try { |body| any_node_reads_name?(bound_name_matcher(matcher, node.call_params), body, bound + node.call_params.to_set) } || false))
+            (node.body.try { |body| any_node_reads_name?(bound_name_matcher(matcher, node.call_params.map(&.[0])), body, bound + node.call_params.map(&.[0]).to_set) } || false))
       when KrikriJinja::Nodes::FilterBlockNode
         # jinja2 hoists a filter/set block's body names into the
         # enclosing frame's prologue, same as `{% with %}` - live-verified
@@ -1811,7 +1812,7 @@ module Krikri
           bound.concat(node.bindings.map(&.[0]))
           collect_frame_bound_names(node.body, bound)
         when KrikriJinja::Nodes::CallNode
-          bound.concat(node.call_params)
+          bound.concat(node.call_params.map(&.[0]))
           node.body.try { |body| collect_frame_bound_names(body, bound) }
         when KrikriJinja::Nodes::ImportNode
           bound.concat(node.names.map(&.[1]))

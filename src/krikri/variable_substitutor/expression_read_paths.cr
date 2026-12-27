@@ -167,7 +167,7 @@ module Krikri
         node.args.each { |arg| collect_template_expr(arg, vars, merged, bound) }
         node.kwargs.each { |kwarg| collect_template_expr(kwarg[1], vars, merged, bound) }
         if body = node.body
-          collect_template_nodes(body, vars, merged, bound + node.call_params.to_set)
+          collect_template_nodes(body, vars, merged, bound + node.call_params.map(&.[0]).to_set)
         end
       end
 

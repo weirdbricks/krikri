@@ -1775,6 +1775,7 @@ module Krikri
       # pass on it in practice (jtyr.motd, jtyr.nsswitch) reach this form
       # with values Ansible keeps as pairs; keep it working.
       KrikriJinja.default_engine.dict_pair_unpacking = true
+      KrikriJinja.default_engine.strict_subscripts = true
       # Jinja2's do_tojson returns Markup (its htmlsafe_json_dumps wraps the
       # dump in markupsafe), which is what real reports through type_debug
       # and why the result is exempt from further escaping. Ansible passes
