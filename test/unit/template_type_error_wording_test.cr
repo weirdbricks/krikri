@@ -61,8 +61,14 @@ describe "Krikri.template_type_error_wording" do
     Krikri.template_type_error_wording("argument of type KrikriJinja::Callable is not iterable").must_be_nil
   end
 
+  it "words a quoted Python container type from the engine's exact TypeError" do
+    # Live-verified against ansible-playbook 2.21.6 on `{% if 'a' in 1 %}`:
+    # real reports "argument of type 'int' is not iterable".
+    Krikri.template_type_error_wording("argument of type 'int' is not iterable")
+      .must_equal("Error rendering template: argument of type 'int' is not iterable")
+  end
+
   it "declines every message that is not a TypeError shape" do
-    Krikri.template_type_error_wording("argument of type 'int' is not iterable").must_be_nil
     Krikri.template_type_error_wording("'xs' is undefined").must_be_nil
     Krikri.template_type_error_wording("expected \"],\" got \"x\"").must_be_nil
     Krikri.template_type_error_wording("").must_be_nil

@@ -115,6 +115,16 @@ module Krikri
     # and #2815): real's chain prints it as the innermost record's value,
     # after `Origin: <unknown>`.
     property storage_refusal_repr : String?
+
+    # Wraps a krikri-jinja variable-storage refusal (a method, function,
+    # range, namespace, ... reaching variable storage) in ansible's
+    # template-render wording, keeping the object's repr for the finalization
+    # chain's innermost record.
+    def self.storage_refusal(error : Krikri::VariableStorageError) : UndefinedVariableError
+      wrapped = UndefinedVariableError.new("Error rendering template: #{error.raw_message}")
+      wrapped.storage_refusal_repr = error.repr
+      wrapped
+    end
   end
 
   # A `lookup('template', ...)` file that READS a variable nothing
@@ -443,29 +453,46 @@ module Krikri
     # block-tag render path cannot see that provenance, so it asks for the
     # untagged spelling its sibling hand-rolled evaluator already produces.
     def self.from_engine_message(raw : String, tagged_scalars : Bool = true) : PlusMinusOperandError?
-      match = raw.match(/\Aunsupported operands for ([+\-*]): (.+?) and (.+)\z/)
-      return nil unless match
-      op, left, right = match[1], match[2], match[3]
-      return nil unless op == "+" || op == "-"
-      return nil if left == "String" || left.starts_with?("Array(")
-      left_type = python_operand_type(left, tagged_scalars)
-      right_type = python_operand_type(right, tagged_scalars)
-      return nil unless left_type && right_type
-      PlusMinusOperandError.new("unsupported operand type(s) for #{op}: '#{left_type}' and '#{right_type}'")
+      if match = raw.match(/\Aunsupported operands for ([+\-*]): (.+?) and (.+)\z/)
+        op, left, right = match[1], match[2], match[3]
+        return nil unless op == "+" || op == "-"
+        return nil if left == "String" || left.starts_with?("Array(")
+        left_type = python_operand_type(left, tagged_scalars)
+        right_type = python_operand_type(right, tagged_scalars)
+        return nil unless left_type && right_type
+        return PlusMinusOperandError.new("unsupported operand type(s) for #{op}: '#{left_type}' and '#{right_type}'")
+      end
+      if match = raw.match(/\Aunsupported operand type\(s\) for ([+\-*]): '([^']+)' and '([^']+)'\z/)
+        op, left, right = match[1], match[2], match[3]
+        return nil unless op == "+" || op == "-"
+        left_type = python_operand_type(left, tagged_scalars)
+        right_type = python_operand_type(right, tagged_scalars)
+        return nil unless left_type && right_type
+        return PlusMinusOperandError.new("unsupported operand type(s) for #{op}: '#{left_type}' and '#{right_type}'")
+      end
+      if match = raw.match(/\Acan only concatenate (str|list) \(not "([^"]+)"\) to \1\z/)
+        left_type = match[1]
+        right_type = python_operand_type(match[2], tagged_scalars)
+        return nil unless right_type
+        return PlusMinusOperandError.new(%(can only concatenate #{left_type} (not "#{right_type}") to #{left_type}))
+      end
+      nil
     end
 
     # Module-arg ints arrive natively tagged in ansible-core 2.19
     # (_AnsibleTaggedInt), hence the int mapping (param_sentinels.cr).
     private def self.python_operand_type(klass : String, tagged_scalars : Bool = true)
       case klass.split('(').first
-      when "Nil"     then "NoneType"
-      when "Bool"    then "bool"
-      when "Int64"   then tagged_scalars ? "_AnsibleTaggedInt" : "int"
-      when "Int32"   then tagged_scalars ? "_AnsibleTaggedInt" : "int"
-      when "Float64" then tagged_scalars ? "_AnsibleTaggedFloat" : "float"
-      when "String"  then "str"
-      when "Array"   then "list"
-      when "Hash"    then "dict"
+      when "Nil", "NoneType" then "NoneType"
+      when "Bool", "bool"    then "bool"
+      when "Int64", "Int32", "int"
+        tagged_scalars ? "_AnsibleTaggedInt" : "int"
+      when "Float64", "float"
+        tagged_scalars ? "_AnsibleTaggedFloat" : "float"
+      when "String", "str", "Markup" then "str"
+      when "Array", "list"           then "list"
+      when "Hash", "dict"            then "dict"
+      when "tuple"                   then "tuple"
       end
     end
   end
@@ -840,7 +867,17 @@ module Krikri
     if raw == "unsupported operand for /"
       return "#{TEMPLATE_RENDER_FAILURE_PREFIX}unsupported operand type(s) for /: 'str' and 'int'"
     end
-    iteration_type_error_wording(raw)
+    if raw.matches?(/\A'in <string>' requires string as left operand, not (?:Undefined|StrictUndefined|UndefinedMarker)\z/)
+      return "#{TEMPLATE_RENDER_FAILURE_PREFIX}'in <string>' requires string as left operand, not UndefinedMarker"
+    end
+    if msg = iteration_type_error_wording(raw)
+      return msg
+    end
+    if raw.matches?(/\A(?:unsupported operand type\(s\) for |can only concatenate |bad operand type for unary |cannot fit ')/) &&
+       !raw.starts_with?(INDENT_FILTER_FAILURE_PREFIX)
+      return "#{TEMPLATE_RENDER_FAILURE_PREFIX}#{raw}"
+    end
+    nil
   end
 
   # do_sort's make_attrgetter AttributeError surfaces bare in real (no plugin wrapper, issue #3529,
@@ -861,6 +898,10 @@ module Krikri
   # with Crystal's class names, so the message is matched on the fully
   # qualified name and mapped by the LAST part.
   private def self.iteration_type_error_wording(raw : String) : String?
+    if raw.matches?(/\A'[^']+' object is not iterable\z/) ||
+       raw.matches?(/\Aargument of type '[^']+' is not iterable\z/)
+      return "#{TEMPLATE_RENDER_FAILURE_PREFIX}#{raw}"
+    end
     if match = raw.match(/\A(?:\w+::)*(?<cls>\w+) is not iterable\z/)
       if py_type = iteration_type_error_python_name(match["cls"])
         return "#{TEMPLATE_RENDER_FAILURE_PREFIX}'#{py_type}' object is not iterable"
@@ -925,6 +966,7 @@ module Krikri
     # lookup (round 952063, see JINJA_LITERAL_BAREWORDS).
     return nil if JINJA_LITERAL_BAREWORDS.includes?(source)
     return nil unless source.matches?(REGEX_BARE_VAR_REF)
+    return nil if python_method_read?(source, vars)
 
     filter_name = filter_step_name(parts[1])
     return nil if UNDEFINED_TOLERANT_FILTERS.includes?(filter_name)
@@ -1384,6 +1426,9 @@ module Krikri
           "object of type '#{m[1]}' has no attribute #{PythonRepr.string(m[2])}")
       end
     end
+    if m = engine_message.match(/\A'None' has no attribute '([^']*)'\z/)
+      return "object of type 'NoneType' has no attribute '#{m[1]}'"
+    end
     engine_message
       .gsub(/'([A-Za-z_]\w*) object' has no attribute ''\z/, "'#{LAZY_TEMPLATE_DICT_TYPE} object' has no attribute ''")
       .gsub(/'([A-Za-z_]\w*) object' has no attribute/, "object of type '\\1' has no attribute")
@@ -1741,6 +1786,67 @@ module Krikri
     nil
   end
 
+  # Whether a plain dotted chain ends in (or passes through) a Python
+  # method read on a resolved container (`d.items`, `l.append`, `s.upper`).
+  # Such a read is a real bound method, not a missing dict key: the engine
+  # produces it and finalization refuses to store it.
+  def self.python_method_read?(expr : String, vars : Hash(String, JSON::Any)) : Bool
+    return false unless expr.matches?(PLAIN_CHAIN_SHAPE)
+    base_end = expr.index(/\.|\[/) || expr.size
+    tokens = expr[base_end..].scan(CHAIN_STEP_TOKEN_RE)
+    # Only a chain with a Python method name in it can be a method read; the
+    # cheap text pre-check keeps this probe side-effect-free for ordinary
+    # attribute chains (resolving a container re-renders its templated
+    # leaves, which would emit their fact-read deprecations).
+    return false unless tokens.any? do |match|
+                          token = match[0]
+                          token.starts_with?('.') && python_method_name?(token[1..])
+                        end
+    base = expr[0...base_end]
+    current = if base.matches?(/\A[A-Za-z_][A-Za-z0-9_]*\z/)
+                vars[base]?
+              else
+                VariableSubstitutor::VariableLookup.new(vars).resolve(base)
+              end
+    return false unless current
+    tokens.each do |match|
+      token = match[0]
+      if token.starts_with?('.')
+        name = token[1..]
+        return true if python_container_method?(current, name)
+        break unless (raw = current.raw).is_a?(Hash) && raw.has_key?(name)
+        current = raw[name]
+      else
+        key = dict_chain_key(token, vars)
+        break unless key
+        raw = current.raw
+        break unless raw.is_a?(Hash) && raw.has_key?(key)
+        current = raw[key]
+      end
+    end
+    false
+  end
+
+  private def self.python_method_name?(name : String) : Bool
+    KrikriJinja::PyMethods::DICT_METHODS.includes?(name) ||
+      KrikriJinja::PyMethods::LIST_METHODS.includes?(name) ||
+      KrikriJinja::PyMethods::STR_METHODS.includes?(name) ||
+      KrikriJinja::PyMethods::TUPLE_METHODS.includes?(name) ||
+      KrikriJinja::PyMethods::INT_METHODS.includes?(name) ||
+      KrikriJinja::PyMethods::FLOAT_METHODS.includes?(name)
+  end
+
+  private def self.python_container_method?(value : JSON::Any, name : String) : Bool
+    case value.raw
+    when Hash    then KrikriJinja::PyMethods::DICT_METHODS.includes?(name)
+    when Array   then KrikriJinja::PyMethods::LIST_METHODS.includes?(name)
+    when String  then KrikriJinja::PyMethods::STR_METHODS.includes?(name)
+    when Int64   then KrikriJinja::PyMethods::INT_METHODS.includes?(name)
+    when Float64 then KrikriJinja::PyMethods::FLOAT_METHODS.includes?(name)
+    else              false
+    end
+  end
+
   # The full strict-undefined failure for a failed lookup: a dict-subscript
   # miss on a resolvable chain gets Ansible's attribute-error wording,
   # everything else the classic "'x' is undefined". The blamed name rides
@@ -2075,6 +2181,28 @@ module Krikri
           next
         end
         return subscript_miss_message("str", sub_key)
+      when Hash
+        # Host JSON objects carry string keys only, so an integer subscript
+        # matches the plain string form (the JSON-round-trip fallback), while
+        # a dict LITERAL keeps `{'1': ...}[1]` a miss. A YAML integer key is
+        # stored with the engine's type-preserving marker, matched by
+        # decoding each key.
+        if index && !rest.strip.starts_with?('{')
+          if base.has_key?(index.to_s)
+            current = base[index.to_s]
+            next
+          end
+          if encoded = base.keys.find { |k| (d = KrikriJinja.decode_key(k).raw).is_a?(Int64) && d == index }
+            current = base[encoded]
+            next
+          end
+        end
+        if !index && (text = sub_key.raw.as?(String)) && base.has_key?(text)
+          current = base[text]
+          next
+        end
+        return AttributeMissWording.attribute_miss_repr_wording("dict", index.to_s) if index
+        return subscript_miss_message("dict", sub_key)
       when Bool, Int64, Int32, Float64
         # A scalar base never indexes (issue #3108: `d['a']['b'][1][0]`
         # blames the tagged int it reached, `s[10]` the string), and a
@@ -9508,6 +9636,7 @@ module Krikri
       # undefined variable name - see JINJA_LITERAL_BAREWORDS
       # (round 952063).
       return if JINJA_LITERAL_BAREWORDS.includes?(inner)
+      return if Krikri.python_method_read?(inner, @vars)
       resolved = VariableSubstitutor::VariableLookup.new(@vars).resolve(inner)
       unless resolved
         # Round 812045 (pluggero.bibata_cursor): a bracket index that

@@ -690,9 +690,7 @@ module Krikri
         # variable storage." and prints the object's repr as its innermost
         # record (issues #2806 and #2815, live-verified vs 2.21.6).
         if e.is_a?(Krikri::VariableStorageError)
-          error = Krikri::UndefinedVariableError.new("Error rendering template: #{e.raw_message}")
-          error.storage_refusal_repr = e.repr
-          raise error
+          raise Krikri::UndefinedVariableError.storage_refusal(e)
         end
         if retried = retry_unknown_feature!(text, e)
           return retried

@@ -63,7 +63,10 @@ private DIVERGENCE_CASES = Dir.children(DIVERGENCE_ROOT)
   .sort_by! { |kase| {kase[:issue], kase[:slug]} }
 
 private def divergence_case_dir(issue : Int32, slug : String) : String
-  "#{issue}-#{slug}"
+  plain = "#{issue}-#{slug}"
+  return plain if Dir.exists?(File.join(DIVERGENCE_ROOT, plain))
+  padded = "#{issue.to_s.rjust(4, '0')}-#{slug}"
+  Dir.exists?(File.join(DIVERGENCE_ROOT, padded)) ? padded : plain
 end
 
 # The issue numbers `live/cases.txt` schedules for a real-host round. A

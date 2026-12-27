@@ -1,0 +1,38 @@
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    d: {b: 1, a: 2}
+    l: [3, 1]
+    s: abc
+  tasks:
+    - name: dict method read is unstorable
+      debug:
+        msg: "{{ d.items }}"
+      ignore_errors: true
+    - name: list method read is unstorable
+      debug:
+        msg: "{{ l.pop }}"
+      ignore_errors: true
+    - name: range is unstorable
+      debug:
+        msg: "{{ range(3) }}"
+      ignore_errors: true
+    - name: range inside a container is unstorable
+      debug:
+        msg: "{{ [range(2)] }}"
+      ignore_errors: true
+    - name: method text through string filter
+      debug:
+        msg: "{{ d.items | string }}"
+    - name: method json refusal
+      debug:
+        msg: "{{ d.items | to_json }}"
+      ignore_errors: true
+    - name: namespace is unstorable
+      debug:
+        msg: "{{ namespace(a=1) }}"
+      ignore_errors: true
+    - name: method types
+      debug:
+        msg: "{{ d.items | type_debug }}|{{ l.append | type_debug }}|{{ s.upper | type_debug }}|{{ l.pop | type_debug }}"
