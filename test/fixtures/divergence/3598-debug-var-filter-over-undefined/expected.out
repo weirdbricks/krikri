@@ -1,0 +1,813 @@
+
+PLAY [filters over an undefined list element] **********************************
+
+TASK [string] ******************************************************************
+ok: [localhost] => {
+    "l1 | string": "<< error 1 - 'nope' is undefined >>"
+}
+
+TASK [replace] *****************************************************************
+ok: [localhost] => {
+    "l1 | replace('b','c')": "<< error 1 - 'nope' is undefined >>"
+}
+
+TASK [upper] *******************************************************************
+ok: [localhost] => {
+    "l1 | upper": "<< error 1 - 'nope' is undefined >>"
+}
+
+TASK [join] ********************************************************************
+ok: [localhost] => {
+    "l1 | join(',')": "<< error 1 - 'nope' is undefined >>"
+}
+
+TASK [first] *******************************************************************
+ok: [localhost] => {
+    "l1 | first": "<< error 1 - 'nope' is undefined >>"
+}
+
+TASK [to_json] *****************************************************************
+ok: [localhost] => {
+    "l1 | to_json": "<< error 1 - 'nope' is undefined >>"
+}
+
+TASK [length] ******************************************************************
+ok: [localhost] => {
+    "l1 | length": 2
+}
+
+TASK [replace old is a list] ***************************************************
+ok: [localhost] => {
+    "'abc' | replace('b', l1)": "<< error 1 - 'nope' is undefined >>"
+}
+
+TASK [plain list] **************************************************************
+ok: [localhost] => {
+    "l1": [
+        "<< error 1 - 'nope' is undefined >>",
+        "b"
+    ]
+}
+
+PLAY [multiple errors and nested containers] ***********************************
+
+TASK [two leaves] **************************************************************
+ok: [localhost] => {
+    "l2": [
+        "<< error 1 - 'nope' is undefined >>",
+        "<< error 2 - 'nope2' is undefined >>"
+    ]
+}
+
+TASK [nested literal] **********************************************************
+ok: [localhost] => {
+    "{x: [l2, {y: l2}]}": "<< error 1 - 'y' is undefined >>"
+}
+
+TASK [list mixed] **************************************************************
+ok: [localhost] => {
+    "[nope, d2.k]": [
+        "<< error 1 - 'nope' is undefined >>",
+        "<< error 2 - 'nope' is undefined >>"
+    ]
+}
+
+TASK [list mixed reversed] *****************************************************
+ok: [localhost] => {
+    "[d2.k, nope]": [
+        "<< error 1 - 'nope' is undefined >>",
+        "<< error 2 - 'nope' is undefined >>"
+    ]
+}
+
+TASK [dict value] **************************************************************
+ok: [localhost] => {
+    "{a: nope}": "<< error 1 - 'a' is undefined >>"
+}
+
+TASK [dict key missing] ********************************************************
+ok: [localhost] => {
+    "{a: b2}": "<< error 1 - 'a' is undefined >>"
+}
+
+TASK [nested dict key] *********************************************************
+ok: [localhost] => {
+    "{c: {a: b2}}": "<< error 1 - 'a' is undefined >>"
+}
+
+PLAY [variable defined through another variable] *******************************
+
+TASK [alias list] **************************************************************
+ok: [localhost] => {
+    "a3": [
+        "<< error 1 - 'nope' is undefined >>",
+        "other"
+    ]
+}
+
+TASK [alias list filter] *******************************************************
+ok: [localhost] => {
+    "a3 | string": "<< error 1 - 'nope' is undefined >>"
+}
+
+TASK [alias chain filter] ******************************************************
+ok: [localhost] => {
+    "b3 | upper": "<< error 1 - 'nope' is undefined >>"
+}
+
+TASK [alias scalar] ************************************************************
+ok: [localhost] => {
+    "c3": "<< error 1 - 'nope' is undefined >>"
+}
+
+TASK [alias scalar filter] *****************************************************
+ok: [localhost] => {
+    "c3 | upper": "<< error 1 - 'nope' is undefined >>"
+}
+
+TASK [alias bare] **************************************************************
+ok: [localhost] => {
+    "ind3": [
+        "<< error 1 - 'nope' is undefined >>",
+        "other"
+    ]
+}
+
+PLAY [attribute misses and direct undefined names] *****************************
+
+TASK [attr miss] ***************************************************************
+ok: [localhost] => {
+    "d4.missing": "<< error 1 - object of type 'dict' has no attribute 'missing' >>"
+}
+
+TASK [attr miss filter] ********************************************************
+ok: [localhost] => {
+    "d4.missing | string": "<< error 1 - object of type 'dict' has no attribute 'missing' >>"
+}
+
+TASK [attr miss subscript] *****************************************************
+ok: [localhost] => {
+    "d4['missing']": "<< error 1 - object of type 'dict' has no attribute 'missing' >>"
+}
+
+TASK [attr miss on list] *******************************************************
+ok: [localhost] => {
+    "l4.missing": "<< error 1 - object of type 'list' has no attribute 'missing' >>"
+}
+
+TASK [attr miss chain] *********************************************************
+ok: [localhost] => {
+    "d4.missing.deep": "<< error 1 - object of type 'dict' has no attribute 'missing' >>"
+}
+
+TASK [index out of range] ******************************************************
+ok: [localhost] => {
+    "l24[9]": "<< error 1 - object of type 'list' has no attribute 9 >>"
+}
+
+TASK [direct name] *************************************************************
+ok: [localhost] => {
+    "nope": "<< error 1 - 'nope' is undefined >>"
+}
+
+TASK [direct name filter] ******************************************************
+ok: [localhost] => {
+    "nope | upper": "<< error 1 - 'nope' is undefined >>"
+}
+
+TASK [direct name attr] ********************************************************
+ok: [localhost] => {
+    "nope.attr": "<< error 1 - 'nope' is undefined >>"
+}
+
+TASK [direct name index] *******************************************************
+ok: [localhost] => {
+    "nope[0]": "<< error 1 - 'nope' is undefined >>"
+}
+
+TASK [direct names concat] *****************************************************
+ok: [localhost] => {
+    "nope ~ '-' ~ nope2": "<< error 1 - 'nope' is undefined >>"
+}
+
+TASK [defined test] ************************************************************
+ok: [localhost] => {
+    "nope is defined": false
+}
+
+TASK [default filter] **********************************************************
+ok: [localhost] => {
+    "nope | default('fallback')": "fallback"
+}
+
+PLAY [fatal expression failures stay fatal] ************************************
+
+TASK [bad filter argument] *****************************************************
+[ERROR]: Task failed: Error while resolving `var` expression: The filter plugin 'ansible.builtin.replace' failed: do_replace() missing 1 required positional argument: 'new'
+
+Task failed.
+Origin: <WORK>/playbook.yml:119:7
+
+117     l5: ["{{ nope }}", ok]
+118   tasks:
+119     - name: bad filter argument
+          ^ column 7
+
+<<< caused by >>>
+
+Error while resolving `var` expression: The filter plugin 'ansible.builtin.replace' failed: do_replace() missing 1 required positional argument: 'new'
+Origin: <WORK>/playbook.yml:120:20
+
+118   tasks:
+119     - name: bad filter argument
+120       debug: {var: "l5 | replace('b')"}
+                       ^ column 20
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Error while resolving `var` expression: The filter plugin 'ansible.builtin.replace' failed: do_replace() missing 1 required positional argument: 'new'"}
+...ignoring
+
+TASK [unknown filter] **********************************************************
+[ERROR]: Task failed: Error while resolving `var` expression: Syntax error in expression: No filter named 'nosuchfilter'.
+
+Task failed.
+Origin: <WORK>/playbook.yml:122:7
+
+120       debug: {var: "l5 | replace('b')"}
+121       ignore_errors: true
+122     - name: unknown filter
+          ^ column 7
+
+<<< caused by >>>
+
+Error while resolving `var` expression: Syntax error in expression: No filter named 'nosuchfilter'.
+Origin: <WORK>/playbook.yml:123:20
+
+121       ignore_errors: true
+122     - name: unknown filter
+123       debug: {var: "l5 | nosuchfilter"}
+                       ^ column 20
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Error while resolving `var` expression: Syntax error in expression: No filter named 'nosuchfilter'."}
+...ignoring
+
+TASK [unknown test] ************************************************************
+[ERROR]: Task failed: Error while resolving `var` expression: Syntax error in expression: No test named 'nosuchtest'.
+
+Task failed.
+Origin: <WORK>/playbook.yml:125:7
+
+123       debug: {var: "l5 | nosuchfilter"}
+124       ignore_errors: true
+125     - name: unknown test
+          ^ column 7
+
+<<< caused by >>>
+
+Error while resolving `var` expression: Syntax error in expression: No test named 'nosuchtest'.
+Origin: <WORK>/playbook.yml:126:20
+
+124       ignore_errors: true
+125     - name: unknown test
+126       debug: {var: "l5 is nosuchtest"}
+                       ^ column 20
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Error while resolving `var` expression: Syntax error in expression: No test named 'nosuchtest'."}
+...ignoring
+
+TASK [syntax error] ************************************************************
+[ERROR]: Task failed: Error while resolving `var` expression: Syntax error in expression: unexpected end of template, expected 'name'.
+
+Task failed.
+Origin: <WORK>/playbook.yml:128:7
+
+126       debug: {var: "l5 is nosuchtest"}
+127       ignore_errors: true
+128     - name: syntax error
+          ^ column 7
+
+<<< caused by >>>
+
+Error while resolving `var` expression: Syntax error in expression: unexpected end of template, expected 'name'.
+Origin: <WORK>/playbook.yml:129:20
+
+127       ignore_errors: true
+128     - name: syntax error
+129       debug: {var: "l5 |"}
+                       ^ column 20
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Error while resolving `var` expression: Syntax error in expression: unexpected end of template, expected 'name'."}
+...ignoring
+
+TASK [division by zero] ********************************************************
+[ERROR]: Task failed: Error while resolving `var` expression: Error rendering expression: division by zero
+
+Task failed.
+Origin: <WORK>/playbook.yml:131:7
+
+129       debug: {var: "l5 |"}
+130       ignore_errors: true
+131     - name: division by zero
+          ^ column 7
+
+<<< caused by >>>
+
+Error while resolving `var` expression: Error rendering expression: division by zero
+Origin: <WORK>/playbook.yml:132:20
+
+130       ignore_errors: true
+131     - name: division by zero
+132       debug: {var: "1 / 0"}
+                       ^ column 20
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Error while resolving `var` expression: Error rendering expression: division by zero"}
+...ignoring
+
+PLAY [debug msg stays fatal] ***************************************************
+
+TASK [msg filter over list] ****************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': 'nope' is undefined
+
+Task failed.
+Origin: <WORK>/playbook.yml:142:7
+
+140     l6: ["{{ nope }}", b]
+141   tasks:
+142     - name: msg filter over list
+          ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:143:7
+
+141   tasks:
+142     - name: msg filter over list
+143       debug: {msg: "{{ l6 | string }}"}
+          ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg'.
+Origin: <WORK>/playbook.yml:143:20
+
+141   tasks:
+142     - name: msg filter over list
+143       debug: {msg: "{{ l6 | string }}"}
+                       ^ column 20
+
+<<< caused by >>>
+
+'nope' is undefined
+Origin: <WORK>/playbook.yml:140:10
+
+138   gather_facts: false
+139   vars:
+140     l6: ["{{ nope }}", b]
+             ^ column 10
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': 'nope' is undefined"}
+...ignoring
+
+TASK [msg first] ***************************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': 'nope' is undefined
+
+Task failed.
+Origin: <WORK>/playbook.yml:145:7
+
+143       debug: {msg: "{{ l6 | string }}"}
+144       ignore_errors: true
+145     - name: msg first
+          ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:146:7
+
+144       ignore_errors: true
+145     - name: msg first
+146       debug: {msg: "{{ l6 | first }}"}
+          ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg'.
+Origin: <WORK>/playbook.yml:146:20
+
+144       ignore_errors: true
+145     - name: msg first
+146       debug: {msg: "{{ l6 | first }}"}
+                       ^ column 20
+
+<<< caused by >>>
+
+'nope' is undefined
+Origin: <WORK>/playbook.yml:140:10
+
+138   gather_facts: false
+139   vars:
+140     l6: ["{{ nope }}", b]
+             ^ column 10
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': 'nope' is undefined"}
+...ignoring
+
+TASK [msg plain list] **********************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': 'nope' is undefined
+
+Task failed.
+Origin: <WORK>/playbook.yml:148:7
+
+146       debug: {msg: "{{ l6 | first }}"}
+147       ignore_errors: true
+148     - name: msg plain list
+          ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:149:7
+
+147       ignore_errors: true
+148     - name: msg plain list
+149       debug: {msg: "{{ l6 }}"}
+          ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg'.
+Origin: <WORK>/playbook.yml:149:20
+
+147       ignore_errors: true
+148     - name: msg plain list
+149       debug: {msg: "{{ l6 }}"}
+                       ^ column 20
+
+<<< caused by >>>
+
+'nope' is undefined
+Origin: <WORK>/playbook.yml:140:10
+
+138   gather_facts: false
+139   vars:
+140     l6: ["{{ nope }}", b]
+             ^ column 10
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': 'nope' is undefined"}
+...ignoring
+
+TASK [msg upper] ***************************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': 'nope' is undefined
+
+Task failed.
+Origin: <WORK>/playbook.yml:151:7
+
+149       debug: {msg: "{{ l6 }}"}
+150       ignore_errors: true
+151     - name: msg upper
+          ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:152:7
+
+150       ignore_errors: true
+151     - name: msg upper
+152       debug: {msg: "{{ l6 | upper }}"}
+          ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg'.
+Origin: <WORK>/playbook.yml:152:20
+
+150       ignore_errors: true
+151     - name: msg upper
+152       debug: {msg: "{{ l6 | upper }}"}
+                       ^ column 20
+
+<<< caused by >>>
+
+'nope' is undefined
+Origin: <WORK>/playbook.yml:140:10
+
+138   gather_facts: false
+139   vars:
+140     l6: ["{{ nope }}", b]
+             ^ column 10
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': 'nope' is undefined"}
+...ignoring
+
+TASK [msg default] *************************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': 'nope' is undefined
+
+Task failed.
+Origin: <WORK>/playbook.yml:154:7
+
+152       debug: {msg: "{{ l6 | upper }}"}
+153       ignore_errors: true
+154     - name: msg default
+          ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:155:7
+
+153       ignore_errors: true
+154     - name: msg default
+155       debug: {msg: "{{ l6 | default('x') }}"}
+          ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg'.
+Origin: <WORK>/playbook.yml:155:20
+
+153       ignore_errors: true
+154     - name: msg default
+155       debug: {msg: "{{ l6 | default('x') }}"}
+                       ^ column 20
+
+<<< caused by >>>
+
+'nope' is undefined
+Origin: <WORK>/playbook.yml:140:10
+
+138   gather_facts: false
+139   vars:
+140     l6: ["{{ nope }}", b]
+             ^ column 10
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': 'nope' is undefined"}
+...ignoring
+
+PLAY [loop register and verbosity] *********************************************
+
+TASK [looped expression] *******************************************************
+ok: [localhost] => (item=a) => {
+    "item": "a",
+    "item ~ nope": "<< error 1 - 'nope' is undefined >>"
+}
+ok: [localhost] => (item=b) => {
+    "item": "b",
+    "item ~ nope": "<< error 1 - 'nope' is undefined >>"
+}
+
+TASK [register marker] *********************************************************
+ok: [localhost] => {
+    "l7 | string": "<< error 1 - 'nope' is undefined >>"
+}
+
+TASK [registered marker is plain data] *****************************************
+ok: [localhost] => {
+    "r['l7 | string']": "<< error 1 - 'nope' is undefined >>"
+}
+
+TASK [verbosity skipped] *******************************************************
+skipping: [localhost]
+
+TASK [verbosity shown] *********************************************************
+ok: [localhost] => {
+    "l7 | upper": "<< error 1 - 'nope' is undefined >>"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=49   changed=0    unreachable=0    failed=0    skipped=1    rescued=0    ignored=10  
+
+[WARNING]: Encountered 1 template error.
+error 1 - 'nope' is undefined
+Origin: <WORK>/playbook.yml:6:10
+
+4   gather_facts: false
+5   vars:
+6     l1: ["{{ nope }}", b]
+           ^ column 10
+
+[WARNING]: Encountered 1 template error.
+error 1 - 'nope' is undefined
+Origin: <WORK>/playbook.yml:32:10
+
+30   gather_facts: false
+31   vars:
+32     l2: ["{{ nope }}", "{{ nope2 }}"]
+            ^ column 10
+
+[WARNING]: Encountered 1 template error.
+error 2 - 'nope2' is undefined
+Origin: <WORK>/playbook.yml:32:24
+
+30   gather_facts: false
+31   vars:
+32     l2: ["{{ nope }}", "{{ nope2 }}"]
+                          ^ column 24
+
+[WARNING]: Encountered 1 template error.
+error 1 - 'y' is undefined
+Origin: <WORK>/playbook.yml:39:20
+
+37       debug: {var: l2}
+38     - name: nested literal
+39       debug: {var: "{x: [l2, {y: l2}]}"}
+                      ^ column 20
+
+[WARNING]: Encountered 1 template error.
+error 1 - 'nope' is undefined
+Origin: <WORK>/playbook.yml:41:20
+
+39       debug: {var: "{x: [l2, {y: l2}]}"}
+40     - name: list mixed
+41       debug: {var: "[nope, d2.k]"}
+                      ^ column 20
+
+[WARNING]: Encountered 1 template error.
+error 2 - 'nope' is undefined
+Origin: <WORK>/playbook.yml:33:13
+
+31   vars:
+32     l2: ["{{ nope }}", "{{ nope2 }}"]
+33     d2: {k: "{{ nope }}"}
+               ^ column 13
+
+[WARNING]: Encountered 1 template error.
+error 1 - 'nope' is undefined
+Origin: <WORK>/playbook.yml:33:13
+
+31   vars:
+32     l2: ["{{ nope }}", "{{ nope2 }}"]
+33     d2: {k: "{{ nope }}"}
+               ^ column 13
+
+[WARNING]: Encountered 1 template error.
+error 2 - 'nope' is undefined
+Origin: <WORK>/playbook.yml:43:20
+
+41       debug: {var: "[nope, d2.k]"}
+42     - name: list mixed reversed
+43       debug: {var: "[d2.k, nope]"}
+                      ^ column 20
+
+[WARNING]: Encountered 1 template error.
+error 1 - 'a' is undefined
+Origin: <WORK>/playbook.yml:45:20
+
+43       debug: {var: "[d2.k, nope]"}
+44     - name: dict value
+45       debug: {var: "{a: nope}"}
+                      ^ column 20
+
+[WARNING]: Encountered 1 template error.
+error 1 - 'a' is undefined
+Origin: <WORK>/playbook.yml:47:20
+
+45       debug: {var: "{a: nope}"}
+46     - name: dict key missing
+47       debug: {var: "{a: b2}"}
+                      ^ column 20
+
+[WARNING]: Encountered 1 template error.
+error 1 - 'a' is undefined
+Origin: <WORK>/playbook.yml:49:20
+
+47       debug: {var: "{a: b2}"}
+48     - name: nested dict key
+49       debug: {var: "{c: {a: b2}}"}
+                      ^ column 20
+
+[WARNING]: Encountered 1 template error.
+error 1 - 'nope' is undefined
+Origin: <WORK>/playbook.yml:56:10
+
+54   gather_facts: false
+55   vars:
+56     l3: ["{{ nope }}", other]
+            ^ column 10
+
+[WARNING]: Encountered 1 template error.
+error 1 - 'nope' is undefined
+Origin: <WORK>/playbook.yml:57:13
+
+55   vars:
+56     l3: ["{{ nope }}", other]
+57     d3: {k: "{{ nope }}"}
+               ^ column 13
+
+[WARNING]: Encountered 1 template error.
+error 1 - object of type 'dict' has no attribute 'missing'
+Origin: <WORK>/playbook.yml:86:20
+
+84   tasks:
+85     - name: attr miss
+86       debug: {var: "d4.missing"}
+                      ^ column 20
+
+[WARNING]: Encountered 1 template error.
+error 1 - object of type 'dict' has no attribute 'missing'
+Origin: <WORK>/playbook.yml:88:20
+
+86       debug: {var: "d4.missing"}
+87     - name: attr miss filter
+88       debug: {var: "d4.missing | string"}
+                      ^ column 20
+
+[WARNING]: Encountered 1 template error.
+error 1 - object of type 'dict' has no attribute 'missing'
+Origin: <WORK>/playbook.yml:90:20
+
+88       debug: {var: "d4.missing | string"}
+89     - name: attr miss subscript
+90       debug: {var: "d4['missing']"}
+                      ^ column 20
+
+[WARNING]: Encountered 1 template error.
+error 1 - object of type 'list' has no attribute 'missing'
+Origin: <WORK>/playbook.yml:92:20
+
+90       debug: {var: "d4['missing']"}
+91     - name: attr miss on list
+92       debug: {var: "l4.missing"}
+                      ^ column 20
+
+[WARNING]: Encountered 1 template error.
+error 1 - object of type 'dict' has no attribute 'missing'
+Origin: <WORK>/playbook.yml:94:20
+
+92       debug: {var: "l4.missing"}
+93     - name: attr miss chain
+94       debug: {var: "d4.missing.deep"}
+                      ^ column 20
+
+[WARNING]: Encountered 1 template error.
+error 1 - object of type 'list' has no attribute 9
+Origin: <WORK>/playbook.yml:96:20
+
+94       debug: {var: "d4.missing.deep"}
+95     - name: index out of range
+96       debug: {var: "l24[9]"}
+                      ^ column 20
+
+[WARNING]: Encountered 1 template error.
+error 1 - 'nope' is undefined
+Origin: <WORK>/playbook.yml:98:20
+
+96       debug: {var: "l24[9]"}
+97     - name: direct name
+98       debug: {var: "nope"}
+                      ^ column 20
+
+[WARNING]: Encountered 1 template error.
+error 1 - 'nope' is undefined
+Origin: <WORK>/playbook.yml:100:20
+
+ 98       debug: {var: "nope"}
+ 99     - name: direct name filter
+100       debug: {var: "nope | upper"}
+                       ^ column 20
+
+[WARNING]: Encountered 1 template error.
+error 1 - 'nope' is undefined
+Origin: <WORK>/playbook.yml:102:20
+
+100       debug: {var: "nope | upper"}
+101     - name: direct name attr
+102       debug: {var: "nope.attr"}
+                       ^ column 20
+
+[WARNING]: Encountered 1 template error.
+error 1 - 'nope' is undefined
+Origin: <WORK>/playbook.yml:104:20
+
+102       debug: {var: "nope.attr"}
+103     - name: direct name index
+104       debug: {var: "nope[0]"}
+                       ^ column 20
+
+[WARNING]: Encountered 1 template error.
+error 1 - 'nope' is undefined
+Origin: <WORK>/playbook.yml:106:20
+
+104       debug: {var: "nope[0]"}
+105     - name: direct names concat
+106       debug: {var: "nope ~ '-' ~ nope2"}
+                       ^ column 20
+
+[WARNING]: Encountered 1 template error.
+error 1 - 'nope' is undefined
+Origin: <WORK>/playbook.yml:166:20
+
+164   tasks:
+165     - name: looped expression
+166       debug: {var: "item ~ nope"}
+                       ^ column 20
+
+[WARNING]: Encountered 1 template error.
+error 1 - 'nope' is undefined
+Origin: <WORK>/playbook.yml:163:10
+
+161   gather_facts: false
+162   vars:
+163     l7: ["{{ nope }}", b]
+             ^ column 10
+

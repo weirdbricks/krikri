@@ -32,6 +32,23 @@ module Krikri
     end
   end
 
+  # Debug `var:`'s replacing-marker mode hands undefined container leaves to
+  # the engine as this strict marker (not DeferredUndefined, whose
+  # stringifying-filter guard would hard-fail) so consuming filters trip a
+  # normal strict-undefined error that becomes the inline marker, while
+  # untouched leaves stay structural. Carries the leaf Origin for the
+  # warning block.
+  class MarkerUndefined < KrikriJinja::StrictUndefined
+    getter raw_template : String
+    getter blamed_name : String?
+    getter origin : String?
+
+    def initialize(@raw_template : String, hint : String, @blamed_name : String? = nil, @origin : String? = nil)
+      super(nil, chainable: true)
+      self.hint = hint
+    end
+  end
+
   module VariableSubstitutor
     # Raised for an unknown `is <test>` TEST name - the test-side sibling
     # of FilterEngine::UnknownFilterError. Jinja2/ansible-core
@@ -410,7 +427,11 @@ module Krikri
         when String
           if info = VarSubstitutor.deferred_leaf_info(raw)
             KrikriJinja.note_miss
-            KrikriJinja::AnyValue.new(Krikri::DeferredUndefined.new(raw, info[0], info[1]))
+            if VarSubstitutor.marker_eval_active?
+              KrikriJinja::AnyValue.new(Krikri::MarkerUndefined.new(raw, info[0], info[1], VarSubstitutor.deferred_leaf_origin(raw)))
+            else
+              KrikriJinja::AnyValue.new(Krikri::DeferredUndefined.new(raw, info[0], info[1]))
+            end
           else
             KrikriJinja.from_json_any(value)
           end
@@ -931,8 +952,18 @@ module Krikri
           Krikri.refuse_unstorable(value)
 
           result = structured_result(JinjaRenderer.elide_omitted(KrikriJinja.to_json_any(JinjaRenderer.restore_deferred_members(value))))
-          VarSubstitutor.taint_result(@vars, expr, result)
+          VarSubstitutor.taint_result(@vars, expr, result) unless undefined_in_value?(value)
           {value, result}
+        end
+      end
+
+      private def undefined_in_value?(value : KrikriJinja::AnyValue) : Bool
+        case raw = value.raw
+        when KrikriJinja::Undefined  then true
+        when Array                   then raw.any? { |item| undefined_in_value?(item) }
+        when Hash                    then raw.each_value.any? { |item| undefined_in_value?(item) }
+        when KrikriJinja::TupleValue then raw.items.any? { |item| undefined_in_value?(item) }
+        else                              false
         end
       end
 
@@ -946,7 +977,11 @@ module Krikri
       # warning block repeats.
       def evaluate_value_with_undefined_markers!(expr : String, errors : Array(Tuple(String, String?))) : JSON::Any
         VariableSubstitutor::ExpressionReadPaths.with_scope(expr, @vars) do
-          value = evaluate_any!(expr)
+          value = VarSubstitutor.with_deferred_leaf_scope(expr) do
+            VarSubstitutor.with_marker_eval do
+              VarSubstitutor.with_deferred_walk { evaluate_any!(expr, marker_mode: true) }
+            end
+          end
           key_message = undefined_dict_key_message(expr)
           if key_message.nil? && contains_undefined_dict_key?(value)
             key_message = "'missing' is undefined"
@@ -1002,8 +1037,9 @@ module Krikri
       private def marked_value(value : KrikriJinja::AnyValue, errors : Array(Tuple(String, String?))) : JSON::Any
         case raw = value.raw
         when KrikriJinja::Undefined
-          message = KrikriJinja.undefined_message(raw)
-          errors << {message, nil}
+          message = Krikri.jinja_attribute_miss_wording(KrikriJinja.undefined_message(raw))
+          origin = raw.is_a?(Krikri::MarkerUndefined) ? raw.as(Krikri::MarkerUndefined).origin : nil
+          errors << {message, origin}
           JSON::Any.new(undefined_marker(errors.size, message))
         when Array
           JSON::Any.new(raw.map { |item| marked_value(item, errors) })
@@ -1075,27 +1111,37 @@ module Krikri
       # order (nested literals included). Quoted keys are skipped: their
       # text can never be an undefined name.
       private def dict_literal_key_texts(expr : String) : Array(String)
-        keys = [] of String
+        entries = [] of Tuple(String, Int32, Int32)
+        depth = 0
         index = 0
+        order = 0
         while index < expr.size
           case expr[index]
           when '\'', '"'
             index = skip_quoted(expr, index)
           when '{'
+            depth += 1
             if close = matching_delimiter(expr, index, '{', '}')
               split_top_level(expr[(index + 1)...close], ',').each do |entry|
                 colon = top_level_index(entry, ':')
                 next unless colon
                 key = entry[0...colon].strip
-                keys << key unless key.empty? || key.starts_with?('\'') || key.starts_with?('"')
+                unless key.empty? || key.starts_with?('\'') || key.starts_with?('"')
+                  entries << {key, depth, order}
+                  order += 1
+                end
               end
             end
+            index += 1
+          when '}'
+            depth -= 1 if depth > 0
             index += 1
           else
             index += 1
           end
         end
-        keys
+        entries.sort_by! { |entry| {-entry[1], entry[2]} }
+        entries.map { |entry| entry[0] }
       end
 
       # The index just past the string literal opening at *start*.
@@ -1192,7 +1238,7 @@ module Krikri
       # deprecation and filter-plugin side effect the structured path owes
       # (see #evaluate_value_once_parsed!, whose conversion half this
       # deliberately leaves to its callers).
-      private def evaluate_any!(expr : String) : KrikriJinja::AnyValue
+      private def evaluate_any!(expr : String, marker_mode : Bool = false) : KrikriJinja::AnyValue
         node = cached_expression(expr)
         # Real evaluates an expression inside ONE templating operation, and
         # using a variable as a whole value there finalizes every leaf of
@@ -1224,14 +1270,16 @@ module Krikri
             # filter_plugins import's deprecation prints ahead of the fact
             # reads the expression then makes (issue #2262).
             Krikri::PythonFilterRunner.scan_for_filter_use(node, @vars["playbook_dir"]?.try(&.as_s?))
-            JinjaRenderer.force_whole_structure_leaves!(expr, @vars)
+            JinjaRenderer.force_whole_structure_leaves!(expr, @vars) unless marker_mode
             # jinja2 reads every name the expression loads as the frame opens,
             # before this engine's lazy resolution would - see
             # VarSubstitutor.emit_expression_fact_deprecations.
-            VarSubstitutor.emit_expression_fact_deprecations(node, @vars, jinja_resolver)
+            resolver = marker_mode ? JinjaVarResolver.new(@vars, VarSubstitutor.new(vars: @vars), true) : jinja_resolver
+            undefined = marker_mode ? KrikriJinja.ansible_strict_undefined : KrikriJinja::Undefined.new(nil, chainable: true)
+            VarSubstitutor.emit_expression_fact_deprecations(node, @vars, resolver)
             KrikriJinja.default_engine.evaluate_parsed(
-              node, resolver: jinja_resolver,
-              undefined: KrikriJinja::Undefined.new(nil, chainable: true), host_context: jinja_host_context
+              node, resolver: resolver,
+              undefined: undefined, host_context: jinja_host_context
             )
           end
           value
@@ -1437,6 +1485,9 @@ module Krikri
                                           boxed_cell : Array(KrikriJinja::AnyValue?)?, base_name : String) : JSON::Any?
         probe_mark = nil.as(Int32?)
         if (raw = raw_value.raw).is_a?(String)
+          if VarSubstitutor.marker_eval_active? && (alias_value = marker_alias_target(raw, substitutor, base_name))
+            return alias_value
+          end
           probe_mark = LookupReplay.mark
           if substitutor.unresolvable_template?(raw)
             return nil
@@ -1500,8 +1551,8 @@ module Krikri
         # render is where a bare fact reference records the value the item
         # then carries.
         return raw_value if VarSubstitutor.deferring_container_leaves?
-        deferred = VarSubstitutor.strict_span_active? || VarSubstitutor.conditional_eval_active? ||
-                   VarSubstitutor.deferred_walk_active?
+        marker_eval = VarSubstitutor.marker_eval_active?
+        deferred = deferred_rerender_walk?(marker_eval)
         # ansible-core renders a lazy container's members only when an access
         # reaches them: `p[chosen]` never runs the sibling whose own value is
         # a controller-side lookup (issue #3007). Keep the unselected members
@@ -1521,6 +1572,11 @@ module Krikri
         end
       end
 
+      private def self.deferred_rerender_walk?(marker_eval : Bool) : Bool
+        VarSubstitutor.strict_span_active? || VarSubstitutor.conditional_eval_active? ||
+          VarSubstitutor.deferred_walk_active? || marker_eval
+      end
+
       # #rerender_nested_templates over only the subtrees *paths* reach from
       # the container *raw_value* - the members ansible's lazy container
       # would template at the access the expression makes. Unreached members
@@ -1528,21 +1584,22 @@ module Krikri
       # with side effects and fact reads - never run (issue #3007).
       private def self.rerender_selected_container(raw_value : JSON::Any, substitutor : VarSubstitutor,
                                                    paths : Array(Array(String)), defer_unresolved : Bool,
-                                                   deferred_leaves : Hash(String, String)?, owner : String?) : JSON::Any
+                                                   deferred_leaves : Hash(String, String)?, owner : String?,
+                                                   base_path : Array(String) = [] of String) : JSON::Any
         case raw = raw_value.raw
         when Hash
           selected = Hash(String, JSON::Any).new(initial_capacity: raw.size)
           raw.each do |key, item|
-            selected[key] = rerender_selected_member(item, key, substitutor, paths, defer_unresolved, deferred_leaves, owner)
+            selected[key] = rerender_selected_member(item, key, substitutor, paths, defer_unresolved, deferred_leaves, owner, base_path)
           end
           JSON::Any.new(selected)
         when Array
           selected = raw.map_with_index do |item, index|
-            rerender_selected_member(item, index.to_s, substitutor, paths, defer_unresolved, deferred_leaves, owner)
+            rerender_selected_member(item, index.to_s, substitutor, paths, defer_unresolved, deferred_leaves, owner, base_path)
           end
           JSON::Any.new(selected)
         else
-          rerender_nested_templates(raw_value, substitutor, defer_unresolved, deferred_leaves, owner: owner)
+          rerender_nested_templates(raw_value, substitutor, defer_unresolved, deferred_leaves, owner: owner, path: base_path)
         end
       end
 
@@ -1558,7 +1615,8 @@ module Krikri
 
       private def self.rerender_selected_member(item : JSON::Any, key : String, substitutor : VarSubstitutor,
                                                 paths : Array(Array(String)), defer_unresolved : Bool,
-                                                deferred_leaves : Hash(String, String)?, owner : String?) : JSON::Any
+                                                deferred_leaves : Hash(String, String)?, owner : String?,
+                                                base_path : Array(String) = [] of String) : JSON::Any
         deep = [] of Array(String)
         whole = false
         paths.each do |path|
@@ -1570,9 +1628,9 @@ module Krikri
           end
         end
         if whole
-          rerender_nested_templates(item, substitutor, defer_unresolved, deferred_leaves, owner: owner)
+          rerender_nested_templates(item, substitutor, defer_unresolved, deferred_leaves, owner: owner, path: base_path + [key])
         elsif !deep.empty?
-          rerender_selected_container(item, substitutor, deep, defer_unresolved, deferred_leaves, owner)
+          rerender_selected_container(item, substitutor, deep, defer_unresolved, deferred_leaves, owner, base_path + [key])
         else
           item
         end
@@ -1716,13 +1774,19 @@ module Krikri
         if value.raw.is_a?(KrikriJinja::Undefined)
           return first_undefined_in_value(value)
         end
+        if undefined = first_undefined_in_value(value)
+          # A speculative probe whose result still carries an undefined
+          # marker has produced no real output: tainting its raw leaf text
+          # as rendered output would turn later legitimate templates holding
+          # the same text verbatim.
+          return undefined
+        end
         result = KrikriJinja.to_json_any(restore_deferred_members(value))
-        VarSubstitutor.taint_result(vars, source, result)
         if !Krikri::ResultDisplay.container_read_deprecation_suppressed? &&
            Krikri::ResultDisplay.deprecated_skipped_reason_read?(result)
           Krikri::ResultDisplay.emit_skipped_reason_deprecation(VarSubstitutor.current_deprecation_origin("skipped_reason"))
         end
-        first_undefined_in_value(value)
+        nil
       rescue e : KrikriJinja::TemplateError
         if wrapped = Krikri::EnginePluginArgumentError.from_template_error(e, source)
           raise wrapped
@@ -1845,7 +1909,7 @@ module Krikri
       # per-span re-template in VarSubstitutor#substitute_impl,
       # FilterEngine's map/selectattr attribute extraction), restoring
       # fail-on-access semantics there.
-      private def self.rerender_string_value(raw : String, value : JSON::Any, substitutor : VarSubstitutor, defer_unresolved : Bool = false, deferred_leaves : Hash(String, String)? = nil, boxed_cell : Array(KrikriJinja::AnyValue?)? = nil, owner : String? = nil) : JSON::Any
+      private def self.rerender_string_value(raw : String, value : JSON::Any, substitutor : VarSubstitutor, defer_unresolved : Bool = false, deferred_leaves : Hash(String, String)? = nil, boxed_cell : Array(KrikriJinja::AnyValue?)? = nil, owner : String? = nil, path : Array(String) = [] of String) : JSON::Any
         # Unsafe gate (UnsafeValues.unsafe_for?, the shared value-level
         # registry): a leaf whose exact text was recorded from an execution
         # result (module result / fact / set_fact write) is verbatim
@@ -1928,8 +1992,60 @@ module Krikri
           # Extracted so this method stays within ameba's
           # cyclomatic-complexity ceiling.
           raise e unless defer_unresolved
-          mark_deferred_undefined_leaf(e, raw, value, deferred_leaves)
+          mark_deferred_undefined_leaf(e, raw, value, deferred_leaves, substitutor.host_name, owner, path)
         end
+      end
+
+      private def self.marker_lenient_sentinel?(structured : JSON::Any, raw : String) : Bool
+        VarSubstitutor.marker_eval_active? && structured.as_s? == "undefined" && raw.includes?("{{")
+      end
+
+      # Debug `var:`'s marker mode: a leaf that is only a reference to
+      # another variable (`a: "{{ l }}"`, `c: "{{ d.k }}"`) resolves to that
+      # variable's prepared value (the lazy container or its deferred leaf),
+      # not the hand-rolled evaluator's lenient "undefined" sentinel.
+      private def self.marker_alias_target(raw : String, substitutor : VarSubstitutor, avoid_name : String? = nil) : JSON::Any?
+        return nil unless VarSubstitutor.marker_eval_active?
+        parts = marker_reference_parts(raw) || return nil
+        root = parts[0]
+        return nil if root == avoid_name
+        base = substitutor.vars[root]?
+        return nil unless base
+        prepared = prepare_var(base, substitutor, root) || return nil
+        descend_prepared_value(prepared, parts[1..])
+      end
+
+      private def self.marker_reference_parts(raw : String) : Array(String)?
+        text = raw.strip
+        return nil unless VarSubstitutor.single_top_level_span?(text)
+        inner = VarSubstitutor.whole_span_expression(text)
+        return nil unless inner.matches?(/\A[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*|\[['"][^'"]+['"]\])*\z/)
+        parts = [] of String
+        inner.scan(/[A-Za-z_][A-Za-z0-9_]*|\[['"]([^'"]+)['"]\]/) do |match|
+          if key = match[1]?
+            parts << key
+          elsif (token = match[0]) && !token.starts_with?('[')
+            parts << token
+          end
+        end
+        parts.empty? ? nil : parts
+      end
+
+      private def self.descend_prepared_value(value : JSON::Any, parts : Array(String)) : JSON::Any?
+        current = value
+        parts.each do |part|
+          case raw_value = current.raw
+          when Hash
+            current = raw_value[part]? || return nil
+          when Array
+            index = part.to_i?
+            return nil unless index && index >= 0 && index < raw_value.size
+            current = raw_value[index]
+          else
+            return nil
+          end
+        end
+        current
       end
 
       # The strict-render body of #rerender_string_value: whole-span
@@ -1950,8 +2066,10 @@ module Krikri
             boxed_cell << evaluation[1]
             return evaluation[0]
           end
+        elsif alias_value = marker_alias_target(raw, substitutor)
+          return alias_value
         elsif structured = Rerender.whole_span_structured(substitutor.vars, raw)
-          return structured
+          return structured unless marker_lenient_sentinel?(structured, raw)
         end
 
         # The whole-span fast path needs ONE top-level `{{` spanning the
@@ -2027,7 +2145,9 @@ module Krikri
       # applies; hands back the walk's own leaf value otherwise.
       private def self.mark_deferred_undefined_leaf(e : Krikri::UndefinedVariableError, raw : String,
                                                     value : JSON::Any,
-                                                    deferred_leaves : Hash(String, String)?) : JSON::Any
+                                                    deferred_leaves : Hash(String, String)?,
+                                                    host_name : String? = nil, owner : String? = nil,
+                                                    path : Array(String) = [] of String) : JSON::Any
         message = e.message || "undefined variable"
         unless deferred_leaves
           # No collecting walk: leave the raw template text so an access
@@ -2035,7 +2155,8 @@ module Krikri
           # it so a strict span that DOES see the text in its output can
           # fail on the read (VarSubstitutor.deferred_leaf_leak_info).
           blamed = e.blamed_name || Krikri.undefined_message_blamed_name(message)
-          VarSubstitutor.record_deferred_leaf(raw, message, blamed)
+          origin = owner ? VarSubstitutor.published_var_origin(host_name, owner, path) : nil
+          VarSubstitutor.record_deferred_leaf(raw, message, blamed, origin)
           return value
         end
         deferred_leaves[raw] = message
@@ -2165,14 +2286,16 @@ module Krikri
       # container arms - a nested leaf is still part of the variable the
       # author declared it under - and include_vars's `name:` wrap records
       # the new root as a binding too (UnsafeValues.alias_binding).
-      def self.rerender_nested_templates(value : JSON::Any, substitutor : VarSubstitutor, defer_unresolved : Bool = false, deferred_leaves : Hash(String, String)? = nil, boxed_cell : Array(KrikriJinja::AnyValue?)? = nil, owner : String? = nil) : JSON::Any
+      def self.rerender_nested_templates(value : JSON::Any, substitutor : VarSubstitutor, defer_unresolved : Bool = false, deferred_leaves : Hash(String, String)? = nil, boxed_cell : Array(KrikriJinja::AnyValue?)? = nil, owner : String? = nil, path : Array(String) = [] of String) : JSON::Any
         case raw = value.raw
         when String
-          rerender_string_value(raw, value, substitutor, defer_unresolved, deferred_leaves, boxed_cell, owner)
+          rerender_string_value(raw, value, substitutor, defer_unresolved, deferred_leaves, boxed_cell, owner, path)
         when Array
-          rerender_array_items(raw, substitutor, defer_unresolved, deferred_leaves, owner)
+          rerender_array_items(raw, substitutor, defer_unresolved, deferred_leaves, owner, path)
         when Hash
-          JSON::Any.new(raw.transform_values { |item| rerender_nested_templates(item, substitutor, defer_unresolved, deferred_leaves, owner: owner) })
+          rendered = Hash(String, JSON::Any).new(initial_capacity: raw.size)
+          raw.each { |key, item| rendered[key] = rerender_nested_templates(item, substitutor, defer_unresolved, deferred_leaves, owner: owner, path: path + [key]) }
+          JSON::Any.new(rendered)
         else
           value
         end
@@ -2192,16 +2315,16 @@ module Krikri
       # before a `default(ansible_fqdn)` one, `| join` raises on the first,
       # and real printed no INJECT_FACTS_AS_VARS block at all where rendering
       # the last item printed one (issue #2252).
-      private def self.rerender_array_items(raw : Array(JSON::Any), substitutor : VarSubstitutor, defer_unresolved : Bool, deferred_leaves : Hash(String, String)?, owner : String? = nil) : JSON::Any
+      private def self.rerender_array_items(raw : Array(JSON::Any), substitutor : VarSubstitutor, defer_unresolved : Bool, deferred_leaves : Hash(String, String)?, owner : String? = nil, path : Array(String) = [] of String) : JSON::Any
         past_unresolvable = false
-        rendered = raw.map do |item|
+        rendered = raw.map_with_index do |item, index|
           if past_unresolvable
             VarSubstitutor.suppress_eager_scope_deprecations do
-              rerender_nested_templates(item, substitutor, defer_unresolved, deferred_leaves, owner: owner)
+              rerender_nested_templates(item, substitutor, defer_unresolved, deferred_leaves, owner: owner, path: path + [index.to_s])
             end
           else
             deferrals_before = VarSubstitutor.deferred_leaf_count
-            value = rerender_nested_templates(item, substitutor, defer_unresolved, deferred_leaves, owner: owner)
+            value = rerender_nested_templates(item, substitutor, defer_unresolved, deferred_leaves, owner: owner, path: path + [index.to_s])
             # Only a DEFERRAL ends real's render. A missing name the item's
             # own template tolerates (`default()`, `is defined`) renders
             # there, so the walk goes on past it, as does one this walk

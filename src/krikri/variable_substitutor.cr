@@ -3560,6 +3560,25 @@ module Krikri
       end
     end
 
+    # Debug `var:`'s replacing-marker evaluation: containers' nested
+    # undefined leaves stay lazy (lists included) so a filter that never
+    # touches them succeeds while a consuming filter trips the strict
+    # undefined and becomes the whole-expression marker.
+    @@marker_eval_depth = {} of Fiber => Int32
+
+    def self.marker_eval_active? : Bool
+      depth_active?(@@marker_eval_depth)
+    end
+
+    def self.with_marker_eval(& : -> T) : T forall T
+      bump_depth(@@marker_eval_depth)
+      begin
+        yield
+      ensure
+        drop_depth(@@marker_eval_depth)
+      end
+    end
+
     # Fiber-scoped stack of the leaves a strict span's variable-scope
     # preparation DEFERRED (a nested container value whose template
     # bottoms out at a name set nowhere, left in its raw form so an
@@ -3572,13 +3591,15 @@ module Krikri
     # `n: {a: "{{ nosuch }}"}`), while a span that never reads it
     # (`{{ n.ok }}` next to the undefined `a`) stays raw-text-free and
     # succeeds. One scope layer per strict span / structured evaluation.
-    @@deferred_leaf_scopes = {} of Fiber => Array(Hash(String, {String, String?}))
+    record DeferredLeafEntry, message : String, blamed : String?, origin : String?
+
+    @@deferred_leaf_scopes = {} of Fiber => Array(Hash(String, DeferredLeafEntry))
     @@deferred_leaf_expressions = {} of Fiber => Array(String?)
 
     # *expression* is the template text the operation evaluates, when the
     # caller has it: see #deferred_leaf_leak_info.
     def self.enter_deferred_leaf_scope(expression : String? = nil) : Nil
-      push_fiber_stack(@@deferred_leaf_scopes, Hash(String, {String, String?}).new)
+      push_fiber_stack(@@deferred_leaf_scopes, Hash(String, DeferredLeafEntry).new)
       push_fiber_stack(@@deferred_leaf_expressions, expression)
     end
 
@@ -3587,16 +3608,16 @@ module Krikri
       pop_fiber_stack(@@deferred_leaf_expressions)
     end
 
-    def self.record_deferred_leaf(raw : String, message : String, blamed_name : String? = nil) : Nil
+    def self.record_deferred_leaf(raw : String, message : String, blamed_name : String? = nil, origin : String? = nil) : Nil
       return unless stack = @@deferred_leaf_scopes[Fiber.current]?
-      stack.last[raw] = {message, blamed_name}
+      stack.last[raw] = DeferredLeafEntry.new(message, blamed_name, origin)
     end
 
     # The recorded message and blamed name of the leaf the current
     # templating operation left unrendered as *raw*, or nil when *raw* is
     # ordinary text. Innermost scope wins so a nested operation's own
     # deferral shadows an outer one's.
-    def self.deferred_leaf_info(raw : String) : {String, String?}?
+    def self.deferred_leaf_entry(raw : String) : DeferredLeafEntry?
       return nil unless stack = @@deferred_leaf_scopes[Fiber.current]?
       stack.reverse_each do |scope|
         next unless info = scope[raw]?
@@ -3607,6 +3628,17 @@ module Krikri
         return info
       end
       nil
+    end
+
+    def self.deferred_leaf_info(raw : String) : {String, String?}?
+      if entry = deferred_leaf_entry(raw)
+        return {entry.message, entry.blamed}
+      end
+      nil
+    end
+
+    def self.deferred_leaf_origin(raw : String) : String?
+      deferred_leaf_entry(raw).try(&.origin)
     end
 
     private def self.literal_in_scope?(raw : String) : Bool
@@ -3667,7 +3699,7 @@ module Krikri
           before = idx > 0 ? rendered[idx - 1] : nil
           after = rendered[idx + raw.size]?
           quoted = (before == '"' || before == '\'') && (after == '"' || after == '\'')
-          return {info[0], info[1] || Krikri.undefined_message_blamed_name(info[0])} unless quoted && stored_value_render?
+          return {info.message, info.blamed || Krikri.undefined_message_blamed_name(info.message)} unless quoted && stored_value_render?
           search_from = idx + raw.size
         end
       end
@@ -6200,7 +6232,23 @@ module Krikri
     # text (`split`, a slice, `b64decode`, ...). A leaf that is verbatim a
     # trusted variable's own template passed through unrendered, and stays
     # one (#2965).
+    @@suppress_result_taint_depth = {} of Fiber => Int32
+
+    def self.with_suppressed_result_taint(& : -> T) : T forall T
+      bump_depth(@@suppress_result_taint_depth)
+      begin
+        yield
+      ensure
+        drop_depth(@@suppress_result_taint_depth)
+      end
+    end
+
+    private def self.result_taint_suppressed? : Bool
+      depth_active?(@@suppress_result_taint_depth)
+    end
+
     def self.taint_result(vars : Hash(String, JSON::Any), expression : String, result : JSON::Any) : Nil
+      return if result_taint_suppressed?
       return unless any_string_leaf?(result) { |leaf| Krikri.templated_text?(leaf) }
       trusted = Set(String).new
       each_variable_name(expression) do |name, called|
@@ -9511,6 +9559,12 @@ module Krikri
     # chain several levels deep - is covered here identically, and its
     # existing depth guards bound the recursion.
     private def raise_if_nested_value_undefined(value : JSON::Any, name : String? = nil) : Nil
+      self.class.with_suppressed_result_taint do
+        raise_if_nested_value_undefined_body(value, name)
+      end
+    end
+
+    private def raise_if_nested_value_undefined_body(value : JSON::Any, name : String? = nil) : Nil
       raw = value.raw
       return unless raw.is_a?(String) && raw.includes?("{{")
       # An `!unsafe`-tagged value or final rendered output is verbatim
@@ -9551,8 +9605,10 @@ module Krikri
     # task the lenient caller never wanted failed.
     def unresolvable_template?(raw : String) : Bool
       return false unless raw.includes?("{{")
-      self.class.with_deferred_leaf_scope(raw) do
-        self.class.with_deferred_walk { unresolvable_template_verdict?(raw) }
+      self.class.with_suppressed_result_taint do
+        self.class.with_deferred_leaf_scope(raw) do
+          self.class.with_deferred_walk { unresolvable_template_verdict?(raw) }
+        end
       end
     end
 
