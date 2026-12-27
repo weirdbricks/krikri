@@ -9,7 +9,6 @@ require "../jinja_host_context"
 require "../template_search_path_loader"
 require "../engine_plugin_argument_error"
 require "./jinja_var_resolver"
-require "./tuple_plus_rewrite"
 require "../krikri_jinja_filters"
 require "../unknown_filter"
 require "../ansible_value_tags"
@@ -594,7 +593,7 @@ module Krikri
         nil
       rescue e : KrikriJinja::TemplateError
         Rerender.re_raise_recursion(e)
-        TemplateSyntaxErrorText.template_parse_detail(e.raw_message, text)
+        e.raw_message if e.kind.syntax?
       end
 
       # Render a template containing Jinja2 control structures
@@ -715,13 +714,13 @@ module Krikri
         return outcome.value if outcome.success?
 
         remaining = outcome.unwrap_error
-        if test_name = self.class.unknown_feature_name(remaining, "test")
+        if test_name = UnknownFilter.unknown_name(remaining, "test")
           unless compile_time_test_name?(text, test_name)
             raise UnknownTestError.new("Error rendering template: No test named '#{test_name}' found.", test_name)
           end
           raise UnknownTestError.new("No test named '#{test_name}'.", test_name)
         end
-        if filter_name = UnknownFilter.name_from_engine_error(remaining)
+        if filter_name = UnknownFilter.unknown_name(remaining)
           raise_unknown_filter(text, filter_name)
         end
         nil
@@ -769,31 +768,6 @@ module Krikri
       private def raise_filter_plugin_type_error(error : KrikriJinja::TemplateError) : Nil
         return unless msg = Krikri.filter_plugin_type_error_message(error.raw_message)
         raise Krikri::FilterPluginError.new(msg, msg)
-      end
-
-      # ansible-core hard-fails a template holding a closing/branch tag
-      # with no opener (`x{% endif %}`) with "Encountered unknown tag
-      # 'endif'.", whereas #render's lenient give-back-the-text fallback
-      # would pass the raw tag text on to the module. Returns Jinja2's
-      # message for that one parse failure, nil for everything else
-      # (other parse gaps stay lenient).
-      def stray_end_tag_message(text : String) : String?
-        cached_template(text)
-        nil
-      rescue e : KrikriJinja::TemplateError
-        Rerender.re_raise_recursion(e)
-        tag = e.raw_message[/\Aunknown tag "(end\w+|else|elif)"\z/, 1]?
-        tag ? "Encountered unknown tag '#{tag}'." : nil
-      rescue e
-        Rerender.re_raise_recursion(e)
-        nil
-      end
-
-      # The test name a krikri-jinja "unknown test" error names.
-      def self.unknown_feature_name(error : KrikriJinja::TemplateError, kind : String) : String?
-        message = error.message || return nil
-        return nil unless message.includes?("unknown #{kind}")
-        message.split('"')[1]?
       end
 
       # Evaluates *expr* (bare Jinja expression text, no surrounding
@@ -913,7 +887,7 @@ module Krikri
       private def cached_expression(source : String) : KrikriJinja::Nodes::ExprNode
         cache = @decode ? @@jinja_decode_expression_cache : @@jinja_expression_cache
         cache[source] ||= KrikriJinja.parse_expression(
-          TuplePlusRewrite.rewrite(source), KrikriJinja::LexerOptions.new(verbatim_expression_strings: !@decode)
+          source, KrikriJinja::LexerOptions.new(verbatim_expression_strings: !@decode)
         )
       end
 
@@ -1675,7 +1649,7 @@ module Krikri
       # lexer options, for callers that need the AST (templated args:).
       def self.parse_verbatim_expression(source : String) : KrikriJinja::Nodes::ExprNode
         KrikriJinja.parse_expression(
-          TuplePlusRewrite.rewrite(source),
+          source,
           KrikriJinja::LexerOptions.new(verbatim_expression_strings: true)
         )
       end
@@ -1714,11 +1688,8 @@ module Krikri
                                  end
             rescue e : Exception
               detail = e.is_a?(KrikriJinja::TemplateError) ? e.raw_message : e.message.to_s
-              if matched = detail.match(/\Aunknown filter "(.+)"\z/)
-                raise TemplateSyntaxError.new(Krikri::TemplateSyntaxErrorText.wrap("No filter named '#{matched[1]}'."))
-              end
-              if matched = detail.match(/\Aunknown test "(.+)"\z/)
-                raise TemplateSyntaxError.new(Krikri::TemplateSyntaxErrorText.wrap("No test named '#{matched[1]}'."))
+              if e.is_a?(KrikriJinja::TemplateError) && e.kind.syntax?
+                raise TemplateSyntaxError.new(Krikri::TemplateSyntaxErrorText.wrap(detail))
               end
               wrapped = UndefinedVariableError.new("Error while resolving value for '#{key_text}': #{detail}",
                 Krikri.undefined_message_blamed_name(detail))
@@ -1793,7 +1764,7 @@ module Krikri
       private def self.evaluate_structured_value(source : String, vars : Hash(String, JSON::Any), strict : Bool) : KrikriJinja::AnyValue
         VarSubstitutor.with_prepared_value_scope do
           force_whole_structure_leaves!(source, vars)
-          node = KrikriJinja.parse_expression(TuplePlusRewrite.rewrite(source))
+          node = KrikriJinja.parse_expression(source)
           resolver = JinjaVarResolver.new(vars, VarSubstitutor.new(vars: vars), strict)
           # See VarSubstitutor.emit_expression_fact_deprecations: the reads
           # jinja2's frame-open name resolution makes happen before the

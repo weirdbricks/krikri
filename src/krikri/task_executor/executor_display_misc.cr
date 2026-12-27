@@ -643,7 +643,8 @@ module Krikri
           ctx.push(TemplateSyntaxErrorText.prefixed?(msg) ? msg : TemplateSyntaxErrorText.wrap(msg), error_origin || ctx.origin)
           abort = true
         rescue e : KrikriJinja::TemplateError
-          ctx.push(name_template_runtime_message(e.raw_message, span), error_origin || ctx.origin)
+          failure = e.kind.syntax? ? TemplateSyntaxErrorText.wrap(e.raw_message) : "Error rendering template: #{e.raw_message}"
+          ctx.push(failure, error_origin || ctx.origin)
           abort = true
         rescue e
           raise e unless render_failure?(e)
@@ -1146,7 +1147,7 @@ module Krikri
       node = begin
         KrikriJinja::Parser.parse(plain, KrikriJinja::LexerOptions.new(trim_blocks: true, lstrip_blocks: false, verbatim_expression_strings: true))
       rescue e : KrikriJinja::TemplateError
-        return name_template_parse_message(e.raw_message, plain)
+        return e.kind.syntax? ? TemplateSyntaxErrorText.wrap(e.raw_message) : nil
       end
       # Only compile-frame names fail compilation; a name in a soft
       # frame (if branch, conditional) is a render-time failure real
@@ -1299,79 +1300,6 @@ module Krikri
       when KrikriJinja::Nodes::ConcatNode
         expr.parts.each { |part| collect_compile_time_test_names_expr(part, false, names) }
       end
-    end
-
-    # Ansible's compile-failure wording for a parse error the
-    # krikri-jinja parser raised, or nil when the message is not one of
-    # the known parse shapes (the caller then keeps today's behavior).
-    private def name_template_parse_message(raw : String, source : String) : String?
-      if (detail = TemplateSyntaxErrorText.template_parse_detail(raw, source))
-        return TemplateSyntaxErrorText.wrap(detail)
-      end
-      if raw.starts_with?("expected }end of expression") ||
-         raw.starts_with?("expected end of expression")
-        if (token = trailing_token_before_close(source))
-          return TemplateSyntaxErrorText.wrap("expected token 'end of print statement', got '#{token}'")
-        end
-        return TemplateSyntaxErrorText.wrap("unexpected 'end of print statement'")
-      end
-      if raw == "unclosed \"{{\" tag" || raw.starts_with?("unclosed")
-        if (token = unclosed_span_trailing_token(source))
-          return TemplateSyntaxErrorText.wrap("expected token 'end of print statement', got '#{token}'")
-        end
-        return TemplateSyntaxErrorText.wrap("unexpected end of template, expected 'end of print statement'.")
-      end
-      if (m = raw.match(/\Aexpected end of tag, got "(.*)"\z/m))
-        return TemplateSyntaxErrorText.wrap("expected token 'end of statement block', got '#{m[1]}'")
-      end
-      nil
-    end
-
-    # The token Jinja names where a print statement should have ended:
-    # the last bare word before the span's `}}` (`{{ a b }}` -> 'b').
-    private def trailing_token_before_close(source : String) : String?
-      pos = 0
-      while (open = source.index("{{", pos))
-        close = source.index("}}", open) || return nil
-        inner = source[(open + 2)...close]
-        words = inner.scan(/[A-Za-z_][A-Za-z0-9_]*/).map(&.[0])
-        # A well-formed span ends after one expression; anything past
-        # its first complete operand that is another bare word is the
-        # token Jinja names (second word of `a b x` is 'b').
-        return words[1] if words.size > 1 && !inner.includes?("|") && !inner.includes?("(") &&
-                           !inner.includes?("[") && !inner.matches?(/\b(if|else|is|in|and|or|not)\b/)
-        pos = close + 2
-      end
-      nil
-    end
-
-    # The trailing bare token of an unclosed `{{` span (`{{ x end` reads
-    # Jinja's "expected token 'end of print statement', got 'end'").
-    private def unclosed_span_trailing_token(source : String) : String?
-      start = source.rindex("{{") || return nil
-      return nil if source.index("}}", start)
-      tail = source[(start + 2)..].strip
-      token = tail[/[A-Za-z_][A-Za-z0-9_]*\s*\z/]?.try(&.strip)
-      token && token.size > 1 ? token : nil
-    end
-
-    # The marker message for a runtime failure inside a span: real
-    # words a captured exception "Error rendering template: <cause>.",
-    # with unknown filter/test names in soft frames carrying the
-    # "found." suffix.
-    private def name_template_runtime_message(raw : String, span : String) : String
-      msg = raw.sub(/\Aline \d+: /, "")
-      if (fname = UnknownFilter.name_from_engine_error(KrikriJinja::TemplateError.new(msg, 0)))
-        prefix = msg.sub("unknown filter #{fname.inspect}", "").strip
-        return UnknownFilter.render_wording(fname) if prefix.empty? || prefix == "line 1:"
-      end
-      if (m = msg.match(/\Aunknown filter "([^"]+)"\z/))
-        return UnknownFilter.render_wording(m[1])
-      end
-      if (m = msg.match(/\Aunknown test "([^"]+)"\z/))
-        return "Error rendering template: No test named '#{m[1]}' found."
-      end
-      "Error rendering template: #{msg}"
     end
 
     # A context's exit: number its collected errors from the shared

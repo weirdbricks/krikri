@@ -43,21 +43,31 @@ module Krikri
       end
     end
 
-    # The filter name a krikri-jinja "unknown filter" error names, if any.
-    def name_from_engine_error(error : KrikriJinja::TemplateError) : String?
-      name_from_engine_feature_error(error, "filter")
+    # Jinja2's wording for a name it cannot resolve: a compile error, or the
+    # "found." runtime form for a name sitting in a soft frame.
+    UNKNOWN_NAME = /\ANo (filter|test) named '(.+?)'(?: found)?\.\z/m
+
+    # The same failure raised by a filter that takes a filter or test NAME as
+    # its argument (map, select, ...), which real reports as that filter's own.
+    ARGUMENT_UNKNOWN_NAME = /\A(?:The filter plugin '[^']+' failed: )?No (filter|test) named '(.+?)'\.\z/m
+
+    # The filter (or test) name the engine could not resolve while compiling
+    # or evaluating the template itself, if that is what *error* says.
+    def unknown_name(error : KrikriJinja::TemplateError, kind : String = "filter") : String?
+      message = error.raw_message
+      return nil unless error.kind.syntax? || message.ends_with?(" found.")
+      match = UNKNOWN_NAME.match(message)
+      match && match[1] == kind ? match[2] : nil
     end
 
-    # The test name a krikri-jinja "unknown test" error names, used only
-    # by the shared retry loop to load a role-local test_plugins/*.py test.
-    def name_from_engine_test_error(error : KrikriJinja::TemplateError) : String?
-      name_from_engine_feature_error(error, "test")
-    end
-
-    private def name_from_engine_feature_error(error : KrikriJinja::TemplateError, kind : String) : String?
-      message = error.message || return nil
-      return nil unless message.includes?("unknown #{kind}")
-      message.split('"')[1]?
+    # Any name a role-local plugin could still supply: #unknown_name's, or one
+    # handed to map/select/reject as an argument.
+    def loadable_name(error : KrikriJinja::TemplateError, kind : String = "filter") : String?
+      if name = unknown_name(error, kind)
+        return name
+      end
+      match = ARGUMENT_UNKNOWN_NAME.match(error.raw_message)
+      match && match[1] == kind ? match[2] : nil
     end
 
     # The filter name an ansible-worded message names, accepting both the
@@ -100,17 +110,6 @@ module Krikri
       compile_time ? compile_wording(name) : render_wording(name)
     end
 
-    # The wording a debug var: expression failure carries.
-    def expression_wording(name : String) : String
-      "#{Krikri::EXPRESSION_SYNTAX_PREFIX}#{detail(name)}"
-    end
-
-    # The engine's own unknown-filter error, the shape every render retry
-    # classifies through #name_from_engine_error.
-    def engine_error(name : String, line : Int32 = 0) : KrikriJinja::TemplateError
-      KrikriJinja::TemplateError.new("unknown filter #{name.inspect}", line)
-    end
-
     # The hand-rolled evaluator/conditional unknown-filter error.
     def error(name : String) : VariableSubstitutor::FilterEngine::UnknownFilterError
       VariableSubstitutor::FilterEngine::UnknownFilterError.new(detail(name), name)
@@ -132,17 +131,21 @@ module Krikri
                      ensure_test : Proc(String, Bool),
                      &render : -> T) : RetryOutcome(T) forall T
       current = error
-      retried = false
+      retried = Set({String, String}).new
       loop do
-        if filter_name = name_from_engine_error(current)
-          return RetryOutcome(T).new(nil, current) unless ensure_filter.call(filter_name)
-        elsif test_name = name_from_engine_test_error(current)
-          return RetryOutcome(T).new(nil, current) unless ensure_test.call(test_name)
+        if filter_name = loadable_name(current)
+          key = {"filter", filter_name}
+          # A plugin that loads but still does not supply the name ends the
+          # retries instead of looping.
+          return RetryOutcome(T).new(nil, current) if retried.includes?(key) || !ensure_filter.call(filter_name)
+        elsif test_name = loadable_name(current, "test")
+          key = {"test", test_name}
+          return RetryOutcome(T).new(nil, current) if retried.includes?(key) || !ensure_test.call(test_name)
         else
-          raise current if retried
+          raise current unless retried.empty?
           return RetryOutcome(T).new(nil, current)
         end
-        retried = true
+        retried << key
         begin
           return RetryOutcome(T).new(render.call, nil)
         rescue ex : KrikriJinja::TemplateError

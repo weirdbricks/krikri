@@ -349,12 +349,8 @@ module Krikri
         # an expression (`x ==`, `(x == 5`, `# comment`) - real phrases it
         # "Syntax error in expression: <detail>" (live-verified vs 2.21.6),
         # where this engine's hand-rolled evaluator used to collapse the
-        # truncated text to an empty-operand undefined reference. The
-        # engine's token names translate to Jinja's own spellings:
-        # unexpected VarEnd is an unexpected end of template, a trailing
-        # token is "chunk after expression", and a lexer char error
-        # carries its offset (with Jinja's line-1 suffix at offset 0).
-        return that_index_error("Task failed: Syntax error in expression: #{jinja_syntax_detail(ex.raw_message, conditions[current_index]?.try(&.as_s?) || "")}", current_index)
+        # truncated text to an empty-operand undefined reference.
+        return that_index_error("Task failed: Syntax error in expression: #{JinjaSyntaxText.detail(ex, raw_clause_at(conditions, current_index))}", current_index)
       rescue ex : RenderExpressionError | VariableSubstitutor::TemplateSyntaxError
         # A `{% do %}` tag or a runtime expression failure writes itself
         # through the shared conditional wording table; assert: adds only
@@ -393,12 +389,6 @@ module Krikri
       else
         ex.message.to_s
       end
-    end
-
-    # The Jinja-spelling translation of an engine parse detail, keyed on
-    # the raw item's own shape (see the rescue above).
-    private def jinja_syntax_detail(detail : String, raw : String) : String
-      JinjaSyntaxText.detail(detail, raw)
     end
 
     # An `!unsafe`-tagged `that:` item is untrusted expression text:

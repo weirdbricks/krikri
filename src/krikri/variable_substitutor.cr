@@ -7540,7 +7540,7 @@ module Krikri
           raise VariableSubstitutor::TemplateSyntaxError.new(TemplateSyntaxErrorText.wrap(detail))
         end
       end
-      if strict && (stray = renderer.stray_end_tag_message(text) || Krikri::TemplateDoTagScanner.do_tag_error(text))
+      if strict && (stray = Krikri::TemplateDoTagScanner.do_tag_error(text))
         raise VariableSubstitutor::TemplateSyntaxError.new(TemplateSyntaxErrorText.wrap(stray))
       end
       # The bare-identifier scan above deliberately skips missing-attribute/
@@ -7642,8 +7642,8 @@ module Krikri
         # template: ...", OT-002); translate the engine parser's wording
         # for the strict task-argument path so the arg-finalization chain
         # carries it instead of a raw "Action failed: line 1: ...".
-        if strict && (detail = TemplateSyntaxErrorText.template_parse_detail(e.raw_message, text))
-          raise VariableSubstitutor::TemplateSyntaxError.new(TemplateSyntaxErrorText.wrap(detail))
+        if strict && e.kind.syntax?
+          raise VariableSubstitutor::TemplateSyntaxError.new(TemplateSyntaxErrorText.wrap(e.raw_message))
         end
         raise e
       ensure
@@ -9255,14 +9255,13 @@ module Krikri
       # expression (`1 +`, an empty `{{ }}`) is a template SYNTAX error
       # even when the lenient hand-rolled evaluator would otherwise fall
       # through (or crash on an empty operand). Let the engine parser
-      # reject it and word the failure as ansible-core/Jinja2 do - OT-001
-      # expects "Syntax error in template: unexpected 'end of print
-      # statement'" through the arg-finalization chain.
+      # reject it. Compiled as a print statement, not a bare expression, for
+      # the wording and character offsets real reports (OT-001).
       begin
-        KrikriJinja.parse_expression(inner)
+        KrikriJinja::Parser.parse("{{ #{inner} }}")
       rescue e : KrikriJinja::TemplateError
-        if detail = TemplateSyntaxErrorText.template_parse_detail(e.raw_message, inner)
-          raise VariableSubstitutor::TemplateSyntaxError.new(TemplateSyntaxErrorText.wrap(detail))
+        if e.kind.syntax?
+          raise VariableSubstitutor::TemplateSyntaxError.new(TemplateSyntaxErrorText.wrap(e.raw_message))
         end
       end
       unless inner.matches?(REGEX_BARE_VAR_REF)
@@ -9818,7 +9817,7 @@ module Krikri
             # Jinja2 messages are distinguished the way Jinja2
             # itself does (a stray `}` vs. end of template with no
             # closer at all).
-            raise VariableSubstitutor::TemplateSyntaxError.new(malformed_mustache_message(text, i + 2))
+            raise VariableSubstitutor::TemplateSyntaxError.new(malformed_mustache_message(text))
           end
         end
         result << text[i]
@@ -9843,26 +9842,17 @@ module Krikri
       nil
     end
 
-    # The Jinja2 error message for a span that #find_mustache_close
-    # could not close, distinguishing the two shapes the way Jinja2's own
-    # lexer does: a stray single `}` at sub-expression depth 0 outside a
-    # quote (`{{ var }`) is "unexpected '}'", while running off the end of
-    # the template with no closer (`{{ var`) is "unexpected end of
-    # template, expected 'end of print statement'." Both get ansible-core's
-    # "Syntax error in template: " prefix, since that's what its Templar
-    # wraps TemplateSyntaxError in (live-verified against 2.19.4).
-    private def malformed_mustache_message(text : String, start : Int32) : String
-      state = MustacheScanState.new
-      j = start
-      n = text.size
-      while j < n
-        state.closes_at?(text, j)
-        if text[j] == '}' && state.quote.nil? && state.depth == 0
-          return TemplateSyntaxErrorText.wrap("unexpected '}'")
-        end
-        j += 1
+    # The failure for a `{{` span with no closer: the engine compiles the
+    # whole text and names what Jinja would (an unterminated string, a stray
+    # `}`, the end of the template).
+    private def malformed_mustache_message(text : String) : String
+      detail = "unexpected end of template, expected 'end of print statement'."
+      begin
+        KrikriJinja::Parser.parse(text, KrikriJinja::LexerOptions.new(trim_blocks: true, verbatim_expression_strings: true))
+      rescue e : KrikriJinja::TemplateError
+        detail = e.raw_message if e.kind.syntax?
       end
-      TemplateSyntaxErrorText.wrap("unexpected end of template, expected 'end of print statement'.")
+      TemplateSyntaxErrorText.wrap(detail)
     end
 
     # Per-character scan state for #find_mustache_close - split out so the

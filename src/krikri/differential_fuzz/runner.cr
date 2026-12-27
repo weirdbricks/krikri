@@ -204,7 +204,7 @@ module Krikri::DifferentialFuzz
            (error = o.jinja_error).is_a?(String)
           /unsupported operand|cannot negate|not all arguments converted/.matches?(error) ||
           /integer division|division by zero/.matches?(error) ||
-          /unexpected token|expected "/.matches?(error) ||
+          /chunk after expression|expected token|unexpected '/.matches?(error) ||
           /' is undefined|is undefined'/.matches?(error) ||
           /has no attribute|not JSON-compatible/.matches?(error) ||
           /Cast from .+ to String failed/.matches?(error)

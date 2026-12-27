@@ -2495,18 +2495,14 @@ module Krikri
 
     private def loop_control_failure_message(ex : Exception) : String
       message = ex.is_a?(KrikriJinja::TemplateError) ? ex.raw_message : ex.message.to_s
-      if matched = message.match(/\Aunknown filter "(.+)"\z/)
-        return TemplateSyntaxErrorText.wrap("No filter named '#{matched[1]}'.")
-      end
-      if matched = message.match(/\Aunknown test "(.+)"\z/)
-        return TemplateSyntaxErrorText.wrap("No test named '#{matched[1]}'.")
-      end
-      if !TemplateSyntaxErrorText.prefixed?(message) &&
-         (ex.is_a?(VariableSubstitutor::FilterEngine::UnknownFilterError) ||
-         message.starts_with?("No filter named") || message.starts_with?("No test named"))
-        message = TemplateSyntaxErrorText.wrap(message)
-      end
-      message
+      compile_failure = case ex
+                        when KrikriJinja::TemplateError then ex.kind.syntax?
+                        else
+                          ex.is_a?(VariableSubstitutor::FilterEngine::UnknownFilterError) ||
+                            message.starts_with?("No filter named") || message.starts_with?("No test named")
+                        end
+      return message if !compile_failure || TemplateSyntaxErrorText.prefixed?(message)
+      TemplateSyntaxErrorText.wrap(message)
     end
 
     private def valid_loop_variable_name?(name : String) : Bool

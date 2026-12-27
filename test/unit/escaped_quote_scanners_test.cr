@@ -3,7 +3,6 @@ require "../../src/krikri/variable_substitutor"
 require "../../src/krikri/variable_substitutor/expression_evaluator"
 require "../../src/krikri/variable_substitutor/variable_lookup"
 require "../../src/krikri/variable_substitutor/array_slicer"
-require "../../src/krikri/variable_substitutor/tuple_plus_rewrite"
 require "../../src/krikri/variable_substitutor/hostvars_context"
 require "../../src/krikri/krikri_jinja_filters"
 

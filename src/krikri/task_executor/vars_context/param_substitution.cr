@@ -1162,7 +1162,7 @@ module Krikri
         extra.reject! { |key, _| task.params.has_key?(key) }
         {nil, extra}
       rescue ex
-        if ex.is_a?(KrikriJinja::TemplateError) && args_syntax_template_error?(ex)
+        if ex.is_a?(KrikriJinja::TemplateError) && ex.kind.syntax?
           begin
             substitutor.substitute(expr, strict: true)
           rescue error
@@ -1212,26 +1212,16 @@ module Krikri
       false
     end
 
-    private def args_syntax_template_error?(ex : KrikriJinja::TemplateError) : Bool
-      return true if ex.kind == KrikriJinja::ErrorKind::Syntax
-      raw = ex.raw_message
-      raw.starts_with?("unclosed") || raw.starts_with?("unknown filter") || raw.starts_with?("unknown test")
-    end
-
     private def args_template_failure_message(ex : Exception) : String
       message = ex.is_a?(KrikriJinja::TemplateError) ? ex.raw_message : ex.message.to_s
-      if matched = message.match(/\Aunknown filter "(.+)"\z/)
-        return TemplateSyntaxErrorText.wrap("No filter named '#{matched[1]}'.")
-      end
-      if matched = message.match(/\Aunknown test "(.+)"\z/)
-        return TemplateSyntaxErrorText.wrap("No test named '#{matched[1]}'.")
-      end
-      if !TemplateSyntaxErrorText.prefixed?(message) &&
-         (ex.is_a?(VariableSubstitutor::FilterEngine::UnknownFilterError) ||
-         message.starts_with?("No filter named") || message.starts_with?("No test named"))
-        message = TemplateSyntaxErrorText.wrap(message)
-      end
-      message
+      compile_failure = case ex
+                        when KrikriJinja::TemplateError then ex.kind.syntax?
+                        else
+                          ex.is_a?(VariableSubstitutor::FilterEngine::UnknownFilterError) ||
+                            message.starts_with?("No filter named") || message.starts_with?("No test named")
+                        end
+      return message if !compile_failure || TemplateSyntaxErrorText.prefixed?(message)
+      TemplateSyntaxErrorText.wrap(message)
     end
 
     private def strip_omit_from_args_value(value : JSON::Any) : JSON::Any

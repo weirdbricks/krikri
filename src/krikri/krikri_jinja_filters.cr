@@ -259,7 +259,7 @@ module KrikriJinja
     private def eval_filter(expr : Nodes::FilterNode) : AnyValue
       value = eval(expr.target)
       f = @ctx.filter(expr.name) ||
-          raise TemplateError.new("unknown filter #{expr.name.inspect}", expr.line)
+          raise KrikriJinja.unknown_name_error("filter", expr.name, expr.line, expr.soft?)
       args, kwargs = eval_call_arguments(expr.args, expr.kwargs)
       ArgValidation.validate_filter(expr.name, args, kwargs)
       name = marker_filter_name(expr.name)
@@ -504,13 +504,6 @@ module Krikri
           results << JSON::Any.new([element, found])
         end
       end
-    end
-
-    # The test name a krikri-jinja "unknown test" error names, if any.
-    def self.unknown_test_name(error : KrikriJinja::TemplateError) : String?
-      message = error.message || return nil
-      return nil unless message.includes?("unknown test")
-      message.split('"')[1]?
     end
 
     # Shared-engine twin of #ensure_python_test, for the `{{ }}` expression
@@ -1679,7 +1672,7 @@ module Krikri
       # get_attr first (dict key, method names), then int indexing on lists
       # and strings (issue #389).
       map_attr_segment = ->(current : KrikriJinja::AnyValue, part : String) : KrikriJinja::AnyValue? do
-        found = KrikriJinja.get_attr(current, part)
+        found = item_or_attr(current, part)
         if found.nil? || found.raw.is_a?(KrikriJinja::Undefined)
           if idx = part.to_i64?
             case raw = current.raw
@@ -1767,7 +1760,7 @@ module Krikri
         fname = args[1]?.try(&.raw.as?(String)) || kwargs["test"]?.try(&.raw.as?(String))
         if fname
           test = context.test(fname)
-          raise KrikriJinja::TemplateError.new("unknown test #{fname.inspect}", 0) unless test
+          raise KrikriJinja::TemplateError.new("No test named '#{fname}'.", 0) unless test
           rest = args.size > 2 ? args[2..] : [] of KrikriJinja::AnyValue
           items.select do |item|
             val = attr_path_lookup.call(item, attr, context)
@@ -2654,7 +2647,7 @@ module Krikri
         raise iterable_filter_failure("sort", value) unless iterable_filter_operand?(value)
         items = KrikriJinja.to_iterable(value)
         keys = items.map do |item|
-          key = attribute ? (KrikriJinja.get_attr(item, attribute) || KrikriJinja::AnyValue.new(ctx.undefined)) : item
+          key = attribute ? (item_or_attr_path(item, attribute) || KrikriJinja::AnyValue.new(ctx.undefined)) : item
           if !case_sensitive && (text = key.raw.as?(String))
             KrikriJinja::AnyValue.new(text.downcase)
           else
@@ -3355,6 +3348,34 @@ module Krikri
         KrikriJinja::AnyValue.new(missing)
       end
       guard_deferred_leaf_filters
+      name_unknown_argument_filters
+    end
+
+    # `value["name"]`'s order: a mapping key comes before a method of the same
+    # name, which the engine's attribute lookup answers first.
+    private def self.item_or_attr(value : KrikriJinja::AnyValue, name : String) : KrikriJinja::AnyValue?
+      value.raw.as?(Hash).try(&.[name]?) || KrikriJinja.get_attr(value, name)
+    end
+
+    private def self.item_or_attr_path(value : KrikriJinja::AnyValue, path : String) : KrikriJinja::AnyValue?
+      path.split('.').reduce(value) { |current, part| item_or_attr(current, part) || return }
+    end
+
+    # A filter or test name handed to one of these fails as that filter's own
+    # failure ("The filter plugin 'ansible.builtin.map' failed: No filter named
+    # 'x'."). Wraps the finished registrations, so it goes last in #register.
+    private def self.name_unknown_argument_filters : Nil
+      %w[map select reject selectattr rejectattr].each do |name|
+        next unless builtin = KrikriJinja.default_engine.filters[name]?
+        KrikriJinja.default_engine.register_filter(name) do |value, args, kwargs, context|
+          builtin.call(value, args, kwargs, context)
+        rescue ex : KrikriJinja::TemplateError
+          raise ex unless !ex.kind.syntax? && Krikri::UnknownFilter::ARGUMENT_UNKNOWN_NAME.matches?(ex.raw_message) &&
+                          !ex.raw_message.starts_with?("The filter plugin ")
+          raise KrikriJinja::TemplateError.new(
+            PluginFailure.message("filter", "ansible.builtin.#{name}", ex.raw_message), 0)
+        end
+      end
     end
 
     # Python's non-dunder dict/list attributes - the lazy containers real
@@ -3458,12 +3479,12 @@ module Krikri
       case raw = value.raw
       when Hash
         return nil unless ATTR_DICT_ATTRIBUTES.includes?(name)
-        found = attr_dict_method(raw, name) || KrikriJinja.get_attr(value, name)
+        found = name == "fromkeys" ? attr_dict_fromkeys : KrikriJinja::PyMethods.lookup(value, name)
         return nil unless found
         ATTR_DICT_BOUND_METHODS.includes?(name) ? attr_bound_method(value, found, name) : found
       when Array
         return nil unless ATTR_LIST_ATTRIBUTES.includes?(name)
-        found = attr_list_method(raw, name) || KrikriJinja.get_attr(value, name)
+        found = KrikriJinja.get_attr(value, name)
         return nil unless found
         ATTR_LIST_BOUND_METHODS.includes?(name) ? attr_bound_method(value, found, name) : found
       when String
@@ -3472,24 +3493,6 @@ module Krikri
       when KrikriJinja::Markup
         return nil if ATTR_NON_PYTHON_ATTRIBUTES.includes?(name)
         KrikriJinja.get_attr(KrikriJinja::AnyValue.new(raw.value), name)
-      when Int64
-        attr_int_attribute(KrikriJinja::AnyValue.new(raw), name)
-      when Bool
-        # bool is an int subclass in Python, so `true | attr('real')` is 1.
-        attr_int_attribute(KrikriJinja::AnyValue.new(raw ? 1_i64 : 0_i64), name)
-      when KrikriJinja::BigIntValue
-        case name
-        when "real", "numerator" then value
-        when "imag"              then KrikriJinja::AnyValue.new(0i64)
-        when "denominator"       then KrikriJinja::AnyValue.new(1i64)
-        end
-      when Float64
-        case name
-        when "real" then value
-        when "imag" then KrikriJinja::AnyValue.new(0.0)
-        end
-      when Nil
-        nil
       else
         KrikriJinja.get_attr(value, name)
       end
@@ -3509,71 +3512,13 @@ module Krikri
       )
     end
 
-    # The dict methods the engine's attribute lookup does not implement;
-    # the rest (keys/values/items/get/pop/copy/update) come from it.
-    private def self.attr_dict_method(raw : Hash(String, KrikriJinja::AnyValue), name : String) : KrikriJinja::AnyValue?
-      case name
-      when "clear"
-        KrikriJinja::AnyValue.new(KrikriJinja::SimpleCallable.new("clear") do |_a, _k, _c|
-          raw.clear
-          KrikriJinja::AnyValue.new(nil)
-        end)
-      when "popitem"
-        KrikriJinja::AnyValue.new(KrikriJinja::SimpleCallable.new("popitem") do |_a, _k, _c|
-          raise KrikriJinja::TemplateError.new("popitem(): dictionary is empty", 0) if raw.empty?
-          key = raw.keys.last
-          removed = raw.delete(key) || KrikriJinja::AnyValue.new(nil)
-          pair = KrikriJinja::TupleValue.new([KrikriJinja.decode_key(key), removed])
-          KrikriJinja::AnyValue.new(pair)
-        end)
-      when "setdefault"
-        KrikriJinja::AnyValue.new(KrikriJinja::SimpleCallable.new("setdefault") do |call_args, _k, _c|
-          raise KrikriJinja::TemplateError.new("setdefault expected at least 1 argument, got 0", 0) if call_args.empty?
-          found = KrikriJinja.dict_lookup(raw, call_args[0])
-          if found
-            found
-          else
-            default = call_args[1]? || KrikriJinja::AnyValue.new(nil)
-            raw[KrikriJinja.dict_key(call_args[0])] = default
-            default
-          end
-        end)
-      when "fromkeys"
-        # An instance's fromkeys delegates to the class, and real's lazy
-        # dict cannot be constructed that way (live-verified vs 2.21.6).
-        KrikriJinja::AnyValue.new(KrikriJinja::SimpleCallable.new("fromkeys") do |_a, _k, _c|
-          raise KrikriJinja::TemplateError.new(
-            "_AnsibleLazyTemplateDict.__init__() missing 1 required positional argument: 'contents'", 0)
-        end)
-      end
-    end
-
-    private def self.attr_list_method(raw : Array(KrikriJinja::AnyValue), name : String) : KrikriJinja::AnyValue?
-      case name
-      when "clear"
-        KrikriJinja::AnyValue.new(KrikriJinja::SimpleCallable.new("clear") do |_a, _k, _c|
-          raw.clear
-          KrikriJinja::AnyValue.new(nil)
-        end)
-      when "copy"
-        KrikriJinja::AnyValue.new(KrikriJinja::SimpleCallable.new("copy") do |_a, _k, _c|
-          KrikriJinja::AnyValue.new(raw.dup)
-        end)
-      end
-    end
-
-    # int's data descriptors are values, not methods: real renders
-    # `5 | attr('real')` as 5 and `5 | attr('imag')` as 0.
-    private def self.attr_int_attribute(value : KrikriJinja::AnyValue, name : String) : KrikriJinja::AnyValue?
-      case name
-      when "real", "numerator" then value
-      when "imag"              then KrikriJinja::AnyValue.new(0i64)
-      when "denominator"       then KrikriJinja::AnyValue.new(1i64)
-      when "bit_length"
-        KrikriJinja.get_attr(value, name)
-      when "conjugate"
-        KrikriJinja::AnyValue.new(KrikriJinja::SimpleCallable.new("conjugate") { |_a, _k, _c| value })
-      end
+    # An instance's fromkeys delegates to the class, and real's lazy dict
+    # cannot be constructed that way (live-verified vs 2.21.6).
+    private def self.attr_dict_fromkeys : KrikriJinja::AnyValue
+      KrikriJinja::AnyValue.new(KrikriJinja::SimpleCallable.new("fromkeys") do |_a, _k, _c|
+        raise KrikriJinja::TemplateError.new(
+          "_AnsibleLazyTemplateDict.__init__() missing 1 required positional argument: 'contents'", 0)
+      end)
     end
   end
 end
