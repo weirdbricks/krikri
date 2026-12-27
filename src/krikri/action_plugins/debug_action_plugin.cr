@@ -354,11 +354,11 @@ module Krikri
           nil
         end
         if candidate && candidate.as_s? != "undefined"
-          temp_errors = temp_errors.map do |(msg, origin)|
-            if origin.nil? && (filled = marker_trip_origin(stored, msg))
-              {msg, filled}
+          temp_errors = temp_errors.map do |(text, found_at)|
+            if found_at.nil? && (filled = marker_trip_origin(stored, text))
+              {text, filled}
             else
-              {msg, origin}
+              {text, found_at}
             end
           end
           @leaf_errors.concat(temp_errors)
