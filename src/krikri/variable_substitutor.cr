@@ -1097,7 +1097,7 @@ module Krikri
   NON_VAR_ROOT_NAMES = Set{
     "true", "false", "none", "omit",
     "lookup", "query", "q", "url", "range", "dict", "list", "tuple",
-    "namespace", "now",
+    "namespace", "now", "cycler", "joiner", "lipsum",
     # `undef` is a Jinja GLOBAL FUNCTION (registered on the shared engine
     # in krikri_jinja_filters.cr), not a variable - a roleside
     # deliberately-failing default (`cert_checker_email: "{{ undef(hint=

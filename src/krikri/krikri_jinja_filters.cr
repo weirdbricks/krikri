@@ -80,6 +80,23 @@ module Krikri
     end
   end
 
+  class ObjectStorageError < VariableStorageError
+  end
+
+  # Python objects variable storage refuses, at any depth of *value*.
+  def self.refuse_unstorable(value : KrikriJinja::AnyValue) : Nil
+    case raw = value.raw
+    when KrikriJinja::BoundMethod then raise MethodStorageError.new(raw)
+    when UndefFunction            then raise FunctionStorageError.new(raw.repr)
+    when KrikriJinja::RangeValue  then raise ObjectStorageError.new("range", raw.repr)
+    when KrikriJinja::Namespace, KrikriJinja::Cycler, KrikriJinja::Joiner
+      raise ObjectStorageError.new(raw.class.name.split("::").last, KrikriJinja.stringify(value))
+    when Array                   then raw.each { |item| refuse_unstorable(item) }
+    when Hash                    then raw.each_value { |item| refuse_unstorable(item) }
+    when KrikriJinja::TupleValue then raw.items.each { |item| refuse_unstorable(item) }
+    end
+  end
+
   # `undef` is Jinja's `_undef` FUNCTION, so `{{ undef }}` (or a `{% set %}`
   # target the render then outputs) finalizes a function object; real fails
   # the task with the same storage refusal (issue #2815, live-verified vs
@@ -190,6 +207,15 @@ module Krikri
       "sameas", "escaped", "filter", "test",
     }
 
+    # Filters that tell a range from the list it iterates as.
+    RANGE_AWARE_FILTERS = Set{"type_debug", "string", "default", "d", "length", "count", "to_yaml", "to_nice_yaml"}
+
+    # krikri's own filters know lists, not ranges, and every other filter
+    # only iterates its operand.
+    private def self.range_as_list(value : KrikriJinja::AnyValue) : KrikriJinja::AnyValue
+      (range = value.raw.as?(KrikriJinja::RangeValue)) ? KrikriJinja::AnyValue.new(range.to_a) : value
+    end
+
     private def self.undefined_tolerant_short_name(name : String) : String
       (name.count('.') >= 2 ? name.rpartition('.')[2] : name).downcase
     end
@@ -203,6 +229,11 @@ module Krikri
                                         args : Array(KrikriJinja::AnyValue),
                                         kwargs : Hash(String, KrikriJinja::AnyValue)) : KrikriJinja::AnyValue
       short = undefined_tolerant_short_name(name)
+      if kind == "filter"
+        value = range_as_list(value) unless RANGE_AWARE_FILTERS.includes?(short)
+        args.map! { |arg| range_as_list(arg) }
+        kwargs.transform_values! { |arg| range_as_list(arg) }
+      end
       if kind == "test"
         unless NON_CONSUMING_TESTS.includes?(short)
           resolve_deferred_members(value)
@@ -741,6 +772,7 @@ module Krikri
       when KrikriJinja::MacroCallable      then "Macro"
       when KrikriJinja::LoopObject         then "LoopContext"
       when KrikriJinja::BoundMethod        then LazyMethods.type_name(raw)
+      when KrikriJinja::RangeValue         then "range"
       when KrikriJinja::SimpleCallable     then raw.name
       when JinjaDateTime::DateTime         then "datetime"
       when String
@@ -1719,6 +1751,16 @@ module Krikri
       # registered block, so `{% set x = undef %}` stores the FUNCTION itself
       # and `| string` prints its Python repr (issue #2815).
       KrikriJinja.default_engine.register_global("undef", KrikriJinja::AnyValue.new(UndefFunction.new))
+      # pprint sorts and wraps plain containers only; ansible's lazy ones
+      # have their own repr, which it prints as it is.
+      builtin_pprint = KrikriJinja.default_engine.filters["pprint"]
+      KrikriJinja.default_engine.register_filter("pprint") do |value, args, kwargs, context|
+        if value.raw.is_a?(Array) || value.raw.is_a?(Hash)
+          KrikriJinja::AnyValue.new(KrikriJinja.stringify(value))
+        else
+          builtin_pprint.call(value, args, kwargs, context)
+        end
+      end
       # Python's str() of that function is its repr, which the engine's own
       # `string` filter could not produce (it renders every Callable as
       # "<callable>") - live-verified vs 2.21.6, issue #2815.

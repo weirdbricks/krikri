@@ -810,12 +810,7 @@ module Krikri
           # function never reaches the file: ansible's variable-storage
           # conversion refuses it (issues #2806 and #2815, live-verified vs
           # 2.21.6).
-          case raw = value.raw
-          when KrikriJinja::BoundMethod
-            raise Krikri::MethodStorageError.new(raw)
-          when Krikri::UndefFunction
-            raise Krikri::FunctionStorageError.new(raw.repr)
-          end
+          Krikri.refuse_unstorable(value)
         end
         if (value = native_value) && !value.raw.is_a?(String) && !value.raw.is_a?(KrikriJinja::Markup)
           native = VariableSubstitutor::JinjaRenderer.elide_omitted(KrikriJinja.to_json_any(value))

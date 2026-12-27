@@ -928,12 +928,7 @@ module Krikri
           # storage." and the method's repr (issue #2806, live-verified vs
           # 2.21.6). The bare `undef` name is the same refusal with the
           # function type (issue #2815).
-          case raw = value.raw
-          when KrikriJinja::BoundMethod
-            raise Krikri::MethodStorageError.new(raw)
-          when Krikri::UndefFunction
-            raise Krikri::FunctionStorageError.new(raw.repr)
-          end
+          Krikri.refuse_unstorable(value)
 
           result = structured_result(JinjaRenderer.elide_omitted(KrikriJinja.to_json_any(JinjaRenderer.restore_deferred_members(value))))
           VarSubstitutor.taint_result(@vars, expr, result)
