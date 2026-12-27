@@ -1,0 +1,139 @@
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    l:
+      - "{{ nope }}"
+      - b
+    d:
+      k: "{{ nope }}"
+    s: "{{ nope }}"
+    base: "{{ nope }}"
+    derived: "{{ base }}"
+    derived_list:
+      - "{{ derived }}"
+      - "b"
+    items:
+      - n: 1
+        name: one
+      - n: 2
+        name: two
+  tasks:
+    - name: replace argument list
+      debug:
+        msg: "{{ 'abc' | replace('b', l) }}"
+      ignore_errors: true
+    - name: replace argument dict
+      debug:
+        msg: "{{ 'abc' | replace('b', d) }}"
+      ignore_errors: true
+    - name: replace argument pattern list
+      debug:
+        msg: "{{ 'abc' | replace(l, 'x') }}"
+      ignore_errors: true
+    - name: regex_replace argument list
+      debug:
+        msg: "{{ 'abc' | regex_replace('b', l) }}"
+      ignore_errors: true
+    - name: regex_replace literal list
+      debug:
+        msg: "{{ 'abc' | regex_replace('b', ['x']) }}"
+      ignore_errors: true
+    - name: ternary chosen branch list
+      debug:
+        msg: "{{ 'abc' | ternary(l, 'x') }}"
+      ignore_errors: true
+    - name: default fallback list
+      debug:
+        msg: "{{ '' | default(l, true) }}"
+      ignore_errors: true
+    - name: join argument list
+      debug:
+        msg: "{{ ['a'] | join(l) }}"
+      ignore_errors: true
+    - name: union argument list
+      debug:
+        msg: "{{ ['a'] | union(l) }}"
+      ignore_errors: true
+    - name: difference argument list
+      debug:
+        msg: "{{ ['a'] | difference(l) }}"
+      ignore_errors: true
+    - name: zip argument list
+      debug:
+        msg: "{{ ['a'] | zip(l) | list }}"
+      ignore_errors: true
+    - name: combine argument dict
+      debug:
+        msg: "{{ {'a': 1} | combine(d) }}"
+      ignore_errors: true
+    - name: map replace argument list
+      debug:
+        msg: "{{ [1] | map('replace', 'b', l) | list }}"
+      ignore_errors: true
+    - name: format argument list
+      debug:
+        msg: "{{ '%s' | format(l) }}"
+      ignore_errors: true
+    - name: replace argument single undefined variable
+      debug:
+        msg: "{{ 'abc' | replace('b', s) }}"
+      ignore_errors: true
+    - name: replace literal string named like a variable
+      debug:
+        msg: "{{ 'abc' | replace('b', 'l') }}"
+      ignore_errors: true
+    - name: replace keyword arguments
+      debug:
+        msg: "{{ 'abc' | replace(old='b', new='l') }}"
+      ignore_errors: true
+    - name: replace keyword argument undefined
+      debug:
+        msg: "{{ 'abc' | replace(old='b', new=nope) | default('D') }}"
+    - name: ternary unchosen branch list
+      debug:
+        msg: "{{ true | ternary('x', l) }}"
+    - name: default unused fallback list
+      debug:
+        msg: "{{ 'set' | default(l) }}"
+    - name: lazy list is defined
+      debug:
+        msg: "{{ l is defined }}"
+    - name: lazy list length
+      debug:
+        msg: "{{ l | length }}"
+    - name: lazy list default then length
+      debug:
+        msg: "{{ l | default('D') | length }}"
+    - name: lazy list string default
+      debug:
+        msg: "{{ l | string | default('D') }}"
+    - name: derived variable string default
+      debug:
+        msg: "{{ derived_list | string | default('D') }}"
+    - name: in test lazy list
+      debug:
+        msg: "{{ 'a' is in l }}"
+      ignore_errors: true
+    - name: superset test lazy list
+      debug:
+        msg: "{{ ['a'] is superset(l) }}"
+      ignore_errors: true
+    - name: in test literal nested undefined
+      debug:
+        msg: "{{ 'a' is in [nope, 'b'] }}"
+      ignore_errors: true
+    - name: select on nested undefined
+      debug:
+        msg: "{{ [nope, 'b'] | select('string') | list }}"
+      ignore_errors: true
+    - name: replace nested container argument
+      debug:
+        msg: "{{ 'abc' | replace('b', [nope]) }}"
+      ignore_errors: true
+    - name: map attribute argument undefined
+      debug:
+        msg: "{{ items | map(attribute='n') | map('replace', '1', nope) | list | default('D') }}"
+    - name: selectattr argument undefined
+      debug:
+        msg: "{{ items | selectattr('n', 'equalto', nope) | list | default('D') }}"

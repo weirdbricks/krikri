@@ -1,0 +1,896 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [replace argument list] ***************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': 'nope' is undefined
+
+Task failed.
+Origin: <WORK>/playbook.yml:22:7
+
+20         name: two
+21   tasks:
+22     - name: replace argument list
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:23:7
+
+21   tasks:
+22     - name: replace argument list
+23       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg'.
+Origin: <WORK>/playbook.yml:24:14
+
+22     - name: replace argument list
+23       debug:
+24         msg: "{{ 'abc' | replace('b', l) }}"
+                ^ column 14
+
+<<< caused by >>>
+
+'nope' is undefined
+Origin: <WORK>/playbook.yml:6:9
+
+4   vars:
+5     l:
+6       - "{{ nope }}"
+          ^ column 9
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': 'nope' is undefined"}
+...ignoring
+
+TASK [replace argument dict] ***************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': 'nope' is undefined
+
+Task failed.
+Origin: <WORK>/playbook.yml:26:7
+
+24         msg: "{{ 'abc' | replace('b', l) }}"
+25       ignore_errors: true
+26     - name: replace argument dict
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:27:7
+
+25       ignore_errors: true
+26     - name: replace argument dict
+27       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg'.
+Origin: <WORK>/playbook.yml:28:14
+
+26     - name: replace argument dict
+27       debug:
+28         msg: "{{ 'abc' | replace('b', d) }}"
+                ^ column 14
+
+<<< caused by >>>
+
+'nope' is undefined
+Origin: <WORK>/playbook.yml:9:10
+
+7       - b
+8     d:
+9       k: "{{ nope }}"
+           ^ column 10
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': 'nope' is undefined"}
+...ignoring
+
+TASK [replace argument pattern list] *******************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': 'nope' is undefined
+
+Task failed.
+Origin: <WORK>/playbook.yml:30:7
+
+28         msg: "{{ 'abc' | replace('b', d) }}"
+29       ignore_errors: true
+30     - name: replace argument pattern list
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:31:7
+
+29       ignore_errors: true
+30     - name: replace argument pattern list
+31       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg'.
+Origin: <WORK>/playbook.yml:32:14
+
+30     - name: replace argument pattern list
+31       debug:
+32         msg: "{{ 'abc' | replace(l, 'x') }}"
+                ^ column 14
+
+<<< caused by >>>
+
+'nope' is undefined
+Origin: <WORK>/playbook.yml:6:9
+
+4   vars:
+5     l:
+6       - "{{ nope }}"
+          ^ column 9
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': 'nope' is undefined"}
+...ignoring
+
+TASK [regex_replace argument list] *********************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.regex_replace' failed: unhashable type: '_AnsibleLazyTemplateList'
+
+Task failed.
+Origin: <WORK>/playbook.yml:34:7
+
+32         msg: "{{ 'abc' | replace(l, 'x') }}"
+33       ignore_errors: true
+34     - name: regex_replace argument list
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:35:7
+
+33       ignore_errors: true
+34     - name: regex_replace argument list
+35       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The filter plugin 'ansible.builtin.regex_replace' failed: unhashable type: '_AnsibleLazyTemplateList'
+Origin: <WORK>/playbook.yml:36:14
+
+34     - name: regex_replace argument list
+35       debug:
+36         msg: "{{ 'abc' | regex_replace('b', l) }}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.regex_replace' failed: unhashable type: '_AnsibleLazyTemplateList'"}
+...ignoring
+
+TASK [regex_replace literal list] **********************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.regex_replace' failed: unhashable type: '_AnsibleLazyTemplateList'
+
+Task failed.
+Origin: <WORK>/playbook.yml:38:7
+
+36         msg: "{{ 'abc' | regex_replace('b', l) }}"
+37       ignore_errors: true
+38     - name: regex_replace literal list
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:39:7
+
+37       ignore_errors: true
+38     - name: regex_replace literal list
+39       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The filter plugin 'ansible.builtin.regex_replace' failed: unhashable type: '_AnsibleLazyTemplateList'
+Origin: <WORK>/playbook.yml:40:14
+
+38     - name: regex_replace literal list
+39       debug:
+40         msg: "{{ 'abc' | regex_replace('b', ['x']) }}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.regex_replace' failed: unhashable type: '_AnsibleLazyTemplateList'"}
+...ignoring
+
+TASK [ternary chosen branch list] **********************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': 'nope' is undefined
+
+Task failed.
+Origin: <WORK>/playbook.yml:42:7
+
+40         msg: "{{ 'abc' | regex_replace('b', ['x']) }}"
+41       ignore_errors: true
+42     - name: ternary chosen branch list
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:43:7
+
+41       ignore_errors: true
+42     - name: ternary chosen branch list
+43       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg'.
+Origin: <WORK>/playbook.yml:44:14
+
+42     - name: ternary chosen branch list
+43       debug:
+44         msg: "{{ 'abc' | ternary(l, 'x') }}"
+                ^ column 14
+
+<<< caused by >>>
+
+'nope' is undefined
+Origin: <WORK>/playbook.yml:6:9
+
+4   vars:
+5     l:
+6       - "{{ nope }}"
+          ^ column 9
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': 'nope' is undefined"}
+...ignoring
+
+TASK [default fallback list] ***************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': 'nope' is undefined
+
+Task failed.
+Origin: <WORK>/playbook.yml:46:7
+
+44         msg: "{{ 'abc' | ternary(l, 'x') }}"
+45       ignore_errors: true
+46     - name: default fallback list
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:47:7
+
+45       ignore_errors: true
+46     - name: default fallback list
+47       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg'.
+Origin: <WORK>/playbook.yml:48:14
+
+46     - name: default fallback list
+47       debug:
+48         msg: "{{ '' | default(l, true) }}"
+                ^ column 14
+
+<<< caused by >>>
+
+'nope' is undefined
+Origin: <WORK>/playbook.yml:6:9
+
+4   vars:
+5     l:
+6       - "{{ nope }}"
+          ^ column 9
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': 'nope' is undefined"}
+...ignoring
+
+TASK [join argument list] ******************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': 'nope' is undefined
+
+Task failed.
+Origin: <WORK>/playbook.yml:50:7
+
+48         msg: "{{ '' | default(l, true) }}"
+49       ignore_errors: true
+50     - name: join argument list
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:51:7
+
+49       ignore_errors: true
+50     - name: join argument list
+51       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg'.
+Origin: <WORK>/playbook.yml:52:14
+
+50     - name: join argument list
+51       debug:
+52         msg: "{{ ['a'] | join(l) }}"
+                ^ column 14
+
+<<< caused by >>>
+
+'nope' is undefined
+Origin: <WORK>/playbook.yml:6:9
+
+4   vars:
+5     l:
+6       - "{{ nope }}"
+          ^ column 9
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': 'nope' is undefined"}
+...ignoring
+
+TASK [union argument list] *****************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': 'nope' is undefined
+
+Task failed.
+Origin: <WORK>/playbook.yml:54:7
+
+52         msg: "{{ ['a'] | join(l) }}"
+53       ignore_errors: true
+54     - name: union argument list
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:55:7
+
+53       ignore_errors: true
+54     - name: union argument list
+55       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg'.
+Origin: <WORK>/playbook.yml:56:14
+
+54     - name: union argument list
+55       debug:
+56         msg: "{{ ['a'] | union(l) }}"
+                ^ column 14
+
+<<< caused by >>>
+
+'nope' is undefined
+Origin: <WORK>/playbook.yml:6:9
+
+4   vars:
+5     l:
+6       - "{{ nope }}"
+          ^ column 9
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': 'nope' is undefined"}
+...ignoring
+
+TASK [difference argument list] ************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': 'nope' is undefined
+
+Task failed.
+Origin: <WORK>/playbook.yml:58:7
+
+56         msg: "{{ ['a'] | union(l) }}"
+57       ignore_errors: true
+58     - name: difference argument list
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:59:7
+
+57       ignore_errors: true
+58     - name: difference argument list
+59       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg'.
+Origin: <WORK>/playbook.yml:60:14
+
+58     - name: difference argument list
+59       debug:
+60         msg: "{{ ['a'] | difference(l) }}"
+                ^ column 14
+
+<<< caused by >>>
+
+'nope' is undefined
+Origin: <WORK>/playbook.yml:6:9
+
+4   vars:
+5     l:
+6       - "{{ nope }}"
+          ^ column 9
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': 'nope' is undefined"}
+...ignoring
+
+TASK [zip argument list] *******************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': 'nope' is undefined
+
+Task failed.
+Origin: <WORK>/playbook.yml:62:7
+
+60         msg: "{{ ['a'] | difference(l) }}"
+61       ignore_errors: true
+62     - name: zip argument list
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:63:7
+
+61       ignore_errors: true
+62     - name: zip argument list
+63       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg'.
+Origin: <WORK>/playbook.yml:64:14
+
+62     - name: zip argument list
+63       debug:
+64         msg: "{{ ['a'] | zip(l) | list }}"
+                ^ column 14
+
+<<< caused by >>>
+
+'nope' is undefined
+Origin: <WORK>/playbook.yml:6:9
+
+4   vars:
+5     l:
+6       - "{{ nope }}"
+          ^ column 9
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': 'nope' is undefined"}
+...ignoring
+
+TASK [combine argument dict] ***************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': 'nope' is undefined
+
+Task failed.
+Origin: <WORK>/playbook.yml:66:7
+
+64         msg: "{{ ['a'] | zip(l) | list }}"
+65       ignore_errors: true
+66     - name: combine argument dict
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:67:7
+
+65       ignore_errors: true
+66     - name: combine argument dict
+67       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg'.
+Origin: <WORK>/playbook.yml:68:14
+
+66     - name: combine argument dict
+67       debug:
+68         msg: "{{ {'a': 1} | combine(d) }}"
+                ^ column 14
+
+<<< caused by >>>
+
+'nope' is undefined
+Origin: <WORK>/playbook.yml:9:10
+
+7       - b
+8     d:
+9       k: "{{ nope }}"
+           ^ column 10
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': 'nope' is undefined"}
+...ignoring
+
+TASK [map replace argument list] ***********************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': 'nope' is undefined
+
+Task failed.
+Origin: <WORK>/playbook.yml:70:7
+
+68         msg: "{{ {'a': 1} | combine(d) }}"
+69       ignore_errors: true
+70     - name: map replace argument list
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:71:7
+
+69       ignore_errors: true
+70     - name: map replace argument list
+71       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg'.
+Origin: <WORK>/playbook.yml:72:14
+
+70     - name: map replace argument list
+71       debug:
+72         msg: "{{ [1] | map('replace', 'b', l) | list }}"
+                ^ column 14
+
+<<< caused by >>>
+
+'nope' is undefined
+Origin: <WORK>/playbook.yml:6:9
+
+4   vars:
+5     l:
+6       - "{{ nope }}"
+          ^ column 9
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': 'nope' is undefined"}
+...ignoring
+
+TASK [format argument list] ****************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': 'nope' is undefined
+
+Task failed.
+Origin: <WORK>/playbook.yml:74:7
+
+72         msg: "{{ [1] | map('replace', 'b', l) | list }}"
+73       ignore_errors: true
+74     - name: format argument list
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:75:7
+
+73       ignore_errors: true
+74     - name: format argument list
+75       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg'.
+Origin: <WORK>/playbook.yml:76:14
+
+74     - name: format argument list
+75       debug:
+76         msg: "{{ '%s' | format(l) }}"
+                ^ column 14
+
+<<< caused by >>>
+
+'nope' is undefined
+Origin: <WORK>/playbook.yml:6:9
+
+4   vars:
+5     l:
+6       - "{{ nope }}"
+          ^ column 9
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': 'nope' is undefined"}
+...ignoring
+
+TASK [replace argument single undefined variable] ******************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': 'nope' is undefined
+
+Task failed.
+Origin: <WORK>/playbook.yml:78:7
+
+76         msg: "{{ '%s' | format(l) }}"
+77       ignore_errors: true
+78     - name: replace argument single undefined variable
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:79:7
+
+77       ignore_errors: true
+78     - name: replace argument single undefined variable
+79       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg'.
+Origin: <WORK>/playbook.yml:80:14
+
+78     - name: replace argument single undefined variable
+79       debug:
+80         msg: "{{ 'abc' | replace('b', s) }}"
+                ^ column 14
+
+<<< caused by >>>
+
+'nope' is undefined
+Origin: <WORK>/playbook.yml:10:8
+
+ 8     d:
+ 9       k: "{{ nope }}"
+10     s: "{{ nope }}"
+          ^ column 8
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': 'nope' is undefined"}
+...ignoring
+
+TASK [replace literal string named like a variable] ****************************
+ok: [localhost] => {
+    "msg": "alc"
+}
+
+TASK [replace keyword arguments] ***********************************************
+ok: [localhost] => {
+    "msg": "alc"
+}
+
+TASK [replace keyword argument undefined] **************************************
+ok: [localhost] => {
+    "msg": "D"
+}
+
+TASK [ternary unchosen branch list] ********************************************
+ok: [localhost] => {
+    "msg": "x"
+}
+
+TASK [default unused fallback list] ********************************************
+ok: [localhost] => {
+    "msg": "set"
+}
+
+TASK [lazy list is defined] ****************************************************
+ok: [localhost] => {
+    "msg": true
+}
+
+TASK [lazy list length] ********************************************************
+ok: [localhost] => {
+    "msg": 2
+}
+
+TASK [lazy list default then length] *******************************************
+ok: [localhost] => {
+    "msg": 2
+}
+
+TASK [lazy list string default] ************************************************
+ok: [localhost] => {
+    "msg": "D"
+}
+
+TASK [derived variable string default] *****************************************
+ok: [localhost] => {
+    "msg": "D"
+}
+
+TASK [in test lazy list] *******************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': 'nope' is undefined
+
+Task failed.
+Origin: <WORK>/playbook.yml:114:7
+
+112       debug:
+113         msg: "{{ derived_list | string | default('D') }}"
+114     - name: in test lazy list
+          ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:115:7
+
+113         msg: "{{ derived_list | string | default('D') }}"
+114     - name: in test lazy list
+115       debug:
+          ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg'.
+Origin: <WORK>/playbook.yml:116:14
+
+114     - name: in test lazy list
+115       debug:
+116         msg: "{{ 'a' is in l }}"
+                 ^ column 14
+
+<<< caused by >>>
+
+'nope' is undefined
+Origin: <WORK>/playbook.yml:6:9
+
+4   vars:
+5     l:
+6       - "{{ nope }}"
+          ^ column 9
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': 'nope' is undefined"}
+...ignoring
+
+TASK [superset test lazy list] *************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': 'nope' is undefined
+
+Task failed.
+Origin: <WORK>/playbook.yml:118:7
+
+116         msg: "{{ 'a' is in l }}"
+117       ignore_errors: true
+118     - name: superset test lazy list
+          ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:119:7
+
+117       ignore_errors: true
+118     - name: superset test lazy list
+119       debug:
+          ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg'.
+Origin: <WORK>/playbook.yml:120:14
+
+118     - name: superset test lazy list
+119       debug:
+120         msg: "{{ ['a'] is superset(l) }}"
+                 ^ column 14
+
+<<< caused by >>>
+
+'nope' is undefined
+Origin: <WORK>/playbook.yml:6:9
+
+4   vars:
+5     l:
+6       - "{{ nope }}"
+          ^ column 9
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': 'nope' is undefined"}
+...ignoring
+
+TASK [in test literal nested undefined] ****************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': 'nope' is undefined
+
+Task failed.
+Origin: <WORK>/playbook.yml:122:7
+
+120         msg: "{{ ['a'] is superset(l) }}"
+121       ignore_errors: true
+122     - name: in test literal nested undefined
+          ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:123:7
+
+121       ignore_errors: true
+122     - name: in test literal nested undefined
+123       debug:
+          ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': 'nope' is undefined
+Origin: <WORK>/playbook.yml:124:14
+
+122     - name: in test literal nested undefined
+123       debug:
+124         msg: "{{ 'a' is in [nope, 'b'] }}"
+                 ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': 'nope' is undefined"}
+...ignoring
+
+TASK [select on nested undefined] **********************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': 'nope' is undefined
+
+Task failed.
+Origin: <WORK>/playbook.yml:126:7
+
+124         msg: "{{ 'a' is in [nope, 'b'] }}"
+125       ignore_errors: true
+126     - name: select on nested undefined
+          ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:127:7
+
+125       ignore_errors: true
+126     - name: select on nested undefined
+127       debug:
+          ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': 'nope' is undefined
+Origin: <WORK>/playbook.yml:128:14
+
+126     - name: select on nested undefined
+127       debug:
+128         msg: "{{ [nope, 'b'] | select('string') | list }}"
+                 ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': 'nope' is undefined"}
+...ignoring
+
+TASK [replace nested container argument] ***************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': 'nope' is undefined
+
+Task failed.
+Origin: <WORK>/playbook.yml:130:7
+
+128         msg: "{{ [nope, 'b'] | select('string') | list }}"
+129       ignore_errors: true
+130     - name: replace nested container argument
+          ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:131:7
+
+129       ignore_errors: true
+130     - name: replace nested container argument
+131       debug:
+          ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': 'nope' is undefined
+Origin: <WORK>/playbook.yml:132:14
+
+130     - name: replace nested container argument
+131       debug:
+132         msg: "{{ 'abc' | replace('b', [nope]) }}"
+                 ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': 'nope' is undefined"}
+...ignoring
+
+TASK [map attribute argument undefined] ****************************************
+ok: [localhost] => {
+    "msg": "D"
+}
+
+TASK [selectattr argument undefined] *******************************************
+ok: [localhost] => {
+    "msg": "D"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=32   changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=20  
+

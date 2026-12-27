@@ -1,0 +1,149 @@
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    l: ["{{ nope }}", b]
+    d: {k: "{{ nope }}"}
+  tasks:
+    - name: string with default
+      debug:
+        msg: "{{ [nope, 'b'] | string | default('D') }}"
+    - name: upper with default
+      debug:
+        msg: "{{ [nope, 'b'] | upper | default('D') }}"
+    - name: lower with default
+      debug:
+        msg: "{{ [nope, 'b'] | lower | default('D') }}"
+    - name: trim with default
+      debug:
+        msg: "{{ [nope, 'b'] | trim | default('D') }}"
+    - name: join with default
+      debug:
+        msg: "{{ [nope, 'b'] | join(',') | default('D') }}"
+    - name: to_json with default
+      debug:
+        msg: "{{ [nope, 'b'] | to_json | default('D') }}"
+    - name: replace with default
+      debug:
+        msg: "{{ [nope, 'b'] | replace('b', 'c') | default('D') }}"
+    - name: regex_replace with default
+      debug:
+        msg: "{{ [nope, 'b'] | regex_replace('b', 'c') | default('D') }}"
+    - name: sort with default
+      debug:
+        msg: "{{ [nope, 'b'] | sort | default('D') }}"
+    - name: first with default
+      debug:
+        msg: "{{ [nope, 'b'] | first | default('D') }}"
+    - name: list with default
+      debug:
+        msg: "{{ [nope, 'b'] | list | default('D') }}"
+    - name: length ignores members
+      debug:
+        msg: "{{ [nope, 'b'] | length | default('D') }}"
+    - name: string without default fails
+      debug:
+        msg: "{{ [nope, 'b'] | string }}"
+      ignore_errors: true
+    - name: upper without default fails
+      debug:
+        msg: "{{ [nope, 'b'] | upper }}"
+      ignore_errors: true
+    - name: replace without default fails
+      debug:
+        msg: "{{ [nope, 'b'] | replace('b', 'c') }}"
+      ignore_errors: true
+    - name: nested dict string with default
+      debug:
+        msg: "{{ {'k': [nope, 'b']} | to_json | default('D') }}"
+    - name: lazy list string with default
+      debug:
+        msg: "{{ l | string | default('D') }}"
+    - name: lazy dict string with default
+      debug:
+        msg: "{{ d | string | default('D') }}"
+    - name: lazy list upper with default
+      debug:
+        msg: "{{ l | upper | default('D') }}"
+    - name: lazy list join with default
+      debug:
+        msg: "{{ l | join(',') | default('D') }}"
+    - name: lazy list map string with default
+      debug:
+        msg: "{{ l | map('string') | list | default('D') }}"
+    - name: lazy list select string with default
+      debug:
+        msg: "{{ l | select('string') | list | default('D') }}"
+    - name: map nested undefined with default
+      debug:
+        msg: "{{ [nope, 'b'] | map('replace', 'b', 'c') | list | default('D') }}"
+    - name: reject nested undefined with default
+      debug:
+        msg: "{{ [nope, 'b'] | reject('string') | list | default('D') }}"
+    - name: text around expression
+      debug:
+        msg: "before={{ [nope, 'b'] | string | default('D') }}:after"
+    - name: block tag set
+      debug:
+        msg: "{% set y = [nope, 'b'] | upper | default('D') %}x={{ y }}!"
+    - name: block tag for
+      debug:
+        msg: "{% for i in [nope, 'b'] | string | default('D') %}{{ i }}{% endfor %}"
+    - name: set_fact default
+      set_fact:
+        sf: "{{ [nope, 'b'] | string | default('D') }}"
+    - name: set_fact value
+      debug:
+        msg: "{{ sf | default('unset') }}"
+    - name: set_fact without default fails
+      set_fact:
+        sf2: "{{ [nope, 'b'] | string }}"
+      ignore_errors: true
+    - name: when with default
+      debug:
+        msg: ran_when_default
+      when: "{{ ([nope, 'b'] | string | default('D')) == 'D' }}"
+    - name: when consuming lazy list fails
+      debug:
+        msg: ran_when_consume
+      when: "'a' in l"
+      ignore_errors: true
+    - name: loop over undefined mapped list defaults empty
+      debug:
+        msg: "iter={{ item }}"
+      loop: "{{ [nope] | map('string') | list | default([]) }}"
+    - name: loop over joined default
+      debug:
+        msg: "item={{ item }}"
+      loop: "{{ ([nope, 'b'] | join(',') | default('D')).split(',') }}"
+    - name: template file
+      template:
+        src: templates/out.j2
+        dest: out.txt
+    - name: read template file
+      debug:
+        msg: "{{ lookup('file', 'out.txt') }}"
+    - name: registered output literal braces
+      command: echo "{{ '{{' }} 6 * 7 {{ '}}' }}"
+      register: reg
+    - name: registered output through string
+      debug:
+        msg: "{{ reg.stdout | string }}"
+    - name: registered output through list join
+      debug:
+        msg: "{{ [reg.stdout] | join('|') }}"
+    - name: registered output through replace
+      debug:
+        msg: "{{ reg.stdout | replace('6', '7') }}"
+    - name: registered output through replace undefined
+      debug:
+        msg: "{{ reg.stdout | replace('6', nope) | default('D') }}"
+    - name: unsafe value
+      set_fact:
+        unsafe_var: !unsafe "{{ 5 * 5 }}"
+    - name: unsafe value through string
+      debug:
+        msg: "{{ unsafe_var | string }}"
+    - name: unsafe value through replace
+      debug:
+        msg: "{{ unsafe_var | replace('5', '6') }}"

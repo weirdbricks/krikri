@@ -1,0 +1,370 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [string with default] *****************************************************
+ok: [localhost] => {
+    "msg": "D"
+}
+
+TASK [upper with default] ******************************************************
+ok: [localhost] => {
+    "msg": "D"
+}
+
+TASK [lower with default] ******************************************************
+ok: [localhost] => {
+    "msg": "D"
+}
+
+TASK [trim with default] *******************************************************
+ok: [localhost] => {
+    "msg": "D"
+}
+
+TASK [join with default] *******************************************************
+ok: [localhost] => {
+    "msg": "D"
+}
+
+TASK [to_json with default] ****************************************************
+ok: [localhost] => {
+    "msg": "D"
+}
+
+TASK [replace with default] ****************************************************
+ok: [localhost] => {
+    "msg": "D"
+}
+
+TASK [regex_replace with default] **********************************************
+ok: [localhost] => {
+    "msg": "D"
+}
+
+TASK [sort with default] *******************************************************
+ok: [localhost] => {
+    "msg": "D"
+}
+
+TASK [first with default] ******************************************************
+ok: [localhost] => {
+    "msg": "D"
+}
+
+TASK [list with default] *******************************************************
+ok: [localhost] => {
+    "msg": "D"
+}
+
+TASK [length ignores members] **************************************************
+ok: [localhost] => {
+    "msg": 2
+}
+
+TASK [string without default fails] ********************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': 'nope' is undefined
+
+Task failed.
+Origin: <WORK>/playbook.yml:44:7
+
+42       debug:
+43         msg: "{{ [nope, 'b'] | length | default('D') }}"
+44     - name: string without default fails
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:45:7
+
+43         msg: "{{ [nope, 'b'] | length | default('D') }}"
+44     - name: string without default fails
+45       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': 'nope' is undefined
+Origin: <WORK>/playbook.yml:46:14
+
+44     - name: string without default fails
+45       debug:
+46         msg: "{{ [nope, 'b'] | string }}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': 'nope' is undefined"}
+...ignoring
+
+TASK [upper without default fails] *********************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': 'nope' is undefined
+
+Task failed.
+Origin: <WORK>/playbook.yml:48:7
+
+46         msg: "{{ [nope, 'b'] | string }}"
+47       ignore_errors: true
+48     - name: upper without default fails
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:49:7
+
+47       ignore_errors: true
+48     - name: upper without default fails
+49       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': 'nope' is undefined
+Origin: <WORK>/playbook.yml:50:14
+
+48     - name: upper without default fails
+49       debug:
+50         msg: "{{ [nope, 'b'] | upper }}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': 'nope' is undefined"}
+...ignoring
+
+TASK [replace without default fails] *******************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': 'nope' is undefined
+
+Task failed.
+Origin: <WORK>/playbook.yml:52:7
+
+50         msg: "{{ [nope, 'b'] | upper }}"
+51       ignore_errors: true
+52     - name: replace without default fails
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:53:7
+
+51       ignore_errors: true
+52     - name: replace without default fails
+53       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': 'nope' is undefined
+Origin: <WORK>/playbook.yml:54:14
+
+52     - name: replace without default fails
+53       debug:
+54         msg: "{{ [nope, 'b'] | replace('b', 'c') }}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': 'nope' is undefined"}
+...ignoring
+
+TASK [nested dict string with default] *****************************************
+ok: [localhost] => {
+    "msg": "D"
+}
+
+TASK [lazy list string with default] *******************************************
+ok: [localhost] => {
+    "msg": "D"
+}
+
+TASK [lazy dict string with default] *******************************************
+ok: [localhost] => {
+    "msg": "D"
+}
+
+TASK [lazy list upper with default] ********************************************
+ok: [localhost] => {
+    "msg": "D"
+}
+
+TASK [lazy list join with default] *********************************************
+ok: [localhost] => {
+    "msg": "D"
+}
+
+TASK [lazy list map string with default] ***************************************
+ok: [localhost] => {
+    "msg": "D"
+}
+
+TASK [lazy list select string with default] ************************************
+ok: [localhost] => {
+    "msg": "D"
+}
+
+TASK [map nested undefined with default] ***************************************
+ok: [localhost] => {
+    "msg": "D"
+}
+
+TASK [reject nested undefined with default] ************************************
+ok: [localhost] => {
+    "msg": "D"
+}
+
+TASK [text around expression] **************************************************
+ok: [localhost] => {
+    "msg": "before=D:after"
+}
+
+TASK [block tag set] ***********************************************************
+ok: [localhost] => {
+    "msg": "x=D!"
+}
+
+TASK [block tag for] ***********************************************************
+ok: [localhost] => {
+    "msg": "D"
+}
+
+TASK [set_fact default] ********************************************************
+ok: [localhost]
+
+TASK [set_fact value] **********************************************************
+ok: [localhost] => {
+    "msg": "D"
+}
+
+TASK [set_fact without default fails] ******************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.set_fact' failed: Error while resolving value for 'sf2': 'nope' is undefined
+
+Task failed.
+Origin: <WORK>/playbook.yml:98:7
+
+96       debug:
+97         msg: "{{ sf | default('unset') }}"
+98     - name: set_fact without default fails
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.set_fact' failed.
+Origin: <WORK>/playbook.yml:99:7
+
+97         msg: "{{ sf | default('unset') }}"
+98     - name: set_fact without default fails
+99       set_fact:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'sf2': 'nope' is undefined
+Origin: <WORK>/playbook.yml:100:14
+
+ 98     - name: set_fact without default fails
+ 99       set_fact:
+100         sf2: "{{ [nope, 'b'] | string }}"
+                 ^ column 14
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Finalization of task args for 'ansible.builtin.set_fact' failed: Error while resolving value for 'sf2': 'nope' is undefined"}
+...ignoring
+
+TASK [when with default] *******************************************************
+ok: [localhost] => {
+    "msg": "ran_when_default"
+}
+
+TASK [when consuming lazy list fails] ******************************************
+[ERROR]: Task failed: A 'when' expression failed: Error while evaluating conditional: 'nope' is undefined
+
+Task failed.
+Origin: <WORK>/playbook.yml:106:7
+
+104         msg: ran_when_default
+105       when: "{{ ([nope, 'b'] | string | default('D')) == 'D' }}"
+106     - name: when consuming lazy list fails
+          ^ column 7
+
+<<< caused by >>>
+
+A 'when' expression failed: Error while evaluating conditional.
+Origin: <WORK>/playbook.yml:109:13
+
+107       debug:
+108         msg: ran_when_consume
+109       when: "'a' in l"
+                ^ column 13
+
+<<< caused by >>>
+
+'nope' is undefined
+Origin: <WORK>/playbook.yml:5:9
+
+3   gather_facts: false
+4   vars:
+5     l: ["{{ nope }}", b]
+          ^ column 9
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: A 'when' expression failed: Error while evaluating conditional: 'nope' is undefined"}
+...ignoring
+
+TASK [loop over undefined mapped list defaults empty] **************************
+skipping: [localhost]
+
+TASK [loop over joined default] ************************************************
+ok: [localhost] => (item=D) => {
+    "msg": "item=D"
+}
+
+TASK [template file] ***********************************************************
+changed: [localhost]
+
+TASK [read template file] ******************************************************
+ok: [localhost] => {
+    "msg": "A=D\nB=D\nC=D\nD=D"
+}
+
+TASK [registered output literal braces] ****************************************
+changed: [localhost]
+
+TASK [registered output through string] ****************************************
+ok: [localhost] => {
+    "msg": "{{ 6 * 7 }}"
+}
+
+TASK [registered output through list join] *************************************
+ok: [localhost] => {
+    "msg": "{{ 6 * 7 }}"
+}
+
+TASK [registered output through replace] ***************************************
+ok: [localhost] => {
+    "msg": "{{ 7 * 7 }}"
+}
+
+TASK [registered output through replace undefined] *****************************
+ok: [localhost] => {
+    "msg": "D"
+}
+
+TASK [unsafe value] ************************************************************
+ok: [localhost]
+
+TASK [unsafe value through string] *********************************************
+ok: [localhost] => {
+    "msg": "{{ 5 * 5 }}"
+}
+
+TASK [unsafe value through replace] ********************************************
+ok: [localhost] => {
+    "msg": "{{ 6 * 6 }}"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=43   changed=2    unreachable=0    failed=0    skipped=1    rescued=0    ignored=5   
+
+[WARNING]: Deprecation warnings can be disabled by setting `deprecation_warnings=False` in ansible.cfg.
+[DEPRECATION WARNING]: Conditionals should not be surrounded by templating delimiters such as {{ }} or {% %}. This feature will be removed from ansible-core version 2.23.
+Origin: <WORK>/playbook.yml:105:13
+
+103       debug:
+104         msg: ran_when_default
+105       when: "{{ ([nope, 'b'] | string | default('D')) == 'D' }}"
+                ^ column 13
+

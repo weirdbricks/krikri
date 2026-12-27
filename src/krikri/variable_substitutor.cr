@@ -8849,7 +8849,17 @@ module Krikri
       return true if block_tag_ref_is_test_name?(expr, match_start)
       return true if block_tag_ref_is_filter_call(expr, match_start)
       return true if block_tag_ref_is_unused_default_argument(expr, match_start)
+      return true if block_tag_ref_covered_by_tolerant_filter?(expr, match_start)
       false
+    end
+
+    # A reference inside a plain filter chain that has a tolerant step
+    # (`[missing, 'b'] | upper | default('D')`): the propagated undefined
+    # reaches that filter, which answers instead of failing the tag.
+    private def block_tag_ref_covered_by_tolerant_filter?(expr : String, match_start : Int32) : Bool
+      return false if expr.includes?(" and ") || expr.includes?(" or ")
+      return false unless expr.index('|', match_start)
+      Krikri.undefined_tolerant_chain?(expr)
     end
 
     # One scanned reference that survived every tolerance guard: raise the
