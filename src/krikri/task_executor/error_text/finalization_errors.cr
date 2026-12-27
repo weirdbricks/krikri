@@ -716,7 +716,7 @@ module Krikri
       # repr: real's record is just the storage message and `<unknown>`
       # (issue #2916).
       storage_cause = nil
-      if (m = msg.match(/\AError while resolving value for '([^']+)': Error rendering template: Type '(method|function|Undefined)' is unsupported for variable storage\.\z/)) &&
+      if (m = msg.match(/\AError while resolving value for '([^']+)': Error rendering template: Type '([^']+)' is unsupported for variable storage\.\z/)) &&
          (repr = ex.storage_refusal_repr)
         l3 = "Error while resolving value for '#{m[1]}': Error rendering template."
         storage_cause = "Type '#{m[2]}' is unsupported for variable storage.\nOrigin: <unknown>"

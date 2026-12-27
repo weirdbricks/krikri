@@ -115,6 +115,9 @@ module Krikri
       private def render_via_jinja_text(expr : String) : String
         delegate_to_jinja { jinja_renderer.render!("{{ #{expr} }}") }
       rescue ex : KrikriJinja::TemplateError
+        if ex.is_a?(Krikri::VariableStorageError) && VarSubstitutor.strict_span_active?
+          raise UndefinedVariableError.storage_refusal(ex)
+        end
         raise_lookup_undefined_from_engine(ex, expr)
         raise ex
       end
@@ -132,6 +135,9 @@ module Krikri
       private def render_via_jinja_value(expr : String) : JSON::Any?
         delegate_to_jinja { jinja_renderer.evaluate_value!(expr) }
       rescue ex : KrikriJinja::TemplateError
+        if ex.is_a?(Krikri::VariableStorageError) && VarSubstitutor.strict_span_active?
+          raise UndefinedVariableError.storage_refusal(ex)
+        end
         raise_lookup_undefined_from_engine(ex, expr)
         raise ex
       end
@@ -145,9 +151,8 @@ module Krikri
       private def raise_lookup_undefined_from_engine(ex : KrikriJinja::TemplateError, expr : String) : Nil
         return unless Krikri.probe_has_side_effecting_call?(expr)
         msg = ex.raw_message
-        if ex.kind == KrikriJinja::ErrorKind::Runtime &&
-           msg == "'in <string>' requires string as left operand, not UndefinedMarker"
-          raise RenderExpressionError.new(msg)
+        if msg.matches?(/\A'in <string>' requires string as left operand, not (?:Undefined|UndefinedMarker)\z/)
+          raise RenderExpressionError.new("'in <string>' requires string as left operand, not UndefinedMarker")
         end
         return unless ex.kind == KrikriJinja::ErrorKind::Undefined
         return unless msg.matches?(/\A'[^']+' is undefined\z/)
@@ -1162,7 +1167,7 @@ module Krikri
           # untouched. lookup(...)/query(...) operands are skipped
           # entirely - same second-execution guard
           # Krikri.bracket_index_failure_message applies.
-          validate_plus_operands_strictly(expr, segments)
+          return evaluate_plus(segments) if validate_plus_operands_strictly(expr, segments)
           # engine-first delegation, arithmetic `+` construct: same
           # try-engine-first, fall-back-to-the-exact-previous-code
           # pattern as the `-` swap above. Probed across string
@@ -1182,7 +1187,18 @@ module Krikri
             render_via_jinja_formatted(expr)
           rescue ex : Krikri::FilterPluginError | Krikri::TestPluginError
             raise ex
-          rescue KrikriJinja::TemplateError
+          rescue ex : KrikriJinja::TemplateError
+            if ex.kind == KrikriJinja::ErrorKind::Type
+              gem = ex.raw_message
+              # An engine-only Python object the hand-rolled evaluator
+              # cannot type (range(), namespace(), a bound method): the
+              # engine's own TypeError already carries real's wording.
+              if gem.includes?("'range'") || gem.includes?("'Namespace'") ||
+                 gem.includes?("'Cycler'") || gem.includes?("'Joiner'") ||
+                 gem.includes?("'method'") || gem.includes?("'function'")
+                raise PlusMinusOperandError.new(gem)
+              end
+            end
             evaluate_plus(segments)
           end
         end
@@ -2270,17 +2286,23 @@ module Krikri
       # (evaluate_plus's own code path, strict raise included); only
       # PlusMinusOperandError propagates, everything else is "this
       # shape can't be validated conservatively".
-      private def validate_plus_operands_strictly(expr : String, segments : Array(String)) : Nil
-        return if expr.includes?("lookup(") || expr.includes?("query(")
+      private def validate_plus_operands_strictly(expr : String, segments : Array(String)) : Bool
+        return false if expr.includes?("lookup(") || expr.includes?("query(")
+        # range() is an engine-only value this evaluator cannot type; the
+        # engine's own TypeError already carries real's `'range' and ...`.
+        return false if segments.any? { |seg| seg.strip.starts_with?("range(") }
 
         begin
           values = resolve_plus_segments_deferring_bare(segments)
           combine_plus_chain(segments, values)
+          # The engine's BigInt + Bool path promotes through float; the
+          # hand-rolled path keeps Python's exact int result.
+          values.any? { |value| bigint_arith_operand?(value) }
         rescue e : PlusMinusOperandError | Krikri::FilterPluginError | Krikri::TestPluginError
           raise e
         rescue
           # Any other failure means "cannot validate conservatively"; leave engine-first untouched.
-          nil
+          false
         end
       end
 
@@ -3444,10 +3466,8 @@ module Krikri
         # record. The hand-rolled chain knows neither object, so the fallback
         # below reported "No filter named 'attr'." (or "'undef' is
         # undefined") instead.
-        if ex.is_a?(Krikri::VariableStorageError)
-          error = UndefinedVariableError.new("Error rendering template: #{ex.raw_message}")
-          error.storage_refusal_repr = ex.repr
-          raise error
+        if ex.is_a?(Krikri::VariableStorageError) && VarSubstitutor.strict_span_active?
+          raise UndefinedVariableError.storage_refusal(ex)
         end
         # A lookup plugin that RAN and failed reaches here re-wrapped by the
         # engine as a runtime TemplateError ("line 0: The lookup plugin
@@ -3526,20 +3546,20 @@ module Krikri
         # TypeError class re-raises here (wrapped in Ansible's filter-
         # plugin wording, NoneType spelled Python's way); every other
         # engine failure keeps the existing hand-rolled fallback.
-        if ex.message.try(&.includes?("has no length"))
-          # Python's own TypeError text for len() on a non-sized value:
-          # "object of type 'NoneType' has no len()" - the engine words
-          # it "object of type Nil has no length" with its own "line N:"
-          # prefix, neither of which Ansible ever prints. Ansible's yaml
-          # loader tags every scalar it reads from a yaml document, so a
-          # number that reached the filter from a play/role var reports
-          # its tagged subclass where a literal (or a value an earlier
-          # filter computed) is a plain Python int/float - live-verified
-          # against 2.21.6: `when: my_float | length` on a play var says
-          # '_AnsibleTaggedFloat' while `when: 2.5 | length` says 'float'.
-          cause = ex.message.not_nil!
+        if (raw = ex.raw_message) && raw.includes?("has no len()")
+          # Python's own TypeError text for len() on a non-sized value.
+          # Ansible's yaml loader tags every scalar it reads from a yaml
+          # document, so a number that reached the filter from a play/role
+          # var reports its tagged subclass where a literal (or a value an
+          # earlier filter computed) is a plain Python int/float -
+          # live-verified against 2.21.6: `when: my_float | length` on a
+          # play var says '_AnsibleTaggedFloat' while `when: 2.5 | length`
+          # says 'float'.
+          cause = raw
             .sub(/\Aline \d+: /, "")
             .sub("object of type Nil", "object of type 'NoneType'")
+            .sub("object of type 'float'", "object of type '#{len_type_name("float", expr)}'")
+            .sub("object of type 'int'", "object of type '#{len_type_name("int", expr)}'")
             .sub("object of type Float64", "object of type '#{len_type_name("float", expr)}'")
             .sub("object of type Int64", "object of type '#{len_type_name("int", expr)}'")
             .sub(" has no length", " has no len()")
@@ -3583,6 +3603,9 @@ module Krikri
             if name == "to_json" &&
                (detail.starts_with?("Object of type 'method' is not JSON serializable") ||
                detail.starts_with?("Object of type 'Undefined' is not JSON serializable"))
+              raise Krikri::FilterPluginError.new(cause, detail)
+            end
+            if detail.starts_with?("('cannot represent an object',")
               raise Krikri::FilterPluginError.new(cause, detail)
             end
             # A filter that ITERATES its operand raises Python's TypeError
@@ -3657,7 +3680,7 @@ module Krikri
         head = segments[0]
         head_value = begin
           VariableSubstitutor::JinjaRenderer.new(@vars).evaluate_undefined!(head)
-        rescue e : KrikriJinja::TemplateError | Krikri::FilterPluginError | Krikri::TestPluginError
+        rescue KrikriJinja::TemplateError | Krikri::FilterPluginError | Krikri::TestPluginError
           nil
         end
         return nil unless NoElseUndefined.marker?(head_value)

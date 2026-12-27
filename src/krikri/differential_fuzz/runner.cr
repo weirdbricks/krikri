@@ -99,7 +99,9 @@ module Krikri::DifferentialFuzz
     # for the strictness fixes (per-filter argument validation is its own
     # project).
     FILTER_OPERAND_LENIENCE = [
-      /has no length/, /is not iterable/, /cannot convert .+ to list/,
+      /has no length/, /has no len\(\)/, /is not iterable/, /unhashable type/,
+      /'[<>]' not supported between instances of/,
+      /cannot convert .+ to list/,
       /expects a number/, /No first item/, /No last item/,
       /sequence was empty/, /unsupported operand type\(s\) for \+/,
       /dictsort expects/, /is not callable/, /cannot interpret the precision/,

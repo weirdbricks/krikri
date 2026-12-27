@@ -56,8 +56,38 @@ module Krikri
     end
 
     def self.text(method : KrikriJinja::BoundMethod) : String
-      return method.default_text unless owner = owner_class(method)
-      "<bound method #{owner}.#{method.name} of #{KrikriJinja.stringify(method.owner)}>"
+      if owner = owner_class(method)
+        return "<bound method #{owner}.#{method.name} of #{KrikriJinja.stringify(method.owner)}>"
+      end
+      label = owner_label(method)
+      if label != method.owner_type
+        if method.builtin?
+          return "<built-in method #{method.name} of #{label} object at 0x0>"
+        end
+      end
+      method.default_text
+    end
+
+    # The ansible runtime class of the method's receiver: a YAML-sourced
+    # scalar is its datatag subclass and a lazy container its lazy wrapper
+    # (real prints those names in the method's repr).
+    private def self.owner_label(method : KrikriJinja::BoundMethod) : String
+      owner = method.owner
+      case raw = owner.raw
+      when Hash  then "_AnsibleLazyTemplateDict"
+      when Array then "_AnsibleLazyTemplateList"
+      else
+        if owner.ansible_tagged?
+          case raw
+          when String, KrikriJinja::Markup     then "_AnsibleTaggedStr"
+          when Int64, KrikriJinja::BigIntValue then "_AnsibleTaggedInt"
+          when Float64                         then "_AnsibleTaggedFloat"
+          else                                      method.owner_type
+          end
+        else
+          method.owner_type
+        end
+      end
     end
   end
 
@@ -89,8 +119,10 @@ module Krikri
     when KrikriJinja::BoundMethod then raise MethodStorageError.new(raw)
     when UndefFunction            then raise FunctionStorageError.new(raw.repr)
     when KrikriJinja::RangeValue  then raise ObjectStorageError.new("range", raw.repr)
-    when KrikriJinja::Namespace, KrikriJinja::Cycler, KrikriJinja::Joiner
-      raise ObjectStorageError.new(raw.class.name.split("::").last, KrikriJinja.stringify(value))
+    when KrikriJinja::Joiner      then raise ObjectStorageError.new("Joiner", "<jinja2.utils.Joiner object at 0x0>")
+    when KrikriJinja::Cycler      then raise ObjectStorageError.new("Cycler", "<jinja2.utils.Cycler object at 0x0>")
+    when KrikriJinja::Namespace
+      raise ObjectStorageError.new("Namespace", raw.repr)
     when Array                   then raw.each { |item| refuse_unstorable(item) }
     when Hash                    then raw.each_value { |item| refuse_unstorable(item) }
     when KrikriJinja::TupleValue then raw.items.each { |item| refuse_unstorable(item) }
@@ -812,10 +844,39 @@ module Krikri
     # filter with the RepresenterError's own two-argument repr, so the whole
     # boxed value is walked (issue #2890).
     private def self.reject_markup_for_yaml(value : KrikriJinja::AnyValue, name : String) : Nil
+      if range = first_range(value)
+        raise KrikriJinja::TemplateError.new(
+          PluginFailure.message("filter", default_plugin_name(name),
+            "('cannot represent an object', #{range.repr})"), 0)
+      end
       markup = first_markup(value) || return
       raise KrikriJinja::TemplateError.new(
         PluginFailure.message("filter", default_plugin_name(name),
           "('cannot represent an object', Markup(#{Krikri::PythonRepr.string(markup.value)}))"), 0)
+    end
+
+    private def self.first_range(value : KrikriJinja::AnyValue) : KrikriJinja::RangeValue?
+      case raw = value.raw
+      when KrikriJinja::RangeValue then raw
+      when Array
+        raw.each do |item|
+          found = first_range(item)
+          return found if found
+        end
+        nil
+      when KrikriJinja::TupleValue
+        raw.items.each do |item|
+          found = first_range(item)
+          return found if found
+        end
+        nil
+      when Hash
+        raw.each_value do |item|
+          found = first_range(item)
+          return found if found
+        end
+        nil
+      end
     end
 
     private def self.first_markup(value : KrikriJinja::AnyValue) : KrikriJinja::Markup?
@@ -1616,6 +1677,11 @@ module Krikri
           PluginFailure.message("filter", filter_name,
             "'<' not supported between instances of '#{sort_comparison_type_name(match[1])}' and '#{sort_comparison_type_name(match[2])}'"), 0)
       end
+      if match = detail.match(/\A'<' not supported between instances of '([^']+)' and '([^']+)'\z/)
+        raise KrikriJinja::TemplateError.new(
+          PluginFailure.message("filter", filter_name,
+            "'<' not supported between instances of '#{sort_comparison_type_name(match[1])}' and '#{sort_comparison_type_name(match[2])}'"), 0)
+      end
       raise ex
     end
 
@@ -1625,15 +1691,15 @@ module Krikri
     # sort and groupby, issues #2729 and #2805).
     private def self.sort_comparison_type_name(crystal_class : String) : String
       case name = crystal_class.split('(').first.strip.split("::").last
-      when "String", "Markup"              then "str"
-      when "Int64", "Int32", "BigIntValue" then "int"
-      when "Float64"                       then "float"
-      when "Bool"                          then "bool"
-      when "Array"                         then "_AnsibleLazyTemplateList"
-      when "TupleValue", "GroupTupleValue" then "tuple"
-      when "Hash"                          then "_AnsibleLazyTemplateDict"
-      when "Nil"                           then "NoneType"
-      else                                      name
+      when "String", "Markup", "str"                then "str"
+      when "Int64", "Int32", "BigIntValue", "int"   then "int"
+      when "Float64", "float"                       then "float"
+      when "Bool", "bool"                           then "bool"
+      when "Array", "list"                          then "_AnsibleLazyTemplateList"
+      when "TupleValue", "GroupTupleValue", "tuple" then "tuple"
+      when "Hash", "dict"                           then "_AnsibleLazyTemplateDict"
+      when "Nil", "NoneType"                        then "NoneType"
+      else                                               name
       end
     end
 
@@ -2886,10 +2952,10 @@ module Krikri
       # str where real refuses markupsafe's Markup (see
       # #reject_markup_for_yaml, issue #2890).
       KrikriJinja.register_default_filter("to_nice_yaml") do |value, _args, kwargs, _context|
+        reject_markup_for_yaml(value, "to_nice_yaml")
         native = KrikriJinja.to_json_any(value)
         sort_keys = kwargs["sort_keys"]?.try { |flag| py_truthy(KrikriJinja.to_json_any(flag)) }
         indent = kwargs["indent"]?.try { |arg| KrikriJinja.to_json_any(arg).as_i? } || 4
-        reject_markup_for_yaml(value, "to_nice_yaml")
         KrikriJinja::AnyValue.new(Krikri::PyDump.yaml(native, indent, false, sort_keys.nil? ? true : sort_keys))
       end
 
@@ -3438,7 +3504,7 @@ module Krikri
       # tables: dict/list attributes are METHODS (a mapping key is a miss),
       # int's real/imag/numerator/denominator are values, and a miss is the
       # STRICT marker carrying getattr's message (issue #2768).
-      KrikriJinja.register_default_filter("attr") do |v, args, kwargs, c|
+      KrikriJinja.register_default_filter("attr") do |v, args, kwargs, ctx|
         # do_attr(environment, obj, name) is a plain Python function, so
         # CPython's call binding runs before its body: an unexpected
         # keyword, a duplicate `name`, then the positional count.
@@ -3470,7 +3536,7 @@ module Krikri
           next attr_undefined(operand_raw)
         end
         if found = attr_attribute(v, name)
-          next c.adopt(found)
+          next ctx.adopt(found)
         end
         missing = KrikriJinja::StrictUndefined.new(name, chainable: true)
         missing.hint = Krikri::AttributeMissWording.attribute_miss_wording(attr_operand_type_name(operand_raw), name)
