@@ -61,3 +61,24 @@
     - name: "D l[0:1] is defined"
       debug: {msg: "{{ l[0:1] is defined }}"}
       ignore_errors: true
+    - name: "D d[0:1]"
+      debug: {msg: "{{ d[0:1] }}"}
+      ignore_errors: true
+    - name: "D d[0:1] | default('D')"
+      debug: {msg: "{{ d[0:1] | default('D') }}"}
+      ignore_errors: true
+    - name: "W d[0:1]"
+      debug: {msg: ran}
+      when: "d[0:1]"
+      ignore_errors: true
+    - name: "W d[0:1] | default('D')"
+      debug: {msg: ran}
+      when: "d[0:1] | default('D')"
+      ignore_errors: true
+    - name: "D d[0:1] is defined"
+      debug: {msg: "{{ d[0:1] is defined }}"}
+      ignore_errors: true
+    - name: "W d[0:1] is defined"
+      debug: {msg: ran}
+      when: "d[0:1] is defined"
+      ignore_errors: true

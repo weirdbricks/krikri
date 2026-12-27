@@ -486,6 +486,7 @@ module Krikri
           rescue ex : Krikri::FilterPluginError | Krikri::TestPluginError
             raise ex
           rescue ex : KrikriJinja::TemplateError
+            raise Krikri.slice_render_error(ex) if Krikri.slice_template_error?(ex)
             raise_ternary_undefined(ex, expr)
             evaluate_ternary(ternary)
           end
@@ -495,6 +496,7 @@ module Krikri
           rescue ex : Krikri::FilterPluginError | Krikri::TestPluginError
             raise ex
           rescue ex : KrikriJinja::TemplateError
+            raise Krikri.slice_render_error(ex) if Krikri.slice_template_error?(ex)
             raise_ternary_undefined(ex, expr)
             evaluate_ternary_no_else(ternary_no_else)
           end
@@ -537,7 +539,8 @@ module Krikri
             render_via_jinja_text(expr)
           rescue ex : Krikri::FilterPluginError | Krikri::TestPluginError
             raise ex
-          rescue KrikriJinja::TemplateError
+          rescue ex : KrikriJinja::TemplateError
+            raise Krikri.slice_render_error(ex) if Krikri.slice_template_error?(ex)
             evaluate_value_or_and(expr) || (ConditionalEvaluator.evaluate(expr, @vars) ? "True" : "False")
           end
         else
@@ -1434,7 +1437,8 @@ module Krikri
             render_via_jinja_formatted(expr)
           rescue ex : Krikri::FilterPluginError | Krikri::TestPluginError
             raise ex
-          rescue KrikriJinja::TemplateError
+          rescue ex : KrikriJinja::TemplateError
+            raise Krikri.slice_render_error(ex) if Krikri.slice_template_error?(ex)
             @slicer.slice(expr)
           end
         end
@@ -3406,6 +3410,7 @@ module Krikri
         value = render_via_jinja_value(expr)
         value ? @lookup.format_value(value) : undefined_render(expr)
       rescue ex : KrikriJinja::TemplateError
+        raise Krikri.slice_render_error(ex) if Krikri.slice_template_error?(ex)
         if Krikri::PlusMinusOperandError.zero_division_message?(ex.raw_message)
           raise Krikri::PlusMinusOperandError.new(ex.raw_message)
         end

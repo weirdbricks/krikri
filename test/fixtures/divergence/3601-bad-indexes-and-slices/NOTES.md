@@ -14,6 +14,9 @@ TypeErrors (and evaluated the left operand strictly too early), so
 a list whose member divides by zero omitted the `Error rendering template: `
 prefix. Subscript misses now word from object_type/attribute/key, and
 membership uses the engine's Python semantics with runtime type names.
+Dict slicing (`d[0:1]`) raised a Runtime `slice(0, 1, None)` error instead of
+being modeled as an undefined value, so `| default(...)`, `is defined` and
+`when:` all fail the task like ansible-core 2.21.6.
 
 **Fixture.** Localhost debug tasks for the issue expressions and the
 matching `when:` forms, including debug `var:` over a container whose leaf

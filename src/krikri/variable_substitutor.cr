@@ -852,6 +852,18 @@ module Krikri
     template_type_error_wording(error.raw_message)
   end
 
+  # Python 3.12+ slices are hashable, so a dict lookup with a slice key raises
+  # KeyError(slice(...)), which Jinja/ansible surface as a render failure.
+  def self.slice_template_error?(error : KrikriJinja::TemplateError) : Bool
+    raw = error.raw_message
+    error.kind == KrikriJinja::ErrorKind::Runtime &&
+      raw.starts_with?("slice(") && raw.ends_with?(')')
+  end
+
+  def self.slice_render_error(error : KrikriJinja::TemplateError) : RenderExpressionError
+    RenderExpressionError.new(error.raw_message)
+  end
+
   private def self.iteration_python_name_for_label(label : String) : String?
     {
       "NoneType" => "NoneType",

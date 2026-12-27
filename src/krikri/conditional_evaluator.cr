@@ -1089,6 +1089,7 @@ module Krikri
       value = VariableSubstitutor::JinjaRenderer.evaluate_structured(condition, vars, strict: true)
       value.try(&.as_bool?) || false
     rescue e : KrikriJinja::TemplateError
+      raise Krikri.slice_render_error(e) if Krikri.slice_template_error?(e)
       if wrapped = Krikri::EnginePluginArgumentError.from_template_error(e, condition)
         raise wrapped
       end
@@ -1103,6 +1104,7 @@ module Krikri
       resolver = VariableSubstitutor::JinjaVarResolver.new(vars, VarSubstitutor.new(vars: vars))
       engine.render_parsed(engine.parsed_template(template), resolver: resolver)
     rescue e : KrikriJinja::TemplateError
+      raise Krikri.slice_render_error(e) if Krikri.slice_template_error?(e)
       if wrapped = Krikri::EnginePluginArgumentError.from_template_error(e, source)
         raise wrapped
       end
@@ -2825,6 +2827,9 @@ module Krikri
         if operand.includes?(':') && operand.includes?('[')
           begin
             return !VariableSubstitutor::JinjaRenderer.evaluate_structured(operand, vars).nil?
+          rescue e : KrikriJinja::TemplateError
+            raise Krikri.slice_render_error(e) if Krikri.slice_template_error?(e)
+            # fall back to the hand-rolled lookup for shapes the engine declines
           rescue
             # fall back to the hand-rolled lookup for shapes the engine declines
           end
