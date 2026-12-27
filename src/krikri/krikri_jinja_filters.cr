@@ -36,33 +36,28 @@ module Krikri
     end
   end
 
-  # Real's getattr on a lazy container hands back a genuine Python bound
-  # method. ansible refuses to store or render one, and `| string` prints
-  # its repr. The repr is stable only for the methods the lazy subclass
-  # defines in Python (`items`, `values`, `get`, `pop`, `popitem`,
-  # `setdefault`); the inherited C methods report an address instead, so
-  # only the Python ones become this type (issue #2806).
-  class BoundMethodValue < KrikriJinja::Callable
-    getter name : String
-    getter owner_repr : String
+  # Real's lazy containers define some methods in Python (`items`, `values`,
+  # `get`, `pop`, `popitem`, `setdefault`). Those are genuine bound methods,
+  # printed with their container; the inherited C ones print an address
+  # (issue #2806).
+  module LazyMethods
+    DICT_METHODS = %w[get items pop popitem setdefault values]
+    LIST_METHODS = %w[pop]
 
-    def initialize(@owner_class : String, @owner_repr : String, @name : String,
-                   @target : KrikriJinja::Callable)
+    def self.owner_class(method : KrikriJinja::BoundMethod) : String?
+      case method.owner.raw
+      when Hash  then "_AnsibleLazyTemplateDict" if DICT_METHODS.includes?(method.name)
+      when Array then "_AnsibleLazyTemplateList" if LIST_METHODS.includes?(method.name)
+      end
     end
 
-    def call(args : Array(KrikriJinja::AnyValue), kwargs : Hash(String, KrikriJinja::AnyValue),
-             ctx : KrikriJinja::Context) : KrikriJinja::AnyValue
-      @target.call(args, kwargs, ctx)
+    def self.type_name(method : KrikriJinja::BoundMethod) : String
+      owner_class(method) ? "method" : method.type_name
     end
 
-    # Python's bound-method repr: `<bound method OWNER.name of RECEIVER>`,
-    # with the receiver printed the way Python reprs it.
-    def repr : String
-      "<bound method #{@owner_class}.#{@name} of #{@owner_repr}>"
-    end
-
-    def to_s(io : IO) : Nil
-      io << repr
+    def self.text(method : KrikriJinja::BoundMethod) : String
+      return method.default_text unless owner = owner_class(method)
+      "<bound method #{owner}.#{method.name} of #{KrikriJinja.stringify(method.owner)}>"
     end
   end
 
@@ -80,8 +75,8 @@ module Krikri
   end
 
   class MethodStorageError < VariableStorageError
-    def initialize(repr : String)
-      super("method", repr)
+    def initialize(method : KrikriJinja::BoundMethod)
+      super(LazyMethods.type_name(method), method.text)
     end
   end
 
@@ -124,8 +119,8 @@ module Krikri
   # ansible's to_json filter serializes through a profile no Python method
   # can satisfy (issue #2806, live-verified vs 2.21.6).
   class MethodJsonError < KrikriJinja::TemplateError
-    def initialize
-      super("Object of type 'method' is not JSON serializable by the 'tagless' profile.", 0)
+    def initialize(method : KrikriJinja::BoundMethod)
+      super("Object of type '#{LazyMethods.type_name(method)}' is not JSON serializable by the 'tagless' profile.", 0)
     end
   end
 end
@@ -167,86 +162,6 @@ module KrikriJinja
       end
     end
   end
-
-  class Evaluator
-    # Filters ansible marks accept_args_markers: they receive Marker
-    # arguments and decide themselves (default picks its fallback, mandatory
-    # reports the missing name, ternary passes arguments through, type_debug
-    # names the marker). Every other filter returns the first marker among
-    # its arguments WITHOUT running (ansible's _invoke_plugin).
-    ARG_MARKER_TOLERANT_FILTERS = Set{"default", "d", "type_debug", "mandatory", "ternary"}
-    # Filters that inspect a Marker value without consuming it: default/
-    # d choose their fallback, type_debug names it, mandatory reports it.
-    VALUE_MARKER_TOLERANT_FILTERS = Set{"default", "d", "type_debug", "mandatory"}
-
-    private def marker_filter_name(name : String) : String
-      short = name.count('.') >= 2 ? name.rpartition('.')[2] : name
-      short.downcase
-    end
-
-    # A CondExprUndefined (false else-less inline conditional) is Jinja's
-    # base Undefined, not an ansible Marker: filters receive it as a value
-    # (`int` fails with the no-else reason, `default` passes it through,
-    # `bool` coerces it to False with a deprecation).
-    private def marker_value?(raw) : Bool
-      raw.is_a?(Undefined) && !raw.is_a?(CondExprUndefined)
-    end
-
-    private def first_undefined_marker(args : Array(AnyValue), kwargs : Hash(String, AnyValue)) : AnyValue?
-      args.each { |arg| return arg if marker_value?(arg.raw) }
-      kwargs.each_value { |arg| return arg if marker_value?(arg.raw) }
-      nil
-    end
-
-    # ansible's _invoke_plugin semantics for a filter call: a filter not
-    # marked accept_args_markers returns the first Marker among its args
-    # before running, and a Marker consumed inside the filter call becomes
-    # the call's result (MarkerError is caught and the source marker
-    # returned). Without that, `(a | replace('a', bad)) | default('zz')`
-    # failed eagerly instead of letting default rescue the marker, and
-    # `bad | abs` silently fabricated a value in the hand-rolled fallback.
-    private def eval_filter(expr : Nodes::FilterNode) : AnyValue
-      value = eval(expr.target)
-      f = @ctx.filter(expr.name) ||
-          raise KrikriJinja.unknown_name_error("filter", expr.name, expr.line, expr.soft?)
-      args, kwargs = eval_call_arguments(expr.args, expr.kwargs)
-      ArgValidation.validate_filter(expr.name, args, kwargs)
-      name = marker_filter_name(expr.name)
-      arg_marker = first_undefined_marker(args, kwargs)
-      if arg_marker && !ARG_MARKER_TOLERANT_FILTERS.includes?(name)
-        return arg_marker
-      end
-      value_marker = marker_value?(value.raw) ? value : nil
-      if value_marker && !value.raw.as(Undefined).strict? &&
-         name.in?("list", "length") && !Krikri::VarSubstitutor.strict_span_active?
-        # Outside a task/condition strict span the engine's long-standing
-        # lenient filter results (`missing | list` -> [], `missing | length`
-        # -> 0) are preserved; inside one the ansible marker semantics apply.
-        value_marker = nil
-      end
-      if value_marker && !VALUE_MARKER_TOLERANT_FILTERS.includes?(name)
-        return value_marker
-      end
-      result = begin
-        f.call(value, args, kwargs, @ctx)
-      rescue e : TemplateError
-        if e.kind == ErrorKind::Undefined &&
-           !e.raw_message.starts_with?("The filter plugin '") &&
-           name != "mandatory"
-          if marker = arg_marker || value_marker
-            return marker
-          end
-          hint = e.raw_message.sub(/\Aline \d+: /, "")
-          marker = StrictUndefined.new(nil, chainable: true)
-          marker.hint = hint
-          return AnyValue.new(marker)
-        end
-        raise e
-      end
-      raw = result.raw
-      raw.is_a?(GeneratorValue) ? AnyValue.new(raw.materialize) : result
-    end
-  end
 end
 
 module Krikri
@@ -255,6 +170,216 @@ module Krikri
   # expression evaluation and template rendering resolve the same names with
   # the same semantics.
   module KrikriJinjaFilters
+    # Filters whose undefined value or arguments they handle themselves:
+    # default/d pick their fallback, type_debug names the marker, mandatory
+    # reports the missing name, ternary returns an argument untouched.
+    UNDEFINED_TOLERANT_FILTERS = Set{"default", "d", "type_debug", "mandatory", "ternary"}
+    # Filters whose value is a container they only read selectively (or hand
+    # on lazily), so the engine leaves the container alone and the hook below
+    # decides which reads consume a deferred member.
+    CONTAINER_POLICY_FILTERS = Set{
+      "combine", "selectattr", "rejectattr", "map", "select", "reject",
+      "path_join", "list", "length", "count",
+    }
+    # Tests whose answer depends only on the operand's type or presence,
+    # never on reading its container members (`l is defined`, `l is
+    # sequence`).
+    NON_CONSUMING_TESTS = Set{
+      "defined", "undefined", "none", "string", "number", "integer",
+      "float", "boolean", "mapping", "sequence", "iterable", "callable",
+      "sameas", "escaped", "filter", "test",
+    }
+
+    private def self.undefined_tolerant_short_name(name : String) : String
+      (name.count('.') >= 2 ? name.rpartition('.')[2] : name).downcase
+    end
+
+    # The engine calls this on a filter's or test's value and arguments
+    # before it runs. A non-tolerant filter consumes a deferred container
+    # member, so the member resolves (and raises its missing name when it
+    # bottoms out at an unset variable); tests only consume the members
+    # their kind actually reads (issue #3596).
+    def self.undefined_propagation_hook(kind : String, name : String, value : KrikriJinja::AnyValue,
+                                        args : Array(KrikriJinja::AnyValue),
+                                        kwargs : Hash(String, KrikriJinja::AnyValue)) : KrikriJinja::AnyValue
+      short = undefined_tolerant_short_name(name)
+      if kind == "test"
+        unless NON_CONSUMING_TESTS.includes?(short)
+          resolve_deferred_members(value)
+          args.each { |arg| resolve_deferred_members(arg) }
+          kwargs.each_value { |arg| resolve_deferred_members(arg) }
+        end
+        return value
+      end
+      return value if UNDEFINED_TOLERANT_FILTERS.includes?(short)
+      if short == "regex_replace"
+        raise_unhashable_regex_arg(args)
+        raise_unhashable_regex_arg(kwargs.values)
+      end
+      # length/count only measure the container; they never read its
+      # members, so a lazy container still answers (a direct undefined
+      # value is propagated by the engine before this hook).
+      return value if short.in?("length", "count", "list")
+      case short
+      when "combine", "selectattr", "rejectattr", "path_join"
+        return value
+      when "first", "last"
+        if items = value.raw.as?(Array)
+          (short == "first" ? items.first? : items.last?).try { |item| resolve_deferred_members(item) }
+        end
+        return value
+      when "map"
+        unless kwargs.has_key?("attribute")
+          consume_undefined(value)
+          args.each { |arg| consume_undefined(arg) }
+          kwargs.each_value { |arg| consume_undefined(arg) }
+        end
+        return value
+      when "select", "reject"
+        test_name = (args[0]?.try(&.raw.as?(String)) || kwargs["test"]?.try(&.raw.as?(String))).to_s
+        return value if test_name.in?("defined", "undefined")
+        consume_undefined(value)
+        args.each { |arg| consume_undefined(arg) }
+        kwargs.each_value { |arg| consume_undefined(arg) }
+        return value
+      end
+      resolve_deferred_members(value)
+      args.each { |arg| resolve_deferred_members(arg) }
+      kwargs.each_value { |arg| resolve_deferred_members(arg) }
+      value
+    end
+
+    # real's regex_replace hands its pattern/replacement straight to Python's
+    # regex engine, which rejects a lazy container operand as unhashable
+    # before reading its members.
+    private def self.raise_unhashable_regex_arg(args : Array(KrikriJinja::AnyValue)) : Nil
+      args.each do |arg|
+        type_name = case arg.raw
+                    when Array then "'_AnsibleLazyTemplateList'"
+                    when Hash  then "'_AnsibleLazyTemplateDict'"
+                    end
+        next unless type_name
+        raise KrikriJinja::TemplateError.new(
+          PluginFailure.message("filter", "ansible.builtin.regex_replace",
+            "unhashable type: #{type_name}"), 0)
+      end
+    end
+
+    private def self.strict_or_nested_undefined(value : KrikriJinja::AnyValue) : KrikriJinja::AnyValue?
+      case raw = value.raw
+      when KrikriJinja::CondExprUndefined
+        nil
+      when KrikriJinja::Undefined
+        return value if raw.is_a?(KrikriJinja::StrictUndefined)
+        marker = KrikriJinja::StrictUndefined.new(raw.name, raw.chainable)
+        marker.hint = raw.hint
+        KrikriJinja::AnyValue.new(marker)
+      when Array
+        raw.each do |item|
+          if found = strict_or_nested_undefined(item)
+            return found
+          end
+        end
+        nil
+      when Hash
+        raw.each_value do |item|
+          if found = strict_or_nested_undefined(item)
+            return found
+          end
+        end
+        nil
+      when KrikriJinja::TupleValue
+        raw.items.each do |item|
+          if found = strict_or_nested_undefined(item)
+            return found
+          end
+        end
+        nil
+      when KrikriJinja::GeneratorValue
+        raw.items.each do |item|
+          if found = strict_or_nested_undefined(item)
+            return found
+          end
+        end
+        nil
+      end
+    end
+
+    private def self.register_lenient_collection_filters : Nil
+      list_builtin = KrikriJinja.default_engine.filters["list"]?
+      if list_builtin
+        KrikriJinja.register_default_filter("list") do |value, args, kwargs, context|
+          if (raw = value.raw).is_a?(KrikriJinja::Undefined) && !raw.is_a?(KrikriJinja::CondExprUndefined)
+            if !raw.strict? && !Krikri::VarSubstitutor.strict_span_active?
+              next KrikriJinja::AnyValue.new([] of KrikriJinja::AnyValue)
+            end
+            if raw.is_a?(KrikriJinja::StrictUndefined)
+              next value
+            end
+            marker = KrikriJinja::StrictUndefined.new(raw.name, raw.chainable)
+            marker.hint = raw.hint
+            next KrikriJinja::AnyValue.new(marker)
+          end
+          if found = strict_or_nested_undefined(value)
+            next found
+          end
+          list_builtin.call(value, args, kwargs, context)
+        end
+      end
+      {"length", "count"}.each do |name|
+        builtin = KrikriJinja.default_engine.filters[name]?
+        next unless builtin
+        KrikriJinja.register_default_filter(name) do |value, args, kwargs, context|
+          if (raw = value.raw).is_a?(KrikriJinja::Undefined) && !raw.is_a?(KrikriJinja::CondExprUndefined)
+            if !raw.strict? && !Krikri::VarSubstitutor.strict_span_active?
+              next KrikriJinja::AnyValue.new(0i64)
+            end
+            if raw.is_a?(KrikriJinja::StrictUndefined)
+              next value
+            end
+            marker = KrikriJinja::StrictUndefined.new(raw.name, raw.chainable)
+            marker.hint = raw.hint
+            next KrikriJinja::AnyValue.new(marker)
+          end
+          builtin.call(value, args, kwargs, context)
+        end
+      end
+    end
+
+    private def self.resolve_deferred_members(value : KrikriJinja::AnyValue) : Nil
+      case raw = value.raw
+      when Array
+        raw.each { |item| resolve_deferred_members(item) }
+      when Hash
+        raw.each_value { |item| resolve_deferred_members(item) }
+      when KrikriJinja::TupleValue
+        raw.items.each { |item| resolve_deferred_members(item) }
+      when KrikriJinja::GeneratorValue
+        raw.items.each { |item| resolve_deferred_members(item) }
+      when Krikri::DeferredUndefined
+        raise KrikriJinja::TemplateError.new(raw.hint || "'undefined' is undefined", 0,
+          kind: KrikriJinja::ErrorKind::Undefined)
+      end
+    end
+
+    private def self.consume_undefined(value : KrikriJinja::AnyValue) : Nil
+      case raw = value.raw
+      when KrikriJinja::CondExprUndefined
+        return
+      when KrikriJinja::Undefined
+        raise KrikriJinja::TemplateError.new(KrikriJinja.undefined_message(raw), 0,
+          kind: KrikriJinja::ErrorKind::Undefined)
+      when Array
+        raw.each { |item| consume_undefined(item) }
+      when Hash
+        raw.each_value { |item| consume_undefined(item) }
+      when KrikriJinja::TupleValue
+        raw.items.each { |item| consume_undefined(item) }
+      when KrikriJinja::GeneratorValue
+        raw.items.each { |item| consume_undefined(item) }
+      end
+    end
+
     # A deferred container member reaches the engine as DeferredUndefined
     # (see JinjaRenderer.engine_value_from_json); JSON-level filters and
     # tests treat it as the raw template text the lazy container holds, so an
@@ -615,7 +740,7 @@ module Krikri
       when KrikriJinja::Undefined          then "UndefinedMarker"
       when KrikriJinja::MacroCallable      then "Macro"
       when KrikriJinja::LoopObject         then "LoopContext"
-      when BoundMethodValue                then "method"
+      when KrikriJinja::BoundMethod        then LazyMethods.type_name(raw)
       when KrikriJinja::SimpleCallable     then raw.name
       when JinjaDateTime::DateTime         then "datetime"
       when String
@@ -1538,6 +1663,18 @@ module Krikri
 
     def self.register : Nil
       KrikriJinja.default_engine.finalize = KrikriJinja::ANSIBLE_OUTPUT_FINALIZE
+      # Undefined propagates through filters and consuming tests instead of
+      # reaching a filter as a placeholder (issues #3596, #3597); the host
+      # names the tolerant filters and resolves its lazy members in the hook.
+      KrikriJinja.default_engine.undefined_propagation = true
+      KrikriJinja.default_engine.bound_method_text = ->(method : KrikriJinja::BoundMethod) { LazyMethods.text(method) }
+      KrikriJinja.default_engine.bound_method_json = ->(method : KrikriJinja::BoundMethod) : JSON::Any { raise MethodJsonError.new(method) }
+      KrikriJinja.default_engine.undefined_value_filters = UNDEFINED_TOLERANT_FILTERS | CONTAINER_POLICY_FILTERS
+      KrikriJinja.default_engine.undefined_argument_filters = UNDEFINED_TOLERANT_FILTERS
+      register_lenient_collection_filters
+      KrikriJinja.default_engine.undefined_hook = ->(kind : String, name : String, value : KrikriJinja::AnyValue, hook_args : Array(KrikriJinja::AnyValue), hook_kwargs : Hash(String, KrikriJinja::AnyValue)) do
+        KrikriJinjaFilters.undefined_propagation_hook(kind, name, value, hook_args, hook_kwargs)
+      end
       # The engine's own random filter only recognises Int64/Bool as ints,
       # so a Python int wider than Int64 is treated as a sequence and fails
       # with "'int' object is not iterable"; ansible's rand() also reports
@@ -1987,11 +2124,15 @@ module Krikri
           raise KrikriJinja::TemplateError.new(
             PluginFailure.message("filter", "ansible.builtin.ternary", detail), 0)
         end
-        # A LENIENT undefined condition acts like JSON null: the none_val
-        # branch wins when one was given. A STRICT one raises here, matching
+        # A false else-less inline conditional is an undefined condition that
+        # acts like JSON null: the none_val branch wins when one was given.
+        # Any other undefined condition raises its missing name, matching
         # real's bool(undefined) inside the filter.
-        lenient_undefined = value.raw.is_a?(KrikriJinja::Undefined) &&
-                            !value.raw.as(KrikriJinja::Undefined).strict?
+        if (undefined = value.raw.as?(KrikriJinja::Undefined)) &&
+           !undefined.is_a?(KrikriJinja::CondExprUndefined)
+          next value
+        end
+        lenient_undefined = value.raw.is_a?(KrikriJinja::CondExprUndefined)
         true_val = args[0]? || kwargs["true_val"]? || KrikriJinja::AnyValue.new(nil)
         false_val = args[1]? || kwargs["false_val"]? || KrikriJinja::AnyValue.new(nil)
         none_arg = args[2]?
@@ -2439,10 +2580,9 @@ module Krikri
           # filter-plugin wording, not the generic "not JSON compatible"
           # wording every other JSON-level filter failure keeps (issue
           # #2806, live-verified vs 2.21.6).
-          if filter_name == "to_json" && value.raw.is_a?(Krikri::BoundMethodValue)
+          if filter_name == "to_json" && (method = value.raw.as?(KrikriJinja::BoundMethod))
             raise KrikriJinja::TemplateError.new(
-              PluginFailure.message("filter", "ansible.builtin.to_json",
-                "Object of type 'method' is not JSON serializable by the 'tagless' profile."), 0)
+              PluginFailure.message("filter", "ansible.builtin.to_json", MethodJsonError.new(method).raw_message), 0)
           end
           if filter_name == "to_json" && value.raw.is_a?(KrikriJinja::CondExprUndefined)
             raise KrikriJinja::TemplateError.new(
@@ -3256,7 +3396,7 @@ module Krikri
       # tables: dict/list attributes are METHODS (a mapping key is a miss),
       # int's real/imag/numerator/denominator are values, and a miss is the
       # STRICT marker carrying getattr's message (issue #2768).
-      KrikriJinja.register_default_filter("attr") do |v, args, kwargs, _c|
+      KrikriJinja.register_default_filter("attr") do |v, args, kwargs, c|
         # do_attr(environment, obj, name) is a plain Python function, so
         # CPython's call binding runs before its body: an unexpected
         # keyword, a duplicate `name`, then the positional count.
@@ -3288,7 +3428,7 @@ module Krikri
           next attr_undefined(operand_raw)
         end
         if found = attr_attribute(v, name)
-          next found
+          next c.adopt(found)
         end
         missing = KrikriJinja::StrictUndefined.new(name, chainable: true)
         missing.hint = Krikri::AttributeMissWording.attribute_miss_wording(attr_operand_type_name(operand_raw), name)
@@ -3336,8 +3476,6 @@ module Krikri
     # (dict's `keys`/`update`, list's `append`) reprs with an address that
     # changes per run, so it keeps the engine's plain callable (issue
     # #2806, live-verified vs 2.21.6).
-    ATTR_DICT_BOUND_METHODS = %w[get items pop popitem setdefault values]
-    ATTR_LIST_BOUND_METHODS = %w[pop]
     # Attribute names jinja invents for its own dot lookup (groupby's
     # namedtuple fields, `first`/`last`); plain str/list have none of them,
     # so attr must not resolve them.
@@ -3428,12 +3566,12 @@ module Krikri
         return nil unless ATTR_DICT_ATTRIBUTES.includes?(name)
         found = name == "fromkeys" ? attr_dict_fromkeys : KrikriJinja::PyMethods.lookup(value, name)
         return nil unless found
-        ATTR_DICT_BOUND_METHODS.includes?(name) ? attr_bound_method(value, found, name) : found
+        found
       when Array
         return nil unless ATTR_LIST_ATTRIBUTES.includes?(name)
         found = KrikriJinja.get_attr(value, name)
         return nil unless found
-        ATTR_LIST_BOUND_METHODS.includes?(name) ? attr_bound_method(value, found, name) : found
+        found
       when String
         return nil if ATTR_NON_PYTHON_ATTRIBUTES.includes?(name)
         KrikriJinja.get_attr(value, name)
@@ -3445,20 +3583,6 @@ module Krikri
       end
     end
 
-    # A Python-defined method of a lazy container is getattr's bound method;
-    # wrapping it gives the stable repr (and the storage refusal) real
-    # reports, while the call itself still forwards to the engine's own
-    # implementation (issue #2806).
-    private def self.attr_bound_method(value : KrikriJinja::AnyValue, found : KrikriJinja::AnyValue,
-                                       name : String) : KrikriJinja::AnyValue
-      target = found.raw
-      return found unless target.is_a?(KrikriJinja::Callable)
-      owner = value.raw.is_a?(Hash) ? "_AnsibleLazyTemplateDict" : "_AnsibleLazyTemplateList"
-      KrikriJinja::AnyValue.new(
-        BoundMethodValue.new(owner, KrikriJinja.stringify(value), name, target)
-      )
-    end
-
     # An instance's fromkeys delegates to the class, and real's lazy dict
     # cannot be constructed that way (live-verified vs 2.21.6).
     private def self.attr_dict_fromkeys : KrikriJinja::AnyValue
@@ -3467,29 +3591,6 @@ module Krikri
           "_AnsibleLazyTemplateDict.__init__() missing 1 required positional argument: 'contents'", 0)
       end)
     end
-  end
-end
-
-module KrikriJinja
-  # Real prints a bound method's repr wherever the value is stringified -
-  # `| string` and the storage-failure chain's innermost record alike. The
-  # engine's own stringify only knows its own callable marker (<callable>),
-  # so the bound-method type answers before it (issue #2806).
-  def self.stringify(value : AnyValue, escape : Bool = false) : String
-    if (raw = value.raw).is_a?(::Krikri::BoundMethodValue)
-      return escape ? escape_html(raw.repr) : raw.repr
-    end
-    previous_def
-  end
-
-  # A Python method never crosses into JSON: ansible's to_json filter and
-  # every storage conversion report it with the profile's own wording
-  # (issue #2806, live-verified vs 2.21.6).
-  def self.to_json_any(value : AnyValue) : JSON::Any
-    if value.raw.is_a?(::Krikri::BoundMethodValue)
-      raise ::Krikri::MethodJsonError.new
-    end
-    previous_def
   end
 end
 

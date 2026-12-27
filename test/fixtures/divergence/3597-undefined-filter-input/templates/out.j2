@@ -1,0 +1,4 @@
+A={{ [nope, 'b'] | string | default('D') }}
+B={{ l | string | default('D') }}
+C={{ 'abc' | replace('b', l) | default('D') }}
+D={% set x = [nope, 'b'] | upper | default('D') %}{{ x }}

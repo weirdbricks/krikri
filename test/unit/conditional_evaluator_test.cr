@@ -2239,7 +2239,7 @@ describe Krikri::ConditionalEvaluator do
         )
       end
       Krikri::UnsafeValues.verbatim?("{{ ansible_port }}").must_equal(false)
-      assert_raises_message(Krikri::UndefinedVariableError, /'ansible_port' is undefined/) do
+      assert_raises_message(Krikri::ConditionalEvaluator::UndefinedVariableError, /'ansible_port' is undefined/) do
         Krikri::ConditionalEvaluator.evaluate(
           "BOOTSTRAP | to_json | length > 0", lazy_bootstrap_vars, strict: true, raise_undefined: true
         )
@@ -2247,7 +2247,7 @@ describe Krikri::ConditionalEvaluator do
     end
 
     it "raises when the condition serializes the whole container" do
-      assert_raises_message(Krikri::UndefinedVariableError, /'ansible_port' is undefined/) do
+      assert_raises_message(Krikri::ConditionalEvaluator::UndefinedVariableError, /'ansible_port' is undefined/) do
         Krikri::ConditionalEvaluator.evaluate(
           "BOOTSTRAP | to_json | length > 0", lazy_bootstrap_vars, strict: true, raise_undefined: true
         )

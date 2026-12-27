@@ -45,16 +45,20 @@ describe "conditional container re-render (conditional_container_rerender_test.c
     Krikri::ConditionalEvaluator.evaluate("conf.users == ['root']", nested).must_equal(true)
   end
 
-  it "keeps a container leaf that bottoms out at an undefined name raw (lazy, like round 952484)" do
-    # The untouched-undefined-sibling round-952484 semantics in comparison
-    # form: an unresolvable leaf is left in its raw form rather than
-    # failing a comparison that never needs it, in both the task-level
-    # and lenient evaluation paths.
+  it "fails a strict comparison that reads an undefined leaf" do
+    # ansible-core 2.21.6 fails `accounts != ['root']` when the two lists have
+    # the same length, because comparing them reads the leaf. With different
+    # lengths Python never looks at the items (issue #3596).
     dangling = {
       "accounts" => JSON.parse(%(["{{ myuser }}"])),
     }
+    ["accounts != ['root']", "accounts == ['root']"].each do |condition|
+      assert_raises_message(Krikri::ConditionalEvaluator::UndefinedVariableError, /'myuser' is undefined/) do
+        Krikri::ConditionalEvaluator.evaluate(condition, dangling, raise_undefined: true)
+      end
+    end
+    Krikri::ConditionalEvaluator.evaluate("accounts != ['a', 'b']", dangling, raise_undefined: true).must_equal(true)
     Krikri::ConditionalEvaluator.evaluate("accounts != ['root']", dangling).must_equal(true)
-    Krikri::ConditionalEvaluator.evaluate("accounts != ['root']", dangling, raise_undefined: true).must_equal(true)
     Krikri::ConditionalEvaluator.evaluate("accounts == ['root']", dangling).must_equal(false)
   end
 

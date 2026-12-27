@@ -811,8 +811,8 @@ module Krikri
           # conversion refuses it (issues #2806 and #2815, live-verified vs
           # 2.21.6).
           case raw = value.raw
-          when Krikri::BoundMethodValue
-            raise Krikri::MethodStorageError.new(raw.repr)
+          when KrikriJinja::BoundMethod
+            raise Krikri::MethodStorageError.new(raw)
           when Krikri::UndefFunction
             raise Krikri::FunctionStorageError.new(raw.repr)
           end

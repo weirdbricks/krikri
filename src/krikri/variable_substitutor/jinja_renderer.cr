@@ -929,8 +929,8 @@ module Krikri
           # 2.21.6). The bare `undef` name is the same refusal with the
           # function type (issue #2815).
           case raw = value.raw
-          when Krikri::BoundMethodValue
-            raise Krikri::MethodStorageError.new(raw.repr)
+          when KrikriJinja::BoundMethod
+            raise Krikri::MethodStorageError.new(raw)
           when Krikri::UndefFunction
             raise Krikri::FunctionStorageError.new(raw.repr)
           end
@@ -1516,11 +1516,10 @@ module Krikri
           return rerender_selected_container(raw_value, substitutor, paths, deferred, nil, owner) unless paths.empty?
           return raw_value
         end
-        # Hash only: a top-level LIST is consumed whole by its readers
-        # (a `msg: "{{ dep_list }}"` arg, selectattr/map over its items),
-        # where ansible fails on the undefined leaf at that read; only a
-        # dict's untouched sibling KEY stays lazy (#422).
-        if raw_value.raw.is_a?(Hash) && deferred
+        # Both dicts and lists are lazy containers in ansible: a member is
+        # rendered only when a read reaches it, so a filter argument that
+        # ignores it stays lazy while a reader raises there (issue #3596).
+        if (raw_value.raw.is_a?(Hash) || raw_value.raw.is_a?(Array)) && deferred
           rerender_nested_templates(raw_value, substitutor, true, owner: owner)
         else
           rerender_nested_templates(raw_value, substitutor, boxed_cell: boxed_cell, owner: owner)
@@ -2212,11 +2211,20 @@ module Krikri
             # own template tolerates (`default()`, `is defined`) renders
             # there, so the walk goes on past it, as does one this walk
             # would raise on instead of deferring.
-            past_unresolvable = defer_unresolved && VarSubstitutor.deferred_leaf_count > deferrals_before
+            past_unresolvable = defer_unresolved &&
+                                (VarSubstitutor.deferred_leaf_count > deferrals_before ||
+                                 still_unresolved_leaf?(item, value))
             value
           end
         end
         JSON::Any.new(rendered)
+      end
+
+      private def self.still_unresolved_leaf?(item : JSON::Any, value : JSON::Any) : Bool
+        source = item.raw.as?(String)
+        output = value.raw.as?(String)
+        return false unless source && output && source == output
+        source.includes?("{{") || source.includes?("{%") || source.includes?("{#")
       end
     end
   end
