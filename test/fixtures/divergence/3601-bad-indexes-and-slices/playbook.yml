@@ -1,0 +1,63 @@
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    d: {b: 1, a: 2}
+    l: [3, 1]
+    n: null
+    deep: [[1, "{{ nope }}"], {q: "{{ 1/0 }}"}]
+  tasks:
+    - name: "D n[1]"
+      debug: {msg: "{{ n[1] }}"}
+      ignore_errors: true
+    - name: "W n[1]"
+      debug: {msg: ran}
+      when: "n[1]"
+      ignore_errors: true
+    - name: "D d[1]"
+      debug: {msg: "{{ d[1] }}"}
+      ignore_errors: true
+    - name: "W d[1]"
+      debug: {msg: ran}
+      when: "d[1]"
+      ignore_errors: true
+    - name: "D range(3)[7]"
+      debug: {msg: "{{ range(3)[7] }}"}
+      ignore_errors: true
+    - name: "W range(3)[7]"
+      debug: {msg: ran}
+      when: "range(3)[7]"
+      ignore_errors: true
+    - name: "D not l[9]"
+      debug: {msg: "{{ not l[9] }}"}
+      ignore_errors: true
+    - name: "W not l[9]"
+      debug: {msg: ran}
+      when: "not l[9]"
+      ignore_errors: true
+    - name: "D l in d"
+      debug: {msg: "{{ l in d }}"}
+      ignore_errors: true
+    - name: "W l in d"
+      debug: {msg: ran}
+      when: "l in d"
+      ignore_errors: true
+    - name: "D nope in n"
+      debug: {msg: "{{ nope in n }}"}
+      ignore_errors: true
+    - name: "W nope in n"
+      debug: {msg: ran}
+      when: "nope in n"
+      ignore_errors: true
+    - name: "D nope[1] is defined"
+      debug: {msg: "{{ nope[1] is defined }}"}
+      ignore_errors: true
+    - name: "D deep"
+      debug: {var: "deep"}
+      ignore_errors: true
+    - name: "D l[0:1]"
+      debug: {msg: "{{ l[0:1] }}"}
+      ignore_errors: true
+    - name: "D l[0:1] is defined"
+      debug: {msg: "{{ l[0:1] is defined }}"}
+      ignore_errors: true

@@ -6,6 +6,7 @@ require "./expression_failure"
 require "./plugin_failure"
 require "./attribute_miss_wording"
 require "./variable_substitutor/templated_origin_span"
+require "./undefined_variable_error"
 require "./variable_substitutor/quote_scan_state"
 require "./unsafe_values"
 require "./param_sentinels"
@@ -77,56 +78,6 @@ module Krikri
   # the same "undefined" sentinel for reasons that have nothing to do
   # with the variable genuinely being undefined, and conflating the two
   # would turn an evaluator limitation into a spurious task failure.
-  class UndefinedVariableError < Exception
-    include TemplatedOriginSpan
-
-    # The name ansible's strict-undefined failure blames (a missing root
-    # variable, missing dict key, or unset subscript key), when the raise
-    # site knows it structurally. Callers that classify a failure against
-    # an expression (the task-name marker's conditional check, dotted-leaf
-    # attribution) compare this instead of re-parsing the message text
-    # (#3476).
-    property blamed_name : String?
-
-    # Whether the failure is a consumed dict/attribute/subscript miss
-    # (ansible's "has no attribute" wording) rather than an unset root
-    # variable - the strict-span demotion reads this instead of scanning
-    # the message text (#3449).
-    property? attribute_miss : Bool
-
-    # Whether this error is the param-level wrapper resolving_value_error
-    # builds ("Error while resolving value for 'KEY': ..."), set so callers
-    # re-raise it unchanged instead of wrapping it twice without sniffing
-    # the message prefix (#3301).
-    property? value_resolution_wrapped : Bool = false
-
-    def initialize(message : String, @blamed_name : String? = nil, @attribute_miss : Bool = false)
-      super(message)
-    end
-
-    # The template FILE a `lookup('template', ...)` render was reading
-    # when it consumed the undefined value, set on the param-level wrapper
-    # (see Executor#resolving_value_error) so the finalization chain's
-    # innermost stanza points there instead of at the calling task param.
-    property template_origin : String?
-
-    # The refused object's Python repr for the storage refusal ansible
-    # raises when a `{{ }}` result is a method or a function (issues #2806
-    # and #2815): real's chain prints it as the innermost record's value,
-    # after `Origin: <unknown>`.
-    property storage_refusal_repr : String?
-
-    # Wraps a krikri-jinja variable-storage refusal (a method, function,
-    # range, namespace, ... reaching variable storage) in ansible's
-    # template-render wording, keeping the object's repr for the finalization
-    # chain's innermost record.
-    def self.storage_refusal(error : Krikri::VariableStorageError) : UndefinedVariableError
-      wrapped = UndefinedVariableError.new("Error rendering template: #{error.raw_message}")
-      wrapped.storage_refusal_repr = error.repr
-      wrapped
-    end
-  end
-
   # A `lookup('template', ...)` file that READS a variable nothing
   # defines. ansible-core's template lookup renders through its strict
   # `_engine.template`, so the miss fails the calling task and the
@@ -880,6 +831,37 @@ module Krikri
     nil
   end
 
+  # Structured overload: route by the engine's error kind and operand types
+  # instead of re-parsing the message text. Shapes the fields cannot name
+  # yet keep the raw-message handling below unchanged.
+  def self.template_type_error_wording(error : KrikriJinja::TemplateError) : String?
+    if error.kind == KrikriJinja::ErrorKind::Type
+      if (types = error.operand_types) && types.size == 1
+        label = types[0]
+        raw = error.raw_message
+        if raw.ends_with?("is not subscriptable")
+          shown = label.in?("str", "int", "float", "list", "dict", "tuple") ? AttributeMissWording.short_type_name(label) : label
+          return "#{TEMPLATE_RENDER_FAILURE_PREFIX}'#{shown}' object is not subscriptable"
+        end
+        if raw.starts_with?("argument of type ") && raw.ends_with?("is not iterable")
+          shown = iteration_python_name_for_label(label)
+          return "#{TEMPLATE_RENDER_FAILURE_PREFIX}argument of type '#{shown}' is not iterable" if shown
+        end
+      end
+    end
+    template_type_error_wording(error.raw_message)
+  end
+
+  private def self.iteration_python_name_for_label(label : String) : String?
+    {
+      "NoneType" => "NoneType",
+      "bool"     => "bool",
+      "int"      => "_AnsibleTaggedInt",
+      "float"    => "_AnsibleTaggedFloat",
+      "str"      => "str",
+    }[label]?
+  end
+
   # do_sort's make_attrgetter AttributeError surfaces bare in real (no plugin wrapper, issue #3529,
   # live-verified vs 2.21.6); the registered sort filter marks that one raise so it stays bare here.
   # Only the marked shape is answered - every other engine message keeps its caller's own handling,
@@ -1396,6 +1378,12 @@ module Krikri
     end
     if missing_key.empty?
       "'#{miss_lazy_label(miss_type)} object' has no attribute ''"
+    elsif key.nil? && (missing_key.to_i64? || missing_key.to_f64? ||
+          missing_key.in?("True", "False", "None"))
+      # A numeric/bool/None subscript key the plain-chain walk could not
+      # parse as a JSON value is still a non-string key: ansible's hint
+      # carries the bare repr, never quotes.
+      AttributeMissWording.attribute_miss_repr_wording(miss_type, missing_key)
     else
       # A string key or a `.name` step both end at jinja's getattr - a
       # missing key falls back to it - so a name the owner's type carries
@@ -1433,6 +1421,25 @@ module Krikri
       .gsub(/'([A-Za-z_]\w*) object' has no attribute ''\z/, "'#{LAZY_TEMPLATE_DICT_TYPE} object' has no attribute ''")
       .gsub(/'([A-Za-z_]\w*) object' has no attribute/, "object of type '\\1' has no attribute")
       .gsub(/\b(list|tuple) object has no element (-?\d+)\b/) { "object of type '#{$1}' has no attribute #{$2}" }
+  end
+
+  # Structured overloads: the engine's Undefined / TemplateError carries
+  # the miss's object type and attribute/key, so the wording is built from
+  # those fields instead of re-parsing the engine's message. The String
+  # overload above stays for callers that only have raw text (and for
+  # engine messages produced before the fields existed).
+  def self.jinja_attribute_miss_wording(undefined : KrikriJinja::Undefined) : String
+    if wording = AttributeMissWording.structured_miss_wording(undefined.object_type, undefined.attribute, undefined.key)
+      return wording
+    end
+    jinja_attribute_miss_wording(KrikriJinja.undefined_message(undefined))
+  end
+
+  def self.jinja_attribute_miss_wording(error : KrikriJinja::TemplateError) : String
+    if wording = AttributeMissWording.structured_miss_wording(error.object_type, error.attribute, error.key)
+      return wording
+    end
+    jinja_attribute_miss_wording(error.raw_message)
   end
 
   # The blamed name an engine Undefined marker names: its tagged name
@@ -1912,6 +1919,13 @@ module Krikri
     # TRAILING index), so give the walk the same lazy-list wording real
     # 2.19.11 fails such an arg with before settling for the generic
     # root name.
+    # The engine's own structured miss (object_type + attribute/key) is
+    # the wording for the subscript shapes the hand-rolled walks above do
+    # not cover (None/range/tuple/scalar bases and numeric keys). Hostvars
+    # entries, escaped-quote keys and dynamic-key misses keep their walks.
+    if !dotted_numeric_index_chain?(expr) && (failure = engine_structured_undefined_failure(expr, vars))
+      return failure
+    end
     if msg = bracket_index_failure_message(expr, vars)
       return StrictUndefinedFailure.new(msg, undefined_message_blamed_name(msg), msg.includes?("has no attribute"))
     end
@@ -2087,6 +2101,10 @@ module Krikri
     # the task ran green.
     if value_part = trailing_filter_chain_value_part(expr)
       return bracket_index_failure_message(value_part, vars)
+    end
+    if VariableSubstitutor::JinjaRenderer.access_chain_with_subscript?(expr) &&
+       (failure = engine_structured_undefined_failure(expr, vars))
+      return failure.message
     end
 
     stripped = expr.strip
@@ -2671,7 +2689,14 @@ module Krikri
       # span finalizes. A false else-less inline conditional is excluded: it
       # has its own storage-refusal wording (issue #2916).
       return nil if undefined.is_a?(KrikriJinja::CondExprUndefined)
-      return strict_undefined_failure_for_message(KrikriJinja.undefined_message(undefined), expr, vars)
+      if failure = strict_undefined_failure_for_message(KrikriJinja.undefined_message(undefined), expr, vars)
+        return failure
+      end
+      if wording = structured_or_dict_undef_wording(undefined, expr, vars)
+        blamed = undefined.attribute || undefined.key || undefined.name
+        return StrictUndefinedFailure.new(wording, blamed, wording.includes?("has no attribute"))
+      end
+      return nil
     end
     nil
   rescue e : Krikri::FilterPluginError | Krikri::TestPluginError
@@ -2691,8 +2716,123 @@ module Krikri
       raise failure
     end
     return nil unless e.kind == KrikriJinja::ErrorKind::Undefined
-    strict_undefined_failure_for_message(e.raw_message, expr, vars)
+    if failure = strict_undefined_failure_for_message(e.raw_message, expr, vars)
+      return failure
+    end
+    if wording = structured_or_dict_error_wording(e, expr, vars)
+      blamed = e.attribute || e.key || e.undefined_name
+      return StrictUndefinedFailure.new(wording, blamed, wording.includes?("has no attribute"))
+    end
+    nil
   rescue e : UndefinedVariableError | Krikri::LookupPluginError | Krikri::FirstFoundLookupError | Krikri::PipeLookupError | RenderExpressionError | VariableSubstitutor::UnknownTestError | VariableSubstitutor::FilterEngine::UnknownFilterError | VariableSubstitutor::TemplateSyntaxError | VariableSubstitutor::JinjaDelegationDepthError
+    VariableSubstitutor::Rerender.re_raise_recursion(e)
+    nil
+  end
+
+  # Hand-rolled dict/hostvars walks take precedence over the engine's
+  # plain object_type when the expression is a shape they know (hostvars
+  # entries are HostVarsVars, a missing host is hostvars['name'], an
+  # escaped-quote key keeps its source spelling).
+  private def self.accept_dict_chain_miss(missing_key : String) : String?
+    type = @@miss_type
+    host = @@miss_hostvars_host
+    message = dict_attribute_miss_message(missing_key, type)
+    return message if host || type.in?("dict", "HostVarsVars")
+    nil
+  end
+
+  def self.dict_chain_or_key_piece_word(expr : String, vars : Hash(String, JSON::Any)) : String?
+    if missing_key = dict_attribute_miss_name(expr, vars)
+      if message = accept_dict_chain_miss(missing_key)
+        return message
+      end
+    end
+    top_level_bracket_contents(expr).each do |content|
+      top_level_operand_pieces(content).each do |piece|
+        piece = piece.strip
+        next unless piece.matches?(PLAIN_CHAIN_SHAPE)
+        if missing_key = dict_attribute_miss_name(piece, vars)
+          if message = accept_dict_chain_miss(missing_key)
+            return message
+          end
+        end
+      end
+    end
+    nil
+  end
+
+  def self.structured_or_dict_error_wording(error : KrikriJinja::TemplateError, expr : String,
+                                            vars : Hash(String, JSON::Any)) : String?
+    return nil if dotted_numeric_index_chain?(expr)
+    structured = AttributeMissWording.structured_miss_wording(error.object_type, error.attribute, error.key)
+    return nil unless structured
+    if wording = dict_chain_or_key_piece_word(expr, vars)
+      return wording
+    end
+    structured
+  end
+
+  def self.structured_or_dict_undef_wording(undefined : KrikriJinja::Undefined, expr : String,
+                                            vars : Hash(String, JSON::Any)) : String?
+    return nil if dotted_numeric_index_chain?(expr)
+    structured = AttributeMissWording.structured_miss_wording(undefined.object_type, undefined.attribute, undefined.key)
+    return nil unless structured
+    if wording = dict_chain_or_key_piece_word(expr, vars)
+      return wording
+    end
+    structured
+  end
+
+  # Structured miss wordings from the engine's own metadata. Nil when the
+  # Undefined/TemplateError carries no object_type + attribute/key (a plain
+  # missing name, an undefined source template, a chainable marker).
+  def self.strict_undefined_failure_from_undef(undefined : KrikriJinja::Undefined) : StrictUndefinedFailure?
+    wording = AttributeMissWording.structured_miss_wording(undefined.object_type, undefined.attribute, undefined.key)
+    return nil unless wording
+    blamed = undefined.attribute || undefined.key || undefined.name
+    StrictUndefinedFailure.new(wording, blamed, wording.includes?("has no attribute"))
+  end
+
+  def self.strict_undefined_failure_from_template_error(error : KrikriJinja::TemplateError) : StrictUndefinedFailure?
+    wording = AttributeMissWording.structured_miss_wording(error.object_type, error.attribute, error.key)
+    return nil unless wording
+    blamed = error.attribute || error.key || error.undefined_name
+    StrictUndefinedFailure.new(wording, blamed, wording.includes?("has no attribute"))
+  end
+
+  # A dotted chain ending in a numeric segment (`s.stdout_lines.1`) is the
+  # hand-rolled walk's shape: ansible's strict re-check falls back to the
+  # root variable name there rather than a list-attribute wording.
+  private def self.dotted_numeric_index_chain?(expr : String) : Bool
+    dot = expr.rindex('.')
+    return false unless dot
+    tail = expr[(dot + 1)..]
+    return false if tail.empty?
+    tail.each_char.all?(&.ascii_number?)
+  end
+
+  def self.engine_structured_undefined_failure(expr : String, vars : Hash(String, JSON::Any)) : StrictUndefinedFailure?
+    return nil if probe_has_side_effecting_call?(expr)
+    undefined = VariableSubstitutor::JinjaRenderer.evaluate_structured_undefined(expr, vars)
+    if undefined
+      if wording = structured_or_dict_undef_wording(undefined, expr, vars)
+        blamed = undefined.attribute || undefined.key || undefined.name
+        return StrictUndefinedFailure.new(wording, blamed, wording.includes?("has no attribute"))
+      end
+      return nil
+    end
+    nil
+  rescue e : KrikriJinja::TemplateError
+    if e.kind == KrikriJinja::ErrorKind::Undefined
+      if wording = structured_or_dict_error_wording(e, expr, vars)
+        blamed = e.attribute || e.key || e.undefined_name
+        return StrictUndefinedFailure.new(wording, blamed, wording.includes?("has no attribute"))
+      end
+    end
+    nil
+  rescue e : Krikri::FilterPluginError | Krikri::TestPluginError
+    raise e
+  rescue e
     VariableSubstitutor::Rerender.re_raise_recursion(e)
     nil
   end
@@ -3345,7 +3485,7 @@ module Krikri
       # of carrier: its consumer must see Undefined, not JSON null.
       private def self.boxed_span_value(value : KrikriJinja::AnyValue) : KrikriJinja::AnyValue?
         case value.raw
-        when KrikriJinja::Markup, KrikriJinja::TupleValue, KrikriJinja::CondExprUndefined then value
+        when KrikriJinja::Markup, KrikriJinja::TupleValue, KrikriJinja::RangeValue, KrikriJinja::CondExprUndefined then value
         end
       end
 
@@ -9564,7 +9704,8 @@ module Krikri
         # Not for a conditional (see the dotted-chain probe above): its
         # leading `root.attr` is only one arm, and ansible reports whichever
         # arm the guard reads, so the root must not be blamed up front.
-        if !inner.matches?(/\s(if|else)\s/) && (undefined_name = Krikri.undefined_access_chain_source(inner, @vars))
+        if !ConditionalEvaluator.whole_condition_is_defined_test?(inner) &&
+           !inner.matches?(/\s(if|else)\s/) && (undefined_name = Krikri.undefined_access_chain_source(inner, @vars))
           raise Krikri.strict_undefined_error(undefined_name, @vars) unless Krikri.undefined_tolerant_first_filter?(inner)
         end
         # A filter chain's head inside its own parens - `(r.content |

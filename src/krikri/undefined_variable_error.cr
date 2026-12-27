@@ -1,0 +1,53 @@
+require "./variable_substitutor/templated_origin_span"
+
+module Krikri
+  class UndefinedVariableError < Exception
+    include TemplatedOriginSpan
+
+    # The name ansible's strict-undefined failure blames (a missing root
+    # variable, missing dict key, or unset subscript key), when the raise
+    # site knows it structurally. Callers that classify a failure against
+    # an expression (the task-name marker's conditional check, dotted-leaf
+    # attribution) compare this instead of re-parsing the message text
+    # (#3476).
+    property blamed_name : String?
+
+    # Whether the failure is a consumed dict/attribute/subscript miss
+    # (ansible's "has no attribute" wording) rather than an unset root
+    # variable - the strict-span demotion reads this instead of scanning
+    # the message text (#3449).
+    property? attribute_miss : Bool
+
+    # Whether this error is the param-level wrapper resolving_value_error
+    # builds ("Error while resolving value for 'KEY': ..."), set so callers
+    # re-raise it unchanged instead of wrapping it twice without sniffing
+    # the message prefix (#3301).
+    property? value_resolution_wrapped : Bool = false
+
+    def initialize(message : String, @blamed_name : String? = nil, @attribute_miss : Bool = false)
+      super(message)
+    end
+
+    # The template FILE a `lookup('template', ...)` render was reading
+    # when it consumed the undefined value, set on the param-level wrapper
+    # (see Executor#resolving_value_error) so the finalization chain's
+    # innermost stanza points there instead of at the calling task param.
+    property template_origin : String?
+
+    # The refused object's Python repr for the storage refusal ansible
+    # raises when a `{{ }}` result is a method or a function (issues #2806
+    # and #2815): real's chain prints it as the innermost record's value,
+    # after `Origin: <unknown>`.
+    property storage_refusal_repr : String?
+
+    # Wraps a krikri-jinja variable-storage refusal (a method, function,
+    # range, namespace, ... reaching variable storage) in ansible's
+    # template-render wording, keeping the object's repr for the finalization
+    # chain's innermost record.
+    def self.storage_refusal(error : Krikri::VariableStorageError) : UndefinedVariableError
+      wrapped = UndefinedVariableError.new("Error rendering template: #{error.raw_message}")
+      wrapped.storage_refusal_repr = error.repr
+      wrapped
+    end
+  end
+end

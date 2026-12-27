@@ -1081,6 +1081,15 @@ module Krikri
         hash["_ansible_var_chain_origin"] = JSON::Any.new(origin)
         return
       end
+      if inner.starts_with?("Error rendering template: ")
+        detail = inner["Error rendering template: ".size..]
+        if origin = value_failure_var_origin(task, detail, reachable_from: task.params["var"]?)
+          hash["_ansible_var_chain_inner"] = JSON::Any.new(inner)
+          hash["_ansible_var_chain_origin"] = JSON::Any.new(
+            ErrorBlock.origin_context(origin.path, origin.line, origin.column))
+          return
+        end
+      end
       origin = undef_chain_origin_block(task, inner)
       return unless origin
       hash["_ansible_var_chain_inner"] = JSON::Any.new(inner)

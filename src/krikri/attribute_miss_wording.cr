@@ -154,5 +154,62 @@ module Krikri
     def self.attribute_miss_repr_wording(plain_type : String, shown : String) : String
       "object of type '#{plain_type}' has no attribute #{shown}"
     end
+
+    # The runtime class label Jinja's own fallback wording prints for an
+    # object whose missing non-string key is falsy: ansible wraps variable
+    # scalars and containers in their datatag/lazy classes, while a value
+    # written in the template stays the plain Python class (bool and None
+    # have no wrapper). Kept here next to the class tables so every caller
+    # that words a structured miss agrees.
+    def self.runtime_type_label(plain_type : String, tagged : Bool = true) : String
+      case plain_type
+      when "NoneType", "None" then "None"
+      when "bool"             then "bool"
+      when "str", "int", "float", "list", "dict"
+        tagged ? qualified_type_name(plain_type) : plain_type
+      when "tuple"
+        tagged ? "_AnsibleLazyAccessTuple" : "tuple"
+      else
+        plain_type
+      end
+    end
+
+    # Whether a missing item key's text is a Python-falsy literal (Jinja's
+    # own fallback wording is chosen only for falsy names; a truthy key gets
+    # ansible's attribute message with the key's repr).
+    def self.key_falsy?(key : String) : Bool
+      text = String.build do |io|
+        key.each_char { |char| io << char unless char.whitespace? }
+      end
+      return true if text.empty?
+      return true if {"0", "0.0", "-0", "-0.0", "False", "None", "()", "[]", "{}", "''", "\"\"", "0j"}.includes?(text)
+      if number = text.to_f?
+        return number == 0.0
+      end
+      false
+    end
+
+    # Wording for a miss carried by the engine's structured Undefined /
+    # TemplateError fields (object_type + attribute for a string key or
+    # attribute, or object_type + key for any other subscript). Nil when the
+    # error has no structured miss context.
+    def self.structured_miss_wording(object_type : String?, attribute : String?, key : String?, tagged : Bool = true) : String?
+      return nil unless object_type
+      if attribute
+        if attribute.empty?
+          label = runtime_type_label(object_type, tagged)
+          return "'#{label} object' has no attribute ''"
+        end
+        return attribute_miss_wording(object_type, attribute)
+      end
+      if key
+        if key_falsy?(key)
+          label = runtime_type_label(object_type, tagged)
+          return label == "None" ? "None has no element #{key}" : "#{label} object has no element #{key}"
+        end
+        return attribute_miss_repr_wording(object_type, key)
+      end
+      nil
+    end
   end
 end

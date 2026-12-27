@@ -566,6 +566,9 @@ module Krikri
                                      e.raw_message.matches?(/cannot slice KrikriJinja::(Strict)?Undefined\z/)
         return {nil, false, false} unless e.kind == KrikriJinja::ErrorKind::Undefined
         msg = e.raw_message
+        if failure = Krikri.strict_undefined_failure_from_template_error(e)
+          return {failure, false, false}
+        end
         # Same decline as Krikri.strict_undefined_probe_message: the
         # engine's plain container wording for a subscript miss is rewritten
         # elsewhere, while a message naming ansible's own lazy container is
@@ -840,7 +843,7 @@ module Krikri
       # ansible-core 2.21.6). The JSON form of that value is null, so
       # callers that only need the JSON still see undefined's nil-like form.
       def evaluate_value_typed_preserving_cond_undefined!(expr : String) : Tuple(KrikriJinja::AnyValue, JSON::Any)?
-        retrying_unknown_filter(expr) { |source| evaluate_value_once_typed(source, preserve_cond_undefined: true) }
+        retrying_unknown_filter(expr) { |source| evaluate_value_once_typed(source, preserve_cond_undefined: true, allow_range: true) }
       end
 
       # #evaluate_value_typed!'s twin that KEEPS an undefined result as its
@@ -849,7 +852,7 @@ module Krikri
       # defined`/`default()` (not the raw template text), and callers that
       # need to tell that apart from a genuine None need the marker.
       def evaluate_value_with_undefined_typed!(expr : String) : Tuple(KrikriJinja::AnyValue, JSON::Any)?
-        retrying_unknown_filter(expr) { |source| evaluate_value_once_typed(source, include_undefined: true) }
+        retrying_unknown_filter(expr) { |source| evaluate_value_once_typed(source, include_undefined: true, allow_range: true) }
       end
 
       # The expression's own engine value when it is UNDEFINED, else nil.
@@ -864,6 +867,151 @@ module Krikri
         retrying_unknown_filter(expr) do |source|
           evaluate_any!(source).raw.as?(KrikriJinja::Undefined)
         end
+      end
+
+      # Typed evaluation of one expression for error wording: the engine's
+      # own value, still carrying its host tag (ansible_tagged) and Python
+      # container type, so a TypeError can name the runtime class real
+      # prints. Lenient undefined keeps a missing name inspectable instead
+      # of raising.
+      def self.evaluate_value_for_type(source : String, vars : Hash(String, JSON::Any), decode : Bool = true) : KrikriJinja::AnyValue?
+        node = KrikriJinja.parse_expression(source, KrikriJinja::LexerOptions.new(verbatim_expression_strings: !decode))
+        evaluate_node_for_type(node, vars)
+      end
+
+      def self.evaluate_node_for_type(node : KrikriJinja::Nodes::ExprNode, vars : Hash(String, JSON::Any)) : KrikriJinja::AnyValue?
+        resolver = JinjaVarResolver.new(vars, VarSubstitutor.new(vars: vars), false)
+        KrikriJinja.default_engine.evaluate_parsed(
+          node,
+          resolver: resolver,
+          undefined: KrikriJinja::Undefined.new(nil, chainable: true),
+          host_context: JinjaHostContext.new(vars)
+        )
+      rescue
+        nil
+      end
+
+      private def self.tagged_name(value : KrikriJinja::AnyValue, plain : String, tagged : String) : String
+        value.ansible_tagged? ? tagged : plain
+      end
+
+      def self.runtime_type_name(value : KrikriJinja::AnyValue) : String # ameba:disable Metrics/CyclomaticComplexity
+        case value.raw
+        when Nil                      then "NoneType"
+        when Bool                     then "bool"
+        when KrikriJinja::BigIntValue then "int"
+        when Int64                    then tagged_name(value, "int", "_AnsibleTaggedInt")
+        when Float64                  then tagged_name(value, "float", "_AnsibleTaggedFloat")
+        when String                   then tagged_name(value, "str", "_AnsibleTaggedStr")
+        when KrikriJinja::Markup      then "Markup"
+        when Array                    then tagged_name(value, "list", "_AnsibleLazyTemplateList")
+        when Hash                     then tagged_name(value, "dict", "_AnsibleLazyTemplateDict")
+        when KrikriJinja::TupleValue  then tagged_name(value, "tuple", "_AnsibleLazyAccessTuple")
+        when KrikriJinja::RangeValue  then "range"
+        when KrikriJinja::Undefined   then "UndefinedMarker"
+        else                               KrikriJinja.type_label(value)
+        end
+      end
+
+      private def self.membership_operand_unhashable_type(value : KrikriJinja::AnyValue) : String?
+        case raw = value.raw
+        when Array
+          runtime_type_name(value)
+        when Hash
+          runtime_type_name(value)
+        when KrikriJinja::TupleValue
+          raw.items.each do |item|
+            if found = membership_operand_unhashable_type(item)
+              return found
+            end
+          end
+          nil
+        end
+      end
+
+      private def self.membership_iterable?(value : KrikriJinja::AnyValue) : Bool
+        case value.raw
+        when String, KrikriJinja::Markup, Array, Hash, KrikriJinja::TupleValue,
+             KrikriJinja::RangeValue, KrikriJinja::GeneratorValue
+          true
+        else
+          false
+        end
+      end
+
+      # The exact Python TypeError wording for a membership test over these
+      # operand values, or nil when the failure is not one membership raises.
+      def self.membership_type_error_wording(item : KrikriJinja::AnyValue?, container : KrikriJinja::AnyValue?) : String?
+        return nil unless container
+        unless membership_iterable?(container)
+          return "argument of type '#{runtime_type_name(container)}' is not iterable"
+        end
+        case container.raw
+        when String, KrikriJinja::Markup
+          unless item
+            return "'in <string>' requires string as left operand, not UndefinedMarker"
+          end
+          iraw = item.raw
+          if iraw.is_a?(KrikriJinja::Undefined)
+            return "'in <string>' requires string as left operand, not UndefinedMarker"
+          end
+          unless iraw.is_a?(String) || iraw.is_a?(KrikriJinja::Markup)
+            return "'in <string>' requires string as left operand, not #{runtime_type_name(item)}"
+          end
+        when Hash
+          if item && (ut = membership_operand_unhashable_type(item))
+            return "unhashable type: '#{ut}'"
+          end
+        end
+        nil
+      end
+
+      # Whether an expression is a plain access chain rooted at a
+      # subscript (a dotted/indexed lookup, optionally wrapped in `not`).
+      # Bracket-miss rewording uses this to avoid engine-evaluating a
+      # filter call, arithmetic, or boolean expression a second time.
+      def self.access_chain_with_subscript?(source : String, decode : Bool = true) : Bool
+        node = KrikriJinja.parse_expression(source, KrikriJinja::LexerOptions.new(verbatim_expression_strings: !decode))
+        subscript_access_chain?(node)
+      rescue
+        false
+      end
+
+      private def self.subscript_access_chain?(node : KrikriJinja::Nodes::ExprNode) : Bool
+        case node
+        when KrikriJinja::Nodes::GetitemNode, KrikriJinja::Nodes::SliceNode
+          true
+        when KrikriJinja::Nodes::GetattrNode
+          subscript_access_chain?(node.obj)
+        when KrikriJinja::Nodes::UnaryOpNode
+          node.op == "not" && subscript_access_chain?(node.operand)
+        else
+          false
+        end
+      end
+
+      # The membership TypeError wording recovered from the expression's
+      # own AST operands (used when only an engine error and source text
+      # are in hand). Nil for any expression that is not a membership test
+      # or whose operands cannot be inspected.
+      def self.membership_expression_error_wording(source : String, vars : Hash(String, JSON::Any), decode : Bool = true) : String?
+        node = KrikriJinja.parse_expression(source, KrikriJinja::LexerOptions.new(verbatim_expression_strings: !decode))
+        case node
+        when KrikriJinja::Nodes::CompareNode
+          node.ops.each_with_index do |op, i|
+            next unless op == "in" || op == "not in"
+            left_node = i == 0 ? node.left : node.comparators[i - 1]
+            right_node = node.comparators[i]
+            item = evaluate_node_for_type(left_node, vars)
+            container = evaluate_node_for_type(right_node, vars)
+            if wording = membership_type_error_wording(item, container)
+              return wording
+            end
+          end
+        end
+        nil
+      rescue
+        nil
       end
 
       # The role-local filter/test registration retry every evaluation
@@ -933,13 +1081,19 @@ module Krikri
       end
 
       private def evaluate_value_once_typed(expr : String, preserve_cond_undefined : Bool = false,
-                                            include_undefined : Bool = false) : Tuple(KrikriJinja::AnyValue, JSON::Any)?
+                                            include_undefined : Bool = false,
+                                            allow_range : Bool = false) : Tuple(KrikriJinja::AnyValue, JSON::Any)?
         VariableSubstitutor::ExpressionReadPaths.with_scope(expr, @vars) do
           value = evaluate_any!(expr)
           if value.raw.is_a?(KrikriJinja::Undefined)
             next {value, JSON::Any.new(nil)} if include_undefined ||
                                                 (preserve_cond_undefined && value.raw.is_a?(KrikriJinja::CondExprUndefined))
             next nil
+          end
+          if allow_range && (range = value.raw.as?(KrikriJinja::RangeValue))
+            result = structured_result(JSON::Any.new(range.repr))
+            VarSubstitutor.taint_result(@vars, expr, result)
+            next {value, result}
           end
           # A bound method crossing into variable storage is a hard task
           # failure in ansible, not a JSON-conversion gap: the chain's
@@ -1035,7 +1189,7 @@ module Krikri
       private def marked_value(value : KrikriJinja::AnyValue, errors : Array(Tuple(String, String?))) : JSON::Any
         case raw = value.raw
         when KrikriJinja::Undefined
-          message = Krikri.jinja_attribute_miss_wording(KrikriJinja.undefined_message(raw))
+          message = Krikri.jinja_attribute_miss_wording(raw)
           origin = raw.is_a?(Krikri::MarkerUndefined) ? raw.as(Krikri::MarkerUndefined).origin : nil
           errors << {message, origin}
           JSON::Any.new(undefined_marker(errors.size, message))

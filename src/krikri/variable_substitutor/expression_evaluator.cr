@@ -457,7 +457,7 @@ module Krikri
       private def raise_ternary_undefined(ex : KrikriJinja::TemplateError, expr : String) : Nil
         return unless Krikri.probe_has_side_effecting_call?(expr)
         return unless ex.kind == KrikriJinja::ErrorKind::Undefined
-        wording = Krikri.jinja_attribute_miss_wording(ex.raw_message)
+        wording = Krikri.jinja_attribute_miss_wording(ex)
         raise UndefinedVariableError.new(wording, Krikri.undefined_message_blamed_name(ex.raw_message))
       end
 
@@ -1300,6 +1300,11 @@ module Krikri
           if operand = unary_minus_operand(expr)
             negated = evaluate_unary_minus(operand)
             return negated if negated
+          end
+          if e.kind == KrikriJinja::ErrorKind::Type || e.kind == KrikriJinja::ErrorKind::Runtime
+            if wording = VariableSubstitutor::JinjaRenderer.membership_expression_error_wording(expr, @vars, decode: @decode)
+              raise RenderExpressionError.new(wording)
+            end
           end
           @lookup.simple(expr)
         end
@@ -3168,6 +3173,11 @@ module Krikri
       # nil when the raise is a fallback shape. `attribute_only: true` keeps
       # the dict-literal branch's narrower historical check.
       private def strict_undefined_from_template_error(error : KrikriJinja::TemplateError, expr : String, attribute_only : Bool = false) : UndefinedVariableError?
+        if error.kind == KrikriJinja::ErrorKind::Undefined
+          if wording = Krikri.structured_or_dict_error_wording(error, expr, @vars)
+            return UndefinedVariableError.new(wording)
+          end
+        end
         if !attribute_only && error.message.try(&.includes?("has no element"))
           return UndefinedVariableError.new(bracket_index_failure(expr) || error.message.not_nil!)
         end
@@ -3472,7 +3482,7 @@ module Krikri
             if failure = Krikri.chain_failure_failure(cause, @vars)
               raise UndefinedVariableError.new(failure.message, failure.blamed_name, failure.attribute_miss?)
             end
-            msg = Krikri.jinja_attribute_miss_wording(cause)
+            msg = Krikri.jinja_attribute_miss_wording(ex)
             raise UndefinedVariableError.new(msg, Krikri.undefined_message_blamed_name(cause))
           end
         end

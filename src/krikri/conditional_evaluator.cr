@@ -1,4 +1,5 @@
 require "./jinja_syntax_text"
+require "./undefined_variable_error"
 require "json"
 require "./expression_failure"
 require "./lookup_replay"
@@ -238,14 +239,9 @@ module Krikri
     # "undefined" sentinel: this evaluator's grammar gaps produce the same
     # sentinel for unrelated reasons. *raise_undefined* is independent of
     # *strict* (the final-result type check).
-    class UndefinedVariableError < Exception
-      # The name the failure blames (missing root, attribute or subscript
-      # key), carried structurally so WhenEvaluationError classifies it
-      # without parsing the rendered message (#3471).
-      property blamed_name : String?
-
-      def initialize(message : String? = nil, @blamed_name : String? = nil)
-        super(message)
+    class UndefinedVariableError < Krikri::UndefinedVariableError
+      def initialize(message : String? = nil, blamed_name : String? = nil)
+        super(message || "", blamed_name)
       end
     end
 
@@ -2825,7 +2821,16 @@ module Krikri
     # an empty list is undefined WITHOUT erroring, even under strict
     # `when:` (issue #730) - an `is defined` guard is lenient by definition.
     private def self.defined_operand?(vars : Hash(String, JSON::Any), operand : String) : Bool
-      return defined?(vars, operand) unless operand.includes?("|")
+      unless operand.includes?("|")
+        if operand.includes?(':') && operand.includes?('[')
+          begin
+            return !VariableSubstitutor::JinjaRenderer.evaluate_structured(operand, vars).nil?
+          rescue
+            # fall back to the hand-rolled lookup for shapes the engine declines
+          end
+        end
+        return defined?(vars, operand)
+      end
       # A bare query()/q() operand (no filter chain) is a LIST in
       # ansible - defined even when its element is undefined
       # (`query('env', 'X', default=undef()) is defined` answers True,
@@ -3951,6 +3956,26 @@ module Krikri
       raise StringEscapeError.new("#{reason}\n  line 1: #{codec}")
     end
 
+    # Strict `when:`/`assert:` membership: the engine evaluates Python's
+    # `in` with the lazy containers and markers ansible gives it, so an
+    # unhashable item, a non-iterable container, a string-left TypeError
+    # and an undefined marker all follow Python's exact order. Errors are
+    # worded from the error kind plus the operands' runtime classes.
+    private def self.evaluate_in_strict(condition : String, vars : Hash(String, JSON::Any)) : Bool
+      begin
+        value = VariableSubstitutor::JinjaRenderer.evaluate_structured(condition, vars, strict: true)
+        return value.try(&.as_bool?) || false
+      rescue e : KrikriJinja::TemplateError
+        if e.kind == KrikriJinja::ErrorKind::Undefined
+          wording = Krikri.jinja_attribute_miss_wording(e)
+          blamed = e.undefined_name || Krikri.undefined_message_blamed_name(wording)
+          raise UndefinedVariableError.new(wording, blamed)
+        end
+        wording = VariableSubstitutor::JinjaRenderer.membership_expression_error_wording(condition, vars, decode: true)
+        raise RenderExpressionError.new(wording || Krikri.template_type_error_wording(e) || e.raw_message)
+      end
+    end
+
     private def self.evaluate_in(condition : String, vars : Hash(String, JSON::Any), raise_undefined : Bool = false) : Bool
       # #split_by_operator is quote/paren-aware; a plain split on " in "
       # would cut a quoted literal containing the word "in" at its FIRST
@@ -3960,6 +3985,10 @@ module Krikri
 
       item_expr = parts[0].strip
       container_expr = parts[1..].join(" in ").strip
+
+      if raise_undefined
+        return evaluate_in_strict(condition, vars)
+      end
 
       # A Hash container (`x not in vars`) needs a real KEY test: the value
       # union has no Hash case, so stringification + substring search would

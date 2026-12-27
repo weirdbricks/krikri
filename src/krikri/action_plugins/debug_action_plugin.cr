@@ -262,7 +262,7 @@ module Krikri
             # division by zero) still fails the task.
             raise ex unless ex.kind == KrikriJinja::ErrorKind::Undefined
             marker_trip = true
-            message = Krikri.jinja_attribute_miss_wording(ex.raw_message)
+            message = Krikri.jinja_attribute_miss_wording(ex)
             message = undefined_msg || Krikri.strict_undefined_message(var_name, @vars) if message.empty?
             origin = marker_trip_origin(var_name, message, prefer_direct: true)
             @leaf_errors << {message, origin}
@@ -386,6 +386,11 @@ module Krikri
         detail = ex.message || "templating var '#{var_name}' failed"
         if UnknownFilter.detail?(detail) || detail.starts_with?("No test named '")
           detail = TemplateSyntaxErrorText.wrap(detail)
+        elsif !detail.starts_with?("Error rendering template:") &&
+              !detail.starts_with?("The ") &&
+              !detail.starts_with?("Syntax error") &&
+              !detail.starts_with?("Encountered untrusted")
+          detail = "Error rendering template: #{detail}"
         end
         return ActionResult.crash_failure("#{Krikri::DEBUG_VAR_EXPRESSION_PREFIX}#{detail}")
       end
@@ -615,7 +620,7 @@ module Krikri
         {kind, inner_value, temp_errors}
       rescue ex : KrikriJinja::TemplateError
         return nil unless ex.kind == KrikriJinja::ErrorKind::Undefined
-        message = Krikri.jinja_attribute_miss_wording(ex.raw_message)
+        message = Krikri.jinja_attribute_miss_wording(ex)
         origin = marker_trip_origin(raw, message, prefer_direct: true)
         {:scalar, JSON::Any.new("<< error 1 - #{message} >>"), [{message, origin}]}
       rescue

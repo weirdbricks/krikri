@@ -228,7 +228,7 @@ module Krikri
     # decides which reads consume a deferred member.
     CONTAINER_POLICY_FILTERS = Set{
       "combine", "selectattr", "rejectattr", "map", "select", "reject",
-      "path_join", "list", "length", "count",
+      "path_join", "list", "length", "count", "random",
     }
     # Tests whose answer depends only on the operand's type or presence,
     # never on reading its container members (`l is defined`, `l is
@@ -290,6 +290,8 @@ module Krikri
         if items = value.raw.as?(Array)
           (short == "first" ? items.first? : items.last?).try { |item| resolve_deferred_members(item) }
         end
+        return value
+      when "random"
         return value
       when "map"
         unless kwargs.has_key?("attribute")

@@ -20,6 +20,7 @@ module Krikri
              kwargs : Hash(String, KrikriJinja::AnyValue),
              _ctx : KrikriJinja::Context) : KrikriJinja::AnyValue
       reject_unknown_kwargs(kwargs)
+      return value if value.raw.is_a?(KrikriJinja::Undefined)
       start_arg, step_arg, seed_arg = positional_arguments(args, kwargs)
       if integer_operand?(value)
         random_integer(value, start_arg, step_arg, seed_arg)

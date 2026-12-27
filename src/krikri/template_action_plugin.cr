@@ -644,7 +644,16 @@ module Krikri
         emit_template_deprecation_probes(parsed_template, template_vars, template_path, failed: true) if @template_render_attempted
         return nil
       end
-      @render_error_type_error = Krikri.template_type_error_wording(ex.raw_message)
+      @render_error_type_error = Krikri.template_type_error_wording(ex)
+      if ex.kind == KrikriJinja::ErrorKind::Type && (text = content) && (vars = template_vars)
+        stripped = text.strip
+        if VarSubstitutor.single_top_level_span?(stripped)
+          inner = VarSubstitutor.whole_span_expression(stripped)
+          if wording = VariableSubstitutor::JinjaRenderer.membership_expression_error_wording(inner, vars, decode: false)
+            @render_error_type_error = "Error rendering template: #{wording}"
+          end
+        end
+      end
       # A test plugin, or a filter plugin, that raised inside the render
       # arrives wrapped like a lookup plugin's failure does: recover the
       # plugin's own wording from the engine's "line N: " wrapper, then
@@ -2130,7 +2139,8 @@ module Krikri
     # wording for an undefined-variable failure carries no line info,
     # unlike a template syntax error which keeps it).
     private def ansible_wording(ex : KrikriJinja::TemplateError, line_prefix : Bool) : String
-      base = line_prefix ? (ex.message || "template render failed") : (ex.raw_message || ex.message || "template render failed")
+      return Krikri.jinja_attribute_miss_wording(ex) unless line_prefix
+      base = ex.message || "template render failed"
       Krikri.jinja_attribute_miss_wording(base)
     end
 
