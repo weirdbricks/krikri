@@ -599,7 +599,7 @@ module Krikri
           else
             ctx.push(display, error_origin || ctx.origin)
           end
-        rescue e : Krikri::VariableSubstitutor::FilterEngine::FilterFailureError | Krikri::LookupPluginError | Krikri::FilterPluginTemplateError
+        rescue e : Krikri::VariableSubstitutor::FilterEngine::FilterFailureError | Krikri::LookupPluginError | Krikri::FilterPluginTemplateError | Krikri::ExpressionFailure
           # A filter plugin's or a lookup's own failure is shown as its bare
           # message, and truncates the run only when the span combines
           # operands (live-verified vs 2.21.6 on the #3476 probes). A
