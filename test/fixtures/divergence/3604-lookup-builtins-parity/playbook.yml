@@ -1,0 +1,98 @@
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    x: XVAL
+    v1: one
+    v2: two
+    a_foo: 1
+    b_foo: 2
+  tasks:
+    - name: template options
+      debug: {msg: "{{ lookup('template', 'templates/brackets.j2', variable_start_string='[%', variable_end_string='%]') }}"}
+    - name: template trim false
+      debug: {msg: "{{ lookup('template', 'templates/trim.j2', trim_blocks=false) }}"}
+    - name: template header
+      debug: {msg: "{{ lookup('template', 'templates/header.j2') }}"}
+    - name: template metadata vars
+      debug: {msg: "{{ lookup('template', 'templates/tvars.j2') }}"}
+    - name: first_found multi term engine
+      debug: {msg: "{{ lookup('first_found', '/nonexistent-xyz', '/etc/hosts') }}"}
+    - name: first_found multi term handrolled
+      debug: {msg: "X{{ lookup('first_found', '/nonexistent-xyz', '/etc/hosts') }}"}
+    - name: first_found skip false
+      debug: {msg: "{{ lookup('first_found', {'files': ['/nonexistent-xyz'], 'skip': 'false'}) }}"}
+      ignore_errors: true
+    - name: first_found undefined file
+      debug: {msg: "{{ lookup('first_found', {'files': [nope_audit]}) }}"}
+      ignore_errors: true
+    - name: unvault missing engine
+      debug: {msg: "{{ lookup('unvault', '/nonexistent-audit') }}"}
+      ignore_errors: true
+    - name: unvault missing handrolled
+      debug: {msg: "X{{ lookup('unvault', '/nonexistent-audit') }}"}
+      ignore_errors: true
+    - name: sequence kwargs
+      debug: {msg: "{{ query('sequence', start=1, count=3) }}"}
+    - name: sequence multi terms
+      debug: {msg: "{{ query('sequence', 'start=1 count=2', 'start=5 count=2') }}"}
+    - name: sequence handrolled
+      debug: {msg: "X{{ lookup('sequence', end=3) }}"}
+    - name: indexed items multi
+      debug: {msg: "{{ query('indexed_items', ['a', 'b'], ['c']) }}"}
+    - name: indexed items nested
+      debug: {msg: "{{ query('indexed_items', [[1, 2], [3]]) }}"}
+    - name: env tab
+      debug: {msg: "{{ lookup('env', 'HOME\tfoo') }}"}
+    - name: env empty
+      debug: {msg: "{{ lookup('env', '') }}"}
+      ignore_errors: true
+    - name: env non string
+      debug: {msg: "{{ lookup('env', 123) }}"}
+      ignore_errors: true
+    - name: vars empty name
+      debug: {msg: "{{ lookup('vars', '') }}"}
+      ignore_errors: true
+    - name: vars default none
+      debug: {msg: "{{ lookup('vars', 'nope_j', default=none) }}"}
+      ignore_errors: true
+    - name: vars non string
+      debug: {msg: "{{ lookup('vars', 123) }}"}
+      ignore_errors: true
+    - name: config multi term
+      debug: {msg: "{{ lookup('config', 'DEFAULT_BECOME_USER', 'DEFAULT_BECOME_METHOD') }}"}
+    - name: config on missing skip
+      debug: {msg: "{{ query('config', 'NOPE_AUDIT', on_missing='skip') }}"}
+    - name: config show origin
+      debug: {msg: "{{ query('config', 'DEFAULT_BECOME_USER', show_origin=True) }}"}
+    - name: config ssh executable
+      debug: {msg: "{{ lookup('config', 'ssh_executable', plugin_type='connection', plugin_name='ssh') }}"}
+    - name: varnames order and duplicates
+      debug: {msg: "{{ query('varnames', '^v1$', '^v') }}"}
+    - name: varnames non string
+      debug: {msg: "{{ query('varnames', 123) }}"}
+      ignore_errors: true
+    - name: varnames bad regex
+      debug: {msg: "{{ query('varnames', '[') }}"}
+      ignore_errors: true
+    - name: nested no terms
+      debug: {msg: "{{ query('nested') }}"}
+      ignore_errors: true
+    - name: together no terms
+      debug: {msg: "{{ query('together') }}"}
+      ignore_errors: true
+    - name: url splitlines query
+      debug: {msg: "{{ query('url', 'file://' + playbook_dir + '/body.txt') | to_json }}"}
+    - name: url splitlines handrolled
+      debug: {msg: "X{{ lookup('url', 'file://' + playbook_dir + '/body.txt') }}"}
+    - name: file directory
+      debug: {msg: "{{ lookup('file', playbook_dir) }}"}
+      ignore_errors: true
+    - name: lookup no args
+      debug: {msg: "{{ lookup() }}"}
+      ignore_errors: true
+    - name: query no args
+      debug: {msg: "{{ query() }}"}
+      ignore_errors: true
+    - name: lines multiple terms
+      debug: {msg: "X{{ lookup('lines', 'echo one', 'echo two') }}"}

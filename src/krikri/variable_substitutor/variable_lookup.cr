@@ -49,7 +49,22 @@ module Krikri
       # an index key is the READING host's data.
       @origin : String? = nil
 
-      def initialize(@vars : Hash(String, JSON::Any))
+      # Whether quoted-literal escapes are decoded while resolving this
+      # lookup. Conditional expressions (when:/assert:) follow Python/Jinja
+      # string-literal decoding, while inline `{{ }}` templating keeps
+      # escapes verbatim (ansible-core's inline lexer doubles backslashes).
+      @decode_escapes : Bool = false
+
+      # Set when a bracket walk missed on a non-string (typed) dict key,
+      # so #resolve_indexed does not hand the expression to the engine's
+      # plain-string-key fallback and silently match a string key like "1".
+      @typed_index_miss : Bool = false
+
+      def initialize(@vars : Hash(String, JSON::Any), @decode_escapes : Bool = false)
+      end
+
+      private def decoded_literal(text : String) : String
+        @decode_escapes ? ConditionalEvaluator.decode_jinja_escapes(text) : text
       end
 
       private def with_reading_origin(& : -> T) : T forall T
@@ -631,30 +646,31 @@ module Krikri
         end
 
         if match = part.match(REGEX_METHOD_SPLIT)
-          sep = match[2]
-          pieces = sep.empty? ? text.chars.map(&.to_s) : text.split(sep)
+          sep = decoded_literal(match[2])
+          raise RenderExpressionError.new("empty separator") if sep.empty?
+          pieces = text.split(sep)
           return JSON::Any.new(pieces.map { |piece| JSON::Any.new(piece) })
         end
 
         if match = part.match(REGEX_METHOD_FIND)
-          index = text.index(match[2])
+          index = text.index(decoded_literal(match[2]))
           return JSON::Any.new((index ? index : -1).to_i64)
         end
 
         if match = part.match(REGEX_METHOD_LSTRIP)
           # Python `str.lstrip(chars)` treats chars as a character SET
           # (no arg strips whitespace); buluma.ssh_keys uses `.lstrip('/')`.
-          chars = match[2]?
+          chars = match[2]?.try { |text_chars| decoded_literal(text_chars) }
           return JSON::Any.new(strip_chars(text, chars, left: true, right: false))
         end
 
         if match = part.match(REGEX_METHOD_RSTRIP)
-          chars = match[2]?
+          chars = match[2]?.try { |text_chars| decoded_literal(text_chars) }
           return JSON::Any.new(strip_chars(text, chars, left: false, right: true))
         end
 
         if match = part.match(REGEX_METHOD_STRIP)
-          chars = match[2]?
+          chars = match[2]?.try { |text_chars| decoded_literal(text_chars) }
           return JSON::Any.new(strip_chars(text, chars, left: true, right: true))
         end
 
@@ -693,11 +709,11 @@ module Krikri
         end
 
         if match = part.match(REGEX_METHOD_STARTSWITH)
-          return JSON::Any.new(text.starts_with?(match[2]))
+          return JSON::Any.new(text.starts_with?(decoded_literal(match[2])))
         end
 
         if match = part.match(REGEX_METHOD_ENDSWITH)
-          return JSON::Any.new(text.ends_with?(match[2]))
+          return JSON::Any.new(text.ends_with?(decoded_literal(match[2])))
         end
 
         if match = part.match(REGEX_METHOD_JOIN)
@@ -714,9 +730,14 @@ module Krikri
           # Ansible re-templates each list element too (Oefenweb.fail2ban's
           # ternary second element).
           rendered = render_join_items(items, arg)
-          # Coerce non-string elements via format_value; real Jinja2's
-          # join str()s each element.
-          return JSON::Any.new(rendered.map { |item| item.as_s? ? item.as_s : format_value(item) }.join(text))
+          # Python str.join raises TypeError for any non-string element;
+          # never coerce via format_value.
+          rendered.each_with_index do |item, index|
+            next if item.raw.is_a?(String)
+            raise RenderExpressionError.new(
+              "sequence item #{index}: expected str instance, #{join_type_name(item)} found")
+          end
+          return JSON::Any.new(rendered.map(&.as_s).join(text))
         end
 
         nil
@@ -727,6 +748,24 @@ module Krikri
       # verbatim.
       private def render_join_items(items : Array(JSON::Any), source_expr : String) : Array(JSON::Any)
         items.map { |item| unsafe_root?(source_expr) ? item : rerender_if_templated(item) }
+      end
+
+      # Python class name str.join's TypeError reports for a non-string
+      # element. Variable-sourced YAML scalars keep their ansible datatags
+      # (verified vs 2.21.6: null -> NoneType, true -> bool, int ->
+      # _AnsibleTaggedInt, float -> _AnsibleTaggedFloat, containers ->
+      # lazy template list/dict).
+      private def join_type_name(value : JSON::Any) : String
+        case value.raw
+        when Nil          then "NoneType"
+        when Bool         then "bool"
+        when Int64, Int32 then "_AnsibleTaggedInt"
+        when Float64      then "_AnsibleTaggedFloat"
+        when Hash         then "_AnsibleLazyTemplateDict"
+        when Array        then "_AnsibleLazyTemplateList"
+        when String       then "str"
+        else                   value.raw.class.to_s
+        end
       end
 
       # Python `str.lstrip/rstrip/strip(chars)`: chars (nil == whitespace)
@@ -746,7 +785,7 @@ module Krikri
         stripped = expr.strip
         return nil if stripped.size < 2
         return nil unless (stripped[0] == '\'' && stripped[-1] == '\'') || (stripped[0] == '"' && stripped[-1] == '"')
-        stripped[1..-2]
+        decoded_literal(stripped[1..-2])
       end
 
       # A whole-string literal Jinja dict (`{'a': 1}`); parsing is
@@ -765,16 +804,22 @@ module Krikri
 
         case part
         when "keys()"
-          JSON::Any.new(hash.keys.map { |key| JSON::Any.new(key) })
+          JSON::Any.new(hash.keys.map { |key| decoded_hash_key(key) })
         when "values()"
           JSON::Any.new(hash.values)
         when "items()"
-          JSON::Any.new(hash.map { |key, value| JSON::Any.new([JSON::Any.new(key), value]) })
+          JSON::Any.new(hash.map { |key, value| JSON::Any.new([decoded_hash_key(key), value]) })
         else
           if match = part.match(REGEX_METHOD_GET)
             dict_get(hash, match[1])
           end
         end
+      end
+
+      # A stored dict key decoded from the engine's key marker ("\0i:7",
+      # "\0b:true", ...) back to its Python scalar for .keys()/.items().
+      private def decoded_hash_key(key : String) : JSON::Any
+        KrikriJinja.to_json_any(KrikriJinja.decode_key(key))
       end
 
       # Python `dict.get(key, default=None)` method-call syntax - a
@@ -786,10 +831,32 @@ module Krikri
         return nil if parts.empty?
 
         key = resolve_get_arg(parts[0])
-        return nil unless key
+        unless key
+          return parts[1]? ? resolve_get_arg(parts[1]) : nil
+        end
 
-        key_str = key.as_s? || key.raw.to_s
-        hash[key_str]? || (parts[1]? ? resolve_get_arg(parts[1]) : nil)
+        if found = hash_lookup_typed(hash, key)
+          return found
+        end
+        parts[1]? ? resolve_get_arg(parts[1]) : nil
+      end
+
+      # Python dict lookup by key VALUE, preserving the typed key encoding
+      # YAML/template dicts store non-string keys under. A typed miss never
+      # falls back to stringifying the key ("1" must not hit int 1 or vice
+      # versa).
+      private def hash_lookup_typed(hash : Hash(String, JSON::Any), key : JSON::Any) : JSON::Any?
+        case raw = key.raw
+        when String
+          hash[raw]?
+        when Int64, Int32
+          scalar = JSON::Any.new(raw.to_i64)
+          hash[KrikriJinja.dict_key(KrikriJinja.from_json_any(scalar))]?
+        when Float64, Bool, Nil
+          hash[KrikriJinja.dict_key(KrikriJinja.from_json_any(key))]?
+        else
+          return nil
+        end
       end
 
       private def split_top_level_comma(args : String) : Array(String)
@@ -826,6 +893,18 @@ module Krikri
         if literal = quoted_literal(stripped)
           return JSON::Any.new(literal)
         end
+        return JSON::Any.new(true) if stripped == "true" || stripped == "True"
+        return JSON::Any.new(false) if stripped == "false" || stripped == "False"
+        return JSON::Any.new(nil) if stripped == "none" || stripped == "None"
+        if int_val = stripped.to_i64?
+          return JSON::Any.new(int_val)
+        end
+        if stripped.matches?(/\A[+-]?\d+\z/)
+          return JSON::Any.new(Krikri.bigint_sentinel(stripped.lchop('+')))
+        end
+        if float_val = stripped.to_f64?
+          return JSON::Any.new(float_val)
+        end
 
         resolve(stripped)
       end
@@ -850,13 +929,17 @@ module Krikri
         # atosatto.docker-swarm).
         current = rerender_if_templated(current) unless unsafe_root?(expr)
 
+        saved_typed_miss = @typed_index_miss
+        @typed_index_miss = false
         result = walk(current, expr[base_end..], expr)
+        typed_miss = @typed_index_miss
+        @typed_index_miss = saved_typed_miss
         return result if result
-        # An integer/float subscript on a hash whose only match was a
-        # numeric string key: let the engine (which keeps literal numeric
-        # string keys distinct from int keys, TF-030) decide. A literal
-        # `{'1': 'x'}[1]` miss stays nil for the strict-error path.
-        return engine_indexed_lookup(expr) if current.raw.is_a?(Hash)
+        # A typed (int/float) subscript that missed a host hash key is a
+        # real Python miss - do NOT let the engine's plain-string-key
+        # fallback turn d[1] into d["1"]. Other shapes keep the engine
+        # fallback for computed keys the hand-rolled walk cannot resolve.
+        return engine_indexed_lookup(expr) if current.raw.is_a?(Hash) && !typed_miss
         result
       end
 
@@ -909,6 +992,9 @@ module Krikri
         if integer = index_expr.to_i?
           return integer
         end
+        if float = index_expr.to_f64?
+          return float
+        end
 
         if key = evaluate_computed_index(index_expr)
           return key
@@ -943,8 +1029,20 @@ module Krikri
         if top_level_keyword_index(index_expr, " or ") ||
            top_level_keyword_index(index_expr, " and ") ||
            index_expr.includes?('|')
+          evaluated = begin
+            VariableSubstitutor::JinjaRenderer.new(@vars).evaluate_value!(index_expr)
+          rescue
+            nil
+          end
+          case raw = evaluated.try(&.raw)
+          when String       then return raw
+          when Int64, Int32 then return raw.to_i
+          when Float64      then return raw
+          when Bool
+            return raw ? 1 : 0
+          end
           rendered = ExpressionEvaluator.new(@vars).evaluate(index_expr)
-          return rendered.to_i? || rendered
+          return rendered
         end
 
         nil
@@ -989,7 +1087,7 @@ module Krikri
             next
           end
           if char == quote
-            return i == index_expr.size - 1 ? index_expr[1...i] : nil
+            return i == index_expr.size - 1 ? decoded_literal(index_expr[1...i]) : nil
           end
           i += 1
         end
@@ -1017,6 +1115,7 @@ module Krikri
           idx ? typed(current[idx]?) : nil
         when Hash
           fetched = key.is_a?(String) ? current[key]? : marked_key_lookup(current, key)
+          @typed_index_miss = true if fetched.nil? && !key.is_a?(String)
           note_dict_read(current, key, fetched)
           typed(fetched)
         when String

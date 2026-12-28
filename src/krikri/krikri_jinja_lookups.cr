@@ -17,6 +17,8 @@ require "./python_lookup_runner"
 require "./jinja_host_context"
 require "./template_search_path_loader"
 require "./vault"
+require "./jinja_datetime"
+require "./plugin_helpers/facts_gatherer"
 require "./unsafe_values"
 require "./lookup_replay"
 require "./variable_substitutor/filter_engine"
@@ -35,7 +37,12 @@ module Krikri
     def self.register : Nil
       {"lookup" => false, "query" => true, "q" => true}.each do |function_name, query_mode|
         KrikriJinja.register_default_function(function_name) do |args, kwargs, ctx|
-          raise KrikriJinja::TemplateError.new("#{function_name}() requires a lookup name", 0) if args.empty?
+          if args.empty?
+            python_name = function_name == "lookup" ? "_lookup" : "_query"
+            raise Krikri::PythonLookupRunner::LookupError.new(
+              "Error rendering template: #{python_name}() missing 1 required positional argument: 'plugin_name'"
+            )
+          end
           name = text(args[0]).sub(/^ansible\.(builtin|legacy)\./, "")
           # ansible-core resolves (finds and IMPORTS) the lookup plugin
           # before it templates the lookup terms, so a plugin that cannot
@@ -124,6 +131,23 @@ module Krikri
       when Nil, KrikriJinja::Undefined then ""
       else                                  KrikriJinja.to_json_any(value).to_s
       end
+    end
+
+    # Python's `term.split()[0]`: the first whitespace-delimited token, using
+    # Unicode whitespace like str.split(); nil for an empty/whitespace-only
+    # string (which then raises IndexError in the caller).
+    private def self.first_whitespace_word(raw : String) : String?
+      word = String::Builder.new
+      started = false
+      raw.each_char do |char|
+        if char.whitespace?
+          break if started
+        else
+          started = true
+          word << char
+        end
+      end
+      started ? word.to_s : nil
     end
 
     # The plugin-facing keyword arguments: Templar consumes wantlist and
@@ -230,6 +254,48 @@ module Krikri
       "<class '#{python_type_name(value)}'>"
     end
 
+    # Python type(term) as printed in a wrapped error chain: lazy containers
+    # carry ansible's concrete lazy class, scalars their plain type name.
+    private def self.python_qualified_type(value : AnyValue) : String
+      case value.raw
+      when Array
+        "<class 'ansible._internal._templating._lazy_containers._AnsibleLazyTemplateList'>"
+      when Hash
+        "<class 'ansible._internal._templating._lazy_containers._AnsibleLazyTemplateDict'>"
+      else
+        "<class '#{python_type_name(value)}'>"
+      end
+    end
+
+    # type(term).__name__ for an object-attribute error (env's
+    # "'<type>' object has no attribute 'split'"): lazy containers again
+    # name their concrete lazy class rather than list/dict.
+    private def self.python_object_type_name(value : AnyValue) : String
+      case value.raw
+      when Array                   then "_AnsibleLazyTemplateList"
+      when Hash                    then "_AnsibleLazyTemplateDict"
+      when KrikriJinja::TupleValue then "tuple"
+      else                              python_type_name(value)
+      end
+    end
+
+    # ansible's native_type_name(term) (module_utils.datatag): the plain
+    # Python type name without the tagged-int wrapper.
+    private def self.native_type_name(value : AnyValue) : String
+      case raw = value.raw
+      when Nil                      then "NoneType"
+      when Bool                     then "bool"
+      when Int64                    then "int"
+      when Float64                  then "float"
+      when String                   then Krikri.bigint_digits(raw) ? "int" : "str"
+      when KrikriJinja::BigIntValue then "int"
+      when Array                    then "list"
+      when Hash                     then "dict"
+      when KrikriJinja::TupleValue  then "tuple"
+      else                               "object"
+      end
+    end
+
     private def self.truthy?(value : AnyValue?) : Bool
       return false unless value
       case raw = value.raw
@@ -323,19 +389,25 @@ module Krikri
       values.size == 1 ? values[0] : AnyValue.new(values)
     end
 
-    # A lookup plugin's BOOLEAN option (`file`'s rstrip/lstrip): a real Bool
-    # from the template, or a string through the same conversion table
-    # AnsibleModule's bool type applies ('false'/'no'/'0'/'off' turn it
-    # off). An absent/unparseable value keeps the option's own default.
-    private def self.kwarg_bool(kwargs : Hash(String, AnyValue), key : String, default : Bool) : Bool
-      value = kwargs[key]?
-      return default unless value
+    # A lookup plugin's BOOLEAN option (`file`'s rstrip/lstrip, template's
+    # trim_blocks, first_found's skip, config's show_origin, url's
+    # split_lines): a real Bool from the template, or a string through
+    # ansible's boolean table (y/yes/on/1/true/t and n/no/off/0/false/f,
+    # case-insensitive after stripping). An absent/nil value keeps the
+    # option's own default; an unrecognized string casts to false.
+    private def self.kwarg_bool_value(value : AnyValue, default : Bool) : Bool
       case raw = value.raw
       when Bool   then raw
       when Nil    then default
-      when String then !raw.strip.downcase.in?("false", "no", "0", "off", "")
+      when String then LookupPlugins.parse_bool(raw) || false
+      when Int64  then raw != 0
       else             truthy?(value)
       end
+    end
+
+    private def self.kwarg_bool(kwargs : Hash(String, AnyValue), key : String, default : Bool) : Bool
+      value = kwargs[key]?
+      value ? kwarg_bool_value(value, default) : default
     end
 
     # Every name visible to the rendering template: its local scopes plus
@@ -363,12 +435,42 @@ module Krikri
     # deprecation with the FILE as Origin when it reads hostvars (before
     # the render, so a later failure still prints it first).
     private def self.nested_parsed(ctx : KrikriJinja::Context, source : String,
-                                   options : KrikriJinja::LexerOptions) : KrikriJinja::Nodes::TemplateNode
+                                   options : KrikriJinja::LexerOptions,
+                                   probe_vars : Hash(String, JSON::Any)? = nil) : KrikriJinja::Nodes::TemplateNode
       parsed = KrikriJinja::Parser.parse(source, options)
       if source.includes?("hostvars")
-        VarSubstitutor.emit_template_hostvars_fact_deprecations(parsed, term_probe_vars(ctx))
+        VarSubstitutor.emit_template_hostvars_fact_deprecations(parsed, probe_vars || term_probe_vars(ctx))
       end
       parsed
+    end
+
+    # The variable scope a nested render's read-path analysis and lazy
+    # resolver use: the calling host's stored vars RAW (never host.all_vars,
+    # whose whole-scope source would eagerly prepare unselected siblings and
+    # run their side-effecting lookups) overlaid by local scopes and *extra*.
+    private def self.nested_probe_vars(ctx : KrikriJinja::Context,
+                                       extra : Hash(String, AnyValue)) : Hash(String, JSON::Any)
+      vars = {} of String => JSON::Any
+      if host = ctx.host_context.as?(JinjaHostContext)
+        host.vars.each { |key, value| vars[key] = value }
+      end
+      ctx.scopes.each do |scope|
+        scope.each { |key, value| vars[key] = KrikriJinja.to_json_any(value) }
+      end
+      extra.each { |key, value| vars[key] = KrikriJinja.to_json_any(value) }
+      vars
+    end
+
+    # The resolver a nested render resolves unscoped variables through: keep
+    # the calling context's JinjaVarResolver (it already honors the
+    # ExpressionReadPaths scope); for a host-context resolver that prepares
+    # whole stored names (TemplateActionPlugin's deferred scope), build the
+    # lazy per-access resolver over the raw vars instead.
+    private def self.nested_render_resolver(ctx : KrikriJinja::Context,
+                                            probe_vars : Hash(String, JSON::Any)) : KrikriJinja::VariableResolver?
+      existing = ctx.resolver
+      return existing if existing.is_a?(VariableSubstitutor::JinjaVarResolver)
+      VariableSubstitutor::JinjaVarResolver.new(probe_vars, VarSubstitutor.new(vars: probe_vars))
     end
 
     private def self.nested_engine(ctx : KrikriJinja::Context, options : KrikriJinja::LexerOptions,
@@ -387,10 +489,15 @@ module Krikri
                                    loader : KrikriJinja::Loader? = nil) : String
       variables = nested_variables(ctx, extra)
       options = KrikriJinja::LexerOptions.new(trim_blocks: true)
-      parsed = nested_parsed(ctx, source, options)
-      nested_engine(ctx, options, loader).render_parsed(
-        parsed, variables, resolver: ctx.resolver, undefined: ctx.undefined, host_context: ctx.host_context
-      )
+      probe_vars = nested_probe_vars(ctx, extra)
+      parsed = nested_parsed(ctx, source, options, probe_vars)
+      accesses = VariableSubstitutor::ExpressionReadPaths.template_node_read_accesses(parsed, probe_vars)
+      VariableSubstitutor::ExpressionReadPaths.with_accesses(accesses, probe_vars) do
+        nested_engine(ctx, options, loader).render_parsed(
+          parsed, variables, resolver: ctx.resolver,
+          undefined: ctx.undefined, host_context: ctx.host_context
+        )
+      end
     end
 
     # Like #render_nested, but keeps the render's NATIVE value when it
@@ -399,17 +506,23 @@ module Krikri
     # of `{% set x = [1, 2] %}{{ x }}` returns the list, not its text.
     private def self.render_nested_result(ctx : KrikriJinja::Context, source : String,
                                           extra : Hash(String, AnyValue) = {} of String => AnyValue,
-                                          loader : KrikriJinja::Loader? = nil) : AnyValue
+                                          loader : KrikriJinja::Loader? = nil,
+                                          options : KrikriJinja::LexerOptions? = nil) : AnyValue
       variables = nested_variables(ctx, extra)
-      options = KrikriJinja::LexerOptions.new(trim_blocks: true)
-      parsed = nested_parsed(ctx, source, options)
+      options ||= KrikriJinja::LexerOptions.new(trim_blocks: true)
+      probe_vars = nested_probe_vars(ctx, extra)
+      parsed = nested_parsed(ctx, source, options, probe_vars)
       engine = nested_engine(ctx, options, loader)
+      accesses = VariableSubstitutor::ExpressionReadPaths.template_node_read_accesses(parsed, probe_vars)
       # ansible's finalize maps a native None to the empty string, so a
       # whole-template `{{ none }}` would come back as "" (debug then printing
       # an empty msg) where real's template lookup returns None.
-      rendered = engine.render_parsed_result(
-        parsed, variables, resolver: ctx.resolver, undefined: ctx.undefined, host_context: ctx.host_context
-      )
+      rendered = VariableSubstitutor::ExpressionReadPaths.with_accesses(accesses, probe_vars) do
+        engine.render_parsed_result(
+          parsed, variables, resolver: nested_render_resolver(ctx, probe_vars),
+          undefined: ctx.undefined, host_context: ctx.host_context
+        )
+      end
       result = rendered.value
       if result.raw == "" && rendered.result_nodes == 1 && rendered.none_outputs > 0
         return AnyValue.new(nil)
@@ -423,7 +536,7 @@ module Krikri
     # lets include/extends/import inside the looked-up file resolve.
     private def self.template_lookup_loader(ctx : KrikriJinja::Context, resolved_path : String) : KrikriJinja::Loader
       paths = [File.dirname(File.expand_path(resolved_path))]
-      if entries = term_probe_vars(ctx)["ansible_search_path"]?.try(&.as_a?)
+      if entries = raw_scope_json(ctx, "ansible_search_path").try(&.as_a?)
         entries.each do |entry|
           if dir = entry.as_s?
             paths << File.join(dir, "templates")
@@ -432,6 +545,23 @@ module Krikri
         end
       end
       TemplateSearchPathLoader.new(paths)
+    end
+
+    # One variable as raw JSON from the local scopes or the host's stored
+    # scope, without triggering the whole-scope materialization that
+    # host.all_vars performs.
+    private def self.raw_scope_json(ctx : KrikriJinja::Context, name : String) : JSON::Any?
+      ctx.scopes.reverse_each do |scope|
+        if value = scope[name]?
+          return KrikriJinja.to_json_any(value)
+        end
+      end
+      if host = ctx.host_context.as?(JinjaHostContext)
+        if value = host.vars[name]?
+          return value
+        end
+      end
+      nil
     end
 
     # Ansible's listify_lookup_plugin_terms: every lookup TERM that is a
@@ -491,11 +621,12 @@ module Krikri
       # dispatch runs for its own re-render answers it - nil when the
       # constant consumes no undefined value (a defined variable, a
       # `| default(...)` guard). Skipped when the constant itself carries
-      # a lookup/query call: the probe's strict render would EXECUTE it
+      # a lookup/query/q call: the probe's strict render would EXECUTE it
       # and the real render below would execute it again.
-      if !raw.includes?("lookup(") && !raw.includes?("query(") &&
-         (message = VariableSubstitutor::JinjaRenderer.strict_render_undefined_message(raw, term_probe_vars(ctx)))
-        raise KrikriJinja::TemplateError.new(message, 0, kind: KrikriJinja::ErrorKind::Undefined)
+      unless Krikri.probe_has_side_effecting_call?(raw)
+        if message = VariableSubstitutor::JinjaRenderer.strict_render_undefined_message(raw, term_probe_vars(ctx))
+          raise KrikriJinja::TemplateError.new(message, 0, kind: KrikriJinja::ErrorKind::Undefined)
+        end
       end
       rendered = begin
         render_nested(ctx, raw)
@@ -532,19 +663,24 @@ module Krikri
     private def self.lookup(name : String, terms : Array(AnyValue), kwargs : Hash(String, AnyValue),
                             ctx : KrikriJinja::Context, query_mode : Bool = false,
                             spelled_name : String? = nil) : AnyValue
-      first = terms[0]? || AnyValue.new(nil)
       role_path = scope_string(ctx, "role_path")
       case name
       when "env"
-        # ansible's env plugin runs once per TERM (`term.split()[0]`, so a
-        # term with trailing words still names the first word), and its
-        # sequence of values is what lookup()/query() then act on.
+        # ansible's env plugin runs once per TERM: `term.split()[0]` splits
+        # on any whitespace and fails empty/whitespace-only terms with
+        # "list index out of range"; a non-string term fails with its
+        # Python type's missing 'split' attribute.
         default = kwargs["default"]?
         values = terms.map do |term|
-          var_name = text(term).split(' ', remove_empty: true).first? || ""
-          if var_name.empty?
-            AnyValue.new("")
-          elsif (value = ENV[var_name]?)
+          unless term.raw.is_a?(String) && Krikri.bigint_digits(term.raw.as(String)).nil?
+            raise Krikri::PythonLookupRunner::LookupError.new(
+              "The lookup plugin 'env' failed: '#{python_object_type_name(term)}' object has no attribute 'split'"
+            )
+          end
+          var_name = first_whitespace_word(term.raw.as(String)) || raise Krikri::PythonLookupRunner::LookupError.new(
+            "The lookup plugin 'env' failed: list index out of range"
+          )
+          if value = ENV[var_name]?
             AnyValue.new(value)
           else
             # ansible's env lookup falls back to its `default=` option for a
@@ -557,34 +693,71 @@ module Krikri
         end
         lookup_sequence(values, query_mode, kwargs)
       when "config"
-        names = terms.map { |term| text(term) }.reject { |term| term.empty? || term.downcase.starts_with?("wantlist=") }
+        on_missing = if raw_on_missing = kwargs["on_missing"]?
+                       plugin_option_text(raw_on_missing)
+                     else
+                       "error"
+                     end
+        unless on_missing.in?("error", "skip", "warn")
+          raise Krikri::PythonLookupRunner::LookupError.new(
+            "The lookup plugin 'config' failed: Invalid value '#{on_missing}' for config 'on_missing' for 'config' lookup plugin."
+          )
+        end
+        show_origin = kwarg_bool(kwargs, "show_origin", false)
         # The `key=value` kwargs (plugin_type/plugin_name for the config
         # lookup's plugin-scoped options) ride along so pathspec options and
         # plugin options resolve with ansible's own TYPE casting (a real
         # JSON list for DEFAULT_ROLES_PATH, not the colon-joined string).
         plugin_kwargs = {} of String => String
-        kwargs.each { |kw_name, kw_value| plugin_kwargs[kw_name] = text(kw_value) }
-        values = names.map { |config_name| KrikriJinja.from_json_any(LookupPlugins.ansible_config_typed_value(config_name, plugin_kwargs)) }
-        if names.size > 1 || truthy?(kwargs["wantlist"]?) || terms.any? { |term| text(term).downcase.starts_with?("wantlist=true") }
-          AnyValue.new(values)
-        else
-          values[0]? || AnyValue.new("")
+        kwargs.each do |kw_name, kw_value|
+          next if kw_name.downcase.in?("wantlist", "errors", "on_missing", "show_origin")
+          plugin_kwargs[kw_name] = text(kw_value)
         end
+        values = [] of AnyValue
+        terms.each do |term|
+          unless term.raw.is_a?(String) && Krikri.bigint_digits(term.raw.as(String)).nil?
+            raise Krikri::PythonLookupRunner::LookupError.new(
+              "The lookup plugin 'config' failed: Invalid setting identifier, #{KrikriJinja.stringify_repr(term)} is not a <class 'str'>, its a #{python_qualified_type(term)}."
+            )
+          end
+          config_name = term.raw.as(String)
+          begin
+            value, origin = LookupPlugins.ansible_config_value_and_origin(config_name, plugin_kwargs)
+          rescue ex : Krikri::PythonLookupRunner::LookupError
+            message = ex.message || ""
+            config_prefix = "The lookup plugin 'config' failed: "
+            if on_missing != "error" && message.starts_with?("#{config_prefix}No config definition exists for ")
+              if on_missing == "warn"
+                ResultDisplay.emit_display_warning(
+                  "Skipping #{config_name}: #{message[config_prefix.size..]}"
+                )
+              end
+              next
+            end
+            raise ex
+          end
+          converted = KrikriJinja.from_json_any(value)
+          values << (show_origin ? AnyValue.new([converted, AnyValue.new(origin)]) : converted)
+        end
+        lookup_sequence(values, query_mode, kwargs)
       when "vars"
         # vars runs once per TERM. A name nothing defines is the plugin's
         # own undefined error ("No variable named 'x' was found.") unless
-        # `default=` was given, in which case that value is used instead.
+        # `default=` was given (an explicit None default counts as absent),
+        # in which case that value is used instead.
         default = kwargs["default"]?
         values = [] of AnyValue
         terms.each do |term|
-          var_name = text(term)
-          if var_name.empty?
-            values << AnyValue.new(nil)
-            next
+          unless term.raw.is_a?(String) && Krikri.bigint_digits(term.raw.as(String)).nil?
+            detail = "Variable name must be 'str' not '#{native_type_name(term)}'."
+            error = Krikri::PythonLookupRunner::LookupError.new("The lookup plugin 'vars' failed: #{detail}")
+            error.cause_record = "#{detail}\nOrigin: <unknown>\n\n#{KrikriJinja.stringify(term)}"
+            raise error
           end
+          var_name = term.raw.as(String)
           value = ctx[var_name]
           if value.raw.is_a?(KrikriJinja::Undefined)
-            if default
+            if default && !default.raw.nil?
               values << default
             else
               # ansible's vars plugin hands back an UNDEFINED carrying this
@@ -639,18 +812,36 @@ module Krikri
           end
           path = text(term)
           resolved = LookupPlugins.resolve_lookup_path(path, role_path)
-          if (content = (File.read(resolved) rescue nil))
-            # Ansible's file lookup declares `rstrip` (default True) and
-            # `lstrip` (default False) and applies them to the decoded text,
-            # so the default answer strips ALL trailing whitespace.
-            content = content.lstrip if kwarg_bool(kwargs, "lstrip", false)
-            content = content.rstrip if kwarg_bool(kwargs, "rstrip", true)
-            values << AnyValue.new(content)
-            next
+          unless File.exists?(resolved)
+            raise Krikri::PythonLookupRunner::LookupError.new(
+              "The lookup plugin 'file' failed: Unable to access the file '#{path}': File not found. Use -vvvvv to see paths searched."
+            )
           end
-          raise Krikri::PythonLookupRunner::LookupError.new(
-            "The lookup plugin 'file' failed: Unable to access the file '#{path}': File not found. Use -vvvvv to see paths searched."
-          )
+          content = begin
+            File.read(resolved)
+          rescue ex : IO::Error | File::Error
+            # Distinguish a read failure (a directory, permission denied, ...)
+            # from the missing-file case above: real chains the loader's
+            # "An error occurred while trying to read the file '<resolved>':
+            # [Errno N] <strerror>: '<resolved>'" detail under the term.
+            errno = ex.is_a?(IO::Error) ? ex.os_error : nil
+            detail = if errno.is_a?(Errno)
+                       "[Errno #{errno.value}] #{errno.message}: #{KrikriJinja.py_repr_string(resolved)}"
+                     elsif File.directory?(resolved)
+                       "[Errno 21] Is a directory: #{KrikriJinja.py_repr_string(resolved)}"
+                     else
+                       ex.message.to_s
+                     end
+            raise Krikri::PythonLookupRunner::LookupError.new(
+              "The lookup plugin 'file' failed: Unable to access the file '#{path}': An error occurred while trying to read the file '#{resolved}': #{detail}"
+            )
+          end
+          # Ansible's file lookup declares `rstrip` (default True) and
+          # `lstrip` (default False) and applies them to the decoded text,
+          # so the default answer strips ALL trailing whitespace.
+          content = content.lstrip if kwarg_bool(kwargs, "lstrip", false)
+          content = content.rstrip if kwarg_bool(kwargs, "rstrip", true)
+          values << AnyValue.new(content)
         end
         lookup_sequence(values, query_mode, kwargs)
       when "pipe"
@@ -697,24 +888,37 @@ module Krikri
         # unvault.py only reads the controller-side file and hands back its
         # text; a file that is not vault-armored needs no secret at all
         # (issue #2861). Requiring a password up front made a plain file
-        # yield nothing, where real renders `plain\n` verbatim.
+        # yield nothing, where real renders `plain\n` verbatim. A missing
+        # file warns and then fails with the plugin's parser wording.
         values = terms.map do |term|
           path = text(term)
-          begin
-            content = File.read(LookupPlugins.resolve_lookup_path(path, role_path))
-            if Krikri::Vault.encrypted?(content)
-              # Every loaded secret is tried (VaultLib.decrypt); none
-              # matching means no value, as before.
-              if Krikri::Vault.candidate_passwords(content).empty?
-                AnyValue.new(nil)
-              else
-                AnyValue.new(Krikri::Vault.maybe_decrypt(content))
-              end
-            else
-              AnyValue.new(content)
+          resolved = LookupPlugins.resolve_lookup_path(path, role_path)
+          unless File.exists?(resolved)
+            ResultDisplay.emit_display_warning(
+              "Unable to find '#{path}' in expected paths (use -vvvvv to see paths)"
+            )
+            raise Krikri::PythonLookupRunner::LookupError.new(
+              "The lookup plugin 'unvault' failed: Unable to find file matching \"#{path}\""
+            )
+          end
+          content = begin
+            File.read(resolved)
+          rescue ex : IO::Error | File::Error
+            raise Krikri::PythonLookupRunner::LookupError.new(
+              "The lookup plugin 'unvault' failed: #{ex.message}"
+            )
+          end
+          if Krikri::Vault.encrypted?(content)
+            # Every loaded secret is tried (VaultLib.decrypt); no candidate
+            # secret at all is VaultLib's own failure, not a nil value.
+            if Krikri::Vault.candidate_passwords(content).empty?
+              raise Krikri::PythonLookupRunner::LookupError.new(
+                "The lookup plugin 'unvault' failed: Attempting to decrypt but no vault secrets found."
+              )
             end
-          rescue
-            AnyValue.new(nil)
+            AnyValue.new(Krikri::Vault.maybe_decrypt(content))
+          else
+            AnyValue.new(content)
           end
         end
         lookup_sequence(values, query_mode, kwargs)
@@ -761,11 +965,21 @@ module Krikri
         #
         # Every zip row then goes through LookupBase._flatten, which
         # splices a list/tuple member into the row (issue #2863).
+        if terms.empty?
+          raise Krikri::PythonLookupRunner::LookupError.new(
+            "The lookup plugin 'together' failed: with_together requires at least one element in each list"
+          )
+        end
         arrays = terms.map { |term| iterable_term(term, "together") }
         size = arrays.max_of?(&.size) || 0
         rows = (0...size).map { |i| arrays.map { |array| array[i]? || AnyValue.new(nil) } }
         AnyValue.new(rows.map { |row| AnyValue.new(flatten_product_row(row)) })
       when "nested"
+        if terms.empty?
+          raise Krikri::PythonLookupRunner::LookupError.new(
+            "The lookup plugin 'nested' failed: with_nested requires at least one element in the nested list"
+          )
+        end
         rows = terms.map { |term| iterable_term(term, "nested") }.reduce([[] of AnyValue]) do |acc, array|
           acc.flat_map { |row| array.map { |item| row + [item] } }
         end
@@ -776,11 +990,40 @@ module Krikri
       when "cartesian"
         lookup_cartesian(terms)
       when "varnames"
-        patterns = terms.compact_map { |term| VariableSubstitutor::FilterEngine.cached_regex(text(term)) rescue nil }
-        names = visible_names(ctx).select { |var_name| patterns.any?(&.matches?(var_name)) }.map { |var_name| AnyValue.new(var_name) }
-        lookup_sequence(names, query_mode, kwargs)
+        names = visible_names(ctx)
+        values = [] of AnyValue
+        terms.each do |term|
+          unless term.raw.is_a?(String) && Krikri.bigint_digits(term.raw.as(String)).nil?
+            raise Krikri::PythonLookupRunner::LookupError.new(
+              "The lookup plugin 'varnames' failed: Invalid setting identifier, \"#{KrikriJinja.stringify(term)}\" is not a string, it is a #{python_qualified_type(term)}"
+            )
+          end
+          pattern = term.raw.as(String)
+          regex = begin
+            VariableSubstitutor::FilterEngine.cached_regex(pattern)
+          rescue ex : Exception
+            detail = "Unable to use \"#{pattern}\" as a search parameter: #{ex.message || "invalid regular expression"}"
+            error = Krikri::PythonLookupRunner::LookupError.new("The lookup plugin 'varnames' failed: #{detail}")
+            error.cause_record = detail
+            raise error
+          end
+          names.each do |var_name|
+            values << AnyValue.new(var_name) if regex.matches?(var_name)
+          end
+        end
+        lookup_sequence(values, query_mode, kwargs)
       when "indexed_items"
-        AnyValue.new(list(first).map_with_index { |item, i| AnyValue.new([AnyValue.new(i.to_i64), item]) })
+        # LookupBase._flatten is ONE level: list/tuple terms have their
+        # elements spliced, nested lists stay as items.
+        items = terms.flat_map do |term|
+          case raw = term.raw
+          when Array                   then raw
+          when KrikriJinja::TupleValue then raw.items
+          else                              [term]
+          end
+        end
+        lookup_sequence(items.map_with_index { |item, i| AnyValue.new([AnyValue.new(i.to_i64), item]) },
+          query_mode, kwargs)
       when "random_choice"
         # random_choice.py returns `[secrets.choice(terms)]`: ONE whole
         # TERM out of the term list, never an element of a flattened
@@ -853,14 +1096,9 @@ module Krikri
         # WHOLE response body as one untouched string - diodonfrost.
         # puppet_agent feeds a PGP key through it into apt_key, and the
         # default stripped/comma-joined line handling breaks the armor.
-        # Ansible's url lookup declares split_lines as type: bool, whose
-        # conversion also maps the string forms ('false'/'no'/'0') to
-        # false - the same table the hand-rolled evaluator uses.
-        split_lines = case raw = kwargs["split_lines"]?.try(&.raw)
-                      when String then !raw.downcase.in?("false", "no", "0", "off", "")
-                      when Nil    then true
-                      else             truthy?(kwargs["split_lines"]?)
-                      end
+        # Ansible's url lookup declares split_lines as type: bool, using
+        # ansible's y/yes/on/1/true/t vs n/no/off/0/false/f table.
+        split_lines = kwarg_bool(kwargs, "split_lines", true)
         # The plugin returns one entry per line - for EVERY term, so the
         # per-term line lists are concatenated before the generic
         # lookup()/query() convention applies.
@@ -873,15 +1111,33 @@ module Krikri
         # The plugin hands back a one-element LIST; lookup()/query() then
         # _invoke_lookup it, so wantlist=True and query() keep that list
         # (`['/abs/path']`) while a plain lookup() comma-joins it to the
-        # bare path (issue #2862).
-        found = lookup_first_found(ctx, first, role_path, spelled_name, kwargs)
+        # bare path (issue #2862). Every term feeds _process_terms in order.
+        found = lookup_first_found(ctx, terms, role_path, spelled_name, kwargs)
         return found if found.raw.is_a?(Array)
         lookup_sequence([found], query_mode, kwargs)
       when "sequence"
         # A list of strings: a plain lookup() comma-joins it, query()/
-        # wantlist=True keep the list.
-        lookup_sequence(LookupPlugins.sequence_lookup(text(first)).map { |value| AnyValue.new(value) },
-          query_mode, kwargs)
+        # wantlist=True keep the list. Keyword options apply to every term
+        # and term-level shortcut/key=value options override them; with
+        # kwargs and no terms ansible still runs one empty term.
+        direct_options = {} of String => String
+        kwargs.each do |key, value|
+          next if key.downcase.in?("wantlist", "errors")
+          next unless LookupPlugins::SEQUENCE_OPTION_FIELDS.includes?(key)
+          direct_options[key] = plugin_option_text(value)
+        end
+        sequence_terms = if terms.empty? && !direct_options.empty?
+                           [AnyValue.new("")]
+                         else
+                           terms
+                         end
+        values = [] of AnyValue
+        sequence_terms.each do |term|
+          LookupPlugins.sequence_lookup(text(term), direct_options).each do |value|
+            values << AnyValue.new(value)
+          end
+        end
+        lookup_sequence(values, query_mode, kwargs)
       when "csvfile"
         # One value per TERM (the plugin concatenates its results), TAB
         # delimited by default, with the shared plugin's own errors.
@@ -1017,12 +1273,15 @@ module Krikri
         )
       end
       content = File.read(resolved)
-      first_line_end = content.index('\n')
-      first_line = first_line_end ? content[0...first_line_end] : content
-      if first_line.strip.starts_with?("#jinja2:")
-        content = first_line_end ? content[(first_line_end + 1)..] : ""
-      end
-      extra = kwargs["template_vars"]?.try(&.raw.as?(Hash(String, AnyValue))) || {} of String => AnyValue
+      # A leading `#jinja2:` directive line sets template-engine overrides;
+      # it is stripped before rendering. Lookup kwargs are the base overlay
+      # and the header overlay wins for keys it names, matching ansible's
+      # TemplateOverrides._extract_template_overrides on top of kwargs.
+      directive_options, content = extract_template_directive(content)
+      lexer_options = template_lexer_options(kwargs, directive_options)
+      template_vars = kwargs["template_vars"]?.try(&.raw.as?(Hash(String, AnyValue))) || {} of String => AnyValue
+      extra = template_metadata_vars(ctx, path, resolved)
+      template_vars.each { |key, value| extra[key] = value }
       # Ansible's template lookup keeps the template's trailing newlines
       # (live-verified vs ansible-core 2.19.11), so restore whatever the
       # source had beyond the rendered result's own, as lookup_file.cr does.
@@ -1035,22 +1294,23 @@ module Krikri
       # lenient override), so a file reading an undefined variable fails
       # the calling task there. Same strict-undefined probe the
       # double-templated lookup TERM path (#prepare_lookup_terms) uses;
-      # skipped when the template itself carries a lookup/query call,
+      # skipped when the template itself carries a lookup/query/q call,
       # whose strict re-render would execute it twice.
       VarSubstitutor.push_current_template_file(resolved)
       begin
         # Before the strict probe below: real printed the hostvars-mediated
         # fact deprecation even when the render then failed, and the probe
         # raises without rendering.
-        VarSubstitutor.emit_template_source_hostvars_fact_deprecations(content, term_probe_vars(ctx))
-        if !content.includes?("lookup(") && !content.includes?("query(")
-          probe_vars = term_probe_vars(ctx)
-          extra.each { |key, value| probe_vars[key] = KrikriJinja.to_json_any(value) }
+        probe_vars = nested_probe_vars(ctx, extra)
+        VarSubstitutor.emit_template_source_hostvars_fact_deprecations(content, probe_vars)
+        unless Krikri.probe_has_side_effecting_call?(content)
           if failure = VariableSubstitutor::JinjaRenderer.strict_render_undefined_failure(content, probe_vars)
             raise TemplateRenderUndefinedError.new(failure.message, resolved, failure.blamed_name)
           end
         end
-        result = TemplateLookupRecursion.with_guard { render_nested_result(ctx, content, extra, template_lookup_loader(ctx, resolved)) }
+        result = TemplateLookupRecursion.with_guard do
+          render_nested_result(ctx, content, extra, template_lookup_loader(ctx, resolved), lexer_options)
+        end
       ensure
         VarSubstitutor.pop_current_template_file
       end
@@ -1102,79 +1362,301 @@ module Krikri
       # provided") is an unhandled engine TemplateError real lets unwind
       # through the calling task's arg finalization, pointing the innermost
       # cause at the template file.
-      if template_path = resolved
-        raise TemplateLookupRenderError.new(ex.raw_message, File.expand_path(template_path),
-          Krikri.undefined_message_blamed_name(ex.raw_message))
-      end
-      AnyValue.new(nil)
+      raise TemplateLookupRenderError.new(ex.raw_message, File.expand_path(resolved.to_s),
+        Krikri.undefined_message_blamed_name(ex.raw_message))
     end
 
-    # `first_found` with a `{files:, paths:, skip:}` term: the first
-    # existing file under the (rendered) search paths; no match raises
-    # unless skip is set.
-    private def self.lookup_first_found(ctx : KrikriJinja::Context, term : AnyValue, role_path : String?, spelled_name : String? = nil,
+    # A template lookup kwarg rendered to its option text, keeping *default*
+    # when absent/None.
+    private def self.template_option_text(kwargs : Hash(String, AnyValue), key : String, default : String) : String
+      value = kwargs[key]?
+      return default unless value
+      case value.raw
+      when Nil, KrikriJinja::Undefined then default
+      else                                  plugin_option_text(value)
+      end
+    end
+
+    # The TemplateOverrides-equivalent LexerOptions for lookup('template'):
+    # kwargs form the base overlay (variable/comment delimiters, trim_blocks
+    # defaulting true), then a `#jinja2:` header's directive overlay replaces
+    # the keys it names (delimiters, trim_blocks, lstrip_blocks, block
+    # delimiters, keep_trailing_newline).
+    private def self.template_lexer_options(kwargs : Hash(String, AnyValue),
+                                            directive_options : Hash(String, String)) : KrikriJinja::LexerOptions
+      block_start = "{%"
+      block_end = "%}"
+      var_start = template_option_text(kwargs, "variable_start_string", "{{")
+      var_end = template_option_text(kwargs, "variable_end_string", "}}")
+      comment_start = template_option_text(kwargs, "comment_start_string", "{#")
+      comment_end = template_option_text(kwargs, "comment_end_string", "#}")
+      trim_blocks = kwarg_bool(kwargs, "trim_blocks", true)
+      lstrip_blocks = kwarg_bool(kwargs, "lstrip_blocks", false)
+      keep_trailing_newline = false
+      directive_options.each do |key, value|
+        case key
+        when "variable_start_string" then var_start = value
+        when "variable_end_string"   then var_end = value
+        when "comment_start_string"  then comment_start = value
+        when "comment_end_string"    then comment_end = value
+        when "block_start_string"    then block_start = value
+        when "block_end_string"      then block_end = value
+        when "trim_blocks"           then trim_blocks = value.downcase == "true"
+        when "lstrip_blocks"         then lstrip_blocks = value.downcase == "true"
+        when "keep_trailing_newline" then keep_trailing_newline = value.downcase == "true"
+        end
+      end
+      KrikriJinja::LexerOptions.new(
+        block_start: block_start, block_end: block_end,
+        var_start: var_start, var_end: var_end,
+        comment_start: comment_start, comment_end: comment_end,
+        trim_blocks: trim_blocks, lstrip_blocks: lstrip_blocks,
+        keep_trailing_newline: keep_trailing_newline
+      )
+    end
+
+    # Extract a leading `#jinja2: key:value, key2:value2` directive line
+    # (matching the template action plugin's parser): returns the decoded
+    # option hash and the content with the header line removed.
+    private def self.extract_template_directive(content : String) : {Hash(String, String), String}
+      first_line_end = content.index('\n')
+      first_line = first_line_end ? content[0...first_line_end] : content
+      stripped = first_line.strip
+      return {Hash(String, String).new, content} unless stripped.starts_with?("#jinja2:")
+      payload = stripped["#jinja2:".size..]
+      rest = first_line_end ? content[(first_line_end + 1)..] : ""
+      options = {} of String => String
+      payload.split(',').each do |clause|
+        key, sep, value = clause.partition(':')
+        next if sep.empty?
+        options[key.strip] = parse_template_directive_value(value.strip)
+      end
+      {options, rest}
+    end
+
+    # ast.literal_eval for the directive's scalar values: quoted strings
+    # (basic Python escapes) and True/False booleans.
+    private def self.parse_template_directive_value(raw : String) : String
+      if raw.size >= 2 &&
+         ((raw.starts_with?('"') && raw.ends_with?('"')) ||
+         (raw.starts_with?('\'') && raw.ends_with?('\'')))
+        body = raw[1...-1]
+        out = String::Builder.new
+        i = 0
+        while i < body.size
+          char = body[i]
+          if char == '\\' && i + 1 < body.size
+            i += 1
+            next_char = body[i]
+            out << case next_char
+            when 'n'  then '\n'
+            when 'r'  then '\r'
+            when 't'  then '\t'
+            when '\\' then '\\'
+            when '"'  then '"'
+            when '\'' then '\''
+            else           next_char
+            end
+          else
+            out << char
+          end
+          i += 1
+        end
+        out.to_s
+      else
+        raw
+      end
+    end
+
+    # Ansible's generate_ansible_template_vars for lookup('template'):
+    # metadata about the looked-up file (path/fullpath/host/uid/mtime/
+    # run_date/destpath) plus the default ansible_managed, the latter only
+    # when the calling vars do not already define it. template_vars= is
+    # layered over these by the caller and wins.
+    private def self.template_metadata_vars(ctx : KrikriJinja::Context, path : String,
+                                            resolved : String) : Hash(String, AnyValue)
+      fullpath = File.expand_path(resolved)
+      vars = {} of String => AnyValue
+      vars["template_path"] = AnyValue.new(path)
+      vars["template_fullpath"] = AnyValue.new(fullpath)
+      vars["template_host"] = AnyValue.new(System.hostname)
+      uid : LibC::UidT = LibC.getuid
+      stat = LibC::Stat.new
+      if LibC.stat(fullpath, pointerof(stat)) == 0
+        uid = stat.st_uid
+      end
+      vars["template_uid"] = if pw = Krikri::FactsGatherer.passwd_entry(uid)
+                               name_ptr = pw.pw_name
+                               name = name_ptr.null? ? "" : String.new(name_ptr)
+                               name.empty? ? AnyValue.new(uid.to_i64) : AnyValue.new(name)
+                             else
+                               AnyValue.new(uid.to_i64)
+                             end
+      vars["template_destpath"] = AnyValue.new(nil)
+      begin
+        mtime = File.info(fullpath).modification_time.in(Time::Location.local)
+        vars["template_mtime"] = AnyValue.new(Krikri::JinjaDateTime::DateTime.new(mtime))
+      rescue
+      end
+      vars["template_run_date"] = AnyValue.new(Krikri::JinjaDateTime::DateTime.new(Time.local))
+      unless calling_vars_define?(ctx, "ansible_managed")
+        vars["ansible_managed"] = AnyValue.new("Ansible managed")
+      end
+      vars
+    end
+
+    # Whether the calling vars already define *name* (key presence, raw
+    # host scope + local scopes) without materializing the whole scope.
+    private def self.calling_vars_define?(ctx : KrikriJinja::Context, name : String) : Bool
+      if host = ctx.host_context.as?(JinjaHostContext)
+        return true if host.vars.has_key?(name)
+      end
+      ctx.scopes.any? { |scope| scope.has_key?(name) }
+    end
+
+    # Mutable option state for one first_found _process_terms walk: a
+    # mapping term resets files/paths/skip to that mapping's values, while
+    # a following string/list term keeps the current paths/skip options.
+    class FirstFoundLookupState
+      property paths : Array(String)
+      property? skip : Bool
+
+      def initialize(@paths : Array(String) = [] of String, @skip : Bool = false)
+      end
+    end
+
+    # `first_found` with terms shaped as `{files:, paths:, skip:}` mappings,
+    # strings, or nested sequences: _process_terms builds the candidate list
+    # in real order across EVERY term, carrying the current paths/skip
+    # option state (a mapping resets it), and the first existing file wins.
+    # No match raises unless the final skip state is true.
+    private def self.lookup_first_found(ctx : KrikriJinja::Context, terms : Array(AnyValue), role_path : String?,
+                                        spelled_name : String? = nil,
                                         kwargs : Hash(String, AnyValue) = {} of String => AnyValue) : AnyValue
-      hash = term.raw.as?(Hash(String, AnyValue))
-      # first_found accepts three term shapes: the {files:, paths:, skip:}
-      # dict, a plain LIST of candidate filenames (recursively flattened by
-      # _process_terms) and a single STRING filename (issue #2862).
-      files = if hash
-                first_found_param(ctx, hash["files"]?) || [] of String
-              else
-                first_found_files(term)
-              end
-      paths = (hash ? first_found_param(ctx, hash["paths"]?) : nil) || ["files", "templates", "vars", "."]
-      roots = paths.flat_map { |path| LookupPlugins.resolve_first_found_roots(render_nested(ctx, path), role_path) }
-      files.each do |file|
-        rendered = render_nested(ctx, file)
+      state = FirstFoundLookupState.new([] of String, kwarg_bool(kwargs, "skip", false))
+      candidates = [] of {String, Array(String)}
+      terms.each do |term|
+        collect_first_found_term(ctx, term, role_path, state, candidates)
+      end
+      candidates.each do |(candidate, roots)|
         # An absolute candidate is its own path - ansible's
         # path_dwim_relative_stack tests it directly instead of joining it
         # under a search root (see ExpressionEvaluator#first_found_candidates,
         # issue #1847).
-        candidates = rendered.starts_with?("/") ? [rendered] : roots.map { |root| File.join(root, rendered) }
-        candidates.each do |candidate|
+        paths = candidate.starts_with?("/") ? [candidate] : roots.map { |root| File.join(root, candidate) }
+        paths.each do |path|
           # Real returns unfrackpath(found) - always absolute - so a found
           # path never depends on the caller's cwd spelling (issue #2862).
-          return AnyValue.new(File.expand_path(candidate)) if File.exists?(candidate)
+          return AnyValue.new(File.expand_path(path)) if File.exists?(path)
         end
       end
-      skip = kwarg_bool(kwargs, "skip", false)
-      if hash && (hash_skip = hash["skip"]?)
-        skip = truthy?(hash_skip)
-      end
-      return AnyValue.new([] of AnyValue) if skip
+      return AnyValue.new([] of AnyValue) if state.skip?
       raise Krikri::FirstFoundLookupError.new(
         "The lookup plugin '#{spelled_name || "first_found"}' failed: No file was found when using first_found."
       )
     end
 
-    private def self.first_found_param(ctx : KrikriJinja::Context, value : AnyValue?) : Array(String)?
-      return nil unless value
-      case raw = value.raw
-      when Array
-        raw.map { |item| text(item) }
-      when String
-        rendered = Krikri.parse_json_or_python_literal(render_nested(ctx, raw))
-        (rendered.as_a? || [rendered]).map { |item| item.as_s? || item.to_s }
-      end
-    end
-
-    # first_found's plain LIST/STRING term form as the candidate filenames
-    # real's _process_terms produces: a nested Sequence recurses into its
-    # entries (only the dict's `files:` option has a different shape), a
-    # string is one candidate.
-    private def self.first_found_files(term : AnyValue) : Array(String)
+    # Ansible's _process_terms for one term, in order: a mapping resets
+    # paths/skip and joins each of its files under each paths entry (paths
+    # default [] -> filenames as given), a string contributes one filename
+    # using the current paths/skip, a sequence recurses through its entries.
+    # Each candidate is paired with the roots the existing search resolution
+    # uses; empty rendered names are rejected.
+    private def self.collect_first_found_term(ctx : KrikriJinja::Context, term : AnyValue,
+                                              role_path : String?, state : FirstFoundLookupState,
+                                              candidates : Array({String, Array(String)})) : Nil
       case raw = term.raw
-      when Array
-        raw.flat_map { |item| first_found_files(item) }
+      when KrikriJinja::Undefined
+        first_found_undefined!(term)
+      when Hash
+        files = first_found_param(ctx, raw["files"]?) || [] of String
+        paths = first_found_param(ctx, raw["paths"]?) || [] of String
+        rendered_paths = paths.compact_map do |path|
+          rendered = render_nested(ctx, path)
+          rendered.empty? ? nil : rendered
+        end
+        state.paths = rendered_paths
+        state.skip = if hash_skip = raw["skip"]?
+                       kwarg_bool_value(hash_skip, false)
+                     else
+                       false
+                     end
+        rendered_files = files.compact_map do |file|
+          rendered = render_nested(ctx, file)
+          rendered.empty? ? nil : rendered
+        end
+        add_first_found_candidates(ctx, role_path, rendered_files, rendered_paths, candidates)
       when String
-        [raw]
+        rendered = render_nested(ctx, raw)
+        return if rendered.empty?
+        add_first_found_candidates(ctx, role_path, [rendered], state.paths, candidates)
+      when Array
+        raw.each { |item| collect_first_found_term(ctx, item, role_path, state, candidates) }
       else
         # A term real's _process_terms rejects ("Invalid term supplied").
         raise Krikri::PythonLookupRunner::LookupError.new(
           "The lookup plugin 'first_found' failed: Invalid term supplied. A string, dict or list is required, not '#{python_type_name(term)}')."
         )
       end
+    end
+
+    private def self.add_first_found_candidates(ctx : KrikriJinja::Context, role_path : String?,
+                                                files : Array(String), paths : Array(String),
+                                                candidates : Array({String, Array(String)})) : Nil
+      if paths.empty?
+        roots = first_found_default_roots(ctx, role_path)
+        files.each { |file| candidates << {file, roots} }
+      else
+        # Real _process_terms order: each path, then each file.
+        paths.each do |path|
+          roots = LookupPlugins.resolve_first_found_roots(path, role_path)
+          files.each { |file| candidates << {file, roots} }
+        end
+      end
+    end
+
+    # The lookup form's no-`paths:` default search stack, probed live
+    # against real ansible: role root then role/tasks, with playbook_dir
+    # as the last resort (and "." only when neither exists). files/,
+    # templates/ and vars/ are NOT part of the no-paths search.
+    private def self.first_found_default_roots(ctx : KrikriJinja::Context, role_path : String?) : Array(String)
+      roots = [] of String
+      if role_path
+        roots << role_path
+        roots << File.join(role_path, "tasks")
+      end
+      if pb_dir = scope_string(ctx, "playbook_dir")
+        pb_dir = File.expand_path(pb_dir)
+        roots << pb_dir unless roots.includes?(pb_dir)
+      end
+      roots << "." if roots.empty?
+      roots
+    end
+
+    private def self.first_found_param(ctx : KrikriJinja::Context, value : AnyValue?) : Array(String)?
+      return nil unless value
+      case raw = value.raw
+      when KrikriJinja::Undefined
+        first_found_undefined!(value)
+      when Array
+        raw.map do |item|
+          first_found_undefined!(item) if item.raw.is_a?(KrikriJinja::Undefined)
+          text(item)
+        end
+      when String
+        rendered = Krikri.parse_json_or_python_literal(render_nested(ctx, raw))
+        (rendered.as_a? || [rendered]).map { |item| item.as_s? || item.to_s }
+      end
+    end
+
+    # An undefined value nested inside a first_found term (e.g.
+    # `{'files': [missing_var]}`) must fail the task with the undefined
+    # value's own message instead of stringifying to "" and matching the
+    # playbook directory.
+    private def self.first_found_undefined!(value : AnyValue) : NoReturn
+      undefined = value.raw.as(KrikriJinja::Undefined)
+      raise KrikriJinja::TemplateError.new(KrikriJinja.undefined_message(undefined), 0,
+        kind: KrikriJinja::ErrorKind::Undefined)
     end
 
     # The community.general cartesian lookup (see the hand-rolled

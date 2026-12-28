@@ -145,7 +145,7 @@ module Krikri
         paths = partial_render_paths(name, raw)
         boxed_cell = [] of KrikriJinja::AnyValue?
         prepared = if name == "hostvars"
-                     JinjaRenderer.prepare_hostvars(raw, @substitutor)
+                     JinjaRenderer.prepare_hostvars(raw, @substitutor, paths: paths)
                    else
                      JinjaRenderer.prepare_var(raw, @substitutor, name, boxed_cell)
                    end
@@ -240,8 +240,7 @@ module Krikri
       # when that preparation is not narrowed (a whole-value read, a
       # non-container, or a deferred-container pass that never runs leaves).
       private def partial_render_paths(name : String, raw : JSON::Any) : Array(Array(String))?
-        return nil if name == "hostvars"
-        return nil unless raw.raw.is_a?(Hash)
+        return nil unless raw.raw.is_a?(Hash) || raw.raw.is_a?(Array)
         return nil if JinjaVarResolver.materializing_vars?
         return nil if VarSubstitutor.deferring_container_leaves?
         return nil if VarSubstitutor.resolved_var_name?(@substitutor.host_name, name)
@@ -260,7 +259,11 @@ module Krikri
         return nil unless raw && cached
         overlaid = overlay_access_paths(raw, cached, rendered)
         boxed_cell = [] of KrikriJinja::AnyValue?
-        prepared = JinjaRenderer.prepare_var(overlaid, @substitutor, name, boxed_cell)
+        prepared = if name == "hostvars"
+                     JinjaRenderer.prepare_hostvars(overlaid, @substitutor, paths: current)
+                   else
+                     JinjaRenderer.prepare_var(overlaid, @substitutor, name, boxed_cell)
+                   end
         value = box_prepared(name, raw, prepared, boxed_cell)
         if prepared
           @cache[name] = value

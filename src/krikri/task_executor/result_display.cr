@@ -2706,7 +2706,8 @@ module Krikri
         return
       end
       hash.each_value do |value|
-        next unless (text = value.as_s?) && (m = text.match(/\A<< error (\d+) - (.*) >>\z/))
+        next unless (text = value.as_s?) && text.valid_encoding? &&
+                    (m = text.match(/\A<< error (\d+) - (.*) >>\z/))
         next unless origin = debug_var_warning_origin(task, preferred_origin, loop_item)
         warning = "[WARNING]: Encountered #{m[1]} template error.\nerror #{m[1]} - #{m[2]}\n#{origin}\n\n"
         claim_dedupe(@@warned_texts, warning) { STDERR.puts warning }
@@ -4790,6 +4791,7 @@ module Krikri
       # back to bare digits afterwards, the same convention the bigint
       # marker uses for an integer JSON::Any cannot hold.
       text = VariableSubstitutor::FilterCore.sort_json_keys(mark_float_texts(result)).to_pretty_json("    ")
+      text = Krikri::OutputRouting.scrub_undecodable(text)
       Krikri.wire_json(text).gsub(FLOAT_TEXT_PATTERN) { $1 }
     end
 

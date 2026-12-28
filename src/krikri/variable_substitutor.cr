@@ -368,7 +368,11 @@ module Krikri
       # `cannot fit ...` is CPython's repeat-overflow OverflowError; in a template it rides the same
       # "Error rendering template:" wrapper as the operator TypeErrors (issue #3529, live-verified vs 2.21.6).
       message.starts_with?("cannot fit '") ||
+        message.starts_with?("can't multiply sequence") ||
+        message.starts_with?("%d format:") ||
         message.matches?(/\A(unsupported operand type\(s\) for |can only concatenate |bad operand type for unary |argument of type )/) ||
+        message.includes?("not enough arguments for format string") ||
+        message.includes?("not all arguments converted during string formatting") ||
         zero_division_message?(message)
     end
 
@@ -662,13 +666,23 @@ module Krikri
   # it 'str'; only a value READ from a yaml document carries the loader's
   # tag and reports '_AnsibleTaggedStr' (live-verified vs 2.21.6:
   # `when: "'10' >= 1"` says 'str' while `v: "10"` from vars says
-  # '_AnsibleTaggedStr').
+  # '_AnsibleTaggedStr'). The scan is escape-aware, so an escaped quote
+  # inside a literal (`'a\'b'`) neither ends it early nor hides that the
+  # final quote is the real closing quote.
   def self.python_string_literal_operand?(operand : String) : Bool
     text = operand.strip
     return false if text.size < 2
     quote = text[0]
     return false unless quote == '\'' || quote == '"'
-    text[-1] == quote && !text[1...-1].includes?(quote)
+    return false unless text[-1] == quote
+    state = VariableSubstitutor::QuoteScanState.new
+    state.enter(quote)
+    index = 1
+    while index < text.size - 1
+      return false unless state.feed(text[index])
+      index += 1
+    end
+    !state.escaped?
   end
 
   # The head of ansible-core's mandatory filter-plugin failure text, as the
@@ -1196,25 +1210,20 @@ module Krikri
     nil
   end
 
-  # Parses *rendered* (text an evaluator's own `.evaluate`/`.evaluate_output`
-  # already rendered, from a whole-value `{{ }}` template being
-  # re-rendered to recover its real type - see every `rerender_if_
-  # templated`-shaped helper across this codebase) back into a real
-  # JSON::Any, tolerating Python's OWN literal spellings that plain
-  # `JSON.parse` rejects outright (`True`/`False`/`None` - capitalized,
-  # not JSON's lowercase `true`/`false`/`null`; a Python dict/list repr
-  # with single-quoted strings, `{'a': 1}` not `{"a": 1}`). Every one of
-  # those independent copies previously just did `(JSON.parse(rendered)
-  # rescue nil) || JSON::Any.new(rendered)` - for a real Python `bool`/
-  # `None` this ALWAYS falls to the rescue branch (JSON.parse("False")
-  # raises, "Unexpected char 'F'"), wrapping the STRING "False" instead
-  # of recovering the real boolean. Found via sscheib.openwrt_
-  # bootstrap's own vars/main.yml: `_bts_install_full_python: "{{
-  # bts_install_full_python | default(_def_bts_install_full_python) }}"`
-  # (a real Python bool default, `false`) rendered to the STRING "False"
-  # here instead of a real bool, so the role's own `_bts_install_full_
-  # python is boolean` assert always failed regardless of the real
-  # (correct) underlying value.
+  # Parses *rendered* (a rendered literal/native value being recovered to
+  # its real type - see every `rerender_if_templated`-shaped helper across
+  # this codebase) back into a real JSON::Any, tolerating Python's OWN
+  # literal spellings that plain `JSON.parse` rejects outright
+  # (`True`/`False`/`None` - capitalized, not JSON's lowercase `true`/
+  # `false`/`null`; a Python dict/list repr with single-quoted strings,
+  # `{'a': 1}` not `{"a": 1}`, including nested keywords and strings that
+  # contain quotes/apostrophes). The Python container rewrite is
+  # quote-aware and only attempted for text that actually looks like a
+  # container (starts with `{`/`[`), instead of blindly swapping every
+  # apostrophe for a double quote. Callers must not hand it arbitrary
+  # multi-span/mixed template output: that is always a plain str in
+  # ansible unless the whole template was one `{{ }}` span (see
+  # Rerender.if_templated).
   def self.parse_json_or_python_literal(rendered : String) : JSON::Any
     if parsed = try_parse_json(rendered)
       return parsed
@@ -1225,18 +1234,108 @@ module Krikri
     when "False" then JSON::Any.new(false)
     when "None"  then JSON::Any.new(nil)
     else
-      # A Python repr dict/list (`{'a': 1}`, `['a', 'b']`) - single-
-      # quoted strings, not valid JSON. Only attempted for text that
-      # actually looks like a container (starts with `{`/`[`), so an
-      # ordinary string value containing a stray apostrophe is never
-      # misinterpreted as almost-JSON and mangled.
-      if (rendered.starts_with?('{') || rendered.starts_with?('[')) &&
-         (repaired = try_parse_json(rendered.gsub('\'', '"')))
-        repaired
+      if parsed = try_parse_python_container_literal(rendered)
+        parsed
       else
         JSON::Any.new(rendered)
       end
     end
+  end
+
+  # Rewrites a Python repr container (`{'a': 1}`, `['a', 'b']`, nested
+  # dicts/lists, `True`/`False`/`None`) into JSON text and parses it.
+  # Strings are scanned quote-aware so embedded quotes, apostrophes and
+  # backslash escapes survive, unlike the old global `'` -> `"` swap.
+  # Returns nil unless *text* starts like a container and the rewritten
+  # text is valid JSON.
+  private def self.try_parse_python_container_literal(text : String) : JSON::Any?
+    return nil unless text.starts_with?('{') || text.starts_with?('[')
+    json = String.build do |builder|
+      index = 0
+      while index < text.size
+        char = text[index]
+        if char == '\'' || char == '"'
+          index = append_json_string_from_python(builder, text, index, char)
+        elsif (keyword = python_literal_keyword_at(text, index))
+          word, json_word = keyword
+          builder << json_word
+          index += word.size
+        else
+          builder << char
+          index += 1
+        end
+      end
+    end
+    try_parse_json(json)
+  end
+
+  # Copies the Python string literal starting at *start* (whose opening
+  # quote is *quote*) into *builder* as a JSON string, returning the index
+  # just past its closing quote.
+  private def self.append_json_string_from_python(builder : String::Builder, text : String, start : Int32, quote : Char) : Int32
+    builder << '"'
+    index = start + 1
+    while index < text.size
+      char = text[index]
+      if char == '\\'
+        if index + 1 >= text.size
+          builder << "\\\\"
+          index += 1
+          next
+        end
+        escaped = text[index + 1]
+        case escaped
+        when '\''
+          builder << '\''
+        when '"'
+          builder << "\\\""
+        when '\\'
+          builder << "\\\\"
+        when '/'
+          builder << '/'
+        when 'b', 'f', 'n', 'r', 't', 'u'
+          builder << '\\'
+          builder << escaped
+        else
+          # Preserve an unknown escape as a literal backslash + char so
+          # the JSON parse can still round-trip it or reject the literal.
+          builder << "\\\\"
+          builder << escaped
+        end
+        index += 2
+      elsif char == quote
+        builder << '"'
+        return index + 1
+      elsif char == '"'
+        builder << "\\\""
+        index += 1
+      else
+        builder << char
+        index += 1
+      end
+    end
+    builder << '"'
+    index
+  end
+
+  # The Python keyword at *index* outside a string literal (bounded so a
+  # name containing `True` is not rewritten), as `{word, json_word}`.
+  private def self.python_literal_keyword_at(text : String, index : Int32) : Tuple(String, String)?
+    if index > 0 && python_literal_word_char?(text[index - 1])
+      return nil
+    end
+    {"True", "true", "False", "false", "None", "null"}.each_slice(2) do |pair|
+      word = pair[0]
+      next unless text[index, word.size]? == word
+      following = text[index + word.size]?
+      next if following && python_literal_word_char?(following)
+      return {word, pair[1]}
+    end
+    nil
+  end
+
+  private def self.python_literal_word_char?(char : Char) : Bool
+    char.ascii_alphanumeric? || char == '_'
   end
 
   # A chained-subscript/dot expression that ultimately resolves to
@@ -3601,7 +3700,18 @@ module Krikri
             if structured = whole_span_structured(render_vars, raw)
               next structured
             end
-            Krikri.parse_json_or_python_literal(render_raw_vars(render_vars, raw))
+            rendered = render_raw_vars(render_vars, raw)
+            # Only a whole single `{{ }}` span can be natively typed; a
+            # multi-span/mixed template (or text around a span) is always
+            # a plain str in ansible even when its output text happens to
+            # look like `{'a': 1}` or JSON (`{{ v }}{{ '' }}`). Parsing
+            # that output into a container turned plain strings into
+            # dicts/lists for `is mapping`/`is sequence` (issue #3604).
+            if whole_span_top_level?(raw)
+              Krikri.parse_json_or_python_literal(rendered)
+            else
+              JSON::Any.new(rendered)
+            end
           end
         end
       end

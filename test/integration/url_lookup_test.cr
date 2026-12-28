@@ -101,13 +101,14 @@ describe "lookup('url', ...)" do
     result.must_equal("line one,line two,line three")
   end
 
-  it "returns the default stripped, comma-joined lines for a ragged body" do
-    # The default (split_lines absent => True) behavior this option
-    # bypasses: stripped, blank-rejected, comma-joined.
+  it "returns the default comma-joined splitlines for a ragged body" do
+    # The default (split_lines absent => True) behavior: unmodified
+    # splitlines, including blank lines and surrounding whitespace
+    # (live-verified against ansible-core 2.21.6), comma-joined.
     v = Hash(String, JSON::Any).new
     evaluator = Krikri::VariableSubstitutor::ExpressionEvaluator.new(v)
     result = evaluator.evaluate(%(lookup('url', '#{URL_LOOKUP_BASE}/raw.txt')))
-    result.must_equal("line one,line two,line three")
+    result.must_equal("  line one,,line two,   ,line three")
   end
 
   it "returns the whole raw body as one untouched string with split_lines=False" do
@@ -190,9 +191,9 @@ describe "Krikri::VariableSubstitutor::JinjaRenderer engine lookup('url', ...)" 
     renderer.render(%({{ lookup('url', '#{URL_LOOKUP_BASE}/raw.txt', split_lines=False) }})).must_equal(URL_LOOKUP_RAW_BODY)
   end
 
-  it "still comma-joins stripped lines by default on the engine path" do
+  it "still comma-joins splitlines by default on the engine path" do
     renderer = Krikri::VariableSubstitutor::JinjaRenderer.new({} of String => JSON::Any)
-    renderer.render(%({{ lookup('url', '#{URL_LOOKUP_BASE}/raw.txt') }})).must_equal("line one,line two,line three")
+    renderer.render(%({{ lookup('url', '#{URL_LOOKUP_BASE}/raw.txt') }})).must_equal("  line one,,line two,   ,line three")
   end
 
   it "fails the lookup on a 404 with real's wording instead of returning nil (issue #3399)" do

@@ -1,7 +1,20 @@
 require "json"
+require "../lookup_plugins"
 
 module Krikri
   module VariableSubstitutor
+    # Mutable option state for one first_found _process_terms walk: a
+    # mapping term calls set_options(direct=term), resetting files/paths/
+    # skip to that mapping's values, while a following string/list term
+    # keeps the current paths/skip options.
+    class FirstFoundOptionState
+      property paths : Array(String)
+      property? skip : Bool
+
+      def initialize(@paths : Array(String) = [] of String, @skip : Bool = false)
+      end
+    end
+
     # The `first_found` lookup: param parsing, search-path resolution and
     # evaluation - extracted verbatim from expression_evaluator.cr
     # (lookup-dispatch split).
@@ -16,7 +29,7 @@ module Krikri
       private def first_found_params(part : String) : JSON::Any
         # The params variable's own leaves carry their declarations into this
         # render too: a fact read by a candidate now happens HERE rather than
-        # inside evaluate_first_found's per-entry render, and ansible's
+        # inside evaluate_first_found_terms' per-entry render, and ansible's
         # INJECT_FACTS_AS_VARS deprecation must keep pointing at the leaf's
         # own position in the role's vars (see
         # #with_lookup_params_container, l3d.ntp's ntp__vars case).
@@ -61,7 +74,7 @@ module Krikri
         # what candidate files actually existed. Parse it ourselves,
         # resolving each VALUE through the same machinery a `params`
         # variable's own dict would get - which keeps nested `{{ }}`
-        # candidate templates RAW for evaluate_first_found's strict
+        # candidate templates RAW for first_found_params' strict
         # per-entry rendering (see its own comment) instead of letting
         # them render leniently to "undefined.yml" here.
         if expr.starts_with?('{') && expr.ends_with?('}') &&
@@ -76,7 +89,7 @@ module Krikri
       # recursively. A value can be a nested dict/list literal, a quoted
       # string (kept RAW - a candidate like '{{ ansible_distribution
       # }}.yml' must survive unrendered for the strict per-entry rendering
-      # in evaluate_first_found), or any plain reference/expression, which
+      # before the plugin), or any plain reference/expression, which
       # resolves through #first_found_params itself (so a task-local
       # `var_files` list variable comes in as the real, still-templated
       # array). nil when the text isn't a parseable dict literal - the
@@ -160,97 +173,128 @@ module Krikri
       # live-verified vs 2.19.x - marvhh.proxmox_upgrade spells the FQCN and
       # real prints it), so the message must not hardcode the bare form.
       private def first_found_skip_option(kwargs : Array(String)) : Bool
-        kwargs.each do |kwarg|
-          key, sep, value = kwarg.strip.partition('=')
-          next unless sep && key.strip.downcase == "skip"
-          normalized = value.strip.downcase
-          return false if normalized.in?("false", "no", "0", "off", "")
-          return true if normalized.in?("true", "yes", "1", "on")
-        end
-        false
+        lookup_option_bool(kwargs, "skip", false)
       end
 
-      private def evaluate_first_found(params : JSON::Any, spelled_name : String? = nil, default_skip : Bool = false) : String
-        params_hash = params.as_h?
-        # Real first_found accepts two more term shapes besides the
-        # {files:, paths:, skip:} DICT form: a plain LIST of candidate
-        # filenames (recursively flattened by _process_terms) and a
-        # single STRING filename (wrapped as a one-element files list).
-        # A variable name resolving to either previously hit
-        # `as_h? || return "undefined"` and first_found "found nothing"
-        # no matter what actually existed - found via nephelaiio.devtools
-        # 's own `loop: "{{ q('first_found', include_files,
-        # errors='ignore') }}"` with `vars: include_files: [...]`.
-        # Both synthesize the dict the dict-form handling below walks:
-        # a list/string term carries no paths:/skip: of its own, so the
-        # no-paths: default search stack applies.
-        unless params_hash
-          case params.raw
-          when Array, String
-            params_hash = {"files" => params} of String => JSON::Any
-          end
-        end
-        return "undefined" unless params_hash
-
-        # The lookup renders against the CALLING HOST's vars (ansible
-        # templates a lookup's args in the host's scope), so the renderer's
-        # host identity must be the calling host's - hardcoding "localhost"
-        # here made every per-host attribution keyed on the host name miss on
-        # any remote target: an INJECT_FACTS_AS_VARS fact read inside a
-        # candidate rendered no Origin block at all (krikri stayed silent
-        # where real printed the warning - issue #1169,
-        # idiv_biodiversity.nsswitch's `lookup('first_found',
-        # __nsswitch_template)` over SSH), and a candidate naming
-        # `{{ inventory_hostname }}` rendered the literal "localhost"
-        # instead of the managed host's name. The two-arg constructor
-        # already derives the right host from the context's
-        # inventory_hostname (falling back to "localhost" only when the
-        # context carries none, the parse-time shape).
+      # Ansible's first_found _process_terms over EVERY positional term in
+      # order: a mapping resets options (files/paths/skip), a string names
+      # a file (split on , ;) using the current paths/skip, and a nested
+      # sequence recurses. Candidates accumulate path-outer/file-inner and
+      # the first existing one wins; skip is the final option state.
+      private def evaluate_first_found_terms(terms : Array(JSON::Any), spelled_name : String? = nil,
+                                             default_skip : Bool = false) : String
         renderer = VarSubstitutor.new(vars: @vars)
-        files = lookup_array(render_first_found_param(params_hash["files"]?, renderer))
-        paths_raw = params_hash["paths"]?
-        paths = paths_raw ? lookup_array(render_first_found_param(paths_raw, renderer)) : nil
-        # Each candidate entry renders STRICTLY (undefined variable in an
-        # entry fails the calling task, it does not silently render to the
-        # "undefined" sentinel and lose to a later `default.yml` fallback):
-        # Ansible templates the lookup's args strictly before first_found
-        # ever sees them (verified live against 2.19.4 - `include_vars: "{{
-        # lookup('first_found', params) }}"` with `files: ['{{ ansible_facts
-        # .os_family }}.yml', 'default.yml']` and no gathered facts fails the
-        # include_vars task itself with "object of type 'dict' has no
-        # attribute 'os_family'", it does not fall through to default.yml).
-        # `skip: true` (real first_found's own skip param) is the only thing
-        # that turns any lookup error into "no match" - same rule as the
-        # with_first_found: KEYWORD form's loop_kw.first_found_skip handling.
-        skip_errors = default_skip || params_hash["skip"]?.try(&.as_bool?) == true
+        state = FirstFoundOptionState.new([] of String, default_skip)
+        candidates = [] of {String, Array(String)}
+        skip_errors = default_skip
         begin
-          # An explicit paths: sub-key resolves through the usual
-          # dual-base expansion (role root + role/tasks - see
-          # resolve_first_found_roots); the NO-paths: case uses the
-          # probed real search stack instead (default_first_found_roots).
-          rendered_paths = if paths_raw
-                             paths.not_nil!.flat_map { |path_entry| resolve_first_found_roots(renderer.substitute(path_entry.as_s? || "", strict: true)) }
-                           else
-                             default_first_found_roots
-                           end
-
-          files.each do |file_entry|
-            rendered_file = renderer.substitute(file_entry.as_s? || "", strict: true)
-            first_found_candidates(rendered_file, rendered_paths).each do |candidate|
-              next unless File.exists?(candidate)
-              # Ansible normpath/unfrackpaths the found path, so the lookup
-              # result is the collapsed one, ../ and all; a relative join is
-              # left alone (normalising could change leading ../ semantics).
-              return candidate.starts_with?("/") ? Path.new(candidate).normalize.to_s : candidate
-            end
+          terms.each do |term|
+            collect_first_found_term(term, renderer, state, candidates)
           end
         rescue ex : UndefinedVariableError
+          skip_errors ||= state.skip?
           raise ex unless skip_errors
         end
 
-        return "[]" if skip_errors
+        candidates.each do |(file, roots)|
+          first_found_candidates(file, roots).each do |candidate|
+            next unless File.exists?(candidate)
+            # Ansible normpath/unfrackpaths the found path, so the lookup
+            # result is the collapsed one, ../ and all; a relative join is
+            # left alone (normalising could change leading ../ semantics).
+            return candidate.starts_with?("/") ? Path.new(candidate).normalize.to_s : candidate
+          end
+        end
+
+        return "[]" if state.skip?
         raise FirstFoundLookupError.new(
           "The lookup plugin '#{spelled_name || "first_found"}' failed: No file was found when using first_found.")
+      end
+
+      private def collect_first_found_term(term : JSON::Any, renderer : VarSubstitutor,
+                                           state : FirstFoundOptionState,
+                                           candidates : Array({String, Array(String)})) : Nil
+        case raw = term.raw
+        when Hash
+          hash = raw
+          state.skip = first_found_bool_value(hash["skip"]?)
+          files_value = render_first_found_param(hash["files"]?, renderer)
+          paths_value = render_first_found_param(hash["paths"]?, renderer)
+          filelist = first_found_split_elements(files_value, ",;", renderer)
+          pathlist = first_found_split_elements(paths_value, ",:;", renderer)
+          state.paths = pathlist
+          first_found_add_candidates(filelist, pathlist, candidates)
+        when String
+          rendered = renderer.substitute(raw, strict: true)
+          filelist = first_found_split_rendered(rendered, ",;")
+          first_found_add_candidates(filelist, state.paths, candidates)
+        when Array
+          raw.each { |item| collect_first_found_term(item, renderer, state, candidates) }
+        else
+          raise PythonLookupRunner::LookupError.new(
+            "The lookup plugin 'first_found' failed: Invalid term supplied. A string, dict or list is required, not '#{lookup_native_type_name(term)}')."
+          )
+        end
+      end
+
+      private def first_found_bool_value(value : JSON::Any?) : Bool
+        return false unless value
+        case raw = value.raw
+        when Bool   then raw
+        when String then LookupPlugins.parse_bool(raw) || false
+        when Int64  then raw != 0
+        else             false
+        end
+      end
+
+      private def first_found_split_elements(value : JSON::Any?, splitters : String,
+                                             renderer : VarSubstitutor) : Array(String)
+        return [] of String unless value
+        case raw = value.raw
+        when Array
+          raw.flat_map { |item| first_found_split_elements(item, splitters, renderer) }
+        when String
+          rendered = renderer.substitute(raw, strict: true)
+          first_found_split_rendered(rendered, splitters)
+        else
+          [] of String
+        end
+      end
+
+      private def first_found_split_rendered(rendered : String, splitters : String) : Array(String)
+        return [] of String if rendered.empty?
+        result = [] of String
+        current = String::Builder.new
+        rendered.each_char do |char|
+          if splitters.includes?(char)
+            result << current.to_s
+            current = String::Builder.new
+          else
+            current << char
+          end
+        end
+        result << current.to_s
+        result
+      end
+
+      private def first_found_add_candidates(filelist : Array(String), pathlist : Array(String),
+                                             candidates : Array({String, Array(String)})) : Nil
+        if pathlist.empty?
+          filelist.each do |file|
+            next if file.empty?
+            candidates << {file, default_first_found_roots}
+          end
+        else
+          # Real _process_terms order: each path, then each file.
+          pathlist.each do |path|
+            next if path.empty?
+            roots = resolve_first_found_roots(path)
+            filelist.each do |file|
+              next if file.empty?
+              candidates << {file, roots}
+            end
+          end
+        end
       end
 
       # ansible's DataLoader#path_dwim_relative_stack tests a candidate that is
@@ -271,11 +315,10 @@ module Krikri
       # TEMPLATED SCALARS (`files: "{{ __first_found | map('regex_replace',
       # '$', '.yml') | list }}"`, idiv_biodiversity.systemd_timesyncd's own
       # idiom) rather than literal YAML lists. The dict deliberately reaches
-      # #first_found_params RAW (nested {{ }} intact - see its own comment),
-      # so such a value arrives here as the unrendered STRING, and the old
-      # bare `as_a?` in #lookup_array silently dropped it as an EMPTY
-      # candidate list - first_found "found nothing" no matter what files
-      # actually existed, and the include_vars: path got the "undefined"
+      # #first_found_params RAW (nested {{ }} intact), so such a value arrives
+      # here as the unrendered STRING, and a bare `as_a?` silently dropped it
+      # as an EMPTY candidate list - first_found "found nothing" no matter what
+      # files actually existed, and the include_vars: path got the "undefined"
       # sentinel as its filename ("include_vars: file not found: undefined")
       # where Ansible (verified live against 2.19.4) templates the whole
       # lookup term before the plugin sees it and finds the file. Render a
@@ -359,11 +402,7 @@ module Krikri
       # passes through unchanged (base 1 only, base 2 skipped - normalizing
       # `role_path` itself as ".." there would be meaningless without one).
       private def resolve_first_found_roots(path : String) : Array(String)
-        return [path] if path.starts_with?("/")
-        role_path = @vars["role_path"]?.try(&.as_s?)
-        return [path] unless role_path
-
-        [File.join(role_path, path), Path.new(role_path, "tasks", path).normalize.to_s]
+        LookupPlugins.resolve_first_found_roots(path, @vars["role_path"]?.try(&.as_s?))
       end
     end
   end

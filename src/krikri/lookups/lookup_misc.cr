@@ -14,20 +14,37 @@ module Krikri
         case lookup_type
         when "sequence"
           # lookup('sequence', 'start=1 end=5 stride=1 format=web%02d')
-          # - Ansible's own sequence lookup: generates a numeric
-          # range (the classic with_sequence: source), formatted via
-          # format= (Python %-style, Crystal's String#% is the same
-          # printf-family syntax) when given.
-          raw_arg = parts[1]?.try { |part| evaluate(part.strip) }
-          return "undefined" unless raw_arg
-          evaluate_sequence_lookup(raw_arg, kwargs, query_mode)
+          # - Ansible's own sequence lookup: generates a numeric range per
+          # positional term (the classic with_sequence: source), combined
+          # across terms. Keyword options apply to every term and term-level
+          # shortcut/key=value options override them; with kwargs and no
+          # terms ansible still runs one empty term.
+          direct_options = sequence_direct_options(kwargs)
+          raw_terms = parts[1..]
+          raw_terms = [""] if raw_terms.empty? && !direct_options.empty?
+          values = [] of JSON::Any
+          raw_terms.each do |part|
+            raw_arg = part.empty? ? "" : evaluate(part.strip)
+            begin
+              LookupPlugins.sequence_values(raw_arg, direct_options).each do |value|
+                values << JSON::Any.new(value)
+              end
+            rescue ex : LookupPlugins::SequenceSpecError
+              raise LookupPluginError.new("The lookup plugin 'sequence' failed: #{ex.message}")
+            end
+          end
+          lookup_scalar_result(values, kwargs, query_mode)
         when "indexed_items"
-          # lookup('indexed_items', list) - Ansible's own
-          # indexed_items lookup: [index, item] pairs (Python's
-          # enumerate()), the classic with_indexed_items: source.
-          source = parts[1]?.try { |part| evaluate_lookup_term(part.strip) }
-          return "undefined" unless source
-          lookup_single_element_result(lookup_array(source).map_with_index { |item, i| JSON::Any.new([JSON::Any.new(i.to_i64), item]) }, kwargs, query_mode)
+          # lookup('indexed_items', list[, list2, ...]) - Ansible's own
+          # indexed_items lookup: LookupBase._flatten over all terms (one
+          # level: list/tuple members spliced, nested lists kept as items)
+          # then [index, item] pairs.
+          terms = parts[1..].map { |part| evaluate_lookup_term(part.strip) }
+          items = terms.flat_map { |term| term.as_a? || [term] }
+          rows = items.map_with_index do |item, i|
+            JSON::Any.new([JSON::Any.new(i.to_i64), item])
+          end
+          lookup_scalar_result(rows, kwargs, query_mode)
         when "random_choice"
           # random_choice.py returns `[secrets.choice(terms)]`: ONE whole
           # TERM out of the term list, never an element of a flattened
@@ -266,19 +283,19 @@ module Krikri
         lookup_scalar_result(items, kwargs, query_mode)
       end
 
-      private def evaluate_sequence_lookup(raw_arg : String, kwargs : Array(String), query_mode : Bool = false) : String
-        # The plugin's own argument parsing, integer coercion and
-        # sanity_check live in LookupPlugins so the with_sequence: loop
-        # source and every template engine run exactly one implementation
-        # (issues #2756, #2798, #2804).
-        values = begin
-          LookupPlugins.sequence_values(raw_arg)
-        rescue ex : LookupPlugins::SequenceSpecError
-          raise LookupPluginError.new("The lookup plugin 'sequence' failed: #{ex.message}")
+      # The sequence lookup's keyword options (start/end/stride/count/format),
+      # unquoted/evaluated, applied before per-term options override them.
+      private def sequence_direct_options(kwargs : Array(String)) : Hash(String, String)
+        options = {} of String => String
+        kwargs.each do |part|
+          key, sep, raw = part.strip.partition('=')
+          next if sep.empty?
+          k = key.strip
+          next if k.downcase.in?("wantlist", "errors")
+          next unless LookupPlugins::SEQUENCE_OPTION_FIELDS.includes?(k)
+          options[k] = lookup_option_value_text(raw)
         end
-        # The plugin returns a list of strings: a plain lookup() comma-joins
-        # them, query()/wantlist=True keep the list.
-        lookup_scalar_result(values.map { |v| JSON::Any.new(v) }, kwargs, query_mode)
+        options
       end
 
       # The hand-rolled evaluator's arm of Ansible's password lookup. The

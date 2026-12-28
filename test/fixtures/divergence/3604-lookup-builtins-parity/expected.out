@@ -1,0 +1,708 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [template options] ********************************************************
+ok: [localhost] => {
+    "msg": "XVAL\n"
+}
+
+TASK [template trim false] *****************************************************
+ok: [localhost] => {
+    "msg": "A\n\nB\n"
+}
+
+TASK [template header] *********************************************************
+ok: [localhost] => {
+    "msg": "XVAL\n"
+}
+
+TASK [template metadata vars] **************************************************
+ok: [localhost] => {
+    "msg": "PATH=templates/tvars.j2 FULL=<WORK>/templates/tvars.j2\nAnsible managed\n"
+}
+
+TASK [first_found multi term engine] *******************************************
+ok: [localhost] => {
+    "msg": "/etc/hosts"
+}
+
+TASK [first_found multi term handrolled] ***************************************
+ok: [localhost] => {
+    "msg": "X/etc/hosts"
+}
+
+TASK [first_found skip false] **************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The lookup plugin 'first_found' failed: No file was found when using first_found.
+
+Task failed.
+Origin: <WORK>/playbook.yml:23:7
+
+21     - name: first_found multi term handrolled
+22       debug: {msg: "X{{ lookup('first_found', '/nonexistent-xyz', '/etc/hosts') }}"}
+23     - name: first_found skip false
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:24:7
+
+22       debug: {msg: "X{{ lookup('first_found', '/nonexistent-xyz', '/etc/hosts') }}"}
+23     - name: first_found skip false
+24       debug: {msg: "{{ lookup('first_found', {'files': ['/nonexistent-xyz'], 'skip': 'false'}) }}"}
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The lookup plugin 'first_found' failed: No file was found when using first_found.
+Origin: <WORK>/playbook.yml:24:20
+
+22       debug: {msg: "X{{ lookup('first_found', '/nonexistent-xyz', '/etc/hosts') }}"}
+23     - name: first_found skip false
+24       debug: {msg: "{{ lookup('first_found', {'files': ['/nonexistent-xyz'], 'skip': 'false'}) }}"}
+                      ^ column 20
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The lookup plugin 'first_found' failed: No file was found when using first_found."}
+...ignoring
+
+TASK [first_found undefined file] **********************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': 'nope_audit' is undefined
+
+Task failed.
+Origin: <WORK>/playbook.yml:26:7
+
+24       debug: {msg: "{{ lookup('first_found', {'files': ['/nonexistent-xyz'], 'skip': 'false'}) }}"}
+25       ignore_errors: true
+26     - name: first_found undefined file
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:27:7
+
+25       ignore_errors: true
+26     - name: first_found undefined file
+27       debug: {msg: "{{ lookup('first_found', {'files': [nope_audit]}) }}"}
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': 'nope_audit' is undefined
+Origin: <WORK>/playbook.yml:27:20
+
+25       ignore_errors: true
+26     - name: first_found undefined file
+27       debug: {msg: "{{ lookup('first_found', {'files': [nope_audit]}) }}"}
+                      ^ column 20
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': 'nope_audit' is undefined"}
+...ignoring
+
+TASK [unvault missing engine] **************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The lookup plugin 'unvault' failed: Unable to find file matching "/nonexistent-audit"
+
+Task failed.
+Origin: <WORK>/playbook.yml:29:7
+
+27       debug: {msg: "{{ lookup('first_found', {'files': [nope_audit]}) }}"}
+28       ignore_errors: true
+29     - name: unvault missing engine
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:30:7
+
+28       ignore_errors: true
+29     - name: unvault missing engine
+30       debug: {msg: "{{ lookup('unvault', '/nonexistent-audit') }}"}
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The lookup plugin 'unvault' failed: Unable to find file matching "/nonexistent-audit"
+Origin: <WORK>/playbook.yml:30:20
+
+28       ignore_errors: true
+29     - name: unvault missing engine
+30       debug: {msg: "{{ lookup('unvault', '/nonexistent-audit') }}"}
+                      ^ column 20
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The lookup plugin 'unvault' failed: Unable to find file matching \"/nonexistent-audit\""}
+...ignoring
+
+TASK [unvault missing handrolled] **********************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The lookup plugin 'unvault' failed: Unable to find file matching "/nonexistent-audit"
+
+Task failed.
+Origin: <WORK>/playbook.yml:32:7
+
+30       debug: {msg: "{{ lookup('unvault', '/nonexistent-audit') }}"}
+31       ignore_errors: true
+32     - name: unvault missing handrolled
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:33:7
+
+31       ignore_errors: true
+32     - name: unvault missing handrolled
+33       debug: {msg: "X{{ lookup('unvault', '/nonexistent-audit') }}"}
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The lookup plugin 'unvault' failed: Unable to find file matching "/nonexistent-audit"
+Origin: <WORK>/playbook.yml:33:20
+
+31       ignore_errors: true
+32     - name: unvault missing handrolled
+33       debug: {msg: "X{{ lookup('unvault', '/nonexistent-audit') }}"}
+                      ^ column 20
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The lookup plugin 'unvault' failed: Unable to find file matching \"/nonexistent-audit\""}
+...ignoring
+
+TASK [sequence kwargs] *********************************************************
+ok: [localhost] => {
+    "msg": [
+        "1",
+        "2",
+        "3"
+    ]
+}
+
+TASK [sequence multi terms] ****************************************************
+ok: [localhost] => {
+    "msg": [
+        "1",
+        "2",
+        "5",
+        "6"
+    ]
+}
+
+TASK [sequence handrolled] *****************************************************
+ok: [localhost] => {
+    "msg": "X1,2,3"
+}
+
+TASK [indexed items multi] *****************************************************
+ok: [localhost] => {
+    "msg": [
+        [
+            0,
+            "a"
+        ],
+        [
+            1,
+            "b"
+        ],
+        [
+            2,
+            "c"
+        ]
+    ]
+}
+
+TASK [indexed items nested] ****************************************************
+ok: [localhost] => {
+    "msg": [
+        [
+            0,
+            [
+                1,
+                2
+            ]
+        ],
+        [
+            1,
+            [
+                3
+            ]
+        ]
+    ]
+}
+
+TASK [env tab] *****************************************************************
+ok: [localhost] => {
+    "msg": "<WORK>/home"
+}
+
+TASK [env empty] ***************************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The lookup plugin 'env' failed: list index out of range
+
+Task failed.
+Origin: <WORK>/playbook.yml:47:7
+
+45     - name: env tab
+46       debug: {msg: "{{ lookup('env', 'HOME\tfoo') }}"}
+47     - name: env empty
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:48:7
+
+46       debug: {msg: "{{ lookup('env', 'HOME\tfoo') }}"}
+47     - name: env empty
+48       debug: {msg: "{{ lookup('env', '') }}"}
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The lookup plugin 'env' failed: list index out of range
+Origin: <WORK>/playbook.yml:48:20
+
+46       debug: {msg: "{{ lookup('env', 'HOME\tfoo') }}"}
+47     - name: env empty
+48       debug: {msg: "{{ lookup('env', '') }}"}
+                      ^ column 20
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The lookup plugin 'env' failed: list index out of range"}
+...ignoring
+
+TASK [env non string] **********************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The lookup plugin 'env' failed: 'int' object has no attribute 'split'
+
+Task failed.
+Origin: <WORK>/playbook.yml:50:7
+
+48       debug: {msg: "{{ lookup('env', '') }}"}
+49       ignore_errors: true
+50     - name: env non string
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:51:7
+
+49       ignore_errors: true
+50     - name: env non string
+51       debug: {msg: "{{ lookup('env', 123) }}"}
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The lookup plugin 'env' failed: 'int' object has no attribute 'split'
+Origin: <WORK>/playbook.yml:51:20
+
+49       ignore_errors: true
+50     - name: env non string
+51       debug: {msg: "{{ lookup('env', 123) }}"}
+                      ^ column 20
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The lookup plugin 'env' failed: 'int' object has no attribute 'split'"}
+...ignoring
+
+TASK [vars empty name] *********************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': No variable named '' was found.
+
+Task failed.
+Origin: <WORK>/playbook.yml:53:7
+
+51       debug: {msg: "{{ lookup('env', 123) }}"}
+52       ignore_errors: true
+53     - name: vars empty name
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:54:7
+
+52       ignore_errors: true
+53     - name: vars empty name
+54       debug: {msg: "{{ lookup('vars', '') }}"}
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': No variable named '' was found.
+Origin: <WORK>/playbook.yml:54:20
+
+52       ignore_errors: true
+53     - name: vars empty name
+54       debug: {msg: "{{ lookup('vars', '') }}"}
+                      ^ column 20
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': No variable named '' was found."}
+...ignoring
+
+TASK [vars default none] *******************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': No variable named 'nope_j' was found.
+
+Task failed.
+Origin: <WORK>/playbook.yml:56:7
+
+54       debug: {msg: "{{ lookup('vars', '') }}"}
+55       ignore_errors: true
+56     - name: vars default none
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:57:7
+
+55       ignore_errors: true
+56     - name: vars default none
+57       debug: {msg: "{{ lookup('vars', 'nope_j', default=none) }}"}
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': No variable named 'nope_j' was found.
+Origin: <WORK>/playbook.yml:57:20
+
+55       ignore_errors: true
+56     - name: vars default none
+57       debug: {msg: "{{ lookup('vars', 'nope_j', default=none) }}"}
+                      ^ column 20
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': No variable named 'nope_j' was found."}
+...ignoring
+
+TASK [vars non string] *********************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The lookup plugin 'vars' failed: Variable name must be 'str' not 'int'.
+
+Task failed.
+Origin: <WORK>/playbook.yml:59:7
+
+57       debug: {msg: "{{ lookup('vars', 'nope_j', default=none) }}"}
+58       ignore_errors: true
+59     - name: vars non string
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:60:7
+
+58       ignore_errors: true
+59     - name: vars non string
+60       debug: {msg: "{{ lookup('vars', 123) }}"}
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The lookup plugin 'vars' failed.
+Origin: <WORK>/playbook.yml:60:20
+
+58       ignore_errors: true
+59     - name: vars non string
+60       debug: {msg: "{{ lookup('vars', 123) }}"}
+                      ^ column 20
+
+<<< caused by >>>
+
+Variable name must be 'str' not 'int'.
+Origin: <unknown>
+
+123
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The lookup plugin 'vars' failed: Variable name must be 'str' not 'int'."}
+...ignoring
+
+TASK [config multi term] *******************************************************
+ok: [localhost] => {
+    "msg": "root,sudo"
+}
+
+TASK [config on missing skip] **************************************************
+ok: [localhost] => {
+    "msg": []
+}
+
+TASK [config show origin] ******************************************************
+ok: [localhost] => {
+    "msg": [
+        [
+            "root",
+            "default"
+        ]
+    ]
+}
+
+TASK [config ssh executable] ***************************************************
+ok: [localhost] => {
+    "msg": "ssh"
+}
+
+TASK [varnames order and duplicates] *******************************************
+ok: [localhost] => {
+    "msg": [
+        "v1",
+        "v1",
+        "v2",
+        "vars"
+    ]
+}
+
+TASK [varnames non string] *****************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The lookup plugin 'varnames' failed: Invalid setting identifier, "123" is not a string, it is a <class 'int'>
+
+Task failed.
+Origin: <WORK>/playbook.yml:72:7
+
+70     - name: varnames order and duplicates
+71       debug: {msg: "{{ query('varnames', '^v1$', '^v') }}"}
+72     - name: varnames non string
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:73:7
+
+71       debug: {msg: "{{ query('varnames', '^v1$', '^v') }}"}
+72     - name: varnames non string
+73       debug: {msg: "{{ query('varnames', 123) }}"}
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The lookup plugin 'varnames' failed: Invalid setting identifier, "123" is not a string, it is a <class 'int'>
+Origin: <WORK>/playbook.yml:73:20
+
+71       debug: {msg: "{{ query('varnames', '^v1$', '^v') }}"}
+72     - name: varnames non string
+73       debug: {msg: "{{ query('varnames', 123) }}"}
+                      ^ column 20
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The lookup plugin 'varnames' failed: Invalid setting identifier, \"123\" is not a string, it is a <class 'int'>"}
+...ignoring
+
+TASK [varnames bad regex] ******************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The lookup plugin 'varnames' failed: Unable to use "[" as a search parameter: unterminated character set at position 0
+
+Task failed.
+Origin: <WORK>/playbook.yml:75:7
+
+73       debug: {msg: "{{ query('varnames', 123) }}"}
+74       ignore_errors: true
+75     - name: varnames bad regex
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:76:7
+
+74       ignore_errors: true
+75     - name: varnames bad regex
+76       debug: {msg: "{{ query('varnames', '[') }}"}
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The lookup plugin 'varnames' failed.
+Origin: <WORK>/playbook.yml:76:20
+
+74       ignore_errors: true
+75     - name: varnames bad regex
+76       debug: {msg: "{{ query('varnames', '[') }}"}
+                      ^ column 20
+
+<<< caused by >>>
+
+Unable to use "[" as a search parameter: unterminated character set at position 0
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The lookup plugin 'varnames' failed: Unable to use \"[\" as a search parameter: unterminated character set at position 0"}
+...ignoring
+
+TASK [nested no terms] *********************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The lookup plugin 'nested' failed: with_nested requires at least one element in the nested list
+
+Task failed.
+Origin: <WORK>/playbook.yml:78:7
+
+76       debug: {msg: "{{ query('varnames', '[') }}"}
+77       ignore_errors: true
+78     - name: nested no terms
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:79:7
+
+77       ignore_errors: true
+78     - name: nested no terms
+79       debug: {msg: "{{ query('nested') }}"}
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The lookup plugin 'nested' failed: with_nested requires at least one element in the nested list
+Origin: <WORK>/playbook.yml:79:20
+
+77       ignore_errors: true
+78     - name: nested no terms
+79       debug: {msg: "{{ query('nested') }}"}
+                      ^ column 20
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The lookup plugin 'nested' failed: with_nested requires at least one element in the nested list"}
+...ignoring
+
+TASK [together no terms] *******************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The lookup plugin 'together' failed: with_together requires at least one element in each list
+
+Task failed.
+Origin: <WORK>/playbook.yml:81:7
+
+79       debug: {msg: "{{ query('nested') }}"}
+80       ignore_errors: true
+81     - name: together no terms
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:82:7
+
+80       ignore_errors: true
+81     - name: together no terms
+82       debug: {msg: "{{ query('together') }}"}
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The lookup plugin 'together' failed: with_together requires at least one element in each list
+Origin: <WORK>/playbook.yml:82:20
+
+80       ignore_errors: true
+81     - name: together no terms
+82       debug: {msg: "{{ query('together') }}"}
+                      ^ column 20
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The lookup plugin 'together' failed: with_together requires at least one element in each list"}
+...ignoring
+
+TASK [url splitlines query] ****************************************************
+ok: [localhost] => {
+    "msg": "[\"  lead\", \"\", \"mid  \"]"
+}
+
+TASK [url splitlines handrolled] ***********************************************
+ok: [localhost] => {
+    "msg": "X  lead,,mid  "
+}
+
+TASK [file directory] **********************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The lookup plugin 'file' failed: Unable to access the file '<WORK>': An error occurred while trying to read the file '<WORK>': [Errno 21] Is a directory: '<WORK>'
+
+Task failed.
+Origin: <WORK>/playbook.yml:88:7
+
+86     - name: url splitlines handrolled
+87       debug: {msg: "X{{ lookup('url', 'file://' + playbook_dir + '/body.txt') }}"}
+88     - name: file directory
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:89:7
+
+87       debug: {msg: "X{{ lookup('url', 'file://' + playbook_dir + '/body.txt') }}"}
+88     - name: file directory
+89       debug: {msg: "{{ lookup('file', playbook_dir) }}"}
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The lookup plugin 'file' failed: Unable to access the file '<WORK>': An error occurred while trying to read the file '<WORK>': [Errno 21] Is a directory: '<WORK>'
+Origin: <WORK>/playbook.yml:89:20
+
+87       debug: {msg: "X{{ lookup('url', 'file://' + playbook_dir + '/body.txt') }}"}
+88     - name: file directory
+89       debug: {msg: "{{ lookup('file', playbook_dir) }}"}
+                      ^ column 20
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The lookup plugin 'file' failed: Unable to access the file '<WORK>': An error occurred while trying to read the file '<WORK>': [Errno 21] Is a directory: '<WORK>'"}
+...ignoring
+
+TASK [lookup no args] **********************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': Error rendering template: _lookup() missing 1 required positional argument: 'plugin_name'
+
+Task failed.
+Origin: <WORK>/playbook.yml:91:7
+
+89       debug: {msg: "{{ lookup('file', playbook_dir) }}"}
+90       ignore_errors: true
+91     - name: lookup no args
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:92:7
+
+90       ignore_errors: true
+91     - name: lookup no args
+92       debug: {msg: "{{ lookup() }}"}
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': Error rendering template: _lookup() missing 1 required positional argument: 'plugin_name'
+Origin: <WORK>/playbook.yml:92:20
+
+90       ignore_errors: true
+91     - name: lookup no args
+92       debug: {msg: "{{ lookup() }}"}
+                      ^ column 20
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': Error rendering template: _lookup() missing 1 required positional argument: 'plugin_name'"}
+...ignoring
+
+TASK [query no args] ***********************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': Error rendering template: _query() missing 1 required positional argument: 'plugin_name'
+
+Task failed.
+Origin: <WORK>/playbook.yml:94:7
+
+92       debug: {msg: "{{ lookup() }}"}
+93       ignore_errors: true
+94     - name: query no args
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:95:7
+
+93       ignore_errors: true
+94     - name: query no args
+95       debug: {msg: "{{ query() }}"}
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': Error rendering template: _query() missing 1 required positional argument: 'plugin_name'
+Origin: <WORK>/playbook.yml:95:20
+
+93       ignore_errors: true
+94     - name: query no args
+95       debug: {msg: "{{ query() }}"}
+                      ^ column 20
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': Error rendering template: _query() missing 1 required positional argument: 'plugin_name'"}
+...ignoring
+
+TASK [lines multiple terms] ****************************************************
+ok: [localhost] => {
+    "msg": "Xone,two"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=36   changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=16  
+
+[WARNING]: Unable to find '/nonexistent-audit' in expected paths (use -vvvvv to see paths)

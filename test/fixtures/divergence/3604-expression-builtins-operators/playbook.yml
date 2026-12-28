@@ -1,0 +1,90 @@
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    s: abc
+    l: [a, b, c]
+    n: 2
+    d:
+      "1": str1
+      2: int2
+      "a\"b": quoted
+      "a\nb": newline
+    iv: 1
+    big1: 9007199254740992
+    big2: 9007199254740993
+    vs:
+      Ubuntu:
+        "24":
+          "3-2": {method: repo}
+    ansible_distribution: Ubuntu
+    ansible_distribution_release: ""
+    ansible_distribution_major_version: "24"
+    slug: "3-2"
+  tasks:
+    - name: range zero step
+      debug: {msg: "{{ range(1, 5, 0) | list }}"}
+      ignore_errors: true
+    - name: range too many args
+      debug: {msg: "{{ range(1, 5, 1, 2) }}"}
+      ignore_errors: true
+    - name: range no args
+      debug: {msg: "{{ range() }}"}
+      ignore_errors: true
+    - name: dict non iterable
+      debug: {msg: "{{ dict(1) }}"}
+      ignore_errors: true
+    - name: dict bad pair
+      debug: {msg: "{{ dict([['a', 1], ['b']]) }}"}
+      ignore_errors: true
+    - name: dict two args
+      debug: {msg: "{{ dict([[1, 2]], [[3, 4]]) }}"}
+      ignore_errors: true
+    - name: dict literal quoted colon key runtime error
+      debug: {msg: '{{ {"a:b": 1/0} }}'}
+      ignore_errors: true
+    - name: str times str
+      debug: {msg: '{{ "a" * "b" }}'}
+      ignore_errors: true
+    - name: str power
+      debug: {msg: '{{ "a" ** 2 }}'}
+      ignore_errors: true
+    - name: printf wrong type
+      debug: {msg: '{{ "%d" % "x" }}'}
+      ignore_errors: true
+    - name: unary plus variable
+      debug: {msg: "{{ +s }}"}
+      ignore_errors: true
+    - name: unary minus variable
+      debug: {msg: "{{ -s }}"}
+      ignore_errors: true
+    - name: when concatenated literals
+      debug: {msg: ran}
+      when: "'a' + 'b' == 'ab'"
+    - name: when big int compare
+      debug: {msg: ran}
+      when: "big1 == big2"
+    - name: when string is sequence
+      debug: {msg: ran}
+      when: "s is sequence"
+    - name: when escaped quoted key
+      debug: {msg: ran}
+      when: 'd["a\"b"] == "quoted"'
+    - name: when escaped newline key
+      debug: {msg: ran}
+      when: "d['a\\nb'] == 'newline'"
+    - name: when method arg escaped newline
+      debug: {msg: ran}
+      when: "s.split('') == ['a']"
+      ignore_errors: true
+    - name: when or subscript resolved
+      debug: {msg: ran}
+      when: "vs[ansible_distribution][ansible_distribution_release or ansible_distribution_major_version][slug] is defined"
+    - name: string split empty separator
+      debug: {msg: "{{ 'abc'.split('') }}"}
+      ignore_errors: true
+    - name: string join non string
+      debug: {msg: "{{ ','.join([1, 2]) }}"}
+      ignore_errors: true
+    - name: typed dict get default
+      debug: {var: "d.get(iv, 'D')"}

@@ -35,7 +35,21 @@ describe "version test pep440 semantics" do
     core_pep440("1.0.0rc1", "1.0rc1").must_equal(0)
     core_pep440("v1.0", "1.0").must_equal(0)
     core_pep440(" 1.0 ", "1").must_equal(0)
-    core_pep440(".1.0.", "1").must_equal(0)
+  end
+
+  it "rejects versions with leading or trailing dots like packaging" do
+    assert_raises_message(
+      Krikri::VariableSubstitutor::FilterCore::VersionCompareError,
+      "Invalid version: '.1.0.'"
+    ) do
+      core_pep440(".1.0.", "1")
+    end
+    assert_raises_message(
+      Krikri::VariableSubstitutor::FilterCore::VersionCompareError,
+      "Invalid version: '1.0.'"
+    ) do
+      core_pep440("1.0.", "1")
+    end
   end
 
   it "ranks pre-tag spellings a/b/rc identically and dev before everything" do

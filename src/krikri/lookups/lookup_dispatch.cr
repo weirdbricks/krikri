@@ -209,6 +209,11 @@ module Krikri
       end
 
       private def evaluate_lookup(args : String, query_mode : Bool = false) : String
+        if args.strip.empty?
+          raise PythonLookupRunner::LookupError.new(
+            "Error rendering template: _lookup() missing 1 required positional argument: 'plugin_name'"
+          )
+        end
         # Every dispatch branch below may leave the list-form flag set
         # (its list_form branches mark it); reset here so the flag a read
         # sees always belongs to THIS call, never a previous one.
@@ -636,51 +641,18 @@ module Krikri
         lookup_scalar_result(result, kwargs, query_mode)
       end
 
-      # `query(lookup_type, args)` - Ansible's list-forcing sibling
-      # of `lookup(...)` (see the call site's own comment for why this
-      # exists as a separate entry point rather than just an alias).
-      # `first_found` is the only lookup type real playbooks are known
-      # to actually invoke this way in this codebase's own benchmark
-      # history so far - anything else best-effort delegates to
-      # #evaluate_lookup and wraps a non-list result in a single-element
-      # JSON array (an already-list-shaped result, e.g. `url` with
-      # `wantlist=True`, passes through unchanged).
+      # `query(lookup_type, args)` - Ansible's list-forcing sibling of
+      # `lookup(...)`: it delegates to #evaluate_lookup in query_mode (so
+      # every plugin, bare or FQCN, shares one term/error path) and wraps
+      # a non-list result in a single-element JSON array.
       private def evaluate_query(args : String) : String
-        parts = expand_trailing_star_arg(split_top_level_commas(args))
-        lookup_type = parts[0]?.try { |part| quoted_string_literal(part.strip) }.try(&.as_s?)
-        return lookup_via_engine("query", args) if engine_errors_call?(parts)
-
-        if lookup_type == "first_found"
-          # kwargs split AFTER the type is read - `errors='ignore'`
-          # (nephelaiio.devtools's own loop source) is a generic lookup
-          # OPTION, not a term; the params argument must also resolve
-          # through first_found_params (not resolve_plus_operand) so a
-          # raw list value keeps its nested {{ }} candidates intact for
-          # evaluate_first_found's strict per-entry rendering.
-          terms, kwargs = split_lookup_keyword_args(parts)
-          if undefined_name = undefined_lookup_term_name(parts)
-            if error = lookup_plugin_load_failure(lookup_type)
-              raise error
-            end
-            @lookup_undefined_term = undefined_name
-            return "undefined"
-          end
-          term = terms[1]?
-          params = term.try { |part| first_found_params(part) }
-          return "[]" unless params
-          begin
-            # The params variable's own leaves carry their declarations
-            # into this render (see #with_lookup_params_container).
-            result = VarSubstitutor.with_lookup_params_container(term, @vars) do
-              evaluate_first_found(params, nil, first_found_skip_option(kwargs))
-            end
-          rescue ex : FirstFoundLookupError
-            raise ex unless LookupErrorsOption.swallows?("first_found", lookup_errors_option(kwargs), ex)
-            return "[]"
-          end
-          return "[]" if result == "undefined" || result == "[]"
-          return [result].to_json
+        if args.strip.empty?
+          raise PythonLookupRunner::LookupError.new(
+            "Error rendering template: _query() missing 1 required positional argument: 'plugin_name'"
+          )
         end
+        parts = expand_trailing_star_arg(split_top_level_commas(args))
+        return lookup_via_engine("query", args) if engine_errors_call?(parts)
 
         raw = evaluate_lookup(args, query_mode: true)
         # An undefined term makes query() return that undefined value, not
@@ -695,8 +667,7 @@ module Krikri
         # ["undefined"] array below would make a `loop: "{{ query(...)
         # }}"` run ONCE with a bogus string item instead of the empty
         # list Ansible's own query() falls back to when nothing
-        # resolves. Same special case the first_found branch above
-        # already has; this is its generic-fallback equivalent.
+        # resolves.
         return "[]" if raw == "undefined"
 
         parsed = (JSON.parse(raw) rescue nil)

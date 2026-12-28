@@ -1,0 +1,425 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [basename trailing slash] *************************************************
+ok: [localhost] => {
+    "msg": ""
+}
+
+TASK [basename root] ***********************************************************
+ok: [localhost] => {
+    "msg": ""
+}
+
+TASK [normpath double slash] ***************************************************
+ok: [localhost] => {
+    "msg": "//a/b"
+}
+
+TASK [splitext trailing dot] ***************************************************
+ok: [localhost] => {
+    "msg": [
+        "foo",
+        "."
+    ]
+}
+
+TASK [splitext double dot] *****************************************************
+ok: [localhost] => {
+    "msg": [
+        "..a",
+        ""
+    ]
+}
+
+TASK [path_join empties] *******************************************************
+ok: [localhost] => {
+    "msg": "a"
+}
+
+TASK [commonpath empty] ********************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.commonpath' failed: commonpath() arg is an empty sequence
+
+Task failed.
+Origin: <WORK>/playbook.yml:19:7
+
+17     - name: path_join empties
+18       debug: {msg: "{{ ['', 'a'] | path_join }}"}
+19     - name: commonpath empty
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:20:7
+
+18       debug: {msg: "{{ ['', 'a'] | path_join }}"}
+19     - name: commonpath empty
+20       debug: {msg: "{{ [] | commonpath }}"}
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The filter plugin 'ansible.builtin.commonpath' failed: commonpath() arg is an empty sequence
+Origin: <WORK>/playbook.yml:20:20
+
+18       debug: {msg: "{{ ['', 'a'] | path_join }}"}
+19     - name: commonpath empty
+20       debug: {msg: "{{ [] | commonpath }}"}
+                      ^ column 20
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.commonpath' failed: commonpath() arg is an empty sequence"}
+...ignoring
+
+TASK [commonpath mixed] ********************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.commonpath' failed: Can't mix absolute and relative paths
+
+Task failed.
+Origin: <WORK>/playbook.yml:22:7
+
+20       debug: {msg: "{{ [] | commonpath }}"}
+21       ignore_errors: true
+22     - name: commonpath mixed
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:23:7
+
+21       ignore_errors: true
+22     - name: commonpath mixed
+23       debug: {msg: "{{ ['/a', 'b'] | commonpath }}"}
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The filter plugin 'ansible.builtin.commonpath' failed: Can't mix absolute and relative paths
+Origin: <WORK>/playbook.yml:23:20
+
+21       ignore_errors: true
+22     - name: commonpath mixed
+23       debug: {msg: "{{ ['/a', 'b'] | commonpath }}"}
+                      ^ column 20
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.commonpath' failed: Can't mix absolute and relative paths"}
+...ignoring
+
+TASK [regex_escape set] ********************************************************
+ok: [localhost] => {
+    "msg": "a_b:c!d@e%f/g,h;i=j'k\"l<m>n\\-o\\ p\\#q\\&r\\~s"
+}
+
+TASK [regex_escape posix] ******************************************************
+ok: [localhost] => {
+    "msg": "a-b\\.c"
+}
+
+TASK [regex_escape invalid type] ***********************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.regex_escape' failed: Invalid regex type (bogus)
+
+Task failed.
+Origin: <WORK>/playbook.yml:29:7
+
+27     - name: regex_escape posix
+28       debug: {msg: "{{ 'a-b.c' | regex_escape('posix_basic') }}"}
+29     - name: regex_escape invalid type
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:30:7
+
+28       debug: {msg: "{{ 'a-b.c' | regex_escape('posix_basic') }}"}
+29     - name: regex_escape invalid type
+30       debug: {msg: "{{ 'a-b' | regex_escape('bogus') }}"}
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The filter plugin 'ansible.builtin.regex_escape' failed: Invalid regex type (bogus)
+Origin: <WORK>/playbook.yml:30:20
+
+28       debug: {msg: "{{ 'a-b.c' | regex_escape('posix_basic') }}"}
+29     - name: regex_escape invalid type
+30       debug: {msg: "{{ 'a-b' | regex_escape('bogus') }}"}
+                      ^ column 20
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.regex_escape' failed: Invalid regex type (bogus)"}
+...ignoring
+
+TASK [regex_replace bad escape] ************************************************
+ok: [localhost] => {
+    "msg": "a\\qc"
+}
+
+TASK [regex_replace unknown group] *********************************************
+ok: [localhost] => {
+    "msg": "a\\g<missing>c"
+}
+
+TASK [log string] **************************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.log' failed: log() can only be used on numbers: must be real number, not str
+
+Task failed.
+Origin: <WORK>/playbook.yml:38:7
+
+36       debug: {msg: "{{ 'abc' | regex_replace('(b)', '\\\\g<missing>') }}"}
+37       ignore_errors: true
+38     - name: log string
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:39:7
+
+37       ignore_errors: true
+38     - name: log string
+39       debug: {msg: "{{ '8' | log }}"}
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The filter plugin 'ansible.builtin.log' failed: log() can only be used on numbers: must be real number, not str
+Origin: <WORK>/playbook.yml:39:20
+
+37       ignore_errors: true
+38     - name: log string
+39       debug: {msg: "{{ '8' | log }}"}
+                      ^ column 20
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.log' failed: log() can only be used on numbers: must be real number, not str"}
+...ignoring
+
+TASK [log domain] **************************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.log' failed: math domain error
+
+Task failed.
+Origin: <WORK>/playbook.yml:41:7
+
+39       debug: {msg: "{{ '8' | log }}"}
+40       ignore_errors: true
+41     - name: log domain
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:42:7
+
+40       ignore_errors: true
+41     - name: log domain
+42       debug: {msg: "{{ -1 | log }}"}
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The filter plugin 'ansible.builtin.log' failed: math domain error
+Origin: <WORK>/playbook.yml:42:20
+
+40       ignore_errors: true
+41     - name: log domain
+42       debug: {msg: "{{ -1 | log }}"}
+                      ^ column 20
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.log' failed: math domain error"}
+...ignoring
+
+TASK [pow domain] **************************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.pow' failed: math domain error
+
+Task failed.
+Origin: <WORK>/playbook.yml:44:7
+
+42       debug: {msg: "{{ -1 | log }}"}
+43       ignore_errors: true
+44     - name: pow domain
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:45:7
+
+43       ignore_errors: true
+44     - name: pow domain
+45       debug: {msg: "{{ -2 | pow(0.5) }}"}
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The filter plugin 'ansible.builtin.pow' failed: math domain error
+Origin: <WORK>/playbook.yml:45:20
+
+43       ignore_errors: true
+44     - name: pow domain
+45       debug: {msg: "{{ -2 | pow(0.5) }}"}
+                      ^ column 20
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.pow' failed: math domain error"}
+...ignoring
+
+TASK [b64encode urlsafe] *******************************************************
+ok: [localhost] => {
+    "msg": "fn5-"
+}
+
+TASK [b64encode utf16] *********************************************************
+ok: [localhost] => {
+    "msg": "//4/AD4A"
+}
+
+TASK [b64decode urlsafe] *******************************************************
+ok: [localhost] => {
+    "msg": "?>?"
+}
+
+TASK [b64decode invalid utf8] **************************************************
+ok: [localhost] => {
+    "msg": "?"
+}
+
+TASK [split unicode whitespace] ************************************************
+ok: [localhost] => {
+    "msg": [
+        "a",
+        "b"
+    ]
+}
+
+TASK [urlsplit bad ipv6] *******************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.urlsplit' failed: Invalid IPv6 URL
+
+Task failed.
+Origin: <WORK>/playbook.yml:57:7
+
+55     - name: split unicode whitespace
+56       debug: {msg: "{{ 'a\u00a0b' | split }}"}
+57     - name: urlsplit bad ipv6
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:58:7
+
+56       debug: {msg: "{{ 'a\u00a0b' | split }}"}
+57     - name: urlsplit bad ipv6
+58       debug: {msg: "{{ 'http://[::1]x/y' | urlsplit }}"}
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The filter plugin 'ansible.builtin.urlsplit' failed: Invalid IPv6 URL
+Origin: <WORK>/playbook.yml:58:20
+
+56       debug: {msg: "{{ 'a\u00a0b' | split }}"}
+57     - name: urlsplit bad ipv6
+58       debug: {msg: "{{ 'http://[::1]x/y' | urlsplit }}"}
+                      ^ column 20
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.urlsplit' failed: Invalid IPv6 URL"}
+...ignoring
+
+TASK [set difference string chars] *********************************************
+ok: [localhost] => {
+    "msg": "b,c"
+}
+
+TASK [zip non iterable] ********************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.zip' failed: 'int' object is not iterable
+
+Task failed.
+Origin: <WORK>/playbook.yml:62:7
+
+60     - name: set difference string chars
+61       debug: {msg: "{{ ('abc' | difference(['a'])) | sort | join(',') }}"}
+62     - name: zip non iterable
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:63:7
+
+61       debug: {msg: "{{ ('abc' | difference(['a'])) | sort | join(',') }}"}
+62     - name: zip non iterable
+63       debug: {msg: "{{ [1, 2] | zip(5) | list }}"}
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The filter plugin 'ansible.builtin.zip' failed: 'int' object is not iterable
+Origin: <WORK>/playbook.yml:63:20
+
+61       debug: {msg: "{{ ('abc' | difference(['a'])) | sort | join(',') }}"}
+62     - name: zip non iterable
+63       debug: {msg: "{{ [1, 2] | zip(5) | list }}"}
+                      ^ column 20
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.zip' failed: 'int' object is not iterable"}
+...ignoring
+
+TASK [combinations negative] ***************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.combinations' failed: r must be non-negative
+
+Task failed.
+Origin: <WORK>/playbook.yml:65:7
+
+63       debug: {msg: "{{ [1, 2] | zip(5) | list }}"}
+64       ignore_errors: true
+65     - name: combinations negative
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:66:7
+
+64       ignore_errors: true
+65     - name: combinations negative
+66       debug: {msg: "{{ [1, 2] | combinations(-1) | list }}"}
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The filter plugin 'ansible.builtin.combinations' failed: r must be non-negative
+Origin: <WORK>/playbook.yml:66:20
+
+64       ignore_errors: true
+65     - name: combinations negative
+66       debug: {msg: "{{ [1, 2] | combinations(-1) | list }}"}
+                      ^ column 20
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.combinations' failed: r must be non-negative"}
+...ignoring
+
+TASK [combine append_rp] *******************************************************
+ok: [localhost] => {
+    "msg": {
+        "a": [
+            1,
+            1,
+            2,
+            3,
+            3
+        ]
+    }
+}
+
+TASK [hash sha3] ***************************************************************
+ok: [localhost] => {
+    "msg": "3a985da74fe225b2045c172d6bd390bd855f086e3e9d525b46bfe24511431532"
+}
+
+TASK [hash blake2b] ************************************************************
+ok: [localhost] => {
+    "msg": "ba80a53f981c4d0d6a2797b69f12f6e94c212f14685ac4b74b12bb6fdbffa2d17d87c5392aab792dc252d5de4533cc9518d38aa8dbf1925ab92386edd4009923"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=28   changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=9   
+
+[WARNING]: Non UTF-8 encoded data replaced with "?" while displaying text to stdout/stderr.

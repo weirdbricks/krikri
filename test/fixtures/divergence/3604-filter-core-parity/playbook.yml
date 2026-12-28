@@ -1,0 +1,73 @@
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    punct: "a_b:c!d@e%f/g,h;i=j'k\"l<m>n-o p#q&r~s"
+  tasks:
+    - name: basename trailing slash
+      debug: {msg: "{{ 'a/b/' | basename }}"}
+    - name: basename root
+      debug: {msg: "{{ '/' | basename }}"}
+    - name: normpath double slash
+      debug: {msg: "{{ '//a/b' | normpath }}"}
+    - name: splitext trailing dot
+      debug: {msg: "{{ 'foo.' | splitext }}"}
+    - name: splitext double dot
+      debug: {msg: "{{ '..a' | splitext }}"}
+    - name: path_join empties
+      debug: {msg: "{{ ['', 'a'] | path_join }}"}
+    - name: commonpath empty
+      debug: {msg: "{{ [] | commonpath }}"}
+      ignore_errors: true
+    - name: commonpath mixed
+      debug: {msg: "{{ ['/a', 'b'] | commonpath }}"}
+      ignore_errors: true
+    - name: regex_escape set
+      debug: {msg: "{{ punct | regex_escape }}"}
+    - name: regex_escape posix
+      debug: {msg: "{{ 'a-b.c' | regex_escape('posix_basic') }}"}
+    - name: regex_escape invalid type
+      debug: {msg: "{{ 'a-b' | regex_escape('bogus') }}"}
+      ignore_errors: true
+    - name: regex_replace bad escape
+      debug: {msg: "{{ 'abc' | regex_replace('b', '\\\\q') }}"}
+      ignore_errors: true
+    - name: regex_replace unknown group
+      debug: {msg: "{{ 'abc' | regex_replace('(b)', '\\\\g<missing>') }}"}
+      ignore_errors: true
+    - name: log string
+      debug: {msg: "{{ '8' | log }}"}
+      ignore_errors: true
+    - name: log domain
+      debug: {msg: "{{ -1 | log }}"}
+      ignore_errors: true
+    - name: pow domain
+      debug: {msg: "{{ -2 | pow(0.5) }}"}
+      ignore_errors: true
+    - name: b64encode urlsafe
+      debug: {msg: "{{ '~~~' | b64encode(urlsafe=true) }}"}
+    - name: b64encode utf16
+      debug: {msg: "{{ '?>' | b64encode(encoding='utf-16') }}"}
+    - name: b64decode urlsafe
+      debug: {msg: "{{ 'Pz4_' | b64decode(urlsafe=true) }}"}
+    - name: b64decode invalid utf8
+      debug: {msg: "{{ '/w==' | b64decode }}"}
+    - name: split unicode whitespace
+      debug: {msg: "{{ 'a\u00a0b' | split }}"}
+    - name: urlsplit bad ipv6
+      debug: {msg: "{{ 'http://[::1]x/y' | urlsplit }}"}
+      ignore_errors: true
+    - name: set difference string chars
+      debug: {msg: "{{ ('abc' | difference(['a'])) | sort | join(',') }}"}
+    - name: zip non iterable
+      debug: {msg: "{{ [1, 2] | zip(5) | list }}"}
+      ignore_errors: true
+    - name: combinations negative
+      debug: {msg: "{{ [1, 2] | combinations(-1) | list }}"}
+      ignore_errors: true
+    - name: combine append_rp
+      debug: {msg: "{{ {'a': [1, 2, 1]} | combine({'a': [2, 3, 3]}, list_merge='append_rp') }}"}
+    - name: hash sha3
+      debug: {msg: "{{ 'abc' | hash('sha3_256') }}"}
+    - name: hash blake2b
+      debug: {msg: "{{ 'abc' | hash('blake2b') }}"}

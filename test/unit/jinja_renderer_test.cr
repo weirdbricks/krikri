@@ -843,16 +843,20 @@ describe Krikri::VariableSubstitutor::JinjaRenderer do
   end
 
   it "renders lookup('first_found', {...}) with a default paths: search order when omitted" do
+    # A no-paths: first_found search stack is the role root, role tasks/,
+    # then the playbook dir (not vars/, files/ or templates/ - live-verified
+    # against ansible-core 2.21.6), so a role-root file wins.
     role_dir = PluginSpecHelper.tmp_path("jinja_first_found_default_paths_test")
-    Dir.mkdir_p(File.join(role_dir, "vars"))
-    File.write(File.join(role_dir, "vars", "main.yml"), "found: default\n")
+    Dir.mkdir_p(File.join(role_dir, "tasks"))
+    File.write(File.join(role_dir, "main.yml"), "found: default\n")
+    File.write(File.join(role_dir, "tasks", "main.yml"), "found: tasks\n")
 
     v = Hash(String, JSON::Any).new
     v["role_path"] = JSON::Any.new(role_dir)
     renderer = Krikri::VariableSubstitutor::JinjaRenderer.new(v)
 
     result = renderer.render(%({{ lookup('first_found', {'files': ['main.yml']}) }}))
-    result.must_equal(File.join(role_dir, "vars", "main.yml"))
+    result.must_equal(File.join(role_dir, "main.yml"))
   end
 
   it "renders lookup('first_found', {...}) finding an ABSOLUTE candidate directly" do

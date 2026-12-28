@@ -1,0 +1,539 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [range zero step] *********************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': Error rendering template: range() arg 3 must not be zero
+
+Task failed.
+Origin: <WORK>/playbook.yml:25:7
+
+23     slug: "3-2"
+24   tasks:
+25     - name: range zero step
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:26:7
+
+24   tasks:
+25     - name: range zero step
+26       debug: {msg: "{{ range(1, 5, 0) | list }}"}
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': Error rendering template: range() arg 3 must not be zero
+Origin: <WORK>/playbook.yml:26:20
+
+24   tasks:
+25     - name: range zero step
+26       debug: {msg: "{{ range(1, 5, 0) | list }}"}
+                      ^ column 20
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': Error rendering template: range() arg 3 must not be zero"}
+...ignoring
+
+TASK [range too many args] *****************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': Error rendering template: range expected at most 3 arguments, got 4
+
+Task failed.
+Origin: <WORK>/playbook.yml:28:7
+
+26       debug: {msg: "{{ range(1, 5, 0) | list }}"}
+27       ignore_errors: true
+28     - name: range too many args
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:29:7
+
+27       ignore_errors: true
+28     - name: range too many args
+29       debug: {msg: "{{ range(1, 5, 1, 2) }}"}
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': Error rendering template: range expected at most 3 arguments, got 4
+Origin: <WORK>/playbook.yml:29:20
+
+27       ignore_errors: true
+28     - name: range too many args
+29       debug: {msg: "{{ range(1, 5, 1, 2) }}"}
+                      ^ column 20
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': Error rendering template: range expected at most 3 arguments, got 4"}
+...ignoring
+
+TASK [range no args] ***********************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': Error rendering template: range expected at least 1 argument, got 0
+
+Task failed.
+Origin: <WORK>/playbook.yml:31:7
+
+29       debug: {msg: "{{ range(1, 5, 1, 2) }}"}
+30       ignore_errors: true
+31     - name: range no args
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:32:7
+
+30       ignore_errors: true
+31     - name: range no args
+32       debug: {msg: "{{ range() }}"}
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': Error rendering template: range expected at least 1 argument, got 0
+Origin: <WORK>/playbook.yml:32:20
+
+30       ignore_errors: true
+31     - name: range no args
+32       debug: {msg: "{{ range() }}"}
+                      ^ column 20
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': Error rendering template: range expected at least 1 argument, got 0"}
+...ignoring
+
+TASK [dict non iterable] *******************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': Error rendering template: 'int' object is not iterable
+
+Task failed.
+Origin: <WORK>/playbook.yml:34:7
+
+32       debug: {msg: "{{ range() }}"}
+33       ignore_errors: true
+34     - name: dict non iterable
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:35:7
+
+33       ignore_errors: true
+34     - name: dict non iterable
+35       debug: {msg: "{{ dict(1) }}"}
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': Error rendering template: 'int' object is not iterable
+Origin: <WORK>/playbook.yml:35:20
+
+33       ignore_errors: true
+34     - name: dict non iterable
+35       debug: {msg: "{{ dict(1) }}"}
+                      ^ column 20
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': Error rendering template: 'int' object is not iterable"}
+...ignoring
+
+TASK [dict bad pair] ***********************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': Error rendering template: dictionary update sequence element #1 has length 1; 2 is required
+
+Task failed.
+Origin: <WORK>/playbook.yml:37:7
+
+35       debug: {msg: "{{ dict(1) }}"}
+36       ignore_errors: true
+37     - name: dict bad pair
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:38:7
+
+36       ignore_errors: true
+37     - name: dict bad pair
+38       debug: {msg: "{{ dict([['a', 1], ['b']]) }}"}
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': Error rendering template: dictionary update sequence element #1 has length 1; 2 is required
+Origin: <WORK>/playbook.yml:38:20
+
+36       ignore_errors: true
+37     - name: dict bad pair
+38       debug: {msg: "{{ dict([['a', 1], ['b']]) }}"}
+                      ^ column 20
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': Error rendering template: dictionary update sequence element #1 has length 1; 2 is required"}
+...ignoring
+
+TASK [dict two args] ***********************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': Error rendering template: dict expected at most 1 argument, got 2
+
+Task failed.
+Origin: <WORK>/playbook.yml:40:7
+
+38       debug: {msg: "{{ dict([['a', 1], ['b']]) }}"}
+39       ignore_errors: true
+40     - name: dict two args
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:41:7
+
+39       ignore_errors: true
+40     - name: dict two args
+41       debug: {msg: "{{ dict([[1, 2]], [[3, 4]]) }}"}
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': Error rendering template: dict expected at most 1 argument, got 2
+Origin: <WORK>/playbook.yml:41:20
+
+39       ignore_errors: true
+40     - name: dict two args
+41       debug: {msg: "{{ dict([[1, 2]], [[3, 4]]) }}"}
+                      ^ column 20
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': Error rendering template: dict expected at most 1 argument, got 2"}
+...ignoring
+
+TASK [dict literal quoted colon key runtime error] *****************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': Error rendering template: division by zero
+
+Task failed.
+Origin: <WORK>/playbook.yml:43:7
+
+41       debug: {msg: "{{ dict([[1, 2]], [[3, 4]]) }}"}
+42       ignore_errors: true
+43     - name: dict literal quoted colon key runtime error
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:44:7
+
+42       ignore_errors: true
+43     - name: dict literal quoted colon key runtime error
+44       debug: {msg: '{{ {"a:b": 1/0} }}'}
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': Error rendering template: division by zero
+Origin: <WORK>/playbook.yml:44:20
+
+42       ignore_errors: true
+43     - name: dict literal quoted colon key runtime error
+44       debug: {msg: '{{ {"a:b": 1/0} }}'}
+                      ^ column 20
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': Error rendering template: division by zero"}
+...ignoring
+
+TASK [str times str] ***********************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': Error rendering template: can't multiply sequence by non-int of type 'str'
+
+Task failed.
+Origin: <WORK>/playbook.yml:46:7
+
+44       debug: {msg: '{{ {"a:b": 1/0} }}'}
+45       ignore_errors: true
+46     - name: str times str
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:47:7
+
+45       ignore_errors: true
+46     - name: str times str
+47       debug: {msg: '{{ "a" * "b" }}'}
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': Error rendering template: can't multiply sequence by non-int of type 'str'
+Origin: <WORK>/playbook.yml:47:20
+
+45       ignore_errors: true
+46     - name: str times str
+47       debug: {msg: '{{ "a" * "b" }}'}
+                      ^ column 20
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': Error rendering template: can't multiply sequence by non-int of type 'str'"}
+...ignoring
+
+TASK [str power] ***************************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': Error rendering template: unsupported operand type(s) for ** or pow(): 'str' and 'int'
+
+Task failed.
+Origin: <WORK>/playbook.yml:49:7
+
+47       debug: {msg: '{{ "a" * "b" }}'}
+48       ignore_errors: true
+49     - name: str power
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:50:7
+
+48       ignore_errors: true
+49     - name: str power
+50       debug: {msg: '{{ "a" ** 2 }}'}
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': Error rendering template: unsupported operand type(s) for ** or pow(): 'str' and 'int'
+Origin: <WORK>/playbook.yml:50:20
+
+48       ignore_errors: true
+49     - name: str power
+50       debug: {msg: '{{ "a" ** 2 }}'}
+                      ^ column 20
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': Error rendering template: unsupported operand type(s) for ** or pow(): 'str' and 'int'"}
+...ignoring
+
+TASK [printf wrong type] *******************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': Error rendering template: %d format: a real number is required, not str
+
+Task failed.
+Origin: <WORK>/playbook.yml:52:7
+
+50       debug: {msg: '{{ "a" ** 2 }}'}
+51       ignore_errors: true
+52     - name: printf wrong type
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:53:7
+
+51       ignore_errors: true
+52     - name: printf wrong type
+53       debug: {msg: '{{ "%d" % "x" }}'}
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': Error rendering template: %d format: a real number is required, not str
+Origin: <WORK>/playbook.yml:53:20
+
+51       ignore_errors: true
+52     - name: printf wrong type
+53       debug: {msg: '{{ "%d" % "x" }}'}
+                      ^ column 20
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': Error rendering template: %d format: a real number is required, not str"}
+...ignoring
+
+TASK [unary plus variable] *****************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': Error rendering template: bad operand type for unary +: '_AnsibleTaggedStr'
+
+Task failed.
+Origin: <WORK>/playbook.yml:55:7
+
+53       debug: {msg: '{{ "%d" % "x" }}'}
+54       ignore_errors: true
+55     - name: unary plus variable
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:56:7
+
+54       ignore_errors: true
+55     - name: unary plus variable
+56       debug: {msg: "{{ +s }}"}
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': Error rendering template: bad operand type for unary +: '_AnsibleTaggedStr'
+Origin: <WORK>/playbook.yml:56:20
+
+54       ignore_errors: true
+55     - name: unary plus variable
+56       debug: {msg: "{{ +s }}"}
+                      ^ column 20
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': Error rendering template: bad operand type for unary +: '_AnsibleTaggedStr'"}
+...ignoring
+
+TASK [unary minus variable] ****************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': Error rendering template: bad operand type for unary -: '_AnsibleTaggedStr'
+
+Task failed.
+Origin: <WORK>/playbook.yml:58:7
+
+56       debug: {msg: "{{ +s }}"}
+57       ignore_errors: true
+58     - name: unary minus variable
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:59:7
+
+57       ignore_errors: true
+58     - name: unary minus variable
+59       debug: {msg: "{{ -s }}"}
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': Error rendering template: bad operand type for unary -: '_AnsibleTaggedStr'
+Origin: <WORK>/playbook.yml:59:20
+
+57       ignore_errors: true
+58     - name: unary minus variable
+59       debug: {msg: "{{ -s }}"}
+                      ^ column 20
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': Error rendering template: bad operand type for unary -: '_AnsibleTaggedStr'"}
+...ignoring
+
+TASK [when concatenated literals] **********************************************
+ok: [localhost] => {
+    "msg": "ran"
+}
+
+TASK [when big int compare] ****************************************************
+skipping: [localhost]
+
+TASK [when string is sequence] *************************************************
+ok: [localhost] => {
+    "msg": "ran"
+}
+
+TASK [when escaped quoted key] *************************************************
+ok: [localhost] => {
+    "msg": "ran"
+}
+
+TASK [when escaped newline key] ************************************************
+ok: [localhost] => {
+    "msg": "ran"
+}
+
+TASK [when method arg escaped newline] *****************************************
+[ERROR]: Task failed: A 'when' expression failed: Error rendering expression: empty separator
+
+Task failed.
+Origin: <WORK>/playbook.yml:76:7
+
+74       debug: {msg: ran}
+75       when: "d['a\\nb'] == 'newline'"
+76     - name: when method arg escaped newline
+         ^ column 7
+
+<<< caused by >>>
+
+A 'when' expression failed: Error rendering expression: empty separator
+Origin: <WORK>/playbook.yml:78:13
+
+76     - name: when method arg escaped newline
+77       debug: {msg: ran}
+78       when: "s.split('') == ['a']"
+               ^ column 13
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: A 'when' expression failed: Error rendering expression: empty separator"}
+...ignoring
+
+TASK [when or subscript resolved] **********************************************
+ok: [localhost] => {
+    "msg": "ran"
+}
+
+TASK [string split empty separator] ********************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': Error rendering template: empty separator
+
+Task failed.
+Origin: <WORK>/playbook.yml:83:7
+
+81       debug: {msg: ran}
+82       when: "vs[ansible_distribution][ansible_distribution_release or ansible_distribution_major_version][slug] is...
+83     - name: string split empty separator
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:84:7
+
+82       when: "vs[ansible_distribution][ansible_distribution_release or ansible_distribution_major_version][slug] is...
+83     - name: string split empty separator
+84       debug: {msg: "{{ 'abc'.split('') }}"}
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': Error rendering template: empty separator
+Origin: <WORK>/playbook.yml:84:20
+
+82       when: "vs[ansible_distribution][ansible_distribution_release or ansible_distribution_major_version][slug] is...
+83     - name: string split empty separator
+84       debug: {msg: "{{ 'abc'.split('') }}"}
+                      ^ column 20
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': Error rendering template: empty separator"}
+...ignoring
+
+TASK [string join non string] **************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': Error rendering template: sequence item 0: expected str instance, int found
+
+Task failed.
+Origin: <WORK>/playbook.yml:86:7
+
+84       debug: {msg: "{{ 'abc'.split('') }}"}
+85       ignore_errors: true
+86     - name: string join non string
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:87:7
+
+85       ignore_errors: true
+86     - name: string join non string
+87       debug: {msg: "{{ ','.join([1, 2]) }}"}
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': Error rendering template: sequence item 0: expected str instance, int found
+Origin: <WORK>/playbook.yml:87:20
+
+85       ignore_errors: true
+86     - name: string join non string
+87       debug: {msg: "{{ ','.join([1, 2]) }}"}
+                      ^ column 20
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': Error rendering template: sequence item 0: expected str instance, int found"}
+...ignoring
+
+TASK [typed dict get default] **************************************************
+ok: [localhost] => {
+    "d.get(iv, 'D')": "D"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=21   changed=0    unreachable=0    failed=0    skipped=1    rescued=0    ignored=15  
+

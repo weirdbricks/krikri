@@ -1,0 +1,529 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [human_readable positional] ***********************************************
+ok: [localhost] => {
+    "msg": "1.00 Kb | 0.00 MB | 0.00 Mb"
+}
+
+TASK [wordwrap per line] *******************************************************
+ok: [localhost] => {
+    "msg": "\"aa\\na\\nbb\\nb\""
+}
+
+TASK [wordwrap empty wrapstring] ***********************************************
+ok: [localhost] => {
+    "msg": "\"abc\""
+}
+
+TASK [wordwrap non int width] **************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.wordwrap' failed: '<=' not supported between instances of 'str' and 'int'
+
+Task failed.
+Origin: <WORK>/playbook.yml:11:7
+
+ 9     - name: wordwrap empty wrapstring
+10       debug: {msg: "{{ 'a b c' | wordwrap(2, wrapstring='') | to_json }}"}
+11     - name: wordwrap non int width
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:12:7
+
+10       debug: {msg: "{{ 'a b c' | wordwrap(2, wrapstring='') | to_json }}"}
+11     - name: wordwrap non int width
+12       debug: {msg: "{{ 'aa bb' | wordwrap('2') }}"}
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The filter plugin 'ansible.builtin.wordwrap' failed: '<=' not supported between instances of 'str' and 'int'
+Origin: <WORK>/playbook.yml:12:20
+
+10       debug: {msg: "{{ 'a b c' | wordwrap(2, wrapstring='') | to_json }}"}
+11     - name: wordwrap non int width
+12       debug: {msg: "{{ 'aa bb' | wordwrap('2') }}"}
+                      ^ column 20
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.wordwrap' failed: '<=' not supported between instances of 'str' and 'int'"}
+...ignoring
+
+TASK [indent string width] *****************************************************
+ok: [localhost] => {
+    "msg": "\"a\\n>b\""
+}
+
+TASK [indent kw string width] **************************************************
+ok: [localhost] => {
+    "msg": "\"a\\n>b\""
+}
+
+TASK [indent truthy first] *****************************************************
+ok: [localhost] => {
+    "msg": "\"  a\\n  b\""
+}
+
+TASK [subelements dotted key] **************************************************
+ok: [localhost] => {
+    "msg": "[[{\"a\": {\"b\": [1, 2]}}, 1], [{\"a\": {\"b\": [1, 2]}}, 2]]"
+}
+
+TASK [subelements non list] ****************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.subelements' failed: the key 'a' should point to a list, got 'x'
+
+Task failed.
+Origin: <WORK>/playbook.yml:22:7
+
+20     - name: subelements dotted key
+21       debug: {msg: "{{ [{'a': {'b': [1, 2]}}] | subelements('a.b') | to_json }}"}
+22     - name: subelements non list
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:23:7
+
+21       debug: {msg: "{{ [{'a': {'b': [1, 2]}}] | subelements('a.b') | to_json }}"}
+22     - name: subelements non list
+23       debug: {msg: "{{ [{'a': 'x'}] | subelements('a') | to_json }}"}
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The filter plugin 'ansible.builtin.subelements' failed: the key 'a' should point to a list, got 'x'
+Origin: <WORK>/playbook.yml:23:20
+
+21       debug: {msg: "{{ [{'a': {'b': [1, 2]}}] | subelements('a.b') | to_json }}"}
+22     - name: subelements non list
+23       debug: {msg: "{{ [{'a': 'x'}] | subelements('a') | to_json }}"}
+                      ^ column 20
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.subelements' failed: the key 'a' should point to a list, got 'x'"}
+...ignoring
+
+TASK [subelements dict source] *************************************************
+ok: [localhost] => {
+    "msg": "[[{\"a\": [1]}, 1]]"
+}
+
+TASK [normpath none] ***********************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.normpath' failed: _path_normpath: path should be string, bytes or os.PathLike, not NoneType
+
+Task failed.
+Origin: <WORK>/playbook.yml:27:7
+
+25     - name: subelements dict source
+26       debug: {msg: "{{ {'x': {'a': [1]}} | subelements('a') | to_json }}"}
+27     - name: normpath none
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:28:7
+
+26       debug: {msg: "{{ {'x': {'a': [1]}} | subelements('a') | to_json }}"}
+27     - name: normpath none
+28       debug: {msg: "{{ none | normpath }}"}
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The filter plugin 'ansible.builtin.normpath' failed: _path_normpath: path should be string, bytes or os.PathLike, not NoneType
+Origin: <WORK>/playbook.yml:28:20
+
+26       debug: {msg: "{{ {'x': {'a': [1]}} | subelements('a') | to_json }}"}
+27     - name: normpath none
+28       debug: {msg: "{{ none | normpath }}"}
+                      ^ column 20
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.normpath' failed: _path_normpath: path should be string, bytes or os.PathLike, not NoneType"}
+...ignoring
+
+TASK [basename int] ************************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.basename' failed: expected str, bytes or os.PathLike object, not int
+
+Task failed.
+Origin: <WORK>/playbook.yml:30:7
+
+28       debug: {msg: "{{ none | normpath }}"}
+29       ignore_errors: true
+30     - name: basename int
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:31:7
+
+29       ignore_errors: true
+30     - name: basename int
+31       debug: {msg: "{{ 5 | basename }}"}
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The filter plugin 'ansible.builtin.basename' failed: expected str, bytes or os.PathLike object, not int
+Origin: <WORK>/playbook.yml:31:20
+
+29       ignore_errors: true
+30     - name: basename int
+31       debug: {msg: "{{ 5 | basename }}"}
+                      ^ column 20
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.basename' failed: expected str, bytes or os.PathLike object, not int"}
+...ignoring
+
+TASK [same_file missing] *******************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The test plugin 'ansible.builtin.same_file' failed: [Errno 2] No such file or directory: '/no/a'
+
+Task failed.
+Origin: <WORK>/playbook.yml:33:7
+
+31       debug: {msg: "{{ 5 | basename }}"}
+32       ignore_errors: true
+33     - name: same_file missing
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:34:7
+
+32       ignore_errors: true
+33     - name: same_file missing
+34       debug: {msg: "{{ '/no/a' is same_file('/no/b') }}"}
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The test plugin 'ansible.builtin.same_file' failed: [Errno 2] No such file or directory: '/no/a'
+Origin: <WORK>/playbook.yml:34:20
+
+32       ignore_errors: true
+33     - name: same_file missing
+34       debug: {msg: "{{ '/no/a' is same_file('/no/b') }}"}
+                      ^ column 20
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The test plugin 'ansible.builtin.same_file' failed: [Errno 2] No such file or directory: '/no/a'"}
+...ignoring
+
+TASK [quote none] **************************************************************
+ok: [localhost] => {
+    "msg": "''"
+}
+
+TASK [to_nice_json positional indent] ******************************************
+ok: [localhost] => {
+    "msg": "\"{\\n  \\\"a\\\": 1\\n}\""
+}
+
+TASK [to_yaml flow style false] ************************************************
+ok: [localhost] => {
+    "msg": "\"a:\\n- 1\\n- 2\\n\""
+}
+
+TASK [to_yaml indent] **********************************************************
+ok: [localhost] => {
+    "msg": "\"a:\\n    b: [1, 2]\\n\""
+}
+
+TASK [to_nice_yaml positional indent] ******************************************
+ok: [localhost] => {
+    "msg": "\"a:\\n      b:\\n      - 1\\n      - 2\\n\""
+}
+
+TASK [combinations missing r] **************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.combinations' failed: combinations() missing required argument 'r' (pos 2)
+
+Task failed.
+Origin: <WORK>/playbook.yml:46:7
+
+44     - name: to_nice_yaml positional indent
+45       debug: {msg: "{{ {'a': {'b': [1, 2]}} | to_nice_yaml(6) | to_json }}"}
+46     - name: combinations missing r
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:47:7
+
+45       debug: {msg: "{{ {'a': {'b': [1, 2]}} | to_nice_yaml(6) | to_json }}"}
+46     - name: combinations missing r
+47       debug: {msg: "{{ [1, 2, 3] | combinations | list | to_json }}"}
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The filter plugin 'ansible.builtin.combinations' failed: combinations() missing required argument 'r' (pos 2)
+Origin: <WORK>/playbook.yml:47:20
+
+45       debug: {msg: "{{ {'a': {'b': [1, 2]}} | to_nice_yaml(6) | to_json }}"}
+46     - name: combinations missing r
+47       debug: {msg: "{{ [1, 2, 3] | combinations | list | to_json }}"}
+                      ^ column 20
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.combinations' failed: combinations() missing required argument 'r' (pos 2)"}
+...ignoring
+
+TASK [combinations string] *****************************************************
+ok: [localhost] => {
+    "msg": "[[\"a\", \"b\"], [\"a\", \"c\"], [\"b\", \"c\"]]"
+}
+
+TASK [permutations string] *****************************************************
+ok: [localhost] => {
+    "msg": "[[\"a\", \"b\"], [\"a\", \"c\"], [\"b\", \"a\"], [\"b\", \"c\"], [\"c\", \"a\"], [\"c\", \"b\"]]"
+}
+
+TASK [shuffle scalar] **********************************************************
+ok: [localhost] => {
+    "msg": "5"
+}
+
+TASK [batch none fill] *********************************************************
+ok: [localhost] => {
+    "msg": "[[1, 2], [3]]"
+}
+
+TASK [comment newline] *********************************************************
+ok: [localhost] => {
+    "msg": "\"#|# a|#\""
+}
+
+TASK [combine unknown kwarg] ***************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.combine' failed: 'recursive' and 'list_merge' are the only valid keyword arguments
+
+Task failed.
+Origin: <WORK>/playbook.yml:59:7
+
+57     - name: comment newline
+58       debug: {msg: "{{ 'a' | comment(newline='|') | to_json }}"}
+59     - name: combine unknown kwarg
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:60:7
+
+58       debug: {msg: "{{ 'a' | comment(newline='|') | to_json }}"}
+59     - name: combine unknown kwarg
+60       debug: {msg: "{{ {'a': 1} | combine({'b': 2}, foo=1) | to_json }}"}
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The filter plugin 'ansible.builtin.combine' failed: 'recursive' and 'list_merge' are the only valid keyword arguments
+Origin: <WORK>/playbook.yml:60:20
+
+58       debug: {msg: "{{ 'a' | comment(newline='|') | to_json }}"}
+59     - name: combine unknown kwarg
+60       debug: {msg: "{{ {'a': 1} | combine({'b': 2}, foo=1) | to_json }}"}
+                      ^ column 20
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.combine' failed: 'recursive' and 'list_merge' are the only valid keyword arguments"}
+...ignoring
+
+TASK [abs float test] **********************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The test plugin 'ansible.builtin.abs' failed: expected str, bytes or os.PathLike object, not float
+
+Task failed.
+Origin: <WORK>/playbook.yml:62:7
+
+60       debug: {msg: "{{ {'a': 1} | combine({'b': 2}, foo=1) | to_json }}"}
+61       ignore_errors: true
+62     - name: abs float test
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:63:7
+
+61       ignore_errors: true
+62     - name: abs float test
+63       debug: {msg: "{{ 1.5 is abs }}"}
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The test plugin 'ansible.builtin.abs' failed: expected str, bytes or os.PathLike object, not float
+Origin: <WORK>/playbook.yml:63:20
+
+61       ignore_errors: true
+62     - name: abs float test
+63       debug: {msg: "{{ 1.5 is abs }}"}
+                      ^ column 20
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The test plugin 'ansible.builtin.abs' failed: expected str, bytes or os.PathLike object, not float"}
+...ignoring
+
+TASK [type_debug timedelta] ****************************************************
+ok: [localhost] => {
+    "msg": "timedelta"
+}
+
+TASK [to_datetime none] ********************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.to_datetime' failed: strptime() argument 1 must be str, not None
+
+Task failed.
+Origin: <WORK>/playbook.yml:67:7
+
+65     - name: type_debug timedelta
+66       debug: {msg: "{{ (now() - now()) | type_debug }}"}
+67     - name: to_datetime none
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:68:7
+
+66       debug: {msg: "{{ (now() - now()) | type_debug }}"}
+67     - name: to_datetime none
+68       debug: {msg: "{{ none | to_datetime }}"}
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The filter plugin 'ansible.builtin.to_datetime' failed: strptime() argument 1 must be str, not None
+Origin: <WORK>/playbook.yml:68:20
+
+66       debug: {msg: "{{ (now() - now()) | type_debug }}"}
+67     - name: to_datetime none
+68       debug: {msg: "{{ none | to_datetime }}"}
+                      ^ column 20
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.to_datetime' failed: strptime() argument 1 must be str, not None"}
+...ignoring
+
+TASK [to_datetime arity] *******************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.to_datetime' failed: to_datetime() takes from 1 to 2 positional arguments but 3 were given
+
+Task failed.
+Origin: <WORK>/playbook.yml:70:7
+
+68       debug: {msg: "{{ none | to_datetime }}"}
+69       ignore_errors: true
+70     - name: to_datetime arity
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:71:7
+
+69       ignore_errors: true
+70     - name: to_datetime arity
+71       debug: {msg: "{{ '2023-01-01 00:00:00' | to_datetime('%Y-%m-%d %H:%M:%S', 'x') }}"}
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The filter plugin 'ansible.builtin.to_datetime' failed: to_datetime() takes from 1 to 2 positional arguments but 3 were given
+Origin: <WORK>/playbook.yml:71:20
+
+69       ignore_errors: true
+70     - name: to_datetime arity
+71       debug: {msg: "{{ '2023-01-01 00:00:00' | to_datetime('%Y-%m-%d %H:%M:%S', 'x') }}"}
+                      ^ column 20
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.to_datetime' failed: to_datetime() takes from 1 to 2 positional arguments but 3 were given"}
+...ignoring
+
+TASK [to_datetime trailing data] ***********************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.to_datetime' failed: unconverted data remains: junk
+
+Task failed.
+Origin: <WORK>/playbook.yml:73:7
+
+71       debug: {msg: "{{ '2023-01-01 00:00:00' | to_datetime('%Y-%m-%d %H:%M:%S', 'x') }}"}
+72       ignore_errors: true
+73     - name: to_datetime trailing data
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:74:7
+
+72       ignore_errors: true
+73     - name: to_datetime trailing data
+74       debug: {msg: "{{ '2023-01-01 00:00:00junk' | to_datetime }}"}
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The filter plugin 'ansible.builtin.to_datetime' failed: unconverted data remains: junk
+Origin: <WORK>/playbook.yml:74:20
+
+72       ignore_errors: true
+73     - name: to_datetime trailing data
+74       debug: {msg: "{{ '2023-01-01 00:00:00junk' | to_datetime }}"}
+                      ^ column 20
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.to_datetime' failed: unconverted data remains: junk"}
+...ignoring
+
+TASK [to_datetime microseconds] ************************************************
+ok: [localhost] => {
+    "msg": "2023-01-01T00:00:00.123456"
+}
+
+TASK [to_datetime offset] ******************************************************
+ok: [localhost] => {
+    "msg": "2023-01-01T01:02:03+02:00"
+}
+
+TASK [root invalid base] *******************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.root' failed: root() can only be used on numbers: could not convert string to float: 'abc'
+
+Task failed.
+Origin: <WORK>/playbook.yml:80:7
+
+78     - name: to_datetime offset
+79       debug: {msg: "{{ '2023-01-01T01:02:03+0200' | to_datetime('%Y-%m-%dT%H:%M:%S%z') }}"}
+80     - name: root invalid base
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:81:7
+
+79       debug: {msg: "{{ '2023-01-01T01:02:03+0200' | to_datetime('%Y-%m-%dT%H:%M:%S%z') }}"}
+80     - name: root invalid base
+81       debug: {msg: "{{ 8 | root('abc') }}"}
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The filter plugin 'ansible.builtin.root' failed: root() can only be used on numbers: could not convert string to float: 'abc'
+Origin: <WORK>/playbook.yml:81:20
+
+79       debug: {msg: "{{ '2023-01-01T01:02:03+0200' | to_datetime('%Y-%m-%dT%H:%M:%S%z') }}"}
+80     - name: root invalid base
+81       debug: {msg: "{{ 8 | root('abc') }}"}
+                      ^ column 20
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.root' failed: root() can only be used on numbers: could not convert string to float: 'abc'"}
+...ignoring
+
+TASK [dict2items non string key_name] ******************************************
+ok: [localhost] => {
+    "msg": "[{\"true\": \"a\", \"value\": 1}]"
+}
+
+TASK [filesizeformat underscore float] *****************************************
+ok: [localhost] => {
+    "msg": "1.0 kB"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=35   changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=12  
+

@@ -54,7 +54,7 @@ describe "lookup('config', ...) typed values" do
   it "resolves a pathspec option as a real list in the hand-rolled evaluator" do
     evaluator = Krikri::VariableSubstitutor::ExpressionEvaluator.new(Hash(String, JSON::Any).new)
     rendered = evaluator.evaluate("lookup('config', 'DEFAULT_ROLES_PATH')")
-    JSON.parse(rendered).as_a.map(&.as_s).must_equal(expected_roles_path_entries)
+    Krikri.parse_json_or_python_literal(rendered).as_a.map(&.as_s).must_equal(expected_roles_path_entries)
   end
 
   it "resolves a pathspec option as a real list in the krikri-jinja engine" do
@@ -102,7 +102,7 @@ describe "lookup('config', ...) typed values" do
     evaluator.evaluate("lookup('config', 'COLOR_OK')").must_equal("green")
     evaluator.evaluate("lookup('config', 'DEFAULT_FORKS')").must_equal("5")
     evaluator.evaluate("lookup('config', 'COLOR_OK', 'COLOR_CHANGED', wantlist=True)")
-      .must_equal("[\"green\",\"yellow\"]")
+      .must_equal("['green', 'yellow']")
   end
 
   # Issue #1730 (gzm55.local_ssh_known_hosts, round29923826): the config

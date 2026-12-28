@@ -8,6 +8,7 @@ require "./local_tmp"
 require "./py_random"
 require "./plugin_helpers/crypt_hash"
 require "./plugin_helpers/tls_backend"
+require "./plugin_helpers/ansible_splitlines"
 require "./lookups/file_url"
 require "./ansible_splitter"
 require "./lookups/file_parse_lookups"
@@ -19,6 +20,19 @@ module Krikri
   # (paths, config defaults, url/sequence/csvfile/ini/password lookups).
   # Plain String in, plain values out, so no engine's value type leaks in.
   module LookupPlugins
+    # ansible's boolean option conversion (config's `type: bool` / AnsibleModule
+    # bool): the true/false spellings are case-insensitive after stripping.
+    # nil for anything else, so a caller can keep its option default.
+    BOOLEAN_TRUE_TOKENS  = %w(y yes on 1 true t)
+    BOOLEAN_FALSE_TOKENS = %w(n no off 0 false f)
+
+    def self.parse_bool(raw : String) : Bool?
+      token = raw.strip.downcase
+      return true if BOOLEAN_TRUE_TOKENS.includes?(token)
+      return false if BOOLEAN_FALSE_TOKENS.includes?(token)
+      nil
+    end
+
     # The config lookup's value with ansible's own TYPE casting applied.
     # The DEFINITION set, every option's declared type, its env-var names
     # and its resolved default are baked from ansible-core 2.21.6
@@ -40,6 +54,13 @@ module Krikri
     # real's own "No config definition exists" (issue #2755) rather than
     # inventing a value.
     def self.ansible_config_typed_value(name : String, plugin_kwargs : Hash(String, String) = {} of String => String) : JSON::Any
+      ansible_config_value_and_origin(name, plugin_kwargs)[0]
+    end
+
+    # The config lookup's value plus the origin label real's
+    # get_config_value_and_origin reports (used by show_origin=True): the
+    # resolved value is the same as #ansible_config_typed_value.
+    def self.ansible_config_value_and_origin(name : String, plugin_kwargs : Hash(String, String) = {} of String => String) : {JSON::Any, String}
       plugin_type = plugin_kwargs["plugin_type"]?.try(&.strip).presence
       plugin_name = plugin_kwargs["plugin_name"]?.try(&.strip).presence
       # Real's plugin-scoped lookup refuses half a plugin identity before it
@@ -59,7 +80,20 @@ module Krikri
         # shell plugin's own option follows (env > default; krikri has no
         # ansible.cfg parser to consult the ini key in between).
         if plugin_type && name == "remote_tmp"
-          return JSON::Any.new(ENV["ANSIBLE_REMOTE_TMP"]? || ENV["ANSIBLE_REMOTE_TEMP"]? || "~/.ansible/tmp")
+          %w(ANSIBLE_REMOTE_TMP ANSIBLE_REMOTE_TEMP).each do |env_name|
+            if value = ENV[env_name]?
+              return {JSON::Any.new(value), "env: #{env_name}"}
+            end
+          end
+          return {JSON::Any.new("~/.ansible/tmp"), "default"}
+        end
+        # connection/ssh plugin-scoped options: ssh_executable defaults to
+        # "ssh" and honours ANSIBLE_SSH_EXECUTABLE before that.
+        if plugin_type == "connection" && plugin_name == "ssh" && name == "ssh_executable"
+          if value = ENV["ANSIBLE_SSH_EXECUTABLE"]?
+            return {JSON::Any.new(value), "env: ANSIBLE_SSH_EXECUTABLE"}
+          end
+          return {JSON::Any.new("ssh"), "default"}
         end
         # Real's config manager raises AnsibleUndefinedConfigEntry for a name
         # no config definition covers, reported as "The lookup plugin
@@ -77,7 +111,7 @@ module Krikri
           "The lookup plugin 'config' failed: No config definition exists for #{config_option_label(name, plugin_kwargs)}."
         )
       end
-      config_definition_value(name, definition)
+      config_definition_value_and_origin(name, definition)
     end
 
     # One baked definition's value (config/manager.py's _loop_entries and
@@ -87,13 +121,13 @@ module Krikri
     # type. An empty value that does not cast (an empty integer or float)
     # falls back to the default, as real does; any other uncastable value is
     # an error, the one real's config manager raises for it.
-    private def self.config_definition_value(name : String, definition : JSON::Any) : JSON::Any
+    private def self.config_definition_value_and_origin(name : String, definition : JSON::Any) : {JSON::Any, String}
       type = definition["type"]?.try(&.as_s?)
       env_names = definition["env"].as_a.compact_map(&.as_s?)
       if env_name = env_names.reverse_each.find { |env| ENV[env]? }
         raw = ENV[env_name]
         if value = config_env_value(raw, type)
-          return value
+          return {value, "env: #{env_name}"}
         end
         unless raw.empty?
           raise PythonLookupRunner::LookupError.new(
@@ -102,7 +136,7 @@ module Krikri
           )
         end
       end
-      config_default_value(definition["default"]?, type)
+      {config_default_value(definition["default"]?, type), "default"}
     end
 
     # A baked default is already cast by real's own config manager; only the
@@ -304,8 +338,9 @@ module Krikri
     URL_REDIRECT_CODES   = [301, 302, 303, 307, 308]
 
     # ansible.builtin.url's lookup body for one term, shared by both
-    # engines: returns the response's lines (split_lines=true strips each
-    # line and drops blank ones) or the whole body (split_lines=false, one
+    # engines: returns response.read().splitlines() (Python str.splitlines
+    # via AnsibleSplitlines - no per-line strip, no blank-line rejection)
+    # when split_lines=true, or the whole body (split_lines=false, one
     # untouched string - diodonfrost.puppet_agent feeds a PGP key through
     # it into apt_key, and comma-joining the armor lines breaks the import).
     # Failures raise with ansible-core's wording, always naming the term
@@ -315,7 +350,7 @@ module Krikri
     #     "Received HTTP error for <term>: HTTP Error <code>: <reason>"
     def self.fetch_url_lines(url : String, split_lines : Bool = true) : Array(String)
       body = fetch_url_body(url)
-      split_lines ? body.lines.map(&.strip).reject(&.empty?) : [body]
+      split_lines ? PluginHelpers::AnsibleSplitlines.split(body) : [body]
     end
 
     private def self.fetch_url_body(term : String) : String
@@ -452,8 +487,11 @@ module Krikri
     # parsing, the plugin's integer coercion and its sanity_check, then
     # generate_sequence(). The with_sequence: loop source is this same
     # plugin invoked through a query(), so LoopResolver runs this too.
-    def self.sequence_values(term : String) : Array(String)
-      params = sequence_params(term)
+    # *direct_options* are the call's keyword options (already textified),
+    # applied before the term's own shortcut/key=value options, matching
+    # sequence.py's set_options(direct=kwargs) + parse_* order.
+    def self.sequence_values(term : String, direct_options : Hash(String, String) = {} of String => String) : Array(String)
+      params = sequence_params(term, direct_options)
       if message = sequence_sanity_error(params.start, params.stride, params.count, params.finish, params.format)
         raise SequenceSpecError.new(message)
       end
@@ -532,9 +570,25 @@ module Krikri
 
     # One term's options with the plugin's own defaults, raising the
     # plugin's refusal for an unparsable or unknown argument.
-    def self.sequence_params(term : String) : SequenceParams
+    def self.sequence_params(term : String, direct_options : Hash(String, String) = {} of String => String) : SequenceParams
       shortcut = term.match(SEQUENCE_SHORTCUT)
-      options = sequence_options(term)
+      term_options = sequence_options(term)
+
+      direct_fields = Hash(String, String).new
+      direct_options.each do |key, value|
+        next unless SEQUENCE_OPTION_FIELDS.includes?(key)
+        direct_fields[key] = value
+      end
+      # set_options(direct=kwargs) validates each provided typed option before
+      # any term option can override it. Only integer fields have a coercion
+      # error at this point; format is a plain string.
+      direct_fields.each do |key, value|
+        next if key == "format"
+        sequence_int_option(key, value)
+      end
+
+      # Term shortcut/key=value options override the kwargs, field by field.
+      options = direct_fields.merge(term_options)
 
       # parse_kv_args coerces every FIELDS key it was given BEFORE it
       # refuses the leftovers. Real iterates its FIELDS frozenset (whose
@@ -548,7 +602,7 @@ module Krikri
       format = options["format"]?
 
       if shortcut.nil?
-        leftover = options.keys.reject { |key| SEQUENCE_OPTION_FIELDS.includes?(key) }
+        leftover = term_options.keys.reject { |key| SEQUENCE_OPTION_FIELDS.includes?(key) }
         unless leftover.empty?
           keys = leftover.map { |key| ThrottleValue.python_repr(key) }.join(", ")
           raise SequenceSpecError.new("unrecognized arguments to with_sequence: [#{keys}]")
@@ -558,8 +612,8 @@ module Krikri
       SequenceParams.new(start, stride, count, finish, format)
     end
 
-    def self.sequence_lookup(term : String) : Array(String)
-      sequence_values(term)
+    def self.sequence_lookup(term : String, direct_options : Hash(String, String) = {} of String => String) : Array(String)
+      sequence_values(term, direct_options)
     rescue ex : SequenceSpecError
       raise PythonLookupRunner::LookupError.new("The lookup plugin 'sequence' failed: #{ex.message}")
     end

@@ -47,9 +47,12 @@ describe Krikri::VariableSubstitutor::FilterCore do
     entry = "^(?<id>[^:]*):(?<pw>[^:]*):(?<uid>[^:]*)$"
     core.regex_replace("adm:x:3", entry, "uid: \\g<uid>").must_equal("uid: 3")
     core.regex_replace("adm:x:3", entry, "\\g<2>/\\g<3>").must_equal("x/3")
-    # `\g<0>` is the whole match, and a name the pattern lacks renders empty.
-    core.regex_replace("ab", "ab", "\\g<0>\\g<missing>")
-      .must_equal("ab")
+    # `\g<0>` is the whole match; a name the pattern lacks raises Python's
+    # unknown-group-name error instead of rendering empty.
+    core.regex_replace("ab", "ab", "\\g<0>").must_equal("ab")
+    assert_raises_message(Exception, "unknown group name 'missing'") do
+      core.regex_replace("ab", "ab", "\\g<0>\\g<missing>")
+    end
   end
 
   it "regex_replace reads two-digit indices greedily and \\\\ as a literal backslash" do
@@ -112,8 +115,12 @@ describe Krikri::VariableSubstitutor::FilterCore do
     core = Krikri::VariableSubstitutor::FilterCore
     core.commonpath(["/var/log/nginx", "/var/log/redis"]).must_equal("/var/log")
     core.commonpath(["/var/log/a", "/var/lib/b"]).must_equal("/var")
-    core.commonpath([] of String).must_equal("")
-    # not a character prefix: "common" != "commondir"
+    assert_raises_message(Exception, "commonpath() arg is an empty sequence") do
+      core.commonpath([] of String)
+    end
+    assert_raises_message(Exception, "Can't mix absolute and relative paths") do
+      core.commonpath(["/a", "b"])
+    end
     # not a character prefix: "common" != "commondir" -> only the
     # root segment is shared
     core.commonpath(["/common", "/commondir"]).must_equal("/")

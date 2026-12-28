@@ -222,7 +222,11 @@ module Krikri
           return untrusted_var_failure(value_origin)
         end
       end
-      var_value = VariableSubstitutor::VariableLookup.new(@vars).resolve(var_name)
+      var_value = begin
+        VariableSubstitutor::VariableLookup.new(@vars).resolve(var_name)
+      rescue ex : RenderExpressionError | Krikri::PythonLookupRunner::LookupError | Krikri::LookupPluginError | Krikri::FilterPluginError | Krikri::TestPluginError
+        return expression_failure_result(ex, var_name)
+      end
       # ansible-core decides what `var:` MEANS by evaluating its raw text as
       # a Jinja EXPRESSION (action/debug.py: evaluate_expression(
       # raw_var_arg)), not by looking the text up as a variable name.

@@ -185,7 +185,8 @@ module Krikri
       private def self.resolve_key_expr(key_text : String, vars : Hash(String, JSON::Any)) : String?
         rendered = begin
           ExpressionEvaluator.new(vars).evaluate(key_text)
-        rescue
+        rescue e
+          VariableSubstitutor::Rerender.re_raise_recursion(e)
           return nil
         end
         parsed = Krikri.parse_json_or_python_literal(rendered)

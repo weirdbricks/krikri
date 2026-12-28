@@ -1420,7 +1420,7 @@ describe Krikri::VariableSubstitutor::ExpressionEvaluator do
     v["l"] = JSON.parse(%(["a", "b"]))
     evaluator = Krikri::VariableSubstitutor::ExpressionEvaluator.new(v)
 
-    result = JSON.parse(evaluator.evaluate("lookup('indexed_items', l)")).as_a
+    result = Krikri.parse_json_or_python_literal(evaluator.evaluate("lookup('indexed_items', l)")).as_a
     result.map { |pair| {pair[0].as_i, pair[1].as_s} }.must_equal([{0, "a"}, {1, "b"}])
   end
 
@@ -1948,10 +1948,10 @@ describe Krikri::VariableSubstitutor::ExpressionEvaluator do
     evaluator.evaluate("list_ints * 2").must_equal("[3, 1, 3, 1]")
     evaluator.evaluate("2 * list_ints").must_equal("[3, 1, 3, 1]")
 
-    assert_raises_message(Krikri::PlusMinusOperandError, /unsupported operand type\(s\) for \*/) do
+    assert_raises_message(Krikri::PlusMinusOperandError, /can't multiply sequence by non-int of type 'list'/) do
       evaluator.evaluate("str_plain * list_ints")
     end
-    assert_raises_message(Krikri::PlusMinusOperandError, /unsupported operand type\(s\) for \*\: 'str' and 'float'/) do
+    assert_raises_message(Krikri::PlusMinusOperandError, /can't multiply sequence by non-int of type 'float'/) do
       evaluator.evaluate("'ab' * 2.0")
     end
     assert_raises_message(Krikri::PlusMinusOperandError, /unsupported operand type\(s\) for \//) do

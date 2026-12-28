@@ -29,20 +29,44 @@ module Krikri
         return "undefined" unless var_value
 
         start_str, stop_str, step_str = parse_slice_spec(spec)
-        step = step_str.empty? ? 1 : (step_str.to_i? || 1)
-        return "undefined" if step == 0
+        start_bound = parse_slice_bound(start_str)
+        stop_bound = parse_slice_bound(stop_str)
+        step = parse_slice_step(step_str)
 
         case raw = var_value.raw
         when Array
-          indices = python_slice_indices(raw.size, start_str, stop_str, step)
+          indices = python_slice_indices(raw.size, start_bound, stop_bound, step)
           indices.map { |i| raw[i] }.to_json
         when String
           chars = raw.chars
-          indices = python_slice_indices(chars.size, start_str, stop_str, step)
+          indices = python_slice_indices(chars.size, start_bound, stop_bound, step)
           String.build { |io| indices.each { |i| io << chars[i] } }
         else
           "undefined"
         end
+      end
+
+      SLICE_INDEX_ERROR     = "slice indices must be integers or None or have an __index__ method"
+      SLICE_ZERO_STEP_ERROR = "slice step cannot be zero"
+
+      # Python parses a non-empty slice bound with __index__; a non-integer
+      # bound raises TypeError instead of silently coercing to 0. Empty
+      # bounds stay None (the default).
+      private def parse_slice_bound(str : String) : Int32?
+        return nil if str.empty?
+        value = str.to_i?
+        raise RenderExpressionError.new(SLICE_INDEX_ERROR) unless value
+        value
+      end
+
+      # Same contract for the step: empty means 1, a non-integer step is
+      # TypeError, and a zero step is ValueError.
+      private def parse_slice_step(str : String) : Int32
+        return 1 if str.empty?
+        step = str.to_i?
+        raise RenderExpressionError.new(SLICE_INDEX_ERROR) unless step
+        raise RenderExpressionError.new(SLICE_ZERO_STEP_ERROR) if step == 0
+        step
       end
 
       private def parse_slice_spec(spec : String) : {String, String, String}
@@ -55,12 +79,12 @@ module Krikri
 
       # CPython's PySlice_GetIndicesEx, the index list `x[start:stop:step]`
       # selects over a sequence of *length* items.
-      private def python_slice_indices(length : Int32, start_str : String, stop_str : String, step : Int32) : Array(Int32)
+      private def python_slice_indices(length : Int32, start_bound : Int32?, stop_bound : Int32?, step : Int32) : Array(Int32)
         lower = step < 0 ? -1 : 0
         upper = step < 0 ? length - 1 : length
 
-        start = clamp_slice_bound(start_str, length, step < 0 ? upper : lower, lower, upper)
-        stop = clamp_slice_bound(stop_str, length, step < 0 ? lower : upper, lower, upper)
+        start = clamp_slice_bound(start_bound, length, step < 0 ? upper : lower, lower, upper)
+        stop = clamp_slice_bound(stop_bound, length, step < 0 ? lower : upper, lower, upper)
 
         indices = [] of Int32
         if step > 0
@@ -79,9 +103,8 @@ module Krikri
         indices
       end
 
-      private def clamp_slice_bound(str : String, length : Int32, default : Int32, lower : Int32, upper : Int32) : Int32
-        return default if str.empty?
-        value = str.to_i? || 0
+      private def clamp_slice_bound(value : Int32?, length : Int32, default : Int32, lower : Int32, upper : Int32) : Int32
+        return default if value.nil?
         value += length if value < 0
         value < lower ? lower : (value > upper ? upper : value)
       end

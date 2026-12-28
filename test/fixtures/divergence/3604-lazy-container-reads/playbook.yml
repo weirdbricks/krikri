@@ -1,0 +1,27 @@
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    p:
+      usr: "{{ lookup('pipe', 'exit 3') }}"
+      sys: ok
+    pl:
+      - ok
+      - "{{ lookup('pipe', 'exit 3') }}"
+  tasks:
+    - name: hostvars selected sibling
+      debug: {msg: "{{ hostvars['localhost'].good }}"}
+    - name: list subscript selected element
+      debug: {msg: "{{ pl[0] }}"}
+    - name: dict selected sibling
+      debug: {msg: "{{ p.sys }}"}
+    - name: template lookup lazy sibling
+      debug: {msg: "[{{ lookup('template', playbook_dir + '/templates/t.j2') }}]"}
+    - name: serializer untaken branch
+      set_fact:
+        x: "{{ p | to_json if false else true }}"
+    - name: show serializer result
+      debug: {var: x}
+    - name: template lookup failing inner lookup
+      debug: {msg: "[{{ lookup('template', playbook_dir + '/templates/fail.j2') }}]"}
+      ignore_errors: true

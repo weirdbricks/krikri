@@ -475,7 +475,7 @@ module Krikri
       while idx < conditional.size
         ch = conditional[idx]
         if quote
-          if ch == '\\' && quote == '"'
+          if ch == '\\'
             idx += 2
             next
           end
@@ -581,6 +581,12 @@ module Krikri
         return false
       end
       if text = rendered.as_s?
+        # A BIGINT_SENTINEL string is a Python int, not template text to
+        # re-evaluate: it reaches the non-string bool gate like any int.
+        if digits = Krikri.bigint_digits(text)
+          yield
+          raise ConditionalBooleanError.for_result(bigint_truthy?(digits), "int")
+        end
         return evaluate(text, vars, raise_undefined: raise_undefined)
       end
       yield
@@ -600,6 +606,7 @@ module Krikri
       when Float64                 then "float"
       when Array(JSON::Any)        then "list"
       when Hash(String, JSON::Any) then "dict"
+      when String                  then Krikri.bigint_digits(value.as_s) ? "int" : "str"
       else                              "str"
       end
     end
@@ -626,12 +633,12 @@ module Krikri
       i = 0
       while i < chars.size
         char = chars[i]
-        if q = quote
+        if quote
           if escaped
             escaped = false
-          elsif char == '\\' && q == '"'
+          elsif char == '\\'
             escaped = true
-          elsif char == q
+          elsif char == quote
             quote = nil
           end
         elsif char == '\'' || char == '"'
@@ -1710,7 +1717,12 @@ module Krikri
       return value if value.is_a?(Bool)
 
       truthy, type = case value
-                     when String then {!value.empty?, "str"}
+                     when String
+                       if digits = Krikri.bigint_digits(value)
+                         {bigint_truthy?(digits), "int"}
+                       else
+                         {!value.empty?, "str"}
+                       end
                      when Int    then {value != 0, "int"}
                      when Float  then {value != 0, "float"}
                      when Array  then {!value.empty?, "list"}
@@ -1894,6 +1906,9 @@ module Krikri
       when Hash
         raise ConditionalBooleanError.for_result(!value.empty?, "dict")
       when String
+        if digits = Krikri.bigint_digits(value)
+          raise ConditionalBooleanError.for_result(bigint_truthy?(digits), "int")
+        end
         if value == Krikri::OMIT_SENTINEL
           # Same Omit treatment #evaluate_truthiness gives a String result:
           # the Omit wording, not a
@@ -2471,7 +2486,7 @@ module Krikri
       return nil if e.includes?("lookup(") || e.includes?("query(")
 
       typed = structured_value_or_nil do
-        VariableSubstitutor::ExpressionEvaluator.new(vars).evaluate_structured(e)
+        VariableSubstitutor::ExpressionEvaluator.new(vars, true).evaluate_structured(e)
       end
       return nil unless typed && typed.raw.is_a?(Array)
 
@@ -2610,7 +2625,7 @@ module Krikri
         if expression_operand?(var_name)
           structured_operand_value(vars, var_name)
         elsif var_name.includes?(".") || var_name.includes?("[")
-          VariableSubstitutor::VariableLookup.new(vars).resolve(var_name)
+          VariableSubstitutor::VariableLookup.new(vars, decode_escapes: true).resolve(var_name)
         else
           vars[var_name]?
         end
@@ -2795,7 +2810,7 @@ module Krikri
 
       resolved =
         if var_name.includes?(".") || var_name.includes?("[")
-          VariableSubstitutor::VariableLookup.new(vars).resolve(var_name)
+          VariableSubstitutor::VariableLookup.new(vars, decode_escapes: true).resolve(var_name)
         else
           vars[var_name]?
         end
@@ -2922,8 +2937,8 @@ module Krikri
     # first or it reads as String and always fails both tests.
     private def self.resolve_test_operand(expr : String, vars : Hash(String, JSON::Any)) : JSON::Any?
       expr = expr.strip
-      if (expr.starts_with?('"') && expr.ends_with?('"')) || (expr.starts_with?('\'') && expr.ends_with?('\''))
-        return JSON::Any.new(decode_jinja_escapes(expr[1..-2]))
+      if content = quoted_string_literal(expr)
+        return JSON::Any.new(decode_jinja_escapes(content))
       end
 
       if expr.includes?("|")
@@ -2932,7 +2947,7 @@ module Krikri
       end
 
       value = if expr.includes?(".") || expr.includes?("[")
-                VariableSubstitutor::VariableLookup.new(vars).resolve(expr)
+                VariableSubstitutor::VariableLookup.new(vars, decode_escapes: true).resolve(expr)
               else
                 vars[expr]?
               end
@@ -3538,7 +3553,7 @@ module Krikri
         end
       else
         value = if var_name.includes?(".") || var_name.includes?("[")
-                  VariableSubstitutor::VariableLookup.new(vars).resolve(var_name)
+                  VariableSubstitutor::VariableLookup.new(vars, decode_escapes: true).resolve(var_name)
                 else
                   vars[var_name]?
                 end
@@ -3577,7 +3592,7 @@ module Krikri
       when "mapping"
         value.raw.is_a?(Hash)
       when "sequence"
-        value.raw.is_a?(Array)
+        value.raw.is_a?(Array) || value.raw.is_a?(String)
       when "boolean"
         value.raw.is_a?(Bool)
       when "number", "integer", "float"
@@ -3816,7 +3831,7 @@ module Krikri
     # expression literals with that codec, so its full escape set (numeric
     # octal, \x/\u/\U hex, \N{name}) applies and truncated/malformed forms are
     # compile-time syntax errors. Unknown escapes stay literal.
-    private def self.decode_jinja_escapes(text : String) : String
+    def self.decode_jinja_escapes(text : String) : String
       return text unless text.includes?('\\')
 
       # Python encodes the literal with ascii/backslashreplace before decoding,
@@ -3998,7 +4013,7 @@ module Krikri
       # A Hash container (`x not in vars`) needs a real KEY test: the value
       # union has no Hash case, so stringification + substring search would
       # match the key ANYWHERE inside another variable's value.
-      if (resolved = VariableSubstitutor::VariableLookup.new(vars).resolve(container_expr)) && resolved.raw.is_a?(Hash)
+      if (resolved = VariableSubstitutor::VariableLookup.new(vars, decode_escapes: true).resolve(container_expr)) && resolved.raw.is_a?(Hash)
         item = evaluate_value(item_expr, vars, raise_undefined)
         return resolved.raw.as(Hash).has_key?(item.to_s)
       end
@@ -4066,7 +4081,7 @@ module Krikri
     private def self.container_type_name(container_expr : String,
                                          vars : Hash(String, JSON::Any),
                                          container : String | Int64 | Float64 | Bool | Nil | Array(String)) : String
-      if (resolved = VariableSubstitutor::VariableLookup.new(vars).resolve(container_expr))
+      if (resolved = VariableSubstitutor::VariableLookup.new(vars, decode_escapes: true).resolve(container_expr))
         case raw = resolved.raw
         when Nil, Bool, Int64, Float64
           return Krikri.python_scalar_type_name(JSON::Any.new(raw))
@@ -4090,7 +4105,7 @@ module Krikri
       return nil if container_expr.includes?("lookup(") || container_expr.includes?("query(")
 
       typed = structured_value_or_nil do
-        VariableSubstitutor::ExpressionEvaluator.new(vars).evaluate_structured(container_expr)
+        VariableSubstitutor::ExpressionEvaluator.new(vars, true).evaluate_structured(container_expr)
       end
       return nil unless typed && typed.raw.is_a?(Array)
 
@@ -4176,7 +4191,7 @@ module Krikri
       # Decide on the resolved JSON::Any first. Real renders the container's
       # leaves at decision time, so an undefined inside surfaces there (issue
       # #218); rendering only decides raise-vs-pass, values are discarded.
-      if resolved = VariableSubstitutor::VariableLookup.new(vars).resolve(condition)
+      if resolved = VariableSubstitutor::VariableLookup.new(vars, decode_escapes: true).resolve(condition)
         case raw = resolved.raw
         when Hash
           render_container_leaves_strictly(resolved, vars) if strict
@@ -4203,12 +4218,17 @@ module Krikri
         when Bool
           # The only shape Ansible accepts.
         when String
+          # A BIGINT_SENTINEL string is a Python int too wide for Int64.
+          if digits = Krikri.bigint_digits(raw_value)
+            raise ConditionalBooleanError.for_result(bigint_truthy?(digits), "int")
+          end
           # "undefined" is the unresolved-lookup sentinel, reported as NoneType.
           # A raw "True"/"False" reaching this gate already-stringified (an earlier
           # stage rendered a whole-`{{ }}` bool template to text) is accepted; a bare
           # variable still holding raw `{{ }}` text is typed structurally first
           # (#strict_typed_whole_span_value; issue #73), so a string-yielding template
-          # raises there instead of slipping through here.
+          # raises there instead of slipping through here. The Omit sentinel is
+          # carved out here and rejected with its own wording in the case below.
           unless raw_value == "undefined" || raw_value == "True" || raw_value == "False" ||
                  raw_value == Krikri::OMIT_SENTINEL
             raise ConditionalBooleanError.for_result(!raw_value.empty?, "str")
@@ -4240,10 +4260,13 @@ module Krikri
         value
       when String
         # Omit can never truthify: real fails "A template was resolved to an
-        # Omit scalar." Checked before the strict gate so that wording, not a
-        # generic type error, is what the task reports.
+        # Omit scalar." The strict gate above already carved it out so this
+        # wording, not a generic type error, is what the task reports.
         if value == Krikri::OMIT_SENTINEL
           raise ConditionalBooleanError.omit_scalar
+        end
+        if digits = Krikri.bigint_digits(value)
+          return bigint_truthy?(digits)
         end
         # The "undefined" sentinel (unresolved lookup / regex_search no-match)
         # is falsy here, like Jinja2 Undefined / Python None.
@@ -4330,7 +4353,7 @@ module Krikri
       if (idx = expr.rindex('.')) && idx > 0 && idx < expr.size - 1
         attr = expr[(idx + 1)..]
         if attr.matches?(/\A\w+\z/)
-          parent = VariableSubstitutor::VariableLookup.new(vars).resolve(expr[0...idx])
+          parent = VariableSubstitutor::VariableLookup.new(vars, decode_escapes: true).resolve(expr[0...idx])
           if parent && parent.as_h?
             return StrictUndefinedFailure.new(
               Krikri::AttributeMissWording.attribute_miss_wording("dict", attr), attr, true)
@@ -4382,10 +4405,10 @@ module Krikri
     private def self.evaluate_value(expr : String, vars : Hash(String, JSON::Any), raise_undefined : Bool = false, strict : Bool = false) : String | Int64 | Float64 | Bool | Nil | Array(String)
       expr = expr.strip
 
-      # Handle quoted strings
-      if (expr.starts_with?('"') && expr.ends_with?('"')) ||
-         (expr.starts_with?('\'') && expr.ends_with?('\''))
-        return decode_jinja_escapes(expr[1..-2])
+      # Handle quoted strings - only when the matching unescaped closing
+      # quote is the final character, so `'a' + 'b'` is not swallowed.
+      if content = quoted_string_literal(expr)
+        return decode_jinja_escapes(content)
       end
 
       # Handle booleans
@@ -4409,10 +4432,24 @@ module Krikri
         return int_val
       end
 
+      # An integer literal wider than Int64 is a Python int, not a float:
+      # keep it as the bigint-sentinel string so the type check names 'int'.
+      if digits = bigint_literal_digits(expr)
+        return Krikri.bigint_sentinel(digits)
+      end
+
       # A bare float literal returns a real Float64 (stringifying forced
       # values_equal?'s numeric-string fallback, making `"9" == 9` true).
       if float_val = expr.to_f64?
         return float_val
+      end
+      # A dict `.get(...)` call on a variable must resolve through
+      # VariableLookup so typed keys stay distinct from string keys; the
+      # engine's plain-string-key fallback would let d.get(1) hit d["1"].
+      if hash_get_expression?(expr, vars)
+        if resolved = VariableSubstitutor::VariableLookup.new(vars, decode_escapes: true).resolve(expr)
+          return json_any_to_value(resolved)
+        end
       end
       # Filter chains, parens, arithmetic, bare `(`, slices delegate to
       # ExpressionEvaluator - the only evaluator understanding nested calls,
@@ -4552,7 +4589,7 @@ module Krikri
         if !parts.empty? && vars.has_key?(parts[0])
           # Same recursive-re-templating gap as the bare lookup below: a dotted
           # path's value still holding unrendered Jinja re-renders before return.
-          resolved = VariableSubstitutor::VariableLookup.new(vars).resolve(expr)
+          resolved = VariableSubstitutor::VariableLookup.new(vars, decode_escapes: true).resolve(expr)
           strict_probe_templated_value(vars, resolved, raise_undefined, expr)
           resolved = rerender_if_templated(vars, resolved, expr)
           # Container variant: an Array/Hash leaves still unrendered re-render
@@ -4764,7 +4801,7 @@ module Krikri
     # VariableLookup#resolve (the {{ }} substitution resolver).
     private def self.resolve_json(expr : String, vars : Hash(String, JSON::Any)) : JSON::Any?
       # Same recursive-re-templating gap as #evaluate_value's copies.
-      rerender_if_templated(vars, VariableSubstitutor::VariableLookup.new(vars).resolve(expr.strip), expr)
+      rerender_if_templated(vars, VariableSubstitutor::VariableLookup.new(vars, decode_escapes: true).resolve(expr.strip), expr)
     end
 
     # Convert JSON::Any to evaluate_value's union. A Float64 keeps its type
@@ -4788,6 +4825,28 @@ module Krikri
       else
         value.to_s
       end
+    end
+
+    # Whether *expr* is a simple `base.get(...)` method call whose base
+    # resolves to a dict variable.
+    private def self.hash_get_expression?(expr : String, vars : Hash(String, JSON::Any)) : Bool
+      match = expr.match(/\A([A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*)\.get\s*\(/)
+      return false unless match
+      base = VariableSubstitutor::VariableLookup.new(vars, decode_escapes: true).resolve(match[1])
+      !base.try(&.as_h?).nil?
+    end
+
+    # Decimal integer literal too wide for Int64 (sign included), or nil.
+    private def self.bigint_literal_digits(expr : String) : String?
+      return nil unless expr.matches?(/\A[+-]?\d+\z/)
+      return nil if expr.to_i64?
+      digits = expr.starts_with?('+') ? expr[1..] : expr
+      digits.matches?(/\A-?(?:0|[1-9]\d*)\z/) ? digits : nil
+    end
+
+    # Python truthiness of a bigint's decimal digits.
+    private def self.bigint_truthy?(digits : String) : Bool
+      digits.each_char.any? { |char| char >= '1' && char <= '9' }
     end
 
     # `==`/`!=` are strict on type ('9' == 9 is False); the only cross-type
@@ -4826,18 +4885,42 @@ module Krikri
         end
       end
 
-      left_num = numeric_or_nil(left)
-      right_num = numeric_or_nil(right)
-      !left_num.nil? && !right_num.nil? && left_num == right_num
+      exact_numeric_equal?(left, right)
     end
 
-    # Only classes Python cross-compares numerically; String is absent
-    # because Python never answers `'7' == 7` true.
-    private def self.numeric_or_nil(value : String | Int64 | Float64 | Bool | Nil | Array(String)) : Float64?
+    # The integer side of Python's cross-type numeric comparisons: Int64
+    # and Bool (bool is an int subclass); nil for non-integer classes.
+    private def self.numeric_integer_or_nil(value : String | Int64 | Float64 | Bool | Nil | Array(String)) : Int64?
       case value
-      when Int64   then value.to_f64
-      when Float64 then value
-      when Bool    then value ? 1.0 : 0.0
+      when Int64 then value
+      when Bool  then value ? 1_i64 : 0_i64
+      end
+    end
+
+    private def self.numeric_float_or_nil(value : String | Int64 | Float64 | Bool | Nil | Array(String)) : Float64?
+      value.is_a?(Float64) ? value : nil
+    end
+
+    # Exact Python equality for the numeric classes: two Int64 (or Bool)
+    # values compare as integers, never via Float64 (9007199254740992 !=
+    # 9007199254740993), and int-vs-float compares exactly through the
+    # float's mantissa*2^exp value.
+    private def self.exact_numeric_equal?(left : String | Int64 | Float64 | Bool | Nil | Array(String),
+                                          right : String | Int64 | Float64 | Bool | Nil | Array(String)) : Bool
+      li = numeric_integer_or_nil(left)
+      ri = numeric_integer_or_nil(right)
+      lf = numeric_float_or_nil(left)
+      rf = numeric_float_or_nil(right)
+      if li && ri
+        li == ri
+      elsif li && rf
+        !rf.nan? && Krikri::BigJson.bigint_cmp_float(li.to_s, rf) == 0
+      elsif lf && ri
+        !lf.nan? && Krikri::BigJson.bigint_cmp_float(ri.to_s, lf) == 0
+      elsif lf && rf
+        lf == rf
+      else
+        false
       end
     end
 
@@ -4932,11 +5015,6 @@ module Krikri
         return left.size <=> right.size
       end
 
-      # Try numeric comparison first
-      if left.is_a?(Int64) && right.is_a?(Int64)
-        return left <=> right
-      end
-
       # A String operand never parses as a number: str-vs-str ordering is
       # always lexicographic ('24.04' >= '6.4' is False; issue #1136), and
       # str-vs-number was refused above (#ordering_type_check!).
@@ -4944,14 +5022,23 @@ module Krikri
         return left.to_s <=> right.to_s
       end
 
-      # Neither side is a String: try float. Checked after Int64 so genuine
-      # integers keep exact Int64 <=> (no float-precision surprise).
-      left_f = left.to_s.to_f64?
-      right_f = right.to_s.to_f64?
-      if left_f && right_f
+      # Exact numeric ordering: Int64 pairs compare as integers (never via
+      # Float64), an Int64 against a Float64 compares exactly through the
+      # float's mantissa*2^exp value.
+      li = numeric_integer_or_nil(left)
+      ri = numeric_integer_or_nil(right)
+      lf = numeric_float_or_nil(left)
+      rf = numeric_float_or_nil(right)
+      if li && ri
+        return li <=> ri
+      elsif li && rf
+        return rf.nan? ? 0 : Krikri::BigJson.bigint_cmp_float(li.to_s, rf)
+      elsif lf && ri
+        return lf.nan? ? 0 : -Krikri::BigJson.bigint_cmp_float(ri.to_s, lf)
+      elsif lf && rf
         # Float64#<=> returns nil only for NaN (not a playbook literal); the
         # `|| 0` just satisfies the declared Int32 return type.
-        return (left_f <=> right_f) || 0
+        return (lf <=> rf) || 0
       end
 
       # Fall back to string comparison

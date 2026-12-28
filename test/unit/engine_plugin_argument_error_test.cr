@@ -108,15 +108,15 @@ describe "dict integer-subscript fidelity (TF-030)" do
     evaluator.evaluate("{1: 'a'}[1]").must_equal("a")
   end
 
-  it "keeps host JSON-round-trip plain string keys matching integer subscripts" do
+  it "keeps plain string keys distinct from integer subscripts (2.21.6)" do
     vars = {
       "d" => JSON.parse(%({"7": "seven", "10": "ten"})),
     }
     lookup = Krikri::VariableSubstitutor::VariableLookup.new(vars)
-    lookup.indexed("d[10]").must_equal("ten")
+    lookup.indexed("d[10]").must_equal("undefined")
     lookup.indexed("d['10']").must_equal("ten")
     lookup.indexed("d['7']").must_equal("seven")
     renderer = Krikri::VariableSubstitutor::JinjaRenderer.new(vars)
-    renderer.evaluate_value!("d[10]").must_equal(JSON::Any.new("ten"))
+    renderer.render("{{ d['10'] }}").must_equal("ten")
   end
 end

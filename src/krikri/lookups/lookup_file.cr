@@ -50,22 +50,15 @@ module Krikri
         end
       end
 
-      # A plugin-declared BOOLEAN lookup option (`file`'s rstrip/lstrip) as
-      # the string forms AnsibleModule's bool type accepts, plus the quoted
-      # spellings a playbook writes inline. Missing/unparseable keeps the
-      # option's own default.
+      # A plugin-declared BOOLEAN lookup option (`file`'s rstrip/lstrip,
+      # url's split_lines, first_found's skip, config's show_origin): option
+      # text is unquoted/evaluated and then run through ansible's non-strict
+      # bool table (y/yes/on/1/true/t true, everything else false). An
+      # absent option keeps its own default.
       private def lookup_option_bool(kwargs : Array(String), key : String, default : Bool) : Bool
-        raw = kwargs.find { |part| part.strip.downcase.starts_with?("#{key}=") }
+        raw = lookup_option_raw(kwargs, key)
         return default unless raw
-        value = raw.split("=", 2)[1].strip
-        if value.size >= 2 && ((value.starts_with?('\'') && value.ends_with?('\'')) || (value.starts_with?('"') && value.ends_with?('"')))
-          value = value[1..-2]
-        end
-        case value.downcase
-        when "false", "no", "0", "off" then false
-        when "true", "yes", "1", "on"  then true
-        else                                default
-        end
+        LookupPlugins.parse_bool(raw) || false
       end
 
       private def lookup_file(parts : Array(String), kwargs : Array(String) = [] of String) : String
@@ -92,31 +85,34 @@ module Krikri
         path = parts[1]?.try { |part| evaluate(part.strip) }
         return "undefined" unless path
         resolved_path = resolve_lookup_path(path)
-        begin
-          content = File.read(resolved_path)
-          content = content.lstrip if lookup_option_bool(kwargs, "lstrip", false)
-          content = content.rstrip if lookup_option_bool(kwargs, "rstrip", true)
-          content
-        rescue
-          # Ansible's `file` lookup plugin RAISES when the file
-          # can't be read ("Unable to access the file '<path>': File
-          # not found"), failing the whole task's arg finalization
-          # rather than continuing with a placeholder - unlike a
-          # genuinely-undefined VARIABLE reference, which is lenient by
-          # design elsewhere in this evaluator. Falling back to the
-          # "undefined" sentinel here instead let a missing file's
-          # literal text "undefined" get written straight into real
-          # task output - found via andrewrothstein.ssh-user-keygen's
-          # own `lookup('file', ssh_user_pubkey)` on a host with no
-          # `~/.ssh/id_rsa.pub`: Ansible fails the task, this
-          # engine wrote the string "undefined" into `~/.ssh/
-          # authorized_keys` as if it were a real public key. Mirrors
-          # the url lookup's own HTTP-failure raise just above (same
-          # `rescue ex` in the executor turns this into "Finalization
-          # of task args ... failed", matching Ansible's message
-          # shape).
+        unless File.exists?(resolved_path)
+          # Ansible's `file` lookup plugin RAISES when the file is missing,
+          # failing the whole task's arg finalization rather than writing
+          # the literal "undefined" sentinel into task output.
           raise LookupPluginError.new("The lookup plugin 'file' failed: Unable to access the file '#{path}': File not found. Use -vvvvv to see paths searched.")
         end
+        content = begin
+          File.read(resolved_path)
+        rescue ex : IO::Error | File::Error
+          # Distinguish a read failure (a directory, permission denied, ...)
+          # from the missing-file case above: real chains the loader's
+          # "An error occurred while trying to read the file '<resolved>':
+          # [Errno N] <strerror>: '<resolved>'" detail under the term.
+          errno = ex.is_a?(IO::Error) ? ex.os_error : nil
+          detail = if errno.is_a?(Errno)
+                     "[Errno #{errno.value}] #{errno.message}: #{ResultDisplay.python_repr_string(resolved_path)}"
+                   elsif File.directory?(resolved_path)
+                     "[Errno 21] Is a directory: #{ResultDisplay.python_repr_string(resolved_path)}"
+                   else
+                     ex.message.to_s
+                   end
+          raise LookupPluginError.new(
+            "The lookup plugin 'file' failed: Unable to access the file '#{path}': An error occurred while trying to read the file '#{resolved_path}': #{detail}"
+          )
+        end
+        content = content.lstrip if lookup_option_bool(kwargs, "lstrip", false)
+        content = content.rstrip if lookup_option_bool(kwargs, "rstrip", true)
+        content
       end
 
       private def lookup_pipe(parts : Array(String), kwargs : Array(String) = [] of String) : String
@@ -302,6 +298,14 @@ module Krikri
         # A template recursion (mutual-variable cycle) is never a render
         # gap this lookup may degrade to "undefined".
         VariableSubstitutor::Rerender.re_raise_recursion(error)
+        # A nested lookup's own hard failure is not the template lookup's to
+        # degrade to "undefined" either: real fails the enclosing task with
+        # the inner plugin's error (issue #3566/#3604).
+        case error
+        when Krikri::LookupPluginError, Krikri::PipeLookupError,
+             Krikri::FirstFoundLookupError, Krikri::PythonLookupRunner::LookupError
+          raise error
+        end
         "undefined"
       end
 
@@ -452,35 +456,35 @@ module Krikri
       end
 
       private def lookup_lines(parts : Array(String), kwargs : Array(String) = [] of String, query_mode : Bool = false) : String
-        # lookup('lines', command) - Ansible's own lines lookup:
-        # runs *command* on the CONTROLLER (same as pipe above) but
-        # returns its output SPLIT into a list of lines, not one
-        # joined string.
-        command = parts[1]?.try { |part| evaluate(part.strip) }
-        return "undefined" unless command
-        begin
-          output = IO::Memory.new
-          status = Process.run("/bin/sh", ["-c", command], output: output, error: Process::Redirect::Close)
-          # Ansible's own lines.py RAISES on a non-zero exit code
-          # ("lookup_plugin.lines(%s) returned %d"), failing the task
-          # exactly like pipe above - the old lenient "undefined"
-          # sentinel let a failing command degrade to the generic
-          # loop-source failure (or literal "undefined" text) instead
-          # of ansible's hard task failure.
-          raise PythonLookupRunner::LookupError.new(
-            "The lookup plugin 'lines' failed: lookup_plugin.lines(#{command}) returned #{status.exit_code}") unless status.success?
-          # One entry per line: a plain lookup() comma-joins them, query()/
-          # wantlist=True keep the list (a scalar lookup used to hand the
-          # whole list to its consumer). splitlines() keeps interior blank
-          # lines as "" entries; only its final terminator is dropped.
-          lookup_scalar_result(
-            Krikri::PluginHelpers::AnsibleSplitlines.split(output.to_s).map { |line| JSON::Any.new(line) },
-            kwargs, query_mode)
-        rescue e : PythonLookupRunner::LookupError
-          raise e
-        rescue
-          "undefined"
+        # lookup('lines', command[, command2, ...]) - Ansible's own lines
+        # lookup: runs every command on the CONTROLLER (same as pipe above)
+        # and returns all outputs' lines concatenated.
+        if parts.size < 2
+          return lookup_scalar_result([] of JSON::Any, kwargs, query_mode)
         end
+        values = [] of JSON::Any
+        parts[1..].each do |part|
+          command = evaluate(part.strip)
+          begin
+            output = IO::Memory.new
+            status = Process.run("/bin/sh", ["-c", command], output: output, error: Process::Redirect::Close)
+            # Ansible's own lines.py RAISES on a non-zero exit code
+            # ("lookup_plugin.lines(%s) returned %d").
+            raise PythonLookupRunner::LookupError.new(
+              "The lookup plugin 'lines' failed: lookup_plugin.lines(#{command}) returned #{status.exit_code}") unless status.success?
+            Krikri::PluginHelpers::AnsibleSplitlines.split(output.to_s).each do |line|
+              values << JSON::Any.new(line)
+            end
+          rescue e : PythonLookupRunner::LookupError
+            raise e
+          rescue
+            return "undefined"
+          end
+        end
+        # One entry per line: a plain lookup() comma-joins them, query()/
+        # wantlist=True keep the list. splitlines() keeps interior blank
+        # lines as "" entries; only its final terminator is dropped.
+        lookup_scalar_result(values, kwargs, query_mode)
       end
 
       # lookup('ansible.builtin.fileglob', pattern, wantlist=True) - the
@@ -553,32 +557,46 @@ module Krikri
           return "undefined" if terms.empty?
           evaluate_ini_lookup(terms, kwargs, query_mode)
         when "unvault"
-          # lookup('unvault', 'path/to/vaultfile') - Ansible's own
-          # unvault lookup: decrypts a vault-encrypted FILE (on the
-          # controller) using the RUN's own configured vault secret
-          # (every secret loaded from --vault-id/--vault-password-file/
-          # --ask-vault-pass) - distinct from the `unvault` FILTER
-          # above, which takes an explicit secret as a filter argument
-          # instead.
-          #
-          # The plugin only READS the file (`get_text_file_contents`), so
-          # a file that is not vault-armored comes back verbatim even with
-          # no secret configured at all; demanding a password up front
-          # made `lookup('unvault', 'files/plain.yml')` answer nothing
-          # where real renders the file's text unchanged (issue #2861).
-          path = parts[1]?.try { |part| evaluate(part.strip) }
-          return "undefined" unless path
-          begin
-            content = File.read(resolve_lookup_path(path))
-            if Vault.encrypted?(content)
-              return "undefined" if Vault.candidate_passwords(content).empty?
-              Vault.maybe_decrypt(content)
-            else
-              content
-            end
-          rescue
-            "undefined"
+          # lookup('unvault', 'path/to/vaultfile'[, ...]) - Ansible's own
+          # unvault lookup: decrypts vault-encrypted FILE(s) on the
+          # controller with the run's configured vault secrets. A file that
+          # is not vault-armored comes back verbatim even with no secret
+          # configured at all (issue #2861); missing files warn and fail
+          # with the parser wording, and encrypted files without a matching
+          # secret fail with VaultLib's "no vault secrets found" error.
+          if parts.size < 2
+            return lookup_scalar_result([] of JSON::Any, kwargs, query_mode)
           end
+          values = [] of JSON::Any
+          parts[1..].each do |part|
+            path = evaluate(part.strip)
+            resolved = resolve_lookup_path(path)
+            unless File.exists?(resolved)
+              ResultDisplay.emit_display_warning(
+                "Unable to find '#{path}' in expected paths (use -vvvvv to see paths)"
+              )
+              raise PythonLookupRunner::LookupError.new(
+                "The lookup plugin 'unvault' failed: Unable to find file matching \"#{path}\""
+              )
+            end
+            content = begin
+              File.read(resolved)
+            rescue ex : IO::Error | File::Error
+              raise PythonLookupRunner::LookupError.new(
+                "The lookup plugin 'unvault' failed: #{ex.message}"
+              )
+            end
+            if Vault.encrypted?(content)
+              if Vault.candidate_passwords(content).empty?
+                raise PythonLookupRunner::LookupError.new(
+                  "The lookup plugin 'unvault' failed: Attempting to decrypt but no vault secrets found."
+                )
+              end
+              content = Vault.maybe_decrypt(content)
+            end
+            values << JSON::Any.new(content)
+          end
+          lookup_scalar_result(values, kwargs, query_mode)
         else
           # Reached only by lookup types with no handler above AND no
           # role-local/playbook-adjacent `lookup_plugins/<name>.py`

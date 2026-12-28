@@ -1,0 +1,86 @@
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: human_readable positional
+      debug: {msg: "{{ 1024 | human_readable(true) }} | {{ 1024 | human_readable(false, 'M') }} | {{ 1024 | human_readable(true, 'M') }}"}
+    - name: wordwrap per line
+      debug: {msg: "{{ 'aaa\nbbb' | wordwrap(2) | to_json }}"}
+    - name: wordwrap empty wrapstring
+      debug: {msg: "{{ 'a b c' | wordwrap(2, wrapstring='') | to_json }}"}
+    - name: wordwrap non int width
+      debug: {msg: "{{ 'aa bb' | wordwrap('2') }}"}
+      ignore_errors: true
+    - name: indent string width
+      debug: {msg: "{{ 'a\nb' | indent('>') | to_json }}"}
+    - name: indent kw string width
+      debug: {msg: "{{ 'a\nb' | indent(width='>') | to_json }}"}
+    - name: indent truthy first
+      debug: {msg: "{{ 'a\nb' | indent(2, 1) | to_json }}"}
+    - name: subelements dotted key
+      debug: {msg: "{{ [{'a': {'b': [1, 2]}}] | subelements('a.b') | to_json }}"}
+    - name: subelements non list
+      debug: {msg: "{{ [{'a': 'x'}] | subelements('a') | to_json }}"}
+      ignore_errors: true
+    - name: subelements dict source
+      debug: {msg: "{{ {'x': {'a': [1]}} | subelements('a') | to_json }}"}
+    - name: normpath none
+      debug: {msg: "{{ none | normpath }}"}
+      ignore_errors: true
+    - name: basename int
+      debug: {msg: "{{ 5 | basename }}"}
+      ignore_errors: true
+    - name: same_file missing
+      debug: {msg: "{{ '/no/a' is same_file('/no/b') }}"}
+      ignore_errors: true
+    - name: quote none
+      debug: {msg: "{{ none | quote }}"}
+    - name: to_nice_json positional indent
+      debug: {msg: "{{ {'a': 1} | to_nice_json(2) | to_json }}"}
+    - name: to_yaml flow style false
+      debug: {msg: "{{ {'a': [1, 2]} | to_yaml(default_flow_style=false) | to_json }}"}
+    - name: to_yaml indent
+      debug: {msg: "{{ {'a': {'b': [1, 2]}} | to_yaml(indent=4) | to_json }}"}
+    - name: to_nice_yaml positional indent
+      debug: {msg: "{{ {'a': {'b': [1, 2]}} | to_nice_yaml(6) | to_json }}"}
+    - name: combinations missing r
+      debug: {msg: "{{ [1, 2, 3] | combinations | list | to_json }}"}
+      ignore_errors: true
+    - name: combinations string
+      debug: {msg: "{{ 'abc' | combinations(2) | list | to_json }}"}
+    - name: permutations string
+      debug: {msg: "{{ 'abc' | permutations(2) | list | to_json }}"}
+    - name: shuffle scalar
+      debug: {msg: "{{ 5 | shuffle | to_json }}"}
+    - name: batch none fill
+      debug: {msg: "{{ [1, 2, 3] | batch(2, none) | list | to_json }}"}
+    - name: comment newline
+      debug: {msg: "{{ 'a' | comment(newline='|') | to_json }}"}
+    - name: combine unknown kwarg
+      debug: {msg: "{{ {'a': 1} | combine({'b': 2}, foo=1) | to_json }}"}
+      ignore_errors: true
+    - name: abs float test
+      debug: {msg: "{{ 1.5 is abs }}"}
+      ignore_errors: true
+    - name: type_debug timedelta
+      debug: {msg: "{{ (now() - now()) | type_debug }}"}
+    - name: to_datetime none
+      debug: {msg: "{{ none | to_datetime }}"}
+      ignore_errors: true
+    - name: to_datetime arity
+      debug: {msg: "{{ '2023-01-01 00:00:00' | to_datetime('%Y-%m-%d %H:%M:%S', 'x') }}"}
+      ignore_errors: true
+    - name: to_datetime trailing data
+      debug: {msg: "{{ '2023-01-01 00:00:00junk' | to_datetime }}"}
+      ignore_errors: true
+    - name: to_datetime microseconds
+      debug: {msg: "{{ '2023-01-01 00:00:00.123456' | to_datetime('%Y-%m-%d %H:%M:%S.%f') }}"}
+    - name: to_datetime offset
+      debug: {msg: "{{ '2023-01-01T01:02:03+0200' | to_datetime('%Y-%m-%dT%H:%M:%S%z') }}"}
+    - name: root invalid base
+      debug: {msg: "{{ 8 | root('abc') }}"}
+      ignore_errors: true
+    - name: dict2items non string key_name
+      debug: {msg: "{{ {'a': 1} | dict2items(key_name=true) | to_json }}"}
+    - name: filesizeformat underscore float
+      debug: {msg: "{{ '1_000' | filesizeformat }}"}

@@ -1012,12 +1012,11 @@ describe Krikri::ConditionalEvaluator do
       Krikri::ConditionalEvaluator.evaluate("a_list is mapping", v).must_equal(false)
       Krikri::ConditionalEvaluator.evaluate("a_list is sequence", v).must_equal(true)
       Krikri::ConditionalEvaluator.evaluate("a_dict is not sequence", v).must_equal(true)
-      # A bare String deliberately does NOT match `is sequence` - every
-      # real playbook using this pattern means "is this a list", and
-      # matching String too (technically valid Python/Jinja2 semantics,
-      # since strings are iterable) would make `is not sequence` wrongly
-      # reject ordinary string variables.
-      Krikri::ConditionalEvaluator.evaluate("a_string is not sequence", v).must_equal(true)
+      # Jinja2's `sequence` test accepts strings (Python Sequence includes
+      # str); the template path already answers `'abc' is sequence` true,
+      # and 2.21.6's conditionals agree.
+      Krikri::ConditionalEvaluator.evaluate("a_string is sequence", v).must_equal(true)
+      Krikri::ConditionalEvaluator.evaluate("a_string is not sequence", v).must_equal(false)
     end
 
     it "treats an empty-call type test like 'is sequence()' as the bare test (issue #724)" do

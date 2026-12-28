@@ -32,7 +32,8 @@ describe "lookup file null double-templated term" do
 
     text.must_include("Invalid request to find a file that matches a \"null\" value")
     text.must_include("The lookup plugin 'file' failed: Unable to access the file None: File not found. Use -vvvvv to see paths searched.")
-    text.must_include("The lookup plugin 'file' failed: Unable to access the file '': File not found. Use -vvvvv to see paths searched.")
+    text.must_include("The lookup plugin 'file' failed: Unable to access the file '': An error occurred while trying to read the file")
+    text.must_include("Is a directory")
   ensure
     if pb = playbook
       File.delete(pb) if File.exists?(pb)

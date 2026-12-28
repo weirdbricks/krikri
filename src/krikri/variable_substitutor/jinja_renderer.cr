@@ -280,10 +280,10 @@ module Krikri
         #
         # Ansible's Templar always exposes `environment` as a Jinja
         # global mapped to the controller's OS environment (`os.environ`),
-        # not the task/play `environment:` keyword. Set per render so it
-        # reflects the live ENV (GROG.debug-variable's `{{ environment |
-        # to_nice_json }}` debug idiom).
-        environment = ENV.to_h.transform_values { |value| KrikriJinja::AnyValue.new(value) }
+        # not the task/play `environment:` keyword. Snapshot the live ENV for
+        # each render that can name it (GROG.debug-variable's `{{ environment
+        # | to_nice_json }}` debug idiom), skipping the copy otherwise.
+        environment = environment_values(text)
         template = cached_template(text)
         # The hostvars-mediated top-level fact reads of a template file
         # (or a param's block-tag text) warn with no name resolution to
@@ -596,13 +596,29 @@ module Krikri
       # literal like `[ok, bad]` stores without consuming, so the probe saw
       # no failure and the real render silently produced None (issue #3578).
       protected def render_strict_probe(text : String) : String
-        environment = ENV.to_h.transform_values { |value| KrikriJinja::AnyValue.new(value) }
-        KrikriJinja.default_engine.render_parsed(
-          cached_template(text), {"environment" => KrikriJinja::AnyValue.new(environment)},
-          resolver: JinjaVarResolver.new(@vars, VarSubstitutor.new(vars: @vars), true),
-          undefined: KrikriJinja.ansible_strict_undefined,
-          host_context: jinja_host_context
-        )
+        template = cached_template(text)
+        environment = environment_values(text)
+        # Narrow container preparation to the members the probed template's
+        # AST actually reads, so an unselected sibling holding a side-effecting
+        # lookup is neither executed nor failed by the probe (issue #3604).
+        accesses = VariableSubstitutor::ExpressionReadPaths.template_node_read_accesses(template, @vars)
+        VariableSubstitutor::ExpressionReadPaths.with_accesses(accesses, @vars) do
+          KrikriJinja.default_engine.render_parsed(
+            template, {"environment" => KrikriJinja::AnyValue.new(environment)},
+            resolver: JinjaVarResolver.new(@vars, VarSubstitutor.new(vars: @vars), true),
+            undefined: KrikriJinja.ansible_strict_undefined,
+            host_context: jinja_host_context
+          )
+        end
+      end
+
+      # The `environment` global Ansible exposes as os.environ. Built only for
+      # a template that can name it, so the common render carries no ENV copy.
+      private def environment_values(text : String) : Hash(String, KrikriJinja::AnyValue)
+        values = {} of String => KrikriJinja::AnyValue
+        return values unless text.includes?("environment")
+        ENV.each { |key, value| values[key] = KrikriJinja::AnyValue.new(value) }
+        values
       end
 
       # A template-compile parser failure translated to Jinja2's own
@@ -645,7 +661,7 @@ module Krikri
         end
         raise_filter_plugin_type_error(e)
         text
-      rescue e : Krikri::FirstFoundLookupError | Krikri::PipeLookupError | Krikri::PythonLookupRunner::LookupError | Krikri::TemplateRenderUndefinedError | Krikri::FilterPluginError | Krikri::TestPluginError
+      rescue e : Krikri::FirstFoundLookupError | Krikri::PipeLookupError | Krikri::PythonLookupRunner::LookupError | Krikri::LookupPluginError | Krikri::TemplateRenderUndefinedError | Krikri::FilterPluginError | Krikri::TestPluginError
         # Same reasoning as the unknown-filter case above: each of these is
         # a hard task failure in Ansible, never the lenient
         # give-back-the-text fallback (which turned it into the
@@ -869,16 +885,11 @@ module Krikri
         end
       end
 
-      # Typed evaluation of one expression for error wording: the engine's
-      # own value, still carrying its host tag (ansible_tagged) and Python
-      # container type, so a TypeError can name the runtime class real
+      # Typed evaluation of one expression node for error wording: the
+      # engine's own value, still carrying its host tag (ansible_tagged) and
+      # Python container type, so a TypeError can name the runtime class real
       # prints. Lenient undefined keeps a missing name inspectable instead
       # of raising.
-      def self.evaluate_value_for_type(source : String, vars : Hash(String, JSON::Any), decode : Bool = true) : KrikriJinja::AnyValue?
-        node = KrikriJinja.parse_expression(source, KrikriJinja::LexerOptions.new(verbatim_expression_strings: !decode))
-        evaluate_node_for_type(node, vars)
-      end
-
       def self.evaluate_node_for_type(node : KrikriJinja::Nodes::ExprNode, vars : Hash(String, JSON::Any)) : KrikriJinja::AnyValue?
         resolver = JinjaVarResolver.new(vars, VarSubstitutor.new(vars: vars), false)
         KrikriJinja.default_engine.evaluate_parsed(
@@ -1480,12 +1491,12 @@ module Krikri
       # consumption half of the issue #422 laziness matrix, live-verified
       # vs 2.19.11: rendering `{{ BOOTSTRAP.ssh }}` fails with
       # 'ansible_port' is undefined even though a key access does not).
-      WHOLE_STRUCTURE_FILTERS = /\|\s*(?:to_json|to_nice_json|to_yaml|to_nice_yaml)\b/
+      WHOLE_STRUCTURE_FILTER_NAMES = %w[to_json to_nice_json to_yaml to_nice_yaml]
 
       # The fail-on-consumption counterpart of prepare_var's lazy nested
-      # leaves (see #prepare_rerender_walk): when a chain's head is a
-      # bare name whose stored value is a still-templated container and
-      # the chain pipes it into a whole-structure serializer, render the
+      # leaves (see #prepare_rerender_walk): when the expression's root is
+      # unconditionally a bare name piped into a whole-structure serializer,
+      # whose stored value is a still-templated container, render the
       # container strictly BEFORE the chain runs - the same raise (same
       # class, same innermost "'x' is undefined" message) the old eager
       # variable-scope conversion produced for these shapes, and what
@@ -1501,16 +1512,17 @@ module Krikri
 
       # The chain-head value #force_whole_structure_leaves! must render
       # strictly, or nil when the expression's shape or the variable's
-      # provenance means the serializer can see no deferred leaves: a
-      # bare-name head (`root | to_json`, not a dotted or filtered head)
-      # whose stored value is a still-templated container, excluding an
-      # execution-resolved root (verbatim content, never re-rendered -
-      # the shared resolved-value carve-out) and an unsafe root.
+      # provenance means the serializer can see no deferred leaves. Decided
+      # from the parsed AST - only a serializer FilterNode at the ROOT over a
+      # bare NameNode counts, so an untaken conditional arm, boolean op or
+      # other wrapper that merely contains the serializer text is never
+      # forced (issue #3604: `{{ p | to_json if false else true }}`).
+      # Counts only a bare-name head (`root | to_json`, not a dotted or
+      # filtered head) whose stored value is a still-templated container,
+      # excluding an execution-resolved root (verbatim content, never
+      # re-rendered - the shared resolved-value carve-out) and an unsafe root.
       private def self.whole_structure_deferred_head(expr : String, vars : Hash(String, JSON::Any)) : JSON::Any?
-        return unless expr.matches?(WHOLE_STRUCTURE_FILTERS)
-        match = expr.match(/\A\s*([A-Za-z_][A-Za-z0-9_]*)\s*\|/)
-        return unless match
-        root = match[1]
+        root = whole_structure_root_name(expr) || return nil
         raw = vars[root]?
         return unless raw
         return unless (raw_raw = raw.raw).is_a?(Array) || raw_raw.is_a?(Hash)
@@ -1520,13 +1532,24 @@ module Krikri
         raw
       end
 
+      # The bare variable name a whole-structure serializer is applied to at
+      # the expression's root, or nil for any other shape.
+      private def self.whole_structure_root_name(expr : String) : String?
+        node = KrikriJinja.parse_expression(expr.strip)
+        filter = node.as?(KrikriJinja::Nodes::FilterNode) || return nil
+        return nil unless WHOLE_STRUCTURE_FILTER_NAMES.includes?(filter.name.split('.').last)
+        filter.target.as?(KrikriJinja::Nodes::NameNode).try(&.name)
+      rescue
+        nil
+      end
+
       # A stored container still carries template source a strict render
       # would chase, and no side-effecting lookup a forced pass would run
       # twice (the probe convention every evaluation path in this file
       # follows - the engine's own scope preparation runs lookups once).
       private def self.unforced_template_text?(text : String) : Bool
         return false unless text.includes?("{{") || text.includes?("{%") || text.includes?("{#")
-        !text.includes?("lookup(") && !text.includes?("query(")
+        !Krikri.probe_has_side_effecting_call?(text)
       end
 
       # Names currently being prepared on this fiber. A lazy-var chain
@@ -1707,9 +1730,11 @@ module Krikri
         deferred = deferred_rerender_walk?(marker_eval)
         # ansible-core renders a lazy container's members only when an access
         # reaches them: `p[chosen]` never runs the sibling whose own value is
-        # a controller-side lookup (issue #3007). Keep the unselected members
-        # as their raw stored text so only a later whole read runs them.
-        if raw_value.raw.is_a?(Hash) && owner && !JinjaVarResolver.materializing_vars? &&
+        # a controller-side lookup (issue #3007), and a list index narrows to
+        # its selected element the same way (issue #3604). Keep the unselected
+        # members as their raw stored text so only a later whole read runs them.
+        if (raw_value.raw.is_a?(Hash) || raw_value.raw.is_a?(Array)) && owner &&
+           !JinjaVarResolver.materializing_vars? &&
            (paths = VariableSubstitutor::ExpressionReadPaths.read_paths(owner))
           return rerender_selected_container(raw_value, substitutor, paths, deferred, nil, owner) unless paths.empty?
           return raw_value
@@ -1797,27 +1822,75 @@ module Krikri
       # each entry re-renders in THAT HOST'S OWN scope (HostvarsContext):
       # Ansible's HostVarsVars templar renders `hostvars['other'].x`
       # with the other host's vars, never the reading host's.
-      def self.prepare_hostvars(raw_value : JSON::Any, substitutor : VarSubstitutor, defer_unresolved : Bool = false, deferred_leaves : Hash(String, String)? = nil) : JSON::Any
+      # When *paths* is given, only the host entries and keys the expression
+      # reads are prepared (the path shape hostvars['h'].key.nested -> paths
+      # [["h", "key", "nested"]]); other hosts/keys keep their raw stored text
+      # so an unselected sibling's lookup never runs or fails (issue #3604).
+      def self.prepare_hostvars(raw_value : JSON::Any, substitutor : VarSubstitutor, defer_unresolved : Bool = false, deferred_leaves : Hash(String, String)? = nil, paths : Array(Array(String))? = nil) : JSON::Any
         hosts = raw_value.as_h? || return raw_value
+        return raw_value if paths && paths.empty?
         prepared_hosts = Hash(String, JSON::Any).new(initial_capacity: hosts.size)
         hosts.each do |host_name, entry|
-          prepared_hosts[host_name] = prepare_hostvars_entry(host_name, entry, substitutor, defer_unresolved, deferred_leaves)
+          host_paths = if paths
+                         selected = [] of Array(String)
+                         whole_host = false
+                         paths.each do |path|
+                           next unless path.first? == host_name
+                           rest = path[1..]
+                           if rest.empty?
+                             whole_host = true
+                           else
+                             selected << rest
+                           end
+                         end
+                         whole_host ? nil : selected
+                       end
+          prepared_hosts[host_name] = if paths && host_paths.try(&.empty?)
+                                        entry
+                                      else
+                                        prepare_hostvars_entry(host_name, entry, substitutor, defer_unresolved, deferred_leaves, host_paths)
+                                      end
         end
         JSON::Any.new(prepared_hosts)
       end
 
-      private def self.prepare_hostvars_entry(host_name : String, entry : JSON::Any, substitutor : VarSubstitutor, defer_unresolved : Bool = false, deferred_leaves : Hash(String, String)? = nil) : JSON::Any
+      private def self.prepare_hostvars_entry(host_name : String, entry : JSON::Any, substitutor : VarSubstitutor, defer_unresolved : Bool = false, deferred_leaves : Hash(String, String)? = nil, paths : Array(Array(String))? = nil) : JSON::Any
+        return entry if paths && paths.empty?
         host_subs = HostvarsContext.substitutor_for(host_name, substitutor.vars)
         hash = entry.as_h? || return rerender_nested_templates(entry, host_subs, defer_unresolved, deferred_leaves)
         prepared = Hash(String, JSON::Any).new(initial_capacity: hash.size)
         hash.each do |key, value|
           prepared[key] = if VarSubstitutor.resolved_var_name?(host_name, key)
                             value
+                          elsif paths
+                            prepare_hostvars_member(key, value, host_subs, paths, defer_unresolved, deferred_leaves)
                           else
                             rerender_nested_templates(value, host_subs, defer_unresolved, deferred_leaves, owner: key)
                           end
         end
         JSON::Any.new(prepared)
+      end
+
+      private def self.prepare_hostvars_member(key : String, value : JSON::Any, host_subs : VarSubstitutor,
+                                               paths : Array(Array(String)), defer_unresolved : Bool,
+                                               deferred_leaves : Hash(String, String)?) : JSON::Any
+        whole = false
+        deep = [] of Array(String)
+        paths.each do |path|
+          next unless path.first? == key
+          if path.size == 1
+            whole = true
+          else
+            deep << path[1..]
+          end
+        end
+        if whole
+          rerender_nested_templates(value, host_subs, defer_unresolved, deferred_leaves, owner: key)
+        elsif !deep.empty?
+          rerender_selected_container(value, host_subs, deep, defer_unresolved, deferred_leaves, owner: key)
+        else
+          value
+        end
       end
 
       # Native value of a full template string (block tags included), for

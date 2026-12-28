@@ -60,6 +60,7 @@ module Krikri
     # AnsibleError) empties the WHOLE result - real LookupModule:
     # `except AnsibleError: return []` - never failing the task.
     def self.pattern_hosts(terms : Array(String), groups : Hash(String, Array(String))) : Array(String)
+      return [] of String if terms.empty?
       patterns = terms.flat_map { |term| split_host_pattern_terms(term) }
       regular = [] of String
       intersections = [] of String

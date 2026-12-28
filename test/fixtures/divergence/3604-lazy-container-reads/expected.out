@@ -1,0 +1,68 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [hostvars selected sibling] ***********************************************
+ok: [localhost] => {
+    "msg": "ok"
+}
+
+TASK [list subscript selected element] *****************************************
+ok: [localhost] => {
+    "msg": "ok"
+}
+
+TASK [dict selected sibling] ***************************************************
+ok: [localhost] => {
+    "msg": "ok"
+}
+
+TASK [template lookup lazy sibling] ********************************************
+ok: [localhost] => {
+    "msg": "[ok\n]"
+}
+
+TASK [serializer untaken branch] ***********************************************
+ok: [localhost]
+
+TASK [show serializer result] **************************************************
+ok: [localhost] => {
+    "x": true
+}
+
+TASK [template lookup failing inner lookup] ************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The lookup plugin 'file' failed: Unable to access the file '/nonexistent-3566': File not found. Use -vvvvv to see paths searched.
+
+Task failed.
+Origin: <WORK>/playbook.yml:25:7
+
+23     - name: show serializer result
+24       debug: {var: x}
+25     - name: template lookup failing inner lookup
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:26:7
+
+24       debug: {var: x}
+25     - name: template lookup failing inner lookup
+26       debug: {msg: "[{{ lookup('template', playbook_dir + '/templates/fail.j2') }}]"}
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The lookup plugin 'file' failed: Unable to access the file '/nonexistent-3566': File not found. Use -vvvvv to see paths searched.
+Origin: <WORK>/playbook.yml:26:20
+
+24       debug: {var: x}
+25     - name: template lookup failing inner lookup
+26       debug: {msg: "[{{ lookup('template', playbook_dir + '/templates/fail.j2') }}]"}
+                      ^ column 20
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The lookup plugin 'file' failed: Unable to access the file '/nonexistent-3566': File not found. Use -vvvvv to see paths searched."}
+...ignoring
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=7    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=1   
+

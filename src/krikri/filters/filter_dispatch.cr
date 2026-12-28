@@ -430,15 +430,7 @@ module Krikri
           # is never a Sequence so the levels machinery below never
           # recurses on it, and #as_array's non-array coercion turned
           # this operand into [] instead.
-          container = case value.raw
-                      when Hash
-                        JSON::Any.new(as_hash(value).keys.map { |key| JSON::Any.new(key) })
-                      when String
-                        JSON::Any.new(value.as_s.chars.map { |char| JSON::Any.new(char.to_s) })
-                      else
-                        value
-                      end
-          JSON::Any.new(flatten_array(as_array(container), levels, skip_nulls))
+          JSON::Any.new(flatten_array(python_iterable_items(value), levels, skip_nulls))
         when "reverse"
           reverse_python_value(value)
         when "join"
@@ -720,7 +712,7 @@ module Krikri
           # empty list and every container/string start to a number).
           attr = parse_kwarg(filter_args, "attribute")
           start_value = parse_kwarg_expr(filter_args, "start") || JSON::Any.new(0_i64)
-          items = as_array(value).map do |item|
+          items = python_iterable_items(value).map do |item|
             if path = attr
               # sum(attribute=) resolves a dotted path exactly like map's
               # attribute form, and the reduction CONSUMES the value: an
@@ -1230,19 +1222,28 @@ module Krikri
           ensure_ascii = (arg = kwargs["ensure_ascii"]?) ? truthy?(arg) : true
           JSON::Any.new(FilterCore.to_json(strict_render_deferred_leaves(value), indent, sort_keys, ensure_ascii))
         when "b64encode"
-          # b64encode(encoding='utf-8') - Ansible's own filter,
-          # standard base64 (not urlsafe). Entirely unimplemented before
-          # - a bare `{{ }}` task param using it (as opposed to the same
-          # filter reaching krikri-jinja via a `.j2` file, already registered
-          # separately in krikri_jinja_filters.cr) fell through to the
-          # unknown-filter passthrough, silently returning the plaintext
-          # value unencoded.
-          undefined_passthrough?(value) ? value : JSON::Any.new(FilterCore.b64encode(as_string(value)))
+          # b64encode(encoding='utf-8', urlsafe=False) - Ansible's own
+          # filter. Entirely unimplemented before - a bare `{{ }}` task
+          # param using it (as opposed to the same filter reaching
+          # krikri-jinja via a `.j2` file, already registered separately in
+          # krikri_jinja_filters.cr) fell through to the unknown-filter
+          # passthrough, silently returning the plaintext value unencoded.
+          positional, kwargs = split_positional_and_kwargs(filter_args, ["encoding", "urlsafe"])
+          encoding_arg = kwargs["encoding"]? || positional[0]?
+          encoding = encoding_arg ? as_string(encoding_arg) : "utf-8"
+          urlsafe_arg = kwargs["urlsafe"]? || positional[1]?
+          urlsafe = urlsafe_arg ? truthy?(urlsafe_arg) : false
+          undefined_passthrough?(value) ? value : JSON::Any.new(FilterCore.b64encode(as_string(value), urlsafe, encoding))
         when "b64decode"
-          # b64decode() - inverse of the above. Ansible raises on
-          # invalid input rather than silently passing it through;
-          # matched here via Base64's own DecodeError.
-          JSON::Any.new(FilterCore.b64decode(as_string(value)))
+          # b64decode(encoding='utf-8', urlsafe=False) - inverse of the
+          # above. Ansible raises on invalid input rather than silently
+          # passing it through; matched here via Base64's own DecodeError.
+          positional, kwargs = split_positional_and_kwargs(filter_args, ["encoding", "urlsafe"])
+          encoding_arg = kwargs["encoding"]? || positional[0]?
+          encoding = encoding_arg ? as_string(encoding_arg) : "utf-8"
+          urlsafe_arg = kwargs["urlsafe"]? || positional[1]?
+          urlsafe = urlsafe_arg ? truthy?(urlsafe_arg) : false
+          JSON::Any.new(FilterCore.b64decode(as_string(value), urlsafe, encoding))
         when "from_json"
           # from_json() - Ansible's own filter, parses a JSON
           # string value into a real structure (the mirror of to_json
@@ -1360,6 +1361,12 @@ module Krikri
           # that takes another list as its argument, not specific to
           # union.
           other = resolve_expression(filter_args)
+          if value.raw.nil?
+            raise "unsupported operand type(s) for +: 'NoneType' and '_AnsibleLazyTemplateList'"
+          end
+          if other.raw.nil?
+            raise %(can only concatenate list (not "NoneType") to list)
+          end
           JSON::Any.new(FilterCore.union(FilterCore.to_set_items(value), FilterCore.to_set_items(other)))
         when "path_join"
           # path_join(list) - Ansible filter: joins a list of path
@@ -1375,8 +1382,24 @@ module Krikri
             raise Krikri::FilterPluginError.new(
               PluginFailure.message("filter", "ansible.builtin.path_join", cause), cause)
           end
-          parts = as_array(value).compact_map(&.as_s?)
-          JSON::Any.new(FilterCore.path_join(parts))
+          if raw_text = value.as_s?
+            unless Krikri.bigint_digits(raw_text)
+              JSON::Any.new(FilterCore.path_join(raw_text))
+            else
+              raise "|path_join expects string or sequence, got <class 'int'> instead."
+            end
+          elsif raw_list = value.as_a?
+            parts = raw_list.map do |item|
+              text = item.as_s?
+              if text.nil? || Krikri.bigint_digits(text)
+                raise "join() argument must be str, bytes, or os.PathLike object, not '#{python_arg_type_name(item)}'"
+              end
+              text
+            end
+            JSON::Any.new(FilterCore.path_join(parts))
+          else
+            raise "|path_join expects string or sequence, got <class '#{python_arg_type_name(value)}'> instead."
+          end
         when "splitext"
           # splitext() - Ansible filter, mirrors Python's
           # os.path.splitext: [root, ext] (ext includes the leading '.',
@@ -1430,8 +1453,12 @@ module Krikri
         when "regex_escape"
           # regex_escape(re_type='python') - Ansible filter, escapes
           # regex special characters so the value can be embedded
-          # literally into a larger pattern.
-          JSON::Any.new(FilterCore.regex_escape(as_simplerepr_text(value)))
+          # literally into a larger pattern. re_type selects Python's
+          # re.escape or POSIX basic-regex escaping.
+          positional, kwargs = split_positional_and_kwargs(filter_args, ["re_type"])
+          re_type_arg = kwargs["re_type"]? || positional[0]?
+          re_type = re_type_arg ? as_string(re_type_arg) : "python"
+          JSON::Any.new(FilterCore.regex_escape(as_simplerepr_text(value), re_type))
         when "to_nice_json"
           # to_nice_json(indent=4, sort_keys=True) - Ansible filter,
           # a pretty-printed JSON dump (the mirror of to_nice_yaml).
@@ -1475,8 +1502,8 @@ module Krikri
           # suffix, unit's first letter forces the 1024 power, and a
           # non-numeric size is the plugin's own TypeError (issue #2725).
           positional, kwargs = split_positional_and_kwargs(filter_args, ["isbits", "unit"])
-          isbits = (flag = positional[1]? || kwargs["isbits"]?) ? truthy?(flag) : false
-          unit = (positional[2]? || kwargs["unit"]?).try(&.as_s?)
+          isbits = (flag = positional[0]? || kwargs["isbits"]?) ? truthy?(flag) : false
+          unit = (positional[1]? || kwargs["unit"]?).try(&.as_s?)
           size = case raw = value.raw
                  when Int64   then raw.to_f
                  when Float64 then raw
@@ -1508,15 +1535,15 @@ module Krikri
           JSON::Any.new(FilterCore.sha1(as_string(value)))
         when "expanduser"
           # expanduser() - Ansible filter, mirrors Python's
-          # os.path.expanduser: a leading `~` (or `~user`, not
-          # supported here - only the current-user shorthand) expands
-          # to $HOME.
+          # os.path.expanduser: `~`/`~/x` expand to $HOME and `~user`
+          # resolves through the passwd database; an unknown user is
+          # left unchanged.
           JSON::Any.new(FilterCore.expanduser(as_string(value)))
         when "expandvars"
           # expandvars() - Ansible filter, mirrors Python's
-          # os.path.expandvars: `$VAR`/`${VAR}` references replaced from
-          # the CONTROLLER's own environment (unset -> left as-is,
-          # matching Python's own behavior).
+          # os.path.expandvars: `$VAR`/`${VAR}` references (braced names
+          # allow any characters up to '}') replaced from the
+          # CONTROLLER's own environment, unset references left as-is.
           JSON::Any.new(FilterCore.expandvars(as_string(value)))
         when "normpath"
           # normpath() - Ansible filter, mirrors Python's
@@ -1537,7 +1564,16 @@ module Krikri
           # commonpath() - Ansible filter, mirrors Python's
           # os.path.commonpath: the longest common directory prefix of
           # value (a list of paths).
-          paths = as_array(value).compact_map(&.as_s?)
+          unless value.raw.is_a?(Array)
+            raise "|commonpath expects sequence, got <class '#{python_arg_type_name(value)}'> instead."
+          end
+          paths = value.as_a.map do |item|
+            text = item.as_s?
+            if text.nil? || Krikri.bigint_digits(text)
+              raise "expected str, bytes or os.PathLike object, not '#{python_arg_type_name(item)}'"
+            end
+            text
+          end
           JSON::Any.new(FilterCore.commonpath(paths))
         when "log"
           # log(base=math.e) - Ansible filter: natural log with no
@@ -1586,6 +1622,12 @@ module Krikri
           # (pos 2)"; the shared default is a deliberate, spec-locked
           # divergence).
           positional, kwargs = split_positional_and_kwargs(filter_args, ["n"])
+          if n_arg = positional[0]? || kwargs["n"]?
+            raw_n = n_arg.raw
+            if (raw_n.is_a?(Int64) && raw_n < 0) || (raw_n.is_a?(Float64) && raw_n < 0)
+              raise "r must be non-negative"
+            end
+          end
           delegate_to_jinja_filter("combinations", value, kwargs, positional)
         when "permutations"
           # permutations(n=None) - Ansible filter, Python's own
@@ -1596,6 +1638,12 @@ module Krikri
           # registration via #delegate_to_jinja_filter, same shape as
           # combinations above.
           positional, kwargs = split_positional_and_kwargs(filter_args, ["n"])
+          if n_arg = positional[0]? || kwargs["n"]?
+            raw_n = n_arg.raw
+            if (raw_n.is_a?(Int64) && raw_n < 0) || (raw_n.is_a?(Float64) && raw_n < 0)
+              raise "r must be non-negative"
+            end
+          end
           delegate_to_jinja_filter("permutations", value, kwargs, positional)
         when "rekey_on_member"
           # rekey_on_member(member, duplicates='error') - Ansible
@@ -1603,12 +1651,10 @@ module Krikri
           # element's own `member` field value.
           #
           # Delegates to the ONE native krikri-jinja `rekey_on_member`
-          # registration via #delegate_to_jinja_filter, live-verified
-          # against ansible-core 2.19.11: a NON-STRING member value (e.g. a
-          # numeric id) is stringified into the key (`{"id":5}` rekeys
-          # to `"5"` there), and `duplicates=` is a real kwarg there.
-          # `warn` still behaves as `overwrite` (no separate warning
-          # channel), on both engines.
+          # registration via #delegate_to_jinja_filter. The shared
+          # FilterCore core implements ansible's semantics: dict input
+          # iterates its values, missing member keys and non-dict items
+          # fail, and `duplicates=` accepts only 'error'/'overwrite'.
           positional, kwargs = split_positional_and_kwargs(filter_args, ["member", "duplicates"])
           delegate_to_jinja_filter("rekey_on_member", value, kwargs, positional)
         when "extract"
@@ -1745,7 +1791,12 @@ module Krikri
             raise "do_vault() got multiple values for argument 'secret'"
           end
           secret_arg = positional[0]? || kwargs["secret"]?
-          secret = secret_arg ? as_string(secret_arg) : ""
+          unless secret_arg
+            cause = "do_vault() missing 1 required positional argument: 'secret'"
+            raise Krikri::FilterPluginError.new(
+              PluginFailure.message("filter", "ansible.builtin.vault", cause), cause)
+          end
+          secret = as_string(secret_arg)
           JSON::Any.new(Vault.encrypt(as_string(value), secret))
         when "unvault"
           # unvault(secret) - Ansible filter, the inverse of vault
@@ -1756,7 +1807,12 @@ module Krikri
             raise "do_unvault() got multiple values for argument 'secret'"
           end
           secret_arg = positional[0]? || kwargs["secret"]?
-          secret = secret_arg ? as_string(secret_arg) : ""
+          unless secret_arg
+            cause = "do_unvault() missing 1 required positional argument: 'secret'"
+            raise Krikri::FilterPluginError.new(
+              PluginFailure.message("filter", "ansible.builtin.unvault", cause), cause)
+          end
+          secret = as_string(secret_arg)
           JSON::Any.new(Vault.decrypt(as_string(value), secret))
         when "format"
           # format(*args, **kwargs) - jinja2's own printf-style filter

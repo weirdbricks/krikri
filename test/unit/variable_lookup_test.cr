@@ -493,28 +493,22 @@ describe Krikri::VariableSubstitutor::VariableLookup do
     (lookup.resolve(%({'x86_64': 'amd64'}.get('arm64', 'fallback'))) || raise "unexpected nil").as_s.must_equal("fallback")
   end
 
-  it "resolves a FLOAT-keyed dict lookup by the float's string form, matching Python's by-value key match" do
-    # Real bug found in round 2100118 (Oefenweb.percona_server): YAML parses
-    # both the map keys (`5.7:`) and the role default
-    # `percona_server_version: 5.7` as floats; real Python matches the float
-    # dict key by value (d[5.7] hits key 5.7, d[8.0] hits a YAML `8.0:` key
-    # - live-verified vs ansible-core 2.19.11), while krikri's JSON engine
-    # stores the YAML float key as the plain string "5.7" and the float
-    # index resolved to nothing - the whole lookup rendered "undefined" and
-    # the strict probe reported "'percona_server_libmysqlclient_map' is
-    # undefined" where real renders "libperconaserverclient20".
+  it "does not match float subscripts against plain string dict keys (2.21.6)" do
+    # The JSON model stores these YAML string keys as plain strings; real
+    # ansible-core 2.21.6 does not coerce a float subscript to match them
+    # (live-verified: d[5.7] against {'5.7': ...} fails the task).
     v = Hash(String, JSON::Any).new
     v["m"] = JSON.parse(%({"5.1": "lib16", "5.7": "lib20", "8.0": "lib21"}))
     v["ver"] = JSON::Any.new(5.7)
     lookup = Krikri::VariableSubstitutor::VariableLookup.new(v)
 
-    lookup.indexed("m[ver]").must_equal("lib20")
-    lookup.indexed("m[8.0]").must_equal("lib21")
+    lookup.indexed("m[ver]").must_equal("undefined")
+    lookup.indexed("m[8.0]").must_equal("undefined")
+    lookup.indexed("m['5.7']").must_equal("lib20")
+    lookup.indexed("m['8.0']").must_equal("lib21")
 
-    # The same float-index key reaches the ENGINE's own dict lookup (the
-    # path a .j2 render and the strict-undefined probe take).
     Krikri::VariableSubstitutor::JinjaRenderer.new(v).render(
-      "{{ m[ver] }}|{{ m[8.0] }}").must_equal("lib20|lib21")
+      "{{ m['5.7'] }}|{{ m['8.0'] }}").must_equal("lib20|lib21")
   end
 
   it "escapes control characters inside a rendered container repr (issue #2683)" do

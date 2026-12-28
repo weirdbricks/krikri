@@ -52,6 +52,10 @@ module Krikri
           # nesting it: `nested([[1,2],[3]], ['a'])` is real's
           # `[[1, 2, "a"], [3, "a"]]`, not `[[[1,2],"a"], [[3],"a"]]`
           # (issue #2863).
+          if parts.size <= 1
+            raise LookupPluginError.new(
+              "The lookup plugin 'nested' failed: with_nested requires at least one element in the nested list")
+          end
           lists = parts[1..].map { |part| lookup_iterable_term(evaluate_lookup_term(part.strip), "nested") }
           result = lists.reduce([[] of JSON::Any]) { |acc, list| acc.flat_map { |row| list.map { |item| row + [item] } } }
           lookup_single_element_result(result.map { |row| JSON::Any.new(flatten_lookup_row(row)) }, kwargs, query_mode)
@@ -82,6 +86,10 @@ module Krikri
       # that method's cyclomatic complexity under the repo's threshold -
       # purely a split, no behavior change.
       private def evaluate_lookup_together(parts : Array(String), kwargs : Array(String), query_mode : Bool = false) : String
+        if parts.size <= 1
+          raise LookupPluginError.new(
+            "The lookup plugin 'together' failed: with_together requires at least one element in each list")
+        end
         lists = parts[1..].map { |part| lookup_iterable_term(evaluate_lookup_term(part.strip), "together") }
         size = lists.max_of?(&.size) || 0
         # Same per-row LookupBase._flatten as nested: together.py's rows
@@ -105,15 +113,35 @@ module Krikri
       end
 
       # lookup('varnames', 'regex1', 'regex2', ...) - Ansible's own
-      # varnames lookup: returns every variable NAME (not value) whose
-      # name matches ANY of the given regex patterns. Pulled out of
-      # #evaluate_lookup_list's own case dispatch to keep that method's
-      # cyclomatic complexity under the repo's threshold - purely a
-      # split, no behavior change.
+      # varnames lookup: for each term (outer) in order, compile the regex
+      # (failing with Python re's wording) and append every variable name
+      # (inner) matching it. Duplicates across/within terms are allowed and
+      # non-string terms are the plugin's Invalid setting identifier error.
       private def evaluate_lookup_varnames(parts : Array(String), kwargs : Array(String), query_mode : Bool = false) : String
-        patterns = parts[1..].compact_map { |part| quoted_string_literal(part.strip).try(&.as_s?) }.compact_map { |pth| VariableSubstitutor::FilterEngine.cached_regex(pth) rescue nil }
-        names = @vars.keys.select { |name| patterns.any?(&.matches?(name)) }
-        lookup_scalar_result(names.map { |name| JSON::Any.new(name) }, kwargs, query_mode)
+        names = @vars.keys
+        values = [] of JSON::Any
+        parts[1..].each do |part|
+          term = evaluate_lookup_term(part.strip)
+          raw = term.raw
+          unless raw.is_a?(String) && Krikri.bigint_digits(raw).nil?
+            raise PythonLookupRunner::LookupError.new(
+              "The lookup plugin 'varnames' failed: Invalid setting identifier, \"#{lookup_python_str(term)}\" is not a string, it is a #{lookup_term_python_type(term)}"
+            )
+          end
+          pattern = term.raw.as(String)
+          regex = begin
+            VariableSubstitutor::FilterEngine.cached_regex(pattern)
+          rescue ex : Exception
+            detail = "Unable to use \"#{pattern}\" as a search parameter: #{ex.message || "invalid regular expression"}"
+            error = PythonLookupRunner::LookupError.new("The lookup plugin 'varnames' failed: #{detail}")
+            error.cause_record = detail
+            raise error
+          end
+          names.each do |name|
+            values << JSON::Any.new(name) if regex.matches?(name)
+          end
+        end
+        lookup_scalar_result(values, kwargs, query_mode)
       end
 
       # The community.general Cartesian lookup: an itertools.product over

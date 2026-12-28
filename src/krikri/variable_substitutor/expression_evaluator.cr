@@ -1045,6 +1045,28 @@ module Krikri
           end
         end
 
+        # A leading unary `+`/`-` whose operand is the WHOLE rest of the
+        # expression (no top-level binary operator or filter in it) must
+        # not reach the `+`/`-` splitters - a bare `+s`/`+true`/`-'abc'`
+        # previously split `+` as a binary operator with an empty left
+        # operand (or fell through to the plain lookup for `-`). The
+        # engine-first render already knows Python's unary-sign semantics
+        # and wording (e.g. `+true` -> 1, `bad operand type for unary +`);
+        # on an engine gap fall back to the hand-rolled unary operand
+        # resolver so it can raise its own operand error.
+        if leading_unary_sign_operand?(expr)
+          return begin
+            render_via_jinja_formatted(expr)
+          rescue ex : Krikri::FilterPluginError | Krikri::TestPluginError
+            raise ex
+          rescue ex : KrikriJinja::TemplateError
+            if unary = unary_sign_operand(expr.strip, strict: true)
+              return @lookup.format_value(unary)
+            end
+            raise ex
+          end
+        end
+
         # Check for top-level `-` subtraction - specifically datetime
         # subtraction (`to_datetime(...) - to_datetime(...)`, whose
         # timedelta `.days` can then be read)
@@ -1313,6 +1335,22 @@ module Krikri
         end
       end
 
+      # Whether *expr* is a leading unary `+`/`-` applied to the WHOLE rest
+      # of the expression - no top-level binary operator or filter in the
+      # operand text (so `-a - b` / `+a | int` still split on their outer
+      # binary operator first). Keeps a bare unary sign from being handed
+      # to the binary `+`/`-` splitters as an empty-left-operand split.
+      private def leading_unary_sign_operand?(expr : String) : Bool
+        stripped = expr.strip
+        return false unless stripped.size > 1 && (stripped[0] == '+' || stripped[0] == '-')
+        rest = stripped[1..].strip
+        return false if rest.empty?
+        return false if top_level_pipe?(rest)
+        return false if split_top_level_plus(rest) || split_top_level_minus(rest) ||
+                        split_top_level_mult_div(rest) || split_top_level_tilde(rest)
+        true
+      end
+
       # The operand text of a leading unary minus (`- 5`, `- var.attr`),
       # or nil when *expr* doesn't start with one. A bare `-5` numeric
       # literal never reaches here (parsed earlier as a literal).
@@ -1353,7 +1391,7 @@ module Krikri
           return nil
         end
 
-        raise PlusMinusOperandError.new("bad operand type for unary -: '#{python_type_name(resolved)}'")
+        raise PlusMinusOperandError.new("bad operand type for unary -: '#{range_operand_type_name(operand, resolved)}'")
       end
 
       # Dotted variable/attribute access - split out of
@@ -1754,9 +1792,17 @@ module Krikri
 
       # Splits *expr* on every top-level `+` (outside quotes/brackets),
       # returning nil (not a two-part array) when there's no top-level `+`
-      # at all so the caller's normal routing is untouched.
+      # at all so the caller's normal routing is untouched. A `+` with no
+      # left operand (the leading unary sign in `+s`/`+a + b`) is not a
+      # binary split point - leaving it in place lets the operand's own
+      # unary-sign resolution handle it instead of producing an empty
+      # left operand.
       private def split_top_level_plus(expr : String) : Array(String)?
-        parts, ops = TopLevelScanner.split(expr) { |char, _, _| char == '+' ? {"+", 1} : nil }
+        parts, ops = TopLevelScanner.split(expr) do |char, i, _|
+          next nil unless char == '+'
+          next nil if expr[0...i].strip.empty?
+          {"+", 1}
+        end
         ops.empty? ? nil : parts
       end
 
@@ -1776,8 +1822,11 @@ module Krikri
             # would split `10 // 0` with a phantom empty operand (the
             # width pays for the second slash).
             (i + 1 < chars.size && chars[i + 1] == '/') ? {"//", 2} : {"/", 1}
-          when '*', '%'
-            {char.to_s, 1}
+          when '*'
+            # `**` is one top-level operator (power), not two `*` splits.
+            (i + 1 < chars.size && chars[i + 1] == '*') ? {"**", 2} : {"*", 1}
+          when '%'
+            {"%", 1}
           end
         end
         ops.empty? ? nil : {parts, ops}
@@ -1823,6 +1872,32 @@ module Krikri
             raise UndefinedVariableError.new(failure.message, failure.blamed_name)
           end
         end
+        # Python's `str % args` printf failures are real task failures the
+        # engine already words exactly like ansible (`%d format: a real
+        # number is required, not str`, `not enough arguments for format
+        # string`, `not all arguments converted during string formatting`).
+        # The hand-rolled fallback below only knows numeric modulo and
+        # would rewrite them as an unsupported-operand TypeError instead.
+        if ops.includes?("%") && (e.raw_message.includes?("format") ||
+                                   e.raw_message.includes?("arguments") ||
+                                   e.raw_message.includes?("printf") ||
+                                   e.raw_message.includes?("%"))
+          message = e.raw_message
+          if message == "%d format: a number is required"
+            operand_type = "str"
+            if pct = ops.index("%")
+              if rhs = parts[pct + 1]?
+                begin
+                  value = resolve_plus_operand(rhs)
+                  operand_type = range_operand_type_name(rhs, value)
+                rescue
+                end
+              end
+            end
+            message = "%d format: a real number is required, not #{operand_type}"
+          end
+          raise Krikri::PlusMinusOperandError.new(message)
+        end
         values = parts.map { |pth| resolve_plus_operand(pth) }
         result = values[0]
         ops.each_with_index do |op, idx|
@@ -1867,6 +1942,24 @@ module Krikri
           if bigint_arith_operand?(a) && (b.raw.is_a?(String) || b.raw.is_a?(Array)) && !bigint_arith_operand?(b)
             raise PlusMinusOperandError.new("cannot fit '_AnsibleTaggedInt' into an index-sized integer")
           end
+          # A sequence operand repeated by a non-int (no repeat possible):
+          # Python words this as the sequence-multiply TypeError, not the
+          # generic unsupported-operand pair (`"a" * "b"`, `s * none`).
+          if a.raw.is_a?(String) || a.raw.is_a?(Array)
+            raise PlusMinusOperandError.new("can't multiply sequence by non-int of type '#{python_type_name(b)}'")
+          end
+          if b.raw.is_a?(String) || b.raw.is_a?(Array)
+            raise PlusMinusOperandError.new("can't multiply sequence by non-int of type '#{python_type_name(a)}'")
+          end
+        when "**"
+          if af && bf
+            both_int = (a.raw.is_a?(Int64) || a.raw.is_a?(Bool)) &&
+                       (b.raw.is_a?(Int64) || b.raw.is_a?(Bool))
+            if both_int && bf >= 0 && bf <= Int32::MAX
+              return JSON::Any.new((af ** bf).to_i64)
+            end
+            return JSON::Any.new(af ** bf)
+          end
         when "/"
           if af && bf
             if bf.zero?
@@ -1904,6 +1997,10 @@ module Krikri
         # (`unsupported operand type(s) for /: 'str' and 'float'`) and
         # Ansible fails the task; the old `JSON::Any.new(nil)` here
         # silently rendered "" instead.
+        if op == "**"
+          raise PlusMinusOperandError.new(
+            "unsupported operand type(s) for ** or pow(): '#{python_type_name(a)}' and '#{python_type_name(b)}'")
+        end
         raise PlusMinusOperandError.new(
           "unsupported operand type(s) for #{op}: '#{python_type_name(a)}' and '#{python_type_name(b)}'")
       end
@@ -1999,6 +2096,12 @@ module Krikri
           when "+" then return bigint_json(a_exact + b_exact)
           when "-" then return bigint_json(a_exact - b_exact)
           when "*" then return bigint_json(a_exact * b_exact)
+          when "**"
+            raise PlusMinusOperandError.new("0 cannot be raised to a negative power") if a_exact == 0 && b_exact < 0
+            if b_exact >= 0 && b_exact <= Int32::MAX
+              return bigint_json(a_exact ** b_exact.to_i32)
+            end
+            return JSON::Any.new(a_exact.to_f64 ** b_exact.to_f64)
           when "/"
             raise PlusMinusOperandError.new("division by zero") if b_exact == 0
             return JSON::Any.new(a_exact.to_f64 / b_exact.to_f64)
@@ -2024,6 +2127,7 @@ module Krikri
           when "+"  then return JSON::Any.new(af + bf)
           when "-"  then return JSON::Any.new(af - bf)
           when "*"  then return JSON::Any.new(af * bf)
+          when "**" then return JSON::Any.new(af ** bf)
           when "/"  then return JSON::Any.new(af / bf)
           when "//" then return JSON::Any.new((af / bf).floor)
           when "%"  then return JSON::Any.new(af.modulo(bf))
@@ -2039,6 +2143,8 @@ module Krikri
           %(can only concatenate str (not "#{python_type_name(b)}") to str)
         elsif op == "+" && a.raw.is_a?(Array)
           %(can only concatenate list (not "#{python_type_name(b)}") to list)
+        elsif op == "**"
+          "unsupported operand type(s) for ** or pow(): '#{python_type_name(a)}' and '#{python_type_name(b)}'"
         else
           "unsupported operand type(s) for #{op}: '#{python_type_name(a)}' and '#{python_type_name(b)}'"
         end
@@ -2384,7 +2490,7 @@ module Krikri
           return JSON::Any.new(sign == '-' ? -int : int)
         else
           op_name = sign == '-' ? "unary -" : "unary +"
-          raise PlusMinusOperandError.new("bad operand type for #{op_name}: '#{python_type_name(operand)}'")
+          raise PlusMinusOperandError.new("bad operand type for #{op_name}: '#{range_operand_type_name(operand_expr, operand)}'")
         end
       end
 
@@ -2813,13 +2919,22 @@ module Krikri
         when Hash    then "_AnsibleLazyTemplateDict"
         when Array   then "_AnsibleLazyTemplateList"
         when String  then literal ? "str" : "_AnsibleTaggedStr"
+        when Int64   then literal ? "int" : "_AnsibleTaggedInt"
         when Float64 then literal ? "float" : "_AnsibleTaggedFloat"
         else              Krikri.python_value_type_name(value)
         end
       end
 
       private def evaluate_range(args : String) : JSON::Any
-        parts = split_top_level_commas(args).map do |part|
+        raw_parts = args.strip.empty? ? [] of String : split_top_level_commas(args)
+        if raw_parts.empty?
+          raise Krikri::UndefinedVariableError.new("Error rendering template: range expected at least 1 argument, got 0")
+        end
+        if raw_parts.size > 3
+          raise Krikri::UndefinedVariableError.new(
+            "Error rendering template: range expected at most 3 arguments, got #{raw_parts.size}")
+        end
+        parts = raw_parts.map do |part|
           value = resolve_plus_operand(part)
           value.as_i? || raise Krikri::UndefinedVariableError.new(
             "Error rendering template: '#{range_operand_type_name(part, value)}' object cannot be interpreted as an integer")
@@ -2829,7 +2944,9 @@ module Krikri
                             when 2 then {parts[0], parts[1], 1}
                             else        {parts[0], parts[1], parts[2]}
                             end
-        return JSON::Any.new([] of JSON::Any) if step == 0
+        if step == 0
+          raise Krikri::UndefinedVariableError.new("Error rendering template: range() arg 3 must not be zero")
+        end
 
         values = [] of JSON::Any
         n = start
@@ -2849,19 +2966,53 @@ module Krikri
 
       # `dict(iterable)` - see the `bare_call?(expr, "dict(")` call site
       # above for the full rationale. *args* is the single positional
-      # argument's raw text (a filter chain or bare variable), resolved
-      # to an array of 2-element [key, value] arrays/pairs.
+      # argument's raw text (a filter chain, bare variable, mapping, or
+      # iterable of 2-element pairs). Python's own error wording for every
+      # malformed shape must surface (not be swallowed into `{}`).
       private def evaluate_dict_call(args : String) : JSON::Any
-        pairs = resolve_plus_operand(args)
-        return JSON::Any.new(Hash(String, JSON::Any).new) unless raw = pairs.as_a?
-
-        result = Hash(String, JSON::Any).new
-        raw.each do |pair|
-          items = pair.as_a?
-          next unless items && items.size == 2
-          result[items[0].as_s? || items[0].to_json] = items[1]
+        return JSON::Any.new(Hash(String, JSON::Any).new) if args.strip.empty?
+        positional = split_top_level_commas(args)
+        if positional.size > 1
+          raise Krikri::UndefinedVariableError.new(
+            "Error rendering template: dict expected at most 1 argument, got #{positional.size}")
         end
-        JSON::Any.new(result)
+        arg = positional[0]?.to_s.strip
+        return JSON::Any.new(Hash(String, JSON::Any).new) if arg.empty?
+
+        value = resolve_plus_operand(arg)
+        case raw = value.raw
+        when Hash
+          return JSON::Any.new(raw.dup)
+        when Array
+          result = Hash(String, JSON::Any).new
+          raw.each_with_index do |element, index|
+            if items = element.as_a?
+              unless items.size == 2
+                raise Krikri::UndefinedVariableError.new(
+                  "Error rendering template: dictionary update sequence element ##{index} has length #{items.size}; 2 is required")
+              end
+              result[items[0].as_s? || items[0].to_json] = items[1]
+            elsif element.raw.is_a?(String)
+              chars = element.as_s.chars
+              unless chars.size == 2
+                raise Krikri::UndefinedVariableError.new(
+                  "Error rendering template: dictionary update sequence element ##{index} has length #{chars.size}; 2 is required")
+              end
+              result[chars[0].to_s] = JSON::Any.new(chars[1].to_s)
+            else
+              raise Krikri::UndefinedVariableError.new(
+                "Error rendering template: cannot convert dictionary update sequence element ##{index} to a sequence")
+            end
+          end
+          return JSON::Any.new(result)
+        when String
+          return JSON::Any.new(Hash(String, JSON::Any).new) if value.as_s.empty?
+          raise Krikri::UndefinedVariableError.new(
+            "Error rendering template: dictionary update sequence element #0 has length 1; 2 is required")
+        else
+          raise Krikri::UndefinedVariableError.new(
+            "Error rendering template: '#{range_operand_type_name(arg, value)}' object is not iterable")
+        end
       end
 
       # A literal Jinja dict (`{item.name: new_value}`, `{"a": 1}`) - each
@@ -2878,8 +3029,14 @@ module Krikri
 
         h = Hash(String, JSON::Any).new
         split_top_level_commas(inner).each do |pair|
-          key_part, sep, val_part = pair.partition(':')
-          next if sep.empty?
+          # Quote/bracket-aware split so a quoted key containing ':' (or a
+          # value holding a slice/colon) stays intact instead of cutting
+          # the entry at the first colon inside the key.
+          split = split_first_top_level_colon(pair.strip)
+          unless split
+            raise RenderExpressionError.new("Syntax error in template: expected token ':', got '}'")
+          end
+          key_part, val_part = split
 
           key_value = resolve_plus_operand(key_part.strip)
           key = key_value.as_s? || key_value.as_i64?.try(&.to_s) || @lookup.format_value(key_value)
@@ -3730,6 +3887,7 @@ module Krikri
       # to a plain variable lookup.
       private def filter_chain_special_head(var_expr : String) : JSON::Any?
         filter_chain_paren_head(var_expr) || filter_chain_range_head(var_expr) ||
+          filter_chain_dict_head(var_expr) ||
           filter_chain_lookup_head(var_expr) || filter_chain_query_head(var_expr)
       end
 
@@ -3784,6 +3942,16 @@ module Krikri
         return nil unless var_expr.starts_with?("range(") && var_expr.ends_with?(')')
 
         evaluate_range(var_expr[6..-2])
+      end
+
+      # `dict(...) | filter` - the filter-chain counterpart of the bare
+      # dict() call. Resolves through evaluate_dict_call so malformed
+      # arguments surface Python's own dict() errors instead of falling
+      # through to the plain variable lookup on the call text.
+      private def filter_chain_dict_head(var_expr : String) : JSON::Any?
+        return nil unless var_expr.starts_with?("dict(") && var_expr.ends_with?(')')
+
+        evaluate_dict_call(var_expr[5..-2])
       end
 
       # `lookup('env', 'VAULT_VERSION') | default('2.0.3',

@@ -118,6 +118,7 @@ module Krikri
     case raw = value.raw
     when KrikriJinja::BoundMethod then raise MethodStorageError.new(raw)
     when UndefFunction            then raise FunctionStorageError.new(raw.repr)
+    when JinjaDateTime::TimeDelta then raise ObjectStorageError.new("timedelta", raw.to_s)
     when KrikriJinja::RangeValue  then raise ObjectStorageError.new("range", raw.repr)
     when KrikriJinja::Joiner      then raise ObjectStorageError.new("Joiner", "<jinja2.utils.Joiner object at 0x0>")
     when KrikriJinja::Cycler      then raise ObjectStorageError.new("Cycler", "<jinja2.utils.Cycler object at 0x0>")
@@ -626,23 +627,22 @@ module Krikri
       true
     end
 
-    private def self.subelements_walk(elements : Array(JSON::Any), fields : Array(String),
-                                      skip_missing : Bool, results : Array(JSON::Any)) : Nil
-      field = fields[0]? || return
-      elements.each do |element|
-        found = element.as_h?.try(&.[field]?)
-        unless found
-          next if skip_missing
-          raise KrikriJinja::TemplateError.new("subelements: element missing key '#{field}': #{element.to_json}", 0)
-        end
-        if fields.size > 1
-          subelements_walk(found.as_a? || [] of JSON::Any, fields[1..], skip_missing, results)
-        elsif items = found.as_a?
-          items.each { |item| results << JSON::Any.new([element, item]) }
-        else
-          results << JSON::Any.new([element, found])
-        end
+    private def self.combinable_items(value : JSON::Any, filter_name : String) : Array(JSON::Any)
+      case raw = value.raw
+      when Array
+        raw
+      when Hash
+        raw.keys.map { |key| Krikri.key_marker_value(key) || JSON::Any.new(key) }
+      when String
+        raw.chars.map { |char| JSON::Any.new(char.to_s) }
+      else
+        raise_plugin_failure("filter", "ansible.builtin.#{filter_name}",
+          "'#{lazy_container_simple_name(value)}' object is not iterable")
       end
+    end
+
+    private def self.subelements_failure(detail : String) : NoReturn
+      raise_plugin_failure("filter", "ansible.builtin.subelements", detail)
     end
 
     # Shared-engine twin of #ensure_python_test, for the `{{ }}` expression
@@ -809,6 +809,7 @@ module Krikri
       when KrikriJinja::RangeValue         then "range"
       when KrikriJinja::SimpleCallable     then raw.name
       when JinjaDateTime::DateTime         then "datetime"
+      when JinjaDateTime::TimeDelta        then "timedelta"
       when String
         # The two string-shaped storage encodings: a BIGINT_SENTINEL_PREFIX
         # value IS the integer it stands for, UNDEFINED_MARKER_SENTINEL IS
@@ -903,6 +904,12 @@ module Krikri
         end
         nil
       end
+    end
+
+    # Python's float() accepts PEP 515 underscores between digits.
+    private def self.filesizeformat_float(text : String) : Float64?
+      normalized = text.strip
+      normalized.gsub(/(?<=\d)_(?=\d)/, "").to_f64?
     end
 
     # Jinja2's do_filesizeformat over a float byte count (the caller
@@ -1068,6 +1075,122 @@ module Krikri
       end
     end
 
+    # dict2items' key_name/value_name become dict keys in real; Python's
+    # json encoder stringifies a non-string key (True -> "true").
+    private def self.mapping_field_name(arg : JSON::Any) : String
+      case raw = arg.raw
+      when String  then Krikri.bigint_digits(raw) || raw
+      when Bool    then raw ? "true" : "false"
+      when Int64   then raw.to_s
+      when Float64 then PyDump.py_float_str(raw)
+      when Nil     then "null"
+      else              py_str(arg)
+      end
+    end
+
+    # A filter/test plugin failure: under a strict span (task-argument
+    # finalization) raise the upgraded FilterPluginError/TestPluginError so
+    # the expression evaluator does not fall back to a lenient hand-rolled
+    # retry that could swallow the failure; direct engine renders keep the
+    # plain TemplateError shape.
+    def self.raise_plugin_failure(kind : String, name : String, detail : String) : NoReturn
+      message = PluginFailure.message(kind, name, detail)
+      if Krikri::VarSubstitutor.strict_span_active? || Krikri::VarSubstitutor.conditional_eval_active?
+        if kind == "test"
+          raise Krikri::TestPluginError.new(message)
+        end
+        raise Krikri::FilterPluginError.new(message, detail)
+      end
+      raise KrikriJinja::TemplateError.new(message, 0)
+    end
+
+    private def self.any_int(value : KrikriJinja::AnyValue?) : Int32?
+      value.try { |arg| arg.raw.as?(Int64).try { |int| int.to_i32 } }
+    end
+
+    # Python's type name for an AnyValue operand in a path error.
+    private def self.path_operand_name(value : KrikriJinja::AnyValue) : String
+      case raw = value.raw
+      when Nil                             then "NoneType"
+      when Bool                            then "bool"
+      when Int64, KrikriJinja::BigIntValue then "int"
+      when Float64                         then "float"
+      when String                          then Krikri.bigint_digits(raw) ? "int" : "str"
+      when KrikriJinja::Markup             then "str"
+      when Array                           then "list"
+      when Hash                            then "dict"
+      when KrikriJinja::TupleValue         then "tuple"
+      else                                      raw.class.name.split("::").last
+      end
+    end
+
+    # os.fspath's operand check for the path filters: only str/Markup pass,
+    # with the two Python wordings normpath/realpath and the os.path wrappers
+    # use respectively.
+    private def self.path_filter_string(value : KrikriJinja::AnyValue, name : String,
+                                        normpath : Bool = false, realpath : Bool = false) : String
+      if raw = value.raw.as?(String)
+        return raw unless Krikri.bigint_digits(raw)
+      elsif raw = value.raw
+        return raw.value if raw.is_a?(KrikriJinja::Markup)
+      end
+      detail = if normpath
+                 "_path_normpath: path should be string, bytes or os.PathLike, not #{path_operand_name(value)}"
+               else
+                 "expected str, bytes or os.PathLike object, not #{path_operand_name(value)}"
+               end
+      raise_plugin_failure("filter", "ansible.builtin.#{name}", detail)
+    end
+
+    # JSON serialization for to_json/to_nice_json: datetime uses isoformat
+    # (while str()/YAML use the space-separated form) and timedelta is the
+    # tagless profile's own refusal.
+    private def self.json_serialization_value(value : KrikriJinja::AnyValue, plugin_name : String? = nil) : JSON::Any
+      case raw = value.raw
+      when JinjaDateTime::DateTime
+        JSON::Any.new(raw.isoformat)
+      when JinjaDateTime::TimeDelta
+        if plugin_name
+          raise_plugin_failure("filter", plugin_name,
+            "Object of type 'timedelta' is not JSON serializable by the 'tagless' profile.")
+        end
+        raise KrikriJinja::TemplateError.new("Type 'timedelta' is unsupported for variable storage.", 0)
+      when Array
+        JSON::Any.new(raw.map { |item| json_serialization_value(item, plugin_name) })
+      when KrikriJinja::TupleValue
+        JSON::Any.new(raw.items.map { |item| json_serialization_value(item, plugin_name) })
+      when KrikriJinja::GeneratorValue
+        JSON::Any.new(raw.materialize.map { |item| json_serialization_value(item, plugin_name) })
+      when Hash
+        object = {} of String => JSON::Any
+        raw.each { |key, item| object[KrikriJinja.dict_key_wire(key)] = json_serialization_value(item, plugin_name) }
+        JSON::Any.new(object)
+      else
+        KrikriJinja.to_json_any(value)
+      end
+    end
+
+    # YAML dump representation: datetime uses Python str() (space-separated),
+    # unlike its JSON isoformat.
+    private def self.yaml_representation_value(value : KrikriJinja::AnyValue) : JSON::Any
+      case raw = value.raw
+      when JinjaDateTime::DateTime
+        JSON::Any.new(raw.to_text)
+      when Array
+        JSON::Any.new(raw.map { |item| yaml_representation_value(item) })
+      when KrikriJinja::TupleValue
+        JSON::Any.new(raw.items.map { |item| yaml_representation_value(item) })
+      when KrikriJinja::GeneratorValue
+        JSON::Any.new(raw.materialize.map { |item| yaml_representation_value(item) })
+      when Hash
+        object = {} of String => JSON::Any
+        raw.each { |key, item| object[KrikriJinja.dict_key_wire(key)] = yaml_representation_value(item) }
+        JSON::Any.new(object)
+      else
+        KrikriJinja.to_json_any(value)
+      end
+    end
+
     # Python's to_text() for a version-test operand: str() of a bool is
     # "True"/"False" (Crystal's Bool#to_s is lowercase), floats follow
     # Python's str(float), and containers render through Python repr. A
@@ -1211,6 +1334,28 @@ module Krikri
       end
       raise KrikriJinja::TemplateError.new(
         "unsupported operand type(s) for %: '#{divisibleby_type_name(value)}' and '#{divisibleby_type_name(divisor)}'", 0)
+    end
+
+    # os.stat's path operand check for the path tests. None and other
+    # non-path values raise the test plugin's own failure instead of being
+    # stringified into "None".
+    private def self.path_test_string(value : JSON::Any, test_name : String) : String
+      if raw = value.as_s?
+        return Krikri.bigint_digits(raw) || raw
+      elsif raw = value.raw
+        return raw.to_s if raw.is_a?(Int64)
+      end
+      raise_plugin_failure("test", "ansible.builtin.#{test_name}",
+        "stat: path should be string, bytes, os.PathLike or integer, not #{py_type_name(value)}")
+    end
+
+    private def self.abs_test_path(value : JSON::Any, test_name : String) : String
+      if (raw = value.as_s?) && !Krikri.bigint_digits(raw)
+        raw
+      else
+        raise_plugin_failure("test", "ansible.builtin.#{test_name}",
+          "expected str, bytes or os.PathLike object, not #{py_type_name(value)}")
+      end
     end
 
     # Ansible's own tests (ansible.builtin), which Jinja2 does not ship.
@@ -1386,19 +1531,51 @@ module Krikri
       end
 
       # Path tests run against the controller's filesystem, like Ansible's
-      # own os.path wrappers.
-      KrikriJinjaFilters.register_json_test("exists") { |value, _args, _kwargs| File.exists?(py_str(value)) }
-      {"file", "is_file"}.each { |name| KrikriJinjaFilters.register_json_test(name) { |value, _args, _kwargs| File.file?(py_str(value)) } }
-      {"directory", "is_dir"}.each { |name| KrikriJinjaFilters.register_json_test(name) { |value, _args, _kwargs| Dir.exists?(py_str(value)) } }
-      KrikriJinjaFilters.register_json_test("is_abs") { |value, _args, _kwargs| py_str(value).starts_with?("/") }
-      {"link", "is_link"}.each { |name| KrikriJinjaFilters.register_json_test(name) { |value, _args, _kwargs| File.symlink?(py_str(value)) } }
-      {"mount", "is_mount"}.each { |name| KrikriJinjaFilters.register_json_test(name) { |value, _args, _kwargs| mountpoint?(py_str(value)) } }
-      KrikriJinjaFilters.register_json_test("link_exists") { |value, _args, _kwargs| !!File.info?(py_str(value), follow_symlinks: false) }
+      # own os.path wrappers. A non-path operand raises os.stat's TypeError
+      # as the test plugin's failure, and same_file's missing path raises
+      # FileNotFoundError instead of answering false.
+      KrikriJinjaFilters.register_json_test("exists") do |value, _args, _kwargs|
+        File.exists?(path_test_string(value, "exists"))
+      end
+      {"file", "is_file"}.each do |name|
+        KrikriJinjaFilters.register_json_test(name) do |value, _args, _kwargs|
+          File.file?(path_test_string(value, name))
+        end
+      end
+      {"directory", "is_dir"}.each do |name|
+        KrikriJinjaFilters.register_json_test(name) do |value, _args, _kwargs|
+          Dir.exists?(path_test_string(value, name))
+        end
+      end
+      KrikriJinjaFilters.register_json_test("is_abs") do |value, _args, _kwargs|
+        abs_test_path(value, "is_abs").starts_with?("/")
+      end
+      {"link", "is_link"}.each do |name|
+        KrikriJinjaFilters.register_json_test(name) do |value, _args, _kwargs|
+          File.symlink?(path_test_string(value, name))
+        end
+      end
+      {"mount", "is_mount"}.each do |name|
+        KrikriJinjaFilters.register_json_test(name) do |value, _args, _kwargs|
+          mountpoint?(path_test_string(value, name))
+        end
+      end
+      KrikriJinjaFilters.register_json_test("link_exists") do |value, _args, _kwargs|
+        !!File.info?(path_test_string(value, "link_exists"), follow_symlinks: false)
+      end
       {"same_file", "is_same_file"}.each do |test_name|
         KrikriJinjaFilters.register_json_test(test_name) do |value, args, _kwargs|
-          path1 = py_str(value)
-          path2 = py_str(args[0]? || JSON::Any.new(""))
-          File.exists?(path1) && File.exists?(path2) && File.same?(path1, path2)
+          path1 = path_test_string(value, test_name)
+          path2 = path_test_string(args[0]? || JSON::Any.new(""), test_name)
+          unless File.exists?(path1)
+            raise_plugin_failure("test", "ansible.builtin.#{test_name}",
+              "[Errno 2] No such file or directory: '#{path1}'")
+          end
+          unless File.exists?(path2)
+            raise_plugin_failure("test", "ansible.builtin.#{test_name}",
+              "[Errno 2] No such file or directory: '#{path2}'")
+          end
+          File.same?(path1, path2)
         end
       end
 
@@ -1446,12 +1623,7 @@ module Krikri
       # live-verified, `'/etc/x' is abs` is True and `5 is abs` fails the
       # task ("expected str, bytes or os.PathLike object, not int").
       KrikriJinjaFilters.register_json_test("abs") do |value, _args, _kwargs|
-        unless path = value.as_s?
-          raise KrikriJinja::TemplateError.new(
-            "expected str, bytes or os.PathLike object, not #{value.raw.is_a?(Int64) ? "int" : value.raw.class.name.downcase}", 0
-          )
-        end
-        path.starts_with?("/")
+        abs_test_path(value, "abs").starts_with?("/")
       end
       {"isnan", "nan"}.each do |test_name|
         KrikriJinjaFilters.register_json_test(test_name) do |value, _args, _kwargs|
@@ -1544,6 +1716,31 @@ module Krikri
       elsif cur_line.empty?
         cur_line << chunks.pop
       end
+    end
+
+    # Python's str.splitlines(): line terminators are dropped and a trailing
+    # empty line is not yielded.
+    private def self.python_splitlines(text : String) : Array(String)
+      lines = [] of String
+      chars = text.chars
+      return lines if chars.empty?
+      builder = String::Builder.new
+      index = 0
+      while index < chars.size
+        char = chars[index]
+        if char.in?('\n', '\r', '\v', '\f', '\u001c', '\u001d', '\u001e', '\u0085', '\u2028', '\u2029')
+          lines << builder.to_s
+          builder = String::Builder.new
+          index += 1
+          index += 1 if char == '\r' && index < chars.size && chars[index] == '\n'
+        else
+          builder << char
+          index += 1
+        end
+      end
+      trailing = builder.to_s
+      lines << trailing unless trailing.empty?
+      lines
     end
 
     # textwrap's _wrap_chunks. Leading whitespace is dropped from every line
@@ -2255,6 +2452,12 @@ module Krikri
       # into the rendered output, per the chosen style (os_hardening's
       # `{{ ansible_managed | comment }}` headers are the common case).
       KrikriJinjaFilters.register_json_filter("comment") do |value, args, kwargs|
+        args_first = args[0]? || kwargs["style"]? || JSON::Any.new("plain")
+        style = args_first.as_s?
+        unless style && {"plain", "erlang", "c", "cblock", "xml"}.includes?(style)
+          raise_plugin_failure("filter", "ansible.builtin.comment",
+            "Invalid style #{ResultDisplay.python_repr(args_first)}.")
+        end
         # Real's comment calls str.replace on its operand, so a container
         # fails with the operand's own class rather than being stringified
         # into this engine's internals (issue #2870). A wide int travels as
@@ -2267,28 +2470,37 @@ module Krikri
                    PluginFailure.message("filter", "ansible.builtin.comment",
                      "'#{lazy_container_simple_name(value)}' object has no attribute 'replace'"), 0)
                end
-        style = (args[0]? || kwargs["style"]? || JSON::Any.new("plain")).as_s
-        beginning, decoration, ending = case style
-                                        when "erlang" then {"", "% ", ""}
-                                        when "c"      then {"", "// ", ""}
-                                        when "cblock" then {"/*", " * ", " */"}
-                                        when "xml"    then {"<!--", " - ", "-->"}
-                                        else               {"", "# ", ""}
-                                        end
-        decoration = (kwargs["decoration"]? || JSON::Any.new(decoration)).as_s
-        beginning = (kwargs["beginning"]? || JSON::Any.new(beginning)).as_s
-        ending = (kwargs["end"]? || JSON::Any.new(ending)).as_s
-        prefix = (kwargs["prefix"]? || JSON::Any.new(decoration.rstrip)).as_s
-        postfix = (kwargs["postfix"]? || JSON::Any.new(decoration.rstrip)).as_s
-        prefix_count = (kwargs["prefix_count"]? || JSON::Any.new(1)).as_i
-        postfix_count = (kwargs["postfix_count"]? || JSON::Any.new(1)).as_i
+        beginning_default, decoration_default, ending_default = case style
+                                                                when "erlang" then {"", "% ", ""}
+                                                                when "c"      then {"", "// ", ""}
+                                                                when "cblock" then {"/*", " * ", " */"}
+                                                                when "xml"    then {"<!--", " - ", "-->"}
+                                                                else               {"", "# ", ""}
+                                                                end
+        decoration = kwargs["decoration"]?.try { |arg| arg.as_s? || py_str(arg) } || decoration_default
+        prepostfix = kwargs["decoration"]?.try { |arg| arg.as_s? || py_str(arg) } || decoration_default
+        newline = kwargs["newline"]?.try { |arg| arg.as_s? || py_str(arg) } || "\n"
+        beginning = kwargs["beginning"]?.try { |arg| arg.as_s? || py_str(arg) } || beginning_default
+        ending = kwargs["end"]?.try { |arg| arg.as_s? || py_str(arg) } || ending_default
+        prefix = kwargs["prefix"]?.try { |arg| arg.as_s? || py_str(arg) } || prepostfix.rstrip
+        postfix = kwargs["postfix"]?.try { |arg| arg.as_s? || py_str(arg) } || prepostfix.rstrip
+        prefix_count = (kwargs["prefix_count"]?.try(&.as_i?) || 1_i64).clamp(0_i64, Int32::MAX.to_i64).to_i32
+        postfix_count = (kwargs["postfix_count"]?.try(&.as_i?) || 1_i64).clamp(0_i64, Int32::MAX.to_i64).to_i32
 
-        str_beginning = beginning.empty? ? "" : "#{beginning}\n"
-        str_prefix = prefix.empty? ? "" : (["#{prefix}"] * prefix_count).join('\n') + "\n"
-        lines = text.split('\n')
-        str_text = lines.map { |line| line.empty? ? decoration.rstrip : "#{decoration}#{line}" }.join('\n')
-        str_postfix = postfix_count > 0 ? ("\n" + (["#{postfix}"] * postfix_count).join('\n')) : ""
-        str_end = ending.empty? ? "" : "\n#{ending}"
+        str_beginning = beginning.empty? ? "" : "#{beginning}#{newline}"
+        str_prefix = if prefix.empty?
+                       ""
+                     elsif prefix != newline
+                       ("#{prefix}#{newline}") * prefix_count
+                     else
+                       newline * prefix_count
+                     end
+        replaced = text.gsub(newline, "#{newline}#{decoration}")
+        str_text = "#{decoration}#{replaced}".gsub("#{decoration}#{newline}", "#{decoration.rstrip}#{newline}")
+        postfix_parts = [""]
+        postfix_count.times { postfix_parts << postfix }
+        str_postfix = postfix_parts.join(newline)
+        str_end = ending.empty? ? "" : "#{newline}#{ending}"
         JSON::Any.new("#{str_beginning}#{str_prefix}#{str_text}#{str_postfix}#{str_end}")
       end
 
@@ -2319,10 +2531,14 @@ module Krikri
         KrikriJinja::AnyValue.new(rendered)
       end
 
-      KrikriJinjaFilters.register_json_filter("to_nice_json") do |value, _args, kwargs|
-        sort_keys = kwargs["sort_keys"]? ? py_truthy(kwargs["sort_keys"]) : true
-        indent = kwargs["indent"]?.try(&.as_i?) || 4
-        JSON::Any.new(Krikri::PyDump.json(value, indent, sort_keys))
+      # to_nice_json(a, indent=4, sort_keys=True): positional indent/sort_keys
+      # and keyword spellings both forward to the serializer.
+      KrikriJinja.register_default_filter("to_nice_json") do |value, args, kwargs, _ctx|
+        indent = any_int(args[0]? || kwargs["indent"]?) || 4
+        sort_arg = args[1]? || kwargs["sort_keys"]?
+        sort_keys = sort_arg ? KrikriJinja.truthy?(sort_arg) : true
+        native = json_serialization_value(value, "ansible.builtin.to_nice_json")
+        KrikriJinja::AnyValue.new(Krikri::PyDump.json(native, indent, sort_keys))
       end
 
       # lower/upper/trim/replace are krikri-jinja builtins; re-register them
@@ -2376,33 +2592,69 @@ module Krikri
       # unconsumed, so the strict-undefined error only surfaces if the value
       # is rendered or consumed by a later `default`; the guard sits at the
       # AnyValue level because to_json_any raises for a strict Undefined.
-      undefined_passthrough_string_filters = Set{
-        "b64encode", "basename", "dirname", "md5", "normpath", "quote",
-      }
       {
-        "b64encode"    => ->(s : String) { VariableSubstitutor::FilterCore.b64encode(s) },
-        "urldecode"    => ->(s : String) { VariableSubstitutor::FilterCore.urldecode(s) },
-        "normpath"     => ->(s : String) { VariableSubstitutor::FilterCore.normpath(s) },
-        "basename"     => ->(s : String) { VariableSubstitutor::FilterCore.basename(s) },
-        "dirname"      => ->(s : String) { VariableSubstitutor::FilterCore.dirname(s) },
-        "win_basename" => ->(s : String) { VariableSubstitutor::FilterCore.win_basename(s) },
-        "win_dirname"  => ->(s : String) { VariableSubstitutor::FilterCore.win_dirname(s) },
-        "md5"          => ->(s : String) { VariableSubstitutor::FilterCore.md5(s) },
-        "sha1"         => ->(s : String) { VariableSubstitutor::FilterCore.sha1(s) },
-        "quote"        => ->(s : String) { Process.quote(s) },
+        "urldecode" => ->(s : String) { VariableSubstitutor::FilterCore.urldecode(s) },
+        "md5"       => ->(s : String) { VariableSubstitutor::FilterCore.md5(s) },
+        "sha1"      => ->(s : String) { VariableSubstitutor::FilterCore.sha1(s) },
       }.each do |name, handler|
-        if undefined_passthrough_string_filters.includes?(name)
-          KrikriJinja.default_engine.register_filter(name) do |value, _args, _kwargs, _ctx|
+        if name == "md5"
+          KrikriJinja.register_default_filter(name) do |value, _args, _kwargs, _ctx|
             raw = value.raw
             next value if raw.is_a?(KrikriJinja::Undefined) && raw.strict?
-            KrikriJinja.from_json_any(
-              JSON::Any.new(handler.call(py_str(KrikriJinja.to_json_any(value))))
-            )
+            KrikriJinja::AnyValue.new(handler.call(py_str(KrikriJinja.to_json_any(value))))
           end
         else
           KrikriJinjaFilters.register_json_filter(name) do |value, _args, _kwargs|
             JSON::Any.new(handler.call(py_str(value)))
           end
+        end
+      end
+
+      # Path filters validate their operand like os.fspath: None/int raise
+      # the filter plugin failure instead of being stringified into "None"
+      # or "5". Strict undefined values still propagate unconsumed, as with
+      # the other string filters.
+      {
+        "normpath"     => ->(s : String) { VariableSubstitutor::FilterCore.normpath(s) },
+        "basename"     => ->(s : String) { VariableSubstitutor::FilterCore.basename(s) },
+        "dirname"      => ->(s : String) { VariableSubstitutor::FilterCore.dirname(s) },
+        "win_basename" => ->(s : String) { VariableSubstitutor::FilterCore.win_basename(s) },
+        "win_dirname"  => ->(s : String) { VariableSubstitutor::FilterCore.win_dirname(s) },
+        "expanduser"   => ->(s : String) { VariableSubstitutor::FilterCore.expanduser(s) },
+        "expandvars"   => ->(s : String) { VariableSubstitutor::FilterCore.expandvars(s) },
+        "realpath"     => ->(s : String) { VariableSubstitutor::FilterCore.realpath(s) },
+      }.each do |name, handler|
+        KrikriJinja.register_default_filter(name) do |value, _args, _kwargs, _ctx|
+          raw = value.raw
+          next value if raw.is_a?(KrikriJinja::Undefined) && raw.strict?
+          input = path_filter_string(value, name, normpath: name == "normpath", realpath: name == "realpath")
+          KrikriJinja::AnyValue.new(handler.call(input))
+        end
+      end
+
+      # quote(None) maps None to "" before shlex.quote, so it yields "''"
+      # rather than quoting the text "None".
+      KrikriJinja.register_default_filter("quote") do |value, _args, _kwargs, _ctx|
+        raw = value.raw
+        next value if raw.is_a?(KrikriJinja::Undefined) && raw.strict?
+        text = raw.nil? ? "" : py_str(KrikriJinja.to_json_any(value))
+        KrikriJinja::AnyValue.new(Process.quote(text))
+      end
+
+      # b64encode/b64decode forward Ansible's encoding and urlsafe options to
+      # FilterCore instead of dropping them through the generic String map.
+      KrikriJinja.register_default_filter("b64encode") do |value, args, kwargs, _ctx|
+        raw = value.raw
+        next value if raw.is_a?(KrikriJinja::Undefined) && raw.strict?
+        encoding = (args[0]? || kwargs["encoding"]?).try { |arg| KrikriJinja.to_json_any(arg).as_s? } || "utf-8"
+        urlsafe = (urlsafe_arg = args[1]? || kwargs["urlsafe"]?) ? KrikriJinja.truthy?(urlsafe_arg) : false
+        begin
+          KrikriJinja::AnyValue.new(
+            VariableSubstitutor::FilterCore.b64encode(py_str(KrikriJinja.to_json_any(value)), urlsafe, encoding))
+        rescue ex : KrikriJinja::TemplateError
+          raise ex
+        rescue ex
+          raise_plugin_failure("filter", "ansible.builtin.b64encode", ex.message || "")
         end
       end
 
@@ -2415,7 +2667,7 @@ module Krikri
       filesizeformat_builtin = KrikriJinja::BUILTIN_FILTERS["filesizeformat"]
       KrikriJinja.register_default_filter("filesizeformat") do |value, args, kwargs, context|
         if (text = value.raw.as?(String))
-          bytes = text.strip.to_f64? || raise KrikriJinja::TemplateError.new(
+          bytes = filesizeformat_float(text) || raise KrikriJinja::TemplateError.new(
             PluginFailure.message("filter", "ansible.builtin.filesizeformat",
               "could not convert string to float: #{KrikriJinja.py_repr_string(text)}"), 0)
           binary = (kwargs["binary"]? || args[0]?).try { |flag| KrikriJinja.truthy?(flag) } || false
@@ -2500,17 +2752,14 @@ module Krikri
       # b64decode's binascii failures are the whole plugin stanza real
       # prints, including the discarded-character success path that no
       # other filter's String handler needs to name.
-      KrikriJinjaFilters.register_json_filter("b64decode") do |value, _args, _kwargs|
+      KrikriJinjaFilters.register_json_filter("b64decode") do |value, args, kwargs|
+        encoding = (args[0]? || kwargs["encoding"]?).try(&.as_s?) || "utf-8"
+        urlsafe = (urlsafe_arg = args[1]? || kwargs["urlsafe"]?) ? py_truthy(urlsafe_arg) : false
         begin
-          JSON::Any.new(VariableSubstitutor::FilterCore.b64decode(py_str(value)))
+          JSON::Any.new(VariableSubstitutor::FilterCore.b64decode(py_str(value), urlsafe, encoding))
         rescue ex
-          raise KrikriJinja::TemplateError.new(
-            PluginFailure.message("filter", "ansible.builtin.b64decode", ex.message || ""), 0)
+          raise_plugin_failure("filter", "ansible.builtin.b64decode", ex.message || "")
         end
-      end
-
-      KrikriJinjaFilters.register_json_filter("expanduser") do |value, _args, _kwargs|
-        JSON::Any.new(VariableSubstitutor::FilterCore.expanduser(value.to_s))
       end
 
       # to_uuid's namespace: positional or keyword (`to_uuid(x, ns)` /
@@ -2527,8 +2776,8 @@ module Krikri
       # bytes_to_human's own TypeError, a unit's first letter selects the
       # 1024 power, and human_to_bytes returns a real int.
       KrikriJinjaFilters.register_json_filter("human_readable") do |value, args, kwargs|
-        isbits = py_truthy(args[1]? || kwargs["isbits"]? || JSON::Any.new(false))
-        unit = (args[2]? || kwargs["unit"]?).try(&.as_s?)
+        isbits = py_truthy(args[0]? || kwargs["isbits"]? || JSON::Any.new(false))
+        unit = (args[1]? || kwargs["unit"]?).try(&.as_s?)
         size = human_readable_size(value)
         JSON::Any.new(VariableSubstitutor::FilterCore.format_human_readable(size, isbits, unit))
       end
@@ -2681,8 +2930,7 @@ module Krikri
         fileglob flatten
         regex_replace regex_search regex_findall regex_escape
         vault unvault splitlines
-        expandvars
-        map_format password_hash realpath to_json
+        map_format password_hash to_json
       ).each do |filter_name|
         KrikriJinja.register_default_filter(filter_name) do |value, args, kwargs, ctx|
           host = ctx.host_context
@@ -2700,7 +2948,11 @@ module Krikri
               PluginFailure.message("filter", "ansible.builtin.to_json",
                 "Object of type 'Undefined' is not JSON serializable by the 'tagless' profile."), 0)
           end
-          json_value = KrikriJinja.to_json_any(value)
+          json_value = if filter_name == "to_json"
+                         json_serialization_value(value, "ansible.builtin.to_json")
+                       else
+                         KrikriJinja.to_json_any(value)
+                       end
           json_args = args.map { |arg| KrikriJinja.to_json_any(arg) }
           json_kwargs = kwargs.transform_values { |arg| KrikriJinja.to_json_any(arg) }
           parts = json_args.map(&.to_json)
@@ -2741,7 +2993,11 @@ module Krikri
       KrikriJinjaFilters.register_json_filter("urlsplit") do |value, args, kwargs|
         component = (args[0]? || kwargs["query"]?).try(&.as_s?)
         alias_name = kwargs["alias"]?.try(&.as_s?) || "urlsplit"
-        text = value.as_s? || raise_urlsplit_error("#{py_type_name(value).inspect} object has no attribute 'decode'")
+        text = if value.raw.nil?
+                 ""
+               else
+                 value.as_s? || raise_urlsplit_error("#{py_type_name(value).inspect} object has no attribute 'decode'")
+               end
         begin
           VariableSubstitutor::FilterCore.urlsplit(text, component, alias_name)
         rescue ex : ArgumentError
@@ -2881,15 +3137,48 @@ module Krikri
       # descends through nested elements; a missing key raises unless
       # skip_missing is set.
       KrikriJinjaFilters.register_json_filter("subelements") do |value, args, kwargs|
-        field_spec = args[0]? || kwargs["subfields"]? || JSON::Any.new(nil)
+        field_spec = args[0]? || kwargs["subelements"]? || kwargs["subfields"]? ||
+                     subelements_failure("subelements() missing 1 required positional argument: 'subelements'")
         fields = if text = field_spec.as_s?
-                   [text]
+                   text.split('.')
+                 elsif list = field_spec.as_a?
+                   list.map { |field| field.as_s? || py_str(field) }
                  else
-                   (field_spec.as_a? || [] of JSON::Any).map { |field| field.raw.as?(String) || field.to_s }
+                   subelements_failure("subelements must be a list or a string")
                  end
         skip_missing = py_truthy(args[1]? || kwargs["skip_missing"]? || JSON::Any.new(false))
+        element_list = case raw = value.raw
+                       when Hash  then raw.values
+                       when Array then raw
+                       else            subelements_failure("obj must be a list of dicts or a nested dict")
+                       end
         results = [] of JSON::Any
-        subelements_walk(value.as_a? || [] of JSON::Any, fields, skip_missing, results)
+        element_list.each do |element|
+          values = element
+          subelement = ""
+          missing_break = false
+          fields.each do |field|
+            subelement = field
+            hash = values.as_h? ||
+                   subelements_failure(
+                     "the key #{field} should point to a dictionary, got '#{values.raw.is_a?(Hash) || values.raw.is_a?(Array) ? ResultDisplay.python_repr(values) : py_str(values)}'")
+            if hash.has_key?(field)
+              values = hash[field]
+            elsif skip_missing
+              values = JSON::Any.new([] of JSON::Any)
+              missing_break = true
+              break
+            else
+              subelements_failure(
+                "could not find #{ResultDisplay.python_repr(JSON::Any.new(field))} key in iterated item #{ResultDisplay.python_repr(values)}")
+            end
+          end
+          next if missing_break
+          items = values.as_a? ||
+                  subelements_failure(
+                    "the key #{ResultDisplay.python_repr(JSON::Any.new(subelement))} should point to a list, got #{ResultDisplay.python_repr(values)}")
+          items.each { |item| results << JSON::Any.new([element, item]) }
+        end
         JSON::Any.new(results)
       end
 
@@ -2897,8 +3186,19 @@ module Krikri
       # a seeded shuffle (os_hardening's per-host password alphabet) gives
       # the permutation Ansible does.
       KrikriJinjaFilters.register_json_filter("shuffle") do |value, args, kwargs|
-        items = (value.as_a? || (value.as_s? || "").chars.map { |char| JSON::Any.new(char.to_s) }).dup
         seed = args[0]? || kwargs["seed"]?
+        items = case raw = value.raw
+                when Array
+                  raw.dup
+                when Hash
+                  raw.keys.map { |key| Krikri.key_marker_value(key) || JSON::Any.new(key) }
+                when String
+                  raw.chars.map { |char| JSON::Any.new(char.to_s) }
+                else
+                  # Non-sequence scalars pass through unchanged, like real's
+                  # shuffle (only list/str/dict operands are permuted).
+                  next value
+                end
         if seed && !seed.raw.nil?
           rng = (int_seed = seed.raw.as?(Int64)) ? PyRandom.new(int_seed) : PyRandom.new(py_str(seed))
           (items.size - 1).downto(1) do |i|
@@ -2917,6 +3217,10 @@ module Krikri
       # they carry the plugin wrapper here (issue #2732) instead of
       # surfacing as the template's raw error text.
       KrikriJinjaFilters.register_json_filter("combine") do |value, args, kwargs|
+        if kwargs.keys.any? { |key| !{"recursive", "list_merge"}.includes?(key) }
+          raise_plugin_failure("filter", "ansible.builtin.combine",
+            "'recursive' and 'list_merge' are the only valid keyword arguments")
+        end
         begin
           VariableSubstitutor::FilterCore.combine(
             [value] + args, py_truthy(kwargs["recursive"]? || JSON::Any.new(false)),
@@ -2953,13 +3257,25 @@ module Krikri
 
       # Native, not JSON-level: the conversion would hand yaml.dump a plain
       # str where real refuses markupsafe's Markup (see
-      # #reject_markup_for_yaml, issue #2890).
-      KrikriJinja.register_default_filter("to_nice_yaml") do |value, _args, kwargs, _context|
+      # #reject_markup_for_yaml, issue #2890). Positional indent and the
+      # yaml.dump keywords (default_flow_style, indent, sort_keys, width)
+      # are honored.
+      KrikriJinja.register_default_filter("to_nice_yaml") do |value, args, kwargs, _context|
         reject_markup_for_yaml(value, "to_nice_yaml")
-        native = KrikriJinja.to_json_any(value)
-        sort_keys = kwargs["sort_keys"]?.try { |flag| py_truthy(KrikriJinja.to_json_any(flag)) }
-        indent = kwargs["indent"]?.try { |arg| KrikriJinja.to_json_any(arg).as_i? } || 4
-        KrikriJinja::AnyValue.new(Krikri::PyDump.yaml(native, indent, false, sort_keys.nil? ? true : sort_keys))
+        native = yaml_representation_value(value)
+        indent = any_int(args[0]? || kwargs["indent"]?) || 4
+        flow_arg = kwargs["default_flow_style"]?
+        default_flow_style = if flow_arg.nil?
+                               false
+                             elsif flow_arg.raw.nil?
+                               nil
+                             else
+                               KrikriJinja.truthy?(flow_arg)
+                             end
+        sort_arg = kwargs["sort_keys"]?
+        sort_keys = sort_arg ? KrikriJinja.truthy?(sort_arg) : true
+        width = any_int(kwargs["width"]?) || 80
+        KrikriJinja::AnyValue.new(Krikri::PyDump.yaml(native, indent, default_flow_style, sort_keys, width))
       end
 
       KrikriJinjaFilters.register_json_filter("relpath") do |value, args, kwargs|
@@ -2975,15 +3291,24 @@ module Krikri
       end
 
       KrikriJinjaFilters.register_json_filter("combinations") do |value, args, kwargs|
-        n = (args[0]? || kwargs["n"]?).try(&.as_i64?) || 2_i64
-        JSON::Any.new(VariableSubstitutor::FilterCore.combinations(value.as_a? || [] of JSON::Any, n.to_i32)
+        r_arg = args[0]? || kwargs["r"]? ||
+                raise_plugin_failure("filter", "ansible.builtin.combinations",
+                  "combinations() missing required argument 'r' (pos 2)")
+        items = combinable_items(value, "combinations")
+        r = r_arg.as_i64? || r_arg.as_f?.try(&.to_i64) || 0_i64
+        JSON::Any.new(VariableSubstitutor::FilterCore.combinations(items, r.to_i32)
           .map { |combo| JSON::Any.new(combo) })
       end
 
       KrikriJinjaFilters.register_json_filter("permutations") do |value, args, kwargs|
-        items = value.as_a? || [] of JSON::Any
-        n = (args[0]? || kwargs["n"]?).try(&.as_i64?) || items.size.to_i64
-        JSON::Any.new(VariableSubstitutor::FilterCore.permutations(items, n.to_i32).map { |perm| JSON::Any.new(perm) })
+        if unknown = kwargs.keys.find { |key| key != "r" }
+          raise_plugin_failure("filter", "ansible.builtin.permutations",
+            "permutations() got an unexpected keyword argument '#{unknown}'")
+        end
+        items = combinable_items(value, "permutations")
+        r_arg = args[0]? || kwargs["r"]?
+        r = r_arg ? (r_arg.as_i64? || r_arg.as_f?.try(&.to_i64) || 0_i64) : items.size.to_i64
+        JSON::Any.new(VariableSubstitutor::FilterCore.permutations(items, r.to_i32).map { |perm| JSON::Any.new(perm) })
       end
 
       KrikriJinjaFilters.register_json_filter("rekey_on_member") do |value, args, kwargs|
@@ -3054,12 +3379,29 @@ module Krikri
                   PluginFailure.message("filter", "ansible.builtin.root",
                     "root() can only be used on numbers: must be real number, not #{lazy_container_simple_name(value)}"), 0)
               end
-        base = (args[0]? || kwargs["base"]?).try do |arg|
-          case arg_raw = arg.raw
-          when Int64, Float64 then arg_raw.to_f
-          when String         then arg_raw.to_f?
-          end
-        end || 2.0
+        base_arg = args[0]? || kwargs["base"]?
+        base = if base_arg
+                 case base_raw = base_arg.raw
+                 when Int64, Float64
+                   base_raw.to_f
+                 when Bool
+                   base_raw ? 1.0 : 0.0
+                 when String
+                   if parsed = base_raw.to_f64?
+                     parsed
+                   else
+                     raise_plugin_failure("filter", "ansible.builtin.root",
+                       "root() can only be used on numbers: could not convert string to float: " \
+                       "#{KrikriJinja.py_repr_string(base_raw)}")
+                   end
+                 else
+                   raise_plugin_failure("filter", "ansible.builtin.root",
+                     "root() can only be used on numbers: float() argument must be a string or a real number, " \
+                     "not '#{py_type_name(base_arg)}'")
+                 end
+               else
+                 2.0
+               end
         # Crystal's sqrt/pow return NaN instead of raising on a negative
         # base with no real root - that's the ValueError ansible wraps.
         result = if base == 2.0
@@ -3079,17 +3421,43 @@ module Krikri
       # sequence, with break_on_hyphens on by default. The shard's splitter
       # differs (see textwrap_wrap), so this registration replaces it.
       KrikriJinjaFilters.register_json_filter("wordwrap") do |value, args, kwargs|
-        width = (args[0]? || kwargs["width"]?).try(&.raw.as?(Int64)) || 79_i64
-        unless width > 0
-          raise KrikriJinja::TemplateError.new(
-            PluginFailure.message("filter", "ansible.builtin.wordwrap",
-              "invalid width #{width} (must be > 0)"), 0)
-        end
+        paragraphs = python_splitlines(py_str(value))
+        width_arg = args[0]? || kwargs["width"]?
+        width = if width_arg.nil?
+                  79_i32
+                else
+                  case raw = width_arg.raw
+                  when Int64
+                    if raw <= 0 && !paragraphs.empty?
+                      raise_plugin_failure("filter", "ansible.builtin.wordwrap",
+                        "invalid width #{raw} (must be > 0)")
+                    end
+                    raw.clamp(1_i64, Int32::MAX.to_i64).to_i32
+                  when Bool
+                    if !raw && !paragraphs.empty?
+                      raise_plugin_failure("filter", "ansible.builtin.wordwrap",
+                        "invalid width False (must be > 0)")
+                    end
+                    1_i32
+                  else
+                    unless paragraphs.empty?
+                      raise_plugin_failure("filter", "ansible.builtin.wordwrap",
+                        "'<=' not supported between instances of '#{lazy_container_simple_name(width_arg)}' and 'int'")
+                    end
+                    1_i32
+                  end
+                end
         break_long_words = (arg = args[1]? || kwargs["break_long_words"]?) ? py_truthy(arg) : true
-        wrapstring = (arg = args[2]? || kwargs["wrapstring"]?) ? py_str(arg) : ""
-        wrapstring = "\n" if wrapstring.empty?
+        wrap_arg = args[2]? || kwargs["wrapstring"]?
+        wrapstring = if wrap_arg.nil? || wrap_arg.raw.nil?
+                       "\n"
+                     else
+                       py_str(wrap_arg)
+                     end
         break_on_hyphens = (arg = args[3]? || kwargs["break_on_hyphens"]?) ? py_truthy(arg) : true
-        lines = textwrap_wrap(py_str(value), width.clamp(1_i64, Int32::MAX.to_i64).to_i32, break_long_words, break_on_hyphens)
+        lines = paragraphs.flat_map do |paragraph|
+          textwrap_wrap(paragraph, width, break_long_words, break_on_hyphens)
+        end
         JSON::Any.new(lines.join(wrapstring))
       end
 
@@ -3102,8 +3470,10 @@ module Krikri
             PluginFailure.message("filter", "ansible.builtin.dict2items",
               "dict2items requires a dictionary, got <class '#{lazy_container_qualified_name(value)}'> instead."), 0)
         end
-        key_name = (args[0]? || kwargs["key_name"]?).try(&.as_s?) || "key"
-        value_name = (args[1]? || kwargs["value_name"]?).try(&.as_s?) || "value"
+        key_arg = args[0]? || kwargs["key_name"]?
+        value_arg = args[1]? || kwargs["value_name"]?
+        key_name = key_arg ? mapping_field_name(key_arg) : "key"
+        value_name = value_arg ? mapping_field_name(value_arg) : "value"
         # A non-string key reaches the string-keyed JSON model as the
         # engine's type marker (a template dict literal, and any variable
         # whose YAML mapping key was not a string, issue #2801), and
@@ -3364,9 +3734,24 @@ module Krikri
       end
 
       # Native for the same reason as to_nice_yaml above (issue #2890).
-      KrikriJinja.register_default_filter("to_yaml") do |value, _args, _kwargs, _context|
+      # yaml.dump's keywords (default_flow_style, indent, sort_keys, width)
+      # are forwarded; to_yaml ignores positional extras like real.
+      KrikriJinja.register_default_filter("to_yaml") do |value, _args, kwargs, _context|
         reject_markup_for_yaml(value, "to_yaml")
-        KrikriJinja::AnyValue.new(Krikri::PyDump.yaml(KrikriJinja.to_json_any(value), 2, nil))
+        native = yaml_representation_value(value)
+        indent = any_int(kwargs["indent"]?) || 2
+        flow_arg = kwargs["default_flow_style"]?
+        default_flow_style = if flow_arg.nil?
+                               nil
+                             elsif flow_arg.raw.nil?
+                               nil
+                             else
+                               KrikriJinja.truthy?(flow_arg)
+                             end
+        sort_arg = kwargs["sort_keys"]?
+        sort_keys = sort_arg ? KrikriJinja.truthy?(sort_arg) : true
+        width = any_int(kwargs["width"]?) || 80
+        KrikriJinja::AnyValue.new(Krikri::PyDump.yaml(native, indent, default_flow_style, sort_keys, width))
       end
 
       KrikriJinjaFilters.register_json_filter("from_json") do |value, _args, _kwargs|
@@ -3438,6 +3823,7 @@ module Krikri
               "do_batch() missing 1 required positional argument: 'linecount'"), 0)
         end
         fill_with = args[1]? || kwargs["fill_with"]?
+        fill_with = nil if fill_with && fill_with.raw.nil?
         integer = linecount.raw.as?(Int64)
         decimal = linecount.raw.as?(Float64)
         batches = [] of KrikriJinja::AnyValue
@@ -3481,23 +3867,44 @@ module Krikri
           raise KrikriJinja::TemplateError.new(
             "unsupported operand type(s) for +=: '#{py_raw_type_name(v.raw)}' and 'str'", 0)
         end
-        amount = (args[0]?.try(&.raw.as?(Int64)) || kwargs["width"]?.try(&.raw.as?(Int64)))
-        if args[0]? && amount.nil?
-          raise KrikriJinja::TemplateError.new("can't multiply sequence by non-int of type '#{args[0].raw.class}'", 0) unless args[0].raw.is_a?(String)
-          next v if v.raw.is_a?(KrikriJinja::Markup)
-          next KrikriJinja::AnyValue.new(KrikriJinja.stringify(v))
+        width_arg = args[0]? || kwargs["width"]?
+        indention = if width_arg.nil?
+                      "    "
+                    else
+                      case raw = width_arg.raw
+                      when String
+                        raw
+                      when KrikriJinja::Markup
+                        raw.value
+                      when Int64
+                        raw > 0 ? " " * raw.to_i : ""
+                      when Bool
+                        raw ? " " : ""
+                      else
+                        raise_plugin_failure("filter", "ansible.builtin.indent",
+                          "can't multiply sequence by non-int of type '#{py_raw_type_name(raw)}'")
+                      end
+                    end
+        first_arg = args[1]? || kwargs["first"]?
+        first = first_arg ? KrikriJinja.truthy?(first_arg) : false
+        blank_arg = kwargs["blank"]? || args[2]?
+        blank = blank_arg ? KrikriJinja.truthy?(blank_arg) : false
+        text = v.raw.is_a?(KrikriJinja::Markup) ? v.raw.as(KrikriJinja::Markup).value : v.raw.as(String)
+        lines = text.split('\n')
+        lines_out = lines.map_with_index do |line, index|
+          if index == 0
+            first ? indention + line : line
+          elsif blank || !line.empty?
+            indention + line
+          else
+            line
+          end
         end
-        amount ||= 4i64
-        first = (kwargs["first"]? || KrikriJinja::AnyValue.new(false)).raw == true || args[1]?.try(&.raw) == true
-        blank = (kwargs["blank"]? || args[2]? || KrikriJinja::AnyValue.new(false)).raw == true
-        if amount <= 0
-          KrikriJinja::AnyValue.new(KrikriJinja.stringify(v))
+        result = lines_out.join('\n')
+        if v.raw.is_a?(KrikriJinja::Markup)
+          KrikriJinja::AnyValue.new(KrikriJinja::Markup.new(result))
         else
-          prefix = first ? " " * amount : ""
-          lines = KrikriJinja.stringify(v).split('\n')
-          lines_out = [prefix + lines[0]]
-          lines_out.concat(lines[1..].map { |line| (!blank && line.empty?) ? line : (" " * amount) + line })
-          KrikriJinja::AnyValue.new(lines_out.join('\n'))
+          KrikriJinja::AnyValue.new(result)
         end
       end
 
@@ -3707,6 +4114,24 @@ end
 
 Krikri::KrikriJinjaFilters.register
 Krikri::KrikriJinjaFilters.register_tests
+
+# The mixed-text (literal text around `{{ }}`) output path renders a
+# datetime with Python's str() rather than its whole-span isoformat JSON
+# form (issue #3604). Mark that path for the duration of one span.
+module Krikri
+  module VariableSubstitutor
+    class ExpressionEvaluator
+      def evaluate_output(expr : String) : String
+        JinjaDateTime.enter_str_output
+        begin
+          previous_def
+        ensure
+          JinjaDateTime.exit_str_output
+        end
+      end
+    end
+  end
+end
 
 # The engine's registered filter-name snapshot for the registry-hygiene sync
 # spec (test/unit/filter_name_sync_test.cr). Captured once at load time so

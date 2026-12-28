@@ -1,7 +1,6 @@
 require "json"
 require "../unsafe_values"
 require "../bigint_json"
-require "./filter_engine"
 require "./jinja_renderer"
 
 module Krikri
@@ -32,10 +31,8 @@ module Krikri
     # Supports: ==, !=, <, >, <=, >=
     class ComparisonEvaluator
       @vars : Hash(String, JSON::Any)
-      @filter : FilterEngine
 
       def initialize(@vars : Hash(String, JSON::Any))
-        @filter = FilterEngine.new(@vars)
       end
 
       # Audit pass (2026-08-11, following the ansible-vault/prometheus/
@@ -385,9 +382,7 @@ module Krikri
           return big_matches_numeric?(rbig, left)
         end
 
-        left_num = equality_numeric_or_nil(left)
-        right_num = equality_numeric_or_nil(right)
-        !left_num.nil? && !right_num.nil? && left_num == right_num
+        exact_numeric_equal?(left, right)
       end
 
       # The numeric side of a wide-int comparison when the OTHER operand
@@ -413,11 +408,37 @@ module Krikri
       # TypeError. Ordering comparisons never parse a String either -
       # two numeric strings order lexicographically, the way Python's
       # own str-vs-str ordering applies (issue #1136).
-      private def equality_numeric_or_nil(value : JSON::Any) : Float64?
+      private def numeric_integer_or_nil(value : JSON::Any) : Int64?
         case raw = value.raw
-        when Int64   then raw.to_f64
-        when Float64 then raw
-        when Bool    then raw ? 1.0 : 0.0
+        when Int64, Int32 then raw.to_i64
+        when Bool         then raw ? 1_i64 : 0_i64
+        end
+      end
+
+      private def numeric_float_or_nil(value : JSON::Any) : Float64?
+        raw = value.raw
+        raw.is_a?(Float64) ? raw : nil
+      end
+
+      # Exact Python equality for the numeric classes: Int64 pairs compare
+      # as integers (never via Float64, so 9007199254740992 !=
+      # 9007199254740993), and Int64-vs-Float64 compares exactly through
+      # the float's mantissa*2^exp value.
+      private def exact_numeric_equal?(left : JSON::Any, right : JSON::Any) : Bool
+        li = numeric_integer_or_nil(left)
+        ri = numeric_integer_or_nil(right)
+        lf = numeric_float_or_nil(left)
+        rf = numeric_float_or_nil(right)
+        if li && ri
+          li == ri
+        elsif li && rf
+          !rf.nan? && Krikri::BigJson.bigint_cmp_float(li.to_s, rf) == 0
+        elsif lf && ri
+          !lf.nan? && Krikri::BigJson.bigint_cmp_float(ri.to_s, lf) == 0
+        elsif lf && rf
+          lf == rf
+        else
+          false
         end
       end
 
@@ -487,14 +508,21 @@ module Krikri
         end
 
         # Cross-class path never parses a String as a number (ansible
-        # refuses the comparison the way Python does, see above); Bool
-        # already coerces to its int-subclass value in
-        # #equality_numeric_or_nil.
-        left_num = equality_numeric_or_nil(left)
-        right_num = equality_numeric_or_nil(right)
-
-        if left_num && right_num
-          return (left_num <=> right_num) || 0
+        # refuses the comparison the way Python does, see above). Numeric
+        # ordering is exact: Int64 pairs stay integer comparisons and an
+        # Int64 against a Float64 compares through mantissa*2^exp.
+        li = numeric_integer_or_nil(left)
+        ri = numeric_integer_or_nil(right)
+        lf = numeric_float_or_nil(left)
+        rf = numeric_float_or_nil(right)
+        if li && ri
+          return li <=> ri
+        elsif li && rf
+          return rf.nan? ? 0 : Krikri::BigJson.bigint_cmp_float(li.to_s, rf)
+        elsif lf && ri
+          return lf.nan? ? 0 : -Krikri::BigJson.bigint_cmp_float(ri.to_s, lf)
+        elsif lf && rf
+          return (lf <=> rf) || 0
         end
 
         raise ComparisonTypeError.new(

@@ -8,6 +8,10 @@ require "../python_re_error"
 require "../py_set"
 require "uri"
 require "../plugin_helpers/crypt_hash"
+require "../plugin_helpers/python_codecs"
+require "../plugin_helpers/python_pattern"
+require "../surrogate_escape"
+require "system/user"
 require "openssl/digest"
 require "uuid"
 require "yaml"
@@ -59,14 +63,13 @@ module Krikri
 
       # regex_replace(pattern, replacement='') - Python re.sub semantics:
       # every match replaced, with *replacement* expanded as Python's own
-      # replacement TEMPLATE (see expand_replacement_escape): `\1`-style
+      # replacement TEMPLATE (see parse_replacement_template): `\1`-style
       # backreferences AND `\g<name>` named ones, both substituted from the
       # matched capture groups (a non-participating group renders as
-      # empty). This is the hand-rolled evaluator's implementation - the
-      # the Jinja engine copy used Crystal's native gsub(pattern, replacement)
-      # backref expansion, which differs in corner cases (missing-group and
-      # multi-digit handling); one implementation now, so both evaluators
-      # answer identically.
+      # empty). The replacement template is parsed and validated BEFORE
+      # substitution, raising Python's own re.error/IndexError wording for
+      # unknown escapes, unknown group names, out-of-range group references,
+      # a trailing backslash and missing groups.
       # *options* carries the ignorecase/multiline kwargs Ansible's
       # regex_replace accepts (flags |= re.I / re.M). Python re.M only
       # moves ^/$ to line boundaries - NOT dot-matches-newline - so
@@ -81,13 +84,15 @@ module Krikri
       # 0 times in 'a'` (issue #2732).
       def self.regex_replace(s : String, pattern : String, replacement : String, options : Regex::Options = Regex::Options::None,
                              count : Int64 = 0, mandatory_count : Int64 = 0) : String
+        regex = cached_regex(pattern, options)
+        parts = parse_replacement_template(replacement, regex)
         remaining = count
         subs = 0
-        output = s.gsub(cached_regex(pattern, options)) do |matched, mat|
+        output = s.gsub(regex) do |matched, mat|
           if count == 0 || remaining > 0
             remaining -= 1 unless count == 0
             subs += 1
-            expand_replacement(replacement, mat)
+            render_replacement(parts, mat)
           else
             matched
           end
@@ -98,85 +103,210 @@ module Krikri
         output
       end
 
-      # Python's re.sub replacement template, which is what Ansible hands to
-      # re.sub: `\g<name>`/`\g<number>` references, `\1`-`\99` indices (two
-      # digits read greedily, so `\20` is group 20, never group 2 then a
-      # literal '0'), and `\\` for a literal backslash. rhel9_stig parses
-      # /etc/passwd by mapping 'regex_replace' over every line with a
-      # `uid: \g<uid>` template and then 'from_yaml' - with the named refs
-      # left unexpanded every field stayed the literal `\g<uid>` text, so its
-      # `item.uid < min_int_uid | int` guard compared a string with an int
-      # and failed the play (round29939660).
-      private def self.expand_replacement(replacement : String, mat : Regex::MatchData) : String
-        result = String::Builder.new
-        chars = replacement.chars
-        index = 0
-        while index < chars.size
-          if chars[index] != '\\' || index + 1 >= chars.size
-            result << chars[index]
-            index += 1
+      private struct ReplacementPart
+        getter kind : Symbol
+        getter text : String
+        getter number : Int32
+
+        def initialize(@kind : Symbol, @text : String = "", @number : Int32 = 0)
+        end
+      end
+
+      # CPython's re._parser.Tokenizer + parse_template, shared by
+      # regex_replace: control escapes are interpreted, and every group
+      # reference is validated against the compiled pattern's captures
+      # before any substitution runs.
+      private def self.parse_replacement_template(source : String, regex : Regex) : Array(ReplacementPart) # ameba:disable Metrics/CyclomaticComplexity
+        chars = source.chars
+        size = chars.size
+        groups = regex.capture_count
+        named_groups = {} of String => Int32
+        regex.name_table.each { |ordinal, name| named_groups[name] = ordinal }
+        parts = [] of ReplacementPart
+        literal = [] of Char
+        i = 0
+        while i < size
+          char = chars[i]
+          if char != '\\'
+            literal << char
+            i += 1
+            next
+          end
+          if i + 1 >= size
+            raise "bad escape (end of pattern) at position #{i}"
+          end
+          escape = chars[i + 1]
+          case escape
+          when 'g'
+            if i + 2 >= size || chars[i + 2] != '<'
+              raise "missing < at position #{i + 2}"
+            end
+            close = i + 3
+            while close < size && chars[close] != '>'
+              close += 1
+            end
+            if close >= size
+              name_text = chars[(i + 3)...size].join
+              if name_text.empty?
+                raise "missing group name at position #{size}"
+              else
+                raise "missing >, unterminated name at position #{i + 3}"
+              end
+            end
+            name = chars[(i + 3)...close].join
+            if name.empty?
+              raise "missing group name at position #{close}"
+            end
+            if name.each_char.all?(&.ascii_number?)
+              significant = name.lstrip('0')
+              value = if significant.empty?
+                        0_i64
+                      elsif significant.size > 10
+                        2_147_483_647_i64
+                      else
+                        significant.to_i64
+                      end
+              if value >= 2_147_483_647_i64 || value > groups
+                reference = value >= 2_147_483_647_i64 ? significant : value.to_s
+                raise "invalid group reference #{reference} at position #{i + 3}"
+              end
+              unless literal.empty?
+                parts << ReplacementPart.new(:literal, literal.join)
+                literal.clear
+              end
+              parts << ReplacementPart.new(:group, "", value.to_i32)
+            else
+              unless Krikri::PythonPattern.identifier_name?(name)
+                raise "bad character in group name '#{name}' at position #{i + 3}"
+              end
+              ordinal = named_groups[name]?
+              raise "unknown group name '#{name}'" unless ordinal
+              unless literal.empty?
+                parts << ReplacementPart.new(:literal, literal.join)
+                literal.clear
+              end
+              parts << ReplacementPart.new(:group, "", ordinal)
+            end
+            i = close + 1
+          when '0'
+            digits = "0"
+            j = i + 2
+            if j < size && oct_digit?(chars[j])
+              digits += chars[j].to_s
+              j += 1
+              if j < size && oct_digit?(chars[j])
+                digits += chars[j].to_s
+                j += 1
+              end
+            end
+            literal << (digits.to_i(8) & 0xff).chr
+            i = j
           else
-            index += expand_replacement_escape(result, chars, index, mat)
+            if escape.ascii_number?
+              digits = escape.to_s
+              j = i + 2
+              is_octal = false
+              if j < size && chars[j].ascii_number?
+                digits += chars[j].to_s
+                j += 1
+                if oct_digit?(escape) && oct_digit?(digits[1]) && j < size && oct_digit?(chars[j])
+                  digits += chars[j].to_s
+                  j += 1
+                  is_octal = true
+                  value = digits.to_i(8)
+                  if value > 0o377
+                    raise "octal escape value \\#{digits} outside of range 0-0o377 at position #{i}"
+                  end
+                  literal << value.chr
+                end
+              end
+              unless is_octal
+                group = digits.to_i
+                if group > groups
+                  raise "invalid group reference #{group} at position #{i + 1}"
+                end
+                unless literal.empty?
+                  parts << ReplacementPart.new(:literal, literal.join)
+                  literal.clear
+                end
+                parts << ReplacementPart.new(:group, "", group)
+              end
+              i = j
+            elsif escaped = replacement_escape(escape)
+              literal << escaped
+              i += 2
+            elsif escape.ascii_letter?
+              raise "bad escape \\#{escape} at position #{i}"
+            else
+              literal << '\\' << escape
+              i += 2
+            end
           end
         end
-        result.to_s
+        unless literal.empty?
+          parts << ReplacementPart.new(:literal, literal.join)
+        end
+        parts
       end
 
-      # One escape of a re.sub replacement template, whose backslash sits at
-      # *index*: appends what it stands for and returns what it consumed.
-      # Anything that is not a group reference or `\\` keeps its backslash
-      # as literal text.
-      private def self.expand_replacement_escape(result : String::Builder, chars : Array(Char), index : Int32, mat : Regex::MatchData) : Int32
-        escape = chars[index + 1]
-        if escape == '\\'
-          result << '\\'
-          return 2
+      private def self.oct_digit?(char : Char) : Bool
+        char >= '0' && char <= '7'
+      end
+
+      private def self.replacement_escape(char : Char) : Char?
+        case char
+        when 'a'  then '\a'
+        when 'b'  then '\b'
+        when 'f'  then '\f'
+        when 'n'  then '\n'
+        when 'r'  then '\r'
+        when 't'  then '\t'
+        when 'v'  then '\v'
+        when '\\' then '\\'
+        else           return nil
         end
-        if escape == 'g' && (close = closing_angle(chars, index + 2))
-          name = chars[(index + 3)...close].join
-          result << group_text(mat, name) unless name.empty?
-          return close + 1 - index
-        end
-        if escape.ascii_number?
-          digits = escape.to_s
-          if (second = chars[index + 2]?).try(&.ascii_number?)
-            digits += second.to_s
+      end
+
+      private def self.render_replacement(parts : Array(ReplacementPart), mat : Regex::MatchData) : String
+        String.build do |io|
+          parts.each do |part|
+            if part.kind == :literal
+              io << part.text
+            else
+              io << (mat[part.number]? || "")
+            end
           end
-          result << group_text(mat, digits)
-          return 1 + digits.size
         end
-        result << '\\' << escape
-        2
-      end
-
-      # The index of the '>' closing a `\g<name>` whose '<' sits at *open*,
-      # or nil when this is not one.
-      private def self.closing_angle(chars : Array(Char), open : Int32) : Int32?
-        return nil unless chars[open]? == '<'
-        cursor = open + 1
-        while cursor < chars.size
-          return cursor if chars[cursor] == '>'
-          cursor += 1
-        end
-        nil
-      end
-
-      # A re.sub group reference's text: a number (negative counts from the
-      # last group, as Python allows) or a group name, with a group the
-      # pattern lacks - or that did not participate - rendering as empty.
-      private def self.group_text(mat : Regex::MatchData, ref : String) : String
-        unless ref.matches?(/\A-?\d+\z/)
-          return mat[ref]? || ""
-        end
-        group = ref.to_i
-        group += mat.size if group.negative?
-        mat[group]? || ""
       end
 
       # regex_escape(re_type='python') - escapes regex special characters
       # so the value can be embedded literally into a larger pattern.
-      def self.regex_escape(s : String) : String
-        Regex.escape(s)
+      # Python 3.13's re.escape escapes exactly this set (unlike Crystal's
+      # Regex.escape, which also backslashes other punctuation).
+      PYTHON_RE_ESCAPE_CHARS   = "()[]{}?*+-|^$\\.&~# \t\n\r\v\f"
+      POSIX_BASIC_ESCAPE_CHARS = "[]*^$\\."
+
+      def self.regex_escape(s : String, re_type : String = "python") : String
+        case re_type
+        when "python"
+          String.build(s.bytesize) do |io|
+            s.each_char do |char|
+              io << '\\' if PYTHON_RE_ESCAPE_CHARS.includes?(char)
+              io << char
+            end
+          end
+        when "posix_basic"
+          String.build(s.bytesize) do |io|
+            s.each_char do |char|
+              io << '\\' if POSIX_BASIC_ESCAPE_CHARS.includes?(char)
+              io << char
+            end
+          end
+        when "posix_extended"
+          raise "Regex type (#{re_type}) not yet implemented"
+        else
+          raise "Invalid regex type (#{re_type})"
+        end
       end
 
       # jinja2's escape()/markupsafe: & < > ' " (in that order, so the
@@ -204,14 +334,15 @@ module Krikri
       # argument", as Ansible does), and a reference to a group the pattern
       # doesn't have raises too ("no such group"). A group that exists but
       # didn't participate yields nil in the returned list (Python's
-      # match.group() -> None), NOT an empty string. No group refs (or the
-      # tolerated single empty one) means "no group reference" -> the whole
-      # match. *options* carries the multiline/ignorecase kwargs
-      # Ansible's regex_search accepts.
+      # match.group() -> None), NOT an empty string. No group refs means
+      # "no group reference" -> the whole match; an explicitly empty ref is
+      # an unknown argument and raises like any other invalid ref. *options*
+      # carries the multiline/ignorecase kwargs Ansible's regex_search
+      # accepts.
       def self.regex_search(s : String, pattern : String, group_refs : Array(String) = [] of String, options : Regex::Options = Regex::Options::None) : String | Array(String?) | Nil
         match = s.match(cached_regex(pattern, options))
         return nil unless match
-        return match[0] if group_refs.empty? || (group_refs.size == 1 && group_refs.first.empty?)
+        return match[0] if group_refs.empty?
         group_refs.map do |ref|
           if named = ref.match(/^\\g<(\S+)>/).try(&.[1])
             group_capture(match, named, ref)
@@ -291,10 +422,20 @@ module Krikri
 
       # normpath() - mirrors Python's os.path.normpath: collapses
       # `.`/`..`/redundant `/` without making the path absolute
-      # (relative stays relative).
+      # (relative stays relative). POSIX keeps exactly two leading
+      # slashes ("//a/b" stays "//a/b", "//" stays "//"); three or more
+      # collapse to one.
       def self.normpath(path : String) : String
         return "." if path.empty?
         absolute = path.starts_with?('/')
+        double_slash = path.starts_with?("//") && (path.size == 2 || path[2] != '/')
+        prefix = if double_slash
+                   "//"
+                 elsif absolute
+                   "/"
+                 else
+                   ""
+                 end
         parts = path.split('/').reject { |pth| pth.empty? || pth == "." }
 
         result = [] of String
@@ -303,7 +444,7 @@ module Krikri
         end
 
         joined = result.join("/")
-        absolute ? "/#{joined}" : (joined.empty? ? "." : joined)
+        joined.empty? ? (absolute ? prefix : ".") : "#{prefix}#{joined}"
       end
 
       # realpath() - ansible's realpath is os.path.realpath, which is
@@ -359,8 +500,11 @@ module Krikri
         end
       end
 
+      # Python posixpath.basename: everything after the final '/', so a
+      # trailing slash yields "" ('a/b/' -> "", '/' -> "", '//' -> "").
       def self.basename(s : String) : String
-        File.basename(s)
+        index = s.rindex('/')
+        index ? s[(index + 1)..] : s
       end
 
       # Mirrors Python's os.path.dirname, not Crystal's File.dirname: role
@@ -433,41 +577,53 @@ module Krikri
         {drive + root + head.rstrip("\\/"), tail[i..]}
       end
 
-      # splitext() - mirrors Python's os.path.splitext: {root, ext} with
-      # ext including the leading '.' (empty string if no extension).
+      # splitext() - mirrors Python's genericpath._splitext: {root, ext}
+      # with ext including the leading '.' (empty string if no extension).
+      # Leading dots of the final component are not an extension
+      # ('..a' -> ["..a", ""]); a trailing dot is ('foo.' -> ["foo", "."]).
       def self.splitext(s : String) : {String, String}
-        ext = File.extname(s)
-        root = ext.empty? ? s : s[0, s.size - ext.size]
-        {root, ext}
+        sep_index = s.rindex('/') || -1
+        dot_index = s.rindex('.')
+        if dot_index && dot_index > sep_index
+          filename_index = sep_index + 1
+          while filename_index < dot_index
+            unless s[filename_index] == '.'
+              return {s[0...dot_index], s[dot_index..]}
+            end
+            filename_index += 1
+          end
+        end
+        {s, ""}
       end
 
       # Python's str.split(sep, maxsplit). A nil separator is the no-arg
-      # split: runs of whitespace delimit fields and leading/trailing
-      # whitespace never produces an empty field. An explicit separator is
-      # literal, so empty fields survive; an empty separator raises
-      # Python's ValueError text, and a non-negative maxsplit keeps the
-      # remainder - trailing whitespace and all - as the final field.
-      SPLIT_WHITESPACE = /[ \t\n\r\f\v]+/
-
-      def self.split_string(text : String, separator : String?, maxsplit : Int64 = -1_i64) : Array(String)
+      # split: runs of UNICODE whitespace (Char#whitespace?, like Python's
+      # str.isspace) delimit fields and leading/trailing whitespace never
+      # produces an empty field, and a non-negative maxsplit keeps the
+      # remainder - trailing whitespace and all - as the final field. An
+      # explicit separator is literal, so empty fields survive; an empty
+      # separator raises Python's ValueError text.
+      def self.split_string(text : String, separator : String?, maxsplit : Int64 = -1_i64) : Array(String) # ameba:disable Metrics/CyclomaticComplexity
         unless separator
-          parts = [] of String
+          chars = text.chars
+          size = chars.size
           offset = 0
-          size = text.size
-          if leading = SPLIT_WHITESPACE.match(text)
-            offset = leading.end(0) if leading.begin(0) == 0
+          while offset < size && chars[offset].whitespace?
+            offset += 1
           end
+          parts = [] of String
           while offset < size
             if maxsplit >= 0 && parts.size.to_i64 >= maxsplit
-              parts << text[offset..]
+              parts << chars[offset..].join
               break
             end
-            if run = SPLIT_WHITESPACE.match(text, offset)
-              parts << text[offset...run.begin(0)]
-              offset = run.end(0)
-            else
-              parts << text[offset..]
-              break
+            start = offset
+            while offset < size && !chars[offset].whitespace?
+              offset += 1
+            end
+            parts << chars[start...offset].join
+            while offset < size && chars[offset].whitespace?
+              offset += 1
             end
           end
           return parts
@@ -500,6 +656,7 @@ module Krikri
       def self.urlsplit(text : String, component : String? = nil, alias_name : String = "urlsplit") : JSON::Any
         scheme, rest = split_url_scheme(text)
         netloc, rest = split_url_netloc(rest)
+        validate_urlsplit_brackets(netloc)
         path, query, fragment = split_url_query_fragment(rest)
         hostname, port, username, password = parse_urlsplit_netloc(netloc)
 
@@ -550,6 +707,32 @@ module Krikri
           rest = rest[0...question]
         end
         {rest, query, fragment}
+      end
+
+      # CPython's urllib.parse bracket validation: a '[' or ']' must be
+      # paired, no data is allowed before '[' or after ']' other than the
+      # ':port' suffix.
+      private def self.validate_urlsplit_brackets(netloc : String) : Nil # ameba:disable Metrics/CyclomaticComplexity
+        has_open = netloc.includes?('[')
+        has_close = netloc.includes?(']')
+        if (has_open && !has_close) || (has_close && !has_open)
+          raise ArgumentError.new("Invalid IPv6 URL")
+        end
+        return unless has_open && has_close
+        hostname_and_port = netloc.rpartition('@')[2]
+        open_index = hostname_and_port.index('[')
+        return unless open_index
+        before = hostname_and_port[0...open_index]
+        raise ArgumentError.new("Invalid IPv6 URL") unless before.empty?
+        rest = hostname_and_port[(open_index + 1)..]
+        close_index = rest.index(']')
+        raise ArgumentError.new("Invalid IPv6 URL") unless close_index
+        hostname = rest[0...close_index]
+        raise ArgumentError.new("Invalid IPv6 URL") if hostname.includes?('[')
+        port = rest[(close_index + 1)..]
+        unless port.empty? || port.starts_with?(':')
+          raise ArgumentError.new("Invalid IPv6 URL")
+        end
       end
 
       # The SplitResult._hostinfo/#username/#password reads over one
@@ -615,9 +798,14 @@ module Krikri
 
       # commonpath() - mirrors Python's os.path.commonpath: the longest
       # shared leading sequence of path SEGMENTS (not a naive character
-      # prefix) across every path in *paths*.
+      # prefix) across every path in *paths*. Empty input and mixed
+      # absolute/relative paths raise Python's ValueError texts.
       def self.commonpath(paths : Array(String)) : String
-        return "" if paths.empty?
+        raise "commonpath() arg is an empty sequence" if paths.empty?
+        absolute = paths.map { |pth| pth.starts_with?('/') }
+        if absolute.includes?(true) && absolute.includes?(false)
+          raise "Can't mix absolute and relative paths"
+        end
         segments = paths.map { |pth| pth.split('/').reject(&.empty?) }
         first = segments.first
         common = first.each_with_index.take_while { |seg, i| segments.all? { |str| str[i]? == seg } }.map(&.[0])
@@ -628,40 +816,149 @@ module Krikri
       # path_join(list) - joins path components with os.path.join
       # semantics (an absolute component resets the accumulated path
       # rather than appending to it - Crystal's own File.join has no
-      # such reset).
+      # such reset). Empty components are handled Python-style:
+      # ['', 'a'] -> "a", [''] -> "", ['a', ''] -> "a/".
       def self.path_join(parts : Array(String)) : String
-        parts.reduce("") { |acc, part| part.starts_with?('/') ? part : File.join(acc, part) }
+        raise "join() missing 1 required positional argument: 'a'" if parts.empty?
+        parts.reduce("") do |acc, part|
+          if part.starts_with?('/')
+            part
+          elsif acc.empty? || acc.ends_with?('/')
+            acc + part
+          else
+            acc + "/" + part
+          end
+        end
       end
 
-      # expanduser() - a leading `~` (or `~user`, not supported - only
-      # the current-user shorthand) expands to $HOME.
-      def self.expanduser(s : String) : String
-        home = ENV["HOME"]? || ""
-        s.starts_with?("~/") ? File.join(home, s[2..]) : (s == "~" ? home : s)
+      def self.path_join(part : String) : String
+        part
+      end
+
+      # expanduser() - mirrors Python's os.path.expanduser: `~` and
+      # `~/x` expand to $HOME (falling back to the passwd home when HOME
+      # is unset), `~user` resolves through getpwnam/System::User, and an
+      # unknown user is left unchanged.
+      def self.expanduser(s : String) : String # ameba:disable Metrics/CyclomaticComplexity
+        if s.starts_with?('~') && s.size > 1 && s[1] != '/'
+          slash = s.index('/')
+          username = if slash
+                       s[1...slash]
+                     else
+                       s[1..]
+                     end
+          if !username.empty?
+            user = begin
+              System::User.find_by?(name: username)
+            rescue RuntimeError | IO::Error
+              nil
+            end
+            if user
+              rest = if slash
+                       s[slash..]
+                     else
+                       ""
+                     end
+              return user.home_directory + rest
+            end
+          end
+          return s
+        end
+        home : String = ENV["HOME"]? || begin
+          System::User.find_by?(id: LibC.getuid.to_s).try(&.home_directory) || ""
+        rescue RuntimeError | IO::Error
+          ""
+        end
+        if s == "~"
+          home
+        elsif s.starts_with?("~/")
+          home + s[1..]
+        else
+          s
+        end
       end
 
       # expandvars() - `$VAR`/`${VAR}` references replaced from the
       # CONTROLLER's own environment (unset -> left as-is, matching
-      # Python's own behavior).
-      def self.expandvars(s : String) : String
-        s.gsub(/\$\{(\w+)\}|\$(\w+)/) do |match|
-          name = $1? || $2?
-          name ? (ENV[name]? || match) : match
+      # Python's own posixpath.expandvars behavior). Braced names allow
+      # any characters up to '}'; unbraced names use Python's ASCII
+      # [A-Za-z0-9_]+ run.
+      def self.expandvars(s : String) : String # ameba:disable Metrics/CyclomaticComplexity
+        chars = s.chars
+        size = chars.size
+        result = String::Builder.new
+        i = 0
+        while i < size
+          if chars[i] != '$'
+            result << chars[i]
+            i += 1
+            next
+          end
+          if i + 1 >= size
+            result << '$'
+            break
+          end
+          if chars[i + 1] == '{'
+            close = i + 2
+            while close < size && chars[close] != '}'
+              close += 1
+            end
+            unless close < size
+              result << '$'
+              i += 1
+              next
+            end
+            name = chars[(i + 2)...close].join
+            if value = ENV[name]?
+              result << value
+            else
+              result << chars[i..close].join
+            end
+            i = close + 1
+          elsif env_name_char?(chars[i + 1])
+            j = i + 1
+            while j < size && env_name_char?(chars[j])
+              j += 1
+            end
+            name = chars[(i + 1)...j].join
+            if value = ENV[name]?
+              result << value
+            else
+              result << '$' << name
+            end
+            i = j
+          else
+            result << '$'
+            i += 1
+          end
         end
+        result.to_s
+      end
+
+      private def self.env_name_char?(char : Char) : Bool
+        char.ascii_alphanumeric? || char == '_'
       end
 
       # hash(algorithm='sha1') - wraps Python's hashlib.new(). Defaults to
       # sha1. An unknown algorithm raises hashlib's own ValueError text,
       # which keeps the spelling it was handed (`hash('NOPE')` reports
       # 'NOPE') - live-verified vs 2.21.6 (issue #2771).
-      def self.hash(s : String, algorithm : String) : String
+      def self.hash(s : String, algorithm : String = "sha1") : String # ameba:disable Metrics/CyclomaticComplexity
         openssl_name = case algorithm.downcase
-                       when "md5"    then "MD5"
-                       when "sha1"   then "SHA1"
-                       when "sha224" then "SHA224"
-                       when "sha256" then "SHA256"
-                       when "sha384" then "SHA384"
-                       when "sha512" then "SHA512"
+                       when "md5"                      then "MD5"
+                       when "sha1"                     then "SHA1"
+                       when "sha224"                   then "SHA224"
+                       when "sha256"                   then "SHA256"
+                       when "sha384"                   then "SHA384"
+                       when "sha512"                   then "SHA512"
+                       when "sha3_224"                 then "SHA3-224"
+                       when "sha3_256"                 then "SHA3-256"
+                       when "sha3_384"                 then "SHA3-384"
+                       when "sha3_512"                 then "SHA3-512"
+                       when "sha512_224", "sha512-224" then "SHA512-224"
+                       when "sha512_256", "sha512-256" then "SHA512-256"
+                       when "blake2b"                  then "BLAKE2b512"
+                       when "blake2s"                  then "BLAKE2s256"
                        else
                          raise "unsupported hash type #{algorithm}"
                        end
@@ -715,29 +1012,35 @@ module Krikri
       def self.to_uuid(s : String, namespace : String = "361E6D51-FAEC-444A-9079-341386DA8E2E") : String
         UUID.v5(s, UUID.new(namespace)).to_s
       rescue ArgumentError
-        raise "badly formed hexadecimal UUID string: #{namespace}"
+        raise "Invalid value '#{namespace}' for 'namespace': badly formed hexadecimal UUID string"
       end
 
-      # b64encode/b64decode - standard base64 (not urlsafe).
+      # b64encode/b64decode - Ansible's base64 filters, with urlsafe
+      # alphabet selection and a Python-codec `encoding` parameter.
       #
       # Ansible's b64decode is `base64.b64decode(validate=False)`: every
-      # byte outside the base64 alphabet (whitespace, punctuation, the
-      # url-safe '-'/'_' included) is discarded, and '=' does not end the
-      # quad it appears in - binascii only consults the trailing run to
-      # know whether a short final quad is complete. Crystal's decoder
-      # rejects the foreign bytes and decodes a short final quad without
-      # padding, so it cannot be used directly. The two failure wordings
-      # are binascii's own, raised as-is so the caller's plugin wrapper
-      # reads like real's.
-      def self.b64encode(s : String) : String
-        Base64.strict_encode(s)
+      # byte outside the chosen alphabet (whitespace, punctuation, and for
+      # standard encoding the url-safe '-'/'_' too) is discarded, and '='
+      # does not end the quad it appears in - binascii only consults the
+      # trailing run to know whether a short final quad is complete.
+      # Crystal's decoder rejects the foreign bytes and decodes a short
+      # final quad without padding, so it cannot be used directly. The two
+      # failure wordings are binascii's own, raised as-is so the caller's
+      # plugin wrapper reads like real's. Decoded bytes are decoded through
+      # the requested Python codec (utf-8 by default) with surrogateescape
+      # semantics: undecodable bytes become SurrogateEscape's private-use
+      # twins, valid UTF-8, which the display layer turns into "?" with
+      # Ansible's non-UTF-8 warning instead of crashing on invalid bytes.
+      def self.b64encode(s : String, urlsafe : Bool = false, encoding : String = "utf-8") : String
+        encoded = Base64.strict_encode(encode_text(s, encoding))
+        urlsafe ? encoded.tr("+/", "-_") : encoded
       end
 
-      def self.b64decode(s : String) : String
+      def self.b64decode(s : String, urlsafe : Bool = false, encoding : String = "utf-8") : String
         values = [] of Int32
         trailing_pads = 0
         s.each_byte do |byte|
-          if value = b64decode_value(byte)
+          if value = b64decode_value(byte, urlsafe)
             values << value
             trailing_pads = 0
           elsif byte == '='.ord
@@ -778,17 +1081,226 @@ module Krikri
           bytes[output] = ((v >> 16) & 0xff).to_u8
           bytes[output + 1] = ((v >> 8) & 0xff).to_u8
         end
-        String.new(bytes)
+        decode_text(bytes, encoding)
       end
 
-      private def self.b64decode_value(byte : UInt8) : Int32?
+      private def self.b64decode_value(byte : UInt8, urlsafe : Bool) : Int32?
         case byte
         when 'A'.ord.to_u8..'Z'.ord.to_u8 then byte.to_i32 - 'A'.ord
         when 'a'.ord.to_u8..'z'.ord.to_u8 then byte.to_i32 - 'a'.ord + 26
         when '0'.ord.to_u8..'9'.ord.to_u8 then byte.to_i32 - '0'.ord + 52
         when '+'.ord.to_u8                then 62
         when '/'.ord.to_u8                then 63
+        when '-'.ord.to_u8                then urlsafe ? 62 : nil
+        when '_'.ord.to_u8                then urlsafe ? 63 : nil
         end
+      end
+
+      # Python codec lookup for b64encode/b64decode's `encoding` parameter.
+      # Common built-in codecs (utf-8, ascii, latin-1, utf-16 family) are
+      # handled directly; everything else PythonCodecs knows converts via
+      # iconv. Unknown names raise Python's LookupError text.
+      private def self.codec_lookup(encoding : String) : {String, String?}
+        key = PythonCodecs.normalized(encoding)
+        iconv = PythonCodecs::ICONV_NAMES[key]? || PythonCodecs::EXTRA_ICONV_NAMES[key]?
+        if key == "utf_8_sig"
+          return {key, nil}
+        end
+        unless iconv || PythonCodecs::UNTRANSLATABLE.includes?(key)
+          raise "unknown encoding: #{encoding}"
+        end
+        {key, iconv}
+      end
+
+      private def self.encode_text(s : String, encoding : String) : Bytes
+        key, iconv = codec_lookup(encoding)
+        lower = (iconv || key).downcase
+        case lower
+        when "utf-8", "utf8", "utf", "u8", "cp65001"
+          s.to_slice
+        when "ascii"
+          encode_single_byte(s, 0x7F, "ascii", "ordinal not in range(128)")
+        when "iso8859-1", "latin1", "l1", "iso-8859-1"
+          encode_single_byte(s, 0xFF, "latin-1", "ordinal not in range(256)")
+        when "utf-16"
+          encode_utf16(s, bom: true, little: native_little_endian?)
+        when "utf-16le"
+          encode_utf16(s, bom: false, little: true)
+        when "utf-16be"
+          encode_utf16(s, bom: false, little: false)
+        else
+          if key == "utf_8_sig"
+            buffer = IO::Memory.new
+            buffer.write(Bytes[0xEF_u8, 0xBB_u8, 0xBF_u8])
+            buffer.write(s.to_slice)
+            buffer.to_slice
+          else
+            iconv_convert(s.to_slice, "UTF-8", iconv || encoding)
+          end
+        end
+      end
+
+      private def self.decode_text(bytes : Bytes, encoding : String) : String # ameba:disable Metrics/CyclomaticComplexity
+        key, iconv = codec_lookup(encoding)
+        if key == "utf_8_sig"
+          if bytes.size >= 3 && bytes[0] == 0xEF_u8 && bytes[1] == 0xBB_u8 && bytes[2] == 0xBF_u8
+            return String.new(bytes[3, bytes.size - 3])
+          else
+            return String.new(bytes)
+          end
+        end
+        lower = (iconv || key).downcase
+        case lower
+        when "utf-8", "utf8", "utf", "u8", "cp65001"
+          String.new(bytes)
+        when "ascii"
+          decode_ascii(bytes)
+        when "iso8859-1", "latin1", "l1", "iso-8859-1"
+          String.build(bytes.size) do |io|
+            bytes.each { |byte| io << byte.unsafe_chr }
+          end
+        when "utf-16"
+          decode_utf16(bytes, bom: true, little: native_little_endian?)
+        when "utf-16le"
+          decode_utf16(bytes, bom: false, little: true)
+        when "utf-16be"
+          decode_utf16(bytes, bom: false, little: false)
+        else
+          SurrogateEscape.decode(iconv_convert(bytes, iconv || encoding, "UTF-8"))
+        end
+      end
+
+      private def self.encode_single_byte(s : String, max_ord : Int32, codec : String,
+                                          reason : String) : Bytes
+        output = IO::Memory.new
+        s.each_char_with_index do |char, index|
+          codepoint = char.ord
+          if codepoint >= SurrogateEscape::TWIN_BASE && codepoint <= SurrogateEscape::TWIN_BASE + 0x7F
+            output.write_byte((0x80 + codepoint - SurrogateEscape::TWIN_BASE).to_u8)
+          elsif codepoint <= max_ord
+            output.write_byte(codepoint.to_u8)
+          else
+            raise "'#{codec}' codec can't encode character '\\u#{codepoint.to_s(16)}' in position #{index}: #{reason}"
+          end
+        end
+        output.to_slice
+      end
+
+      private def self.decode_ascii(bytes : Bytes) : String
+        String.build(bytes.size) do |io|
+          bytes.each do |byte|
+            if byte < 0x80
+              io << byte.unsafe_chr
+            else
+              io << twin_char(byte)
+            end
+          end
+        end
+      end
+
+      private def self.twin_char(byte : UInt8) : Char
+        (SurrogateEscape::TWIN_BASE + byte - 0x80).chr
+      end
+
+      private def self.native_little_endian? : Bool
+        IO::ByteFormat::SystemEndian == IO::ByteFormat::LittleEndian
+      end
+
+      private def self.encode_utf16(s : String, bom : Bool, little : Bool) : Bytes
+        io = IO::Memory.new
+        if bom
+          write_u16(io, 0xFEFF_u16, little)
+        end
+        s.each_char do |char|
+          codepoint = char.ord
+          if codepoint >= 0x10000
+            codepoint -= 0x10000
+            write_u16(io, (0xD800 + (codepoint >> 10)).to_u16, little)
+            write_u16(io, (0xDC00 + (codepoint & 0x3FF)).to_u16, little)
+          else
+            write_u16(io, codepoint.to_u16, little)
+          end
+        end
+        io.to_slice
+      end
+
+      private def self.decode_utf16(bytes : Bytes, bom : Bool, little : Bool) : String # ameba:disable Metrics/CyclomaticComplexity
+        offset = 0
+        actual_little = little
+        if bom
+          if bytes.size >= 2
+            if bytes[0] == 0xFF_u8 && bytes[1] == 0xFE_u8
+              actual_little = true
+              offset = 2
+            elsif bytes[0] == 0xFE_u8 && bytes[1] == 0xFF_u8
+              actual_little = false
+              offset = 2
+            else
+              actual_little = native_little_endian?
+            end
+          else
+            return String.build { |io| bytes.each { |byte| io << twin_char(byte) } }
+          end
+        end
+        input = IO::Memory.new(bytes[offset, bytes.size - offset])
+        output = String::Builder.new
+        while input.pos + 1 < input.size
+          unit = read_u16(input, actual_little)
+          if unit >= 0xD800_u16 && unit <= 0xDBFF_u16
+            if input.pos + 1 < input.size
+              next_unit = read_u16(input, actual_little)
+              if next_unit >= 0xDC00_u16 && next_unit <= 0xDFFF_u16
+                codepoint = 0x10000 + (((unit - 0xD800_u16).to_i32 << 10) + (next_unit - 0xDC00_u16).to_i32)
+                output << codepoint.chr
+              else
+                output << '?'
+                output << next_unit.to_i32.chr unless next_unit >= 0xD800_u16 && next_unit <= 0xDFFF_u16
+              end
+            else
+              output << '?'
+            end
+          elsif unit >= 0xDC00_u16 && unit <= 0xDFFF_u16
+            output << '?'
+          else
+            output << unit.to_i32.chr
+          end
+        end
+        if input.pos < input.size
+          output << twin_char(bytes[offset + input.pos])
+        end
+        output.to_s
+      end
+
+      private def self.write_u16(io : IO, value : UInt16, little : Bool) : Nil
+        if little
+          io.write_bytes(value, IO::ByteFormat::LittleEndian)
+        else
+          io.write_bytes(value, IO::ByteFormat::BigEndian)
+        end
+      end
+
+      private def self.read_u16(io : IO, little : Bool) : UInt16
+        if little
+          io.read_bytes(UInt16, IO::ByteFormat::LittleEndian)
+        else
+          io.read_bytes(UInt16, IO::ByteFormat::BigEndian)
+        end
+      end
+
+      private def self.iconv_convert(bytes : Bytes, from : String, to : String) : Bytes
+        output = IO::Memory.new
+        error = IO::Memory.new
+        status = begin
+          Process.run("iconv", ["-f", from, "-t", to],
+            input: IO::Memory.new(bytes), output: output, error: error)
+        rescue File::Error
+          raise "unknown encoding: #{from}"
+        end
+        unless status.success?
+          message = error.to_s.strip
+          raise message.empty? ? "codec conversion failed" : message
+        end
+        output.to_slice
       end
 
       # from_json() - parses a JSON string into a real structure;
@@ -947,13 +1459,31 @@ module Krikri
       # the keys too), so Ansible's set filters treat a dict operand as
       # its key list - e.g. ansible_facts.packages is a dict keyed by
       # package name, and `['podman'] | difference(ansible_facts.packages)`
-      # is empty when the key exists. Coercing a non-array operand to an
-      # empty list instead makes the subtraction silently do nothing.
+      # is empty when the key exists. A string iterates its characters,
+      # matching Python's set("abc") -> {"a","b","c"}. A non-iterable
+      # scalar raises Python's TypeError wording instead of silently
+      # becoming an empty set (which used to make set filters no-ops).
       def self.to_set_items(value : JSON::Any) : Array(JSON::Any)
-        if hash = value.as_h?
-          dict_key_items(hash)
+        case raw = value.raw
+        when Array
+          raw
+        when Hash
+          dict_key_items(raw)
+        when String
+          if Krikri.bigint_digits(raw)
+            raise "argument of type 'int' is not iterable"
+          end
+          raw.chars.map { |char| JSON::Any.new(char.to_s) }
+        when Nil
+          raise "argument of type 'NoneType' is not iterable"
+        when Bool
+          raise "argument of type 'bool' is not iterable"
+        when Int64, Int32
+          raise "argument of type 'int' is not iterable"
+        when Float64
+          raise "argument of type 'float' is not iterable"
         else
-          value.as_a? || [] of JSON::Any
+          raise "argument of type '#{raw.class}' is not iterable"
         end
       end
 
@@ -1438,9 +1968,57 @@ module Krikri
         when "keep"       then existing
         when "append"     then JSON::Any.new(base_list + other_list)
         when "prepend"    then JSON::Any.new(other_list + base_list)
-        when "append_rp"  then JSON::Any.new((base_list + other_list).uniq(&.to_json))
-        when "prepend_rp" then JSON::Any.new((other_list + base_list).uniq(&.to_json))
+        when "append_rp"  then JSON::Any.new(base_list.reject { |item| other_list.any? { |other| python_equal?(item, other) } } + other_list)
+        when "prepend_rp" then JSON::Any.new(other_list + base_list.reject { |item| other_list.any? { |other| python_equal?(item, other) } })
         else                   new
+        end
+      end
+
+      # Python's `==` on JSON-model values (used by list_merge's
+      # append_rp/prepend_rp `item in other`): bools are ints (True == 1),
+      # ints compare numerically with floats (1 == 1.0), and lists/dicts
+      # compare structurally.
+      private def self.python_equal?(a : JSON::Any, b : JSON::Any) : Bool # ameba:disable Metrics/CyclomaticComplexity
+        case raw_a = a.raw
+        when Nil
+          b.raw.nil?
+        when Bool
+          case raw_b = b.raw
+          when Bool    then raw_a == raw_b
+          when Int64   then (raw_a ? 1_i64 : 0_i64) == raw_b
+          when Float64 then (raw_a ? 1.0 : 0.0) == raw_b
+          else              false
+          end
+        when Int64
+          case raw_b = b.raw
+          when Bool    then raw_a == (raw_b ? 1_i64 : 0_i64)
+          when Int64   then raw_a == raw_b
+          when Float64 then raw_a.to_f == raw_b
+          else              false
+          end
+        when Float64
+          case raw_b = b.raw
+          when Bool    then raw_a == (raw_b ? 1.0 : 0.0)
+          when Int64   then raw_a == raw_b.to_f
+          when Float64 then raw_a == raw_b
+          else              false
+          end
+        when String
+          raw_b_str = b.as_s?
+          raw_b_str.nil? ? false : raw_a == raw_b_str
+        when Array
+          raw_b_arr = b.as_a?
+          return false if raw_b_arr.nil? || raw_a.size != raw_b_arr.size
+          raw_a.each_with_index.all? { |item, index| python_equal?(item, raw_b_arr[index]) }
+        when Hash
+          raw_b_hash = b.as_h?
+          return false if raw_b_hash.nil? || raw_a.size != raw_b_hash.size
+          raw_a.all? do |key, item|
+            other = raw_b_hash[key]?
+            other.nil? ? false : python_equal?(item, other)
+          end
+        else
+          a == b
         end
       end
 
@@ -1513,13 +2091,22 @@ module Krikri
       end
 
       # Python iteration of a filter argument: a list's items, a string's
-      # characters, a dict's keys.
+      # characters, a dict's keys. A non-iterable scalar raises Python's
+      # TypeError text ("'int' object is not iterable").
       def self.iterable(value : JSON::Any) : Array(JSON::Any)
         case raw = value.raw
-        when Array  then raw
-        when String then raw.chars.map { |char| JSON::Any.new(char.to_s) }
-        when Hash   then dict_key_items(raw)
-        else             [] of JSON::Any
+        when Array then raw
+        when String
+          if Krikri.bigint_digits(raw)
+            raise "'int' object is not iterable"
+          end
+          raw.chars.map { |char| JSON::Any.new(char.to_s) }
+        when Hash         then dict_key_items(raw)
+        when Nil          then raise "'NoneType' object is not iterable"
+        when Bool         then raise "'bool' object is not iterable"
+        when Int64, Int32 then raise "'int' object is not iterable"
+        when Float64      then raise "'float' object is not iterable"
+        else                   raise "'#{raw.class}' object is not iterable"
         end
       end
 
@@ -1537,14 +2124,31 @@ module Krikri
       end
 
       def self.log(value : JSON::Any, base : JSON::Any? = nil) : Float64
-        num = number_of(value)
-        base ? Math.log(num, number_of(base, Math::E)) : Math.log(num)
+        num = real_number(value, "log")
+        raise "math domain error" unless num > 0.0
+        unless base
+          return Math.log(num)
+        end
+        base_num = real_number(base, "log")
+        raise "math domain error" unless base_num > 0.0
+        raise "float division by zero" if base_num == 1.0
+        base_num == 10.0 ? Math.log10(num) : Math.log(num, base_num)
       end
 
       def self.pow(value : JSON::Any, exponent : JSON::Any) : Float64
-        number_of(value) ** number_of(exponent)
+        num = real_number(value, "pow")
+        exp = real_number(exponent, "pow")
+        if num == 0.0 && exp < 0.0
+          raise "math domain error"
+        end
+        if num < 0.0 && exp != exp.trunc
+          raise "math domain error"
+        end
+        num ** exp
       end
 
+      # Numeric coercion for list_mergeby's sorting key (numbers stay
+      # numeric; other values fall back to the default).
       private def self.number_of(value : JSON::Any, default : Float64 = 0.0) : Float64
         case raw = value.raw
         when Int64, Float64 then raw.to_f
@@ -1553,8 +2157,31 @@ module Krikri
         end
       end
 
+      private def self.real_number(value : JSON::Any, function : String) : Float64
+        case raw = value.raw
+        when Int64   then raw.to_f
+        when Float64 then raw
+        when Bool    then raw ? 1.0 : 0.0
+        when String
+          if digits = Krikri.bigint_digits(raw)
+            digits.to_big_i.to_f
+          else
+            raise "#{function}() can only be used on numbers: must be real number, not str"
+          end
+        when Nil
+          raise "#{function}() can only be used on numbers: must be real number, not NoneType"
+        when Array
+          raise "#{function}() can only be used on numbers: must be real number, not list"
+        when Hash
+          raise "#{function}() can only be used on numbers: must be real number, not dict"
+        else
+          raise "#{function}() can only be used on numbers: must be real number, not #{raw.class}"
+        end
+      end
+
       # `combinations(n)` / `permutations(n=len)`: itertools order.
       def self.combinations(items : Array(JSON::Any), n : Int32) : Array(Array(JSON::Any))
+        raise "r must be non-negative" if n < 0
         return [[] of JSON::Any] if n == 0
         return [] of Array(JSON::Any) if n > items.size || items.empty?
         head = items.first
@@ -1563,6 +2190,7 @@ module Krikri
       end
 
       def self.permutations(items : Array(JSON::Any), n : Int32) : Array(Array(JSON::Any))
+        raise "r must be non-negative" if n < 0
         return [[] of JSON::Any] if n == 0
         return [] of Array(JSON::Any) if n > items.size || items.empty?
         result = [] of Array(JSON::Any)
@@ -1573,22 +2201,53 @@ module Krikri
         result
       end
 
-      # `rekey_on_member(member, duplicates='error')`: list of dicts to a dict
-      # keyed by each item's `member` value. Real builds a Python dict, so a
-      # non-string member keeps its native key type (int 1 stays 1, distinct
-      # from "1"); the string-keyed JSON model carries that type in the
-      # engine's marked-key encoding, which its key decode/format paths undo.
+      # `rekey_on_member(member, duplicates='error')`: list of dicts (or a
+      # dict, whose VALUES are iterated) to a dict keyed by each item's
+      # `member` value. Real builds a Python dict, so a non-string member
+      # keeps its native key type (int 1 stays 1, distinct from "1"); the
+      # string-keyed JSON model carries that type in the engine's marked-key
+      # encoding, which its key decode/format paths undo. Validation and
+      # error wording match ansible-core's mathstuff.rekey_on_member.
       def self.rekey_on_member(value : JSON::Any, member : String, duplicates : String = "error") : JSON::Any
+        unless duplicates == "error" || duplicates == "overwrite"
+          raise "duplicates parameter to rekey_on_member has unknown value #{PythonRepr.string(duplicates)}"
+        end
+        items = if hash = value.as_h?
+                  hash.values
+                elsif list = value.as_a?
+                  list
+                else
+                  raise "Type is not a valid list, set, or dict"
+                end
         result = {} of String => JSON::Any
-        (value.as_a? || [] of JSON::Any).each do |item|
-          key = item.as_h?.try(&.[member]?) || next
+        items.each do |item|
+          hash = item.as_h? || raise "List item is not a valid dict"
+          unless hash.has_key?(member)
+            raise "Key #{PythonRepr.string(member)} was not found."
+          end
+          key = hash[member]
           key_text = json_native_key(key)
-          if duplicates == "error" && result.has_key?(key_text)
-            raise "rekey_on_member: duplicate key '#{key.as_s? || key.to_json}'"
+          if result.has_key?(key_text)
+            if duplicates == "error"
+              raise "Key #{python_repr_value(key)} is not unique, cannot convert to dict."
+            end
           end
           result[key_text] = item
         end
         JSON::Any.new(result)
+      end
+
+      # Python repr() of a scalar key for rekey_on_member's duplicate error.
+      private def self.python_repr_value(value : JSON::Any) : String
+        case raw = value.raw
+        when String      then PythonRepr.string(raw)
+        when Nil         then "None"
+        when Bool        then raw ? "True" : "False"
+        when Int64       then raw.to_s
+        when Float64     then raw.to_s
+        when Array, Hash then value.to_json
+        else                  raw.to_s
+        end
       end
 
       # The marked-key encoding (KrikriJinja::KEY_MARKER) for a JSON key
@@ -1738,7 +2397,12 @@ module Krikri
         return -1 if a_pre && !b_pre
         return 1 if !a_pre && b_pre
         return 0 if a_pre == b_pre
-        (apre = a_pre) && (bpre = b_pre) ? apre <=> bpre : 0
+        if apre = a_pre
+          if bpre = b_pre
+            return apre <=> bpre
+          end
+        end
+        0
       end
 
       # ansible.utils.version.SemanticVersion (version_type='semver' /
@@ -1805,9 +2469,10 @@ module Krikri
       # alpha/a, beta/b, c/pre/preview/rc all normalize to the ranks
       # a/b/rc below), optional post tag (post/rev/r - and a bare
       # numeric suffix `1.0-1` counts as `1.0.post1`), optional dev tag,
-      # and an optional `+local` body. Surrounding whitespace and
-      # leading/trailing dots are trimmed before matching (the pattern
-      # itself is case-insensitive, so `1.0RC1` works). Ordering is
+      # and an optional `+local` body. Surrounding whitespace is accepted
+      # by the pattern itself (case-insensitive, so `1.0RC1` works);
+      # leading/trailing dots are invalid, as in packaging.Version.
+      # Ordering is
       # packaging's _cmpkey, which is NOT the loose prefix-exhaustion
       # scan: release segments pad with zeros (1.0 == 1 == 1.0.0.0), and
       # every tag slot carries a sentinel - a dev-only release sits in
@@ -1848,8 +2513,7 @@ module Krikri
       end
 
       private def self.pep440_parse(s : String) : Pep440Parsed
-        text = s.lstrip('.').rstrip('.')
-        parsed = PEP440_VERSION_RE.match(text)
+        parsed = PEP440_VERSION_RE.match(s)
         raise VersionCompareError.new("Invalid version: '#{s}'") unless parsed
         pre = nil
         if letter = parsed["pre_l"]?
