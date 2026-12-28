@@ -1,0 +1,64 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [urlencode a list without pairs] ******************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.urlencode' failed: not enough values to unpack (expected 2, got 1)
+
+Task failed.
+Origin: <WORK>/playbook.yml:4:7
+
+2   gather_facts: false
+3   tasks:
+4     - name: urlencode a list without pairs
+        ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:5:7
+
+3   tasks:
+4     - name: urlencode a list without pairs
+5       debug:
+        ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The filter plugin 'ansible.builtin.urlencode' failed: not enough values to unpack (expected 2, got 1)
+Origin: <WORK>/playbook.yml:6:14
+
+4     - name: urlencode a list without pairs
+5       debug:
+6         msg: "{{ ['a', 'b'] | urlencode }}"
+               ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.urlencode' failed: not enough values to unpack (expected 2, got 1)"}
+...ignoring
+
+TASK [urlencode pairs still works] *********************************************
+ok: [localhost] => {
+    "msg": "a=b&c=d"
+}
+
+TASK [urlencode a list without pairs inside a template file] *******************
+[ERROR]: Task failed: The filter plugin 'ansible.builtin.urlencode' failed: not enough values to unpack (expected 2, got 1)
+
+Task failed.
+Origin: <WORK>/playbook.yml:13:7
+
+11         msg: "{{ [['a', 'b'], ['c', 'd']] | urlencode }}"
+12
+13     - name: urlencode a list without pairs inside a template file
+         ^ column 7
+
+<<< caused by >>>
+
+The filter plugin 'ansible.builtin.urlencode' failed: not enough values to unpack (expected 2, got 1)
+Origin: <WORK>/templates/bad.j2
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: The filter plugin 'ansible.builtin.urlencode' failed: not enough values to unpack (expected 2, got 1)"}
+...ignoring
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=3    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=2   
+

@@ -1,0 +1,19 @@
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: urlencode a list without pairs
+      debug:
+        msg: "{{ ['a', 'b'] | urlencode }}"
+      ignore_errors: true
+
+    - name: urlencode pairs still works
+      debug:
+        msg: "{{ [['a', 'b'], ['c', 'd']] | urlencode }}"
+
+    - name: urlencode a list without pairs inside a template file
+      template:
+        src: templates/bad.j2
+        dest: "{{ work_dir }}/bad.out"
+      vars:
+        work_dir: "{{ playbook_dir }}/out"
+      ignore_errors: true
