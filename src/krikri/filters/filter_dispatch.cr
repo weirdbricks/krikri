@@ -1222,6 +1222,28 @@ module Krikri
           sort_keys = (arg = kwargs["sort_keys"]?) ? truthy?(arg) : false
           ensure_ascii = (arg = kwargs["ensure_ascii"]?) ? truthy?(arg) : true
           JSON::Any.new(FilterCore.to_json(strict_render_deferred_leaves(value), indent, sort_keys, ensure_ascii))
+        when "urlencode"
+          # Jinja2's do_urlencode (ansible.builtin.urlencode) via the shared
+          # engine implementation: string percent-encoded with `/` kept,
+          # mapping/sequence pairs quote_plus'd, and pair-unpacking failures
+          # (e.g. `['a','b'] | urlencode`) surfacing with CPython's
+          # expected/got wording inside the filter-plugin wrapper (#3608).
+          positional, kwargs = split_positional_and_kwargs(filter_args, any_kwarg: true)
+          if unknown = kwargs.keys.first?
+            raise "do_urlencode() got an unexpected keyword argument '#{unknown}'"
+          end
+          unless positional.empty?
+            raise "do_urlencode() takes 1 positional argument but #{positional.size + 1} were given"
+          end
+          if undefined_passthrough?(value)
+            value
+          else
+            begin
+              delegate_to_jinja_filter("urlencode", value, kwargs)
+            rescue ex : KrikriJinja::TemplateError
+              raise ex.raw_message
+            end
+          end
         when "b64encode"
           # b64encode(encoding='utf-8', urlsafe=False) - Ansible's own
           # filter. Entirely unimplemented before - a bare `{{ }}` task

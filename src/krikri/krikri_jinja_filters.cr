@@ -2738,6 +2738,18 @@ module Krikri
         end
       end
 
+      urlencode_builtin = KrikriJinja::BUILTIN_FILTERS["urlencode"]
+      KrikriJinja.register_default_filter("urlencode") do |value, args, kwargs, context|
+        begin
+          urlencode_builtin.call(value, args, kwargs, context)
+        rescue ex : KrikriJinja::TemplateError
+          message = ex.raw_message
+          raise ex if message.starts_with?("The filter plugin '")
+          raise KrikriJinja::TemplateError.new(
+            PluginFailure.message("filter", "ansible.builtin.urlencode", message), 0, kind: ex.kind)
+        end
+      end
+
       dictsort_builtin = KrikriJinja::BUILTIN_FILTERS["dictsort"]
       KrikriJinja.register_default_filter("dictsort") do |value, args, kwargs, context|
         unless value.raw.is_a?(Hash)
