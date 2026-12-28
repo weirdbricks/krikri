@@ -13,6 +13,7 @@ require "./filter_engine"
 require "./array_slicer"
 require "./variable_lookup"
 require "./jinja_renderer"
+require "../jinja_datetime"
 require "../python_lookup_runner"
 require "./undefined"
 require "../variable_substitutor"
@@ -284,6 +285,23 @@ module Krikri
       #
       # Only VarSubstitutor's outermost `{{ }}` expansion may call this.
       def evaluate_output(expr : String) : String
+        # Mixed-text (literal text around a `{{ }}` span) and other final
+        # text output renders a datetime through Python's str(datetime)
+        # (space-separated), while a whole-span task argument keeps its
+        # isoformat JSON form (issue #3613). The context must live on the
+        # original method: a reopened `previous_def` patch in another file
+        # depends on require order and lost to this definition in the
+        # krikri-playbook binary (the krikri_jinja_filters require cycle
+        # parsed it first).
+        JinjaDateTime.enter_str_output
+        begin
+          evaluate_output_body(expr)
+        ensure
+          JinjaDateTime.exit_str_output
+        end
+      end
+
+      private def evaluate_output_body(expr : String) : String
         rendered = evaluate(expr)
 
         # Only a result that LOOKS like a container is worth a second,

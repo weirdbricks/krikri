@@ -1,0 +1,30 @@
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: mixed debug msg
+      debug: {msg: "x{{ '2023-01-01 01:02:03' | to_datetime }}x"}
+    - name: whole debug msg
+      debug: {msg: "{{ '2023-01-01 01:02:03' | to_datetime }}"}
+    - name: mixed to_json
+      debug: {msg: "x{{ '2023-01-01 01:02:03' | to_datetime | to_json }}x"}
+    - name: whole string filter
+      debug: {msg: "{{ '2023-01-01 01:02:03' | to_datetime | string }}"}
+    - name: mixed copy content
+      copy:
+        dest: mixed.txt
+        content: "x{{ '2023-01-01 01:02:03' | to_datetime }}x"
+    - name: whole copy content
+      copy:
+        dest: whole.txt
+        content: "{{ '2023-01-01 01:02:03' | to_datetime }}"
+    - name: show mixed copy content
+      debug: {msg: "{{ lookup('file', 'mixed.txt') }}"}
+    - name: show whole copy content
+      debug: {msg: "{{ lookup('file', 'whole.txt') }}"}
+    - name: template file
+      template:
+        src: t.j2
+        dest: rendered.txt
+    - name: show rendered template
+      debug: {msg: "{{ lookup('file', 'rendered.txt') }}"}

@@ -1,5 +1,6 @@
 require "../executor_vars_context"
 require "../../lookup_replay"
+require "../../jinja_datetime"
 
 module Krikri
   class TaskExecutor
@@ -43,6 +44,36 @@ module Krikri
       LookupReplay.scope do |_|
         native_typed_value_unscoped(substitutor, stripped_value, omit_as_sentinel)
       end
+    end
+
+    # A whole-span value consumed by a str/path option (copy's `content:`)
+    # is converted through Python's str() by ansible's argspec, so a
+    # datetime renders with the space-separated str() form rather than its
+    # isoformat JSON one (issue #3613, live-verified vs ansible-core 2.21.6:
+    # `copy: content: "{{ '2023-01-01 01:02:03' | to_datetime }}"` writes
+    # `2023-01-01 01:02:03`, while debug's JSON result keeps the T form).
+    private def native_typed_str_value(substitutor : VarSubstitutor, stripped_value : String) : String?
+      JinjaDateTime.enter_str_output
+      begin
+        native_typed_value(substitutor, stripped_value)
+      ensure
+        JinjaDateTime.exit_str_output
+      end
+    end
+
+    # The decoded STRING payload behind a NATIVE_TYPED_PREFIX wire value,
+    # or nil for a container/scalar/non-string form. Used by copy's
+    # whole-span str-typed `content:` so a datetime evaluated under
+    # #native_typed_str_value arrives as its plain str() text without the
+    # marker (issue #3613).
+    private def native_typed_string_value(wire : String) : String?
+      return nil unless wire.starts_with?(Krikri::NATIVE_TYPED_PREFIX)
+      parsed = begin
+        Krikri.decode_native_wire_json(wire[Krikri::NATIVE_TYPED_PREFIX.size..])
+      rescue JSON::ParseException
+        nil
+      end
+      parsed.try(&.as_s?)
     end
 
     private def native_typed_value_unscoped(substitutor : VarSubstitutor, stripped_value : String,

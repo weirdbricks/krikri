@@ -4187,24 +4187,6 @@ end
 Krikri::KrikriJinjaFilters.register
 Krikri::KrikriJinjaFilters.register_tests
 
-# The mixed-text (literal text around `{{ }}`) output path renders a
-# datetime with Python's str() rather than its whole-span isoformat JSON
-# form (issue #3604). Mark that path for the duration of one span.
-module Krikri
-  module VariableSubstitutor
-    class ExpressionEvaluator
-      def evaluate_output(expr : String) : String
-        JinjaDateTime.enter_str_output
-        begin
-          previous_def
-        ensure
-          JinjaDateTime.exit_str_output
-        end
-      end
-    end
-  end
-end
-
 # The engine's registered filter-name snapshot for the registry-hygiene sync
 # spec (test/unit/filter_name_sync_test.cr). Captured once at load time so
 # later per-render role-local filter registrations on the shared default

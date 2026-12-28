@@ -347,7 +347,9 @@ module Krikri
                        # same rescue chain as every other msg shape.
                        render_debug_msg_container(substitutor, msg_container)
                      else
-                       (native_containers || native_msg_param || set_stats_data_param || uri_body_param || copy_content_param) && whole_single_span ? native_typed_value(substitutor, stripped_value) : nil
+                       if (native_containers || native_msg_param || set_stats_data_param || uri_body_param || copy_content_param) && whole_single_span
+                         copy_content_param ? native_typed_str_value(substitutor, stripped_value) : native_typed_value(substitutor, stripped_value)
+                       end
                      end
       unless native_typed
         # A set_fact param whose parse-time wire is a JSON container
@@ -385,7 +387,11 @@ module Krikri
       # the explicit-null NONE_SENTINEL flow stay exactly as they were
       # (issue #1959).
       if copy_content_param && native_typed
-        native_typed = json_container_param_wire(substitutor, native_typed)
+        if text = native_typed_string_value(native_typed)
+          native_typed = text
+        else
+          native_typed = json_container_param_wire(substitutor, native_typed)
+        end
       end
       native_typed
     end
