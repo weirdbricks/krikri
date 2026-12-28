@@ -1,0 +1,7 @@
+PATH={{ template_path }}
+FULL={{ template_fullpath }}
+DEST={{ template_destpath }}
+MANAGED={{ ansible_managed }}
+DEFINED={{ [template_host is defined, template_uid is defined, template_mtime is defined, template_run_date is defined] | join(',') }}
+MTIME_TYPE={{ template_mtime | type_debug }}
+RUN_TYPE={{ template_run_date | type_debug }}

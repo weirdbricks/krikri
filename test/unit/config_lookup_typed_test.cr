@@ -302,6 +302,62 @@ describe "lookup('config', ...) typed values" do
     Krikri::AnsibleConfigDefinitions::TABLE["PAGER"]["default"].as_s.must_equal("less")
   end
 
+  # Issue #3611: plugin-scoped config definitions beyond shell/remote_tmp and
+  # connection/ssh/ssh_executable are baked from ansible-core 2.21.6 and
+  # resolve with their declared type, env/vars/default layers and origin.
+  it "bakes representative plugin-scoped config definitions" do
+    to = Krikri::AnsiblePluginConfigDefinitions::TABLE
+    to["become"]["sudo"]["become_user"]["default"].as_s.must_equal("root")
+    to["connection"]["local"]["pipelining"]["default"].as_bool.must_equal(false)
+    to["shell"]["sh"]["system_tmpdirs"]["default"].as_a.map(&.as_s).must_equal(["/var/tmp", "/tmp"])
+    to["callback"]["default"]["display_skipped_hosts"]["default"].as_bool.must_equal(true)
+    to["lookup"]["template"]["trim_blocks"]["default"].as_bool.must_equal(true)
+  end
+
+  it "resolves plugin-scoped options with types and origin on both engines" do
+    with_env({"ANSIBLE_SUDO_CHDIR" => nil, "ANSIBLE_HOST_KEY_CHECKING" => nil}) do
+      evaluator = Krikri::VariableSubstitutor::ExpressionEvaluator.new(Hash(String, JSON::Any).new)
+      evaluator.evaluate("lookup('config', 'become_user', plugin_type='become', plugin_name='sudo')").must_equal("root")
+      evaluator.evaluate("q('config', 'pipelining', plugin_type='connection', plugin_name='local')").must_equal("[false]")
+      evaluator.evaluate("q('config', 'become_success_timeout', plugin_type='connection', plugin_name='local')").must_equal("[10]")
+      Krikri.parse_json_or_python_literal(
+        evaluator.evaluate("q('config', 'system_tmpdirs', plugin_type='shell', plugin_name='sh')")
+      ).as_a.first.as_a.map(&.as_s).must_equal(["/var/tmp", "/tmp"])
+      evaluator.evaluate("q('config', 'display_skipped_hosts', plugin_type='callback', plugin_name='default')").must_equal("[true]")
+
+      renderer = Krikri::VariableSubstitutor::JinjaRenderer.new({} of String => JSON::Any)
+      renderer.evaluate_value!("lookup('config', 'pipelining', plugin_type='connection', plugin_name='local')").try(&.raw).as?(Bool).must_equal(false)
+      renderer.evaluate_value!("lookup('config', 'become_success_timeout', plugin_type='connection', plugin_name='local')").try(&.as_i64?).must_equal(10_i64)
+      renderer.evaluate_value!("lookup('config', 'system_tmpdirs', plugin_type='shell', plugin_name='sh')").try(&.raw).as?(Array).try(&.map(&.as_s)).must_equal(["/var/tmp", "/tmp"])
+    end
+  end
+
+  it "resolves the env and var layers and reports real origin labels for plugin-scoped options" do
+    with_env({"ANSIBLE_SUDO_CHDIR" => "/env/sudo", "ANSIBLE_BECOME_USER" => nil}) do
+      evaluator = Krikri::VariableSubstitutor::ExpressionEvaluator.new(Hash(String, JSON::Any).new)
+      JSON.parse(evaluator.evaluate("q('config', 'sudo_chdir', plugin_type='become', plugin_name='sudo', show_origin=True)"))
+        .as_a.first.as_a.map(&.as_s).must_equal(["/env/sudo", "env: ANSIBLE_SUDO_CHDIR"])
+
+      vars = {"ansible_become_user" => JSON::Any.new("deploy")}
+      eval_vars = Krikri::VariableSubstitutor::ExpressionEvaluator.new(vars)
+      JSON.parse(eval_vars.evaluate("q('config', 'become_user', plugin_type='become', plugin_name='sudo', show_origin=True)"))
+        .as_a.first.as_a.map(&.as_s).must_equal(["deploy", "var: ansible_become_user"])
+
+      renderer = Krikri::VariableSubstitutor::JinjaRenderer.new(vars)
+      rendered = renderer.render("{{ q('config', 'become_user', plugin_type='become', plugin_name='sudo', show_origin=True) }}")
+      rendered.must_include("deploy")
+      rendered.must_include("var: ansible_become_user")
+    end
+  end
+
+  it "fails a plugin-scoped option with no definition using real's plugin label" do
+    evaluator = Krikri::VariableSubstitutor::ExpressionEvaluator.new(Hash(String, JSON::Any).new)
+    assert_raises_message(Krikri::PythonLookupRunner::LookupError,
+      "The lookup plugin 'config' failed: No config definition exists for 'NOPE_3611' for 'sudo' become plugin.") do
+      evaluator.evaluate("lookup('config', 'NOPE_3611', plugin_type='become', plugin_name='sudo')")
+    end
+  end
+
   it "defaults an unset EDITOR and PAGER to ansible's vi and less" do
     with_env({"EDITOR" => nil, "PAGER" => nil, "ANSIBLE_EDITOR" => nil, "ANSIBLE_PAGER" => nil}) do
       Krikri::LookupPlugins.ansible_config_typed_value("EDITOR").as_s?.must_equal("vi")

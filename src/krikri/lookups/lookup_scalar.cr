@@ -230,91 +230,11 @@ module Krikri
         lookup_scalar_result(values, kwargs, query_mode)
       end
 
-      # The config lookup's resolved value plus origin: shared definitions
-      # come from LookupPlugins, with the common connection/ssh plugin-scoped
-      # options layered in before falling through to its unknown-option error.
+      # The config lookup's resolved value plus origin: the baked global and
+      # plugin-scoped definition tables live in LookupPlugins (issue #3611);
+      # the evaluator's own vars are passed for the variable-precedence layer.
       private def lookup_config_value_and_origin(name : String, plugin_kwargs : Hash(String, String)) : {JSON::Any, String}
-        plugin_type = plugin_kwargs["plugin_type"]?.try(&.strip).presence
-        plugin_name = plugin_kwargs["plugin_name"]?.try(&.strip).presence
-        if plugin_type == "connection" && plugin_name == "ssh"
-          if pair = lookup_ssh_config_value_and_origin(name)
-            return pair
-          end
-        end
-        LookupPlugins.ansible_config_value_and_origin(name, plugin_kwargs)
-      end
-
-      # Common connection/ssh option definitions (default/env/vars/types from
-      # ansible's ssh.py documentation); variables take precedence over env
-      # over the default, matching ConfigManager.
-      private def lookup_ssh_config_value_and_origin(name : String) : {JSON::Any, String}?
-        case name
-        when "ssh_executable"
-          lookup_config_plugin_option(["ansible_ssh_executable"], ["ANSIBLE_SSH_EXECUTABLE"], JSON::Any.new("ssh"), "string")
-        when "port"
-          lookup_config_plugin_option(["ansible_port", "ansible_ssh_port"], ["ANSIBLE_REMOTE_PORT"], JSON::Any.new(nil), "int")
-        when "remote_user"
-          lookup_config_plugin_option(["ansible_user", "ansible_ssh_user"], ["ANSIBLE_REMOTE_USER"], JSON::Any.new(nil), "string")
-        when "private_key_file"
-          lookup_config_plugin_option(["ansible_private_key_file", "ansible_ssh_private_key_file"], ["ANSIBLE_PRIVATE_KEY_FILE"], JSON::Any.new(nil), "string")
-        when "host_key_checking"
-          lookup_config_plugin_option(["ansible_host_key_checking", "ansible_ssh_host_key_checking"], ["ANSIBLE_HOST_KEY_CHECKING", "ANSIBLE_SSH_HOST_KEY_CHECKING"], JSON::Any.new(true), "bool")
-        when "pipelining"
-          lookup_config_plugin_option(["ansible_pipelining", "ansible_ssh_pipelining"], ["ANSIBLE_PIPELINING", "ANSIBLE_SSH_PIPELINING"], JSON::Any.new(false), "bool")
-        when "timeout"
-          lookup_config_plugin_option(["ansible_ssh_timeout"], ["ANSIBLE_TIMEOUT", "ANSIBLE_SSH_TIMEOUT"], JSON::Any.new(10_i64), "int")
-        else
-          return nil
-        end
-      end
-
-      private def lookup_config_plugin_option(var_names : Array(String), env_names : Array(String),
-                                              default : JSON::Any, kind : String) : {JSON::Any, String}
-        var_names.each do |var_name|
-          if value = @vars[var_name]?
-            next if value.raw.nil?
-            if converted = lookup_config_plugin_cast(value, kind)
-              return {converted, "var: #{var_name}"}
-            end
-          end
-        end
-        env_names.reverse_each do |env_name|
-          if raw = ENV[env_name]?
-            if converted = lookup_config_plugin_cast(JSON::Any.new(raw), kind)
-              return {converted, "env: #{env_name}"}
-            end
-          end
-        end
-        {default, "default"}
-      end
-
-      private def lookup_config_plugin_cast(value : JSON::Any, kind : String) : JSON::Any? # ameba:disable Metrics/CyclomaticComplexity
-        case kind
-        when "string"
-          case raw = value.raw
-          when String  then value
-          when Bool    then JSON::Any.new(raw ? "True" : "False")
-          when Int64   then JSON::Any.new(raw.to_s)
-          when Float64 then JSON::Any.new(raw.to_s)
-          else              return nil
-          end
-        when "int"
-          case raw = value.raw
-          when Int64  then value
-          when String then raw.strip.to_i64?.try { |int| JSON::Any.new(int) }
-          when Bool   then JSON::Any.new(raw ? 1_i64 : 0_i64)
-          else             return nil
-          end
-        when "bool"
-          case raw = value.raw
-          when Bool   then value
-          when String then JSON::Any.new(AnsibleConfig.boolean(raw))
-          when Int64  then JSON::Any.new(raw != 0)
-          else             return nil
-          end
-        else
-          return nil
-        end
+        LookupPlugins.ansible_config_value_and_origin(name, plugin_kwargs, @vars)
       end
 
       private def lookup_inventory_hostnames(parts : Array(String), kwargs : Array(String), query_mode : Bool = false) : String

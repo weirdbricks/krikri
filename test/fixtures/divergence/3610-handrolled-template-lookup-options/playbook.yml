@@ -1,0 +1,40 @@
+---
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    x: XVAL
+  tasks:
+    - name: handrolled template variable delimiters
+      debug:
+        msg: "X{{ lookup('template', 'templates/brackets.j2', variable_start_string='[%', variable_end_string='%]') }}"
+
+    - name: handrolled template comment delimiters
+      debug:
+        msg: "X{{ lookup('template', 'templates/comments.j2', comment_start_string='[#', comment_end_string='#]') }}"
+
+    - name: handrolled template trim false
+      debug:
+        msg: "X{{ lookup('template', 'templates/trim.j2', trim_blocks=false) }}"
+
+    - name: handrolled template header delimiters
+      debug:
+        msg: "X{{ lookup('template', 'templates/header.j2') }}"
+
+    - name: handrolled template header trim override
+      debug:
+        msg: "X{{ lookup('template', 'templates/header_trim.j2', trim_blocks=true) }}"
+
+    - name: handrolled template metadata vars
+      debug:
+        msg: "X{{ lookup('template', 'templates/template_tvars.j2') }}"
+
+    - name: handrolled template metadata custom managed
+      vars:
+        ansible_managed: "my managed"
+      debug:
+        msg: "X{{ lookup('template', 'templates/template_tvars.j2') }}"
+
+    - name: handrolled template metadata template_vars override
+      debug:
+        msg: "X{{ lookup('template', 'templates/override.j2', template_vars=dict(template_path='override-path')) }}"

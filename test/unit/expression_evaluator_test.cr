@@ -1092,6 +1092,50 @@ describe Krikri::VariableSubstitutor::ExpressionEvaluator do
     evaluator.evaluate(%(lookup('template', '#{path}'))).must_equal("value is computed\n")
   end
 
+  # Issue #3610: the literal-concatenated hand-rolled template lookup path
+  # must honor the same lookup kwargs, #jinja2: header overrides and template
+  # metadata vars as the krikri-jinja engine path.
+  it "honors template lookup delimiter and trim options on the hand-rolled path" do
+    brackets = PluginSpecHelper.tmp_path("handrolled_template_brackets_test.j2")
+    Dir.mkdir_p(File.dirname(brackets))
+    File.write(brackets, "[% x %]\n")
+    comments = PluginSpecHelper.tmp_path("handrolled_template_comments_test.j2")
+    File.write(comments, "[# hidden #]value={{ x }}\n")
+    trim = PluginSpecHelper.tmp_path("handrolled_template_trim_test.j2")
+    File.write(trim, "A\n{% if true %}\nB\n{% endif %}\n")
+
+    v = {"x" => JSON::Any.new("XVAL")}
+    sub = Krikri::VarSubstitutor.new(vars: v, host_name: "localhost")
+    sub.substitute("X{{ lookup('template', '#{brackets}', variable_start_string='[%', variable_end_string='%]') }}", output: true)
+      .must_equal("XXVAL\n")
+    sub.substitute("X{{ lookup('template', '#{comments}', comment_start_string='[#', comment_end_string='#]') }}", output: true)
+      .must_equal("Xvalue=XVAL\n")
+    sub.substitute("X{{ lookup('template', '#{trim}', trim_blocks=false) }}", output: true)
+      .must_equal("XA\n\nB\n")
+  end
+
+  it "honors #jinja2 header options and injects metadata vars on the hand-rolled template path" do
+    header = PluginSpecHelper.tmp_path("handrolled_template_header_test.j2")
+    Dir.mkdir_p(File.dirname(header))
+    File.write(header, "#jinja2:variable_start_string:\"[%\",variable_end_string:\"%]\"\n[% x %]\n")
+    header_trim = PluginSpecHelper.tmp_path("handrolled_template_header_trim_test.j2")
+    File.write(header_trim, "#jinja2: trim_blocks: False\nA\n{% if true %}\nB\n{% endif %}\n")
+    meta = PluginSpecHelper.tmp_path("handrolled_template_meta_test.j2")
+    File.write(meta, "PATH={{ template_path }}\nFULL={{ template_fullpath }}\nDEST={{ template_destpath }}\n" \
+                     "MANAGED={{ ansible_managed }}\nDEFINED={{ [template_host is defined, template_uid is defined, template_mtime is defined, template_run_date is defined] | join(',') }}\n")
+    override = PluginSpecHelper.tmp_path("handrolled_template_override_test.j2")
+    File.write(override, "OVERRIDE={{ template_path }}\n")
+
+    v = {"x" => JSON::Any.new("XVAL")}
+    sub = Krikri::VarSubstitutor.new(vars: v, host_name: "localhost")
+    sub.substitute("X{{ lookup('template', '#{header}') }}", output: true).must_equal("XXVAL\n")
+    sub.substitute("X{{ lookup('template', '#{header_trim}', trim_blocks=true) }}", output: true).must_equal("XA\n\nB\n")
+    rendered = sub.substitute("X{{ lookup('template', '#{meta}') }}", output: true)
+    rendered.must_include("PATH=#{meta}\nFULL=#{File.expand_path(meta)}\nDEST=\nMANAGED=Ansible managed\nDEFINED=True,True,True,True")
+    sub.substitute("X{{ lookup('template', '#{override}', template_vars=dict(template_path='override-path')) }}", output: true)
+      .must_equal("XOVERRIDE=override-path\n")
+  end
+
   it "evaluates lookup('template', path, template_vars=dict(...)) merging the kwarg's dict into the rendered template's own vars" do
     # Real bug found benchmarking bimdata.ferm's own defaults/main.yml:
     # `_ferm_rules: "{{ lookup('template', 'get_vars.j2', template_vars=

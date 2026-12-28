@@ -3,6 +3,8 @@ require "../plugin_helpers/ansible_splitlines"
 require "./fileglob_resolver"
 require "../template_lookup_recursion"
 require "../template_search_path_loader"
+require "../lookup_plugins"
+require "../jinja_datetime"
 
 module Krikri
   module VariableSubstitutor
@@ -165,7 +167,7 @@ module Krikri
         TemplateSearchPathLoader.new(paths)
       end
 
-      private def lookup_template(parts : Array(String), kwargs : Array(String)) : String
+      private def lookup_template(parts : Array(String), kwargs : Array(String)) : String # ameba:disable Metrics/CyclomaticComplexity
         # lookup('template', path[, template_vars=dict(...)]) - renders
         # a local (controller-side) `.j2` file through the same the Jinja engine
         # pipeline `template:` tasks use, against this expression's own
@@ -203,14 +205,11 @@ module Krikri
         # '^' ~ app_name ~ ...)` pattern matched nothing regardless of
         # which of the 4 calls it was, silently producing an empty
         # result for all of them instead of each one's own distinct set.
-        template_vars_part = kwargs.find(&.strip.starts_with?("template_vars="))
-        render_vars = @vars
-        if template_vars_part
+        template_vars_h = {} of String => JSON::Any
+        if template_vars_part = kwargs.find(&.strip.starts_with?("template_vars="))
           dict_expr = template_vars_part.strip.sub(/^template_vars=/, "")
-          extra = render_via_jinja_value(dict_expr).try(&.as_h?)
-          if extra && !extra.empty?
-            render_vars = @vars.dup
-            extra.each { |key, value| render_vars[key] = value }
+          if extra = render_via_jinja_value(dict_expr).try(&.as_h?)
+            template_vars_h = extra
           end
         end
 
@@ -227,13 +226,52 @@ module Krikri
           # right after this lookup (its own get_vars.j2 opens with
           # `#jinja2: lstrip_blocks: True`), which saw that line
           # prepended to the real JSON and raised "invalid JSON input".
-          template_content = strip_jinja2_config_directive(template_content)
+          directive_options, template_content = LookupPlugins.extract_template_directive(template_content)
+
+          # Lookup kwargs (variable/comment delimiters, trim_blocks) and a
+          # leading #jinja2: header override the render's LexerOptions exactly
+          # like the engine path's template lookup (issue #3610). Build the
+          # option text map from the kwarg array; absent options keep the
+          # shared defaults (trim_blocks true, lstrip_blocks false).
+          option_texts = {} of String => String
+          {"variable_start_string", "variable_end_string", "comment_start_string",
+           "comment_end_string", "block_start_string", "block_end_string",
+           "trim_blocks", "lstrip_blocks"}.each do |key|
+            if raw = lookup_option_raw(kwargs, key)
+              option_texts[key] = raw
+            end
+          end
+          lexer_options = LookupPlugins.template_lexer_options(option_texts, directive_options)
+
+          # Metadata vars generate_ansible_template_vars adds for the
+          # looked-up file (path/fullpath/host/uid/mtime/run_date/destpath and
+          # ansible_managed when not already defined); template_vars= layers
+          # on top and wins, as in real's vars.update(metadata).update(
+          # template_vars) (issue #3610).
+          metadata = LookupPlugins.template_metadata(path, resolved_path,
+            !@vars.has_key?("ansible_managed"))
+          render_vars = @vars.dup
+          metadata.to_json_vars.each { |key, value| render_vars[key] = value }
+          template_vars_h.each { |key, value| render_vars[key] = value }
+          extra_values = {} of String => KrikriJinja::AnyValue
+          if mtime = metadata.mtime
+            unless template_vars_h.has_key?("template_mtime")
+              extra_values["template_mtime"] = KrikriJinja::AnyValue.new(
+                Krikri::JinjaDateTime::DateTime.new(mtime))
+            end
+          end
+          unless template_vars_h.has_key?("template_run_date")
+            extra_values["template_run_date"] = KrikriJinja::AnyValue.new(
+              Krikri::JinjaDateTime::DateTime.new(metadata.run_date))
+          end
 
           # A template lookup file can include/extend/import sibling
           # templates; give the renderer the same search-path loader real
           # ansible's template lookup builds (template dir first, then
           # each ansible_search_path entry's templates/ and root).
-          renderer = JinjaRenderer.new(render_vars, @decode, template_lookup_loader(resolved_path))
+          renderer = JinjaRenderer.new(render_vars, @decode, template_lookup_loader(resolved_path),
+            lexer_options: lexer_options,
+            extra_values: extra_values.empty? ? nil : extra_values)
           # Ansible's template lookup keeps the template's trailing newlines
           # (live-verified vs ansible-core 2.19.11: a file holding exactly
           # "plain text\n" yields "plain text\n", and a role's loop item
@@ -252,7 +290,7 @@ module Krikri
             # fact deprecation even when the render then failed, and the
             # probe raises without rendering.
             VarSubstitutor.emit_template_source_hostvars_fact_deprecations(template_content, render_vars)
-            fail_template_render_undefined(template_content, render_vars, resolved_path)
+            fail_template_render_undefined(template_content, render_vars, resolved_path, renderer)
             rendered = TemplateLookupRecursion.with_guard { renderer.render_strict!(template_content) }
           ensure
             VarSubstitutor.pop_current_template_file
@@ -343,31 +381,11 @@ module Krikri
       # the loop item. The strict probe re-renders once and reports exactly
       # the undefined ansible names, without turning an evaluator
       # capability gap into a task failure.
-      private def fail_template_render_undefined(template_content : String, render_vars : Hash(String, JSON::Any), resolved_path : String) : Nil
+      private def fail_template_render_undefined(template_content : String, render_vars : Hash(String, JSON::Any),
+                                                 resolved_path : String, renderer : JinjaRenderer? = nil) : Nil
         return if Krikri.probe_has_side_effecting_call?(template_content)
-        if failure = JinjaRenderer.strict_render_undefined_failure(template_content, render_vars)
+        if failure = JinjaRenderer.strict_render_undefined_failure(template_content, render_vars, renderer)
           raise TemplateRenderUndefinedError.new(failure.message, resolved_path, failure.blamed_name)
-        end
-      end
-
-      # A `#jinja2: key:value, ...` directive on the template's very
-      # first line (Ansible's own per-template Jinja2 config
-      # override) is metadata for the renderer, not template
-      # content - Ansible strips it before rendering.
-      # TemplateActionPlugin already does this for the `template:`
-      # module; this lookup plugin never did, so the directive
-      # leaked into the returned text as a literal "#jinja2: ..."
-      # line - fatal for bimdata.ferm's own `| from_json` pipeline
-      # right after this lookup (its own get_vars.j2 opens with
-      # `#jinja2: lstrip_blocks: True`), which saw that line
-      # prepended to the real JSON and raised "invalid JSON input".
-      private def strip_jinja2_config_directive(template_content : String) : String
-        first_line_end = template_content.index('\n')
-        first_line = first_line_end ? template_content[0...first_line_end] : template_content
-        if first_line.strip.starts_with?("#jinja2:")
-          first_line_end ? template_content[(first_line_end + 1)..] : ""
-        else
-          template_content
         end
       end
 

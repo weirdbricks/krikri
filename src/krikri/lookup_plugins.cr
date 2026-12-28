@@ -3,6 +3,10 @@ require "uri"
 require "digest/sha1"
 require "base64"
 require "big"
+require "krikri-jinja/krikri_jinja"
+require "c/pwd"
+require "c/sys/stat"
+require "c/unistd"
 require "./ansible_config"
 require "./local_tmp"
 require "./py_random"
@@ -14,6 +18,7 @@ require "./ansible_splitter"
 require "./lookups/file_parse_lookups"
 require "./python_lookup_runner"
 require "./ansible_config_definitions_data"
+require "./ansible_plugin_config_definitions_data"
 
 module Krikri
   # Controller-side lookup plugin helpers shared by every template engine
@@ -53,14 +58,24 @@ module Krikri
     # `lookup('config', 'remote_tmp')` with no plugin kwargs fails with
     # real's own "No config definition exists" (issue #2755) rather than
     # inventing a value.
-    def self.ansible_config_typed_value(name : String, plugin_kwargs : Hash(String, String) = {} of String => String) : JSON::Any
-      ansible_config_value_and_origin(name, plugin_kwargs)[0]
+    def self.ansible_config_typed_value(name : String, plugin_kwargs : Hash(String, String) = {} of String => String,
+                                        variables : Hash(String, JSON::Any)? = nil) : JSON::Any
+      ansible_config_value_and_origin(name, plugin_kwargs, variables)[0]
     end
 
     # The config lookup's value plus the origin label real's
     # get_config_value_and_origin reports (used by show_origin=True): the
     # resolved value is the same as #ansible_config_typed_value.
-    def self.ansible_config_value_and_origin(name : String, plugin_kwargs : Hash(String, String) = {} of String => String) : {JSON::Any, String}
+    #
+    # A plugin-scoped lookup (plugin_type/plugin_name) resolves against the
+    # baked per-plugin definition table (ansible_plugin_config_definitions_
+    # data.cr): real's config manager registers a plugin's options when the
+    # plugin class loads, so ANY builtin plugin option (become/sudo's
+    # become_user, connection/local's pipelining, callback/default's
+    # display_skipped_hosts, ...) is resolvable, not just the two hand-modeled
+    # ssh_executable/remote_tmp entries (issue #3611).
+    def self.ansible_config_value_and_origin(name : String, plugin_kwargs : Hash(String, String) = {} of String => String,
+                                             variables : Hash(String, JSON::Any)? = nil) : {JSON::Any, String}
       plugin_type = plugin_kwargs["plugin_type"]?.try(&.strip).presence
       plugin_name = plugin_kwargs["plugin_name"]?.try(&.strip).presence
       # Real's plugin-scoped lookup refuses half a plugin identity before it
@@ -71,36 +86,20 @@ module Krikri
           "The lookup plugin 'config' failed: Both plugin_type and plugin_name are required, cannot use one without the other."
         )
       end
-      if plugin_name
-        # A plugin-scoped option is not part of base.yml. The one this engine
-        # serves is the shell/connection plugins' remote_tmp, which is NOT a
-        # global ansible.cfg option - it only exists per plugin, and every
-        # shell plugin's default is the same unexpanded '~/.ansible/tmp'
-        # (buluma.multi queries the sh shell plugin's). Same resolution the
-        # shell plugin's own option follows (env > default; krikri has no
-        # ansible.cfg parser to consult the ini key in between).
-        if plugin_type && name == "remote_tmp"
-          %w(ANSIBLE_REMOTE_TMP ANSIBLE_REMOTE_TEMP).each do |env_name|
-            if value = ENV[env_name]?
-              return {JSON::Any.new(value), "env: #{env_name}"}
-            end
-          end
-          return {JSON::Any.new("~/.ansible/tmp"), "default"}
+      if plugin_type && plugin_name
+        plugin_defs = AnsiblePluginConfigDefinitions::TABLE[plugin_type]?.try(&.as_h?)
+        option_defs = plugin_defs.try(&.[plugin_name]?).try(&.as_h?)
+        definition = option_defs.try(&.[name]?)
+        unless definition
+          # Real's config manager raises AnsibleUndefinedConfigEntry for a name
+          # no definition covers, reported as "The lookup plugin 'config'
+          # failed: No config definition exists for '<name>' for '<plugin>'
+          # <type> plugin."
+          raise PythonLookupRunner::LookupError.new(
+            "The lookup plugin 'config' failed: No config definition exists for #{config_option_label(name, plugin_kwargs)}."
+          )
         end
-        # connection/ssh plugin-scoped options: ssh_executable defaults to
-        # "ssh" and honours ANSIBLE_SSH_EXECUTABLE before that.
-        if plugin_type == "connection" && plugin_name == "ssh" && name == "ssh_executable"
-          if value = ENV["ANSIBLE_SSH_EXECUTABLE"]?
-            return {JSON::Any.new(value), "env: ANSIBLE_SSH_EXECUTABLE"}
-          end
-          return {JSON::Any.new("ssh"), "default"}
-        end
-        # Real's config manager raises AnsibleUndefinedConfigEntry for a name
-        # no config definition covers, reported as "The lookup plugin
-        # 'config' failed: No config definition exists for '<name>'."
-        raise PythonLookupRunner::LookupError.new(
-          "The lookup plugin 'config' failed: No config definition exists for #{config_option_label(name, plugin_kwargs)}."
-        )
+        return config_definition_value_and_origin(name, definition, variables)
       end
       unless definition = AnsibleConfigDefinitions::TABLE[name]?
         # Same undefined-definition raise as above, for a global name real's
@@ -111,18 +110,30 @@ module Krikri
           "The lookup plugin 'config' failed: No config definition exists for #{config_option_label(name, plugin_kwargs)}."
         )
       end
-      config_definition_value_and_origin(name, definition)
+      config_definition_value_and_origin(name, definition, variables)
     end
 
     # One baked definition's value (config/manager.py's _loop_entries and
-    # get_config_value_and_origin): the LAST env var the definition names
-    # that is set wins, even when it is empty - EDITOR outranks ANSIBLE_EDITOR
-    # because it is listed after it. The value is cast through the declared
-    # type. An empty value that does not cast (an empty integer or float)
-    # falls back to the default, as real does; any other uncastable value is
-    # an error, the one real's config manager raises for it.
-    private def self.config_definition_value_and_origin(name : String, definition : JSON::Any) : {JSON::Any, String}
+    # get_config_value_and_origin): task variables outrank env vars, then the
+    # LAST set env var the definition names wins, even when it is empty -
+    # EDITOR outranks ANSIBLE_EDITOR because it is listed after it. The value
+    # is cast through the declared type. An empty value that does not cast
+    # (an empty integer or float) falls back to the default, as real does; any
+    # other uncastable value is an error, the one real's config manager raises
+    # for it.
+    private def self.config_definition_value_and_origin(name : String, definition : JSON::Any,
+                                                        variables : Hash(String, JSON::Any)? = nil) : {JSON::Any, String}
       type = definition["type"]?.try(&.as_s?)
+      if vars = variables
+        var_names = definition["vars"]?.try(&.as_a?) || [] of JSON::Any
+        var_names.reverse_each do |entry|
+          var_name = entry.as_s? || next
+          value = vars[var_name]? || next
+          if converted = config_variable_value(value, type)
+            return {converted, "var: #{var_name}"}
+          end
+        end
+      end
       env_names = definition["env"].as_a.compact_map(&.as_s?)
       if env_name = env_names.reverse_each.find { |env| ENV[env]? }
         raw = ENV[env_name]
@@ -137,6 +148,70 @@ module Krikri
         end
       end
       {config_default_value(definition["default"]?, type), "default"}
+    end
+
+    # ensure_type for a task-variable value (already typed JSON, not a
+    # string). A JSON nil counts as unset, matching _loop_entries'
+    # `temp_value is not None` gate.
+    private def self.config_variable_value(value : JSON::Any, type : String?) : JSON::Any? # ameba:disable Metrics/CyclomaticComplexity
+      return nil if value.raw.nil?
+      case type.try(&.downcase)
+      when "boolean", "bool"
+        case raw = value.raw
+        when Bool   then value
+        when String then JSON::Any.new(AnsibleConfig.boolean(raw))
+        when Int64  then JSON::Any.new(raw != 0)
+        else             return nil
+        end
+      when "integer", "int"
+        case raw = value.raw
+        when Int64  then value
+        when String then python_int(raw).try { |int| JSON::Any.new(int) }
+        when Bool   then JSON::Any.new(raw ? 1_i64 : 0_i64)
+        else             return nil
+        end
+      when "float"
+        case raw = value.raw
+        when Float64 then value
+        when Int64   then JSON::Any.new(raw.to_f)
+        when String  then python_float(raw).try { |float| JSON::Any.new(float) }
+        else              return nil
+        end
+      when "string", "str"
+        case raw = value.raw
+        when String  then value
+        when Bool    then JSON::Any.new(raw ? "True" : "False")
+        when Int64   then JSON::Any.new(raw.to_s)
+        when Float64 then JSON::Any.new(raw.to_s)
+        else              return nil
+        end
+      when "list"
+        case raw = value.raw
+        when Array  then value
+        when String then JSON::Any.new(raw.split(',').map { |item| JSON::Any.new(AnsibleSplitter.unquote(item.strip)) })
+        else             return nil
+        end
+      when "path", "tmppath", "temppath", "tmp"
+        value.raw.is_a?(String) ? config_path_value(value.raw.as(String), type) : value
+      when "pathspec"
+        config_variable_path_entries(value, ':')
+      when "pathlist"
+        config_variable_path_entries(value, ',')
+      else
+        value
+      end
+    end
+
+    private def self.config_variable_path_entries(value : JSON::Any, separator : Char) : JSON::Any?
+      case raw = value.raw
+      when Array
+        JSON::Any.new(raw.map { |entry| JSON::Any.new(resolve_config_path(entry.as_s? || entry.to_s)) })
+      when String
+        parts = raw.split(separator)
+        JSON::Any.new(parts.map { |part| JSON::Any.new(resolve_config_path(separator == ',' ? part.strip : part)) })
+      else
+        return nil
+      end
     end
 
     # A baked default is already cast by real's own config manager; only the
@@ -1220,6 +1295,207 @@ module Krikri
       when Bool   then raw ? "True" : "False"
       else             raw.to_s
       end
+    end
+
+    # --- template lookup shared helpers (issues #3604, #3610) ---
+    #
+    # Both lookup() engines' template plugin need the same #jinja2: header
+    # parser, lexer option overlay and generate_ansible_template_vars
+    # metadata. Keeping them here means the hand-rolled ExpressionEvaluator
+    # path and the krikri-jinja engine path cannot drift apart again.
+
+    # The template lookup's metadata for one looked-up file, matching
+    # ansible-core's _template_vars.generate_ansible_template_vars:
+    # path is the term AS GIVEN, fullpath its absolute path, host uname()[1],
+    # uid the passwd name (or numeric uid when no entry), destpath None for a
+    # lookup, mtime the file's local mtime, run_date now, and ansible_managed
+    # only when the caller did not already define that variable.
+    struct TemplateMetadata
+      getter path : String
+      getter fullpath : String
+      getter host : String
+      getter uid : JSON::Any
+      getter destpath : JSON::Any
+      getter mtime : Time?
+      getter run_date : Time
+      getter ansible_managed : String?
+
+      def initialize(@path : String, @fullpath : String, @host : String, @uid : JSON::Any,
+                     @destpath : JSON::Any, @mtime : Time?, @run_date : Time,
+                     @ansible_managed : String?)
+      end
+
+      # JSON-friendly values (the hand-rolled evaluator's variable store is
+      # JSON::Any); the datetime fields are Python str(datetime) text here
+      # and are overlaid with real DateTime host objects by the caller's
+      # extra-values scope.
+      def to_json_vars : Hash(String, JSON::Any)
+        vars = {} of String => JSON::Any
+        vars["template_path"] = JSON::Any.new(@path)
+        vars["template_fullpath"] = JSON::Any.new(@fullpath)
+        vars["template_host"] = JSON::Any.new(@host)
+        vars["template_uid"] = @uid
+        vars["template_destpath"] = @destpath
+        if mtime = @mtime
+          vars["template_mtime"] = JSON::Any.new(LookupPlugins.format_template_datetime(mtime))
+        end
+        vars["template_run_date"] = JSON::Any.new(LookupPlugins.format_template_datetime(@run_date))
+        if managed = @ansible_managed
+          vars["ansible_managed"] = JSON::Any.new(managed)
+        end
+        vars
+      end
+    end
+
+    def self.format_template_datetime(time : Time) : String
+      text = time.to_s("%Y-%m-%d %H:%M:%S")
+      microsecond = time.nanosecond // 1000
+      text += ".#{microsecond.to_s.rjust(6, '0')}" if microsecond != 0
+      text
+    end
+
+    def self.template_metadata(path : String, resolved : String,
+                               include_ansible_managed : Bool) : TemplateMetadata
+      fullpath = File.expand_path(resolved)
+      uid : LibC::UidT = LibC.getuid
+      stat = LibC::Stat.new
+      uid = stat.st_uid if LibC.stat(fullpath, pointerof(stat)) == 0
+      mtime : Time? = nil
+      begin
+        mtime = File.info(fullpath).modification_time.in(Time::Location.local)
+      rescue
+      end
+      managed = include_ansible_managed ? "Ansible managed" : nil
+      TemplateMetadata.new(path, fullpath, System.hostname, template_uid_value(uid),
+        JSON::Any.new(nil), mtime, Time.local, managed)
+    end
+
+    private def self.template_uid_value(uid : LibC::UidT) : JSON::Any
+      if name = template_passwd_name(uid)
+        JSON::Any.new(name)
+      else
+        JSON::Any.new(uid.to_i64)
+      end
+    end
+
+    # getpwuid_r's passwd name for *uid* (stdlib struct layout via c/pwd),
+    # nil when the uid has no passwd entry.
+    private def self.template_passwd_name(uid : LibC::UidT) : String?
+      buffer_size = 16 * 1024
+      loop do
+        buffer = Bytes.new(buffer_size)
+        entry = uninitialized LibC::Passwd
+        result = Pointer(LibC::Passwd).null
+        error = LibC.getpwuid_r(uid, pointerof(entry), buffer.to_unsafe, buffer.size, pointerof(result))
+        if result
+          pointer = entry.pw_name
+          return nil if pointer.null?
+          name = String.new(pointer)
+          return name.empty? ? nil : name
+        end
+        return nil unless error == Errno::ERANGE.value
+        buffer_size *= 4
+        return nil if buffer_size > 1024 * 1024
+      end
+    end
+
+    # Extract a leading `#jinja2: key:value, key2:value2` directive line
+    # (matching TemplateOverrides._extract_template_overrides): returns the
+    # decoded option hash and the content with the header line removed.
+    def self.extract_template_directive(content : String) : {Hash(String, String), String}
+      first_line_end = content.index('\n')
+      first_line = first_line_end ? content[0...first_line_end] : content
+      stripped = first_line.strip
+      return {Hash(String, String).new, content} unless stripped.starts_with?("#jinja2:")
+      payload = stripped["#jinja2:".size..]
+      rest = first_line_end ? content[(first_line_end + 1)..] : ""
+      options = {} of String => String
+      payload.split(',').each do |clause|
+        key, sep, value = clause.partition(':')
+        next if sep.empty?
+        options[key.strip] = parse_template_directive_value(value.strip)
+      end
+      {options, rest}
+    end
+
+    # ast.literal_eval for the directive's scalar values: quoted strings
+    # (basic Python escapes) and True/False booleans.
+    def self.parse_template_directive_value(raw : String) : String
+      if raw.size >= 2 &&
+         ((raw.starts_with?('"') && raw.ends_with?('"')) ||
+         (raw.starts_with?('\'') && raw.ends_with?('\'')))
+        body = raw[1...-1]
+        out = String::Builder.new
+        i = 0
+        while i < body.size
+          char = body[i]
+          if char == '\\' && i + 1 < body.size
+            i += 1
+            next_char = body[i]
+            out << case next_char
+            when 'n'  then '\n'
+            when 'r'  then '\r'
+            when 't'  then '\t'
+            when '\\' then '\\'
+            when '"'  then '"'
+            when '\'' then '\''
+            else           next_char
+            end
+          else
+            out << char
+          end
+          i += 1
+        end
+        out.to_s
+      else
+        raw
+      end
+    end
+
+    # The TemplateOverrides-equivalent LexerOptions for lookup('template'):
+    # *option_texts* carries the lookup kwargs' option text (variable/comment
+    # delimiters, trim_blocks, ...) and form the base overlay; a `#jinja2:`
+    # header's *directive_options* then replace the keys it names. trim_blocks
+    # defaults true (AnsibleEnvironment's override), lstrip_blocks false.
+    def self.template_lexer_options(option_texts : Hash(String, String),
+                                    directive_options : Hash(String, String)) : KrikriJinja::LexerOptions
+      block_start = "{%"
+      block_end = "%}"
+      var_start = option_texts["variable_start_string"]? || "{{"
+      var_end = option_texts["variable_end_string"]? || "}}"
+      comment_start = option_texts["comment_start_string"]? || "{#"
+      comment_end = option_texts["comment_end_string"]? || "#}"
+      trim_blocks = if raw = option_texts["trim_blocks"]?
+                      parse_bool(raw) || false
+                    else
+                      true
+                    end
+      lstrip_blocks = if raw = option_texts["lstrip_blocks"]?
+                        parse_bool(raw) || false
+                      else
+                        false
+                      end
+      keep_trailing_newline = false
+      directive_options.each do |key, value|
+        case key
+        when "variable_start_string" then var_start = value
+        when "variable_end_string"   then var_end = value
+        when "comment_start_string"  then comment_start = value
+        when "comment_end_string"    then comment_end = value
+        when "block_start_string"    then block_start = value
+        when "block_end_string"      then block_end = value
+        when "trim_blocks"           then trim_blocks = value.downcase == "true"
+        when "lstrip_blocks"         then lstrip_blocks = value.downcase == "true"
+        when "keep_trailing_newline" then keep_trailing_newline = value.downcase == "true"
+        end
+      end
+      KrikriJinja::LexerOptions.new(
+        block_start: block_start, block_end: block_end,
+        var_start: var_start, var_end: var_end,
+        comment_start: comment_start, comment_end: comment_end,
+        trim_blocks: trim_blocks, lstrip_blocks: lstrip_blocks,
+        keep_trailing_newline: keep_trailing_newline
+      )
     end
   end
 end

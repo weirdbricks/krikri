@@ -81,7 +81,8 @@ module Krikri
       # `"{{ badvar | default('x') }}"` fine). Without the flag the probe
       # evaluation silently stringified the demoted value and the chain
       # failure never surfaced.
-      def initialize(@raw_vars : Hash(String, JSON::Any), @substitutor : VarSubstitutor, @strict : Bool = false)
+      def initialize(@raw_vars : Hash(String, JSON::Any), @substitutor : VarSubstitutor,
+                     @strict : Bool = false, @extra_values : Hash(String, KrikriJinja::AnyValue)? = nil)
       end
 
       def resolve(name : String) : KrikriJinja::AnyValue?
@@ -103,6 +104,12 @@ module Krikri
           end
           note_resolved_name(name)
           return cached
+        end
+        if extra = @extra_values
+          if extra_value = extra[name]?
+            @cache[name] = extra_value
+            return extra_value
+          end
         end
         value = if name == "vars"
                   # ansible-core 2.21's internal-`vars`-dict deprecation
@@ -447,6 +454,12 @@ module Krikri
                       resolve(key)
                     end
             dict[key] = value if value && !value.raw.is_a?(KrikriJinja::Undefined)
+          end
+          if extra = @extra_values
+            extra.each do |key, value|
+              next if key == "vars" || dict.has_key?(key)
+              dict[key] = value
+            end
           end
           # A dup taken before this insert: pointing the nested `vars` at
           # `dict` itself would make the structure cyclic.

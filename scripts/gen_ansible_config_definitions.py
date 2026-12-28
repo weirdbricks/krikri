@@ -32,6 +32,16 @@ import tempfile
 
 TARGET = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
                       "src", "krikri", "ansible_config_definitions_data.cr")
+PLUGIN_TARGET = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                             "src", "krikri", "ansible_plugin_config_definitions_data.cr")
+
+# The plugin types ansible's `config` lookup accepts plugin_type= for
+# (lookup/config.py's plugin_type choices). Only ansible-core's own builtin
+# plugins are scanned; a collection plugin's options are not baked.
+PLUGIN_TYPES = [
+    "become", "cache", "callback", "cliconf", "connection", "httpapi",
+    "inventory", "lookup", "netconf", "shell", "vars",
+]
 
 # Definitions whose default real resolves per process (a mkdtemp under the
 # configured parent); the parent directory is what a replay can honour.
@@ -39,6 +49,11 @@ TEMP_PATH_TYPES = {"temppath", "tmppath", "tmp"}
 
 # The parity target (AGENTS.md); the baked table is that release's.
 PINNED_ANSIBLE_CORE = "2.21.6"
+
+
+def crystal_heredoc_escape(text: str) -> str:
+    """Make JSON text survive Crystal's <<-JSON heredoc escape processing."""
+    return text.replace("\\", "\\\\").replace("#{", "\\#{")
 
 
 def jsonable(value):
@@ -119,9 +134,59 @@ def main() -> int:
             value = os.path.dirname(value)
         defs[name] = {"type": declared_type, "env": env, "default": scrub(value)}
 
+    # Plugin-scoped definitions: ConfigManager registers a plugin's options
+    # only once its class has been loaded, and the `config` lookup does that
+    # load before asking (lookup/config.py's loader.get(pname)). Load every
+    # ansible-core builtin plugin class here and capture the resulting
+    # definition map, with the same resolved defaults/env/type as base.yml.
+    import glob  # noqa: E402
+    import ansible.plugins.loader as plugin_loader  # noqa: E402
+
+    plugin_defs = {}
+    plugin_files_root = os.path.join(ansible_dir, "plugins")
+    for plugin_type in PLUGIN_TYPES:
+        loader = getattr(plugin_loader, f"{plugin_type}_loader")
+        type_defs = {}
+        plugin_dir = os.path.join(plugin_files_root, plugin_type)
+        for plugin_path in sorted(glob.glob(os.path.join(plugin_dir, "*.py"))):
+            name = os.path.basename(plugin_path)[:-3]
+            if name in ("__init__", "base"):
+                continue
+            try:
+                if loader.get(name, class_only=True) is None:
+                    continue
+            except Exception:
+                continue
+            raw_plugin_defs = C.config.get_configuration_definitions(plugin_type, name)
+            captured = {}
+            for option_name in sorted(raw_plugin_defs):
+                raw = raw_plugin_defs[option_name]
+                declared_type = raw.get("type")
+                env = [entry["name"] for entry in (raw.get("env") or []) if entry.get("name")]
+                vars_ = [entry["name"] for entry in (raw.get("vars") or []) if entry.get("name")]
+                try:
+                    value, _origin = C.config.get_config_value_and_origin(
+                        option_name, plugin_type=plugin_type, plugin_name=name,
+                        variables=ChainMap({}, vars(C)))
+                except Exception:
+                    value = raw.get("default")
+                value = jsonable(value)
+                if declared_type and declared_type.lower() in TEMP_PATH_TYPES and isinstance(value, str):
+                    value = os.path.dirname(value)
+                captured[option_name] = {
+                    "type": declared_type,
+                    "env": env,
+                    "vars": vars_,
+                    "default": scrub(value),
+                }
+            if captured:
+                type_defs[name] = captured
+        if type_defs:
+            plugin_defs[plugin_type] = type_defs
+
     shutil.rmtree(gen_home, ignore_errors=True)
 
-    data = json.dumps(defs, indent=2, sort_keys=True)
+    data = crystal_heredoc_escape(json.dumps(defs, indent=2, sort_keys=True))
     # Crystal's `<<-JSON` strips the closing delimiter's indent (4) from
     # every content line; the payload sits one level deeper so ameba's
     # Style/HeredocIndent is satisfied (JSON tolerates the leading spaces).
@@ -151,20 +216,53 @@ end
 """
     rendered = header + data + footer
 
+    plugin_data = crystal_heredoc_escape(json.dumps(plugin_defs, indent=2, sort_keys=True))
+    plugin_data = "\n".join("      " + line for line in plugin_data.splitlines())
+    plugin_header = f"""require "json"
+
+module Krikri
+  # The ansible-core {ansible.__version__} PLUGIN-SCOPED config definitions:
+  # for each builtin plugin type and name (lookup/config.py's plugin_type
+  # choices), every option its plugin class declares, with the declared type,
+  # env-var and variable names it reads and its resolved default value.
+  # Real's `config` lookup with plugin_type=/plugin_name= resolves these the
+  # same way it resolves global base.yml entries; krikri cannot load an
+  # ansible-core plugin at run time, so the table is baked here.
+  #
+  # Generated by scripts/gen_ansible_config_definitions.py - do not hand-edit;
+  # run it after a target ansible-core bump (--check verifies this file).
+  # Defaults came from that release's own config manager under a scratch
+  # HOME, written back as `~` so a replay's HOME expands the way real does.
+  module AnsiblePluginConfigDefinitions
+    DATA_JSON = <<-JSON
+"""
+    plugin_footer = """
+      JSON
+
+    TABLE = JSON.parse(DATA_JSON).as_h
+  end
+end
+"""
+    plugin_rendered = plugin_header + plugin_data + plugin_footer
+
     if args.check:
-        try:
-            with open(TARGET, encoding="utf-8") as handle:
-                current = handle.read()
-        except FileNotFoundError:
-            current = ""
-        if current != rendered:
-            print(f"{TARGET} is stale; run scripts/gen_ansible_config_definitions.py", file=sys.stderr)
-            return 1
+        for target, expected in ((TARGET, rendered), (PLUGIN_TARGET, plugin_rendered)):
+            try:
+                with open(target, encoding="utf-8") as handle:
+                    current = handle.read()
+            except FileNotFoundError:
+                current = ""
+            if current != expected:
+                print(f"{target} is stale; run scripts/gen_ansible_config_definitions.py", file=sys.stderr)
+                return 1
         return 0
 
     with open(TARGET, "w", encoding="utf-8") as handle:
         handle.write(rendered)
+    with open(PLUGIN_TARGET, "w", encoding="utf-8") as handle:
+        handle.write(plugin_rendered)
     print(f"wrote {TARGET} ({len(defs)} definitions)")
+    print(f"wrote {PLUGIN_TARGET} ({sum(len(v) for v in plugin_defs.values())} plugin option sets)")
     return 0
 
 

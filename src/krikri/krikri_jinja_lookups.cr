@@ -564,6 +564,21 @@ module Krikri
       nil
     end
 
+    # The calling task's variables for the config lookup's variable-precedence
+    # layer (plugin-scoped options carry `vars` names like ansible_become_user):
+    # local scopes over the host's stored vars, raw JSON without materializing
+    # the whole lazy scope.
+    private def self.config_lookup_variables(ctx : KrikriJinja::Context) : Hash(String, JSON::Any)
+      vars = {} of String => JSON::Any
+      if host = ctx.host_context.as?(JinjaHostContext)
+        host.vars.each { |key, value| vars[key] = value }
+      end
+      ctx.scopes.each do |scope|
+        scope.each { |key, value| vars[key] = KrikriJinja.to_json_any(value) }
+      end
+      vars
+    end
+
     # Ansible's listify_lookup_plugin_terms: every lookup TERM that is a
     # string carrying Jinja markers (`'{{ var }}'`) is itself templated
     # before the plugin ever sees it (ansible-core emits a deprecation
@@ -713,6 +728,10 @@ module Krikri
           next if kw_name.downcase.in?("wantlist", "errors", "on_missing", "show_origin")
           plugin_kwargs[kw_name] = text(kw_value)
         end
+        config_variables = nil.as(Hash(String, JSON::Any)?)
+        if plugin_kwargs.has_key?("plugin_type") || plugin_kwargs.has_key?("plugin_name")
+          config_variables = config_lookup_variables(ctx)
+        end
         values = [] of AnyValue
         terms.each do |term|
           unless term.raw.is_a?(String) && Krikri.bigint_digits(term.raw.as(String)).nil?
@@ -722,7 +741,7 @@ module Krikri
           end
           config_name = term.raw.as(String)
           begin
-            value, origin = LookupPlugins.ansible_config_value_and_origin(config_name, plugin_kwargs)
+            value, origin = LookupPlugins.ansible_config_value_and_origin(config_name, plugin_kwargs, config_variables)
           rescue ex : Krikri::PythonLookupRunner::LookupError
             message = ex.message || ""
             config_prefix = "The lookup plugin 'config' failed: "
@@ -1277,7 +1296,7 @@ module Krikri
       # it is stripped before rendering. Lookup kwargs are the base overlay
       # and the header overlay wins for keys it names, matching ansible's
       # TemplateOverrides._extract_template_overrides on top of kwargs.
-      directive_options, content = extract_template_directive(content)
+      directive_options, content = LookupPlugins.extract_template_directive(content)
       lexer_options = template_lexer_options(kwargs, directive_options)
       template_vars = kwargs["template_vars"]?.try(&.raw.as?(Hash(String, AnyValue))) || {} of String => AnyValue
       extra = template_metadata_vars(ctx, path, resolved)
@@ -1380,127 +1399,41 @@ module Krikri
     # The TemplateOverrides-equivalent LexerOptions for lookup('template'):
     # kwargs form the base overlay (variable/comment delimiters, trim_blocks
     # defaulting true), then a `#jinja2:` header's directive overlay replaces
-    # the keys it names (delimiters, trim_blocks, lstrip_blocks, block
-    # delimiters, keep_trailing_newline).
+    # the keys it names. Shared with the hand-rolled evaluator path through
+    # LookupPlugins.template_lexer_options (issue #3610).
     private def self.template_lexer_options(kwargs : Hash(String, AnyValue),
                                             directive_options : Hash(String, String)) : KrikriJinja::LexerOptions
-      block_start = "{%"
-      block_end = "%}"
-      var_start = template_option_text(kwargs, "variable_start_string", "{{")
-      var_end = template_option_text(kwargs, "variable_end_string", "}}")
-      comment_start = template_option_text(kwargs, "comment_start_string", "{#")
-      comment_end = template_option_text(kwargs, "comment_end_string", "#}")
-      trim_blocks = kwarg_bool(kwargs, "trim_blocks", true)
-      lstrip_blocks = kwarg_bool(kwargs, "lstrip_blocks", false)
-      keep_trailing_newline = false
-      directive_options.each do |key, value|
-        case key
-        when "variable_start_string" then var_start = value
-        when "variable_end_string"   then var_end = value
-        when "comment_start_string"  then comment_start = value
-        when "comment_end_string"    then comment_end = value
-        when "block_start_string"    then block_start = value
-        when "block_end_string"      then block_end = value
-        when "trim_blocks"           then trim_blocks = value.downcase == "true"
-        when "lstrip_blocks"         then lstrip_blocks = value.downcase == "true"
-        when "keep_trailing_newline" then keep_trailing_newline = value.downcase == "true"
-        end
+      option_texts = {} of String => String
+      {"variable_start_string", "variable_end_string", "comment_start_string",
+       "comment_end_string", "block_start_string", "block_end_string"}.each do |key|
+        option_texts[key] = template_option_text(kwargs, key, "") if kwargs.has_key?(key)
       end
-      KrikriJinja::LexerOptions.new(
-        block_start: block_start, block_end: block_end,
-        var_start: var_start, var_end: var_end,
-        comment_start: comment_start, comment_end: comment_end,
-        trim_blocks: trim_blocks, lstrip_blocks: lstrip_blocks,
-        keep_trailing_newline: keep_trailing_newline
-      )
-    end
-
-    # Extract a leading `#jinja2: key:value, key2:value2` directive line
-    # (matching the template action plugin's parser): returns the decoded
-    # option hash and the content with the header line removed.
-    private def self.extract_template_directive(content : String) : {Hash(String, String), String}
-      first_line_end = content.index('\n')
-      first_line = first_line_end ? content[0...first_line_end] : content
-      stripped = first_line.strip
-      return {Hash(String, String).new, content} unless stripped.starts_with?("#jinja2:")
-      payload = stripped["#jinja2:".size..]
-      rest = first_line_end ? content[(first_line_end + 1)..] : ""
-      options = {} of String => String
-      payload.split(',').each do |clause|
-        key, sep, value = clause.partition(':')
-        next if sep.empty?
-        options[key.strip] = parse_template_directive_value(value.strip)
-      end
-      {options, rest}
-    end
-
-    # ast.literal_eval for the directive's scalar values: quoted strings
-    # (basic Python escapes) and True/False booleans.
-    private def self.parse_template_directive_value(raw : String) : String
-      if raw.size >= 2 &&
-         ((raw.starts_with?('"') && raw.ends_with?('"')) ||
-         (raw.starts_with?('\'') && raw.ends_with?('\'')))
-        body = raw[1...-1]
-        out = String::Builder.new
-        i = 0
-        while i < body.size
-          char = body[i]
-          if char == '\\' && i + 1 < body.size
-            i += 1
-            next_char = body[i]
-            out << case next_char
-            when 'n'  then '\n'
-            when 'r'  then '\r'
-            when 't'  then '\t'
-            when '\\' then '\\'
-            when '"'  then '"'
-            when '\'' then '\''
-            else           next_char
-            end
-          else
-            out << char
-          end
-          i += 1
-        end
-        out.to_s
-      else
-        raw
-      end
+      option_texts["trim_blocks"] = kwarg_bool(kwargs, "trim_blocks", true).to_s if kwargs.has_key?("trim_blocks")
+      option_texts["lstrip_blocks"] = kwarg_bool(kwargs, "lstrip_blocks", false).to_s if kwargs.has_key?("lstrip_blocks")
+      LookupPlugins.template_lexer_options(option_texts, directive_options)
     end
 
     # Ansible's generate_ansible_template_vars for lookup('template'):
     # metadata about the looked-up file (path/fullpath/host/uid/mtime/
     # run_date/destpath) plus the default ansible_managed, the latter only
     # when the calling vars do not already define it. template_vars= is
-    # layered over these by the caller and wins.
+    # layered over these by the caller and wins. Shared through
+    # LookupPlugins.template_metadata (issue #3610).
     private def self.template_metadata_vars(ctx : KrikriJinja::Context, path : String,
                                             resolved : String) : Hash(String, AnyValue)
-      fullpath = File.expand_path(resolved)
+      meta = LookupPlugins.template_metadata(path, resolved, !calling_vars_define?(ctx, "ansible_managed"))
       vars = {} of String => AnyValue
-      vars["template_path"] = AnyValue.new(path)
-      vars["template_fullpath"] = AnyValue.new(fullpath)
-      vars["template_host"] = AnyValue.new(System.hostname)
-      uid : LibC::UidT = LibC.getuid
-      stat = LibC::Stat.new
-      if LibC.stat(fullpath, pointerof(stat)) == 0
-        uid = stat.st_uid
-      end
-      vars["template_uid"] = if pw = Krikri::FactsGatherer.passwd_entry(uid)
-                               name_ptr = pw.pw_name
-                               name = name_ptr.null? ? "" : String.new(name_ptr)
-                               name.empty? ? AnyValue.new(uid.to_i64) : AnyValue.new(name)
-                             else
-                               AnyValue.new(uid.to_i64)
-                             end
+      vars["template_path"] = AnyValue.new(meta.path)
+      vars["template_fullpath"] = AnyValue.new(meta.fullpath)
+      vars["template_host"] = AnyValue.new(meta.host)
+      vars["template_uid"] = KrikriJinja.from_json_any(meta.uid)
       vars["template_destpath"] = AnyValue.new(nil)
-      begin
-        mtime = File.info(fullpath).modification_time.in(Time::Location.local)
+      if mtime = meta.mtime
         vars["template_mtime"] = AnyValue.new(Krikri::JinjaDateTime::DateTime.new(mtime))
-      rescue
       end
-      vars["template_run_date"] = AnyValue.new(Krikri::JinjaDateTime::DateTime.new(Time.local))
-      unless calling_vars_define?(ctx, "ansible_managed")
-        vars["ansible_managed"] = AnyValue.new("Ansible managed")
+      vars["template_run_date"] = AnyValue.new(Krikri::JinjaDateTime::DateTime.new(meta.run_date))
+      if managed = meta.ansible_managed
+        vars["ansible_managed"] = AnyValue.new(managed)
       end
       vars
     end

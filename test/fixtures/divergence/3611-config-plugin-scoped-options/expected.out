@@ -1,0 +1,143 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [become sudo options with origin] *****************************************
+ok: [localhost] => {
+    "msg": [
+        [
+            "root",
+            "default"
+        ],
+        [
+            "-H -S -n",
+            "default"
+        ],
+        [
+            "/env/sudo-chdir",
+            "env: ANSIBLE_SUDO_CHDIR"
+        ]
+    ]
+}
+
+TASK [become sudo exe via task var] ********************************************
+ok: [localhost] => {
+    "msg": [
+        [
+            "/var/become_exe",
+            "var: ansible_become_exe"
+        ]
+    ]
+}
+
+TASK [connection local options and types] **************************************
+ok: [localhost] => {
+    "msg": "bool:False|int:10|bool:True"
+}
+
+TASK [shell sh options and types] **********************************************
+ok: [localhost] => {
+    "msg": "~/.ansible/tmp|['/var/tmp', '/tmp']|list|bool:False"
+}
+
+TASK [connection ssh options with origin] **************************************
+ok: [localhost] => {
+    "msg": [
+        [
+            "ssh",
+            "default"
+        ],
+        [
+            "/env/ssh-cp",
+            "env: ANSIBLE_SSH_CONTROL_PATH_DIR"
+        ],
+        [
+            "-C -o ControlMaster=auto -o ControlPersist=60s",
+            "default"
+        ],
+        [
+            true,
+            "default"
+        ]
+    ]
+}
+
+TASK [callback default options with origin] ************************************
+ok: [localhost] => {
+    "msg": [
+        [
+            true,
+            "default"
+        ],
+        [
+            false,
+            "default"
+        ],
+        [
+            "json",
+            "default"
+        ]
+    ]
+}
+
+TASK [lookup template plugin options] ******************************************
+ok: [localhost] => {
+    "msg": "{{|bool:True"
+}
+
+TASK [env resolved sudo chdir with origin] *************************************
+ok: [localhost] => {
+    "msg": [
+        [
+            "/env/sudo-chdir",
+            "env: ANSIBLE_SUDO_CHDIR"
+        ]
+    ]
+}
+
+TASK [handrolled literal concat sudo exe] **************************************
+ok: [localhost] => {
+    "msg": "Xsudo"
+}
+
+TASK [handrolled literal concat env sudo chdir] ********************************
+ok: [localhost] => {
+    "msg": "X/env/sudo-chdir"
+}
+
+TASK [unknown option for known plugin] *****************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The lookup plugin 'config' failed: No config definition exists for 'NOPE_3611' for 'sudo' become plugin.
+
+Task failed.
+Origin: <WORK>/playbook.yml:50:7
+
+48         msg: "X{{ lookup('config', 'sudo_chdir', plugin_type='become', plugin_name='sudo') }}"
+49
+50     - name: unknown option for known plugin
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:51:7
+
+49
+50     - name: unknown option for known plugin
+51       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The lookup plugin 'config' failed: No config definition exists for 'NOPE_3611' for 'sudo' become plugin.
+Origin: <WORK>/playbook.yml:52:14
+
+50     - name: unknown option for known plugin
+51       debug:
+52         msg: "{{ lookup('config', 'NOPE_3611', plugin_type='become', plugin_name='sudo') }}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The lookup plugin 'config' failed: No config definition exists for 'NOPE_3611' for 'sudo' become plugin."}
+...ignoring
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=11   changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=1   
+

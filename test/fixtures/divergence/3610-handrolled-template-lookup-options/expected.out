@@ -1,0 +1,46 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [handrolled template variable delimiters] *********************************
+ok: [localhost] => {
+    "msg": "XXVAL\n"
+}
+
+TASK [handrolled template comment delimiters] **********************************
+ok: [localhost] => {
+    "msg": "Xvalue=XVAL\n"
+}
+
+TASK [handrolled template trim false] ******************************************
+ok: [localhost] => {
+    "msg": "XA\n\nB\n"
+}
+
+TASK [handrolled template header delimiters] ***********************************
+ok: [localhost] => {
+    "msg": "XXVAL\n"
+}
+
+TASK [handrolled template header trim override] ********************************
+ok: [localhost] => {
+    "msg": "XA\n\nB\n"
+}
+
+TASK [handrolled template metadata vars] ***************************************
+ok: [localhost] => {
+    "msg": "XPATH=templates/template_tvars.j2\nFULL=<WORK>/templates/template_tvars.j2\nDEST=\nMANAGED=Ansible managed\nDEFINED=True,True,True,True\nMTIME_TYPE=datetime\nRUN_TYPE=datetime\n"
+}
+
+TASK [handrolled template metadata custom managed] *****************************
+ok: [localhost] => {
+    "msg": "XPATH=templates/template_tvars.j2\nFULL=<WORK>/templates/template_tvars.j2\nDEST=\nMANAGED=my managed\nDEFINED=True,True,True,True\nMTIME_TYPE=datetime\nRUN_TYPE=datetime\n"
+}
+
+TASK [handrolled template metadata template_vars override] *********************
+ok: [localhost] => {
+    "msg": "XOVERRIDE=override-path\n"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=8    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+

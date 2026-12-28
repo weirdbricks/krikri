@@ -1,0 +1,53 @@
+---
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: become sudo options with origin
+      debug:
+        msg: "{{ query('config', 'become_user', 'become_flags', 'sudo_chdir', plugin_type='become', plugin_name='sudo', show_origin=True) }}"
+
+    - name: become sudo exe via task var
+      vars:
+        ansible_become_exe: /var/become_exe
+      debug:
+        msg: "{{ query('config', 'become_exe', plugin_type='become', plugin_name='sudo', show_origin=True) }}"
+
+    - name: connection local options and types
+      debug:
+        msg: >-
+          {{ lookup('config', 'pipelining', plugin_type='connection', plugin_name='local') | type_debug }}:{{ lookup('config', 'pipelining', plugin_type='connection', plugin_name='local') }}|{{ lookup('config', 'become_success_timeout', plugin_type='connection', plugin_name='local') | type_debug }}:{{ lookup('config', 'become_success_timeout', plugin_type='connection', plugin_name='local') }}|{{ lookup('config', 'become_strip_preamble', plugin_type='connection', plugin_name='local') | type_debug }}:{{ lookup('config', 'become_strip_preamble', plugin_type='connection', plugin_name='local') }}
+
+    - name: shell sh options and types
+      debug:
+        msg: >-
+          {{ lookup('config', 'remote_tmp', plugin_type='shell', plugin_name='sh') }}|{{ lookup('config', 'system_tmpdirs', plugin_type='shell', plugin_name='sh') }}|{{ lookup('config', 'system_tmpdirs', plugin_type='shell', plugin_name='sh') | type_debug }}|{{ lookup('config', 'world_readable_temp', plugin_type='shell', plugin_name='sh') | type_debug }}:{{ lookup('config', 'world_readable_temp', plugin_type='shell', plugin_name='sh') }}
+
+    - name: connection ssh options with origin
+      debug:
+        msg: "{{ query('config', 'ssh_executable', 'control_path_dir', 'ssh_args', 'host_key_checking', plugin_type='connection', plugin_name='ssh', show_origin=True) }}"
+
+    - name: callback default options with origin
+      debug:
+        msg: "{{ query('config', 'display_skipped_hosts', 'show_custom_stats', 'result_format', plugin_type='callback', plugin_name='default', show_origin=True) }}"
+
+    - name: lookup template plugin options
+      debug:
+        msg: "{{ lookup('config', 'variable_start_string', plugin_type='lookup', plugin_name='template') }}|{{ lookup('config', 'trim_blocks', plugin_type='lookup', plugin_name='template') | type_debug }}:{{ lookup('config', 'trim_blocks', plugin_type='lookup', plugin_name='template') }}"
+
+    - name: env resolved sudo chdir with origin
+      debug:
+        msg: "{{ query('config', 'sudo_chdir', plugin_type='become', plugin_name='sudo', show_origin=True) }}"
+
+    - name: handrolled literal concat sudo exe
+      debug:
+        msg: "X{{ lookup('config', 'become_exe', plugin_type='become', plugin_name='sudo') }}"
+
+    - name: handrolled literal concat env sudo chdir
+      debug:
+        msg: "X{{ lookup('config', 'sudo_chdir', plugin_type='become', plugin_name='sudo') }}"
+
+    - name: unknown option for known plugin
+      debug:
+        msg: "{{ lookup('config', 'NOPE_3611', plugin_type='become', plugin_name='sudo') }}"
+      ignore_errors: true

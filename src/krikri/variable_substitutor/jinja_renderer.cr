@@ -95,9 +95,20 @@ module Krikri
       # lookup file resolve against Ansible's template search path - the
       # default shared engine has no loader (WS-038/040/042/043/045/046).
       @loader : KrikriJinja::Loader?
+      # lookup('template') carries its own LexerOptions (lookup kwargs and
+      # `#jinja2:` header overrides) and metadata variables that are real
+      # engine values (datetime host objects) rather than JSON::Any of the
+      # ordinary variable store.
+      @lexer_options : KrikriJinja::LexerOptions?
+      @extra_values : Hash(String, KrikriJinja::AnyValue)?
+      @custom_template_cache = Hash(String, KrikriJinja::Nodes::TemplateNode).new
 
       def initialize(@vars : Hash(String, JSON::Any), @decode : Bool = false,
-                     @loader : KrikriJinja::Loader? = nil)
+                     @loader : KrikriJinja::Loader? = nil,
+                     lexer_options : KrikriJinja::LexerOptions? = nil,
+                     extra_values : Hash(String, KrikriJinja::AnyValue)? = nil)
+        @lexer_options = lexer_options
+        @extra_values = extra_values
       end
 
       # True if *name* resolves as a filter on the shared engine, including
@@ -129,11 +140,18 @@ module Krikri
       @@jinja_decode_template_cache = Hash(String, KrikriJinja::Nodes::TemplateNode).new
 
       private def cached_template(source : String) : KrikriJinja::Nodes::TemplateNode
-        cache = @decode ? @@jinja_decode_template_cache : @@jinja_template_cache
-        cache[source] ||= KrikriJinja::Parser.parse(source, jinja_options)
+        if @lexer_options
+          @custom_template_cache[source] ||= KrikriJinja::Parser.parse(source, jinja_options)
+        else
+          cache = @decode ? @@jinja_decode_template_cache : @@jinja_template_cache
+          cache[source] ||= KrikriJinja::Parser.parse(source, jinja_options)
+        end
       end
 
       private def jinja_options : KrikriJinja::LexerOptions
+        if options = @lexer_options
+          return options
+        end
         KrikriJinja::LexerOptions.new(
           trim_blocks: true, lstrip_blocks: false, verbatim_expression_strings: !@decode
         )
@@ -603,9 +621,9 @@ module Krikri
         # lookup is neither executed nor failed by the probe (issue #3604).
         accesses = VariableSubstitutor::ExpressionReadPaths.template_node_read_accesses(template, @vars)
         VariableSubstitutor::ExpressionReadPaths.with_accesses(accesses, @vars) do
-          KrikriJinja.default_engine.render_parsed(
+          render_engine.render_parsed(
             template, {"environment" => KrikriJinja::AnyValue.new(environment)},
-            resolver: JinjaVarResolver.new(@vars, VarSubstitutor.new(vars: @vars), true),
+            resolver: JinjaVarResolver.new(@vars, VarSubstitutor.new(vars: @vars), true, @extra_values),
             undefined: KrikriJinja.ansible_strict_undefined,
             host_context: jinja_host_context
           )
@@ -1069,7 +1087,7 @@ module Krikri
       @jinja_host_context : JinjaHostContext?
 
       private def jinja_resolver : JinjaVarResolver
-        @jinja_resolver ||= JinjaVarResolver.new(@vars, VarSubstitutor.new(vars: @vars))
+        @jinja_resolver ||= JinjaVarResolver.new(@vars, VarSubstitutor.new(vars: @vars), false, @extra_values)
       end
 
       private def jinja_host_context : JinjaHostContext
