@@ -103,11 +103,13 @@ Per-role cold/warm timings: see [ROLES_TESTED.md](ROLES_TESTED.md).
 
 ### Performance - Synthetic Tests
 
-| Engine | Cold total (s) | Cold median (s) | Cold fastest | Warm total (s) | Warm median (s) | Warm fastest |
-|---|---:|---:|---:|---:|---:|---:|
-| ansible | 699.480 | 74.670 | 0 | 647.732 | 69.841 | 0 |
-| mitogen | 421.576 | 46.591 | 0 | 383.538 | 42.814 | 0 |
-| krikri (release) | 345.148 | 36.008 | 10 | 244.972 | 27.112 | 10 |
+Tested with krikri 0.9.4274.
+
+| Engine | Cold total (s) | Cold median (s) | Warm total (s) | Warm median (s) |
+|---|---:|---:|---:|---:|
+| ansible | 699.480 | 74.670 | 647.732 | 69.841 |
+| mitogen | 421.576 | 46.591 | 383.538 | 42.814 |
+| krikri (release) | 345.148 | 36.008 | 244.972 | 27.112 |
 
 ---
 
