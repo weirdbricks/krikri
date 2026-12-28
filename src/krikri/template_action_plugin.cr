@@ -713,6 +713,11 @@ module Krikri
                                      TemplateSyntaxErrorText.wrap(ex.raw_message)
                                    elsif ex.raw_message.matches?(/\ANo (filter|test) named '[^']*' found\.\z/)
                                      "Error rendering template: #{ex.raw_message}"
+                                   elsif ex.raw_message.matches?(/\A(?:not enough|too many) values to unpack \(expected \d+(?:, got \d+)?\)\z/)
+                                     # A for-loop target unpack failure (issue #3612) is
+                                     # real's render-failure wrapper, like the TypeError
+                                     # shapes above, not a bare engine message.
+                                     "Error rendering template: #{ex.raw_message}"
                                    else
                                      ex.raw_message
                                    end

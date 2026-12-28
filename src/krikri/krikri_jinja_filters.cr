@@ -2089,10 +2089,10 @@ module Krikri
           KrikriJinja::AnyValue.new(KrikriJinja.stringify(value))
         end
       end
-      # ansible-core fails `{% for k, v in some_dict %}`, but roles that
-      # pass on it in practice (jtyr.motd, jtyr.nsswitch) reach this form
-      # with values Ansible keeps as pairs; keep it working.
-      KrikriJinja.default_engine.dict_pair_unpacking = true
+      # ansible-core 2.21.6 iterates a mapping's KEYS for a bare
+      # `{% for k, v in some_dict %}` (and fails a 1-char key with "not
+      # enough values to unpack (expected 2, got 1)"), so the engine's
+      # dict_pair_unpacking leniency stays off; issue #3612.
       KrikriJinja.default_engine.strict_subscripts = true
       # Jinja2's do_tojson returns Markup (its htmlsafe_json_dumps wraps the
       # dump in markupsafe), which is what real reports through type_debug

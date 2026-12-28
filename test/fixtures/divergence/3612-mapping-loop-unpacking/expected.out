@@ -1,0 +1,185 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [Task args literal dict unpack] *******************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': Error rendering template: not enough values to unpack (expected 2, got 1)
+
+Task failed.
+Origin: <WORK>/playbook.yml:11:7
+
+ 9     mixed: {a: [1, 2], b: [1, 2, 3]}
+10   tasks:
+11     - name: "Task args literal dict unpack"
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:12:7
+
+10   tasks:
+11     - name: "Task args literal dict unpack"
+12       debug: {msg: "{% for k, v in {'a': 1, 'b': 2} %}{{ k }}={{ v }};{% endfor %}"}
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': Error rendering template: not enough values to unpack (expected 2, got 1)
+Origin: <WORK>/playbook.yml:12:20
+
+10   tasks:
+11     - name: "Task args literal dict unpack"
+12       debug: {msg: "{% for k, v in {'a': 1, 'b': 2} %}{{ k }}={{ v }};{% endfor %}"}
+                      ^ column 20
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': Error rendering template: not enough values to unpack (expected 2, got 1)"}
+...ignoring
+
+TASK [Task args mapping var unpack] ********************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': Error rendering template: not enough values to unpack (expected 2, got 1)
+
+Task failed.
+Origin: <WORK>/playbook.yml:14:7
+
+12       debug: {msg: "{% for k, v in {'a': 1, 'b': 2} %}{{ k }}={{ v }};{% endfor %}"}
+13       ignore_errors: true
+14     - name: "Task args mapping var unpack"
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:15:7
+
+13       ignore_errors: true
+14     - name: "Task args mapping var unpack"
+15       debug: {msg: "{% for k, v in mapping %}{{ k }}={{ v }};{% endfor %}"}
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': Error rendering template: not enough values to unpack (expected 2, got 1)
+Origin: <WORK>/playbook.yml:15:20
+
+13       ignore_errors: true
+14     - name: "Task args mapping var unpack"
+15       debug: {msg: "{% for k, v in mapping %}{{ k }}={{ v }};{% endfor %}"}
+                      ^ column 20
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': Error rendering template: not enough values to unpack (expected 2, got 1)"}
+...ignoring
+
+TASK [Template file mapping unpack] ********************************************
+[ERROR]: Task failed: Error rendering template: not enough values to unpack (expected 2, got 1)
+
+Task failed.
+Origin: <WORK>/playbook.yml:17:7
+
+15       debug: {msg: "{% for k, v in mapping %}{{ k }}={{ v }};{% endfor %}"}
+16       ignore_errors: true
+17     - name: "Template file mapping unpack"
+         ^ column 7
+
+<<< caused by >>>
+
+Error rendering template: not enough values to unpack (expected 2, got 1)
+Origin: <WORK>/mapping.j2
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Error rendering template: not enough values to unpack (expected 2, got 1)"}
+...ignoring
+
+TASK [Two-char keys unpack as string chars] ************************************
+ok: [localhost] => {
+    "msg": "a=b;c=d;"
+}
+
+TASK [Three-char keys fail as too many values] *********************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': Error rendering template: too many values to unpack (expected 2)
+
+Task failed.
+Origin: <WORK>/playbook.yml:23:7
+
+21       debug: {msg: "{% for k, v in twochar %}{{ k }}={{ v }};{% endfor %}"}
+22       ignore_errors: true
+23     - name: "Three-char keys fail as too many values"
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:24:7
+
+22       ignore_errors: true
+23     - name: "Three-char keys fail as too many values"
+24       debug: {msg: "{% for k, v in threechar %}{{ k }}={{ v }};{% endfor %}"}
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': Error rendering template: too many values to unpack (expected 2)
+Origin: <WORK>/playbook.yml:24:20
+
+22       ignore_errors: true
+23     - name: "Three-char keys fail as too many values"
+24       debug: {msg: "{% for k, v in threechar %}{{ k }}={{ v }};{% endfor %}"}
+                      ^ column 20
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': Error rendering template: too many values to unpack (expected 2)"}
+...ignoring
+
+TASK [Mapping 2-length list values unpack] *************************************
+ok: [localhost] => {
+    "msg": "1=2;3=4;"
+}
+
+TASK [Mapping extra-length list values fail] ***********************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': Error rendering template: too many values to unpack (expected 2)
+
+Task failed.
+Origin: <WORK>/playbook.yml:29:7
+
+27       debug: {msg: "{% for k, v in pairs.values() %}{{ k }}={{ v }};{% endfor %}"}
+28       ignore_errors: true
+29     - name: "Mapping extra-length list values fail"
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:30:7
+
+28       ignore_errors: true
+29     - name: "Mapping extra-length list values fail"
+30       debug: {msg: "{% for k, v in mixed.values() %}{{ k }}={{ v }};{% endfor %}"}
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': Error rendering template: too many values to unpack (expected 2)
+Origin: <WORK>/playbook.yml:30:20
+
+28       ignore_errors: true
+29     - name: "Mapping extra-length list values fail"
+30       debug: {msg: "{% for k, v in mixed.values() %}{{ k }}={{ v }};{% endfor %}"}
+                      ^ column 20
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': Error rendering template: too many values to unpack (expected 2)"}
+...ignoring
+
+TASK [Loop mapping rejects dict as loop value] *********************************
+[ERROR]: The `loop` value must resolve to a 'list', not 'dict'.
+Origin: <WORK>/playbook.yml:34:13
+
+32     - name: "Loop mapping rejects dict as loop value"
+33       debug: {msg: "{{ item }}"}
+34       loop: "{{ mapping }}"
+               ^ column 13
+
+Provide a list of items/templates, or a template resolving to a list.
+
+fatal: [localhost]: FAILED! => {"msg": "The `loop` value must resolve to a 'list', not 'dict'."}
+...ignoring
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=8    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=6   
+

@@ -1503,7 +1503,10 @@ describe "JinjaRenderer.rerender_nested_templates scalar-vs-container parse-back
     v["item"] = JSON::Any.new("{{ {'Virtual': 'NO'} if flag else {'Virtual': 'YES'} }}")
 
     renderer = Krikri::VariableSubstitutor::JinjaRenderer.new(v)
-    renderer.render("{% for key, value in item %}{{ key }}={{ value }}{% endfor %}").must_equal("Virtual=YES")
+    # `.items()` rather than the bare two-variable loop over the dict:
+    # ansible-core 2.21.6 rejects the latter (keys-only iteration, issue
+    # #3612) while .items() exercises the recovered dict's pairs.
+    renderer.render("{% for key, value in item.items() %}{{ key }}={{ value }}{% endfor %}").must_equal("Virtual=YES")
   end
 
   it "resolves .copy() on a dict, matching Python dict.copy()'s shallow copy" do

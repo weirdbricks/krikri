@@ -100,13 +100,13 @@ describe "lazy dict-templating: a computed dict var behaves like a real dict" do
     LazyDictSpecHelpers.render(v, "{{ d1 | reverse | list }}").must_equal("['c', 'a', 'b']")
   end
 
-  # ansible-core 2.19 hard-FAILS the bare two-variable form over a
-  # dict ("not enough values to unpack"); krikri deliberately keeps it
-  # working (jtyr.nsswitch/jtyr.motd shipped and were live-verified on
-  # it) - now built by the for tag itself, not by Value#each's default.
-  it "keeps the lenient two-variable pairs form working" do
-    LazyDictSpecHelpers.render(v, "{% for k, val in d1 %}({{ k }}={{ val }}) {% endfor %}")
-      .must_equal("(b=2) (a=1) (c=3)")
+  # ansible-core 2.21.6 iterates the mapping's keys for the bare
+  # two-variable form and fails each 1-char key with Python's unpack
+  # error; the old dict_pair_unpacking leniency is gone (issue #3612).
+  it "fails the bare two-variable form over a dict like ansible-core 2.21.6" do
+    assert_raises_message(KrikriJinja::TemplateError, "not enough values to unpack (expected 2, got 1)") do
+      Krikri::VariableSubstitutor::JinjaRenderer.new(v).render!("{% for k, val in d1 %}({{ k }}={{ val }}) {% endfor %}")
+    end
   end
 
   # ansible-core 2.19: "dictsort: [['a', 0], ...]" - dictsort keeps

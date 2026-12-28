@@ -1,0 +1,35 @@
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    mapping: {a: 1, b: 2}
+    twochar: {ab: 1, cd: 2}
+    threechar: {abc: 1}
+    pairs: {a: [1, 2], b: [3, 4]}
+    mixed: {a: [1, 2], b: [1, 2, 3]}
+  tasks:
+    - name: "Task args literal dict unpack"
+      debug: {msg: "{% for k, v in {'a': 1, 'b': 2} %}{{ k }}={{ v }};{% endfor %}"}
+      ignore_errors: true
+    - name: "Task args mapping var unpack"
+      debug: {msg: "{% for k, v in mapping %}{{ k }}={{ v }};{% endfor %}"}
+      ignore_errors: true
+    - name: "Template file mapping unpack"
+      template: {src: mapping.j2, dest: mapping.out}
+      ignore_errors: true
+    - name: "Two-char keys unpack as string chars"
+      debug: {msg: "{% for k, v in twochar %}{{ k }}={{ v }};{% endfor %}"}
+      ignore_errors: true
+    - name: "Three-char keys fail as too many values"
+      debug: {msg: "{% for k, v in threechar %}{{ k }}={{ v }};{% endfor %}"}
+      ignore_errors: true
+    - name: "Mapping 2-length list values unpack"
+      debug: {msg: "{% for k, v in pairs.values() %}{{ k }}={{ v }};{% endfor %}"}
+      ignore_errors: true
+    - name: "Mapping extra-length list values fail"
+      debug: {msg: "{% for k, v in mixed.values() %}{{ k }}={{ v }};{% endfor %}"}
+      ignore_errors: true
+    - name: "Loop mapping rejects dict as loop value"
+      debug: {msg: "{{ item }}"}
+      loop: "{{ mapping }}"
+      ignore_errors: true
