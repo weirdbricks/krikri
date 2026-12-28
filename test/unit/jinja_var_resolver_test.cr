@@ -87,27 +87,23 @@ describe Krikri::VariableSubstitutor::JinjaVarResolver do
       .evaluate_value!(%q('a\nb')).must_equal(JSON::Any.new("a\nb"))
   end
 
-  it "finds an integer-keyed dict entry whether the index is an int or a string" do
+  it "finds a YAML integer-keyed dict entry by its typed key only" do
     # Real bug found benchmarking robertdebock.tomcat: its vars/main.yml
-    # keys `_tomcat_unarchive_urls` by YAML integer (`7:`, `10:`), which
-    # the var pipeline's JSON round trip flattens to plain string keys,
-    # while `_tomcat_unarchive_urls[instance.version | default(...)]`
-    # still indexes with the real integer - the engine's type-preserving
-    # key encoding missed and the lookup silently rendered the literal
-    # string "undefined", which then went out as a download URL. Real
-    # Jinja2 matches dict keys by value, so the integer index must find
-    # the entry; the string index keeps working too (it was the only
-    # form that worked before), and an integer index must NOT start
-    # matching a dict whose keys are genuinely non-numeric strings.
+    # keys `_tomcat_unarchive_urls` by YAML integer (`7:`, `10:`), and
+    # `_tomcat_unarchive_urls[instance.version | default(...)]` indexes
+    # with the real integer. The var pipeline keeps those keys typed
+    # (Vault.yaml_value_to_json typed_keys encoding, issue #25): an int
+    # index finds the entry, while a string index does not match the int
+    # key, matching ansible-core 2.21.6.
     vars = {
-      "d"  => JSON.parse(%({"7": "seven", "10": "ten"})),
+      "d"  => Krikri::Vault.yaml_value_to_json(YAML.parse("7: seven\n10: ten"), typed_keys: true),
       "v"  => JSON::Any.new(10_i64),
       "d2" => JSON.parse(%({"a": "b"})),
     }
     renderer = Krikri::VariableSubstitutor::JinjaRenderer.new(vars)
     renderer.evaluate_value!("d[v | default(10)]").must_equal(JSON::Any.new("ten"))
     renderer.evaluate_value!("d[10]").must_equal(JSON::Any.new("ten"))
-    renderer.evaluate_value!("d['10']").must_equal(JSON::Any.new("ten"))
+    renderer.evaluate_value!("d['10']").must_be_nil
     renderer.evaluate_value!("d2[10]").must_be_nil
     renderer.evaluate_value!("d2['a']").must_equal(JSON::Any.new("b"))
   end

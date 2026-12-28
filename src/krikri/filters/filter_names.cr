@@ -48,7 +48,7 @@ module Krikri
       flatten reverse join list first last min max int float string
       bool abs map select reject selectattr rejectattr to_datetime sum combine
       dict2items items2dict regex_search regex_findall regex_replace
-      hash password_hash type_debug to_json b64encode b64decode
+      hash password_hash type_debug to_json urlencode b64encode b64decode
       from_json from_yaml json_query to_yaml checksum union path_join
       splitext urldecode urlsplit zip zip_longest product regex_escape
       to_nice_json to_nice_yaml human_readable human_to_bytes md5
@@ -86,7 +86,7 @@ module Krikri
       community.crypto.x509_certificate_info
       dictsort filesizeformat forceescape groupby indent items mandatory omit
       pprint pytruthy quote root round safe shuffle slice splitlines striptags
-      subelements tojson truncate urlencode urlize wordcount wordwrap xmlattr
+      subelements tojson truncate urlize wordcount wordwrap xmlattr
     ]
 
     DISPATCH_SET    = Set.new(DISPATCH)
