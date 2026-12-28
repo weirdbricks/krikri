@@ -1,0 +1,66 @@
+# debug `var:` evaluates its raw text as a Jinja expression, so quoted
+# string escapes decode (unlike inline task-param templating) and a filter
+# that raises carries ansible's plugin wrapper plus any chained cause.
+- name: debug var expression filter errors
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    d:
+      foo: [1, 2]
+  tasks:
+    - name: var regex_replace bad replacement
+      debug: {var: "'abc' | regex_replace('b', '\\\\q')"}
+      ignore_errors: true
+    - name: msg regex_replace bad replacement
+      debug: {msg: "{{ 'abc' | regex_replace('b', '\\\\q') }}"}
+    - name: var regex_replace unknown group
+      debug: {var: "'abc' | regex_replace('(b)', '\\\\g<missing>')"}
+      ignore_errors: true
+    - name: var regex_replace bad pattern
+      debug: {var: "'abc' | regex_replace('[', 'x')"}
+      ignore_errors: true
+    - name: var log on string
+      debug: {var: "'8' | log"}
+      ignore_errors: true
+    - name: msg log on string
+      debug: {msg: "{{ '8' | log }}"}
+      ignore_errors: true
+    - name: var log domain
+      debug: {var: "-1 | log"}
+      ignore_errors: true
+    - name: var pow domain
+      debug: {var: "-2 | pow(0.5)"}
+      ignore_errors: true
+    - name: var indent on none
+      debug: {var: "none | indent(2)"}
+      ignore_errors: true
+    - name: var split separator int
+      debug: {var: "'abc' | split(5)"}
+      ignore_errors: true
+    - name: var split maxsplit bad
+      debug: {var: "'a b' | split(' ', 'x')"}
+      ignore_errors: true
+    - name: var split non string
+      debug: {var: "5 | split"}
+      ignore_errors: true
+    - name: var commonpath empty
+      debug: {var: "[] | commonpath"}
+      ignore_errors: true
+    - name: var hash bad algorithm
+      debug: {var: "'hello' | hash('nope')"}
+      ignore_errors: true
+    - name: var strftime non epoch
+      debug: {var: "0 | strftime('%Y')"}
+      ignore_errors: true
+    - name: var reverse none
+      debug: {var: "none | reverse"}
+      ignore_errors: true
+    - name: var json_query unknown function
+      debug: {var: "d | community.general.json_query('foo(s)')"}
+      ignore_errors: true
+    - name: var unknown filter stays a syntax error
+      debug: {var: "1 | nosuchfilter"}
+      ignore_errors: true
+    - name: var undefined marker stays inline
+      debug: {var: "'a' ~ nope"}

@@ -2494,8 +2494,20 @@ module Krikri
                      else
                        task_param_value_origin(source_task, "var")
                      end
-        cause = ErrorBlock::Node.new(inner ? "Error while resolving `var` expression." : msg,
-          source_context: mid_origin)
+        plugin_wrapper = result["_ansible_debug_var_plugin_wrapper"]?.try(&.as_s?)
+        plugin_cause = result["_ansible_debug_var_plugin_cause"]?.try(&.as_s?)
+        cause = if plugin_cause && plugin_wrapper && inner.nil?
+                  # A chained plugin cause is its own Origin-less stanza;
+                  # an empty source_context keeps ErrorBlock from folding
+                  # it into the wrapper line (the trailing blank is stripped
+                  # by format_event, so no Origin line is printed).
+                  ErrorBlock::Node.new("#{DEBUG_VAR_EXPRESSION_PREFIX}#{plugin_wrapper}",
+                    source_context: mid_origin).with_chain(ErrorBlock::DIRECT_CAUSE, true,
+                    ErrorBlock::Node.new(plugin_cause, source_context: chain_origin || ""))
+                else
+                  ErrorBlock::Node.new(inner ? "Error while resolving `var` expression." : msg,
+                    source_context: mid_origin)
+                end
         if inner
           leaf = ErrorBlock::Node.new(inner, source_context: chain_origin)
           # TemplateTrustCheckFailedError carries this help paragraph, which

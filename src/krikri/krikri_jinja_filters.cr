@@ -457,12 +457,27 @@ module Krikri
 
     def self.register_json_filter(name : String, &block : KrikriJinja::JsonFilterFn) : KrikriJinja::Engine
       KrikriJinja.register_default_filter(name) do |value, args, kwargs, _ctx|
-        result = block.call(
-          jsonify_deferred(value),
-          args.map { |arg| jsonify_deferred(arg) },
-          kwargs.transform_values { |arg| jsonify_deferred(arg) }
-        )
-        KrikriJinja.from_json_any(result)
+        begin
+          result = block.call(
+            jsonify_deferred(value),
+            args.map { |arg| jsonify_deferred(arg) },
+            kwargs.transform_values { |arg| jsonify_deferred(arg) }
+          )
+          KrikriJinja.from_json_any(result)
+        rescue ex : KrikriJinja::TemplateError | Krikri::FilterPluginError | Krikri::TestPluginError | Krikri::UndefinedVariableError | Krikri::LookupPluginError | Krikri::PythonLookupRunner::LookupError | Krikri::FirstFoundLookupError | Krikri::PipeLookupError | Krikri::VariableSubstitutor::UnknownTestError | Krikri::VariableSubstitutor::TemplateSyntaxError
+          raise ex
+        rescue ex
+          # A JSON-level filter that RAN and raised gets ansible's plugin
+          # wrapper here, naming the filter the caller wrote, instead of
+          # leaking the bare exception as a generic rendering failure on
+          # routes that do not fall back through FilterEngine (debug
+          # `var:` expression evaluation, issue #3609). A failure that
+          # already carries the wrapper keeps its own chain.
+          message = ex.message || "filter failed"
+          raise ex if message.starts_with?("The filter plugin '") || message.starts_with?("The test plugin '")
+          fqcn = name.includes?('.') ? name : "ansible.builtin.#{name}"
+          raise KrikriJinja::TemplateError.new(PluginFailure.message("filter", fqcn, message), 0)
+        end
       end
     end
 

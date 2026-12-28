@@ -1168,6 +1168,15 @@ module Krikri
         if wrapped = Krikri::EnginePluginArgumentError.from_template_error(e, expr)
           raise wrapped
         end
+        # Builtin filters such as indent raise the underlying Python
+        # TypeError bare; ansible words that as the filter plugin's own
+        # failure, the same conversion the task-arg path applies (issue
+        # #3609). A plugin wrapper the filter already carries is left
+        # intact by #filter_plugin_type_error_message.
+        raw = e.raw_message.sub(/\Aline \d+: /, "")
+        if msg = Krikri.filter_plugin_type_error_message(raw)
+          raise Krikri::FilterPluginError.new(msg, raw)
+        end
         raise e
       end
 

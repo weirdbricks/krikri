@@ -1,0 +1,461 @@
+
+PLAY [debug var expression filter errors] **************************************
+
+TASK [var regex_replace bad replacement] ***************************************
+[ERROR]: Task failed: Error while resolving `var` expression: The filter plugin 'ansible.builtin.regex_replace' failed: bad escape \q at position 0
+
+Task failed.
+Origin: <WORK>/playbook.yml:12:7
+
+10       foo: [1, 2]
+11   tasks:
+12     - name: var regex_replace bad replacement
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving `var` expression: The filter plugin 'ansible.builtin.regex_replace' failed: bad escape \q at position 0
+Origin: <WORK>/playbook.yml:13:20
+
+11   tasks:
+12     - name: var regex_replace bad replacement
+13       debug: {var: "'abc' | regex_replace('b', '\\\\q')"}
+                      ^ column 20
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Error while resolving `var` expression: The filter plugin 'ansible.builtin.regex_replace' failed: bad escape \\q at position 0"}
+...ignoring
+
+TASK [msg regex_replace bad replacement] ***************************************
+ok: [localhost] => {
+    "msg": "a\\qc"
+}
+
+TASK [var regex_replace unknown group] *****************************************
+[ERROR]: Task failed: Error while resolving `var` expression: The filter plugin 'ansible.builtin.regex_replace' failed: unknown group name 'missing'
+
+Task failed.
+Origin: <WORK>/playbook.yml:17:7
+
+15     - name: msg regex_replace bad replacement
+16       debug: {msg: "{{ 'abc' | regex_replace('b', '\\\\q') }}"}
+17     - name: var regex_replace unknown group
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving `var` expression: The filter plugin 'ansible.builtin.regex_replace' failed: unknown group name 'missing'
+Origin: <WORK>/playbook.yml:18:20
+
+16       debug: {msg: "{{ 'abc' | regex_replace('b', '\\\\q') }}"}
+17     - name: var regex_replace unknown group
+18       debug: {var: "'abc' | regex_replace('(b)', '\\\\g<missing>')"}
+                      ^ column 20
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Error while resolving `var` expression: The filter plugin 'ansible.builtin.regex_replace' failed: unknown group name 'missing'"}
+...ignoring
+
+TASK [var regex_replace bad pattern] *******************************************
+[ERROR]: Task failed: Error while resolving `var` expression: The filter plugin 'ansible.builtin.regex_replace' failed: unterminated character set at position 0
+
+Task failed.
+Origin: <WORK>/playbook.yml:20:7
+
+18       debug: {var: "'abc' | regex_replace('(b)', '\\\\g<missing>')"}
+19       ignore_errors: true
+20     - name: var regex_replace bad pattern
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving `var` expression: The filter plugin 'ansible.builtin.regex_replace' failed: unterminated character set at position 0
+Origin: <WORK>/playbook.yml:21:20
+
+19       ignore_errors: true
+20     - name: var regex_replace bad pattern
+21       debug: {var: "'abc' | regex_replace('[', 'x')"}
+                      ^ column 20
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Error while resolving `var` expression: The filter plugin 'ansible.builtin.regex_replace' failed: unterminated character set at position 0"}
+...ignoring
+
+TASK [var log on string] *******************************************************
+[ERROR]: Task failed: Error while resolving `var` expression: The filter plugin 'ansible.builtin.log' failed: log() can only be used on numbers: must be real number, not str
+
+Task failed.
+Origin: <WORK>/playbook.yml:23:7
+
+21       debug: {var: "'abc' | regex_replace('[', 'x')"}
+22       ignore_errors: true
+23     - name: var log on string
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving `var` expression: The filter plugin 'ansible.builtin.log' failed: log() can only be used on numbers: must be real number, not str
+Origin: <WORK>/playbook.yml:24:20
+
+22       ignore_errors: true
+23     - name: var log on string
+24       debug: {var: "'8' | log"}
+                      ^ column 20
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Error while resolving `var` expression: The filter plugin 'ansible.builtin.log' failed: log() can only be used on numbers: must be real number, not str"}
+...ignoring
+
+TASK [msg log on string] *******************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.log' failed: log() can only be used on numbers: must be real number, not str
+
+Task failed.
+Origin: <WORK>/playbook.yml:26:7
+
+24       debug: {var: "'8' | log"}
+25       ignore_errors: true
+26     - name: msg log on string
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:27:7
+
+25       ignore_errors: true
+26     - name: msg log on string
+27       debug: {msg: "{{ '8' | log }}"}
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The filter plugin 'ansible.builtin.log' failed: log() can only be used on numbers: must be real number, not str
+Origin: <WORK>/playbook.yml:27:20
+
+25       ignore_errors: true
+26     - name: msg log on string
+27       debug: {msg: "{{ '8' | log }}"}
+                      ^ column 20
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.log' failed: log() can only be used on numbers: must be real number, not str"}
+...ignoring
+
+TASK [var log domain] **********************************************************
+[ERROR]: Task failed: Error while resolving `var` expression: The filter plugin 'ansible.builtin.log' failed: math domain error
+
+Task failed.
+Origin: <WORK>/playbook.yml:29:7
+
+27       debug: {msg: "{{ '8' | log }}"}
+28       ignore_errors: true
+29     - name: var log domain
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving `var` expression: The filter plugin 'ansible.builtin.log' failed: math domain error
+Origin: <WORK>/playbook.yml:30:20
+
+28       ignore_errors: true
+29     - name: var log domain
+30       debug: {var: "-1 | log"}
+                      ^ column 20
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Error while resolving `var` expression: The filter plugin 'ansible.builtin.log' failed: math domain error"}
+...ignoring
+
+TASK [var pow domain] **********************************************************
+[ERROR]: Task failed: Error while resolving `var` expression: The filter plugin 'ansible.builtin.pow' failed: math domain error
+
+Task failed.
+Origin: <WORK>/playbook.yml:32:7
+
+30       debug: {var: "-1 | log"}
+31       ignore_errors: true
+32     - name: var pow domain
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving `var` expression: The filter plugin 'ansible.builtin.pow' failed: math domain error
+Origin: <WORK>/playbook.yml:33:20
+
+31       ignore_errors: true
+32     - name: var pow domain
+33       debug: {var: "-2 | pow(0.5)"}
+                      ^ column 20
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Error while resolving `var` expression: The filter plugin 'ansible.builtin.pow' failed: math domain error"}
+...ignoring
+
+TASK [var indent on none] ******************************************************
+[ERROR]: Task failed: Error while resolving `var` expression: The filter plugin 'ansible.builtin.indent' failed: unsupported operand type(s) for +=: 'NoneType' and 'str'
+
+Task failed.
+Origin: <WORK>/playbook.yml:35:7
+
+33       debug: {var: "-2 | pow(0.5)"}
+34       ignore_errors: true
+35     - name: var indent on none
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving `var` expression: The filter plugin 'ansible.builtin.indent' failed: unsupported operand type(s) for +=: 'NoneType' and 'str'
+Origin: <WORK>/playbook.yml:36:20
+
+34       ignore_errors: true
+35     - name: var indent on none
+36       debug: {var: "none | indent(2)"}
+                      ^ column 20
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Error while resolving `var` expression: The filter plugin 'ansible.builtin.indent' failed: unsupported operand type(s) for +=: 'NoneType' and 'str'"}
+...ignoring
+
+TASK [var split separator int] *************************************************
+[ERROR]: Task failed: Error while resolving `var` expression: The filter plugin 'ansible.builtin.split' failed: must be str or None, not int
+
+Task failed.
+Origin: <WORK>/playbook.yml:38:7
+
+36       debug: {var: "none | indent(2)"}
+37       ignore_errors: true
+38     - name: var split separator int
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving `var` expression: The filter plugin 'ansible.builtin.split' failed: must be str or None, not int
+Origin: <WORK>/playbook.yml:39:20
+
+37       ignore_errors: true
+38     - name: var split separator int
+39       debug: {var: "'abc' | split(5)"}
+                      ^ column 20
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Error while resolving `var` expression: The filter plugin 'ansible.builtin.split' failed: must be str or None, not int"}
+...ignoring
+
+TASK [var split maxsplit bad] **************************************************
+[ERROR]: Task failed: Error while resolving `var` expression: The filter plugin 'ansible.builtin.split' failed: 'str' object cannot be interpreted as an integer
+
+Task failed.
+Origin: <WORK>/playbook.yml:41:7
+
+39       debug: {var: "'abc' | split(5)"}
+40       ignore_errors: true
+41     - name: var split maxsplit bad
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving `var` expression: The filter plugin 'ansible.builtin.split' failed: 'str' object cannot be interpreted as an integer
+Origin: <WORK>/playbook.yml:42:20
+
+40       ignore_errors: true
+41     - name: var split maxsplit bad
+42       debug: {var: "'a b' | split(' ', 'x')"}
+                      ^ column 20
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Error while resolving `var` expression: The filter plugin 'ansible.builtin.split' failed: 'str' object cannot be interpreted as an integer"}
+...ignoring
+
+TASK [var split non string] ****************************************************
+[ERROR]: Task failed: Error while resolving `var` expression: The filter plugin 'ansible.builtin.split' failed: descriptor 'split' for 'str' objects doesn't apply to a 'int' object
+
+Task failed.
+Origin: <WORK>/playbook.yml:44:7
+
+42       debug: {var: "'a b' | split(' ', 'x')"}
+43       ignore_errors: true
+44     - name: var split non string
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving `var` expression: The filter plugin 'ansible.builtin.split' failed: descriptor 'split' for 'str' objects doesn't apply to a 'int' object
+Origin: <WORK>/playbook.yml:45:20
+
+43       ignore_errors: true
+44     - name: var split non string
+45       debug: {var: "5 | split"}
+                      ^ column 20
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Error while resolving `var` expression: The filter plugin 'ansible.builtin.split' failed: descriptor 'split' for 'str' objects doesn't apply to a 'int' object"}
+...ignoring
+
+TASK [var commonpath empty] ****************************************************
+[ERROR]: Task failed: Error while resolving `var` expression: The filter plugin 'ansible.builtin.commonpath' failed: commonpath() arg is an empty sequence
+
+Task failed.
+Origin: <WORK>/playbook.yml:47:7
+
+45       debug: {var: "5 | split"}
+46       ignore_errors: true
+47     - name: var commonpath empty
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving `var` expression: The filter plugin 'ansible.builtin.commonpath' failed: commonpath() arg is an empty sequence
+Origin: <WORK>/playbook.yml:48:20
+
+46       ignore_errors: true
+47     - name: var commonpath empty
+48       debug: {var: "[] | commonpath"}
+                      ^ column 20
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Error while resolving `var` expression: The filter plugin 'ansible.builtin.commonpath' failed: commonpath() arg is an empty sequence"}
+...ignoring
+
+TASK [var hash bad algorithm] **************************************************
+[ERROR]: Task failed: Error while resolving `var` expression: The filter plugin 'ansible.builtin.hash' failed: unsupported hash type nope
+
+Task failed.
+Origin: <WORK>/playbook.yml:50:7
+
+48       debug: {var: "[] | commonpath"}
+49       ignore_errors: true
+50     - name: var hash bad algorithm
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving `var` expression: The filter plugin 'ansible.builtin.hash' failed.
+Origin: <WORK>/playbook.yml:51:20
+
+49       ignore_errors: true
+50     - name: var hash bad algorithm
+51       debug: {var: "'hello' | hash('nope')"}
+                      ^ column 20
+
+<<< caused by >>>
+
+unsupported hash type nope
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Error while resolving `var` expression: The filter plugin 'ansible.builtin.hash' failed: unsupported hash type nope"}
+...ignoring
+
+TASK [var strftime non epoch] **************************************************
+[ERROR]: Task failed: Error while resolving `var` expression: The filter plugin 'ansible.builtin.strftime' failed: Invalid value for epoch value (%Y)
+
+Task failed.
+Origin: <WORK>/playbook.yml:53:7
+
+51       debug: {var: "'hello' | hash('nope')"}
+52       ignore_errors: true
+53     - name: var strftime non epoch
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving `var` expression: The filter plugin 'ansible.builtin.strftime' failed.
+Origin: <WORK>/playbook.yml:54:20
+
+52       ignore_errors: true
+53     - name: var strftime non epoch
+54       debug: {var: "0 | strftime('%Y')"}
+                      ^ column 20
+
+<<< caused by >>>
+
+Invalid value for epoch value (%Y)
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Error while resolving `var` expression: The filter plugin 'ansible.builtin.strftime' failed: Invalid value for epoch value (%Y)"}
+...ignoring
+
+TASK [var reverse none] ********************************************************
+[ERROR]: Task failed: Error while resolving `var` expression: The filter plugin 'ansible.builtin.reverse' failed: argument must be iterable: 'NoneType' object is not iterable
+
+Task failed.
+Origin: <WORK>/playbook.yml:56:7
+
+54       debug: {var: "0 | strftime('%Y')"}
+55       ignore_errors: true
+56     - name: var reverse none
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving `var` expression: The filter plugin 'ansible.builtin.reverse' failed: argument must be iterable
+Origin: <WORK>/playbook.yml:57:20
+
+55       ignore_errors: true
+56     - name: var reverse none
+57       debug: {var: "none | reverse"}
+                      ^ column 20
+
+<<< caused by >>>
+
+'NoneType' object is not iterable
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Error while resolving `var` expression: The filter plugin 'ansible.builtin.reverse' failed: argument must be iterable: 'NoneType' object is not iterable"}
+...ignoring
+
+TASK [var json_query unknown function] *****************************************
+[ERROR]: Task failed: Error while resolving `var` expression: The filter plugin 'community.general.json_query' failed: JMESPathError in json_query filter plugin:
+Unknown function: foo()
+
+Task failed.
+Origin: <WORK>/playbook.yml:59:7
+
+57       debug: {var: "none | reverse"}
+58       ignore_errors: true
+59     - name: var json_query unknown function
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving `var` expression: The filter plugin 'community.general.json_query' failed: JMESPathError in json_query filter plugin:
+Unknown function: foo()
+Origin: <WORK>/playbook.yml:60:20
+
+58       ignore_errors: true
+59     - name: var json_query unknown function
+60       debug: {var: "d | community.general.json_query('foo(s)')"}
+                      ^ column 20
+
+<<< caused by >>>
+
+Unknown function: foo()
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Error while resolving `var` expression: The filter plugin 'community.general.json_query' failed: JMESPathError in json_query filter plugin:\nUnknown function: foo()"}
+...ignoring
+
+TASK [var unknown filter stays a syntax error] *********************************
+[ERROR]: Task failed: Error while resolving `var` expression: Syntax error in expression: No filter named 'nosuchfilter'.
+
+Task failed.
+Origin: <WORK>/playbook.yml:62:7
+
+60       debug: {var: "d | community.general.json_query('foo(s)')"}
+61       ignore_errors: true
+62     - name: var unknown filter stays a syntax error
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving `var` expression: Syntax error in expression: No filter named 'nosuchfilter'.
+Origin: <WORK>/playbook.yml:63:20
+
+61       ignore_errors: true
+62     - name: var unknown filter stays a syntax error
+63       debug: {var: "1 | nosuchfilter"}
+                      ^ column 20
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Error while resolving `var` expression: Syntax error in expression: No filter named 'nosuchfilter'."}
+...ignoring
+
+TASK [var undefined marker stays inline] ***************************************
+ok: [localhost] => {
+    "'a' ~ nope": "<< error 1 - 'nope' is undefined >>"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=19   changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=17  
+
+[WARNING]: Encountered 1 template error.
+error 1 - 'nope' is undefined
+Origin: <WORK>/playbook.yml:66:20
+
+64       ignore_errors: true
+65     - name: var undefined marker stays inline
+66       debug: {var: "'a' ~ nope"}
+                      ^ column 20
+

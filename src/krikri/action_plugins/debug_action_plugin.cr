@@ -253,7 +253,11 @@ module Krikri
           # an undefined inside the expression's containers becomes the
           # inline marker instead of failing, and every marker's message
           # rides the result for the warning block (see #leaf_errors).
-          renderer = VariableSubstitutor::JinjaRenderer.new(@vars)
+          # `debug: var:` evaluates its raw text through ansible's
+          # evaluate_expression(), which uses vanilla Jinja string-literal
+          # decoding (unlike inline task-param templating): a quoted `\\q`
+          # decodes to `\q` before the filter sees it (issue #3609).
+          renderer = VariableSubstitutor::JinjaRenderer.new(@vars, decode: true)
           errors_before = @leaf_errors.size
           marker_trip = false
           marked = begin

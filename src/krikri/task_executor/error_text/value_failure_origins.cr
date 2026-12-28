@@ -1,4 +1,5 @@
 require "../executor_vars_context"
+require "../../plugin_failure"
 
 module Krikri
   class TaskExecutor
@@ -1089,6 +1090,19 @@ module Krikri
             ErrorBlock.origin_context(origin.path, origin.line, origin.column))
           return
         end
+      end
+      # A filter/test plugin that wrapped an underlying Python exception
+      # chains one more Origin-less stanza behind the `var:` token's own
+      # record, exactly like the task-arg finalization chain splits it
+      # (issue #3609: hash's hashlib ValueError, strftime's rejected epoch,
+      # reverse's iterable check, json_query's UnknownFunctionError). The
+      # split wording is shared through PluginFailure so the two surfaces
+      # cannot drift.
+      wrapper, plugin_cause = Krikri::PluginFailure.split_chain(inner)
+      if plugin_cause
+        hash["_ansible_debug_var_plugin_wrapper"] = JSON::Any.new(wrapper)
+        hash["_ansible_debug_var_plugin_cause"] = JSON::Any.new(plugin_cause)
+        return
       end
       origin = undef_chain_origin_block(task, inner)
       return unless origin
