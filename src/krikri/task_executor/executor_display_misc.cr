@@ -599,17 +599,18 @@ module Krikri
           else
             ctx.push(display, error_origin || ctx.origin)
           end
-        rescue e : Krikri::VariableSubstitutor::FilterEngine::FilterFailureError | Krikri::LookupPluginError
+        rescue e : Krikri::VariableSubstitutor::FilterEngine::FilterFailureError | Krikri::LookupPluginError | Krikri::FilterPluginTemplateError
           # A filter plugin's or a lookup's own failure is shown as its bare
           # message, and truncates the run only when the span combines
           # operands (live-verified vs 2.21.6 on the #3476 probes). A
           # conditional span's failure may sit in its condition, which the
           # message alone does not tell apart, so it keeps the prefixed shape.
+          message = e.is_a?(Krikri::FilterPluginTemplateError) ? e.raw_message : e.message.to_s
           if !e.is_a?(Krikri::VariableSubstitutor::FilterEngine::ExtractMissError) && conditional_condition_segments(span).empty?
-            ctx.push(e.message.to_s, error_origin || ctx.origin)
+            ctx.push(message, error_origin || ctx.origin)
             abort = true if name_span_combines_operands?(span)
           else
-            ctx.push("Error rendering template: #{e.message}", error_origin || ctx.origin)
+            ctx.push("Error rendering template: #{message}", error_origin || ctx.origin)
             abort = true
           end
         rescue e : VariableSubstitutor::FilterEngine::UnknownFilterError

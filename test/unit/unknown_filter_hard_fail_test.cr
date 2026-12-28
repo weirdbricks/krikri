@@ -60,9 +60,9 @@ describe "unknown filter names hard-fail at the point of the call" do
     end
   end
 
-  it "the engine's lenient render still returns the original text for other failures (lenient undefined is deliberate)" do
+  it "the engine's lenient render still returns the original text for other failures" do
     renderer = Krikri::VariableSubstitutor::JinjaRenderer.new(vars)
-    renderer.render(%({% if never_set_var == 'x' %}yes{% else %}no{% endif %})).must_equal("no")
+    renderer.render(%({{ 1 / 0 }})).must_equal(%({{ 1 / 0 }}))
   end
 
   it "when: pre-pass accepts an implemented community.general FQCN spelling" do

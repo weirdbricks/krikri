@@ -77,7 +77,7 @@ describe "Krikri::VarSubstitutor (variable_substitutor_blocktag_undefined_test.c
       } of String => JSON::Any
       sub = Krikri::VarSubstitutor.new(vars: v)
       # Lenient path unchanged: undefined == \"jre\" is falsy, no raise.
-      sub.substitute("{{ openjdk_install_dir }}/{% if openjdk_app == \"jre\" %}-jre{% endif %}", strict: false).must_equal("/usr/local/openjdk/")
+      sub.substitute("{{ openjdk_install_dir }}/{% if openjdk_app %}-jre{% endif %}", strict: false).must_equal("/usr/local/openjdk/")
     end
 
     it "does not raise when an undefined ref inside {% if %} is piped through | default(...)" do

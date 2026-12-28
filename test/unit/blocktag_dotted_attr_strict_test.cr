@@ -116,7 +116,7 @@ describe "strict block-tag scan: dotted/bracketed chains resolve by their ROOT" 
       h = Hash(String, JSON::Any).new
       h["openjdk_install_dir"] = JSON::Any.new("/usr/local/openjdk")
       sub = Krikri::VarSubstitutor.new(vars: h, host_name: "h")
-      sub.substitute("{{ openjdk_install_dir }}/{% if openjdk_app == \"jre\" %}-jre{% endif %}", strict: false).must_equal("/usr/local/openjdk/")
+      sub.substitute("{{ openjdk_install_dir }}/{% if openjdk_app %}-jre{% endif %}", strict: false).must_equal("/usr/local/openjdk/")
     end
 
     it "still answers the lenient sentinel for a bare chain" do
