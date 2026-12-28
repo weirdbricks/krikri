@@ -180,7 +180,7 @@ module KrikriJinja
   # whose message names the missing value (real ansible's int filter leaves
   # the marker for `%` to trip on). The base CondExprUndefined is not strict
   # and still formats as "".
-  def self.py_format(fmt : String, args : Array(AnyValue), tuple_arg : Bool = true) : String
+  def self.py_format(fmt : String, args : Array(AnyValue), tuple_arg : Bool = true, markup : Bool = false) : String
     args.each do |arg|
       items = arg.raw.is_a?(TupleValue) ? arg.raw.as(TupleValue).items : [arg]
       items.each do |item|
