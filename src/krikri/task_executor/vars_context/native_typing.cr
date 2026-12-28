@@ -40,9 +40,9 @@ module Krikri
     # container, so the container walkers ask for omit_as_sentinel and
     # get the sentinel back to elide the leaf with.
     private def native_typed_value(substitutor : VarSubstitutor, stripped_value : String,
-                                   omit_as_sentinel : Bool = false) : String?
+                                   omit_as_sentinel : Bool = false, as_string : Bool = false) : String?
       LookupReplay.scope do |_|
-        native_typed_value_unscoped(substitutor, stripped_value, omit_as_sentinel)
+        native_typed_value_unscoped(substitutor, stripped_value, omit_as_sentinel, as_string)
       end
     end
 
@@ -55,29 +55,14 @@ module Krikri
     private def native_typed_str_value(substitutor : VarSubstitutor, stripped_value : String) : String?
       JinjaDateTime.enter_str_output
       begin
-        native_typed_value(substitutor, stripped_value)
+        native_typed_value(substitutor, stripped_value, as_string: true)
       ensure
         JinjaDateTime.exit_str_output
       end
     end
 
-    # The decoded STRING payload behind a NATIVE_TYPED_PREFIX wire value,
-    # or nil for a container/scalar/non-string form. Used by copy's
-    # whole-span str-typed `content:` so a datetime evaluated under
-    # #native_typed_str_value arrives as its plain str() text without the
-    # marker (issue #3613).
-    private def native_typed_string_value(wire : String) : String?
-      return nil unless wire.starts_with?(Krikri::NATIVE_TYPED_PREFIX)
-      parsed = begin
-        Krikri.decode_native_wire_json(wire[Krikri::NATIVE_TYPED_PREFIX.size..])
-      rescue JSON::ParseException
-        nil
-      end
-      parsed.try(&.as_s?)
-    end
-
     private def native_typed_value_unscoped(substitutor : VarSubstitutor, stripped_value : String,
-                                            omit_as_sentinel : Bool = false) : String?
+                                            omit_as_sentinel : Bool = false, as_string : Bool = false) : String?
       # An `!unsafe`-tagged literal is verbatim content, never an
       # expression: evaluating it here would render it AND run any side
       # effect it carries, exactly what the tag forbids. nil hands the
@@ -141,6 +126,10 @@ module Krikri
       end
       return nil unless native_value
       raw = native_value.raw
+      if as_string
+        return raw if raw.is_a?(String) && raw != OMIT_SENTINEL
+        return nil if raw.nil? || (raw.is_a?(String) && raw == OMIT_SENTINEL)
+      end
       # A None result (`{{ none }}`, or a var holding YAML `~`) IS kept
       # natively for set_fact: ansible-core sets the fact to Python
       # None (`is none` -> True), not to the empty string. Falling back to

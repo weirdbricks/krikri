@@ -386,12 +386,8 @@ module Krikri
       # the ordinary substitution, so copy.py's str verbatim rule and
       # the explicit-null NONE_SENTINEL flow stay exactly as they were
       # (issue #1959).
-      if copy_content_param && native_typed
-        if text = native_typed_string_value(native_typed)
-          native_typed = text
-        else
-          native_typed = json_container_param_wire(substitutor, native_typed)
-        end
+      if copy_content_param && native_typed && native_typed.starts_with?(Krikri::NATIVE_TYPED_PREFIX)
+        native_typed = json_container_param_wire(substitutor, native_typed)
       end
       native_typed
     end
