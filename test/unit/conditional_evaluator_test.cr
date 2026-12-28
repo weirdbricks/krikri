@@ -2363,7 +2363,10 @@ describe Krikri::ConditionalEvaluator do
 
   describe "block-tag templates with zero output nodes (issue #2991)" do
     it "raises as NoneType when a block-only template's false branch renders nothing" do
-      v = {"pkg" => JSON::Any.new("{% if pkg_mgr == 'apt' %}{{ 'python3-apt' }}{% else %}{% endif %}")}
+      v = {
+        "pkg_mgr" => JSON::Any.new("dnf"),
+        "pkg"     => JSON::Any.new("{% if pkg_mgr == 'apt' %}{{ 'python3-apt' }}{% else %}{% endif %}"),
+      }
       assert_raises_message(Krikri::ConditionalEvaluator::ConditionalBooleanError, /type 'NoneType'/) do
         Krikri::ConditionalEvaluator.evaluate("pkg", v, strict: true)
       end
