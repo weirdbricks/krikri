@@ -1,0 +1,331 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [list kwarg boolean int] **************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.default' failed: The 'boolean' argument must be of type 'bool', not 'int'.
+
+Task failed.
+Origin: <WORK>/playbook.yml:10:7
+
+ 8   gather_facts: false
+ 9   tasks:
+10     - name: list kwarg boolean int
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:11:7
+
+ 9   tasks:
+10     - name: list kwarg boolean int
+11       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The filter plugin 'ansible.builtin.default' failed.
+Origin: <WORK>/playbook.yml:12:14
+
+10     - name: list kwarg boolean int
+11       debug:
+12         msg: ["{{ '' | default('D', boolean=1) }}"]
+                ^ column 14
+
+<<< caused by >>>
+
+The 'boolean' argument must be of type 'bool', not 'int'.
+Origin: <unknown>
+
+1
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.default' failed: The 'boolean' argument must be of type 'bool', not 'int'."}
+...ignoring
+
+TASK [list kwarg boolean string] ***********************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.default' failed: The 'boolean' argument must be of type 'bool', not 'str'.
+
+Task failed.
+Origin: <WORK>/playbook.yml:14:7
+
+12         msg: ["{{ '' | default('D', boolean=1) }}"]
+13       ignore_errors: true
+14     - name: list kwarg boolean string
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:15:7
+
+13       ignore_errors: true
+14     - name: list kwarg boolean string
+15       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The filter plugin 'ansible.builtin.default' failed.
+Origin: <WORK>/playbook.yml:16:14
+
+14     - name: list kwarg boolean string
+15       debug:
+16         msg: ["{{ '' | default('D', boolean='x') }}"]
+                ^ column 14
+
+<<< caused by >>>
+
+The 'boolean' argument must be of type 'bool', not 'str'.
+Origin: <unknown>
+
+x
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.default' failed: The 'boolean' argument must be of type 'bool', not 'str'."}
+...ignoring
+
+TASK [list kwarg boolean none] *************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.default' failed: The 'boolean' argument must be of type 'bool', not 'NoneType'.
+
+Task failed.
+Origin: <WORK>/playbook.yml:18:7
+
+16         msg: ["{{ '' | default('D', boolean='x') }}"]
+17       ignore_errors: true
+18     - name: list kwarg boolean none
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:19:7
+
+17       ignore_errors: true
+18     - name: list kwarg boolean none
+19       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The filter plugin 'ansible.builtin.default' failed: The 'boolean' argument must be of type 'bool', not 'NoneType'.
+Origin: <WORK>/playbook.yml:20:14
+
+18     - name: list kwarg boolean none
+19       debug:
+20         msg: ["{{ '' | default('D', boolean=none) }}"]
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.default' failed: The 'boolean' argument must be of type 'bool', not 'NoneType'."}
+...ignoring
+
+TASK [list kwarg boolean quoted true] ******************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.default' failed: The 'boolean' argument must be of type 'bool', not 'str'.
+
+Task failed.
+Origin: <WORK>/playbook.yml:22:7
+
+20         msg: ["{{ '' | default('D', boolean=none) }}"]
+21       ignore_errors: true
+22     - name: list kwarg boolean quoted true
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:23:7
+
+21       ignore_errors: true
+22     - name: list kwarg boolean quoted true
+23       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The filter plugin 'ansible.builtin.default' failed.
+Origin: <WORK>/playbook.yml:24:14
+
+22     - name: list kwarg boolean quoted true
+23       debug:
+24         msg: ["{{ '' | default('D', boolean='true') }}"]
+                ^ column 14
+
+<<< caused by >>>
+
+The 'boolean' argument must be of type 'bool', not 'str'.
+Origin: <unknown>
+
+true
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.default' failed: The 'boolean' argument must be of type 'bool', not 'str'."}
+...ignoring
+
+TASK [list positional boolean int] *********************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.default' failed: The 'boolean' argument must be of type 'bool', not 'int'.
+
+Task failed.
+Origin: <WORK>/playbook.yml:26:7
+
+24         msg: ["{{ '' | default('D', boolean='true') }}"]
+25       ignore_errors: true
+26     - name: list positional boolean int
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:27:7
+
+25       ignore_errors: true
+26     - name: list positional boolean int
+27       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The filter plugin 'ansible.builtin.default' failed.
+Origin: <WORK>/playbook.yml:28:14
+
+26     - name: list positional boolean int
+27       debug:
+28         msg: ["{{ '' | default('D', 1) }}"]
+                ^ column 14
+
+<<< caused by >>>
+
+The 'boolean' argument must be of type 'bool', not 'int'.
+Origin: <unknown>
+
+1
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.default' failed: The 'boolean' argument must be of type 'bool', not 'int'."}
+...ignoring
+
+TASK [list kwarg boolean true applies default] *********************************
+ok: [localhost] => {
+    "msg": [
+        "D"
+    ]
+}
+
+TASK [list kwarg boolean false keeps nonempty] *********************************
+ok: [localhost] => {
+    "msg": [
+        "kept"
+    ]
+}
+
+TASK [list kwarg keyword order boolean first invalid] **************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.default' failed: The 'boolean' argument must be of type 'bool', not 'str'.
+
+Task failed.
+Origin: <WORK>/playbook.yml:36:7
+
+34       debug:
+35         msg: ["{{ 'kept' | default('D', boolean=false) }}"]
+36     - name: list kwarg keyword order boolean first invalid
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:37:7
+
+35         msg: ["{{ 'kept' | default('D', boolean=false) }}"]
+36     - name: list kwarg keyword order boolean first invalid
+37       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The filter plugin 'ansible.builtin.default' failed.
+Origin: <WORK>/playbook.yml:38:14
+
+36     - name: list kwarg keyword order boolean first invalid
+37       debug:
+38         msg: ["{{ '' | default(boolean='x', default_value='D') }}"]
+                ^ column 14
+
+<<< caused by >>>
+
+The 'boolean' argument must be of type 'bool', not 'str'.
+Origin: <unknown>
+
+x
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.default' failed: The 'boolean' argument must be of type 'bool', not 'str'."}
+...ignoring
+
+TASK [list kwarg default_value and boolean true] *******************************
+ok: [localhost] => {
+    "msg": [
+        "D"
+    ]
+}
+
+TASK [list kwarg value keyword binding error] **********************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.default' failed: ansible_default() got multiple values for argument 'value'
+
+Task failed.
+Origin: <WORK>/playbook.yml:43:7
+
+41       debug:
+42         msg: ["{{ '' | default(default_value='D', boolean=true) }}"]
+43     - name: list kwarg value keyword binding error
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:44:7
+
+42         msg: ["{{ '' | default(default_value='D', boolean=true) }}"]
+43     - name: list kwarg value keyword binding error
+44       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The filter plugin 'ansible.builtin.default' failed: ansible_default() got multiple values for argument 'value'
+Origin: <WORK>/playbook.yml:45:14
+
+43     - name: list kwarg value keyword binding error
+44       debug:
+45         msg: ["{{ '' | default(value='D') }}"]
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.default' failed: ansible_default() got multiple values for argument 'value'"}
+...ignoring
+
+TASK [when kwarg boolean int] **************************************************
+[ERROR]: Task failed: A 'when' expression failed: The filter plugin 'ansible.builtin.default' failed: The 'boolean' argument must be of type 'bool', not 'int'.
+
+Task failed.
+Origin: <WORK>/playbook.yml:47:7
+
+45         msg: ["{{ '' | default(value='D') }}"]
+46       ignore_errors: true
+47     - name: when kwarg boolean int
+         ^ column 7
+
+<<< caused by >>>
+
+A 'when' expression failed: The filter plugin 'ansible.builtin.default' failed.
+Origin: <WORK>/playbook.yml:50:13
+
+48       debug:
+49         msg: hi
+50       when: "'' | default('D', boolean=1)"
+               ^ column 13
+
+<<< caused by >>>
+
+The 'boolean' argument must be of type 'bool', not 'int'.
+Origin: <unknown>
+
+1
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: A 'when' expression failed: The filter plugin 'ansible.builtin.default' failed: The 'boolean' argument must be of type 'bool', not 'int'."}
+...ignoring
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=11   changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=8   
+

@@ -1,0 +1,51 @@
+---
+# A list-valued (structured) task argument reaches the hand-rolled
+# FilterEngine rather than the krikri-jinja default registration; the
+# keyword form of default()'s boolean argument must parse identically to the
+# positional form and keep ansible's separate caused-by record.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: list kwarg boolean int
+      debug:
+        msg: ["{{ '' | default('D', boolean=1) }}"]
+      ignore_errors: true
+    - name: list kwarg boolean string
+      debug:
+        msg: ["{{ '' | default('D', boolean='x') }}"]
+      ignore_errors: true
+    - name: list kwarg boolean none
+      debug:
+        msg: ["{{ '' | default('D', boolean=none) }}"]
+      ignore_errors: true
+    - name: list kwarg boolean quoted true
+      debug:
+        msg: ["{{ '' | default('D', boolean='true') }}"]
+      ignore_errors: true
+    - name: list positional boolean int
+      debug:
+        msg: ["{{ '' | default('D', 1) }}"]
+      ignore_errors: true
+    - name: list kwarg boolean true applies default
+      debug:
+        msg: ["{{ '' | default('D', boolean=true) }}"]
+    - name: list kwarg boolean false keeps nonempty
+      debug:
+        msg: ["{{ 'kept' | default('D', boolean=false) }}"]
+    - name: list kwarg keyword order boolean first invalid
+      debug:
+        msg: ["{{ '' | default(boolean='x', default_value='D') }}"]
+      ignore_errors: true
+    - name: list kwarg default_value and boolean true
+      debug:
+        msg: ["{{ '' | default(default_value='D', boolean=true) }}"]
+    - name: list kwarg value keyword binding error
+      debug:
+        msg: ["{{ '' | default(value='D') }}"]
+      ignore_errors: true
+    - name: when kwarg boolean int
+      debug:
+        msg: hi
+      when: "'' | default('D', boolean=1)"
+      ignore_errors: true

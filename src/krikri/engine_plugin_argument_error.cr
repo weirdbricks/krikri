@@ -109,7 +109,14 @@ module Krikri
     # `default` and the `d` alias). Every other builtin signature already
     # carries the Python/Jinja function name ansible prints.
     private def self.ansible_detail(raw : String, func : String) : String
-      func == "do_default" ? raw.sub("do_default()", "ansible_default()") : raw
+      return raw unless func == "do_default"
+      # jinja's default() signature table knows only the two keyword names
+      # (default_value, boolean), so a `value=` keyword reports "unexpected"
+      # where real Python binds the piped input to `value` positionally and
+      # says "multiple values for argument 'value'" (issue #3605).
+      raw = raw.sub("do_default() got an unexpected keyword argument 'value'",
+        "ansible_default() got multiple values for argument 'value'")
+      raw.sub("do_default()", "ansible_default()")
     end
 
     # Pick the filter/test's reported name. *names* are the engine's

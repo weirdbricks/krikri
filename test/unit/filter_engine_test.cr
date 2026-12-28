@@ -114,6 +114,54 @@ describe Krikri::VariableSubstitutor::FilterEngine do
                           "The 'boolean' argument must be of type 'bool', not 'int'.")
   end
 
+  it "default(boolean=...) parses the keyword argument and keeps the cause record" do
+    # The keyword form reaches the same hand-rolled check as the positional
+    # one: stripping `boolean=` before resolving, validating Python's type
+    # and recording the offending value for ansible's extra caused-by
+    # record (issue #3605).
+    ex = assert_raises(Krikri::FilterPluginError) do
+      engine.apply(s(""), "default('D', boolean=1)")
+    end
+    ex.message.must_equal("The filter plugin 'ansible.builtin.default' failed: " \
+                          "The 'boolean' argument must be of type 'bool', not 'int'.")
+    ex.cause_record.must_equal("The 'boolean' argument must be of type 'bool', not 'int'.\n" \
+                               "Origin: <unknown>\n\n1")
+
+    ex = assert_raises(Krikri::FilterPluginError) do
+      engine.apply(s(""), "default('D', boolean='x')")
+    end
+    ex.cause_record.must_equal("The 'boolean' argument must be of type 'bool', not 'str'.\n" \
+                               "Origin: <unknown>\n\nx")
+
+    # NoneType carries no context, so real prints no extra record.
+    ex = assert_raises(Krikri::FilterPluginError) do
+      engine.apply(s(""), "default('D', boolean=none)")
+    end
+    ex.message.must_equal("The filter plugin 'ansible.builtin.default' failed: " \
+                          "The 'boolean' argument must be of type 'bool', not 'NoneType'.")
+    ex.cause_record.must_be_nil
+
+    # Keyword arguments bind by name, in either order, quoted strings included.
+    ex = assert_raises(Krikri::FilterPluginError) do
+      engine.apply(s(""), "default(boolean='true', default_value='D')")
+    end
+    ex.cause_record.must_equal("The 'boolean' argument must be of type 'bool', not 'str'.\n" \
+                               "Origin: <unknown>\n\ntrue")
+
+    # Valid keyword forms keep ansible_default's falsy-coalescing behavior.
+    engine.apply(s(""), "default('D', boolean=true)").as_s.must_equal("D")
+    engine.apply(s(""), "default(default_value='D', boolean=true)").as_s.must_equal("D")
+    engine.apply(s("kept"), "default('D', boolean=false)").as_s.must_equal("kept")
+
+    # Python binding failures name ansible_default and stay on the wrapper line.
+    ex = assert_raises(Krikri::FilterPluginError) do
+      engine.apply(s(""), "default(value='D')")
+    end
+    ex.message.must_equal("The filter plugin 'ansible.builtin.default' failed: " \
+                          "ansible_default() got multiple values for argument 'value'")
+    ex.cause_record.must_be_nil
+  end
+
   it "treats the engine's own internal \"undefined\" sentinel text as undefined for default()" do
     # The engine's internal "undefined" sentinel text counts as
     # undefined for default(), so a missing dict key in a default()

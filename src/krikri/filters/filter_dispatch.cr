@@ -245,9 +245,10 @@ module Krikri
           # validates its type as the filter's first statement - an undefined
           # value with a bad boolean argument fails on the argument, not on
           # the fallback (issue #2487).
-          boolean_arg = default_boolean_arg?(filter_args, filter_plugin_display_name(filter_expr))
+          display_name = filter_plugin_display_name(filter_expr)
+          boolean_arg = default_boolean_arg?(filter_args, display_name)
           if undefined?(value) || (boolean_arg && !truthy?(value))
-            resolve_default_arg(filter_args)
+            resolve_default_arg(filter_args, display_name)
           else
             value
           end

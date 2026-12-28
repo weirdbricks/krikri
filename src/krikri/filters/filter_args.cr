@@ -38,11 +38,11 @@ module Krikri
       # that would turn an engine gap into a false divergence - it keeps
       # the old lenient read instead.
       private def default_boolean_arg?(args : String, plugin_name : String) : Bool
-        second = split_top_level_args(args)[1]?.try(&.strip)
-        return false if second.nil? || second.empty?
-        value = resolve_expression(second)
+        _default_value, boolean = parse_default_filter_args(args, plugin_name)
+        return false if boolean.nil? || boolean.empty?
+        value = resolve_expression(boolean)
         return value.as_bool if value.raw.is_a?(Bool)
-        return false if (raw = value.raw).is_a?(String) && raw == second
+        return false if (raw = value.raw).is_a?(String) && raw == boolean
 
         cause = "The 'boolean' argument must be of type 'bool', not '#{python_arg_type_name(value)}'."
         # ansible's validate_arg_type hands the offending value to the
@@ -55,6 +55,68 @@ module Krikri
                    "#{cause}\nOrigin: <unknown>\n\n#{ResultDisplay.shorten_event_source(python_str(value))}"
                  end
         raise Krikri::FilterPluginError.new("The filter plugin '#{plugin_name}' failed: #{cause}", cause, record)
+      end
+
+      # Splits default()/d()'s argument list into the `default_value` and
+      # `boolean` slots of ansible_default(value, default_value='',
+      # boolean=False). `value` is the piped input, so a `value=` keyword is
+      # Python's own "got multiple values for argument 'value'" binding
+      # failure (§3605). Positional args fill default_value then boolean;
+      # keyword args bind by name regardless of order, so
+      # `default(default_value='D', boolean='x')` and
+      # `default(boolean='x', default_value='D')` behave like real Python.
+      # Returns {default_value_expression, boolean_expression}.
+      private def parse_default_filter_args(args : String, plugin_name : String) : {String?, String?}
+        default_value : String? = nil
+        boolean : String? = nil
+        default_value_keyword = false
+        boolean_keyword = false
+        positional_count = 0
+
+        split_top_level_args(args).each do |part|
+          part = part.strip
+          if match = part.match(/\A([A-Za-z_]\w*)\s*=(?!=)(.*)\z/m)
+            name = match[1]
+            value = match[2].strip
+            case name
+            when "default_value"
+              if default_value_keyword || positional_count > 0
+                raise_default_binding_error(plugin_name, "ansible_default() got multiple values for argument 'default_value'")
+              end
+              default_value = value
+              default_value_keyword = true
+            when "boolean"
+              if boolean_keyword || positional_count > 1
+                raise_default_binding_error(plugin_name, "ansible_default() got multiple values for argument 'boolean'")
+              end
+              boolean = value
+              boolean_keyword = true
+            when "value"
+              raise_default_binding_error(plugin_name, "ansible_default() got multiple values for argument 'value'")
+            else
+              raise_default_binding_error(plugin_name, "ansible_default() got an unexpected keyword argument '#{name}'")
+            end
+          else
+            case positional_count
+            when 0 then default_value = part
+            when 1 then boolean = part
+            else
+              raise_default_binding_error(
+                plugin_name,
+                "ansible_default() takes from 1 to 3 positional arguments but #{positional_count + 2} were given")
+            end
+            positional_count += 1
+          end
+        end
+
+        {default_value, boolean}
+      end
+
+      # Python's signature-binding failure for default()'s arguments - a
+      # direct TypeError from the call, with no chained cause record.
+      private def raise_default_binding_error(plugin_name : String, cause : String) : NoReturn
+        raise Krikri::FilterPluginError.new(
+          "The filter plugin '#{plugin_name}' failed: #{cause}", cause)
       end
 
       # Python's native_type_name(), the spelling validate_arg_type quotes back at the caller. A marked
@@ -96,8 +158,8 @@ module Krikri
         end
       end
 
-      private def resolve_default_arg(args : String) : JSON::Any
-        first_arg = split_top_level_args(args).first? || ""
+      private def resolve_default_arg(args : String, plugin_name : String) : JSON::Any
+        first_arg = parse_default_filter_args(args, plugin_name)[0] || ""
 
         # `default(omit)` - Ansible's magic variable that drops the
         # *parameter itself* from the module call rather than substituting
