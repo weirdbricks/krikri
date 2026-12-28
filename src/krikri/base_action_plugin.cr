@@ -256,6 +256,10 @@ module Krikri
     # 2.21.6). nil keeps the cause's usual message-only record.
     property? error_cause_origin : String?
 
+    # The help_text paragraph real's innermost cause record carries (set
+    # alongside error_cause, e.g. the comment filter's Available styles list).
+    property? error_cause_help : String?
+
     # template:'s undefined-variable render failure (see TemplateAction
     # Plugin): the crash shape PLUS a request for the executor's chained
     # var-origin lookup. When the missing name is reached through a
@@ -283,6 +287,7 @@ module Krikri
                    @error_origin_line : Int32? = nil,
                    @error_cause : String? = nil,
                    @error_cause_origin : String? = nil,
+                   @error_cause_help : String? = nil,
                    @undef_chain : Bool = false,
                    @raised_exception : Bool = false)
     end

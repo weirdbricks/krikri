@@ -3567,6 +3567,11 @@ module Krikri
         value = render_via_jinja_value(expr)
         value ? @lookup.format_value(value) : undefined_render(expr)
       rescue ex : KrikriJinja::TemplateError
+        if ex.is_a?(Krikri::FilterPluginTemplateError)
+          if detail = PluginFailure.executed_filter_detail(ex.raw_message)
+            raise PluginFailure.filter_plugin_error(ex, detail)
+          end
+        end
         raise Krikri.slice_render_error(ex) if Krikri.slice_template_error?(ex)
         if Krikri::PlusMinusOperandError.zero_division_message?(ex.raw_message)
           raise Krikri::PlusMinusOperandError.new(ex.raw_message)
@@ -3746,8 +3751,7 @@ module Krikri
           # ("Action failed: line 0: ..."), so convert it here the same way
           # the escape above does (issue #2731).
           if detail = PluginFailure.executed_filter_detail(error.message)
-            cause = detail.sub(/\AThe filter plugin '[^']+' failed: /m, "")
-            raise Krikri::FilterPluginError.new(detail, cause)
+            raise PluginFailure.filter_plugin_error(error, detail)
           end
           raise error
         end

@@ -50,6 +50,24 @@ module Krikri
     end
   end
 
+  # The TemplateError twin of FilterPluginError for a filter plugin failure.
+  # krikri-jinja re-raises TemplateError subclasses untouched but wraps any
+  # other exception in a plain TemplateError, so this type carries the cause
+  # text/record (plus structured Origin/help pieces) across the engine call;
+  # every surface converts it back via PluginFailure.filter_plugin_error or
+  # reports its structured fields directly (issue #3606).
+  class FilterPluginTemplateError < KrikriJinja::TemplateError
+    getter cause_text : String
+    getter cause_record : String?
+    getter cause_origin : String?
+    getter cause_help : String?
+
+    def initialize(message : String, @cause_text : String, @cause_record : String? = nil,
+                   @cause_origin : String? = nil, @cause_help : String? = nil)
+      super(message, 0)
+    end
+  end
+
   # A TEST PLUGIN's runtime failure: ansible-core wraps it as
   # "The test plugin '<fqcn>' failed: <cause>" (issue #1365). Only a cause
   # raised inside the plugin's own `except` gets a separate innermost stanza;

@@ -641,8 +641,12 @@ module Krikri
       end
     end
 
-    private def self.subelements_failure(detail : String) : NoReturn
-      raise_plugin_failure("filter", "ansible.builtin.subelements", detail)
+    # A missing key is raised inside ansible's `except KeyError` block, so
+    # Display prints its own Origin-less caused-by record after the plugin
+    # wrapper; every other subelements failure is raised directly and stays
+    # inline on the wrapper line (issue #3606, live-verified vs 2.21.6).
+    private def self.subelements_failure(detail : String, chained : Bool = false) : NoReturn
+      raise_plugin_failure("filter", "ansible.builtin.subelements", detail, chained: chained)
     end
 
     # Shared-engine twin of #ensure_python_test, for the `{{ }}` expression
@@ -1075,6 +1079,17 @@ module Krikri
       end
     end
 
+    # Python's str() of an offending value for a SourceContext Origin record:
+    # containers use Python's repr-shaped str ("{'a': 1}"), scalars stay bare.
+    private def self.python_str_value(value : JSON::Any) : String
+      case raw = value.raw
+      when Array, Hash then ResultDisplay.python_repr(value)
+      when Nil         then "None"
+      when Bool        then raw ? "True" : "False"
+      else                  py_str(value)
+      end
+    end
+
     # dict2items' key_name/value_name become dict keys in real; Python's
     # json encoder stringifies a non-string key (True -> "true").
     private def self.mapping_field_name(arg : JSON::Any) : String
@@ -1093,13 +1108,36 @@ module Krikri
     # the expression evaluator does not fall back to a lenient hand-rolled
     # retry that could swallow the failure; direct engine renders keep the
     # plain TemplateError shape.
-    def self.raise_plugin_failure(kind : String, name : String, detail : String) : NoReturn
+    # *offending* is the offending value's already-shortened str() for a
+    # SourceContext `Origin: <unknown>` block; *help_text* is ansible's
+    # exception help paragraph; *chained* marks a directly-raised error that
+    # nonetheless carries an implicit Python exception context (subelements'
+    # missing key), so Display still splits it into a caused-by record.
+    def self.raise_plugin_failure(kind : String, name : String, detail : String,
+                                  *, cause_text : String? = nil,
+                                  offending : String? = nil,
+                                  help_text : String? = nil,
+                                  chained : Bool = false) : NoReturn
       message = PluginFailure.message(kind, name, detail)
-      if Krikri::VarSubstitutor.strict_span_active? || Krikri::VarSubstitutor.conditional_eval_active?
-        if kind == "test"
+      strict = Krikri::VarSubstitutor.strict_span_active? || Krikri::VarSubstitutor.conditional_eval_active?
+      if kind == "test"
+        if strict
           raise Krikri::TestPluginError.new(message)
         end
-        raise Krikri::FilterPluginError.new(message, detail)
+        raise KrikriJinja::TemplateError.new(message, 0)
+      end
+      record = if chained
+                 detail
+               elsif offending || help_text
+                 PluginFailure.value_record(detail, offending, help_text)
+               end
+      origin = offending ? "Origin: <unknown>\n\n#{offending}" : nil
+      text = cause_text || detail
+      # The engine re-raises TemplateError subclasses untouched but wraps any
+      # other exception in a plain TemplateError, so the record-bearing type
+      # must be a TemplateError subclass itself to survive the filter call.
+      if strict || record
+        raise Krikri::FilterPluginTemplateError.new(message, text, record, origin, help_text)
       end
       raise KrikriJinja::TemplateError.new(message, 0)
     end
@@ -2453,10 +2491,18 @@ module Krikri
       # `{{ ansible_managed | comment }}` headers are the common case).
       KrikriJinjaFilters.register_json_filter("comment") do |value, args, kwargs|
         args_first = args[0]? || kwargs["style"]? || JSON::Any.new("plain")
+        # real's `style not in comment_styles` hashes the operand first, so a
+        # lazy list/dict raises TypeError before the style check.
+        if args_first.raw.is_a?(Array) || args_first.raw.is_a?(Hash)
+          raise_plugin_failure("filter", "ansible.builtin.comment",
+            "unhashable type: '#{lazy_container_simple_name(args_first)}'")
+        end
         style = args_first.as_s?
         unless style && {"plain", "erlang", "c", "cblock", "xml"}.includes?(style)
-          raise_plugin_failure("filter", "ansible.builtin.comment",
-            "Invalid style #{ResultDisplay.python_repr(args_first)}.")
+          detail = "Invalid style #{ResultDisplay.python_repr(args_first)}."
+          offending = args_first.raw.nil? ? nil : ResultDisplay.shorten_event_source(python_str_value(args_first))
+          raise_plugin_failure("filter", "ansible.builtin.comment", detail,
+            offending: offending, help_text: "Available styles: plain, erlang, c, cblock, xml")
         end
         # Real's comment calls str.replace on its operand, so a container
         # fails with the operand's own class rather than being stringified
@@ -3170,7 +3216,8 @@ module Krikri
               break
             else
               subelements_failure(
-                "could not find #{ResultDisplay.python_repr(JSON::Any.new(field))} key in iterated item #{ResultDisplay.python_repr(values)}")
+                "could not find #{ResultDisplay.python_repr(JSON::Any.new(field))} key in iterated item #{ResultDisplay.python_repr(values)}",
+                chained: true)
             end
           end
           next if missing_break
@@ -3312,10 +3359,20 @@ module Krikri
       end
 
       KrikriJinjaFilters.register_json_filter("rekey_on_member") do |value, args, kwargs|
-        VariableSubstitutor::FilterCore.rekey_on_member(
-          value, py_str(args[0]? || kwargs["member"]? || JSON::Any.new("")),
-          py_str(args[1]? || kwargs["duplicates"]? || JSON::Any.new("error"))
-        )
+        member = py_str(args[0]? || kwargs["member"]? || JSON::Any.new(""))
+        duplicates = py_str(args[1]? || kwargs["duplicates"]? || JSON::Any.new("error"))
+        begin
+          VariableSubstitutor::FilterCore.rekey_on_member(value, member, duplicates)
+        rescue ex : VariableSubstitutor::FilterCore::RekeyOnMemberError
+          # A missing member key is raised with the offending item as `obj`,
+          # so Display chains an Origin <unknown> record holding its str();
+          # the other rekey errors carry no obj and stay inline (issue #3606).
+          offending = ex.offending_item.try do |item|
+            ResultDisplay.shorten_event_source(python_str_value(item))
+          end
+          raise_plugin_failure("filter", "ansible.builtin.rekey_on_member",
+            ex.detail, offending: offending)
+        end
       end
 
       KrikriJinjaFilters.register_json_filter("from_yaml_all") do |value, _args, _kwargs|

@@ -1,0 +1,24 @@
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: subelements missing key
+      debug:
+        msg: "{{ [{'name': 'a'}] | subelements('foo') }}"
+      ignore_errors: true
+    - name: comment bogus style
+      debug:
+        msg: "{{ 'x' | comment('bogus') }}"
+      ignore_errors: true
+    - name: rekey missing key
+      debug:
+        msg: "{{ [{'a': 1}] | rekey_on_member('b') }}"
+      ignore_errors: true
+    - name: rekey bogus duplicates
+      debug:
+        msg: "{{ [{'a': 1}] | rekey_on_member('a', duplicates='bogus') }}"
+      ignore_errors: true
+    - name: version pep440 invalid
+      debug:
+        msg: "{{ 'not-a-version' is version('1.0', '>=', version_type='pep440') }}"
+      ignore_errors: true

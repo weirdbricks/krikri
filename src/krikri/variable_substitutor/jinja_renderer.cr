@@ -716,8 +716,7 @@ module Krikri
         end
         raise_filter_plugin_type_error(e)
         if detail = PluginFailure.executed_filter_detail(e.raw_message)
-          cause = detail.sub(/\AThe filter plugin '[^']+' failed: /m, "")
-          raise Krikri::FilterPluginError.new(detail, cause)
+          raise PluginFailure.filter_plugin_error(e, detail)
         end
         # A `+`/`-` between mismatched types: real words it in Python's
         # TypeError shape with the UNTAGGED names a `{% set %}` literal or

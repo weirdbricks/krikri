@@ -2208,28 +2208,41 @@ module Krikri
       # string-keyed JSON model carries that type in the engine's marked-key
       # encoding, which its key decode/format paths undo. Validation and
       # error wording match ansible-core's mathstuff.rekey_on_member.
+      # A rekey_on_member failure. Only a missing member key carries the
+      # offending item (ansible raises it with `obj=item`, so Display chains an
+      # Origin <unknown> record holding that item's str()); the other failures
+      # stay inline on the plugin wrapper line (issue #3606).
+      class RekeyOnMemberError < Exception
+        getter detail : String
+        getter offending_item : JSON::Any?
+
+        def initialize(@detail : String, @offending_item : JSON::Any? = nil)
+          super(@detail)
+        end
+      end
+
       def self.rekey_on_member(value : JSON::Any, member : String, duplicates : String = "error") : JSON::Any
         unless duplicates == "error" || duplicates == "overwrite"
-          raise "duplicates parameter to rekey_on_member has unknown value #{PythonRepr.string(duplicates)}"
+          raise RekeyOnMemberError.new("duplicates parameter to rekey_on_member has unknown value #{PythonRepr.string(duplicates)}")
         end
         items = if hash = value.as_h?
                   hash.values
                 elsif list = value.as_a?
                   list
                 else
-                  raise "Type is not a valid list, set, or dict"
+                  raise RekeyOnMemberError.new("Type is not a valid list, set, or dict")
                 end
         result = {} of String => JSON::Any
         items.each do |item|
-          hash = item.as_h? || raise "List item is not a valid dict"
+          hash = item.as_h? || raise RekeyOnMemberError.new("List item is not a valid dict")
           unless hash.has_key?(member)
-            raise "Key #{PythonRepr.string(member)} was not found."
+            raise RekeyOnMemberError.new("Key #{PythonRepr.string(member)} was not found.", item)
           end
           key = hash[member]
           key_text = json_native_key(key)
           if result.has_key?(key_text)
             if duplicates == "error"
-              raise "Key #{python_repr_value(key)} is not unique, cannot convert to dict."
+              raise RekeyOnMemberError.new("Key #{python_repr_value(key)} is not unique, cannot convert to dict.")
             end
           end
           result[key_text] = item

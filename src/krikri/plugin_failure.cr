@@ -20,6 +20,29 @@ module Krikri
       "The #{kind} plugin '#{name}' failed: #{detail}"
     end
 
+    # The Origin-less cause record ansible's SourceContext renders for an
+    # exception raised with an offending value as its `obj` (and/or a
+    # `help_text`). *offending* is the value's str() already shortened the way
+    # SourceContext.from_value does; nil means `obj` was None, in which case
+    # ansible drops the Origin block and folds single-line help text onto the
+    # message line (live-verified vs 2.21.6 for `comment(None)`).
+    def self.value_record(detail : String, offending : String?, help_text : String? = nil) : String
+      if offending.nil? && help_text
+        return "#{detail} #{help_text}"
+      end
+      lines = [detail]
+      if offending
+        lines << "Origin: <unknown>"
+        lines << ""
+        lines << offending
+      end
+      if help_text
+        lines << ""
+        lines << help_text
+      end
+      lines.join("\n")
+    end
+
     # ansible's Display walks the exception chain of a failed plugin, so a
     # cause the plugin raised from inside its own Python `except` block
     # becomes a separate innermost [ERROR] record, while a validation error
@@ -62,6 +85,18 @@ module Krikri
     def self.argument_must_be_iterable_cause(cause : String) : String?
       return nil unless cause.starts_with?(ARGUMENT_MUST_BE_ITERABLE_PREFIX)
       cause[ARGUMENT_MUST_BE_ITERABLE_PREFIX.size..]
+    end
+
+    # Rebuilds the typed FilterPluginError from a TemplateError raised by a
+    # filter plugin, preserving the richer cause record a
+    # FilterPluginTemplateError carries (comment's help text, rekey_on_member's
+    # offending item) instead of losing it in a plain-message round trip.
+    def self.filter_plugin_error(error : KrikriJinja::TemplateError, detail : String) : Krikri::FilterPluginError
+      if error.is_a?(Krikri::FilterPluginTemplateError)
+        return Krikri::FilterPluginError.new(detail, error.cause_text, error.cause_record)
+      end
+      cause = detail.sub(/\AThe filter plugin '[^']+' failed: /m, "")
+      Krikri::FilterPluginError.new(detail, cause)
     end
 
     # Splits a wrapper's full text into the stanza real prints as its

@@ -1,0 +1,200 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [subelements missing key] *************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.subelements' failed: could not find 'foo' key in iterated item {'name': 'a'}
+
+Task failed.
+Origin: <WORK>/playbook.yml:5:7
+
+3   gather_facts: false
+4   tasks:
+5     - name: subelements missing key
+        ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:6:7
+
+4   tasks:
+5     - name: subelements missing key
+6       debug:
+        ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The filter plugin 'ansible.builtin.subelements' failed.
+Origin: <WORK>/playbook.yml:7:14
+
+5     - name: subelements missing key
+6       debug:
+7         msg: "{{ [{'name': 'a'}] | subelements('foo') }}"
+               ^ column 14
+
+<<< caused by >>>
+
+could not find 'foo' key in iterated item {'name': 'a'}
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.subelements' failed: could not find 'foo' key in iterated item {'name': 'a'}"}
+...ignoring
+
+TASK [comment bogus style] *****************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.comment' failed: Invalid style 'bogus'.
+
+Task failed.
+Origin: <WORK>/playbook.yml:9:7
+
+7         msg: "{{ [{'name': 'a'}] | subelements('foo') }}"
+8       ignore_errors: true
+9     - name: comment bogus style
+        ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:10:7
+
+ 8       ignore_errors: true
+ 9     - name: comment bogus style
+10       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The filter plugin 'ansible.builtin.comment' failed.
+Origin: <WORK>/playbook.yml:11:14
+
+ 9     - name: comment bogus style
+10       debug:
+11         msg: "{{ 'x' | comment('bogus') }}"
+                ^ column 14
+
+<<< caused by >>>
+
+Invalid style 'bogus'.
+Origin: <unknown>
+
+bogus
+
+Available styles: plain, erlang, c, cblock, xml
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.comment' failed: Invalid style 'bogus'."}
+...ignoring
+
+TASK [rekey missing key] *******************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.rekey_on_member' failed: Key 'b' was not found.
+
+Task failed.
+Origin: <WORK>/playbook.yml:13:7
+
+11         msg: "{{ 'x' | comment('bogus') }}"
+12       ignore_errors: true
+13     - name: rekey missing key
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:14:7
+
+12       ignore_errors: true
+13     - name: rekey missing key
+14       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The filter plugin 'ansible.builtin.rekey_on_member' failed.
+Origin: <WORK>/playbook.yml:15:14
+
+13     - name: rekey missing key
+14       debug:
+15         msg: "{{ [{'a': 1}] | rekey_on_member('b') }}"
+                ^ column 14
+
+<<< caused by >>>
+
+Key 'b' was not found.
+Origin: <unknown>
+
+{'a': 1}
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.rekey_on_member' failed: Key 'b' was not found."}
+...ignoring
+
+TASK [rekey bogus duplicates] **************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.rekey_on_member' failed: duplicates parameter to rekey_on_member has unknown value 'bogus'
+
+Task failed.
+Origin: <WORK>/playbook.yml:17:7
+
+15         msg: "{{ [{'a': 1}] | rekey_on_member('b') }}"
+16       ignore_errors: true
+17     - name: rekey bogus duplicates
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:18:7
+
+16       ignore_errors: true
+17     - name: rekey bogus duplicates
+18       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The filter plugin 'ansible.builtin.rekey_on_member' failed: duplicates parameter to rekey_on_member has unknown value 'bogus'
+Origin: <WORK>/playbook.yml:19:14
+
+17     - name: rekey bogus duplicates
+18       debug:
+19         msg: "{{ [{'a': 1}] | rekey_on_member('a', duplicates='bogus') }}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.rekey_on_member' failed: duplicates parameter to rekey_on_member has unknown value 'bogus'"}
+...ignoring
+
+TASK [version pep440 invalid] **************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The test plugin 'ansible.builtin.version' failed: Version comparison failed: Invalid version: 'not-a-version'
+
+Task failed.
+Origin: <WORK>/playbook.yml:21:7
+
+19         msg: "{{ [{'a': 1}] | rekey_on_member('a', duplicates='bogus') }}"
+20       ignore_errors: true
+21     - name: version pep440 invalid
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:22:7
+
+20       ignore_errors: true
+21     - name: version pep440 invalid
+22       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The test plugin 'ansible.builtin.version' failed.
+Origin: <WORK>/playbook.yml:23:14
+
+21     - name: version pep440 invalid
+22       debug:
+23         msg: "{{ 'not-a-version' is version('1.0', '>=', version_type='pep440') }}"
+                ^ column 14
+
+<<< caused by >>>
+
+Version comparison failed: Invalid version: 'not-a-version'
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The test plugin 'ansible.builtin.version' failed: Version comparison failed: Invalid version: 'not-a-version'"}
+...ignoring
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=5    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=5   
+

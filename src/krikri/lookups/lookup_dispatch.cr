@@ -407,12 +407,7 @@ module Krikri
           raise error
         end
         if detail = Krikri::PluginFailure.executed_filter_detail(ex.raw_message)
-          wrapper, chained = Krikri::PluginFailure.split_chain(detail)
-          cause = chained || begin
-            idx = wrapper.rindex(": ")
-            idx ? wrapper[(idx + 2)..] : detail
-          end
-          raise Krikri::FilterPluginError.new(detail, cause)
+          raise Krikri::PluginFailure.filter_plugin_error(ex, detail)
         end
         if ex.kind == KrikriJinja::ErrorKind::Undefined
           msg = ex.raw_message

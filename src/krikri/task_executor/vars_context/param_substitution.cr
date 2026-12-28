@@ -945,6 +945,11 @@ module Krikri
         # a scalar or a container (live-verified 2.19.11, both shapes).
         raise resolving_value_error(key, "Error rendering template: #{e.message}", e)
       rescue e : KrikriJinja::TemplateError
+        if e.is_a?(Krikri::FilterPluginTemplateError)
+          if detail = PluginFailure.executed_filter_detail(e.raw_message)
+            raise resolving_value_error(key, detail, PluginFailure.filter_plugin_error(e, detail))
+          end
+        end
         # A `+`/`-` TypeError or a `/`/`//`/`%` ZeroDivisionError that
         # fell through to krikri-jinja's own evaluator fails the same
         # finalization chain - ansible-core words both through "Error

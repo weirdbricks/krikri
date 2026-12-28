@@ -95,18 +95,7 @@ module Krikri
         # Markup refusal, issue #2890). Every other engine failure keeps
         # this path's pre-existing "not applicable" verdict.
         if detail = PluginFailure.executed_filter_detail(e.raw_message)
-          # Derive the typed cause from PluginFailure.split_chain's wrapper
-          # (the one owner of the "The filter plugin '...' failed:" shape,
-          # issue #3301A) instead of a second local regex: for an unchained
-          # failure split_chain returns the full detail as the wrapper and
-          # the cause is the text after its "failed:" boundary; for a
-          # chained cause it returns that cause directly.
-          wrapper, chained = PluginFailure.split_chain(detail)
-          cause_text = chained || begin
-            idx = wrapper.rindex(": ")
-            idx ? wrapper[(idx + 2)..] : detail
-          end
-          raise Krikri::FilterPluginError.new(detail, cause_text)
+          raise PluginFailure.filter_plugin_error(e, detail)
         end
         nil
       rescue ex

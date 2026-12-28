@@ -38,6 +38,8 @@ module Krikri
       type_error_origin : String? = nil,
       plugin_failure : String? = nil,
       plugin_cause : String? = nil,
+      plugin_cause_origin : String? = nil,
+      plugin_cause_help : String? = nil,
       storage : {String, String}? = nil,
       directive_error : String? = nil,
       unknown_filter : String? = nil,
@@ -147,7 +149,9 @@ module Krikri
       ActionResult.new(success: false,
         error_message: "Task failed: #{summary}",
         action_level: true, error_detail: wrapper,
-        error_origin: obs.template_path, error_cause: cause)
+        error_origin: obs.template_path, error_cause: cause,
+        error_cause_origin: obs.plugin_cause_origin,
+        error_cause_help: obs.plugin_cause_help)
     end
 
     # A `{% do %}` inside a variable's value is compiled by ansible when

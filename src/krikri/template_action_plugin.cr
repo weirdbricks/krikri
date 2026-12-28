@@ -67,6 +67,8 @@ module Krikri
     # becomes one more [ERROR] record after the wrapper (live-verified vs
     # 2.21.6, issue #1365). nil for a cause the plugin raised directly.
     @render_error_plugin_cause : String? = nil
+    @render_error_plugin_cause_origin : String? = nil
+    @render_error_plugin_cause_help : String? = nil
 
     # Set alongside @render_error when the render produced a Python object
     # ansible's variable-storage conversion refuses (a bound method, or the
@@ -311,6 +313,8 @@ module Krikri
           type_error_origin: @render_error_type_origin,
           plugin_failure: @render_error_plugin_failure,
           plugin_cause: @render_error_plugin_cause,
+          plugin_cause_origin: @render_error_plugin_cause_origin,
+          plugin_cause_help: @render_error_plugin_cause_help,
           storage: @render_error_storage,
           directive_error: @directive_error,
           unknown_filter: @render_error_unknown_filter,
@@ -660,9 +664,17 @@ module Krikri
       # split it into the stanza real prints and the cause record its
       # Display chains behind it. A filter's wrapper is already the whole
       # stanza ("The filter plugin 'x' failed: <cause>").
-      if detail = TestPluginError.executed_detail(ex.raw_message) ||
-                  PluginFailure.executed_filter_detail(ex.raw_message)
+      if detail = TestPluginError.executed_detail(ex.raw_message)
         @render_error_plugin_failure, @render_error_plugin_cause = PluginFailure.split_chain(detail)
+      elsif detail = PluginFailure.executed_filter_detail(ex.raw_message)
+        if ex.is_a?(Krikri::FilterPluginTemplateError)
+          @render_error_plugin_failure = detail.sub(/ failed: .*\z/m, " failed.")
+          @render_error_plugin_cause = ex.cause_text
+          @render_error_plugin_cause_origin = ex.cause_origin
+          @render_error_plugin_cause_help = ex.cause_help
+        else
+          @render_error_plugin_failure, @render_error_plugin_cause = PluginFailure.split_chain(detail)
+        end
       end
       @render_error_undefined = ex.kind == KrikriJinja::ErrorKind::Undefined
       # An include/import/extends whose name no search-path entry holds:
