@@ -56,9 +56,11 @@ describe "ConditionalEvaluator render scope (issue #3452)" do
       Krikri::ConditionalEvaluator.evaluate("{'k': null_var} == {'k': none}", v).must_equal(true)
     end
 
-    it "treats an undefined name as undefined, raising only under raise_undefined" do
+    it "raises for an undefined name compared in a condition, like ansible-core" do
       v = scope_vars("a")
-      Krikri::ConditionalEvaluator.evaluate("nope == 1 if n == 3 else false", v).must_equal(false)
+      assert_raises(Krikri::ConditionalEvaluator::UndefinedVariableError) do
+        Krikri::ConditionalEvaluator.evaluate("nope == 1 if n == 3 else false", v)
+      end
       assert_raises(Krikri::ConditionalEvaluator::UndefinedVariableError) do
         Krikri::ConditionalEvaluator.evaluate("nope == 1 if n == 3 else false", v, raise_undefined: true)
       end
