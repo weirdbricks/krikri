@@ -1,7 +1,7 @@
 # The target-side bridge binary (`krikri-ssm-pipe`).
 #
-# The framing and both pumps live in the published `ssm-pipe-bridge` shard
-# (weirdbricks/ssm-pipe-bridge); this entry point exists because the binary
+# The framing and both pumps live in the published `krikri-aws-ssm-rsh` shard
+# (weirdbricks/krikri-aws-ssm-rsh); this entry point exists because the binary
 # keeps the name krikri itself chose: `SsmRsyncRsh` uploads it into the
 # target's staged plugins and runs it as the session's command, and the upload
 # name, the staging-prune globs, the release tarball, build.sh's stamp and the
@@ -13,6 +13,6 @@
 require "./src/krikri/process_spawn_retry"
 require "./src/krikri/child_signal_defaults"
 require "./src/krikri/gc_warning_guard"
-require "ssm-pipe-bridge"
+require "krikri-aws-ssm-rsh"
 
-exit SsmPipeBridge.run(ARGV)
+exit KrikriAwsSsmRsh.run(ARGV)

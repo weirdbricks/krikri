@@ -1,5 +1,5 @@
 name: krikri
-version: 0.9.4272
+version: 0.9.4274
 
 description: |
   Fast, Ansible-compatible automation tool written in Crystal
@@ -38,9 +38,9 @@ dependencies:
   krikri-aws-ssm:
     github: weirdbricks/krikri-aws-ssm
     tag: v1.1.0
-  ssm-pipe-bridge:
-    github: weirdbricks/ssm-pipe-bridge
-    tag: v0.1.3
+  krikri-aws-ssm-rsh:
+    github: weirdbricks/krikri-aws-ssm-rsh
+    tag: v0.2.0
   openrsync-crystal-core:
     github: weirdbricks/openrsync-crystal-core
     version: 0.8.1

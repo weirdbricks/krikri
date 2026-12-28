@@ -1,7 +1,7 @@
 require "../minitest_helper"
-require "ssm-pipe-bridge"
+require "krikri-aws-ssm-rsh"
 
-# The framing itself lives in the published ssm-pipe-bridge shard (it was
+# The framing itself lives in the published krikri-aws-ssm-rsh shard (it was
 # extracted from krikri); this file guards the pad contract and the
 # client-side decoding krikri's SSM transport depends on.
 describe SsmPipeFrame do
