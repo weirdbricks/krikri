@@ -2,7 +2,8 @@ require "../minitest_helper"
 require "file_utils"
 
 # ansible.builtin.validate_argument_spec output parity (issue #103,
-# live-verified byte-for-byte against ansible-core 2.19.11):
+# originally live-verified byte-for-byte against ansible-core 2.19.11;
+# re-verified against the ansible-core 2.21.6 target, issue #3446):
 #
 # - Gap A (role-synthesized task): a role with meta/argument_specs.yml
 #   failing validation prints the [ERROR] chain block before the fatal
@@ -16,7 +17,7 @@ require "file_utils"
 #   Origin and validate_args_context {}, a passing one prints bare ok.
 #   The inline form validates combine_vars(task_vars, provided_arguments)
 #   like the role form - a play var satisfies an inline required option
-#   (verified in the 2.19.11 action plugin source and live).
+#   (verified in the 2.21.6 action plugin source and live).
 private PROJECT_ROOT = File.expand_path("../..", __DIR__)
 private BINARY       = File.join(PROJECT_ROOT, "bin", "krikri-playbook")
 private INVENTORY    = File.join(PROJECT_ROOT, "test", "fixtures", "inventory-explicit-localhost.ini")
@@ -162,7 +163,7 @@ describe "validate_argument_spec output parity" do
   end
 
   it "registers the passing inline task's result so a later when: can read it" do
-    # Real 2.19.11 registers the action's own result (changed/failed/msg/
+    # Real 2.21.6 registers the action's own result (changed/failed/msg/
     # validate_args_context) on a user-written validate_argument_spec task
     # - issue #1080: the register used to stay undefined, killing a later
     # `when: <reg> is not skipped` with an undefined-name error.
@@ -219,7 +220,7 @@ describe "validate_argument_spec output parity" do
     output.wont_include("'kpg_task_0' is undefined")
     output.must_include("\"msg\": \"ran\"")
     # Real's registered passing shape carries the msg the display omits
-    # (live-verified vs 2.19.11).
+    # (live-verified vs 2.21.6).
     output.must_include("\"msg\": \"The arg spec validation passed\"")
   end
 
@@ -299,7 +300,7 @@ describe "validate_argument_spec output parity" do
       "pb.yml" => "- hosts: all\n  gather_facts: false\n  tasks:\n    - name: 'validate_argument_spec #0'\n      ansible.builtin.validate_argument_spec:\n        argument_spec: ojgkdl\n      ignore_errors: true\n",
     })
 
-    # Real 2.19.11: the action plugin's own AnsibleActionFail renders the
+    # Real 2.21.6: the action raises an AnsibleError that renders the
     # collapsed one-segment [ERROR] chain at the task's Origin, the
     # "Task failed: " brief in the fatal msg, then "...ignoring" - the
     # recap's ignored=1 (not ok) is what the generator's recap comparison
@@ -323,7 +324,7 @@ describe "validate_argument_spec output parity" do
     # The class name follows the VALUE's type, not its content: bools ride
     # untagged, an explicit null is NoneType, ints/lists the tagged
     # subclasses, and a template resolving to a string fails as a tagged
-    # str (live-verified vs 2.19.11).
+    # str (live-verified vs 2.21.6).
     status.exit_code.must_equal(0)
     output.must_include("<class 'ansible.module_utils._internal._datatag._AnsibleTaggedList'>")
     output.must_include("<class 'ansible.module_utils._internal._datatag._AnsibleTaggedInt'>")
@@ -369,7 +370,7 @@ describe "validate_argument_spec output parity" do
     })
 
     # Real's action plugin checks the provided_arguments type right after
-    # argument_spec's (live-verified vs 2.19.11), so each shape fails with
+    # argument_spec's (live-verified vs 2.21.6), so each shape fails with
     # its own Python class instead of validating the vars context alone -
     # the generator caught the recap as ok instead of ignored.
     status.exit_code.must_equal(0)
@@ -392,7 +393,7 @@ describe "validate_argument_spec output parity" do
     # The dict check runs on the RESOLVED value (real templates the task's
     # args during finalization): a template yielding a mapping satisfies
     # the required option, one yielding an int fails as a tagged int
-    # (live-verified vs 2.19.11).
+    # (live-verified vs 2.21.6).
     status.exit_code.must_equal(0)
     output.wont_include("missing required arguments: a")
     output.must_include("Incorrect type for provided_arguments, expected dict and got <class 'ansible.module_utils._internal._datatag._AnsibleTaggedInt'>")
@@ -407,7 +408,7 @@ describe "validate_argument_spec output parity" do
     # Real templates the args and type-checks the RESULT, so a variable
     # holding the STRING '{"a": 1}' (or 'true') stays a tagged str and
     # fails instead of being read back as a container/bool; floats and
-    # bools keep their own classes (live-verified vs 2.19.11).
+    # bools keep their own classes (live-verified vs 2.21.6).
     status.exit_code.must_equal(0)
     output.must_include("provided_arguments, expected dict and got <class 'ansible.module_utils._internal._datatag._AnsibleTaggedStr'>")
     output.must_include("provided_arguments, expected dict and got <class 'ansible.module_utils._internal._datatag._AnsibleTaggedFloat'>")
@@ -438,7 +439,7 @@ describe "validate_argument_spec output parity" do
 
     # CallbackBase.host_label stamps `host -> delegate` from the task keyword
     # even for a controller-side action, so both the ok and the fatal line
-    # read `[localhost -> target2]` (live-verified vs 2.19.11, which does not
+    # read `[localhost -> target2]` (live-verified vs 2.21.6, which does not
     # require the delegate to be in inventory). The dedicated inline parser
     # dropped delegate_to:, so krikri printed a bare `[localhost]` - the kpg
     # generator's diff.

@@ -1,0 +1,19 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [show] ********************************************************************
+ok: [localhost] => {
+    "msg": "hi"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=1    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+
+[WARNING]: Found variable using reserved name 'validate_argspec'.
+Origin: <WORK>/playbook.yml:9:5
+
+7   gather_facts: false
+8   vars:
+9     validate_argspec: 1
+      ^ column 5
+

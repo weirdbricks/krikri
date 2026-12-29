@@ -6,11 +6,13 @@ require "file_utils"
 # modprobe/mount/filesystem/pam_limits/pamd/seboolean/sefcontext/
 # seport/iptables/apt/apt_key/apt_repository/deb822_repository/package/
 # yum/dnf/dnf5/rpm_key/yum_repository/htpasswd/make/script/expect/npm/
-# gem plugins, pinned to the orders live-verified against
-# ansible-core 2.19.11 by registering each module's result and dumping
-# `{{ r | to_json }}` (see key_order_sweep_test.cr for the general
-# method; the -v dump sorts alphabetically, so the order is only
-# observable programmatically).
+# gem plugins, originally captured against ansible-core 2.19.11 and
+# re-verified against the 2.21.6 target by registering each module's
+# result and dumping `{{ r | to_json }}` (see key_order_sweep_test.cr
+# for the general method; the -v dump sorts alphabetically, so the
+# order is only observable programmatically; registered assertions
+# follow 2.21.6's field-led export, PluginSpecHelper.run assertions
+# pin the module-wire tail).
 #
 # The pins cover the keys krikri emits, in Ansible's relative order: Ansible's
 # registered result additionally carries controller-appended

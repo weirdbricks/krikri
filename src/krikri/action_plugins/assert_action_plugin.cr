@@ -379,7 +379,7 @@ module Krikri
       # bool) - Ansible fails the whole play at this first task;
       # this plugin silently treated the nonzero int as truthy and let
       # the play continue for 5 more tasks before diverging elsewhere.
-      # Both conditional-error rescues carry changed=false (ansible-core 2.19.11 registers changed=false+failed=true+msg for
+      # Both conditional-error rescues carry changed=false (ansible-core 2.21.6 registers changed=false+failed=true+msg for
       # a failed conditional, live-verified; see
       # ActionResult.conditional_error_result_json itself).
       current_index = 0
@@ -420,7 +420,7 @@ module Krikri
         #     take it: FilterFailureError subclasses UnknownFilterError.
         return that_index_error("Task failed: #{ConditionalEvaluator.conditional_failure_detail(ex, raw_clause_at(conditions, current_index))}", current_index)
       rescue ex : ConditionalEvaluator::UndefinedVariableError
-        # ansible-core 2.19.11 prefixes assert:'s undefined-
+        # ansible-core 2.21.6 prefixes assert:'s undefined-
         # conditional failure with "Task failed: " exactly like its
         # non-bool one (live-verified: `assert: that: x` on an undefined
         # var → fatal msg "Task failed: Error while evaluating
@@ -429,7 +429,7 @@ module Krikri
       rescue ex : VariableSubstitutor::FilterEngine::UnknownFilterError | VariableSubstitutor::UnknownTestError
         # A compile-time-rejected filter/test name in a `that:` item is
         # Ansible's "Syntax error in expression: " failure class, not
-        # the undefined-reference one - live-verified vs 2.19.11
+        # the undefined-reference one - live-verified vs 2.21.6
         # (`assert: that: "x | version_compare('1', '>=')"` → fatal
         # "Task failed: Syntax error in expression: No filter named
         # 'version_compare'."). Before this rescue the raise escaped
@@ -595,7 +595,9 @@ module Krikri
       # Real assert tags the FAILURE result _ansible_verbose_always too
       # (its action sets it once up front for any non-quiet run), so
       # the default callback dumps the failed assertion pretty-printed
-      # - 4-space indent, sorted keys (live-verified against 2.19.11).
+      # - 4-space indent, sorted keys (live-verified against 2.21.6; the
+      #   registered result is restacked to 2.21's changed, failed,
+      #   exception, msg, evaluated_to, assertion order).
       unless quiet_param?
         extra["_ansible_verbose_always"] = JSON::Any.new(true)
       end
@@ -609,7 +611,7 @@ module Krikri
     # _ansible_verbose_always so the default callback dumps it (`ok: [host]
     # => {"changed": false, "msg": ...}`); a quiet: success is dumped by
     # nothing and prints a bare `ok: [host]` (both live-verified against
-    # ansible-core 2.19.11).
+    # ansible-core 2.21.6).
     private def success_result : ActionResult
       success_msg = msg_argument("success_msg") || "All assertions passed"
       extra = if quiet_param?
@@ -617,8 +619,10 @@ module Krikri
               else
                 {"_ansible_verbose_always" => JSON::Any.new(true)}
               end
-      # Ansible's registered assert success runs changed, msg, failed
-      # (live-verified vs 2.19.11 via `{{ r | to_json }}`).
+      # This action's own wire success runs changed, msg, failed
+      # (originally captured vs 2.19.11); 2.21's ResultShape field-led
+      # restack exports changed, failed, msg on register (live-verified
+      # vs 2.21.6).
       ActionResult.final(ActionResult.plugin_result_json(false, false, success_msg, extra,
         key_order: ["changed", "msg", "failed"], include_empty_msg: success_msg.is_a?(String) && success_msg.empty?))
     end

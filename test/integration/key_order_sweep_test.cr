@@ -3,10 +3,12 @@ require "http/server"
 require "file_utils"
 
 # Registered-result key orders for the ping/getent/debug/set_fact/assert/
-# find/fetch/wait_for/unarchive/archive/uri plugins, pinned to the orders
-# live-verified against ansible-core 2.19.11 by registering each
-# module's result and dumping `{{ r | to_json }}` (the -v dump sorts
-# alphabetically, so the order is only observable programmatically).
+# find/fetch/wait_for/unarchive/archive/uri plugins, originally captured
+# against ansible-core 2.19.11 and re-verified against the 2.21.6 target
+# by registering each module's result and dumping `{{ r | to_json }}`
+# (the -v dump sorts alphabetically, so the order is only observable
+# programmatically). 2.21's UnifiedTaskResult export leads with the
+# declared fields (changed, failed, skipped, warnings, ansible_facts, ...).
 #
 # Module-plugin specs assert the plugin's own wire shape via
 # PluginSpecHelper.run - krikri's successful module wire omits failed:
@@ -60,7 +62,7 @@ describe "ping plugin result key order" do
     result.as_h.keys.must_equal(["ping"])
   end
 
-  it "registers as ping, failed, changed" do
+  it "registers as changed, failed, warnings, ansible_facts, ping" do
     keys = run_registered_dump(<<-YAML)
       - name: repro
         hosts: localhost
@@ -92,7 +94,7 @@ describe "getent plugin result key order" do
     result.as_h.keys.must_equal(["ansible_facts", "msg", "invocation"])
   end
 
-  it "registers a passwd hit as ansible_facts, failed, changed" do
+  it "registers a passwd hit as changed, failed, warnings, ansible_facts" do
     keys = run_registered_dump(<<-YAML)
       - name: repro
         hosts: localhost
@@ -191,7 +193,7 @@ describe "wait_for plugin result key order" do
     result.as_h.keys.must_equal(["skipped", "msg"])
   end
 
-  it "registers a path wait ending failed, changed after the stat block" do
+  it "registers a path wait as changed, failed, warnings, ansible_facts, then the wait keys and stat block" do
     path = PluginSpecHelper.tmp_path("wait-for-order-reg.txt")
     File.write(path, "here\n")
 
@@ -215,7 +217,7 @@ describe "wait_for plugin result key order" do
     keys.must_equal(["changed", "failed", "warnings", "ansible_facts", "state", "port", "search_regex", "match_groups", "match_groupdict", "path", "elapsed", "uid", "gid", "owner", "group", "mode", "size"])
   end
 
-  it "registers the check-mode skip as skipped, msg, failed, changed" do
+  it "registers the check-mode skip as changed, failed, skipped, warnings, ansible_facts, msg" do
     keys = run_registered_dump(<<-YAML)
       - name: repro
         hosts: localhost
@@ -406,7 +408,7 @@ describe "uri plugin result key order" do
 end
 
 describe "debug registered-result key order" do
-  it "registers a msg debug as msg, failed, changed" do
+  it "registers a msg debug as changed, failed, msg" do
     keys = run_registered_dump(<<-YAML)
       - name: repro
         hosts: localhost
@@ -426,7 +428,7 @@ describe "debug registered-result key order" do
     keys.must_equal(["changed", "failed", "msg"])
   end
 
-  it "registers a var debug with the var name leading (real: varname, failed, changed)" do
+  it "registers a var debug with the field block leading, then the var name (real: changed, failed, varname)" do
     keys = run_registered_dump(<<-YAML)
       - name: repro
         hosts: localhost
@@ -450,7 +452,7 @@ describe "debug registered-result key order" do
 end
 
 describe "set_fact registered-result key order" do
-  it "registers as ansible_facts, failed, changed" do
+  it "registers as changed, failed, ansible_facts" do
     keys = run_registered_dump(<<-YAML)
       - name: repro
         hosts: localhost
@@ -472,7 +474,7 @@ describe "set_fact registered-result key order" do
 end
 
 describe "assert registered-result key order" do
-  it "registers a passing assert as changed, msg, failed" do
+  it "registers a passing assert as changed, failed, msg" do
     keys = run_registered_dump(<<-YAML)
       - name: repro
         hosts: localhost

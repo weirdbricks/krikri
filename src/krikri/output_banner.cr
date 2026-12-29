@@ -62,7 +62,7 @@ module Krikri
 
     # Ansible pads banners by DISPLAY width, not codepoint count - its
     # `_textlen` treats each East Asian Wide/Fullwidth character as two
-    # columns (live-verified vs 2.19.11: `TASK [Téλ-日本 ...]` pads two
+    # columns (live-verified vs 2.21.6; originally captured on 2.19.11: `TASK [Téλ-日本 ...]` pads two
     # stars shorter than a codepoint count would give). Mirrors
     # unicodedata.east_asian_width(c) in ("W", "F") for the ranges that
     # matter; every other character counts one column.

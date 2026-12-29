@@ -1,34 +1,35 @@
 require "../minitest_helper"
 
-# FAILED-result registered key orders, pinned to the shapes live-verified
-# against ansible-core 2.19.11 by running both engines on a local
-# play (hosts: localhost, connection: local), registering each failure
-# with ignore_errors: true and dumping `{{ r | to_json }}` (the -v/fatal
-# dump sorts alphabetically, so the order is only observable
-# programmatically).
+# FAILED-result registered key orders, originally captured against
+# ansible-core 2.19.11 and re-verified against the 2.21.6 target by
+# running both engines on a local play (hosts: localhost, connection:
+# local), registering each failure with ignore_errors: true and dumping
+# `{{ r | to_json }}` (the -v/fatal dump sorts alphabetically, so the
+# order is only observable programmatically). 2.21's UnifiedTaskResult
+# export leads with changed, failed, warnings, ansible_facts, which is
+# what the assertions below pin.
 #
 # A failed command/shell result is NOT the success shape with `failed`
-# moved: Ansible runs the module dict (changed/stdout/stderr/rc/cmd/start/
-# end/delta), then fail_json's failed/msg, then the derived
-# stdout_lines/stderr_lines, then the controller-appended exception -
-# see plugins/command.cr's FAILED_KEY_ORDER.
+# moved: its module keys (stdout/stderr/rc/cmd/start/end/delta) follow
+# the 2.21 field block, then the derived stdout_lines/stderr_lines and
+# the controller-appended exception - see plugins/command.cr's
+# FAILED_KEY_ORDER. 2.21's UnifiedTaskResult export leads with
+# changed, failed, warnings, ansible_facts, exception, msg, rc.
 #
-# Plain fail_json results (no extra kwargs) register as failed, msg,
-# changed, exception - live-verified across slurp (missing file), stat
-# (unsupported parameter), file (bad state), fail:, service (missing
-# service), getent (unknown database) and mount (unmkdirable path);
-# that order is PluginResult's default failed emission now. Modules
-# passing extra fail_json kwargs keep them kwargs-FIRST (Ansible's
-# fail_json merges failed/msg after the kwargs dict): lineinfile/
-# blockinfile/replace's fail_json(rc=257, ...) registers rc, failed,
-# msg, changed, exception, and wait_for's timeout registers elapsed,
-# failed, msg, changed, exception - all live-verified per module.
+# Plain fail_json results (no extra kwargs) register as changed, failed,
+# warnings, ansible_facts, exception, msg - verified across slurp
+# (missing file), stat (unsupported parameter), file (bad state), fail:,
+# service (missing service), getent (unknown database) and mount
+# (unmkdirable path). Modules passing extra fail_json kwargs keep those
+# in the module tail after the field block: lineinfile/blockinfile/
+# replace's fail_json(rc=257, ...) registers changed, failed, warnings,
+# ansible_facts, exception, msg, rc, and wait_for's timeout registers
+# changed, failed, warnings, ansible_facts, exception, msg, elapsed -
+# all live-verified per module.
 #
 # Real failures that do NOT route through a module fail_json (the
-# controller-side "Task failed:/AnsibleActionFail" shapes - copy's
-# failed, msg, exception, changed; uri's file:// failed, changed,
-# exception, msg) carry their own pinned key_order or action-level
-# shape and are not covered here.
+# controller-side "Task failed:/AnsibleActionFail" shapes) carry their
+# own pinned key_order or action-level shape and are not covered here.
 
 private PROJECT_ROOT = File.expand_path("../..", __DIR__)
 private BINARY       = File.join(PROJECT_ROOT, "bin", "krikri-playbook")
@@ -50,7 +51,7 @@ ensure
 end
 
 describe "command/shell failed-result key order" do
-  it "registers a failed command (rc != 0) as changed, stdout, stderr, rc, cmd, start, end, delta, failed, msg, stdout_lines, stderr_lines, exception" do
+  it "registers a failed command (rc != 0) as changed, failed, warnings, ansible_facts, exception, msg, rc, stdout, stderr, cmd, start, end, delta, stdout_lines, stderr_lines" do
     keys = run_registered_dump(<<-YAML)
       - name: repro
         hosts: localhost
@@ -92,7 +93,7 @@ describe "command/shell failed-result key order" do
 end
 
 describe "plain fail_json registered key order (default failed emission)" do
-  it "registers a slurp failure as failed, msg, changed, exception" do
+  it "registers a slurp failure as changed, failed, warnings, ansible_facts, exception, msg" do
     keys = run_registered_dump(<<-YAML)
       - name: repro
         hosts: localhost
@@ -113,7 +114,7 @@ describe "plain fail_json registered key order (default failed emission)" do
     keys.must_equal(%w[changed failed warnings ansible_facts exception msg])
   end
 
-  it "registers a service failure for a missing service as failed, msg, changed, exception" do
+  it "registers a service failure for a missing service as changed, failed, warnings, ansible_facts, exception, msg" do
     keys = run_registered_dump(<<-YAML)
       - name: repro
         hosts: localhost
@@ -137,7 +138,7 @@ describe "plain fail_json registered key order (default failed emission)" do
 end
 
 describe "rc-257 missing-file failure key order" do
-  it "registers a lineinfile failure on a missing path as rc, failed, msg, changed, exception" do
+  it "registers a lineinfile failure on a missing path as changed, failed, warnings, ansible_facts, exception, msg, rc" do
     keys = run_registered_dump(<<-YAML)
       - name: repro
         hosts: localhost
@@ -159,7 +160,7 @@ describe "rc-257 missing-file failure key order" do
     keys.must_equal(%w[changed failed warnings ansible_facts exception msg rc])
   end
 
-  it "registers a blockinfile failure on a missing path as rc, failed, msg, changed, exception" do
+  it "registers a blockinfile failure on a missing path as changed, failed, warnings, ansible_facts, exception, msg, rc" do
     keys = run_registered_dump(<<-YAML)
       - name: repro
         hosts: localhost
@@ -181,7 +182,7 @@ describe "rc-257 missing-file failure key order" do
     keys.must_equal(%w[changed failed warnings ansible_facts exception msg rc])
   end
 
-  it "registers a replace failure on a missing path as rc, failed, msg, changed, exception" do
+  it "registers a replace failure on a missing path as changed, failed, warnings, ansible_facts, exception, msg, rc" do
     keys = run_registered_dump(<<-YAML)
       - name: repro
         hosts: localhost
@@ -206,7 +207,7 @@ describe "rc-257 missing-file failure key order" do
 end
 
 describe "wait_for timeout registered key order" do
-  it "registers a port timeout as elapsed, failed, msg, changed, exception" do
+  it "registers a port timeout as changed, failed, warnings, ansible_facts, exception, msg, elapsed" do
     keys = run_registered_dump(<<-YAML)
       - name: repro
         hosts: localhost

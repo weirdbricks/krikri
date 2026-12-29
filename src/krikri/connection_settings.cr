@@ -348,7 +348,7 @@ module Krikri
 
     # With no user anywhere in the ladder (no ansible_user var, no
     # inventory user, no remote_user:), real ansible-core hands ssh NO
-    # -l/-u at all - live-verified against 2.19.11: the -vvv log reads
+    # -l/-u at all - originally live-verified against 2.19.11: the -vvv log reads
     # "ESTABLISH SSH CONNECTION FOR USER: None" and the ssh argv carries
     # no -l - so ssh connects as the LOCAL user, and `become: true` only
     # escalates through sudo on the target. This engine used to fall back
@@ -424,7 +424,7 @@ module Krikri
     end
 
     # The play-level view of a host's connection: play vars outrank
-    # inventory host vars (live-verified vs ansible-playbook 2.19.11),
+    # inventory host vars (live-verified vs ansible-playbook 2.21.6),
     # but a play that sets no connection vars must still see the
     # inventory's ansible_host/ansible_port/ansible_user. Used by the
     # play-start plugin pre-pass, which holds the raw play vars and has

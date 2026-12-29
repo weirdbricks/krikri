@@ -2,11 +2,13 @@ require "../minitest_helper"
 require "file_utils"
 
 # Registered-result key orders for the script/make/expect/htpasswd/npm/
-# package/apt_repository/deb822_repository plugins, pinned to the orders
-# live-verified against ansible-core 2.19.11 by registering each
-# module's result and dumping `{{ r | to_json }}` (see
-# key_order_sweep_test.cr for the general method; the -v dump sorts
-# alphabetically, so the order is only observable programmatically).
+# package/apt_repository/deb822_repository plugins, originally captured
+# against ansible-core 2.19.11 and re-verified against the 2.21.6
+# target by registering each module's result and dumping
+# `{{ r | to_json }}` (see key_order_sweep_test.cr for the general
+# method; the -v dump sorts alphabetically, so the order is only
+# observable programmatically; registered assertions follow 2.21.6's
+# field-led export).
 #
 # The pins cover the keys krikri emits, in Ansible's relative order: Ansible's
 # registered result additionally carries controller-appended

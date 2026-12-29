@@ -15,16 +15,16 @@ ensure
 end
 
 # The registered var for a CONDITIONAL-EVALUATION failure carries
-# changed=false+failed=true+msg in ansible-core 2.19.11 (live-
-# verified: both `assert: that: undef == 1` and the equivalent
+# changed=false+failed=true+msg in ansible-core 2.21.6 (live-verified:
+# both `assert: that: undef == 1` and the equivalent
 # `when: undef == 1` read back .changed as False, and the fatal line
 # dumps {"changed": false, "msg": "Task failed: ..."}), while an
 # ordinary failing assertion (the module ran and returned failed
 # itself) also registers changed: false alongside assertion/
-# evaluated_to. An older 2.19 build showed a changed-less registered
-# var; 2.19.11 is the parity target. krikri used to stamp changed:
+# evaluated_to. Originally captured on 2.19.11, whose older builds
+# showed a changed-less registered var. krikri used to stamp changed:
 # false onto every conditional-error result, then briefly un-stamped
-# it - the 2.19.11 shape is changed=false everywhere.
+# it - the 2.21.6 shape is changed=false everywhere.
 describe "conditional-evaluation failure register shape" do
   it "assert: that: with an undefined var registers changed=false" do
     status, output = run_playbook(<<-YAML)

@@ -718,16 +718,16 @@ describe "apt plugin - parameter coverage" do
       end
     end
 
-    # auto_install_module_deps is a LIVE bool param in the local
-    # reference ansible-core 2.19.11's apt argument_spec - live-verified:
+    # auto_install_module_deps is a LIVE bool param in ansible-core
+    # 2.21.6's apt argument_spec - live-verified:
     # a valid value passes argspec and reaches the package operation
     # ("No package matching ... is available" for a fake pkg), while an
     # INVALID value fails with the shared strict-bool wording (NOT the
     # unsupported-parameters rejection an earlier 0.9.1086 verification
     # against a different ansible-core pinned here). The engine matches
-    # 2.19.11: apt.cr's argspec accepts it and the shared
+    # 2.21.6: apt.cr's argspec accepts it and the shared
     # BasePlugin#validate_bool_params! type-checks it.
-    it "auto_install_module_deps is bool-validated like Ansible 2.19.11, not rejected" do
+    it "auto_install_module_deps is bool-validated like Ansible 2.21.6, not rejected" do
       result = PluginSpecHelper.run("apt", {
         "name"                     => "krikri-fake-pkg",
         "state"                    => "present",

@@ -3,10 +3,12 @@ require "file_utils"
 
 # Registered-result key orders for the cron/cronvar/git/package_facts/
 # service_facts/sudoers/systemd/timezone plugins plus the
-# normalize_module_result warnings tail, pinned to the orders
-# live-verified against ansible-core 2.19.11 by registering each
-# module's result and dumping `{{ r | to_json }}` (the -v dump sorts
-# alphabetically, so the order is only observable programmatically).
+# normalize_module_result warnings tail, originally captured against
+# ansible-core 2.19.11 and re-verified against the 2.21.6 target by
+# registering each module's result and dumping `{{ r | to_json }}` (the
+# -v dump sorts alphabetically, so the order is only observable
+# programmatically). 2.21's UnifiedTaskResult export leads with the
+# declared fields (changed, failed, warnings, ansible_facts, ...).
 #
 # Live-verification constraints on this dev box (no passwordless sudo):
 # every shape here was captured either in Ansible's check mode (systemd,
@@ -57,7 +59,7 @@ ensure
 end
 
 describe "cron plugin result key order" do
-  it "registers jobs, envs, changed first (Ansible 2.19.11: jobs, envs, changed, failed, changed/unchanged identical)" do
+  it "registers jobs, envs after the 2.21.6 field block (changed, failed, warnings, ansible_facts, jobs, envs)" do
     keys = run_registered_dump2(<<-YAML)
       - hosts: localhost
         connection: local
@@ -134,7 +136,7 @@ describe "cronvar plugin result key order" do
 end
 
 describe "git plugin result key order" do
-  it "registers changed, before, after on a fresh clone (Ansible 2.19.11: changed, before, after, failed)" do
+  it "registers before, after after the 2.21.6 field block on a fresh clone" do
     base = PluginSpecHelper.tmp_path("git-order-#{Random::Secure.hex(4)}")
     repo = File.join(base, "repo")
     clone = File.join(base, "clone")
@@ -165,7 +167,7 @@ describe "git plugin result key order" do
     FileUtils.rm_r(base) if base && Dir.exists?(base)
   end
 
-  it "keeps the same shared order on an idempotent update (Ansible 2.19.11: changed, before, remote_url_changed, after, failed)" do
+  it "keeps the same shared order on an idempotent update (changed, failed, warnings, ansible_facts, before, remote_url_changed, after)" do
     base = PluginSpecHelper.tmp_path("git-order-#{Random::Secure.hex(4)}")
     repo = File.join(base, "repo")
     clone = File.join(base, "clone")
@@ -198,7 +200,7 @@ describe "git plugin result key order" do
 end
 
 describe "package_facts plugin result key order" do
-  it "registers ansible_facts, failed, changed (Ansible 2.19.11: ansible_facts, failed, changed - exit_json passes no changed)" do
+  it "registers changed, failed, warnings, ansible_facts (2.21.6 field-led export)" do
     keys = run_registered_dump2(<<-YAML)
       - hosts: localhost
         connection: local
@@ -221,7 +223,7 @@ describe "package_facts plugin result key order" do
 end
 
 describe "service_facts plugin result key order" do
-  it "registers ansible_facts, failed, changed (Ansible 2.19.11: ansible_facts, failed, changed - exit_json passes no changed)" do
+  it "registers changed, failed, warnings, ansible_facts (2.21.6 field-led export)" do
     keys = run_registered_dump2(<<-YAML)
       - hosts: localhost
         connection: local
@@ -293,7 +295,7 @@ describe "systemd plugin result key order" do
   # by injecting a fake systemctl via PATH; that env injection can't reach
   # a real playbook run here, so this pin skips precisely when systemctl
   # cannot answer, and stays strict wherever it can.
-  it "registers name, changed, status, enabled, state (Ansible 2.19.11 check mode: name, changed, status, enabled, state, failed)" do
+  it "registers the 2.21.6 field block then msg, name, status, enabled, state in check mode" do
     skip "no usable systemctl on this host to report cron.service's real ActiveState" unless systemd_show_works?
     keys = run_registered_dump2(<<-YAML)
       - hosts: localhost
@@ -318,7 +320,7 @@ describe "systemd plugin result key order" do
 end
 
 describe "timezone plugin result key order" do
-  it "registers changed, diff (Ansible 2.19.11: changed, diff, failed, changed/unchanged identical)" do
+  it "registers changed, failed, diff (2.21.6 field-led export)" do
     keys = run_registered_dump2(<<-YAML)
       - hosts: localhost
         connection: local

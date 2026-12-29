@@ -1,8 +1,11 @@
 require "../minitest_helper"
 require "file_utils"
 
-# ansible-core 2.19.11's registered template result key orders -
-# live-verified via `{{ r | to_json }}` on registered template: tasks
+# template module-wire result key order, captured against ansible-core
+# 2.19.11 (the plugin's own exit_json order). Registered results are
+# restacked by ResultShape into 2.21.6's field-led export (changed,
+# failed, warnings/deprecations/ansible_facts, ...); pinned via
+# `{{ r | to_json }}` on template: tasks
 # (the -v dump sorts alphabetically, so the order is only observable
 # programmatically). The template ACTION plugin delegates to the copy
 # module, so the orders are copy-shaped: the changed path runs diff,

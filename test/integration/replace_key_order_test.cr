@@ -1,8 +1,11 @@
 require "../minitest_helper"
 require "file_utils"
 
-# ansible-core 2.19.11's registered replace result key order -
-# live-verified via `{{ r | to_json }}` on registered replace: tasks:
+# replace module-wire result key order, captured against ansible-core
+# 2.19.11 (the plugin's own exit_json order). Registered results are
+# restacked by ResultShape into 2.21.6's field-led export (changed,
+# failed, warnings/deprecations/ansible_facts, ...); pinned via
+# `{{ r | to_json }}` on replace: tasks:
 # rc leads, then backup_file only when a backup was taken, then msg
 # (empty string included on a no-matches run), then changed, failed -
 # identical on changed, unchanged, no-match and check-mode runs.

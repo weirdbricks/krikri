@@ -16,7 +16,7 @@ module Krikri
   # reported as an unknown encoding.
   #
   # Both tables are generated from CPython 3.13's own registry (the
-  # interpreter ansible-core 2.19.11 runs modules under):
+  # interpreter the 2.21.6 target runs modules under on this host):
   # `encodings.aliases` plus every codec module, filtered to the ones
   # `bytes.decode()` accepts. Names are compared in the normalized
   # spelling Python itself compares them in (lower-cased, every

@@ -1,9 +1,10 @@
 require "../minitest_helper"
 
 # Console output and registered results of FAILING controller-side actions,
-# live-verified against ansible-core 2.19.11 (every expectation below is Ansible's
-# own output, with tmp paths/timestamps masked); the include_vars suppressed
-# shape re-verified against 2.21.6.
+# originally live-verified against ansible-core 2.19.11 (every expectation
+# below is Ansible's own output, with tmp paths/timestamps masked) and
+# re-verified against the 2.21.6 target for the field-led result shapes
+# and include_vars suppressed result.
 #
 # include_vars with a missing file (register: + ignore_errors:) - real registers
 # the action's own failed result, so `r` stays DEFINED afterwards:

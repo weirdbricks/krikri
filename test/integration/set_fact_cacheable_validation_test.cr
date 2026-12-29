@@ -1,7 +1,8 @@
 require "../minitest_helper"
 
-# ansible-core 2.19.11's set_fact action plugin (live-verified in the
-# krikri repo's output-parity sweep, round sweep10/000016 + probe playbooks):
+# ansible-core 2.21.6's set_fact action plugin (live-verified; the shapes
+# below were originally captured against 2.19.11 in the krikri repo's
+# output-parity sweep, round sweep10/000016 + probe playbooks):
 #
 # - `cacheable:` is popped FIRST and run through convert_bool.boolean()
 #   with strict=True - any value outside Ansible's BOOLEANS set fails the
@@ -32,7 +33,7 @@ ensure
   File.delete(playbook) if playbook && File.exists?(playbook)
 end
 
-describe "set_fact cacheable/keys match Ansible 2.19.11 validation" do
+describe "set_fact cacheable/keys match Ansible 2.21.6 validation" do
   it "fails a non-boolean cacheable string with Ansible's strict message" do
     status, output = run_playbook(<<-YAML)
       - hosts: localhost

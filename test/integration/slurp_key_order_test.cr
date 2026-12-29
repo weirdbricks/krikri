@@ -1,8 +1,11 @@
 require "../minitest_helper"
 require "file_utils"
 
-# ansible-core 2.19.11's registered slurp result key order -
-# live-verified via `{{ r | to_json }}` on a registered slurp: task:
+# slurp module-wire result key order, captured against ansible-core
+# 2.19.11 (the plugin's own exit_json order). Registered results are
+# restacked by ResultShape into 2.21.6's field-led export (changed,
+# failed, warnings/deprecations/ansible_facts, ...); pinned via
+# `{{ r | to_json }}` on a slurp: task:
 # content, source, encoding, failed, changed - `failed: false` present
 # and `changed` LAST (unlike every other module here, where failed
 # trails). krikri's plugin emits failed: false explicitly (the

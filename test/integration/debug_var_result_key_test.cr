@@ -9,7 +9,7 @@ private INVENTORY    = File.join(PROJECT_ROOT, "test", "fixtures", "inventory-ex
 # VARIABLE NAME key - never under msg (podman-diff debug_edge_cases
 # D1/D4: a follow-up `d.msg | default('none')` prints 'none' on real
 # for both a defined and an undefined var, and an unresolvable var:
-# succeeds with the inline marker "<< error 1 - 'x' is undefined >>" (2.19.11; older releases printed "VARIABLE IS NOT DEFINED!") under
+# succeeds with the inline marker "<< error 1 - 'x' is undefined >>" (2.21.6, live-verified; older releases printed "VARIABLE IS NOT DEFINED!") under
 # that same key). A verbosity-skipped debug's registered result
 # carries skipped but NO msg key either (D3).
 describe "debug: var result key" do
@@ -40,7 +40,7 @@ describe "debug: var result key" do
     File.delete(playbook) if playbook && File.exists?(playbook)
   end
 
-  it "registers an undefined var as Ansible 2.19.11's inline error marker and still succeeds" do
+  it "registers an undefined var as Ansible 2.21.6's inline error marker and still succeeds" do
     playbook = File.tempname("debug-var-undefined", ".yml")
     File.write(playbook, <<-YAML)
       - name: repro

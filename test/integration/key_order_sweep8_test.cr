@@ -2,12 +2,14 @@ require "../minitest_helper"
 require "file_utils"
 
 # Registered-result key orders for the rpm_key/gem/yum_repository/iptables/
-# apt_repository/deb822_repository/yum/dnf/dnf5 plugins, pinned to the
-# orders live-verified against ansible-core 2.19.11 (see
-# key_order_sweep_test.cr for the general method; the -v dump sorts
-# alphabetically, so the order is only observable programmatically).
+# apt_repository/deb822_repository/yum/dnf/dnf5 plugins, originally
+# captured against ansible-core 2.19.11 and re-verified against the
+# 2.21.6 target (see key_order_sweep_test.cr for the general method; the
+# -v dump sorts alphabetically, so the order is only observable
+# programmatically; registered assertions follow 2.21.6's field-led
+# export).
 #
-# Verification channels used in this sweep (ansible-playbook
+# Verification channels originally used in this sweep (ansible-playbook
 # 2.19.11, `{{ r | to_json }}` / `{{ r.keys() | list }}` on registered
 # tasks):
 # - rpm_key, gem, yum/dnf/dnf5, yum_repository, iptables: a throwaway
@@ -59,7 +61,7 @@ describe "rpm_key plugin result key order (sweep8)" do
   # other ENV-touching tests (see test/minitest_helper.cr).
   exclusive! # PATH is process-wide: a serial! window leaked it to concurrent tests' children
 
-  # Ansible 2.19.11 rpm_key.py has FOUR success exits, all bare
+  # Ansible rpm_key.py has FOUR success exits, all bare
   # exit_json(changed=...) - key imported / already present (state
   # present), key removed / already absent (state absent) - so every
   # success shape registers exactly {changed, failed} (the trailing
@@ -460,7 +462,7 @@ describe "yum_repository plugin result key order (sweep8)" do
   end
 end
 describe "deb822_repository plugin result key order (sweep8)" do
-  # Ansible 2.19.11 deb822_repository.py exits both success paths with
+  # Ansible deb822_repository.py exits both success paths with
   # exit_json(repo=repo, changed=changed, dest=sources_filename,
   # key_filename=signed_by_filename) - repo FIRST (it is the file
   # content), no msg, and the SAME order on the present and absent
@@ -505,7 +507,7 @@ describe "deb822_repository plugin result key order (sweep8)" do
   end
 end
 describe "iptables plugin result key order (sweep8)" do
-  # Ansible 2.19.11 iptables.py builds one args dict at the top of main()
+  # Ansible iptables.py builds one args dict at the top of main()
   # - changed, failed, ip_version, table, chain, flush, rule, state,
   # chain_management, wait - and every exit is exit_json(**args), so the
   # order is variant-independent. Note failed sits at position 2: the

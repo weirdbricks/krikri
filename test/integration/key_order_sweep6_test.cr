@@ -1,10 +1,11 @@
 require "../minitest_helper"
 require "socket"
 
-# ansible-core 2.19.11 (community.crypto 3.1.1) registered-result key
-# order for the crypto plugins - live-verified via `{{ r | to_json }}` dumps
-# on localhost plays (changed / unchanged rerun / check mode where they
-# differ). `failed: false` is backfilled by the executor after the plugin
+# crypto plugin module-wire result key order, originally captured on
+# ansible-core 2.19.11 (community.crypto 3.1.1) and re-verified against
+# the 2.21.6 target via `{{ r | to_json }}` dumps on localhost plays
+# (changed / unchanged rerun / check mode where they differ; registered
+# assertions follow 2.21.6's field-led export). `failed: false` is backfilled by the executor after the plugin
 # JSON, so the plugin-level pins omit it, exactly as Ansible's wire shows it
 # between the module keys and the trailing `warnings`.
 describe "openssl_privatekey plugin result key order" do

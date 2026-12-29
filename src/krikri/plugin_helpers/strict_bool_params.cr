@@ -59,7 +59,7 @@ module Krikri
       # `service: {enabled: null}` passes module setup (the module then
       # sees None) while `copy: {force: null}` fails with the NoneType
       # message (force's default is True). Both live-verified against
-      # ansible-core 2.19.11.
+      # ansible-core 2.21.6 (originally captured on 2.19.11).
       protected def bool_params_none_default : Array(String)
         [] of String
       end
@@ -113,7 +113,7 @@ module Krikri
       # boolean() itself (not check_type_bool's type dispatch), which
       # stringifies it as Python's None repr inside the standard
       # not-a-valid-boolean message rather than the argspec path's
-      # NoneType message (live-verified against ansible-core 2.19.11).
+      # NoneType message (live-verified against ansible-core 2.21.6).
       protected def bool_none_violation_detail : String
         CONVERSION.detail("None")
       end

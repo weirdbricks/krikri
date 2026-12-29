@@ -1,7 +1,7 @@
 require "../minitest_helper"
 require "../../src/krikri/py_dump"
 
-# Expected strings captured from ansible-core 2.19.11 (to_json, to_nice_json,
+# Expected strings originally captured from ansible-core 2.19.11 (to_json, to_nice_json,
 # to_yaml, to_nice_yaml over the same values).
 describe Krikri::PyDump do
   it "dumps json like json.dumps" do

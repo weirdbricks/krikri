@@ -4,11 +4,14 @@ require "file_utils"
 # Registered-result key orders for the modprobe/filesystem/pam_limits/
 # pamd/seboolean/sefcontext/seport/iptables/apt_key/apt_repository/
 # deb822_repository/package/yum/dnf/dnf5/rpm_key/yum_repository/
-# htpasswd/make/script/expect/npm/gem plugins, pinned to the orders
-# live-verified against ansible-core 2.19.11 by registering each
-# module's result and dumping `{{ r | to_json }}` (see
-# key_order_sweep_test.cr for the general method; the -v dump sorts
-# alphabetically, so the order is only observable programmatically).
+# htpasswd/make/script/expect/npm/gem plugins, originally captured
+# against ansible-core 2.19.11 and re-verified against the 2.21.6
+# target by registering each module's result and dumping
+# `{{ r | to_json }}` (see key_order_sweep_test.cr for the general
+# method; the -v dump sorts alphabetically, so the order is only
+# observable programmatically; registered assertions follow 2.21.6's
+# field-led export, PluginSpecHelper.run assertions pin the module
+# wire tail).
 #
 # The pins cover the keys krikri emits, in Ansible's relative order: Ansible's
 # registered result additionally carries controller-appended
@@ -64,7 +67,7 @@ describe "filesystem plugin result key order" do
   # state=absent on a missing dev exits exit_json(msg=msg) whose module
   # dict carries only msg before the controller-backfilled changed.
   # All verified against a file-backed fake device (mkfs.ext4 accepts a
-  # regular file), live 2.19.11.
+  # regular file), originally live-verified on 2.19.11.
   it "serializes a fresh create as just changed (real: changed)" do
     dev = unique_tmp("fs-dev")
     File.write(dev, "")
@@ -115,7 +118,7 @@ end
 describe "pam_limits plugin result key order" do
   # Real pam_limits.py's res_args dict is {changed, msg, diff} with
   # backup_file appended only when a backup was taken - live-verified
-  # 2.19.11 against a temp dest (add / already-set / backup /
+  # originally captured vs 2.19.11 against a temp dest (add / already-set / backup /
   # check-mode all share the shape).
   def pam_limits_result(content : String, params : Hash(String, String))
     dest = unique_tmp("limits.conf")
@@ -173,7 +176,7 @@ end
 describe "pamd plugin result key order" do
   # Real pamd's success result is {changed, change_count, backupdest}
   # with backupdest ALWAYS present (empty string when no backup) and no
-  # msg key - live-verified 2.19.11 against a temp path dir (updated
+  # msg key - originally live-verified 2.19.11 against a temp path dir (updated
   # change + idempotent re-run).
   it "serializes a rule update as changed-change_count-backupdest (real: changed, change_count, backupdest)" do
     dir = unique_tmp("pamdir")
@@ -212,5 +215,5 @@ end
 # apt_key's order pins live in test/integration/apt_key_test.cr (they
 # need that file's apt-key shim + gpg fixtures; this host has no
 # apt-key binary at all - Debian 13 dropped it - and the gpg-backed
-# shim run against Ansible 2.19.11 confirmed the r-dict order
+# shim run against Ansible 2.19.11 confirmed the module-wire order
 # [changed, id, short_id, fp, key_id, before(, after)]).

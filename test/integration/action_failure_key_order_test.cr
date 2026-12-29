@@ -1,19 +1,20 @@
 require "../minitest_helper"
 
 # Registered key ORDER of FAILED controller-side action results, live-verified
-# against ansible-core 2.19.11 per action with `{{ r | to_json }}` under
-# `ignore_errors: true` (Ansible's registered dict keeps each action's own
-# insertion order, and every failure carries `exception:
-# "(traceback unavailable)"` - see Krikri::FAILED_KEY_ORDER_DEFAULT):
+# against ansible-core 2.21.6 per action with `{{ r | to_json }}` under
+# `ignore_errors: true` (2.21's UnifiedTaskResult field-led export puts
+# `changed, failed` first, then the action's own keys / controller-added
+# `exception: "(traceback unavailable)"`, then `msg`; see
+# Krikri::FAILED_KEY_ORDER_DEFAULT and ResultShape):
 #
-#   fail            - failed, msg, changed, exception
-#   assert          - failed, evaluated_to, assertion, msg, changed, exception
-#   copy/template   - failed, msg, exception, changed   (missing controller src)
-#   unarchive       - failed, exception, msg, changed
-#   add_host        - failed, msg, exception, changed
-#   group_by        - failed, msg, changed, exception
-#   set_fact        - failed, exception, msg, changed   (invalid variable name)
-#   debug (args)    - failed, exception, msg, changed   (undefined var in msg:)
+#   fail            - changed, failed, exception, msg
+#   assert          - changed, failed, exception, msg, evaluated_to, assertion
+#   copy/template   - changed, failed, exception, msg   (missing controller src)
+#   unarchive       - changed, failed, exception, msg
+#   add_host        - changed, failed, exception, msg
+#   group_by        - changed, failed, exception, msg
+#   set_fact        - changed, failed, exception, msg   (invalid variable name)
+#   debug (args)    - changed, failed, exception, msg   (undefined var in msg:)
 
 private BINARY    = File.expand_path("../../bin/krikri-playbook", __DIR__)
 private INVENTORY = File.expand_path("../fixtures/inventory-explicit-localhost.ini", __DIR__)
@@ -47,7 +48,7 @@ ensure
 end
 
 describe "action-level failure registered key order" do
-  it "registers fail with failed, msg, changed, exception" do
+  it "registers fail with changed, failed, exception, msg" do
     failed_key_order(<<-T).must_equal(["changed", "failed", "exception", "msg"])
       - name: f
         ansible.builtin.fail: {msg: boom}
@@ -56,7 +57,7 @@ describe "action-level failure registered key order" do
     T
   end
 
-  it "registers assert with its condition keys before msg" do
+  it "registers assert as changed, failed, exception, msg then its condition keys" do
     failed_key_order(<<-T).must_equal(["changed", "failed", "exception", "msg", "evaluated_to", "assertion"])
       - name: a
         ansible.builtin.assert: {that: [false], fail_msg: nope}
@@ -65,7 +66,7 @@ describe "action-level failure registered key order" do
     T
   end
 
-  it "registers copy's missing controller src with exception before changed" do
+  it "registers copy's missing controller src as changed, failed, exception, msg" do
     failed_key_order(<<-T).must_equal(["changed", "failed", "exception", "msg"])
       - name: c
         ansible.builtin.copy: {src: /nonexistent-src-key-order, dest: /tmp/krikri-key-order-dst}
@@ -74,7 +75,7 @@ describe "action-level failure registered key order" do
     T
   end
 
-  it "registers template's missing controller src with exception before changed" do
+  it "registers template's missing controller src as changed, failed, exception, msg" do
     failed_key_order(<<-T).must_equal(["changed", "failed", "exception", "msg"])
       - name: t
         ansible.builtin.template: {src: /nonexistent-tmpl.j2, dest: /tmp/krikri-key-order-out.txt}
@@ -83,7 +84,7 @@ describe "action-level failure registered key order" do
     T
   end
 
-  it "registers unarchive's missing controller src with exception first" do
+  it "registers unarchive's missing controller src as changed, failed, exception, msg" do
     failed_key_order(<<-T).must_equal(["changed", "failed", "exception", "msg"])
       - name: u
         ansible.builtin.unarchive: {src: /nonexistent-key-order.tgz, dest: /tmp/krikri-key-order-dir}
@@ -92,7 +93,7 @@ describe "action-level failure registered key order" do
     T
   end
 
-  it "registers add_host's missing-name failure with exception before changed" do
+  it "registers add_host's missing-name failure as changed, failed, exception, msg" do
     failed_key_order(<<-T).must_equal(["changed", "failed", "exception", "msg"])
       - name: h
         ansible.builtin.add_host: {}
@@ -101,7 +102,7 @@ describe "action-level failure registered key order" do
     T
   end
 
-  it "registers group_by's missing-key failure in the plain fail_json order" do
+  it "registers group_by's missing-key failure as changed, failed, exception, msg" do
     failed_key_order(<<-T).must_equal(["changed", "failed", "exception", "msg"])
       - name: g
         ansible.builtin.group_by: {}
@@ -110,7 +111,7 @@ describe "action-level failure registered key order" do
     T
   end
 
-  it "registers set_fact's invalid variable name with exception first" do
+  it "registers set_fact's invalid variable name as changed, failed, exception, msg" do
     failed_key_order(<<-T).must_equal(["changed", "failed", "exception", "msg"])
       - name: s
         ansible.builtin.set_fact: {"bad name": 1}
@@ -119,7 +120,7 @@ describe "action-level failure registered key order" do
     T
   end
 
-  it "registers a debug arg-finalization failure with changed backfilled" do
+  it "registers a debug arg-finalization failure as changed, failed, exception, msg" do
     failed_key_order(<<-T).must_equal(["changed", "failed", "exception", "msg"])
       - name: d
         ansible.builtin.debug: {msg: "{{ nope_undefined_key_order }}"}

@@ -225,7 +225,7 @@ def clean_option(spec_entry, collection_version=None):
     # for the collection, which can differ from the copy whose module
     # file we parsed (live case: community.mysql module code from
     # dist-packages 3.15.0 but MANIFEST 5.0.2 from ~/.ansible's skeleton
-    # install => `user` alias (removal 5.0.0) is REMOVED and real 2.19.11
+    # install => `user` alias (removal 5.0.0) is REMOVED and real
     # rejects `user:` while a naive alias copy accepts it).
     deprecated = spec_entry.get("deprecated_aliases") or []
     removed_names = set()
@@ -323,8 +323,9 @@ def extract(fqcn):
 
 # Modules whose real-Ansible validation runs under a DIFFERENT module's
 # argument spec because an action plugin delegates the actual module run
-# (all live-verified against ansible-core 2.19.11 via a typo'd task on
-# both engines - see the probes in scripts/gen_print_names.py):
+# (originally live-verified against ansible-core 2.19.11 via a typo'd task
+# on both engines and re-probed for 2.21.6 - see the probes in
+# scripts/gen_print_names.py):
 #   template  -> copy's spec, printed as "ansible.legacy.copy"
 #   shell     -> command's spec (incl. _uses_shell), "ansible.legacy.command"
 #   service   -> the ansible_service_mgr module's spec (systemd on every
@@ -376,7 +377,8 @@ CONSUMED_BY_ACTION = {
 
 # Action-only directives: there is no module binary, so validation is
 # whatever the action plugin itself does (probed live; wordings and the
-# supported lists below are copied from Ansible 2.19.11 output). action_level
+# supported lists below are from the pinned Ansible output, originally
+# 2.19.11 probes and re-extracted for 2.21.6). action_level
 # selects the error-block chain shape (no "Module failed." middle segment).
 # Options the live-extracted spec misses (generator probes strip a few
 # dict/list-typed collection params), merged into the extracted spec.
@@ -407,8 +409,8 @@ VIRTUAL = {
         # the module path uses, so the check order is mutually_exclusive
         # -> types in declaration order -> unsupported parameters LAST,
         # and only errors[0] is ever reported: a wrong-typed verbosity
-        # beats a typo'd key, a msg+var pair beats both (live-verified
-        # vs 2.19.11).
+        # beats a typo'd key, a msg+var pair beats both (originally
+        # live-verified vs 2.19.11).
         "options": {
             "msg": {"type": "raw", "default": "Hello world!"},
             "var": {"type": "str_no_conversion"},
@@ -427,8 +429,8 @@ VIRTUAL = {
         # Ansible's pause action validates its OWN spec (plugins/action/
         # pause.py validate_argument_spec): mutually exclusive first, then
         # types in declaration order, unsupported parameters LAST - a
-        # wrong-typed seconds/minutes beats a typo'd param (live-verified
-        # vs 2.19.11). minutes/seconds are the int CALLABLE, not the 'int'
+        # wrong-typed seconds/minutes beats a typo'd param (originally
+        # live-verified vs 2.19.11). minutes/seconds are the int CALLABLE, not the 'int'
         # string type: native floats/bools pass (int(1.5) == 1), while a
         # string goes through int(str) directly - "1.5" fails with the raw
         # ValueError "invalid literal for int() with base 10: '1.5'".
@@ -500,7 +502,7 @@ VIRTUAL = {
         # "Invalid options for <name>: <opts>" one (no "Module failed."
         # middle segment) with a plain changed+msg dump - the same shape
         # fail/group_by render through their action-level check
-        # (live-verified vs 2.19.11, issue #897).
+        # (originally live-verified vs 2.19.11, issue #897).
         "action_level": True,
         "unsupported_kind": "invalid_options",
         "valid": ["aggregate", "data", "per_host"],
@@ -574,7 +576,7 @@ def ordered_table(table):
     (``_validate_argument_types``/``_validate_argument_values``: ``for
     param, spec in argument_spec.items()``), so the FIRST type/choices
     error Ansible reports is the first failing option in that order
-    (live-verified against 2.19.11: apt with both a wrong ``force`` bool
+    (originally live-verified against 2.19.11: apt with both a wrong ``force`` bool
     and a wrong ``update_cache_retry_max_delay`` int reports the int,
     which is declared 4th vs force's 11th). Everything else stays sorted
     like before; only the ``options`` maps (and their nested sub-specs)

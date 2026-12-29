@@ -1,10 +1,13 @@
 require "../minitest_helper"
 require "file_utils"
 
-# ansible-core 2.19.11's registered blockinfile result key order -
-# live-verified via `{{ r | to_json }}` on registered blockinfile:
-# tasks: changed, msg, diff, then backup_file only when a backup was
-# actually taken, then failed - identical on create, change, remove and
+# blockinfile module-wire result key order, captured against ansible-core
+# 2.19.11 (the plugin's own exit_json order). Registered results are
+# restacked by ResultShape into 2.21.6's field-led export (changed,
+# failed, warnings/deprecations/ansible_facts, ...); pinned via
+# `{{ r | to_json }}` on blockinfile: tasks: changed, msg, diff, then
+# backup_file only when a backup was actually taken, then failed - identical
+# on create, change, remove and
 # already-correct runs, and in check mode. Ansible's wire result ALWAYS
 # carries the diff key (a two-entry content/attributes list whose
 # before/after bodies are empty outside --diff mode), so the pins below

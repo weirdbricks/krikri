@@ -7,14 +7,15 @@ private PROJECT_ROOT = File.expand_path("../..", __DIR__)
 private BINARY       = File.join(PROJECT_ROOT, "bin", "krikri-playbook")
 private INVENTORY    = File.join(PROJECT_ROOT, "test", "fixtures", "inventory-explicit-localhost.ini")
 
-# Real 2.19.11 resolves a mapping-form legacy `action:`'s module LAZILY,
-# at run time - so a `when: false` task with an unknown module name still
-# loads, printing the mapping deprecation (Origin at the mapping's first
-# key) at load. A BARE module name is different: ansible-core's pinned
-# runtime data redirects `ec2:` into amazon.aws, whose captured release
-# ships no such module and which nothing beside the playbook provides, so
-# real refuses the whole playbook at load after that warning
-# (live-verified vs 2.19.11, issue #1763's shape).
+# Real resolves a mapping-form legacy `action:`'s module LAZILY, at run
+# time - so a `when: false` task with an unknown module name still loads,
+# printing the mapping deprecation (Origin at the mapping's first key) at
+# load. A BARE module name is different: ansible-core's pinned runtime
+# data redirects `ec2:` into amazon.aws, whose captured release ships no
+# such module and which nothing beside the playbook provides, so real
+# refuses the whole playbook at load after that warning (the deprecation
+# text/shape was re-verified against 2.21.6; originally live-verified vs
+# 2.19.11, issue #1763's shape).
 describe "mapping-form action deprecation and lazy module resolution" do
   it "warns at load for the mapping action then refuses the dead bare ec2 redirect" do
     playbook = File.tempname("action-mapping-deprecation", ".yml")
@@ -55,8 +56,9 @@ describe "mapping-form action deprecation and lazy module resolution" do
     File.delete(playbook) if playbook && File.exists?(playbook)
   end
 
-  # Real 2.19.11 prints the SAME mapping-form deprecation for a mapping
-  # `local_action:` as for a mapping `action:` - same wording, Origin at
+  # Real prints the SAME mapping-form deprecation for a mapping
+  # `local_action:` as for a mapping `action:` (re-verified vs 2.21.6;
+  # originally captured on 2.19.11) - same wording, Origin at
   # the mapping's first key - while krikri used to stay silent because
   # only the lazy-resolution flag was gated on the directive.
   it "warns at load for a mapping-form local_action with its own Origin key" do
