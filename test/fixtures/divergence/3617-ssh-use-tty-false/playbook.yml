@@ -1,0 +1,7 @@
+- hosts: dead
+  gather_facts: false
+  tasks:
+    - name: raw does not request a tty when use_tty is false
+      raw: echo hi
+      vars:
+        ansible_ssh_use_tty: false

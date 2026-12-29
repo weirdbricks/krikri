@@ -3358,6 +3358,10 @@ module Krikri
       # run. Any other exception still propagates.
       begin
         PluginManager.recover_missing_plugins!(host, resend.map { |idx| steps[idx].module_name }.uniq!, host.vars)
+      rescue ex : SSHControllerError
+        failed = JSON.parse({"changed" => false, "failed" => true, "msg" => ex.task_failure_msg, "_ansible_no_module_executed" => true}.to_json)
+        resend.each { |idx| interpreted[idx] = failed }
+        return interpreted
       rescue ex : SshCommandNotExecutableError
         # Same controller-error shape execute_remote_plugin returns: an
         # un-spawnable ssh command line FAILS the re-sent steps (exit 2),
@@ -4232,6 +4236,8 @@ module Krikri
         return PluginManager.staging_refusal_unreachable_result(ex, vars_context, host)
       rescue ex : SSHManager::TransferFailureError
         return PluginManager.transfer_failure_result(ex, vars_context, host)
+      rescue ex : SSHControllerError
+        return JSON.parse({"changed" => false, "failed" => true, "msg" => ex.task_failure_msg, "_ansible_no_module_executed" => true}.to_json)
       rescue ex : SshCommandNotExecutableError
         # Same controller-error shape execute_remote_plugin returns: an
         # un-spawnable ssh command line FAILS the task (exit 2), it is
@@ -5558,28 +5564,34 @@ module Krikri
     private def execute_raw_remote(exec_host : Host, conn : ConnectionSettings, command : String,
                                    via_stdin : Bool, timeout : Int64?, task_timeout : Int64?) : JSON::Any
       seconds = timeout.try { |value| value < 1 ? 1_i32 : value.to_i32 } || SSHManager::DEFAULT_EXEC_TIMEOUT_SECONDS
-      result = if via_stdin
-                 script = PluginHelpers::ScriptPtyCapture.pty_merged_command(command, true)
-                 SSHManager.exec_script(
-                   conn.conn_host, conn.user, script, conn.port,
-                   timeout: seconds,
-                   identity_file: conn.identity_file,
-                   extra_args: conn.ssh_extra_options,
-                   ssh_executable: conn.ssh_executable,
-                   connection: conn
-                 )
-               else
-                 SSHManager.exec(
-                   conn.conn_host, conn.user, command, conn.port,
-                   timeout: seconds,
-                   identity_file: conn.identity_file,
-                   extra_args: conn.ssh_extra_options,
-                   ssh_executable: conn.ssh_executable,
-                   connection: conn,
-                   wrap_command: false,
-                   caller_args: ["-tt"]
-                 )
-               end
+      result = begin
+        if via_stdin
+          script = PluginHelpers::ScriptPtyCapture.pty_merged_command(command, true)
+          SSHManager.exec_script(
+            conn.conn_host, conn.user, script, conn.port,
+            timeout: seconds,
+            identity_file: conn.identity_file,
+            extra_args: conn.ssh_extra_options,
+            ssh_executable: conn.ssh_executable,
+            connection: conn
+          )
+        else
+          SSHManager.exec(
+            conn.conn_host, conn.user, command, conn.port,
+            timeout: seconds,
+            identity_file: conn.identity_file,
+            extra_args: conn.ssh_extra_options,
+            ssh_executable: conn.ssh_executable,
+            connection: conn,
+            wrap_command: false,
+            caller_args: conn.use_tty? ? ["-tt"] : [] of String
+          )
+        end
+      rescue ex : SSHControllerError
+        return JSON.parse({"changed" => false, "failed" => true, "msg" => ex.task_failure_msg, "_ansible_no_module_executed" => true}.to_json)
+      rescue ex : SshCommandNotExecutableError
+        return JSON.parse({"changed" => false, "failed" => true, "msg" => ex.task_failure_msg, "_ansible_no_module_executed" => true}.to_json)
+      end
 
       if timeout && (result[:exit_code] == 137 ||
          (result[:exit_code] == 255 && result[:stderr].includes?("timed out after")))

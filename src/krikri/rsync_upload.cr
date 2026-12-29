@@ -44,14 +44,16 @@ module Krikri
       extra_args : Array(String) = [] of String,
       ssh_executable : String? = nil,
       host_key_checking : Bool? = nil,
+      timeout : Int32? = nil,
+      ssh_args : String? = nil,
     ) : Array(String)
       args = [] of String
-      args += effective_ssh_args
+      args += effective_ssh_args(ssh_args)
       args += strict_host_key_args(host_key_checking)
       args += port_option(port)
       args += identity_option(identity_file)
       args += no_password_auth_args(password)
-      args += ["-o", "ConnectTimeout=#{CliOptions.timeout}"]
+      args += ["-o", "ConnectTimeout=#{timeout || default_connect_timeout}"]
       args += CliOptions.extra_ssh_args + extra_args
       args += persistence_control_args(args, control_path)
       args += askpass_args
@@ -70,12 +72,14 @@ module Krikri
       extra_args : Array(String) = [] of String,
       ssh_executable : String? = nil,
       host_key_checking : Bool? = nil,
+      timeout : Int32? = nil,
+      ssh_args : String? = nil,
     ) : OpenRsyncCrystalSsh::Options
       OpenRsyncCrystalSsh::Options.new(
         program: ssh_executable || "ssh",
         extra_args: rsync_upload_ssh_args(
           control_path, identity_file, port, password, extra_args,
-          ssh_executable, host_key_checking
+          ssh_executable, host_key_checking, timeout, ssh_args
         ),
       )
     end
@@ -95,6 +99,8 @@ module Krikri
       local_sources : Array(String),
       remote_sink : String,
       mode : Int32,
+      timeout : Int32? = nil,
+      ssh_args : String? = nil,
     ) : Bool
       # A password has no per-call env channel into the spawned ssh child;
       # rely on an already-established ControlMaster (round trip 1 of the
@@ -106,7 +112,7 @@ module Krikri
       options = rsync_upload_options(mode)
       ssh = rsync_upload_ssh_options(
         control_path, identity_file, port, password, extra_args,
-        ssh_executable, host_key_checking
+        ssh_executable, host_key_checking, timeout, ssh_args
       )
 
       reported_in = local_sources.first? || ""
@@ -170,11 +176,12 @@ module Krikri
       init
 
       password = password_for(host, user, port)
-      control_path = get_control_path(host, user, port, connection_sig(identity_file, extra_args, password, ssh_executable), connection_option_user(user, connection))
+      control_path = get_control_path(host, user, port, connection_sig(identity_file, extra_args, password, ssh_executable), connection_option_user(user, connection), connection)
       ok = openrsync_push(
         control_path, identity_file, port, password, extra_args,
         ssh_executable, host_key_checking_for(host, user, port, connection),
-        host, [local_path], remote_path, mode
+        host, [local_path], remote_path, mode,
+        timeout: connection.try(&.timeout), ssh_args: connection.try(&.ssh_args)
       )
       if ok
         @@stats["files_uploaded"] += 1
@@ -203,11 +210,12 @@ module Krikri
       init
 
       password = password_for(host, user, port)
-      control_path = get_control_path(host, user, port, connection_sig(identity_file, extra_args, password, ssh_executable), connection_option_user(user, connection))
+      control_path = get_control_path(host, user, port, connection_sig(identity_file, extra_args, password, ssh_executable), connection_option_user(user, connection), connection)
       ok = openrsync_push(
         control_path, identity_file, port, password, extra_args,
         ssh_executable, host_key_checking_for(host, user, port, connection),
-        host, local_files, "#{remote_dir}/", mode
+        host, local_files, "#{remote_dir}/", mode,
+        timeout: connection.try(&.timeout), ssh_args: connection.try(&.ssh_args)
       )
       if ok
         @@stats["files_uploaded"] += local_files.size

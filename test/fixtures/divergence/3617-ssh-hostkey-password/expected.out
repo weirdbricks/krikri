@@ -1,0 +1,17 @@
+
+PLAY [dead] ********************************************************************
+
+TASK [password auth with strict host keys is a controller error] ***************
+[ERROR]: Task failed: Using a SSH password instead of a key is not possible because Host Key checking is enabled. Please add this host's fingerprint to your known_hosts file to manage this host.
+Origin: <WORK>/playbook.yml:4:7
+
+2   gather_facts: false
+3   tasks:
+4     - name: password auth with strict host keys is a controller error
+        ^ column 7
+
+fatal: [dead]: FAILED! => {"changed": false, "msg": "Task failed: Using a SSH password instead of a key is not possible because Host Key checking is enabled. Please add this host's fingerprint to your known_hosts file to manage this host."}
+
+PLAY RECAP *********************************************************************
+dead                       : ok=0    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+

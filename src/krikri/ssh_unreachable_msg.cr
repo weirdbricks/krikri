@@ -1,5 +1,6 @@
 # The ssh transport-failure wrapper an unreachable msg carries, shared by
 require "./ssm_unreachable_msg"
+require "./ansible_config"
 
 # PluginManager (which books the transport failure) and the TaskExecutor's
 # display/loop paths (which recompose it). Own leaf file for the same
@@ -71,11 +72,16 @@ module Krikri
           end
         end
       end
-      {"ANSIBLE_PIPELINING", "ANSIBLE_SSH_PIPELINING"}.each do |name|
-        if raw = ENV[name]?
-          value = ansible_boolean?(JSON::Any.new(raw))
-          return value unless value.nil?
-        end
+      if raw = ENV["ANSIBLE_SSH_PIPELINING"]?
+        value = ansible_boolean?(JSON::Any.new(raw))
+        return value unless value.nil?
+      end
+      if raw = ENV["ANSIBLE_PIPELINING"]?
+        value = ansible_boolean?(JSON::Any.new(raw))
+        return value unless value.nil?
+      end
+      if config = AnsibleConfig.pipelining
+        return config
       end
       false
     end

@@ -99,6 +99,29 @@ module Krikri
     # that decides whether _fixup_perms2 words a refused become-chown as
     # its privileged-user failure (see AdminUsers).
     getter admin_users : Array(String)
+    # ssh.py's `timeout` option, resolved through the same precedence as
+    # ansible-core 2.21.6: ansible_ssh_timeout/ansible_timeout variables,
+    # then explicit -T/--timeout, then ANSIBLE_TIMEOUT/[defaults] timeout,
+    # then the 10-second default. Used for ConnectTimeout on every
+    # ssh/scp/rsync transport of this connection.
+    getter timeout : Int32
+    # ssh.py's `ssh_args` option variable (`ansible_ssh_args`), which
+    # replaces the configured/default ssh_args for this connection.
+    getter ssh_args : String?
+    # ssh.py's `scp_extra_args` option (ansible_scp_extra_args var or
+    # ANSIBLE_SCP_EXTRA_ARGS/[ssh_connection] scp_extra_args): scp gets
+    # ssh_common_args + these, never ssh_extra_args. Held apart from
+    # #extra_args (which stays the ssh-only ansible_ssh_extra_args).
+    getter scp_extra_args : Array(String)
+    # scp.py's `scp_executable` option; nil means the default "scp".
+    getter scp_executable : String?
+    # ssh.py's control_path/control_path_dir options (variables, env, ini).
+    # nil means unset: the default ~/.ansible/cp + sha1(host-port-user)
+    # control path applies.
+    getter control_path : String?
+    getter control_path_dir : String?
+    # ssh.py's `use_tty` option; false omits the -tt caller arg.
+    getter? use_tty : Bool
 
     # Every variable name that can change the actual SSH connection (or
     # its escalation) for a task. TaskBatcher solos any task whose own
@@ -112,8 +135,12 @@ module Krikri
       "ansible_host", "ansible_ssh_host",
       "ansible_ssh_private_key_file", "ansible_private_key_file",
       "ansible_ssh_common_args", "ansible_ssh_extra_args",
+      "ansible_scp_extra_args", "ansible_scp_executable",
+      "ansible_ssh_args",
       "ansible_ssh_executable",
       "ansible_ssh_retries",
+      "ansible_control_path", "ansible_control_path_dir",
+      "ansible_ssh_use_tty",
       # Not an ssh-plugin option, but it decides whether the task's
       # connection can be built at all (see ShellTypeSetting): the executor
       # validates it like every other connection setting, so a task-level
@@ -194,10 +221,17 @@ module Krikri
                    @admin_users : Array(String) = AdminUsers::DEFAULT,
                    @retries : Int32 = 0,
                    @shell_executable : String = ShellTypeSetting.default_executable,
-                   @user_is_explicit : Bool = true)
+                   @user_is_explicit : Bool = true,
+                   @timeout : Int32 = 10,
+                   @ssh_args : String? = nil,
+                   @scp_extra_args : Array(String) = [] of String,
+                   @scp_executable : String? = nil,
+                   @control_path : String? = nil,
+                   @control_path_dir : String? = nil,
+                   @use_tty : Bool = true)
     end
 
-    def self.resolve(host : Host, vars : Hash(String, JSON::Any)?) : ConnectionSettings
+    def self.resolve(host : Host, vars : Hash(String, JSON::Any)?) : ConnectionSettings # ameba:disable Metrics/CyclomaticComplexity
       # Tier order inside each lookup: the task's own vars context
       # (task > block > play > ... already merged by build_vars_context),
       # then the host's raw inventory vars - callers without a rendered
@@ -231,15 +265,34 @@ module Krikri
                       tiered_var(vars, host, "ansible_private_key_file") ||
                       configured_private_key_file
       password = Passwords.connection(vars, host)
-      common_args = split_ssh_args(tiered_var(vars, host, "ansible_ssh_common_args"))
-      extra_args = split_ssh_args(tiered_var(vars, host, "ansible_ssh_extra_args"))
+      common_text = tiered_var(vars, host, "ansible_ssh_common_args")
+      # CLI flags are appended by the argv builders; only fall back to the
+      # env/ini layer here when neither a variable nor the CLI flag names
+      # the option, preserving ansible's vars > cli > env > ini order.
+      common_text ||= AnsibleConfig.ssh_common_args if CliOptions.ssh_common_args.nil?
+      extra_text = tiered_var(vars, host, "ansible_ssh_extra_args")
+      extra_text ||= AnsibleConfig.ssh_extra_args if CliOptions.ssh_extra_args.nil? && CliOptions.ssh_common_args.nil?
+      scp_extra_text = tiered_var(vars, host, "ansible_scp_extra_args")
+      if scp_extra_text.nil? && CliOptions.scp_extra_args.nil? && CliOptions.ssh_common_args.nil?
+        scp_extra_text = AnsibleConfig.scp_extra_args
+      end
+      common_args = split_ssh_args(common_text)
+      extra_args = split_ssh_args(extra_text)
+      scp_extra_args = split_ssh_args(scp_extra_text)
       connection_type = ConnectionTypes.resolved_name(host, vars)
       host_key_checking = resolved_host_key_checking_var(vars, host)
       new(conn_host, user, port, identity_file, password, common_args, extra_args,
         executable_setting(vars, host), host.name, connection_type,
         ssm_settings_for(host, vars, connection_type), host_key_checking,
         AdminUsers.resolve(vars, host.vars), retries_setting(vars, host),
-        shell_executable_setting(vars, host), user_is_explicit: !explicit_user.nil?)
+        shell_executable_setting(vars, host), user_is_explicit: !explicit_user.nil?,
+        timeout: connection_timeout(vars, host),
+        ssh_args: tiered_var(vars, host, "ansible_ssh_args"),
+        scp_extra_args: scp_extra_args,
+        scp_executable: tiered_var(vars, host, "ansible_scp_executable") || AnsibleConfig.scp_executable,
+        control_path: tiered_var(vars, host, "ansible_control_path") || AnsibleConfig.control_path,
+        control_path_dir: tiered_var(vars, host, "ansible_control_path_dir") || AnsibleConfig.control_path_dir,
+        use_tty: use_tty_setting(vars, host))
     end
 
     # The vars-layer host_key_checking of one connection: the deprecated
@@ -351,7 +404,7 @@ module Krikri
     end
 
     def self.configured_ssh_executable : String?
-      ENV["ANSIBLE_SSH_EXECUTABLE"]?.presence
+      AnsibleConfig.ssh_executable
     end
 
     # WHY: every connection key is resolved through the SAME two
@@ -376,9 +429,13 @@ module Krikri
     # inventory's ansible_host/ansible_port/ansible_user. Used by the
     # play-start plugin pre-pass, which holds the raw play vars and has
     # no rendered per-task context.
-    def self.resolve_play(host : Host, play_vars : Hash(String, JSON::Any)?) : ConnectionSettings
+    def self.resolve_play(host : Host, play_vars : Hash(String, JSON::Any)?, playbook_dir : String? = nil) : ConnectionSettings
       keys = CONNECTION_VAR_KEYS + Passwords::CONNECTION_KEYS
       merged = host.vars.dup
+      # The pre-upload pass holds only play vars, not a task context; seed
+      # the playbook_dir magic var so templated connection vars that use it
+      # render to the real directory instead of "undefined".
+      merged["playbook_dir"] = JSON::Any.new(File.expand_path(playbook_dir)) if playbook_dir
       play_vars.try do |vars|
         keys.each do |key|
           merged[key] = vars[key] if vars.has_key?(key)
@@ -443,6 +500,40 @@ module Krikri
        ssh_executable.to_s, shell_executable, ssm.try(&.identity_key).to_s].join('\u{2}')
     end
 
+    # ssh.py's `timeout` option ladder: the legacy/canonical variables
+    # (ansible_ssh_timeout outranks ansible_timeout, legacy spelling first
+    # across both tiers like the other aliases), then an explicit
+    # -T/--timeout, then ANSIBLE_TIMEOUT/[defaults] timeout, then the
+    # option's own 10-second default.
+    private def self.connection_timeout(vars : Hash(String, JSON::Any)?, host : Host) : Int32
+      {"ansible_ssh_timeout", "ansible_timeout"}.each do |key|
+        value = vars.try(&.[key]?) || host.vars[key]?
+        next unless value
+        text = value.as_s?
+        next if text && (text.includes?("{{") || text.includes?("{%"))
+        if parsed = value.as_i?.try(&.to_i32) || text.try(&.strip).try(&.to_i?)
+          return parsed
+        end
+      end
+      CliOptions.cli_timeout || AnsibleConfig.timeout || CliOptions.timeout
+    end
+
+    # ssh.py's `use_tty` option: ansible_ssh_use_tty variable first, then
+    # ANSIBLE_SSH_USETTY / [ssh_connection] usetty, then the True default.
+    private def self.use_tty_setting(vars : Hash(String, JSON::Any)?, host : Host) : Bool
+      value = vars.try(&.["ansible_ssh_use_tty"]?) || host.vars["ansible_ssh_use_tty"]?
+      if value
+        case raw = value.raw
+        when Bool  then return raw
+        when Int64 then return raw != 0
+        when String
+          return AnsibleConfig.boolean(raw) unless raw.empty? || raw.includes?("{{") || raw.includes?("{%")
+        end
+      end
+      config = AnsibleConfig.ssh_use_tty
+      config.nil? ? true : config
+    end
+
     # The `-o`-style argv every ssh/scp/rsync invocation for THIS
     # connection must carry (ansible_ssh_common_args first, then
     # ansible_ssh_extra_args, exactly like ansible-core's own
@@ -453,6 +544,13 @@ module Krikri
     # walk every agent identity instead of honoring IdentitiesOnly=yes.
     def ssh_extra_options : Array(String)
       common_args + extra_args
+    end
+
+    # The `-o`-style argv every scp invocation for THIS connection must
+    # carry: ansible_ssh_common_args then ansible_scp_extra_args (never
+    # ansible_ssh_extra_args, which is ssh-only in ansible-core's ssh.py).
+    def scp_extra_options : Array(String)
+      common_args + scp_extra_args
     end
 
     # Boolean-typed read for ssh.py's host_key_checking option, vars

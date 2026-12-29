@@ -1,0 +1,9 @@
+- hosts: dead
+  gather_facts: false
+  vars:
+    ansible_ssh_args: "-o KrikriArg=1"
+    ansible_ssh_common_args: "-o KrikriCommon=2"
+    ansible_ssh_extra_args: "-o KrikriExtra=3"
+  tasks:
+    - name: ssh argv comes from the variable option layers
+      command: echo hi

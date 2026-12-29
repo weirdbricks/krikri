@@ -1,0 +1,5 @@
+- hosts: dead
+  gather_facts: false
+  tasks:
+    - name: password auth with strict host keys is a controller error
+      command: echo hi
