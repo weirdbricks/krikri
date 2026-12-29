@@ -507,6 +507,17 @@ describe "Krikri::KrikriJinjaFilters Ansible tests and remaining filters" do
     KrikriJinja.default_known_filter?("split_pem").must_equal(false)
   end
 
+  it "reports the offending Python type for a non-text crypto filter input" do
+    {
+      "{{ 5 | community.crypto.split_pem }}"               => "int",
+      "{{ 5 | community.crypto.x509_certificate_info }}"   => "int",
+      "{{ 5 | community.crypto.openssl_privatekey_info }}" => "int",
+    }.each do |template, type_name|
+      ex = assert_raises(KrikriJinja::TemplateError) { render(template) }
+      ex.raw_message.must_include(", not <class '#{type_name}'>")
+    end
+  end
+
   it "splits concatenated PEM objects like community.crypto's split_pem" do
     bundle = <<-PEM
       # a comment outside any block

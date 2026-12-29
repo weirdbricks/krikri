@@ -1,0 +1,7 @@
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: int input to community.crypto.split_pem
+      debug:
+        msg: "{{ 5 | community.crypto.split_pem }}"

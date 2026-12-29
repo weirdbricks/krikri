@@ -2026,7 +2026,8 @@ module Krikri
     # text type, not <python type>" before it ever looks at the PEM.
     private def self.crypto_filter_text(value : JSON::Any, name : String) : String
       value.as_s? || raise KrikriJinja::TemplateError.new(
-        PluginFailure.message("filter", name, "The #{name} input must be a text type"), 0
+        PluginFailure.message("filter", name,
+          "The #{name} input must be a text type, not <class '#{py_raw_type_name(value.raw)}'>"), 0
       )
     end
 
