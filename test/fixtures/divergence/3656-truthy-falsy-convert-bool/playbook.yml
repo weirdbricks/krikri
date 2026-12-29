@@ -1,0 +1,20 @@
+---
+- name: truthy and falsy convert_bool
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: truthy convert_bool
+      debug:
+        msg: "{{ 'false' is truthy(convert_bool=True) }}"
+    - name: falsy convert_bool
+      debug:
+        msg: "{{ 'false' is falsy(convert_bool=True) }}"
+    - name: truthy positional convert_bool
+      debug:
+        msg: "{{ 'no' is truthy(True) }}"
+    - name: truthy unrecognized spelling falls back
+      debug:
+        msg: "{{ 'maybe' is truthy(convert_bool=True) }}"
+    - name: truthy without convert_bool stays truthy
+      debug:
+        msg: "{{ 'false' is truthy }}"

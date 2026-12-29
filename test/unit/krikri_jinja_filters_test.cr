@@ -10,6 +10,17 @@ private def render(source : String, vars : Hash(String, JSON::Any) = {} of Strin
 end
 
 describe Krikri::KrikriJinjaFilters do
+  it "honors truthy/falsy convert_bool boolean conversion" do
+    render("{{ 'false' is truthy(convert_bool=True) }}").must_equal("False")
+    render("{{ 'false' is falsy(convert_bool=True) }}").must_equal("True")
+    render("{{ 'no' is truthy(True) }}").must_equal("False")
+    render("{{ 'yes' is truthy(convert_bool=True) }}").must_equal("True")
+    render("{{ '0' is falsy(convert_bool=True) }}").must_equal("True")
+    render("{{ 'maybe' is truthy(convert_bool=True) }}").must_equal("True")
+    render("{{ 'false' is truthy(convert_bool=False) }}").must_equal("True")
+    render("{{ 'false' is truthy }}").must_equal("True")
+  end
+
   it "registers pytruthy with Python truthiness" do
     render("{{ value | pytruthy }}", {"value" => JSON::Any.new("")}).must_equal("False")
     render("{{ value | pytruthy }}", {"value" => JSON.parse("[]")}).must_equal("False")

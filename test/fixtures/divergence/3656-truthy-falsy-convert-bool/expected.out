@@ -1,0 +1,31 @@
+
+PLAY [truthy and falsy convert_bool] *******************************************
+
+TASK [truthy convert_bool] *****************************************************
+ok: [localhost] => {
+    "msg": false
+}
+
+TASK [falsy convert_bool] ******************************************************
+ok: [localhost] => {
+    "msg": true
+}
+
+TASK [truthy positional convert_bool] ******************************************
+ok: [localhost] => {
+    "msg": false
+}
+
+TASK [truthy unrecognized spelling falls back] *********************************
+ok: [localhost] => {
+    "msg": true
+}
+
+TASK [truthy without convert_bool stays truthy] ********************************
+ok: [localhost] => {
+    "msg": true
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=5    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+
