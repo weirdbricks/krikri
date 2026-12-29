@@ -591,7 +591,7 @@ src/krikri/task_executor/vars_context/param_substitution.cr	executor	engine:vars
 src/krikri/task_executor/vars_context/task_errors.cr	executor	engine:vars_context	pending	-	-	-	-	-
 src/krikri/task_executor/vars_context/task_var_rendering.cr	executor	engine:vars_context	pending	-	-	-	-	-
 src/krikri/task_lister.cr	engine	-	pending	-	-	-	-	-
-src/krikri/template_action_plugin.cr	engine	-	pending	-	-	-	-	-
+src/krikri/template_action_plugin.cr	engine	-	findings	0.9.4293	9694017c33	52f5ffbeefa77192a21ca561a67ac604bca216d2c9f9dae2ac0de06574a97c24	#3730,#3731,#3732,#3733,#3734,#3735,#3736,#3737,#3738,#3739,#3740,#3741,#3742,#3743,#3744,#3745	16 findings: content+src, mode preserve, metadata vars, environment ENV leak, vault decrypt, read error, empty src, #jinja2 header, newline_sequence x2, output_encoding, boolean parse, marker unescape, search path, duplicated helpers, stale comments; content+missing src covered by #3631
 src/krikri/template_do_scanner.cr	engine	-	pending	-	-	-	-	-
 src/krikri/template_lookup_recursion.cr	engine	-	pending	-	-	-	-	-
 src/krikri/template_render_failure.cr	engine	-	pending	-	-	-	-	-
