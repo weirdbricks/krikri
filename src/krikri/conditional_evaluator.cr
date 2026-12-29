@@ -3019,17 +3019,25 @@ module Krikri
       if test_name == "vaulted_file"
         begin
           return Vault.encrypted?(File.read(value))
-        rescue File::NotFoundError
-          # Real's vaulted_file re-raises the open() OSError as its own
-          # failure, so a missing path fails the task instead of reading as
-          # "not vaulted" (issue #2873).
+        rescue ex : IO::Error
+          # Real's vaulted_file re-raises any open() OSError as its own
+          # failure, so a missing path, directory or unreadable file fails
+          # the task instead of reading as "not vaulted" (issues #2873, #3665).
           raise TestPluginError.new(
             PluginFailure.message("test", "ansible.builtin.vaulted_file",
               "Cannot test if the file '#{value}' is a vault: " \
-              "[Errno 2] No such file or directory: b'#{value}'"))
+              "#{vaulted_file_os_error(value, ex)}"))
         end
       end
       Vault.encrypted?(value)
+    end
+
+    # Python's OSError text from opening the path as bytes, e.g.
+    # "[Errno 21] Is a directory: b'/tmp'".
+    private def self.vaulted_file_os_error(path : String, ex : IO::Error) : String
+      errno = ex.os_error
+      return ex.message.to_s unless errno.is_a?(Errno)
+      "[Errno #{errno.value}] #{errno.message}: b#{ResultDisplay.python_repr_string(path)}"
     end
 
     private def self.matches_urn?(vars : Hash(String, JSON::Any), var_expr : String) : Bool

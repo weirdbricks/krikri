@@ -826,6 +826,21 @@ describe "Krikri::KrikriJinjaFilters Ansible tests and remaining filters" do
     end
   end
 
+  # issue #3665: vaulted_file wraps every OSError from open(), not just a
+  # missing path, in the test plugin's own failure.
+  it "wraps vaulted_file directory OSErrors as its test plugin failure" do
+    dir = PluginSpecHelper.tmp_path("jinja_vaulted_file_dir")
+    begin
+      Dir.mkdir_p(dir)
+      ex = assert_raises(KrikriJinja::TemplateError) { render("{{ '#{dir}' is vaulted_file }}") }
+      ex.raw_message.must_equal(
+        "The test plugin 'ansible.builtin.vaulted_file' failed: " \
+        "Cannot test if the file '#{dir}' is a vault: [Errno 21] Is a directory: b'#{dir}'")
+    ensure
+      Dir.delete(dir) if Dir.exists?(dir)
+    end
+  end
+
   # issue #3646: plugins/test/core.py requires a MutableMapping, needs a
   # truthy nested period for timedout, and warns/returns True for a missing
   # started/finished key on a non-async result.
