@@ -134,7 +134,14 @@ module Krikri
       # be an Array/Hash (not just a scalar) must go through this, not
       # #render_via_jinja_text directly.
       private def render_via_jinja_value(expr : String) : JSON::Any?
-        delegate_to_jinja { jinja_renderer.evaluate_value!(expr) }
+        render_via_jinja_value_typed(expr).try(&.[1])
+      end
+
+      # Same delegation as #render_via_jinja_value, keeping the engine's
+      # own typed value alongside the JSON form for the native-typed task
+      # arg wire, which must tell a host datetime from its ISO text.
+      private def render_via_jinja_value_typed(expr : String) : Tuple(KrikriJinja::AnyValue, JSON::Any)?
+        delegate_to_jinja { jinja_renderer.evaluate_value_typed!(expr) }
       rescue ex : KrikriJinja::TemplateError
         if ex.is_a?(Krikri::VariableStorageError) && VarSubstitutor.strict_span_active?
           raise UndefinedVariableError.storage_refusal(ex)
@@ -192,6 +199,10 @@ module Krikri
       # the engine failure means on its own path.
       def evaluate_structured(expr : String) : JSON::Any?
         render_via_jinja_value(expr)
+      end
+
+      def evaluate_structured_typed(expr : String) : Tuple(KrikriJinja::AnyValue, JSON::Any)?
+        render_via_jinja_value_typed(expr)
       end
 
       # #evaluate_structured's boxed twin (the engine's own value next to its

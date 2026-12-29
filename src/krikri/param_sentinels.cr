@@ -113,6 +113,13 @@ module Krikri
   # plugins (group_by/add_host) tell them apart.
   NON_STRING_MEMBER_PREFIX = "\u{E000}nonmember:"
 
+  # Prefix marking a host date/datetime inside the native-typed param
+  # wire (issue #3628). JSON::Any cannot carry a host datetime, so its
+  # typed value rides as this marker string holding the isoformat,
+  # Python str() and repr() texts; action-plugin pre-checks that read a
+  # str/path arg before its argspec runs see the tagged type real sees.
+  DATETIME_WIRE_PREFIX = "\u{E000}datetime:"
+
   # Prefix marking a non-empty flat scalar list literal as the lossless
   # JSON array of its members (issue #3623). The old comma-joined wire could
   # not carry a string member containing a comma and let string members
@@ -409,6 +416,46 @@ module Krikri
     nil
   end
 
+  def self.datetime_wire_marker(iso : String, text : String, py_repr : String) : String
+    DATETIME_WIRE_PREFIX + {"iso" => iso, "text" => text, "repr" => py_repr}.to_json
+  end
+
+  def self.datetime_wire_info(value : String?) : NamedTuple(iso: String, text: String, py_repr: String)?
+    return nil unless value && value.starts_with?(DATETIME_WIRE_PREFIX)
+    parsed = JSON.parse(value[DATETIME_WIRE_PREFIX.size..])
+    hash = parsed.as_h? || return nil
+    iso = hash["iso"]?.try(&.as_s?) || return nil
+    text = hash["text"]?.try(&.as_s?) || iso
+    py_repr = hash["repr"]?.try(&.as_s?) || text
+    {iso: iso, text: text, py_repr: py_repr}
+  rescue JSON::ParseException
+    nil
+  end
+
+  # The str/path options whose ACTION plugin inspects the raw argument
+  # before its module's argspec runs (issue #3628): copy/assemble/
+  # unarchive/fetch/synchronize/group_by/add_host. A native container or
+  # datetime must keep its provenance on the wire for those, instead of
+  # being pre-rendered as the check_type_str repr the module argspec
+  # would produce later, because the action pre-check sees the tagged
+  # object first.
+  def self.action_precheck_native_option?(module_name : String?, key : String) : Bool
+    return false unless module_name
+    case module_name.split('.').last
+    when "copy"        then key.in?({"dest", "src"})
+    when "assemble"    then key.in?({"src", "dest", "regexp", "delimiter"})
+    when "unarchive"   then key.in?({"src", "dest", "creates"})
+    when "fetch"       then key.in?({"src", "dest"})
+    when "synchronize" then key.in?({"src", "dest"})
+    when "group_by"    then key.in?({"key", "parents"})
+    when "add_host"    then key.in?({"name", "groupname", "groups", "group"})
+    when "template"
+      key.in?({"src", "dest", "state", "newline_sequence", "variable_start_string", "variable_end_string",
+               "block_start_string", "block_end_string", "comment_start_string", "comment_end_string"})
+    else false
+    end
+  end
+
   # The plain string behind a QUOTED_STRING_PARAM_PREFIX wire value, or nil.
   def self.quoted_string_scalar(value : String?) : String?
     return nil unless value && value.starts_with?(QUOTED_STRING_PARAM_PREFIX)
@@ -479,7 +526,9 @@ module Krikri
     when Float64      then python_float_text(native.as_f)
     when Nil          then ""
     when Hash, Array  then encode_native_wire_json(native)
-    else                   native.to_s
+    when String
+      datetime_wire_info(native.as_s).try(&.[:text]) || native.as_s
+    else native.to_s
     end
   end
 
@@ -920,7 +969,9 @@ module Krikri
     when Nil          then "NoneType"
     when Hash         then "_AnsibleTaggedDict"
     when Array        then "_AnsibleTaggedList"
-    else                   "str"
+    when String
+      datetime_wire_info(native.as_s) ? "_AnsibleTaggedDateTime" : "str"
+    else "str"
     end
   end
 
@@ -934,7 +985,11 @@ module Krikri
     when Float64      then "_AnsibleTaggedFloat"
     when Bool         then "bool"
     when Nil          then "NoneType"
-    else                   native.raw.class.to_s
+    when Hash         then "_AnsibleTaggedDict"
+    when Array        then "_AnsibleTaggedList"
+    when String
+      datetime_wire_info(native.as_s) ? "_AnsibleTaggedDateTime" : native.raw.class.to_s
+    else native.raw.class.to_s
     end
   end
 

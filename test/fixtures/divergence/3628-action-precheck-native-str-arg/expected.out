@@ -1,0 +1,54 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [copy dest with templated datetime] ***************************************
+[ERROR]: Task failed: '_AnsibleTaggedDateTime' object has no attribute 'endswith'
+Origin: <WORK>/playbook.yml:5:7
+
+3   gather_facts: false
+4   tasks:
+5     - name: copy dest with templated datetime
+        ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: '_AnsibleTaggedDateTime' object has no attribute 'endswith'"}
+...ignoring
+
+TASK [copy dest with templated tuple] ******************************************
+[ERROR]: Task failed: '_AnsibleTaggedList' object has no attribute 'endswith'
+Origin: <WORK>/playbook.yml:13:7
+
+11       ignore_errors: true
+12
+13     - name: copy dest with templated tuple
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: '_AnsibleTaggedList' object has no attribute 'endswith'"}
+...ignoring
+
+TASK [template dest with templated list] ***************************************
+[ERROR]: Task failed: Invalid value provided for 'string': [1, 2]
+Origin: <WORK>/playbook.yml:19:7
+
+17       ignore_errors: true
+18
+19     - name: template dest with templated list
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Invalid value provided for 'string': [1, 2]"}
+...ignoring
+
+TASK [template dest with templated datetime] ***********************************
+[ERROR]: Task failed: Invalid value provided for 'string': datetime.datetime(2023, 1, 1, 1, 2, 3)
+Origin: <WORK>/playbook.yml:25:7
+
+23       ignore_errors: true
+24
+25     - name: template dest with templated datetime
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Invalid value provided for 'string': datetime.datetime(2023, 1, 1, 1, 2, 3)"}
+...ignoring
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=4    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=4   
+

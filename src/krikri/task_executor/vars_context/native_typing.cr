@@ -40,9 +40,10 @@ module Krikri
     # container, so the container walkers ask for omit_as_sentinel and
     # get the sentinel back to elide the leaf with.
     private def native_typed_value(substitutor : VarSubstitutor, stripped_value : String,
-                                   omit_as_sentinel : Bool = false, as_string : Bool = false) : String?
+                                   omit_as_sentinel : Bool = false, as_string : Bool = false,
+                                   tag_datetime : Bool = false) : String?
       LookupReplay.scope do |_|
-        native_typed_value_unscoped(substitutor, stripped_value, omit_as_sentinel, as_string)
+        native_typed_value_unscoped(substitutor, stripped_value, omit_as_sentinel, as_string, tag_datetime)
       end
     end
 
@@ -62,7 +63,8 @@ module Krikri
     end
 
     private def native_typed_value_unscoped(substitutor : VarSubstitutor, stripped_value : String,
-                                            omit_as_sentinel : Bool = false, as_string : Bool = false) : String?
+                                            omit_as_sentinel : Bool = false, as_string : Bool = false,
+                                            tag_datetime : Bool = false) : String?
       # An `!unsafe`-tagged literal is verbatim content, never an
       # expression: evaluating it here would render it AND run any side
       # effect it carries, exactly what the tag forbids. nil hands the
@@ -83,6 +85,7 @@ module Krikri
         e.span ||= expr
         raise e
       end
+      typed_native = nil.as(KrikriJinja::AnyValue?)
       native_value = begin
         # Strict-undefined-aware structured evaluation (see
         # VarSubstitutor#evaluate_structured_strict): a whole-span bool/
@@ -92,12 +95,18 @@ module Krikri
         # task like ansible-core 2.19, not finalize natively.
         if LookupReplay.advanced_since?(mark)
           value = nil.as(JSON::Any?)
+          typed = nil.as(KrikriJinja::AnyValue?)
           LookupReplay.replaying_from(mark) do
-            value = substitutor.evaluate_structured_strict(expr)
+            pair = substitutor.evaluate_structured_strict_typed(expr)
+            typed = pair[0]
+            value = pair[1]
           end
+          typed_native = typed
           value
         else
-          substitutor.evaluate_structured_strict(expr)
+          pair = substitutor.evaluate_structured_strict_typed(expr)
+          typed_native = pair[0]
+          pair[1]
         end
       rescue e : KrikriJinja::TemplateError
         # A pipe lookup that RAN and failed is real's own task failure: the
@@ -141,7 +150,12 @@ module Krikri
       if raw.is_a?(String) && raw == OMIT_SENTINEL
         return omit_as_sentinel ? OMIT_SENTINEL : nil
       end
-      Krikri::NATIVE_TYPED_PREFIX + Krikri.encode_native_wire_json(native_value)
+      wire_value = if tag_datetime && (dt = typed_native.try(&.raw).as?(JinjaDateTime::DateTime))
+                     JSON::Any.new(Krikri.datetime_wire_marker(dt.isoformat, dt.to_text, dt.repr))
+                   else
+                     native_value
+                   end
+      Krikri::NATIVE_TYPED_PREFIX + Krikri.encode_native_wire_json(wire_value)
     end
 
     # Whether a whole-span template's rendered TEXT could be the text of a
@@ -228,7 +242,8 @@ module Krikri
     # side-effecting expression, which the caller has already excluded.
     private def whole_span_native_param_wire(substitutor : VarSubstitutor, stripped_value : String,
                                              module_name : String?, key : String) : String?
-      typed = native_typed_value(substitutor, stripped_value) || return
+      preserve = Krikri.action_precheck_native_option?(module_name, key)
+      typed = native_typed_value(substitutor, stripped_value, tag_datetime: preserve) || return
       return nil unless typed.starts_with?(Krikri::NATIVE_TYPED_PREFIX)
       payload = typed[Krikri::NATIVE_TYPED_PREFIX.size..]
       return nil if payload.includes?(Krikri::BIGINT_SENTINEL_PREFIX)
@@ -238,6 +253,11 @@ module Krikri
         return nil
       end
       if native.raw.is_a?(String)
+        # A tagged datetime for an action-plugin pre-check keeps its type
+        # marker instead of collapsing into its ISO text (issue #3628).
+        if preserve && Krikri.datetime_wire_info(native.as_s)
+          return Krikri::NON_STRING_PARAM_PREFIX + payload
+        end
         # A whole-span template rendering to a JSON-looking string (e.g.
         # '{"a":1}') is still a Python str; mark it so the argspec
         # validator's JSON-shape heuristics and plugins that decode
@@ -260,8 +280,11 @@ module Krikri
       # module's spec runs still sees the native value real hands it -
       # `copy: dest: "{{ 42 }}"` crashes on `.endswith` exactly like real
       # (live-verified vs 2.21.6) while `stat: path: "{{ 42 }}"` stats "42".
+      # Action-plugin pre-checks read the raw object before that argspec
+      # conversion can run, so they keep the native marker instead (issue
+      # #3628).
       if str_coercing_option?(module_name, key) && (native.raw.is_a?(Array) || native.raw.is_a?(Hash))
-        return Krikri::ResultDisplay.python_repr(native)
+        return preserve ? Krikri::NON_STRING_PARAM_PREFIX + payload : Krikri::ResultDisplay.python_repr(native)
       end
       Krikri::NON_STRING_PARAM_PREFIX + payload
     end
@@ -289,6 +312,9 @@ module Krikri
         return Krikri::ResultDisplay.python_repr(native)
       end
       if str_coercing_option?(module_name, key) && (native.raw.is_a?(Array) || native.raw.is_a?(Hash))
+        if Krikri.action_precheck_native_option?(module_name, key)
+          return Krikri::NON_STRING_PARAM_PREFIX + payload
+        end
         return Krikri::ResultDisplay.python_repr(native)
       end
       Krikri::NON_STRING_PARAM_PREFIX + payload

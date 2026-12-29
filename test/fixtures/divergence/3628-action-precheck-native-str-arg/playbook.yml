@@ -1,0 +1,31 @@
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: copy dest with templated datetime
+      copy:
+        dest: "{{ dt | to_datetime }}"
+        content: hi
+      vars:
+        dt: "2023-01-01 01:02:03"
+      ignore_errors: true
+
+    - name: copy dest with templated tuple
+      copy:
+        dest: "{{ (1, 2) }}"
+        content: hi
+      ignore_errors: true
+
+    - name: template dest with templated list
+      template:
+        src: /dev/null
+        dest: "{{ [1, 2] }}"
+      ignore_errors: true
+
+    - name: template dest with templated datetime
+      template:
+        src: /dev/null
+        dest: "{{ dt | to_datetime }}"
+      vars:
+        dt: "2023-01-01 01:02:03"
+      ignore_errors: true
