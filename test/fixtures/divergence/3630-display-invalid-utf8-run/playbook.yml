@@ -1,0 +1,10 @@
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: consecutive invalid utf8 display
+      debug:
+        msg: "{{ lookup('file', 'bad.bin') }}"
+    - name: file lookup length counts bytes
+      debug:
+        msg: "{{ lookup('file', 'bad.bin') | length }}"

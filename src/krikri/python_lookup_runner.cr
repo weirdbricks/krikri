@@ -73,6 +73,25 @@ module Krikri
       # The plugin's wrapped exception text when ansible's chain shows it
       # as its own innermost stanza (ini's rejected `type`, issue #2748).
       property cause_record : String?
+
+      # The Jinja engine wraps any exception a registered function raises
+      # into a TemplateError, dropping the LookupError's cause_record.
+      # Stash it per fiber as the lookup leaves the engine and hand it to
+      # the TemplateError -> LookupPluginError conversion (issue #3630).
+      @@engine_cause_records = Hash(Fiber, String).new
+
+      def self.reset_engine_cause : Nil
+        @@engine_cause_records.delete(Fiber.current)
+      end
+
+      def self.record_engine_cause(record : String?) : Nil
+        return unless record
+        @@engine_cause_records[Fiber.current] = record
+      end
+
+      def self.take_engine_cause : String?
+        @@engine_cause_records.delete(Fiber.current)
+      end
     end
 
     # The wrapper's response kind when the controller python3 cannot

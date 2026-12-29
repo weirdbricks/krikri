@@ -316,17 +316,9 @@ module Krikri
       # mapping, not a task list - and died "Included tasks file must be
       # a YAML list" where Ansible included tasks/Linux.yml.
       private def default_first_found_roots : Array(String)
-        roots = [] of String
-        if role_path = @vars["role_path"]?.try(&.as_s?)
-          roots << role_path
-          roots << File.join(role_path, "tasks")
-        end
-        if pb_dir = @vars["playbook_dir"]?.try(&.as_s?)
-          pb_dir = File.expand_path(pb_dir)
-          roots << pb_dir unless roots.includes?(pb_dir)
-        end
-        roots << "." if roots.empty?
-        roots
+        LookupPlugins.resolve_first_found_default_roots(
+          @vars["role_path"]?.try(&.as_s?),
+          @vars["playbook_dir"]?.try(&.as_s?))
       end
 
       # A relative first_found `paths:` entry can resolve against EITHER

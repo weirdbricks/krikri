@@ -1,0 +1,16 @@
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: merge_variables option error repr control chars
+      debug:
+        msg: "{{ lookup('community.general.merge_variables', 'ok', override=['a\tb\x01']) }}"
+      ignore_errors: true
+      vars:
+        ok: [1]
+    - name: merge_variables pattern_type error repr control chars
+      debug:
+        msg: "{{ lookup('community.general.merge_variables', 'ok', pattern_type=['a\tb\x01']) }}"
+      ignore_errors: true
+      vars:
+        ok: [1]

@@ -610,19 +610,16 @@ module Krikri
               )
             end
             content = begin
-              File.read(resolved)
+              LookupPlugins.read_loader_text(resolved)
+            rescue ex : LookupPlugins::LoaderTextError
+              error = PythonLookupRunner::LookupError.new(
+                "The lookup plugin 'unvault' failed: #{ex.message}")
+              error.cause_record = ex.cause_record
+              raise error
             rescue ex : IO::Error | File::Error
               raise PythonLookupRunner::LookupError.new(
                 "The lookup plugin 'unvault' failed: #{ex.message}"
               )
-            end
-            if Vault.encrypted?(content)
-              if Vault.candidate_passwords(content).empty?
-                raise PythonLookupRunner::LookupError.new(
-                  "The lookup plugin 'unvault' failed: Attempting to decrypt but no vault secrets found."
-                )
-              end
-              content = Vault.maybe_decrypt(content)
             end
             values << JSON::Any.new(content)
           end

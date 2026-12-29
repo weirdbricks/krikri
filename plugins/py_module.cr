@@ -7,6 +7,7 @@ require "../src/krikri/base_plugin"
 require "../src/krikri/python_module_runner"
 require "../src/krikri/plugin_helpers/python_lib_gate"
 require "../src/krikri/plugin_helpers/ansible_splitlines"
+require "../src/krikri/plugin_helpers/strict_utf8_response"
 
 module Krikri
   # PythonModuleRunner plugin - executes a role-private custom module
@@ -341,6 +342,18 @@ module Krikri
 
       out_text = stdout.to_s
       err_text = stderr.to_s
+
+      # ansible-core's strict profile JSON deserializer refuses a module
+      # result string still carrying lone surrogates (a surrogateescape
+      # decoded msg), failing the task with its UTF8 refusal before any
+      # result fields are used (issue #3630).
+      if !out_text.valid_encoding?
+        if refusal = PluginHelpers::StrictUtf8Response.refusal_result(out_text.to_slice)
+          return refusal
+        end
+      elsif refusal = PluginHelpers::StrictUtf8Response.json_surrogate_refusal_result(out_text)
+        return refusal
+      end
 
       if parsed = PythonModuleRunner.parse_module_output(out_text)
         result_hash = parsed.as_h

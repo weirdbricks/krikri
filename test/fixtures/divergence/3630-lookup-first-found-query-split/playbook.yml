@@ -1,0 +1,20 @@
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: set fact query split keeps list
+      set_fact:
+        picked: "{{ query('first_found', 'missing.yml,b.yml') }}"
+    - name: show picked
+      debug:
+        var: picked
+    - name: query semicolon split keeps native list
+      debug:
+        msg: "{{ query('first_found', 'missing.yml;b.yml') }}"
+    - name: query split filter
+      debug:
+        msg: "{{ query('first_found', 'missing.yml,b.yml') | to_json }}"
+    - name: loop query split
+      debug:
+        msg: "{{ item }}"
+      loop: "{{ query('first_found', 'missing.yml,b.yml') }}"

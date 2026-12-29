@@ -1,5 +1,6 @@
 require "json"
 require "../ansible_splitter"
+require "../python_repr"
 
 module Krikri
   # community.general's merge_variables lookup (the release krikri pins,
@@ -355,11 +356,10 @@ module Krikri
     end
 
     private def self.python_repr_string(text : String) : String
-      if text.includes?('\'') && !text.includes?('"')
-        "\"" + text.gsub('\\', "\\\\").gsub('"', "\\\"").gsub('\n', "\\n").gsub('\r', "\\r").gsub('\t', "\\t") + "\""
-      else
-        "'" + text.gsub('\\', "\\\\").gsub('\'', "\\'").gsub('\n', "\\n").gsub('\r', "\\r").gsub('\t', "\\t") + "'"
-      end
+      # CPython repr() escapes control characters as \xNN, not raw bytes;
+      # the shared helper is the one every other engine message uses
+      # (issue #3630).
+      Krikri::PythonRepr.string(text)
     end
 
     private def self.matches?(name : String, pattern_type : String, patterns : Array(String)) : Bool

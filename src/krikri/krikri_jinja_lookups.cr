@@ -89,11 +89,17 @@ module Krikri
                      end
           else
             # The replay wraps the errors= handling, so its warning prints once.
-            result = LookupReplay.call(function_name, args, kwargs) do
-              terms = prepare_lookup_terms(args[1..], ctx)
-              with_lookup_errors(text(args[0]), kwargs, query_mode) do
-                lookup(name, terms, kwargs, ctx, query_mode, spelled_name: text(args[0]))
+            PythonLookupRunner::LookupError.reset_engine_cause
+            result = begin
+              LookupReplay.call(function_name, args, kwargs) do
+                terms = prepare_lookup_terms(args[1..], ctx)
+                with_lookup_errors(text(args[0]), kwargs, query_mode) do
+                  lookup(name, terms, kwargs, ctx, query_mode, spelled_name: text(args[0]))
+                end
               end
+            rescue ex : PythonLookupRunner::LookupError
+              PythonLookupRunner::LookupError.record_engine_cause(ex.cause_record)
+              raise ex
             end
             # ansible-core's _invoke_lookup does ",".join(result) and, on
             # the TypeError that a non-string element raises, returns the
@@ -929,24 +935,18 @@ module Krikri
             )
           end
           content = begin
-            File.read(resolved)
+            LookupPlugins.read_loader_text(resolved)
+          rescue ex : LookupPlugins::LoaderTextError
+            error = Krikri::PythonLookupRunner::LookupError.new(
+              "The lookup plugin 'unvault' failed: #{ex.message}")
+            error.cause_record = ex.cause_record
+            raise error
           rescue ex : IO::Error | File::Error
             raise Krikri::PythonLookupRunner::LookupError.new(
               "The lookup plugin 'unvault' failed: #{ex.message}"
             )
           end
-          if Krikri::Vault.encrypted?(content)
-            # Every loaded secret is tried (VaultLib.decrypt); no candidate
-            # secret at all is VaultLib's own failure, not a nil value.
-            if Krikri::Vault.candidate_passwords(content).empty?
-              raise Krikri::PythonLookupRunner::LookupError.new(
-                "The lookup plugin 'unvault' failed: Attempting to decrypt but no vault secrets found."
-              )
-            end
-            AnyValue.new(Krikri::Vault.maybe_decrypt(content))
-          else
-            AnyValue.new(content)
-          end
+          AnyValue.new(content)
         end
         lookup_sequence(values, query_mode, kwargs)
       when "dict"
@@ -1627,17 +1627,7 @@ module Krikri
     end
 
     private def self.first_found_default_roots(ctx : KrikriJinja::Context, role_path : String?) : Array(String)
-      roots = [] of String
-      if role_path
-        roots << role_path
-        roots << File.join(role_path, "tasks")
-      end
-      if pb_dir = scope_string(ctx, "playbook_dir")
-        pb_dir = File.expand_path(pb_dir)
-        roots << pb_dir unless roots.includes?(pb_dir)
-      end
-      roots << "." if roots.empty?
-      roots
+      LookupPlugins.resolve_first_found_default_roots(role_path, scope_string(ctx, "playbook_dir"))
     end
 
     # An undefined value nested inside a first_found term (e.g.

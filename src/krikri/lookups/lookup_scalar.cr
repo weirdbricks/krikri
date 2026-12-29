@@ -56,16 +56,7 @@ module Krikri
 
       # The Python type name a term would have (ansible's native_type_name).
       private def lookup_native_type_name(value : JSON::Any) : String
-        case raw = value.raw
-        when Nil     then "NoneType"
-        when Bool    then "bool"
-        when Int64   then "int"
-        when Float64 then "float"
-        when String  then Krikri.bigint_digits(raw) ? "int" : "str"
-        when Array   then "list"
-        when Hash    then "dict"
-        else              "object"
-        end
+        Krikri.python_type_name(value)
       end
 
       # type(term) as an ansible wrapped error prints it: lazy containers

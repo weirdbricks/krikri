@@ -1,0 +1,74 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [merge_variables option error repr control chars] *************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The lookup plugin 'community.general.merge_variables' failed: Config 'override' for 'ansible_collections.community.general.plugins.lookup.merge_variables' lookup plugin from 'Direct' has an invalid value: Invalid value provided for 'str': ['a\tb\x01']
+
+Task failed.
+Origin: <WORK>/playbook.yml:5:7
+
+3   gather_facts: false
+4   tasks:
+5     - name: merge_variables option error repr control chars
+        ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:6:7
+
+4   tasks:
+5     - name: merge_variables option error repr control chars
+6       debug:
+        ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The lookup plugin 'community.general.merge_variables' failed: Config 'override' for 'ansible_collections.community.general.plugins.lookup.merge_variables' lookup plugin from 'Direct' has an invalid value: Invalid value provided for 'str': ['a\tb\x01']
+Origin: <WORK>/playbook.yml:7:14
+
+5     - name: merge_variables option error repr control chars
+6       debug:
+7         msg: "{{ lookup('community.general.merge_variables', 'ok', override=['a\tb\x01']) }}"
+               ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The lookup plugin 'community.general.merge_variables' failed: Config 'override' for 'ansible_collections.community.general.plugins.lookup.merge_variables' lookup plugin from 'Direct' has an invalid value: Invalid value provided for 'str': ['a\\tb\\x01']"}
+...ignoring
+
+TASK [merge_variables pattern_type error repr control chars] *******************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The lookup plugin 'community.general.merge_variables' failed: Config 'pattern_type' for 'ansible_collections.community.general.plugins.lookup.merge_variables' lookup plugin from 'Direct' has an invalid value: Invalid value provided for 'str': ['a\tb\x01']
+
+Task failed.
+Origin: <WORK>/playbook.yml:11:7
+
+ 9       vars:
+10         ok: [1]
+11     - name: merge_variables pattern_type error repr control chars
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:12:7
+
+10         ok: [1]
+11     - name: merge_variables pattern_type error repr control chars
+12       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The lookup plugin 'community.general.merge_variables' failed: Config 'pattern_type' for 'ansible_collections.community.general.plugins.lookup.merge_variables' lookup plugin from 'Direct' has an invalid value: Invalid value provided for 'str': ['a\tb\x01']
+Origin: <WORK>/playbook.yml:13:14
+
+11     - name: merge_variables pattern_type error repr control chars
+12       debug:
+13         msg: "{{ lookup('community.general.merge_variables', 'ok', pattern_type=['a\tb\x01']) }}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The lookup plugin 'community.general.merge_variables' failed: Config 'pattern_type' for 'ansible_collections.community.general.plugins.lookup.merge_variables' lookup plugin from 'Direct' has an invalid value: Invalid value provided for 'str': ['a\\tb\\x01']"}
+...ignoring
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=2    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=2   
+

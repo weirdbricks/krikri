@@ -1,0 +1,18 @@
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: module exit surrogate msg
+      rawmsg: {kind: surrogate}
+      register: r1
+      ignore_errors: true
+    - name: show exit refusal
+      debug:
+        var: r1
+    - name: module fail surrogate msg
+      rawmsg: {kind: fail}
+      register: r2
+      ignore_errors: true
+    - name: show fail refusal
+      debug:
+        var: r2

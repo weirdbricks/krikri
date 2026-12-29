@@ -527,6 +527,17 @@ module Krikri
       return nil unless text.starts_with?("The lookup plugin '") && !text.includes?("' was not found.")
       text
     end
+
+    # Rebuild the LookupPluginError for a failure the Jinja engine wrapped
+    # in a TemplateError, restoring the cause_record the engine dropped
+    # (recorded per fiber by KrikriJinjaLookups) before falling back to the
+    # config-manager rejection shape (issue #3630).
+    def self.from_engine_error(detail : String) : LookupPluginError
+      error = new(detail)
+      error.cause_record = PythonLookupRunner::LookupError.take_engine_cause ||
+                           MergeVariablesLookup.config_cause_record(detail)
+      error
+    end
   end
 
   # Conservative "pure variable reference" shape - letters/digits/
@@ -3632,9 +3643,7 @@ module Krikri
         # same wording match as the arm above.
         if !VariableSubstitutor::JinjaVarResolver.materializing_vars? &&
            (detail = Krikri::LookupPluginError.executed_detail(e.message))
-          error = Krikri::LookupPluginError.new(detail)
-          error.cause_record = Krikri::MergeVariablesLookup.config_cause_record(detail)
-          raise error
+          raise Krikri::LookupPluginError.from_engine_error(detail)
         end
         # A mandatory failure is a task failure in ansible-core, not a
         # "path does not apply" verdict. The engine re-wraps a resolver's

@@ -457,6 +457,24 @@ module Krikri
       [File.join(role_path, path), Path.new(role_path, "tasks", path).normalize.to_s]
     end
 
+    # The lookup FORM's own no-`paths:` default search stack, in order:
+    # the role root and its tasks/ directory, then the playbook dir, then
+    # "." when nothing else applies. Shared by the hand-rolled and
+    # krikri-jinja first_found arms (issue #3630).
+    def self.resolve_first_found_default_roots(role_path : String?, playbook_dir : String?) : Array(String)
+      roots = [] of String
+      if role_path
+        roots << role_path
+        roots << File.join(role_path, "tasks")
+      end
+      if pb_dir = playbook_dir
+        pb_dir = File.expand_path(pb_dir)
+        roots << pb_dir unless roots.includes?(pb_dir)
+      end
+      roots << "." if roots.empty?
+      roots
+    end
+
     # urllib's HTTPRedirectHandler: a redirect following at most this many
     # hops, and a URL that may be revisited this many times, before the
     # handler gives up with the "infinite loop" HTTPError.

@@ -1,0 +1,48 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [set fact query split keeps list] *****************************************
+ok: [localhost]
+
+TASK [show picked] *************************************************************
+ok: [localhost] => {
+    "picked": [
+        "<WORK>/b.yml"
+    ]
+}
+
+TASK [query semicolon split keeps native list] *********************************
+ok: [localhost] => {
+    "msg": [
+        "<WORK>/b.yml"
+    ]
+}
+
+TASK [query split filter] ******************************************************
+ok: [localhost] => {
+    "msg": "[\"<WORK>/b.yml\"]"
+}
+
+TASK [loop query split] ********************************************************
+ok: [localhost] => (item=<WORK>/b.yml) => {
+    "msg": "<WORK>/b.yml"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=5    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+
+[WARNING]: Deprecation warnings can be disabled by setting `deprecation_warnings=False` in ansible.cfg.
+[DEPRECATION WARNING]: Automatic splitting of files on ',;' is deprecated. This feature will be removed from lookup plugin 'first_found' in ansible-core version 2.23.
+Origin: <unknown>
+
+missing.yml,b.yml
+
+Provide a list of paths for files instead.
+
+[DEPRECATION WARNING]: Automatic splitting of files on ',;' is deprecated. This feature will be removed from lookup plugin 'first_found' in ansible-core version 2.23.
+Origin: <unknown>
+
+missing.yml;b.yml
+
+Provide a list of paths for files instead.
+

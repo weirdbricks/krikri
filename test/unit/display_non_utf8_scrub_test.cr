@@ -11,9 +11,9 @@ require "../../src/krikri/task_executor/output_routing"
 describe "display non-UTF-8 scrubbing" do
   serial! # the warning dedupe is one run-wide flag
 
-  it "replaces each undecodable byte with one question mark" do
+  it "replaces a consecutive undecodable run with one question mark" do
     text = String.new(Bytes[0x61, 0xff, 0xfe, 0x62])
-    Krikri::OutputRouting.normalize_for_display(text).must_equal("a??b")
+    Krikri::OutputRouting.normalize_for_display(text).must_equal("a?b")
   end
 
   it "replaces each surrogateescape twin with a question mark" do

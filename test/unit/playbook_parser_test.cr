@@ -2034,14 +2034,14 @@ describe Krikri::PlaybookParser do
       task.failed_when.must_equal("'ERROR' in result.stdout")
     end
 
-    it "parses a bare boolean changed_when: false into the string \"false\"" do
+    it "parses a bare boolean changed_when: false into Python text \"False\"" do
       task = single_task(<<-YAML)
         - name: t
           ansible.builtin.command: /bin/true
           changed_when: false
         YAML
 
-      task.changed_when.must_equal("false")
+      task.changed_when.must_equal("False")
     end
 
     it "leaves changed_when and failed_when nil when omitted" do
@@ -3723,6 +3723,88 @@ describe Krikri::PlaybookParser do
     # such an element may legitimately contain a comma (a JSON blob, a
     # shell snippet, a CSV value) - on the generic comma-joined wire that
     # one element would arrive plugin-side split in two.
+    it "covers docker/podman container list-wire option keys and aliases" do
+      docker_keys = Krikri::PlaybookParser::DOCKER_CONTAINER_LIST_KEYS
+      %w[comparisons healthcheck pull log_options log_opt exposed_ports expose exposed published_ports ports env labels].each do |key|
+        docker_keys.must_include(key)
+      end
+      podman_keys = Krikri::PlaybookParser::PODMAN_CONTAINER_LIST_KEYS
+      %w[env label labels tmpfs sysctl log_opt log_options etc_hosts add_hosts env_merge
+        annotation blkio_weight_device cgroup_conf generate_systemd network_alias
+        network_aliases volumes volume ports published published_ports].each do |key|
+        podman_keys.must_include(key)
+      end
+    end
+
+    it "wires docker/podman container complex options and aliases for plugin parsing" do
+      docker = single_task(<<-YAML)
+        - name: d
+          community.docker.docker_container:
+            name: c
+            comparisons: {pull: strict}
+            healthcheck: {test: [CMD, true], retries: 2}
+            pull: true
+            log_opt: {max-size: "10m"}
+        YAML
+      comparisons = Krikri.non_string_scalar(docker.params["comparisons"]).as(JSON::Any)
+      comparisons.as_h["pull"].as_s.must_equal("strict")
+      healthcheck = Krikri.non_string_scalar(docker.params["healthcheck"]).as(JSON::Any)
+      healthcheck.as_h["test"].as_a[1].as_bool.must_equal(true)
+      docker.params["pull"].must_equal(Krikri::NON_STRING_PARAM_PREFIX + "true")
+      log_opt = Krikri.non_string_scalar(docker.params["log_opt"]).as(JSON::Any)
+      log_opt.as_h["max-size"].as_s.must_equal("10m")
+
+      podman = single_task(<<-YAML)
+        - name: p
+          containers.podman.podman_container:
+            name: p
+            env: {A: "1"}
+            labels: {x: "y"}
+            log_options: {max_size: "10m"}
+            tmpfs: {/tmp: "size=1m"}
+            sysctl: {net.ipv4.ip_forward: 1}
+        YAML
+      Krikri.non_string_scalar(podman.params["env"]).as(JSON::Any).as_h["A"].as_s.must_equal("1")
+      Krikri.non_string_scalar(podman.params["labels"]).as(JSON::Any).as_h["x"].as_s.must_equal("y")
+      Krikri.non_string_scalar(podman.params["log_options"]).as(JSON::Any).as_h["max_size"].as_s.must_equal("10m")
+      Krikri.non_string_scalar(podman.params["tmpfs"]).as(JSON::Any).as_h["/tmp"].as_s.must_equal("size=1m")
+      Krikri.non_string_scalar(podman.params["sysctl"]).as(JSON::Any).as_h["net.ipv4.ip_forward"].as_i64.must_equal(1)
+
+      podman_list = single_task(<<-YAML)
+        - name: p
+          containers.podman.podman_container:
+            name: p
+            env: ["A=1"]
+            labels: ["x=y"]
+            log_opt: ["max_size=10m"]
+            tmpfs: ["/tmp:size=1m"]
+            sysctl: ["net.ipv4.ip_forward=1"]
+        YAML
+      %w[env labels log_opt tmpfs sysctl].each do |key|
+        podman_list.params[key].starts_with?(Krikri::NON_STRING_PARAM_PREFIX).must_equal(true)
+      end
+    end
+
+    it "stringifies YAML bool keywords as Python True/False and null as empty" do
+      task = single_task(<<-YAML)
+        - name: t
+          debug: {msg: hi}
+          with_subelements:
+            - {a: 1}
+            - true
+        YAML
+      task.loop_kw.subelements_key.must_equal("True")
+
+      null_task = single_task(<<-YAML)
+        - name: t
+          debug: {msg: hi}
+          with_subelements:
+            - {a: 1}
+            - null
+        YAML
+      null_task.loop_kw.subelements_key.must_equal("")
+    end
+
     it "JSON-encodes a list-form docker_container env:/labels: so a comma survives" do
       task = single_task(<<-YAML)
         - name: t
