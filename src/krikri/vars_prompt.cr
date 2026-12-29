@@ -12,6 +12,12 @@ module Krikri
   # `default: admin` still yields admin). That is what makes the keyword
   # safe in automation, and it is reproduced here.
   module VarsPrompt
+    @@noninteractive_warned = false
+
+    # Boolean spellings ansible's strict boolean() accepts for `private:`
+    # (convert_bool BOOLEANS_FALSE) - the default is private=true.
+    PRIVATE_FALSE_STRINGS = %w[n no off 0 false f]
+
     # Resolves *prompts* into variables, asking on a TTY and falling back
     # to defaults otherwise.
     def self.resolve(prompts : Array(Hash(String, String))) : Hash(String, JSON::Any)
@@ -19,6 +25,10 @@ module Krikri
       return answers if prompts.empty?
 
       interactive = STDIN.tty?
+      unless interactive || @@noninteractive_warned
+        STDERR.puts "[WARNING]: Not prompting as we are not in interactive mode"
+        @@noninteractive_warned = true
+      end
 
       prompts.each do |entry|
         name = entry["name"]?
@@ -51,9 +61,9 @@ module Krikri
 
       # private: defaults to TRUE in Ansible - a vars_prompt is
       # assumed to be a secret unless it says otherwise.
-      hidden = (entry["private"]? || "true").downcase
+      hidden = (entry["private"]? || "true").strip.downcase
       typed =
-        if ["false", "no", "0"].includes?(hidden)
+        if PRIVATE_FALSE_STRINGS.includes?(hidden)
           STDIN.gets.try(&.chomp)
         else
           read_hidden

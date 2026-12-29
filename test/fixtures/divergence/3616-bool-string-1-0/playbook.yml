@@ -1,0 +1,15 @@
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: native float 1.0 is a valid bool
+      debug:
+        msg: NATIVE
+      diff: 1.0
+    - name: t is a valid bool string
+      debug:
+        msg: TF
+      diff: t
+    - name: quoted 1.0 is not a bool string
+      debug:
+        msg: NO
+      diff: "1.0"

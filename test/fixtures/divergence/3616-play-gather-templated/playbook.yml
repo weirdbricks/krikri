@@ -1,0 +1,20 @@
+- hosts: localhost
+  gather_facts: "{{ gf }}"
+  vars:
+    gf: true
+    sub: "!all,min"
+    t: 5
+  gather_subset: "{{ sub }}"
+  gather_timeout: "{{ t }}"
+  fact_path: "{{ playbook_dir }}/facts"
+  tasks:
+    - debug:
+        msg: "local={{ ansible_local | default({}) }}"
+- hosts: localhost
+  gather_facts: "{{ gf }}"
+  vars:
+    gf: false
+  tasks:
+    - name: no gathering when templated gather_facts is false
+      debug:
+        msg: NOGATHER

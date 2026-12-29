@@ -151,6 +151,12 @@ module Krikri
       file_set = vars_context.has_key?("inventory_file")
       dir_set = vars_context.has_key?("inventory_dir")
 
+      # The implicit localhost has no inventory source at all - real's
+      # inventory_file/inventory_dir are undefined for it, and the run's
+      # fallback -i path (including a nonexistent default inventory.ini)
+      # must not be stamped onto it.
+      return if implicit_localhost?(host)
+
       if source = host.inventory_source
         vars_context["inventory_file"] = JSON::Any.new(source) unless file_set
         # ansible's basedir(): a directory source is its own dir, a file
@@ -177,11 +183,14 @@ module Krikri
         resolved = Hash(String, JSON::Any).new
         if path = @inventory_path
           absolute = File.expand_path(path)
+          # Only a source that actually exists is a real inventory source;
+          # with no -i krikri's default "inventory.ini" spellings are
+          # placeholders and real leaves inventory_file/dir undefined.
           if File.directory?(absolute)
             resolved["inventory_dir"] = JSON::Any.new(absolute)
             sources = Dir.children(absolute).map { |child| File.join(absolute, child) }.select { |child| File.file?(child) }
             resolved["inventory_file"] = JSON::Any.new(sources.first) if sources.size == 1
-          else
+          elsif File.file?(absolute)
             resolved["inventory_dir"] = JSON::Any.new(File.dirname(absolute))
             resolved["inventory_file"] = JSON::Any.new(absolute)
           end
@@ -243,7 +252,7 @@ module Krikri
       # base_context_b_for's own comment for why.
       apply_identity_magic_vars(vars_context, task, host, task_job_vars)
 
-      apply_run_option_magic_vars(vars_context, host, connection_default, task_job_vars)
+      apply_run_option_magic_vars(vars_context, task, host, connection_default, task_job_vars)
 
       # The play `connection:` keyword and the smart->ssh default below are
       # PlayContext state, which a delegate's set predates - see this
@@ -306,7 +315,7 @@ module Krikri
     # 3295 leftover): extracted verbatim; order and fill-only shapes
     # retained relative to the identity tier before and the connection
     # tier after.
-    private def apply_run_option_magic_vars(vars_context : Hash(String, JSON::Any), host : Host, connection_default : Bool, task_job_vars : Bool) : Nil
+    private def apply_run_option_magic_vars(vars_context : Hash(String, JSON::Any), task : Task, host : Host, connection_default : Bool, task_job_vars : Bool) : Nil
       # `ansible_facts` - the same facts again, under their unprefixed
       # names, as one dict. Ansible exposes every fact both ways
       # (`ansible_os_family` *and* `ansible_facts.os_family`), and the
@@ -397,20 +406,120 @@ module Krikri
       vars_context["ansible_run_tags"] = magic_vars["ansible_run_tags"]
       vars_context["ansible_skip_tags"] = magic_vars["ansible_skip_tags"]
       vars_context["ansible_forks"] = magic_vars["ansible_forks"]
-      # environment - ansible-core 2.19.11 resolves the play/task
-      # `environment:` keyword as an ordinary variable inside task
-      # templating, defaulting to an empty list when nothing sets it
-      # (live-verified: `debug: msg: "Command = {{ environment }} x"` on
-      # a task with no environment: renders "Command = [] x"). Left
-      # unbound, `{{ environment }}` hard-failed with "'environment' is
-      # undefined". Every user layer already merged above (play vars,
-      # vars_files, role/task vars, included_vars/facts) still wins via
-      # the has_key? check; the block-tag renderer's os.environ mapping
-      # (JinjaRenderer#render_measured!) is an explicit render scope,
-      # which the engine consults BEFORE this resolver-backed value, so
-      # the GROG.debug-variable idiom keeps seeing the controller's ENV.
-      vars_context["environment"] = JSON::Any.new([] of JSON::Any) unless vars_context.has_key?("environment")
       apply_path_magic_vars(vars_context, host)
+      # get_vars's final special case: the task/play/block environment:
+      # keyword wins over EVERY variable layer (including a user-defined
+      # `environment` var and extra vars), and defaults to [] when nothing
+      # sets it. Values are rendered here.
+      vars_context["environment"] = environment_magic_value(task, vars_context)
+    end
+
+    # The `environment` magic variable's value: the merged list of raw
+    # play/block/task environment layers with their keys/values rendered,
+    # matching real's Task.environment (a list of dicts, [] when unset).
+    private def environment_magic_value(task : Task, vars_context : Hash(String, JSON::Any)) : JSON::Any
+      # The keyword's own post-validation renders environment: for real
+      # deprecation/warning attribution later; this magic value only needs
+      # the rendered data, so suppress eager-scope fact-read warnings here
+      # to avoid printing them twice.
+      VarSubstitutor.suppress_eager_scope_deprecations do
+        substitutor = VarSubstitutor.new(vars: vars_context)
+        layers = [] of JSON::Any
+        task.inherited_environment.each do |layer|
+          if obj = environment_magic_layer(layer, substitutor)
+            layers << JSON::Any.new(obj)
+          end
+        end
+        if env = task.environment
+          obj = Hash(String, JSON::Any).new(initial_capacity: env.size)
+          env.each do |key, value|
+            obj[environment_magic_render(key, substitutor)] = JSON::Any.new(environment_magic_render(value, substitutor))
+          end
+          layers << JSON::Any.new(obj)
+        elsif raw = task.environment_raw
+          if obj = environment_magic_string_layer(raw, substitutor)
+            layers << JSON::Any.new(obj)
+          end
+        end
+        JSON::Any.new(layers)
+      end
+    end
+
+    private def environment_magic_layer(layer : Hash(String, String) | String, substitutor : VarSubstitutor) : Hash(String, JSON::Any)?
+      case layer
+      when Hash(String, String)
+        obj = Hash(String, JSON::Any).new(initial_capacity: layer.size)
+        layer.each do |key, value|
+          obj[environment_magic_render(key, substitutor)] = JSON::Any.new(environment_magic_render(value, substitutor))
+        end
+        obj
+      else
+        environment_magic_string_layer(layer, substitutor)
+      end
+    end
+
+    # String-form environment: "{{ proxy_env }}" resolves natively so a
+    # dict variable keeps its typed values; anything else is rendered and
+    # JSON-parsed. Unparseable/undefined layers are skipped (the keyword's
+    # own validation handles failures and warnings later).
+    private def environment_magic_string_layer(raw : String, substitutor : VarSubstitutor) : Hash(String, JSON::Any)?
+      stripped = raw.strip
+      return nil if stripped.empty?
+      native = if VariableSubstitutor::Rerender.whole_span_top_level?(stripped)
+                 VariableSubstitutor::VariableLookup.new(substitutor.vars).resolve(VarSubstitutor.whole_span_expression(stripped))
+               end
+      if native
+        if obj = native.as_h?
+          return obj.dup
+        end
+      end
+      rendered = begin
+        native ? native.to_s : substitutor.substitute(raw)
+      rescue
+        return nil
+      end
+      return nil if rendered.includes?(OMIT_SENTINEL)
+      parsed = begin
+        JSON.parse(rendered)
+      rescue JSON::ParseException
+        return nil
+      end
+      obj = parsed.as_h? || return nil
+      result = Hash(String, JSON::Any).new(initial_capacity: obj.size)
+      obj.each { |key, value| result[key] = value }
+      result
+    rescue
+      nil
+    end
+
+    private def environment_magic_render(text : String, substitutor : VarSubstitutor) : String
+      return text unless text.includes?("{{") || text.includes?("{%") || text.includes?("{#")
+      substitutor.substitute(text)
+    rescue
+      text
+    end
+
+    # Whether *host* is ansible's implicit (not inventory-defined)
+    # localhost pseudo-host. Its address defaults to 127.0.0.1 rather
+    # than its name, and it carries no inventory_file/inventory_dir.
+    private def implicit_localhost?(host : Host) : Bool
+      return false unless host.name == "localhost"
+      inv = @inventory
+      inv.nil? || !inv.hosts.has_key?("localhost")
+    end
+
+    # The host-vars-tier identity variables (Ansible's
+    # Host.get_magic_vars combined over Host.vars): they beat inventory
+    # host vars but lose to every later layer (facts, play, vars_files,
+    # role/task, include_vars, register/set_fact, role params, extra).
+    # Shared by base_context_a_for, the hostvars entries and the delegated
+    # vars assembly so all three agree on precedence.
+    private def apply_host_identity_layer(vars_context : Hash(String, JSON::Any), host : Host) : Nil
+      vars_context["inventory_hostname"] = JSON::Any.new(host.name)
+      vars_context["inventory_hostname_short"] = JSON::Any.new(host.name.split('.').first)
+      if inv = @inventory
+        vars_context["group_names"] = JSON::Any.new(inv.groups_for(host.name).map { |name| JSON::Any.new(name) })
+      end
     end
 
     # apply_host_magic_vars' identity/role magic vars (issue #3295):
@@ -418,21 +527,30 @@ module Krikri
     # and fill-only/precedence shapes relative to the facts/hostvars
     # tiers that follow in the caller.
     private def apply_identity_magic_vars(vars_context : Hash(String, JSON::Any), task : Task, host : Host, task_job_vars : Bool) : Nil
-      vars_context["inventory_hostname"] = JSON::Any.new(host.name)
+      # Identity vars already live at the host-vars tier (base_context_a_for
+      # / apply_host_identity_layer), so the magic re-apply must not clobber
+      # a play/task/role/vars_files/extra override - fill only when missing.
+      vars_context["inventory_hostname"] ||= JSON::Any.new(host.name)
       # inventory_hostname_short - everything before the first dot. Was
       # entirely missing, so `{{ inventory_hostname_short }}` raised.
-      vars_context["inventory_hostname_short"] = JSON::Any.new(host.name.split('.').first)
+      vars_context["inventory_hostname_short"] ||= JSON::Any.new(host.name.split('.').first)
       # group_names - the groups this host belongs to, parents included,
       # sorted. Was missing too (rendered empty).
       if inv = @inventory
-        vars_context["group_names"] = JSON::Any.new(inv.groups_for(host.name).map { |name| JSON::Any.new(name) })
+        names = inv.groups_for(host.name)
+        names = ["ungrouped"] if names.empty? && !implicit_localhost?(host)
+        vars_context["group_names"] ||= JSON::Any.new(names.map { |name| JSON::Any.new(name) })
+      elsif !vars_context.has_key?("group_names")
+        vars_context["group_names"] = JSON::Any.new([] of JSON::Any)
       end
-      # ansible_host is inventory-derived (defaults to the inventory name);
-      # ansible_hostname is a fact, undefined until real fact-gathering
-      # populates it (facts land in this context via base_context_b_for) -
-      # fabricating it made `ansible_hostname | default(...)` guards
-      # silently wrong before facts were gathered.
-      vars_context["ansible_host"] ||= JSON::Any.new(host.name)
+      # ansible_host is inventory-derived (defaults to the inventory name,
+      # or 127.0.0.1 for implicit localhost); ansible_hostname is a fact,
+      # undefined until real fact-gathering populates it (facts land in
+      # this context via base_context_b_for) - fabricating it made
+      # `ansible_hostname | default(...)` guards silently wrong before
+      # facts were gathered.
+      default_host = implicit_localhost?(host) ? "127.0.0.1" : host.name
+      vars_context["ansible_host"] ||= JSON::Any.new(default_host)
 
       if role_name = task.role_name
         vars_context["ansible_role_name"] = JSON::Any.new(role_name)

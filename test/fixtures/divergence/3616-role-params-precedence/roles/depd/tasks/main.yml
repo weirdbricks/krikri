@@ -1,0 +1,6 @@
+- name: depd set fact colliding with meta param
+  set_fact:
+    xdep: FROM_FACT
+- name: depd show meta param beats set_fact
+  debug:
+    msg: "depd xdep={{ xdep | default('UNDEF') }}"

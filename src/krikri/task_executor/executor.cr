@@ -586,6 +586,8 @@ module Krikri
       # same store to every play's executor; per-play isolation remains
       # the default when nil (specs, ad-hoc use).
       registered_store : Hash(String, Hash(String, JSON::Any))? = nil,
+      included_vars_store : Hash(String, Hash(String, JSON::Any))? = nil,
+      included_var_origins_store : Hash(String, Hash(String, VarOrigin))? = nil,
       @adhoc = false,
       # -e/--extra-vars. Ansible's HIGHEST-precedence scope: they
       # beat play vars, role vars, task vars, inventory and facts, and
@@ -750,6 +752,8 @@ module Krikri
       # register: result visible to every later play, directly and via
       # hostvars).
       @registered_vars = registered_store || Hash(String, Hash(String, JSON::Any)).new
+      @included_vars = included_vars_store || Hash(String, Hash(String, JSON::Any)).new
+      @included_var_origins = included_var_origins_store || Hash(String, Hash(String, VarOrigin)).new
       @halted_hosts = Set(String).new
       # A looped include_tasks' [ERROR] conditional chain prints once per
       # (task, host) - at the FIRST failing item, not once per item
@@ -791,8 +795,6 @@ module Krikri
       @probe_when_verdicts = Hash(String, ProbeWhenVerdict).new
       @probe_verdict_task = nil
       @batch_groups_run = Set({String, UInt64}).new
-      @included_vars = Hash(String, Hash(String, JSON::Any)).new
-      @included_var_origins = Hash(String, Hash(String, VarOrigin)).new
 
       @hosts.each do |host|
         @results[host.name] = {

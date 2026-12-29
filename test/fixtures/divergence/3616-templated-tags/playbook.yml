@@ -1,0 +1,22 @@
+- hosts: localhost
+  gather_facts: false
+  vars:
+    t: mytag
+  tasks:
+    - name: templated task tag
+      debug:
+        msg: TASK_TAG
+      tags: "{{ t }}"
+    - name: unselected task
+      debug:
+        msg: SHOULD_NOT_RUN
+      tags: [other]
+- hosts: localhost
+  gather_facts: false
+  vars:
+    t: mytag
+  tags: "{{ t }}"
+  tasks:
+    - name: play tag inherited
+      debug:
+        msg: PLAY_TAG

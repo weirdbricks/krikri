@@ -528,7 +528,35 @@ module Krikri
     # relative to the role's files//templates/ directory, since the
     # plugin subprocess itself has no concept of roles.
     property role_defaults : Hash(String, JSON::Any)?
-    property role_vars : Hash(String, JSON::Any)?
+    # Top-level role params (a `roles:` entry's non-keyword keys and a
+    # meta/main.yml dependency's own params, plus the declaring chain's
+    # params). Ansible ranks these at its "role params" tier, above
+    # include_vars/set_fact/registered and task vars, below include
+    # params/extra/magic vars - so they live apart from role_vars.
+    property role_params : Hash(String, JSON::Any)? = nil
+    @role_vars : Hash(String, JSON::Any)? = nil
+    # role_vars is propagated to nested block/include tasks by
+    # TaskExecutor#propagate_role_context (a file another issue owns); this
+    # registry lets the setter carry the invocation's role params along
+    # without requiring that propagation site to know about the new field.
+    @@role_params_by_vars = {} of UInt64 => {Hash(String, JSON::Any), Hash(String, JSON::Any)}
+
+    def self.register_role_params(role_vars : Hash(String, JSON::Any), params : Hash(String, JSON::Any)) : Nil
+      return if params.empty?
+      @@role_params_by_vars[role_vars.object_id] = {role_vars, params}
+    end
+
+    def role_vars : Hash(String, JSON::Any)?
+      @role_vars
+    end
+
+    def role_vars=(value : Hash(String, JSON::Any)?) : Nil
+      @role_vars = value
+      if value && (entry = @@role_params_by_vars[value.object_id]?) && entry[0].same?(value)
+        @role_params = entry[1]
+      end
+    end
+
     # Where each of the role layers' raw values was defined - the Origin
     # real prints when a task NAME's template chain fails inside one of
     # them (see VarOrigin). Mirrors role_defaults/role_vars' merges, so a

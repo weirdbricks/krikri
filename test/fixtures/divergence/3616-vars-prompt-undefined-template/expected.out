@@ -1,0 +1,8 @@
+[ERROR]: 'nope' is undefined
+Origin: <WORK>/playbook.yml:7:16
+
+5       prompt: "p"
+6       private: false
+7       default: "{{ nope }}"
+                 ^ column 16
+

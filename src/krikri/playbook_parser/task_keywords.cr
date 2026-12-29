@@ -432,7 +432,7 @@ module Krikri
       task.module_defaults = parse_module_defaults(task_hash["module_defaults"]?)
 
       if tags_yaml = task_hash["tags"]?
-        task.tags = flatten_tag_list(tags_yaml)
+        task.tags = render_play_tag_list(tags_yaml, play)
         # Real warns for a Block's tags BEFORE its children load, so
         # parse_block_task emits that one itself (see there).
         unless vars_kind == "Block"
@@ -449,6 +449,7 @@ module Krikri
         raise_non_dict_vars(vars_kind, source_file, source_map, keyword_prefix)
       end
       if vars_yaml = task_hash["vars"]?.try(&.as_h?)
+        validate_variable_mapping_names(vars_yaml, source_file, source_map, "#{keyword_prefix}/vars")
         vars = Hash(String, JSON::Any).new
         vars_yaml.each { |key, value| vars[key.to_s] = Vault.maybe_decrypt_json(Vault.yaml_value_to_json(value, typed_keys: true)) }
         task.vars = vars
@@ -793,11 +794,13 @@ module Krikri
     end
 
     # Ansible 2.21.6 boolean() spelling sets (convert_bool.py:
-    # BOOLEANS_TRUE/FALSE) - the single set every bool keyword parser here
-    # shares, so `become: "on"`, `ignore_errors: "y"` and `diff: "1.0"`
-    # mean what real reads them as.
-    BOOL_TRUE_STRINGS  = %w[y yes on 1 true t 1.0]
-    BOOL_FALSE_STRINGS = %w[n no off 0 false f 0.0]
+    # BOOLEANS_TRUE/FALSE) - the single set every STRING bool keyword
+    # parser here shares, so `become: "on"`, `ignore_errors: "y"` and
+    # `diff: "t"` mean what real reads them as. A quoted "1.0"/"0.0" is
+    # NOT in these tables (Python boolean("1.0") raises TypeError); only
+    # a native YAML float 1.0/0.0 converts through the Float branch below.
+    BOOL_TRUE_STRINGS  = %w[y yes on 1 true t]
+    BOOL_FALSE_STRINGS = %w[n no off 0 false f]
 
     # boolean() over a literal YAML scalar: nil for a non-scalar or an
     # unconvertible value (callers keep their own invalid-value handling).

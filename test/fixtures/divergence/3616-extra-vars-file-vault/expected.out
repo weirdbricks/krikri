@@ -1,0 +1,11 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [show decrypted file extra vars] ******************************************
+ok: [localhost] => {
+    "msg": "vault_file=WHOLE_FILE_SECRET inline_vault=INLINE_SECRET from_home=HOME_FILE"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=1    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+

@@ -1,0 +1,17 @@
+
+PLAY [h1] **********************************************************************
+
+TASK [load include_vars defining fn] *******************************************
+ok: [h1]
+
+TASK [set fact defining fn] ****************************************************
+ok: [h1]
+
+TASK [show vars_files templating context] **************************************
+ok: [h1] => {
+    "msg": "extra=from_extra magic=from_magic earlier=from_vf2 default=from_default vnext=vf2"
+}
+
+PLAY RECAP *********************************************************************
+h1                         : ok=3    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+

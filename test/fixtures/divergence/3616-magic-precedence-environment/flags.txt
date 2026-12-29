@@ -1,0 +1,10 @@
+-e
+ansible_version=EXTRAVER
+-e
+playbook_dir=/extra_pb
+-e
+groups=EXTRAGROUPS
+-e
+inventory_hostname=EXTRA_INV
+-e
+environment=EXTRA_ENV

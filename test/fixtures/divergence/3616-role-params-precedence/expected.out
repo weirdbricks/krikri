@@ -1,0 +1,57 @@
+
+PLAY [h1] **********************************************************************
+
+TASK [depd : depd set fact colliding with meta param] **************************
+ok: [h1]
+
+TASK [depd : depd show meta param beats set_fact] ******************************
+ok: [h1] => {
+    "msg": "depd xdep=FROM_META_PARAM"
+}
+
+TASK [rdep : rdep task] ********************************************************
+ok: [h1] => {
+    "msg": "rdep xdep=FROM_FACT"
+}
+
+TASK [rp : include vars into role scope] ***************************************
+ok: [h1]
+
+TASK [rp : include vars for include-param key] *********************************
+ok: [h1]
+
+TASK [rp : register colliding name] ********************************************
+ok: [h1]
+
+TASK [rp : set fact colliding name] ********************************************
+ok: [h1]
+
+TASK [rp : show role params beat register set_fact include_vars role vars] *****
+ok: [h1] => {
+    "msg": "regname=from_param factname=from_param taskname=from_param incname=from_param incparam=from_param over=from_extra"
+}
+
+TASK [rp : show role params beat task vars] ************************************
+ok: [h1] => {
+    "msg": "regname=from_param factname=from_param taskname=from_param incname=from_param"
+}
+
+TASK [rp : include nested tasks] ***********************************************
+included: <WORK>/roles/rp/tasks/nested.yml for h1
+
+TASK [rp : role param visible in include_tasks] ********************************
+ok: [h1] => {
+    "msg": "nested_taskname=from_param nested_incparam=from_param"
+}
+
+TASK [rp : include params beat role params] ************************************
+included: <WORK>/roles/rp/tasks/incparams.yml for h1
+
+TASK [rp : include params beat role params] ************************************
+ok: [h1] => {
+    "msg": "incparam=from_include_params"
+}
+
+PLAY RECAP *********************************************************************
+h1                         : ok=13   changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+

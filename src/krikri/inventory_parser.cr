@@ -7,8 +7,33 @@ require "./inventory_plugins"
 require "./controller_python"
 require "./python_vars_runner"
 require "./toml_parser"
+require "./ansible_config"
 
 module Krikri
+  # Real InventoryManager refuses a malformed host-pattern regex with this
+  # controlled error rather than a traceback.
+  class InvalidHostPatternError < Exception
+    getter pattern : String
+
+    def initialize(@pattern : String)
+      super("Invalid host list pattern: #{@pattern}")
+    end
+  end
+
+  # A group_vars/host_vars file real's host_group_vars plugin cannot load:
+  # a malformed YAML document or a non-mapping root that combine_vars
+  # refuses. `display` is the single [ERROR] line real prints once a play
+  # touches an affected host; `message` keeps the path-bearing form used
+  # by the direct parser API.
+  class VarsFileLoadError < Exception
+    getter path : String
+    getter display : String
+
+    def initialize(@path : String, message : String, @display : String)
+      super(message)
+    end
+  end
+
   # Inventory - represents the complete inventory
   class Inventory
     property hosts : Hash(String, Host)
@@ -18,6 +43,10 @@ module Krikri
     # only when a cheap structural fingerprint changes (see #groups_for).
     @groups_by_host_cache : Hash(String, Array(String))?
     @groups_index_fingerprint : UInt64? = nil
+    # Host name -> vars-file load error. Ansible loads group_vars/host_vars
+    # lazily when a play first touches a host, so the failure surfaces after
+    # the PLAY banner for that host, not at parse time.
+    getter vars_file_errors = Hash(String, VarsFileLoadError).new
 
     def initialize
       @hosts = Hash(String, Host).new
@@ -134,6 +163,10 @@ module Krikri
           # Implicit localhost: local connection, controller's python.
           localhost = Host.new("localhost", ENV["USER"]? || "root", 22)
           localhost.vars["ansible_connection"] = JSON::Any.new("local")
+          # Real's _create_implicit_localhost sets address = "127.0.0.1"
+          # (which becomes ansible_host via the connection vars) and leaves
+          # inventory_file/inventory_dir unset (Host#inventory_source nil).
+          localhost.vars["ansible_host"] = JSON::Any.new("127.0.0.1")
           # Real's implicit localhost also carries its own sys.executable
           # as ansible_python_interpreter (`_create_implicit_localhost`),
           # so its modules run under the Python ansible itself runs under
@@ -232,12 +265,12 @@ module Krikri
       end
 
       matched
-    rescue Regex::Error
-      # An invalid regex (`~(`) matches nothing. Real refuses the run
-      # with "Invalid host list pattern: ~(", but treating it as no match
-      # keeps it from crashing the inventory path; the caller's own
-      # no-hosts handling still reports it.
-      [] of Host
+    rescue Regex::Error | ArgumentError
+      # Real's manager._match_list refuses the whole run with
+      # "Invalid host list pattern: <pattern>" (rc 1). Crystal's Regex.new
+      # raises ArgumentError for an invalid pattern, Regex::Error for
+      # others; both reach the CLI's controlled error path.
+      raise InvalidHostPatternError.new(pattern)
     end
 
     # Translates an fnmatch-style wildcard pattern (`*`, `?`, `[seq]`)
@@ -384,6 +417,18 @@ module Krikri
       @groups_by_host_cache = nil
     end
 
+    def record_vars_file_error(host_name : String, error : VarsFileLoadError) : Nil
+      @vars_file_errors[host_name] ||= error
+    end
+
+    def vars_file_error_for(host_name : String) : VarsFileLoadError?
+      @vars_file_errors[host_name]?
+    end
+
+    def first_vars_file_error : VarsFileLoadError?
+      @vars_file_errors.each_value.first?
+    end
+
     # Get or create group
     def get_or_create_group(name : String) : HostGroup
       @groups_by_host_cache = nil unless @groups.has_key?(name)
@@ -405,6 +450,7 @@ module Krikri
     def reload_from!(fresh : Inventory) : Nil
       @hosts = fresh.hosts
       @groups = fresh.groups
+      @vars_file_errors = fresh.vars_file_errors
       @groups_by_host_cache = nil
     end
   end
@@ -419,12 +465,47 @@ module Krikri
     # for why) - applied to member hosts by apply_group_vars mirroring the
     # value merge.
     property var_origins : Hash(String, VarOrigin)
+    # ansible's Group.priority: 1 unless a consumed ansible_group_priority
+    # variable set it; sort_groups orders by (depth, priority, name).
+    property priority : Int64 = 1_i64
+    property? priority_explicit : Bool = false
 
     def initialize(@name : String)
       @hosts = Hash(String, Host).new
       @children = [] of String
       @vars = Hash(String, JSON::Any).new
       @var_origins = Hash(String, VarOrigin).new
+      @priority = 1_i64
+      @priority_explicit = false
+    end
+
+    # Real's Group.set_variable: ansible_group_priority is consumed into
+    # the group's priority and never stored as a variable. Returns true
+    # when the key was consumed.
+    def set_variable(key : String, value : JSON::Any) : Bool
+      if key == "ansible_group_priority"
+        apply_priority(value)
+        true
+      else
+        @vars[key] = value
+        false
+      end
+    end
+
+    private def apply_priority(value : JSON::Any) : Nil
+      parsed = case raw = value.raw
+               when Int64   then raw
+               when Float64 then raw.to_i64
+               when Bool    then raw ? 1_i64 : 0_i64
+               when String  then raw.strip.to_i64?
+               end
+      if parsed
+        @priority = parsed
+        @priority_explicit = true
+      else
+        shown = value.as_s? || value.to_s
+        STDERR.puts "[WARNING]: Invalid priority value '#{shown}' for group '#{@name}'.Setting priority to default value: invalid literal for int() with base 10: '#{shown}'"
+      end
     end
 
     # Add host to group
@@ -622,10 +703,11 @@ module Krikri
     # playbook tree is simply the last tree in the inventory group_vars
     # and host_vars layers, so it does NOT outrank an inventory host_vars
     # file (issue #2711).
-    def self.parse_sources(sources : Array(String), playbook_dir : String? = nil) : {Inventory, Array(FailedInventorySource)}
+    def self.parse_sources(sources : Array(String), playbook_dir : String? = nil, defer_vars_errors : Bool = false) : {Inventory, Array(FailedInventorySource)}
       merged = Inventory.new
       failures = [] of FailedInventorySource
       adjacent_dirs = [] of String?
+      any_parsed = false
 
       sources.each do |source|
         constructed_doc, preload = constructed_source_document(source)
@@ -634,6 +716,7 @@ module Krikri
             yaml_preload: preload, partial_target: merged)
           failures.concat(source_failures)
           if parsed
+            any_parsed = true
             if constructed_doc
               # Only the sources that parsed BEFORE this one count, the same
               # processed_sources view the directory path records (#2811).
@@ -653,8 +736,12 @@ module Krikri
         end
       end
 
-      merged.reconcile_ungrouped!
-      apply_inventory_vars(merged, adjacent_dirs, playbook_dir)
+      # Real's InventoryManager only reconciles (links groups onto `all` and
+      # puts ungrouped hosts into `ungrouped`) when at least one source
+      # parsed; a failed source's partial hosts stay reachable by name but
+      # are invisible to `hosts: all`/`*`.
+      merged.reconcile_ungrouped! if any_parsed
+      apply_inventory_vars(merged, adjacent_dirs, playbook_dir, defer_errors: defer_vars_errors)
       # Custom vars plugins see every source's own directory, once, after
       # the merge - the same single pass a one-source inventory gets.
       PythonVarsRunner.apply(merged, sources, playbook_dir)
@@ -715,7 +802,7 @@ module Krikri
                                           prior_groups : Set(String)? = nil) : {Inventory?, Array(FailedInventorySource)}
       failures = [] of FailedInventorySource
       if File.directory?(source)
-        inventory = parse_directory(source, playbook_dir, defer_vars, failures, prior_groups)
+        inventory = parse_directory(source, playbook_dir, defer_vars, failures, prior_groups, partial_target)
         return {inventory, failures}
       end
 
@@ -960,7 +1047,8 @@ module Krikri
     # reports the source itself).
     def self.parse_directory(path : String, playbook_dir : String? = nil, defer_vars : Bool = false,
                              failures : Array(FailedInventorySource)? = nil,
-                             prior_groups : Set(String)? = nil) : Inventory?
+                             prior_groups : Set(String)? = nil,
+                             partial_target : Inventory? = nil) : Inventory?
       merged = Inventory.new
       parsed_any = false
       # The adjacent-vars directory of every source that parsed so far, in
@@ -1012,6 +1100,11 @@ module Krikri
       end
 
       unless parsed_any
+        # Real's directory parse leaves whatever a failed inner file already
+        # declared in the one shared inventory, even when no file parsed.
+        if target = partial_target
+          merge_inventory(target, merged)
+        end
         failures.try &.push(FailedInventorySource.new(path, [] of InventoryPluginFailure))
         return nil
       end
@@ -1082,9 +1175,8 @@ module Krikri
     # The groups real's Constructable sees through host.get_groups() when a
     # constructed source runs mid-parse: the host's groups following
     # explicit parent edges, plus `all` only when an earlier source
-    # declared the host under it directly. Sorted by (depth, name), real's
-    # own group-var combine order; ansible_group_priority is not modeled,
-    # as in apply_inventory_vars.
+    # declared the host under it directly. Sorted by (depth, priority,
+    # name), real's own group-var combine order.
     private def self.constructed_host_groups(inventory : Inventory) : Hash(String, Array(String))
       all_group = inventory.groups["all"]?
       depths = group_depths(inventory)
@@ -1092,7 +1184,11 @@ module Krikri
       inventory.hosts.each_key do |name|
         groups = inventory.groups_for(name).dup
         groups << "all" if all_group && all_group.hosts.has_key?(name)
-        groups.sort_by! { |group_name| {depths[group_name]? || 0, group_name} }
+        groups.sort_by! do |group_name|
+          {depths[group_name]? || 0,
+           inventory.groups[group_name]?.try(&.priority) || 1_i64,
+           group_name}
+        end
         groups_by_host[name] = groups
       end
       groups_by_host
@@ -1121,7 +1217,7 @@ module Krikri
         groups = host_groups[host_name]? || [] of String
         source_dirs.each do |dir|
           groups.each do |group_name|
-            apply_vars_file([host], File.join(dir, "group_vars", group_name))
+            apply_vars_file(inventory, [host], File.join(dir, "group_vars", group_name))
           end
         end
       end
@@ -1134,7 +1230,7 @@ module Krikri
       return if source_dirs.empty?
       inventory.hosts.each do |host_name, host|
         source_dirs.each do |dir|
-          apply_vars_file([host], File.join(dir, "host_vars", host_name))
+          apply_vars_file(inventory, [host], File.join(dir, "host_vars", host_name))
         end
       end
     end
@@ -1161,6 +1257,10 @@ module Krikri
         end
       end
 
+      source.vars_file_errors.each do |hostname, error|
+        target.record_vars_file_error(hostname, error)
+      end
+
       source.groups.each do |name, group|
         target_group = target.get_or_create_group(name)
         group.hosts.each_key do |hostname|
@@ -1172,6 +1272,10 @@ module Krikri
           end
         end
         group.children.each { |child| target_group.add_child(child) }
+        if group.priority_explicit?
+          target_group.priority = group.priority
+          target_group.priority_explicit = true
+        end
         group.vars.each do |key, value|
           target_group.vars[key] = value
           if origin = group.var_origins[key]?
@@ -1347,7 +1451,7 @@ module Krikri
       end
 
       if vars_hash = hash["vars"]?.try(&.as_h?)
-        vars_hash.each { |k, v| group.vars[k.to_s] = Vault.maybe_decrypt_json(v) }
+        vars_hash.each { |k, v| group.set_variable(k.to_s, Vault.maybe_decrypt_json(v)) }
       end
 
       if children = hash["children"]?.try(&.as_a?)
@@ -1759,11 +1863,12 @@ module Krikri
               seed_entry_port(host, entry_port) if entry_port
               if host_vars_hash = host_vars.as_h?
                 host_vars_hash.each do |key, value|
-                  host.vars[key.to_s] = Vault.maybe_decrypt_json(Vault.yaml_value_to_json(value, typed_keys: true))
+                  key_text = Vault.yaml_key_text(key, typed_keys: true)
+                  host.vars[key_text] = Vault.maybe_decrypt_json(Vault.yaml_value_to_json(value, typed_keys: true))
                   if origin_path && source_map && (pos = source_map.at?("#{prefix}/hosts/#{host_key}/#{key}"))
-                    host.var_origins[key.to_s] = FileVarOrigin.new(File.expand_path(origin_path), pos[0], pos[1])
+                    host.var_origins[key_text] = FileVarOrigin.new(File.expand_path(origin_path), pos[0], pos[1])
                   end
-                  sync_inventory_host_var(host, key.to_s, value)
+                  sync_inventory_host_var(host, key_text, value)
                 end
               end
               group.add_host(host)
@@ -1773,9 +1878,10 @@ module Krikri
 
         if vars_yaml = group_data[YAML::Any.new("vars")]?.try(&.as_h?)
           vars_yaml.each do |key, value|
-            group.vars[key.to_s] = Vault.maybe_decrypt_json(Vault.yaml_value_to_json(value, typed_keys: true))
-            if origin_path && source_map && (pos = source_map.at?("#{prefix}/vars/#{key}"))
-              group.var_origins[key.to_s] = FileVarOrigin.new(File.expand_path(origin_path), pos[0], pos[1])
+            key_text = Vault.yaml_key_text(key, typed_keys: true)
+            consumed = group.set_variable(key_text, Vault.maybe_decrypt_json(Vault.yaml_value_to_json(value, typed_keys: true)))
+            if !consumed && origin_path && source_map && (pos = source_map.at?("#{prefix}/vars/#{key}"))
+              group.var_origins[key_text] = FileVarOrigin.new(File.expand_path(origin_path), pos[0], pos[1])
             end
           end
         end
@@ -1799,8 +1905,8 @@ module Krikri
           end
           vars_data.each do |var_key, var_value|
             var_name = require_inventory_name(var_key, format)
-            group.vars[var_name] = Vault.maybe_decrypt_json(Vault.yaml_value_to_json(var_value, typed_keys: true))
-            apply_toml_var_origin(group, var_name, origin_path)
+            consumed = group.set_variable(var_name, Vault.maybe_decrypt_json(Vault.yaml_value_to_json(var_value, typed_keys: true)))
+            apply_toml_var_origin(group, var_name, origin_path) unless consumed
           end
         when "children"
           children_data = value.as_a?
@@ -2132,13 +2238,15 @@ module Krikri
     # Parse variable line from INI. *path*/*line_no* label the line for
     # HostGroup#var_origins (applied to member hosts by apply_group_vars).
     private def self.parse_var_line(line : String, group_name : String, inventory : Inventory, path : String? = nil, line_no : Int32 = 0) : Nil
-      return unless line.includes?("=")
+      unless line.includes?("=")
+        raise "Expected key=value, got: #{line}"
+      end
 
       key, value = line.split("=", 2)
       group = inventory.get_or_create_group(group_name)
       key = key.strip
-      group.vars[key] = parse_value(value.strip)
-      if path
+      consumed = group.set_variable(key, parse_value(value.strip))
+      if path && !consumed
         group.var_origins[key] = FileVarOrigin.new(File.expand_path(path), line_no, 0)
       end
     end
@@ -2286,7 +2394,7 @@ module Krikri
     # state; vault failures are replayed per host exactly as the
     # uncached code recorded them.
     private class VarsFileCache
-      record Entry, vars : Hash(String, JSON::Any), origins : Hash(String, VarOrigin)?, vault_message : String?
+      record Entry, vars : Hash(String, JSON::Any), origins : Hash(String, VarOrigin)?, vault_message : String?, error : VarsFileLoadError?
 
       getter entries = Hash(String, Entry).new
 
@@ -2304,34 +2412,96 @@ module Krikri
       end
     end
 
-    private def self.cached_vars_file(cache : VarsFileCache, path : String) : VarsFileCache::Entry
-      if entry = cache.entries[path]?
-        return entry
+    private def self.deep_copy_json(value : JSON::Any) : JSON::Any
+      case raw = value.raw
+      when Hash
+        copied = Hash(String, JSON::Any).new
+        raw.each { |k, v| copied[k] = deep_copy_json(v) }
+        JSON::Any.new(copied)
+      when Array
+        JSON::Any.new(raw.map { |item| deep_copy_json(item) })
+      else
+        value
+      end
+    end
+
+    # Real's loader error normalization for a YAML syntax error in a
+    # vars file: capitalize the context and full-stop the message.
+    private def self.normalize_vars_yaml_error(message : String) : String
+      if match = message.match(/\A(.+?) at line \d+, column \d+, (while .+)\z/)
+        problem = match[1]
+        context = match[2].sub(/ at line \d+, column \d+\z/, "")
+        "#{capitalize_vars_yaml_first(context)} #{problem}."
+      else
+        stripped = message.sub(/ at line \d+, column \d+\z/, "")
+        capitalized = capitalize_vars_yaml_first(stripped)
+        capitalized.ends_with?(".") ? capitalized : "#{capitalized}."
+      end
+    end
+
+    private def self.capitalize_vars_yaml_first(text : String) : String
+      text.empty? ? text : "#{text[0].upcase}#{text[1..]}"
+    end
+
+    # Python class name combine_vars reports for a non-mapping vars file
+    # root. Ansible YAML tags int/float/string/list/dict; bool stays plain.
+    private def self.yaml_combine_type_name(value : YAML::Any) : String
+      case value.raw
+      when Bool                       then "bool"
+      when Int64                      then "_AnsibleTaggedInt"
+      when Float64                    then "_AnsibleTaggedFloat"
+      when String                     then "_AnsibleTaggedStr"
+      when Array(YAML::Any)           then "_AnsibleTaggedList"
+      when Hash(YAML::Any, YAML::Any) then "_AnsibleTaggedDict"
+      else                                 "NoneType"
+      end
+    end
+
+    private def self.cached_vars_file(cache : VarsFileCache?, path : String) : VarsFileCache::Entry
+      if cache
+        if entry = cache.entries[path]?
+          return entry
+        end
       end
       entry = begin
         text = Vault.maybe_decrypt(File.read(path))
         UnsafeValues.mark_yaml_text(text, path)
         yaml = YAML.parse(text)
         hash = yaml.as_h?
-        parsed = Hash(String, JSON::Any).new
-        origins = Hash(String, VarOrigin).new
         if hash
+          parsed = Hash(String, JSON::Any).new
+          origins = Hash(String, VarOrigin).new
           source_map = YamlSourceMap.scan(text)
           hash.each do |key, value|
-            key_str = key.to_s
+            key_str = Vault.yaml_key_text(key, typed_keys: true)
             parsed[key_str] = Vault.maybe_decrypt_json(Vault.yaml_value_to_json(value, typed_keys: true))
-            if pos = source_map.at?(key_str)
+            if pos = source_map.at?(key.to_s)
               origins[key_str] = FileVarOrigin.new(File.expand_path(path), pos[0], pos[1])
             end
           end
+          VarsFileCache::Entry.new(parsed, origins, nil, nil)
+        elsif python_falsy?(yaml)
+          # Empty/null/false-y roots are ignored by real (`if new_data:`).
+          VarsFileCache::Entry.new(Hash(String, JSON::Any).new, nil, nil, nil)
+        else
+          message = "Could not process '#{path}': failed to combine variables, expected dicts but got a 'dict' and a '#{yaml_combine_type_name(yaml)}'."
+          error = VarsFileLoadError.new(path, message, "[ERROR]: #{message}")
+          VarsFileCache::Entry.new(Hash(String, JSON::Any).new, nil, nil, error)
         end
-        VarsFileCache::Entry.new(parsed, origins, nil)
       rescue ex : Vault::Error
-        VarsFileCache::Entry.new(Hash(String, JSON::Any).new, nil, Vault.decrypt_failure_message(ex))
+        VarsFileCache::Entry.new(Hash(String, JSON::Any).new, nil, Vault.decrypt_failure_message(ex), nil)
       rescue ex : YAML::ParseException | YAML::Error
-        raise "Invalid YAML in #{path}: #{ex.message}"
+        # Real's host_group_vars fails the run's host-var load with
+        # "YAML parsing failed: ..." after the PLAY banner, rc 4; the
+        # direct parser API keeps the path-bearing message.
+        normalized = normalize_vars_yaml_error(ex.message || "invalid YAML")
+        message = "Invalid YAML in #{path}: #{ex.message}"
+        error = VarsFileLoadError.new(path, message, "[ERROR]: YAML parsing failed: #{normalized}")
+        VarsFileCache::Entry.new(Hash(String, JSON::Any).new, nil, nil, error)
       end
-      cache.entries[path] = entry
+      if cache
+        cache.entries[path] = entry
+      end
       entry
     end
 
@@ -2347,7 +2517,7 @@ module Krikri
     # The full precedence pass over a merged inventory. *inventory_dirs*
     # are the adjacent-vars directories of the `-i` sources in command-line
     # order (nil for a host-list source); the playbook tree follows them.
-    private def self.apply_inventory_vars(inventory : Inventory, inventory_dirs : Array(String?), playbook_dir : String?) : Nil
+    private def self.apply_inventory_vars(inventory : Inventory, inventory_dirs : Array(String?), playbook_dir : String?, defer_errors : Bool = false) : Nil
       # The inventory file/script's own host vars are already on each Host
       # and belong at layer 7, above every group layer. Lift them off so
       # the group layers below can fill their keys, then put them back.
@@ -2379,12 +2549,19 @@ module Krikri
       end
 
       sync_host_connection_vars(inventory)
+
+      unless defer_errors
+        if error = inventory.first_vars_file_error
+          raise error
+        end
+      end
     end
 
     # Layers 1 and 2: the inline vars a source declares on its groups.
     # ansible merges `all`'s vars first, then every named group the host
-    # belongs to sorted by (depth, name), so a deeper group - and, at equal
-    # depth, the alphabetically later one - has the last word.
+    # belongs to sorted by (depth, priority, name), so a deeper group -
+    # then higher priority, then the alphabetically later name - has the
+    # last word.
     private def self.apply_inline_group_vars(inventory : Inventory, ordered : Array(String)? = nil) : Nil
       if all_group = inventory.groups["all"]?
         inventory.hosts.each_value { |host| apply_group_vars_to_host(all_group, host) }
@@ -2403,7 +2580,7 @@ module Krikri
     # later source wins within the inventory layer and the playbook layer
     # wins over all of them.
     private def self.apply_all_group_vars_file(inventory : Inventory, dir : String, cache : VarsFileCache? = nil) : Nil
-      apply_vars_file(inventory.hosts.values, File.join(dir, "group_vars", "all"), cache)
+      apply_vars_file(inventory, inventory.hosts.values, File.join(dir, "group_vars", "all"), cache)
     end
 
     # Layer 5/6: group_vars/<group>.yml from one directory tree. Sources
@@ -2413,7 +2590,7 @@ module Krikri
     private def self.apply_named_group_vars_files(inventory : Inventory, dir : String, ordered : Array(String)? = nil, cache : VarsFileCache? = nil) : Nil
       group_vars_dir = File.join(dir, "group_vars")
       (ordered || ordered_group_names(inventory)).each do |group_name|
-        apply_vars_file(inventory.hosts_in_group(group_name), File.join(group_vars_dir, group_name), cache)
+        apply_vars_file(inventory, inventory.hosts_in_group(group_name), File.join(group_vars_dir, group_name), cache)
       end
     end
 
@@ -2422,18 +2599,23 @@ module Krikri
     private def self.apply_host_vars_files(inventory : Inventory, dir : String, cache : VarsFileCache? = nil) : Nil
       host_vars_dir = File.join(dir, "host_vars")
       inventory.hosts.each do |name, host|
-        apply_vars_file([host], File.join(host_vars_dir, name), cache)
+        apply_vars_file(inventory, [host], File.join(host_vars_dir, name), cache)
       end
     end
 
-    # Named groups in ansible's merge order: distance from `all` (a
-    # top-level group is 1, its child 2, ...) ascending, then group name
+    # Named groups in ansible's merge order (helpers.sort_groups):
+    # distance from `all` (a top-level group is 1, its child 2, ...)
+    # ascending, then ansible_group_priority ascending, then group name
     # ascending. combine_vars applies this list in order, so the last one
-    # written wins. ansible_group_priority is not modeled.
+    # written wins.
     private def self.ordered_group_names(inventory : Inventory) : Array(String)
       depths = group_depths(inventory)
       names = inventory.groups.keys.reject { |name| name == "all" }
-      names.sort_by! { |name| {depths[name]? || 1, name} }
+      names.sort_by! do |name|
+        {depths[name]? || 1,
+         inventory.groups[name]?.try(&.priority) || 1_i64,
+         name}
+      end
       names
     end
 
@@ -2539,8 +2721,8 @@ module Krikri
     # layer pass above express ansible's precedence: the caller invokes
     # layers from lowest to highest precedence, and inside one layer a
     # directory's files merge in filename order.
-    private def self.apply_vars_file(hosts : Array(Host), base_path : String, cache : VarsFileCache? = nil) : Nil
-      vars_files_for(base_path).each { |path| apply_one_vars_file(hosts, path, cache) }
+    private def self.apply_vars_file(inventory : Inventory, hosts : Array(Host), base_path : String, cache : VarsFileCache? = nil) : Nil
+      vars_files_for(base_path).each { |path| apply_one_vars_file(inventory, hosts, path, cache) }
     end
 
     # The files ansible's host_group_vars plugin loads for *base_path* (an
@@ -2578,52 +2760,28 @@ module Krikri
       found
     end
 
-    private def self.apply_one_vars_file(hosts : Array(Host), path : String, cache : VarsFileCache? = nil) : Nil
-      unless cache
-        begin
-          text = Vault.maybe_decrypt(File.read(path))
-          UnsafeValues.mark_yaml_text(text, path)
-          yaml = YAML.parse(text)
-        rescue ex : YAML::ParseException | YAML::Error
-          raise "Invalid YAML in #{path}: #{ex.message}"
-        rescue ex : Vault::Error
-          # A whole vault-armored group_vars/host_vars file is decrypted
-          # before parsing (ansible's DataLoader does the same), so a file
-          # no supplied secret can open contributes no vars rather than
-          # parsing to a bare string - the silent "encrypted group_vars are
-          # just ignored" bug of issue #1462. ansible only reads a host's
-          # vars when a play touches that host, so the refusal is recorded
-          # per affected host and raised by the play loop; a play on
-          # unrelated hosts runs normally.
-          message = Vault.decrypt_failure_message(ex)
-          hosts.each { |host| host.vault_error ||= message }
-          return
-        end
-        return unless hash = yaml.as_h?
-        source_map = YamlSourceMap.scan(text)
-        hosts.each do |host|
-          hash.each do |key, value|
-            key_str = key.to_s
-            host.vars[key_str] = Vault.maybe_decrypt_json(Vault.yaml_value_to_json(value, typed_keys: true))
-            if pos = source_map.at?(key_str)
-              host.var_origins[key_str] = FileVarOrigin.new(File.expand_path(path), pos[0], pos[1])
-            else
-              host.var_origins.delete(key_str)
-            end
-          end
-        end
+    private def self.apply_one_vars_file(inventory : Inventory, hosts : Array(Host), path : String, cache : VarsFileCache? = nil) : Nil
+      entry = cached_vars_file(cache, path)
+      if error = entry.error
+        hosts.each { |host| inventory.record_vars_file_error(host.name, error) }
         return
       end
-
-      entry = cached_vars_file(cache, path)
       if message = entry.vault_message
+        # A whole vault-armored group_vars/host_vars file is decrypted
+        # before parsing (ansible's DataLoader does the same), so a file
+        # no supplied secret can open contributes no vars rather than
+        # parsing to a bare string - the silent "encrypted group_vars are
+        # just ignored" bug of issue #1462. ansible only reads a host's
+        # vars when a play touches that host, so the refusal is recorded
+        # per affected host and raised by the play loop; a play on
+        # unrelated hosts runs normally.
         hosts.each { |host| host.vault_error ||= message }
         return
       end
       origins = entry.origins || Hash(String, VarOrigin).new
       hosts.each do |host|
         entry.vars.each do |key_str, value|
-          host.vars[key_str] = cache.deep_copy(value)
+          host.vars[key_str] = deep_copy_json(value)
           if origin = origins[key_str]?
             host.var_origins[key_str] = origin
           else
@@ -3222,7 +3380,7 @@ module Krikri
     def self.validate(inventory : Inventory) : Array(String)
       warnings = [] of String
 
-      if inventory.hosts.empty?
+      if inventory.hosts.empty? && Krikri::AnsibleConfig.localhost_warning_enabled?
         warnings << "provided hosts list is empty, only localhost is available. Note that the implicit localhost does not match 'all'"
       end
 

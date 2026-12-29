@@ -1,0 +1,15 @@
+- hosts: localhost
+  gather_facts: false
+  vars_files: a.yml
+  tasks:
+    - name: scalar vars_files string
+      debug:
+        msg: "a={{ a }} b={{ b | default('UNDEF') }}"
+- hosts: localhost
+  gather_facts: false
+  vars_files:
+    - [missing.yml, b.yml]
+  tasks:
+    - name: nested candidate list
+      debug:
+        msg: "b={{ b }}"

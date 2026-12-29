@@ -1,0 +1,13 @@
+- hosts: all
+  gather_facts: false
+  tasks:
+    - name: all must not see a failed source's partial hosts
+      debug:
+        msg: "RAN_ALL {{ inventory_hostname }}"
+
+- hosts: b1
+  gather_facts: false
+  tasks:
+    - name: named pattern still sees the partial host
+      debug:
+        msg: "RAN_B1 {{ inventory_hostname }}"

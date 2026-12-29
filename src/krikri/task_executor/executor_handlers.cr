@@ -437,6 +437,7 @@ module Krikri
     @vars_files_cache = Hash(String, Hash(String, JSON::Any)).new
     @vars_files_origins_cache = Hash(String, Hash(String, VarOrigin)).new
     @vars_files_cache_keys = Hash(String, String).new
+    @vars_files_in_progress = Set(String).new
 
     private def flatten_handler_blocks(handlers : Array(Task)) : Array(Task)
       handlers.flat_map do |handler|

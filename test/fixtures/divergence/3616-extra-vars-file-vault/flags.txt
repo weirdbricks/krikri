@@ -1,0 +1,7 @@
+--vault-password-file=pass.txt
+-e
+@vault_extra.yml
+-e
+@inline_vault_extra.yml
+-e
+@~/extra.yml

@@ -1,0 +1,4 @@
+-e
+vf_extra=vfextra
+-e
+playbook_dir=/nonexistent_extra_dir

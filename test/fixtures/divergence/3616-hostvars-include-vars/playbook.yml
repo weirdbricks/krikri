@@ -1,0 +1,17 @@
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: load include vars for localhost
+      include_vars: inc_local.yml
+- hosts: h1,h2
+  gather_facts: false
+  tasks:
+    - name: load include vars on every host
+      include_vars: inc.yml
+    - name: set fact colliding with include_vars
+      set_fact:
+        bothname: from_fact
+    - name: show hostvars entries include include_vars between facts and set_fact
+      debug:
+        msg: "h1inc={{ hostvars['h1'].incname }} h2inc={{ hostvars['h2'].incname }} both={{ hostvars['h1'].bothname }} loc={{ hostvars['localhost'].locname }}"

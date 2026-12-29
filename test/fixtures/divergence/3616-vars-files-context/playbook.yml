@@ -1,0 +1,17 @@
+- hosts: h1
+  gather_facts: false
+  vars_files:
+    - "{{ vf_extra }}.yml"
+    - "{{ playbook_dir }}/vf_magic.yml"
+    - vf1.yml
+    - "{{ vnext }}.yml"
+    - "{{ fn | default('vf_default') }}.yml"
+  tasks:
+    - name: load include_vars defining fn
+      include_vars: inc.yml
+    - name: set fact defining fn
+      set_fact:
+        fn: extrafile
+    - name: show vars_files templating context
+      debug:
+        msg: "extra={{ vf_extra_marker }} magic={{ vf_magic_marker }} earlier={{ earlier_marker }} default={{ marker }} vnext={{ vnext }}"

@@ -1,0 +1,8 @@
+[ERROR]: Error processing keyword 'gather_subset': 'nope' is undefined
+Origin: <WORK>/playbook.yml:3:18
+
+1 - hosts: localhost
+2   gather_facts: false
+3   gather_subset: "{{ nope }}"
+                   ^ column 18
+

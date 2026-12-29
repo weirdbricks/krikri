@@ -1,0 +1,26 @@
+- hosts: localhost
+  gather_facts: false
+  vars:
+    typed:
+      1: intval
+      true: boolval
+    reverse:
+      true: boolfirst
+      1: intsecond
+    floats:
+      1.0: floatval
+      1: intval2
+    none_keys:
+      null: a
+      ~: b
+    base: &base
+      a: 1
+      b: 2
+    child:
+      <<: *base
+      b: 20
+      c: 30
+  tasks:
+    - name: duplicate key warnings happen at load
+      debug:
+        msg: OK

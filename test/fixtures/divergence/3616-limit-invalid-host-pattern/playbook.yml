@@ -1,0 +1,6 @@
+- hosts: w1
+  gather_facts: false
+  tasks:
+    - name: never reached
+      debug:
+        msg: never

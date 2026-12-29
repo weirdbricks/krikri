@@ -373,7 +373,7 @@ module Krikri
         name, entry_version, invocation_vars, invocation_tags, entry_when, invocation_origins, entry_timeout, entry_when_origin, entry_source, entry_vars, entry_params = parse_role_entry(entry, play.source_file, source_map, "#{roles_prefix}/#{entry_index}")
         before_count = tasks.size
         with_entry_no_log(play, entry, play.source_file, source_map, "#{roles_prefix}/#{entry_index}") do
-          load_role(name, invocation_vars, invocation_tags, play, playbook_dir, seen, tasks, handlers, play_scope: true, role_version: entry_version, role_source: entry_source, role_when: entry_when, invocation_var_origins: invocation_origins, role_timeout: entry_timeout, dedup_vars: entry_vars, dedup_params: entry_params)
+          load_role(name, invocation_vars, invocation_tags, play, playbook_dir, seen, tasks, handlers, play_scope: true, role_version: entry_version, role_source: entry_source, role_when: entry_when, invocation_var_origins: invocation_origins, role_timeout: entry_timeout, dedup_vars: entry_vars, dedup_params: entry_params, role_params: entry_params)
         end
         apply_role_when(tasks, before_count, entry_when, entry_when_origin, entry.as_h?.try(&.["when"]?))
       end
@@ -703,6 +703,12 @@ module Krikri
       # parse_role_entry), so the dedup identity keeps the two components
       # apart while they still merge into invocation_vars at runtime.
       dedup_params : Hash(String, JSON::Any)? = nil,
+      # This entry's own top-level role params (no vars:), and the
+      # effective params inherited down a meta/main.yml dependency chain.
+      # Real's get_role_params(dep_chain) combines the chain's parents
+      # then this role's own, and they live at the "role params" tier.
+      role_params : Hash(String, JSON::Any)? = nil,
+      inherited_role_params : Hash(String, JSON::Any) = Hash(String, JSON::Any).new,
       # When non-nil, receives this role's merged defaults origins
       # (mirroring the `defaults` return value) - load_meta_dependencies
       # collects them alongside the dependency defaults.
@@ -908,6 +914,7 @@ module Krikri
       # dependency subtree below it (see inherited_entry_tags' comment), so
       # this role's own entry tags become its dependencies' inherited ones.
       entry_tags = (invocation_tags + inherited_entry_tags).uniq
+      effective_role_params = merge_role_params(inherited_role_params, role_params)
       # The ensure pop matters for diamond-shaped graphs, where the SAME
       # in_flight set is shared by sibling chains: without it, a role
       # reached through ancestor B would look in-flight to ancestor C's
@@ -915,7 +922,7 @@ module Krikri
       begin
         in_flight.add(role_dir)
         resolved_parent_vars = own_vars.merge(invocation_vars)
-        dependency_defaults = load_meta_dependencies(role_dir, play, playbook_dir, seen, tasks, handlers, parent_names, parent_paths, parent_defaults, static_play_scope?(play_scope, dedup_via_play, role_public), parent_default_origins, dependency_default_origins, in_flight, entry_tags, dyn_public_tree, resolved_parent_vars)
+        dependency_defaults = load_meta_dependencies(role_dir, play, playbook_dir, seen, tasks, handlers, parent_names, parent_paths, parent_defaults, static_play_scope?(play_scope, dedup_via_play, role_public), parent_default_origins, dependency_default_origins, in_flight, entry_tags, dyn_public_tree, resolved_parent_vars, effective_role_params)
       ensure
         in_flight.delete(role_dir)
       end
@@ -1062,9 +1069,11 @@ module Krikri
         role_tasks.unshift(validation_task)
       end
 
+      Task.register_role_params(role_vars, effective_role_params)
       (role_tasks + role_handlers).each do |task|
         task.role_defaults = defaults
         task.role_vars = role_vars
+        set_task_role_params(task, effective_role_params)
         task.role_default_origins = defaults_origins
         task.role_var_origins = role_var_origins
         task.role_files_dir = files_dir
@@ -1411,11 +1420,22 @@ module Krikri
       end
     end
 
+    # Effective role params for one load: the inherited dep-chain params
+    # with this entry's own params winning (Ansible get_role_params order).
+    private def self.merge_role_params(inherited : Hash(String, JSON::Any), own : Hash(String, JSON::Any)?) : Hash(String, JSON::Any)
+      inherited.merge(own || Hash(String, JSON::Any).new)
+    end
+
+    private def self.set_task_role_params(task : Task, params : Hash(String, JSON::Any)) : Nil
+      return if params.empty?
+      task.role_params = params
+    end
+
     # Returns the accumulated defaults of every dependency loaded (later
     # dependencies winning over earlier ones on a name collision, matching
     # Ansible's load order), for the declaring role to merge under
     # its own - see `load_role`'s `dependency_defaults` comment.
-    private def self.load_meta_dependencies(role_dir : String, play : Play, playbook_dir : String, seen : Set(String), tasks : Array(Task), handlers : Array(Task), parent_names : Array(String) = [] of String, parent_paths : Array(String) = [] of String, parent_defaults : Hash(String, JSON::Any) = Hash(String, JSON::Any).new, play_scope : Bool = false, parent_default_origins : Hash(String, VarOrigin) = Hash(String, VarOrigin).new, collected_origins : Hash(String, VarOrigin) = Hash(String, VarOrigin).new, in_flight : Set(String) = Set(String).new, ancestor_entry_tags : Array(String) = [] of String, dyn_public_tree : Bool = false, parent_invocation_vars : Hash(String, JSON::Any) = Hash(String, JSON::Any).new) : Hash(String, JSON::Any)
+    private def self.load_meta_dependencies(role_dir : String, play : Play, playbook_dir : String, seen : Set(String), tasks : Array(Task), handlers : Array(Task), parent_names : Array(String) = [] of String, parent_paths : Array(String) = [] of String, parent_defaults : Hash(String, JSON::Any) = Hash(String, JSON::Any).new, play_scope : Bool = false, parent_default_origins : Hash(String, VarOrigin) = Hash(String, VarOrigin).new, collected_origins : Hash(String, VarOrigin) = Hash(String, VarOrigin).new, in_flight : Set(String) = Set(String).new, ancestor_entry_tags : Array(String) = [] of String, dyn_public_tree : Bool = false, parent_invocation_vars : Hash(String, JSON::Any) = Hash(String, JSON::Any).new, parent_role_params : Hash(String, JSON::Any) = Hash(String, JSON::Any).new) : Hash(String, JSON::Any)
       collected = Hash(String, JSON::Any).new
       meta_path = find_main_file(File.join(role_dir, "meta")) || File.join(role_dir, "meta", "main.yml")
       return collected unless File.exists?(meta_path)
@@ -1457,7 +1477,7 @@ module Krikri
         # the Names-by-chain distinction and the ansible behaviour above).
         dep_defaults = begin
           with_entry_no_log(play, dep, meta_path, cached_source_map(meta_path), "dependencies/#{dep_index}") do
-            load_role(dep_name, dep_vars, dep_tags, play, playbook_dir, seen, tasks, handlers, nil, parent_names, parent_paths + [role_dir], parent_defaults, parent_default_origins, dep_origins, play_scope: play_scope, role_version: dep_version, role_source: dep_source, role_when: dep_when, default_origins_out: dep_default_origins, dependency_declaring_dir: role_dir, in_flight: in_flight, inherited_entry_tags: ancestor_entry_tags, dyn_public_tree: dyn_public_tree, dedup_vars: dep_entry_vars, dedup_params: dep_params)
+            load_role(dep_name, dep_vars, dep_tags, play, playbook_dir, seen, tasks, handlers, nil, parent_names, parent_paths + [role_dir], parent_defaults, parent_default_origins, dep_origins, play_scope: play_scope, role_version: dep_version, role_source: dep_source, role_when: dep_when, default_origins_out: dep_default_origins, dependency_declaring_dir: role_dir, in_flight: in_flight, inherited_entry_tags: ancestor_entry_tags, dyn_public_tree: dyn_public_tree, dedup_vars: dep_entry_vars, dedup_params: dep_params, role_params: dep_params, inherited_role_params: parent_role_params)
           end
         rescue ex : RoleNotFoundError
           # A missing DEPENDENCY reports its Origin at the dependency

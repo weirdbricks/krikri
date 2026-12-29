@@ -1,0 +1,3 @@
+
+PLAY [w1] **********************************************************************
+[ERROR]: Could not process '<WORK>/group_vars/all.yml': failed to combine variables, expected dicts but got a 'dict' and a '_AnsibleTaggedList'.

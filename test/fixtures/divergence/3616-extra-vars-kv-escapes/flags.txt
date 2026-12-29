@@ -1,0 +1,6 @@
+-e
+a\=b=c
+-e
+k=v\x41 t=a\tb u=\u00e9 n="\N{EM DASH}"
+-e
+novalue

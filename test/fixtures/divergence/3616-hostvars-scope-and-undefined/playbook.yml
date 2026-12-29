@@ -1,0 +1,12 @@
+- hosts: h1
+  connection: local
+  gather_facts: false
+  vars:
+    pvar: P1
+  tasks:
+    - name: hostvars entry renders with its own scope only
+      debug:
+        msg: "x={{ hostvars['h2'].x | default('U') }}|y={{ hostvars['h2'].y }}|good={{ hostvars['h2'].good }}"
+    - name: hostvars undefined member is undefined
+      debug:
+        msg: "d={{ hostvars['h2'].bad | default('D') }}|defined={{ hostvars['h2'].bad is defined }}"

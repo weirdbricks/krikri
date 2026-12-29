@@ -1,0 +1,16 @@
+
+PLAY [all] *********************************************************************
+skipping: no hosts matched
+
+PLAY RECAP *********************************************************************
+
+[WARNING]: Failed to parse inventory with 'ini' plugin: Failed to parse inventory: Expected key=value, got: justaword
+
+Failed to parse inventory with 'ini' plugin.
+
+<<< caused by >>>
+
+Failed to parse inventory: Expected key=value, got: justaword
+Origin: <WORK>/inventory.ini
+
+[WARNING]: Unable to parse <WORK>/inventory.ini as an inventory source

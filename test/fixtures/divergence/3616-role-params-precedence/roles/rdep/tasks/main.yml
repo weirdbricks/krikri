@@ -1,0 +1,3 @@
+- name: rdep task
+  debug:
+    msg: "rdep xdep={{ xdep | default('UNDEF') }}"

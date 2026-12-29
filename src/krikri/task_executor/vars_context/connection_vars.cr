@@ -181,7 +181,7 @@ module Krikri
       return true if task.role_defaults.try(&.has_key?(key)) || task.role_vars.try(&.has_key?(key))
       return true if task.vars.has_key?(key) || @extra_vars.has_key?(key)
       return false if @vars_files.empty?
-      load_vars_files(host).has_key?(key)
+      load_vars_files(host, task).has_key?(key)
     end
 
     # ansible_delegated_vars plus PlayContext.update_vars' connection
@@ -400,6 +400,11 @@ module Krikri
           next if key == "ansible_connection" && delegate.connection_from_cli?
           delegated[key] = value
         end
+        # Identity vars live at host-vars tier (beat inventory vars, lose
+        # to facts/play/task/extra merged below).
+        apply_host_identity_layer(delegated, delegate_host)
+        # Facts overwrite inventory host vars (real merges the fact cache
+        # after host vars and before play vars).
         set_fact_keys = @set_facts[delegate.name]?
         @facts[delegate.name]?.try do |facts|
           facts.each do |key, value|
@@ -408,39 +413,36 @@ module Krikri
             # the top-level delegated vars; the nested `ansible_facts`
             # dict keeps them.
             next if key.starts_with?("_ansible_")
-            delegated[key] ||= value unless set_fact_keys.try(&.has_key?(key))
+            next if set_fact_keys.try(&.has_key?(key))
+            delegated[key] = value
           end
         end
+      else
+        apply_host_identity_layer(delegated, delegate_host)
       end
       @play_vars.each { |key, value| delegated[key] = value }
       unless @vars_files.empty?
-        load_vars_files(delegate_host).each { |key, value| delegated[key] = value }
+        load_vars_files(delegate_host, task).each { |key, value| delegated[key] = value }
       end
-      registered = @registered_vars[delegate_host.name]?
       unless @all_role_vars.empty?
-        @all_role_vars.each do |key, value|
-          next if registered.try(&.has_key?(key))
-          delegated[key] = value
-        end
+        @all_role_vars.each { |key, value| delegated[key] = value }
       end
       unless @dyn_public_vars.empty?
-        @dyn_public_vars.each do |key, value|
-          next if registered.try(&.has_key?(key))
-          delegated[key] = value
-        end
+        @dyn_public_vars.each { |key, value| delegated[key] = value }
       end
       if role_vars = task.role_vars
-        role_vars.each do |key, value|
-          next if registered.try(&.has_key?(key))
-          delegated[key] = value
-        end
+        role_vars.each { |key, value| delegated[key] = value }
       end
       task.vars.each { |key, value| delegated[key] = value }
       if delegate
+        # include_vars then set_fact/register (real get_vars order).
         @included_vars[delegate.name]?.try(&.each { |key, value| delegated[key] = value })
-        registered.try(&.each { |key, value| delegated[key] = value })
+        @registered_vars[delegate.name]?.try(&.each { |key, value| delegated[key] = value })
         @set_facts[delegate.name]?.try(&.each { |key, value| delegated[key] = value })
       end
+      task.role_params.try(&.each { |key, value| delegated[key] = value })
+      task.include_params.try(&.each { |key, value| delegated[key] = value })
+      task.statement_vars.try(&.each { |key, value| delegated[key] = value })
       @extra_vars.each { |key, value| delegated[key] = value }
       delegated
     end

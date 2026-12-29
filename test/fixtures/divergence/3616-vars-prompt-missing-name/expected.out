@@ -1,0 +1,8 @@
+[ERROR]: Invalid vars_prompt data structure, missing 'name' key
+Origin: <WORK>/playbook.yml:4:5
+
+2   gather_facts: false
+3   vars_prompt:
+4     - prompt: "hi"
+      ^ column 5
+

@@ -1,0 +1,37 @@
+- hosts: h1
+  gather_facts: false
+  vars:
+    foo: from_play
+    bar: from_play
+    baz: from_play
+  vars_files:
+    - vf.yml
+  tasks:
+    - name: register wins over play var and task var
+      command: echo reg
+      register: foo
+      changed_when: false
+    - name: show register beats task var
+      debug:
+        msg: "foo={{ foo.stdout | default(foo) }}"
+      vars:
+        foo: from_taskvar
+    - name: include vars after register
+      include_vars: iv.yml
+    - name: show register beats include_vars and include_vars beats task var
+      debug:
+        msg: "foo={{ foo.stdout | default(foo) }} bar={{ bar }} baz={{ baz }}"
+      vars:
+        foo: from_taskvar
+        bar: from_taskvar
+        baz: from_taskvar
+    - name: set fact same name as register
+      set_fact:
+        both: from_fact
+    - name: register same name as set fact
+      command: echo last
+      register: both
+      changed_when: false
+    - name: show last write wins in set_fact/register tier
+      debug:
+        msg: "both={{ both.stdout | default(both) }}"

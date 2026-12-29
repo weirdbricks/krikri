@@ -1,0 +1,34 @@
+- hosts: h1
+  gather_facts: false
+  vars:
+    groups: PLAYGROUPS
+    inventory_hostname: PLAYINV
+    inventory_hostname_short: PLAYSHORT
+    group_names: PLAYGN
+    environment: PLAYENV
+    x: XVAL
+  environment:
+    PLAYVAR: pv
+  tasks:
+    - name: identity vars overridden by vars and magic wins over extra
+      debug:
+        msg: "ih={{ inventory_hostname }} sh={{ inventory_hostname_short }} gn={{ group_names }} g={{ groups is mapping }} ver={{ ansible_version.full }} pb={{ playbook_dir }} env={{ environment }}"
+    - name: task vars override identity vars
+      debug:
+        msg: "ih={{ inventory_hostname }} sh={{ inventory_hostname_short }} gn={{ group_names }}"
+      vars:
+        inventory_hostname: TASKINV
+        inventory_hostname_short: TASKSHORT
+        group_names: TASKGN
+    - name: task environment layer
+      debug:
+        msg: "env={{ environment }}"
+      environment:
+        TASKVAR: "{{ x }}"
+    - name: block environment layer
+      environment:
+        BLOCKVAR: bv
+      block:
+        - name: inside block
+          debug:
+            msg: "env={{ environment }}"

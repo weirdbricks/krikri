@@ -1,0 +1,11 @@
+
+PLAY [w1] **********************************************************************
+
+TASK [YAML variable-name scalar keys keep their Python types] ******************
+ok: [w1] => {
+    "msg": "s1=strone b=boolval f=floatval n=nullval"
+}
+
+PLAY RECAP *********************************************************************
+w1                         : ok=1    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+

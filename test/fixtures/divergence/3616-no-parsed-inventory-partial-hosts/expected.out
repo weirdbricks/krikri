@@ -1,0 +1,26 @@
+
+PLAY [all] *********************************************************************
+skipping: no hosts matched
+
+PLAY [b1] **********************************************************************
+
+TASK [named pattern still sees the partial host] *******************************
+ok: [b1] => {
+    "msg": "RAN_B1 b1"
+}
+
+PLAY RECAP *********************************************************************
+b1                         : ok=1    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+
+[WARNING]: Failed to parse inventory with 'ini' plugin: Failed to parse inventory: Expected key=value host variable assignment, got: foo
+
+Failed to parse inventory with 'ini' plugin.
+
+<<< caused by >>>
+
+Failed to parse inventory: Expected key=value host variable assignment, got: foo
+Origin: <WORK>/inventory.ini
+
+[WARNING]: Unable to parse <WORK>/inventory.ini as an inventory source
+[WARNING]: No inventory was parsed, only implicit localhost is available
+[WARNING]: provided hosts list is empty, only localhost is available. Note that the implicit localhost does not match 'all'

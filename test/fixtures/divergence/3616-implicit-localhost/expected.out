@@ -1,0 +1,11 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [implicit localhost address and absent inventory path vars] ***************
+ok: [localhost] => {
+    "msg": "host=127.0.0.1 conn=local if=NONE id=NONE ifdef=False iddef=False"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=1    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+

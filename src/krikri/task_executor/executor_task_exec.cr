@@ -67,7 +67,7 @@ module Krikri
     # Loads and merges this host's vars_files into one hash (later files
     # win), for the vars-context builders (executor_vars_context.cr and its parts).
     # Cached per (host, hostvars generation) - see vars_files_cache_key.
-    private def load_vars_files(host : Host) : Hash(String, JSON::Any)
+    private def load_vars_files(host : Host, task : Task? = nil) : Hash(String, JSON::Any)
       # Keyed on the hostvars generation, not just the host: this runs
       # for "Gathering Facts" too, BEFORE any fact exists, and a path
       # templated against a fact (`vars-{{ ansible_os_family }}.yml`)
@@ -77,18 +77,39 @@ module Krikri
       if cached = @vars_files_cache[cache_key]?
         return cached
       end
-
+      if @vars_files_in_progress.includes?(cache_key)
+        return Hash(String, JSON::Any).new
+      end
+      @vars_files_in_progress.add(cache_key)
+      begin
       merged = Hash(String, JSON::Any).new
       merged_origins = Hash(String, VarOrigin).new
-      base = base_context_a_for(host).dup
-      base_context_b_for(host).each { |key, value| base[key] = value }
-      # vars_files paths are play/task-arg-grade templating, not loop-
-      # source resolution - Ansible's legacy-alias synthesis applies
-      # here (see #synthesize_legacy_ssh_aliases).
-      synthesize_legacy_ssh_aliases(base)
-      substitutor = VarSubstitutor.new(vars: base, host_name: host.name)
+      # Real's get_vars vars_files stage: role defaults (play roles, then
+      # this task's role) < inventory host vars < facts < play vars, then
+      # each found file's data overlays before the next entry is templated
+      # (so earlier vars_files can template later ones). Registered vars,
+      # set_fact, include_vars and rescue failure vars are NOT in scope
+      # at this stage.
+      base = Hash(String, JSON::Any).new(initial_capacity: 128)
+      @all_role_defaults.each { |key, value| base[key] = value }
+      @dyn_public_defaults.each { |key, value| base[key] = value }
+      if task && (defaults = task.role_defaults)
+        defaults.each { |key, value| base[key] = value }
+      end
+      base_context_a_for(host).each { |key, value| base[key] = value }
 
       @vars_files.each do |candidates|
+        # temp_vars for one vars_files item: all_vars so far, overlaid by
+        # extra vars and then magic vars (magic wins over -e in real).
+        context = base.dup
+        @extra_vars.each { |key, value| context[key] = value }
+        overlay_vars_files_magic(context, host)
+        # vars_files paths are play/task-arg-grade templating, not loop-
+        # source resolution - Ansible's legacy-alias synthesis applies
+        # here (see #synthesize_legacy_ssh_aliases).
+        synthesize_legacy_ssh_aliases(context)
+        substitutor = VarSubstitutor.new(vars: context, host_name: host.name)
+
         candidates.each do |raw|
           begin
             rendered = substitutor.substitute(raw, strict: true)
@@ -138,7 +159,10 @@ module Krikri
                 # group_vars/host_vars - decrypt them at load time so a
                 # vars_files entry behaves like the same value in any
                 # other vars source.
-                merged[key_str] = Vault.maybe_decrypt_json(JSON.parse(value.to_json))
+                loaded = Vault.maybe_decrypt_json(JSON.parse(value.to_json))
+                merged[key_str] = loaded
+                # Earlier files overlay later entries' templating context.
+                base[key_str] = loaded
                 # The later file's value wins, so its origin travels with
                 # it (mirroring the value merge).
                 VarOrigin.vars_file_origins(path, [key_str]).each { |k, origin| merged_origins[k] = origin }
@@ -158,7 +182,9 @@ module Krikri
                 next if item.raw.nil?
                 item.as_h.each do |key, value|
                   key_str = key.to_s
-                  merged[key_str] = Vault.maybe_decrypt_json(JSON.parse(value.to_json))
+                  loaded = Vault.maybe_decrypt_json(JSON.parse(value.to_json))
+                  merged[key_str] = loaded
+                  base[key_str] = loaded
                   VarOrigin.vars_file_origins(path, [key_str]).each { |k, origin| merged_origins[k] = origin }
                 end
                 PlaybookParser.warn_reserved_toplevel_vars(path, item.as_h.keys.map(&.to_s))
@@ -198,6 +224,29 @@ module Krikri
       end
       @vars_files_cache_keys[host.name] = cache_key
       merged
+      ensure
+        @vars_files_in_progress.delete(cache_key)
+      end
+    end
+
+    # The magic-variable subset real's get_vars exposes while templating
+    # vars_files entries: identity vars stay at host-vars tier (fill only),
+    # while the true magic keys overwrite extra vars and earlier files.
+    # No registered/set_fact/include_vars/failure values are present.
+    private def overlay_vars_files_magic(context : Hash(String, JSON::Any), host : Host) : Nil
+      context["inventory_hostname"] ||= JSON::Any.new(host.name)
+      context["inventory_hostname_short"] ||= JSON::Any.new(host.name.split('.').first)
+      if inv = @inventory
+        context["group_names"] ||= JSON::Any.new(inv.groups_for(host.name).map { |name| JSON::Any.new(name) })
+      end
+      context["ansible_host"] ||= JSON::Any.new(implicit_localhost?(host) ? "127.0.0.1" : host.name)
+      unless context.has_key?("ansible_facts")
+        context["ansible_facts"] = JSON::Any.new(facts_dict_for(host.name))
+      end
+      context["hostvars"] = JSON::Any.new(build_hostvars)
+      context["groups"] = JSON::Any.new(build_groups)
+      run_option_magic_vars.each { |key, value| context[key] = value }
+      apply_path_magic_vars(context, host)
     end
 
     private def first_existing(roots : Array(String), candidate : String) : String?

@@ -215,7 +215,7 @@ module Krikri
       @play_vars.each { |key, value| vars_context[key] = value }
 
       unless @vars_files.empty?
-        load_vars_files(host).each { |key, value| vars_context[key] = value }
+        load_vars_files(host, task).each { |key, value| vars_context[key] = value }
       end
 
       @all_role_vars.each { |key, value| vars_context[key] = value }
@@ -283,21 +283,19 @@ module Krikri
       # left ansible_ssh_user holding the inventory's stale value, which the
       # connection's legacy-spelling-first rule then dialed (issue #2875).
       #
-      apply_vars_files_and_role_defaults(host, vars_context)
+      apply_vars_files_and_role_defaults(task, host, vars_context)
 
       apply_role_defaults_tier(task, vars_context)
 
-      # Both role-vars layers sit above play/host vars but BELOW a
-      # REGISTERED variable: Ansible ranks registered vars (19) well
-      # above role vars (15), and baseA already holds them. Verified
-      # against ansible-core 2.19.4 - a task that registers into a name
-      # its own role's vars/main.yml also defines resolves to the
-      # REGISTERED result there, where this engine used to hand back the
-      # role var and lose the command's output entirely.
+      # Role vars sit above play/host vars, and registered vars are
+      # applied later at their real nonpersistent/set_fact tier.
       apply_registered_and_role_vars(task, host, vars_context)
 
       apply_base_b_and_include_params(task, host, vars_context)
 
+      # Magic vars are applied here so task vars/connection keywords can
+      # reference them, then re-applied after extra vars so magic keeps
+      # its real rank above -e (see #apply_connection_user_and_extra_vars).
       apply_host_magic_vars(vars_context, task, host)
 
       apply_literal_delegate_vars(task, host, vars_context, include_legacy_ssh_aliases)
@@ -305,6 +303,8 @@ module Krikri
       registered = publish_and_render_task_vars(task, host, vars_context, loop_lenient_vars)
 
       apply_connection_user_and_extra_vars(task, host, vars_context, include_legacy_ssh_aliases)
+
+      apply_host_magic_vars(vars_context, task, host)
 
       apply_templated_delegate_and_connection_keys(task, host, vars_context, include_legacy_ssh_aliases)
 
@@ -353,6 +353,11 @@ module Krikri
       # live in the context itself and not only in the copy VarSubstitutor
       # makes.
       base_context_b_for(host).each { |key, value| vars_context[key] = value }
+
+      # Role params (roles: entry top-level params and meta dependency
+      # params) sit above register/set_fact/include_vars/task vars and
+      # below include params/extra vars/magic.
+      task.role_params.try(&.each { |key, value| vars_context[key] = value })
 
       # ansible-core's INCLUDE-PARAMS tier: a dynamic include_tasks:'s
       # vars: (Task#include_params, merged down the include chain) plus, for
@@ -479,21 +484,20 @@ module Krikri
         vars_context["ansible_connection"] = JSON::Any.new(connection)
       end
 
-      # remote_user: - the connection user, surfaced as ansible_user
-      # exactly as Ansible does (verified: a play-level
-      # `remote_user: playuser` renders `{{ ansible_user }}` as
-      # playuser, and a task's own remote_user: overrides it for that
-      # task). Applied before extra-vars below, which still outrank it.
-      if user = task.remote_user || @remote_user
-        vars_context["ansible_user"] = JSON::Any.new(user)
-      end
-
-      # Last word, deliberately: -e/--extra-vars outranks every other
-      # scope, including a `set_fact` executed earlier in the same play
-      # (facts arrive via base_context_b above, so applying these after
-      # it is what reproduces Ansible's "you cannot set_fact over an
-      # extra-var" behavior).
+      # -e/--extra-vars outranks every other variable scope (magic vars
+      # are re-applied by the caller after this, matching real's magic
+      # merge sitting above extra vars).
       @extra_vars.each { |key, value| vars_context[key] = value }
+
+      # remote_user: fills ansible_user only when no variable layer
+      # already names a user - real variables win over the keyword
+      # (including the legacy ansible_ssh_user spelling). The alias
+      # synthesis later copies the winner to the other spelling.
+      if user = task.remote_user || @remote_user
+        unless vars_context.has_key?("ansible_user") || vars_context.has_key?("ansible_ssh_user")
+          vars_context["ansible_user"] = JSON::Any.new(user)
+        end
+      end
 
       # Ansible's PlayContext.update_vars surfaces the RESOLVED
       # remote_user as ansible_user AND its deprecated alias when no
@@ -638,14 +642,14 @@ module Krikri
     # build_vars_context's vars_files + role-defaults tiers (issue
     # 3295): extracted verbatim; the apply order here is the
     # precedence ladder (see the retained comments).
-    private def apply_vars_files_and_role_defaults(host : Host, vars_context : Hash(String, JSON::Any)) : Nil
+    private def apply_vars_files_and_role_defaults(task : Task, host : Host, vars_context : Hash(String, JSON::Any)) : Nil
       # vars_files: sit ABOVE play vars and below role/task vars -
       # Ansible's documented order, verified live: a name set in both
       # `vars:` and a vars_file resolves to the FILE's value, and a later
       # file beats an earlier one. Merged here, straight after the tier
       # holding play_vars, so role_vars/task.vars below still win.
       unless @vars_files.empty?
-        load_vars_files(host).each { |key, value| vars_context[key] = value }
+        load_vars_files(host, task).each { |key, value| vars_context[key] = value }
       end
     end
 

@@ -3177,6 +3177,12 @@ module Krikri
     # task with "Recursive loop detected in template"; this engine
     # previously blew the C stack and crashed the whole process.
     class TemplateRecursionError < Exception
+      # Defining Origin block and variable name of the lazy value whose
+      # re-render tripped the recursion guard (see
+      # VarSubstitutor.current_preparing_var_origin) - the innermost cause
+      # stanza real prints at the variable's value token.
+      property origin : String?
+      property variable_name : String?
     end
 
     # Raised when a `{{` span in a plain task param/var value has no
@@ -3221,6 +3227,11 @@ module Krikri
     # plus the engine's own value when the JSON form cannot carry its Python
     # type (see Rerender.whole_span_typed).
     record SpanEvaluation, json : JSON::Any, boxed : KrikriJinja::AnyValue?, undefined : Bool = false
+
+    # One memoized prepared-variable value for a pure whole-span alias
+    # (`v2: "{{ v1 }}"` chains): per templating operation, so every level of
+    # a lazy alias chain is resolved once instead of re-probed per parent.
+    record PrepareVarMemoEntry, json : JSON::Any?, boxed : KrikriJinja::AnyValue?
 
     # Shared recursive re-templating helpers: re-render a value whose raw
     # form is still a String containing Jinja markers. Algorithm:
@@ -3279,6 +3290,10 @@ module Krikri
         end
         return unless recursion_error?(error)
         if error.is_a?(TemplateRecursionError)
+          if error.origin.nil? && (info = VarSubstitutor.current_preparing_var_origin)
+            error.origin = info[0]
+            error.variable_name = info[1]
+          end
           raise error
         end
         # Preserve the engine TemplateRecursionError's raw message (it is
@@ -3293,7 +3308,7 @@ module Krikri
           raise TemplateRenderUndefinedError.new(error.raw_message, File.expand_path(path))
         end
         message = error.is_a?(KrikriJinja::TemplateError) ? error.raw_message : RECURSION_ERROR_MESSAGE
-        raise TemplateRecursionError.new(message)
+        raise VarSubstitutor.recursion_error_with_origin(message)
       end
 
       def self.recursion_error?(error : Exception) : Bool
@@ -3332,7 +3347,7 @@ module Krikri
       def self.enter_retemplating : Nil
         @@retemplating_depth += 1
         if @@retemplating_depth > MAX_RETEMPLATING_DEPTH
-          raise TemplateRecursionError.new(RECURSION_ERROR_MESSAGE)
+          raise VarSubstitutor.recursion_error_with_origin(RECURSION_ERROR_MESSAGE)
         end
       end
 
@@ -3773,6 +3788,13 @@ module Krikri
     @@span_memo = {} of Fiber => Hash(String, VariableSubstitutor::SpanEvaluation)
     @@span_memo_depth = {} of Fiber => Int32
 
+    # Per-fiber per-operation memos for lazy variable preparation (pure
+    # alias chains) and unresolvable-template verdicts, sharing the same
+    # operation boundary as the span memo.
+    @@prepare_var_memo = {} of Fiber => Hash(String, VariableSubstitutor::PrepareVarMemoEntry)
+    @@unresolvable_memo = {} of Fiber => Hash(String, Bool)
+    @@prepare_var_memo_depth = {} of Fiber => Int32
+
     def self.enter_span_memo_scope : Nil
       fiber = Fiber.current
       @@span_memo[fiber] = Hash(String, VariableSubstitutor::SpanEvaluation).new if depth_value(@@span_memo_depth) == 0
@@ -3782,6 +3804,40 @@ module Krikri
     def self.exit_span_memo_scope : Nil
       drop_depth(@@span_memo_depth)
       @@span_memo.delete(Fiber.current) if depth_value(@@span_memo_depth) == 0
+    end
+
+    def self.enter_prepare_var_memo_scope : Nil
+      fiber = Fiber.current
+      if depth_value(@@prepare_var_memo_depth) == 0
+        @@prepare_var_memo[fiber] = Hash(String, VariableSubstitutor::PrepareVarMemoEntry).new
+        @@unresolvable_memo[fiber] = Hash(String, Bool).new
+      end
+      bump_depth(@@prepare_var_memo_depth)
+    end
+
+    def self.exit_prepare_var_memo_scope : Nil
+      drop_depth(@@prepare_var_memo_depth)
+      if depth_value(@@prepare_var_memo_depth) == 0
+        @@prepare_var_memo.delete(Fiber.current)
+        @@unresolvable_memo.delete(Fiber.current)
+      end
+    end
+
+    def self.with_prepare_var_memo(& : -> T) : T forall T
+      enter_prepare_var_memo_scope
+      begin
+        yield
+      ensure
+        exit_prepare_var_memo_scope
+      end
+    end
+
+    def self.prepare_var_memo : Hash(String, VariableSubstitutor::PrepareVarMemoEntry)?
+      @@prepare_var_memo[Fiber.current]?
+    end
+
+    def self.unresolvable_memo : Hash(String, Bool)?
+      @@unresolvable_memo[Fiber.current]?
     end
 
     # Memo entries are keyed by the variable SCOPE as well as the template
@@ -4405,6 +4461,29 @@ module Krikri
     # the base variable's own node (issue #2419).
     record PreparingVar, host_name : String?, name : String, text : String?, container : JSON::Any? = nil, leaf : Bool = false, ordered : Bool = false, unreached : Bool = false, access : Array(String) = [] of String
     @@preparing_vars = {} of Fiber => Array(PreparingVar)
+
+    # {defining Origin, variable name} of the outermost preparing variable
+    # that can be placed in its defining file - the value real's recursion
+    # cause stanza points at (the task-referenced variable that starts the
+    # alias cycle).
+    def self.current_preparing_var_origin : {String, String}?
+      return nil unless stack = @@preparing_vars[Fiber.current]?
+      stack.each do |preparing|
+        if origin = published_var_origin(preparing.host_name, preparing.name)
+          return {origin, preparing.name}
+        end
+      end
+      nil
+    end
+
+    def self.recursion_error_with_origin(message : String) : VariableSubstitutor::TemplateRecursionError
+      error = VariableSubstitutor::TemplateRecursionError.new(message)
+      if info = current_preparing_var_origin
+        error.origin = info[0]
+        error.variable_name = info[1]
+      end
+      error
+    end
 
     def self.push_preparing_var(host_name : String?, name : String, text : String?, container : JSON::Any? = nil) : Nil
       push_fiber_stack(@@preparing_vars, PreparingVar.new(host_name, name, text, container))
@@ -7422,14 +7501,14 @@ module Krikri
       # caller already follows. A vars hash that does NOT already carry
       # the magic entries (parse-time play vars, raw lookups) fails the
       # checks and takes the original dup-and-write path unchanged.
-      if @vars["inventory_hostname"]?.try(&.as_s?) == @host_name &&
+      if @vars.has_key?("inventory_hostname") &&
          @vars.has_key?("ansible_host") &&
          (@facts.empty? || @facts.all? { |key, value| @vars["ansible_#{key}"]? == value })
         @magic_vars_added = true
         return
       end
       ensure_owned!
-      @vars["inventory_hostname"] = JSON::Any.new(@host_name)
+      @vars["inventory_hostname"] ||= JSON::Any.new(@host_name)
       # ansible_host is inventory-derived (defaults to the inventory name);
       # ansible_hostname is a fact, undefined until real fact-gathering
       # populates it (the @facts loop below adds ansible_* keys) - a
@@ -7562,6 +7641,7 @@ module Krikri
       # re-entering substitute) share the outer operation's memo instead of
       # starting a new one.
       self.class.enter_span_memo_scope
+      self.class.enter_prepare_var_memo_scope
       # The operation's own value provenance, for a filter that deprecates
       # its INPUT (see #emit_non_string_filter_deprecation); nested
       # substitute calls share the outer operation's entries.
@@ -7571,6 +7651,7 @@ module Krikri
           substitute_measured(text, strict, output, native)
         end
       ensure
+        self.class.exit_prepare_var_memo_scope
         self.class.exit_span_memo_scope
         self.class.exit_prepared_value_scope
       end
@@ -9997,11 +10078,18 @@ module Krikri
     # task the lenient caller never wanted failed.
     def unresolvable_template?(raw : String) : Bool
       return false unless raw.includes?("{{")
-      self.class.with_suppressed_result_taint do
+      memo_key = "#{@vars.object_id}\u0000#{@host_name}\u0000#{self.class.strict_span_active?}\u0000#{self.class.deferred_walk_active?}\u0000#{self.class.marker_eval_active?}\u0000#{raw}"
+      memo = self.class.unresolvable_memo
+      if memo && memo.has_key?(memo_key)
+        return memo[memo_key]
+      end
+      verdict = self.class.with_suppressed_result_taint do
         self.class.with_deferred_leaf_scope(raw) do
           self.class.with_deferred_walk { unresolvable_template_verdict?(raw) }
         end
       end
+      memo[memo_key] = verdict if memo
+      verdict
     end
 
     # The trial render behind #unresolvable_template?, run inside its

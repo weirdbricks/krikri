@@ -1,0 +1,7 @@
+- hosts: localhost
+  gather_facts: false
+  vars_files:
+    - [1, a.yml]
+  tasks:
+    - debug:
+        msg: "ok"

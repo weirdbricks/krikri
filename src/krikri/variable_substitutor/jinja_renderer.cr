@@ -291,6 +291,12 @@ module Krikri
       end
 
       private def render_measured!(text : String) : String
+        VarSubstitutor.with_prepare_var_memo do
+          render_measured_body!(text)
+        end
+      end
+
+      private def render_measured_body!(text : String) : String
         # The lazy variable scope is built once per renderer (@vars is
         # fixed for a renderer's lifetime) and shared with #evaluate_value!;
         # each render gets its own context, so a template's `{% set %}`
@@ -1428,6 +1434,12 @@ module Krikri
       # (see #evaluate_value_once_parsed!, whose conversion half this
       # deliberately leaves to its callers).
       private def evaluate_any!(expr : String, marker_mode : Bool = false) : KrikriJinja::AnyValue
+        VarSubstitutor.with_prepare_var_memo do
+          evaluate_any_body!(expr, marker_mode)
+        end
+      end
+
+      private def evaluate_any_body!(expr : String, marker_mode : Bool = false) : KrikriJinja::AnyValue
         node = cached_expression(expr)
         # Real evaluates an expression inside ONE templating operation, and
         # using a variable as a whole value there finalizes every leaf of
@@ -1593,10 +1605,49 @@ module Krikri
       # carry its Python type (see Rerender.whole_span_typed): the reading
       # filter gets the object real's templar produced, not its JSON
       # reduction.
-      def self.prepare_var(raw_value : JSON::Any, substitutor : VarSubstitutor, name : String = "", boxed_cell : Array(KrikriJinja::AnyValue?)? = nil) : JSON::Any?
+      def self.prepare_var(raw_value : JSON::Any, substitutor : VarSubstitutor, name : String = "", boxed_cell : Array(KrikriJinja::AnyValue?)? = nil) : JSON::Any? # ameba:disable Metrics/CyclomaticComplexity
         LookupReplay.scope do |_|
-          prepare_var_unscoped(raw_value, substitutor, name, boxed_cell)
+          key = prepare_var_memo_key(raw_value, substitutor, name)
+          memo = key ? VarSubstitutor.prepare_var_memo : nil
+          if key && memo && memo.has_key?(key)
+            entry = memo[key]
+            if boxed_cell && (boxed = entry.boxed)
+              boxed_cell << boxed
+            end
+            return entry.json
+          end
+          result = prepare_var_unscoped(raw_value, substitutor, name, boxed_cell)
+          # Never memoize a still-templated bail-out result (repeat-name
+          # guard / deferred container), only a settled value or undefined.
+          cacheable = true
+          if res = result
+            if text = res.as_s?
+              cacheable = false if Krikri.templated_text?(text)
+            end
+          end
+          if key && memo && cacheable
+            memo[key] = VariableSubstitutor::PrepareVarMemoEntry.new(result, boxed_cell.try(&.last?))
+          end
+          result
         end
+      end
+
+      # Only pure whole-span variable references (`{{ v1 }}` alias chains)
+      # are memoized: their result depends solely on the scope identity and
+      # the raw text, so nested fresh resolvers can reuse it without
+      # changing lazy-container, marker, or side-effecting behavior.
+      private def self.prepare_var_memo_key(raw_value : JSON::Any, substitutor : VarSubstitutor, name : String) : String?
+        raw = raw_value.raw
+        return nil unless raw.is_a?(String)
+        return nil if name.empty?
+        return nil if VarSubstitutor.deferring_container_leaves?
+        return nil if VarSubstitutor.marker_eval_active?
+        return nil if raw.includes?(".update(")
+        stripped = raw.strip
+        return nil unless VarSubstitutor.single_top_level_span?(stripped)
+        inner = VarSubstitutor.whole_span_expression(stripped)
+        return nil unless inner.matches?(Krikri::REGEX_BARE_VAR_REF)
+        "#{substitutor.vars.object_id}\u0000#{substitutor.host_name}\u0000#{VarSubstitutor.strict_span_active?}\u0000#{name}\u0000#{raw}"
       end
 
       private def self.prepare_var_unscoped(raw_value : JSON::Any, substitutor : VarSubstitutor, name : String = "", boxed_cell : Array(KrikriJinja::AnyValue?)? = nil) : JSON::Any?
@@ -1880,25 +1931,30 @@ module Krikri
         JSON::Any.new(prepared_hosts)
       end
 
-      private def self.prepare_hostvars_entry(host_name : String, entry : JSON::Any, substitutor : VarSubstitutor, defer_unresolved : Bool = false, deferred_leaves : Hash(String, String)? = nil, paths : Array(Array(String))? = nil) : JSON::Any
+      private def self.prepare_hostvars_entry(host_name : String, entry : JSON::Any, substitutor : VarSubstitutor, _defer_unresolved : Bool = false, deferred_leaves : Hash(String, String)? = nil, paths : Array(Array(String))? = nil) : JSON::Any
         return entry if paths && paths.empty?
         host_subs = HostvarsContext.substitutor_for(host_name, substitutor.vars)
-        hash = entry.as_h? || return rerender_nested_templates(entry, host_subs, defer_unresolved, deferred_leaves)
+        hash = entry.as_h? || return rerender_nested_templates(entry, host_subs, true, deferred_leaves)
         prepared = Hash(String, JSON::Any).new(initial_capacity: hash.size)
         hash.each do |key, value|
           prepared[key] = if VarSubstitutor.resolved_var_name?(host_name, key)
                             value
                           elsif paths
-                            prepare_hostvars_member(key, value, host_subs, paths, defer_unresolved, deferred_leaves)
+                            prepare_hostvars_member(key, value, host_subs, paths, deferred_leaves)
                           else
-                            rerender_nested_templates(value, host_subs, defer_unresolved, deferred_leaves, owner: key)
+                            rerender_nested_templates(value, host_subs, true, deferred_leaves, owner: key)
                           end
         end
         JSON::Any.new(prepared)
       end
 
+      # A hostvars member is rendered lazily by ansible's HostVarsVars at
+      # the read, so a selected member whose own template bottoms out at an
+      # unset name is marked deferred (an undefined marker carrying the
+      # message/Origin) rather than left as raw template text or raised
+      # while preparing the whole hostvars dict.
       private def self.prepare_hostvars_member(key : String, value : JSON::Any, host_subs : VarSubstitutor,
-                                               paths : Array(Array(String)), defer_unresolved : Bool,
+                                               paths : Array(Array(String)),
                                                deferred_leaves : Hash(String, String)?) : JSON::Any
         whole = false
         deep = [] of Array(String)
@@ -1911,9 +1967,9 @@ module Krikri
           end
         end
         if whole
-          rerender_nested_templates(value, host_subs, defer_unresolved, deferred_leaves, owner: key)
+          rerender_nested_templates(value, host_subs, true, deferred_leaves, owner: key)
         elsif !deep.empty?
-          rerender_selected_container(value, host_subs, deep, defer_unresolved, deferred_leaves, owner: key)
+          rerender_selected_container(value, host_subs, deep, true, deferred_leaves, owner: key)
         else
           value
         end

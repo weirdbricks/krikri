@@ -472,7 +472,7 @@ module Krikri
       # into the chained stanza (live-verified p12 vs 2.19.11). A
       # template-lookup miss already owns its fourth stanza (above), so
       # the var-definition scan must not claim it.
-      chain_stanza = ex.template_origin ? nil : chain_value_failure_stanza(task, msg, host, vars_context)
+      chain_stanza = (ex.template_origin || ex.recursion_origin) ? nil : chain_value_failure_stanza(task, msg, host, vars_context)
       if chain_stanza && (cm = msg.match(/\A(Error while resolving value for '[^']+'): /))
         l3 = cm[1] + "."
         # A free-form directive's middle stanza carries the whole message
@@ -730,8 +730,12 @@ module Krikri
       # template FILE as its Origin (live-verified vs 2.21.6, issue
       # 1512). Any other lookup failure stays three stanzas.
       template_miss_cause = nil
-      if (template_path = ex.template_origin) &&
+      if (recursion_origin = ex.recursion_origin) &&
          (m = msg.match(/\A(Error while resolving value for '[^']+'): (.*)\z/m))
+        l3 = m[1] + "."
+        template_miss_cause = m[2] + "\n" + recursion_origin + "\n"
+      elsif (template_path = ex.template_origin) &&
+            (m = msg.match(/\A(Error while resolving value for '[^']+'): (.*)\z/m))
         l3 = m[1] + "."
         template_miss_cause = m[2] + "\n" +
                               ErrorBlock.origin_context(File.expand_path(template_path), 0, nil, show_content: false) + "\n"

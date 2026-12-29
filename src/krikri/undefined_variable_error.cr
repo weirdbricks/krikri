@@ -24,6 +24,8 @@ module Krikri
     # the message prefix (#3301).
     property? value_resolution_wrapped : Bool = false
 
+    property recursion_origin : String?
+
     def initialize(message : String, @blamed_name : String? = nil, @attribute_miss : Bool = false)
       super(message)
     end

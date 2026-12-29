@@ -1,0 +1,31 @@
+- hosts: h1
+  gather_facts: false
+  vars:
+    ansible_user: pvaruser
+  tasks:
+    - name: play var wins over remote_user keyword
+      debug:
+        msg: "u={{ ansible_user }} su={{ ansible_ssh_user }}"
+      remote_user: kwuser
+    - name: task var wins over remote_user keyword
+      debug:
+        msg: "u={{ ansible_user }} su={{ ansible_ssh_user }}"
+      vars:
+        ansible_user: tvaruser
+      remote_user: kwuser2
+- hosts: h1
+  gather_facts: false
+  vars:
+    ansible_ssh_user: legacyuser
+  tasks:
+    - name: legacy ansible_ssh_user var wins over remote_user keyword
+      debug:
+        msg: "u={{ ansible_user | default('UNDEF') }} su={{ ansible_ssh_user }}"
+      remote_user: kwlegacy
+- hosts: h1
+  gather_facts: false
+  tasks:
+    - name: keyword fills ansible_user when no variable names one
+      debug:
+        msg: "u={{ ansible_user | default('UNDEF') }} su={{ ansible_ssh_user | default('UNDEF') }}"
+      remote_user: kwonly

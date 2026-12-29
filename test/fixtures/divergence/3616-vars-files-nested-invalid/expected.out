@@ -1,0 +1,10 @@
+[ERROR]: Invalid `vars_files` value of type 'int'.
+Origin: <WORK>/playbook.yml:4:8
+
+2   gather_facts: false
+3   vars_files:
+4     - [1, a.yml]
+         ^ column 8
+
+A `vars_files` value should either be a string or list of strings.
+

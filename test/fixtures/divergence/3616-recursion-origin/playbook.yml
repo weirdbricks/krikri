@@ -1,0 +1,16 @@
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    self_ref: "{{ self_ref | default('S') }}"
+    a: "{{ b }}"
+    b: "{{ a }}"
+  tasks:
+    - name: self ref recursion origin
+      debug:
+        msg: "{{ self_ref }}"
+      ignore_errors: true
+    - name: mutual recursion origin
+      debug:
+        msg: "{{ a }}"
+      ignore_errors: true

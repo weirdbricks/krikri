@@ -1,0 +1,28 @@
+- name: include vars into role scope
+  include_vars: inc.yml
+- name: include vars for include-param key
+  include_vars: inv_inc.yml
+- name: register colliding name
+  command: echo reg
+  register: regname
+  changed_when: false
+- name: set fact colliding name
+  set_fact:
+    factname: from_fact
+- name: show role params beat register set_fact include_vars role vars
+  debug:
+    msg: "regname={{ regname.stdout | default(regname) }} factname={{ factname }} taskname={{ taskname }} incname={{ incname }} incparam={{ incparam }} over={{ over }}"
+- name: show role params beat task vars
+  debug:
+    msg: "regname={{ regname.stdout | default(regname) }} factname={{ factname }} taskname={{ taskname }} incname={{ incname }}"
+  vars:
+    regname: from_taskvar
+    factname: from_taskvar
+    taskname: from_taskvar
+    incname: from_taskvar
+- name: include nested tasks
+  include_tasks: nested.yml
+- name: include params beat role params
+  include_tasks: incparams.yml
+  vars:
+    incparam: from_include_params

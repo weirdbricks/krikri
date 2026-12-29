@@ -143,19 +143,20 @@ module Krikri
 
       result = Hash(String, JSON::Any).new(initial_capacity: 128)
       host.vars.each { |key, value| result[key] = value }
-      @play_vars.each { |key, value| result[key] = value }
-      # Optional: a delegate need not be a host of this play (see
-      # delegated_base_vars_for), so its stores may never have been made.
-      @registered_vars[host.name]?.try(&.each { |key, value| result[key] = value })
+      # Real's Host.get_vars combines the host's own vars with its
+      # inventory_hostname/inventory_hostname_short/group_names magic, so
+      # those beat an inventory var of the same name but sit BELOW facts
+      # (which the next block overwrites), play vars, vars_files, role/task
+      # vars, include_vars, set_fact/register, role/include params and
+      # extra vars.
+      apply_host_identity_layer(result, host)
 
       # Ordinary gathered facts (setup:/package_facts:/service_facts:/
       # etc, i.e. everything in @facts that ISN'T also in @set_facts)
-      # fill in here LAST, via `||=` - Ansible's "host facts" tier
-      # sits below play vars/inventory vars/registered vars, so any of
-      # those already present in `result` must win. A key present in
-      # BOTH @facts and @set_facts (the set_fact case) is skipped here
-      # entirely; base_context_b_for applies it unconditionally at the
-      # correct high tier instead.
+      # overwrite inventory host vars here - real merges the fact cache
+      # after host vars and before play vars. A key present in BOTH @facts
+      # and @set_facts (a cacheable set_fact) is skipped here and applied
+      # unconditionally at base_context_b_for's high tier instead.
       set_fact_keys = @set_facts[host.name]?
       @facts[host.name]?.try do |host_facts|
         host_facts.each do |key, value|
@@ -170,9 +171,11 @@ module Krikri
           # 2.21.6, and needed now that a shared pickle cache feeds
           # Ansible-written facts into this store.
           next if key.starts_with?("_ansible_")
-          result[key] ||= value
+          result[key] = value
         end
       end
+
+      @play_vars.each { |key, value| result[key] = value }
 
       @base_context_a_cache[host.name] = result
       @base_context_a_generation[host.name] = @hv_generation
@@ -208,6 +211,13 @@ module Krikri
       result = Hash(String, JSON::Any).new(initial_capacity: 128)
       @included_vars[host.name]?.try(&.each { |key, value| result[key] = value })
       @failure_vars[host.name]?.try(&.each { |key, value| result[key] = value })
+      # register: and set_fact: share Ansible's nonpersistent/set_fact
+      # cache tier, above include_vars and task/role vars. apply them in
+      # the same order the stores' bookkeeping expects: store_registered_var
+      # clears a same-named @set_facts entry, and a later set_fact leaves
+      # @registered_vars alone, so applying set_facts last makes the last
+      # write win.
+      @registered_vars[host.name]?.try(&.each { |key, value| result[key] = value })
       # Only the set_fact subset rides at this high tier - see the
       # @set_facts ivar comment. Ordinary gathered facts (setup:/
       # package_facts:/service_facts:/etc) are filled in at the LOW
@@ -405,7 +415,7 @@ module Krikri
     # excluded to avoid infinite recursion) - inventory vars + facts +
     # registered vars + set_facts covers every real-world hostvars[...]
     # use seen so far.
-    private def build_hostvars : Hash(String, JSON::Any)
+    private def build_hostvars : Hash(String, JSON::Any) # ameba:disable Metrics/CyclomaticComplexity
       if (cache = @hostvars_cache) && @hostvars_cache_generation == @hv_generation
         return cache
       end
@@ -422,6 +432,16 @@ module Krikri
           next if key == "ansible_connection" && other_host.connection_from_cli?
           entry[key] = value
         end
+        # Identity vars live at the host-vars tier: they beat an inventory
+        # var of the same name, but lose to facts/include_vars/set_fact/
+        # extra vars merged below.
+        entry["inventory_hostname"] = JSON::Any.new(other_host.name)
+        entry["inventory_hostname_short"] = JSON::Any.new(other_host.name.split('.').first)
+        if inv = @inventory
+          group_names = inv.groups_for(other_host.name)
+          group_names = ["ungrouped"] if group_names.empty?
+          entry["group_names"] = JSON::Any.new(group_names.map { |name| JSON::Any.new(name) })
+        end
         @facts[other_host.name]?.try do |facts|
           facts.each do |key, value|
             # Same clean_facts -> strip_internal_keys rule as
@@ -434,22 +454,24 @@ module Krikri
             entry[key] = value
           end
         end
+        # include_vars rides between facts and registered/set_fact in
+        # real's get_vars merge order.
+        @included_vars[other_host.name]?.try(&.each { |key, value| entry[key] = value })
         @registered_vars[other_host.name]?.try(&.each { |key, value| entry[key] = value })
-        # set_facts rank ABOVE both (Ansible's "set_facts / registered
-        # vars" tier sits near the very top of the precedence ladder), so
-        # they merge last. They also land in @facts via
-        # merge_ansible_facts, but the run-scoped store's re-gather merges
-        # rather than the entry staying hand-synced with @set_facts - a
-        # host whose play-2 re-gather ran while a play-1 set_fact exists
-        # must still show the set_fact value here (verified against
-        # ansible-core 2.19.11).
+        # set_facts rank ABOVE registered (same tier, last write wins via
+        # the stores' bookkeeping), so they merge last. They also land in
+        # @facts via merge_ansible_facts, but the run-scoped store's
+        # re-gather merges rather than the entry staying hand-synced with
+        # @set_facts - a host whose play-2 re-gather ran while a play-1
+        # set_fact exists must still show the set_fact value here (verified
+        # against ansible-core 2.19.11).
         @set_facts[other_host.name]?.try(&.each { |key, value| entry[key] = value })
         # Extra vars are the top tier of every host's get_vars(), so they
         # land on every entry (issue #2680) - ranked below a delegating
         # host's own registered/set_fact same-name write is impossible
-        # here because extra vars outrank that tier in real too.
+        # here because extra vars outrank that tier in real too. Extra
+        # vars also override the identity keys above.
         @extra_vars.each { |key, value| entry[key] = value }
-        entry["inventory_hostname"] = JSON::Any.new(other_host.name)
         # Ansible's hostvars view carries the play magic variables on
         # EVERY host's entry (verified live against ansible-core 2.19.11:
         # an add_host-created host's entry holds inventory_hostname_short,
@@ -458,87 +480,40 @@ module Krikri
         # ansible_play_name, ansible_inventory_sources, ansible_run_tags,
         # ansible_skip_tags, ansible_verbosity, ansible_play_hosts_all/
         # ansible_play_hosts/play_hosts/ansible_play_batch alongside its
-        # own vars). This
-        # engine's entries historically carried only inventory_hostname +
-        # the host's own vars - reads through hostvars fell back to the
-        # READING host's scope for everything else (HostvarsContext), so a
-        # cross-host read of a PER-HOST magic var (group_names most
-        # prominently) silently returned the reading host's value. The
-        # add_host path diverged hardest (the new host's groups are
-        # invisible to every other host's hostvars read) and was enriched
-        # first; ordinary inventory hosts kept the fallback - but the
-        # fallback only exists for the hand-rolled evaluators. The JINJA
-        # template path turns each hostvars entry into a plain dict
-        # (prepare_hostvars), so `hostvars[inventory_hostname].
-        # group_names[0]` on an ordinary inventory host died with
+        # own vars). This engine's entries historically carried only
+        # inventory_hostname + the host's own vars - reads through hostvars
+        # fell back to the READING host's scope for everything else
+        # (HostvarsContext), so a cross-host read of a PER-HOST magic var
+        # (group_names most prominently) silently returned the reading
+        # host's value. The JINJA template path turns each hostvars entry
+        # into a plain dict (prepare_hostvars), so `hostvars[inventory_
+        # hostname].group_names[0]` on an ordinary inventory host died with
         # "object of type 'dict' has no attribute 'group_names'"
         # (bilalcaliskan.redis's redis.conf.j2, round 5210000). Every
         # host's entry now carries the full play-magic set, exactly like
         # real's hostvars view.
         enrich_hostvars_entry(entry, other_host)
-        # No synthesized ansible_host here: Ansible's hostvars magic
-        # view carries ONLY actually-defined vars (inventory + facts +
-        # registered), and `{{ ansible_host }}` falls back to the
-        # inventory hostname through the CONNECTION-var path
-        # (vars_context["ansible_host"] ||= host.name, see
-        # #apply_identity_magic_vars), not
-        # through hostvars. Verified live against ansible-core 2.19.11:
-        # a host whose inventory defines no ansible_host has NO
-        # ansible_host key in hostvars[h] (and
-        # `map('extract', hostvars, 'ansible_host')` hard-fails with
-        # "object of type 'HostVarsVars' has no attribute 'ansible_host'"),
-        # while `{{ ansible_host }}` on the current host still renders the
-        # hostname. The synthesis used to feed exactly that extract shape
-        # a fabricated value, letting a bad-inventory playbook
-        # Ansible aborts on task 1 run on with hostname garbage in place
-        # of the IP list.
         result[other_host.name] = JSON::Any.new(entry)
       end
-      # ansible-core's InventoryManager ALWAYS synthesizes an implicit
-      # "localhost" pseudo-host when no inventory defines one, and exposes it
-      # via hostvars['localhost'] from ANY play - even one targeting entirely
-      # different machines (verified live against ansible-core 2.19.11: the
-      # implicit entry carries inventory_hostname/inventory_hostname_short,
-      # group_names: [], ansible_host, ansible_connection: local, and no
-      # inventory_file). round900712 gzm55.require_implicity_localhost asserts
-      # exactly that absence from a play targeting a remote host and failed
-      # here with "object of type 'dict' has no attribute 'localhost'" - this
-      # is the hostvars-visibility slice of implicit localhost only, not the
-      # inventory-loader-level gap noted on #apply_path_magic_vars (the
-      # loader still defaults to inventory.ini instead of implicit localhost
-      # when -i is omitted). An explicitly inventory-defined localhost keeps
-      # its real entry untouched, matching Ansible's explicit-over-
-      # implicit precedence, and no facts are gathered for the implicit one -
-      # nothing runs against it unless a task explicitly targets localhost.
       unless result.has_key?("localhost")
         implicit = Hash(String, JSON::Any).new
         implicit["inventory_hostname"] = JSON::Any.new("localhost")
         implicit["inventory_hostname_short"] = JSON::Any.new("localhost")
         implicit["group_names"] = JSON::Any.new(Array(JSON::Any).new)
-        implicit["ansible_host"] = JSON::Any.new("localhost")
+        implicit["ansible_host"] = JSON::Any.new("127.0.0.1")
         implicit["ansible_connection"] = JSON::Any.new("local")
         implicit["ansible_config_file"] = ansible_config_file_magic_var
         if playbook_python = ControllerPython.ansible_python || ControllerPython.executable
           implicit["ansible_playbook_python"] = JSON::Any.new(playbook_python)
         end
-        # Real sets it as a host var on the implicit host, so it shows up
-        # in hostvars too (inventory/data.py `_create_implicit_localhost`
-        # does `set_variable("ansible_python_interpreter",
-        # sys.executable)`) - issue #1005.
         ControllerPython.apply_implicit_localhost_interpreter(implicit)
-        # The implicit entry is not one of the loop's inventory hosts, so it
-        # missed the facts/registered/set_facts merge those entries get - but
-        # `delegate_to: localhost` + `delegate_facts: true` (Ansible's
-        # run_once stash idiom, issue #755) writes exactly those stores under
-        # "localhost", and real Ansible serves them straight back through
-        # hostvars['localhost'] (verified live vs 2.20.1). Same precedence
-        # order as the inventory-host entries above: set_facts last.
         @facts["localhost"]?.try do |facts|
           facts.each do |key, value|
             next if key.starts_with?("_ansible_")
             implicit[key] = value
           end
         end
+        @included_vars["localhost"]?.try(&.each { |key, value| implicit[key] = value })
         @registered_vars["localhost"]?.try(&.each { |key, value| implicit[key] = value })
         @set_facts["localhost"]?.try(&.each { |key, value| implicit[key] = value })
         @extra_vars.each { |key, value| implicit[key] = value }
@@ -571,7 +546,10 @@ module Krikri
     # without any of them while krikri's carried five (issue #2290). They
     # are still in the running host's own scope (build_vars_context).
     private def enrich_hostvars_entry(entry : Hash(String, JSON::Any), host : Host) : Nil
-      entry["inventory_hostname_short"] = JSON::Any.new(host.name.split('.').first)
+      # Identity keys were laid at the host-vars tier by the caller (so
+      # later facts/include_vars/set_fact/extra vars may override them);
+      # only fill them here when the caller has no such layer.
+      entry["inventory_hostname_short"] ||= JSON::Any.new(host.name.split('.').first)
       if inv = @inventory
         # Real's reconcile_inventory puts a host that belongs to no other
         # group in 'ungrouped', so its group_names reads ["ungrouped"] -
@@ -580,7 +558,7 @@ module Krikri
         # group_names ["ungrouped"], the same as an inventory host).
         group_names = inv.groups_for(host.name)
         group_names = ["ungrouped"] if group_names.empty?
-        entry["group_names"] = JSON::Any.new(group_names.map { |name| JSON::Any.new(name) })
+        entry["group_names"] ||= JSON::Any.new(group_names.map { |name| JSON::Any.new(name) })
       end
       entry["groups"] = JSON::Any.new(build_groups)
       # Ansible's entry carries the ansible_facts dict form too - an empty

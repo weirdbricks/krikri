@@ -1,0 +1,71 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [vars keys without forcing bad members] ***********************************
+ok: [localhost] => {
+    "msg": [
+        "a",
+        "c",
+        "p"
+    ]
+}
+
+TASK [vars membership and undefined member default] ****************************
+ok: [localhost] => {
+    "msg": "p=True|c=True|cd=D"
+}
+
+TASK [vars lazy container member] **********************************************
+ok: [localhost] => {
+    "msg": "pb=ok|a=hello"
+}
+
+TASK [vars snapshot excludes task-scope-only magic] ****************************
+ok: [localhost] => {
+    "msg": "fh=False|mc=False"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=4    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+
+[WARNING]: Deprecation warnings can be disabled by setting `deprecation_warnings=False` in ansible.cfg.
+[DEPRECATION WARNING]: The internal "vars" dictionary is deprecated. This feature will be removed from ansible-core version 2.24.
+Origin: <WORK>/playbook.yml:12:14
+
+10     - name: vars keys without forcing bad members
+11       debug:
+12         msg: "{{ vars.keys() | select('in', ['p','c','a']) | sort }}"
+                ^ column 14
+
+Use the `vars` and `varnames` lookups instead.
+
+[DEPRECATION WARNING]: The internal "vars" dictionary is deprecated. This feature will be removed from ansible-core version 2.24.
+Origin: <WORK>/playbook.yml:15:14
+
+13     - name: vars membership and undefined member default
+14       debug:
+15         msg: "p={{ 'p' in vars }}|c={{ 'c' in vars }}|cd={{ vars['c'] | default('D') }}"
+                ^ column 14
+
+Use the `vars` and `varnames` lookups instead.
+
+[DEPRECATION WARNING]: The internal "vars" dictionary is deprecated. This feature will be removed from ansible-core version 2.24.
+Origin: <WORK>/playbook.yml:18:14
+
+16     - name: vars lazy container member
+17       debug:
+18         msg: "pb={{ vars['p'].b }}|a={{ vars['a'] }}"
+                ^ column 14
+
+Use the `vars` and `varnames` lookups instead.
+
+[DEPRECATION WARNING]: The internal "vars" dictionary is deprecated. This feature will be removed from ansible-core version 2.24.
+Origin: <WORK>/playbook.yml:21:14
+
+19     - name: vars snapshot excludes task-scope-only magic
+20       debug:
+21         msg: "fh={{ 'ansible_failed_hosts' in vars }}|mc={{ 'ansible_module_compression' in vars }}"
+                ^ column 14
+
+Use the `vars` and `varnames` lookups instead.
+

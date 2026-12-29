@@ -38,7 +38,7 @@ describe "environment keyword as a task variable" do
     output.must_include("\"msg\": \"Command = [] x\"")
   end
 
-  it "does not override a user-defined environment variable" do
+  it "overrides a user-defined environment variable with the keyword value" do
     status, output = run_playbook(<<-YAML)
       - hosts: localhost
         connection: local
@@ -46,12 +46,12 @@ describe "environment keyword as a task variable" do
         vars:
           environment: "user-env-wins"
         tasks:
-          - name: render the user value
+          - name: render the keyword value
             ansible.builtin.debug:
               msg: "Command = {{ environment }} x"
       YAML
 
     status.success?.must_equal(true)
-    output.must_include("\"msg\": \"Command = user-env-wins x\"")
+    output.must_include("\"msg\": \"Command = [] x\"")
   end
 end

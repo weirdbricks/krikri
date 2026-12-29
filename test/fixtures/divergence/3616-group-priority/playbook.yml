@@ -1,0 +1,6 @@
+- hosts: h1
+  gather_facts: false
+  tasks:
+    - name: group priority consumes the var and orders group_vars files
+      debug:
+        msg: "shared={{ shared }} prio={{ ansible_group_priority | default('UNDEF') }} defined={{ ansible_group_priority is defined }}"

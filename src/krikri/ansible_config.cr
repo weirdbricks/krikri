@@ -439,6 +439,34 @@ module Krikri
       true
     end
 
+    # LOCALHOST_WARNING: ANSIBLE_LOCALHOST_WARNING /
+    # [defaults] localhost_warning - gates the "provided hosts list is
+    # empty, only localhost is available" warning when the inventory has
+    # no hosts. env outranks ini, default true.
+    def self.localhost_warning_enabled? : Bool
+      if from_env = ENV["ANSIBLE_LOCALHOST_WARNING"]?
+        return boolean(from_env)
+      end
+      if from_ini = get("defaults", "localhost_warning")
+        return boolean(from_ini)
+      end
+      true
+    end
+
+    # INVENTORY_UNPARSED_WARNING: ANSIBLE_INVENTORY_UNPARSED_WARNING /
+    # [inventory] inventory_unparsed_warning - gates "No inventory was
+    # parsed, only implicit localhost is available". env outranks ini,
+    # default true.
+    def self.inventory_unparsed_warning_enabled? : Bool
+      if from_env = ENV["ANSIBLE_INVENTORY_UNPARSED_WARNING"]?
+        return boolean(from_env)
+      end
+      if from_ini = get("inventory", "inventory_unparsed_warning")
+        return boolean(from_ini)
+      end
+      true
+    end
+
     # ALLOW_EMBEDDED_TEMPLATES: [defaults] allow_embedded_templates /
     # ANSIBLE_ALLOW_EMBEDDED_TEMPLATES - ansible-core 2.19's temporary
     # opt-out from the embedded-template feature (base.yml). With it off,

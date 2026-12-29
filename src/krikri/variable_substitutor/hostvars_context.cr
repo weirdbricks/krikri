@@ -15,36 +15,36 @@ module Krikri
     # inventory where `who: "{{ myname }}"` read through
     # `hostvars['h2'].who` came back with the reading host's `myname`.
     #
-    # The rendering scope built here is the other host's own entry
-    # (inventory vars + facts + registered vars + inventory_hostname, as
-    # assembled by TaskExecutor#build_hostvars) laid OVER the reading
-    # host's scope: entry keys win, everything the entry does not carry
-    # (play/role vars, shared magic vars like groups/playbook_dir,
-    # hostvars itself) falls back to the reading host's scope - for two
-    # hosts in the same play those are identical in Ansible, and the
-    # entry carries every per-host difference. Lookups are unaffected:
-    # `hostvars['h2'].missing_key` still resolves against the raw entry
-    # alone (undefined), exactly as before - only the re-render of a
-    # value that WAS found uses this scope.
+    # The rendering scope built here is the other host's own hostvars
+    # entry ALONE (inventory vars + facts + registered/set_facts +
+    # inventory_hostname + the entry magic vars, as assembled by
+    # TaskExecutor#build_hostvars). Ansible's HostVars.raw_get() calls
+    # get_vars(host=host, include_hostvars=False) with no play/task, so
+    # play/role/task vars, task-layer magic vars and hostvars itself are
+    # NOT in the other host's rendering scope - a host_vars template
+    # `x: "{{ pvar }}"` read through hostvars['h2'] is undefined even
+    # though the reading host has a play var `pvar`. Lookups are
+    # unaffected: `hostvars['h2'].missing_key` resolves against the raw
+    # entry alone (undefined), exactly like before - only the re-render
+    # of a value that WAS found uses this scope.
     #
-    # Unsafe-data semantics stay per host: the merged scope's
-    # inventory_hostname (and therefore its resolved-var-name registry
-    # via VarSubstitutor.host_from_vars) is the OTHER host's, so its own
+    # Unsafe-data semantics stay per host: the scope's inventory_hostname
+    # (and therefore its resolved-var-name registry via
+    # VarSubstitutor.host_from_vars) is the OTHER host's, so its own
     # registered results/set_facts stay execution-resolved (never
     # re-rendered) while the reading host's registry does not silence
     # the other host's author vars. The value-level registry
     # (UnsafeValues.unsafe_text?) is process-global text matching and
     # already guards hostile content relayed through hostvars either way.
     module HostvarsContext
-      # Identity-keyed cache: (raw entry hash, reading scope hash) pair ->
-      # merged scope. Both objects are rebuilt by the executor whenever
-      # the underlying vars change (hostvars per hv_generation, the vars
-      # context per task), so a stale pair can never be served: the
-      # cache holds strong references to both objects and validates
-      # identity on every hit. Capped because the pair is rebuilt per
-      # task/generation - a long run would otherwise accumulate dead
-      # keys; clearing just costs one rebuild.
-      @@cache = {} of {UInt64, UInt64} => Tuple(Hash(String, JSON::Any), Hash(String, JSON::Any), Hash(String, JSON::Any))
+      # Identity-keyed cache: raw entry hash -> the entry's own rendering
+      # scope. The entry object is rebuilt by the executor whenever the
+      # underlying hostvars change (per hv_generation), so a stale entry
+      # can never be served: the cache holds a strong reference and
+      # validates identity on every hit. Capped because the entry is
+      # rebuilt per task/generation - a long run would otherwise
+      # accumulate dead keys; clearing just costs one rebuild.
+      @@cache = {} of UInt64 => Tuple(Hash(String, JSON::Any), Hash(String, JSON::Any))
       MAX_CACHE_ENTRIES = 256
 
       # Whether *source_expr* reads a hostvars entry key that is
@@ -126,30 +126,28 @@ module Krikri
         return nil if key_text.empty?
         host = quoted_literal(key_text) || resolve_key_expr(key_text, vars) || return nil
         entry = vars["hostvars"]?.try(&.as_h?).try(&.[host]?).try(&.as_h?) || return nil
-        return nil unless entry["inventory_hostname"]?.try(&.as_s?) == host
+        return nil unless entry.has_key?("inventory_hostname") || entry.has_key?("ansible_facts")
         host
       end
 
-      # The other host's rendering scope: its raw entry laid over the
-      # reading host's vars (entry wins), with inventory_hostname pinned
-      # to the other host so the per-host unsafe-name registry resolves
-      # correctly even for an entry that lacks the marker. nil when
-      # *host* has no hostvars entry (the caller then keeps the current
-      # scope, the pre-existing behavior).
+      # The other host's rendering scope: its own raw entry, with
+      # inventory_hostname pinned to the other host so the per-host
+      # unsafe-name registry resolves correctly even for an entry that
+      # lacks the marker. nil when *host* has no hostvars entry (the
+      # caller then keeps the current scope, the pre-existing behavior).
       def self.merged_vars(host : String, vars : Hash(String, JSON::Any)) : Hash(String, JSON::Any)?
         entry = vars["hostvars"]?.try(&.as_h?).try(&.[host]?).try(&.as_h?) || return nil
 
-        key = {entry.object_id, vars.object_id}
-        if (cached = @@cache[key]?) && cached[0].same?(entry) && cached[1].same?(vars)
-          return cached[2]
+        key = entry.object_id
+        if (cached = @@cache[key]?) && cached[0].same?(entry)
+          return cached[1]
         end
         @@cache.clear if @@cache.size >= MAX_CACHE_ENTRIES
 
-        merged = vars.dup
-        entry.each { |name, value| merged[name] = value }
-        merged["inventory_hostname"] = JSON::Any.new(host)
-        @@cache[key] = {entry, vars, merged}
-        merged
+        scope = entry.dup
+        scope["inventory_hostname"] ||= JSON::Any.new(host)
+        @@cache[key] = {entry, scope}
+        scope
       end
 
       # A VarSubstitutor rendering as the other host - same merged scope,

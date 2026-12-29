@@ -1,0 +1,8 @@
+- hosts: localhost
+  gather_facts: false
+  vars_files:
+    - ../3616-relative-escape.yml
+  tasks:
+    - name: parent traversal must not lexically land in playdir
+      debug:
+        msg: "a={{ a | default('UNDEF') }}"

@@ -1,13 +1,15 @@
 require "json"
+require "yaml"
+require "system/user"
+require "./ansible_splitter"
 require "./unsafe_values"
 require "./var_origin"
 require "./vault"
-require "yaml"
 
 module Krikri
   # `-e` / `--extra-vars`, Ansible's highest-precedence variable
   # scope. Every accepted form below was checked against a
-  # ansible-core 2.19.4 before being implemented here:
+  # ansible-core 2.21.6 before being implemented here:
   #
   #   -e key=value            one or more whitespace-separated k=v pairs;
   #                           the value is ALWAYS a string, so
@@ -15,7 +17,8 @@ module Krikri
   #                           not the integer 5
   #   -e '{"k": 1}'          a JSON object - real types preserved, so
   #                           num stays an int here
-  #   -e @vars.yml            load a YAML (or JSON) file
+  #   -e @vars.yml            load a YAML (or JSON) file, whole-file or
+  #                           inline vault values decrypted
   #   repeated -e             later occurrences win on a key collision
   #
   # Precedence relative to everything else is handled by the executor,
@@ -56,25 +59,65 @@ module Krikri
       {merged, origins}
     end
 
+    # The dispatch reads the RAW occurrence, never a stripped copy: real's
+    # load_extra_vars skips only a falsy string, so `-e '   '` and a
+    # leading-space JSON/`@file` go through parse_kv, and a trailing space
+    # in an `@file` path is part of the path.
     private def self.parse_one_with_origins(raw : String) : {Hash(String, JSON::Any), Hash(String, VarOrigin)?}
-      value = raw.strip
-      raise Error.new("--extra-vars given an empty value") if value.empty?
+      if raw.empty?
+        empty = {} of String => JSON::Any
+        return {empty, nil}
+      end
 
-      case value[0]
-      when '@'      then from_file(value[1..])
-      when '{', '[' then {from_structured(value), nil}
-      else               {from_pairs(value), nil}
+      case raw[0]
+      when '@'      then from_file(raw[1..])
+      when '{', '[' then {from_structured(raw), nil}
+      when '/', '.' then raise Error.new("Please prepend extra_vars filename '#{raw}' with '@'")
+      else               {from_pairs(raw), nil}
       end
     end
 
     private def self.from_file(path : String) : {Hash(String, JSON::Any), Hash(String, VarOrigin)?}
-      raise Error.new("extra-vars file not found: #{path}") unless File.exists?(path)
+      expanded = expand_user(path)
+      raise Error.new("extra-vars file not found: #{path}") unless File.exists?(expanded)
+      if File.directory?(expanded)
+        message = "An error occurred while trying to read the file '#{expanded}': " +
+                  "[Errno 21] Is a directory: '#{expanded}'"
+        raise Error.new(message)
+      end
 
-      values = from_structured(File.read(path), source: path)
+      text = begin
+        Vault.maybe_decrypt(File.read(expanded))
+      rescue ex : Vault::Error
+        raise Error.new(Vault.decrypt_failure_message(ex))
+      rescue ex : IO::Error
+        raise Error.new("An error occurred while trying to read the file '#{expanded}': #{ex.message}")
+      end
+
+      values = from_structured(text, source: expanded)
       # The file's top-level keys' own source positions - real reports
       # the failing value's own line/column (and excerpt) in the file,
       # exactly like a vars_files: entry.
-      {values, VarOrigin.vars_file_origins(path, values.keys)}
+      {values, VarOrigin.vars_file_origins(expanded, values.keys)}
+    end
+
+    # os.path.expanduser for the `@file` path, which real's DataLoader
+    # resolves through path_dwim before reading: `~`/`~/...` use HOME
+    # (falling back to the passwd entry), `~user` the user's passwd home,
+    # and an unknown user leaves the path untouched.
+    private def self.expand_user(path : String) : String
+      return path unless path.starts_with?('~')
+
+      slash = path.index('/', 1)
+      index = slash || path.size
+      home = if index == 1
+               ENV["HOME"]? || System::User.find_by?(id: LibC.getuid.to_s).try(&.home_directory)
+             else
+               System::User.find_by?(name: path[1...index]).try(&.home_directory)
+             end
+      return path unless home && !home.empty?
+
+      home + path[index..]
     end
 
     # JSON and YAML both, because Ansible accepts either for an
@@ -91,7 +134,8 @@ module Krikri
 
       hash = parsed.as_h?
       unless hash
-        raise Error.new("extra-vars#{source ? " from #{source}" : ""} must be a mapping of names to values, not a #{parsed.raw.class}")
+        where = source ? " from #{source}" : ""
+        raise Error.new("extra-vars#{where} must be a mapping of names to values, not a #{parsed.raw.class}")
       end
 
       result = {} of String => JSON::Any
@@ -99,179 +143,25 @@ module Krikri
         # A YAML extra-vars file's nested mapping keys keep their Python
         # types, the same variable semantics every other vars source has
         # (issue #2801); the top-level names stay text.
-        result[key.to_s] = Vault.yaml_value_to_json(value, typed_keys: true)
+        result[key.to_s] = Vault.maybe_decrypt_json(Vault.yaml_value_to_json(value, typed_keys: true))
       end
       result
     end
 
-    # `-e "k1=v1 k2=v2"` - whitespace-separated pairs, values always
-    # strings. A value may itself contain '=' (`-e url=a=b`), so only the
-    # FIRST '=' separates.
-    #
-    # The whitespace split is Ansible's split_args
-    # (ansible/parsing/splitter.py), not a bare String#split: tokens
-    # broken across a space INSIDE a jinja2 block (`-e 'ev={{ 2 }}'` -
-    # live-verified vs 2.19.11: real renders this as 2) or inside
-    # quotes are reassembled, so they reach the k=v split whole. A bare
-    # split truncated the value at the first space (`ev={{ 2 }}` stored
-    # just `{{`), which surfaced as a bogus "unexpected end of template"
-    # (or an unrendered `{{ ev }}` in a task name) instead of real's
-    # rendered value. Unbalanced quotes/blocks raise, like real's
-    # "failed at splitting arguments, either an unbalanced jinja2 block
-    # or quotes" AnsibleParserError.
+    # `-e "k1=v1 k2=v2"` - Ansible's parse_kv, so values stay strings,
+    # escapes decode (\n, \t, \xNN, \uNNNN, \N{name}, quotes) and only the
+    # first unescaped '=' separates key from value; a token whose `=`
+    # signs are all escaped joins `_raw_params` with the escapes removed.
     private def self.from_pairs(text : String) : Hash(String, JSON::Any)
       result = {} of String => JSON::Any
-      split_args(text).each do |pair|
-        separator = pair.index('=')
-        # parse_kv drops a token without '=' (Ansible ignores it)
-        next unless separator && separator > 0
-
-        key = pair[0...separator].strip
-        next if key.empty?
-
-        # parse_kv: options[k.strip()] = unquote(v.strip()) - a matching
-        # surrounding quote pair is the VALUE's own quoting, dropped
-        # before the value is stored.
-        result[key] = JSON::Any.new(unquote(pair[(separator + 1)..].strip))
+      begin
+        AnsibleSplitter.parse_kv(text).each do |key, value|
+          result[key] = JSON::Any.new(value)
+        end
+      rescue ex : AnsibleSplitter::ParserError
+        raise Error.new(ex.message)
       end
       result
-    end
-
-    # Port of ansible.parsing.splitter.split_args: split on whitespace,
-    # reassembling tokens broken inside quotes or a jinja2 block
-    # ({{ }}, {% %}, {# #}). Line continuations (a bare `\` token
-    # outside quotes) are dropped, like real.
-    private def self.split_args(args : String) : Array(String) # ameba:disable Metrics/CyclomaticComplexity
-      params = [] of String
-
-      quote_char = nil
-      inside_quotes = false
-      print_depth = 0
-      block_depth = 0
-      comment_depth = 0
-
-      items = args.split('\n')
-      items.each_with_index do |item, itemidx|
-        tokens = item.split(' ')
-        line_continuation = false
-        tokens.each_with_index do |token, idx|
-          if token.empty? && idx != 0
-            # Empty entries are subsequent spaces - keep them so the
-            # original spacing inside a reassembled token survives.
-            if params.empty?
-              params << ""
-            else
-              params[-1] += " "
-            end
-            next
-          end
-
-          if token == "\\" && !inside_quotes
-            line_continuation = true
-            next
-          end
-
-          was_inside_quotes = inside_quotes
-          quote_char = get_quote_state(token, quote_char)
-          inside_quotes = !quote_char.nil?
-
-          appended = false
-
-          if inside_quotes && !was_inside_quotes && print_depth == 0 && block_depth == 0 && comment_depth == 0
-            params << token
-            appended = true
-          elsif print_depth != 0 || block_depth != 0 || comment_depth != 0 || inside_quotes || was_inside_quotes
-            if idx == 0 && was_inside_quotes
-              params[-1] += token
-            else
-              spacer = idx > 0 ? " " : ""
-              params[-1] += spacer + token
-            end
-            appended = true
-          end
-
-          prev_print_depth = print_depth
-          print_depth = count_jinja2_blocks(token, print_depth, "{{", "}}")
-          if print_depth != prev_print_depth && !appended
-            params << token
-            appended = true
-          end
-
-          prev_block_depth = block_depth
-          block_depth = count_jinja2_blocks(token, block_depth, "{%", "%}")
-          if block_depth != prev_block_depth && !appended
-            params << token
-            appended = true
-          end
-
-          prev_comment_depth = comment_depth
-          comment_depth = count_jinja2_blocks(token, comment_depth, "{#", "#}")
-          if comment_depth != prev_comment_depth && !appended
-            params << token
-            appended = true
-          end
-
-          if print_depth == 0 && block_depth == 0 && comment_depth == 0 && !inside_quotes && !appended && token != ""
-            params << token
-          end
-        end
-
-        if items.size > 1 && itemidx != items.size - 1 && !line_continuation
-          params << "" if params.empty?
-          params[-1] += "\n"
-        end
-      end
-
-      if print_depth != 0 || block_depth != 0 || comment_depth != 0 || inside_quotes
-        raise Error.new("failed at splitting arguments, either an unbalanced jinja2 block or quotes: #{args}")
-      end
-
-      params
-    end
-
-    # splitter.py's _get_quote_state: is *token* still inside a quoted
-    # run, and which quote character governs it? Unescaped quotes
-    # toggle the state.
-    private def self.get_quote_state(token : String, quote_char : Char?) : Char?
-      prev : Char? = nil
-      token.each_char_with_index do |char, idx|
-        if idx > 0
-          prev = token[idx - 1]
-        end
-        if (char == '"' || char == '\'') && prev != '\\'
-          if quote_char
-            quote_char = nil if char == quote_char
-          else
-            quote_char = char
-          end
-        end
-      end
-      quote_char
-    end
-
-    # splitter.py's _count_jinja2_blocks: adjust *cur_depth* by this
-    # token's imbalance of open/close markers (clamped at 0).
-    private def self.count_jinja2_blocks(token : String, cur_depth : Int32, open_token : String, close_token : String) : Int32
-      num_open = token.scan(open_token).size
-      num_close = token.scan(close_token).size
-      if num_open != num_close
-        cur_depth += num_open - num_close
-        cur_depth = 0 if cur_depth < 0
-      end
-      cur_depth
-    end
-
-    # quoting.py's unquote: strip one matching surrounding quote pair.
-    private def self.unquote(value : String) : String
-      return value unless value.size >= 2
-
-      first = value[0]
-      last = value[-1]
-      if (first == '"' && last == '"') || (first == '\'' && last == '\'')
-        value[1..-2]
-      else
-        value
-      end
     end
   end
 end

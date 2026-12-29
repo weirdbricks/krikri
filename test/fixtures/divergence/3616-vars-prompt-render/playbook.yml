@@ -1,0 +1,35 @@
+- hosts: localhost
+  gather_facts: false
+  vars:
+    varname: dyn
+    defval: FROM_PLAY
+  vars_prompt:
+    - name: "{{ varname }}"
+      prompt: "p {{ varname }}"
+      private: false
+      default: "{{ defval }}"
+    - name: num
+      prompt: "p"
+      private: false
+      default: 5
+    - name: flag
+      prompt: "p"
+      private: false
+      default: true
+    - name: lst
+      prompt: "p"
+      private: false
+      default: [a, b]
+  tasks:
+    - debug:
+        msg: "dyn={{ dyn }} varname={{ varname }} num={{ num }}|{{ num | type_debug }} flag={{ flag }}|{{ flag | type_debug }} lst={{ lst }}|{{ lst | type_debug }}"
+- hosts: localhost
+  gather_facts: false
+  vars_prompt:
+    name: mapped
+    prompt: "hi"
+    private: false
+    default: "x"
+  tasks:
+    - debug:
+        msg: "mapped={{ mapped }}"

@@ -1,0 +1,49 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [duplicate key warnings happen at load] ***********************************
+ok: [localhost] => {
+    "msg": "OK"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=1    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+
+[WARNING]: Found duplicate mapping key True.
+Origin: <unknown>
+
+True
+
+Using last defined value only.
+
+[WARNING]: Found duplicate mapping key 1.
+Origin: <WORK>/playbook.yml:9:7
+
+7     reverse:
+8       true: boolfirst
+9       1: intsecond
+        ^ column 7
+
+Using last defined value only.
+
+[WARNING]: Found duplicate mapping key 1.
+Origin: <WORK>/playbook.yml:12:7
+
+10     floats:
+11       1.0: floatval
+12       1: intval2
+         ^ column 7
+
+Using last defined value only.
+
+[WARNING]: Found duplicate mapping key None. Using last defined value only.
+[WARNING]: Found duplicate mapping key 'b'.
+Origin: <WORK>/playbook.yml:21:7
+
+19     child:
+20       <<: *base
+21       b: 20
+         ^ column 7
+
+Using last defined value only.
+

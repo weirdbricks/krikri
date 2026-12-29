@@ -1,0 +1,16 @@
+
+PLAY [h1] **********************************************************************
+
+TASK [hostvars entry renders with its own scope only] **************************
+ok: [h1] => {
+    "msg": "x=U|y=two|good=ok"
+}
+
+TASK [hostvars undefined member is undefined] **********************************
+ok: [h1] => {
+    "msg": "d=D|defined=False"
+}
+
+PLAY RECAP *********************************************************************
+h1                         : ok=2    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+

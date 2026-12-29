@@ -1,0 +1,10 @@
+[ERROR]: Invalid variable name '1' of type 'int'.
+Origin: <WORK>/playbook.yml:4:5
+
+2   gather_facts: false
+3   vars:
+4     1: X
+      ^ column 5
+
+Variable names must be strings starting with a letter or underscore character, and contain only letters, numbers and underscores.
+

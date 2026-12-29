@@ -1,0 +1,5 @@
+plugin: constructed
+strict: f
+use_vars_plugins: 1
+compose:
+  got: gv | default("MISSING")

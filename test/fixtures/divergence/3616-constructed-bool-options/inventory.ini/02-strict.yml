@@ -1,0 +1,4 @@
+plugin: constructed
+strict: t
+compose:
+  bad: undefined_var

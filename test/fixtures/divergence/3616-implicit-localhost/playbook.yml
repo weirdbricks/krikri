@@ -1,0 +1,6 @@
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: implicit localhost address and absent inventory path vars
+      debug:
+        msg: "host={{ ansible_host }} conn={{ ansible_connection }} if={{ inventory_file | default('NONE') }} id={{ inventory_dir | default('NONE') }} ifdef={{ inventory_file is defined }} iddef={{ inventory_dir is defined }}"

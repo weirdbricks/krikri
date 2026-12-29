@@ -42,6 +42,7 @@ module Krikri
       # serving raw stored text. Names absent here are fully rendered.
       @partial_paths = {} of String => Array(Array(String))
       @partial_prepared = {} of String => JSON::Any
+      @vars_dict_key_only = false
 
       # Depth of the whole-`vars`-dict materialization in progress (see
       # build_vars_dict): that pass resolves EVERY name whether the
@@ -85,7 +86,7 @@ module Krikri
                      @strict : Bool = false, @extra_values : Hash(String, KrikriJinja::AnyValue)? = nil)
       end
 
-      def resolve(name : String) : KrikriJinja::AnyValue?
+      def resolve(name : String) : KrikriJinja::AnyValue? # ameba:disable Metrics/CyclomaticComplexity
         if cached = @cache[name]?
           # ansible's deprecation tags fire on the READ, not on the value's
           # preparation. One substitutor renders every param of a task, so a
@@ -143,7 +144,7 @@ module Krikri
                 elsif name == "omit"
                   KrikriJinja::AnyValue.new(Krikri::OMIT_SENTINEL)
                 end
-        @cache[name] = value if value
+        @cache[name] = value if value && !(name == "vars" && @vars_dict_key_only)
         value
       end
 
@@ -151,11 +152,21 @@ module Krikri
         raw = @raw_vars[name]
         paths = partial_render_paths(name, raw)
         boxed_cell = [] of KrikriJinja::AnyValue?
-        prepared = if name == "hostvars"
-                     JinjaRenderer.prepare_hostvars(raw, @substitutor, paths: paths)
-                   else
-                     JinjaRenderer.prepare_var(raw, @substitutor, name, boxed_cell)
-                   end
+        if name == "hostvars"
+          # Hostvars members that bottom out at an unset name are recorded
+          # as deferred leaves; keep the scope open through box_prepared so
+          # engine_value_from_json turns that raw member into an undefined
+          # marker carrying the leaf's message (and Origin when known).
+          return VarSubstitutor.with_deferred_leaf_scope do
+            prepared = JinjaRenderer.prepare_hostvars(raw, @substitutor, paths: paths)
+            if prepared && paths
+              @partial_paths[name] = normalize_access_paths(paths)
+              @partial_prepared[name] = prepared
+            end
+            box_prepared(name, raw, prepared, boxed_cell)
+          end
+        end
+        prepared = JinjaRenderer.prepare_var(raw, @substitutor, name, boxed_cell)
         if prepared && paths
           @partial_paths[name] = normalize_access_paths(paths)
           @partial_prepared[name] = prepared
@@ -248,7 +259,6 @@ module Krikri
       # non-container, or a deferred-container pass that never runs leaves).
       private def partial_render_paths(name : String, raw : JSON::Any) : Array(Array(String))?
         return nil unless raw.raw.is_a?(Hash) || raw.raw.is_a?(Array)
-        return nil if JinjaVarResolver.materializing_vars?
         return nil if VarSubstitutor.deferring_container_leaves?
         return nil if VarSubstitutor.resolved_var_name?(@substitutor.host_name, name)
         VariableSubstitutor::ExpressionReadPaths.read_paths(name)
@@ -266,11 +276,24 @@ module Krikri
         return nil unless raw && cached
         overlaid = overlay_access_paths(raw, cached, rendered)
         boxed_cell = [] of KrikriJinja::AnyValue?
-        prepared = if name == "hostvars"
-                     JinjaRenderer.prepare_hostvars(overlaid, @substitutor, paths: current)
-                   else
-                     JinjaRenderer.prepare_var(overlaid, @substitutor, name, boxed_cell)
-                   end
+        if name == "hostvars"
+          return VarSubstitutor.with_deferred_leaf_scope do
+            prepared = JinjaRenderer.prepare_hostvars(overlaid, @substitutor, paths: current)
+            value = box_prepared(name, raw, prepared, boxed_cell)
+            if prepared
+              @cache[name] = value
+              if current.nil?
+                @partial_paths.delete(name)
+                @partial_prepared.delete(name)
+              else
+                @partial_paths[name] = normalize_access_paths(rendered + current)
+                @partial_prepared[name] = prepared
+              end
+            end
+            value
+          end
+        end
+        prepared = JinjaRenderer.prepare_var(overlaid, @substitutor, name, boxed_cell)
         value = box_prepared(name, raw, prepared, boxed_cell)
         if prepared
           @cache[name] = value
@@ -407,7 +430,30 @@ module Krikri
       # `debug: var=vars` (#2284) diverged on exactly this: the nested copy
       # is a second rendering of the whole scope, which ansible printed and
       # krikri did not.
-      private def build_vars_dict : KrikriJinja::AnyValue
+      # One key's value for a subscripted `vars` read: prepare only the
+      # key/path the expression reaches, leaving unread keys as raw stored
+      # values (so `vars['p'].b` never forces the sibling lookup `p.a`).
+      private def vars_dict_key_value(key : String, paths : Array(Array(String))) : KrikriJinja::AnyValue?
+        matching = paths.select { |path| path.first? == key }
+        return JinjaRenderer.engine_value_from_json(@raw_vars[key]) if matching.empty?
+        return resolve(key) if matching.any? { |path| path.size == 1 }
+        subpaths = matching.map { |path| path[1..] }
+        accesses = {key => subpaths} of String => Array(Array(String))?
+        result : KrikriJinja::AnyValue? = nil
+        VariableSubstitutor::ExpressionReadPaths.with_accesses(accesses, @raw_vars) do
+          result = resolve(key)
+          nil
+        end
+        result
+      end
+
+      # Task-scope magic vars ansible's get_vars() snapshot does not carry
+      # (TQM/PlayContext add them to the task vars afterwards). The executor
+      # snapshot owner also filters these; kept here so a snapshot that still
+      # contains them cannot inflate `vars | length` or membership.
+      VARS_DICT_SNAPSHOT_EXCLUDED = %w[ansible_failed_hosts ansible_module_compression]
+
+      private def build_vars_dict : KrikriJinja::AnyValue # ameba:disable Metrics/CyclomaticComplexity
         dict = {} of String => KrikriJinja::AnyValue
         # The executor's own snapshot (TaskExecutor#build_vars_context) is
         # the authoritative key set when the scope carries one: that is
@@ -415,10 +461,19 @@ module Krikri
         # connection magic vars PlayContext.update_vars() only adds to
         # the task vars afterwards (issue #2290).
         snapshot_keys = @raw_vars["vars"]?.try(&.as_h?).try { |snapshot| snapshot.keys.to_set }
+        # Structure-only reads (`vars | length`, `vars.keys()`,
+        # `'x' in vars`) and keys the expression never accesses keep their
+        # raw stored value so an unread member's lookup never runs. A
+        # subscripted read (`vars['p'].b`) prepares just the key/path it
+        # reaches, like ansible's lazy lazy dict.
+        key_only = VariableSubstitutor::ExpressionReadPaths.key_only_read?("vars")
+        @vars_dict_key_only = key_only
+        access_paths = key_only ? nil : VariableSubstitutor::ExpressionReadPaths.read_paths("vars")
         JinjaVarResolver.note_materializing_vars(1)
         begin
           @raw_vars.each_key do |key|
             next if key == "vars"
+            next if VARS_DICT_SNAPSHOT_EXCLUDED.includes?(key)
             next if snapshot_keys && !snapshot_keys.includes?(key)
             # The materialization's own per-key fetch is NOT a read of the
             # fetched name: the `vars`-dict copy of `play_hosts` is
@@ -450,10 +505,17 @@ module Krikri
                       # JinjaRenderer.prepare_var gives, and still counts as
                       # a key, so `{{ vars | length }}` agrees with real.
                       JinjaRenderer.engine_value_from_json(@raw_vars[key])
+                    elsif key_only
+                      JinjaRenderer.engine_value_from_json(@raw_vars[key])
+                    elsif (paths = access_paths)
+                      vars_dict_key_value(key, paths)
                     else
                       resolve(key)
                     end
-            dict[key] = value if value && !value.raw.is_a?(KrikriJinja::Undefined)
+            # An undefined key still EXISTS in real's `vars` dict (`'c' in
+            # vars` True, `vars['c'] | default('D')` -> D), so keep the
+            # Undefined value instead of dropping the member.
+            dict[key] = value if value
           end
           if extra = @extra_values
             extra.each do |key, value|

@@ -238,7 +238,7 @@ module Krikri
       # to the consumer (see #operand?), so the parse is skipped - and paid
       # lazily on the first container member render - for the rest.
       def self.with_scope(expr : String, vars : Hash(String, JSON::Any), & : -> T) : T forall T
-        return yield unless expr.includes?('[') || expr.includes?('.') || expr.includes?(" is ") || expr.includes?('|')
+        return yield unless expr.includes?('[') || expr.includes?('.') || expr.includes?(" is ") || expr.includes?('|') || expr.includes?(" in ")
         fiber = Fiber.current
         (@@scopes[fiber] ||= Array(ExpressionReadPaths).new).push(new(expr, vars))
         begin
@@ -288,6 +288,136 @@ module Krikri
           break
         end
         scope.try(&.accesses(name))
+      end
+
+      # Whether the expression being evaluated only inspects *name*'s
+      # structure (length/count/type_debug, membership, `.keys()`, an
+      # object-only test) and never needs its member VALUES. Callers that
+      # would otherwise materialize a container eagerly (the `vars` magic
+      # dict, lazy containers) use this to leave values untouched, so an
+      # unread member's lookup never runs or fails.
+      def self.key_only_read?(name : String) : Bool
+        return false unless stack = @@scopes[Fiber.current]?
+        stack.reverse_each do |candidate|
+          if verdict = candidate.key_only_verdict(name)
+            return verdict
+          end
+        end
+        false
+      end
+
+      def key_only_verdict(name : String) : Bool?
+        node = @node
+        if node.nil?
+          return nil if @expr.empty?
+          return nil unless @expr.matches?(/(?<![A-Za-z0-9_])#{Regex.escape(name)}(?![A-Za-z0-9_])/)
+          node = begin
+            KrikriJinja.parse_expression(@expr)
+          rescue
+            return nil
+          end
+        end
+        found, needed = scan_name_usage(node, name, false)
+        return nil unless found
+        !needed
+      end
+
+      # {mentions *name*, needs a member VALUE of it}. A structure-only
+      # position keeps the value context false.
+      private def scan_name_usage(node : KrikriJinja::Nodes::ExprNode, name : String, # ameba:disable Metrics/CyclomaticComplexity
+                                  keys_only : Bool) : Tuple(Bool, Bool)
+        case node
+        when KrikriJinja::Nodes::NameNode
+          return {node.name == name, node.name == name && !keys_only}
+        when KrikriJinja::Nodes::ConstNode, KrikriJinja::Nodes::InTestNode
+          return {false, false}
+        when KrikriJinja::Nodes::GetattrNode
+          return scan_name_usage(node.obj, name, keys_only)
+        when KrikriJinja::Nodes::GetitemNode
+          found1, needed1 = scan_name_usage(node.obj, name, keys_only)
+          found2, needed2 = scan_name_usage(node.key, name, false)
+          return {found1 || found2, needed1 || needed2}
+        when KrikriJinja::Nodes::SliceNode
+          return scan_nodes([node.obj, node.start, node.stop, node.step], name, keys_only)
+        when KrikriJinja::Nodes::FilterNode
+          structure = STRUCTURE_ONLY_FILTERS.includes?(node.name.split('.').last)
+          return scan_filter_like(node.target, node.args, node.kwargs, name, structure)
+        when KrikriJinja::Nodes::TestNode
+          structure = OBJECT_ONLY_TESTS.includes?(node.name.split('.').last)
+          return scan_filter_like(node.target, node.args, node.kwargs, name, structure)
+        when KrikriJinja::Nodes::CallExprNode
+          func = node.func.as?(KrikriJinja::Nodes::GetattrNode)
+          if func && func.attr == "keys"
+            found1, needed1 = scan_name_usage(func.obj, name, true)
+            found2, needed2 = scan_nodes(node.args, name, false)
+            found3, needed3 = scan_kwargs(node.kwargs, name, false)
+            return {found1 || found2 || found3, needed1 || needed2 || needed3}
+          end
+          return scan_nodes([node.func] + node.args, name, false, node.kwargs)
+        when KrikriJinja::Nodes::CompareNode
+          found, needed = scan_name_usage(node.left, name, false)
+          node.comparators.each_with_index do |comparator, index|
+            op = node.ops[index]?
+            key_only = op == "in" || op == "not in"
+            f, n = scan_name_usage(comparator, name, key_only)
+            found ||= f
+            needed ||= n
+          end
+          return {found, needed}
+        when KrikriJinja::Nodes::BinOpNode
+          return scan_nodes([node.left, node.right], name, false)
+        when KrikriJinja::Nodes::UnaryOpNode
+          return scan_name_usage(node.operand, name, keys_only)
+        when KrikriJinja::Nodes::ConcatNode
+          return scan_nodes(node.parts, name, keys_only)
+        when KrikriJinja::Nodes::ListExprNode, KrikriJinja::Nodes::TupleExprNode
+          return scan_nodes(node.items, name, keys_only)
+        when KrikriJinja::Nodes::DictExprNode
+          return scan_nodes(node.keys + node.values, name, keys_only)
+        when KrikriJinja::Nodes::CondExprNode
+          nodes = [node.test, node.truthy]
+          if falsy = node.falsy
+            nodes << falsy
+          end
+          return scan_nodes(nodes, name, keys_only)
+        end
+        {false, false}
+      end
+
+      private def scan_filter_like(target : KrikriJinja::Nodes::ExprNode,
+                                   args : Array(KrikriJinja::Nodes::ExprNode),
+                                   kwargs : Array(Tuple(String, KrikriJinja::Nodes::ExprNode)),
+                                   name : String, structure : Bool) : Tuple(Bool, Bool)
+        found, needed = scan_name_usage(target, name, structure ? true : false)
+        args_found, args_needed = scan_nodes(args, name, false)
+        kw_found, kw_needed = scan_kwargs(kwargs, name, false)
+        {found || args_found || kw_found, needed || args_needed || kw_needed}
+      end
+
+      private def scan_nodes(nodes, name : String, keys_only : Bool,
+                             kwargs : Array(Tuple(String, KrikriJinja::Nodes::ExprNode)) = [] of Tuple(String, KrikriJinja::Nodes::ExprNode)) : Tuple(Bool, Bool)
+        found = false
+        needed = false
+        nodes.each do |node|
+          next if node.nil?
+          f, n = scan_name_usage(node, name, keys_only)
+          found ||= f
+          needed ||= n
+        end
+        kw_found, kw_needed = scan_kwargs(kwargs, name, false)
+        {found || kw_found, needed || kw_needed}
+      end
+
+      private def scan_kwargs(kwargs : Array(Tuple(String, KrikriJinja::Nodes::ExprNode)),
+                              name : String, keys_only : Bool) : Tuple(Bool, Bool)
+        found = false
+        needed = false
+        kwargs.each do |kwarg|
+          f, n = scan_name_usage(kwarg[1], name, keys_only)
+          found ||= f
+          needed ||= n
+        end
+        {found, needed}
       end
 
       # Every name the expression reads, with the key/index paths it reads it

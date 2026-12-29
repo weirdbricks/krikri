@@ -1,0 +1,10 @@
+[ERROR]: Invalid variable file contents.
+Origin: <WORK>/playbook.yml:4:7
+
+2   gather_facts: false
+3   vars_prompt:
+4     - foo
+        ^ column 7
+
+Variable files must contain either a dictionary of variables, or a list of dictionaries.
+

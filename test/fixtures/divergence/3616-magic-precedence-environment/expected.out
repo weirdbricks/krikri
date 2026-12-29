@@ -1,0 +1,34 @@
+
+PLAY [h1] **********************************************************************
+
+TASK [identity vars overridden by vars and magic wins over extra] **************
+ok: [h1] => {
+    "msg": "ih=EXTRA_INV sh=PLAYSHORT gn=PLAYGN g=True ver=2.21.6 pb=<WORK> env=[{'PLAYVAR': 'pv'}]"
+}
+
+TASK [task vars override identity vars] ****************************************
+ok: [h1] => {
+    "msg": "ih=EXTRA_INV sh=TASKSHORT gn=TASKGN"
+}
+
+TASK [task environment layer] **************************************************
+ok: [h1] => {
+    "msg": "env=[{'PLAYVAR': 'pv'}, {'TASKVAR': 'XVAL'}]"
+}
+
+TASK [inside block] ************************************************************
+ok: [h1] => {
+    "msg": "env=[{'PLAYVAR': 'pv'}, {'BLOCKVAR': 'bv'}]"
+}
+
+PLAY RECAP *********************************************************************
+h1                         : ok=4    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+
+[WARNING]: Found variable using reserved name 'environment'.
+Origin: <WORK>/playbook.yml:8:5
+
+6     inventory_hostname_short: PLAYSHORT
+7     group_names: PLAYGN
+8     environment: PLAYENV
+      ^ column 5
+

@@ -1,0 +1,9 @@
+- hosts: localhost
+  gather_facts: false
+  vars_prompt:
+    - name: foo
+      prompt: "hi"
+      bogus_key: 1
+  tasks:
+    - debug:
+        msg: "ok"

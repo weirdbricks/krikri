@@ -1,0 +1,9 @@
+web:
+  hosts:
+    w1:
+      ansible_connection: local
+  vars:
+    "1": strone
+    true: boolval
+    1.5: floatval
+    null: nullval

@@ -1,0 +1,18 @@
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    v0: end
+    v1: "{{ v0 }}"
+    v2: "{{ v1 }}"
+    v3: "{{ v2 }}"
+    v4: "{{ v3 }}"
+    v5: "{{ v4 }}"
+    v6: "{{ v5 }}"
+    v7: "{{ v6 }}"
+    v8: "{{ v7 }}"
+    v9: "{{ v8 }}"
+  tasks:
+    - name: alias chain resolves once per level
+      debug:
+        msg: "{{ v9 }}"

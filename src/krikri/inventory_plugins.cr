@@ -418,14 +418,18 @@ module Krikri
       constructed_bool?(raw)
     end
 
-    # A plugin option real parses as a boolean accepts the YAML boolean and
-    # the string spellings a config value may arrive as. An unset option is
-    # false, which is `use_vars_plugins`'s documented default.
+    # Real's convert_bool.boolean(strict=False): YAML bools, 0/1 integers
+    # and floats, and the full string word list; unknown values are false.
+    # An unset option is false, `use_vars_plugins`'s documented default.
     private def self.constructed_bool?(raw : YAML::Any?) : Bool
       return false unless raw
-      raw.as_bool? ||
-        raw.as_s?.try { |text| %w[true yes on 1].includes?(text.downcase) } ||
-        false
+      case value = raw.raw
+      when Bool    then value
+      when Int64   then value == 1
+      when Float64 then value == 1.0
+      when String  then %w[y yes on 1 true t].includes?(value.strip.downcase)
+      else              false
+      end
     end
 
     # `use_vars_plugins: true` makes real's constructed plugin re-run the

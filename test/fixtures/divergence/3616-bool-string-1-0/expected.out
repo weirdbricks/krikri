@@ -1,0 +1,49 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [native float 1.0 is a valid bool] ****************************************
+ok: [localhost] => {
+    "msg": "NATIVE"
+}
+
+TASK [t is a valid bool string] ************************************************
+ok: [localhost] => {
+    "msg": "TF"
+}
+
+TASK [quoted 1.0 is not a bool string] *****************************************
+[ERROR]: Task failed: Error processing keyword 'diff': The value '1.0' could not be converted to 'bool'.
+
+Task failed.
+Origin: <WORK>/playbook.yml:12:7
+
+10         msg: TF
+11       diff: t
+12     - name: quoted 1.0 is not a bool string
+         ^ column 7
+
+<<< caused by >>>
+
+Error processing keyword 'diff'.
+Origin: <WORK>/playbook.yml:15:13
+
+13       debug:
+14         msg: NO
+15       diff: "1.0"
+               ^ column 13
+
+<<< caused by >>>
+
+The value '1.0' could not be converted to 'bool'.
+Origin: <WORK>/playbook.yml:15:13
+
+13       debug:
+14         msg: NO
+15       diff: "1.0"
+               ^ column 13
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Error processing keyword 'diff': The value '1.0' could not be converted to 'bool'."}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=2    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+

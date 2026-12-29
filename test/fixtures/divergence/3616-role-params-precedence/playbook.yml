@@ -1,0 +1,17 @@
+- hosts: h1
+  gather_facts: false
+  vars:
+    taskname: from_play
+    regname: from_play
+    factname: from_play
+    incname: from_play
+    incparam: from_play
+    over: from_play
+  roles:
+    - role: rp
+      regname: from_param
+      factname: from_param
+      taskname: from_param
+      incname: from_param
+      incparam: from_param
+      over: from_param

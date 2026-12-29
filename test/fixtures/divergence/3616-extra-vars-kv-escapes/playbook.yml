@@ -1,0 +1,12 @@
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: show parsed extra vars
+      ansible.builtin.debug:
+        msg: >-
+          eq={{ hostvars[inventory_hostname] | dict2items | selectattr('key', 'search', '=') | items2dict | to_json }}
+          k={{ k | to_json }}
+          t={{ t | to_json }}
+          u={{ u | to_json }}
+          n={{ n | to_json }}
+          raw={{ _raw_params | default('UNDEF') }}

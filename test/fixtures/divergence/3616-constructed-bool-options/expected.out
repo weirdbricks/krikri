@@ -1,0 +1,43 @@
+
+PLAY [w1] **********************************************************************
+
+TASK [numeric use_vars_plugins and string-true strict] *************************
+ok: [w1] => {
+    "msg": "got=from_file bad=NONE"
+}
+
+PLAY RECAP *********************************************************************
+w1                         : ok=1    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+
+[WARNING]: Failed to parse inventory with 'auto' plugin: Failed to parse '<WORK>/inventory.ini/02-strict.yml': Could not set bad for host w1: 'undefined_var' is undefined
+
+Failed to parse inventory with 'auto' plugin.
+
+<<< caused by >>>
+
+Failed to parse '<WORK>/inventory.ini/02-strict.yml'.
+Origin: <inventory plugin 'auto' with source '<WORK>/inventory.ini/02-strict.yml'>
+
+<<< caused by >>>
+
+Could not set bad for host w1: 'undefined_var' is undefined
+
+[WARNING]: Failed to parse inventory with 'yaml' plugin: Plugin configuration YAML file, not YAML inventory
+
+Failed to parse inventory with 'yaml' plugin.
+
+<<< caused by >>>
+
+Plugin configuration YAML file, not YAML inventory
+Origin: <inventory plugin 'yaml' with source '<WORK>/inventory.ini/02-strict.yml'>
+
+[WARNING]: Failed to parse inventory with 'ini' plugin: Failed to parse inventory: Invalid host pattern 'plugin:' supplied, ending in ':' is not allowed, this character is reserved to provide a port.
+
+Failed to parse inventory with 'ini' plugin.
+
+<<< caused by >>>
+
+Failed to parse inventory: Invalid host pattern 'plugin:' supplied, ending in ':' is not allowed, this character is reserved to provide a port.
+Origin: <WORK>/inventory.ini/02-strict.yml
+
+[WARNING]: Unable to parse <WORK>/inventory.ini/02-strict.yml as an inventory source

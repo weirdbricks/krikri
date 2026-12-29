@@ -665,7 +665,15 @@ module Krikri
     def self.vars_files_candidate_paths(rendered : String, dir : String) : Array(String)
       return [File.expand_path(rendered)] if rendered.starts_with?("/") || rendered.starts_with?("~")
       paths = [] of String
-      paths << File.expand_path(File.join("vars", rendered), dir) unless rendered.split('/')[0] == "vars"
+      unless rendered.split('/')[0] == "vars"
+        # path_dwim_relative_stack joins <dir>/vars/<entry> WITHOUT
+        # normalizing it, then checks os.path.exists on that raw path. A
+        # relative entry carrying `..` therefore only reaches the target
+        # when <dir>/vars actually exists; File.expand_path would collapse
+        # vars/.. first and find <dir>/<entry> even with no vars dir.
+        raw_vars_path = File.join(dir, "vars", rendered)
+        paths << File.expand_path(raw_vars_path) if File.exists?(raw_vars_path)
+      end
       paths << File.expand_path(rendered, dir)
       paths
     end
@@ -896,6 +904,395 @@ module Krikri
       io << "[WARNING]: file #{path} is empty and had no tasks to include\n"
     end
 
+    VARS_PROMPT_KEYS        = Set{"name", "prompt", "default", "private", "confirm", "encrypt", "salt_size", "salt", "unsafe"}
+    VARIABLE_NAME_HELP      = "Variable names must be strings starting with a letter or underscore character, and contain only letters, numbers and underscores."
+    JINJA_VARIABLE_KEYWORDS = Set{"None", "True", "not", "none", "true", "false", "False"}
+
+    # Play-level templating context (play vars/vars_files, role defaults/vars
+    # and extra-vars) - real's VariableManager.get_vars(play=play) minus
+    # inventory/host facts. Shared by templated tags, vars_prompt fields and
+    # the always-post-validated play keywords.
+    def self.play_level_template_vars(play : Play, playbook_dir : String? = nil) : Hash(String, JSON::Any)
+      dir = playbook_dir
+      if dir.nil?
+        source_file = play.source_file
+        dir = source_file ? File.dirname(File.expand_path(source_file)) : Dir.current
+      end
+      vars = parse_time_vars(play, dir)
+      RunOptions.extra_vars.each { |key, value| vars[key] = value }
+      vars
+    end
+
+    # Renders templated tag entries against play-level vars before tag
+    # matching/inheritance; a template that cannot resolve at parse time is
+    # left raw for the runtime's own tag evaluation behavior.
+    def self.render_play_tag_list(yaml : YAML::Any, play : Play?, playbook_dir : String? = nil) : Array(String)
+      tags = flatten_tag_list(yaml)
+      return tags unless tags.any? { |tag| Krikri.templated_text?(tag) }
+      return tags unless play
+      vars = play_level_template_vars(play, playbook_dir)
+      substitutor = VarSubstitutor.new(vars: vars)
+      tags.map do |tag|
+        next tag unless Krikri.templated_text?(tag)
+        begin
+          rendered = substitutor.substitute(tag, strict: true)
+          rendered.includes?("{{") || rendered.includes?("{%") ? tag : rendered
+        rescue
+          tag
+        end
+      end
+    end
+
+    # Validates every key of a play/task/block/include `vars:` mapping with
+    # ansible's validate_variable_name wording and Python type repr.
+    def self.validate_variable_mapping_names(hash : Hash(YAML::Any, YAML::Any), source_file : String?, source_map : YamlSourceMap?, path_prefix : String) : Nil
+      hash.each_key do |key|
+        validate_variable_name_key(key, source_file, source_map, path_prefix)
+      end
+    end
+
+    private def self.validate_variable_name_key(key : YAML::Any, source_file : String?, source_map : YamlSourceMap?, path_prefix : String) : Nil
+      raw = key.raw
+      display = ""
+      type_name : String? = nil
+      valid = false
+      origin_kind = :position
+      case raw
+      when String
+        display = raw
+        valid = variable_identifier?(raw) && !JINJA_VARIABLE_KEYWORDS.includes?(raw)
+      when Bool
+        display = raw ? "True" : "False"
+        type_name = "bool"
+        origin_kind = :bool
+      when Nil
+        display = "None"
+        type_name = "NoneType"
+        origin_kind = :none
+      when Int64, Int32
+        display = raw.to_s
+        type_name = "int"
+      when Float64
+        display = PyDump.py_float_str(raw)
+        type_name = "float"
+      when Time
+        text = Krikri.python_yaml_time_text(raw)
+        display = text
+        type_name = text.size > 10 ? "datetime" : "date"
+      when Array
+        type_name = "list"
+      when Hash
+        type_name = "dict"
+      else
+        display = key.to_s
+        type_name = "object"
+      end
+      return if valid
+
+      invalid = Krikri.invalid_variable_name_text(display, type_name, ->(rendered_text : String) { ResultDisplay.python_repr_string(rendered_text) })
+      render = case origin_kind
+               when :none
+                 "[ERROR]: " + ErrorBlock.format_event(ErrorBlock::Node.new(invalid, help_text: VARIABLE_NAME_HELP))
+               when :bool
+                 "[ERROR]: " + ErrorBlock.format_event(ErrorBlock::Node.new(invalid,
+                   source_context: unknown_origin_excerpt(display), help_text: VARIABLE_NAME_HELP))
+               else
+                 pos = variable_key_position(key, source_map, path_prefix)
+                 if pos && source_file
+                   "[ERROR]: " + ErrorBlock.format_event(ErrorBlock::Node.new(invalid,
+                     source_context: ErrorBlock.origin_context(File.expand_path(source_file), pos[0], pos[1]),
+                     help_text: VARIABLE_NAME_HELP))
+                 else
+                   "[ERROR]: " + ErrorBlock.format_event(ErrorBlock::Node.new(invalid, help_text: VARIABLE_NAME_HELP))
+                 end
+               end
+      raise KeywordValueTypeError.new(render, 1)
+    end
+
+    private def self.variable_key_position(key : YAML::Any, source_map : YamlSourceMap?, path_prefix : String) : YamlSourceMap::Pos?
+      return nil unless source_map
+      text = case raw = key.raw
+             when String then raw
+             else             key.to_s
+             end
+      source_map.key_at?("#{path_prefix}/#{text}") || source_map.at?("#{path_prefix}/#{text}")
+    end
+
+    # Python str.isidentifier over the ASCII subset ansible's
+    # validate_variable_name accepts.
+    private def self.variable_identifier?(value : String) : Bool
+      return false if value.empty?
+      value.chars.each_with_index do |char, index|
+        return false unless char.ascii_letter? || char == '_' || (index > 0 && char.ascii_number?)
+      end
+      true
+    end
+
+    # Renders a play keyword / vars_prompt field template. Whole `{{ }}`
+    # spans recover their native type (ansible's templar does the same);
+    # mixed text stays a string. Returns the undefined error instead of
+    # raising so callers choose between a play-start keyword failure and a
+    # load-time vars_prompt refusal.
+    private def self.render_play_template_value(raw : String, vars : Hash(String, JSON::Any)) : {JSON::Any?, UndefinedVariableError?}
+      value : JSON::Any? = nil
+      raised : UndefinedVariableError? = nil
+      begin
+        rendered = VarSubstitutor.new(vars: vars).substitute(raw, strict: true)
+        if VariableSubstitutor::Rerender.whole_span_exact?(raw)
+          if structured = VariableSubstitutor::Rerender.whole_span_structured(vars, raw)
+            value = structured
+            return {value, raised}
+          end
+        end
+        value = JSON::Any.new(rendered)
+      rescue ex : UndefinedVariableError
+        raised = ex
+      end
+      {value, raised}
+    end
+
+    # Python str() of a rendered JSON value for vars_prompt fields.
+    private def self.python_str_for_template_value(value : JSON::Any) : String
+      case raw = value.raw
+      when String                                    then raw
+      when Nil                                       then "None"
+      when Bool                                      then raw ? "True" : "False"
+      when Int64                                     then raw.to_s
+      when Float64                                   then PyDump.py_float_str(raw)
+      when Array(JSON::Any), Hash(String, JSON::Any) then ResultDisplay.python_repr(value)
+      else                                                value.to_s
+      end
+    end
+
+    # Python str() of a raw YAML value for vars_prompt fields: bools spell
+    # True/False, None spells None and lists/dicts use Python's repr spacing.
+    private def self.vars_prompt_field_string(field_value : YAML::Any) : String
+      case raw = field_value.raw
+      when String                                       then raw
+      when Bool                                         then raw ? "True" : "False"
+      when Nil                                          then "None"
+      when Int64, Int32                                 then raw.to_s
+      when Float64                                      then PyDump.py_float_str(raw)
+      when Time                                         then Krikri.python_yaml_time_text(raw)
+      when Array(YAML::Any), Hash(YAML::Any, YAML::Any) then RoleBoolKeywords.python_repr(field_value)
+      else                                                   field_value.to_s
+      end
+    end
+
+    private def self.vars_prompt_field_position(source_map : YamlSourceMap?, path : String) : YamlSourceMap::Pos?
+      source_map.try(&.at?(path))
+    end
+
+    # A scalar mapping key resolved the way PyYAML/ansible compares Python
+    # dict keys: True == 1 == 1.0, False == 0 == 0.0, None only None.
+    struct DuplicateScanKey
+      getter canonical : String
+      getter repr : String
+      getter origin_kind : Symbol # :position, :bool_unknown, :none
+
+      def initialize(@canonical : String, @repr : String, @origin_kind : Symbol)
+      end
+    end
+
+    # One duplicate-key warning occurrence, in document order.
+    record DuplicateScanEntry,
+      key : DuplicateScanKey,
+      line : Int32,
+      column : Int32
+
+    # libyaml-event scanner for duplicate mapping keys. Unlike the string
+    # scan in YamlSourceMap, this resolves scalar keys to Python values
+    # (so 1 and true collide), handles `<<` merge-key overrides, and keeps
+    # the duplicate key's own position/repr for ansible's warning text.
+    class DuplicateKeyScanner
+      getter entries = [] of PlaybookParser::DuplicateScanEntry
+      @anchors = Hash(String, Array(PlaybookParser::DuplicateScanKey)).new
+
+      def initialize(@parser : YAML::PullParser)
+      end
+
+      def scan : Nil
+        @parser.read_stream do
+          while @parser.kind.document_start?
+            @parser.read_document do
+              parse_value
+            end
+          end
+        end
+      end
+
+      private def parse_value : Array(PlaybookParser::DuplicateScanKey)?
+        case @parser.kind
+        when .scalar?
+          @parser.read_next
+          nil
+        when .alias?
+          @parser.read_alias
+          nil
+        when .sequence_start?
+          @parser.read_next
+          until @parser.kind.sequence_end?
+            parse_value
+          end
+          @parser.read_next
+          nil
+        when .mapping_start?
+          anchor = @parser.anchor
+          keys = parse_mapping
+          @anchors[anchor] = keys if anchor && !keys.empty?
+          keys
+        else
+          @parser.read_next
+          nil
+        end
+      end
+
+      private def parse_mapping : Array(PlaybookParser::DuplicateScanKey)
+        @parser.read_next # consume mapping_start
+        merged_keys = [] of PlaybookParser::DuplicateScanKey
+        explicit = [] of {PlaybookParser::DuplicateScanKey, Int32, Int32}
+        while !@parser.kind.mapping_end?
+          if @parser.kind.scalar? && merge_key?
+            @parser.read_next
+            parse_merge_value(merged_keys)
+            next
+          end
+          if @parser.kind.scalar?
+            key_line, key_column = @parser.location
+            parsed_key = parse_key
+            parse_value
+            explicit << {parsed_key, key_line, key_column} if parsed_key
+          else
+            parse_value
+            parse_value
+          end
+        end
+        @parser.read_next # consume mapping_end
+        seen = Set(String).new
+        keys = [] of PlaybookParser::DuplicateScanKey
+        merged_keys.each do |merged|
+          if seen.add?(merged.canonical)
+            keys << merged
+          end
+        end
+        explicit.each do |(explicit_key, dup_line, dup_column)|
+          if seen.includes?(explicit_key.canonical)
+            @entries << PlaybookParser::DuplicateScanEntry.new(explicit_key, dup_line, dup_column)
+          else
+            seen << explicit_key.canonical
+            keys << explicit_key
+          end
+        end
+        keys
+      end
+
+      private def merge_key? : Bool
+        return false unless @parser.scalar_style.plain?
+        return false unless @parser.value == "<<"
+        tag = @parser.tag
+        tag.nil? || tag == "tag:yaml.org,2002:merge"
+      end
+
+      private def parse_merge_value(merged_keys : Array(PlaybookParser::DuplicateScanKey)) : Nil
+        case @parser.kind
+        when .alias?
+          anchor = @parser.anchor
+          @parser.read_alias
+          if target = anchor.try { |name| @anchors[name]? }
+            target.each { |key| merged_keys << key }
+          end
+        when .sequence_start?
+          @parser.read_next
+          until @parser.kind.sequence_end?
+            if @parser.kind.alias?
+              anchor = @parser.anchor
+              @parser.read_alias
+              if target = anchor.try { |name| @anchors[name]? }
+                target.each { |key| merged_keys << key }
+              end
+            else
+              parse_value
+            end
+          end
+          @parser.read_next
+        when .mapping_start?
+          anchor = @parser.anchor
+          keys = parse_mapping
+          @anchors[anchor] = keys if anchor && !keys.empty?
+          keys.each { |key| merged_keys << key }
+        else
+          parse_value
+        end
+      end
+
+      private def parse_key : PlaybookParser::DuplicateScanKey?
+        return nil unless @parser.kind.scalar?
+        line_text = @parser.value
+        plain = @parser.scalar_style.plain?
+        tag = @parser.tag
+        @parser.read_next
+        make_key(line_text, plain, tag)
+      end
+
+      private def make_key(text : String, plain : Bool, tag : String?) : PlaybookParser::DuplicateScanKey
+        resolved : Nil | Bool | Int64 | Float64 | String | Time | Bytes = if !plain || tag == "tag:yaml.org,2002:str"
+          text
+        else
+          YAML::Schema::Core.parse_scalar(text)
+        end
+        case resolved
+        when Nil
+          PlaybookParser::DuplicateScanKey.new("none", "None", :none)
+        when Bool
+          PlaybookParser::DuplicateScanKey.new(resolved ? "num:1" : "num:0",
+            resolved ? "True" : "False", :bool_unknown)
+        when Int64
+          PlaybookParser::DuplicateScanKey.new("num:#{canonical_number(resolved.to_f64)}", resolved.to_s, :position)
+        when Float64
+          PlaybookParser::DuplicateScanKey.new("num:#{canonical_number(resolved)}",
+            PyDump.py_float_repr(resolved), :position)
+        when String
+          PlaybookParser::DuplicateScanKey.new("str:#{resolved}", PythonRepr.string(resolved), :position)
+        when Time
+          text = Krikri.python_yaml_time_text(resolved)
+          PlaybookParser::DuplicateScanKey.new("time:#{text}", PythonRepr.string(text), :position)
+        when Bytes
+          PlaybookParser::DuplicateScanKey.new("bytes:#{resolved}", PythonRepr.string(text), :position)
+        else
+          PlaybookParser::DuplicateScanKey.new("str:#{text}", PythonRepr.string(text), :position)
+        end
+      end
+
+      private def canonical_number(value : Float64) : String
+        return "nan" if value.nan?
+        return "inf" if value.infinite? == 1
+        return "-inf" if value.infinite? == -1
+        return "0" if value == 0.0
+        if value == value.trunc && value.abs < 1e16
+          value.trunc.to_i64.to_s
+        else
+          value.to_s
+        end
+      end
+    end
+
+    # Scans *content* for duplicate mapping keys (Python-semantic key
+    # equality plus YAML merge-key overrides), sorted into document order.
+    private def self.scan_duplicate_map_keys(content : String) : Array(DuplicateScanEntry)
+      parser = YAML::PullParser.new(content)
+      scanner = DuplicateKeyScanner.new(parser)
+      begin
+        scanner.scan
+      rescue YAML::ParseException
+        return [] of DuplicateScanEntry
+      ensure
+        parser.close
+      end
+      entries = scanner.entries.dup
+      entries.sort_by! { |entry| {entry.line, entry.column} }
+      entries
+    end
+
     # ansible-core 2.19 (constructor.py construct_mapping) prints, at LOAD
     # time and before any PLAY output, one warning per duplicate
     # mapping-key occurrence, with the Origin at the DUPLICATE (second)
@@ -909,12 +1306,34 @@ module Krikri
     # role_loader warns the same way for the vars/task files it loads
     # through the same YamlSourceMap scan. *io* exists for tests.
     def self.warn_duplicate_map_keys(path : String, source_map : YamlSourceMap, io : IO = STDERR) : Nil
-      return if source_map.duplicate_keys.empty?
       return unless File.file?(path)
       lines = source_lines(path) || return
-      source_map.duplicate_keys.each do |key, line, col|
-        io << "[WARNING]: Found duplicate mapping key '#{key}'.\n"
-        io << reserved_origin_block(path, lines, line - 1, col)
+      content = begin
+        File.read(path)
+      rescue
+        return
+      end
+      entries = scan_duplicate_map_keys(content)
+      if entries.empty? && !source_map.duplicate_keys.empty?
+        # Keep the old scan as a fallback for a file whose event stream
+        # cannot be rescanned (malformed/truncated content handled above).
+        entries = source_map.duplicate_keys.map do |key, line, col|
+          scan_key = DuplicateScanKey.new("str:#{key}", PythonRepr.string(key), :position)
+          DuplicateScanEntry.new(scan_key, line, col)
+        end
+      end
+      entries.each do |entry|
+        key = entry.key
+        if key.origin_kind == :none
+          io << "[WARNING]: Found duplicate mapping key #{key.repr}. Using last defined value only.\n"
+          next
+        end
+        io << "[WARNING]: Found duplicate mapping key #{key.repr}.\n"
+        if key.origin_kind == :bool_unknown
+          io << "Origin: <unknown>\n\n#{key.repr}\n"
+        else
+          io << reserved_origin_block(path, lines, entry.line - 1, entry.column)
+        end
         io << "\nUsing last defined value only.\n\n"
       end
     end

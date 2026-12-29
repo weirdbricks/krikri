@@ -1,0 +1,29 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [load include vars for localhost] *****************************************
+ok: [localhost]
+
+PLAY [h1,h2] *******************************************************************
+
+TASK [load include vars on every host] *****************************************
+ok: [h1]
+ok: [h2]
+
+TASK [set fact colliding with include_vars] ************************************
+ok: [h1]
+ok: [h2]
+
+TASK [show hostvars entries include include_vars between facts and set_fact] ***
+ok: [h1] => {
+    "msg": "h1inc=from_inc h2inc=from_inc both=from_fact loc=from_local_inc"
+}
+ok: [h2] => {
+    "msg": "h1inc=from_inc h2inc=from_inc both=from_fact loc=from_local_inc"
+}
+
+PLAY RECAP *********************************************************************
+h1                         : ok=3    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+h2                         : ok=3    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+localhost                  : ok=1    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+

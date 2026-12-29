@@ -46,6 +46,9 @@ module Krikri
       if cause.is_a?(TemplateRenderUndefinedError)
         err.template_origin = cause.template_path
       end
+      if (recursion = cause.as?(VariableSubstitutor::TemplateRecursionError)) && (origin = recursion.origin)
+        err.recursion_origin = origin
+      end
       # The variable-storage refusal's repr rides the wrapper so the
       # chain's innermost record can print it (issues #2806 and #2815).
       if (storage = cause.as?(UndefinedVariableError)) && (repr = storage.storage_refusal_repr)

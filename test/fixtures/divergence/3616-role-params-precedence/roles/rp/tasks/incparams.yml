@@ -1,0 +1,3 @@
+- name: include params beat role params
+  debug:
+    msg: "incparam={{ incparam }}"

@@ -1,0 +1,11 @@
+
+PLAY [h1] **********************************************************************
+
+TASK [group priority consumes the var and orders group_vars files] *************
+ok: [h1] => {
+    "msg": "shared=from_a prio=UNDEF defined=False"
+}
+
+PLAY RECAP *********************************************************************
+h1                         : ok=1    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+

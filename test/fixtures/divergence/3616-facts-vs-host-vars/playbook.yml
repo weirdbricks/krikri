@@ -1,0 +1,8 @@
+- hosts: h1
+  gather_facts: true
+  vars:
+    ansible_architecture: FROM_PLAY
+  tasks:
+    - name: facts beat inventory group and host vars while play vars beat facts
+      debug:
+        msg: "system={{ ansible_system }} arch={{ ansible_architecture }}"

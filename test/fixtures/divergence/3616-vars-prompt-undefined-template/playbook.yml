@@ -1,0 +1,10 @@
+- hosts: localhost
+  gather_facts: false
+  vars_prompt:
+    - name: x
+      prompt: "p"
+      private: false
+      default: "{{ nope }}"
+  tasks:
+    - debug:
+        msg: "x={{ x | default('UNDEF') }}"

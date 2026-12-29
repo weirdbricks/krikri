@@ -1,0 +1,6 @@
+- hosts: localhost
+  gather_facts: false
+  gather_subset: "{{ nope }}"
+  tasks:
+    - debug:
+        msg: "ok"

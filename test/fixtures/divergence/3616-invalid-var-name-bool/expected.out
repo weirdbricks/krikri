@@ -1,0 +1,7 @@
+[ERROR]: Invalid variable name 'True' of type 'bool'.
+Origin: <unknown>
+
+True
+
+Variable names must be strings starting with a letter or underscore character, and contain only letters, numbers and underscores.
+

@@ -1,0 +1,30 @@
+
+PLAY [h1] **********************************************************************
+
+TASK [play var wins over remote_user keyword] **********************************
+ok: [h1] => {
+    "msg": "u=pvaruser su=pvaruser"
+}
+
+TASK [task var wins over remote_user keyword] **********************************
+ok: [h1] => {
+    "msg": "u=tvaruser su=tvaruser"
+}
+
+PLAY [h1] **********************************************************************
+
+TASK [legacy ansible_ssh_user var wins over remote_user keyword] ***************
+ok: [h1] => {
+    "msg": "u=legacyuser su=legacyuser"
+}
+
+PLAY [h1] **********************************************************************
+
+TASK [keyword fills ansible_user when no variable names one] *******************
+ok: [h1] => {
+    "msg": "u=kwonly su=kwonly"
+}
+
+PLAY RECAP *********************************************************************
+h1                         : ok=4    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+

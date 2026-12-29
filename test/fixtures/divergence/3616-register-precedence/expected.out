@@ -1,0 +1,33 @@
+
+PLAY [h1] **********************************************************************
+
+TASK [register wins over play var and task var] ********************************
+ok: [h1]
+
+TASK [show register beats task var] ********************************************
+ok: [h1] => {
+    "msg": "foo=reg"
+}
+
+TASK [include vars after register] *********************************************
+ok: [h1]
+
+TASK [show register beats include_vars and include_vars beats task var] ********
+ok: [h1] => {
+    "msg": "foo=reg bar=from_include baz=from_include"
+}
+
+TASK [set fact same name as register] ******************************************
+ok: [h1]
+
+TASK [register same name as set fact] ******************************************
+ok: [h1]
+
+TASK [show last write wins in set_fact/register tier] **************************
+ok: [h1] => {
+    "msg": "both=last"
+}
+
+PLAY RECAP *********************************************************************
+h1                         : ok=7    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+

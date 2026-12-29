@@ -1,0 +1,21 @@
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    p: {a: "{{ lookup('pipe', 'exit 3') }}", b: ok}
+    c: "{{ nope }}"
+    a: "{{ b }}"
+    b: hello
+  tasks:
+    - name: vars keys without forcing bad members
+      debug:
+        msg: "{{ vars.keys() | select('in', ['p','c','a']) | sort }}"
+    - name: vars membership and undefined member default
+      debug:
+        msg: "p={{ 'p' in vars }}|c={{ 'c' in vars }}|cd={{ vars['c'] | default('D') }}"
+    - name: vars lazy container member
+      debug:
+        msg: "pb={{ vars['p'].b }}|a={{ vars['a'] }}"
+    - name: vars snapshot excludes task-scope-only magic
+      debug:
+        msg: "fh={{ 'ansible_failed_hosts' in vars }}|mc={{ 'ansible_module_compression' in vars }}"

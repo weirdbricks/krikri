@@ -1,0 +1,7 @@
+- hosts: localhost
+  gather_facts: false
+  vars:
+    1: X
+  tasks:
+    - debug:
+        msg: "ok"

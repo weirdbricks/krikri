@@ -79,6 +79,19 @@ module Krikri
       Krikri::HostPatternMatch.unmatched_terms(inventory, pattern).each do |term|
         Krikri::ResultDisplay.emit_display_warning("Could not match supplied host pattern, ignoring: #{term}")
       end
+    rescue ex : Krikri::InvalidHostPatternError
+      fail_invalid_host_pattern(ex)
+    end
+
+    def self.fail_invalid_host_pattern(ex : Krikri::InvalidHostPatternError) : NoReturn
+      STDERR.puts "[ERROR]: #{ex.message}".colorize(:red)
+      exit 1
+    end
+
+    def self.hosts_for_pattern(inventory : Krikri::Inventory, pattern : String) : Array(Krikri::Host)
+      inventory.get_hosts(pattern)
+    rescue ex : Krikri::InvalidHostPatternError
+      fail_invalid_host_pattern(ex)
     end
 
     # Resolves --limit against the whole inventory and returns the host names it
@@ -89,11 +102,16 @@ module Krikri
     # (--list-hosts/--list-tasks/--list-tags/--syntax-check) abort the same way,
     # before any play-pattern warning or listing line.
     def self.limit_host_names(inventory : Krikri::Inventory, limit_hosts : String) : Set(String)
-      Krikri::HostPatternMatch.unmatched_terms(inventory, limit_hosts).each do |term|
-        Krikri::ResultDisplay.emit_display_warning("Could not match supplied host pattern, ignoring: #{term}")
-      end
+      limited = [] of Krikri::Host
+      begin
+        Krikri::HostPatternMatch.unmatched_terms(inventory, limit_hosts).each do |term|
+          Krikri::ResultDisplay.emit_display_warning("Could not match supplied host pattern, ignoring: #{term}")
+        end
 
-      limited = inventory.get_hosts(limit_hosts)
+        limited = inventory.get_hosts(limit_hosts)
+      rescue ex : Krikri::InvalidHostPatternError
+        fail_invalid_host_pattern(ex)
+      end
       if limited.empty?
         STDERR.puts "[ERROR]: Specified inventory, host pattern and/or --limit leaves us with no hosts to target.".colorize(:red)
         exit 1
@@ -893,21 +911,6 @@ module Krikri
       # the file): off unless the runner sets it.
       Krikri::PlaybookDeadline.install
 
-      extra_vars = {} of String => JSON::Any
-      extra_var_origins = {} of String => Krikri::VarOrigin
-      unless extra_vars_args.empty?
-        begin
-          extra_vars, extra_var_origins = Krikri::ExtraVarsParser.parse_with_origins(extra_vars_args)
-        rescue ex : Krikri::ExtraVarsParser::Error
-          puts "Error: #{ex.message}".colorize(:red)
-          exit 1
-        end
-      end
-      # The eager plugin pre-upload pass runs before TaskExecutor builds any
-      # vars context; it needs this small view to honor
-      # `-e ansible_connection=...` (and the other connection options).
-      Krikri::RunOptions.extra_vars = extra_vars
-
       # Validate args
       if playbook_file.empty?
         puts "Error: Playbook file is required"
@@ -952,11 +955,29 @@ module Krikri
       # Relative entries in ANSIBLE_*_PLUGINS resolve against the invocation
       # directory here, not the playbook's, so record it before the chdir.
       Krikri::PythonFilterRunner.invocation_dir = Dir.current
-      Dir.cd(File.dirname(playbook_file))
 
       # --vault-id, --vault-password-file (and the configured
-      # ANSIBLE_VAULT_* settings), loaded as ansible-playbook does.
+      # ANSIBLE_VAULT_* settings), loaded as ansible-playbook does. Extra-vars
+      # files are decrypted through the vault, so the secrets must be
+      # installed before -e @file is parsed.
       Krikri::VaultSecrets.install(vault_id_args, vault_password_files, ask_vault_pass)
+
+      extra_vars = {} of String => JSON::Any
+      extra_var_origins = {} of String => Krikri::VarOrigin
+      unless extra_vars_args.empty?
+        begin
+          extra_vars, extra_var_origins = Krikri::ExtraVarsParser.parse_with_origins(extra_vars_args)
+        rescue ex : Krikri::ExtraVarsParser::Error
+          puts "Error: #{ex.message}".colorize(:red)
+          exit 1
+        end
+      end
+      # The eager plugin pre-upload pass runs before TaskExecutor builds any
+      # vars context; it needs this small view to honor
+      # `-e ansible_connection=...` (and the other connection options).
+      Krikri::RunOptions.extra_vars = extra_vars
+
+      Dir.cd(File.dirname(playbook_file))
 
       # Kept for the listing modes (--syntax-check/--list-tasks/--list-hosts/
       # --list-tags): ansible-playbook emits nothing but the listing
@@ -976,7 +997,7 @@ module Krikri
       inventory_sources = [inventory_file] if inventory_sources.empty?
       begin
         inventory, failed_inventory_sources = Krikri::TimingProfile.measure("parse.inventory") do
-          Krikri::InventoryParser.parse_sources(inventory_sources, File.dirname(playbook_file))
+          Krikri::InventoryParser.parse_sources(inventory_sources, File.dirname(playbook_file), defer_vars_errors: true)
         end
 
         # One warning per source that could not be read; the sources that COULD
@@ -1017,7 +1038,12 @@ module Krikri
         # parsed" cannot be read off the failure count; it is the absence of a
         # top-level source with no failure of its own.
         if inventory_sources.all? { |source| failed_inventory_sources.any? { |failure| failure.path == source } }
-          STDERR.puts "[WARNING]: No inventory was parsed, only implicit localhost is available"
+          if Krikri::AnsibleConfig.inventory_unparsed_warning_enabled?
+            STDERR.puts "[WARNING]: No inventory was parsed, only implicit localhost is available"
+          end
+          if Krikri::AnsibleConfig.localhost_warning_enabled? && !inventory.hosts.empty?
+            STDERR.puts "[WARNING]: provided hosts list is empty, only localhost is available. Note that the implicit localhost does not match 'all'"
+          end
         end
 
         if verbose && verbose_extras
@@ -1058,8 +1084,12 @@ module Krikri
             STDERR.puts "[WARNING]: Unable to parse #{source} as an inventory source: #{ex.message}"
           end
         end
-        STDERR.puts "[WARNING]: No inventory was parsed, only implicit localhost is available"
-        STDERR.puts "[WARNING]: provided hosts list is empty, only localhost is available. Note that the implicit localhost does not match 'all'"
+        if Krikri::AnsibleConfig.inventory_unparsed_warning_enabled?
+          STDERR.puts "[WARNING]: No inventory was parsed, only implicit localhost is available"
+        end
+        if Krikri::AnsibleConfig.localhost_warning_enabled?
+          STDERR.puts "[WARNING]: provided hosts list is empty, only localhost is available. Note that the implicit localhost does not match 'all'"
+        end
       end
 
       # Real -vvv prints, per inventory source, one "declined parsing" line for
@@ -1309,7 +1339,7 @@ module Krikri
           Krikri::TaskLister.list_tags(listing_playbook, tags, skip_tags)
         else
           Krikri::TaskLister.list_hosts(listing_playbook) do |play|
-            matched = inventory.get_hosts(play.hosts.to_s)
+            matched = hosts_for_pattern(inventory, play.hosts.to_s)
             filter_by_limit(matched, limit_names, limit_hosts).map(&.name)
           end
         end
@@ -1515,6 +1545,8 @@ module Krikri
       # hostvars[<host>] (verified against ansible-core 2.19.11). Used to be
       # per-play, so exactly those reads came back undefined.
       run_registered_store = Hash(String, Hash(String, JSON::Any)).new
+      run_included_var_store = Hash(String, Hash(String, JSON::Any)).new
+      run_included_var_origin_store = Hash(String, Hash(String, Krikri::VarOrigin)).new
       # Hosts that hard-failed (a task failed without ignore_errors:) in an
       # earlier play this run - excluded from every *remaining* play's host
       # list too, matching Ansible's own behavior (a failure removes a
@@ -1564,7 +1596,7 @@ module Krikri
         # Unreachable hosts stay IN the play: the executor reports each task
         # against them as unreachable, which is what lets a task's own
         # `ignore_unreachable:` tolerate it and carry on.
-        matched_hosts = inventory.get_hosts(play.hosts.to_s)
+        matched_hosts = hosts_for_pattern(inventory, play.hosts.to_s)
 
         # --limit further restricts the play's own hosts: pattern to the
         # intersection with whatever it matches - ansible-playbook's
@@ -1595,6 +1627,14 @@ module Krikri
         # An unresolvable `strategy:` refuses here, after the banner real
         # already printed, not at load (issue #3484).
         fail_invalid_strategy(play) if play.invalid_strategy_render
+
+        if vars_file_error = hosts.compact_map { |host| inventory.vars_file_error_for(host.name) }.first?
+          # Real's host_group_vars loads group_vars/host_vars when a play
+          # first touches a host; a malformed YAML or non-mapping file is
+          # one [ERROR] line at rc 4 after the banner, no recap.
+          STDERR.puts vars_file_error.display.colorize(:red)
+          exit 4
+        end
 
         if vault_error = hosts.compact_map(&.vault_error).first?
           # ansible loads a host's group_vars/host_vars when the play first
@@ -1750,6 +1790,8 @@ module Krikri
             fact_store: run_fact_store,
             set_fact_store: run_set_fact_store,
             registered_store: run_registered_store,
+            included_vars_store: run_included_var_store,
+            included_var_origins_store: run_included_var_origin_store,
             extra_vars: extra_vars,
             extra_var_origins: extra_var_origins,
             force_handlers: force_handlers || play.force_handlers?,

@@ -44,6 +44,7 @@ module Krikri
       end
 
       validation_task = build_play_validate_argspec_task(play, yaml["validate_argspec"]?, explicit_name, source_file, source_map, index, playbook_dir)
+      apply_play_templated_keywords(play, yaml, index, source_file, source_map, playbook_dir)
       play.tasks = pre_tasks + role_tasks + own_tasks + post_tasks
       play.tasks.unshift(validation_task) if validation_task
       pre_tasks.each(&.section = Task::Section::PreTasks)
@@ -232,17 +233,6 @@ module Krikri
         play.environment_layers = play_env
         play.environment_layer_origins = environment_layer_origins(yaml["environment"]?, source_file, source_map, index.to_s)
       end
-
-      # vars_prompt: each entry is a mapping with at least a name; the
-      # rest (prompt, private, default) are optional.
-      if prompts = yaml["vars_prompt"]?.try(&.as_a?)
-        prompts.each do |entry|
-          next unless fields = entry.as_h?
-          parsed = Hash(String, String).new
-          fields.each { |key, field_value| parsed[key.to_s] = safe_yaml_to_string(field_value) }
-          play.vars_prompt << parsed if parsed.has_key?("name")
-        end
-      end
     end
 
     private def self.apply_play_strategy_settings(play : Play, yaml : YAML::Any, index : Int32, source_file : String?, source_map : YamlSourceMap?, playbook_dir : String) : Nil
@@ -334,31 +324,42 @@ module Krikri
       play.collection_root_dir = default_collection.try(&.entry_dir)
       play.default_collection = current_default
 
-      # vars_files: a list whose entries are either a path or a nested
-      # list of candidate paths (first existing one wins).
-      if vars_files_yaml = yaml["vars_files"]?.try(&.as_a?)
-        vars_files_yaml.each do |entry|
-          if alternatives = entry.as_a?
-            play.vars_files << alternatives.map { |alt| safe_yaml_to_string(alt) }
-          else
-            play.vars_files << [safe_yaml_to_string(entry)]
+      # vars_files: real's Play.get_vars_files wraps a scalar string as one
+      # entry and leaves a top-level null as an empty list, while each item
+      # of a list/nested list is validated after templating: non-strings
+      # refuse the play with the field's native type name (rc=4).
+      if vars_files_yaml = yaml["vars_files"]?
+        unless vars_files_yaml.raw.nil?
+          top_list = vars_files_yaml.as_a?
+          entries = top_list || [vars_files_yaml]
+          entries.each_with_index do |entry, entry_index|
+            if alternatives = entry.as_a?
+              alternatives.each_with_index do |alt, alt_index|
+                validate_vars_files_entry(alt, source_file, source_map, "#{index}/vars_files/#{entry_index}/#{alt_index}")
+              end
+              play.vars_files << alternatives.map { |alt| alt.as_s }
+            else
+              path = top_list ? "#{index}/vars_files/#{entry_index}" : "#{index}/vars_files"
+              validate_vars_files_entry(entry, source_file, source_map, path)
+              play.vars_files << [entry.as_s]
+            end
           end
-        end
-        # ansible-core loads a play's vars_files while finalizing the play,
-        # before any play output - a reserved top-level name in such a file
-        # warns (Origin block and all) on stderr BEFORE the PLAY banner. A
-        # templated path is only resolvable per host at runtime, so only
-        # literal candidates are checked here; the runtime loader in
-        # TaskExecutor#load_vars_files covers those too, and the per
-        # file+key dedup set turns the overlap into a no-op rather than a
-        # double warning.
-        play.vars_files.each do |candidates|
-          candidates.each do |candidate|
-            next if candidate.includes?("{{")
-            path = vars_files_candidate_paths(candidate, playbook_dir).find { |candidate_path| File.file?(candidate_path) }
-            next unless path
-            warn_reserved_toplevel_vars_file(path)
-            break
+          # ansible-core loads a play's vars_files while finalizing the play,
+          # before any play output - a reserved top-level name in such a file
+          # warns (Origin block and all) on stderr BEFORE the PLAY banner. A
+          # templated path is only resolvable per host at runtime, so only
+          # literal candidates are checked here; the runtime loader in
+          # TaskExecutor#load_vars_files covers those too, and the per
+          # file+key dedup set turns the overlap into a no-op rather than a
+          # double warning.
+          play.vars_files.each do |candidates|
+            candidates.each do |candidate|
+              next if candidate.includes?("{{")
+              path = vars_files_candidate_paths(candidate, playbook_dir).find { |candidate_path| File.file?(candidate_path) }
+              next unless path
+              warn_reserved_toplevel_vars_file(path)
+              break
+            end
           end
         end
       end
@@ -379,6 +380,7 @@ module Krikri
         raise_non_dict_vars("Play", source_file, source_map, index.to_s)
       end
       if vars_yaml = yaml["vars"]?.try(&.as_h?)
+        validate_variable_mapping_names(vars_yaml, source_file, source_map, "#{index}/vars")
         vars_yaml.each do |key, value|
           play.vars[key.to_s] = Vault.maybe_decrypt_json(Vault.yaml_value_to_json(value, typed_keys: true))
           if source_map && source_file && (pos = source_map.at?("#{index}/vars/#{key}"))
@@ -393,6 +395,7 @@ module Krikri
       # those vars available). A path still holding `{{ }}` here depends
       # on facts, so TaskExecutor's runtime loader has to check it.
       check_play_vars_files(play, playbook_dir)
+      apply_play_vars_prompt(play, yaml, index, source_file, source_map, playbook_dir)
 
       # The map stays on the play: the roles: entries' invocation vars are
       # labeled from it by RoleLoader.load_roles.
@@ -401,8 +404,178 @@ module Krikri
       # A scalar `tags: never` on the play itself is as valid as the list
       # form (real Ansible treats any task keyword list-or-scalar here).
       if tags_yaml = yaml["tags"]?
-        play.tags = flatten_tag_list(tags_yaml)
+        play.tags = render_play_tag_list(tags_yaml, play, playbook_dir)
         warn_reserved_tagnames(tags_yaml, source_file, source_map, "#{index}/tags")
+      end
+    end
+
+    private def self.validate_vars_files_entry(entry : YAML::Any, source_file : String?, source_map : YamlSourceMap?, path : String) : Nil
+      return if entry.raw.is_a?(String)
+      raw = entry.raw
+      type_name = case raw
+                  when Nil          then "NoneType"
+                  when Bool         then "bool"
+                  when Int64, Int32 then "int"
+                  when Float64      then "float"
+                  when Array        then "list"
+                  when Hash         then "dict"
+                  when Time         then Krikri.python_yaml_time_text(raw).size > 10 ? "datetime" : "date"
+                  else                   "object"
+                  end
+      message = "Invalid `vars_files` value of type '#{type_name}'."
+      help = "A `vars_files` value should either be a string or list of strings."
+      node = case raw
+             when Nil
+               ErrorBlock::Node.new(message, help_text: help)
+             when Bool
+               ErrorBlock::Node.new(message, source_context: unknown_origin_excerpt(raw ? "True" : "False"), help_text: help)
+             else
+               pos = source_map.try(&.at?(path))
+               if pos && source_file
+                 ErrorBlock::Node.new(message,
+                   source_context: ErrorBlock.origin_context(File.expand_path(source_file), pos[0], pos[1]),
+                   help_text: help)
+               else
+                 ErrorBlock::Node.new(message, help_text: help)
+               end
+             end
+      raise KeywordValueTypeError.new("[ERROR]: " + ErrorBlock.format_event(node))
+    end
+
+    private def self.apply_play_vars_prompt(play : Play, yaml : YAML::Any, index : Int32, source_file : String?, source_map : YamlSourceMap?, playbook_dir : String) : Nil
+      prompts_yaml = yaml["vars_prompt"]? || return
+      return if prompts_yaml.raw.nil?
+      ds_pos = source_map.try(&.at?("#{index}/vars_prompt"))
+      entries = [] of {YAML::Any, String}
+      if list = prompts_yaml.as_a?
+        list.each_with_index { |entry, i| entries << {entry, "#{index}/vars_prompt/#{i}"} }
+      else
+        entries << {prompts_yaml, "#{index}/vars_prompt"}
+      end
+      template_vars = play_level_template_vars(play, playbook_dir)
+      entries.each do |(entry, path)|
+        fields = entry.as_h?
+        unless fields
+          message = "Invalid variable file contents."
+          help = "Variable files must contain either a dictionary of variables, or a list of dictionaries."
+          pos = source_map.try(&.at?(path)) || ds_pos
+          node = if pos && source_file
+                   ErrorBlock::Node.new(message,
+                     source_context: ErrorBlock.origin_context(File.expand_path(source_file), pos[0], pos[1]),
+                     help_text: help)
+                 else
+                   ErrorBlock::Node.new(message, help_text: help)
+                 end
+          raise KeywordValueTypeError.new("[ERROR]: " + ErrorBlock.format_event(node))
+        end
+        unless fields.has_key?(YAML::Any.new("name"))
+          message = "Invalid vars_prompt data structure, missing 'name' key"
+          raise KeywordValueTypeError.new(origin_error_render_at(message, source_file, source_map, ds_pos))
+        end
+        fields.each_key do |key|
+          key_str = key.to_s
+          next if VARS_PROMPT_KEYS.includes?(key_str)
+          message = "Invalid vars_prompt data structure, found unsupported key '#{key_str}'"
+          raise KeywordValueTypeError.new(origin_error_render_at(message, source_file, source_map, ds_pos))
+        end
+        rendered_entry = Hash(String, String).new
+        fields.each do |key, field_value|
+          key_str = key.to_s
+          rendered_entry[key_str] = render_vars_prompt_field(field_value, template_vars, source_file, source_map, "#{path}/#{key_str}")
+        end
+        play.vars_prompt << rendered_entry
+      end
+    end
+
+    private def self.render_vars_prompt_field(field_value : YAML::Any, vars : Hash(String, JSON::Any), source_file : String?, source_map : YamlSourceMap?, path : String) : String
+      if field_value.raw.is_a?(String) && Krikri.templated_text?(field_value.as_s)
+        value, error = render_play_template_value(field_value.as_s, vars)
+        if error
+          render = origin_error_render_at(error.message || "undefined", source_file, source_map, vars_prompt_field_position(source_map, path))
+          raise KeywordValueTypeError.new(render, 1)
+        end
+        if rendered = value
+          return python_str_for_template_value(rendered)
+        end
+      end
+      vars_prompt_field_string(field_value)
+    end
+
+    private def self.apply_play_templated_keywords(play : Play, yaml : YAML::Any, index : Int32, source_file : String?, source_map : YamlSourceMap?, playbook_dir : String) : Nil
+      template_vars = play_level_template_vars(play, playbook_dir)
+      undefined_node : ErrorBlock::Node? = nil
+      {"gather_facts", "gather_subset", "gather_timeout"}.each do |keyword|
+        raw = yaml[keyword]?.try(&.as_s?)
+        next unless raw && Krikri.templated_text?(raw)
+        value, error = render_play_template_value(raw, template_vars)
+        if error
+          if undefined_node.nil?
+            message = KeywordMessage.bare(keyword, error.message || "undefined")
+            context = if source_file && (pos = source_map.try(&.at?("#{index}/#{keyword}")))
+                        ErrorBlock.origin_context(File.expand_path(source_file), pos[0], pos[1])
+                      end
+            undefined_node = ErrorBlock::Node.new(message, source_context: context)
+          end
+          next
+        end
+        if val = value
+          case keyword
+          when "gather_facts"
+            unless (converted = play_keyword_bool_value(val)).nil?
+              play.gather_facts = converted
+            end
+          when "gather_subset"
+            play.gather_subset = case raw_value = val.raw
+                                 when Array
+                                   raw_value.map { |item| python_str_for_template_value(item) }
+                                 when String
+                                   raw_value.split(',', remove_empty: false).map(&.strip)
+                                 else
+                                   [python_str_for_template_value(val)]
+                                 end
+          when "gather_timeout"
+            timeout : Int64? = nil
+            if raw_value = val.raw.as?(Int64)
+              timeout = raw_value
+            elsif raw_value = val.raw.as?(Float64)
+              timeout = raw_value.to_i64
+            elsif raw_value = val.raw.as?(String)
+              timeout = raw_value.strip.to_i64?
+            end
+            play.gather_timeout = timeout
+          end
+        end
+      end
+      if raw = yaml["fact_path"]?.try(&.as_s?)
+        if Krikri.templated_text?(raw)
+          value, error = render_play_template_value(raw, template_vars)
+          if !error && value && (text = value.as_s?)
+            play.fact_path = text.strip unless text.strip.empty?
+          end
+        end
+      end
+      if node = undefined_node
+        # Play.post_validate walks fattributes in declaration order; the
+        # gather_facts/subset/timeout refusals precede validate_argspec, so
+        # they reuse the play-start refusal slot already rendered by the CLI
+        # (the field carries any pre-banner node, not only argspec ones).
+        play.validate_argspec_failure = node
+      end
+    end
+
+    private def self.play_keyword_bool_value(value : JSON::Any) : Bool?
+      raw = value.raw
+      if raw.is_a?(Bool)
+        raw
+      elsif raw.is_a?(Int64)
+        raw == 1 ? true : (raw == 0 ? false : nil)
+      elsif raw.is_a?(Float64)
+        raw == 1.0 ? true : (raw == 0.0 ? false : nil)
+      elsif raw.is_a?(String)
+        normalized = raw.strip.downcase
+        return true if BOOL_TRUE_STRINGS.includes?(normalized)
+        return false if BOOL_FALSE_STRINGS.includes?(normalized)
+        nil
       end
     end
 
@@ -602,9 +775,9 @@ module Krikri
     # walks the play's keys in source order and refuses the first one that
     # is not here with "'<key>' is not a valid attribute for a Play", rc=4
     # (live-verified vs 2.21.6, issues #2694 and #2695). Keys real accepts
-    # but this engine does not otherwise consume (become_exe, diff, no_log,
-    # validate_argspec) stay listed: real accepts them, so they must keep
-    # parsing as silent no-ops - only a key real itself refuses is rejected.
+    # but this engine does not separately consume (become_exe) stay listed
+    # as silent no-ops; diff, no_log and validate_argspec are consumed below
+    # - only a key real itself refuses is rejected.
     PLAY_ATTRIBUTES = Set{
       "any_errors_fatal", "become", "become_exe", "become_flags",
       "become_method", "become_user", "check_mode", "collections",

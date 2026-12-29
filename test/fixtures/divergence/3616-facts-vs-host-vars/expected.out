@@ -1,0 +1,25 @@
+
+PLAY [h1] **********************************************************************
+
+TASK [Gathering Facts] *********************************************************
+ok: [h1]
+
+TASK [facts beat inventory group and host vars while play vars beat facts] *****
+ok: [h1] => {
+    "msg": "system=Linux arch=FROM_PLAY"
+}
+
+PLAY RECAP *********************************************************************
+h1                         : ok=2    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+
+[WARNING]: Deprecation warnings can be disabled by setting `deprecation_warnings=False` in ansible.cfg.
+[DEPRECATION WARNING]: INJECT_FACTS_AS_VARS default to `True` is deprecated, top-level facts will not be auto injected after the change. This feature will be removed from ansible-core version 2.24.
+Origin: <WORK>/playbook.yml:8:14
+
+6     - name: facts beat inventory group and host vars while play vars beat facts
+7       debug:
+8         msg: "system={{ ansible_system }} arch={{ ansible_architecture }}"
+               ^ column 14
+
+Use `ansible_facts["fact_name"]` (no `ansible_` prefix) instead.
+

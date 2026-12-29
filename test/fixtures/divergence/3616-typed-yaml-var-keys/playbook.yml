@@ -1,0 +1,6 @@
+- hosts: w1
+  gather_facts: false
+  tasks:
+    - name: YAML variable-name scalar keys keep their Python types
+      debug:
+        msg: "s1={{ hostvars['w1']['1'] | default('M') }} b={{ hostvars['w1'][true] | default('M') }} f={{ hostvars['w1'][1.5] | default('M') }} n={{ hostvars['w1'][none] | default('M') }}"

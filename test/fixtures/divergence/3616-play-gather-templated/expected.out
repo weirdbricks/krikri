@@ -1,0 +1,21 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [Gathering Facts] *********************************************************
+ok: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "local={'custom': {'hello': 'world'}}"
+}
+
+PLAY [localhost] ***************************************************************
+
+TASK [no gathering when templated gather_facts is false] ***********************
+ok: [localhost] => {
+    "msg": "NOGATHER"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=3    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+

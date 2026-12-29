@@ -1,0 +1,3 @@
+- name: role param visible in include_tasks
+  debug:
+    msg: "nested_taskname={{ taskname }} nested_incparam={{ incparam }}"
