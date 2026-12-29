@@ -635,6 +635,51 @@ describe "Krikri::KrikriJinjaFilters Ansible tests and remaining filters" do
     ex.message.to_s.must_include("The filter plugin 'ansible.builtin.comment' failed: 'int' object has no attribute 'replace'")
   end
 
+  # issue #3651: link/link_exists/mount go through os.lstat (which rejects
+  # integer operands with its own wording), while exists/file/directory and
+  # same_file go through os.stat (which treats ints as file descriptors) and
+  # same_file binds its f2 argument before validating operands.
+  it "splits path tests into os.stat and os.lstat operand semantics" do
+    {"link" => "link", "is_link" => "is_link", "link_exists" => "link_exists",
+     "mount" => "mount", "is_mount" => "is_mount"}.each do |test_name, _|
+      ex = assert_raises(KrikriJinja::TemplateError) { render("{{ none is #{test_name} }}") }
+      ex.raw_message.must_equal("The test plugin 'ansible.builtin.#{test_name}' failed: " \
+                                "lstat: path should be string, bytes or os.PathLike, not NoneType")
+      ex = assert_raises(KrikriJinja::TemplateError) { render("{{ 5 is #{test_name} }}") }
+      ex.raw_message.must_equal("The test plugin 'ansible.builtin.#{test_name}' failed: " \
+                                "lstat: path should be string, bytes or os.PathLike, not int")
+    end
+
+    ex = assert_raises(KrikriJinja::TemplateError) { render("{{ none is exists }}") }
+    ex.raw_message.must_equal("The test plugin 'ansible.builtin.exists' failed: " \
+                              "stat: path should be string, bytes, os.PathLike or integer, not NoneType")
+    render("{{ 999999 is exists }} {{ 999999 is file }} {{ 999999 is directory }}")
+      .must_equal("False False False")
+
+    ex = assert_raises(KrikriJinja::TemplateError) { render("{{ none is same_file }}") }
+    ex.raw_message.must_equal("The test plugin 'ansible.builtin.same_file' failed: " \
+                              "samefile() missing 1 required positional argument: 'f2'")
+    ex = assert_raises(KrikriJinja::TemplateError) { render("{{ none is same_file('/tmp') }}") }
+    ex.raw_message.must_equal("The test plugin 'ansible.builtin.same_file' failed: " \
+                              "stat: path should be string, bytes, os.PathLike or integer, not NoneType")
+
+    file_path = PluginSpecHelper.tmp_path("jinja_path_fd_test.txt")
+    File.write(file_path, "content")
+    begin
+      File.open(file_path) do |file|
+        fd = file.fd
+        render("{{ #{fd} is exists }} {{ #{fd} is file }} {{ #{fd} is directory }}")
+          .must_equal("True True False")
+        render("{{ #{fd} is same_file('#{file_path}') }}").must_equal("True")
+        ex = assert_raises(KrikriJinja::TemplateError) { render("{{ #{fd} is link }}") }
+        ex.raw_message.must_equal("The test plugin 'ansible.builtin.link' failed: " \
+                                  "lstat: path should be string, bytes or os.PathLike, not int")
+      end
+    ensure
+      File.delete(file_path)
+    end
+  end
+
   # issue #3646: plugins/test/core.py requires a MutableMapping, needs a
   # truthy nested period for timedout, and warns/returns True for a missing
   # started/finished key on a non-async result.

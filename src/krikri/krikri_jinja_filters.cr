@@ -1,4 +1,5 @@
 require "json"
+require "c/sys/stat"
 require "krikri-jinja/krikri_jinja"
 require "./attribute_miss_wording"
 require "./filter_signatures"
@@ -1498,17 +1499,86 @@ module Krikri
         "unsupported operand type(s) for %: '#{divisibleby_type_name(value)}' and '#{divisibleby_type_name(divisor)}'", 0)
     end
 
-    # os.stat's path operand check for the path tests. None and other
-    # non-path values raise the test plugin's own failure instead of being
+    # CPython's os.stat path operand check (exists/file/directory/samefile):
+    # path strings and integer file descriptors are accepted, and Python ints
+    # (including the bigint sentinel) are fds rather than filenames. None and
+    # other values raise the test plugin's own failure instead of being
     # stringified into "None".
-    private def self.path_test_string(value : JSON::Any, test_name : String) : String
+    private def self.stat_path_operand(value : JSON::Any, test_name : String) : String | Int64
       if raw = value.as_s?
-        return Krikri.bigint_digits(raw) || raw
-      elsif raw = value.raw
-        return raw.to_s if raw.is_a?(Int64)
+        if digits = Krikri.bigint_digits(raw)
+          return digits.to_i64? || (digits.starts_with?('-') ? Int64::MIN : Int64::MAX)
+        end
+        return raw
+      end
+      case raw = value.raw
+      when Int64 then raw
+      when Bool  then raw ? 1_i64 : 0_i64
+      else
+        raise_plugin_failure("test", "ansible.builtin.#{test_name}",
+          "stat: path should be string, bytes, os.PathLike or integer, not #{py_type_name(value)}")
+      end
+    end
+
+    # CPython's os.lstat path check (islink/lexists/ismount): only path
+    # strings are accepted, so integer operands raise lstat's wording and a
+    # bigint sentinel still reports as int.
+    private def self.lstat_path_string(value : JSON::Any, test_name : String) : String
+      if (raw = value.as_s?) && !Krikri.bigint_digits(raw)
+        return raw
       end
       raise_plugin_failure("test", "ansible.builtin.#{test_name}",
-        "stat: path should be string, bytes, os.PathLike or integer, not #{py_type_name(value)}")
+        "lstat: path should be string, bytes or os.PathLike, not #{py_type_name(value)}")
+    end
+
+    private def self.fstat_stat(fd : Int64, stat : LibC::Stat*) : Bool
+      return false unless fd >= 0 && fd <= Int32::MAX
+      {% if LibC.has_method?(:__fxstat) %}
+        LibC.__fxstat(LibC::STAT_VER, fd.to_i32, stat) == 0
+      {% else %}
+        LibC.fstat(fd.to_i32, stat) == 0
+      {% end %}
+    end
+
+    private def self.stat_operand_info(operand : String | Int64) : File::Info?
+      if operand.is_a?(String)
+        File.info?(operand)
+      else
+        stat = uninitialized LibC::Stat
+        fstat_stat(operand, pointerof(stat)) ? File::Info.new(stat) : nil
+      end
+    rescue File::Error | ArgumentError
+      nil
+    end
+
+    private def self.lstat_operand_info(path : String) : File::Info?
+      File.info?(path, follow_symlinks: false)
+    rescue File::Error | ArgumentError
+      nil
+    end
+
+    private def self.same_file_stat(operand : String | Int64, test_name : String) : File::Info
+      if operand.is_a?(String)
+        begin
+          return File.info(operand)
+        rescue File::NotFoundError
+          raise_plugin_failure("test", "ansible.builtin.#{test_name}",
+            "[Errno 2] No such file or directory: '#{operand}'")
+        rescue File::Error
+          errno = Errno.value
+          raise_plugin_failure("test", "ansible.builtin.#{test_name}",
+            "[Errno #{errno.value}] #{errno.message}: '#{operand}'")
+        end
+      end
+      stat = uninitialized LibC::Stat
+      return File::Info.new(stat) if fstat_stat(operand, pointerof(stat))
+      detail = if operand >= 0 && operand <= Int32::MAX
+                 errno = Errno.value
+                 "[Errno #{errno.value}] #{errno.message}: #{operand}"
+               else
+                 "[Errno 9] Bad file descriptor: #{operand}"
+               end
+      raise_plugin_failure("test", "ansible.builtin.#{test_name}", detail)
     end
 
     private def self.abs_test_path(value : JSON::Any, test_name : String) : String
@@ -1693,20 +1763,25 @@ module Krikri
       end
 
       # Path tests run against the controller's filesystem, like Ansible's
-      # own os.path wrappers. A non-path operand raises os.stat's TypeError
-      # as the test plugin's failure, and same_file's missing path raises
-      # FileNotFoundError instead of answering false.
+      # own os.path wrappers. Their CPython helpers split into os.stat
+      # (exists/file/directory/samefile, which accepts integer fds) and
+      # os.lstat (link/link_exists/mount, which reject ints); each raises
+      # its own wording as the test plugin's failure, same_file raises
+      # FileNotFoundError for a nonexistent path instead of answering false,
+      # and its missing f2 argument is rejected before operand validation.
       KrikriJinjaFilters.register_json_test("exists") do |value, _args, _kwargs|
-        File.exists?(path_test_string(value, "exists"))
+        !stat_operand_info(stat_path_operand(value, "exists")).nil?
       end
       {"file", "is_file"}.each do |name|
         KrikriJinjaFilters.register_json_test(name) do |value, _args, _kwargs|
-          File.file?(path_test_string(value, name))
+          info = stat_operand_info(stat_path_operand(value, name))
+          !info.nil? && info.type.file?
         end
       end
       {"directory", "is_dir"}.each do |name|
         KrikriJinjaFilters.register_json_test(name) do |value, _args, _kwargs|
-          Dir.exists?(path_test_string(value, name))
+          info = stat_operand_info(stat_path_operand(value, name))
+          !info.nil? && info.type.directory?
         end
       end
       KrikriJinjaFilters.register_json_test("is_abs") do |value, _args, _kwargs|
@@ -1714,30 +1789,27 @@ module Krikri
       end
       {"link", "is_link"}.each do |name|
         KrikriJinjaFilters.register_json_test(name) do |value, _args, _kwargs|
-          File.symlink?(path_test_string(value, name))
+          info = lstat_operand_info(lstat_path_string(value, name))
+          !info.nil? && info.type.symlink?
         end
       end
       {"mount", "is_mount"}.each do |name|
         KrikriJinjaFilters.register_json_test(name) do |value, _args, _kwargs|
-          mountpoint?(path_test_string(value, name))
+          mountpoint?(lstat_path_string(value, name))
         end
       end
       KrikriJinjaFilters.register_json_test("link_exists") do |value, _args, _kwargs|
-        !!File.info?(path_test_string(value, "link_exists"), follow_symlinks: false)
+        !lstat_operand_info(lstat_path_string(value, "link_exists")).nil?
       end
       {"same_file", "is_same_file"}.each do |test_name|
         KrikriJinjaFilters.register_json_test(test_name) do |value, args, _kwargs|
-          path1 = path_test_string(value, test_name)
-          path2 = path_test_string(args[0]? || JSON::Any.new(""), test_name)
-          unless File.exists?(path1)
+          unless second = args[0]?
             raise_plugin_failure("test", "ansible.builtin.#{test_name}",
-              "[Errno 2] No such file or directory: '#{path1}'")
+              "samefile() missing 1 required positional argument: 'f2'")
           end
-          unless File.exists?(path2)
-            raise_plugin_failure("test", "ansible.builtin.#{test_name}",
-              "[Errno 2] No such file or directory: '#{path2}'")
-          end
-          File.same?(path1, path2)
+          path1 = same_file_stat(stat_path_operand(value, test_name), test_name)
+          path2 = same_file_stat(stat_path_operand(second, test_name), test_name)
+          path1.same_file?(path2)
         end
       end
 

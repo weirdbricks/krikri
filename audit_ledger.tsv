@@ -2317,6 +2317,7 @@ test/fixtures/divergence/3632-float-text-1e15-boundary/	divergence-case	corpus:3
 test/fixtures/divergence/3646-async-result-tests-semantics/	divergence-case	corpus:3646-async-result-tests-semantics	pending	-	-	-	-	-
 test/fixtures/divergence/3648-split-explicit-maxsplit-none/	divergence-case	corpus:3648-split-explicit-maxsplit-none	pending	-	-	-	-	-
 test/fixtures/divergence/3650-py-raw-type-name-crystal-leak/	divergence-case	corpus:3650-py-raw-type-name-crystal-leak	pending	-	-	-	-	-
+test/fixtures/divergence/3651-path-test-lstat-semantics/	divergence-case	corpus:3651-path-test-lstat-semantics	pending	-	-	-	-	-
 test/fixtures/divergence/3652-dict2items-unhashable-key-name/	divergence-case	corpus:3652-dict2items-unhashable-key-name	pending	-	-	-	-	-
 test/fixtures/divergence/live/cases.txt#1445	divergence-case	corpus:live:1445	pending	-	-	-	-	-
 test/fixtures/divergence/live/cases.txt#1451	divergence-case	corpus:live:1451	pending	-	-	-	-	-
@@ -4230,6 +4231,7 @@ test/integration/divergence_cases/3632-float-text-1e15-boundary.cr	divergence-ca
 test/integration/divergence_cases/3646-async-result-tests-semantics.cr	divergence-case	corpus:3646-async-result-tests-semantics	pending	-	-	-	-	-
 test/integration/divergence_cases/3648-split-explicit-maxsplit-none.cr	divergence-case	corpus:3648-split-explicit-maxsplit-none	pending	-	-	-	-	-
 test/integration/divergence_cases/3650-py-raw-type-name-crystal-leak.cr	divergence-case	corpus:3650-py-raw-type-name-crystal-leak	pending	-	-	-	-	-
+test/integration/divergence_cases/3651-path-test-lstat-semantics.cr	divergence-case	corpus:3651-path-test-lstat-semantics	pending	-	-	-	-	-
 test/integration/divergence_cases/3652-dict2items-unhashable-key-name.cr	divergence-case	corpus:3652-dict2items-unhashable-key-name	pending	-	-	-	-	-
 test/integration/divergence_corpus_test.cr	test-integration	-	pending	-	-	-	-	-
 test/integration/dnf_action_backend_resolution_test.cr	test-integration	-	pending	-	-	-	-	-

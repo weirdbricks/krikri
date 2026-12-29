@@ -1,0 +1,38 @@
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: none is link
+      ignore_errors: true
+      debug:
+        msg: "{{ none is link }}"
+
+    - name: int is link
+      ignore_errors: true
+      debug:
+        msg: "{{ 5 is link }}"
+
+    - name: none is link_exists
+      ignore_errors: true
+      debug:
+        msg: "{{ none is link_exists }}"
+
+    - name: none is mount
+      ignore_errors: true
+      debug:
+        msg: "{{ none is mount }}"
+
+    - name: int is mount
+      ignore_errors: true
+      debug:
+        msg: "{{ 5 is mount }}"
+
+    - name: none is same_file missing arg
+      ignore_errors: true
+      debug:
+        msg: "{{ none is same_file }}"
+
+    - name: int is same_file
+      ignore_errors: true
+      debug:
+        msg: "{{ 5 is same_file(6) }}"
