@@ -2476,6 +2476,90 @@ module Krikri
       end
     end
 
+    # Real to_nice_json(a, indent=4, sort_keys=True, **kwargs) pops
+    # separators and forwards the rest to json.dumps, so ensure_ascii and
+    # string indents are honored and an unknown keyword fails inside
+    # JSONEncoder.__init__ (live-verified vs 2.21.6, issue #3664).
+    private def self.to_nice_json_error(detail : String) : NoReturn
+      raise_plugin_failure("filter", "ansible.builtin.to_nice_json", detail)
+    end
+
+    private def self.to_nice_json_indent(arg : KrikriJinja::AnyValue) : Int32 | String | Nil
+      case raw = arg.raw
+      when Nil                 then nil
+      when Bool                then raw ? 1 : 0
+      when Int64               then raw < 0 ? 0 : raw.to_i32
+      when String              then raw
+      when KrikriJinja::Markup then raw.value
+      else
+        to_nice_json_error("can't multiply sequence by non-int of type '#{py_raw_type_name(raw)}'")
+      end
+    end
+
+    private def self.nonfinite_float_in_json(value : JSON::Any) : Float64?
+      case raw = value.raw
+      when Float64
+        raw.finite? ? nil : raw
+      when Array
+        raw.each do |item|
+          if found = nonfinite_float_in_json(item)
+            return found
+          end
+        end
+        nil
+      when Hash
+        raw.each_value do |item|
+          if found = nonfinite_float_in_json(item)
+            return found
+          end
+        end
+        nil
+      end
+    end
+
+    private def self.parse_to_nice_json_options(args : Array(KrikriJinja::AnyValue),
+                                                kwargs : Hash(String, KrikriJinja::AnyValue))
+      if args.size > 2
+        to_nice_json_error("to_nice_json() takes from 1 to 3 positional arguments but #{args.size + 1} were given")
+      end
+      if args.size >= 1 && kwargs.has_key?("indent")
+        to_nice_json_error("to_nice_json() got multiple values for argument 'indent'")
+      end
+      if args.size >= 2 && kwargs.has_key?("sort_keys")
+        to_nice_json_error("to_nice_json() got multiple values for argument 'sort_keys'")
+      end
+      if kwargs.has_key?("a")
+        to_nice_json_error("to_nice_json() got multiple values for argument 'a'")
+      end
+      if kwargs.has_key?("cls")
+        to_nice_json_error("json.dumps() got multiple values for keyword argument 'cls'")
+      end
+      allowed = Set{"indent", "sort_keys", "separators", "skipkeys", "ensure_ascii",
+                    "check_circular", "allow_nan", "default", "a", "cls"}
+      kwargs.each_key do |key|
+        next if allowed.includes?(key)
+        to_nice_json_error("JSONEncoder.__init__() got an unexpected keyword argument '#{key}'")
+      end
+      indent_arg = if args.size >= 1
+                     args[0]
+                   elsif kwargs.has_key?("indent")
+                     kwargs["indent"]
+                   else
+                     KrikriJinja::AnyValue.new(4_i64)
+                   end
+      sort_arg = if args.size >= 2
+                   args[1]
+                 elsif kwargs.has_key?("sort_keys")
+                   kwargs["sort_keys"]
+                 else
+                   KrikriJinja::AnyValue.new(true)
+                 end
+      ensure_ascii = kwargs.has_key?("ensure_ascii") ? KrikriJinja.truthy?(kwargs["ensure_ascii"]) : true
+      allow_nan = kwargs.has_key?("allow_nan") ? KrikriJinja.truthy?(kwargs["allow_nan"]) : true
+      {indent: to_nice_json_indent(indent_arg), sort_keys: KrikriJinja.truthy?(sort_arg),
+       ensure_ascii: ensure_ascii, allow_nan: allow_nan}
+    end
+
     def self.register : Nil
       KrikriJinja.default_engine.finalize = KrikriJinja::ANSIBLE_OUTPUT_FINALIZE
       # Undefined propagates through filters and consuming tests instead of
@@ -3051,14 +3135,20 @@ module Krikri
         KrikriJinja::AnyValue.new(rendered)
       end
 
-      # to_nice_json(a, indent=4, sort_keys=True): positional indent/sort_keys
-      # and keyword spellings both forward to the serializer.
+      # Real to_nice_json(a, indent=4, sort_keys=True, **kwargs) pops
+      # separators and forwards the rest to json.dumps, so ensure_ascii and
+      # string indents are honored and an unknown keyword fails inside
+      # JSONEncoder.__init__ (live-verified vs 2.21.6, issue #3664).
       KrikriJinja.register_default_filter("to_nice_json") do |value, args, kwargs, _ctx|
-        indent = any_int(args[0]? || kwargs["indent"]?) || 4
-        sort_arg = args[1]? || kwargs["sort_keys"]?
-        sort_keys = sort_arg ? KrikriJinja.truthy?(sort_arg) : true
+        options = parse_to_nice_json_options(args, kwargs)
         native = json_serialization_value(value, "ansible.builtin.to_nice_json")
-        KrikriJinja::AnyValue.new(Krikri::PyDump.json(native, indent, sort_keys))
+        unless options[:allow_nan]
+          if nan = nonfinite_float_in_json(native)
+            to_nice_json_error("Out of range float values are not JSON compliant: #{Krikri::PyDump.py_float_str(nan)}")
+          end
+        end
+        KrikriJinja::AnyValue.new(Krikri::PyDump.json(native, options[:indent], options[:sort_keys],
+          options[:ensure_ascii]))
       end
 
       # lower/upper/trim/replace are krikri-jinja builtins; re-register them

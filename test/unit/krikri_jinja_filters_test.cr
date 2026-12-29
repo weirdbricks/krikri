@@ -81,6 +81,23 @@ describe Krikri::KrikriJinjaFilters do
       .must_equal("{\n    \"a\": 2,\n    \"b\": 1\n}")
   end
 
+  # Real to_nice_json forwards json.dumps kwargs and accepts a string indent
+  # (live-verified vs 2.21.6, issue #3664).
+  it "forwards to_nice_json kwargs and string indents" do
+    render("{{ {'a': 'é'} | to_nice_json(ensure_ascii=false) }}")
+      .must_equal("{\n    \"a\": \"é\"\n}")
+    render("{{ {'a': 1} | to_nice_json(indent='2') }}")
+      .must_equal("{\n2\"a\": 1\n}")
+    render("{{ {'a': 1} | to_nice_json(indent=none) }}").must_equal("{\"a\": 1}")
+    render("{{ {'a': [1, 2]} | to_nice_json(indent=0) }}")
+      .must_equal("{\n\"a\": [\n1,\n2\n]\n}")
+    error = assert_raises(KrikriJinja::TemplateError) do
+      render("{{ {'a': 1} | to_nice_json(bogus=1) }}")
+    end
+    error.message.to_s.includes?("JSONEncoder.__init__() got an unexpected keyword argument 'bogus'")
+      .must_equal(true)
+  end
+
   it "registers the string/collection shaping filters" do
     render("{{ 'hello' | b64encode }}").must_equal("aGVsbG8=")
     render("{{ 'aGVsbG8=' | b64decode }}").must_equal("hello")

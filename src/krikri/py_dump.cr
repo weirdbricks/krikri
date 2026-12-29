@@ -10,12 +10,23 @@ module Krikri
   # edge cases, flow/block selection and 80-column wrapping.
   module PyDump
     # ---- json.dumps -----------------------------------------------------
-    def self.json(value : JSON::Any, indent : Int32? = nil, sort_keys : Bool = false,
+    # json.dumps' indent is an int (that many spaces per level), a string
+    # repeated per level, or None for the compact form; 0/"" still emit
+    # newlines, just with no indentation.
+    def self.json(value : JSON::Any, indent : Int32 | String | Nil = nil, sort_keys : Bool = false,
                   ensure_ascii : Bool = true, compact : Bool = false) : String
-      String.build { |io| write_json(io, value, indent, sort_keys, 0, ensure_ascii, compact) }
+      prefix = json_indent_prefix(indent)
+      String.build { |io| write_json(io, value, prefix, sort_keys, 0, ensure_ascii, compact) }
     end
 
-    private def self.write_json(io : IO, value : JSON::Any, indent : Int32?, sort_keys : Bool,
+    private def self.json_indent_prefix(indent : Int32 | String | Nil) : String?
+      case indent
+      when Int32  then " " * (indent < 0 ? 0 : indent)
+      when String then indent
+      end
+    end
+
+    private def self.write_json(io : IO, value : JSON::Any, prefix : String?, sort_keys : Bool,
                                 level : Int32, ensure_ascii : Bool, compact : Bool = false) : Nil
       case raw = value.raw
       when Nil   then io << "null"
@@ -31,23 +42,23 @@ module Krikri
         else
           json_string(io, raw, ensure_ascii)
         end
-      when Array then write_json_array(io, raw, indent, sort_keys, level, ensure_ascii, compact)
-      when Hash  then write_json_object(io, raw, indent, sort_keys, level, ensure_ascii, compact)
+      when Array then write_json_array(io, raw, prefix, sort_keys, level, ensure_ascii, compact)
+      when Hash  then write_json_object(io, raw, prefix, sort_keys, level, ensure_ascii, compact)
       end
     end
 
-    private def self.write_json_array(io : IO, raw : Array(JSON::Any), indent : Int32?, sort_keys : Bool,
+    private def self.write_json_array(io : IO, raw : Array(JSON::Any), prefix : String?, sort_keys : Bool,
                                       level : Int32, ensure_ascii : Bool, compact : Bool = false) : Nil
       if raw.empty?
         io << "[]"
         return
       end
 
-      unless indent
+      unless prefix
         io << "["
         raw.each_with_index do |item, idx|
           io << (compact ? "," : ", ") if idx > 0
-          write_json(io, item, indent, sort_keys, level + 1, ensure_ascii, compact)
+          write_json(io, item, prefix, sort_keys, level + 1, ensure_ascii, compact)
         end
         io << "]"
         return
@@ -55,11 +66,11 @@ module Krikri
 
       io << "[\n"
       raw.each_with_index do |item, idx|
-        io << " " * (indent * (level + 1))
-        write_json(io, item, indent, sort_keys, level + 1, ensure_ascii, compact)
+        io << prefix * (level + 1)
+        write_json(io, item, prefix, sort_keys, level + 1, ensure_ascii, compact)
         io << (idx == raw.size - 1 ? "\n" : ",\n")
       end
-      io << " " * (indent * level) << "]"
+      io << prefix * level << "]"
     end
 
     # json.dumps stringifies a non-string dict key, so a marked int/bool/
@@ -69,7 +80,7 @@ module Krikri
       Krikri.key_marker_str(key) || key
     end
 
-    private def self.write_json_object(io : IO, raw : Hash(String, JSON::Any), indent : Int32?, sort_keys : Bool,
+    private def self.write_json_object(io : IO, raw : Hash(String, JSON::Any), prefix : String?, sort_keys : Bool,
                                        level : Int32, ensure_ascii : Bool, compact : Bool = false) : Nil
       if raw.empty?
         io << "{}"
@@ -81,13 +92,13 @@ module Krikri
       # marked key orders by the text it prints as (issue #2801).
       pairs = pairs.sort_by { |(k, _)| json_key_text(k) } if sort_keys
 
-      unless indent
+      unless prefix
         io << "{"
         pairs.each_with_index do |(k, v), idx|
           io << (compact ? "," : ", ") if idx > 0
           json_string(io, json_key_text(k), ensure_ascii)
           io << (compact ? ":" : ": ")
-          write_json(io, v, indent, sort_keys, level + 1, ensure_ascii, compact)
+          write_json(io, v, prefix, sort_keys, level + 1, ensure_ascii, compact)
         end
         io << "}"
         return
@@ -95,13 +106,13 @@ module Krikri
 
       io << "{\n"
       pairs.each_with_index do |(k, v), idx|
-        io << " " * (indent * (level + 1))
+        io << prefix * (level + 1)
         json_string(io, json_key_text(k), ensure_ascii)
         io << ": "
-        write_json(io, v, indent, sort_keys, level + 1, ensure_ascii, compact)
+        write_json(io, v, prefix, sort_keys, level + 1, ensure_ascii, compact)
         io << (idx == pairs.size - 1 ? "\n" : ",\n")
       end
-      io << " " * (indent * level) << "}"
+      io << prefix * level << "}"
     end
 
     # json.dumps string encoding: ensure_ascii=True escapes every non-ASCII
