@@ -294,7 +294,7 @@ src/krikri/lookups/merge_variables_lookup.cr	lookup	engine:lookups	pending	-	-	-
 src/krikri/lookups/subelements_lookup.cr	lookup	engine:lookups	pending	-	-	-	-	-
 src/krikri/lookups/text_decoding.cr	lookup	engine:lookups	pending	-	-	-	-	-
 src/krikri/loop_resolver.cr	engine	-	pending	-	-	-	-	-
-src/krikri/module_registry.cr	engine	-	pending	-	-	-	-	-
+src/krikri/module_registry.cr	engine	-	findings	0.9.4293	5dc8f387c6	ed8afbb59646f7cb52b2a973caeabcfe4dc291fece97633248eea48aafc2ff6a	#3638,#3639,#3640	parity: dotted redirect deprecations lost (#3638), bare collection names resolve vs real refusal (#3639); quality: tombstone count drift (#3640); rest clean vs 2.21.6
 src/krikri/module_utils_deprecations.cr	engine	-	pending	-	-	-	-	-
 src/krikri/needle_lookup.cr	engine	-	pending	-	-	-	-	-
 src/krikri/no_else_undefined.cr	engine	-	pending	-	-	-	-	-
