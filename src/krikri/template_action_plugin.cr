@@ -332,7 +332,12 @@ module Krikri
       # host compares EQUAL on the check re-run, while a rendered-and-
       # normalized LF copy read `changed` (issue #2353). Verbatim content is
       # also what makes a non-UTF-8 source land byte-identical.
-      rendered_content = template_engine_would_render?(template_content) ? render_template(template_content, src) : template_content
+      rendered_content = if template_engine_would_render?(template_content)
+                           render_template(Krikri.escape_user_markers(template_content), src)
+                         else
+                           template_content
+                         end
+      rendered_content = Krikri.unescape_user_markers(rendered_content) if rendered_content
       unless rendered_content
         # Every shape a failed render takes - which crash wording, which
         # Origin its caused-by stanza points at, whether the executor must

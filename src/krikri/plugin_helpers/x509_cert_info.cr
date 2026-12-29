@@ -77,7 +77,7 @@ module Krikri
     # back into the marked string - so every renderer downstream prints
     # the value exactly like Ansible's Python int.
     def self.json_int(decimal : String) : JSON::Any
-      JSON::Any.new(decimal.to_i64? || Krikri.bigint_sentinel(decimal))
+      JSON::Any.new(decimal.to_i64? || Krikri.plugin_bigint_sentinel(decimal))
     rescue
       JSON::Any.new(decimal)
     end

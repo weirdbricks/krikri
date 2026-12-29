@@ -3,6 +3,7 @@ require "../keyword_message"
 require "../needle_lookup"
 require "../unsafe_values"
 require "../template_syntax_error_text"
+require "../yaml_user_data"
 
 module Krikri
   class TaskExecutor
@@ -375,7 +376,7 @@ module Krikri
           text = Vault.maybe_decrypt(File.read(resolved_path))
           UnsafeValues.mark_yaml_text(text, resolved_path)
           yaml = begin
-            YAML.parse(text)
+            Krikri::YamlUserData.parse(text)
           rescue ex : YAML::ParseException
             raise YamlSyntaxError.new(resolved_path, text, ex)
           end
@@ -3784,7 +3785,7 @@ module Krikri
       text = Vault.maybe_decrypt(File.read(resolved_path))
       UnsafeValues.mark_yaml_text(text, resolved_path)
       yaml = begin
-        YAML.parse(text)
+        Krikri::YamlUserData.parse(text)
       rescue ex : YAML::ParseException
         raise YamlSyntaxError.new(resolved_path, text, ex)
       end

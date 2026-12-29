@@ -204,7 +204,7 @@ module Krikri
         raw = yield step["module"].as_s, step["config"]
 
         parsed = begin
-          BigJson.parse(raw)
+          BigJson.parse(raw, escape_user_strings: true)
         rescue
           JSON.parse({
             "changed"             => false,

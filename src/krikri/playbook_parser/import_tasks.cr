@@ -235,7 +235,7 @@ module Krikri
       # refusal (rc=4) - not the generic per-task warning krikri's outer
       # rescue produced (the message also names the wrong file shape).
       imported_yaml = begin
-        YAML.parse(imported_content)
+        Krikri::YamlUserData.parse(imported_content)
       rescue ex : YAML::ParseException
         raise YamlSyntaxError.new(resolved_path, imported_content, ex)
       end

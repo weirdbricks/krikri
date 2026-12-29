@@ -1,4 +1,5 @@
 require "json"
+require "../python_repr"
 require "../base_action_plugin"
 require "../param_sentinels"
 require "../plugin_helpers/bool_conversion"
@@ -189,12 +190,14 @@ module Krikri
     # validate_variable_name branch scans the key's AS-WRITTEN spelling for
     # the cause Origin and appends the fixed help text.
     private def invalid_string_key_failure(entry : FactEntry) : ActionResult
+      text = Krikri.unescape_user_markers(entry.text)
+      written = Krikri.unescape_user_markers(entry.written)
       extra = Hash(String, JSON::Any).new
       extra["_ansible_varname_key"] = JSON::Any.new("origin")
-      extra["_ansible_varname_text"] = JSON::Any.new(entry.text)
-      extra["_ansible_varname_written"] = JSON::Any.new(entry.written)
+      extra["_ansible_varname_text"] = JSON::Any.new(text)
+      extra["_ansible_varname_written"] = JSON::Any.new(written)
       ActionResult.final(Krikri.mark_raised_action_exception(Krikri.mark_failed_key_order(
-        ActionResult.plugin_result_json(false, true, "Task failed: Invalid variable name '#{entry.text}'.", extra), FAILED_KEY_ORDER_EXCEPTION_FIRST)))
+        ActionResult.plugin_result_json(false, true, "Task failed: Invalid variable name #{Krikri::PythonRepr.string(text)}.", extra), FAILED_KEY_ORDER_EXCEPTION_FIRST)))
     end
 
     # A templated key whose render hit an undefined reference: real raises
@@ -219,7 +222,9 @@ module Krikri
       path = source_file || return nil
       return nil unless source_line > 0 && File.file?(path)
       lines = File.read_lines(path)
-      needles = {"\"#{written_key}\":", "'#{written_key}':", "#{written_key}:"}
+      source_forms = [written_key]
+      source_forms.concat(Krikri.yaml_escape_source_forms(written_key))
+      needles = source_forms.flat_map { |form| ["\"#{form}\":", "'#{form}':", "#{form}:"] }
       ((source_line - 1)...lines.size).each do |idx|
         line = lines[idx]
         at = needles.compact_map { |needle| line.index(needle) }.min?

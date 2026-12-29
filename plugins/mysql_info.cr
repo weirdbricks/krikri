@@ -293,7 +293,7 @@ module Krikri
         column.flags.bits_set?(UNSIGNED_FLAG) && value < 0 ? JSON::Any.new(value.unsafe_as(UInt32).to_i64) : JSON::Any.new(value.to_i64)
       when Int64
         if column.flags.bits_set?(UNSIGNED_FLAG) && value < 0
-          JSON::Any.new(Krikri.bigint_sentinel(value.unsafe_as(UInt64).to_s))
+          JSON::Any.new(Krikri.plugin_bigint_sentinel(value.unsafe_as(UInt64).to_s))
         else
           JSON::Any.new(value)
         end

@@ -187,7 +187,7 @@ module Krikri
       line = captured[:stdout].lines.reject(&.blank?).last?
       return nil unless line
 
-      parsed = (Krikri::BigJson.parse(line) rescue nil)
+      parsed = (Krikri::BigJson.parse(line, escape_user_strings: true) rescue nil)
       return nil unless parsed && parsed.as_h?
       parsed
     end

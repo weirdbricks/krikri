@@ -496,7 +496,7 @@ module Krikri
       if value >= Int64::MIN.to_big_i && value <= Int64::MAX.to_big_i
         value.to_i64
       else
-        Krikri.bigint_sentinel(value.to_s)
+        Krikri.yaml_bigint_marker(value.to_s)
       end
     end
 

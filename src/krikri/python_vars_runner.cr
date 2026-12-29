@@ -288,7 +288,7 @@ module Krikri
       # parseable stdout line is the wrapper's answer.
       captured[:stdout].lines.reverse_each do |line|
         next if line.blank?
-        parsed = (Krikri::BigJson.parse(line) rescue nil)
+        parsed = (Krikri::BigJson.parse(line, escape_user_strings: true) rescue nil)
         return parsed if parsed && parsed.as_h?
       end
       nil

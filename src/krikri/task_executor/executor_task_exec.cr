@@ -13,6 +13,7 @@ require "../plugin_helpers/python_pattern"
 require "../argument_spec_validation"
 require "../plugin_helpers/bool_conversion"
 require "../py_dump"
+require "../yaml_user_data"
 
 module Krikri
   class TaskExecutor
@@ -82,148 +83,148 @@ module Krikri
       end
       @vars_files_in_progress.add(cache_key)
       begin
-      merged = Hash(String, JSON::Any).new
-      merged_origins = Hash(String, VarOrigin).new
-      # Real's get_vars vars_files stage: role defaults (play roles, then
-      # this task's role) < inventory host vars < facts < play vars, then
-      # each found file's data overlays before the next entry is templated
-      # (so earlier vars_files can template later ones). Registered vars,
-      # set_fact, include_vars and rescue failure vars are NOT in scope
-      # at this stage.
-      base = Hash(String, JSON::Any).new(initial_capacity: 128)
-      @all_role_defaults.each { |key, value| base[key] = value }
-      @dyn_public_defaults.each { |key, value| base[key] = value }
-      if task && (defaults = task.role_defaults)
-        defaults.each { |key, value| base[key] = value }
-      end
-      base_context_a_for(host).each { |key, value| base[key] = value }
+        merged = Hash(String, JSON::Any).new
+        merged_origins = Hash(String, VarOrigin).new
+        # Real's get_vars vars_files stage: role defaults (play roles, then
+        # this task's role) < inventory host vars < facts < play vars, then
+        # each found file's data overlays before the next entry is templated
+        # (so earlier vars_files can template later ones). Registered vars,
+        # set_fact, include_vars and rescue failure vars are NOT in scope
+        # at this stage.
+        base = Hash(String, JSON::Any).new(initial_capacity: 128)
+        @all_role_defaults.each { |key, value| base[key] = value }
+        @dyn_public_defaults.each { |key, value| base[key] = value }
+        if task && (defaults = task.role_defaults)
+          defaults.each { |key, value| base[key] = value }
+        end
+        base_context_a_for(host).each { |key, value| base[key] = value }
 
-      @vars_files.each do |candidates|
-        # temp_vars for one vars_files item: all_vars so far, overlaid by
-        # extra vars and then magic vars (magic wins over -e in real).
-        context = base.dup
-        @extra_vars.each { |key, value| context[key] = value }
-        overlay_vars_files_magic(context, host)
-        # vars_files paths are play/task-arg-grade templating, not loop-
-        # source resolution - Ansible's legacy-alias synthesis applies
-        # here (see #synthesize_legacy_ssh_aliases).
-        synthesize_legacy_ssh_aliases(context)
-        substitutor = VarSubstitutor.new(vars: context, host_name: host.name)
+        @vars_files.each do |candidates|
+          # temp_vars for one vars_files item: all_vars so far, overlaid by
+          # extra vars and then magic vars (magic wins over -e in real).
+          context = base.dup
+          @extra_vars.each { |key, value| context[key] = value }
+          overlay_vars_files_magic(context, host)
+          # vars_files paths are play/task-arg-grade templating, not loop-
+          # source resolution - Ansible's legacy-alias synthesis applies
+          # here (see #synthesize_legacy_ssh_aliases).
+          synthesize_legacy_ssh_aliases(context)
+          substitutor = VarSubstitutor.new(vars: context, host_name: host.name)
 
-        candidates.each do |raw|
-          begin
-            rendered = substitutor.substitute(raw, strict: true)
-          rescue UndefinedVariableError
-            # Ansible drops the WHOLE vars_files item on an undefined name -
-            # its later candidates are never tried - and warns once
-            # (vars/manager.py). Warned on every host's pass, printed once.
-            line = "[WARNING]: skipping vars_files item due to an undefined variable"
-            STDERR.puts line if @@vars_files_undefined_warnings.add?(line)
-            break
-          rescue ex
-            # Any other template failure (an unknown filter, a bad test, a
-            # syntax error) is ansible's whole-run refusal, not a missing file:
-            # rc 1 with the error line, as real prints it.
-            if TaskExecutor.template_failure_class?(ex)
-              message = ex.message || ""
-              message = "Syntax error in template: #{message}" if ex.is_a?(VariableSubstitutor::FilterEngine::UnknownFilterError)
-              STDOUT.flush
-              STDERR.print "[ERROR]: #{message}\n"
-              STDERR.flush
-              Process.exit(1)
-            end
-            raise ex
-          end
-          # ansible searches <play dir>/vars/<entry> before
-          # <play dir>/<entry> (path_dwim_relative_stack, issue #2796) -
-          # same candidate list the parse-time checks use, so the file
-          # read here is the one real reads.
-          path = PlaybookParser.vars_files_candidate_paths(rendered, @vars_files_dir).find { |candidate| File.exists?(candidate) }
-          next unless path
-
-          begin
-            text = Vault.maybe_decrypt(File.read(path))
-            UnsafeValues.mark_yaml_text(text, path)
-            parsed = begin
-              YAML.parse(text)
-            rescue ex : YAML::ParseException
-              raise YamlSyntaxError.new(path, text, ex)
-            end
-            if parsed.raw.nil?
-              # An empty/null vars file is an empty mapping in ansible.
-            elsif hash = parsed.as_h?
-              hash.each do |key, value|
-                key_str = key.to_s
-                # Inline `!vault` values (ansible-vault encrypt_string)
-                # arrive here as plain vault-blob strings, exactly like in
-                # group_vars/host_vars - decrypt them at load time so a
-                # vars_files entry behaves like the same value in any
-                # other vars source.
-                loaded = Vault.maybe_decrypt_json(JSON.parse(value.to_json))
-                merged[key_str] = loaded
-                # Earlier files overlay later entries' templating context.
-                base[key_str] = loaded
-                # The later file's value wins, so its origin travels with
-                # it (mirroring the value merge).
-                VarOrigin.vars_file_origins(path, [key_str]).each { |k, origin| merged_origins[k] = origin }
+          candidates.each do |raw|
+            begin
+              rendered = substitutor.substitute(raw, strict: true)
+            rescue UndefinedVariableError
+              # Ansible drops the WHOLE vars_files item on an undefined name -
+              # its later candidates are never tried - and warns once
+              # (vars/manager.py). Warned on every host's pass, printed once.
+              line = "[WARNING]: skipping vars_files item due to an undefined variable"
+              STDERR.puts line if @@vars_files_undefined_warnings.add?(line)
+              break
+            rescue ex
+              # Any other template failure (an unknown filter, a bad test, a
+              # syntax error) is ansible's whole-run refusal, not a missing file:
+              # rc 1 with the error line, as real prints it.
+              if TaskExecutor.template_failure_class?(ex)
+                message = ex.message || ""
+                message = "Syntax error in template: #{message}" if ex.is_a?(VariableSubstitutor::FilterEngine::UnknownFilterError)
+                STDOUT.flush
+                STDERR.print "[ERROR]: #{message}\n"
+                STDERR.flush
+                Process.exit(1)
               end
-              # A path templated against host facts is only resolvable per
-              # host at runtime, so the reserved-name warning cannot have
-              # happened at play-parse time (literal paths already warned
-              # there, and the per file+key dedup set makes this second
-              # call a no-op for them).
-              PlaybookParser.warn_reserved_toplevel_vars(path, hash.keys.map(&.to_s))
-            elsif items = parsed.as_a?
-              # ansible accepts a list of mappings, merged in order; a
-              # non-mapping item refuses the run the way the parse-time
-              # check does (issue #3444).
-              PlaybookParser.check_vars_file_node(path, parsed, text)
-              items.each do |item|
-                next if item.raw.nil?
-                item.as_h.each do |key, value|
+              raise ex
+            end
+            # ansible searches <play dir>/vars/<entry> before
+            # <play dir>/<entry> (path_dwim_relative_stack, issue #2796) -
+            # same candidate list the parse-time checks use, so the file
+            # read here is the one real reads.
+            path = PlaybookParser.vars_files_candidate_paths(rendered, @vars_files_dir).find { |candidate| File.exists?(candidate) }
+            next unless path
+
+            begin
+              text = Vault.maybe_decrypt(File.read(path))
+              UnsafeValues.mark_yaml_text(text, path)
+              parsed = begin
+                Krikri::YamlUserData.parse(text)
+              rescue ex : YAML::ParseException
+                raise YamlSyntaxError.new(path, text, ex)
+              end
+              if parsed.raw.nil?
+                # An empty/null vars file is an empty mapping in ansible.
+              elsif hash = parsed.as_h?
+                hash.each do |key, value|
                   key_str = key.to_s
+                  # Inline `!vault` values (ansible-vault encrypt_string)
+                  # arrive here as plain vault-blob strings, exactly like in
+                  # group_vars/host_vars - decrypt them at load time so a
+                  # vars_files entry behaves like the same value in any
+                  # other vars source.
                   loaded = Vault.maybe_decrypt_json(JSON.parse(value.to_json))
                   merged[key_str] = loaded
+                  # Earlier files overlay later entries' templating context.
                   base[key_str] = loaded
+                  # The later file's value wins, so its origin travels with
+                  # it (mirroring the value merge).
                   VarOrigin.vars_file_origins(path, [key_str]).each { |k, origin| merged_origins[k] = origin }
                 end
-                PlaybookParser.warn_reserved_toplevel_vars(path, item.as_h.keys.map(&.to_s))
+                # A path templated against host facts is only resolvable per
+                # host at runtime, so the reserved-name warning cannot have
+                # happened at play-parse time (literal paths already warned
+                # there, and the per file+key dedup set makes this second
+                # call a no-op for them).
+                PlaybookParser.warn_reserved_toplevel_vars(path, hash.keys.map(&.to_s))
+              elsif items = parsed.as_a?
+                # ansible accepts a list of mappings, merged in order; a
+                # non-mapping item refuses the run the way the parse-time
+                # check does (issue #3444).
+                PlaybookParser.check_vars_file_node(path, parsed, text)
+                items.each do |item|
+                  next if item.raw.nil?
+                  item.as_h.each do |key, value|
+                    key_str = key.to_s
+                    loaded = Vault.maybe_decrypt_json(JSON.parse(value.to_json))
+                    merged[key_str] = loaded
+                    base[key_str] = loaded
+                    VarOrigin.vars_file_origins(path, [key_str]).each { |k, origin| merged_origins[k] = origin }
+                  end
+                  PlaybookParser.warn_reserved_toplevel_vars(path, item.as_h.keys.map(&.to_s))
+                end
+              else
+                PlaybookParser.check_vars_file_node(path, parsed, text)
               end
-            else
-              PlaybookParser.check_vars_file_node(path, parsed, text)
+            rescue ex : Vault::Error
+              # Only a path resolved late (templated against host facts)
+              # can still hit this: a decryption failure is ansible's
+              # whole-run refusal, not a tolerated missing/invalid file
+              # (issue #1462).
+              raise VarsFilesVaultError.new(path, Vault.decrypt_failure_message(ex), deferred: true)
+            rescue ex : IO::Error
+              # A found entry that cannot be read (a directory, EACCES) is the
+              # loader's refusal, not a skip: real raises it at the same point
+              # (a MISSING file is still tolerated - it never reaches here).
+              raise VarsFilesUnreadableRefusal.new(path, ex)
             end
-          rescue ex : Vault::Error
-            # Only a path resolved late (templated against host facts)
-            # can still hit this: a decryption failure is ansible's
-            # whole-run refusal, not a tolerated missing/invalid file
-            # (issue #1462).
-            raise VarsFilesVaultError.new(path, Vault.decrypt_failure_message(ex), deferred: true)
-          rescue ex : IO::Error
-            # A found entry that cannot be read (a directory, EACCES) is the
-            # loader's refusal, not a skip: real raises it at the same point
-            # (a MISSING file is still tolerated - it never reaches here).
-            raise VarsFilesUnreadableRefusal.new(path, ex)
+            break
           end
-          break
         end
-      end
 
-      @vars_files_cache[cache_key] = merged
-      @vars_files_origins_cache[cache_key] = merged_origins
-      # Only a host's CURRENT generation entry is ever looked up (the key
-      # embeds the generation, which only ever increases), so the host's
-      # previous entry is unreachable garbage. Every register:/fact write
-      # bumps the generation - without this eviction the cache grows one
-      # full vars_files set per bump for the whole run. The previous key
-      # is tracked per host, so eviction stays O(1) instead of sweeping
-      # every cache key on every load. Other hosts' latest entries are
-      # kept; they still serve if their own generation hasn't moved.
-      if previous_key = @vars_files_cache_keys[host.name]?
-        @vars_files_cache.delete(previous_key)
-        @vars_files_origins_cache.delete(previous_key)
-      end
-      @vars_files_cache_keys[host.name] = cache_key
-      merged
+        @vars_files_cache[cache_key] = merged
+        @vars_files_origins_cache[cache_key] = merged_origins
+        # Only a host's CURRENT generation entry is ever looked up (the key
+        # embeds the generation, which only ever increases), so the host's
+        # previous entry is unreachable garbage. Every register:/fact write
+        # bumps the generation - without this eviction the cache grows one
+        # full vars_files set per bump for the whole run. The previous key
+        # is tracked per host, so eviction stays O(1) instead of sweeping
+        # every cache key on every load. Other hosts' latest entries are
+        # kept; they still serve if their own generation hasn't moved.
+        if previous_key = @vars_files_cache_keys[host.name]?
+          @vars_files_cache.delete(previous_key)
+          @vars_files_origins_cache.delete(previous_key)
+        end
+        @vars_files_cache_keys[host.name] = cache_key
+        merged
       ensure
         @vars_files_in_progress.delete(cache_key)
       end
@@ -5173,6 +5174,16 @@ module Krikri
       end
 
       typed_args, wire_vars = plugin_config_typed_wire(task, final_params, vars_context)
+      # An external/third-party plugin never sees BasePlugin's demotion, so
+      # the user-text escape tokens on the internal `params`/`args` wire are
+      # restored here (issue #3622); krikri's own plugins decode them in
+      # BasePlugin#demote_wire_param after their marker checks.
+      if PluginManager.runtime_plugin?(task.module_name)
+        raw_params = Hash(String, JSON::Any).new(initial_capacity: final_params.size)
+        final_params.each { |k, v| raw_params[k] = JSON::Any.new(v) }
+        final_params = Krikri.unescape_user_markers_json(JSON::Any.new(raw_params)).as_h
+        typed_args = typed_args.try { |args| Krikri.unescape_user_markers_json(JSON::Any.new(args)).as_h }
+      end
 
       # The host entry carries the task's EFFECTIVE connection settings:
       # a controller-side plugin (fetch:) or any plugin that dials back

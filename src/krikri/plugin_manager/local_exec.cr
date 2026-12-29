@@ -200,7 +200,7 @@ module Krikri
       stderr_capture.try { |capture| capture.print(stderr_text) }
 
       begin
-        normalize_module_result(BigJson.parse(output))
+        normalize_module_result(BigJson.parse(output, escape_user_strings: true))
       rescue ex
         if become && (failure = become_premature_end_result(output, stderr_text))
           return failure

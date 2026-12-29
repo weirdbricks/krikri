@@ -177,7 +177,7 @@ module Krikri
                cached[1]
              else
                parsed = begin
-                 YAML.parse(content)
+                 Krikri::YamlUserData.parse(content)
                rescue
                  return nil
                end

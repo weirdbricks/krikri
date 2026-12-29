@@ -231,7 +231,7 @@ module Krikri
       # than Int64 made plain JSON.parse raise "Invalid Int64". Only the
       # LAST line of stdout is parsed, so plugin noise cannot corrupt
       # the protocol.
-      parsed = (Krikri::BigJson.parse(captured[:stdout].lines.reject(&.blank?).last? || "") rescue nil)
+      parsed = (Krikri::BigJson.parse(captured[:stdout].lines.reject(&.blank?).last? || "", escape_user_strings: true) rescue nil)
       return nil unless parsed && parsed.as_h?
       parsed
     end
@@ -284,7 +284,7 @@ module Krikri
           # wider than Int64 (a module result the plugin echoes) made
           # plain JSON.parse raise "Invalid Int64" and the reply was
           # silently dropped.
-          parsed = (Krikri::BigJson.parse(line) rescue nil)
+          parsed = (Krikri::BigJson.parse(line, escape_user_strings: true) rescue nil)
           obj = parsed.try(&.as_h?)
           next unless obj && obj["__krikri__"]?.try(&.as_bool?) == true
           if obj["type"]?.try(&.as_s?) == "execute_module"

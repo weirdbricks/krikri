@@ -1,0 +1,31 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [set fact key containing marker prefix] ***********************************
+[ERROR]: Task failed: Invalid variable name '\ue000varnamekey:7\ue001k'.
+
+Task failed.
+Origin: <WORK>/playbook.yml:5:7
+
+3   gather_facts: false
+4   tasks:
+5     - name: set fact key containing marker prefix
+        ^ column 7
+
+<<< caused by >>>
+
+Invalid variable name '\ue000varnamekey:7\ue001k'.
+Origin: <WORK>/playbook.yml:7:9
+
+5     - name: set fact key containing marker prefix
+6       set_fact:
+7         "\uE000varnamekey:7\uE001k": markerkeyval
+          ^ column 9
+
+Variable names must be strings starting with a letter or underscore character, and contain only letters, numbers and underscores.
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Invalid variable name '\\ue000varnamekey:7\\ue001k'."}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=0    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+

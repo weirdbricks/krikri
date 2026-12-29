@@ -1,4 +1,5 @@
 require "json"
+require "../yaml_user_data"
 require "../attribute_miss_wording"
 require "../bigint_json"
 require "../param_sentinels"
@@ -1416,7 +1417,7 @@ module Krikri
       # safe_load's None, not a failure.
       def self.single_yaml_document(text : String) : YAML::Any
         documents = begin
-          YAML.parse_all(text)
+          Krikri::YamlUserData.parse_all(text)
         rescue ex : YAML::Error
           raise pyyaml_error_message(ex)
         end
@@ -2478,7 +2479,7 @@ module Krikri
         text = value.raw.as?(String)
         return value if text.nil? || Krikri.bigint_digits(text)
         documents = begin
-          YAML.parse_all(text)
+          Krikri::YamlUserData.parse_all(text)
         rescue ex : YAML::Error
           raise pyyaml_error_message(ex)
         end

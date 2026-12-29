@@ -2,6 +2,7 @@ require "./executor"
 require "../unsafe_values"
 require "krikri-jinja/krikri_jinja"
 require "../jinja_host_context"
+require "../yaml_user_data"
 
 module Krikri
   # A templated `notify:` value whose template FAILS. Real post-validates
@@ -985,7 +986,7 @@ module Krikri
 
       text = Vault.maybe_decrypt(File.read(resolved_path))
       UnsafeValues.mark_yaml_text(text, resolved_path)
-      yaml = YAML.parse(text)
+      yaml = Krikri::YamlUserData.parse(text)
       # A comment-only (or entirely blank) tasks file is a valid include
       # whose task list is empty - the include statement itself still
       # displays its `included:` line (live-verified vs 2.19.11). Only a

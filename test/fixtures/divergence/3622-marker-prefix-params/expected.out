@@ -1,0 +1,27 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [literal marker strings direct] *******************************************
+ok: [localhost] => {
+    "msg": "direct=nonstring:7 quoted=quoted:\"abc\" list=list:[1]"
+}
+
+TASK [templated vars holding marker strings] ***********************************
+ok: [localhost] => {
+    "msg": "a=nonstring:7 b=quoted:\"abc\" c=native:\"x\" d=bigint:123 e=nonfinite:Infinity"
+}
+
+TASK [marker-like content in copy] *********************************************
+changed: [localhost]
+
+TASK [read copy content back] **************************************************
+changed: [localhost]
+
+TASK [show copied content] *****************************************************
+ok: [localhost] => {
+    "msg": "one=__crystal_ansible_omit__ two=__crystal_ansible_none__ three=nonstring:7 four=nonstring:7 five=quoted:\"abc\""
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=5    changed=2    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+

@@ -863,9 +863,12 @@ module Krikri
       end
       # A bigint marker inside the args (a container param carrying a
       # wide int) must reach the module as a bare Python int, not the
-      # marked string - wire_json rewrites ONLY the exact
-      # marked form, so a genuine user string is never altered.
-      Krikri.wire_json(args.to_json)
+      # marked string - wire_json rewrites ONLY the exact marked form, and
+      # user strings are still escape-tokenised here (issue #3622), so a
+      # literal user "\uE000bigint:123" cannot be rewritten. User tokens
+      # are restored only after the marker rewrite, at the module boundary.
+      encoded_args = Krikri.wire_json(args.to_json)
+      Krikri.unescape_user_markers(encoded_args)
     end
 
     # The old-style key=value argv line (one entry per param).
@@ -876,13 +879,13 @@ module Krikri
           # Ansible's str() would (bools as True/False) - see
           # NON_STRING_PARAM_PREFIX.
           if native = Krikri.non_string_scalar(value)
-            "#{key}=#{Krikri.python_str_scalar(native)}"
+            "#{Krikri.unescape_user_markers(key)}=#{Krikri.unescape_user_markers(Krikri.python_str_scalar(native))}"
           else
             # A comma-joined list param's marked members must never reach
             # an old-style module's argv - Ansible stringifies a list k=v
             # arg to plain member text, and the sentinel is engine-internal
             # bookkeeping no module should ever see.
-            "#{key}=#{Krikri.strip_non_string_markers_in_value(value)}"
+            "#{Krikri.unescape_user_markers(key)}=#{Krikri.unescape_user_markers(Krikri.strip_non_string_markers_in_value(value))}"
           end
         end
     end
@@ -2664,7 +2667,7 @@ module Krikri
     # other output (warnings, prints) that Ansible also strips.
     # Walks backwards from the end for the first offset where a JSON
     # object parse succeeds.
-    def parse_module_output(stdout : String) : JSON::Any?
+    def parse_module_output(stdout : String, plugin_markers : Bool = false) : JSON::Any?
       idx = stdout.size
       # Guard idx > 0: rindex(char, -1) counts from the END of the string,
       # so a failed parse of a JSON object starting at offset 0 re-found
@@ -2678,7 +2681,7 @@ module Krikri
         # (see Krikri::BigJson), and everything downstream already
         # understands the marker.
         parsed = begin
-          Krikri::BigJson.parse(stdout[pos..])
+          Krikri::BigJson.parse(stdout[pos..], escape_user_strings: false, plugin_markers: plugin_markers)
         rescue JSON::ParseException
           nil
         end

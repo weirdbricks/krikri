@@ -1881,7 +1881,7 @@ module Krikri
       # live-verified vs 2.19.11) renders through Python repr for the
       # [ERROR] block: the block is TEXT, the fatal dump below uses the
       # native result as-is.
-      msg = result["msg"]?.try { |raw| raw.as_s? || ResultDisplay.python_repr(raw) } || ""
+      msg = result["msg"]?.try { |raw| (text = raw.as_s?) ? Krikri.unescape_user_markers(text) : ResultDisplay.python_repr(raw) } || ""
 
       # Real's callback displays a task's captured deprecations after every
       # warning the result carries (_handle_warnings prints warnings first,
@@ -3518,7 +3518,9 @@ module Krikri
       # the same column as the bare form (live-verified vs 2.19.11: both
       # `bad-name: 1` and `"bad-name": 1` give column 9 on an
       # 8-space-indented line). Match whichever spelling occurs first.
-      needles = {"\"#{key}\":", "'#{key}':", "#{key}:"}
+      source_forms = [key]
+      source_forms.concat(Krikri.yaml_escape_source_forms(key))
+      needles = source_forms.flat_map { |form| ["\"#{form}\":", "'#{form}':", "#{form}:"] }
       ((task.source_line - 1)...lines.size).each do |idx|
         line = lines[idx]
         at = needles.compact_map { |needle| line.index(needle) }.min?
@@ -5163,7 +5165,7 @@ module Krikri
       # marker uses for an integer JSON::Any cannot hold.
       text = VariableSubstitutor::FilterCore.sort_json_keys(mark_float_texts(result)).to_pretty_json("    ")
       text = Krikri::OutputRouting.scrub_undecodable(text)
-      Krikri.wire_json(text).gsub(FLOAT_TEXT_PATTERN) { $1 }
+      Krikri.unescape_user_markers(Krikri.wire_json(text).gsub(FLOAT_TEXT_PATTERN) { $1 })
     end
 
     FLOAT_TEXT_PREFIX = "\u{E000}float:"
@@ -5191,7 +5193,8 @@ module Krikri
     # indent is given (tree callback), (", "/": " -> ",", ": ") with
     # indent=0 (oneline callback).
     private def self.dump_compact(result : JSON::Any, item_sep : String) : String
-      String.build { |io| dump_compact_io(VariableSubstitutor::FilterCore.sort_json_keys(result), io, item_sep) }
+      text = String.build { |io| dump_compact_io(VariableSubstitutor::FilterCore.sort_json_keys(result), io, item_sep) }
+      Krikri.unescape_user_markers(text)
     end
 
     # Public shape of the oneline callback's own dump (indent=0, so
@@ -5586,7 +5589,7 @@ module Krikri
       when String
         # A BIGINT_SENTINEL_PREFIX-marked string IS an integer too wide
         # for Int64 - Python's repr of an int is the bare digits.
-        Krikri.bigint_digits(raw) || python_repr_string(raw)
+        Krikri.bigint_digits(raw) || python_repr_string(Krikri.unescape_user_markers(raw))
       else
         python_repr_string(raw.as(String))
       end
@@ -5652,7 +5655,7 @@ module Krikri
         # json.dumps stringifies a non-string dict key before sorting, so a
         # marked key orders and prints by its Python text (issue #2801).
         pairs = raw.to_a.sort_by { |(k, _)| Krikri.key_marker_str(k) || k }
-        "{#{pairs.map { |k, v| "#{(Krikri.key_marker_str(k) || k).to_json}: #{python_json_value(v)}" }.join(", ")}}"
+        "{#{pairs.map { |k, v| "#{Krikri.unescape_user_markers(Krikri.key_marker_str(k) || k).to_json}: #{python_json_value(v)}" }.join(", ")}}"
       when Array(JSON::Any)
         "[#{raw.map { |item| python_json_value(item) }.join(", ")}]"
       when Nil
@@ -5666,7 +5669,11 @@ module Krikri
       when Int64
         raw.to_s
       when String
-        Krikri.bigint_digits(raw) || value.to_s.to_json
+        if digits = Krikri.bigint_digits(raw)
+          digits
+        else
+          Krikri.unescape_user_markers(raw).to_json
+        end
       else
         value.to_s.to_json
       end

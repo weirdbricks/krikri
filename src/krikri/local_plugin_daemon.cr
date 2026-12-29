@@ -167,7 +167,7 @@ module Krikri
       @@daemon_failures.delete(key)
 
       begin
-        BigJson.parse(response)
+        BigJson.parse(response, escape_user_strings: true)
       rescue ex
         @@daemon_failures[key] += 1
         kill_daemon(host_name, become_user, daemon_scope)

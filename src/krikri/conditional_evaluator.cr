@@ -1750,11 +1750,11 @@ module Krikri
                        else
                          {!value.empty?, "str"}
                        end
-                     when Int    then {value != 0, "int"}
-                     when Float  then {value != 0, "float"}
-                     when Array  then {!value.empty?, "list"}
-                     when Hash   then {!value.empty?, "dict"}
-                     else             {false, "NoneType"}
+                     when Int   then {value != 0, "int"}
+                     when Float then {value != 0, "float"}
+                     when Array then {!value.empty?, "list"}
+                     when Hash  then {!value.empty?, "dict"}
+                     else            {false, "NoneType"}
                      end
       raise ConditionalBooleanError.for_result(truthy, type) if strict && !allow_broken_conditionals?
       truthy
@@ -3866,7 +3866,9 @@ module Krikri
       # Python encodes the literal with ascii/backslashreplace before decoding,
       # so non-ASCII characters become \u/\U escapes and error positions count
       # those bytes. Mirroring that step keeps both value and positions exact.
-      decode_unicode_escapes(ascii_backslashreplace(text))
+      # A decoded marker-namespace character is user data, not an engine
+      # marker, so escape it for the internal wire (issue #3622).
+      Krikri.escape_decoded_user_text(decode_unicode_escapes(ascii_backslashreplace(text)))
     end
 
     private def self.ascii_backslashreplace(text : String) : String

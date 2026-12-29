@@ -672,33 +672,35 @@ module Krikri
         value.to_json
       elsif (text = value.as_s?) && (quoted = Krikri.quoted_string_scalar(text))
         @quoted_string_params << key
-        quoted
+        Krikri.unescape_user_markers(quoted)
       elsif (text = value.as_s?) && (members = Krikri.list_param_members(text))
         # A literal flat list rides the lossless list marker (issue #3623):
         # keep the native member types for plugins that ask, and demote to the
         # legacy comma-joined plain text every plugin's own split(',') saw.
-        list_native = JSON::Any.new(members)
+        decoded_members = members.map { |member| Krikri.unescape_user_markers_json(member) }
+        list_native = JSON::Any.new(decoded_members)
         @non_string_params[key] = list_native
-        @non_string_member_lists[key] = members
-        Krikri.list_param_text(members)
+        @non_string_member_lists[key] = decoded_members
+        Krikri.unescape_user_markers(Krikri.list_param_text(decoded_members))
       elsif (native = Krikri.non_string_scalar(value.as_s?))
         # A parser-marked non-string YAML literal: demote to the same plain
         # string stringify_value always produced (no plugin that never asks
         # changes behavior) and remember the native value for
         # #non_string_param.
-        @non_string_params[key] = native
-        Krikri.non_string_param_text(native)
+        decoded_native = Krikri.unescape_user_markers_json(native)
+        @non_string_params[key] = decoded_native
+        Krikri.unescape_user_markers(Krikri.non_string_param_text(decoded_native))
       elsif (text = value.as_s?) && (text.includes?(Krikri::NON_STRING_PARAM_PREFIX) || text.includes?(Krikri::NON_STRING_MEMBER_PREFIX))
         # Marked non-string MEMBERS inside a parser comma-joined list (see
         # parse_module_params's list branch): demote them the same way, so
         # every plugin's own split(',') keeps seeing the plain member text
         # it always did.
         if members = Krikri.non_string_list_members(text)
-          @non_string_member_lists[key] = members
+          @non_string_member_lists[key] = members.map { |member| Krikri.unescape_user_markers_json(member) }
         end
-        Krikri.strip_non_string_markers_in_value(text)
+        Krikri.unescape_user_markers(Krikri.strip_non_string_markers_in_value(text))
       else
-        value.to_s
+        Krikri.unescape_user_markers(value.to_s)
       end
     end
 
@@ -748,7 +750,7 @@ module Krikri
       @vars = Hash(String, JSON::Any).new
       if vars_json = @config["vars"]?
         vars_json.as_h.each do |key, value|
-          @vars[key] = Krikri.restore_nonfinite_json(value)
+          @vars[Krikri.unescape_user_markers(key)] = Krikri.unescape_user_markers_json(Krikri.restore_nonfinite_json(value))
         end
       end
 
@@ -1235,7 +1237,11 @@ module Krikri
       # controller-side action plugin's own Python dict (set_fact's fact
       # value), which real ansible keeps typed; the display/filter
       # renderers decode it, so stringifying it here would lose the type.
-      json = Krikri.unquote_bigint_json(run_and_capture_result)
+      # Plugin-emitted wide ints now carry PLUGIN_BIGINT_SENTINEL_PREFIX,
+      # which the controller's BigJson parse translates to the wire bigint
+      # sentinel; unquoting arbitrary single-U+E000 text here would rewrite
+      # a module's literal "\uE000bigint:123" string (issue #3622).
+      json = run_and_capture_result
       json.valid_encoding? ? json : Krikri::SurrogateEscape.decode(json.to_slice)
     end
 
