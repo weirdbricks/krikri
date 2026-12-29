@@ -1,0 +1,46 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [templated debug param key stays raw] *************************************
+[ERROR]: Task failed: Unsupported parameters for (debug) module: {{ 'msg' }}. Supported parameters include: msg, var, verbosity.
+Origin: <WORK>/playbook.yml:9:7
+
+7     cmd_key: chdir
+8   tasks:
+9     - name: templated debug param key stays raw
+        ^ column 7
+
+fatal: [localhost]: FAILED! => {"msg": "Unsupported parameters for (debug) module: {{ 'msg' }}. Supported parameters include: msg, var, verbosity."}
+...ignoring
+
+TASK [templated command param key stays raw] ***********************************
+[ERROR]: Task failed: Module failed: Unsupported parameters for (ansible.legacy.command) module: {{ cmd_key }}. Supported parameters include: _raw_params, _uses_shell, argv, chdir, cmd, creates, executable, expand_argument_vars, removes, stdin, stdin_add_newline, strip_empty_ends.
+Origin: <WORK>/playbook.yml:12:7
+
+10       debug: { "{{ 'msg' }}": hi }
+11       ignore_errors: true
+12     - name: templated command param key stays raw
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Unsupported parameters for (ansible.legacy.command) module: {{ cmd_key }}. Supported parameters include: _raw_params, _uses_shell, argv, chdir, cmd, creates, executable, expand_argument_vars, removes, stdin, stdin_add_newline, strip_empty_ends."}
+...ignoring
+
+TASK [set_fact param key is templated by the action plugin] ********************
+ok: [localhost]
+
+TASK [show the templated fact] *************************************************
+ok: [localhost] => {
+    "msg": "hello"
+}
+
+TASK [set_stats data key is templated by the action plugin] ********************
+ok: [localhost]
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=5    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=2   
+
+
+CUSTOM STATS: ******************************************************************
+
+	RUN: { "dyn_key": "hello"}
+

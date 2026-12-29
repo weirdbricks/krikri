@@ -1,0 +1,13 @@
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: flatten false
+      debug: {msg: "{{ [[1, [2]]] | flatten(false) | to_json }}"}
+      ignore_errors: true
+    - name: flatten string level
+      debug: {msg: "{{ [[1, [2]]] | flatten('1') | to_json }}"}
+      ignore_errors: true
+    - name: flatten unknown kwarg
+      debug: {msg: "{{ [[1]] | flatten(bogus=1) | to_json }}"}
+      ignore_errors: true

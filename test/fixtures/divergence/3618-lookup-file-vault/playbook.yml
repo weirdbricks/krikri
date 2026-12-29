@@ -1,0 +1,8 @@
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: file lookup vaulted no secret
+      debug:
+        msg: "{{ lookup('file', 'secret.txt') }}"
+      ignore_errors: true

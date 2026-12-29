@@ -1,0 +1,28 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [float tiny to path-like option] ******************************************
+ok: [localhost]
+
+TASK [float big to path-like option] *******************************************
+ok: [localhost]
+
+TASK [float 1.0 to path-like option] *******************************************
+ok: [localhost]
+
+TASK [float to find mode? skip; copy content str option] ***********************
+changed: [localhost]
+
+TASK [show] ********************************************************************
+ok: [localhost] => {
+    "msg": [
+        "",
+        "",
+        "",
+        "1e-07"
+    ]
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=5    changed=1    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+

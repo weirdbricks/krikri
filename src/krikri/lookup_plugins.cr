@@ -16,6 +16,9 @@ require "./plugin_helpers/ansible_splitlines"
 require "./lookups/file_url"
 require "./ansible_splitter"
 require "./lookups/file_parse_lookups"
+require "./lookups/text_decoding"
+require "./vault"
+require "./needle_lookup"
 require "./python_lookup_runner"
 require "./ansible_config_definitions_data"
 require "./ansible_plugin_config_definitions_data"
@@ -360,38 +363,87 @@ module Krikri
     end
 
     # Real `file` lookup's find_file_in_search_path probe order: the
-    # role's files/ dir, then the role ROOT, then the directory of the
-    # task file doing the lookup (roles/<r>/tasks/ for an ordinary role
-    # task). files/ stays the no-candidate default so missing-file
-    # outcomes - and the password lookup's persist target - keep landing
-    # where they did before the search widened (issues #52, #308).
-    def self.resolve_lookup_path(path : String, role_path : String?) : String
-      path = expand_home(path)
-      return path if path.starts_with?('/')
-      return path unless role_path
-      candidates = [
-        File.join(role_path, "files", path),
-        File.join(role_path, path),
-        File.join(role_path, "tasks", path),
-      ]
-      candidates.find { |candidate| File.exists?(candidate) } || File.join(role_path, "files", path)
+    # task's ansible_search_path through DataLoader#path_dwim_relative_stack
+    # (each entry's files/ hint then entry, then the loader basedir), with
+    # the legacy role files/root/tasks probes kept as fallbacks.
+    def self.resolve_lookup_path(path : String, role_path : String?,
+                                 search_path : Array(String)? = nil,
+                                 playbook_dir : String? = nil) : String
+      resolve_relative_lookup_path(path, "files", role_path, search_path, playbook_dir)
     end
 
     # Real template lookup's file search: find_file_in_search_path(
-    # variables, 'templates', term) - the role's templates/ directory
-    # comes FIRST, then the rest of the role-relative search path
-    # (files/, role root). resolve_lookup_path above only ever looked
-    # under files/, so a role-local template term was missed (issue
-    # #308's sibling gap).
-    def self.resolve_template_lookup_path(path : String, role_path : String?) : String
+    # variables, 'templates', term) - each ansible_search_path entry's
+    # templates/ hint then entry, then the role templates/files/root
+    # fallbacks and the loader basedir last.
+    def self.resolve_template_lookup_path(path : String, role_path : String?,
+                                          search_path : Array(String)? = nil,
+                                          playbook_dir : String? = nil) : String
+      resolve_relative_lookup_path(path, "templates", role_path, search_path, playbook_dir)
+    end
+
+    private def self.resolve_relative_lookup_path(path : String, dirname : String,
+                                                  role_path : String?,
+                                                  search_path : Array(String)?,
+                                                  playbook_dir : String?) : String
       path = expand_home(path)
-      return path if path.starts_with?('/') || role_path.nil?
-      candidates = [
-        File.join(role_path, "templates", path),
-        File.join(role_path, "files", path),
-        File.join(role_path, path),
-      ]
-      candidates.find { |candidate| File.exists?(candidate) } || File.join(role_path, path)
+      return path if path.starts_with?('/')
+      stack = (search_path || [] of String).reject(&.empty?)
+      if stack.empty? && (role = role_path)
+        stack = [role]
+      end
+      candidates = [] of String
+      basedir = playbook_dir ? File.expand_path(playbook_dir) : nil
+      if !stack.empty?
+        candidates.concat(Krikri::NeedleLookup.candidates(stack, basedir || Dir.current, dirname, path))
+      elsif basedir
+        candidates.concat(Krikri::NeedleLookup.candidates([] of String, basedir, dirname, path))
+      end
+      if role_path
+        legacy = if dirname == "templates"
+                   [File.join(role_path, "templates", path),
+                    File.join(role_path, "files", path),
+                    File.join(role_path, path)]
+                 else
+                   [File.join(role_path, "files", path),
+                    File.join(role_path, path),
+                    File.join(role_path, "tasks", path)]
+                 end
+        legacy.each { |candidate| candidates << candidate unless candidates.includes?(candidate) }
+      end
+      candidates.find { |candidate| File.exists?(candidate) } ||
+        (role_path ? File.join(role_path, path) : path)
+    end
+
+    class LoaderTextError < Exception
+      getter cause_record : String?
+
+      def initialize(message : String, @cause_record : String? = nil)
+        super(message)
+      end
+    end
+
+    VAULT_PREFIX_BYTES = "$ANSIBLE_VAULT;".to_slice
+
+    # DataLoader.get_text_file_contents for the file/template lookups:
+    # decrypt vault-encrypted content through the configured secrets, then
+    # decode with the unspecified-encoding loader deprecation text.
+    def self.read_loader_text(resolved_path : String) : String
+      bytes = File.open(resolved_path, "rb", &.getb_to_end)
+      if bytes.size >= VAULT_PREFIX_BYTES.size &&
+         bytes[0, VAULT_PREFIX_BYTES.size] == VAULT_PREFIX_BYTES
+        encrypted = String.new(bytes)
+        if Krikri::Vault.encrypted?(encrypted)
+          begin
+            bytes = Krikri::Vault.maybe_decrypt(encrypted).to_slice
+          rescue ex : Krikri::Vault::Error
+            message = Krikri::Vault.decrypt_failure_message(ex)
+            raise LoaderTextError.new(message,
+              "#{message}\nOrigin: #{File.expand_path(resolved_path)}")
+          end
+        end
+      end
+      Krikri::Lookups::TextDecoding.decode_loader_text(bytes, nil, File.expand_path(resolved_path))
     end
 
     # A relative first_found `paths:` entry can resolve against either

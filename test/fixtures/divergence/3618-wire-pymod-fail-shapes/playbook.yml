@@ -1,0 +1,38 @@
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: fail list
+      failshape: {kind: list}
+      ignore_errors: true
+      register: r1
+    - ansible.builtin.debug:
+        var: r1
+    - name: fail dict
+      failshape: {kind: dict}
+      ignore_errors: true
+      register: r2
+    - ansible.builtin.debug:
+        var: r2
+    - name: fail none
+      failshape: {kind: none}
+      ignore_errors: true
+      register: r3
+    - ansible.builtin.debug:
+        var: r3
+    - name: fail bool
+      failshape: {kind: bool}
+      ignore_errors: true
+      register: r4
+    - ansible.builtin.debug:
+        var: r4
+    - name: exit list
+      failshape: {kind: exitlist}
+      register: r5
+    - ansible.builtin.debug:
+        var: r5
+    - name: exit zero
+      failshape: {kind: exitzero}
+      register: r6
+    - ansible.builtin.debug:
+        var: r6

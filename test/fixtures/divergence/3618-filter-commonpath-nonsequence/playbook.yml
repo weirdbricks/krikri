@@ -1,0 +1,10 @@
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: commonpath string
+      debug: {msg: "{{ '/a/b' | commonpath }}"}
+      ignore_errors: true
+    - name: commonpath int item
+      debug: {msg: "{{ [1, '/a'] | commonpath }}"}
+      ignore_errors: true

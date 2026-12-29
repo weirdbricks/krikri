@@ -28,11 +28,11 @@ module Krikri
     # set_fact plugin decodes it instead of re-coercing (see
     # NATIVE_TYPED_PREFIX). Guarded to exactly the shapes
     # Ansible native-types: a failed/unresolvable structured
-    # evaluation (including a None result, which keeps the
-    # NONE_SENTINEL flow in substitute_task_params) and the omit sentinel
-    # fall back to the plain substitution; multi-span/mixed text and
-    # block-tag values never enter this branch (whole_single_span),
-    # matching Ansible's one-output-node rule.
+    # evaluation and the omit sentinel fall back to the plain
+    # substitution (a None result keeps its own JSON-null branch below),
+    # and multi-span/mixed text never enters this branch
+    # (whole_single_span). Block-tag values are typed separately from
+    # their render chunks (see block_tag_native_param_wire).
     #
     # An omit result normally returns nil so the caller falls back to the
     # plain substitution, which owns the whole-param drop. A CONTAINER
@@ -131,16 +131,12 @@ module Krikri
         return nil if raw.nil? || (raw.is_a?(String) && raw == OMIT_SENTINEL)
       end
       # A None result (`{{ none }}`, or a var holding YAML `~`) IS kept
-      # natively for set_fact: ansible-core sets the fact to Python
-      # None (`is none` -> True), not to the empty string. Falling back to
-      # the plain substitution here used to collapse the None into "" and
-      # then into substitute_task_params's whole-span-None NONE_SENTINEL
-      # marking, whose sentinel text leaked into the fact itself (the fact
-      # became the literal string "__crystal_ansible_none__"). The wire
-      # form is just JSON null - the set_fact plugin's prefix decode turns
-      # it into a null fact value. (native_typed_value is only reached for
-      # set_fact params - native_containers - so module params keep their
-      # own explicit-None NONE_SENTINEL argspec flow untouched.)
+      # natively for set_fact and the other native-typed action params
+      # (debug/assert msg, set_stats data, uri body, copy content):
+      # ansible-core keeps Python None (`is none` -> True), not the empty
+      # string. The wire form is just JSON null - the prefix decode turns
+      # it into a null value. Module params that go through the generic
+      # argspec flow keep their own explicit-None NONE_SENTINEL handling.
       return Krikri::NATIVE_TYPED_PREFIX + "null" if raw.nil?
       if raw.is_a?(String) && raw == OMIT_SENTINEL
         return omit_as_sentinel ? OMIT_SENTINEL : nil
@@ -160,21 +156,23 @@ module Krikri
       return false if stripped.empty?
       char = stripped[0]
       char == '[' || char == '{' || char == '-' || ('0'..'9').includes?(char) ||
-        stripped == "True" || stripped == "False"
+        stripped == "True" || stripped == "False" ||
+        stripped.in?({"inf", "+inf", "-inf", "nan", "-nan", "NaN", "Infinity", "-Infinity"})
     end
 
     # Re-evaluating a whole-span expression to recover its structural
     # type (None vs empty text, a list vs its text) must never run a
     # side-effecting or changing call a second time: the caller already
     # evaluated it once, and real templates a param exactly once
-    # (issue #3293). The guard covers lookups/queries and the changing
-    # filters/globals named below; an indirect call hidden behind a
-    # variable cannot be seen syntactically. Returns nil for a guarded
+    # (issue #3293). The guard covers lookups/queries, custom
+    # filter_plugins calls and the changing filters/globals named below;
+    # an indirect call hidden behind a variable cannot be seen syntactically.
+    # Returns nil for a guarded
     # expression and for any evaluation failure, like the old probes.
     private def whole_span_probe_structured(substitutor : VarSubstitutor,
                                             stripped_value : String) : JSON::Any?
       expr = VarSubstitutor.whole_span_expression(stripped_value)
-      return nil if probe_re_evaluation_unsafe?(stripped_value, expr)
+      return nil if probe_re_evaluation_unsafe?(stripped_value, expr, substitutor.vars)
       begin
         VariableSubstitutor::ExpressionEvaluator.new(substitutor.vars)
           .evaluate_structured(expr)
@@ -184,9 +182,10 @@ module Krikri
       end
     end
 
-    private def probe_re_evaluation_unsafe?(value : String, expr : String) : Bool
-      return true if Krikri.probe_has_side_effecting_call?(value) ||
-                     Krikri.probe_has_side_effecting_call?(expr)
+    private def probe_re_evaluation_unsafe?(value : String, expr : String,
+                                            vars : Hash(String, JSON::Any)? = nil) : Bool
+      return true if Krikri.probe_has_side_effecting_call?(value, vars) ||
+                     Krikri.probe_has_side_effecting_call?(expr, vars)
       scan = value.gsub(/'[^']*'/, " ").gsub(/"[^"]*"/, " ")
       !!(scan.includes?("password_hash") || scan.includes?("encrypt(") ||
         scan.includes?("random") || scan =~ /\bshuffle\s*\(/ ||
@@ -220,12 +219,13 @@ module Krikri
     #    `add_host: name: "{{ 42 }}"` must be the int 42,
     #    `ansible_port: "{{ 2200 }}"` the int 2200).
     #
-    # A string result is already exactly what the substitution would
-    # render, a None keeps the explicit-null NONE_SENTINEL flow, and omit
-    # stays the OMIT_SENTINEL that drops the param - all three return nil
-    # here. So does an integer too wide for JSON::Any (its sentinel would
-    # be re-quoted inside the payload) and a side-effecting expression,
-    # which the caller has already excluded.
+    # A plain string result is already exactly what the substitution would
+    # render (unless its text could be misread as a native shape - see the
+    # JSON-looking string marker below), a None keeps the explicit-null
+    # NONE_SENTINEL flow, and omit stays the OMIT_SENTINEL that drops the
+    # param - all three return nil here. So does an integer too wide for
+    # JSON::Any (its sentinel would be re-quoted inside the payload) and a
+    # side-effecting expression, which the caller has already excluded.
     private def whole_span_native_param_wire(substitutor : VarSubstitutor, stripped_value : String,
                                              module_name : String?, key : String) : String?
       typed = native_typed_value(substitutor, stripped_value) || return
@@ -233,17 +233,22 @@ module Krikri
       payload = typed[Krikri::NATIVE_TYPED_PREFIX.size..]
       return nil if payload.includes?(Krikri::BIGINT_SENTINEL_PREFIX)
       native = begin
-        JSON.parse(payload)
+        Krikri.decode_native_wire_json(payload)
       rescue JSON::ParseException
         return nil
       end
       if native.raw.is_a?(String)
         # A whole-span template rendering to a JSON-looking string (e.g.
         # '{"a":1}') is still a Python str; mark it so the argspec
-        # validator's JSON-shape heuristics do not reclassify it as a
-        # container (issue #3137/#3138).
-        return nil unless plain_string_marker_module?(module_name) || apt_name_string_option?(module_name, key)
-        return Krikri::NON_STRING_PARAM_PREFIX + payload
+        # validator's JSON-shape heuristics and plugins that decode
+        # bracket text keep seeing the string type (issue #3137/#3138).
+        text = native.as_s
+        trimmed = text.strip
+        if plain_string_marker_module?(module_name) || apt_name_string_option?(module_name, key) ||
+           trimmed.starts_with?('{') || trimmed.starts_with?('[')
+          return Krikri::NON_STRING_PARAM_PREFIX + payload
+        end
+        return nil
       end
       return nil if native.raw.nil?
       # A str/path option whose value is a CONTAINER: real's check_type_str
@@ -404,6 +409,22 @@ module Krikri
          (structured = VariableSubstitutor::Rerender.whole_span_structured(substitutor.vars, VariableSubstitutor::Rerender.template_source(raw)))
         return structured
       end
+      if raw.includes?("{%") || raw.includes?("{#")
+        # A block-tag leaf keeps its single output node's native type, the
+        # same per-leaf rule set_fact containers follow.
+        rendered = substitutor.substitute(raw, strict: true, native: true)
+        return JSON::Any.new(OMIT_SENTINEL) if rendered == OMIT_SENTINEL
+        rendered = strip_omit_sentinel(rendered)
+        return JSON::Any.new(nil) if VariableSubstitutor::Rerender.zero_output_blank?(raw, rendered)
+        if rendered.starts_with?(Krikri::NATIVE_TYPED_PREFIX)
+          begin
+            return Krikri.decode_native_wire_json(rendered[Krikri::NATIVE_TYPED_PREFIX.size..])
+          rescue JSON::ParseException
+            return JSON::Any.new(rendered)
+          end
+        end
+        return JSON::Any.new(rendered)
+      end
       rendered = substitutor.substitute(raw, strict: true, output: true)
       # A leaf whose whole render is omit drops out of the container; one
       # that only contains an omit span beside literal text keeps the
@@ -429,14 +450,15 @@ module Krikri
     # leaf is not such a bail: ansible drops the member and keeps the
     # container, so the leaf is elided the same way the engine's own
     # containers elide it.
-    private def native_typed_container_value(substitutor : VarSubstitutor, stripped_value : String) : String?
+    private def native_typed_container_value(substitutor : VarSubstitutor, stripped_value : String,
+                                             render_keys : Bool = false) : String?
       return nil unless stripped_value.starts_with?('{') || stripped_value.starts_with?('[')
       parsed = begin
         JSON.parse(stripped_value)
       rescue JSON::ParseException
         return nil
       end
-      typed = rewrite_native_json_leaves(substitutor, parsed)
+      typed = rewrite_native_json_leaves(substitutor, parsed, render_keys)
       return nil unless typed
       Krikri::NATIVE_TYPED_PREFIX + Krikri.encode_native_wire_json(typed)
     end
@@ -460,7 +482,9 @@ module Krikri
         suffix = body[at..]
         body = body[0...at]
       end
-      typed = native_typed_container_value(substitutor, body)
+      # set_stats' action templates every `data` key itself before
+      # validate_variable_name; other containers keep literal keys.
+      typed = native_typed_container_value(substitutor, body, render_keys: true)
       typed ? typed + suffix : nil
     end
 
@@ -505,7 +529,8 @@ module Krikri
       wire
     end
 
-    private def rewrite_native_json_leaves(substitutor : VarSubstitutor, node : JSON::Any) : JSON::Any?
+    private def rewrite_native_json_leaves(substitutor : VarSubstitutor, node : JSON::Any,
+                                           render_keys : Bool = false) : JSON::Any?
       case raw = node.raw
       when String
         # A container leaf the author tagged `!unsafe` stays verbatim, and
@@ -514,9 +539,8 @@ module Krikri
         # so the leaf comes back untouched and the container keeps its
         # native type (issue #2908).
         return JSON::Any.new(raw) if UnsafeValues.verbatim?(raw)
-        stripped = raw.strip
-        if VariableSubstitutor::Rerender.whole_span_top_level?(stripped)
-          typed = native_typed_value(substitutor, stripped, omit_as_sentinel: true)
+        if VariableSubstitutor::Rerender.whole_span_top_level?(raw)
+          typed = native_typed_value(substitutor, raw.strip, omit_as_sentinel: true)
           return JSON::Any.new(OMIT_SENTINEL) if typed == OMIT_SENTINEL
           return nil unless typed && typed.starts_with?(Krikri::NATIVE_TYPED_PREFIX)
           begin
@@ -578,7 +602,8 @@ module Krikri
         raw.each do |key, value|
           typed = rewrite_native_json_leaves(substitutor, value)
           return nil unless typed
-          hash[key.to_s] = typed
+          out_key = render_keys ? substitutor.substitute(key.to_s, strict: true) : key.to_s
+          hash[out_key] = typed
         end
         VariableSubstitutor::JinjaRenderer.elide_omitted(result)
       else

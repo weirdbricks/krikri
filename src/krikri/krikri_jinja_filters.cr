@@ -981,9 +981,17 @@ module Krikri
       KrikriJinja.register_default_filter(name) do |value, args, kwargs, ctx|
         boolean = kwargs["boolean"]? || args[1]? || KrikriJinja::AnyValue.new(false)
         unless boolean.raw.is_a?(Bool)
-          raise KrikriJinja::TemplateError.new(
-            "The filter plugin '#{default_plugin_name(name)}' failed: " \
-            "#{default_boolean_failure(boolean.raw)}", 0)
+          detail = default_boolean_failure(boolean.raw)
+          plugin_name = default_plugin_name(name)
+          record : String? = nil
+          unless boolean.raw.is_a?(KrikriJinja::Undefined)
+            json_boolean = KrikriJinja.to_json_any(boolean)
+            unless json_boolean.raw.nil?
+              record = "#{detail}\nOrigin: <unknown>\n\n#{python_str_value(json_boolean)}"
+            end
+          end
+          raise Krikri::FilterPluginTemplateError.new(
+            PluginFailure.message("filter", plugin_name, detail), detail, record)
         end
         # ansible's ansible_default replaces jinja2's default entirely and
         # coalesces only its classic undefined marker - the undefined an
@@ -1104,10 +1112,12 @@ module Krikri
         # human_to_bytes, checksum, ...) pass the int through str()/to_text()
         # before hashing or quoting it (issue #3041).
         Krikri.bigint_digits(raw) || raw
-      when Nil            then "None"
-      when Bool           then raw ? "True" : "False"
-      when Int64, Float64 then raw.to_s
-      else                     value.to_json
+      when Nil          then "None"
+      when Bool         then raw ? "True" : "False"
+      when Int64, Int32 then raw.to_s
+      when Float64      then Krikri::PyDump.py_float_str(raw)
+      when Array, Hash  then ResultDisplay.python_repr(value)
+      else                   value.to_json
       end
     end
 
@@ -1172,6 +1182,18 @@ module Krikri
         raise Krikri::FilterPluginTemplateError.new(message, text, record, origin, help_text)
       end
       raise KrikriJinja::TemplateError.new(message, 0)
+    end
+
+    # A non-string test name handed to select/selectattr reaches ansible's
+    # test-plugin loader, whose `name.removeprefix(...)` raises Python's
+    # attribute error, wrapped as a test-plugin load failure inside the
+    # select family's own plugin failure (ansible-core 2.21.6).
+    private def self.raise_select_test_load_error(value : KrikriJinja::AnyValue, filter_name : String) : NoReturn
+      json = KrikriJinja.to_json_any(value)
+      shown = ResultDisplay.python_repr(json)
+      detail = "The test plugin #{shown} failed to load: " \
+               "'#{py_raw_type_name(value.raw)}' object has no attribute 'removeprefix'"
+      raise_plugin_failure("filter", "ansible.builtin.#{filter_name}", detail)
     end
 
     private def self.any_int(value : KrikriJinja::AnyValue?) : Int32?
@@ -2174,7 +2196,9 @@ module Krikri
           # unquoted ("object of type 'list' has no attribute 1") while
           # an attribute name keeps its quotes (live-verified vs 2.21.6).
           if missing_part.matches?(/\A\d+\z/)
-            context.undefined_named(missing_part, "'#{KrikriJinja.type_label(owner)} object' has no attribute #{missing_part}")
+            hint = Krikri::AttributeMissWording.attribute_miss_repr_wording(
+              KrikriJinja.type_label(owner), missing_part)
+            context.undefined_named(missing_part, hint)
           else
             context.missing_attribute(owner, missing_part)
           end
@@ -2216,18 +2240,28 @@ module Krikri
       # make_attrgetter turns an all-digit segment into an integer list index
       # (issues #127 and #2087).
       attr_path_select = ->(value : KrikriJinja::AnyValue, args : Array(KrikriJinja::AnyValue), kwargs : Hash(String, KrikriJinja::AnyValue), context : KrikriJinja::Context, keep : Bool) do
-        attr = args[0]?.try(&.raw.as?(String)) ||
-               raise KrikriJinja::TemplateError.new("selectattr/rejectattr requires an attribute", 0)
+        if args.empty? || args[0].raw.nil?
+          plugin = keep ? "selectattr" : "rejectattr"
+          raise_plugin_failure("filter", "ansible.builtin.#{plugin}",
+            "Missing parameter for attribute name")
+        end
+        attr_arg = args[0]
+        attr = attr_arg.raw.as?(String) || KrikriJinja.stringify(attr_arg)
         items = KrikriJinja.to_iterable(value)
-        fname = args[1]?.try(&.raw.as?(String)) || kwargs["test"]?.try(&.raw.as?(String))
-        if fname
-          test = context.test(fname)
-          raise KrikriJinja::TemplateError.new("No test named '#{fname}'.", 0) unless test
-          rest = args.size > 2 ? args[2..] : [] of KrikriJinja::AnyValue
-          items.select do |item|
-            val = attr_path_lookup.call(item, attr, context)
-            result = test.call(val, rest, kwargs, context)
-            keep ? result : !result
+        test_arg = args[1]? || kwargs["test"]?
+        if test_arg
+          if fname = test_arg.raw.as?(String)
+            test = context.test(fname)
+            raise KrikriJinja::TemplateError.new("No test named '#{fname}'.", 0) unless test
+            rest = args.size > 2 ? args[2..] : [] of KrikriJinja::AnyValue
+            items.select do |item|
+              val = attr_path_lookup.call(item, attr, context)
+              result = test.call(val, rest, kwargs, context)
+              keep ? result : !result
+            end
+          else
+            plugin = keep ? "selectattr" : "rejectattr"
+            raise_select_test_load_error(test_arg, plugin)
           end
         else
           # No test name is Jinja2's bare truthiness check, and truthiness
@@ -2258,6 +2292,10 @@ module Krikri
           if shortcut = non_iterable_generator_result(filter_name, value)
             shortcut
           else
+            test_arg = args[0]? || kwargs["test"]?
+            if test_arg && !test_arg.raw.is_a?(String)
+              raise_select_test_load_error(test_arg, filter_name)
+            end
             select_builtin.call(value, args, kwargs, context)
           end
         end
@@ -2489,6 +2527,16 @@ module Krikri
         # alike report "The filter plugin 'ansible.builtin.ternary' failed:
         # ternary() missing 1 required positional argument: 'false_val'"
         # (issue #2771, live-verified vs 2.21.6).
+        if unknown = kwargs.keys.find { |key| !{"true_val", "false_val", "none_val"}.includes?(key) }
+          detail = "ternary() got an unexpected keyword argument '#{unknown}'"
+          raise KrikriJinja::TemplateError.new(
+            PluginFailure.message("filter", "ansible.builtin.ternary", detail), 0)
+        end
+        if args.size > 3
+          detail = "ternary() takes from 3 to 4 positional arguments but #{args.size + 1} were given"
+          raise KrikriJinja::TemplateError.new(
+            PluginFailure.message("filter", "ansible.builtin.ternary", detail), 0)
+        end
         missing = [] of String
         {"true_val", "false_val"}.each_with_index do |name, index|
           missing << "'#{name}'" if args.size <= index && !kwargs.has_key?(name)
@@ -2513,8 +2561,8 @@ module Krikri
         lenient_undefined = value.raw.is_a?(KrikriJinja::CondExprUndefined)
         true_val = args[0]? || kwargs["true_val"]? || KrikriJinja::AnyValue.new(nil)
         false_val = args[1]? || kwargs["false_val"]? || KrikriJinja::AnyValue.new(nil)
-        none_arg = args[2]?
-        next none_arg if (value.raw.nil? || lenient_undefined) && none_arg
+        none_arg = args[2]? || kwargs["none_val"]?
+        next none_arg if (value.raw.nil? || lenient_undefined) && none_arg && !none_arg.raw.nil?
         KrikriJinja.truthy?(value) ? true_val : false_val
       end
 
@@ -2885,7 +2933,7 @@ module Krikri
       end
 
       KrikriJinjaFilters.register_json_filter("commonpath") do |value, _args, _kwargs|
-        JSON::Any.new(VariableSubstitutor::FilterCore.commonpath(value.as_a.map(&.to_s)))
+        JSON::Any.new(VariableSubstitutor::FilterCore.commonpath(value))
       end
 
       # os.path.splitext returns a Python TUPLE: real reports it as 'tuple'
@@ -2919,6 +2967,11 @@ module Krikri
       # fails - lenient re-templating paths rely on unresolvable values
       # staying unresolvable.
       KrikriJinja.register_default_filter("mandatory") do |value, args, kwargs, _ctx|
+        if args.size > 1
+          detail = "mandatory() takes from 1 to 2 positional arguments but #{args.size + 1} were given"
+          raise KrikriJinja::TemplateError.new(
+            PluginFailure.message("filter", "ansible.builtin.mandatory", detail), 0)
+        end
         if (undefined = value.raw.as?(KrikriJinja::Undefined)) && undefined.strict?
           detail = mandatory_message(undefined, args[0]? || kwargs["msg"]?)
           raise KrikriJinja::TemplateError.new(
@@ -2942,20 +2995,25 @@ module Krikri
       # Operands go through FilterCore.to_set_items: Python's set() over a
       # dict iterates its keys, so Ansible treats a dict operand as its
       # key list rather than an empty list.
-      KrikriJinjaFilters.register_json_filter("union") do |value, args, _kwargs|
-        JSON::Any.new(VariableSubstitutor::FilterCore.union(VariableSubstitutor::FilterCore.to_set_items(value), args[0]?.try { |arg| VariableSubstitutor::FilterCore.to_set_items(arg) } || [] of JSON::Any))
-      end
-
-      KrikriJinjaFilters.register_json_filter("intersect") do |value, args, _kwargs|
-        JSON::Any.new(VariableSubstitutor::FilterCore.intersect(VariableSubstitutor::FilterCore.to_set_items(value), args[0]?.try { |arg| VariableSubstitutor::FilterCore.to_set_items(arg) } || [] of JSON::Any))
-      end
-
-      KrikriJinjaFilters.register_json_filter("difference") do |value, args, _kwargs|
-        JSON::Any.new(VariableSubstitutor::FilterCore.difference(VariableSubstitutor::FilterCore.to_set_items(value), args[0]?.try { |arg| VariableSubstitutor::FilterCore.to_set_items(arg) } || [] of JSON::Any))
-      end
-
-      KrikriJinjaFilters.register_json_filter("symmetric_difference") do |value, args, _kwargs|
-        JSON::Any.new(VariableSubstitutor::FilterCore.symmetric_difference(VariableSubstitutor::FilterCore.to_set_items(value), args[0]?.try { |arg| VariableSubstitutor::FilterCore.to_set_items(arg) } || [] of JSON::Any))
+      {"union", "intersect", "difference", "symmetric_difference"}.each do |filter_name|
+        KrikriJinjaFilters.register_json_filter(filter_name) do |value, args, kwargs|
+          begin
+            other = VariableSubstitutor::FilterCore.set_second_arg(filter_name, args, kwargs)
+            left = VariableSubstitutor::FilterCore.to_set_items(value)
+            right = VariableSubstitutor::FilterCore.to_set_items(other)
+            result = case filter_name
+                     when "union"      then VariableSubstitutor::FilterCore.union(left, right)
+                     when "intersect"  then VariableSubstitutor::FilterCore.intersect(left, right)
+                     when "difference" then VariableSubstitutor::FilterCore.difference(left, right)
+                     else                   VariableSubstitutor::FilterCore.symmetric_difference(left, right)
+                     end
+            JSON::Any.new(result)
+          rescue ex : KrikriJinja::TemplateError
+            raise ex
+          rescue ex
+            raise_plugin_failure("filter", "ansible.builtin.#{filter_name}", ex.message || "filter failed")
+          end
+        end
       end
 
       # path_join takes a list of components; an absolute one resets. Native
@@ -3020,7 +3078,7 @@ module Krikri
         fileglob flatten
         regex_replace regex_search regex_findall regex_escape
         vault unvault splitlines
-        map_format password_hash to_json
+        password_hash to_json
       ).each do |filter_name|
         KrikriJinja.register_default_filter(filter_name) do |value, args, kwargs, ctx|
           host = ctx.host_context
@@ -3338,11 +3396,24 @@ module Krikri
 
       {"zip" => false, "zip_longest" => true}.each do |filter_name, longest|
         KrikriJinjaFilters.register_json_filter(filter_name) do |value, args, kwargs|
+          if filter_name == "zip"
+            if unknown = kwargs.keys.first?
+              raise_plugin_failure("filter", "ansible.builtin.zip",
+                "zip() got an unexpected keyword argument '#{unknown}'")
+            end
+          elsif unknown = kwargs.keys.find { |key| key != "fillvalue" }
+            raise_plugin_failure("filter", "ansible.builtin.zip_longest",
+              "zip_longest() got an unexpected keyword argument '#{unknown}'")
+          end
           VariableSubstitutor::FilterCore.zip([value] + args, longest, kwargs["fillvalue"]? || JSON::Any.new(nil))
         end
       end
 
-      KrikriJinjaFilters.register_json_filter("product") do |value, args, _kwargs|
+      KrikriJinjaFilters.register_json_filter("product") do |value, args, kwargs|
+        if unknown = kwargs.keys.find { |key| key != "repeat" }
+          raise_plugin_failure("filter", "ansible.builtin.product",
+            "product() got an unexpected keyword argument '#{unknown}'")
+        end
         VariableSubstitutor::FilterCore.product([value] + args)
       end
 

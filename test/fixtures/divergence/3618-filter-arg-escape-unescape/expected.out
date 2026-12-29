@@ -1,0 +1,16 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [regex_replace backspace] *************************************************
+ok: [localhost] => {
+    "msg": "\"aXb\""
+}
+
+TASK [regex_replace unicode escape] ********************************************
+ok: [localhost] => {
+    "msg": "\"Xb\""
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=2    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+

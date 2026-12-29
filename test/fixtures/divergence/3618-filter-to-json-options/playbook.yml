@@ -1,0 +1,16 @@
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: separators
+      debug: {msg: "{{ {'a': 1} | to_json(separators=(',', ':')) }}"}
+      ignore_errors: true
+    - name: unknown kwarg
+      debug: {msg: "{{ {'a': 1} | to_json(bogus=1) }}"}
+      ignore_errors: true
+    - name: indent string
+      debug: {msg: "{{ {'a': [1]} | to_json(indent='2') }}"}
+      ignore_errors: true
+    - name: indent float
+      debug: {msg: "{{ {'a': [1]} | to_json(indent=2.5) }}"}
+      ignore_errors: true

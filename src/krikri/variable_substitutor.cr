@@ -2255,7 +2255,7 @@ module Krikri
       rest = rest[0...open].strip
     end
     return nil if indices.empty? || rest.empty?
-    return nil if probe_has_side_effecting_call?(rest)
+    return nil if probe_has_side_effecting_call?(rest, vars)
 
     current = begin
       VariableSubstitutor::ExpressionEvaluator.new(vars).evaluate_structured(rest)
@@ -2457,7 +2457,7 @@ module Krikri
       next unless index
       prefix = expr[0...open].strip
       next if prefix.empty?
-      return nil if probe_has_side_effecting_call?(prefix)
+      return nil if probe_has_side_effecting_call?(prefix, vars)
       base = begin
         VariableSubstitutor::ExpressionEvaluator.new(vars).evaluate_structured(prefix)
       rescue e : KrikriJinja::TemplateError | UndefinedVariableError | Krikri::FilterPluginError | Krikri::TestPluginError | Krikri::LookupPluginError | VariableSubstitutor::UnknownTestError | VariableSubstitutor::FilterEngine::UnknownFilterError | VariableSubstitutor::TemplateSyntaxError | VariableSubstitutor::JinjaDelegationDepthError
@@ -2923,7 +2923,7 @@ module Krikri
   end
 
   def self.engine_structured_undefined_failure(expr : String, vars : Hash(String, JSON::Any)) : StrictUndefinedFailure?
-    return nil if probe_has_side_effecting_call?(expr)
+    return nil if probe_has_side_effecting_call?(expr, vars)
     undefined = VariableSubstitutor::JinjaRenderer.evaluate_structured_undefined(expr, vars)
     if undefined
       if wording = structured_or_dict_undef_wording(undefined, expr, vars)
@@ -3053,7 +3053,8 @@ module Krikri
   # side-effecting lookup(...)/query(...) is never evaluated twice.
   def self.consumed_miss_failure(expr : String, vars : Hash(String, JSON::Any), signal_before : Int32, share_lookups : Bool = false) : StrictUndefinedFailure?
     return nil unless KrikriJinja.miss_count > signal_before || strict_probe_candidate?(expr, vars)
-    return nil if probe_has_side_effecting_call?(expr) && (!share_lookups || expr.matches?(/\bundef\s*\(/))
+    return nil if plugin_filter_call?(expr, vars)
+    return nil if probe_has_side_effecting_call?(expr, vars) && (!share_lookups || expr.matches?(/\bundef\s*\(/))
 
     # The probe resolves every name *expr* reads, and a variable whose own
     # stored value is still template text gets re-rendered while it does.
@@ -3163,10 +3164,42 @@ module Krikri
   end
 
   # Whether *expr* must NOT be probed because a second evaluation would
-  # run side-effecting lookups twice (the same convention
-  # bracket_index_failure_message applies to its own probe).
-  def self.probe_has_side_effecting_call?(expr : String) : Bool
-    expr.includes?("lookup(") || expr.includes?("query(") || expr.matches?(/\bq\s*\(/)
+  # run side-effecting lookups or custom filter plugins twice (the same
+  # convention bracket_index_failure_message applies to its own probe).
+  def self.probe_has_side_effecting_call?(expr : String, vars : Hash(String, JSON::Any)? = nil) : Bool
+    return true if expr.includes?("lookup(") || expr.includes?("query(") || expr.matches?(/\bq\s*\(/)
+    vars ? plugin_filter_call?(expr, vars) : false
+  end
+
+  # A role-local/playbook-adjacent `filter_plugins/*.py` filter runs in a
+  # child python process, so a probe re-evaluating a span that calls one
+  # would run its side effects a second time. The filter-name inventory
+  # comes from the same sources the renderer resolves custom filters from.
+  private def self.plugin_filter_call?(expr : String, vars : Hash(String, JSON::Any)) : Bool
+    return false unless expr.includes?('|')
+    scan = expr.gsub(/'[^']*'/, " ").gsub(/"[^"]*"/, " ")
+    filters = [] of String
+    scan.scan(/\|\s*([A-Za-z_][A-Za-z0-9_.]*)/) do |match|
+      name = match[1]
+      filters << name unless builtin_filter_name?(name)
+    end
+    return false if filters.empty?
+    sources = PythonFilterRunner.find_sources(
+      vars["role_path"]?.try(&.as_s?), vars["playbook_dir"]?.try(&.as_s?)
+    )
+    return false if sources.empty?
+    names = PythonFilterRunner.filter_names(sources)
+    return false if names.empty?
+    filters.any? { |name| names.includes?(name) }
+  end
+
+  private def self.builtin_filter_name?(name : String) : Bool
+    bare = name
+    {"ansible.builtin.", "ansible.legacy.", "community.general."}.each do |prefix|
+      bare = bare.lchop(prefix) if bare.starts_with?(prefix)
+    end
+    FilterNames::DISPATCH_SET.includes?(bare) || FilterNames::ENGINE_ONLY_SET.includes?(bare) ||
+      FilterNames::DISPATCH_SET.includes?(name) || FilterNames::ENGINE_ONLY_SET.includes?(name)
   end
 
   module VariableSubstitutor
@@ -3485,7 +3518,7 @@ module Krikri
 
       private def self.whole_span_evaluation(vars : Hash(String, JSON::Any), raw : String, preserve_cond_undefined : Bool = false) : SpanEvaluation?
         # Untrusted text is data: evaluating its one span is executing it.
-        return nil if !whole_span_exact?(raw) || UnsafeValues.verbatim?(raw)
+        return nil if !whole_span_top_level?(raw) || UnsafeValues.verbatim?(raw)
         inner = raw.strip
         memo = VarSubstitutor.span_memo
         # The `{{ d.update(e) }}{{ d }}` mutate-then-reread idiom (see
@@ -7408,7 +7441,7 @@ module Krikri
       # conditional is not storable in ansible, unlike the marker an
       # unresolved name yields - only the engine's own value can tell the
       # two apart (issue #2916, live-verified vs ansible-core 2.21.6).
-      if (value.nil? || value.raw.nil?) && !Krikri.probe_has_side_effecting_call?(expr)
+      if (value.nil? || value.raw.nil?) && !Krikri.probe_has_side_effecting_call?(expr, @vars)
         no_else = if touched
                     v = false
                     LookupReplay.replaying_from(mark) do
@@ -7810,7 +7843,7 @@ module Krikri
           # even though it renders as "": its raw base Undefined is not a
           # storable variable type, unlike the marker an unresolved name
           # yields (issue #2916, live-verified vs ansible-core 2.21.6).
-          if whole_template && !Krikri.probe_has_side_effecting_call?(stripped)
+          if whole_template && !Krikri.probe_has_side_effecting_call?(stripped, @vars)
             raise_no_else_storage_refusal(stripped, rendered)
           end
           if rendered == "undefined" &&
@@ -7980,7 +8013,7 @@ module Krikri
     private def extract_miss_tolerant_value(stripped : String) : JSON::Any?
       return nil unless Krikri.undefined_tolerant_chain?(stripped)
       # A second evaluation must not run a side-effecting lookup twice.
-      return nil if Krikri.probe_has_side_effecting_call?(stripped)
+      return nil if Krikri.probe_has_side_effecting_call?(stripped, @vars)
       VariableSubstitutor::JinjaRenderer.evaluate_structured(stripped, @vars, strict: true)
     rescue KrikriJinja::TemplateError
       nil

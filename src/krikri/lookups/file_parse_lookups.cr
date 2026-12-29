@@ -404,7 +404,7 @@ module Krikri
       # utf-16 without a BOM falls back to the native byte order. The
       # deprecation names the RESOLVED path, as real's loader does.
       def self.decode_ini_text(bytes : String, encoding : String?, path : String) : String
-        TextDecoding.decode_loader_text(bytes.to_slice, encoding || "utf-8", path)
+        TextDecoding.decode_loader_text(bytes.to_slice, encoding, path)
       rescue ex : TextDecoding::Error
         raise Error.new(ex.message.to_s)
       end

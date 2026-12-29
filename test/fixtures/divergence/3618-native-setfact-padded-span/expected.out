@@ -1,0 +1,17 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [padded span leaf in set_fact container] **********************************
+ok: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "cfg": {
+        "padded": " 5 ",
+        "plain": 5
+    }
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=2    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+

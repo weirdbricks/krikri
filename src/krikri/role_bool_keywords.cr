@@ -1,6 +1,7 @@
 require "json"
 require "yaml"
 require "./keyword_message"
+require "./py_dump"
 
 module Krikri
   # include_role:/import_role:'s own boolean keywords (`public:`,
@@ -153,10 +154,11 @@ module Krikri
     # rendered with Python's spacing, scalars bare.
     def self.python_repr(value : YAML::Any) : String
       case raw = value.raw
-      when Nil            then "None"
-      when Bool           then raw ? "True" : "False"
-      when Int64, Float64 then raw.to_s
-      when String         then python_repr_string(raw)
+      when Nil     then "None"
+      when Bool    then raw ? "True" : "False"
+      when Int64   then raw.to_s
+      when Float64 then Krikri::PyDump.py_float_str(raw)
+      when String  then python_repr_string(raw)
       when Array(YAML::Any)
         "[" + raw.map { |item| python_repr(item) }.join(", ") + "]"
       when Hash(YAML::Any, YAML::Any)

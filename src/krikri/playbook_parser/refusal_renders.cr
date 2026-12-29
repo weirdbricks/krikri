@@ -670,25 +670,63 @@ module Krikri
       end
     end
 
-    # ModuleArgsParser folds a sibling `args:` mapping into the directive's args
-    # before validation (directive wins), so sibling keys validate inline and a
-    # file: may come from args: (issue #2921, live-verified vs 2.21.6).
-    # Sibling shape is validated here too, as real parses it first.
-    private def self.sibling_include_args(task_hash : Hash(YAML::Any, YAML::Any), source_file : String?, source_map : YamlSourceMap?, source_prefix : String, source_index : Int32) : Hash(String, YAML::Any)
+    @@ignored_empty_task_args_deprecations = Set(String).new
+    IGNORED_EMPTY_TASK_ARGS_MUTEX = Mutex.new
+
+    # ModuleArgsParser's task `args:` keyword handling shared by every task
+    # form: a mapping is merged (include-family callers fold it into the
+    # directive's args, directive wins - issue #2921), a whole-template
+    # string stays templated, null is ignored with real's deprecation, and
+    # anything else is the args-keyword parse refusal.
+    private def self.task_args_keyword_merged(task_hash : Hash(YAML::Any, YAML::Any), source_file : String?, source_map : YamlSourceMap?, task_prefix : String) : Hash(String, YAML::Any)
       merged = Hash(String, YAML::Any).new
       sibling = task_hash["args"]?
       return merged unless sibling
       if dict = sibling.as_h?
         dict.each { |key, value| merged[key.to_s] = value }
       elsif sibling.raw.nil?
-        # Real warns "Ignoring empty task `args` keyword." (a deprecation,
-        # cosmetic tier) and loads as if the key were absent.
+        warn_ignored_empty_task_args(source_file, source_map, task_prefix)
       elsif (string_value = sibling.as_s?) && starts_and_ends_with_jinja_delimiters?(string_value)
         merged["_variable_params"] = sibling
       else
-        raise_include_args_keyword_error(source_file, source_map, source_prefix, source_index)
+        raise_task_args_keyword_error(source_file, source_map, task_prefix)
       end
       merged
+    end
+
+    # Validates a non-include task's sibling `args:` keyword; its mapping is
+    # merged later by build_parsed_task, so only the shape/refusal and null
+    # deprecation side effects matter here.
+    private def self.validate_task_args_keyword(task_hash : Hash(YAML::Any, YAML::Any), source_file : String?, source_map : YamlSourceMap?, task_prefix : String) : Nil
+      task_args_keyword_merged(task_hash, source_file, source_map, task_prefix)
+    end
+
+    # Real warns "Ignoring empty task `args` keyword." (a deprecation, cosmetic
+    # tier) with the task mapping's Origin and the usual help paragraph, then
+    # loads as if the key were absent.
+    private def self.warn_ignored_empty_task_args(source_file : String?, source_map : YamlSourceMap?, task_prefix : String) : Nil
+      return unless Krikri::DeprecationHint.enabled?
+      text = String.build do |io|
+        io << "[DEPRECATION WARNING]: Ignoring empty task `args` keyword. This feature will be removed from ansible-core version 2.23.\n"
+        pos = source_map.try(&.at?(task_prefix))
+        io << deprecation_origin_excerpt(source_file, source_file.try { |path| File.file?(path) ? source_lines(path) : nil }, pos)
+        io << "A mapping or template which resolves to a mapping is required.\n"
+        io << "\n"
+      end
+      emitted = false
+      IGNORED_EMPTY_TASK_ARGS_MUTEX.synchronize do
+        if @@ignored_empty_task_args_deprecations.add?(text)
+          Krikri::DeprecationHint.print_hint_once
+          emitted = true
+        end
+      end
+      STDERR.puts text if emitted
+    end
+
+    # The include family's sibling `args:` handling (same contract as above,
+    # keyed from the parser's source prefix/index pair).
+    private def self.sibling_include_args(task_hash : Hash(YAML::Any, YAML::Any), source_file : String?, source_map : YamlSourceMap?, source_prefix : String, source_index : Int32) : Hash(String, YAML::Any)
+      task_args_keyword_merged(task_hash, source_file, source_map, task_source_prefix(source_prefix, source_index))
     end
 
     # The directive's own arguments with the sibling `args:` folded in, for
@@ -720,8 +758,8 @@ module Krikri
     # Real's mod_args refusal for a sibling `args:` that is neither a
     # mapping nor a whole template: the args VALUE's own Origin, then the
     # exception's help text after a blank line (live-verified vs 2.21.6).
-    private def self.raise_include_args_keyword_error(source_file : String?, source_map : YamlSourceMap?, source_prefix : String, source_index : Int32) : Nil
-      context = if (path = source_file) && (pos = source_map.try(&.at?("#{task_source_prefix(source_prefix, source_index)}/args"))) && File.file?(path)
+    private def self.raise_task_args_keyword_error(source_file : String?, source_map : YamlSourceMap?, task_prefix : String) : Nil
+      context = if (path = source_file) && (pos = source_map.try(&.at?("#{task_prefix}/args"))) && File.file?(path)
                   if json_source_without_positions?(path)
                     "Origin: #{File.expand_path(path)}"
                   else

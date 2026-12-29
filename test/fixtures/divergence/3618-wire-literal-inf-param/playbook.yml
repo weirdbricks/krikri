@@ -1,0 +1,19 @@
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: debug msg inf literal
+      ansible.builtin.debug:
+        msg: .inf
+    - name: fail msg nan literal
+      ansible.builtin.fail:
+        msg: .nan
+      ignore_errors: true
+      register: r
+    - name: ping data inf literal
+      ansible.builtin.ping:
+        data: .inf
+      register: p
+    - name: show ping
+      ansible.builtin.debug:
+        var: p.ping

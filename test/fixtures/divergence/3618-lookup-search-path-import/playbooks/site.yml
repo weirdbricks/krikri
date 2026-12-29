@@ -1,0 +1,16 @@
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: lookup file with filter
+      debug:
+        msg: "{{ lookup('file', 'data.txt') | to_json }}"
+      ignore_errors: true
+    - name: lookup template with filter
+      debug:
+        msg: "{{ lookup('template', 't.j2') | to_json }}"
+      ignore_errors: true
+    - name: lookup file no filter
+      debug:
+        msg: "{{ lookup('file', 'data.txt') }}"
+      ignore_errors: true

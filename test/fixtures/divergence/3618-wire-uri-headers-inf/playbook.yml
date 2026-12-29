@@ -1,0 +1,14 @@
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: uri headers inf invalid url
+      uri:
+        url: "not-a-url"
+        headers:
+          a: .inf
+      ignore_errors: true
+      register: r
+    - name: show
+      debug:
+        var: r

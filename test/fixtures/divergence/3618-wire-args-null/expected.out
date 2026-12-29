@@ -1,0 +1,22 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [args null] ***************************************************************
+ok: [localhost] => {
+    "msg": "hi"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=1    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+
+[WARNING]: Deprecation warnings can be disabled by setting `deprecation_warnings=False` in ansible.cfg.
+[DEPRECATION WARNING]: Ignoring empty task `args` keyword. This feature will be removed from ansible-core version 2.23.
+Origin: <WORK>/playbook.yml:5:7
+
+3   gather_facts: false
+4   tasks:
+5     - name: args null
+        ^ column 7
+
+A mapping or template which resolves to a mapping is required.
+

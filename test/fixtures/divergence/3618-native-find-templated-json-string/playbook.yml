@@ -1,0 +1,20 @@
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: whole-span string expression looking like JSON list
+      find:
+        paths: "{{ '[\"/tmp\"]' }}"
+        patterns: krikri-audit-no-such-file
+      register: f1
+      ignore_errors: true
+    - name: literal quoted JSON-looking string
+      find:
+        paths: '["/tmp"]'
+        patterns: krikri-audit-no-such-file
+      register: f2
+      ignore_errors: true
+    - debug:
+        msg:
+          - "f1={{ f1.matched | default('ERR') }} msg={{ f1.msg | default('') }}"
+          - "f2={{ f2.matched | default('ERR') }} msg={{ f2.msg | default('') }}"

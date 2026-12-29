@@ -1,0 +1,31 @@
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: float tiny to path-like option
+      stat:
+        path: 1.0e-07
+      register: r1
+      ignore_errors: true
+    - name: float big to path-like option
+      stat:
+        path: 1.0e+20
+      register: r2
+      ignore_errors: true
+    - name: float 1.0 to path-like option
+      stat:
+        path: 1.0
+      register: r3
+      ignore_errors: true
+    - name: float to find mode? skip; copy content str option
+      copy:
+        content: 1.0e-07
+        dest: "{{ playbook_dir }}/_float_text_out"
+      register: r4
+    - name: show
+      debug:
+        msg:
+          - "{{ r1.msg | default('') }}"
+          - "{{ r2.msg | default('') }}"
+          - "{{ r3.msg | default('') }}"
+          - "{{ lookup('file', playbook_dir ~ '/_float_text_out') }}"

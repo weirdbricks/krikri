@@ -1,0 +1,74 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [commonpath string] *******************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.commonpath' failed: |commonpath expects sequence, got <class 'str'> instead.
+
+Task failed.
+Origin: <WORK>/playbook.yml:5:7
+
+3   gather_facts: false
+4   tasks:
+5     - name: commonpath string
+        ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:6:7
+
+4   tasks:
+5     - name: commonpath string
+6       debug: {msg: "{{ '/a/b' | commonpath }}"}
+        ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The filter plugin 'ansible.builtin.commonpath' failed: |commonpath expects sequence, got <class 'str'> instead.
+Origin: <WORK>/playbook.yml:6:20
+
+4   tasks:
+5     - name: commonpath string
+6       debug: {msg: "{{ '/a/b' | commonpath }}"}
+                     ^ column 20
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.commonpath' failed: |commonpath expects sequence, got <class 'str'> instead."}
+...ignoring
+
+TASK [commonpath int item] *****************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.commonpath' failed: expected str, bytes or os.PathLike object, not int
+
+Task failed.
+Origin: <WORK>/playbook.yml:8:7
+
+6       debug: {msg: "{{ '/a/b' | commonpath }}"}
+7       ignore_errors: true
+8     - name: commonpath int item
+        ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:9:7
+
+7       ignore_errors: true
+8     - name: commonpath int item
+9       debug: {msg: "{{ [1, '/a'] | commonpath }}"}
+        ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The filter plugin 'ansible.builtin.commonpath' failed: expected str, bytes or os.PathLike object, not int
+Origin: <WORK>/playbook.yml:9:20
+
+7       ignore_errors: true
+8     - name: commonpath int item
+9       debug: {msg: "{{ [1, '/a'] | commonpath }}"}
+                     ^ column 20
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.commonpath' failed: expected str, bytes or os.PathLike object, not int"}
+...ignoring
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=2    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=2   
+

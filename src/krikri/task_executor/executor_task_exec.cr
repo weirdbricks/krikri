@@ -1218,26 +1218,82 @@ module Krikri
 
     @@import_playbook_raw_params_blocks_seen = Set(String).new
 
+    # The action names ansible's RAW_PARAM_MODULES covers (builtin raw-param
+    # modules, the FREEFORM command family including the Windows moved
+    # names, and their ansible.builtin/ansible.legacy FQCN spellings), plus
+    # action plugins captured in the collection runtime tables that declare
+    # supports_raw_params = True.
+    RAW_PARAM_SUPPORTED_ACTIONS = begin
+      names = Set(String).new
+      %w[
+        include_vars include_tasks include_role import_tasks import_role
+        add_host group_by set_fact meta
+        command raw script shell win_command win_shell
+      ].each do |name|
+        names << name
+        names << "ansible.builtin.#{name}"
+        names << "ansible.legacy.#{name}"
+      end
+      names << "ansible.windows.win_command"
+      names << "ansible.windows.win_shell"
+      names << "ngine_io.cloudstack.api_request"
+      names
+    end
+
+    private def raw_params_supported_action?(action : String) : Bool
+      RAW_PARAM_SUPPORTED_ACTIONS.includes?(action)
+    end
+
+    # Ansible's is_possibly_all_template: a value that starts and ends with
+    # Jinja delimiters is finalized later and not refused as raw params.
+    private def raw_params_all_template?(raw : String) : Bool
+      stripped = raw.strip
+      {"{{", "{%", "{#"}.any? { |open| stripped.starts_with?(open) } &&
+        {"}}", "%}", "#}"}.any? { |close| stripped.ends_with?(close) }
+    end
+
+    private def raw_params_refusal_result(task : Task, params : Hash(String, String)) : JSON::Any?
+      raw = params["_raw_params"]?
+      return nil if raw.nil? || raw.empty?
+      return nil if raw_params_all_template?(raw)
+      # Task._post_validate_args runs on the UNTEMPLATED args, so a
+      # template-delimited free-form value is finalized later instead of
+      # being refused as raw params even after substitution resolves it.
+      if original = task.params["_raw_params"]?
+        return nil if raw_params_all_template?(original)
+      end
+      action = task.module_name
+      return nil if raw_params_supported_action?(action)
+      raw_params_raised_failure(task, "Action '#{action}' does not support raw params.")
+    end
+
     private def import_playbook_raw_params_failure(task : Task) : JSON::Any
-      detail = "Action 'ansible.builtin.import_playbook' does not support raw params."
-      # Without a locatable module key (a legacy `action:` directive) the
-      # block cannot be rebuilt; fall back to the collapsed action-level
-      # shape rather than printing nothing.
+      raw_params_raised_failure(task, "Action 'ansible.builtin.import_playbook' does not support raw params.")
+    end
+
+    # The shared refusal result: emit the two-segment block (task Origin,
+    # caused-by Origin on the module key) when the task's source position is
+    # locatable, otherwise fall back to the collapsed action-level shape.
+    # The raise happens before changed_when:/failed_when:, so the result is
+    # marked as a raised action exception.
+    private def raw_params_raised_failure(task : Task, detail : String) : JSON::Any
       unless emit_import_playbook_raw_params_block(task, detail)
-        return JSON.parse({
+        result = JSON.parse({
           "changed"               => false,
           "failed"                => true,
           "msg"                   => "Task failed: #{detail}",
           "_ansible_error_detail" => detail,
           "_ansible_action_level" => true,
         }.to_json)
+        return Krikri.mark_raised_action_exception(result)
       end
-      JSON.parse({
+      result = JSON.parse({
         "changed"                                     => false,
         "failed"                                      => true,
         "msg"                                         => "Task failed: #{detail}",
         "_ansible_import_playbook_raw_params_emitted" => true,
       }.to_json)
+      Krikri.mark_raised_action_exception(result)
     end
 
     private def emit_import_playbook_raw_params_block(task : Task, detail : String) : Bool
@@ -6105,6 +6161,14 @@ module Krikri
     # argspec_validation_result's action-level guards, moved verbatim
     # out of it (issue #3445). Returns a failure result when one fires.
     private def argspec_guard_phase(task : Task, params : Hash(String, String), vars_context : Hash(String, JSON::Any), action_level_only : Bool, check_mode : Bool) : JSON::Any?
+      # Task._post_validate_args refuses a free-form `_raw_params` argument
+      # for an action that does not declare supports_raw_params before any
+      # action plugin or module argspec runs.
+      if action_level_only
+        if refusal = raw_params_refusal_result(task, params)
+          return refusal
+        end
+      end
       # Role-private library/ modules and the py_module runner run real
       # Python whose spec we don't know - nothing to validate against.
       return nil if task.unavailable_module

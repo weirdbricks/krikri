@@ -1,0 +1,10 @@
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: exit inf
+      sof:
+        kind: inf
+      register: r
+    - ansible.builtin.debug:
+        var: r.val

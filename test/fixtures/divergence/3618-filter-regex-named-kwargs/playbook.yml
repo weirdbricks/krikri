@@ -1,0 +1,10 @@
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: regex_replace named pattern
+      debug: {msg: "{{ 'abc' | regex_replace(pattern='b', replacement='X') }}"}
+      ignore_errors: true
+    - name: regex_search named pattern
+      debug: {msg: "{{ 'abc' | regex_search(pattern='b') }}"}
+      ignore_errors: true

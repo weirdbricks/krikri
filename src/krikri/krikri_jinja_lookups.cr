@@ -3,6 +3,7 @@ require "krikri-jinja/krikri_jinja"
 require "./ansible_config"
 require "./collection_index"
 require "./lookups/lookup_terms"
+require "./lookups/first_found_support"
 require "./lookups/file_parse_lookups"
 require "./lookups/fileglob_resolver"
 require "./lookups/subelements_lookup"
@@ -830,14 +831,20 @@ module Krikri
             )
           end
           path = text(term)
-          resolved = LookupPlugins.resolve_lookup_path(path, role_path)
+          resolved = LookupPlugins.resolve_lookup_path(path, role_path,
+            scope_string_list(ctx, "ansible_search_path"), scope_string(ctx, "playbook_dir"))
           unless File.exists?(resolved)
             raise Krikri::PythonLookupRunner::LookupError.new(
               "The lookup plugin 'file' failed: Unable to access the file '#{path}': File not found. Use -vvvvv to see paths searched."
             )
           end
           content = begin
-            File.read(resolved)
+            LookupPlugins.read_loader_text(resolved)
+          rescue ex : LookupPlugins::LoaderTextError
+            error = Krikri::PythonLookupRunner::LookupError.new(
+              "The lookup plugin 'file' failed: Unable to access the file '#{path}': #{ex.message}")
+            error.cause_record = ex.cause_record
+            raise error
           rescue ex : IO::Error | File::Error
             # Distinguish a read failure (a directory, permission denied, ...)
             # from the missing-file case above: real chains the loader's
@@ -911,7 +918,8 @@ module Krikri
         # file warns and then fails with the plugin's parser wording.
         values = terms.map do |term|
           path = text(term)
-          resolved = LookupPlugins.resolve_lookup_path(path, role_path)
+          resolved = LookupPlugins.resolve_lookup_path(path, role_path,
+            scope_string_list(ctx, "ansible_search_path"), scope_string(ctx, "playbook_dir"))
           unless File.exists?(resolved)
             ResultDisplay.emit_display_warning(
               "Unable to find '#{path}' in expected paths (use -vvvvv to see paths)"
@@ -965,7 +973,13 @@ module Krikri
         # every plugin (comma-join for lookup(), list for query()).
         lookup_sequence(terms, query_mode, kwargs)
       when "items"
-        lookup_sequence(terms.flat_map { |term| term.raw.is_a?(Array) ? list(term) : [term] }, query_mode, kwargs)
+        lookup_sequence(terms.flat_map do |term|
+          case raw = term.raw
+          when Array                   then raw
+          when KrikriJinja::TupleValue then raw.items
+          else                              [term]
+          end
+        end, query_mode, kwargs)
       when "flattened"
         items = flatten(terms)
         # flattened's result goes through _invoke_lookup's convention
@@ -1272,7 +1286,8 @@ module Krikri
 
     private def self.lookup_template(ctx : KrikriJinja::Context, path : String,
                                      kwargs : Hash(String, AnyValue), role_path : String?) : AnyValue
-      resolved = LookupPlugins.resolve_template_lookup_path(path, role_path)
+      resolved = LookupPlugins.resolve_template_lookup_path(path, role_path,
+        scope_string_list(ctx, "ansible_search_path"), scope_string(ctx, "playbook_dir"))
       unless File.exists?(resolved)
         # find_file_in_search_path prints this warning for a lookup file
         # the search paths cannot find, for every errors mode
@@ -1291,7 +1306,14 @@ module Krikri
           "The lookup plugin 'template' failed: the template file #{path} could not be found for the lookup"
         )
       end
-      content = File.read(resolved)
+      content = begin
+        LookupPlugins.read_loader_text(resolved)
+      rescue ex : LookupPlugins::LoaderTextError
+        error = Krikri::PythonLookupRunner::LookupError.new(
+          "The lookup plugin 'template' failed: #{ex.message}")
+        error.cause_record = ex.cause_record
+        raise error
+      end
       # A leading `#jinja2:` directive line sets template-engine overrides;
       # it is stripped before rendering. Lookup kwargs are the base overlay
       # and the header overlay wins for keys it names, matching ansible's
@@ -1453,8 +1475,10 @@ module Krikri
     class FirstFoundLookupState
       property paths : Array(String)
       property? skip : Bool
+      property pending_paths : Array(String)?
 
-      def initialize(@paths : Array(String) = [] of String, @skip : Bool = false)
+      def initialize(@paths : Array(String) = [] of String, @skip : Bool = false,
+                     @pending_paths : Array(String)? = nil)
       end
     end
 
@@ -1466,20 +1490,19 @@ module Krikri
     private def self.lookup_first_found(ctx : KrikriJinja::Context, terms : Array(AnyValue), role_path : String?,
                                         spelled_name : String? = nil,
                                         kwargs : Hash(String, AnyValue) = {} of String => AnyValue) : AnyValue
-      state = FirstFoundLookupState.new([] of String, kwarg_bool(kwargs, "skip", false))
+      effective_terms = terms
+      if effective_terms.empty? && (files_kwarg = kwargs["files"]?)
+        effective_terms = first_found_kwarg_items(ctx, files_kwarg).map { |item| AnyValue.new(item) }
+      end
+      pending_paths = kwargs["paths"]?.try { |value| first_found_kwarg_items(ctx, value) }
+      state = FirstFoundLookupState.new([] of String, kwarg_bool(kwargs, "skip", false), pending_paths)
       candidates = [] of {String, Array(String)}
-      terms.each do |term|
+      effective_terms.each do |term|
         collect_first_found_term(ctx, term, role_path, state, candidates)
       end
       candidates.each do |(candidate, roots)|
-        # An absolute candidate is its own path - ansible's
-        # path_dwim_relative_stack tests it directly instead of joining it
-        # under a search root (see ExpressionEvaluator#first_found_candidates,
-        # issue #1847).
         paths = candidate.starts_with?("/") ? [candidate] : roots.map { |root| File.join(root, candidate) }
         paths.each do |path|
-          # Real returns unfrackpath(found) - always absolute - so a found
-          # path never depends on the caller's cwd spelling (issue #2862).
           return AnyValue.new(File.expand_path(path)) if File.exists?(path)
         end
       end
@@ -1492,9 +1515,8 @@ module Krikri
     # Ansible's _process_terms for one term, in order: a mapping resets
     # paths/skip and joins each of its files under each paths entry (paths
     # default [] -> filenames as given), a string contributes one filename
-    # using the current paths/skip, a sequence recurses through its entries.
-    # Each candidate is paired with the roots the existing search resolution
-    # uses; empty rendered names are rejected.
+    # split on , ; using the current paths/skip, a sequence recurses through
+    # its entries. Empty rendered names are rejected.
     private def self.collect_first_found_term(ctx : KrikriJinja::Context, term : AnyValue,
                                               role_path : String?, state : FirstFoundLookupState,
                                               candidates : Array({String, Array(String)})) : Nil
@@ -1502,27 +1524,35 @@ module Krikri
       when KrikriJinja::Undefined
         first_found_undefined!(term)
       when Hash
-        files = first_found_param(ctx, raw["files"]?) || [] of String
-        paths = first_found_param(ctx, raw["paths"]?) || [] of String
-        rendered_paths = paths.compact_map do |path|
-          rendered = render_nested(ctx, path)
-          rendered.empty? ? nil : rendered
-        end
+        files_items = first_found_option_items(ctx, raw["files"]?)
+        path_items = first_found_option_items(ctx, raw["paths"]?)
+        state.pending_paths = nil
+        rendered_paths = Krikri::Lookups::FirstFoundSupport.split_items(
+          path_items, "the \"paths\" option", ",:;", "',:;'",
+          ->(item : String) { first_found_value_origin(item, ctx) })
         state.paths = rendered_paths
         state.skip = if hash_skip = raw["skip"]?
                        kwarg_bool_value(hash_skip, false)
                      else
                        false
                      end
-        rendered_files = files.compact_map do |file|
-          rendered = render_nested(ctx, file)
-          rendered.empty? ? nil : rendered
-        end
+        rendered_files = Krikri::Lookups::FirstFoundSupport.split_items(
+          files_items, "the 'files' option", ",;", "',;'",
+          ->(item : String) { first_found_value_origin(item, ctx) })
         add_first_found_candidates(ctx, role_path, rendered_files, rendered_paths, candidates)
       when String
         rendered = render_nested(ctx, raw)
         return if rendered.empty?
-        add_first_found_candidates(ctx, role_path, [rendered], state.paths, candidates)
+        if pending = state.pending_paths
+          state.paths = Krikri::Lookups::FirstFoundSupport.split_items(
+            pending, "the \"paths\" option", ",:;", "',:;'",
+            ->(item : String) { first_found_value_origin(item, ctx) })
+          state.pending_paths = nil
+        end
+        filelist = Krikri::Lookups::FirstFoundSupport.split_items(
+          [rendered], "files", ",;", "',;'",
+          ->(item : String) { first_found_value_origin(item, ctx) })
+        add_first_found_candidates(ctx, role_path, filelist, state.paths, candidates)
       when Array
         raw.each { |item| collect_first_found_term(ctx, item, role_path, state, candidates) }
       else
@@ -1533,25 +1563,69 @@ module Krikri
       end
     end
 
+    private def self.first_found_option_items(ctx : KrikriJinja::Context, value : AnyValue?) : Array(String)
+      return [] of String unless value
+      return [] of String if value.raw.nil?
+      first_found_check_defined!(value)
+      rendered = case raw = value.raw
+                 when String
+                   Krikri.parse_json_or_python_literal(render_nested(ctx, raw))
+                 else
+                   KrikriJinja.to_json_any(value)
+                 end
+      Krikri::Lookups::FirstFoundSupport.option_list(rendered).map do |item|
+        render_nested(ctx, item)
+      end
+    end
+
+    private def self.first_found_kwarg_items(ctx : KrikriJinja::Context, value : AnyValue) : Array(String)
+      return [] of String if value.raw.nil?
+      first_found_check_defined!(value)
+      rendered = case raw = value.raw
+                 when String
+                   Krikri.parse_json_or_python_literal(render_nested(ctx, raw))
+                 else
+                   KrikriJinja.to_json_any(value)
+                 end
+      Krikri::Lookups::FirstFoundSupport.option_list(rendered).map do |item|
+        render_nested(ctx, item)
+      end
+    end
+
+    private def self.first_found_check_defined!(value : AnyValue) : Nil
+      case raw = value.raw
+      when KrikriJinja::Undefined
+        first_found_undefined!(value)
+      when Array
+        raw.each { |item| first_found_check_defined!(item) }
+      when KrikriJinja::TupleValue
+        raw.items.each { |item| first_found_check_defined!(item) }
+      when Hash
+        raw.each_value { |item| first_found_check_defined!(item) }
+      end
+    end
+
+    private def self.first_found_value_origin(value : String, ctx : KrikriJinja::Context) : String?
+      host_name = scope_string(ctx, "inventory_hostname")
+      LookupTerms.string_value_origin(value, term_probe_vars(ctx), host_name)
+    end
+
     private def self.add_first_found_candidates(ctx : KrikriJinja::Context, role_path : String?,
                                                 files : Array(String), paths : Array(String),
                                                 candidates : Array({String, Array(String)})) : Nil
       if paths.empty?
         roots = first_found_default_roots(ctx, role_path)
-        files.each { |file| candidates << {file, roots} }
+        files.each { |file| next if file.empty?; candidates << {file, roots} }
       else
         # Real _process_terms order: each path, then each file.
         paths.each do |path|
+          next if path.empty?
           roots = LookupPlugins.resolve_first_found_roots(path, role_path)
-          files.each { |file| candidates << {file, roots} }
+          files.each { |file| next if file.empty?; candidates << {file, roots} }
         end
       end
     end
 
-    # The lookup form's no-`paths:` default search stack, probed live
-    # against real ansible: role root then role/tasks, with playbook_dir
-    # as the last resort (and "." only when neither exists). files/,
-    # templates/ and vars/ are NOT part of the no-paths search.
     private def self.first_found_default_roots(ctx : KrikriJinja::Context, role_path : String?) : Array(String)
       roots = [] of String
       if role_path
@@ -1564,22 +1638,6 @@ module Krikri
       end
       roots << "." if roots.empty?
       roots
-    end
-
-    private def self.first_found_param(ctx : KrikriJinja::Context, value : AnyValue?) : Array(String)?
-      return nil unless value
-      case raw = value.raw
-      when KrikriJinja::Undefined
-        first_found_undefined!(value)
-      when Array
-        raw.map do |item|
-          first_found_undefined!(item) if item.raw.is_a?(KrikriJinja::Undefined)
-          text(item)
-        end
-      when String
-        rendered = Krikri.parse_json_or_python_literal(render_nested(ctx, raw))
-        (rendered.as_a? || [rendered]).map { |item| item.as_s? || item.to_s }
-      end
     end
 
     # An undefined value nested inside a first_found term (e.g.
@@ -1610,7 +1668,11 @@ module Krikri
       cartesian_rows = cartesian_lists.reduce([[] of AnyValue]) do |acc, cartesian_list|
         acc.flat_map do |cartesian_row|
           cartesian_list.flat_map do |item|
-            spread = item.raw.as?(Array) || [item]
+            spread = case item.raw
+                     when Array                   then item.raw.as(Array)
+                     when KrikriJinja::TupleValue then item.raw.as(KrikriJinja::TupleValue).items
+                     else                              [item]
+                     end
             [cartesian_row + spread]
           end
         end
@@ -1627,6 +1689,8 @@ module Krikri
       case raw = term.raw
       when Array
         raw
+      when KrikriJinja::TupleValue
+        raw.items
       when Hash
         raw.keys.map { |key| AnyValue.new(key) }
       when String

@@ -1,0 +1,13 @@
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: literal float list
+      ping:
+        data: [1.0e-5]
+      register: r1
+    - debug: msg="{{ r1.ping }}"
+    - name: templated float list
+      ping:
+        data: "{{ [1.0e-5] }}"
+      register: r2
+    - debug: msg="{{ r2.ping }}"

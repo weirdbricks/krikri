@@ -1,0 +1,35 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [dict with binary] ********************************************************
+ok: [localhost] => {
+    "msg": {
+        "b": "hi"
+    }
+}
+
+TASK [list with binary] ********************************************************
+ok: [localhost] => {
+    "msg": [
+        "hi"
+    ]
+}
+
+TASK [scalar binary msg] *******************************************************
+ok: [localhost] => {
+    "msg": "hi"
+}
+
+TASK [set_fact container with binary] ******************************************
+ok: [localhost]
+
+TASK [show fact] ***************************************************************
+ok: [localhost] => {
+    "c": {
+        "b": "hi"
+    }
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=5    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+

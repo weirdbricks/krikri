@@ -1,0 +1,13 @@
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: zip fillvalue kwarg
+      debug: {msg: "{{ [1,2] | zip([3], fillvalue=0) | list | to_json }}"}
+      ignore_errors: true
+    - name: zip unknown kwarg
+      debug: {msg: "{{ [1,2] | zip([3,4], bogus=1) | list | to_json }}"}
+      ignore_errors: true
+    - name: product unknown kwarg
+      debug: {msg: "{{ [1,2] | product([3], bogus=1) | list | to_json }}"}
+      ignore_errors: true

@@ -1,5 +1,7 @@
 require "json"
 require "../lookup_plugins"
+require "./lookup_terms"
+require "./first_found_support"
 
 module Krikri
   module VariableSubstitutor
@@ -10,8 +12,10 @@ module Krikri
     class FirstFoundOptionState
       property paths : Array(String)
       property? skip : Bool
+      property pending_paths : JSON::Any?
 
-      def initialize(@paths : Array(String) = [] of String, @skip : Bool = false)
+      def initialize(@paths : Array(String) = [] of String, @skip : Bool = false,
+                     @pending_paths : JSON::Any? = nil)
       end
     end
 
@@ -134,57 +138,23 @@ module Krikri
         nil
       end
 
-      # Ansible's first_found: the first `files:` entry that exists
-      # under any `paths:` entry (both lists, in order - outer loop over
-      # files, inner over paths, matching Ansible's own search
-      # order), each entry independently rendered since it commonly still
-      # carries its own `{{ }}` markers (linux-system-roles/timesync's
-      # `"{{ ansible_facts['distribution'] }}_{{ ansible_facts
-      # ['distribution_version'] }}.yml"`) - unlike a bare expression,
-      # these came from a task's own `vars:` dict and were never passed
-      # through VarSubstitutor#substitute's mustache-span extraction, only
-      # this evaluator's bare-expression path, so re-rendering here is the
-      # first point either ever sees `{{ }}` syntax.
-      #
-      # Two real, related bugs found benchmarking geerlingguy.docker/
-      # mysql/postgresql/php, which all share this exact idiom
-      # (`lookup('first_found', params)` with a task `vars: params:
-      # {files: [...], paths: [...]}`), fixed together since both are
-      # "a relative paths: entry means role-relative, not cwd-relative":
-      #   1. `paths:` omitted entirely used to default unconditionally to
-      #      "." (plain cwd) - Ansible's own default for a role-scoped
-      #      first_found is the role's files/templates/vars dirs.
-      #   2. `paths: ['vars']` (this idiom's actual common spelling - the
-      #      docker/mysql/postgresql roles all give an explicit relative
-      #      "vars") was joined straight against cwd too - "vars/Ubuntu.yml"
-      #      against the *process's* cwd, essentially never the role dir a
-      #      `ansible-playbook` run resolves it against.
-      # Both now go through resolve_first_found_root, which prepends
-      # `role_path` (already sitting in @vars as a magic var - see
-      # TaskExecutor#build_vars_context) to any relative entry, absolute
-      # entries and non-role usage passing through unchanged. Resolves
-      # entirely against the controller's own filesystem - Ansible's
-      # first_found always does (it's how role vars files that live on the
-      # controller, not the managed host, get found).
-      # spelled_name carries the lookup name exactly as the role spelled it
-      # ('ansible.builtin.first_found' vs bare 'first_found'): ansible-core's
-      # Templar wraps the plugin's own raise with the name the CALLER wrote
-      # in the lookup term ("The lookup plugin '<as spelled>' failed: ...",
-      # live-verified vs 2.19.x - marvhh.proxmox_upgrade spells the FQCN and
-      # real prints it), so the message must not hardcode the bare form.
       private def first_found_skip_option(kwargs : Array(String)) : Bool
         lookup_option_bool(kwargs, "skip", false)
       end
 
       # Ansible's first_found _process_terms over EVERY positional term in
       # order: a mapping resets options (files/paths/skip), a string names
-      # a file (split on , ;) using the current paths/skip, and a nested
-      # sequence recurses. Candidates accumulate path-outer/file-inner and
-      # the first existing one wins; skip is the final option state.
+      # a file split on , ; with real's deprecation, and a nested sequence
+      # recurses. Candidates accumulate path-outer/file-inner and the first
+      # existing one (absolute and normalized) wins; skip is the final
+      # option state. spelled_name keeps the caller's FQCN wording in the
+      # exhaustion error.
       private def evaluate_first_found_terms(terms : Array(JSON::Any), spelled_name : String? = nil,
-                                             default_skip : Bool = false) : String
+                                             default_skip : Bool = false,
+                                             initial_paths : Array(String) = [] of String,
+                                             pending_paths : JSON::Any? = nil) : String
         renderer = VarSubstitutor.new(vars: @vars)
-        state = FirstFoundOptionState.new([] of String, default_skip)
+        state = FirstFoundOptionState.new(initial_paths, default_skip, pending_paths)
         candidates = [] of {String, Array(String)}
         skip_errors = default_skip
         begin
@@ -199,10 +169,8 @@ module Krikri
         candidates.each do |(file, roots)|
           first_found_candidates(file, roots).each do |candidate|
             next unless File.exists?(candidate)
-            # Ansible normpath/unfrackpaths the found path, so the lookup
-            # result is the collapsed one, ../ and all; a relative join is
-            # left alone (normalising could change leading ../ semantics).
-            return candidate.starts_with?("/") ? Path.new(candidate).normalize.to_s : candidate
+            # Real returns unfrackpath(found) - absolute and normalized.
+            return File.expand_path(candidate)
           end
         end
 
@@ -218,15 +186,31 @@ module Krikri
         when Hash
           hash = raw
           state.skip = first_found_bool_value(hash["skip"]?)
-          files_value = render_first_found_param(hash["files"]?, renderer)
-          paths_value = render_first_found_param(hash["paths"]?, renderer)
-          filelist = first_found_split_elements(files_value, ",;", renderer)
-          pathlist = first_found_split_elements(paths_value, ",:;", renderer)
+          state.pending_paths = nil
+          files_items = first_found_option_items(hash["files"]?, renderer)
+          path_items = first_found_option_items(hash["paths"]?, renderer)
+          filelist = Krikri::Lookups::FirstFoundSupport.split_items(
+            files_items, "the 'files' option", ",;", "',;'",
+            ->(item : String) { first_found_value_origin(item) })
+          pathlist = Krikri::Lookups::FirstFoundSupport.split_items(
+            path_items, "the \"paths\" option", ",:;", "',:;'",
+            ->(item : String) { first_found_value_origin(item) })
           state.paths = pathlist
           first_found_add_candidates(filelist, pathlist, candidates)
         when String
+          if pending = state.pending_paths
+            items = Krikri::Lookups::FirstFoundSupport.option_list(pending).map do |item|
+              renderer.substitute(item, strict: true)
+            end
+            state.paths = Krikri::Lookups::FirstFoundSupport.split_items(
+              items, "the \"paths\" option", ",:;", "',:;'",
+              ->(item : String) { first_found_value_origin(item) })
+            state.pending_paths = nil
+          end
           rendered = renderer.substitute(raw, strict: true)
-          filelist = first_found_split_rendered(rendered, ",;")
+          filelist = Krikri::Lookups::FirstFoundSupport.split_items(
+            [rendered], "files", ",;", "',;'",
+            ->(item : String) { first_found_value_origin(item) })
           first_found_add_candidates(filelist, state.paths, candidates)
         when Array
           raw.each { |item| collect_first_found_term(item, renderer, state, candidates) }
@@ -247,34 +231,16 @@ module Krikri
         end
       end
 
-      private def first_found_split_elements(value : JSON::Any?, splitters : String,
-                                             renderer : VarSubstitutor) : Array(String)
-        return [] of String unless value
-        case raw = value.raw
-        when Array
-          raw.flat_map { |item| first_found_split_elements(item, splitters, renderer) }
-        when String
-          rendered = renderer.substitute(raw, strict: true)
-          first_found_split_rendered(rendered, splitters)
-        else
-          [] of String
+      private def first_found_option_items(value : JSON::Any?, renderer : VarSubstitutor) : Array(String)
+        rendered = render_first_found_param(value, renderer)
+        return [] of String unless rendered
+        Krikri::Lookups::FirstFoundSupport.option_list(rendered).map do |item|
+          renderer.substitute(item, strict: true)
         end
       end
 
-      private def first_found_split_rendered(rendered : String, splitters : String) : Array(String)
-        return [] of String if rendered.empty?
-        result = [] of String
-        current = String::Builder.new
-        rendered.each_char do |char|
-          if splitters.includes?(char)
-            result << current.to_s
-            current = String::Builder.new
-          else
-            current << char
-          end
-        end
-        result << current.to_s
-        result
+      private def first_found_value_origin(value : String) : String?
+        LookupTerms.string_value_origin(value, @vars, @vars["inventory_hostname"]?.try(&.as_s?))
       end
 
       private def first_found_add_candidates(filelist : Array(String), pathlist : Array(String),
@@ -311,26 +277,14 @@ module Krikri
         rendered_paths.map { |path| File.join(path, rendered_file) }
       end
 
-      # A first_found params dict's own `files:`/`paths:` values can be
-      # TEMPLATED SCALARS (`files: "{{ __first_found | map('regex_replace',
-      # '$', '.yml') | list }}"`, idiv_biodiversity.systemd_timesyncd's own
-      # idiom) rather than literal YAML lists. The dict deliberately reaches
-      # #first_found_params RAW (nested {{ }} intact), so such a value arrives
-      # here as the unrendered STRING, and a bare `as_a?` silently dropped it
-      # as an EMPTY candidate list - first_found "found nothing" no matter what
-      # files actually existed, and the include_vars: path got the "undefined"
-      # sentinel as its filename ("include_vars: file not found: undefined")
-      # where Ansible (verified live against 2.19.4) templates the whole
-      # lookup term before the plugin sees it and finds the file. Render a
-      # string value STRICTLY (an undefined variable inside it fails the
-      # calling task, same as any other candidate) and parse the rendered
-      # list back out; a scalar that survives rendering as a plain string
-      # wraps as a one-element list, matching real first_found's treatment
-      # of a lone filename. Non-strings (real YAML lists) pass through.
+      # A first_found params dict's `files:`/`paths:` values can be
+      # templated scalars (`files: "{{ __first_found | map('regex_replace',
+      # '$', '.yml') | list }}"`); render a string strictly and parse it
+      # back to its native shape, leaving non-strings as loaded.
       private def render_first_found_param(value : JSON::Any?, renderer : VarSubstitutor) : JSON::Any?
-        str = value.try(&.as_s?) || return value
-        rendered = Krikri.parse_json_or_python_literal(renderer.substitute(str, strict: true))
-        rendered.as_a? ? rendered : JSON::Any.new([rendered])
+        return nil unless value
+        str = value.as_s? || return value
+        Krikri.parse_json_or_python_literal(renderer.substitute(str, strict: true))
       end
 
       # The lookup FORM's (not the with_first_found: keyword form's) own

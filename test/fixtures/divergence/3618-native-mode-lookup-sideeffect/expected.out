@@ -1,0 +1,17 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [mode whole-span lookup] **************************************************
+changed: [localhost]
+
+TASK [count] *******************************************************************
+changed: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "lines=1"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=3    changed=2    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+

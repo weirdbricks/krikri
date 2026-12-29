@@ -652,12 +652,43 @@ module Krikri
                    kwarg_names.find { |candidate| part.starts_with?("#{candidate}=") }
                  end
           if name
-            kwargs[name] = resolve_default_expression(part[value_start || (name.size + 1)..])
+            kwargs[name] = resolve_kwarg_value(part[value_start || (name.size + 1)..])
           else
             positional << resolve_expression(part)
           end
         end
         {positional, kwargs}
+      end
+
+      # Like #split_positional_and_kwargs but leaves positional arguments
+      # as raw expression text, for filters that resolve their positional
+      # slots themselves (and must tell missing required slots apart).
+      private def split_filter_args_with_kwargs(filter_args : String) : {Array(String), Hash(String, JSON::Any)}
+        positional = [] of String
+        kwargs = Hash(String, JSON::Any).new
+        split_top_level_args(filter_args).each do |arg|
+          part = arg.strip
+          next if part.empty?
+          if match = part.match(/\A([A-Za-z_]\w*)\s*=(?!=)(.*)\z/m)
+            kwargs[match[1]] = resolve_kwarg_value(match[2])
+          else
+            positional << part
+          end
+        end
+        {positional, kwargs}
+      end
+
+      # A filter kwarg value: a parenthesized tuple literal (json.dumps'
+      # separators=(',', ':')) becomes a JSON array, otherwise the ordinary
+      # literal/expression resolver handles it.
+      private def resolve_kwarg_value(text : String) : JSON::Any
+        stripped = text.strip
+        if stripped.starts_with?('(') && stripped.ends_with?(')')
+          inner = stripped[1..-2].strip
+          return JSON::Any.new([] of JSON::Any) if inner.empty?
+          return JSON::Any.new(split_top_level_args(inner).map { |part| resolve_expression(part) })
+        end
+        resolve_default_expression(stripped)
       end
 
       # Unescapes the common backslash escape sequences a real Python/
@@ -675,25 +706,74 @@ module Krikri
       # "\d" substring instead of a digit run, and never matched real
       # host:port text like "0.0.0.0:9100" - `reject(...)` silently
       # rejected nothing.
-      private def unescape_string_literal(text : String) : String
+      private def unescape_string_literal(text : String) : String # ameba:disable Metrics/CyclomaticComplexity
         String.build do |io|
           i = 0
           while i < text.size
-            # A control character the jinja-side bridge re-serialized.
-            if text[i] == '\\' && text[i + 1]? == 'u' && (code = text[i + 2, 4].to_i?(16)) && code < 0x20
-              io << code.unsafe_chr
-              i += 6
-            elsif text[i] == '\\' && i + 1 < text.size
-              case text[i + 1]
-              when '\\' then io << '\\'
-              when '\'' then io << '\''
-              when '"'  then io << '"'
-              when 'n'  then io << '\n'
-              when 't'  then io << '\t'
+            if text[i] == '\\' && i + 1 < text.size
+              case escape = text[i + 1]
+              when '\\'
+                io << '\\'
+                i += 2
+              when '\''
+                io << '\''
+                i += 2
+              when '"'
+                io << '"'
+                i += 2
+              when 'n'
+                io << '\n'
+                i += 2
+              when 't'
+                io << '\t'
+                i += 2
+              when 'r'
+                io << '\r'
+                i += 2
+              when 'b'
+                io << '\b'
+                i += 2
+              when 'f'
+                io << '\f'
+                i += 2
+              when 'v'
+                io << '\v'
+                i += 2
+              when 'a'
+                io << '\a'
+                i += 2
+              when 'x'
+                if (digits = text[i + 2, 2]?) && digits.size == 2 && digits.each_char.all?(&.hex?)
+                  io << digits.to_i(16).unsafe_chr
+                  i += 4
+                else
+                  io << text[i] << escape
+                  i += 2
+                end
+              when 'u'
+                if (digits = text[i + 2, 4]?) && digits.size == 4 && digits.each_char.all?(&.hex?)
+                  code = digits.to_i(16)
+                  i += 6
+                  # A JSON-encoded supplementary character is a surrogate
+                  # pair of two \uXXXX escapes.
+                  if code >= 0xD800 && code <= 0xDBFF && text[i]? == '\\' && text[i + 1]? == 'u'
+                    if (low_digits = text[i + 2, 4]?) && low_digits.size == 4 && low_digits.each_char.all?(&.hex?)
+                      low = low_digits.to_i(16)
+                      if low >= 0xDC00 && low <= 0xDFFF
+                        code = 0x10000 + ((code - 0xD800) << 10) + (low - 0xDC00)
+                        i += 6
+                      end
+                    end
+                  end
+                  io << code.to_i32.unsafe_chr if code <= Char::MAX_CODEPOINT
+                else
+                  io << text[i] << escape
+                  i += 2
+                end
               else
-                io << text[i] << text[i + 1]
+                io << text[i] << escape
+                i += 2
               end
-              i += 2
             else
               io << text[i]
               i += 1
@@ -735,14 +815,18 @@ module Krikri
         positional ? truthy?(resolve_expression(positional)) : false
       end
 
-      # The integer twin of #truthy_arg?, for regex_replace's count/
-      # mandatory_count: the named form wins, and an absent argument keeps
-      # Python's own 0 default (issue #2732).
-      private def int_positional_arg?(named : JSON::Any?, positional : String?) : Int64
-        if named
-          return named.as_i64? || 0_i64
+      # Python's index-protocol conversion for regex_replace's count/
+      # mandatory_count: bools are ints (True -> 1), ints pass, and any
+      # other type raises the TypeError ansible reports from re.subn.
+      private def python_index_arg(value : JSON::Any) : Int64
+        case raw = value.raw
+        when Bool         then raw ? 1_i64 : 0_i64
+        when Int64, Int32 then raw.to_i64
+        when String       then raise "'str' object cannot be interpreted as an integer"
+        when Float64      then raise "'float' object cannot be interpreted as an integer"
+        when Nil          then raise "'NoneType' object cannot be interpreted as an integer"
+        else                   raise "'#{python_arg_type_name(value)}' object cannot be interpreted as an integer"
         end
-        positional ? (resolve_expression(positional).as_i64? || 0_i64) : 0_i64
       end
 
       # Same as parse_kwarg, but for a kwarg whose value isn't necessarily

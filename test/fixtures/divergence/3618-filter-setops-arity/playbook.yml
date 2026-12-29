@@ -1,0 +1,10 @@
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: union no arg
+      debug: {msg: "{{ ['a'] | union | to_json }}"}
+      ignore_errors: true
+    - name: union extra arg
+      debug: {msg: "{{ ['a'] | union(['b'], ['c']) | to_json }}"}
+      ignore_errors: true

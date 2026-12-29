@@ -61,5 +61,39 @@ module Krikri
       return false if UnsafeValues.verbatim?(raw)
       raw.includes?("{{") || raw.includes?("{%")
     end
+
+    # The defining Origin block of a string VALUE a plugin option
+    # deprecated with obj=value. Real tags every stored YAML scalar with
+    # its declaration site; scan the variable scope for an unambiguous
+    # matching leaf and ask the executor's published-origin resolver.
+    def self.string_value_origin(value : String, vars : Hash(String, JSON::Any), host_name : String?) : String?
+      return nil unless host_name
+      origins = [] of String
+      vars.each do |name, node|
+        collect_string_value_origins(host_name, name, node, value, [] of String, origins)
+      end
+      origins.size == 1 ? origins[0] : nil
+    end
+
+    private def self.collect_string_value_origins(host_name : String, name : String,
+                                                  node : JSON::Any, target : String,
+                                                  path : Array(String),
+                                                  origins : Array(String)) : Nil
+      case raw = node.raw
+      when String
+        return unless raw == target
+        if origin = VarSubstitutor.published_var_origin(host_name, name, path)
+          origins << origin unless origins.includes?(origin)
+        end
+      when Array
+        raw.each_with_index do |item, index|
+          collect_string_value_origins(host_name, name, item, target, path + [index.to_s], origins)
+        end
+      when Hash
+        raw.each do |key, item|
+          collect_string_value_origins(host_name, name, item, target, path + [key], origins)
+        end
+      end
+    end
   end
 end

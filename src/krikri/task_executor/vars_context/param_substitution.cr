@@ -281,11 +281,14 @@ module Krikri
       substituted_value = task_param_apply_omit_and_fact_marks(key, value, native_containers, task, params, whole_single_span, native_typed, substituted_value)
       return nil unless substituted_value
 
-      rendered_key = task_param_rendered_key(key, substitutor, native_containers)
+      # Ansible templates a task arg KEY only inside the set_fact action
+      # plugin; every other module/action rejects the raw `{{ ... }}` key
+      # (Unsupported parameters ...), so keys stay verbatim there.
+      rendered_key = native_containers ? task_param_rendered_key(key, substitutor, native_containers) : key
       task_param_record_fact_tags(value, substitutor, rendered_key, native_containers)
       # set_fact keys containing templates stay raw for SetFactActionPlugin to
       # render strictly (see key_has_template_marker?); every other key keeps
-      # its rendered/marked wire spelling.
+      # its wire spelling.
       param_key = if native_containers && !key.starts_with?(Krikri::VARNAME_KEY_TYPE_PREFIX) && key_has_template_marker?(key)
                     key
                   else
@@ -494,7 +497,7 @@ module Krikri
       if !native_typed && whole_single_span && !native_containers &&
          !ENGINE_WIRE_PARAM_KEYS.includes?(key) && !key.starts_with?('_') &&
          native_text_render?(substituted_value) &&
-         !Krikri.probe_has_side_effecting_call?(value)
+         !Krikri.probe_has_side_effecting_call?(value, substitutor.vars)
         if wire = whole_span_native_param_wire(substitutor, stripped_value, module_name, key)
           substituted_value = wire
         end
@@ -667,19 +670,23 @@ module Krikri
       if key == "mode" && templated_mode_octal_rescue_applies?(module_name)
         stripped = value.strip
         if VariableSubstitutor::Rerender.whole_span_exact?(stripped)
-          # The structured (memoized) whole-span evaluation first: with
-          # native typing, a vars entry like `m_int: "{{ 420 }}"` now
-          # resolves to the INT 420 (ansible-core keeps the
-          # expression's type), and the int -> octal reformat below needs
-          # that int - live-verified vs 2.19.11 that `mode: "{{ 420 }}"
-          # applies 0644, while the pre-native-typing string "420" was
-          # applied as octal digits (mode 0o420). The raw lookup stays as
-          # the fallback for anything the structured path doesn't cover
-          # (a var whose stored value is already a YAML int).
-          native = VariableSubstitutor::Rerender.whole_span_structured(substitutor.vars, stripped) ||
-                   VariableSubstitutor::VariableLookup.new(substitutor.vars).resolve(VarSubstitutor.whole_span_expression(stripped))
-          if native && (raw = native.raw).is_a?(Int64)
-            substituted_value = raw.to_s(8).rjust(4, '0')
+          # The structured whole-span evaluation first: with native typing,
+          # a vars entry like `m_int: "{{ 420 }}"` resolves to the INT 420
+          # (ansible-core keeps the expression's type), and the int -> octal
+          # reformat below needs that int - live-verified vs 2.19.11 that
+          # `mode: "{{ 420 }}"` applies 0644, while the pre-native-typing
+          # string "420" was applied as octal digits (mode 0o420). The raw
+          # lookup stays as the fallback for anything the structured path
+          # doesn't cover (a var whose stored value is already a YAML int).
+          # Re-evaluating must not run a side-effecting lookup/filter a
+          # second time (the substitution already evaluated the span once).
+          expr = VarSubstitutor.whole_span_expression(stripped)
+          unless probe_re_evaluation_unsafe?(stripped, expr, substitutor.vars)
+            native = VariableSubstitutor::Rerender.whole_span_structured(substitutor.vars, stripped) ||
+                     VariableSubstitutor::VariableLookup.new(substitutor.vars).resolve(expr)
+            if native && (raw = native.raw).is_a?(Int64)
+              substituted_value = raw.to_s(8).rjust(4, '0')
+            end
           end
         end
       end

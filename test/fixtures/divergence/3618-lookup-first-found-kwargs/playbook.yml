@@ -1,0 +1,26 @@
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: first_found files kwarg
+      debug:
+        msg: "{{ lookup('first_found', files=['data.txt']) }}"
+    - name: first_found files kwarg handrolled
+      debug:
+        msg: "X {{ lookup('first_found', files=['data.txt']) }}"
+    - name: first_found paths kwarg
+      debug:
+        msg: "{{ lookup('first_found', 'data.txt', paths=['sub']) }}"
+    - name: first_found paths kwarg handrolled
+      debug:
+        msg: "X {{ lookup('first_found', 'data.txt', paths=['sub']) }}"
+    - name: first_found skip with files kwarg
+      debug:
+        msg: "{{ query('first_found', files=['nope.yml'], skip=True) | to_json }}"
+    - name: first_found dot path debug
+      debug:
+        msg: "{{ lookup('first_found', {'files': ['data.txt'], 'paths': ['.']}) }}"
+    - name: first_found dot path loop
+      debug:
+        msg: "loop {{ item }}"
+      loop: "{{ query('first_found', {'files': ['data.txt'], 'paths': ['.']}) }}"

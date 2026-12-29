@@ -1,0 +1,15 @@
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: none
+      debug:
+        msg: "{{ none | map('map_format', '%s') }}"
+    - name: dict value
+      debug:
+        msg: "{{ [{'a': 1}] | map('map_format', '%s') | list }}"
+    - name: bigint value
+      debug:
+        msg: "{{ 123456789012345678901234567890 | map('map_format', '%s') }}"
+    - name: bool value
+      debug:
+        msg: "{{ true | map('map_format', '%s') }}"

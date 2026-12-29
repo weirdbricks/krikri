@@ -1,0 +1,30 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [nonfinite float whole-span into int option] ******************************
+[ERROR]: Task failed: cannot convert float infinity to integer
+Origin: <WORK>/playbook.yml:5:7
+
+3   gather_facts: false
+4   tasks:
+5     - name: nonfinite float whole-span into int option
+        ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: cannot convert float infinity to integer"}
+...ignoring
+
+TASK [negative nonfinite float whole-span into int option] *********************
+[ERROR]: Task failed: cannot convert float infinity to integer
+Origin: <WORK>/playbook.yml:9:7
+
+7         timeout: "{{ 1e308 * 10 }}"
+8       ignore_errors: true
+9     - name: negative nonfinite float whole-span into int option
+        ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: cannot convert float infinity to integer"}
+...ignoring
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=2    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=2   
+

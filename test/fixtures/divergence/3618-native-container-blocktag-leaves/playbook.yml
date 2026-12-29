@@ -1,0 +1,24 @@
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: block tag leaf in debug msg list
+      debug:
+        msg:
+          - "{% set x = 5 %}{{ x }}"
+          - "{% set l = ['a','b'] %}{{ l }}"
+          - "{% if true %}{{ 5 }}{% endif %}"
+    - name: block tag leaf in debug msg dict
+      debug:
+        msg:
+          a: "{% set x = 5 %}{{ x }}"
+    - name: copy content dict with block tag leaf
+      copy:
+        dest: out.txt
+        content:
+          k: "{% set x = 5 %}{{ x }}"
+    - slurp:
+        src: out.txt
+      register: s
+    - debug:
+        msg: "{{ s.content | b64decode }}"

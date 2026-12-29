@@ -1,0 +1,23 @@
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    fact_key: dyn_fact
+    stats_key: dyn_key
+    cmd_key: chdir
+  tasks:
+    - name: templated debug param key stays raw
+      debug: { "{{ 'msg' }}": hi }
+      ignore_errors: true
+    - name: templated command param key stays raw
+      command:
+        "{{ cmd_key }}": /tmp
+        cmd: echo hi
+      ignore_errors: true
+    - name: set_fact param key is templated by the action plugin
+      set_fact: { "{{ fact_key }}": hello }
+    - name: show the templated fact
+      debug: { msg: "{{ dyn_fact }}" }
+    - name: set_stats data key is templated by the action plugin
+      set_stats:
+        data: { "{{ stats_key }}": hello }

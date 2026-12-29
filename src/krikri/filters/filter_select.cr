@@ -1,4 +1,5 @@
 require "json"
+require "../task_executor/result_display"
 
 module Krikri
   module VariableSubstitutor
@@ -19,9 +20,15 @@ module Krikri
       # the address was valid.
       private def apply_select(value : JSON::Any, args : String, invert : Bool, filter_name : String) : JSON::Any
         parts = split_top_level_args(args)
-        explicit_test = parts[0]?.try { |part| resolve_default_expression(part) }.try(&.as_s?)
-        validate_select_test!(explicit_test, filter_name) if explicit_test
-        test = explicit_test || "truthy"
+        test_arg = parts[0]?.try { |part| resolve_default_expression(part) }
+        test = if test_arg.nil? || test_arg.raw.nil?
+                 "truthy"
+               elsif text = test_arg.as_s?
+                 validate_select_test!(text, filter_name)
+                 text
+               else
+                 raise_test_plugin_load_error!(test_arg, filter_name)
+               end
         compare_value = parts[1]?.try { |part| resolve_default_expression(part) }
 
         filtered = as_array(value).select { |item| item_matches_test?(item, test, compare_value) != invert }
@@ -39,6 +46,17 @@ module Krikri
         cause = "No test named '#{test}'."
         raise Krikri::FilterPluginError.new(
           PluginFailure.message("filter", "ansible.builtin.#{filter_name}", cause), cause)
+      end
+
+      # A non-string test name is passed to ansible's test-plugin loader,
+      # whose `name.removeprefix(...)` raises Python's attribute error
+      # wrapped as a test-plugin load failure, itself wrapped by the
+      # select/selectattr plugin (ansible-core 2.21.6).
+      private def raise_test_plugin_load_error!(value : JSON::Any, filter_name : String) : NoReturn
+        shown = ResultDisplay.python_repr(value)
+        detail = "The test plugin #{shown} failed to load: '#{python_arg_type_name(value)}' object has no attribute 'removeprefix'"
+        raise Krikri::FilterPluginError.new(
+          PluginFailure.message("filter", "ansible.builtin.#{filter_name}", detail), detail)
       end
 
       private def known_select_test_name?(name : String) : Bool
@@ -71,12 +89,23 @@ module Krikri
 
       private def apply_selectattr(value : JSON::Any, args : String, invert : Bool, filter_name : String) : JSON::Any
         parts = split_top_level_args(args)
-        attr = parts[0]?.try { |part| resolve_default_expression(part) }.try(&.as_s?)
-        return value unless attr
+        attr_arg = parts[0]?.try { |part| resolve_default_expression(part) }
+        if attr_arg.nil? || attr_arg.raw.nil?
+          cause = "Missing parameter for attribute name"
+          raise Krikri::FilterPluginError.new(
+            PluginFailure.message("filter", "ansible.builtin.#{filter_name}", cause), cause)
+        end
+        attr = attr_arg.as_s? || ResultDisplay.python_repr(attr_arg)
 
-        explicit_test = parts[1]?.try { |part| resolve_default_expression(part) }.try(&.as_s?)
-        validate_select_test!(explicit_test, filter_name) if explicit_test
-        test = explicit_test || (invert ? "truthy" : "defined")
+        test_arg = parts[1]?.try { |part| resolve_default_expression(part) }
+        test = if test_arg.nil? || test_arg.raw.nil?
+                 invert ? "truthy" : "defined"
+               elsif text = test_arg.as_s?
+                 validate_select_test!(text, filter_name)
+                 text
+               else
+                 raise_test_plugin_load_error!(test_arg, filter_name)
+               end
         compare_value = parts[2]?.try { |part| resolve_default_expression(part) }
         filtered = as_array(value).select { |item| selectattr_matches?(item, attr, test, compare_value) != invert }
         JSON::Any.new(filtered)

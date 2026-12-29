@@ -12,12 +12,6 @@ module Krikri
     # `lookup(...)`/`query(...)` dispatch entry points and shared helpers -
     # extracted verbatim from expression_evaluator.cr (lookup-dispatch split).
     class ExpressionEvaluator
-      # `lookup('first_found', params)` - only the "first_found" lookup
-      # type is supported (the one linux-system-roles actually uses, for
-      # OS-version-specific vars files); any other lookup type resolves
-      # to "undefined" rather than raising, matching how every other
-      # unsupported construct in this evaluator degrades.
-
       # A `lookup(...)`/`query(...)` argument that is itself a quoted
       # string literal CONTAINING a `{{ }}` span (`lookup('file', "{{
       # tomcat_local_tmp_directory }}/apache-tomcat-{{ tomcat_version
@@ -303,7 +297,7 @@ module Krikri
         rescue ex : PythonLookupRunner::LookupError | LookupPluginError | FirstFoundLookupError | PipeLookupError
           # Also marks a strict failure as nested for any lookup around this one.
           raise ex unless LookupErrorsOption.swallows?(original_lookup_type || "", lookup_errors_option(kwargs), ex)
-          return "" unless query_mode || kwargs.any? { |part| part.strip.downcase.starts_with?("wantlist=true") }
+          return "" unless query_mode || lookup_wantlist?(kwargs)
           @lookup_list_form = true
           "[]"
         end
@@ -314,6 +308,32 @@ module Krikri
         name = parts[0]?.try { |part| quoted_string_literal(part.strip) }.try(&.as_s?)
         return false if name.try(&.sub(/^ansible\.(builtin|legacy)\./, "")) == "first_found"
         split_lookup_keyword_args(parts)[1].any? { |kwarg| kwarg.partition('=')[0].strip == "errors" }
+      end
+
+      # Templar's wantlist option follows Python truthiness of the
+      # templated value: 1/True and any non-empty string (including
+      # 'False') are truthy, 0/False/None/'' falsy.
+      private def lookup_wantlist?(kwargs : Array(String)) : Bool
+        kwargs.each do |part|
+          name, sep, raw = part.strip.partition('=')
+          next if sep.empty? || name.strip.downcase != "wantlist"
+          value = evaluate_lookup_term(raw.strip)
+          return lookup_python_truthy?(value)
+        end
+        false
+      end
+
+      private def lookup_python_truthy?(value : JSON::Any) : Bool
+        case raw = value.raw
+        when Nil     then false
+        when Bool    then raw
+        when String  then !raw.empty?
+        when Int64   then raw != 0
+        when Float64 then raw != 0.0
+        when Array   then !raw.empty?
+        when Hash    then !raw.empty?
+        else              true
+        end
       end
 
       # The errors= keyword's value; nil (strict) unless it is a string.

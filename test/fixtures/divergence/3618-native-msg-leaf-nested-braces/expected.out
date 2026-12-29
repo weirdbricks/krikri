@@ -1,0 +1,18 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [nested braces in msg container leaf expression] **************************
+ok: [localhost] => {
+    "msg": [
+        [
+            "{{"
+        ],
+        {
+            "a": "{{ x }}"
+        }
+    ]
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=1    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+

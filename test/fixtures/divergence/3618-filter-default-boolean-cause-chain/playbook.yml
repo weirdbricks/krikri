@@ -1,0 +1,10 @@
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: default bad boolean string msg
+      debug: {msg: "{{ '' | default('D', boolean='x') }}"}
+      ignore_errors: true
+    - name: d bad boolean string msg
+      debug: {msg: "{{ '' | d('D', boolean='x') }}"}
+      ignore_errors: true

@@ -1,0 +1,10 @@
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: ternary none_val kwarg
+      debug: {msg: "{{ none | ternary('a', 'b', none_val='c') }}"}
+      ignore_errors: true
+    - name: ternary extra arg
+      debug: {msg: "{{ true | ternary('a', 'b', 'c', 'd') }}"}
+      ignore_errors: true

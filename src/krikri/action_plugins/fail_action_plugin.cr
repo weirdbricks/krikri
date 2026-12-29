@@ -27,7 +27,15 @@ module Krikri
         elsif native = Krikri.non_string_scalar(raw)
           return ActionResult.final(fail_result(native))
         else
-          return ActionResult.final(fail_result(JSON::Any.new(raw)))
+          result = fail_result(JSON::Any.new(raw))
+          # A literal bigint msg leaves the wire as its internal sentinel
+          # string (the JSON/display renderers unquote it to bare digits),
+          # but the [ERROR] header is composed from raw text: decode it
+          # here so the header names the digits, not the marker.
+          if digits = Krikri.bigint_digits(raw)
+            result.as_h["_ansible_error_detail"] = JSON::Any.new(digits)
+          end
+          return ActionResult.final(result)
         end
       end
       ActionResult.final(Krikri.mark_failed_key_order(

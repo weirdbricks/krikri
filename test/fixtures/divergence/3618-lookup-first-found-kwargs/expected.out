@@ -1,0 +1,41 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [first_found files kwarg] *************************************************
+ok: [localhost] => {
+    "msg": "<WORK>/data.txt"
+}
+
+TASK [first_found files kwarg handrolled] **************************************
+ok: [localhost] => {
+    "msg": "X <WORK>/data.txt"
+}
+
+TASK [first_found paths kwarg] *************************************************
+ok: [localhost] => {
+    "msg": "<WORK>/sub/data.txt"
+}
+
+TASK [first_found paths kwarg handrolled] **************************************
+ok: [localhost] => {
+    "msg": "X <WORK>/sub/data.txt"
+}
+
+TASK [first_found skip with files kwarg] ***************************************
+ok: [localhost] => {
+    "msg": "[]"
+}
+
+TASK [first_found dot path debug] **********************************************
+ok: [localhost] => {
+    "msg": "<WORK>/data.txt"
+}
+
+TASK [first_found dot path loop] ***********************************************
+ok: [localhost] => (item=<WORK>/data.txt) => {
+    "msg": "loop <WORK>/data.txt"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=7    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+

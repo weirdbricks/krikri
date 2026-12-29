@@ -94,7 +94,12 @@ module Krikri
           raise LookupPluginError.new("The lookup plugin 'file' failed: Unable to access the file '#{path}': File not found. Use -vvvvv to see paths searched.")
         end
         content = begin
-          File.read(resolved_path)
+          LookupPlugins.read_loader_text(resolved_path)
+        rescue ex : LookupPlugins::LoaderTextError
+          error = LookupPluginError.new(
+            "The lookup plugin 'file' failed: Unable to access the file '#{path}': #{ex.message}")
+          error.cause_record = ex.cause_record
+          raise error
         rescue ex : IO::Error | File::Error
           # Distinguish a read failure (a directory, permission denied, ...)
           # from the missing-file case above: real chains the loader's
@@ -214,7 +219,14 @@ module Krikri
         end
 
         begin
-          template_content = File.read(resolved_path)
+          template_content = begin
+            LookupPlugins.read_loader_text(resolved_path)
+          rescue ex : LookupPlugins::LoaderTextError
+            error = PythonLookupRunner::LookupError.new(
+              "The lookup plugin 'template' failed: #{ex.message}")
+            error.cause_record = ex.cause_record
+            raise error
+          end
           # A `#jinja2: key:value, ...` directive on the template's very
           # first line (Ansible's own per-template Jinja2 config
           # override) is metadata for the renderer, not template
@@ -648,68 +660,24 @@ module Krikri
       # -> `<role>/files/foo.txt`) identical to its previous behavior; the
       # root/tasks probes only fire where their candidate exists and the
       # files/ one missed. An absolute path passes through unchanged; a
-      # relative one outside any role context falls back to the loader
-      # basedir's own probe (see #basedir_candidates).
+      # relative one outside any role context resolves through the task's
+      # ansible_search_path and the loader basedir.
       private def resolve_lookup_path(path : String) : String
-        # expanduser-before-search is Ansible's own order (see
-        # LookupPlugins.expand_home) - without it a `~/...` term fell
-        # through to the role-relative search and 404'd (issue #52).
-        path = LookupPlugins.expand_home(path)
-        return path if path.starts_with?('/')
-        role_path = @vars["role_path"]?.try(&.as_s?)
-        candidates = [] of String
-        if role_path
-          candidates = [
-            File.join(role_path, "files", path),
-            File.join(role_path, path),
-            File.join(role_path, "tasks", path),
-          ]
-        end
-        candidates.concat(basedir_candidates(path, "files"))
-        candidates.find { |candidate| File.exists?(candidate) } || role_path.try { |dir| File.join(dir, path) } || path
+        LookupPlugins.resolve_lookup_path(path, @vars["role_path"]?.try(&.as_s?),
+          lookup_search_path, @vars["playbook_dir"]?.try(&.as_s?))
       end
 
-      # path_dwim_relative_stack always appends the loader basedir as the
-      # last resort, probing it with the lookup's dirname (`files` for the
-      # file lookup, `templates` for the template one) and without it. A
-      # play-level (non-role) lookup has no role stack at all, so this is
-      # its only search root: a relative term resolves beside the file that
-      # DEFINED the play, not against the process cwd (issue #2855). The
-      # dirname form is skipped when the term already spells it, exactly as
-      # real does.
-      private def basedir_candidates(path : String, dirname : String) : Array(String)
-        basedir = @vars["playbook_dir"]?.try(&.as_s?)
-        return [] of String unless basedir
-        candidates = [] of String
-        candidates << File.join(basedir, dirname, path) unless path.split('/')[0] == dirname
-        candidates << File.join(basedir, path)
-        candidates
+      private def lookup_search_path : Array(String)
+        @vars["ansible_search_path"]?.try(&.as_a?).try(&.compact_map(&.as_s?)) || [] of String
       end
 
       # The template lookup's own search, mirroring real
-      # find_file_in_search_path(variables, 'templates', term): the
-      # role's templates/ dir FIRST, then files/, then the role root, and
-      # the loader basedir last (see #basedir_candidates).
-      # resolve_lookup_path above (files/-first) is correct for the file
-      # lookup but left lookup('template', 'redis.conf.j2') unable to
-      # see the role's own template - its missing-file rescue then
-      # yielded the literal "undefined" that blockinfile wrote into
-      # /etc/redis/redis.conf (hifis.redis, round 1300014).
+      # find_file_in_search_path(variables, 'templates', term): the task's
+      # ansible_search_path through path_dwim_relative_stack's templates/
+      # hint, with the role templates/files/root probes kept as fallbacks.
       private def resolve_template_lookup_path(path : String) : String
-        # Same expanduser-before-search rule as resolve_lookup_path above.
-        path = LookupPlugins.expand_home(path)
-        return path if path.starts_with?('/')
-        role_path = @vars["role_path"]?.try(&.as_s?)
-        candidates = [] of String
-        if role_path
-          candidates = [
-            File.join(role_path, "templates", path),
-            File.join(role_path, "files", path),
-            File.join(role_path, path),
-          ]
-        end
-        candidates.concat(basedir_candidates(path, "templates"))
-        candidates.find { |candidate| File.exists?(candidate) } || role_path.try { |dir| File.join(dir, path) } || path
+        LookupPlugins.resolve_template_lookup_path(path, @vars["role_path"]?.try(&.as_s?),
+          lookup_search_path, @vars["playbook_dir"]?.try(&.as_s?))
       end
     end
   end

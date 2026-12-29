@@ -1,0 +1,36 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [block tag leaf in debug msg list] ****************************************
+ok: [localhost] => {
+    "msg": [
+        5,
+        [
+            "a",
+            "b"
+        ],
+        5
+    ]
+}
+
+TASK [block tag leaf in debug msg dict] ****************************************
+ok: [localhost] => {
+    "msg": {
+        "a": 5
+    }
+}
+
+TASK [copy content dict with block tag leaf] ***********************************
+changed: [localhost]
+
+TASK [slurp] *******************************************************************
+ok: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"k\": 5}"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=5    changed=1    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+

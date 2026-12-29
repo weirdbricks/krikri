@@ -1,0 +1,10 @@
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: regex_replace backspace
+      debug: {msg: "{{ 'a\bb' | regex_replace('\b', 'X') | to_json }}"}
+      ignore_errors: true
+    - name: regex_replace unicode escape
+      debug: {msg: '{{ "éb" | regex_replace("\u00e9", "X") | to_json }}'}
+      ignore_errors: true

@@ -1,0 +1,11 @@
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: fail bigint literal
+      ansible.builtin.fail:
+        msg: 123456789012345678901234567890
+      ignore_errors: true
+      register: rf
+    - ansible.builtin.debug:
+        var: rf.msg

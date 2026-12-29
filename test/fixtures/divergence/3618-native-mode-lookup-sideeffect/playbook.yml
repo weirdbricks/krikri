@@ -1,0 +1,14 @@
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: mode whole-span lookup
+      file:
+        path: m.txt
+        state: touch
+        mode: "{{ lookup('pipe', 'echo x >> side.txt; echo 644') }}"
+    - name: count
+      command: cat side.txt
+      register: c
+    - debug:
+        msg: "lines={{ c.stdout_lines | length }}"

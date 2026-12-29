@@ -55,7 +55,7 @@ module Krikri
       sha1 expanduser expandvars normpath relpath commonpath log pow
       to_uuid symmetric_difference combinations permutations
       rekey_on_member extract from_yaml_all vault unvault ternary
-      intersect difference lists_mergeby list_mergeby random map_format
+      intersect difference lists_mergeby list_mergeby random
       strftime format escape e
       ansible.utils.ipaddr ansible.utils.ipv4 ansible.utils.ipv6
       ansible.utils.ipsubnet ansible.utils.ipmath
@@ -65,11 +65,13 @@ module Krikri
     ]
 
     # Documented deletions: names real ansible-core 2.21.6 rejects on this
-    # tree (Jinja2 has only `trim`, and the installed community.general
-    # ships no netmask_to_cidr), bare and FQCN spellings alike, with
-    # "No filter named 'x'." (issue #2737, live-verified). Listed explicitly
-    # so the sync spec asserts none of them reappear in any view by accident.
-    DELETED = %w[strip netmask_to_cidr]
+    # tree (Jinja2 has only `trim`, the installed community.general ships
+    # no netmask_to_cidr, and map_format is a nephelaiio.plugins collection
+    # filter only available when a role's filter_plugins supplies it), bare
+    # and FQCN spellings alike, with "No filter named 'x'." (issue #2737,
+    # live-verified). Listed explicitly so the sync spec asserts none of
+    # them reappear in any view by accident.
+    DELETED = %w[strip netmask_to_cidr map_format]
 
     # Engine-only filter names registered on the krikri-jinja shared engine
     # but intentionally absent from the hand-rolled dispatch table: Jinja2

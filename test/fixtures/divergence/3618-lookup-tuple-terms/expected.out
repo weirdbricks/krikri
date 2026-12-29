@@ -1,0 +1,67 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [items tuple] *************************************************************
+ok: [localhost] => {
+    "msg": "[1, 2]"
+}
+
+TASK [flattened tuple] *********************************************************
+ok: [localhost] => {
+    "msg": "[[1, 2]]"
+}
+
+TASK [indexed tuple] ***********************************************************
+ok: [localhost] => {
+    "msg": "[[0, 1], [1, 2]]"
+}
+
+TASK [set_fact tuple] **********************************************************
+ok: [localhost]
+
+TASK [show x] ******************************************************************
+ok: [localhost] => {
+    "x": "[1, 2]"
+}
+
+TASK [assert tuple] ************************************************************
+ok: [localhost] => {
+    "changed": false,
+    "msg": "All assertions passed"
+}
+
+TASK [loop tuple] **************************************************************
+ok: [localhost] => (item=1) => {
+    "msg": "loop 1"
+}
+ok: [localhost] => (item=2) => {
+    "msg": "loop 2"
+}
+
+TASK [when tuple] **************************************************************
+ok: [localhost] => {
+    "msg": "when-true"
+}
+
+TASK [cartesian tuple with filter] *********************************************
+ok: [localhost] => {
+    "msg": "[[1, \"a\"], [2, \"a\"]]"
+}
+
+TASK [cartesian tuple bare] ****************************************************
+ok: [localhost] => {
+    "msg": [
+        [
+            1,
+            "a"
+        ],
+        [
+            2,
+            "a"
+        ]
+    ]
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=10   changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+

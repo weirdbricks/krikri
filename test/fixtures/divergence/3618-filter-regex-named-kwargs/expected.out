@@ -1,0 +1,45 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [regex_replace named pattern] *********************************************
+ok: [localhost] => {
+    "msg": "aXc"
+}
+
+TASK [regex_search named pattern] **********************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.regex_search' failed: regex_search() missing 1 required positional argument: 'regex'
+
+Task failed.
+Origin: <WORK>/playbook.yml:8:7
+
+6       debug: {msg: "{{ 'abc' | regex_replace(pattern='b', replacement='X') }}"}
+7       ignore_errors: true
+8     - name: regex_search named pattern
+        ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:9:7
+
+7       ignore_errors: true
+8     - name: regex_search named pattern
+9       debug: {msg: "{{ 'abc' | regex_search(pattern='b') }}"}
+        ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The filter plugin 'ansible.builtin.regex_search' failed: regex_search() missing 1 required positional argument: 'regex'
+Origin: <WORK>/playbook.yml:9:20
+
+7       ignore_errors: true
+8     - name: regex_search named pattern
+9       debug: {msg: "{{ 'abc' | regex_search(pattern='b') }}"}
+                     ^ column 20
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.regex_search' failed: regex_search() missing 1 required positional argument: 'regex'"}
+...ignoring
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=2    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=1   
+

@@ -238,7 +238,7 @@ module Krikri
       elsif @failed
         emit_reordered(result, failed_default_order(result), io)
       else
-        result.to_json(io)
+        write_result_json(result, io)
       end
     end
 
@@ -308,7 +308,55 @@ module Krikri
       result.each do |key, value|
         ordered[key] = value unless ordered.has_key?(key)
       end
-      ordered.to_json(io)
+      write_result_json(ordered, io)
+    end
+
+    # JSON output that keeps Python's bare Infinity/-Infinity/NaN tokens for
+    # non-finite floats (json.dumps allow_nan); Crystal's JSON::Any#to_json
+    # raises "Infinity not allowed in JSON" on them. The controller parses
+    # this wire with Krikri::BigJson, which restores those tokens to Float64.
+    private def write_result_json(result : Hash(String, JSON::Any::Type), io : IO) : Nil
+      io << '{'
+      result.each_with_index do |(key, value), idx|
+        io << ',' if idx > 0
+        JSON::Any.new(key).to_json(io)
+        io << ':'
+        write_result_json_value(value, io)
+      end
+      io << '}'
+    end
+
+    private def write_result_json_value(value : JSON::Any::Type, io : IO) : Nil
+      case raw = value
+      when Float64
+        if raw.nan?
+          io << "NaN"
+        elsif raw.infinite? == 1
+          io << "Infinity"
+        elsif raw.infinite? == -1
+          io << "-Infinity"
+        else
+          raw.to_json(io)
+        end
+      when Array(JSON::Any)
+        io << '['
+        raw.each_with_index do |item, idx|
+          io << ',' if idx > 0
+          write_result_json_value(item.raw, io)
+        end
+        io << ']'
+      when Hash(String, JSON::Any)
+        io << '{'
+        raw.each_with_index do |(key, item), idx|
+          io << ',' if idx > 0
+          JSON::Any.new(key).to_json(io)
+          io << ':'
+          write_result_json_value(item.raw, io)
+        end
+        io << '}'
+      else
+        value.to_json(io)
+      end
     end
 
     # A non-string `msg` (a YAML list/dict/bool) has to reach the wire
@@ -409,8 +457,17 @@ module Krikri
     # mirroring Ansible's str()/repr() of a list-valued arg needs this.
     @non_string_member_lists = Hash(String, Array(JSON::Any)).new
 
+    # Params the wire marked as quoted YAML strings (QUOTED_STRING_PARAM_PREFIX).
+    # The marker is demoted before @params is built, so a plugin that would
+    # otherwise heuristic-parse bracket text preserves the fact it was a str.
+    @quoted_string_params = Set(String).new
+
     def explicit_null_param?(key : String) : Bool
       @null_params.includes?(key)
+    end
+
+    def quoted_string_param?(key : String) : Bool
+      @quoted_string_params.includes?(key)
     end
 
     # Whether the task actually GAVE this parameter: on the wire, and not
@@ -623,6 +680,7 @@ module Krikri
         @non_string_params[key] = value
         value.to_json
       elsif (text = value.as_s?) && (quoted = Krikri.quoted_string_scalar(text))
+        @quoted_string_params << key
         quoted
       elsif (native = Krikri.non_string_scalar(value.as_s?))
         # A parser-marked non-string YAML literal: demote to the same plain
@@ -671,6 +729,7 @@ module Krikri
           demotions = [] of {String, JSON::Any}
           params_hash.each do |key, value|
             if (text = value.as_s?) && (quoted = Krikri.quoted_string_scalar(text))
+              @quoted_string_params << key
               demotions << {key, JSON::Any.new(quoted)}
             end
           end

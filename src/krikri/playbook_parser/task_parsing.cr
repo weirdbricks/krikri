@@ -364,6 +364,11 @@ module Krikri
             source_file, source_map, keyword_prefix))
       end
 
+      # ModuleArgsParser validates the sibling `args:` keyword on every task
+      # shape (mapping merged later, whole template kept for finalization,
+      # null ignored with a deprecation, anything else a parse refusal).
+      validate_task_args_keyword(task_hash, source_file, source_map, keyword_prefix)
+
       # `include:` (bare, ansible.builtin.include, or ansible.legacy.
       # include - NOT include_tasks:/include_role:/include_vars:, which
       # are unrelated, still-valid directives already excluded via

@@ -1,0 +1,11 @@
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    x: X
+  tasks:
+    - name: nested braces in msg container leaf expression
+      debug:
+        msg:
+          - "{{ ['{{'] }}"
+          - "{{ {'a': '{{ x }}'} }}"

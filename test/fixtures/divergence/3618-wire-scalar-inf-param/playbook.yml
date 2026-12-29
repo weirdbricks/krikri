@@ -1,0 +1,26 @@
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: stat path inf
+      stat:
+        path: .inf
+      ignore_errors: true
+      register: r1
+    - name: stat path nan
+      stat:
+        path: .nan
+      ignore_errors: true
+      register: r2
+    - name: copy content inf
+      copy:
+        content: .inf
+        dest: "{{ playbook_dir }}/_inf_out"
+      ignore_errors: true
+      register: r3
+    - name: show
+      debug:
+        msg:
+          - "{{ r1.msg | default('') | string }}"
+          - "{{ r2.msg | default('') | string }}"
+          - "{{ r3.msg | default('') | string }}"

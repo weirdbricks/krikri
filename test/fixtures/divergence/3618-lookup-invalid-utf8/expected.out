@@ -1,0 +1,43 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [template invalid utf8 show] **********************************************
+ok: [localhost] => {
+    "msg": "abc? ? def\n"
+}
+
+TASK [template invalid utf8 length] ********************************************
+ok: [localhost] => {
+    "msg": 11
+}
+
+TASK [file invalid utf8 length] ************************************************
+ok: [localhost] => {
+    "msg": 10
+}
+
+TASK [set_fact invalid utf8] ***************************************************
+ok: [localhost]
+
+TASK [show len] ****************************************************************
+ok: [localhost] => {
+    "msg": 10
+}
+
+TASK [when invalid utf8] *******************************************************
+ok: [localhost] => {
+    "msg": "when-true"
+}
+
+TASK [loop invalid utf8] *******************************************************
+ok: [localhost] => (item=abc? ? def) => {
+    "msg": "loop 10"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=7    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+
+[WARNING]: Deprecation warnings can be disabled by setting `deprecation_warnings=False` in ansible.cfg.
+[DEPRECATION WARNING]: File '<WORK>/bad.j2' could not be decoded as 'utf-8'. Invalid content has been escaped. This feature will be removed from ansible-core version 2.23. This file must be UTF-8 encoded.
+[WARNING]: Non UTF-8 encoded data replaced with "?" while displaying text to stdout/stderr.
+[DEPRECATION WARNING]: File '<WORK>/bad.bin' could not be decoded as 'utf-8'. Invalid content has been escaped. This feature will be removed from ansible-core version 2.23. This file must be UTF-8 encoded.

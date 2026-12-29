@@ -246,7 +246,8 @@ module Krikri
           return "undefined" if rendered == "undefined"
           values << rendered
         end
-        if query_mode || kwargs.any? { |part| part.strip.downcase.starts_with?("wantlist=true") }
+        if query_mode || lookup_wantlist?(kwargs)
+          @lookup_list_form = true
           return values.to_json
         end
         values.join(",")
@@ -262,7 +263,7 @@ module Krikri
       # or wantlist=True caller always keeps the list.
       private def lookup_scalar_result(items : Array(JSON::Any), kwargs : Array(String), query_mode : Bool) : String
         list_form = query_mode ||
-                    kwargs.any? { |part| part.strip.downcase.starts_with?("wantlist=true") } ||
+                    lookup_wantlist?(kwargs) ||
                     # An EMPTY result is left as the empty sequence (never
                     # joined to ""): 2.19's munging only kicks in for a
                     # truthy result, so `lookup('items', *[])` renders "[]".
@@ -292,7 +293,7 @@ module Krikri
       # caller (they still comma-join).
       private def lookup_single_element_result(items : Array(JSON::Any), kwargs : Array(String), query_mode : Bool) : String
         if !query_mode &&
-           !kwargs.any? { |part| part.strip.downcase.starts_with?("wantlist=true") } &&
+           !lookup_wantlist?(kwargs) &&
            items.size == 1 && lookup_join_list_form?(items)
           # The embedded bare-call renderer (#evaluate_bare_lookup_call)
           # must repr the unwrapped element the same way it reprs a kept

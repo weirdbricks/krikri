@@ -1,0 +1,8 @@
+- name: lookup file in included tasks
+  debug:
+    msg: "{{ lookup('file', 'data.txt') }}"
+  ignore_errors: true
+- name: lookup file filter in included tasks
+  debug:
+    msg: "{{ lookup('file', 'data.txt') | to_json }}"
+  ignore_errors: true

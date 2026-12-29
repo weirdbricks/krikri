@@ -1,0 +1,108 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [zip fillvalue kwarg] *****************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.zip' failed: zip() got an unexpected keyword argument 'fillvalue'
+
+Task failed.
+Origin: <WORK>/playbook.yml:5:7
+
+3   gather_facts: false
+4   tasks:
+5     - name: zip fillvalue kwarg
+        ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:6:7
+
+4   tasks:
+5     - name: zip fillvalue kwarg
+6       debug: {msg: "{{ [1,2] | zip([3], fillvalue=0) | list | to_json }}"}
+        ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The filter plugin 'ansible.builtin.zip' failed: zip() got an unexpected keyword argument 'fillvalue'
+Origin: <WORK>/playbook.yml:6:20
+
+4   tasks:
+5     - name: zip fillvalue kwarg
+6       debug: {msg: "{{ [1,2] | zip([3], fillvalue=0) | list | to_json }}"}
+                     ^ column 20
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.zip' failed: zip() got an unexpected keyword argument 'fillvalue'"}
+...ignoring
+
+TASK [zip unknown kwarg] *******************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.zip' failed: zip() got an unexpected keyword argument 'bogus'
+
+Task failed.
+Origin: <WORK>/playbook.yml:8:7
+
+6       debug: {msg: "{{ [1,2] | zip([3], fillvalue=0) | list | to_json }}"}
+7       ignore_errors: true
+8     - name: zip unknown kwarg
+        ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:9:7
+
+7       ignore_errors: true
+8     - name: zip unknown kwarg
+9       debug: {msg: "{{ [1,2] | zip([3,4], bogus=1) | list | to_json }}"}
+        ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The filter plugin 'ansible.builtin.zip' failed: zip() got an unexpected keyword argument 'bogus'
+Origin: <WORK>/playbook.yml:9:20
+
+7       ignore_errors: true
+8     - name: zip unknown kwarg
+9       debug: {msg: "{{ [1,2] | zip([3,4], bogus=1) | list | to_json }}"}
+                     ^ column 20
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.zip' failed: zip() got an unexpected keyword argument 'bogus'"}
+...ignoring
+
+TASK [product unknown kwarg] ***************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.product' failed: product() got an unexpected keyword argument 'bogus'
+
+Task failed.
+Origin: <WORK>/playbook.yml:11:7
+
+ 9       debug: {msg: "{{ [1,2] | zip([3,4], bogus=1) | list | to_json }}"}
+10       ignore_errors: true
+11     - name: product unknown kwarg
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:12:7
+
+10       ignore_errors: true
+11     - name: product unknown kwarg
+12       debug: {msg: "{{ [1,2] | product([3], bogus=1) | list | to_json }}"}
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The filter plugin 'ansible.builtin.product' failed: product() got an unexpected keyword argument 'bogus'
+Origin: <WORK>/playbook.yml:12:20
+
+10       ignore_errors: true
+11     - name: product unknown kwarg
+12       debug: {msg: "{{ [1,2] | product([3], bogus=1) | list | to_json }}"}
+                      ^ column 20
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.product' failed: product() got an unexpected keyword argument 'bogus'"}
+...ignoring
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=3    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=3   
+

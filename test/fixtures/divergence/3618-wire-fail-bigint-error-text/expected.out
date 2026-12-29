@@ -1,0 +1,23 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [fail bigint literal] *****************************************************
+[ERROR]: Task failed: Action failed: 123456789012345678901234567890
+Origin: <WORK>/playbook.yml:5:7
+
+3   gather_facts: false
+4   tasks:
+5     - name: fail bigint literal
+        ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": 123456789012345678901234567890}
+...ignoring
+
+TASK [ansible.builtin.debug] ***************************************************
+ok: [localhost] => {
+    "rf.msg": 123456789012345678901234567890
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=2    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=1   
+

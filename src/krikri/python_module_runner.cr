@@ -849,6 +849,8 @@ module Krikri
         # module sees the same typed arg either way.
         if native = Krikri.non_string_scalar(value)
           args[key] = native
+        elsif quoted = Krikri.quoted_string_scalar(value)
+          args[key] = JSON::Any.new(quoted)
         elsif members = typed_member_list(value)
           args[key] = members
         else

@@ -3,6 +3,7 @@ require "http/client"
 require "uri"
 require "./inventory_pattern"
 require "./file_url"
+require "./first_found_support"
 require "../plugin_helpers/tls_backend"
 require "../lookup_plugins"
 
@@ -110,20 +111,38 @@ module Krikri
       # lookup('first_found', ...) - every positional term is fed through
       # first_found's _process_terms order: mappings carry files/paths/skip,
       # strings name files, nested lists recurse; the first existing file wins.
+      # files=/paths= kwargs are options for the same term processing.
       private def lookup_first_found_term(parts : Array(String), kwargs : Array(String),
                                           spelled_name : String?, query_mode : Bool = false) : String
         terms = [] of JSON::Any
         parts[1..].each do |part|
           terms << first_found_params(part)
         end
+        files_kwarg = first_found_kwarg_value(kwargs, "files")
+        if parts.size < 2 && files_kwarg
+          Krikri::Lookups::FirstFoundSupport.option_list(files_kwarg).each do |item|
+            terms << JSON::Any.new(item)
+          end
+        end
+        paths_kwarg = first_found_kwarg_value(kwargs, "paths")
         # The params variable's own leaves carry their declarations into
         # this render (see #with_lookup_params_container).
         first_term = parts[1]?
         result = VarSubstitutor.with_lookup_params_container(first_term, @vars) do
-          evaluate_first_found_terms(terms, spelled_name, first_found_skip_option(kwargs))
+          evaluate_first_found_terms(terms, spelled_name, first_found_skip_option(kwargs),
+            pending_paths: paths_kwarg)
         end
         return lookup_scalar_result([] of JSON::Any, kwargs, query_mode) if result == "[]"
         lookup_scalar_result([JSON::Any.new(result)], kwargs, query_mode)
+      end
+
+      private def first_found_kwarg_value(kwargs : Array(String), key : String) : JSON::Any?
+        kwargs.each do |part|
+          name, sep, raw = part.strip.partition('=')
+          next if sep.empty? || name.strip.downcase != key
+          return evaluate_lookup_term(raw.strip)
+        end
+        nil
       end
 
       private def lookup_env(parts : Array(String), kwargs : Array(String), query_mode : Bool = false) : String

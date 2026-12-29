@@ -346,7 +346,27 @@ module Krikri
         result_hash = parsed.as_h
         changed = result_hash["changed"]?.try(&.as_bool?) || false
         failed = result_hash["failed"]?.try(&.as_bool?) || false
-        msg = result_hash["msg"]?.try(&.as_s?) || (failed ? "Module failed (see result)" : "")
+        raw_msg = result_hash["msg"]?
+        msg_native : JSON::Any? = nil
+        include_empty_msg = false
+        msg = if raw_msg
+                if text = raw_msg.as_s?
+                  include_empty_msg = true
+                  text
+                elsif failed
+                  # fail_json stringifies a non-string msg through Python
+                  # str() (None -> "None", False -> "False", containers
+                  # via repr), while exit_json keeps the native type.
+                  python_message_str(raw_msg)
+                else
+                  msg_native = raw_msg
+                  ""
+                end
+              elsif failed
+                "Module failed (see result)"
+              else
+                ""
+              end
 
         extra = Hash(String, JSON::Any).new
         # Real _return_formatted's inject-or-pop runs INSIDE the module
@@ -377,7 +397,8 @@ module Krikri
           extra["_ansible_error_exception"] = JSON::Any.new(summary)
         end
 
-        result = PluginResult.new(changed: changed, failed: failed, msg: msg)
+        result = PluginResult.new(changed: changed, failed: failed, msg: msg,
+          native_msg: msg_native, include_empty_msg: include_empty_msg)
         result.extra.merge!(extra)
         unless err_text.empty?
           result.extra["stderr"] = JSON::Any.new(err_text)
@@ -427,6 +448,54 @@ module Krikri
       parsed.as_a?.try(&.map(&.as_s)) || [] of String
     rescue
       [] of String
+    end
+
+    # Python str() of a module-provided msg value: containers go through
+    # repr (single-quoted strings, ", " separators), scalars use their
+    # Python spellings.
+    private def python_message_str(value : JSON::Any) : String
+      case raw = value.raw
+      when Nil     then "None"
+      when Bool    then raw ? "True" : "False"
+      when Int64   then raw.to_s
+      when Float64 then Krikri.python_float_text(raw)
+      when String  then raw
+      when Array(JSON::Any)
+        "[" + raw.map { |item| python_message_repr(item) }.join(", ") + "]"
+      when Hash(String, JSON::Any)
+        "{" + raw.map { |key, item| "#{python_message_repr(JSON::Any.new(key))}: #{python_message_repr(item)}" }.join(", ") + "}"
+      else
+        value.to_s
+      end
+    end
+
+    private def python_message_repr(value : JSON::Any) : String
+      if text = value.as_s?
+        return python_repr_string(text)
+      end
+      python_message_str(value)
+    end
+
+    private def python_repr_string(raw : String) : String
+      quote = raw.includes?('\'') && !raw.includes?('"') ? "\"" : "'"
+      escaped = String.build do |io|
+        raw.each_char do |char|
+          case char
+          when '\\'     then io << "\\\\"
+          when '\n'     then io << "\\n"
+          when '\r'     then io << "\\r"
+          when '\t'     then io << "\\t"
+          when quote[0] then io << '\\' << char
+          else
+            if char.ord < 0x20 || char.ord == 0x7f
+              io << "\\x" << char.ord.to_s(16).rjust(2, '0')
+            else
+              io << char
+            end
+          end
+        end
+      end
+      "#{quote}#{escaped}#{quote}"
     end
   end
 end

@@ -1,0 +1,11 @@
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    myargs:
+      msg: from_args_template
+      verbosity: 0
+  tasks:
+    - name: args whole template
+      debug:
+      args: "{{ myargs }}"

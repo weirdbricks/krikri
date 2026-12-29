@@ -1,0 +1,22 @@
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: dict with binary
+      debug:
+        msg:
+          b: !!binary aGk=
+    - name: list with binary
+      debug:
+        msg:
+          - !!binary aGk=
+    - name: scalar binary msg
+      debug:
+        msg: !!binary aGk=
+    - name: set_fact container with binary
+      set_fact:
+        c:
+          b: !!binary aGk=
+    - name: show fact
+      debug:
+        var: c

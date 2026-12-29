@@ -1,0 +1,121 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [fail list] ***************************************************************
+[ERROR]: Task failed: Module failed: ['a', 1]
+Origin: <WORK>/playbook.yml:5:7
+
+3   gather_facts: false
+4   tasks:
+5     - name: fail list
+        ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "['a', 1]"}
+...ignoring
+
+TASK [ansible.builtin.debug] ***************************************************
+ok: [localhost] => {
+    "r1": {
+        "changed": false,
+        "exception": "(traceback unavailable)",
+        "failed": true,
+        "msg": "['a', 1]"
+    }
+}
+
+TASK [fail dict] ***************************************************************
+[ERROR]: Task failed: Module failed: {'k': 1}
+Origin: <WORK>/playbook.yml:11:7
+
+ 9     - ansible.builtin.debug:
+10         var: r1
+11     - name: fail dict
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "{'k': 1}"}
+...ignoring
+
+TASK [ansible.builtin.debug] ***************************************************
+ok: [localhost] => {
+    "r2": {
+        "changed": false,
+        "exception": "(traceback unavailable)",
+        "failed": true,
+        "msg": "{'k': 1}"
+    }
+}
+
+TASK [fail none] ***************************************************************
+[ERROR]: Task failed: Module failed: None
+Origin: <WORK>/playbook.yml:17:7
+
+15     - ansible.builtin.debug:
+16         var: r2
+17     - name: fail none
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "None"}
+...ignoring
+
+TASK [ansible.builtin.debug] ***************************************************
+ok: [localhost] => {
+    "r3": {
+        "changed": false,
+        "exception": "(traceback unavailable)",
+        "failed": true,
+        "msg": "None"
+    }
+}
+
+TASK [fail bool] ***************************************************************
+[ERROR]: Task failed: Module failed: False
+Origin: <WORK>/playbook.yml:23:7
+
+21     - ansible.builtin.debug:
+22         var: r3
+23     - name: fail bool
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "False"}
+...ignoring
+
+TASK [ansible.builtin.debug] ***************************************************
+ok: [localhost] => {
+    "r4": {
+        "changed": false,
+        "exception": "(traceback unavailable)",
+        "failed": true,
+        "msg": "False"
+    }
+}
+
+TASK [exit list] ***************************************************************
+ok: [localhost]
+
+TASK [ansible.builtin.debug] ***************************************************
+ok: [localhost] => {
+    "r5": {
+        "changed": false,
+        "failed": false,
+        "msg": [
+            "a",
+            1
+        ]
+    }
+}
+
+TASK [exit zero] ***************************************************************
+ok: [localhost]
+
+TASK [ansible.builtin.debug] ***************************************************
+ok: [localhost] => {
+    "r6": {
+        "changed": false,
+        "failed": false,
+        "msg": 0
+    }
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=12   changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=4   
+

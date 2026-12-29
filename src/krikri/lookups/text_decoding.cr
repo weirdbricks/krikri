@@ -148,17 +148,19 @@ module Krikri
         decode(bytes, encoding, incremental: true, escape_undecodable: false, file_name: "")
       end
 
-      # ini's DataLoader.get_text_file_contents: bytes.decode(), then
+      # DataLoader.get_text_file_contents: bytes.decode(), then
       # errors='surrogateescape' with a deprecation when the strict pass
-      # fails.
-      def self.decode_loader_text(bytes : Bytes, encoding : String, file_name : String) : String
+      # fails. A nil *encoding* is the loader's unspecified default; its
+      # deprecation help_text then says the file must be UTF-8 encoded.
+      def self.decode_loader_text(bytes : Bytes, encoding : String?, file_name : String) : String
         decode(bytes, encoding, incremental: false, escape_undecodable: true, file_name: file_name)
       end
 
-      private def self.decode(bytes : Bytes, encoding : String, incremental : Bool,
+      private def self.decode(bytes : Bytes, encoding : String?, incremental : Bool,
                               escape_undecodable : Bool, file_name : String) : String
-        canonical = canonical_name(encoding)
-        raise Error.new("unknown encoding: #{encoding}") unless canonical
+        resolved_encoding = encoding || "utf-8"
+        canonical = canonical_name(resolved_encoding)
+        raise Error.new("unknown encoding: #{resolved_encoding}") unless canonical
 
         begin
           decode_strict(bytes, canonical, incremental)
@@ -167,7 +169,7 @@ module Krikri
           # utf-16/utf-32 decoders raise structurally and fail either way.
           raise ex unless escape_undecodable && !ex.structural?
           text = decode_escaped(bytes, canonical)
-          deprecate_decode_failure(file_name, encoding)
+          deprecate_decode_failure(file_name, resolved_encoding, encoding.nil?)
           text
         end
       end
@@ -176,11 +178,12 @@ module Krikri
       # (Display.deprecated with version and help_text, hence the trailing
       # sentences). The same file and codec twice in a run prints once, as
       # Display deduplicates the formatted message.
-      private def self.deprecate_decode_failure(file_name : String, encoding : String) : Nil
+      private def self.deprecate_decode_failure(file_name : String, encoding : String, unspecified : Bool) : Nil
+        help_text = unspecified ? "This file must be UTF-8 encoded." : "Ensure the correct encoding was specified."
         ResultDisplay.emit_core_deprecation(
           "File '#{file_name}' could not be decoded as '#{encoding}'. " \
           "Invalid content has been escaped. This feature will be removed from " \
-          "ansible-core version 2.23. Ensure the correct encoding was specified.")
+          "ansible-core version 2.23. #{help_text}")
       end
 
       # encodings.normalize_encoding: lower-case, every maximal run of

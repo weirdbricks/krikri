@@ -1,0 +1,22 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [numeric side-effecting filter] *******************************************
+ok: [localhost]
+
+TASK [ansible.builtin.debug] ***************************************************
+ok: [localhost] => {
+    "msg": "count=1 exists=False"
+}
+
+TASK [nonnumeric side-effecting filter] ****************************************
+ok: [localhost]
+
+TASK [ansible.builtin.debug] ***************************************************
+ok: [localhost] => {
+    "msg": "count=2 exists=False"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=4    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+

@@ -117,51 +117,17 @@ describe "Krikri::VariableSubstitutor::FilterEngine (py_random_filter_test.cr)" 
   end
 
   describe "map_format" do
-    it "is a known filter name (the when: pre-pass must resolve it)" do
-      Krikri::VariableSubstitutor::FilterEngine.known_filter_name?("map_format").must_equal(true)
+    it "is not a built-in filter (it is a nephelaiio.plugins filter supplied by filter_plugins)" do
+      Krikri::VariableSubstitutor::FilterEngine.known_filter_name?("map_format").must_equal(false)
+      ex = assert_raises(Exception) do
+        engine.apply(s("host1"), %(map_format('%s:9200')))
+      end
+      ex.message.to_s.must_include("No filter named 'map_format'")
     end
 
-    it "substitutes %s with the value" do
-      engine.apply(s("host1"), %(map_format('%s:9200'))).as_s.must_equal("host1:9200")
-    end
-
-    it "substitutes every %s occurrence with the value" do
-      engine.apply(s("hello"), %(map_format('%s - %s'))).as_s.must_equal("hello - hello")
-    end
-
-    it "honors Python's %% escape" do
-      engine.apply(s("x"), %(map_format('100%% %s'))).as_s.must_equal("100% x")
-    end
-
-    it "works through map() the way the packetbeat role calls it" do
-      hosts = JSON::Any.new(["es1", "es2"].map { |host| JSON::Any.new(host) })
-      result = engine.apply_chain(hosts, %(map('map_format', '%s:9200') | list))
-      result.as_a.map(&.as_s).must_equal(["es1:9200", "es2:9200"])
-    end
-
-    it "stringifies a dict item (the real plugin's % operator on a non-mapping value)" do
-      # The real plugin does `pattern % tuple([value] * count)` - a dict
-      # item is NOT a mapping lookup, it is one str()'d value. krikri's
-      # str() convention for containers is JSON repr (FilterEngine#as_string).
-      item = JSON::Any.new({"host" => s("es1")} of String => JSON::Any)
-      engine.apply(item, %(map_format('%s='))).as_s.must_equal(%({"host":"es1"}=))
-      # and a %{key}-placeholder pattern has no %s to substitute: the real
-      # plugin returns the pattern unchanged (empty tuple % - format).
-      engine.apply(item, %(map_format('%{host}=%{port}'))).as_s.must_equal("%{host}=%{port}")
-    end
-
-    it "applies the dict/dict form per key, defaulting missing patterns to %s" do
-      value = JSON::Any.new({
-        "a" => s("x"),
-        "b" => s("y"),
-      } of String => JSON::Any)
-      result = engine.apply(value, "map_format({'a': '%s!'})")
-      result.as_h["a"].as_s.must_equal("x!")
-      result.as_h["b"].as_s.must_equal("y")
-    end
-
-    it "leaves the value unchanged with no pattern argument" do
-      engine.apply(s("host1"), "map_format").as_s.must_equal("host1")
+    it "FilterCore.map_format renders Python str() repr for container items" do
+      item = JSON::Any.new({"a" => JSON::Any.new(1_i64)} of String => JSON::Any)
+      Krikri::VariableSubstitutor::FilterCore.map_format(item, s("%s")).as_s.must_equal("{'a': 1}")
     end
   end
 
@@ -178,11 +144,11 @@ describe "Krikri::VariableSubstitutor::FilterEngine (py_random_filter_test.cr)" 
       jinja_render("{{ hosts | random(seed='host1') }}", {"hosts" => hosts}).must_equal(first)
     end
 
-    it "map_format reaches the Jinja engine env via the role's map('map_format', ...) shape" do
+    it "map_format is rejected unless filter_plugins supplies it" do
       jinja_render(
         "{{ hosts | map('map_format', '%s:9200') | join(',') }}",
         {"hosts" => ["es1", "es2"]}
-      ).must_equal("es1:9200,es2:9200")
+      ).must_include("No filter named 'map_format'")
     end
   end
 end

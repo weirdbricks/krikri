@@ -1,0 +1,13 @@
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: selectattr missing arg
+      debug: {msg: "{{ [1] | selectattr | to_json }}"}
+      ignore_errors: true
+    - name: selectattr numeric attr
+      debug: {msg: "{{ [{'a': 1}] | selectattr(5) | to_json }}"}
+      ignore_errors: true
+    - name: select numeric test
+      debug: {msg: "{{ [1, 2] | select(5) | to_json }}"}
+      ignore_errors: true

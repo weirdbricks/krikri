@@ -1,0 +1,19 @@
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    count_dir: "{{ playbook_dir }}"
+    count_file: "{{ playbook_dir }}/count.txt"
+  tasks:
+    - name: numeric side-effecting filter
+      ansible.builtin.stat:
+        path: "{{ '' | bump_int(count_dir) }}"
+      register: s1
+    - ansible.builtin.debug:
+        msg: "count={{ lookup('file', count_file) | length }} exists={{ s1.stat.exists }}"
+    - name: nonnumeric side-effecting filter
+      ansible.builtin.stat:
+        path: "{{ '' | bump_str(count_dir) }}"
+      register: s2
+    - ansible.builtin.debug:
+        msg: "count={{ lookup('file', count_file) | length }} exists={{ s2.stat.exists }}"

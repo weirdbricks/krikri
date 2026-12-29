@@ -413,28 +413,32 @@ module Krikri
     end
 
     # `paths:`/`patterns:`/`excludes:` accept Ansible's comma-separated
-    # string idiom, but a whole-value `{{ list_var }}` arrives on krikri's
-    # string-only plugin wire as its bracketed JSON text (`["/opt/x"]`).
-    # Real's check_type_list only comma-splits a STRING; it does NOT strip
-    # whitespace or drop blank entries from either form - `patterns: ""`
-    # is [""] (matches nothing) while an omitted patterns is [] (defaults
-    # to *), and `patterns: "*.txt, *.log"` keeps the leading space on the
-    # second pattern (live-verified vs 2.21.6).
+    # string idiom, while a real list (a YAML list or a whole-value
+    # `{{ list_var }}` template) arrives natively marked. Real's
+    # check_type_list only comma-splits a STRING; a JSON-looking string
+    # such as `["/tmp"]` is one literal path, never a decoded array. It
+    # also does NOT strip whitespace or drop blank entries from either
+    # form - `patterns: ""` is [""] (matches nothing) while an omitted
+    # patterns is [] (defaults to *), and `patterns: "*.txt, *.log"` keeps
+    # the leading space on the second pattern (live-verified vs 2.21.6).
     private def parse_list_param(key : String, raw : String, keep_empty : Bool = true) : Array(String)
       if native = non_string_param(key)
         return list_from_native(native)
       end
 
-      # Legacy string-only wire (direct plugin callers): a bracketed JSON
-      # array still decodes to its members.
-      trimmed = raw.strip
-      if trimmed.starts_with?('[') && trimmed.ends_with?(']')
-        parsed = begin
-          Array(String).from_json(trimmed)
-        rescue
-          nil
+      unless quoted_string_param?(key)
+        # Legacy string-only wire (direct plugin callers): a bracketed
+        # JSON array still decodes to its members. A playbook value that
+        # was a quoted/templated string carries the quoted marker instead.
+        trimmed = raw.strip
+        if trimmed.starts_with?('[') && trimmed.ends_with?(']')
+          parsed = begin
+            Array(String).from_json(trimmed)
+          rescue
+            nil
+          end
+          return parsed if parsed
         end
-        return parsed if parsed
       end
 
       entries = raw.split(",")

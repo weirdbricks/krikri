@@ -1,0 +1,59 @@
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: debug wantlist=1
+      debug:
+        msg: "{{ lookup('env', 'PATH', wantlist=1) | to_json }}"
+    - name: debug wantlist string
+      debug:
+        msg: "{{ lookup('env', 'PATH', wantlist='yes') | to_json }}"
+    - name: debug wantlist False string
+      debug:
+        msg: "{{ lookup('env', 'PATH', wantlist='False') | to_json }}"
+    - name: debug wantlist True
+      debug:
+        msg: "{{ lookup('env', 'PATH', wantlist=True) | to_json }}"
+    - name: handrolled wantlist length prefix
+      debug:
+        msg: "X {{ lookup('env', 'PATH', wantlist=1) | length }}"
+    - name: handrolled wantlist false string length prefix
+      debug:
+        msg: "X {{ lookup('env', 'PATH', wantlist='False') | length }}"
+    - name: when wantlist=1
+      debug:
+        msg: "when-true"
+      when: lookup('env', 'PATH', wantlist=1) | length == 1
+    - name: when wantlist false string list
+      debug:
+        msg: "when-false-str"
+      when: lookup('env', 'PATH', wantlist='False') is sequence
+    - name: when wantlist false string length
+      debug:
+        msg: "when-char"
+      when: lookup('env', 'PATH', wantlist='False') | length == 1
+    - name: loop wantlist yes string
+      debug:
+        msg: "loop {{ item }}"
+      loop: "{{ lookup('env', 'PATH', wantlist='yes') }}"
+    - name: loop wantlist 1
+      debug:
+        msg: "loop {{ item }}"
+      loop: "{{ lookup('env', 'PATH', wantlist=1) }}"
+    - name: loop wantlist False string
+      debug:
+        msg: "loop {{ item }}"
+      loop: "{{ lookup('env', 'PATH', wantlist='False') }}"
+    - name: until wantlist=1
+      debug:
+        msg: "{{ lookup('env', 'PATH', wantlist=1) | length }}"
+    - name: var with wantlist=1
+      set_fact:
+        got: "{{ lookup('env', 'PATH', wantlist=1) }}"
+    - name: show got
+      debug:
+        var: got
+    - name: assert in condition
+      assert:
+        that:
+          - lookup('env', 'PATH', wantlist=1) | length == 1

@@ -1,0 +1,12 @@
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: nonfinite float whole-span into int option
+      wait_for_connection:
+        timeout: "{{ 1e308 * 10 }}"
+      ignore_errors: true
+    - name: negative nonfinite float whole-span into int option
+      wait_for_connection:
+        timeout: "{{ -1e308 * 10 }}"
+      ignore_errors: true

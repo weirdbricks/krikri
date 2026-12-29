@@ -1,0 +1,77 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [first_found comma string debug] ******************************************
+ok: [localhost] => {
+    "msg": "<WORK>/b.yml"
+}
+
+TASK [first_found comma string loop] *******************************************
+ok: [localhost] => (item=<WORK>/b.yml) => {
+    "msg": "loop <WORK>/b.yml"
+}
+
+TASK [ff query filter] *********************************************************
+ok: [localhost] => {
+    "msg": "[\"<WORK>/b.yml\"]"
+}
+
+TASK [ff no filter lookup] *****************************************************
+ok: [localhost] => {
+    "msg": "<WORK>/b.yml"
+}
+
+TASK [ff with filter lookup] ***************************************************
+ok: [localhost] => {
+    "msg": "\"<WORK>/b.yml\""
+}
+
+TASK [query comma existing] ****************************************************
+ok: [localhost] => {
+    "msg": [
+        "<WORK>/existing.txt"
+    ]
+}
+
+TASK [paths string colon kwarg] ************************************************
+ok: [localhost] => {
+    "msg": "<WORK>/sub/existing.txt"
+}
+
+TASK [handrolled comma prefix] *************************************************
+ok: [localhost] => {
+    "msg": "X <WORK>/b.yml"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=8    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+
+[WARNING]: Deprecation warnings can be disabled by setting `deprecation_warnings=False` in ansible.cfg.
+[DEPRECATION WARNING]: Automatic splitting of files on ',;' is deprecated. This feature will be removed from lookup plugin 'first_found' in ansible-core version 2.23.
+Origin: <unknown>
+
+missing.yml,b.yml
+
+Provide a list of paths for files instead.
+
+[DEPRECATION WARNING]: Automatic splitting of files on ',;' is deprecated. This feature will be removed from lookup plugin 'first_found' in ansible-core version 2.23.
+Origin: <unknown>
+
+nope.txt,existing.txt
+
+Provide a list of paths for files instead.
+
+[DEPRECATION WARNING]: Automatic splitting of the "paths" option on ',:;' is deprecated. This feature will be removed from lookup plugin 'first_found' in ansible-core version 2.23.
+Origin: <unknown>
+
+nope:sub
+
+Provide a list of paths for the "paths" option instead.
+
+[DEPRECATION WARNING]: Automatic splitting of files on ',;' is deprecated. This feature will be removed from lookup plugin 'first_found' in ansible-core version 2.23.
+Origin: <unknown>
+
+gone.yml,b.yml
+
+Provide a list of paths for files instead.
+

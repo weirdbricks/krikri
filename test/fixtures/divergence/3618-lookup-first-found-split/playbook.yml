@@ -1,0 +1,29 @@
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: first_found comma string debug
+      debug:
+        msg: "{{ lookup('first_found', 'missing.yml,b.yml') }}"
+    - name: first_found comma string loop
+      debug:
+        msg: "loop {{ item }}"
+      loop: "{{ query('first_found', 'missing.yml,b.yml') }}"
+    - name: ff query filter
+      debug:
+        msg: "{{ query('first_found', 'missing.yml,b.yml') | to_json }}"
+    - name: ff no filter lookup
+      debug:
+        msg: "{{ lookup('first_found', {'files': ['b.yml'], 'paths': ['.']}) }}"
+    - name: ff with filter lookup
+      debug:
+        msg: "{{ lookup('first_found', {'files': ['b.yml'], 'paths': ['.']}) | to_json }}"
+    - name: query comma existing
+      debug:
+        msg: "{{ query('first_found', 'nope.txt,existing.txt') }}"
+    - name: paths string colon kwarg
+      debug:
+        msg: "{{ lookup('first_found', 'existing.txt', paths='nope:sub') }}"
+    - name: handrolled comma prefix
+      debug:
+        msg: "X {{ lookup('first_found', 'gone.yml,b.yml') }}"

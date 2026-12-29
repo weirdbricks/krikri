@@ -1,0 +1,108 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [selectattr missing arg] **************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.selectattr' failed: Missing parameter for attribute name
+
+Task failed.
+Origin: <WORK>/playbook.yml:5:7
+
+3   gather_facts: false
+4   tasks:
+5     - name: selectattr missing arg
+        ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:6:7
+
+4   tasks:
+5     - name: selectattr missing arg
+6       debug: {msg: "{{ [1] | selectattr | to_json }}"}
+        ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The filter plugin 'ansible.builtin.selectattr' failed: Missing parameter for attribute name
+Origin: <WORK>/playbook.yml:6:20
+
+4   tasks:
+5     - name: selectattr missing arg
+6       debug: {msg: "{{ [1] | selectattr | to_json }}"}
+                     ^ column 20
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.selectattr' failed: Missing parameter for attribute name"}
+...ignoring
+
+TASK [selectattr numeric attr] *************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': object of type 'dict' has no attribute 5
+
+Task failed.
+Origin: <WORK>/playbook.yml:8:7
+
+6       debug: {msg: "{{ [1] | selectattr | to_json }}"}
+7       ignore_errors: true
+8     - name: selectattr numeric attr
+        ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:9:7
+
+7       ignore_errors: true
+8     - name: selectattr numeric attr
+9       debug: {msg: "{{ [{'a': 1}] | selectattr(5) | to_json }}"}
+        ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': object of type 'dict' has no attribute 5
+Origin: <WORK>/playbook.yml:9:20
+
+7       ignore_errors: true
+8     - name: selectattr numeric attr
+9       debug: {msg: "{{ [{'a': 1}] | selectattr(5) | to_json }}"}
+                     ^ column 20
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': object of type 'dict' has no attribute 5"}
+...ignoring
+
+TASK [select numeric test] *****************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.select' failed: The test plugin 5 failed to load: 'int' object has no attribute 'removeprefix'
+
+Task failed.
+Origin: <WORK>/playbook.yml:11:7
+
+ 9       debug: {msg: "{{ [{'a': 1}] | selectattr(5) | to_json }}"}
+10       ignore_errors: true
+11     - name: select numeric test
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:12:7
+
+10       ignore_errors: true
+11     - name: select numeric test
+12       debug: {msg: "{{ [1, 2] | select(5) | to_json }}"}
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The filter plugin 'ansible.builtin.select' failed: The test plugin 5 failed to load: 'int' object has no attribute 'removeprefix'
+Origin: <WORK>/playbook.yml:12:20
+
+10       ignore_errors: true
+11     - name: select numeric test
+12       debug: {msg: "{{ [1, 2] | select(5) | to_json }}"}
+                      ^ column 20
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.select' failed: The test plugin 5 failed to load: 'int' object has no attribute 'removeprefix'"}
+...ignoring
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=3    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=3   
+

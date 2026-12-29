@@ -113,22 +113,50 @@ module Krikri
         value.as_h? || {} of String => JSON::Any
       end
 
-      # Same shape as JinjaFilters.flatten_array (jinja_filters.cr,
-      # the engine's own registry) - see the "flatten" filter case above
-      # for why this hand-rolled evaluator needs its own copy.
-      private def flatten_array(items : Array(JSON::Any), max_depth : Int32?, skip_nulls : Bool, depth : Int32 = 0) : Array(JSON::Any)
+      # Ansible's flatten(mylist, levels=None, skip_nulls=True): `levels`
+      # is compared with Python's `>= 1` only when a nested sequence is
+      # encountered, and decremented with int(levels)-1 (a bool counts as
+      # int, a float truncates, a string raises TypeError from the
+      # comparison). See core.py's flatten.
+      private def flatten_python_array(items : Array(JSON::Any), levels : JSON::Any?, skip_nulls : Bool) : Array(JSON::Any)
         result = [] of JSON::Any
         items.each do |item|
           raw = item.raw
-          if raw.is_a?(Array(JSON::Any)) && (max_depth.nil? || depth < max_depth)
-            result.concat(flatten_array(raw, max_depth, skip_nulls, depth + 1))
-          elsif skip_nulls && raw.nil?
-            # dropped
+          if skip_nulls && (raw.nil? || raw == "None" || raw == "null")
+            next
+          end
+          if raw.is_a?(Array(JSON::Any))
+            if levels.nil? || levels.raw.nil?
+              result.concat(flatten_python_array(raw, nil, skip_nulls))
+            elsif (level_value = levels) && flatten_levels_at_least_one?(level_value)
+              result.concat(flatten_python_array(raw, flatten_levels_decrement(level_value), skip_nulls))
+            else
+              result << item
+            end
           else
             result << item
           end
         end
         result
+      end
+
+      private def flatten_levels_at_least_one?(levels : JSON::Any) : Bool
+        case raw = levels.raw
+        when Bool         then raw
+        when Int64, Int32 then raw >= 1_i64
+        when Float64      then raw >= 1.0
+        when String       then raise "'>=' not supported between instances of 'str' and 'int'"
+        else                   raise "'>=' not supported between instances of '#{Krikri.python_type_name(levels)}' and 'int'"
+        end
+      end
+
+      private def flatten_levels_decrement(levels : JSON::Any) : JSON::Any
+        case raw = levels.raw
+        when Bool         then JSON::Any.new((raw ? 1_i64 : 0_i64) - 1_i64)
+        when Int64, Int32 then JSON::Any.new(raw.to_i64 - 1_i64)
+        when Float64      then JSON::Any.new(raw.trunc.to_i64 - 1_i64)
+        else                   levels
+        end
       end
 
       # Stringifies a JSON::Any the way Ansible/Jinja2 would when a filter

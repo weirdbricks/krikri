@@ -271,6 +271,12 @@ module Krikri
         # serializing it back to JSON text would fail, and ansible (whose
         # loader produces the same Python float) accepts the role.
         JSON::Any.new(raw)
+      when Slice(UInt8)
+        # A YAML `!!binary` scalar is Bytes in Crystal, while ansible's
+        # PyYAML loader keeps it as bytes that template to their text
+        # content ("hi" for aGk=). JSON has no bytes type, so carry the
+        # text instead of letting Slice(UInt8)#to_json raise.
+        JSON::Any.new(String.new(raw))
       else
         JSON.parse(value.to_json)
       end

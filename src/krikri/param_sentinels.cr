@@ -314,7 +314,7 @@ module Krikri
   # the one file both can require.
   def self.non_string_scalar(value : String?) : JSON::Any?
     return nil unless value && value.starts_with?(NON_STRING_PARAM_PREFIX)
-    JSON.parse(value[NON_STRING_PARAM_PREFIX.size..])
+    decode_native_wire_json(value[NON_STRING_PARAM_PREFIX.size..])
   rescue JSON::ParseException
     nil
   end
@@ -343,7 +343,7 @@ module Krikri
   # single-member list whose whole wire value carries the member prefix).
   def self.non_string_member_scalar(value : String?) : JSON::Any?
     return nil unless value && value.starts_with?(NON_STRING_MEMBER_PREFIX)
-    JSON.parse(value[NON_STRING_MEMBER_PREFIX.size..])
+    decode_native_wire_json(value[NON_STRING_MEMBER_PREFIX.size..])
   rescue JSON::ParseException
     nil
   end
@@ -371,21 +371,49 @@ module Krikri
   # bool literal (2.21 live-verified: `cmd: false` executes the literally-
   # named "False", rc 2 ENOENT) - matching #python_str_scalar, whose
   # template's-dest note records the same behavior live-verified against
-  # 2.19.11. Int/float spellings are identical either way. A marked nil
-  # (YAML `key:` with no value) demotes to "" like stringify_value's own
-  # Nil case - the explicit-null argspec flow handles real Nones.
+  # 2.19.11. Floats use Python str(float) (so 1.0e-7 is "1e-07", not
+  # Crystal's "1.0e-7") and non-finite values name themselves inf/nan. A
+  # marked nil (YAML `key:` with no value) demotes to "" like
+  # stringify_value's own Nil case - the explicit-null argspec flow handles
+  # real Nones.
   def self.non_string_param_text(native : JSON::Any) : String
-    # A marked container demotes to the JSON text stringify_value would
-    # have produced: JSON::Any#to_s is its raw value's Crystal to_s (a
-    # Hash#to_s-style rendering), not JSON, and a consumer that parses the
-    # demoted text (uri's form-multipart body check) would otherwise see a
-    # plain string.
+    # A marked container demotes to the encoded JSON text (non-finite
+    # floats keep the wire sentinel strings): JSON::Any#to_s is its raw
+    # value's Crystal to_s (a Hash#to_s-style rendering), not JSON, and a
+    # consumer that parses the demoted text (uri's form-multipart body
+    # check) would otherwise see a plain string.
     case native.raw
-    when Bool                  then native.as_bool ? "True" : "False"
-    when Int64, Int32, Float64 then native.raw.to_s
-    when Nil                   then ""
-    when Hash, Array           then native.to_json
-    else                            native.to_s
+    when Bool         then native.as_bool ? "True" : "False"
+    when Int64, Int32 then native.raw.to_s
+    when Float64      then python_float_text(native.as_f)
+    when Nil          then ""
+    when Hash, Array  then encode_native_wire_json(native)
+    else                   native.to_s
+    end
+  end
+
+  # Python str(float): repr's shortest round-trip spelling, with str()'s
+  # lower-case names for the non-finite values and repr's two-digit signed
+  # exponent. Shared by param demotion and the plugin-side Python-message
+  # formatters.
+  def self.python_float_text(value : Float64) : String
+    return "inf" if value.infinite? == 1
+    return "-inf" if value.infinite? == -1
+    return "nan" if value.nan?
+    return "-0.0" if value.zero? && (1.0 / value) < 0
+    if value == value.trunc && value.abs < 1e16
+      "#{value.trunc.to_i64}.0"
+    else
+      text = value.to_s
+      if e_pos = text.index('e')
+        mantissa = text[0...e_pos].sub(/\.0\z/, "").sub(/\.\z/, "")
+        exponent = text[(e_pos + 1)..]
+        sign = exponent.starts_with?('-') ? "-" : "+"
+        digits = exponent.lstrip("+-").rjust(2, '0')
+        "#{mantissa}e#{sign}#{digits}"
+      else
+        text
+      end
     end
   end
 

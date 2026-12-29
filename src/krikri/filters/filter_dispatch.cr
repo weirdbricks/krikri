@@ -395,21 +395,23 @@ module Krikri
           # flatten(levels=none, skip_nulls=true) - Ansible's own
           # filter (not standard Jinja2): flattens nested lists, by
           # default completely (levels=none), skipping null items by
-          # default. Needed on this evaluator because a bare `{{ }}`
-          # filter-name `map('flatten')` chain goes through #apply
-          # here, not the krikri-jinja registration reached via
-          # `{%`/`{#` block-tag escalation. Found live-verifying prometheus.
-          # prometheus.node_exporter: its own _common role's checksum-
-          # file parsing (`... | map('regex_findall', ...) | map(
-          # 'flatten') | map('reverse')`) needs this to collapse each
-          # line's single `[[checksum, filename]]` match-list down to
-          # a flat `[checksum, filename]` pair before `reverse` swaps
-          # it into `[filename, checksum]` for `dict()`.
-          # Positional or keyword (`flatten(1)` / `flatten(levels=1)`);
-          # #parse_kwarg only reads quoted values, so an unquoted
-          # `levels=1` used to be silently ignored.
-          positional, kwargs = split_positional_and_kwargs(filter_args, ["levels", "skip_nulls"])
-          levels = (kwargs["levels"]? || positional[0]?).try(&.as_i64?).try(&.to_i32)
+          # default. Both the `{{ }}` engine registration and the
+          # hand-rolled evaluator route through this branch. Found
+          # live-verifying prometheus.prometheus.node_exporter: its own
+          # _common role's checksum-file parsing (`... | map(
+          # 'regex_findall', ...) | map('flatten') | map('reverse')`)
+          # needs this to collapse each line's single
+          # `[[checksum, filename]]` match-list down to a flat
+          # `[checksum, filename]` pair before `reverse` swaps it into
+          # `[filename, checksum]` for `dict()`.
+          positional, kwargs = split_positional_and_kwargs(filter_args, any_kwarg: true)
+          if unknown = kwargs.keys.find { |key| !{"levels", "skip_nulls"}.includes?(key) }
+            raise "flatten() got an unexpected keyword argument '#{unknown}'"
+          end
+          if positional.size > 2
+            raise "flatten() takes from 1 to 3 positional arguments but #{positional.size + 1} were given"
+          end
+          levels = kwargs["levels"]? || positional[0]?
           skip_nulls_arg = kwargs["skip_nulls"]? || positional[1]?
           skip_nulls = skip_nulls_arg ? truthy?(skip_nulls_arg) : true
           # Real flatten (core.py's `for element in mylist`) iterates
@@ -431,7 +433,7 @@ module Krikri
           # is never a Sequence so the levels machinery below never
           # recurses on it, and #as_array's non-array coercion turned
           # this operand into [] instead.
-          JSON::Any.new(flatten_array(python_iterable_items(value), levels, skip_nulls))
+          JSON::Any.new(flatten_python_array(python_iterable_items(value), levels, skip_nulls))
         when "reverse"
           reverse_python_value(value)
         when "join"
@@ -929,19 +931,6 @@ module Krikri
             host_context: JinjaHostContext.new(@vars || Hash(String, JSON::Any).new)
           )
           return result || JSON::Any.new(nil)
-        when "map_format"
-          # The nephelaiio.plugins collection's custom filter (NOT
-          # community.general - no such filter exists there), found
-          # missing via nephelaiio.packetbeat's own defaults/main.yml:
-          # `hosts: "{{ hosts | map('map_format', '%s:' + port) | list }}"`.
-          # Shared core in FilterCore.map_format (both evaluators use it);
-          # reachable through map() above since that recurses into #apply
-          # per item. A missing pattern argument leaves the value
-          # unchanged rather than raising (real Python's call-time
-          # TypeError surfaces as a generic task failure either way).
-          args = split_top_level_args(filter_args)
-          pattern = args[0]?.try { |arg| resolve_expression(arg) }
-          pattern ? FilterCore.map_format(value, pattern) : value
         when "dict2items"
           # dict2items(key_name='key', value_name='value') - Ansible's
           # own filter (NOT standard Jinja2; upstream Python/Jinja2 reject it as
@@ -1028,12 +1017,23 @@ module Krikri
           # issue #1111). Ansible takes multiline/ignorecase as kwargs,
           # so kwarg-shaped args
           # are excluded from the positional group-ref slot here.
-          args = split_top_level_args(filter_args)
-          positional = args.reject { |arg| arg.strip.match(/^(multiline|ignorecase)\s*=/) }
-          pattern = positional[0]?.try { |arg| as_string(resolve_expression(arg)) } || ""
-          group_refs = positional[1..]?.try(&.map { |arg| as_string(resolve_expression(arg)) }) || [] of String
+          positional_raw, kwargs = split_filter_args_with_kwargs(filter_args)
+          if positional_raw.empty? && !kwargs.has_key?("regex")
+            raise "regex_search() missing 1 required positional argument: 'regex'"
+          end
+          pattern_value = if positional_raw.empty?
+                            kwargs["regex"]? || raise "regex_search() missing 1 required positional argument: 'regex'"
+                          else
+                            resolve_expression(positional_raw[0])
+                          end
+          pattern = as_string(pattern_value)
+          group_refs = if positional_raw.size > 1
+                         positional_raw[1..].map { |arg| as_string(resolve_expression(arg)) }
+                       else
+                         [] of String
+                       end
           options = Regex::Options::None
-          if kw = parse_kwarg_expr(filter_args, "multiline")
+          if kw = kwargs["multiline"]?
             # Python re.M only moves ^/$ to line boundaries - NOT
             # dot-matches-newline. Crystal's MULTILINE implies DOTALL
             # (Ruby semantics), so a pattern like 'Version:\\ .*:([\\d.]+)'
@@ -1044,7 +1044,7 @@ module Krikri
             # Python-equivalent flag.
             options |= Regex::Options::MULTILINE_ONLY if truthy?(kw)
           end
-          if kw = parse_kwarg_expr(filter_args, "ignorecase")
+          if kw = kwargs["ignorecase"]?
             options |= Regex::Options::IGNORE_CASE if truthy?(kw)
           end
 
@@ -1061,11 +1061,10 @@ module Krikri
           # Ansible's own filter (Python re.findall): every non-
           # overlapping match; with capture groups each match is a list of
           # that match's group strings (exactly ONE group -> flat scalars,
-          # Python's own single-group return shape). Needed on the
-          # hand-rolled side since a bare `{{ }}` filter-name
-          # `map('regex_findall', ...)` chain goes through THIS plain
-          # evaluator, not krikri-jinja (only `{%`/`{#` block-tag escalation
-          # reaches krikri-jinja's filters). Real bug found live-verifying
+          # Python's own single-group return shape). Both the `{{ }}`
+          # engine registration and the hand-rolled evaluator route
+          # through this branch (the engine serializes its resolved args
+          # back into this dispatch). Real bug found live-verifying
           # prometheus.prometheus.node_exporter: its own _common role's
           # checksum-file parsing (`raw.splitlines() | map('regex_
           # findall', '^([a-fA-F0-9]+)\\s+(.+)$') | ...`) silently no-
@@ -1099,38 +1098,53 @@ module Krikri
           # *replacement* (Python re.sub, not just the first match),
           # backreferences (`\1`) in replacement substituted from the
           # matched capture groups. Entirely missing from this plain
-          # `{{ }}` evaluator (krikri-jinja's own pipeline, used only for
-          # `{%`/`{#` block-tag escalation, already had one) - fell
-          # through to the unknown-filter passthrough, returning value
+          # `{{ }}` evaluator (and the shared engine registration, which
+          # delegates here) - fell through to the unknown-filter
+          # passthrough, returning value
           # completely unchanged. Found via geerlingguy.node_exporter's
           # own `_github_release.json.tag_name | regex_replace('^v?
           # ([0-9\.]+)$', '\1')` (stripping a GitHub release tag's
           # leading "v", e.g. "v1.12.1" -> "1.12.1") - the still-"v"-
           # prefixed version then built a download URL with a doubled
           # "v" ("vv1.12.1"), which doesn't exist as a real release.
-          args = split_top_level_args(filter_args)
-          # Ansible's regex_replace(value, pattern, replacement,
-          # ignorecase, multiline, count, mandatory_count) accepts the
-          # flags and counts both positionally (in that order) and as named
-          # kwargs (named wins) - same shape as regex_findall above. The
-          # flags were previously dropped entirely here, and count/
-          # mandatory_count were ignored even once parsed (issue #2732).
-          positional = args.reject { |arg| arg.strip.match(/^(multiline|ignorecase|count|mandatory_count)\s*=/) }
-          pattern = positional[0]?.try { |arg| as_string(resolve_expression(arg)) } || ""
-          replacement = positional[1]?.try { |arg| as_string(resolve_expression(arg)) } || ""
-          options = Regex::Options::None
-          if truthy_arg?(parse_kwarg_expr(filter_args, "ignorecase"), positional[2]?)
-            options |= Regex::Options::IGNORE_CASE
+          positional_raw, kwargs = split_filter_args_with_kwargs(filter_args)
+          if positional_raw.size > 6
+            raise "regex_replace() takes from 1 to 7 positional arguments but #{positional_raw.size + 1} were given"
           end
-          if truthy_arg?(parse_kwarg_expr(filter_args, "multiline"), positional[3]?)
+          values = {} of String => JSON::Any
+          slot_names = ["pattern", "replacement", "ignorecase", "multiline", "count", "mandatory_count"]
+          slot_names.each_with_index do |name, idx|
+            has_positional = idx < positional_raw.size
+            has_keyword = kwargs.has_key?(name)
+            if has_positional && has_keyword
+              raise "regex_replace() got multiple values for argument '#{name}'"
+            end
+            if has_keyword
+              values[name] = kwargs[name]
+            elsif has_positional
+              values[name] = resolve_expression(positional_raw[idx])
+            end
+          end
+          kwargs.each_key do |key|
+            unless slot_names.includes?(key)
+              raise "regex_replace() got an unexpected keyword argument '#{key}'"
+            end
+          end
+          pattern = values["pattern"]?.try { |arg| as_string(arg) } || ""
+          replacement = values["replacement"]?.try { |arg| as_string(arg) } || ""
+          options = Regex::Options::None
+          if flag = values["ignorecase"]?
+            options |= Regex::Options::IGNORE_CASE if truthy?(flag)
+          end
+          if flag = values["multiline"]?
             # Python re.M only moves ^/$ to line boundaries - NOT
             # dot-matches-newline; Crystal's MULTILINE implies DOTALL
             # (Ruby semantics), so MULTILINE_ONLY is the
             # Python-equivalent flag (same rule as regex_search above).
-            options |= Regex::Options::MULTILINE_ONLY
+            options |= Regex::Options::MULTILINE_ONLY if truthy?(flag)
           end
-          count = int_positional_arg?(parse_kwarg_expr(filter_args, "count"), positional[4]?)
-          mandatory_count = int_positional_arg?(parse_kwarg_expr(filter_args, "mandatory_count"), positional[5]?)
+          count = values["count"]?.try { |arg| python_index_arg(arg) } || 0_i64
+          mandatory_count = values["mandatory_count"]?.try { |arg| python_index_arg(arg) } || 0_i64
 
           JSON::Any.new(FilterCore.regex_replace(as_simplerepr_text(value), pattern, replacement, options,
             count, mandatory_count))
@@ -1235,11 +1249,43 @@ module Krikri
           # to_json forwards its **kwargs to json.dumps, so indent,
           # sort_keys and ensure_ascii all reach the dump (issue #2732;
           # `{'a': [1, 2]} | to_json(indent=2)` is multi-line in 2.21.6).
-          _, kwargs = split_positional_and_kwargs(filter_args, ["indent", "sort_keys", "ensure_ascii"])
-          indent = kwargs["indent"]?.try(&.as_i64?).try(&.to_i32)
+          positional, kwargs = split_positional_and_kwargs(filter_args, any_kwarg: true)
+          json_dumps_kwargs = ["skipkeys", "ensure_ascii", "check_circular", "allow_nan",
+                               "cls", "indent", "separators", "default", "sort_keys"]
+          wrapper_kwargs = ["profile", "vault_to_text", "preprocess_unsafe"]
+          kwargs.each_key do |key|
+            unless json_dumps_kwargs.includes?(key) || wrapper_kwargs.includes?(key)
+              raise "JSONEncoder.__init__() got an unexpected keyword argument '#{key}'"
+            end
+          end
+          if positional.size > 1
+            raise "to_json() takes from 1 to 2 positional arguments but #{positional.size + 1} were given"
+          end
+          indent_string : String? = nil
+          if indent_arg = kwargs["indent"]?
+            indent_string = case raw = indent_arg.raw
+                            when Nil          then nil
+                            when Bool         then raw ? " " : ""
+                            when Int64, Int32 then raw > 0 ? " " * raw.to_i32 : ""
+                            when Float64      then raise "can't multiply sequence by non-int of type 'float'"
+                            when String       then raw
+                            else                   raise "can't multiply sequence by non-int of type '#{python_arg_type_name(indent_arg)}'"
+                            end
+          end
+          item_separator = indent_string.nil? ? ", " : ","
+          key_separator = ": "
+          if sep = kwargs["separators"]?
+            parts = sep.as_a? || raise "cannot unpack non-iterable #{python_arg_type_name(sep)} object"
+            if parts.size != 2
+              raise "not enough values to unpack (expected 2, got #{parts.size})"
+            end
+            item_separator = as_string(parts[0])
+            key_separator = as_string(parts[1])
+          end
           sort_keys = (arg = kwargs["sort_keys"]?) ? truthy?(arg) : false
           ensure_ascii = (arg = kwargs["ensure_ascii"]?) ? truthy?(arg) : true
-          JSON::Any.new(FilterCore.to_json(strict_render_deferred_leaves(value), indent, sort_keys, ensure_ascii))
+          JSON::Any.new(FilterCore.to_json_formatted(strict_render_deferred_leaves(value), indent_string,
+            sort_keys, ensure_ascii, item_separator, key_separator))
         when "urlencode"
           # Jinja2's do_urlencode (ansible.builtin.urlencode) via the shared
           # engine implementation: string percent-encoded with `/` kept,
@@ -1401,7 +1447,8 @@ module Krikri
           # literals), a pre-existing gap shared by every filter here
           # that takes another list as its argument, not specific to
           # union.
-          other = resolve_expression(filter_args)
+          positional, kwargs = split_positional_and_kwargs(filter_args, any_kwarg: true)
+          other = FilterCore.set_second_arg("union", positional, kwargs)
           if value.raw.nil?
             raise "unsupported operand type(s) for +: 'NoneType' and '_AnsibleLazyTemplateList'"
           end
@@ -1473,7 +1520,14 @@ module Krikri
           # (live-verified: every positional argument is another LIST -
           # `zip_longest([3], '-')` zips three lists with null padding, it
           # never sets the fill).
-          positional, kwargs = split_positional_and_kwargs(filter_args, ["fillvalue"])
+          positional, kwargs = split_positional_and_kwargs(filter_args, any_kwarg: true)
+          kwargs.each_key do |key|
+            if filter_name == "zip"
+              raise "zip() got an unexpected keyword argument '#{key}'"
+            elsif key != "fillvalue"
+              raise "zip_longest() got an unexpected keyword argument '#{key}'"
+            end
+          end
           delegate_to_jinja_filter(filter_name, value, kwargs, positional)
         when "product"
           # product(*others) - Ansible filter, Python's own
@@ -1483,8 +1537,13 @@ module Krikri
           # Delegates to the ONE native krikri-jinja `product` registration
           # via #delegate_to_jinja_filter, same all-positional N-way shape
           # as zip above.
-          positional, kwargs = split_positional_and_kwargs(filter_args)
-          delegate_to_jinja_filter("product", value, kwargs, positional)
+          positional, kwargs = split_positional_and_kwargs(filter_args, any_kwarg: true)
+          kwargs.each_key do |key|
+            unless key == "repeat"
+              raise "product() got an unexpected keyword argument '#{key}'"
+            end
+          end
+          delegate_to_jinja_filter("product", value, kwargs.reject("repeat"), positional)
         when "escape", "e"
           # jinja2's escape() (alias e) - Ansible renders its result as HTML
           # text, so a value passed through it can no longer be read as a
@@ -1605,17 +1664,7 @@ module Krikri
           # commonpath() - Ansible filter, mirrors Python's
           # os.path.commonpath: the longest common directory prefix of
           # value (a list of paths).
-          unless value.raw.is_a?(Array)
-            raise "|commonpath expects sequence, got <class '#{python_arg_type_name(value)}'> instead."
-          end
-          paths = value.as_a.map do |item|
-            text = item.as_s?
-            if text.nil? || Krikri.bigint_digits(text)
-              raise "expected str, bytes or os.PathLike object, not '#{python_arg_type_name(item)}'"
-            end
-            text
-          end
-          JSON::Any.new(FilterCore.commonpath(paths))
+          JSON::Any.new(FilterCore.commonpath(value))
         when "log"
           # log(base=math.e) - Ansible filter: natural log with no
           # argument, log base *base* otherwise.
@@ -1649,7 +1698,8 @@ module Krikri
         when "symmetric_difference"
           # symmetric_difference(other) - Ansible filter: elements
           # in exactly one of value/other, not both.
-          other = resolve_expression(filter_args)
+          positional, kwargs = split_positional_and_kwargs(filter_args, any_kwarg: true)
+          other = FilterCore.set_second_arg("symmetric_difference", positional, kwargs)
           JSON::Any.new(FilterCore.symmetric_difference(FilterCore.to_set_items(value), FilterCore.to_set_items(other)))
         when "combinations"
           # combinations(n) - Ansible filter, Python's own
@@ -1883,15 +1933,13 @@ module Krikri
         when "ternary"
           # ternary(true_val, false_val) - Ansible's own filter
           # (ansible.builtin, not standard Jinja2): `true_val` if value
-          # is truthy, else `false_val`. Was entirely unimplemented in
-          # this plain `{{ }}` evaluator (only the separate krikri-jinja
-          # pipeline used for `{% %}` template files had one) - fell
-          # through to the `else` passthrough, returning *value itself*
+          # is truthy, else `false_val`. Was entirely unimplemented here -
+          # fell through to the `else` passthrough, returning *value itself*
           # unfiltered instead of either branch. Found via linux-system-
           # roles' journald role: `(is_ostree | d(false)) | ternary(
           # 'ansible.posix.rhel_rpm_ostree', omit)` as a module param
-          # value (not inside a template), which only ever reaches this
-          # evaluator, never krikri-jinja's.
+          # value, which reaches this evaluator (and the shared engine
+          # registration that delegates here).
           #
           # Routes through the ONE native krikri-jinja `ternary`
           # registration (krikri_jinja_filters.cr)
@@ -1915,12 +1963,30 @@ module Krikri
           # chosen one - Jinja evaluates call arguments eagerly
           # too, and this engine's lenient resolution of an unchosen
           # undefined variable (null) keeps the picked branch identical.
-          args = split_top_level_args(filter_args).reject { |arg| arg.strip.empty? }
-          varargs = args.map do |arg|
+          positional_raw = [] of String
+          kwargs_raw = Hash(String, String).new
+          split_top_level_args(filter_args).each do |arg|
             stripped = arg.strip
-            stripped == "omit" ? JSON::Any.new(OMIT_SENTINEL) : resolve_expression(stripped)
+            next if stripped.empty?
+            if match = stripped.match(/\A([A-Za-z_]\w*)\s*=(?!=)(.*)\z/m)
+              kwargs_raw[match[1]] = match[2].strip
+            else
+              positional_raw << stripped
+            end
           end
-          delegate_to_jinja_filter("ternary", value, Hash(String, JSON::Any).new, varargs)
+          if unknown = kwargs_raw.keys.find { |key| !{"true_val", "false_val", "none_val"}.includes?(key) }
+            raise "ternary() got an unexpected keyword argument '#{unknown}'"
+          end
+          if positional_raw.size > 3
+            raise "ternary() takes from 3 to 4 positional arguments but #{positional_raw.size + 1} were given"
+          end
+          varargs = positional_raw.map do |arg|
+            arg == "omit" ? JSON::Any.new(OMIT_SENTINEL) : resolve_expression(arg)
+          end
+          kwargs = kwargs_raw.transform_values do |raw|
+            raw == "omit" ? JSON::Any.new(OMIT_SENTINEL) : resolve_default_expression(raw)
+          end
+          delegate_to_jinja_filter("ternary", value, kwargs, varargs)
         when "intersect"
           # intersect(other) - Ansible's own filter (ansible.builtin,
           # not standard Jinja2): elements of *value* that also appear in
@@ -1935,7 +2001,9 @@ module Krikri
           # each blocklisted package" loop into "attempt to
           # apt-get-remove every installed package one at a time" -
           # correctness bug and a multi-hour hang, not just wrong data.
-          JSON::Any.new(FilterCore.intersect(FilterCore.to_set_items(value), FilterCore.to_set_items(resolve_expression(filter_args))))
+          positional, kwargs = split_positional_and_kwargs(filter_args, any_kwarg: true)
+          other = FilterCore.set_second_arg("intersect", positional, kwargs)
+          JSON::Any.new(FilterCore.intersect(FilterCore.to_set_items(value), FilterCore.to_set_items(other)))
         when "difference"
           # difference(other) - Ansible's own filter: elements of
           # *value* that do NOT appear in *other*, deduplicated, order
@@ -1951,7 +2019,9 @@ module Krikri
           # PLAY RECAP divergence (task counted as "ok" instead of
           # "skipped") that would recur in any role using this common
           # required-facts guard pattern.
-          JSON::Any.new(FilterCore.difference(FilterCore.to_set_items(value), FilterCore.to_set_items(resolve_expression(filter_args))))
+          positional, kwargs = split_positional_and_kwargs(filter_args, any_kwarg: true)
+          other = FilterCore.set_second_arg("difference", positional, kwargs)
+          JSON::Any.new(FilterCore.difference(FilterCore.to_set_items(value), FilterCore.to_set_items(other)))
           # No BARE ansible.utils name is in this when-list: they are
           # collection filters, not core, so they fall through to
           # krikri's unknown-filter failure like ansible-core does (issues

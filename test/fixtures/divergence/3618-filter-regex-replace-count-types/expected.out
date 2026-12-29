@@ -1,0 +1,79 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [count string] ************************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.regex_replace' failed: 'str' object cannot be interpreted as an integer
+
+Task failed.
+Origin: <WORK>/playbook.yml:5:7
+
+3   gather_facts: false
+4   tasks:
+5     - name: count string
+        ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:6:7
+
+4   tasks:
+5     - name: count string
+6       debug: {msg: "{{ 'aaa' | regex_replace('a', 'b', count='1') }}"}
+        ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The filter plugin 'ansible.builtin.regex_replace' failed: 'str' object cannot be interpreted as an integer
+Origin: <WORK>/playbook.yml:6:20
+
+4   tasks:
+5     - name: count string
+6       debug: {msg: "{{ 'aaa' | regex_replace('a', 'b', count='1') }}"}
+                     ^ column 20
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.regex_replace' failed: 'str' object cannot be interpreted as an integer"}
+...ignoring
+
+TASK [count bool] **************************************************************
+ok: [localhost] => {
+    "msg": "baa"
+}
+
+TASK [count float] *************************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.regex_replace' failed: 'float' object cannot be interpreted as an integer
+
+Task failed.
+Origin: <WORK>/playbook.yml:11:7
+
+ 9       debug: {msg: "{{ 'aaa' | regex_replace('a', 'b', count=true) }}"}
+10       ignore_errors: true
+11     - name: count float
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:12:7
+
+10       ignore_errors: true
+11     - name: count float
+12       debug: {msg: "{{ 'aaa' | regex_replace('a', 'b', count=1.5) }}"}
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The filter plugin 'ansible.builtin.regex_replace' failed: 'float' object cannot be interpreted as an integer
+Origin: <WORK>/playbook.yml:12:20
+
+10       ignore_errors: true
+11     - name: count float
+12       debug: {msg: "{{ 'aaa' | regex_replace('a', 'b', count=1.5) }}"}
+                      ^ column 20
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.regex_replace' failed: 'float' object cannot be interpreted as an integer"}
+...ignoring
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=3    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=2   
+

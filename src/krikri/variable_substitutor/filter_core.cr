@@ -21,9 +21,10 @@ module Krikri
   module VariableSubstitutor
     # Shared pure implementations for the string/path/filter family that
     # used to exist as TWO independently-maintained copies - one on
-    # KrikriJinja::AnyValue (jinja_filters.cr, the `{%`/`{#` block-tag evaluator)
-    # and one on JSON::Any (variable_substitutor/filter_engine.cr, the
-    # hand-rolled `{{ }}` evaluator). Same drift class this project has
+    # KrikriJinja::AnyValue (krikri_jinja_filters.cr, the registrations on
+    # the krikri-jinja engine that both `.j2` templates and `{{ }}`
+    # renders use) and one on JSON::Any (variable_substitutor/filter_engine.cr,
+    # the hand-rolled `{{ }}` evaluator). Same drift class this project has
     # hit repeatedly (rerender_if_templated, shell_single_quote,
     # normalize_path/common_path were already byte-identical twins here).
     #
@@ -44,13 +45,48 @@ module Krikri
       @@compiled_regex_cache = Hash(Tuple(String, Regex::Options), Regex).new
       private REGEX_CACHE_MAX_ENTRIES = 1_000
 
+      # Python's re accepts \uXXXX / \UXXXXXXXX escapes in a str pattern
+      # (ansible-core 2.21.6 renders `"\u00e9"` as the literal escape text,
+      # which Python re then interprets), while PCRE2 rejects \u. Translate
+      # them to PCRE2's \x{...} spelling, leaving escaped backslashes
+      # (`\\u...`) untouched so a literal backslash + u still matches.
+      private def self.pcre_pattern(pattern : String) : String # ameba:disable Metrics/CyclomaticComplexity
+        return pattern unless pattern.includes?("\\u") || pattern.includes?("\\U")
+        chars = pattern.chars
+        String.build do |io|
+          i = 0
+          while i < chars.size
+            char = chars[i]
+            if char == '\\' && i + 1 < chars.size
+              next_char = chars[i + 1]
+              if next_char == '\\'
+                io << "\\\\"
+                i += 2
+              elsif next_char == 'u' && (digits = chars[i + 2, 4]?) && digits.size == 4 && digits.all?(&.hex?)
+                io << "\\x{" << digits.join << "}"
+                i += 6
+              elsif next_char == 'U' && (digits = chars[i + 2, 8]?) && digits.size == 8 && digits.all?(&.hex?)
+                io << "\\x{" << digits.join << "}"
+                i += 10
+              else
+                io << char << next_char
+                i += 2
+              end
+            else
+              io << char
+              i += 1
+            end
+          end
+        end
+      end
+
       def self.cached_regex(pattern : String, options : Regex::Options = Regex::Options::None) : Regex
         key = {pattern, options}
         cached = @@compiled_regex_cache[key]?
         return cached if cached
 
         regex = begin
-          Regex.new(pattern, options)
+          Regex.new(pcre_pattern(pattern), options)
         rescue ex : Regex::Error | ArgumentError
           # Crystal's PCRE wording is what a user sees in a filter failure;
           # real reports Python re.error's own text (issue #2773).
@@ -813,6 +849,49 @@ module Krikri
         "#{prefix}#{common.join("/")}"
       end
 
+      # Ansible's commonpath filter validates its operand before calling
+      # os.path.commonpath, with Python's own type wording rather than a
+      # Crystal cast error (ansible-core core.py's is_sequence check).
+      def self.commonpath(value : JSON::Any) : String
+        unless value.raw.is_a?(Array)
+          raise "|commonpath expects sequence, got <class '#{Krikri.python_type_name(value)}'> instead."
+        end
+        paths = value.as_a.map do |item|
+          if (text = item.as_s?) && !Krikri.bigint_digits(text)
+            text
+          else
+            raise "expected str, bytes or os.PathLike object, not #{Krikri.python_type_name(item)}"
+          end
+        end
+        commonpath(paths)
+      end
+
+      # Python signature check shared by the set-operation filters
+      # (union/intersect/difference/symmetric_difference): their ansible
+      # functions are @pass_environment def f(environment, a, b), so the
+      # error names 3 positional parameters total while the piped value is
+      # `a` and the caller's explicit arguments start at `b`.
+      def self.set_second_arg(filter_name : String, args : Array(JSON::Any),
+                              kwargs : Hash(String, JSON::Any)) : JSON::Any
+        if args.empty? && !kwargs.has_key?("b")
+          raise "#{filter_name}() missing 1 required positional argument: 'b'"
+        end
+        if args.size > 1
+          raise "#{filter_name}() takes 3 positional arguments but #{args.size + 2} were given"
+        end
+        if args.size == 1 && kwargs.has_key?("b")
+          raise "#{filter_name}() got multiple values for argument 'b'"
+        end
+        kwargs.each_key do |key|
+          raise "#{filter_name}() got an unexpected keyword argument '#{key}'" unless key == "b"
+        end
+        if arg = args[0]?
+          arg
+        else
+          kwargs["b"]? || raise "#{filter_name}() missing 1 required positional argument: 'b'"
+        end
+      end
+
       # path_join(list) - joins path components with os.path.join
       # semantics (an absolute component resets the accumulated path
       # rather than appending to it - Crystal's own File.join has no
@@ -1415,7 +1494,96 @@ module Krikri
       # ansible's to_json forwards straight through (issue #2732).
       def self.to_json(value : JSON::Any, indent : Int32? = nil, sort_keys : Bool = false,
                        ensure_ascii : Bool = true) : String
-        Krikri::PyDump.json(value, indent, sort_keys, ensure_ascii)
+        indent_string = indent ? " " * indent : nil
+        to_json_formatted(value, indent_string, sort_keys, ensure_ascii,
+          indent_string ? "," : ", ", ": ")
+      end
+
+      # The full json.dumps option set the to_json filter can receive:
+      # *indent_string* is the already-coerced indent (nil = compact,
+      # otherwise Python's repeated string per level), and the two
+      # separators are item/key separators (json.dumps' separators=).
+      def self.to_json_formatted(value : JSON::Any, indent_string : String?, sort_keys : Bool,
+                                 ensure_ascii : Bool, item_separator : String,
+                                 key_separator : String) : String
+        String.build do |io|
+          write_json_formatted(io, value, indent_string, 0, sort_keys, ensure_ascii,
+            item_separator, key_separator)
+        end
+      end
+
+      private def self.write_json_formatted(io : IO, value : JSON::Any, indent_string : String?, # ameba:disable Metrics/CyclomaticComplexity
+                                            level : Int32, sort_keys : Bool, ensure_ascii : Bool,
+                                            item_separator : String, key_separator : String) : Nil
+        case raw = value.raw
+        when Nil          then io << "null"
+        when Bool         then io << (raw ? "true" : "false")
+        when Int64, Int32 then io << raw.to_s
+        when Float64      then io << Krikri::PyDump.py_float_repr(raw)
+        when String
+          if digits = Krikri.bigint_digits(raw)
+            io << digits
+          else
+            io << Krikri::PyDump.json(value, nil, false, ensure_ascii)
+          end
+        when Array
+          if raw.empty?
+            io << "[]"
+          elsif indent_string
+            indent = indent_string
+            io << "[\n"
+            raw.each_with_index do |item, idx|
+              io << indent * (level + 1)
+              write_json_formatted(io, item, indent, level + 1, sort_keys, ensure_ascii,
+                item_separator, key_separator)
+              io << (idx == raw.size - 1 ? "\n" : "#{item_separator}\n")
+            end
+            io << indent * level << "]"
+          else
+            io << "["
+            raw.each_with_index do |item, idx|
+              io << item_separator if idx > 0
+              write_json_formatted(io, item, indent_string, level + 1, sort_keys, ensure_ascii,
+                item_separator, key_separator)
+            end
+            io << "]"
+          end
+        when Hash
+          if raw.empty?
+            io << "{}"
+          else
+            pairs = raw.to_a
+            pairs = pairs.sort_by { |(k, _)| Krikri.key_marker_str(k) || k } if sort_keys
+            if indent_string
+              indent = indent_string
+              io << "{\n"
+              pairs.each_with_index do |(key, item), idx|
+                io << indent * (level + 1)
+                write_json_key(io, key, ensure_ascii)
+                io << key_separator
+                write_json_formatted(io, item, indent, level + 1, sort_keys, ensure_ascii,
+                  item_separator, key_separator)
+                io << (idx == pairs.size - 1 ? "\n" : "#{item_separator}\n")
+              end
+              io << indent * level << "}"
+            else
+              io << "{"
+              pairs.each_with_index do |(key, item), idx|
+                io << item_separator if idx > 0
+                write_json_key(io, key, ensure_ascii)
+                io << key_separator
+                write_json_formatted(io, item, indent_string, level + 1, sort_keys, ensure_ascii,
+                  item_separator, key_separator)
+              end
+              io << "}"
+            end
+          end
+        end
+      end
+
+      private def self.write_json_key(io : IO, key : String, ensure_ascii : Bool) : Nil
+        text = Krikri.key_marker_str(key) || key
+        io << Krikri::PyDump.json(JSON::Any.new(text), nil, false, ensure_ascii)
       end
 
       # to_nice_json(indent=4, sort_keys=True) - a pretty-printed JSON
@@ -1739,13 +1907,12 @@ module Krikri
       end
 
       # Python str() rendering of a JSON::Any - map_format's `%s`
-      # substitution uses the same conventions as FilterEngine#as_string
-      # (capitalized True/False, Python-style dict/list repr via JSON),
-      # kept here so the Jinja engine side shares one implementation.
+      # substitution uses it (and containers render Python's repr, e.g.
+      # "{'a': 1}", never this engine's JSON text).
       def self.py_str(value : JSON::Any) : String
         case raw = value.raw
         when Nil
-          ""
+          "None"
         when String
           raw
         when Bool
@@ -1753,9 +1920,9 @@ module Krikri
         when Int64, Int32
           raw.to_s
         when Float64
-          raw.to_s
+          Krikri::PyDump.py_float_str(raw)
         when Array, Hash
-          value.to_json
+          ResultDisplay.python_repr(value)
         else
           raw.to_s
         end

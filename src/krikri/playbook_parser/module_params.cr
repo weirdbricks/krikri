@@ -58,18 +58,16 @@ module Krikri
     # Stringifies one value of a JSON-object `-a` string for the
     # String-valued #parse_adhoc_params map, mirroring
     # #stringify_value's scalar semantics (every plugin reads String
-    # values off task.params) while preserving nested structure the
-    # way plugins already decode it: dicts/lists are JSON-encoded -
-    # the same convention the playbook-side set_fact:/assert:/
-    # mysql_query handling uses, which each plugin's own
-    # JSON.parse/leading-bracket decoding expects (expect's
-    # `responses:`, command's `argv:`) - and JSON scalars keep their
-    # types through that encoding rather than being stringified.
+    # values off task.params): scalars become their Python text form
+    # (null -> "", bools -> True/False) and dicts/lists are JSON-encoded -
+    # the convention the playbook-side set_fact:/assert:/mysql_query
+    # handling uses, which each plugin's own JSON.parse/leading-bracket
+    # decoding expects (expect's `responses:`, command's `argv:`).
     private def self.stringify_json_scalar(value : JSON::Any) : String
       case value.raw
       when String  then value.as_s
       when Int64   then value.as_i64.to_s
-      when Float64 then value.as_f.to_s
+      when Float64 then Krikri.python_float_text(value.as_f)
       when Bool    then python_bool_text(value.as_bool)
       when Nil     then ""
       else              value.to_json
@@ -115,7 +113,7 @@ module Krikri
     # would crush each dict to its to_s text (issue #2529).
     private def self.docker_container_list_wire(items : Array(YAML::Any)) : String
       if items.any? { |item| item.raw.is_a?(Hash) || item.raw.is_a?(Array) }
-        YAML::Any.new(items).to_json
+        native_wire_json(YAML::Any.new(items))
       else
         items.map { |item| stringify_value(item) }.to_json
       end
@@ -169,18 +167,27 @@ module Krikri
         return RoleBoolKeywords.python_repr(value)
       end
       if SCALAR_NATIVE_CONTAINER_OPTION_TYPES.includes?(spec_type)
-        return Krikri::NON_STRING_PARAM_PREFIX + Vault.maybe_decrypt(value.to_json)
+        return Krikri::NON_STRING_PARAM_PREFIX + native_wire_json(value)
       end
       # A list under a rejecting type is the shape the generic comma-join
       # destroys; a dict already reaches the checkers as its JSON text.
       return nil unless value.as_a?
       return nil unless SCALAR_REJECTING_OPTION_TYPES.includes?(spec_type)
-      Krikri::NON_STRING_PARAM_PREFIX + value.to_json
+      Krikri::NON_STRING_PARAM_PREFIX + native_wire_json(value)
     end
 
     private def self.native_container_option?(module_name : String, option : String) : Bool
       spec_type = ArgspecValidator.option_type(module_name, option)
       !!spec_type && SCALAR_NATIVE_CONTAINER_OPTION_TYPES.includes?(spec_type)
+    end
+
+    # Native JSON text for a YAML value on the plugin wire: Vault's converter
+    # carries non-finite floats as Float64 and turns YAML !!binary bytes into
+    # their text, and encode_native_wire_json rewrites non-finite floats to
+    # the sentinel string every plugin-side decoder restores - JSON::Any's
+    # own to_json raises "Infinity not allowed in JSON" on them.
+    private def self.native_wire_json(value : YAML::Any, typed_keys : Bool = false) : String
+      Krikri.encode_native_wire_json(Vault.yaml_value_to_json(value, typed_keys: typed_keys))
     end
 
     # Whether a scalar string parses as a JSON object/array - the shape
@@ -402,7 +409,7 @@ module Krikri
         # assertion: false); a plain string item stays bare text, so a
         # quoted "123"/"false" keeps the string shape real keeps.
         conditions = value.as_a?.try(&.map { |item| assert_that_list_member(item) }) ||
-                     [value.raw.is_a?(String) ? stringify_value(value) : Krikri::NON_STRING_MEMBER_PREFIX + value.to_json]
+                     [value.raw.is_a?(String) ? stringify_value(value) : Krikri::NON_STRING_MEMBER_PREFIX + native_wire_json(value)]
         conditions.to_json
       when ParamWireStrategy::AssertMessage
         # assert's fail_msg/msg/success_msg (spec type str_or_list_of_str)
@@ -424,7 +431,7 @@ module Krikri
         # them containers/scalars by type (a comma-join fuses a list into a string).
         # Nested keys keep Python types (issue #2801); typed_keys avoids to_json crashes.
         if value.as_a? || value.as_h?
-          Vault.yaml_value_to_json(value, typed_keys: true).to_json
+          native_wire_json(value, typed_keys: true)
         elsif fact_literal_scalar?(value)
           # Literal scalar set_fact values keep their YAML type via NATIVE_TYPED_PREFIX
           # JSON ("5" str vs 5 int vs 0644 octal 420 vs yes bool; live-verified vs
@@ -455,21 +462,21 @@ module Krikri
         # user-authored string after demotion (issues #1489, #1959,
         # #2537, #2538, #2575, #2630, #2653).
         if value.as_h? || value.as_a?
-          Krikri::NON_STRING_PARAM_PREFIX + value.to_json
+          Krikri::NON_STRING_PARAM_PREFIX + native_wire_json(value)
         end
       when ParamWireStrategy::NonStringRawContainer
         # Same NON_STRING_PARAM_PREFIX seam for the branches whose guard
         # tested raw Hash/Array (fail, package/zypper, dnf family,
         # hostname, add_host name, flatpak).
         if value.raw.is_a?(Hash) || value.raw.is_a?(Array)
-          Krikri::NON_STRING_PARAM_PREFIX + value.to_json
+          Krikri::NON_STRING_PARAM_PREFIX + native_wire_json(value)
         end
       when ParamWireStrategy::NonStringArray
         # Same marker for options whose native shape matters only for a
         # YAML list (add_host groups, podman_container list options,
         # sudoers commands, yum_repository list options).
         if value.as_a?
-          Krikri::NON_STRING_PARAM_PREFIX + value.to_json
+          Krikri::NON_STRING_PARAM_PREFIX + native_wire_json(value)
         end
       when ParamWireStrategy::SetStatsData
         # set_stats is a controller-side ACTION plugin, and its `data` is
@@ -505,7 +512,7 @@ module Krikri
         if list = value.as_a?
           list.map { |item| marked_list_member(item) }.to_json
         elsif value.as_h?
-          Krikri::NON_STRING_PARAM_PREFIX + value.to_json
+          Krikri::NON_STRING_PARAM_PREFIX + native_wire_json(value)
         end
       when ParamWireStrategy::MysqlQueryBoundArgs
         # `positional_args:` (list), `named_args:`/`session_vars:` (dict)
@@ -524,7 +531,7 @@ module Krikri
         # string (even JSON-looking) stays a marked string instead of
         # being parsed as JSON.
         if value.as_a?
-          Krikri::NON_STRING_PARAM_PREFIX + value.to_json
+          Krikri::NON_STRING_PARAM_PREFIX + native_wire_json(value)
         elsif (text = value.as_s?) && !text.includes?("{{") && !text.includes?("{%") && !text.includes?("{#")
           Krikri::NON_STRING_PARAM_PREFIX + JSON::Any.new(text).to_json
         end
@@ -553,7 +560,7 @@ module Krikri
         # `vtype: multiselect` reaches the module natively (sorted and
         # joined with ", "). JSON-encoded here; DebconfPlugin's
         # #value_array_param decodes it back.
-        value.to_json if value.as_a?
+        native_wire_json(value) if value.as_a?
       when ParamWireStrategy::DockerContainerList
         # community.docker's docker_container list-typed options (and the
         # list form of its dict-typed env/labels) travel JSON-encoded so
@@ -575,7 +582,7 @@ module Krikri
         # native container rides the whole-value literal marker and
         # XmlPlugin#children_param decodes it back.
         if value.as_a?
-          Krikri::NON_STRING_PARAM_PREFIX + Vault.yaml_value_to_json(value).to_json
+          Krikri::NON_STRING_PARAM_PREFIX + native_wire_json(value)
         end
       when ParamWireStrategy::FindListOption
         # find's list options keep their native shape (a comma inside a
@@ -583,7 +590,7 @@ module Krikri
         # bracketed list is still that literal string).
         if value.as_a? || value.as_h? || value.raw.is_a?(Int64 | Int32 | Float64 | Bool) ||
            ((str = value.as_s?) && str.strip.starts_with?('[') && str.strip.ends_with?(']'))
-          Krikri::NON_STRING_PARAM_PREFIX + value.to_json
+          Krikri::NON_STRING_PARAM_PREFIX + native_wire_json(value)
         end
       when ParamWireStrategy::FindMode
         # find.py's mode guard rejects a truthy non-string (including an
@@ -591,7 +598,7 @@ module Krikri
         # non-string (0/false) as no mode; the permission modules'
         # int-to-octal rescue below must not turn that int into a string.
         if !value.raw.nil? && !value.as_s?
-          Krikri::NON_STRING_PARAM_PREFIX + value.to_json
+          Krikri::NON_STRING_PARAM_PREFIX + native_wire_json(value)
         end
       when ParamWireStrategy::DeployHelperAny
         # deploy_helper's keep_releases: is type:int; a literal empty list
@@ -615,7 +622,7 @@ module Krikri
         # template text or native non-string members; keep the container
         # JSON behind the non-string marker (same wire as mysql_query).
         if value.as_a? || value.as_h?
-          Krikri::NON_STRING_PARAM_PREFIX + Vault.yaml_value_to_json(value).to_json
+          Krikri::NON_STRING_PARAM_PREFIX + native_wire_json(value)
         end
       when ParamWireStrategy::AptListOrString
         # apt's `name:` is type=list, elements=str: a YAML list stays a
@@ -623,7 +630,7 @@ module Krikri
         # check_type_list comma-splits - even one that looks like JSON
         # ("[]" is one package name, not an empty list).
         if value.as_a?
-          Krikri::NON_STRING_PARAM_PREFIX + value.to_json
+          Krikri::NON_STRING_PARAM_PREFIX + native_wire_json(value)
         elsif (text = value.as_s?) && !text.includes?("{{") && !text.includes?("{%") && !text.includes?("{#")
           Krikri::NON_STRING_PARAM_PREFIX + JSON::Any.new(text).to_json
         end
@@ -651,7 +658,7 @@ module Krikri
         # A literal list carrying dict or nested-list members keeps every
         # member natively typed under the whole-value marker (group_by,
         # add_host groups); the executor templates its leaves one by one.
-        Krikri::NON_STRING_PARAM_PREFIX + value.to_json
+        Krikri::NON_STRING_PARAM_PREFIX + native_wire_json(value)
       elsif (list = value.as_a?)
         # A literal non-empty YAML list without dict members - the generic
         # comma-joined wire form every list param already travels as.
@@ -673,14 +680,15 @@ module Krikri
       elsif value.raw.is_a?(Int64 | Int32 | Float64 | Bool)
         # A non-string scalar literal keeps its YAML type across the
         # strings-only wire under NON_STRING_PARAM_PREFIX; BasePlugin
-        # demotes it back to stringify_value's exact string while retaining
-        # the native value for type-checking plugins.
-        Krikri::NON_STRING_PARAM_PREFIX + value.to_json
+        # demotes it back to Python str() text while retaining the native
+        # value for type-checking plugins. Non-finite floats ride the
+        # sentinel encoding rather than YAML::Any#to_json, which rejects them.
+        Krikri::NON_STRING_PARAM_PREFIX + native_wire_json(value)
       elsif value.as_h?
         # A literal mapping arg with no special wire of its own travels as
         # the whole-value marker carrying its leaf-typed JSON so the
         # executor can render leaves and re-encode (issue #2882).
-        Krikri::NON_STRING_PARAM_PREFIX + Vault.maybe_decrypt(value.to_json)
+        Krikri::NON_STRING_PARAM_PREFIX + Vault.maybe_decrypt(native_wire_json(value))
       else
         text = stringify_value(value)
         if value.raw.is_a?(String) && !text.includes?("{{") && !text.includes?("{%") && !text.includes?("{#") &&
@@ -725,10 +733,11 @@ module Krikri
           params["cmd"] = cmd
           special.each { |key, value| params[key] = value }
         else
-          # A whole-`{{ }}` string arg is Ansible's whole-template shape: stash under
-          # _templated_args for run-time resolution. Tested as written (unstripped),
-          # as Ansible's is_possibly_all_template does.
-          if possibly_all_template?(yaml.as_s) && !RAW_COMMAND_MODULES.includes?(module_short)
+          # A whole-`{{ }}` string arg is Ansible's whole-template shape: stash
+          # under _templated_args for run-time resolution. Tested as written
+          # (unstripped), as Ansible's is_possibly_all_template does; the raw
+          # command family was already handled by the branch above.
+          if possibly_all_template?(yaml.as_s)
             params["_templated_args"] = yaml.as_s.strip
             # Ansible only warns when its parse_kv split of the UNRENDERED
             # string leaves free-form text: `set_fact: "{{ k }}={{ 'a b' }}"`
@@ -876,11 +885,10 @@ module Krikri
       text.includes?("{{") || text.includes?("{%") || text.includes?("{#")
     end
 
-    # Ansible flattens nested tag lists (`tags: [[a, b], c]` -> a, b, c),
-    # so a tag value may be an arbitrarily nested array; mapping the
-    # top-level entries with `.as_s` raised on the nested form and the
-    # whole task was skipped ("Cast from Array(YAML::Any) to String
-    # failed"). Public so RoleLoader's role-tag parse shares it.
+    # Ansible flattens nested tag lists (`tags: [[a, b], c]` -> a, b, c), so
+    # a tag value may be an arbitrarily nested array; each scalar leaf is
+    # stringified through safe_yaml_to_string (bool/float/binary included).
+    # Public so RoleLoader's role-tag parse shares it.
     def self.flatten_tag_list(yaml : YAML::Any) : Array(String)
       case yaml.raw
       when Array
@@ -934,7 +942,11 @@ module Krikri
         # robertdebock.cve_2018_19788); YAML integers are not 32-bit bounded.
         yaml.as_i64.to_s
       when Float64
-        yaml.as_f.to_s
+        Krikri.python_float_text(yaml.as_f)
+      when Slice(UInt8)
+        # PyYAML !!binary is bytes, which ansible templates to its text
+        # content; Slice#to_s would render "Bytes[...]" instead.
+        String.new(yaml.raw.as(Slice(UInt8)))
       when Nil
         ""
       else
@@ -1005,7 +1017,7 @@ module Krikri
     # scalar back to its native value, so a plain string is still evaluated
     # as an expression.
     private def self.assert_that_list_member(item : YAML::Any) : String
-      Krikri::NON_STRING_MEMBER_PREFIX + item.to_json
+      Krikri::NON_STRING_MEMBER_PREFIX + native_wire_json(item)
     end
 
     # One member of a parser comma-joined list param: every non-string YAML
@@ -1018,13 +1030,13 @@ module Krikri
       if item.raw.is_a?(String)
         stringify_value(item)
       else
-        Krikri::NON_STRING_MEMBER_PREFIX + item.to_json
+        Krikri::NON_STRING_MEMBER_PREFIX + native_wire_json(item)
       end
     end
 
     private def self.stringify_value(yaml : YAML::Any) : String
       case yaml.raw
-      when String, Int64, Int32, Float64, Nil
+      when String, Int64, Int32, Float64, Nil, Slice(UInt8)
         safe_yaml_to_string(yaml)
       when Bool
         # Python str() spelling ("True"/"False") - what the argspec
@@ -1047,12 +1059,12 @@ module Krikri
         # scalar for exactly one - so it's emitted as a real JSON array
         # instead, decodable via `JSON.parse(json).as_a`.
         if yaml.as_a.any? { |item| item.raw.is_a?(Hash) }
-          yaml.to_json
+          native_wire_json(yaml)
         else
           yaml.as_a.map { |item| stringify_value(item) }.join(",")
         end
       when Hash
-        yaml.to_json
+        native_wire_json(yaml)
       when Time
         # A bare date/time scalar param (`lookup_url: 2026-03-10`) reaches
         # the strings-only wire through this fallback - YAML::Any#to_s

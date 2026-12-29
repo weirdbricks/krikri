@@ -671,8 +671,20 @@ module Krikri
       # (issue #2748).
       if plugin_cause.nil? && ex.is_a?(LookupPluginCauseError)
         if m = msg.match(/\A(Error while resolving value for '[^']+': The lookup plugin '[^']+' failed): /)
-          l3 = m[1] + "."
-          plugin_cause = ex.cause_record
+          record = ex.cause_record
+          first_line = record.split('\n').first? || record
+          suffix = ": #{first_line}"
+          if msg.ends_with?(suffix)
+            # Real's file lookup wraps the loader's decrypt failure with its
+            # own "Unable to access the file '<t>'." message, so the middle
+            # stanza keeps that sentence and the decrypt error chains under
+            # it (live-verified vs 2.21.6).
+            prefix = msg.rchop(suffix)
+            l3 = prefix.ends_with?(".") ? prefix : "#{prefix}."
+          else
+            l3 = m[1] + "."
+          end
+          plugin_cause = record
         end
       end
 

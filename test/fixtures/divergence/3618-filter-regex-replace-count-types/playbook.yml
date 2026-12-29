@@ -1,0 +1,13 @@
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: count string
+      debug: {msg: "{{ 'aaa' | regex_replace('a', 'b', count='1') }}"}
+      ignore_errors: true
+    - name: count bool
+      debug: {msg: "{{ 'aaa' | regex_replace('a', 'b', count=true) }}"}
+      ignore_errors: true
+    - name: count float
+      debug: {msg: "{{ 'aaa' | regex_replace('a', 'b', count=1.5) }}"}
+      ignore_errors: true

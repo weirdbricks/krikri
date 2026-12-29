@@ -1,0 +1,27 @@
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: template invalid utf8 show
+      debug:
+        msg: "{{ lookup('template', 'bad.j2') }}"
+    - name: template invalid utf8 length
+      debug:
+        msg: "{{ lookup('template', 'bad.j2') | length }}"
+    - name: file invalid utf8 length
+      debug:
+        msg: "{{ lookup('file', 'bad.bin') | length }}"
+    - name: set_fact invalid utf8
+      set_fact:
+        x: "{{ lookup('file', 'bad.bin') }}"
+    - name: show len
+      debug:
+        msg: "{{ x | length }}"
+    - name: when invalid utf8
+      debug:
+        msg: "when-true"
+      when: lookup('file', 'bad.bin') | length == 10
+    - name: loop invalid utf8
+      debug:
+        msg: "loop {{ item | length }}"
+      loop: "{{ lookup('file', 'bad.bin', wantlist=True) }}"

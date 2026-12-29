@@ -1,0 +1,13 @@
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    n: 5
+  tasks:
+    - name: padded span leaf in set_fact container
+      set_fact:
+        cfg:
+          padded: " {{ n }} "
+          plain: "{{ n }}"
+    - debug:
+        var: cfg

@@ -1,0 +1,29 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [bare free form on debug] *************************************************
+[ERROR]: Task failed: Action 'ansible.builtin.debug' does not support raw params.
+
+Task failed.
+Origin: <WORK>/playbook.yml:5:7
+
+3   gather_facts: false
+4   tasks:
+5     - name: bare free form on debug
+        ^ column 7
+
+<<< caused by >>>
+
+Action 'ansible.builtin.debug' does not support raw params.
+Origin: <WORK>/playbook.yml:6:7
+
+4   tasks:
+5     - name: bare free form on debug
+6       debug: hello
+        ^ column 7
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Action 'ansible.builtin.debug' does not support raw params."}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=0    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+

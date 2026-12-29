@@ -1,0 +1,31 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [debug msg inf literal] ***************************************************
+ok: [localhost] => {
+    "msg": Infinity
+}
+
+TASK [fail msg nan literal] ****************************************************
+[ERROR]: Task failed: Action failed: nan
+Origin: <WORK>/playbook.yml:8:7
+
+6       ansible.builtin.debug:
+7         msg: .inf
+8     - name: fail msg nan literal
+        ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": NaN}
+...ignoring
+
+TASK [ping data inf literal] ***************************************************
+ok: [localhost]
+
+TASK [show ping] ***************************************************************
+ok: [localhost] => {
+    "p.ping": "inf"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=4    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=1   
+

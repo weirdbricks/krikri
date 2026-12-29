@@ -1,0 +1,10 @@
+[ERROR]: The value of the task `args` keyword is invalid.
+Origin: <WORK>/playbook.yml:8:13
+
+6       debug:
+7         msg: hi
+8       args: [a, b]
+              ^ column 13
+
+A mapping or template which resolves to a mapping is required.
+
