@@ -1327,13 +1327,24 @@ module Krikri
                       continue
                   try:
                       value = self._cast(key, value, spec)
-                      if spec.get('type') == 'list' and spec.get('elements'):
-                          element_spec = {'type': spec['elements']}
-                          value = [self._cast(key, element, element_spec)
-                                   for element in value]
                   except TypeError as e:
                       self.fail_json(msg="argument '%s' is of type %s and we were unable to convert to %s: %s"
                                      % (key, type(raw_args[key]).__name__, spec.get('type') or 'str', e))
+                  # Real _validate_elements wraps each element failure as
+                  # "Elements value for option ...", not with the outer
+                  # option's list type, because check_type_list runs the
+                  # element checker outside _validate_argument_types' try.
+                  if spec.get('type') == 'list' and spec.get('elements'):
+                      element_type = spec['elements']
+                      element_spec = {'type': element_type}
+                      converted_elements = []
+                      for element in value:
+                          try:
+                              converted_elements.append(self._cast(key, element, element_spec))
+                          except TypeError as e:
+                              self.fail_json(msg="Elements value for option '%s' is of type %s and we were unable to convert to %s: %s"
+                                             % (key, type(element).__name__, element_type, e))
+                      value = converted_elements
                   self.params[key] = value
               # Real _validate_argument_values runs after type coercion, over
               # defaults already materialized and before absent params become
