@@ -382,11 +382,16 @@ module Krikri
       origins[keyword] = origin
     end
 
-    property tags : Array(String)
+    # Convenience for krikri's own synthetic tasks/tests that build string tags.
+    def tags=(values : Array(String)) : Nil
+      @tags = values.map { |value| Tag.new(value) }
+    end
+
+    property tags : Array(Tag)
     # Tags inherited from outside the task (play/block/roles:/import_*), written by
     # TagFilter at every selection point; dynamic-include children inherit these
     # plus apply: tags, never the statement's own tags (live-verified vs 2.19.11).
-    property inherited_tags : Array(String)
+    property inherited_tags : Array(Tag)
     # True for tasks loaded from a HANDLER (and for everything such a
     # load nests further down): Ansible never tag-filters handlers or
     # anything a handler includes - a `never`-tagged handler runs when
@@ -713,7 +718,7 @@ module Krikri
     # context (live-verified vs 2.19.11: apply tags change
     # --tags/--skip-tags/never selection of the loaded tasks exactly like
     # an enclosing block's tags would). nil when no apply: was given.
-    property include_apply_tags : Array(String)?
+    property include_apply_tags : Array(Tag)?
     # The apply mapping's tags VALUE token - real builds the include's
     # implicit apply-Block only when the include actually runs, so its
     # reserved-tagnames warning (if any) prints then, not at load.
@@ -747,14 +752,14 @@ module Krikri
     # own vars/main.yml but under the statement's vars:), tags:/when:
     # inherit like a roles: entry's.
     property dict_role_params : Hash(String, JSON::Any)?
-    property dict_role_tags : Array(String)?
+    property dict_role_tags : Array(Tag)?
     property dict_role_when : String?
 
     def initialize(@name : String, @module_name : String)
       @params = Hash(String, String).new
       @vars = Hash(String, JSON::Any).new
-      @tags = [] of String
-      @inherited_tags = [] of String
+      @tags = [] of Tag
+      @inherited_tags = [] of Tag
       @retries = 3
       @delay = 5.0
       @delegate_facts = false

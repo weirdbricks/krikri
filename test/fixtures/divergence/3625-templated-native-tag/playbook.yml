@@ -1,0 +1,10 @@
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    t: 2
+  tasks:
+    - name: templated native int tag
+      debug:
+        msg: should-not-run
+      tags: "{{ t }}"

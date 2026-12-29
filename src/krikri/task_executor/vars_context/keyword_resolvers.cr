@@ -215,8 +215,30 @@ module Krikri
       if error = connection_play_context_invalid_error(task, host, vars_context)
         return error
       end
+      # tags: is a Task FieldAttribute validated after PlayContext's
+      # become/connection values and before port:/run_once:/ignore_errors:
+      # (live-verified vs 2.21.6, issue #3625).
+      if error = tags_keyword_invalid_error(task)
+        return error
+      end
       if error = port_keyword_invalid_error(task, host, vars_context)
         return error
+      end
+      nil
+    end
+
+    # Real's Taggable.tags is listof=(str, int), so a float/date/datetime
+    # item fails the task during post_validate (while when: false still
+    # skips it, and ignore_errors still applies). The effective tag list is
+    # the task's own tags plus every inherited play/block/role/import tag;
+    # Tag carries the YAML position each item came from.
+    private def tags_keyword_invalid_error(task : Task) : TagsKeywordError?
+      effective = (task.tags + task.inherited_tags).uniq
+      effective.each do |tag|
+        if tag_type = TagValues.invalid_type_name(tag)
+          origin = tag.origin.try { |tag_origin| ErrorBlock.origin_context(tag_origin[0], tag_origin[1], tag_origin[2]) }
+          return TagsKeywordError.new(tag_type, TagValues.python_repr(effective), origin)
+        end
       end
       nil
     end

@@ -351,7 +351,7 @@ module Krikri
       # A scalar `tags: never` (or any single tag) on an import_tasks:/
       # import_role: statement is as valid as the list form - real tags
       # the imported task tree with it either way.
-      import_tags = hash["tags"]?.try { |tags_yaml| flatten_tag_list(tags_yaml) } || [] of String
+      import_tags = hash["tags"]?.try { |tags_yaml| load_tag_list(tags_yaml, source_file, source_map, "#{task_source_prefix(source_prefix, source_index)}/tags") } || [] of Tag
       # The import line's ignore_errors: is inherited by every task the
       # import statically inlines, exactly like when:/tags:/notify:
       # propagation below - real's FieldAttribute inherit rule applies the

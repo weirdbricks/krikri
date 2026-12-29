@@ -38,7 +38,7 @@ module Krikri
 
       playbook.plays.each_with_index do |play, index|
         puts ""
-        puts "  play ##{index + 1} (#{host_pattern(play)}): #{play.name}\tTAGS: [#{play.tags.sort.join(", ")}]"
+        puts "  play ##{index + 1} (#{host_pattern(play)}): #{play.name}\tTAGS: [#{format_tags(play.tags)}]"
         puts "    tasks:"
 
         TagFilter.apply(expand_static_imports(play.tasks, play, File.dirname(playbook.path)), only, skip).each do |task|
@@ -57,9 +57,9 @@ module Krikri
 
       playbook.plays.each_with_index do |play, index|
         puts ""
-        puts "  play ##{index + 1} (#{host_pattern(play)}): #{play.name}\tTAGS: [#{play.tags.sort.join(", ")}]"
+        puts "  play ##{index + 1} (#{host_pattern(play)}): #{play.name}\tTAGS: [#{format_tags(play.tags)}]"
 
-        tags = [] of String
+        tags = [] of Tag
         # Same static-import expansion --list-tasks applies: real computes
         # the tag union over the COMPILED task list (play.compile()), so a
         # static import_role:'s loaded tasks contribute their own tags.
@@ -70,7 +70,7 @@ module Krikri
           next if task.validate_argument_spec_kw.c_play?
           collect_tags(task, play.tags, tags)
         end
-        puts "      TASK TAGS: [#{tags.uniq.sort!.join(", ")}]"
+        puts "      TASK TAGS: [#{format_tags(tags.uniq)}]"
       end
     end
 
@@ -83,7 +83,7 @@ module Krikri
 
       playbook.plays.each_with_index do |play, index|
         puts ""
-        puts "  play ##{index + 1} (#{host_pattern(play)}): #{play.name}\tTAGS: [#{play.tags.sort.join(", ")}]"
+        puts "  play ##{index + 1} (#{host_pattern(play)}): #{play.name}\tTAGS: [#{format_tags(play.tags)}]"
         # Ansible prints the pattern as a Python list repr, e.g.
         # `pattern: ['web']` - verified against ansible-core 2.19.4.
         puts "    pattern: [#{pattern_list(play).map { |entry| "'#{entry}'" }.join(", ")}]"
@@ -94,12 +94,19 @@ module Krikri
       end
     end
 
+    # Real joins a sorted set of tags directly, so a non-string tag (int,
+    # bool, float, date/datetime) raises Python's TypeError there; krikri
+    # deliberately shows them cleanly instead (KNOWN_MISSING.md, #3625).
+    private def self.format_tags(tags : Array(Tag)) : String
+      TagValues.sorted(tags).map { |tag| TagValues.display_text(tag) }.join(", ")
+    end
+
     private def self.pattern_list(play : Play) : Array(String)
       hosts = play.hosts
       hosts.is_a?(Array) ? hosts : hosts.split(",").map(&.strip).reject(&.empty?)
     end
 
-    private def self.collect_tags(task : Task, inherited : Array(String), into : Array(String)) : Nil
+    private def self.collect_tags(task : Task, inherited : Array(Tag), into : Array(Tag)) : Nil
       effective = (task.tags + inherited).uniq
 
       if task.block?
@@ -229,7 +236,7 @@ module Krikri
       end
     end
 
-    private def self.emit(task : Task, inherited : Array(String)) : Nil
+    private def self.emit(task : Task, inherited : Array(Tag)) : Nil
       effective = (task.tags + inherited).uniq
 
       if task.block?
@@ -240,7 +247,7 @@ module Krikri
         return
       end
 
-      puts "      #{display_name(task)}\tTAGS: [#{effective.sort.join(", ")}]"
+      puts "      #{display_name(task)}\tTAGS: [#{format_tags(effective)}]"
     end
 
     private def self.display_name(task : Task) : String

@@ -308,7 +308,7 @@ module Krikri
     #    implicit Gathering Facts task (Task#included_play_when).
     private def self.apply_import_playbook_entry(imported : Playbook,
                                                  entry_vars : Hash(String, JSON::Any),
-                                                 entry_tags : Array(String),
+                                                 entry_tags : Array(Tag),
                                                  entry_when : String?,
                                                  entry_when_list : Array(String)?,
                                                  importing_file : String,
@@ -330,7 +330,7 @@ module Krikri
         end
         play.tags = (play.tags + entry_tags).uniq unless entry_tags.empty?
         if validation = play.tasks.find { |task| task.validate_argument_spec_kw.c_play? }
-          validation.tags = play.tags.empty? ? ["always"] : [] of String
+          validation.tags = play.tags.empty? ? [Tag.new("always")] : [] of Tag
         end
         render_imported_play_hosts(play, imported.path)
         next unless parent_items

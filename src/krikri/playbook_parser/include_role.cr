@@ -258,7 +258,7 @@ module Krikri
       task
     end
 
-    private def self.resolve_include_role_dict_name(role_args : Hash(YAML::Any, YAML::Any), action : String, source_file : String?, source_map : YamlSourceMap?, source_prefix : String, source_index : Int32) : {String?, YAML::Any?, Hash(String, JSON::Any)?, Array(String), String?}
+    private def self.resolve_include_role_dict_name(role_args : Hash(YAML::Any, YAML::Any), action : String, source_file : String?, source_map : YamlSourceMap?, source_prefix : String, source_index : Int32) : {String?, YAML::Any?, Hash(String, JSON::Any)?, Array(Tag), String?}
       role_name = validate_include_role_args(action, role_args, source_file, source_map, source_prefix, source_index)
       bad_name_yaml = role_name ? nil : (role_args["name"]? || role_args["role"]?)
       # A dict name/role: is real's dict role-definition form
@@ -268,7 +268,7 @@ module Krikri
       # tags:/when: inherit like a roles: entry's. The effective name
       # stays the raw mapping for display ("<action> : {'name': 'r'}").
       dict_name_params = nil
-      dict_name_tags = [] of String
+      dict_name_tags = [] of Tag
       dict_name_when = nil
       if bad_name_yaml && (inner = bad_name_yaml.as_h?)
         inner_name = inner["role"]? || inner["name"]?
@@ -289,7 +289,7 @@ module Krikri
           ks = k.to_s
           next if ks == "role" || ks == "name"
           if ks == "tags"
-            dict_name_tags = v.as_a?.try(&.map { |e| safe_yaml_to_string(e) }) || [] of String
+            dict_name_tags = load_tag_list(v)
             next
           end
           if ks == "when"
@@ -429,7 +429,7 @@ module Krikri
       end
     end
 
-    private def self.build_include_role_task(name : String?, role_args : Hash(YAML::Any, YAML::Any), action : String, play : Play, file_dir : String, is_static : Bool, bool_failure : RoleBoolKeywords::Failure?, role_name : String?, bad_name_yaml : YAML::Any?, dict_name_params : Hash(String, JSON::Any)?, dict_name_tags : Array(String), dict_name_when : String?, source_map : YamlSourceMap?, source_prefix : String, source_index : Int32) : Task
+    private def self.build_include_role_task(name : String?, role_args : Hash(YAML::Any, YAML::Any), action : String, play : Play, file_dir : String, is_static : Bool, bool_failure : RoleBoolKeywords::Failure?, role_name : String?, bad_name_yaml : YAML::Any?, dict_name_params : Hash(String, JSON::Any)?, dict_name_tags : Array(Tag), dict_name_when : String?, source_map : YamlSourceMap?, source_prefix : String, source_index : Int32) : Task
       # Real IncludeRole.get_name: an unnamed include_role/import_role is
       # displayed as "<action> : <role name>" - with the action AS
       # WRITTEN (live-verified vs 2.19.11: `ansible.builtin.include_role:`

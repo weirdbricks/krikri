@@ -1,0 +1,20 @@
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: int tag
+      debug:
+        msg: int-tag
+      tags: [2]
+    - name: string two tag
+      debug:
+        msg: string-two-tag
+      tags: ["2"]
+    - name: bool tag
+      debug:
+        msg: bool-tag
+      tags: [true]
+    - name: string true tag
+      debug:
+        msg: string-true-tag
+      tags: ["true"]

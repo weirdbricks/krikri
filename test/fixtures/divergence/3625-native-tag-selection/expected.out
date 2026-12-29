@@ -1,0 +1,16 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [string two tag] **********************************************************
+ok: [localhost] => {
+    "msg": "string-two-tag"
+}
+
+TASK [string true tag] *********************************************************
+ok: [localhost] => {
+    "msg": "string-true-tag"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=2    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+

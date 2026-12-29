@@ -1,0 +1,16 @@
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: comma string tag
+      debug:
+        msg: comma-selected
+      tags: "a, b"
+    - name: comma string second item
+      debug:
+        msg: second-selected
+      tags: "a, b"
+    - name: list element is not split
+      debug:
+        msg: should-not-run
+      tags: ["x, y"]

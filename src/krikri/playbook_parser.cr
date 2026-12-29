@@ -3,6 +3,7 @@ require "./keyword_message"
 require "./needle_lookup"
 require "./unsafe_values"
 require "./python_yaml_time"
+require "./tag_value"
 require "./yaml_source_map"
 require "./deprecation_hint"
 require "./var_origin"
@@ -232,7 +233,7 @@ module Krikri
         # play the imported file contributes - see
         # apply_import_playbook_entry's own comment.
         entry_vars = yaml_vars_hash(play_yaml["vars"]?)
-        entry_tags = play_yaml["tags"]?.try { |tags_yaml| flatten_tag_list(tags_yaml) } || [] of String
+        entry_tags = play_yaml["tags"]?.try { |tags_yaml| load_tag_list(tags_yaml, path, source_map, "#{index}/tags") } || [] of Tag
         unless entry_tags.empty?
           warn_reserved_tagnames(play_yaml["tags"], path, source_map, "#{index}/tags")
         end

@@ -212,6 +212,25 @@ report the stringified value's missing-file error (`Unable to retrieve file cont
 find or access '<dir>/46' ...`) at rc=1, i.e. they diverge the way the whole class did before
 #1122. Issues #934, #945, #1122.
 
+### Nested/non-string tag crash surfaces are not imitated (issue #3625)
+
+ansible-core 2.21.6's `Taggable._load_tags` keeps list items native and passes them to
+`_RESERVED.intersection(tags)`, so a nested list/dict item (`tags: [[a, b], c]` or
+`tags: [{a: b}]`) dies at load with an uncaught Python `TypeError: unhashable type:
+'_AnsibleTaggedList'`/`'_AnsibleTaggedDict'` and the full traceback (rc=250). Its
+`--list-tasks`/`--list-tags` formatter then either sorts or joins the tag list with Python
+`str` operations, so a non-string tag (`tags: [2]`, `[true]`, `[1.5]`, a date/datetime)
+raises `TypeError: '<' not supported between instances of ...` or `sequence item 0: expected
+str instance, ... found` (rc=250). krikri deliberately does not reproduce these Python crash
+surfaces: nested tag lists keep being flattened and container items stringified, and listing
+prints the native values cleanly (sorted by type, then value) instead of crashing. The real
+behavioral gaps - scalar comma splitting, native-typed tag selection (`--tags 2` no longer
+matches an int tag), and the runtime post-validation refusal of float/date/datetime tag items -
+are matched byte for byte (divergence cases `3625-*`). Real's post-validation error chain
+prints the effective tag list in Python `set` order, which is hash-randomized per process for
+mixed types; krikri prints the loaded order, so a multi-tag repr is only guaranteed to match
+when the tag list has a single distinct item order.
+
 ### Fact gathering does not need Python on the target
 
 Real Ansible's `Gathering Facts` fails on a host with no `/usr/bin/env python3` (`The module

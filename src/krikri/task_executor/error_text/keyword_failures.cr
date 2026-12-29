@@ -123,6 +123,7 @@ module Krikri
       return no_log_keyword_failure_json(task, ex) if ex.is_a?(NoLogKeywordError)
       return become_conversion_failure_json(ex, task) if ex.is_a?(KeywordBooleanError)
       return connection_plugin_option_failure_json(ex, task) if ex.is_a?(ConnectionPluginOptionError)
+      return tags_keyword_failure_json(ex, task) if ex.is_a?(TagsKeywordError)
       # Every keyword-templating failure shares become:'s chain shapes
       # (issue #694): a direct undefined reference collapses to real's
       # two-link chain (conversion_origin nil, the display path folds the
@@ -165,6 +166,22 @@ module Krikri
         return result
       end
       finalization_failure_json(ex, task)
+    end
+
+    # tags: list items real post-validates through FieldAttribute.listof:
+    # the middle link is Origin-less with the effective tag list's Python
+    # repr, and the innermost link sits on the offending item's YAML token
+    # (issue #3625).
+    private def tags_keyword_failure_json(ex : TagsKeywordError, task : Task) : JSON::Any
+      result = finalization_failure_json(ex, task)
+      result.as_h["_ansible_keyword_conversion"] = JSON::Any.new({
+        "keyword"           => JSON::Any.new("tags"),
+        "conversion"        => JSON::Any.new(ex.conversion),
+        "origin"            => JSON::Any.new("Origin: <unknown>\n\n#{ResultDisplay.shorten_event_text(ex.tags_repr)}"),
+        "conversion_origin" => JSON::Any.new(ex.item_origin),
+        "plugin_failure"    => JSON::Any.new(false),
+      } of String => JSON::Any)
+      result
     end
 
     # A task keyword's VALUE's own column (the first non-space character

@@ -404,7 +404,7 @@ module Krikri
       # A scalar `tags: never` on the play itself is as valid as the list
       # form (real Ansible treats any task keyword list-or-scalar here).
       if tags_yaml = yaml["tags"]?
-        play.tags = render_play_tag_list(tags_yaml, play, playbook_dir)
+        play.tags = render_play_tag_list(tags_yaml, play, playbook_dir, source_file, source_map, "#{index}/tags")
         warn_reserved_tagnames(tags_yaml, source_file, source_map, "#{index}/tags")
       end
     end
@@ -911,7 +911,7 @@ module Krikri
       # PlayIterator gives the implicit task `always` only when the play
       # itself carries no tags; otherwise its own tags are empty and the
       # play's tags extend onto it (Taggable's extend=True).
-      task.tags = play.tags.empty? ? ["always"] : [] of String
+      task.tags = play.tags.empty? ? [Tag.new("always")] : [] of Tag
       task
     end
 

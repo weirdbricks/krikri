@@ -159,7 +159,7 @@ module Krikri
       task.register = register_from_hash(task_hash, source_file, source_map, source_prefix, source_index)
 
       if tags_yaml = task_hash["tags"]?
-        task.tags = flatten_tag_list(tags_yaml)
+        task.tags = load_tag_list(tags_yaml, source_file, source_map, "#{task_source_prefix(source_prefix, source_index)}/tags")
       end
       apply_include_vars_loop_source(task, task_hash)
 
@@ -371,7 +371,7 @@ module Krikri
       # on the play iterator before the strategy's meta dispatch, so a
       # tag-excluded meta prints no banner and takes no effect (issue #2633).
       if tags_yaml = task_hash["tags"]?
-        task.tags = flatten_tag_list(tags_yaml)
+        task.tags = load_tag_list(tags_yaml, source_file, source_map, "#{task_source_prefix(source_prefix, index)}/tags")
       end
 
       # `when:` on a meta: task: this early-return branch skips #parse_task's

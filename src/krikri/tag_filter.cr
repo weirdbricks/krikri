@@ -36,7 +36,7 @@ module Krikri
     # --skip-tags is applied AFTER the above and wins, including over
     # `always` when `always` is named (or with `--skip-tags tagged`) - but
     # a bare `--skip-tags all` still runs `always`-tagged tasks.
-    def self.apply(tasks : Array(Task), only : Array(String), skip : Array(String), play_tags : Array(String) = [] of String, keep_static_imports : Bool = false) : Array(Task)
+    def self.apply(tasks : Array(Task), only : Array(String), skip : Array(String), play_tags : Array(Tag) = [] of Tag, keep_static_imports : Bool = false) : Array(Task)
       kept = Array(Task).new
       tasks.each do |task|
         if selected = filter(task, only, skip, play_tags, keep_static_imports)
@@ -51,7 +51,7 @@ module Krikri
     # union of the play's own tags and every enclosing block's tags -
     # Ansible pushes a play's tags and a block's tags down onto
     # their children rather than treating the block as an atomic unit.
-    private def self.filter(task : Task, only : Array(String), skip : Array(String), inherited : Array(String), keep_static_imports : Bool) : Task?
+    private def self.filter(task : Task, only : Array(String), skip : Array(String), inherited : Array(Tag), keep_static_imports : Bool) : Task?
       # The task's own context for anything IT loads at run time
       # (include_tasks:/include_role: statements): everything outside the
       # task, never its own declared tags. Merged with whatever a previous
@@ -91,7 +91,7 @@ module Krikri
       selected?(effective, only, skip) ? task : nil
     end
 
-    private def self.filter_list(tasks : Array(Task)?, only : Array(String), skip : Array(String), inherited : Array(String), keep_static_imports : Bool) : Array(Task)?
+    private def self.filter_list(tasks : Array(Task)?, only : Array(String), skip : Array(String), inherited : Array(Tag), keep_static_imports : Bool) : Array(Task)?
       return nil unless tasks
 
       kept = Array(Task).new
@@ -110,18 +110,22 @@ module Krikri
     # run"), then evaluates it through the SAME rules as a play task - so
     # `--tags other` still gathers an untagged play's facts while
     # `--skip-tags always` drops them (issue #2903).
-    def self.implicit_gather_selected?(play_tags : Array(String), only : Array(String), skip : Array(String)) : Bool
-      selected?(play_tags.empty? ? ["always"] : play_tags, only, skip)
+    def self.implicit_gather_selected?(play_tags : Array(Tag), only : Array(String), skip : Array(String)) : Bool
+      selected?(play_tags.empty? ? [Tag.new("always")] : play_tags, only, skip)
     end
 
-    private def self.selected?(effective : Array(String), only : Array(String), skip : Array(String)) : Bool
+    def self.implicit_gather_selected?(play_tags : Array(String), only : Array(String), skip : Array(String)) : Bool
+      implicit_gather_selected?(play_tags.map { |tag| Tag.new(tag) }, only, skip)
+    end
+
+    private def self.selected?(effective : Array(Tag), only : Array(String), skip : Array(String)) : Bool
       return false if skipped?(effective, skip)
-      return true if effective.includes?("always")
+      return true if TagValues.string_tag?(effective, "always")
 
       # `never` only runs when one of the task's own tags is asked for by
       # name - a bare `--tags all` (or no --tags at all) must not pull it in.
-      if effective.includes?("never")
-        return only.any? { |tag| effective.includes?(tag) }
+      if TagValues.string_tag?(effective, "never")
+        return TagValues.intersect_strings?(effective, only)
       end
 
       return true if only.empty?
@@ -129,24 +133,24 @@ module Krikri
       return true if only.includes?("tagged") && !effective.empty?
       return true if only.includes?("untagged") && effective.empty?
 
-      only.any? { |tag| effective.includes?(tag) }
+      TagValues.intersect_strings?(effective, only)
     end
 
-    private def self.skipped?(effective : Array(String), skip : Array(String)) : Bool
+    private def self.skipped?(effective : Array(Tag), skip : Array(String)) : Bool
       return false if skip.empty?
 
       # A bare `--skip-tags all` still runs `always`-tagged tasks: real
       # drops them only when `always` is named as well (taggable.py's
       # `if 'always' not in tags or 'always' in skip_tags`).
       if skip.includes?("all")
-        return false if effective.includes?("always") && !skip.includes?("always")
+        return false if TagValues.string_tag?(effective, "always") && !skip.includes?("always")
         return true
       end
 
       return true if skip.includes?("tagged") && !effective.empty?
       return true if skip.includes?("untagged") && effective.empty?
 
-      skip.any? { |tag| effective.includes?(tag) }
+      TagValues.intersect_strings?(effective, skip)
     end
   end
 end

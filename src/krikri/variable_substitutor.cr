@@ -213,6 +213,19 @@ module Krikri
     end
   end
 
+  # A tag item real's Task.post_validate refuses because Taggable.tags is
+  # listof=(str, int) (`tags: [1.5]`, `tags: [2026-01-02]` - issue #3625):
+  # the middle chain link carries Origin: <unknown> plus the effective tag
+  # list's Python repr, and the innermost link points at the offending item.
+  class TagsKeywordError < TaskKeywordError
+    getter tags_repr : String
+    getter item_origin : String?
+
+    def initialize(tag_type : String, @tags_repr : String, @item_origin : String?)
+      super("tags", "Keyword 'tags' items must be of type 'str' or 'int', not '#{tag_type}'.")
+    end
+  end
+
   # A LITERAL bool keyword value ansible's boolean(strict=True) refuses
   # (`ignore_errors: maybe`, `no_log: 2`). Unlike KeywordBooleanError's
   # rendered values, the caller holds the value's Python repr, because

@@ -114,7 +114,7 @@ module Krikri
     # meta file without that argument spec): real aborts the whole run
     # (rc=4) when the play is reached, after earlier plays already ran.
     property validate_argspec_failure : ErrorBlock::Node? = nil
-    property tags : Array(String)
+    property tags : Array(Tag)
     property handlers : Array(Task)
     # `force_handlers: true` play keyword - run notified handlers even
     # when a task failed on the host, exactly like the --force-handlers
@@ -331,7 +331,7 @@ module Krikri
       @tasks = [] of Task
       @vars = Hash(String, JSON::Any).new
       @gather_facts = true
-      @tags = [] of String
+      @tags = [] of Tag
       @handlers = [] of Task
     end
 

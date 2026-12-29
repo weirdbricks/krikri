@@ -390,12 +390,13 @@ module Krikri
     # deduplicated the way a role listed twice under roles: would be.
     # The include's own allow_duplicates: is honored by the executor (see
     # #role_dedup_tags); it only arms the per-host tally when written false.
-    def self.load_single_role(name : String, invocation_vars : Hash(String, JSON::Any), invocation_tags : Array(String), play : Play, playbook_dir : String, tasks_from : String? = nil, parent_names : Array(String) = [] of String, parent_paths : Array(String) = [] of String, parent_defaults : Hash(String, JSON::Any) = Hash(String, JSON::Any).new, parent_default_origins : Hash(String, VarOrigin) = Hash(String, VarOrigin).new, invocation_var_origins : Hash(String, VarOrigin) = Hash(String, VarOrigin).new, vars_from : String? = nil, defaults_from : String? = nil, handlers_from : String? = nil, public : Bool? = nil, allow_duplicates : Bool? = nil, dedup_via_play : Bool = false) : {Array(Task), Array(Task)}
+    def self.load_single_role(name : String, invocation_vars : Hash(String, JSON::Any), invocation_tags : Array(Tag) | Array(String), play : Play, playbook_dir : String, tasks_from : String? = nil, parent_names : Array(String) = [] of String, parent_paths : Array(String) = [] of String, parent_defaults : Hash(String, JSON::Any) = Hash(String, JSON::Any).new, parent_default_origins : Hash(String, VarOrigin) = Hash(String, VarOrigin).new, invocation_var_origins : Hash(String, VarOrigin) = Hash(String, VarOrigin).new, vars_from : String? = nil, defaults_from : String? = nil, handlers_from : String? = nil, public : Bool? = nil, allow_duplicates : Bool? = nil, dedup_via_play : Bool = false) : {Array(Task), Array(Task)}
       seen = Set(String).new
       tasks = [] of Task
       handlers = [] of Task
 
-      load_role(name, invocation_vars, invocation_tags, play, playbook_dir, seen, tasks, handlers, tasks_from, parent_names, parent_paths, parent_defaults, parent_default_origins, invocation_var_origins, vars_from: vars_from, defaults_from: defaults_from, handlers_from: handlers_from, role_public: public, role_allow_duplicates: allow_duplicates, dedup_via_play: dedup_via_play, dyn_public_tree: (public == true && !dedup_via_play))
+      tag_values = invocation_tags.map { |tag| tag.is_a?(Tag) ? tag : Tag.new(tag) }
+      load_role(name, invocation_vars, tag_values, play, playbook_dir, seen, tasks, handlers, tasks_from, parent_names, parent_paths, parent_defaults, parent_default_origins, invocation_var_origins, vars_from: vars_from, defaults_from: defaults_from, handlers_from: handlers_from, role_public: public, role_allow_duplicates: allow_duplicates, dedup_via_play: dedup_via_play, dyn_public_tree: (public == true && !dedup_via_play))
 
       {tasks, handlers}
     end
@@ -420,10 +421,10 @@ module Krikri
 
     # role:/name: (+ optional vars:/tags:, and Ansible also treats any
     # other top-level key as a role var - `roles: [{role: app, port: 8080}]`).
-    private def self.parse_role_entry(entry : YAML::Any, origin_file : String? = nil, source_map : YamlSourceMap? = nil, path_prefix : String? = nil) : {String, String?, Hash(String, JSON::Any), Array(String), String?, Hash(String, VarOrigin), {Int64?, String?}, Hash(String, {String, Int32, Int32})?, String?, Hash(String, JSON::Any), Hash(String, JSON::Any)}
+    private def self.parse_role_entry(entry : YAML::Any, origin_file : String? = nil, source_map : YamlSourceMap? = nil, path_prefix : String? = nil) : {String, String?, Hash(String, JSON::Any), Array(Tag), String?, Hash(String, VarOrigin), {Int64?, String?}, Hash(String, {String, Int32, Int32})?, String?, Hash(String, JSON::Any), Hash(String, JSON::Any)}
       if bare_name = entry.as_s?
         empty = Hash(String, JSON::Any).new
-        return {bare_name, nil, empty, [] of String, nil, Hash(String, VarOrigin).new, {nil, nil}, nil, nil, empty, empty}
+        return {bare_name, nil, empty, [] of Tag, nil, Hash(String, VarOrigin).new, {nil, nil}, nil, nil, empty, empty}
       end
 
       origins = Hash(String, VarOrigin).new
@@ -506,7 +507,7 @@ module Krikri
       # silently dropped (only the list form was read), so the dependency
       # role's whole task tree RAN where real Ansible skips it entirely -
       # without even skip banners (tag-excluded tasks print nothing).
-      tags = hash["tags"]?.try { |tags_yaml| PlaybookParser.flatten_tag_list(tags_yaml) } || [] of String
+      tags = hash["tags"]?.try { |tags_yaml| PlaybookParser.load_tag_list(tags_yaml, origin_file, source_map, path_prefix.try { |tag_prefix| "#{tag_prefix}/tags" }) } || [] of Tag
       # A RoleDefinition is Taggable too, so real warns for a reserved
       # tag on a roles:/dependency entry at its own entry - before the
       # role's tasks are loaded (live-verified vs 2.21.6).
@@ -671,7 +672,7 @@ module Krikri
     private def self.load_role(
       name : String,
       invocation_vars : Hash(String, JSON::Any),
-      invocation_tags : Array(String),
+      invocation_tags : Array(Tag),
       play : Play,
       playbook_dir : String,
       seen : Set(String),
@@ -774,7 +775,7 @@ module Krikri
       # out of the run as well; it used to run and failed the play with
       # its own "ubuntu distribution is not supported" (issue #2416).
       # Empty for a play-level roles: entry, which has no ancestors.
-      inherited_entry_tags : Array(String) = [] of String,
+      inherited_entry_tags : Array(Tag) = [] of Tag,
     )
       # When a play-level `roles:` entry's own meta/main.yml DEPENDENCY
       # names a role that is nowhere on disk, the raise carries the
@@ -1435,7 +1436,7 @@ module Krikri
     # dependencies winning over earlier ones on a name collision, matching
     # Ansible's load order), for the declaring role to merge under
     # its own - see `load_role`'s `dependency_defaults` comment.
-    private def self.load_meta_dependencies(role_dir : String, play : Play, playbook_dir : String, seen : Set(String), tasks : Array(Task), handlers : Array(Task), parent_names : Array(String) = [] of String, parent_paths : Array(String) = [] of String, parent_defaults : Hash(String, JSON::Any) = Hash(String, JSON::Any).new, play_scope : Bool = false, parent_default_origins : Hash(String, VarOrigin) = Hash(String, VarOrigin).new, collected_origins : Hash(String, VarOrigin) = Hash(String, VarOrigin).new, in_flight : Set(String) = Set(String).new, ancestor_entry_tags : Array(String) = [] of String, dyn_public_tree : Bool = false, parent_invocation_vars : Hash(String, JSON::Any) = Hash(String, JSON::Any).new, parent_role_params : Hash(String, JSON::Any) = Hash(String, JSON::Any).new) : Hash(String, JSON::Any)
+    private def self.load_meta_dependencies(role_dir : String, play : Play, playbook_dir : String, seen : Set(String), tasks : Array(Task), handlers : Array(Task), parent_names : Array(String) = [] of String, parent_paths : Array(String) = [] of String, parent_defaults : Hash(String, JSON::Any) = Hash(String, JSON::Any).new, play_scope : Bool = false, parent_default_origins : Hash(String, VarOrigin) = Hash(String, VarOrigin).new, collected_origins : Hash(String, VarOrigin) = Hash(String, VarOrigin).new, in_flight : Set(String) = Set(String).new, ancestor_entry_tags : Array(Tag) = [] of Tag, dyn_public_tree : Bool = false, parent_invocation_vars : Hash(String, JSON::Any) = Hash(String, JSON::Any).new, parent_role_params : Hash(String, JSON::Any) = Hash(String, JSON::Any).new) : Hash(String, JSON::Any)
       collected = Hash(String, JSON::Any).new
       meta_path = find_main_file(File.join(role_dir, "meta")) || File.join(role_dir, "meta", "main.yml")
       return collected unless File.exists?(meta_path)
@@ -1595,7 +1596,7 @@ module Krikri
     # both run, no matter how many times the role is reachable in one
     # dependency graph - while a genuinely identical pair still collapses
     # to a single run.
-    private def self.role_dedup_key(name : String, version : String?, source : String?, vars : Hash(String, JSON::Any), params : Hash(String, JSON::Any), role_when : String?, tags : Array(String), from_files : Hash(String, String)? = nil) : String
+    private def self.role_dedup_key(name : String, version : String?, source : String?, vars : Hash(String, JSON::Any), params : Hash(String, JSON::Any), role_when : String?, tags : Array(Tag), from_files : Hash(String, String)? = nil) : String
       String.build do |io|
         io << name << "|version=" << (version || "")
         io << "|source=" << (source || "")
@@ -1654,7 +1655,7 @@ module Krikri
       invocation_vars : Hash(String, JSON::Any),
       invocation_params : Hash(String, JSON::Any),
       role_when : String?,
-      invocation_tags : Array(String),
+      invocation_tags : Array(Tag),
       role_dir : String,
       seen : Set(String),
       play_scope : Bool,

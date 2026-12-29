@@ -1,0 +1,8 @@
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: float tag rejected
+      debug:
+        msg: nope
+      tags: [1.5]

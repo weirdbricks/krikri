@@ -418,6 +418,10 @@ module Krikri
     # an include-family `apply: {tags:}` mapping is loaded by real only
     # when the include actually runs (its implicit apply-Block is built at
     # execution time), so its warning prints then, not at playbook load.
+    def self.emit_reserved_tagnames(tags : Array(Tag), source_file : String?, pos : {Int32, Int32}?) : Nil
+      emit_reserved_tagnames(tags.compact_map(&.string_value), source_file, pos)
+    end
+
     def self.emit_reserved_tagnames(tags : Array(String), source_file : String?, pos : {Int32, Int32}?) : Nil
       return unless sf = source_file
       return unless pos && File.file?(sf)
@@ -926,20 +930,60 @@ module Krikri
     # Renders templated tag entries against play-level vars before tag
     # matching/inheritance; a template that cannot resolve at parse time is
     # left raw for the runtime's own tag evaluation behavior.
-    def self.render_play_tag_list(yaml : YAML::Any, play : Play?, playbook_dir : String? = nil) : Array(String)
-      tags = flatten_tag_list(yaml)
-      return tags unless tags.any? { |tag| Krikri.templated_text?(tag) }
+    def self.render_play_tag_list(yaml : YAML::Any, play : Play?, playbook_dir : String? = nil, source_file : String? = nil, source_map : YamlSourceMap? = nil, prefix : String? = nil) : Array(Tag)
+      tags = load_tag_list(yaml, source_file, source_map, prefix)
+      return tags unless tags.any? { |tag| (text = tag.string_value) && Krikri.templated_text?(text) }
       return tags unless play
       vars = play_level_template_vars(play, playbook_dir)
       substitutor = VarSubstitutor.new(vars: vars)
-      tags.map do |tag|
-        next tag unless Krikri.templated_text?(tag)
-        begin
-          rendered = substitutor.substitute(tag, strict: true)
-          rendered.includes?("{{") || rendered.includes?("{%") ? tag : rendered
-        rescue
-          tag
+      rendered = [] of Tag
+      tags.each do |tag|
+        text = tag.string_value
+        unless text && Krikri.templated_text?(text)
+          rendered << tag
+          next
         end
+        begin
+          if VariableSubstitutor::Rerender.whole_span_top_level?(text)
+            if structured = VariableSubstitutor::Rerender.whole_span_structured(vars, text)
+              add_structured_tag(rendered, structured, tag)
+              next
+            end
+          end
+          value = substitutor.substitute(text, strict: true)
+          rendered << (value.includes?("{{") || value.includes?("{%") ? tag : Tag.new(value, tag.origin))
+        rescue
+          rendered << tag
+        end
+      end
+      rendered
+    end
+
+    # A templated tag keeps the native type real's templar returns: `{{ 2 }}`
+    # stays an int, a templated list flattens (real's _flatten_tags), and a
+    # None contributes no tag (None items vanish through _extend_value).
+    private def self.add_structured_tag(into : Array(Tag), value : JSON::Any, source : Tag) : Nil
+      case raw = value.raw
+      when Nil
+      when String
+        into << Tag.new(raw, source.origin) unless raw.includes?("{{") || raw.includes?("{%")
+      when Bool
+        into << Tag.new(raw, source.origin)
+      when Int64
+        into << Tag.new(raw, source.origin)
+      when Float64
+        into << Tag.new(raw, source.origin)
+      when Array(JSON::Any)
+        raw.each do |item|
+          case item_raw = item.raw
+          when String  then into << Tag.new(item_raw, source.origin)
+          when Bool    then into << Tag.new(item_raw, source.origin)
+          when Int64   then into << Tag.new(item_raw, source.origin)
+          when Float64 then into << Tag.new(item_raw, source.origin)
+          end
+        end
+      else
+        into << source
       end
     end
 

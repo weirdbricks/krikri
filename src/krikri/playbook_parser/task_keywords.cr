@@ -432,7 +432,7 @@ module Krikri
       task.module_defaults = parse_module_defaults(task_hash["module_defaults"]?)
 
       if tags_yaml = task_hash["tags"]?
-        task.tags = render_play_tag_list(tags_yaml, play)
+        task.tags = render_play_tag_list(tags_yaml, play, nil, source_file, source_map, "#{keyword_prefix}/tags")
         # Real warns for a Block's tags BEFORE its children load, so
         # parse_block_task emits that one itself (see there).
         unless vars_kind == "Block"

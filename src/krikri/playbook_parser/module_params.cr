@@ -1100,16 +1100,60 @@ module Krikri
       text.includes?("{{") || text.includes?("{%") || text.includes?("{#")
     end
 
-    # Ansible flattens nested tag lists (`tags: [[a, b], c]` -> a, b, c), so
-    # a tag value may be an arbitrarily nested array; each scalar leaf is
-    # stringified through safe_yaml_to_string (bool/float/binary included).
-    # Public so RoleLoader's role-tag parse shares it.
-    def self.flatten_tag_list(yaml : YAML::Any) : Array(String)
-      case yaml.raw
+    # ansible-core 2.21.6 Taggable._load_tags (issue #3625): a scalar string
+    # splits on commas with each item stripped; a list keeps its items'
+    # native scalar types (bool/int/float/date/datetime) as-is, with no comma
+    # splitting inside list elements and no recursive flattening. Real
+    # crashes on a list/dict item (unhashable type in _RESERVED.intersection)
+    # and its effective-tag view drops None items; krikri deliberately
+    # flattens nested lists and stringifies container items instead of
+    # crashing (KNOWN_MISSING.md), and drops None like the effective view.
+    def self.load_tag_list(yaml : YAML::Any, source_file : String? = nil, source_map : YamlSourceMap? = nil, prefix : String? = nil) : Array(Tag)
+      tags = [] of Tag
+      case raw = yaml.raw
       when Array
-        yaml.as_a.flat_map { |entry| flatten_tag_list(entry) }
+        yaml.as_a.each_with_index do |entry, index|
+          item_prefix = prefix ? "#{prefix}/#{index}" : nil
+          origin = TagValues.origin_at(source_file, source_map, item_prefix) ||
+                   TagValues.origin_at(source_file, source_map, prefix)
+          append_tag_entry(tags, entry, source_file, source_map, item_prefix, origin)
+        end
+      when String
+        origin = TagValues.origin_at(source_file, source_map, prefix)
+        raw.split(',', remove_empty: false).each do |piece|
+          tags << Tag.new(piece.strip, origin)
+        end
       else
-        [safe_yaml_to_string(yaml)]
+        origin = TagValues.origin_at(source_file, source_map, prefix)
+        tags << Tag.new(safe_yaml_to_string(yaml), origin)
+      end
+      tags
+    end
+
+    private def self.append_tag_entry(tags : Array(Tag), entry : YAML::Any, source_file : String?, source_map : YamlSourceMap?, prefix : String?, origin : {String, Int32, Int32}?) : Nil
+      case raw = entry.raw
+      when String
+        tags << Tag.new(raw, origin)
+      when Bool
+        tags << Tag.new(raw, origin)
+      when Int64
+        tags << Tag.new(raw, origin)
+      when Int32
+        tags << Tag.new(raw.to_i64, origin)
+      when Float64
+        tags << Tag.new(raw, origin)
+      when Time
+        tags << Tag.new(raw, origin)
+      when Nil
+        # None items disappear through real's _extend_value on every read.
+      when Array(YAML::Any)
+        entry.as_a.each_with_index do |child, index|
+          child_prefix = prefix ? "#{prefix}/#{index}" : nil
+          child_origin = TagValues.origin_at(source_file, source_map, child_prefix) || origin
+          append_tag_entry(tags, child, source_file, source_map, child_prefix, child_origin)
+        end
+      else
+        tags << Tag.new(safe_yaml_to_string(entry), origin)
       end
     end
 

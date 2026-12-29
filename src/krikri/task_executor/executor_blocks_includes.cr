@@ -430,7 +430,7 @@ module Krikri
           if (dict_tags = task.dict_role_tags) && !dict_tags.empty?
             included_tasks.each do |loaded_task|
               loaded_task.tags = (loaded_task.tags + dict_tags).uniq
-              loaded_task.inherited_tags = ((loaded_task.inherited_tags || [] of String) + dict_tags).uniq
+              loaded_task.inherited_tags = (loaded_task.inherited_tags + dict_tags).uniq
             end
           end
           if (dict_when = task.dict_role_when)
@@ -4834,7 +4834,7 @@ module Krikri
           # {name: r}, tags: [debug]` under `--tags debug` does NOT run
           # r's untagged tasks, while the same directive on import_role:
           # does.
-          task.is_static_import? ? task.tags : [] of String,
+          task.is_static_import? ? task.tags : [] of Tag,
           inherited,
           task.include_role_kw.dir.as(String),
           runtime_tasks_from,

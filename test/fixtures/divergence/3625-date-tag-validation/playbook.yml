@@ -1,0 +1,8 @@
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: date tag rejected
+      debug:
+        msg: nope
+      tags: [2026-01-02]

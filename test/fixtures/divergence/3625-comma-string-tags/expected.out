@@ -1,0 +1,16 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [comma string tag] ********************************************************
+ok: [localhost] => {
+    "msg": "comma-selected"
+}
+
+TASK [comma string second item] ************************************************
+ok: [localhost] => {
+    "msg": "second-selected"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=2    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+

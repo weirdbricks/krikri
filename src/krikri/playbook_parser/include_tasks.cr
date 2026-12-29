@@ -260,7 +260,7 @@ module Krikri
       task.include_apply_when = args["when"]?.try { |v| optional_condition_to_string(v) }
       task.include_apply_when_list = args["when"]?.try { |v| condition_to_list(v) }
       if tags_yaml = args["tags"]?
-        task.include_apply_tags = flatten_tag_list(tags_yaml)
+        task.include_apply_tags = load_tag_list(tags_yaml, source_file, source_map, "#{task_source_prefix(source_prefix, source_index)}/#{directive_key}/apply/tags")
         if source_file && source_map && directive_key
           if pos = source_map.at?("#{task_source_prefix(source_prefix, source_index)}/#{directive_key}/apply/tags")
             task.include_apply_tags_origin = {File.expand_path(source_file), pos[0], pos[1]}

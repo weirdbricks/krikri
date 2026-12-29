@@ -5549,6 +5549,12 @@ module Krikri
       shorten_event_source(python_repr(value), width)
     end
 
+    # Same truncation for an already-formatted Python repr (loaded tags keep
+    # types JSON::Any cannot carry, such as date/datetime).
+    def self.shorten_event_text(value : String, width : Int32 = 120) : String
+      shorten_event_source(value, width)
+    end
+
     # Ansible's loop-item label is Python's repr() of the item, so a string
     # item holding terminal color codes (ssh-audit output) prints as
     # `\x1b[0;36m`, never as the raw ESC byte. The role-not-found message
