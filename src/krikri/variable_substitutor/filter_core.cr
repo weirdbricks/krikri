@@ -2490,9 +2490,13 @@ module Krikri
         end
       end
 
-      # `product(*others)`: itertools.product, each row a list.
-      def self.product(lists : Array(JSON::Any)) : JSON::Any
-        rows = lists.reduce([[] of JSON::Any]) do |acc, list|
+      # `product(*others, repeat=N)`: itertools.product, each row a list.
+      # repeat repeats the entire pool; repeat=0 still yields one empty row.
+      def self.product(lists : Array(JSON::Any), repeat : Int64 = 1_i64) : JSON::Any
+        raise "repeat argument cannot be negative" if repeat < 0
+        expanded = Array(JSON::Any).new
+        repeat.times { lists.each { |list| expanded << list } }
+        rows = expanded.reduce([[] of JSON::Any]) do |acc, list|
           items = iterable(list)
           acc.flat_map { |row| items.map { |item| row + [item] } }
         end

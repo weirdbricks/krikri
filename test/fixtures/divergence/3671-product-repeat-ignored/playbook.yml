@@ -1,0 +1,7 @@
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: product repeats its pool with repeat=
+      debug:
+        msg: "{{ [1, 2] | product(repeat=2) | list | to_json }}"

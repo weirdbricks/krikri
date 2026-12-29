@@ -1503,11 +1503,11 @@ module Krikri
           # other list argument, each result row a list.
           #
           # Delegates to the ONE native krikri-jinja `product` registration
-          # via #delegate_to_jinja_filter, same all-positional N-way shape
-          # as zip above.
+          # via #delegate_to_jinja_filter, same N-way shape as zip above,
+          # with repeat= forwarded to itertools.product's pool repetition.
           positional, kwargs = split_positional_and_kwargs(filter_args, any_kwarg: true)
           FilterSignatures.check!(FilterSignatures::PRODUCT, positional.size, kwargs.keys)
-          delegate_to_jinja_filter("product", value, kwargs.reject("repeat"), positional)
+          delegate_to_jinja_filter("product", value, kwargs, positional)
         when "escape", "e"
           # jinja2's escape() (alias e) - Ansible renders its result as HTML
           # text, so a value passed through it can no longer be read as a
