@@ -12,9 +12,9 @@ describe Krikri::ArgspecValidator do
     args["expand_argument_vars"].as_bool.must_equal(true)
   end
 
-  it "reports find's patterns default as [\"*\"] in invocation.module_args" do
+  it "reports find's patterns default as [] in invocation.module_args" do
     args = Krikri::ArgspecValidator.invocation_args("ansible.builtin.find", {"paths" => "/tmp"}).as(Hash(String, JSON::Any))
-    args["patterns"].as_a.map(&.as_s).must_equal(["*"])
+    args["patterns"].as_a.map(&.as_s).must_equal([] of String)
   end
 
   it "orders find's invocation.module_args supplied args first, then defaults" do

@@ -766,7 +766,8 @@ describe Krikri::ArgspecValidator do
   it "rewrites a bool value to a choices option's single boolean overlap (apt upgrade: true)" do
     validate(
       "apt", "ansible.builtin.apt",
-      {"upgrade" => "true", "update_cache" => "true"},
+      {"upgrade"      => Krikri::NON_STRING_PARAM_PREFIX + "true",
+       "update_cache" => Krikri::NON_STRING_PARAM_PREFIX + "true"},
       vars).must_be_nil
   end
 
@@ -777,11 +778,11 @@ describe Krikri::ArgspecValidator do
   it "rewrites a bool value to a native True/False choice (docker_container pull: yes)" do
     validate(
       "docker_container", "community.docker.docker_container",
-      {"name" => "telegraf", "image" => "telegraf:latest", "pull" => "true"},
+      {"name" => "telegraf", "image" => "telegraf:latest", "pull" => Krikri::NON_STRING_PARAM_PREFIX + "true"},
       vars).must_be_nil
     validate(
       "docker_container", "community.docker.docker_container",
-      {"name" => "telegraf", "image" => "telegraf:latest", "pull" => "false"},
+      {"name" => "telegraf", "image" => "telegraf:latest", "pull" => Krikri::NON_STRING_PARAM_PREFIX + "false"},
       vars).must_be_nil
   end
 

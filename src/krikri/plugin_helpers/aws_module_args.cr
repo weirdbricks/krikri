@@ -1,5 +1,7 @@
+require "big"
 require "json"
 require "../base_plugin"
+require "../python_literal"
 require "./ansible_arg_validation"
 require "./internal_params"
 require "./python_lib_gate"
@@ -265,14 +267,16 @@ module Krikri
           value = parse_json_value(raw)
           case raw_value = value.raw
           when String
-            next if kv_dict?(raw_value)
-            return dict_parse_error(param, !sub.args.empty?)
+            if tail = check_type_dict_error(raw_value)
+              return dict_parse_error(param, !sub.args.empty?, tail)
+            end
           when Array
             raw_value.each do |element|
               case element.raw
               when String
-                next if kv_dict?(element.as_s)
-                return dict_parse_error(param, !sub.args.empty?)
+                if tail = check_type_dict_error(element.as_s)
+                  return dict_parse_error(param, !sub.args.empty?, tail)
+                end
               when Hash
                 next
               else
@@ -335,16 +339,16 @@ module Krikri
             if element.as_h?
               elements << element
             elsif text = element.as_s?
-              return nil unless kv_dict?(text)
-              elements << JSON.parse(kv_to_json(text))
+              parsed = parse_check_type_dict(text) || return nil
+              elements << parsed
             else
               return nil
             end
           end
           elements
         when String
-          return nil unless kv_dict?(raw_value)
-          [JSON.parse(kv_to_json(raw_value))]
+          parsed = parse_check_type_dict(raw_value) || return nil
+          [parsed]
         end
       end
 
@@ -353,14 +357,13 @@ module Krikri
       # step above; the ones without (volumes:) only fail in
       # _validate_elements and get Ansible's "Elements value for option"
       # wording.
-      private def self.dict_parse_error(param : String, has_options : Bool) : Krikri::PluginResult
+      private def self.dict_parse_error(param : String, has_options : Bool,
+                                        tail : String = "dictionary requested, could not parse JSON or key=value") : Krikri::PluginResult
         if has_options
-          PluginResult.new(changed: false, failed: true,
-            msg: "dictionary requested, could not parse JSON or key=value")
+          PluginResult.new(changed: false, failed: true, msg: tail)
         else
           PluginResult.new(changed: false, failed: true,
-            msg: "Elements value for option '#{param}' is of type <class 'str'> and we were unable to convert to dict: " \
-                 "dictionary requested, could not parse JSON or key=value")
+            msg: "Elements value for option '#{param}' is of type <class 'str'> and we were unable to convert to dict: #{tail}")
         end
       end
 
@@ -474,25 +477,20 @@ module Krikri
       # YAML value arrived as.
       private def self.python_class(value : JSON::Any) : String
         case value.raw
-        when Bool    then "bool"
-        when Int64   then "int"
-        when Float64 then "float"
-        when Array   then "list"
-        when Hash    then "dict"
-        else              "str"
+        when Nil          then "NoneType"
+        when Bool         then "bool"
+        when Int64, Int32 then "int"
+        when Float64      then "float"
+        when Array        then "list"
+        when Hash         then "dict"
+        else                   "str"
         end
       end
 
       # Scalar rendering used in "got: X" and required_if messages -
       # real renders Python literals (False, True) for non-strings.
       private def self.sub_scalar_text(value : JSON::Any) : String
-        case value.raw
-        when Bool    then value.raw ? "True" : "False"
-        when String  then value.as_s
-        when Int64   then value.to_s
-        when Float64 then value.to_s
-        else              value.to_s
-        end
+        BoolConversion.strict_text(value)
       end
 
       private def self.scalar_text(raw : String) : String
@@ -514,57 +512,147 @@ module Krikri
       end
 
       private def self.bool_type_check(name : String, value : JSON::Any, pyclass : String) : Krikri::PluginResult?
-        return nil if value.raw.is_a?(Bool) || pyclass == "int" || pyclass == "float"
-        return nil if pyclass == "str" && bool_convertible?(value.as_s)
+        return nil if bool_value_valid?(value)
         bool_type_error(name, value)
       end
 
-      private def self.int_type_check(name : String, value : JSON::Any, pyclass : String) : Krikri::PluginResult?
-        case value.raw
-        when Int64, Float64, Bool then nil
+      private def self.bool_value_valid?(value : JSON::Any) : Bool
+        case raw = value.raw
+        when Bool
+          true
+        when Int64, Int32
+          raw == 0 || raw == 1
+        when Float64
+          raw == 0.0 || raw == 1.0
         when String
-          return nil if value.as_s.strip.matches?(/\A[+-]?\d+\z/)
-          int_type_error(name, pyclass)
+          bool_convertible?(raw)
         else
-          int_type_error(name, pyclass)
+          false
+        end
+      end
+
+      private def self.int_type_check(name : String, value : JSON::Any, pyclass : String) : Krikri::PluginResult?
+        case raw = value.raw
+        when Bool, Int64, Int32
+          nil
+        when Float64
+          return infinity_int_error if raw.infinite?
+          return nil if raw.finite? && raw == raw.trunc
+          int_type_error(name, value)
+        when String
+          return infinity_int_error if decimal_infinity?(raw)
+          return nil if int_convertible_string?(raw)
+          int_type_error(name, value)
+        else
+          int_type_error(name, value)
+        end
+      end
+
+      private def self.infinity_int_error : Krikri::PluginResult
+        PluginResult.new(changed: false, failed: true,
+          msg: ModuleCrashWording.brief("cannot convert Infinity to integer"))
+      end
+
+      private def self.int_convertible_string?(raw : String) : Bool
+        return true if Krikri.bigint_digits(raw)
+        bd = BigDecimal.new(raw.strip)
+        bd == BigDecimal.new(bd.to_big_i)
+      rescue ArgumentError | InvalidBigDecimalException
+        false
+      end
+
+      private def self.decimal_infinity?(raw : String) : Bool
+        case raw.strip.downcase
+        when "inf", "infinity", "+inf", "+infinity", "-inf", "-infinity"
+          true
+        else
+          false
         end
       end
 
       private def self.dict_type_check(name : String, value : JSON::Any, pyclass : String) : Krikri::PluginResult?
-        return nil if value.raw.is_a?(Hash)
-        return nil if pyclass == "str" && kv_dict?(value.as_s)
+        case raw = value.raw
+        when Hash
+          nil
+        when String
+          if tail = check_type_dict_error(raw)
+            dict_type_error(name, pyclass, tail)
+          end
+        else
+          dict_type_error(name, pyclass, "#{class_repr(pyclass)} cannot be converted to a dict")
+        end
+      end
+
+      private def self.dict_type_error(name : String, pyclass : String, detail : String) : Krikri::PluginResult
         PluginResult.new(changed: false, failed: true,
-          msg: "argument '#{name}' is of type #{class_repr(pyclass)} and we were unable to convert to dict: " \
-               "dictionary requested, could not parse JSON or key=value")
+          msg: "argument '#{name}' is of type #{class_repr(pyclass)} and we were unable to convert to dict: #{detail}")
       end
 
       private def self.list_type_check(name : String, value : JSON::Any) : Krikri::PluginResult?
         case value.raw
-        when Array then nil
-        when Hash
+        when Array, String
+          nil
+        else
+          pyclass = python_class(value)
           PluginResult.new(changed: false, failed: true,
-            msg: "argument '#{name}' is of type <class 'dict'> and we were unable to convert to list: " \
-                 "<class 'dict'> cannot be converted to a list")
+            msg: "argument '#{name}' is of type #{class_repr(pyclass)} and we were unable to convert to list: " \
+                 "#{class_repr(pyclass)} cannot be converted to a list")
         end
       end
 
       private def self.sub_type_error(param : String, name : String, type : String, value : JSON::Any) : Krikri::PluginResult?
-        pyclass = python_class(value)
-
         case type
-        when "bool"
-          return nil if value.raw.is_a?(Bool) || pyclass == "int" || pyclass == "float"
-          return nil if pyclass == "str" && bool_convertible?(value.as_s)
-          sub_bool_type_error(param, name, value)
-        when "int"
-          case value.raw
-          when Int64, Float64, Bool then nil
-          when String
-            return nil if value.as_s.strip.matches?(/\A[+-]?\d+\z/)
-            sub_int_type_error(param, name, pyclass)
-          else
-            sub_int_type_error(param, name, pyclass)
+        when "bool" then sub_bool_type_check(param, name, value)
+        when "int"  then sub_int_type_check(param, name, value)
+        when "dict" then sub_dict_type_check(param, name, value)
+        when "list" then sub_list_type_check(param, name, value)
+        end
+      end
+
+      private def self.sub_bool_type_check(param : String, name : String, value : JSON::Any) : Krikri::PluginResult?
+        return nil if bool_value_valid?(value)
+        sub_bool_type_error(param, name, value)
+      end
+
+      private def self.sub_int_type_check(param : String, name : String, value : JSON::Any) : Krikri::PluginResult?
+        case raw = value.raw
+        when Bool, Int64, Int32
+          nil
+        when Float64
+          return infinity_int_error if raw.infinite?
+          return nil if raw.finite? && raw == raw.trunc
+          sub_int_type_error(param, name, value)
+        when String
+          return infinity_int_error if decimal_infinity?(raw)
+          return nil if int_convertible_string?(raw)
+          sub_int_type_error(param, name, value)
+        else
+          sub_int_type_error(param, name, value)
+        end
+      end
+
+      private def self.sub_dict_type_check(param : String, name : String, value : JSON::Any) : Krikri::PluginResult?
+        case raw = value.raw
+        when Hash
+          nil
+        when String
+          if tail = check_type_dict_error(raw)
+            sub_dict_type_error(param, name, value, tail)
           end
+        else
+          sub_dict_type_error(param, name, value, "#{class_repr(python_class(value))} cannot be converted to a dict")
+        end
+      end
+
+      private def self.sub_list_type_check(param : String, name : String, value : JSON::Any) : Krikri::PluginResult?
+        case value.raw
+        when Array, String
+          nil
+        else
+          detail = class_repr(python_class(value))
+          PluginResult.new(changed: false, failed: true,
+            msg: "argument '#{name}' is of type #{python_class(value)} found in '#{param}'. and we were unable to convert to list: " \
+                 "#{detail} cannot be converted to a list")
         end
       end
 
@@ -576,45 +664,124 @@ module Krikri
         "<class '#{pyclass}'>"
       end
 
-      def self.bool_type_error(name : String, value : JSON::Any) : Krikri::PluginResult
+      def self.bool_type_error(name : String, value : JSON::Any) : PluginResult
         PluginResult.new(changed: false, failed: true,
-          msg: BoolConversion.error(name, class_repr(python_class(value)), BoolConversion.detail(sub_scalar_text(value))))
+          msg: BoolConversion.error(name, class_repr(python_class(value)), bool_error_detail(value)))
       end
 
-      def self.int_type_error(name : String, pyclass : String) : Krikri::PluginResult
+      private def self.bool_error_detail(value : JSON::Any) : String
+        case value.raw
+        when Array then "<class 'list'> cannot be converted to a bool"
+        when Hash  then "<class 'dict'> cannot be converted to a bool"
+        when Nil   then "<class 'NoneType'> cannot be converted to a bool"
+        else            BoolConversion.detail(BoolConversion.strict_text(value))
+        end
+      end
+
+      def self.int_type_error(name : String, value : JSON::Any) : PluginResult
+        pyclass = python_class(value)
+        PluginResult.new(changed: false, failed: true,
+          msg: "argument '#{name}' is of type #{class_repr(pyclass)} and we were unable to convert to int: " \
+               "\"#{BoolConversion.strict_repr(value)}\" cannot be converted to an int")
+      end
+
+      def self.int_type_error(name : String, pyclass : String) : PluginResult
         PluginResult.new(changed: false, failed: true,
           msg: "argument '#{name}' is of type #{class_repr(pyclass)} and we were unable to convert to int: " \
                "#{class_repr(pyclass)} cannot be converted to an int")
       end
 
-      private def self.sub_bool_type_error(param : String, name : String, value : JSON::Any) : Krikri::PluginResult
+      private def self.sub_bool_type_error(param : String, name : String, value : JSON::Any) : PluginResult
         PluginResult.new(changed: false, failed: true,
-          msg: "argument '#{name}' is of type #{class_repr(python_class(value))} found in '#{param}'. " \
-               "and we were unable to convert to bool: #{BoolConversion.detail(sub_scalar_text(value))}")
+          msg: "argument '#{name}' is of type #{python_class(value)} found in '#{param}'. " \
+               "and we were unable to convert to bool: #{bool_error_detail(value)}")
       end
 
-      private def self.sub_int_type_error(param : String, name : String, pyclass : String) : Krikri::PluginResult
+      private def self.sub_int_type_error(param : String, name : String, value : JSON::Any) : PluginResult
         PluginResult.new(changed: false, failed: true,
-          msg: "argument '#{name}' is of type #{class_repr(pyclass)} found in '#{param}'. and we were unable to convert to int: " \
-               "#{class_repr(pyclass)} cannot be converted to an int")
+          msg: "argument '#{name}' is of type #{python_class(value)} found in '#{param}'. and we were unable to convert to int: " \
+               "\"#{BoolConversion.strict_repr(value)}\" cannot be converted to an int")
       end
 
-      # Real check_type_dict's k=v fallback: "a=b" or "a=b,c=d" parse as
-      # dicts; anything without '=' cannot.
-      private def self.kv_dict?(text : String) : Bool
-        return false if text.strip.empty?
-        text.split(',').all? do |pair|
-          pair.includes?('=')
+      private def self.sub_dict_type_error(param : String, name : String, value : JSON::Any, detail : String) : PluginResult
+        PluginResult.new(changed: false, failed: true,
+          msg: "argument '#{name}' is of type #{python_class(value)} found in '#{param}'. and we were unable to convert to dict: #{detail}")
+      end
+
+      # check_type_dict's string branch, returning its exact TypeError text
+      # (or nil when the string converts): JSON/Python-literal objects, then
+      # the quote-aware key=value splitter, then Ansible's own three tails.
+      private def self.check_type_dict_error(raw : String) : String?
+        if raw.starts_with?("{")
+          if parsed = (JSON.parse(raw) rescue nil)
+            return nil if parsed.as_h?
+          end
+          if PythonLiteral.dict_json(raw).try(&.as_h?)
+            return nil
+          end
+          "unable to evaluate string as dictionary"
+        elsif raw.includes?("=")
+          fields = kv_fields(raw)
+          return "unable to evaluate string in the \"key=value\" format as dictionary" unless fields.all?(&.includes?('='))
+          nil
+        else
+          "dictionary requested, could not parse JSON or key=value"
         end
       end
 
-      private def self.kv_to_json(text : String) : String
-        hash = Hash(String, String).new
-        text.split(',').each do |pair|
-          key, _, value = pair.partition('=')
-          hash[key.strip] = value
+      private def self.parse_check_type_dict(raw : String) : JSON::Any?
+        if raw.starts_with?("{")
+          if parsed = (JSON.parse(raw) rescue nil)
+            return parsed if parsed.as_h?
+          end
+          if parsed = PythonLiteral.dict_json(raw)
+            return parsed if parsed.as_h?
+          end
+          nil
+        elsif raw.includes?("=")
+          parse_kv_dict(raw)
         end
-        hash.to_json
+      end
+
+      private def self.parse_kv_dict(raw : String) : JSON::Any?
+        fields = kv_fields(raw)
+        hash = Hash(String, JSON::Any).new
+        fields.each do |field|
+          key, sep, value = field.partition('=')
+          return nil if sep.empty?
+          hash[key] = JSON::Any.new(value)
+        end
+        JSON::Any.new(hash)
+      end
+
+      # validation.py's check_type_dict key=value field splitter: quotes and
+      # backslash escapes keep separators inside a field.
+      private def self.kv_fields(raw : String) : Array(String)
+        fields = [] of String
+        field_buffer = String::Builder.new
+        in_quote : Char? = nil
+        in_escape = false
+        raw.strip.each_char do |char|
+          if in_escape
+            field_buffer << char
+            in_escape = false
+          elsif char == '\\'
+            in_escape = true
+          elsif in_quote.nil? && (char == '\'' || char == '"')
+            in_quote = char
+          elsif char == in_quote
+            in_quote = nil
+          elsif in_quote.nil? && (char == ',' || char == ' ')
+            field = field_buffer.to_s
+            fields << field unless field.empty?
+            field_buffer = String::Builder.new
+          else
+            field_buffer << char
+          end
+        end
+        field = field_buffer.to_s
+        fields << field unless field.empty?
+        fields
       end
     end
   end

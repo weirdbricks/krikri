@@ -1,4 +1,5 @@
 require "../executor_vars_context"
+require "../../plugin_helpers/bool_conversion"
 
 module Krikri
   class TaskExecutor
@@ -200,6 +201,8 @@ module Krikri
       if raw = substitutor.vars["ansible_become"]?
         decided = ansible_become_var_boolean(raw, substitutor)
         return decided unless decided.nil?
+        value_text = raw.as_s? || raw.to_s
+        raise KeywordBooleanError.new("become", value_text)
       end
 
       expr = task.become_kw.expr
@@ -357,7 +360,8 @@ module Krikri
       value = raw.raw
       value = substitutor.substitute(value) if value.is_a?(String) && template_marker?(value)
       return value if value.is_a?(Bool)
-      return value != 0 if value.is_a?(Int)
+      return value == 1 if value.is_a?(Int)
+      return value == 1.0 if value.is_a?(Float)
       return nil unless value.is_a?(String)
       ansible_become_string_boolean(value)
     end
@@ -366,10 +370,7 @@ module Krikri
     # whitespace ignored); nil for anything else, which callers turn into
     # their own failure rather than a guessed value.
     private def ansible_become_string_boolean(value : String) : Bool?
-      case value.strip.downcase
-      when "y", "yes", "on", "1", "true"  then true
-      when "n", "no", "off", "0", "false" then false
-      end
+      PluginHelpers::BoolConversion.strict_string_value(value)
     end
 
     private def ansible_become_var_string(raw : JSON::Any, substitutor : VarSubstitutor) : String?

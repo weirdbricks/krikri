@@ -75,7 +75,7 @@ module Krikri
       # the module argspec (set_fact - controller-side in 2.19, no
       # "argument 'x' is of type ..." wrapper) can compose their own
       # wrapper around the same detail.
-      protected def bool_violation_detail(raw : JSON::Any) : String?
+      protected def bool_violation_detail(raw : JSON::Any, tagged : Bool = false) : String?
         case value = raw.raw
         when Bool
           nil
@@ -86,11 +86,11 @@ module Krikri
         when Int
           numeric_bool_violation(value == 0 || value == 1, value.to_s)
         when Float
-          numeric_bool_violation(value == 0.0 || value == 1.0, value.to_s)
+          numeric_bool_violation(value == 0.0 || value == 1.0, PyDump.py_float_str(value))
         when Array
-          "<class 'list'> cannot be converted to a bool"
+          tagged ? "<class 'ansible.module_utils._internal._datatag._AnsibleTaggedList'> cannot be converted to a bool" : "<class 'list'> cannot be converted to a bool"
         when Hash
-          "<class 'dict'> cannot be converted to a bool"
+          tagged ? "<class 'ansible.module_utils._internal._datatag._AnsibleTaggedDict'> cannot be converted to a bool" : "<class 'dict'> cannot be converted to a bool"
         else
           "<class 'NoneType'> cannot be converted to a bool"
         end
@@ -123,7 +123,7 @@ module Krikri
       # valid. Always reported under the CANONICAL option name: real
       # resolves aliases before argspec validation, so the alias key no
       # longer exists in its params dict by then.
-      protected def bool_param_error_msg(canonical : String, raw : JSON::Any) : String?
+      protected def bool_param_error_msg(canonical : String, raw : JSON::Any, tagged : Bool = false) : String?
         if raw.raw.nil? || raw.as_s? == NONE_SENTINEL
           # An explicit None only fails when the option's real default is
           # not None itself (see #bool_params_none_default).
@@ -131,7 +131,7 @@ module Krikri
           return "argument '#{canonical}' is of type NoneType and we were unable to convert to bool: " \
                  "<class 'NoneType'> cannot be converted to a bool"
         end
-        detail = bool_violation_detail(raw) || return nil
+        detail = bool_violation_detail(raw, tagged) || return nil
         type_name = case raw.raw
                     when Bool   then "bool"
                     when String then "str"
@@ -172,6 +172,9 @@ module Krikri
           # check_type_bool would have seen (a literal `flat: false` is a
           # real bool, not the string "nonstring:false").
           raw = raw_params[key]
+          if (text = raw.as_s?) && (quoted = Krikri.quoted_string_scalar(text))
+            raw = JSON::Any.new(quoted)
+          end
           if (text = raw.as_s?) && (native = Krikri.non_string_scalar(text))
             raw = native
           end

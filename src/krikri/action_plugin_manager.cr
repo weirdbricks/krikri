@@ -209,6 +209,8 @@ module Krikri
       # validate_variable_name's refusal could name the key's type.
       unless MARKER_KEPT_MODULES.includes?(module_name)
         params = Krikri.strip_non_string_param_markers(params)
+      else
+        params = Krikri.strip_quoted_string_markers(params)
       end
 
       # debug:'s own verbosity: gate (DebugActionPlugin) reads this back

@@ -180,7 +180,7 @@ module Krikri
 
     private def quiet_param_error_result : ActionResult?
       if (raw = @params["quiet"]?) &&
-         (msg = bool_param_error_msg("quiet", JSON::Any.new(raw)))
+         (msg = bool_param_error_msg("quiet", JSON::Any.new(raw), tagged: true))
         ActionResult.final(Krikri.mark_failed_key_order(
           ActionResult.plugin_result_json(false, true, msg), FAILED_KEY_ORDER_ASSERT))
       end

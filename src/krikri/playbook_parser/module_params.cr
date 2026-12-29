@@ -152,6 +152,12 @@ module Krikri
     # dict and the two callables AnsibleModule registers by name).
     SCALAR_REJECTING_OPTION_TYPES = {"int", "int_callable", "float", "bool", "dict", "str_no_conversion"}
 
+    # The argspec types whose checker keeps a container as the native Python
+    # list/dict the module sees (validation.py's check_type_raw/jsonarg/...):
+    # the container rides NON_STRING_PARAM_PREFIX so the plugin's
+    # non_string_param still exposes it instead of a comma-joined scalar.
+    SCALAR_NATIVE_CONTAINER_OPTION_TYPES = {"raw", "jsonarg", "bytes", "bits"}
+
     # Wire for a non-string container under a SCALAR-typed option, else nil.
     # Real's checker runs first (live-verified vs 2.21.6): str/path keep the
     # Python str() repr (goes on the wire); int/float/bool/dict fail with the
@@ -162,11 +168,19 @@ module Krikri
       if SCALAR_CONVERTING_OPTION_TYPES.includes?(spec_type)
         return RoleBoolKeywords.python_repr(value)
       end
+      if SCALAR_NATIVE_CONTAINER_OPTION_TYPES.includes?(spec_type)
+        return Krikri::NON_STRING_PARAM_PREFIX + Vault.maybe_decrypt(value.to_json)
+      end
       # A list under a rejecting type is the shape the generic comma-join
       # destroys; a dict already reaches the checkers as its JSON text.
       return nil unless value.as_a?
       return nil unless SCALAR_REJECTING_OPTION_TYPES.includes?(spec_type)
       Krikri::NON_STRING_PARAM_PREFIX + value.to_json
+    end
+
+    private def self.native_container_option?(module_name : String, option : String) : Bool
+      spec_type = ArgspecValidator.option_type(module_name, option)
+      !!spec_type && SCALAR_NATIVE_CONTAINER_OPTION_TYPES.includes?(spec_type)
     end
 
     # Whether a scalar string parses as a JSON object/array - the shape
@@ -621,7 +635,7 @@ module Krikri
     # scalar lists, the YAML-octal mode rescue, null/scalar/native containers
     # and the plain stringified default.
     private def self.generic_param_wire(module_name : String, key_text : String, value : YAML::Any) : String
-      if value.as_a?.try(&.empty?)
+      if value.as_a?.try(&.empty?) && !native_container_option?(module_name, key_text)
         # A literal empty-list param value (any module, any key - Ansible
         # keeps a literal YAML `[]` a natively-typed empty container) must
         # stay distinguishable from an empty STRING on the strings-only
@@ -668,7 +682,13 @@ module Krikri
         # executor can render leaves and re-encode (issue #2882).
         Krikri::NON_STRING_PARAM_PREFIX + Vault.maybe_decrypt(value.to_json)
       else
-        Vault.maybe_decrypt(stringify_value(value))
+        text = stringify_value(value)
+        if value.raw.is_a?(String) && !text.includes?("{{") && !text.includes?("{%") && !text.includes?("{#") &&
+           (text == "true" || text == "false" || json_container_string?(text))
+          Krikri::QUOTED_STRING_PARAM_PREFIX + JSON::Any.new(text).to_json
+        else
+          Vault.maybe_decrypt(text)
+        end
       end
     end
 

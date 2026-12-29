@@ -55,12 +55,20 @@ describe "PauseActionPlugin" do
     final.as_h["changed"].as_bool.must_equal(false)
   end
 
-  it "truncates fractional seconds like Ansible's int type validation" do
-    result = run_pause({"seconds" => "1.5"})
+  it "truncates fractional native seconds like Ansible's int callable" do
+    result = run_pause({"seconds" => Krikri::NON_STRING_PARAM_PREFIX + "1.5"})
 
     final = final_json(result)
     expect(falsey?(final.as_h["failed"]?.try(&.as_bool))).must_equal(true)
     final.as_h["stdout"].as_s.must_match(/^Paused for 1\.\d+ seconds$/)
+  end
+
+  it "rejects a quoted fractional seconds string" do
+    result = run_pause({"seconds" => "1.5"})
+
+    final = final_json(result)
+    final.as_h["failed"].as_bool.must_equal(true)
+    final.as_h["msg"].as_s.must_equal("argument 'seconds' of type int could not be converted to an int")
   end
 
   it "reports elapsed-based stdout for a prompt-only pause (prompt text is display-only)" do

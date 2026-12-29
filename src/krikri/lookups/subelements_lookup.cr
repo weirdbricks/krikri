@@ -152,7 +152,7 @@ module Krikri
       case raw = flag.raw
       when Bool    then raw
       when String  then {"y", "yes", "on", "1", "true", "t"}.includes?(raw.downcase.strip)
-      when Int64   then !raw.zero?
+      when Int64   then raw == 1
       when Float64 then raw == 1.0
       else              false
       end

@@ -2,6 +2,7 @@ require "json"
 require "digest/sha1"
 require "big"
 require "./param_sentinels"
+require "./py_dump"
 require "./needle_lookup"
 require "./plugin_helpers/module_crash_wording"
 require "./plugin_helpers/pkg_mgr_fact"
@@ -40,6 +41,8 @@ require "./task_executor/result_display"
 module Krikri
   module ArgspecValidator
     extend self
+
+    record UnsupportedEntry, name : String, supported : Array(String), aliases : Array(String)
 
     # The fact-gathering modules whose option errors the facts gatherer
     # reproduces itself (see #validate).
@@ -342,23 +345,62 @@ module Krikri
       return [] of String unless entry
       options = entry["options"]?.try(&.as_h?) || return [] of String
       warnings = [] of String
+      collect_alias_warnings(alias_map_for(entry, options), params.keys.to_set, "", warnings)
+      nested_alias_warnings(options, params, "", warnings)
+      warnings
+    end
+
+    private def collect_alias_warnings(alias_map : Hash(String, String), keys : Set(String),
+                                       prefix : String, warnings : Array(String))
       already_warned_canonicals = Set(String).new
-      # The memoized alias map preserves the spec's declaration order
-      # (options, then each option's aliases), which is exactly the walk
-      # below needs; its values group one canonical's aliases together.
-      alias_map_for(entry, options).each do |alias_name, canonical|
-        # Track, in declaration order, whether this canonical name is
-        # already "present" (spelled itself, or via an earlier alias):
-        # _handle_aliases adds the canonical key at the first alias it
-        # sees, so a task spelling two aliases of one option warns about
-        # the SECOND alias ("Both option publish and its alias published
-        # are set." for ports + published).
-        present = params.has_key?(canonical) || already_warned_canonicals.includes?(canonical)
-        next unless params.has_key?(alias_name)
-        warnings << "Both option #{canonical} and its alias #{alias_name} are set." if present
+      alias_map.each do |alias_name, canonical|
+        present = keys.includes?(canonical) || already_warned_canonicals.includes?(canonical)
+        next unless keys.includes?(alias_name)
+        warnings << "Both option #{prefix}#{canonical} and its alias #{prefix}#{alias_name} are set." if present
         already_warned_canonicals << canonical
       end
-      warnings
+    end
+
+    private def nested_alias_warnings(options : Hash(String, JSON::Any), params : Hash(String, String),
+                                      prefix : String, warnings : Array(String))
+      options.each do |name, spec|
+        next unless sub_spec_shaped?(spec)
+        raw = params[name]?
+        next unless raw
+        next if raw == Krikri::NONE_SENTINEL
+        value = alias_warning_nested_value(raw) || next
+        sub_options = spec["options"]?.try(&.as_h?) || next
+        (value.as_a? || [value]).each_with_index do |element, index|
+          hash = element.as_h? || next
+          segment = spec["type"]?.try(&.as_s?) == "list" ? "#{name}[#{index}]." : "#{name}."
+          new_prefix = prefix + segment
+          collect_alias_warnings(build_alias_map(sub_options), hash.keys.to_set, new_prefix, warnings)
+          nested_alias_warnings(sub_options, alias_warning_nested_params(hash), new_prefix, warnings)
+        end
+      end
+    end
+
+    private def alias_warning_nested_value(raw : String) : JSON::Any?
+      if native = Krikri.quoted_string_scalar(raw).try { |text| JSON::Any.new(text) }
+        return native
+      end
+      if native = Krikri.non_string_scalar(raw) || Krikri.native_typed_scalar(raw)
+        return native
+      end
+      text = Krikri.strip_non_string_markers_in_value(raw)
+      parse_json_or_nil(text) || parsed_dict_value(text)
+    end
+
+    private def alias_warning_nested_params(hash : Hash(String, JSON::Any)) : Hash(String, String)
+      hash.transform_values do |value|
+        if text = value.as_s?
+          text
+        elsif value.as_h? || value.as_a?
+          value.to_json
+        else
+          value.to_s
+        end
+      end
     end
 
     # The action-plugin-level failures whose text is not a spec-check
@@ -605,7 +647,8 @@ module Krikri
         # bare `{"a":1}` text as a str and the str_or_list_of_str check
         # would pass it where real rejects the dict (live-verified vs
         # 2.21.6).
-        native = Krikri.non_string_scalar(value) || Krikri.native_typed_scalar(value)
+        native = Krikri.quoted_string_scalar(value).try { |text| JSON::Any.new(text) } ||
+                 Krikri.non_string_scalar(value) || Krikri.native_typed_scalar(value)
         if native
           non_string_natives[key] = native
         else
@@ -673,7 +716,9 @@ module Krikri
       # copy spec at all, so a template or copy task that sets it is never
       # rejected for it (live-verified vs 2.19.11: `decrypt: notabool`
       # plus a typo'd option reports the typo, not decrypt).
-      if module_name == "ansible.builtin.template" || module_name == "ansible.builtin.copy"
+      if module_name == "ansible.builtin.copy"
+        params = params.reject { |key, _| key == "content" || key == "decrypt" }
+      elsif module_name == "ansible.builtin.template"
         params = params.reject { |key, _| key == "decrypt" }
       end
 
@@ -1110,15 +1155,18 @@ module Krikri
         # handed to fail_json's remove_values, so it takes no censoring.
         # run_spec_checks reports the crash kind typed, not sniffed here.
         crash = module_crash
-        msg = crash ? failure_msg : mask_no_log_values(failure_msg, options, provided, non_string_natives, action_level)
+        msg = crash ? failure_msg : mask_no_log_values(failure_msg, options, provided, non_string_natives, non_string_lists, action_level)
         return Failure.new(msg, action_level, omit_changed: result_keys_msg_only?(entry), module_crash: crash)
       end
 
-      if unsupported.empty?
+      top_supported, top_aliases = option_support(options)
+      unsupported_entries = unsupported.map { |name| UnsupportedEntry.new(name, top_supported, top_aliases) }
+      unsupported_entries.concat(collect_nested_unsupported(options, provided, non_string_natives, non_string_lists))
+      if unsupported_entries.empty?
         nil
       else
-        Failure.new(mask_no_log_values(unsupported_params_message(print_name, unsupported, options),
-          options, provided, non_string_natives, action_level), action_level,
+        Failure.new(mask_no_log_values(unsupported_params_message(print_name, unsupported_entries),
+          options, provided, non_string_natives, non_string_lists, action_level), action_level,
           omit_changed: result_keys_msg_only?(entry))
       end
     end
@@ -1135,25 +1183,12 @@ module Krikri
     private def mask_no_log_values(msg : String, options : Hash(String, JSON::Any),
                                    provided : Hash(String, String),
                                    non_string_natives : Hash(String, JSON::Any),
+                                   non_string_lists : Hash(String, JSON::Any),
                                    action_level : Bool) : String
       return msg if action_level
       secrets = [] of String
       options.each do |name, spec|
-        next unless spec["no_log"]?.try(&.as_bool?)
-        raw = provided[name]?
-        next unless raw
-        next if raw == Krikri::NONE_SENTINEL
-        if native = non_string_natives[name]?
-          collect_no_log_json(native, secrets)
-        else
-          collect_no_log_strings(raw, secrets)
-          # A marked bigint is a Python int whose str() is its bare digits,
-          # and that is the text remove_values censors - the marker itself
-          # never reaches a message (issue #1980).
-          if digits = Krikri.bigint_digits(raw)
-            secrets << digits
-          end
-        end
+        collect_option_no_log_secrets(name, spec, provided[name]?, non_string_natives, non_string_lists, secrets)
       end
       return msg if secrets.empty?
 
@@ -1172,6 +1207,37 @@ module Krikri
     # stringified (they can only equal/contain a secret as text). A wire value
     # with no native marker is a Python str, even when it spells "true" or a
     # number - only a list/dict's JSON text is a real container.
+    private def collect_option_no_log_secrets(name : String, spec : JSON::Any, raw : String?,
+                                              non_string_natives : Hash(String, JSON::Any),
+                                              non_string_lists : Hash(String, JSON::Any),
+                                              secrets : Array(String))
+      return unless raw && raw != Krikri::NONE_SENTINEL
+      if spec["no_log"]?.try(&.as_bool?)
+        collect_top_no_log_value(raw, non_string_natives[name]?, secrets)
+      end
+      if sub_options = spec["options"]?.try(&.as_h?)
+        if sub_spec_shaped?(spec)
+          value = non_string_natives[name]? || non_string_lists[name]? ||
+                  parse_json_or_nil(raw) || parsed_dict_value(raw) || JSON::Any.new(raw)
+          collect_nested_no_log_values(sub_options, value, secrets)
+        end
+      end
+    end
+
+    private def collect_top_no_log_value(raw : String, native : JSON::Any?, secrets : Array(String))
+      if native
+        collect_no_log_json(native, secrets)
+        return
+      end
+      collect_no_log_strings(raw, secrets)
+      # A marked bigint is a Python int whose str() is its bare digits,
+      # and that is the text remove_values censors - the marker itself
+      # never reaches a message (issue #1980).
+      if digits = Krikri.bigint_digits(raw)
+        secrets << digits
+      end
+    end
+
     private def collect_no_log_strings(raw : String, into : Array(String))
       parsed = parse_json_or_nil(raw)
       if parsed && (parsed.as_a? || parsed.as_h?)
@@ -1195,6 +1261,33 @@ module Krikri
         value.as_h.each_value { |item| collect_no_log_json(item, into) }
       when Int64, Float64
         into << inner.to_s
+      end
+    end
+
+    private def collect_nested_no_log_values(sub_options : Hash(String, JSON::Any), value : JSON::Any, into : Array(String))
+      (value.as_a? || [value]).each do |element|
+        if hash = nested_element_hash(element)
+          collect_nested_no_log_hash(sub_options, hash, into)
+        end
+      end
+    end
+
+    private def nested_element_hash(element : JSON::Any) : Hash(String, JSON::Any)?
+      if hash = element.as_h?
+        return hash
+      end
+      text = element.as_s?
+      text ? parsed_dict_value(text).try(&.as_h?) : nil
+    end
+
+    private def collect_nested_no_log_hash(sub_options : Hash(String, JSON::Any),
+                                           hash : Hash(String, JSON::Any), into : Array(String))
+      sub_options.each do |name, sub|
+        next unless nested = hash[name]?
+        collect_no_log_json(nested, into) if sub["no_log"]?.try(&.as_bool?)
+        if (nested_options = sub["options"]?.try(&.as_h?)) && sub_spec_shaped?(sub)
+          collect_nested_no_log_values(nested_options, nested, into)
+        end
       end
     end
 
@@ -1426,7 +1519,7 @@ module Krikri
       if msg = check_sub_spec_iterability(options, provided, non_string_natives, non_string_lists, order)
         return {msg, true}
       end
-      if msg = check_no_log_walk(options, provided, order)
+      if msg = check_no_log_walk(options, provided, non_string_natives, non_string_lists, order)
         return {msg, false}
       end
       if msg = check_mutually_exclusive(spec_owner, entry, provided, task_environment)
@@ -1436,7 +1529,7 @@ module Krikri
         return {msg, false}
       end
       if msg = check_types(options, provided, non_string_natives, non_string_lists, order)
-        return {msg, false}
+        return {msg, ModuleCrashWording.crash_msg?(msg)}
       end
       if msg = check_choices(options, provided, non_string_natives, non_string_lists, order)
         return {msg, false}
@@ -1543,18 +1636,373 @@ module Krikri
     # itself, so any non-empty spec there rejects an empty element dict
     # before the module body ever runs (issue #1832).
     private def sub_spec_element_error(spec : JSON::Any, element : JSON::Any, context : Array(String)) : String?
-      params_h = element.as_h? || return nil
-      if msg = sub_spec_mutually_exclusive_error(spec, params_h, context)
+      prepared = sub_spec_prepare_params(element, spec) || return nil
+      params, sub_options = prepared
+      if msg = sub_spec_mutually_exclusive_error(spec, params, context)
         return msg
       end
-      if msg = sub_spec_required_error(spec, element, context)
+      sub_spec_apply_defaults(sub_options, params)
+      if msg = sub_spec_required_error(spec, JSON::Any.new(params), context)
         return msg
       end
-      if msg = sub_spec_required_one_of_error(spec, params_h, context)
+      if msg = sub_spec_validate_types(sub_options, params, context)
         return msg
       end
+      if msg = sub_spec_choices_error(sub_options, params, context)
+        return msg
+      end
+      if msg = sub_spec_group_check_error(spec, params, context)
+        return msg
+      end
+      sub_spec_nested_error(sub_options, params, context)
+    end
+
+    private def sub_spec_prepare_params(element : JSON::Any, spec : JSON::Any) : {Hash(String, JSON::Any), Hash(String, JSON::Any)}?
+      params = element.as_h?.try(&.dup) || return nil
       sub_options = spec["options"]?.try(&.as_h?) || return nil
-      sub_spec_nested_error(sub_options, params_h, context)
+      build_alias_map(sub_options).each do |alias_name, canonical|
+        next unless params.has_key?(alias_name)
+        params[canonical] = params[alias_name]
+      end
+      {params, sub_options}
+    end
+
+    private def sub_spec_apply_defaults(sub_options : Hash(String, JSON::Any),
+                                        params : Hash(String, JSON::Any)) : Nil
+      sub_options.each do |name, sub|
+        next if params.has_key?(name)
+        if default = sub["default"]?
+          params[name] = default unless default.raw.nil?
+        end
+      end
+    end
+
+    private def sub_spec_validate_types(sub_options : Hash(String, JSON::Any),
+                                        params : Hash(String, JSON::Any),
+                                        context : Array(String)) : String?
+      sub_options.each do |name, sub|
+        next unless params.has_key?(name)
+        value = params[name]
+        default_nil = sub["default"]?.try(&.raw).nil?
+        next if value.raw.nil? && !spec_flag_truthy?(sub["required"]?) && default_nil
+        wanted = sub["type"]?.try(&.as_s?) || "str"
+        wire = sub_value_wire(value)
+        if error = type_error(name, wanted, wire, sub, value)
+          return add_nested_type_context(error, context)
+        end
+        elements_native = value.as_a? ? value : nil
+        if error = elements_type_error(name, sub, value.as_a? ? value.to_json : wire, elements_native, nil)
+          return add_nested_element_context(error, context)
+        end
+        params[name] = sub_convert_value(value, sub)
+      end
+      nil
+    end
+
+    private def sub_spec_group_check_error(spec : JSON::Any, params : Hash(String, JSON::Any),
+                                           context : Array(String)) : String?
+      if msg = sub_spec_required_together_error(spec, params, context)
+        return msg
+      end
+      if msg = sub_spec_required_one_of_error(spec, params, context)
+        return msg
+      end
+      if msg = sub_spec_required_if_error(spec, params, context)
+        return msg
+      end
+      sub_spec_required_by_error(spec, params, context)
+    end
+
+    private def spec_flag_truthy?(value : JSON::Any?) : Bool
+      return false unless value
+      case raw = value.raw
+      when Nil                     then false
+      when Bool                    then raw
+      when Int64, Int32            then raw != 0
+      when Float64                 then raw != 0.0
+      when String                  then !raw.empty?
+      when Array(JSON::Any)        then !raw.empty?
+      when Hash(String, JSON::Any) then !raw.empty?
+      else                              true
+      end
+    end
+
+    private def sub_value_wire(value : JSON::Any) : String
+      case raw = value.raw
+      when Nil          then Krikri::NONE_SENTINEL
+      when Bool         then raw ? "True" : "False"
+      when Int64, Int32 then raw.to_s
+      when Float64      then PyDump.py_float_str(raw)
+      when String       then raw
+      else                   value.to_json
+      end
+    end
+
+    private def add_nested_type_context(message : String, context : Array(String)) : String
+      return message if ModuleCrashWording.crash_msg?(message)
+      marker = " and we were unable to "
+      index = message.index(marker) || return message
+      message[0...index] + " found in '#{context.join(" -> ")}'." + message[index..]
+    end
+
+    private def add_nested_element_context(message : String, context : Array(String)) : String
+      return message if ModuleCrashWording.crash_msg?(message)
+      marker = " is of type "
+      index = message.index(marker) || return message
+      message[0...index] + " found in '#{context.join(" -> ")}'" + message[index..]
+    end
+
+    private def sub_convert_value(value : JSON::Any, spec : JSON::Any) : JSON::Any
+      case spec["type"]?.try(&.as_s?) || "str"
+      when "str"   then sub_convert_str(value)
+      when "bool"  then sub_convert_bool(value)
+      when "int"   then sub_convert_int(value)
+      when "float" then sub_convert_float(value)
+      when "list"  then sub_convert_list(value, spec)
+      when "dict"  then sub_convert_dict(value)
+      else              value
+      end
+    end
+
+    private def sub_convert_str(value : JSON::Any) : JSON::Any
+      case raw = value.raw
+      when String       then value
+      when Nil          then JSON::Any.new("")
+      when Bool         then JSON::Any.new(raw ? "True" : "False")
+      when Int64, Int32 then JSON::Any.new(raw.to_s)
+      when Float64      then JSON::Any.new(PyDump.py_float_str(raw))
+      when Array, Hash  then JSON::Any.new(python_value_repr(value, strict_quoting: true))
+      else                   value
+      end
+    end
+
+    private def sub_convert_bool(value : JSON::Any) : JSON::Any
+      conversion = PluginHelpers::BoolConversion
+      case raw = value.raw
+      when Bool         then value
+      when String       then JSON::Any.new(conversion.strict_string_value(raw) == true)
+      when Int64, Int32 then JSON::Any.new(raw != 0)
+      when Float64      then JSON::Any.new(raw != 0.0)
+      else                   value
+      end
+    end
+
+    private def sub_convert_int(value : JSON::Any) : JSON::Any
+      case raw = value.raw
+      when Int64, Int32, Bool then value
+      when Float64            then sub_convert_float_to_int(value, raw)
+      when String             then sub_convert_string_to_int(value, raw)
+      else                         value
+      end
+    end
+
+    private def sub_convert_float_to_int(value : JSON::Any, raw : Float64) : JSON::Any
+      return value unless raw.finite? && raw == raw.trunc
+      JSON::Any.new(raw.to_i64)
+    end
+
+    private def sub_convert_string_to_int(value : JSON::Any, raw : String) : JSON::Any
+      s = raw.strip
+      begin
+        bd = BigDecimal.new(s)
+        if bd == BigDecimal.new(bd.to_big_i)
+          begin
+            return JSON::Any.new(bd.to_big_i.to_i64)
+          rescue OverflowError
+          end
+        end
+      rescue ArgumentError | InvalidBigDecimalException
+      end
+      value
+    end
+
+    private def sub_convert_float(value : JSON::Any) : JSON::Any
+      case raw = value.raw
+      when Float64      then value
+      when Int64, Int32 then JSON::Any.new(raw.to_f64)
+      when Bool         then JSON::Any.new(raw ? 1.0 : 0.0)
+      when String       then (f = python_float_from_string(raw)) ? JSON::Any.new(f) : value
+      else                   value
+      end
+    end
+
+    private def sub_convert_list(value : JSON::Any, spec : JSON::Any) : JSON::Any
+      list = sub_list_members(value) || return value
+      if elements = spec["elements"]?.try(&.as_s?)
+        list = list.map { |item| sub_convert_value(item, JSON::Any.new({"type" => JSON::Any.new(elements)})) }
+      end
+      JSON::Any.new(list)
+    end
+
+    private def sub_list_members(value : JSON::Any) : Array(JSON::Any)?
+      raw = value.raw
+      if raw.is_a?(Array(JSON::Any))
+        raw
+      elsif raw.is_a?(String)
+        raw.split(",").map { |part| JSON::Any.new(part) }
+      elsif raw.is_a?(Bool) || raw.is_a?(Int64) || raw.is_a?(Int32) || raw.is_a?(Float64)
+        [sub_convert_str(value)]
+      end
+    end
+
+    private def sub_convert_dict(value : JSON::Any) : JSON::Any
+      case raw = value.raw
+      when Hash   then value
+      when String then parsed_dict_value(raw) || value
+      else             value
+      end
+    end
+
+    private def python_float_from_string(raw : String) : Float64?
+      s = raw.strip
+      return nil if s.empty?
+      unless s.matches?(/\A[+-]?(?:(?:(?:[0-9](?:_?[0-9])*)(?:\.(?:[0-9](?:_?[0-9])*)?)?|\.(?:[0-9](?:_?[0-9])*))(?:[eE][+-]?[0-9](?:_?[0-9])*)?|inf(?:inity)?|nan)\z/i)
+        return nil
+      end
+      s.delete('_').to_f64?
+    rescue ArgumentError
+      nil
+    end
+
+    private def missing_choice_members(members, allowed : Array(String)) : Array(String)
+      members.map { |item| choice_member_text(item) }.reject { |item| allowed.includes?(item) }
+    end
+
+    private def choice_member_text(item) : String
+      if item.is_a?(String)
+        bigint_text(item)
+      elsif text = item.as_s?
+        bigint_text(text)
+      else
+        python_value_repr(item, strict_quoting: true)
+      end
+    end
+
+    private def choice_scalar_text(value : JSON::Any) : String
+      case raw = value.raw
+      when Nil          then "None"
+      when Bool         then raw ? "True" : "False"
+      when Int64, Int32 then raw.to_s
+      when Float64      then PyDump.py_float_str(raw)
+      when String       then raw
+      else                   python_value_repr(value, strict_quoting: true)
+      end
+    end
+
+    private def sub_spec_choices_error(sub_options : Hash(String, JSON::Any),
+                                       params : Hash(String, JSON::Any),
+                                       context : Array(String)) : String?
+      sub_options.each do |name, spec|
+        choices = spec["choices"]?.try(&.as_a?) || next
+        next unless params.has_key?(name)
+        allowed = choices_strings(choices)
+        value = params[name]
+        if members = value.as_a?
+          missing = members.map { |item| choice_scalar_text(item) }.reject { |item| allowed.includes?(item) }
+          unless missing.empty?
+            return "value of #{name} must be one or more of: #{allowed.join(", ")}. " \
+                   "Got no match for: #{missing.join(", ")} found in #{context.join(" -> ")}"
+          end
+        else
+          text_value = choice_scalar_text(value)
+          unless allowed.includes?(text_value)
+            if text_value == "True" || text_value == "False"
+              set = text_value == "True" ? BOOL_TRUE_CHOICES : BOOL_FALSE_CHOICES
+              overlap = allowed.select { |choice| set.includes?(choice) }
+              if overlap.size == 1
+                params[name] = JSON::Any.new(overlap.first)
+                next
+              end
+            end
+            return "value of #{name} must be one of: #{allowed.join(", ")}, got: #{text_value} found in #{context.join(" -> ")}"
+          end
+        end
+      end
+      nil
+    end
+
+    private def sub_spec_required_together_error(spec : JSON::Any, params : Hash(String, JSON::Any),
+                                                 context : Array(String)) : String?
+      groups = spec["required_together"]?.try(&.as_a?) || return nil
+      groups.each do |group|
+        names = group.as_a.map(&.as_s)
+        present = names.count { |name| params.has_key?(name) }
+        if present > 0 && present < names.size
+          return "parameters are required together: #{names.join(", ")} found in #{context.join(" -> ")}"
+        end
+      end
+      nil
+    end
+
+    private def sub_spec_required_if_error(spec : JSON::Any, params : Hash(String, JSON::Any),
+                                           context : Array(String)) : String?
+      requirements = spec["required_if"]?.try(&.as_a?) || return nil
+      sub_options = spec["options"]?.try(&.as_h?)
+      requirements.each do |req|
+        parts = req.as_a
+        key = parts[0].as_s
+        val = parts[1]
+        reqs = parts[2].as_a.map(&.as_s)
+        is_one_of = parts.size > 3 && parts[3].as_bool
+        next unless params.has_key?(key)
+        current = params[key]
+        next unless sub_value_matches?(current, val, sub_options.try { |opts| opts[key]? })
+        missing = reqs.reject { |needed| params.has_key?(needed) }
+        max_missing = is_one_of ? reqs.size : 0
+        if missing.size >= max_missing && !missing.empty?
+          requires = is_one_of ? "any" : "all"
+          return "#{key} is #{python_literal(val)} but #{requires} of the following are missing: #{missing.join(", ")} found in #{context.join(" -> ")}"
+        end
+      end
+      nil
+    end
+
+    private def sub_value_matches?(current : JSON::Any, expected : JSON::Any, spec : JSON::Any?) : Bool
+      case expected.raw
+      when Bool         then sub_bool_matches?(current, expected, spec)
+      when String       then choice_scalar_text(current) == expected.as_s
+      when Int64, Int32 then sub_int_matches?(current, expected.as_i64)
+      when Float64      then sub_float_matches?(current, expected.as_f)
+      else                   false
+      end
+    end
+
+    private def sub_bool_matches?(current : JSON::Any, expected : JSON::Any, spec : JSON::Any?) : Bool
+      return false unless spec.try(&.["type"]?.try(&.as_s?)) == "bool"
+      current.as_bool? == expected.as_bool
+    end
+
+    private def sub_int_matches?(current : JSON::Any, expected : Int64) : Bool
+      case raw = current.raw
+      when Int64, Int32 then raw.to_i64 == expected
+      when Float64      then raw == expected.to_f64
+      when Bool         then (raw ? 1_i64 : 0_i64) == expected
+      else                   false
+      end
+    end
+
+    private def sub_float_matches?(current : JSON::Any, expected : Float64) : Bool
+      case raw = current.raw
+      when Float64      then raw == expected
+      when Int64, Int32 then raw.to_f64 == expected
+      when Bool         then (raw ? 1.0 : 0.0) == expected
+      else                   false
+      end
+    end
+
+    private def sub_spec_required_by_error(spec : JSON::Any, params : Hash(String, JSON::Any),
+                                           context : Array(String)) : String?
+      requirements = spec["required_by"]?.try(&.as_h?) || return nil
+      requirements.each do |key, requirement|
+        next unless current = params[key]?
+        next if current.raw.nil?
+        reqs = requirement.as_a?.try(&.map(&.as_s)) || [requirement.as_s]
+        missing = reqs.reject { |needed| (value = params[needed]?) && !value.raw.nil? }
+        unless missing.empty?
+          return "missing parameter(s) required by '#{key}': #{missing.join(", ")} found in #{context.join(" -> ")}"
+        end
+      end
+      nil
     end
 
     # check_mutually_exclusive over the nested dict. Every violating group
@@ -1604,7 +2052,7 @@ module Krikri
     private def sub_spec_missing_keys(sub_options : Hash(String, JSON::Any),
                                       params_h : Hash(String, JSON::Any)) : Array(String)
       sub_options.select do |name, sub|
-        next false unless sub["required"]?.try(&.as_bool?) == true
+        next false unless spec_flag_truthy?(sub["required"]?)
         next false if params_h.has_key?(name)
         default = sub["default"]?
         !(default && !default.raw.nil?)
@@ -2085,7 +2533,10 @@ module Krikri
     # level into the sub-spec recursively. Elements that are neither
     # strings nor dicts fail with Ansible's own (format-arg-swapped)
     # "Value 'x' in the sub parameter field 'y' must be a ..." wording.
-    private def check_no_log_walk(options : Hash(String, JSON::Any), provided : Hash(String, String), order : Array(String)?) : String?
+    private def check_no_log_walk(options : Hash(String, JSON::Any), provided : Hash(String, String),
+                                  non_string_natives : Hash(String, JSON::Any),
+                                  non_string_lists : Hash(String, JSON::Any),
+                                  order : Array(String)?) : String?
       ordered_option_pairs(options, order).each do |name, spec|
         sub_spec = spec["options"]?.try(&.as_h?) || next
         wanted = spec["type"]?.try(&.as_s?) || "str"
@@ -2094,8 +2545,8 @@ module Krikri
         raw = provided[name]?
         next unless raw
         next if raw == Krikri::NONE_SENTINEL
-        json = parse_json_or_nil(raw)
-        error = no_log_walk_elements(sub_spec, json || JSON::Any.new(raw), name, wanted)
+        value = non_string_natives[name]? || non_string_lists[name]? || parse_json_or_nil(raw) || JSON::Any.new(raw)
+        error = no_log_walk_elements(sub_spec, value, name, wanted)
         return error if error
       end
       nil
@@ -2155,7 +2606,7 @@ module Krikri
     # parse JSON or key=value" TypeError. Returns the error text, or nil
     # when the string parses.
     private def check_type_dict_error(raw : String) : String?
-      if raw.strip.starts_with?("{")
+      if raw.starts_with?("{")
         json = parse_json_or_nil(raw)
         return nil if json && json.as_h?
         # check_type_dict's literal_eval fallback: a single-quoted Python
@@ -2210,7 +2661,7 @@ module Krikri
     # validated without building a dict - the recursion then simply
     # finds no sub-values).
     private def parsed_dict_value(raw : String) : JSON::Any?
-      if raw.strip.starts_with?("{")
+      if raw.starts_with?("{")
         json = parse_json_or_nil(raw)
         return json if json && json.as_h?
         literal = PythonLiteral.dict_json(raw)
@@ -2235,7 +2686,7 @@ module Krikri
       when Nil     then "None"
       when Bool    then raw ? "True" : "False"
       when Int64   then raw.to_s
-      when Float64 then raw.to_s
+      when Float64 then PyDump.py_float_str(raw)
         # Strict quoting is Python repr() throughout (real's repr escapes
         # control characters); bare mode keeps the wire's unquoted members,
         # but a key still cannot carry a raw newline into the failure text.
@@ -2363,7 +2814,7 @@ module Krikri
       when Int64, Int32
         native_value == 0 || native_value == 1 ? :converted : conversion.error(name, "int", conversion.detail(native_value.to_s))
       when Float64
-        native_value == 0.0 || native_value == 1.0 ? :converted : conversion.error(name, "float", conversion.detail(native_value.to_s))
+        native_value == 0.0 || native_value == 1.0 ? :converted : conversion.error(name, "float", conversion.detail(PyDump.py_float_str(native_value)))
       end
     end
 
@@ -2406,14 +2857,13 @@ module Krikri
       # (`timeout: [30]` -> "[30]", `timeout: {'a': 'b'}` ->
       # "{'a': 'b'}", live-verified vs 2.21.6).
       if native
-        case native_value = native.raw
-        when Int64, Int32, Bool
-          return nil
-        when Float64
-          return nil if native_value.finite? && native_value == native_value.trunc
-          return "argument '#{name}' is of type float and we were unable to convert to int: " \
-                 "\"#{python_value_repr(native)}\" cannot be converted to an int"
+        case verdict = int_native_type_error(name, native)
+        when String then return verdict
+        when :ok    then return nil
         end
+      end
+      if kind == :str && decimal_infinity?(raw)
+        return ModuleCrashWording.brief("cannot convert Infinity to integer")
       end
       case kind
       when :bool
@@ -2423,10 +2873,24 @@ module Krikri
       when :str
         return nil if int_like?(raw)
         "argument '#{name}' is of type str and we were unable to convert to int: " \
-        "\"'#{raw}'\" cannot be converted to an int"
+        "\"#{ResultDisplay.python_repr_string(raw)}\" cannot be converted to an int"
       else
         "argument '#{name}' is of type #{kind} and we were unable to convert to int: " \
         "\"#{python_repr(kind, raw, strict_quoting: true)}\" cannot be converted to an int"
+      end
+    end
+
+    private def int_native_type_error(name : String, native : JSON::Any) : String | Symbol
+      case native_value = native.raw
+      when Int64, Int32, Bool
+        :ok
+      when Float64
+        return ModuleCrashWording.brief("cannot convert Infinity to integer") if native_value.infinite?
+        return :ok if native_value.finite? && native_value == native_value.trunc
+        "argument '#{name}' is of type float and we were unable to convert to int: " \
+        "\"#{python_value_repr(native)}\" cannot be converted to an int"
+      else
+        :none
       end
     end
 
@@ -2448,9 +2912,9 @@ module Krikri
       when :int
         nil
       when :str
-        return nil if int_like?(raw)
+        return nil if python_int_string?(raw)
         "argument '#{name}' is of type str and we were unable to convert to int: " \
-        "invalid literal for int() with base 10: '#{raw}'"
+        "invalid literal for int() with base 10: #{ResultDisplay.python_repr_string(raw)}"
       else
         # int()'s own TypeError names the value's Python class, which for a
         # marked container is the datatag wrapper the module process
@@ -2470,6 +2934,12 @@ module Krikri
     # TypeError text behind it. A None value is skipped by the validator
     # itself (neither required nor defaulted), so a bare `var:` never
     # fails (live-verified vs 2.19.11: var: 5 / var: true / var: [a, b]).
+    private def plain_string_native?(native : JSON::Any?) : Bool
+      return false unless native
+      raw = native.raw
+      raw.is_a?(String) && !Krikri.bigint_digits(raw)
+    end
+
     private def str_no_conversion_type_error(name : String, raw : String, kind : Symbol, native : JSON::Any?) : String?
       # An UNMARKED wire string is a Python str, even when its text happens
       # to parse as JSON: `var: "[1, 2]"` is a quoted YAML string that real
@@ -2479,6 +2949,7 @@ module Krikri
       # so the JSON probe must not reclassify a plain string. A JSON object
       # keeps its dict report because a genuine `var: {a: 1}` mapping also
       # reaches the wire as bare JSON text (live-verified vs 2.21.6).
+      return nil if plain_string_native?(native)
       return nil if native.nil? && kind != :dict && kind != :int
       reported =
         if native
@@ -2615,15 +3086,31 @@ module Krikri
     # splits on commas (or stands alone) - see the native elements probes.
     private def element_values(raw : String, native : JSON::Any?, native_list : JSON::Any?) : Array(JSON::Any)
       if native
-        return native.as_a? || [native]
+        if arr = native.as_a?
+          return arr
+        end
+        if native.raw.is_a?(String)
+          return comma_separated_values(raw)
+        end
+        return [element_scalar_wire(native)]
       end
       return native_list.as_a if native_list && native_list.as_a?
       json = parse_json_or_nil(raw)
       return json.as_a if json && json.as_a?
-      if raw.includes?(",")
-        return raw.split(",").map { |part| JSON::Any.new(part) }
+      comma_separated_values(raw)
+    end
+
+    private def comma_separated_values(raw : String) : Array(JSON::Any)
+      raw.includes?(",") ? raw.split(",").map { |part| JSON::Any.new(part) } : [JSON::Any.new(raw)]
+    end
+
+    private def element_scalar_wire(native : JSON::Any) : JSON::Any
+      case raw_value = native.raw
+      when Bool         then JSON::Any.new(raw_value ? "True" : "False")
+      when Int64, Int32 then JSON::Any.new(raw_value.to_s)
+      when Float64      then JSON::Any.new(PyDump.py_float_str(raw_value))
+      else                   native
       end
-      [JSON::Any.new(raw)]
     end
 
     # One element against the int checker: bools pass (a Python bool IS an
@@ -2640,9 +3127,10 @@ module Krikri
         "Elements value for option '#{name}' is of type float and we were unable to convert to int: " \
         "\"#{repr}\" cannot be converted to an int"
       when String
+        return ModuleCrashWording.brief("cannot convert Infinity to integer") if decimal_infinity?(raw)
         return nil if int_like?(raw)
         "Elements value for option '#{name}' is of type str and we were unable to convert to int: " \
-        "\"'#{raw}'\" cannot be converted to an int"
+        "\"#{ResultDisplay.python_repr_string(raw)}\" cannot be converted to an int"
       when Nil
         "Elements value for option '#{name}' is of type NoneType and we were unable to convert to int: " \
         "\"None\" cannot be converted to an int"
@@ -2685,7 +3173,6 @@ module Krikri
       if native && (native_kind = native_value_kind(native))
         return native_kind
       end
-      return :bool if raw == "true" || raw == "false"
       return :list if json && json.as_a?
       return :dict if json && json.as_h?
       :str
@@ -2767,6 +3254,7 @@ module Krikri
       # (issue #1979).
       return true if Krikri.bigint_digits(raw)
       s = raw.strip
+      return false if decimal_infinity?(s) || decimal_nan?(s)
       begin
         bd = BigDecimal.new(s)
         bd == BigDecimal.new(bd.to_big_i)
@@ -2775,11 +3263,40 @@ module Krikri
       end
     end
 
+    # decimal.Decimal's non-finite spellings whose int() conversion raises
+    # OverflowError, which check_type_int does NOT catch - the exception
+    # escapes the validator and becomes the module's own failure text.
+    private def decimal_infinity?(raw : String) : Bool
+      s = raw.strip.downcase
+      s == "inf" || s == "infinity" || s == "+inf" || s == "+infinity" || s == "-inf" || s == "-infinity"
+    end
+
+    private def decimal_nan?(raw : String) : Bool
+      s = raw.strip.downcase
+      s == "nan" || s == "snan" || s == "+nan" || s == "-nan" || s == "+snan" || s == "-snan"
+    end
+
+    # Python int(str)'s base-10 grammar (used by pause's int CALLABLE):
+    # optional surrounding whitespace and sign, digits with single
+    # underscores only BETWEEN digits. No decimal point, exponent, or hex.
+    private def python_int_string?(raw : String) : Bool
+      s = raw.strip
+      return false if s.empty?
+      body = s
+      if body.starts_with?('+') || body.starts_with?('-')
+        body = body[1..]
+      end
+      body.matches?(/\A[0-9](?:_?[0-9])*\z/)
+    end
+
     private def float_like?(raw : String) : Bool
       s = raw.strip
       return false if s.empty?
+      unless s.matches?(/\A[+-]?(?:(?:(?:[0-9](?:_?[0-9])*)(?:\.(?:[0-9](?:_?[0-9])*)?)?|\.(?:[0-9](?:_?[0-9])*))(?:[eE][+-]?[0-9](?:_?[0-9])*)?|inf(?:inity)?|nan)\z/i)
+        return false
+      end
       begin
-        s.to_f64
+        s.delete('_').to_f64
         true
       rescue ArgumentError
         false
@@ -2875,7 +3392,7 @@ module Krikri
         native_failure, members = native_choices_outcome(name, spec, raw, allowed, native, non_string_lists[name]?, json, members)
         return native_failure if native_failure
         if members
-          missing = members.map { |item| bigint_text(item.to_s) }.reject { |item| allowed.includes?(item) }
+          missing = missing_choice_members(members, allowed)
           unless missing.empty?
             return "value of #{name} must be one or more of: #{allowed.join(", ")}. " \
                    "Got no match for: #{missing.join(", ")}"
@@ -2923,7 +3440,7 @@ module Krikri
     # checks see the choice, exactly like real's in-place
     # parameters[param] mutation.
     private def rewrites_to_bool_choice?(name : String, value : String, allowed : Array(String), provided : Hash(String, String)) : Bool
-      bool_choices = value.downcase == "true" ? BOOL_TRUE_CHOICES : value.downcase == "false" ? BOOL_FALSE_CHOICES : nil
+      bool_choices = value == "True" ? BOOL_TRUE_CHOICES : value == "False" ? BOOL_FALSE_CHOICES : nil
       overlap = bool_choices.try { |set| allowed.select { |choice| set.includes?(choice) } }
       return false unless overlap && overlap.size == 1
       provided[name] = overlap.first
@@ -3066,10 +3583,21 @@ module Krikri
     end
 
     # Ansible's UnsupportedError wording: the offending names sorted, then
-    # the spec's own option names sorted with ONE trailing parenthetical
-    # holding all the spec's aliases sorted together.
-    private def unsupported_params_message(print_name : String, unsupported : Array(String), options : Hash(String, JSON::Any)) : String
-      names = options.keys.sort!
+    # the supported set stored for the LAST unsupported entry, with its
+    # aliases in one trailing parenthetical.
+    private def unsupported_params_message(print_name : String, entries : Array(UnsupportedEntry)) : String
+      names = entries.map(&.name)
+      names.sort!
+      last = entries.last
+      supported = last.supported.join(", ")
+      supported += " (#{last.aliases.join(", ")})" unless last.aliases.empty?
+      "Unsupported parameters for (#{print_name}) module: #{names.join(", ")}. " \
+      "Supported parameters include: #{supported}."
+    end
+
+    private def option_support(options : Hash(String, JSON::Any)) : {Array(String), Array(String)}
+      names = options.keys
+      names.sort!
       aliases = [] of String
       options.each_value do |spec|
         if list = spec["aliases"]?.try(&.as_a?)
@@ -3077,9 +3605,54 @@ module Krikri
         end
       end
       aliases.sort!
-      supported = aliases.empty? ? names.join(", ") : "#{names.join(", ")} (#{aliases.join(", ")})"
-      "Unsupported parameters for (#{print_name}) module: #{unsupported.sort.join(", ")}. " \
-      "Supported parameters include: #{supported}."
+      {names, aliases}
+    end
+
+    private def collect_nested_unsupported(options : Hash(String, JSON::Any), provided : Hash(String, String),
+                                           non_string_natives : Hash(String, JSON::Any),
+                                           non_string_lists : Hash(String, JSON::Any)) : Array(UnsupportedEntry)
+      entries = [] of UnsupportedEntry
+      options.each do |name, spec|
+        next unless sub_spec_shaped?(spec)
+        sub_options = spec["options"]?.try(&.as_h?) || next
+        raw = provided[name]?
+        next unless raw
+        next if raw == Krikri::NONE_SENTINEL
+        value = sub_spec_walk_value(raw, non_string_natives[name]?, non_string_lists[name]?)
+        (value.as_a? || [value]).each do |element|
+          if hash = element.as_h?
+            collect_nested_unsupported_params(sub_options, hash, [name], entries)
+          end
+        end
+      end
+      entries
+    end
+
+    private def collect_nested_unsupported_params(sub_options : Hash(String, JSON::Any),
+                                                  params_h : Hash(String, JSON::Any),
+                                                  context : Array(String),
+                                                  entries : Array(UnsupportedEntry))
+      alias_map = build_alias_map(sub_options)
+      legal = sub_options.keys + alias_map.keys
+      supported, aliases = option_support(sub_options)
+      params_h.each_key do |key|
+        next if legal.includes?(key)
+        entries << UnsupportedEntry.new((context + [key]).join("."), supported, aliases)
+      end
+      sub_options.each do |name, sub|
+        next unless sub_spec_shaped?(sub)
+        nested_options = sub["options"]?.try(&.as_h?) || next
+        next unless nested = params_h[name]?
+        (nested.as_a? || [nested]).each do |element|
+          if hash = element.as_h?
+            collect_nested_unsupported_params(nested_options, hash, context + [name], entries)
+          elsif text = element.as_s?
+            if parsed = parsed_dict_value(text).try(&.as_h?)
+              collect_nested_unsupported_params(nested_options, parsed, context + [name], entries)
+            end
+          end
+        end
+      end
     end
 
     # Action-only directives with a fixed supported set (debug/pause/

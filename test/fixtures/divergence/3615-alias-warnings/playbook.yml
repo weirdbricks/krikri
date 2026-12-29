@@ -1,0 +1,21 @@
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: nested alias warning on a module failure
+      containers.podman.podman_image:
+        name: foo
+        push_args:
+          dest: registry.example/x
+          destination: registry.example/x
+        bogus_top: 1
+      ignore_errors: true
+
+    - name: successful module alias warning in result
+      ansible.builtin.stat:
+        path: /etc/hostname
+        name: /etc/hosts
+      register: r_stat
+
+    - name: show registered warnings
+      ansible.builtin.debug:
+        var: r_stat.warnings

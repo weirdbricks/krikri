@@ -630,7 +630,12 @@ module Krikri
       # conversion, choices, the recursive sub-spec walk, and the
       # unsupported-parameters message last - every error collected, in
       # that order (see Krikri::ArgumentSpecValidation).
-      errors = ArgumentSpecValidation.validate(options, parameters)
+      errors = begin
+        ArgumentSpecValidation.validate(options, parameters)
+      rescue ex : ArgumentSpecValidation::ActionFailure
+        validate_args_action_failure(task, host, ex.message || "")
+        return
+      end
 
       # The action's own return value, in its insertion order: the success
       # path is {changed, msg, validate_args_context}, the failure path
@@ -832,6 +837,10 @@ module Krikri
     # the task, and the fatal msg keeps the "Task failed: " brief with no
     # argument_errors/argument_spec_data keys (live-verified vs 2.21.6).
     private def validate_args_action_failure(task : Task, host : Host, message : String) : Nil
+      if !task.validate_argument_spec_kw.c_inline? && task.source_file.nil?
+        options = task.validate_argument_spec_kw.c_options || Hash(String, JSON::Any).new
+        emit_validate_args_action_failure_block(task, message, options)
+      end
       result = JSON::Any.new({
         "changed"               => JSON::Any.new(false),
         "failed"                => JSON::Any.new(true),
@@ -1465,12 +1474,13 @@ module Krikri
     # context is {} for the inline (user-written) form - real injects the
     # role context into the SYNTHESIZED task's args only.
     private def validate_args_action_repr(task : Task, options : Hash(String, JSON::Any)) : String
+      argument_spec_value = non_dict_argument_spec_value(task) || JSON::Any.new(options)
       if task.validate_argument_spec_kw.c_play?
         return ResultDisplay.python_repr(JSON::Any.new({
           "name"   => JSON::Any.new(task.name),
           "action" => JSON::Any.new("ansible.builtin.validate_argument_spec"),
           "args"   => JSON::Any.new({
-            "argument_spec"         => JSON::Any.new(options),
+            "argument_spec"         => argument_spec_value,
             "validate_args_context" => JSON::Any.new(validate_args_context_hash(task)),
           } of String => JSON::Any),
         } of String => JSON::Any))
@@ -1478,11 +1488,19 @@ module Krikri
       ResultDisplay.python_repr(JSON::Any.new({
         "action" => JSON::Any.new("ansible.builtin.validate_argument_spec"),
         "args"   => JSON::Any.new({
-          "argument_spec"         => JSON::Any.new(options),
+          "argument_spec"         => argument_spec_value,
           "provided_arguments"    => JSON::Any.new(task.validate_argument_spec_kw.c_provided || {} of String => JSON::Any),
           "validate_args_context" => JSON::Any.new(validate_args_context_hash(task)),
         } of String => JSON::Any),
       } of String => JSON::Any))
+    end
+
+    private def non_dict_argument_spec_value(task : Task) : JSON::Any?
+      return nil unless task.validate_argument_spec_kw.c_non_dict_type
+      raw = task.validate_argument_spec_kw.c_raw_options || return nil
+      JSON.parse(raw)
+    rescue JSON::ParseException
+      nil
     end
 
     # The validate_args_context the failing result (and repr) carries:
@@ -1490,10 +1508,10 @@ module Krikri
     # the inline form (real's action reads it from the task args, which
     # only the play iterator or role invocation populates).
     private def validate_args_context_hash(task : Task) : Hash(String, JSON::Any)
-      if task.validate_argument_spec_kw.c_inline?
-        {} of String => JSON::Any
-      elsif context = task.validate_argument_spec_kw.c_context
+      if context = task.validate_argument_spec_kw.c_context
         context
+      elsif task.validate_argument_spec_kw.c_inline?
+        {} of String => JSON::Any
       else
         {
           "type"               => JSON::Any.new("role"),
@@ -1511,6 +1529,17 @@ module Krikri
     # python-repr of the action call - no "Task failed." segment and no
     # "caused by" stanza (live-captured vs 2.21.6, issue #103 role repro).
     private def emit_validate_args_spec_failure_block(task : Task, message : String, options : Hash(String, JSON::Any)) : Nil
+      text = String.build do |io|
+        io << "[ERROR]: Task failed: " << message << "\n"
+        io << "Origin: <unknown>\n"
+        io << "\n" << Krikri::ResultDisplay.shorten_event_source(validate_args_action_repr(task, options)) << "\n"
+        io << "\n"
+      end
+      return unless @@validate_args_error_blocks_seen.add?(text)
+      puts text
+    end
+
+    private def emit_validate_args_action_failure_block(task : Task, message : String, options : Hash(String, JSON::Any)) : Nil
       text = String.build do |io|
         io << "[ERROR]: Task failed: " << message << "\n"
         io << "Origin: <unknown>\n"
@@ -2412,7 +2441,25 @@ module Krikri
       # SHADOWS ansible-core's for the module a task in it runs - see
       # attach_role_module_utils_shadow_deprecations.
       result = attach_role_module_utils_shadow_deprecations(task, result)
-      result
+      attach_success_alias_warnings(task, result)
+    end
+
+    private def attach_success_alias_warnings(task : Task, result : JSON::Any) : JSON::Any
+      return result if Krikri.result_failed_flag(result)
+      return result if result["skipped"]?.try(&.as_bool?) == true
+      return result if result["unreachable"]?.try(&.as_bool?) == true
+      warnings = ArgspecValidator.alias_warnings(task.module_name, task.params)
+      return result if warnings.empty?
+      hash = result.as_h? || return result
+      existing = hash["warnings"]?.try(&.as_a?)
+      existing_texts = existing ? existing.compact_map(&.as_s?) : [] of String
+      additions = warnings.reject { |warning| existing_texts.includes?(warning) }
+      return result if additions.empty?
+      merged = existing ? existing.to_a : [] of JSON::Any
+      additions.each { |warning| merged << JSON::Any.new(warning) }
+      updated = hash.dup
+      updated["warnings"] = JSON::Any.new(merged)
+      JSON::Any.new(updated)
     end
 
     # finish_single_task's register booking, moved verbatim out of it (issue #3445).

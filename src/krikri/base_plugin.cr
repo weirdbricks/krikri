@@ -621,6 +621,8 @@ module Krikri
         # issue #2537).
         @non_string_params[key] = value
         value.to_json
+      elsif (text = value.as_s?) && (quoted = Krikri.quoted_string_scalar(text))
+        quoted
       elsif (native = Krikri.non_string_scalar(value.as_s?))
         # A parser-marked non-string YAML literal: demote to the same plain
         # string stringify_value always produced (no plugin that never asks
@@ -650,6 +652,18 @@ module Krikri
 
     def initialize(@config : JSON::Any)
       @host = Host.from_json(@config["host"])
+
+      if params_json = @config["params"]?
+        if params_hash = params_json.as_h?
+          demotions = [] of {String, JSON::Any}
+          params_hash.each do |key, value|
+            if (text = value.as_s?) && (quoted = Krikri.quoted_string_scalar(text))
+              demotions << {key, JSON::Any.new(quoted)}
+            end
+          end
+          demotions.each { |(key, value)| params_hash[key] = value }
+        end
+      end
 
       # Parse params
       @params = Hash(String, String).new

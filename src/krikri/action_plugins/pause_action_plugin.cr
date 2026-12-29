@@ -240,9 +240,19 @@ module Krikri
         when Float64 then raw.to_i64
         end
       else
-        f = value.to_f?
-        return nil unless f && f.finite?
-        f.to_i64
+        s = value.strip
+        sign = 1_i64
+        if s.starts_with?('-')
+          sign = -1_i64
+          s = s[1..]
+        elsif s.starts_with?('+')
+          s = s[1..]
+        end
+        return nil unless s.matches?(/\A[0-9](?:_?[0-9])*\z/)
+        digits = s.delete('_')
+        parsed = digits.to_i64?
+        return nil unless parsed
+        sign * parsed
       end
     end
 

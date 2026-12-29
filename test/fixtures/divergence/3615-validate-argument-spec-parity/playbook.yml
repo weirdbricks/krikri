@@ -1,0 +1,95 @@
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: bytes conversion
+      ansible.builtin.validate_argument_spec:
+        argument_spec: {x: {type: bytes}}
+        provided_arguments: {x: "1K"}
+      ignore_errors: true
+
+    - name: bits conversion
+      ansible.builtin.validate_argument_spec:
+        argument_spec: {x: {type: bits}}
+        provided_arguments: {x: "1K"}
+      ignore_errors: true
+
+    - name: path expansion before choices
+      ansible.builtin.validate_argument_spec:
+        argument_spec: {x: {type: path, choices: ["/nope"]}}
+        provided_arguments: {x: "~/foo"}
+      ignore_errors: true
+
+    - name: jsonarg container python json dumps
+      ansible.builtin.validate_argument_spec:
+        argument_spec: {x: {type: jsonarg, choices: ['{"a": 1}']}}
+        provided_arguments: {x: {a: 1}}
+      ignore_errors: true
+
+    - name: falsy elements skips elements check
+      ansible.builtin.validate_argument_spec:
+        argument_spec: {x: {type: list, elements: "", choices: [a]}}
+        provided_arguments: {x: "ab"}
+      ignore_errors: true
+
+    - name: elements on non-list value
+      ansible.builtin.validate_argument_spec:
+        argument_spec: {x: {type: int, elements: str}}
+        provided_arguments: {x: 5}
+      ignore_errors: true
+
+    - name: truthy required flag
+      ansible.builtin.validate_argument_spec:
+        argument_spec: {x: {type: str, required: 1}}
+      ignore_errors: true
+
+    - name: null aliases accepted
+      ansible.builtin.validate_argument_spec:
+        argument_spec: {x: {type: str, aliases: null}}
+        provided_arguments: {x: "a"}
+      ignore_errors: true
+
+    - name: non-string type value
+      ansible.builtin.validate_argument_spec:
+        argument_spec: {x: {type: 5}}
+        provided_arguments: {x: "a"}
+      ignore_errors: true
+
+    - name: no_log list elements wording
+      ansible.builtin.validate_argument_spec:
+        argument_spec:
+          x:
+            type: list
+            elements: dict
+            options:
+              a: {type: int}
+        provided_arguments: {x: [1]}
+      ignore_errors: true
+
+    - name: arbitrary precision int accepted
+      ansible.builtin.validate_argument_spec:
+        argument_spec: {x: {type: int}}
+        provided_arguments: {x: "9223372036854775808"}
+      ignore_errors: true
+
+    - name: infinity int is an action failure
+      ansible.builtin.validate_argument_spec:
+        argument_spec: {x: {type: int}}
+        provided_arguments: {x: "inf"}
+      ignore_errors: true
+
+    - name: explicit validate_args_context is preserved
+      ansible.builtin.validate_argument_spec:
+        argument_spec: {x: {type: int}}
+        provided_arguments: {x: bad}
+        validate_args_context:
+          role_name: myrole
+          role_path: /tmp/x
+          role_entry_point: main
+          collection_name: foo.bar
+      ignore_errors: true
+
+    - name: non-mapping option spec
+      ansible.builtin.validate_argument_spec:
+        argument_spec: {x: str}
+        provided_arguments: {x: "a"}
+      ignore_errors: true

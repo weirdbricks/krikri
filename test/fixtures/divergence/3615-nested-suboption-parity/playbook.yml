@@ -1,0 +1,52 @@
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: nested choice invalid beats top bogus
+      community.docker.docker_container:
+        name: krikri_probe_3615
+        image: alpine
+        mounts:
+          - {source: /tmp, target: /tmp, type: bogus_type}
+        bogus_top: 1
+      ignore_errors: true
+
+    - name: nested bool type invalid
+      community.docker.docker_container:
+        name: krikri_probe_3615
+        image: alpine
+        mounts:
+          - {source: /tmp, target: /tmp, type: bind, read_only: notabool}
+        bogus_top: 1
+      ignore_errors: true
+
+    - name: nested unsupported suboption
+      ansible.builtin.alternatives:
+        name: foo
+        path: /bin/true
+        subcommands:
+          - {name: x, path: /bin/true, link: /tmp/krikri_3615_link, bogus_sub: 1}
+        bogus_top: 1
+      ignore_errors: true
+
+    - name: nested unsupported dict suboption
+      ansible.builtin.iptables:
+        chain: INPUT
+        tcp_flags: {a: 1}
+        bogus_top: 1
+      ignore_errors: true
+
+    - name: nested no_log secret masked
+      community.docker.docker_image_build:
+        name: probe
+        path: /tmp
+        secrets:
+          - {id: s1, type: value, value: SECRETVALUE}
+        tls: SECRETVALUE
+      ignore_errors: true
+
+    - name: copy content is dropped before module no_log masking
+      ansible.builtin.copy:
+        dest: /tmp/krikri_3615_copy_out
+        content: SECRETVALUE
+        force: SECRETVALUE
+      ignore_errors: true

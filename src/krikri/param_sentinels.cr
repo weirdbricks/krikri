@@ -92,6 +92,15 @@ module Krikri
   # TaskExecutor#whole_span_native_param_wire).
   NON_STRING_PARAM_PREFIX = "\u{E000}nonstring:"
 
+  # Prefix marking a param value as a quoted YAML STRING whose text would
+  # otherwise be misread as a native/JSON shape by the argspec validator
+  # (a quoted "true"/"false" or a quoted JSON object/array like "[1,2]").
+  # The parser marks unquoted natives through NON_STRING_PARAM_PREFIX, so
+  # an unmarked plain text used to be indistinguishable from a native one;
+  # this marker restores the quoted-string type for validation while every
+  # consumer demotes it back to the exact same plain string.
+  QUOTED_STRING_PARAM_PREFIX = "\u{E000}quoted:"
+
   # The MEMBER counterpart: the parser's comma-joined list branch marks a
   # non-string scalar list member with THIS prefix instead, so a
   # single-element list whose only member is a non-string (`parents: [7]`)
@@ -310,6 +319,15 @@ module Krikri
     nil
   end
 
+  # The plain string behind a QUOTED_STRING_PARAM_PREFIX wire value, or nil.
+  def self.quoted_string_scalar(value : String?) : String?
+    return nil unless value && value.starts_with?(QUOTED_STRING_PARAM_PREFIX)
+    parsed = JSON.parse(value[QUOTED_STRING_PARAM_PREFIX.size..])
+    parsed.as_s?
+  rescue JSON::ParseException
+    nil
+  end
+
   # The decoded native value behind a NATIVE_TYPED_PREFIX wire string, or
   # nil for any other shape. Shared so every consumer (argspec
   # validation, the assert action plugin) reads a marked container the
@@ -388,7 +406,7 @@ module Krikri
     return params unless hash
     marked = hash.each_value.any? do |value|
       text = value.as_s?
-      text && (text.includes?(NON_STRING_PARAM_PREFIX) || text.includes?(NON_STRING_MEMBER_PREFIX))
+      text && (text.includes?(NON_STRING_PARAM_PREFIX) || text.includes?(NON_STRING_MEMBER_PREFIX) || text.includes?(QUOTED_STRING_PARAM_PREFIX))
     end
     return params unless marked
 
@@ -407,6 +425,9 @@ module Krikri
     if native = non_string_scalar(text)
       return native
     end
+    if quoted = quoted_string_scalar(text)
+      return JSON::Any.new(quoted)
+    end
     return value unless text.includes?(NON_STRING_MEMBER_PREFIX)
 
     JSON::Any.new(text.split(',').map do |part|
@@ -421,7 +442,7 @@ module Krikri
   # marked (the common case - no copying).
   def self.strip_non_string_param_markers(params : Hash(String, String)) : Hash(String, String)
     value_marked = params.each_value.any? do |v|
-      v.includes?(NON_STRING_PARAM_PREFIX) || v.includes?(NON_STRING_MEMBER_PREFIX)
+      v.includes?(NON_STRING_PARAM_PREFIX) || v.includes?(NON_STRING_MEMBER_PREFIX) || v.includes?(QUOTED_STRING_PARAM_PREFIX)
     end
     key_marked = params.each_key.any? { |k| k.starts_with?(VARNAME_KEY_TYPE_PREFIX) }
     return params unless value_marked || key_marked
@@ -445,7 +466,16 @@ module Krikri
   # payload does not parse as a complete JSON document can only sit in a
   # member position ("\u{E000}nonmember:7,g1"), so the member path takes
   # over.
+  def self.strip_quoted_string_markers(params : Hash(String, String)) : Hash(String, String)
+    marked = params.each_value.any? { |v| v.starts_with?(QUOTED_STRING_PARAM_PREFIX) }
+    return params unless marked
+    params.transform_values { |value| quoted_string_scalar(value) || value }
+  end
+
   def self.strip_non_string_markers_in_value(value : String) : String
+    if quoted = quoted_string_scalar(value)
+      return quoted
+    end
     return value unless value.includes?(NON_STRING_PARAM_PREFIX) || value.includes?(NON_STRING_MEMBER_PREFIX)
     if (native = non_string_scalar(value)) || (native = non_string_member_scalar(value))
       return non_string_param_text(native)

@@ -379,8 +379,8 @@ module Krikri
     def self.bool(value : String?, default : Bool = false) : Bool
       return default unless value
       normalized = value.strip.downcase
-      return true if ["true", "yes", "on", "1"].includes?(normalized)
-      return false if ["false", "no", "off", "0"].includes?(normalized)
+      return true if ["true", "yes", "on", "1", "y", "t"].includes?(normalized)
+      return false if ["false", "no", "off", "0", "n", "f"].includes?(normalized)
       default
     end
 
@@ -390,8 +390,8 @@ module Krikri
     def self.bool_opt(value : String?) : Bool?
       return nil unless value
       normalized = value.strip.downcase
-      return true if ["true", "yes", "on", "1"].includes?(normalized)
-      return false if ["false", "no", "off", "0"].includes?(normalized)
+      return true if ["true", "yes", "on", "1", "y", "t"].includes?(normalized)
+      return false if ["false", "no", "off", "0", "n", "f"].includes?(normalized)
       nil
     end
 

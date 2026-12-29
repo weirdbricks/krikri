@@ -2320,12 +2320,20 @@ module Krikri
       return nil if yaml.raw.nil?
       main_spec = yaml["argument_specs"]?.try(&.["main"]?)
       return nil unless main_spec
-
-      options_yaml = main_spec["options"]?.try(&.as_h?)
-      return nil unless options_yaml
+      main_spec_hash = main_spec.as_h?
+      return nil unless main_spec_hash && !main_spec_hash.empty?
 
       options = Hash(String, JSON::Any).new
-      options_yaml.each { |key, value| options[key.to_s] = Vault.yaml_value_to_json(value) }
+      non_dict_type : String? = nil
+      raw_non_dict_options : String? = nil
+      if options_value = main_spec["options"]?
+        if options_yaml = options_value.as_h?
+          options_yaml.each { |key, value| options[key.to_s] = Vault.yaml_value_to_json(value) }
+        else
+          non_dict_type = role_arg_spec_value_type_name(options_value)
+          raw_non_dict_options = Vault.yaml_value_to_json(options_value).to_json
+        end
+      end
 
       short_description = main_spec["short_description"]?.try(&.as_s?)
       name = short_description ? "Validating arguments against arg spec 'main' - #{short_description}" : "Validating arguments against arg spec 'main'"
@@ -2340,7 +2348,21 @@ module Krikri
       # template; see Task#validate_argument_spec_auto_name).
       task.validate_argument_spec_kw.c_auto_name = true
       task.validate_argument_spec_kw.c_options = options
+      task.validate_argument_spec_kw.c_non_dict_type = non_dict_type if non_dict_type
+      task.validate_argument_spec_kw.c_raw_options = raw_non_dict_options if raw_non_dict_options
       task
+    end
+
+    private def self.role_arg_spec_value_type_name(yaml : YAML::Any) : String
+      case Vault.yaml_value_to_json(yaml).raw
+      when Nil     then "NoneType"
+      when Bool    then "bool"
+      when Int64   then "#{PlaybookParser::DATATAG_PREFIX}_AnsibleTaggedInt"
+      when Float64 then "#{PlaybookParser::DATATAG_PREFIX}_AnsibleTaggedFloat"
+      when Array   then "#{PlaybookParser::DATATAG_PREFIX}_AnsibleTaggedList"
+      when Hash    then "#{PlaybookParser::DATATAG_PREFIX}_AnsibleTaggedDict"
+      else              "#{PlaybookParser::DATATAG_PREFIX}_AnsibleTaggedStr"
+      end
     end
 
     private def self.load_tasks_file(path : String, play : Play, role_name : String, known_vars : Hash(String, JSON::Any)? = nil, role_dir : String? = nil, playbook_dir : String? = nil, handler : Bool = false) : Array(Task)

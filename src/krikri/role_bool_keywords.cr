@@ -143,7 +143,7 @@ module Krikri
       when Bool    then true
       when Int64   then raw == 0 || raw == 1
       when Float64 then raw == 0.0 || raw == 1.0
-      when String  then TRUE_WORDS.includes?(raw.downcase) || FALSE_WORDS.includes?(raw.downcase)
+      when String  then TRUE_WORDS.includes?(raw.strip.downcase) || FALSE_WORDS.includes?(raw.strip.downcase)
       else              false
       end
     end

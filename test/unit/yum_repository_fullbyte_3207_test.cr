@@ -74,7 +74,7 @@ describe "yum_repository byte parity (issue 3207)" do
     priority.as_i64.must_equal(10)
 
     Krikri.non_string_scalar(playbook.plays[0].tasks[1].params["baseurl"]).must_be_nil
-    playbook.plays[0].tasks[1].params["baseurl"].must_equal("[]")
+    playbook.plays[0].tasks[1].params["baseurl"].must_equal(Krikri::QUOTED_STRING_PARAM_PREFIX + JSON::Any.new("[]").to_json)
   end
 
   it "preserves comma members, empty lists and nested members of native list params" do

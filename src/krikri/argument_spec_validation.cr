@@ -1,4 +1,10 @@
 require "json"
+require "big"
+require "./python_literal"
+require "./py_dump"
+require "./param_sentinels"
+require "./py_set"
+require "./variable_substitutor/filter_core"
 
 # Ansible's ArgumentSpecValidator as the validate_argument_spec action
 # plugin drives it: `validator = ArgumentSpecValidator(argument_spec);
@@ -21,6 +27,26 @@ module Krikri
   module ArgumentSpecValidation
     extend self
 
+    class ActionFailure < Exception
+    end
+
+    SIZE_RANGE_BITS = {
+      'Y' => 80, 'Z' => 70, 'E' => 60, 'P' => 50,
+      'T' => 40, 'G' => 30, 'M' => 20, 'K' => 10, 'B' => 0,
+    }
+
+    VALID_UNITS = {
+      'B' => {"byte", "B", "bit", "b"},
+      'K' => {"kilobyte", "KB", "kilobit", "Kb"},
+      'M' => {"megabyte", "MB", "megabit", "Mb"},
+      'G' => {"gigabyte", "GB", "gigabit", "Gb"},
+      'T' => {"terabyte", "TB", "terabit", "Tb"},
+      'P' => {"petabyte", "PB", "petabit", "Pb"},
+      'E' => {"exabyte", "EB", "exabit", "Eb"},
+      'Z' => {"zetabyte", "ZB", "zetabit", "Zb"},
+      'Y' => {"yottabyte", "YB", "yottabit", "Yb"},
+    }
+
     # ansible.module_utils.parsing.convert_bool's sets, lower-cased.
     BOOLEANS_TRUE  = %w[y yes on 1 true t]
     BOOLEANS_FALSE = %w[n no off 0 false f]
@@ -39,11 +65,17 @@ module Krikri
     # message prints the LAST stored set, matching
     # `result._supported_parameters.get(item)`'s reading of the set's last
     # iterated element.
-    record UnsupportedEntry, name : String, supported : Array(String), aliases : Array(String)
+    record UnsupportedEntry, name : String, path : String | Array(String), supported : Array(String), aliases : Array(String)
 
     # Every message ArgumentSpecValidator.validate would leave in
     # `error_messages`, in order. Neither input is mutated.
     def validate(argument_spec : Hash(String, JSON::Any), parameters : Hash(String, JSON::Any)) : Array(String)
+      argument_spec.keys.sort!.each do |key|
+        option = argument_spec[key]
+        unless option.as_h?
+          raise ActionFailure.new("'#{python_class_name(option)}' object has no attribute 'get'")
+        end
+      end
       errors = [] of String
       unsupported = [] of UnsupportedEntry
       # ValidationResult deep-copies the parameters and mutates that copy
@@ -52,13 +84,100 @@ module Krikri
       params = deep_copy_hash(parameters)
       process_spec(argument_spec, params, errors, unsupported, [] of String, nil, "")
       unless unsupported.empty?
-        entry = unsupported.last
+        entry = last_unsupported_entry(unsupported)
         supported = entry.supported.join(", ")
         supported += " (#{entry.aliases.join(", ")})" unless entry.aliases.empty?
         flattened = unsupported.map(&.name).sort!
         errors << "#{flattened.join(", ")}. Supported parameters include: #{supported}."
       end
       errors
+    end
+
+    # CPython's set iteration order for the unsupported-parameters set
+    # (the final message reads result._supported_parameters with the loop
+    # variable left at the set's last iterated element). Only reproducible
+    # when PYTHONHASHSEED pins the string hash secret.
+    private def last_unsupported_entry(entries : Array(UnsupportedEntry)) : UnsupportedEntry
+      return entries.last unless PyHash.fixed_seed?
+      table = UnsupportedSet.new
+      entries.each do |entry|
+        hash = case path = entry.path
+               when String
+                 PythonSetOrder.string_hash(path)
+               when Array(String)
+                 tuple_string_hash(path)
+               else
+                 0_u64
+               end
+        table.add(entry, hash)
+      end
+      table.last
+    end
+
+    private def tuple_string_hash(items : Array(String)) : UInt64
+      acc = 2870177450012600261_u64
+      items.each do |item|
+        lane = PythonSetOrder.string_hash(item)
+        acc &+= lane &* 14029467366897019727_u64
+        acc = ((acc << 31) | (acc >> 33))
+        acc &*= 11400714785074694791_u64
+      end
+      acc &+= (items.size.to_u64 ^ (2870177450012600261_u64 ^ 3527539_u64))
+      acc == UInt64::MAX ? 1546275796_u64 : acc
+    end
+
+    private class UnsupportedSet
+      MINSIZE       = 8
+      LINEAR_PROBES = 9
+      PERTURB_SHIFT = 5
+
+      @slots : Array({UnsupportedEntry, UInt64}?)
+      @fill = 0
+
+      def initialize
+        @slots = Array({UnsupportedEntry, UInt64}?).new(MINSIZE, nil)
+      end
+
+      def add(entry : UnsupportedEntry, hash : UInt64) : Nil
+        return if @slots.any? { |slot| slot && slot[0].path == entry.path }
+        insert(entry, hash)
+        return if @fill * 5 < (@slots.size - 1) * 3
+        resize(@fill > 50_000 ? @fill * 2 : @fill * 4)
+      end
+
+      def last : UnsupportedEntry
+        found = @slots.compact
+        found.last[0]
+      end
+
+      private def insert(entry : UnsupportedEntry, hash : UInt64) : Nil
+        mask = (@slots.size - 1).to_u64
+        index = hash & mask
+        perturb = hash
+        loop do
+          window_end = index + LINEAR_PROBES <= mask ? index + LINEAR_PROBES : index
+          (index..window_end).each do |slot|
+            if @slots[slot.to_i].nil?
+              @slots[slot.to_i] = {entry, hash}
+              @fill += 1
+              return
+            end
+          end
+          perturb >>= PERTURB_SHIFT
+          index = (index &* 5 &+ 1 &+ perturb) & mask
+        end
+      end
+
+      private def resize(minused : Int32) : Nil
+        size = MINSIZE
+        while size <= minused
+          size <<= 1
+        end
+        old = @slots.compact
+        @slots = Array({UnsupportedEntry, UInt64}?).new(size, nil)
+        @fill = 0
+        old.each { |(entry, hash)| insert(entry, hash) }
+      end
     end
 
     private def deep_copy_hash(hash : Hash(String, JSON::Any)) : Hash(String, JSON::Any)
@@ -89,10 +208,16 @@ module Krikri
                              context : Array(String),
                              parent_option : JSON::Any?,
                              prefix : String) : Nil
-      aliases = handle_aliases(spec, params, errors)
+      spec.each_value do |option|
+        unless option.as_h?
+          raise ActionFailure.new("'#{python_class_name(option)}' object has no attribute 'get'")
+        end
+      end
+      aliases, alias_error = handle_aliases(spec, params)
+      errors << alias_error if alias_error
       legal_inputs = aliases.keys + spec.keys
       scan_no_log_walk(spec, params, errors)
-      collect_unsupported(spec, params, legal_inputs, aliases, context, unsupported)
+      collect_unsupported(spec, params, legal_inputs, aliases, context, unsupported, alias_error, errors)
       check_mutually_exclusive(parent_option, params, context, errors) if parent_option
       set_defaults(spec, params, false)
       check_required(spec, params, context, errors)
@@ -113,33 +238,38 @@ module Krikri
     # (in ansible) on `required:` + non-null `default:` - which surfaces as
     # the FIRST error, before any other check runs - and on an `aliases:`
     # that is not a list.
-    private def handle_aliases(spec : Hash(String, JSON::Any), params : Hash(String, JSON::Any), errors : Array(String)) : Hash(String, String)
+    private def handle_aliases(spec : Hash(String, JSON::Any), params : Hash(String, JSON::Any)) : {Hash(String, String), String?}
       result = Hash(String, String).new
       spec.each do |key, option|
         default = option["default"]?
-        required = option["required"]?.try(&.as_bool?) == true
+        required_value = option["required"]?
+        required = required_value ? truthy?(required_value) : false
         if default && !default.raw.nil? && required
           # ansible aborts the whole alias pass here; the map it would have
           # returned is discarded, so every alias spelling then counts as
           # unsupported.
-          errors << "internal error: required and default are mutually exclusive for #{key}"
-          return Hash(String, String).new
+          return {Hash(String, String).new, "internal error: required and default are mutually exclusive for #{key}"}
         end
         aliases = option["aliases"]?
-        next unless aliases
-        alias_list = aliases.as_a?
-        unless alias_list
-          errors << "internal error: aliases must be a list or tuple"
-          return Hash(String, String).new
-        end
-        alias_list.each do |alias_value|
-          alias_name = alias_value.as_s?
-          next unless alias_name
-          result[alias_name] = key
-          params[key] = params[alias_name] if params.has_key?(alias_name)
+        next if aliases.nil? || aliases.raw.nil?
+        case raw = aliases.raw
+        when Array
+          raw.each do |alias_value|
+            alias_name = alias_value.as_s?
+            next unless alias_name
+            result[alias_name] = key
+            params[key] = params[alias_name] if params.has_key?(alias_name)
+          end
+        when Hash
+          raw.each_key do |alias_name|
+            result[alias_name] = key
+            params[key] = params[alias_name] if params.has_key?(alias_name)
+          end
+        else
+          return {Hash(String, String).new, "internal error: aliases must be a list or tuple"}
         end
       end
-      result
+      {result, nil}
     end
 
     # _list_no_log_values' structural walk. It runs before the
@@ -157,20 +287,29 @@ module Krikri
         next unless is_dict_shaped
         sub_parameters = params[arg_name]?
         next if sub_parameters.nil? || sub_parameters.raw.nil?
-        elements = sub_parameters.as_a? || [sub_parameters]
-        elements.each do |element|
-          sub_param = element
-          if (text = element.as_s?)
-            converted, reason = convert_dict(text)
-            return errors << (reason || "") if reason
-            sub_param = converted
-          end
-          if hash = sub_param.as_h?
-            scan_no_log_walk(sub_spec, hash, errors)
-          else
-            errors << "Value '#{python_str(sub_param)}' in the sub parameter field '#{arg_name}' must be a dict, not '#{python_class_name(sub_param)}'"
-            return
-          end
+        scan_no_log_elements(arg_name, sub_spec, sub_parameters, wanted_type, errors)
+      end
+    end
+
+    private def scan_no_log_elements(arg_name : String,
+                                     sub_spec : Hash(String, JSON::Any),
+                                     sub_parameters : JSON::Any,
+                                     wanted_type : String?,
+                                     errors : Array(String)) : Nil
+      elements = sub_parameters.as_a? || [sub_parameters]
+      elements.each do |element|
+        sub_param = element
+        if (text = element.as_s?)
+          converted, reason = convert_dict(text)
+          return errors << (reason || "") if reason
+          sub_param = converted
+        end
+        if hash = sub_param.as_h?
+          scan_no_log_walk(sub_spec, hash, errors)
+        else
+          wanted_label = wanted_type || "dict"
+          errors << "Value '#{python_str(sub_param)}' in the sub parameter field '#{arg_name}' must be a #{wanted_label}, not '#{python_class_name(sub_param)}'"
+          return
         end
       end
     end
@@ -183,12 +322,19 @@ module Krikri
                                     legal_inputs : Array(String),
                                     aliases : Hash(String, String),
                                     context : Array(String),
-                                    unsupported : Array(UnsupportedEntry)) : Nil
+                                    unsupported : Array(UnsupportedEntry),
+                                    alias_error : String?,
+                                    errors : Array(String)) : Nil
       params.each_key do |key|
         next if legal_inputs.includes?(key)
+        if alias_error
+          errors << alias_error
+          return
+        end
         supported = legal_inputs.reject { |option| aliases.has_key?(option) }.sort!
         aliases_sorted = aliases.keys.sort!
-        unsupported << UnsupportedEntry.new((context + [key]).join("."), supported, aliases_sorted)
+        path : String | Array(String) = context.empty? ? key : (context + [key])
+        unsupported << UnsupportedEntry.new((context + [key]).join("."), path, supported, aliases_sorted)
       end
     end
 
@@ -205,11 +351,24 @@ module Krikri
 
     # check_required_arguments: ONE combined message, names sorted.
     private def check_required(spec : Hash(String, JSON::Any), params : Hash(String, JSON::Any), context : Array(String), errors : Array(String)) : Nil
-      missing = spec.select { |name, option| option["required"]?.try(&.as_bool?) == true && !params.has_key?(name) }.keys
+      missing = spec.select do |name, option|
+        required_value = option["required"]?
+        (required_value ? truthy?(required_value) : false) && !params.has_key?(name)
+      end.keys
       return if missing.empty?
       msg = "missing required arguments: #{missing.sort.join(", ")}"
       msg += " found in #{context.join(" -> ")}" unless context.empty?
       errors << msg
+    end
+
+    private def spec_type_value(option : JSON::Any) : JSON::Any
+      type_value = option["type"]?
+      return JSON::Any.new("str") if type_value.nil? || type_value.raw.nil?
+      type_value
+    end
+
+    private def wanted_type_name(wanted : JSON::Any) : String
+      wanted.as_s? || python_str(wanted)
     end
 
     # _validate_argument_types, including the elements pass that runs after a
@@ -222,17 +381,11 @@ module Krikri
       spec.each do |param, option|
         next unless params.has_key?(param)
         value = params[param]
-        # `value is None and not required and default is None` - ansible
-        # never converts a null that is not standing in for a required or
-        # defaulted value.
-        if value.raw.nil? && option["required"]?.try(&.as_bool?) != true &&
-           (option["default"]?.try { |default_value| !default_value.raw.nil? } != true)
-          next
-        end
+        next if skip_null_value?(option, value)
 
-        wanted_type = option["type"]?.try(&.as_s?)
-        wanted_name = wanted_type || "str"
-        converted, reason = convert(value, wanted_name)
+        wanted = spec_type_value(option)
+        wanted_name = wanted_type_name(wanted)
+        converted, reason = convert(value, wanted)
         if reason
           location = context.empty? ? "" : " found in '#{context.join(" -> ")}'."
           errors << "argument '#{param}' is of type #{native_type_name(value)}" \
@@ -241,39 +394,98 @@ module Krikri
         end
         params[param] = converted
 
-        if (elements_value = option["elements"]?) && !elements_value.raw.nil?
-          elements_wanted = elements_value.as_s?
-          unless converted.as_a?
-            msg = "Invalid type #{wanted_name} for option '#{python_str(converted)}'"
-            msg += " found in '#{context.join(" -> ")}'." unless context.empty?
-            msg += ", elements value check is supported only with 'list' type"
-            errors << msg
+        if (elements_value = option["elements"]?) && truthy?(elements_value)
+          if updated = validate_option_elements(param, elements_value, value, converted, wanted_name, context, errors)
+            params[param] = updated
           end
-          params[param] = JSON::Any.new(validate_elements(elements_wanted, param, converted, context, errors))
         end
       end
     end
 
+    # `value is None and not required and default is None` - ansible never
+    # converts a null that is not standing in for a required or defaulted
+    # value.
+    private def skip_null_value?(option : JSON::Any, value : JSON::Any) : Bool
+      required_value = option["required"]?
+      required_truthy = required_value ? truthy?(required_value) : false
+      value.raw.nil? && !required_truthy &&
+        (option["default"]?.try { |default_value| !default_value.raw.nil? } != true)
+    end
+
+    private def validate_option_elements(param : String,
+                                         elements_value : JSON::Any,
+                                         value : JSON::Any,
+                                         converted : JSON::Any,
+                                         wanted_name : String,
+                                         context : Array(String),
+                                         errors : Array(String)) : JSON::Any?
+      unless converted.as_a?
+        msg = "Invalid type #{wanted_name} for option '#{python_str(converted)}'"
+        msg += " found in '#{context.join(" -> ")}'." unless context.empty?
+        msg += ", elements value check is supported only with 'list' type"
+        errors << msg
+      end
+      converted_iterable = converted.raw.is_a?(Array) ||
+                           converted.raw.is_a?(Hash) ||
+                           (converted.raw.is_a?(String) && Krikri.bigint_digits(converted).nil?)
+      unless converted_iterable
+        location = context.empty? ? "" : " found in '#{context.join(" -> ")}'."
+        reason = "'#{runtime_class_name(value, converted)}' object is not iterable"
+        errors << "argument '#{param}' is of type #{native_type_name(value)}" \
+                  "#{location} and we were unable to convert to #{wanted_name}: #{reason}"
+        return nil
+      end
+      if elements_value.raw.is_a?(Array) || elements_value.raw.is_a?(Hash)
+        location = context.empty? ? "" : " found in '#{context.join(" -> ")}'."
+        reason = "unhashable type: '#{python_class_name(elements_value)}'"
+        errors << "argument '#{param}' is of type #{native_type_name(value)}" \
+                  "#{location} and we were unable to convert to #{wanted_name}: #{reason}"
+        return nil
+      end
+      JSON::Any.new(validate_elements(elements_value, param, converted, context, errors))
+    end
+
+    private def runtime_class_name(original : JSON::Any, converted : JSON::Any) : String
+      if Krikri.bigint_digits(converted)
+        return Krikri.bigint_digits(original) ? "_AnsibleTaggedInt" : "int"
+      end
+      case converted.raw
+      when Nil     then "NoneType"
+      when Bool    then "bool"
+      when Int64   then tagged_or_plain(original, converted, "_AnsibleTaggedInt", "int")
+      when Float64 then tagged_or_plain(original, converted, "_AnsibleTaggedFloat", "float")
+      when Array   then tagged_or_plain(original, converted, "_AnsibleTaggedList", "list")
+      when Hash    then tagged_or_plain(original, converted, "_AnsibleTaggedDict", "dict")
+      when String  then tagged_or_plain(original, converted, "_AnsibleTaggedStr", "str")
+      else              "str"
+      end
+    end
+
+    private def tagged_or_plain(original : JSON::Any, converted : JSON::Any, tagged : String, plain : String) : String
+      original.raw.class == converted.raw.class ? tagged : plain
+    end
+
     # _validate_elements: each element through the declared element type
     # checker, failures reported with the option name and context.
-    private def validate_elements(elements_wanted : String?,
+    private def validate_elements(elements_wanted : JSON::Any,
                                   param : String,
                                   values : JSON::Any,
                                   context : Array(String),
                                   errors : Array(String)) : Array(JSON::Any)
-      wanted = elements_wanted || "str"
+      wanted_name = wanted_type_name(elements_wanted)
       validated = [] of JSON::Any
-      iterable = values.as_a?
-      if text = values.as_s?
-        iterable = text.chars.map { |char| JSON::Any.new(char.to_s) }
-      end
-      return validated unless iterable
+      iterable = case raw = values.raw
+                 when Array  then raw
+                 when String then raw.chars.map { |char| JSON::Any.new(char.to_s) }
+                 when Hash   then raw.keys.map { |key| JSON::Any.new(key) }
+                 else             return validated
+                 end
       iterable.each do |value|
-        converted, reason = convert(value, wanted)
+        converted, reason = convert(value, elements_wanted)
         if reason
           location = context.empty? ? "" : " found in '#{context.join(" -> ")}'"
           errors << "Elements value for option '#{param}'#{location} is of type #{native_type_name(value)}" \
-                    " and we were unable to convert to #{wanted}: #{reason}"
+                    " and we were unable to convert to #{wanted_name}: #{reason}"
         else
           validated << converted
         end
@@ -493,21 +705,86 @@ module Krikri
 
     # Returns {converted value, nil} or {original value, reason} where
     # reason is the TypeError text ansible's checker would have raised.
-    private def convert(value : JSON::Any, wanted : String) : {JSON::Any, String?}
-      case wanted
-      when "str"             then {JSON::Any.new(to_native(value)), nil}
-      when "path"            then {JSON::Any.new(to_native(value)), nil}
-      when "raw"             then {value, nil}
-      when "list"            then convert_list(value)
-      when "dict"            then convert_dict(value)
-      when "bool"            then convert_bool(value)
+    private def convert(value : JSON::Any, wanted : JSON::Any) : {JSON::Any, String?}
+      raw = wanted.raw
+      unless raw.is_a?(String)
+        if raw.is_a?(Array) || raw.is_a?(Hash)
+          raise ActionFailure.new("unhashable type: '#{python_class_name(wanted)}'")
+        end
+        return {value, "'NoneType' object is not callable"}
+      end
+      convert_typed(value, raw)
+    end
+
+    private def convert_typed(value : JSON::Any, type_name : String) : {JSON::Any, String?}
+      case type_name
+      when "str"  then {JSON::Any.new(to_native(value)), nil}
+      when "path" then convert_path(value)
+      when "raw"  then {value, nil}
+      when "list" then convert_list(value)
+      when "dict" then convert_dict(value)
+      when "bool" then convert_bool(value)
+      else             convert_extended_type(value, type_name)
+      end
+    end
+
+    private def convert_extended_type(value : JSON::Any, type_name : String) : {JSON::Any, String?}
+      case type_name
       when "int"             then convert_int(value)
       when "float"           then convert_float(value)
+      when "bytes"           then convert_human_bytes(value, false)
+      when "bits"            then convert_human_bytes(value, true)
       when "jsonarg", "json" then convert_jsonarg(value)
       else
         # DEFAULT_TYPE_VALIDATORS.get(wanted) is None; calling it raises.
         {value, "'NoneType' object is not callable"}
       end
+    end
+
+    private def convert_path(value : JSON::Any) : {JSON::Any, String?}
+      expanded = VariableSubstitutor::FilterCore.expanduser(
+        VariableSubstitutor::FilterCore.expandvars(to_native(value)))
+      {JSON::Any.new(expanded), nil}
+    end
+
+    private def convert_human_bytes(value : JSON::Any, isbits : Bool) : {JSON::Any, String?}
+      text = python_str(value)
+      if match = /\A([0-9]*\.?[0-9]+)(?:\s*([A-Za-z]+))?\s*\z/.match(text)
+        if num = match[1].to_f64?
+          unit = match[2]?
+          return {json_from_float_round(num), nil} if unit.nil?
+          if result = convert_human_unit(num, unit, isbits)
+            return {result, nil}
+          end
+        end
+      end
+      label = isbits ? "Bit" : "Byte"
+      {value, "#{tagged_class_name(value)} cannot be converted to a #{label} value"}
+    end
+
+    private def convert_human_unit(num : Float64, unit : String, isbits : Bool) : JSON::Any?
+      range_key = unit[0].upcase
+      limit_bits = SIZE_RANGE_BITS[range_key]?
+      return nil unless limit_bits
+      return nil unless human_unit_valid?(unit, range_key, isbits)
+      scaled = Math.ldexp(num, limit_bits)
+      return nil if scaled.infinite? || scaled.nan?
+      json_from_float_round(scaled)
+    end
+
+    private def human_unit_valid?(unit : String, range_key : Char, isbits : Bool) : Bool
+      return true unless unit.size > 1
+      units = VALID_UNITS[range_key]?
+      return false unless units
+      expected = isbits ? units[2] : units[1]
+      full_name = isbits ? units[3] : units[0]
+      unit == expected || unit.downcase == full_name
+    end
+
+    private def json_from_float_round(value : Float64) : JSON::Any
+      rounded = value.round
+      return JSON::Any.new(0_i64) unless rounded.finite?
+      json_from_bigint(BigInt.new(rounded))
     end
 
     private def convert_list(value : JSON::Any) : {JSON::Any, String?}
@@ -543,8 +820,9 @@ module Krikri
         if parsed = (JSON.parse(text) rescue nil)
           return {parsed, nil} if parsed.as_h?
         end
-        # literal_eval's dict case: Python reprs use single quotes.
-        if repaired = (JSON.parse(text.gsub('\'', '"')) rescue nil)
+        # literal_eval's dict case: Python reprs use single quotes,
+        # True/False/None keywords and trailing commas.
+        if repaired = PythonLiteral.dict_json(text)
           return {repaired, nil} if repaired.as_h?
         end
         return {JSON::Any.new(text), "unable to evaluate string as dictionary"}
@@ -596,6 +874,11 @@ module Krikri
 
     private def convert_bool(value : JSON::Any) : {JSON::Any, String?}
       return {value, nil} if value.raw.is_a?(Bool)
+      if digits = Krikri.bigint_digits(value)
+        return {JSON::Any.new(true), nil} if digits == "1"
+        return {JSON::Any.new(false), nil} if digits == "0"
+        return {value, "The value '#{digits}' is not a valid boolean. Valid booleans include: #{BOOLEANS_REPR.join(", ")}"}
+      end
       case raw = value.raw
       when String
         normalized = raw.downcase.strip
@@ -612,6 +895,7 @@ module Krikri
     end
 
     private def convert_int(value : JSON::Any) : {JSON::Any, String?}
+      return {value, nil} if Krikri.bigint_digits(value)
       case raw = value.raw
       when Int64
         {value, nil}
@@ -619,11 +903,14 @@ module Krikri
         # isinstance(True, int) is true - the checker returns it unchanged.
         {value, nil}
       when Float64
-        return {JSON::Any.new(raw.to_i64), nil} if raw.finite? && raw == raw.to_i64.to_f
+        raise ActionFailure.new("cannot convert Infinity to integer") if raw.infinite?
+        if raw.finite? && raw == raw.trunc
+          return {json_from_bigint(BigInt.new(raw)), nil}
+        end
         {value, %("#{python_repr(value)}" cannot be converted to an int)}
       when String
-        if int = integral_string(raw)
-          {JSON::Any.new(int), nil}
+        if digits = integral_digits(raw)
+          {json_from_bigint(BigInt.new(digits)), nil}
         else
           {value, %("#{python_repr(value)}" cannot be converted to an int)}
         end
@@ -632,31 +919,42 @@ module Krikri
       end
     end
 
-    # Python's Decimal(value) then int(): accepts underscores between digits
-    # ("1_000"), a decimal/exponent form whose value is integral ("3.0",
-    # "1e3"), surrounding whitespace and a leading sign; NaN/inf have no int.
-    private def integral_string(raw : String) : Int64?
+    # Python's Decimal(value) then int(): accepts underscores,
+    # a decimal/exponent form whose value is integral ("3.0", "1e3"),
+    # surrounding whitespace and a leading sign; NaN has no int, while
+    # Infinity escapes check_type_int as an uncaught OverflowError.
+    private def integral_digits(raw : String) : String?
       text = raw.strip
-      if int = text.to_i64?
-        return int
+      return nil if text.empty?
+      s = text.downcase
+      if s.in?("inf", "+inf", "-inf", "infinity", "+infinity", "-infinity")
+        raise ActionFailure.new("cannot convert Infinity to integer")
       end
-      if (stripped = underscore_stripped_integer(text)) && (int = stripped.to_i64?)
-        return int
+      return nil if s.in?("nan", "+nan", "-nan", "snan", "+snan", "-snan")
+      begin
+        bd = BigDecimal.new(text)
+        big = bd.to_big_i
+        return nil unless bd == BigDecimal.new(big)
+        big.to_s
+      rescue ArgumentError | InvalidBigDecimalException
+        nil
       end
-      return nil unless float = text.to_f64?
-      return nil unless float.finite?
-      float == float.to_i64.to_f ? float.to_i64 : nil
     end
 
-    private def underscore_stripped_integer(text : String) : String?
-      return nil unless text.includes?('_')
-      signed = text.starts_with?('+') || text.starts_with?('-')
-      digits = signed ? text[1..] : text
-      return nil unless digits.matches?(/\A\d(?:_?\d)*\z/)
-      "#{signed ? text[0] : ""}#{digits.delete('_')}"
+    private def json_from_bigint(big : BigInt) : JSON::Any
+      if big >= Int64::MIN && big <= Int64::MAX
+        JSON::Any.new(big.to_i64)
+      else
+        JSON::Any.new(Krikri.bigint_sentinel(big.to_s))
+      end
     end
 
     private def convert_float(value : JSON::Any) : {JSON::Any, String?}
+      if digits = Krikri.bigint_digits(value)
+        if float = digits.to_f64?
+          return {JSON::Any.new(float), nil}
+        end
+      end
       case raw = value.raw
       when Float64
         {value, nil}
@@ -665,7 +963,7 @@ module Krikri
       when Bool
         {JSON::Any.new(raw ? 1.0 : 0.0), nil}
       when String
-        if float = raw.strip.to_f64?
+        if float = python_float_value(raw)
           {JSON::Any.new(float), nil}
         else
           {value, "#{tagged_class_name(value)} cannot be converted to a float"}
@@ -675,12 +973,26 @@ module Krikri
       end
     end
 
+    # Python float(str)'s grammar: surrounding whitespace, optional sign,
+    # digits/decimal/exponent with single underscores only between digits,
+    # or inf/infinity/nan. Crystal's to_f64 refuses the underscores.
+    private def python_float_value(raw : String) : Float64?
+      s = raw.strip
+      return nil if s.empty?
+      unless s.matches?(/\A[+-]?(?:(?:(?:[0-9](?:_?[0-9])*)(?:\.(?:[0-9](?:_?[0-9])*)?)?|\.(?:[0-9](?:_?[0-9])*))(?:[eE][+-]?[0-9](?:_?[0-9])*)?|inf(?:inity)?|nan)\z/i)
+        return nil
+      end
+      s.delete('_').to_f64?
+    rescue ArgumentError
+      nil
+    end
+
     private def convert_jsonarg(value : JSON::Any) : {JSON::Any, String?}
       case value.raw
       when String
         {JSON::Any.new(value.as_s.strip), nil}
       when Array, Hash
-        {JSON::Any.new(value.to_json), nil}
+        {JSON::Any.new(PyDump.json(value)), nil}
       else
         {value, "#{tagged_class_name(value)} cannot be converted to a json string"}
       end
@@ -691,6 +1003,7 @@ module Krikri
     # native_type_name(): the base Python type's __name__, matching what
     # ansible prints in "argument 'x' is of type ...".
     def native_type_name(value : JSON::Any) : String
+      return "int" if Krikri.bigint_digits(value)
       case value.raw
       when Nil              then "NoneType"
       when Bool             then "bool"
@@ -705,6 +1018,7 @@ module Krikri
     # type(value).__name__ - the class name without Python's repr wrapper
     # (check_type_str's "not '<class>'" slot).
     def python_class_name(value : JSON::Any) : String
+      return "_AnsibleTaggedInt" if Krikri.bigint_digits(value)
       case value.raw
       when Nil              then "NoneType"
       when Bool             then "bool"
@@ -718,6 +1032,7 @@ module Krikri
 
     # str(type(value)) - the datatag subclasses the controller would carry.
     def tagged_class_name(value : JSON::Any) : String
+      return "<class '#{PRIVATE_TYPE_PREFIX}_AnsibleTaggedInt'>" if Krikri.bigint_digits(value)
       case value.raw
       when Nil              then "<class 'NoneType'>"
       when Bool             then "<class 'bool'>"
@@ -732,11 +1047,14 @@ module Krikri
     # Python's str(): strings unchanged, containers through repr(). This is
     # to_native()'s simplerepr (so "got: True"/"got: ['a']" in messages).
     def python_str(value : JSON::Any) : String
+      if digits = Krikri.bigint_digits(value)
+        return digits
+      end
       case raw = value.raw
       when Nil     then "None"
       when Bool    then raw ? "True" : "False"
       when Int64   then raw.to_s
-      when Float64 then raw.to_s
+      when Float64 then PyDump.py_float_str(raw)
       when String  then raw
       else              python_repr(value)
       end
@@ -744,13 +1062,18 @@ module Krikri
 
     # Python's repr() for the shapes an argument-spec value can take.
     def python_repr(value : JSON::Any) : String
+      if digits = Krikri.bigint_digits(value)
+        return digits
+      end
       case raw = value.raw
       when Nil
         "None"
       when Bool
         raw ? "True" : "False"
-      when Int64, Float64
+      when Int64
         raw.to_s
+      when Float64
+        PyDump.py_float_str(raw)
       when String
         python_repr_string(raw)
       when Array
@@ -795,6 +1118,12 @@ module Krikri
     # Python `==` for the value shapes choices hold: bools equal 0/1, ints
     # and floats compare numerically, containers structurally.
     def python_equal?(left : JSON::Any, right : JSON::Any) : Bool
+      if digits = Krikri.bigint_digits(left)
+        return bigint_equal?(digits, right)
+      end
+      if digits = Krikri.bigint_digits(right)
+        return bigint_equal?(digits, left)
+      end
       case lraw = left.raw
       when Nil     then right.raw.nil?
       when Bool    then bool_equal?(lraw, right)
@@ -804,6 +1133,23 @@ module Krikri
       when Array   then array_equal?(lraw, right)
       when Hash    then hash_equal?(lraw, right)
       else              false
+      end
+    end
+
+    private def bigint_equal?(digits : String, right : JSON::Any) : Bool
+      if other = Krikri.bigint_digits(right)
+        return Krikri.bigint_cmp(digits, other) == 0
+      end
+      case rraw = right.raw
+      when Int64
+        digits == rraw.to_s
+      when Float64
+        return false unless rraw.finite? && rraw == rraw.trunc
+        Krikri.bigint_cmp(digits, BigInt.new(rraw).to_s) == 0
+      when Bool
+        digits == (rraw ? "1" : "0")
+      else
+        false
       end
     end
 

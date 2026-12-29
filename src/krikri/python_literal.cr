@@ -38,6 +38,17 @@ module Krikri
             index = append_quoted(str, value, index, '\'', "\\\"")
           when '"'
             index = append_quoted(str, value, index, '"', "\\")
+          when ','
+            look = index + 1
+            while look < value.size && value[look].whitespace?
+              look += 1
+            end
+            if look < value.size && (value[look] == '}' || value[look] == ']')
+              index += 1
+            else
+              str << ','
+              index += 1
+            end
           else
             index = append_keyword_or_char(str, value, index)
           end

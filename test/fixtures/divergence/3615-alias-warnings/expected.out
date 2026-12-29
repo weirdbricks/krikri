@@ -1,0 +1,32 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [nested alias warning on a module failure] ********************************
+[ERROR]: Task failed: Module failed: Unsupported parameters for (containers.podman.podman_image) module: bogus_top. Supported parameters include: arch, auth_file, build, ca_cert_dir, executable, force, name, password, path, pull, pull_extra_args, push, push_args, quadlet_dir, quadlet_file_mode, quadlet_filename, quadlet_options, state, tag, username, validate_certs (authfile, build_args, buildargs, tls_verify, tlsverify).
+Origin: <WORK>/playbook.yml:4:7
+
+2   gather_facts: false
+3   tasks:
+4     - name: nested alias warning on a module failure
+        ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Unsupported parameters for (containers.podman.podman_image) module: bogus_top. Supported parameters include: arch, auth_file, build, ca_cert_dir, executable, force, name, password, path, pull, pull_extra_args, push, push_args, quadlet_dir, quadlet_file_mode, quadlet_filename, quadlet_options, state, tag, username, validate_certs (authfile, build_args, buildargs, tls_verify, tlsverify)."}
+...ignoring
+
+TASK [successful module alias warning in result] *******************************
+ok: [localhost]
+
+TASK [show registered warnings] ************************************************
+ok: [localhost] => {
+    "r_stat.warnings": [
+        "Both option path and its alias name are set."
+    ]
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=3    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=1   
+
+[WARNING]: Both option push_args.dest and its alias push_args.destination are set.
+[WARNING]: Deprecation warnings can be disabled by setting `deprecation_warnings=False` in ansible.cfg.
+[DEPRECATION WARNING]: Importing 'to_native' from 'ansible.module_utils._text' is deprecated. This feature will be removed from ansible-core version 2.24. Use ansible.module_utils.common.text.converters instead.
+[WARNING]: Both option path and its alias name are set.

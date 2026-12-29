@@ -66,6 +66,13 @@ module Krikri
             task.validate_argument_spec_kw.c_non_dict_provided_type = include_arg_type_name(provided_value)
           end
         end
+        if context_value = hash["validate_args_context"]?
+          if context_hash = context_value.as_h?
+            context = Hash(String, JSON::Any).new
+            context_hash.each { |key, item_value| context[key.to_s] = Vault.yaml_value_to_json(item_value) }
+            task.validate_argument_spec_kw.c_context = context
+          end
+        end
       end
 
       # The action plugin's required-arg check reads the FINALIZED args

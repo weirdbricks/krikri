@@ -104,6 +104,14 @@ module Krikri
     # other state where add_path_info appends it after mode).
     private ABSENT_KEY_ORDER = %w[path dest changed diff state uid gid owner group mode secontext size failed]
 
+    # ansible.builtin.file's argument-spec aliases, in declaration order.
+    # Resolved before any param read: later aliases overwrite earlier ones,
+    # matching _handle_aliases (path: dest,name -> name wins when all set).
+    PARAM_ALIASES = {
+      "path"       => ["dest", "name"],
+      "attributes" => ["attr"],
+    }
+
     # ansible.builtin.file's `type: bool` options, in the real argument-spec
     # declaration order (ansible-doc -j ansible.builtin.file). Validated at
     # module setup by BasePlugin#validate_bool_params! - see its block
@@ -183,20 +191,31 @@ module Krikri
     class TimestampError < Exception
     end
 
+    # A raw YAML list/dict given to mode: real's set_mode_if_different
+    # calls symbolic_mode.split(',') on it and reports the AttributeError.
+    class ModeContainerError < Exception
+      getter detail : String
+
+      def initialize(@detail : String)
+        super(@detail)
+      end
+    end
+
     property? check_mode : Bool
     property? diff_mode : Bool
 
     def initialize(config : JSON::Any)
       super(config)
+      resolve_param_aliases!(PARAM_ALIASES)
       @check_mode = true?(@params["_ansible_check_mode"]?)
       @diff_mode = true?(@params["_ansible_diff"]?)
     end
 
     def execute : PluginResult
       # Get path (required). Ansible's file module accepts `path`,
-      # `dest`, and `name` interchangeably; dest is what many roles write
-      # (dev-sec os_hardening's rhosts/netrc cleanup uses `dest:`).
-      path = @params["path"]? || @params["dest"]? || @params["name"]?
+      # `dest`, and `name` interchangeably; the alias resolution above
+      # has already applied _handle_aliases' last-present-alias-wins order.
+      path = @params["path"]?
       unless path
         return PluginResult.new(
           changed: false,
@@ -544,6 +563,15 @@ module Krikri
     # returns a result for it at all.
     private def dispatch_state_rescued(state : String, path : String) : PluginResult
       dispatch_state(state, path)
+    rescue ex : ModeContainerError
+      result = PluginResult.new(
+        changed: false,
+        failed: true,
+        msg: "mode must be in octal or symbolic form",
+        path: path
+      )
+      result.extra["details"] = JSON::Any.new(ex.detail)
+      result
     rescue InvalidModeError
       PluginResult.new(
         changed: false,
@@ -559,17 +587,7 @@ module Krikri
       # the walked entry). The bare msg plus, for a chown, the errno text
       # in the display-only `exception` key is exactly the shape real
       # emits.
-      failing_path = ex.follow? ? follow_resolved_path(ex.path) : ex.path
-      result = PluginResult.new(
-        changed: false,
-        failed: true,
-        msg: FileAttrs.syscall_msg(ex.attr),
-        path: failing_path
-      )
-      if exception = FileAttrs.syscall_exception(ex.attr, failing_path, ex.original)
-        result.extra["exception"] = JSON::Any.new(exception)
-      end
-      result
+      attribute_syscall_result(ex)
     rescue ex : AttributeSyscallCrash
       attribute_crash_result(ex.detail)
     rescue ex : SelinuxContextError
@@ -599,6 +617,20 @@ module Krikri
         msg: ex.message || "Unknown error",
         path: follow_resolved_path(path)
       )
+    end
+
+    private def attribute_syscall_result(ex : AttributeSyscallError) : PluginResult
+      failing_path = ex.follow? ? follow_resolved_path(ex.path) : ex.path
+      result = PluginResult.new(
+        changed: false,
+        failed: true,
+        msg: FileAttrs.syscall_msg(ex.attr),
+        path: failing_path
+      )
+      if exception = FileAttrs.syscall_exception(ex.attr, failing_path, ex.original)
+        result.extra["exception"] = JSON::Any.new(exception)
+      end
+      result
     end
 
     # The path Ansible's load_file_common_arguments resolves to: only when
@@ -2646,6 +2678,18 @@ module Krikri
       return false unless errno
       return true if errno.in?(Errno::ENOENT, Errno::ELOOP)
       !follow && File.symlink?(path) && errno.in?(Errno::EACCES, Errno::EPERM, Errno::EROFS)
+    end
+
+    protected def validate_symbolic_mode(mode : String) : Nil
+      if native = non_string_param("mode")
+        case native.raw
+        when Array
+          raise ModeContainerError.new("'list' object has no attribute 'split'")
+        when Hash
+          raise ModeContainerError.new("'dict' object has no attribute 'split'")
+        end
+      end
+      super
     end
 
     private def apply_mode(path : String, mode : String) : Nil

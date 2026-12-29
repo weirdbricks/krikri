@@ -1,0 +1,114 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [quoted true is a str for an int option] **********************************
+[ERROR]: Task failed: Module failed: argument 'timeout' is of type str and we were unable to convert to int: "'true'" cannot be converted to an int
+Origin: <WORK>/playbook.yml:4:7
+
+2   gather_facts: false
+3   tasks:
+4     - name: quoted true is a str for an int option
+        ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "argument 'timeout' is of type str and we were unable to convert to int: \"'true'\" cannot be converted to an int"}
+...ignoring
+
+TASK [quoted JSON list is a str for elements int] ******************************
+[ERROR]: Task failed: Module failed: Elements value for option 'status_code' is of type str and we were unable to convert to int: "'[1'" cannot be converted to an int
+Origin: <WORK>/playbook.yml:10:7
+
+ 8       ignore_errors: true
+ 9
+10     - name: quoted JSON list is a str for elements int
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Elements value for option 'status_code' is of type str and we were unable to convert to int: \"'[1'\" cannot be converted to an int"}
+...ignoring
+
+TASK [quoted JSON list is a str for dict] **************************************
+[ERROR]: Task failed: Module failed: argument 'headers' is of type str and we were unable to convert to dict: dictionary requested, could not parse JSON or key=value
+Origin: <WORK>/playbook.yml:16:7
+
+14       ignore_errors: true
+15
+16     - name: quoted JSON list is a str for dict
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "argument 'headers' is of type str and we were unable to convert to dict: dictionary requested, could not parse JSON or key=value"}
+...ignoring
+
+TASK [int string repr with quote] **********************************************
+[ERROR]: Task failed: Module failed: argument 'timeout' is of type str and we were unable to convert to int: ""a'b"" cannot be converted to an int
+Origin: <WORK>/playbook.yml:22:7
+
+20       ignore_errors: true
+21
+22     - name: int string repr with quote
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "argument 'timeout' is of type str and we were unable to convert to int: \"\"a'b\"\" cannot be converted to an int"}
+...ignoring
+
+TASK [Infinity overflow crash] *************************************************
+[ERROR]: Task failed: Module failed: cannot convert Infinity to integer
+Origin: <WORK>/playbook.yml:28:7
+
+26       ignore_errors: true
+27
+28     - name: Infinity overflow crash
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Module failed: cannot convert Infinity to integer"}
+...ignoring
+
+TASK [native tiny float repr in bool error] ************************************
+[ERROR]: Task failed: Module failed: argument 'validate_certs' is of type float and we were unable to convert to bool: The value '1e-05' is not a valid boolean. Valid booleans include: '0', '1', 'f', 'false', 'n', 'no', 'off', 'on', 't', 'true', 'y', 'yes', 0, 1
+Origin: <WORK>/playbook.yml:34:7
+
+32       ignore_errors: true
+33
+34     - name: native tiny float repr in bool error
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "argument 'validate_certs' is of type float and we were unable to convert to bool: The value '1e-05' is not a valid boolean. Valid booleans include: '0', '1', 'f', 'false', 'n', 'no', 'off', 'on', 't', 'true', 'y', 'yes', 0, 1"}
+...ignoring
+
+TASK [float underscores accepted] **********************************************
+[ERROR]: Task failed: Module failed: Unsupported parameters for (ansible.builtin.user) module: bogus_top. Supported parameters include: append, authorization, comment, create_home, expires, force, generate_ssh_key, group, groups, hidden, home, local, login_class, move_home, name, non_unique, password, password_expire_account_disable, password_expire_max, password_expire_min, password_expire_warn, password_lock, profile, remove, role, seuser, shell, skeleton, ssh_key_bits, ssh_key_comment, ssh_key_file, ssh_key_passphrase, ssh_key_type, state, system, uid, uid_max, uid_min, umask, update_password (createhome, user).
+Origin: <WORK>/playbook.yml:40:7
+
+38       ignore_errors: true
+39
+40     - name: float underscores accepted
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Unsupported parameters for (ansible.builtin.user) module: bogus_top. Supported parameters include: append, authorization, comment, create_home, expires, force, generate_ssh_key, group, groups, hidden, home, local, login_class, move_home, name, non_unique, password, password_expire_account_disable, password_expire_max, password_expire_min, password_expire_warn, password_lock, profile, remove, role, seuser, shell, skeleton, ssh_key_bits, ssh_key_comment, ssh_key_file, ssh_key_passphrase, ssh_key_type, state, system, uid, uid_max, uid_min, umask, update_password (createhome, user)."}
+...ignoring
+
+TASK [quoted lowercase true does not rewrite to a bool choice] *****************
+[ERROR]: Task failed: Module failed: value of upgrade must be one of: dist, full, no, safe, yes, got: true
+Origin: <WORK>/playbook.yml:47:7
+
+45       ignore_errors: true
+46
+47     - name: quoted lowercase true does not rewrite to a bool choice
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "value of upgrade must be one of: dist, full, no, safe, yes, got: true"}
+...ignoring
+
+TASK [native bool rewrites to a bool choice] ***********************************
+[ERROR]: Task failed: Module failed: Unsupported parameters for (ansible.builtin.apt) module: bogus_top. Supported parameters include: allow_change_held_packages, allow_downgrade, allow_unauthenticated, auto_install_module_deps, autoclean, autoremove, cache_valid_time, clean, deb, default_release, dpkg_options, fail_on_autoremove, force, force_apt_get, install_recommends, lock_timeout, only_upgrade, package, policy_rc_d, purge, state, update_cache, update_cache_retries, update_cache_retry_max_delay, upgrade (allow-downgrade, allow-downgrades, allow-unauthenticated, allow_downgrades, default-release, install-recommends, name, pkg, update-cache).
+Origin: <WORK>/playbook.yml:53:7
+
+51       ignore_errors: true
+52
+53     - name: native bool rewrites to a bool choice
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Unsupported parameters for (ansible.builtin.apt) module: bogus_top. Supported parameters include: allow_change_held_packages, allow_downgrade, allow_unauthenticated, auto_install_module_deps, autoclean, autoremove, cache_valid_time, clean, deb, default_release, dpkg_options, fail_on_autoremove, force, force_apt_get, install_recommends, lock_timeout, only_upgrade, package, policy_rc_d, purge, state, update_cache, update_cache_retries, update_cache_retry_max_delay, upgrade (allow-downgrade, allow-downgrades, allow-unauthenticated, allow_downgrades, default-release, install-recommends, name, pkg, update-cache)."}
+...ignoring
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=9    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=9   
+

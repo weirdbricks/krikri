@@ -1,0 +1,78 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [nested choice invalid beats top bogus] ***********************************
+[ERROR]: Task failed: Module failed: value of type must be one of: bind, volume, tmpfs, npipe, cluster, image, got: bogus_type found in mounts
+Origin: <WORK>/playbook.yml:4:7
+
+2   gather_facts: false
+3   tasks:
+4     - name: nested choice invalid beats top bogus
+        ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "value of type must be one of: bind, volume, tmpfs, npipe, cluster, image, got: bogus_type found in mounts"}
+...ignoring
+
+TASK [nested bool type invalid] ************************************************
+[ERROR]: Task failed: Module failed: argument 'read_only' is of type str found in 'mounts'. and we were unable to convert to bool: The value 'notabool' is not a valid boolean. Valid booleans include: '0', '1', 'f', 'false', 'n', 'no', 'off', 'on', 't', 'true', 'y', 'yes', 0, 1
+Origin: <WORK>/playbook.yml:13:7
+
+11       ignore_errors: true
+12
+13     - name: nested bool type invalid
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "argument 'read_only' is of type str found in 'mounts'. and we were unable to convert to bool: The value 'notabool' is not a valid boolean. Valid booleans include: '0', '1', 'f', 'false', 'n', 'no', 'off', 'on', 't', 'true', 'y', 'yes', 0, 1"}
+...ignoring
+
+TASK [nested unsupported suboption] ********************************************
+[ERROR]: Task failed: Module failed: Unsupported parameters for (ansible.builtin.alternatives) module: bogus_top, subcommands.bogus_sub. Supported parameters include: link, name, path.
+Origin: <WORK>/playbook.yml:22:7
+
+20       ignore_errors: true
+21
+22     - name: nested unsupported suboption
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Unsupported parameters for (ansible.builtin.alternatives) module: bogus_top, subcommands.bogus_sub. Supported parameters include: link, name, path."}
+...ignoring
+
+TASK [nested unsupported dict suboption] ***************************************
+[ERROR]: Task failed: Module failed: Unsupported parameters for (ansible.builtin.iptables) module: bogus_top, tcp_flags.a. Supported parameters include: flags, flags_set.
+Origin: <WORK>/playbook.yml:31:7
+
+29       ignore_errors: true
+30
+31     - name: nested unsupported dict suboption
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Unsupported parameters for (ansible.builtin.iptables) module: bogus_top, tcp_flags.a. Supported parameters include: flags, flags_set."}
+...ignoring
+
+TASK [nested no_log secret masked] *********************************************
+[ERROR]: Task failed: Module failed: argument 'tls' is of type str and we were unable to convert to bool: The value '********' is not a valid boolean. Valid booleans include: '0', '1', 'f', 'false', 'n', 'no', 'off', 'on', 't', 'true', 'y', 'yes', 0, 1
+Origin: <WORK>/playbook.yml:38:7
+
+36       ignore_errors: true
+37
+38     - name: nested no_log secret masked
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "argument 'tls' is of type str and we were unable to convert to bool: The value '********' is not a valid boolean. Valid booleans include: '0', '1', 'f', 'false', 'n', 'no', 'off', 'on', 't', 'true', 'y', 'yes', 0, 1"}
+...ignoring
+
+TASK [copy content is dropped before module no_log masking] ********************
+[ERROR]: Task failed: Module failed: argument 'force' is of type str and we were unable to convert to bool: The value 'SECRETVALUE' is not a valid boolean. Valid booleans include: '0', '1', 'f', 'false', 'n', 'no', 'off', 'on', 't', 'true', 'y', 'yes', 0, 1
+Origin: <WORK>/playbook.yml:47:7
+
+45       ignore_errors: true
+46
+47     - name: copy content is dropped before module no_log masking
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "checksum": "3af92b0944046c16bd9fce6bc20e83525ae8f100", "msg": "argument 'force' is of type str and we were unable to convert to bool: The value 'SECRETVALUE' is not a valid boolean. Valid booleans include: '0', '1', 'f', 'false', 'n', 'no', 'off', 'on', 't', 'true', 'y', 'yes', 0, 1"}
+...ignoring
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=6    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=6   
+

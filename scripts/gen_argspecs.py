@@ -46,7 +46,7 @@ def krikri_modules():
     m = re.search(r"AVAILABLE_PLUGINS = Set\{(.*?)\n    \}", src, re.S)
     assert m, "AVAILABLE_PLUGINS block not found"
     block = m.group(1)
-    plugins = set(re.findall(r'"([a-z0-9_]+\.[a-z0-9_.]+)"', block))
+    plugins = set(re.findall(r'^\s*"([a-z0-9_.]+)",?\s*$', block, re.M))
 
     aliases = {}
     am = re.search(r"MODULE_ALIASES = \{(.*?)\n    \}", src, re.S)
@@ -70,9 +70,9 @@ def spec_sources(plugins, aliases):
     (issue #2635: without this the table carried no virt_net entry at all, so
     a typo'd or wrong-typed virt_net option reached the plugin unvalidated
     where real ansible rejected it at AnsibleModule construction)."""
-    sources = {fqcn: fqcn for fqcn in plugins}
+    sources = {fqcn: fqcn for fqcn in plugins if "." in fqcn}
     for alias, target in sorted(aliases.items()):
-        if target in plugins and "." not in target:
+        if target in plugins and "." not in target and alias.count(".") == 2:
             sources[target] = alias
     return sources
 
@@ -238,7 +238,7 @@ def clean_option(spec_entry, collection_version=None):
     if aliases:
         kept = [a for a in aliases if a not in removed_names]
         if kept:
-            out["aliases"] = sorted(kept)
+            out["aliases"] = kept
     t = spec_entry.get("type", "str")
     out["type"] = t if isinstance(t, str) else "str"
     if spec_entry.get("required"):
@@ -266,10 +266,9 @@ def clean_option(spec_entry, collection_version=None):
         # _validate_sub_spec applies the PARENT option's own groups to each
         # element dict (community.crypto.openssl_csr declares required_one_of
         # on crl_distribution_points itself, which is what rejects [{}]).
-        if spec_entry.get("mutually_exclusive"):
-            out["mutually_exclusive"] = spec_entry["mutually_exclusive"]
-        if spec_entry.get("required_one_of"):
-            out["required_one_of"] = spec_entry["required_one_of"]
+        for attr in ("mutually_exclusive", "required_one_of", "required_if", "required_by", "required_together"):
+            if spec_entry.get(attr):
+                out[attr] = spec_entry[attr]
     if spec_entry.get("no_log"):
         # AnsibleModule collects every provided no_log=True option's value
         # and runs remove_values over its fail_json result, so a spec
@@ -588,17 +587,45 @@ def ordered_table(table):
     return out
 
 
+def extract_isolated(fqcn):
+    """extract() in a fresh Python process.
+
+    Module imports mutate shared module_utils globals (ansible.modules.dnf
+    adds use_backend to yumdnf_argument_spec, which dnf5 reuses), so
+    extracting every module in one process cross-contaminates later specs.
+    """
+    marker = "__ARGSPEC_JSON__"
+    proc = subprocess.run(
+        [sys.executable, os.path.abspath(__file__), "--extract-one", fqcn],
+        cwd=REPO, capture_output=True, text=True,
+    )
+    for line in reversed(proc.stdout.splitlines()):
+        if line.startswith(marker):
+            return json.loads(line[len(marker):])
+    detail = (proc.stderr or proc.stdout or "").strip()
+    return {"_error": f"extract subprocess failed: {detail[-400:]}"}
+
+
 def main():
     plugins, aliases = krikri_modules()
     sources = spec_sources(plugins, aliases)
     table = {}
     errors = []
+    extracted = {}
+
+    def get_extract(fqcn):
+        if fqcn not in extracted:
+            extracted[fqcn] = extract_isolated(fqcn)
+        return extracted[fqcn]
+
     for fqcn in sorted(plugins):
         if fqcn in NO_SPEC or fqcn in NO_VALIDATE:
             continue
+        if fqcn not in sources and fqcn not in VIRTUAL and fqcn not in FACT_DELEGATES and fqcn not in DELEGATES:
+            continue
         spec_of, fixed_print = DELEGATES.get(fqcn, (None, None))
         if spec_of:
-            src = table.get(spec_of) or extract(spec_of)
+            src = table.get(spec_of) or get_extract(spec_of)
             if not src or "_error" in src:
                 errors.append(f"{fqcn}: delegate spec {spec_of} unavailable")
                 continue
@@ -606,7 +633,7 @@ def main():
         elif fqcn in VIRTUAL and ("options" in VIRTUAL[fqcn] or "supported" in VIRTUAL[fqcn]):
             data = dict(VIRTUAL[fqcn])
         else:
-            data = extract(sources[fqcn])
+            data = get_extract(sources[fqcn])
             if data is None or "_error" in data:
                 # A fact-delegated module with no module file of its own
                 # (package) still gets an entry: the spec comes from the
@@ -625,7 +652,7 @@ def main():
             data.update(VIRTUAL.get(fqcn, {}))
         spec_of, fixed_print = DELEGATES.get(fqcn, (None, None))
         if spec_of:
-            src = table.get(spec_of) or extract(spec_of)
+            src = table.get(spec_of) or get_extract(spec_of)
             if src and "_error" not in src:
                 data = dict(src)
         if fixed_print:
@@ -664,4 +691,8 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    if "--extract-one" in sys.argv:
+        target = sys.argv[sys.argv.index("--extract-one") + 1]
+        print("__ARGSPEC_JSON__" + json.dumps(extract(target), default=str))
+    else:
+        main()

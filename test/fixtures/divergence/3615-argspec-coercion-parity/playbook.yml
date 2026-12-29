@@ -1,0 +1,57 @@
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: quoted true is a str for an int option
+      ansible.builtin.uri:
+        url: http://127.0.0.1:1/
+        timeout: "true"
+      ignore_errors: true
+
+    - name: quoted JSON list is a str for elements int
+      ansible.builtin.uri:
+        url: http://127.0.0.1:1/
+        status_code: "[1,2]"
+      ignore_errors: true
+
+    - name: quoted JSON list is a str for dict
+      ansible.builtin.uri:
+        url: http://127.0.0.1:1/
+        headers: "[1,2]"
+      ignore_errors: true
+
+    - name: int string repr with quote
+      ansible.builtin.uri:
+        url: http://127.0.0.1:1/
+        timeout: "a'b"
+      ignore_errors: true
+
+    - name: Infinity overflow crash
+      ansible.builtin.uri:
+        url: http://127.0.0.1:1/
+        timeout: "Infinity"
+      ignore_errors: true
+
+    - name: native tiny float repr in bool error
+      ansible.builtin.uri:
+        url: http://127.0.0.1:1/
+        validate_certs: 0.00001
+      ignore_errors: true
+
+    - name: float underscores accepted
+      ansible.builtin.user:
+        name: krikri_no_such_user_xyz
+        expires: "1_000.5"
+        bogus_top: 1
+      ignore_errors: true
+
+    - name: quoted lowercase true does not rewrite to a bool choice
+      ansible.builtin.apt:
+        upgrade: "true"
+        bogus_top: 1
+      ignore_errors: true
+
+    - name: native bool rewrites to a bool choice
+      ansible.builtin.apt:
+        upgrade: true
+        bogus_top: 1
+      ignore_errors: true

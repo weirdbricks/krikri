@@ -120,6 +120,6 @@ describe "RoleLoader meta/main.yml RoleMetadata key validation (issue 81)" do
       YAML
 
     tasks, _ = Krikri::RoleLoader.load_roles(roles_yaml("- good_meta"), fresh_play, @roles_root)
-    tasks.map(&.name).must_equal(["hello"])
+    tasks.map(&.name).must_equal(["Validating arguments against arg spec 'main' - do things", "hello"])
   end
 end

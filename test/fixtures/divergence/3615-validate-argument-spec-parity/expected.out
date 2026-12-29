@@ -1,0 +1,138 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [bytes conversion] ********************************************************
+ok: [localhost]
+
+TASK [bits conversion] *********************************************************
+ok: [localhost]
+
+TASK [path expansion before choices] *******************************************
+[ERROR]: Task failed: Action failed: Validation of arguments failed:
+value of x must be one of: /nope, got: <WORK>/home/foo
+Origin: <WORK>/playbook.yml:16:7
+
+14       ignore_errors: true
+15
+16     - name: path expansion before choices
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"argument_errors": ["value of x must be one of: /nope, got: <WORK>/home/foo"], "argument_spec_data": {"x": {"choices": ["/nope"], "type": "path"}}, "changed": false, "msg": "Validation of arguments failed:\nvalue of x must be one of: /nope, got: <WORK>/home/foo", "validate_args_context": {}}
+...ignoring
+
+TASK [jsonarg container python json dumps] *************************************
+ok: [localhost]
+
+TASK [falsy elements skips elements check] *************************************
+[ERROR]: Task failed: Action failed: Validation of arguments failed:
+value of x must be one or more of: a. Got no match for: ab
+Origin: <WORK>/playbook.yml:28:7
+
+26       ignore_errors: true
+27
+28     - name: falsy elements skips elements check
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"argument_errors": ["value of x must be one or more of: a. Got no match for: ab"], "argument_spec_data": {"x": {"choices": ["a"], "elements": "", "type": "list"}}, "changed": false, "msg": "Validation of arguments failed:\nvalue of x must be one or more of: a. Got no match for: ab", "validate_args_context": {}}
+...ignoring
+
+TASK [elements on non-list value] **********************************************
+[ERROR]: Task failed: Action failed: Validation of arguments failed:
+Invalid type int for option '5', elements value check is supported only with 'list' type
+argument 'x' is of type int and we were unable to convert to int: '_AnsibleTaggedInt' object is not iterable
+Origin: <WORK>/playbook.yml:34:7
+
+32       ignore_errors: true
+33
+34     - name: elements on non-list value
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"argument_errors": ["Invalid type int for option '5', elements value check is supported only with 'list' type", "argument 'x' is of type int and we were unable to convert to int: '_AnsibleTaggedInt' object is not iterable"], "argument_spec_data": {"x": {"elements": "str", "type": "int"}}, "changed": false, "msg": "Validation of arguments failed:\nInvalid type int for option '5', elements value check is supported only with 'list' type\nargument 'x' is of type int and we were unable to convert to int: '_AnsibleTaggedInt' object is not iterable", "validate_args_context": {}}
+...ignoring
+
+TASK [truthy required flag] ****************************************************
+[ERROR]: Task failed: Action failed: Validation of arguments failed:
+missing required arguments: x
+Origin: <WORK>/playbook.yml:40:7
+
+38       ignore_errors: true
+39
+40     - name: truthy required flag
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"argument_errors": ["missing required arguments: x"], "argument_spec_data": {"x": {"required": 1, "type": "str"}}, "changed": false, "msg": "Validation of arguments failed:\nmissing required arguments: x", "validate_args_context": {}}
+...ignoring
+
+TASK [null aliases accepted] ***************************************************
+ok: [localhost]
+
+TASK [non-string type value] ***************************************************
+[ERROR]: Task failed: Action failed: Validation of arguments failed:
+argument 'x' is of type str and we were unable to convert to 5: 'NoneType' object is not callable
+Origin: <WORK>/playbook.yml:51:7
+
+49       ignore_errors: true
+50
+51     - name: non-string type value
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"argument_errors": ["argument 'x' is of type str and we were unable to convert to 5: 'NoneType' object is not callable"], "argument_spec_data": {"x": {"type": 5}}, "changed": false, "msg": "Validation of arguments failed:\nargument 'x' is of type str and we were unable to convert to 5: 'NoneType' object is not callable", "validate_args_context": {}}
+...ignoring
+
+TASK [no_log list elements wording] ********************************************
+[ERROR]: Task failed: Action failed: Validation of arguments failed:
+Value '1' in the sub parameter field 'x' must be a list, not '_AnsibleTaggedInt'
+Elements value for option 'x' is of type int and we were unable to convert to dict: <class 'ansible.module_utils._internal._datatag._AnsibleTaggedInt'> cannot be converted to a dict
+Origin: <WORK>/playbook.yml:57:7
+
+55       ignore_errors: true
+56
+57     - name: no_log list elements wording
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"argument_errors": ["Value '1' in the sub parameter field 'x' must be a list, not '_AnsibleTaggedInt'", "Elements value for option 'x' is of type int and we were unable to convert to dict: <class 'ansible.module_utils._internal._datatag._AnsibleTaggedInt'> cannot be converted to a dict"], "argument_spec_data": {"x": {"elements": "dict", "options": {"a": {"type": "int"}}, "type": "list"}}, "changed": false, "msg": "Validation of arguments failed:\nValue '1' in the sub parameter field 'x' must be a list, not '_AnsibleTaggedInt'\nElements value for option 'x' is of type int and we were unable to convert to dict: <class 'ansible.module_utils._internal._datatag._AnsibleTaggedInt'> cannot be converted to a dict", "validate_args_context": {}}
+...ignoring
+
+TASK [arbitrary precision int accepted] ****************************************
+ok: [localhost]
+
+TASK [infinity int is an action failure] ***************************************
+[ERROR]: Task failed: cannot convert Infinity to integer
+Origin: <WORK>/playbook.yml:74:7
+
+72       ignore_errors: true
+73
+74     - name: infinity int is an action failure
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: cannot convert Infinity to integer"}
+...ignoring
+
+TASK [explicit validate_args_context is preserved] *****************************
+[ERROR]: Task failed: Action failed: Validation of arguments failed:
+argument 'x' is of type str and we were unable to convert to int: "'bad'" cannot be converted to an int
+Origin: <WORK>/playbook.yml:80:7
+
+78       ignore_errors: true
+79
+80     - name: explicit validate_args_context is preserved
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"argument_errors": ["argument 'x' is of type str and we were unable to convert to int: \"'bad'\" cannot be converted to an int"], "argument_spec_data": {"x": {"type": "int"}}, "changed": false, "msg": "Validation of arguments failed:\nargument 'x' is of type str and we were unable to convert to int: \"'bad'\" cannot be converted to an int", "validate_args_context": {"collection_name": "foo.bar", "role_entry_point": "main", "role_name": "myrole", "role_path": "/tmp/x"}}
+...ignoring
+
+TASK [non-mapping option spec] *************************************************
+[ERROR]: Task failed: '_AnsibleTaggedStr' object has no attribute 'get'
+Origin: <WORK>/playbook.yml:91:7
+
+89       ignore_errors: true
+90
+91     - name: non-mapping option spec
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: '_AnsibleTaggedStr' object has no attribute 'get'"}
+...ignoring
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=14   changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=9   
+

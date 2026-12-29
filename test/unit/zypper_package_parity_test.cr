@@ -172,7 +172,7 @@ describe "zypper/package dispatch parity (issue 3214)" do
               name: "[]"
               state: present
       YAML
-    literal["name"].must_equal("[]")
+    literal["name"].must_equal(Krikri::QUOTED_STRING_PARAM_PREFIX + JSON::Any.new("[]").to_json)
     literal_result = PluginSpecHelper.run("zypper", literal, env: ZypperPackageParityFixtures.hidden_env)
     literal_result["failed"].as_bool.must_equal(true)
     literal_result["msg"].as_s.must_match(/\AFailed to find required executable "zypper" in paths: /)
