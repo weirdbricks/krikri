@@ -516,18 +516,38 @@ module AuditLedger
     0
   end
 
-  def reference_count(root : String, unit : Unit) : Int32
-    term = if virtual_live_line?(unit.path)
-             unit.path
-           elsif unit.path.ends_with?("/")
-             File.basename(unit.path.chomp("/"))
-           else
-             File.basename(unit.path)
-           end
-    return 0 if term.empty?
-    output, _, code = git(root, ["grep", "-l", "-w", "-F", "-e", term, "--", "."])
-    return 0 unless code == 0
-    output.lines.count { |line| !line.strip.empty? }
+  def reference_term(unit : Unit) : String
+    if virtual_live_line?(unit.path)
+      unit.path
+    elsif unit.path.ends_with?("/")
+      File.basename(unit.path.chomp("/"))
+    else
+      File.basename(unit.path)
+    end
+  end
+
+  def reference_counts(root : String, terms : Array(String)) : Hash(String, Int32)
+    counts = Hash(String, Int32).new(0)
+    unique = terms.reject(&.empty?)
+    unique.uniq!
+    return counts if unique.empty?
+    args = ["grep", "-o", "-w", "-F"]
+    unique.each { |term| args << "-e" << term }
+    args.concat(["--", "*.cr", "*.py", "*.sh"])
+    output, _, code = git(root, args)
+    return counts unless code == 0 || code == 1
+    seen = Set(String).new
+    output.each_line do |line|
+      idx = line.rindex(':')
+      next unless idx
+      path = line[0...idx]
+      term = line[(idx + 1)..]
+      key = "#{term}\0#{path}"
+      next if seen.includes?(key)
+      seen << key
+      counts[term] += 1
+    end
+    counts
   end
 
   private def validate_next(count : Int32, kind_filter : String?) : Bool
@@ -555,9 +575,11 @@ module AuditLedger
       break if remaining <= 0
       candidates = pending.select { |row| row.kind == kind && unit_by_path.has_key?(row.path) }
       next if candidates.empty?
+      counts = reference_counts(root, candidates.map { |row| reference_term(unit_by_path[row.path]) })
       scored = candidates.map do |row|
         unit = unit_by_path[row.path]
-        {row: row, refs: reference_count(root, unit), size: unit_size(root, unit.path)}
+        term = reference_term(unit)
+        {row: row, refs: counts[term]? || 0, size: unit_size(root, unit.path)}
       end
       scored.sort! do |a, b|
         comp = b[:refs] <=> a[:refs]
