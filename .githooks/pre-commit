@@ -31,7 +31,7 @@ if ! git diff --cached --name-only --diff-filter=ACMR | grep -qE '\.cr$|(^|/)sha
   exit 0
 fi
 AMEBA=lib/ameba/bin/ameba
-ENTRIES=(krikri-playbook.cr krikri-lint.cr krikri.cr krikri-capture-case.cr krikri-ssm-pipe.cr)
+ENTRIES=(krikri-playbook.cr krikri-lint.cr krikri.cr krikri-capture-case.cr krikri-ssm-pipe.cr scripts/audit_ledger.cr scripts/audit_argspec_gaps.cr)
 fail=0
 if [ ! -x "$AMEBA" ]; then
   echo "pre-commit: $AMEBA missing; run \`shards install\` (and build ameba if needed)" >&2

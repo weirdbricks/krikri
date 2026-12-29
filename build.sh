@@ -851,6 +851,58 @@ else
 fi
 echo ""
 
+# Build audit_ledger (audit coverage ledger tool, scripts/audit_ledger.cr).
+# Stdlib-only, so it depends on nothing in src/ and builds small beside
+# krikri-capture-case. Ledger work runs from bin/audit_ledger without
+# triggering a suite compile or taking the compile lock at run time.
+echo -e "${YELLOW}🔨 Building audit_ledger...${NC}"
+
+AUDIT_LEDGER_BINARY="$OUTPUT_DIR/audit_ledger"
+AUDIT_LEDGER_SOURCE="scripts/audit_ledger.cr"
+
+NEEDS_BUILD=false
+
+if [ "$FORCE_ALL" = true ]; then
+    NEEDS_BUILD=true
+elif [ ! -f "$AUDIT_LEDGER_BINARY" ]; then
+    NEEDS_BUILD=true
+elif [ "$AUDIT_LEDGER_SOURCE" -nt "$AUDIT_LEDGER_BINARY" ]; then
+    NEEDS_BUILD=true
+fi
+
+if [ "$NEEDS_BUILD" = true ]; then
+    MAIN_BUILDS+=("audit_ledger|$AUDIT_LEDGER_SOURCE|$AUDIT_LEDGER_BINARY")
+else
+    echo -e "   ${BLUE}✓${NC} audit_ledger (up to date)"
+    echo -e "${GREEN}✅ audit_ledger up to date${NC}"
+fi
+echo ""
+
+# Build audit_argspec_gaps (argspec-gap ranking tool, scripts/audit_argspec_gaps.cr).
+# Stdlib-only like audit_ledger, and used to seed the plugin audit phase.
+echo -e "${YELLOW}🔨 Building audit_argspec_gaps...${NC}"
+
+ARGSPEC_GAPS_BINARY="$OUTPUT_DIR/audit_argspec_gaps"
+ARGSPEC_GAPS_SOURCE="scripts/audit_argspec_gaps.cr"
+
+NEEDS_BUILD=false
+
+if [ "$FORCE_ALL" = true ]; then
+    NEEDS_BUILD=true
+elif [ ! -f "$ARGSPEC_GAPS_BINARY" ]; then
+    NEEDS_BUILD=true
+elif [ "$ARGSPEC_GAPS_SOURCE" -nt "$ARGSPEC_GAPS_BINARY" ]; then
+    NEEDS_BUILD=true
+fi
+
+if [ "$NEEDS_BUILD" = true ]; then
+    MAIN_BUILDS+=("audit_argspec_gaps|$ARGSPEC_GAPS_SOURCE|$ARGSPEC_GAPS_BINARY")
+else
+    echo -e "   ${BLUE}✓${NC} audit_argspec_gaps (up to date)"
+    echo -e "${GREEN}✅ audit_argspec_gaps up to date${NC}"
+fi
+echo ""
+
 # Build krikri-ssm-pipe (the target-side pipe bridge for `synchronize:`
 # over aws_ssm - see krikri-ssm-pipe.cr and the published krikri-aws-ssm-rsh
 # shard it wraps). Nothing links it into the controller; the hidden
@@ -1400,6 +1452,8 @@ for task in "${MAIN_BUILDS[@]}"; do
         krikri-lint)     echo -e "${GREEN}✅ krikri-lint built: $OUTPUT_DIR/krikri-lint${NC}" ;;
         krikri-capture-case) echo -e "${GREEN}✅ krikri-capture-case built: $OUTPUT_DIR/krikri-capture-case${NC}" ;;
         krikri-ssm-pipe) echo -e "${GREEN}✅ krikri-ssm-pipe built: $OUTPUT_DIR/krikri-ssm-pipe${NC}" ;;
+        audit_ledger) echo -e "${GREEN}✅ audit_ledger built: $OUTPUT_DIR/audit_ledger${NC}" ;;
+        audit_argspec_gaps) echo -e "${GREEN}✅ audit_argspec_gaps built: $OUTPUT_DIR/audit_argspec_gaps${NC}" ;;
     esac
 done
 

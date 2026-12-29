@@ -1,0 +1,60 @@
+# Weekly audit ledger report and drift gate, modelled on lint-parity.yml.
+# --report/--stale produce the artifact; --check's exit code gates that the
+# ledger still describes the tree (no missing/dead rows, no drifted audited
+# row). Needs no test container: the tool is stdlib-only Crystal.
+
+name: audit-ledger
+
+on:
+  schedule:
+    - cron: "41 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  audit-ledger:
+    runs-on: ubuntu-latest
+    container:
+      image: crystallang/crystal:1.22.3
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # --stale runs `git log <audited_commit>..HEAD` for each stale row;
+          # a shallow checkout cannot resolve those historical commits.
+          fetch-depth: 0
+
+      - name: Install system libs
+        # Same set as ci.yml - the Crystal image is missing the dev
+        # packages the stdlib links against.
+        run: |
+          apt-get update -qq
+          apt-get install -y -qq \
+            liblzma-dev libbz2-dev libssl-dev libpcre2-dev \
+            libevent-dev libgmp-dev libyaml-dev zlib1g-dev
+
+      - name: Build audit_ledger
+        run: |
+          mkdir -p bin
+          crystal build scripts/audit_ledger.cr -o bin/audit_ledger
+
+      - name: Audit coverage report
+        run: |
+          bin/audit_ledger --report | tee audit-report.txt
+          bin/audit_ledger --report --json > audit-report.json
+          bin/audit_ledger --stale | tee audit-stale.txt
+
+      - name: Upload report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: audit-ledger-report
+          path: |
+            audit-report.txt
+            audit-report.json
+            audit-stale.txt
+
+      - name: Check ledger is in sync
+        run: bin/audit_ledger --check

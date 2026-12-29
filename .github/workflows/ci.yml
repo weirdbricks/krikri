@@ -59,6 +59,9 @@ jobs:
       - name: Build main executable and plugins
         run: .github/ci/container.sh exec ./build.sh
 
+      - name: Audit ledger is in sync with the tree
+        run: .github/ci/container.sh exec bin/audit_ledger --check
+
       - name: Type-check the macOS targets
         # macOS binaries are only built at release time (release.yml), so code
         # that names a Linux-only struct field or binding stayed unnoticed
@@ -74,7 +77,8 @@ jobs:
               for entry in krikri-playbook.cr krikri.cr krikri-lint.cr \
                 krikri-capture-case.cr krikri-ssm-pipe.cr \
                 plugins/.fat_plugin_generated.cr plugins/.action_plugin_generated.cr \
-                scripts/differential_fuzz.cr; do
+                scripts/differential_fuzz.cr \
+                scripts/audit_ledger.cr scripts/audit_argspec_gaps.cr; do
                 echo "$target $entry"
                 crystal build --no-codegen --target "$target" "$entry"
               done
@@ -197,3 +201,49 @@ jobs:
         # The checkout and cache post steps run as the runner user.
         if: always()
         run: sudo chown -R "$(id -u):$(id -g)" . "$HOME/.cache/krikri-ci"
+
+  gates:
+    # The gates documented in AGENTS.md but previously in no workflow:
+    # deps_audit.sh --check, the five gen_*_data.py --check generators
+    # (which need the pinned ansible-core + collections from the test
+    # container), and minitest_stats.sh.
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Start the test container
+        run: |
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          sudo chown -R 1000:1000 .
+          .github/ci/container.sh start
+
+      - name: Baked runtime data matches the pinned ansible and collections
+        run: |
+          .github/ci/container.sh exec sh -c '
+            set -e
+            for g in gen_ansible_config_definitions gen_builtin_runtime_data \
+              gen_collection_runtime_data gen_python_identifier_data \
+              gen_unicode_names_data; do
+              echo "== $g.py --check"
+              python3 "scripts/$g.py" --check
+            done
+          '
+
+      - name: minitest_stats.sh report still works (smoke)
+        run: .github/ci/container.sh exec scripts/minitest_stats.sh
+
+      - name: Ensure gh and PyYAML for deps_audit
+        run: |
+          if ! command -v gh >/dev/null; then
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq gh
+          fi
+          if ! python3 -c "import yaml" 2>/dev/null; then
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq python3-yaml
+          fi
+
+      - name: Dependency pins are current
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/deps_audit.sh --check

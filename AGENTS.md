@@ -72,6 +72,7 @@ library shards (krikri-jinja, krikri-xml, ...) stay MIT; GPL krikri may use them
 
 ```bash
 ./build.sh                          # builds bin/krikri-playbook + all bin/plugins/* (mtime-skip, safe to always run)
+                                     #   also builds bin/audit_ledger and bin/audit_argspec_gaps (small stdlib tools)
 ./build.sh --release                # only near the end of a work session - slow, not needed for correctness iteration
                                      #   also rebuild --release before any krikri-role-tester round whose
                                      #   *timing* matters: `--version`'s `Build:` line reports debug/release,
@@ -93,6 +94,9 @@ scripts/db_tests.sh                 # live PostgreSQL/MySQL suites against throw
                                      #   skip silently when no server is listening)
 scripts/deps_audit.sh               # pinned shard versions vs newest upstream tags;
                                      #   --check exits 1 when a tag/version pin is behind
+bin/audit_ledger --report           # audit coverage ledger (AUDIT.md): per-kind coverage,
+                                     #   --next N [--kind K], --stale, --check, --sync, --mark
+bin/audit_argspec_gaps              # plugin ranking by untouched data/argspecs.json options
 python3 scripts/gen_builtin_runtime_data.py --check
                                      # baked ansible-core name/redirect tables vs the
                                      #   installed package; regenerate after a target bump
@@ -111,6 +115,11 @@ specs pin what real ansible printed on a Debian 13 controller. A new spec or
 case that depends on something the host has (a python library, a binary, a
 virtualization fact) must be given it in `.github/ci/Containerfile` or pinned in
 the case. `.github/ci/README.md` says how to reproduce a CI failure locally.
+
+**Audit coverage** is tracked in `audit_ledger.tsv` against the rubric in
+`AUDIT.md`; the repeatable batch procedure is the `audit-sweep` skill
+(`.claude/skills/audit-sweep/SKILL.md`), and `bin/audit_ledger --check` gates
+the ledger in CI.
 
 **ameba must always be clean and the compiler warning-free (deprecations included), no exceptions.** The tracked `.githooks/pre-commit` runs ameba over the whole repo and a `crystal build --no-codegen --warnings all --exclude-warnings lib --error-on-warnings` type check of every entry point; enable it once per clone with `git config core.hooksPath .githooks`. Commits that touch no Crystal or shard files skip the Crystal gate, but every commit's staged added lines are scanned for credential-shaped strings (tokens, private keys): one leaked GitLab PAT in a corpus fixture (#3099) made GitHub push protection block every later push of it. The type check only sees code something uses, so an unused method can still hide a deprecation until it is called.
 
@@ -452,6 +461,8 @@ Atlantic.net API keys used in the real-host benchmark workflow come from.
 - `ROLES_TESTED.md` - one-line current status per role tested, no history, cold/warm timing
   included on every row. Also owns the 10-role benchmark comparison table (moved here from
   `README.md` - detailed per-role numbers belong here, not in the README).
+- `audit_ledger.tsv` - the per-file audit coverage ledger (`AUDIT.md` has the rubric). Regenerate
+  with `bin/audit_ledger --sync` after adding/removing files or marking an audit; `--check` gates it.
 - `README.md` - version badge only for round history; no "Recent changes" section (removed - round
   history lives in `git log`, not here). The README leads with "How this differs from
   Ansible"/"What's missing"/"Performance" rather than round history - those sections should stay
