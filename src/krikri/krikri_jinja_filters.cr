@@ -265,9 +265,11 @@ module Krikri
                                         kwargs : Hash(String, KrikriJinja::AnyValue)) : KrikriJinja::AnyValue
       short = undefined_tolerant_short_name(name)
       if kind == "filter"
-        value = range_as_list(value) unless RANGE_AWARE_FILTERS.includes?(short)
-        args.map! { |arg| range_as_list(arg) }
-        kwargs.transform_values! { |arg| range_as_list(arg) }
+        unless RANGE_AWARE_FILTERS.includes?(short)
+          value = range_as_list(value)
+          args.map! { |arg| range_as_list(arg) }
+          kwargs.transform_values! { |arg| range_as_list(arg) }
+        end
       end
       if kind == "test"
         unless NON_CONSUMING_TESTS.includes?(short)
@@ -808,11 +810,31 @@ module Krikri
       when Bool                            then "bool"
       when Int64, KrikriJinja::BigIntValue then "int"
       when Float64                         then "float"
-      when String                          then Krikri.bigint_digits(raw) ? "int" : "str"
-      when Array                           then "list"
-      when Hash                            then "dict"
-      when KrikriJinja::TupleValue         then "tuple"
-      else                                      raw.class.to_s
+      when String
+        if Krikri.bigint_digits(raw)
+          "int"
+        elsif raw == UNDEFINED_MARKER_SENTINEL
+          "UndefinedMarker"
+        else
+          "str"
+        end
+      when KrikriJinja::Markup            then "Markup"
+      when Array                          then "list"
+      when Hash                           then "dict"
+      when KrikriJinja::TupleValue        then "tuple"
+      when KrikriJinja::GeneratorValue    then "list"
+      when KrikriJinja::RangeValue        then "range"
+      when KrikriJinja::BytesValue        then "bytes"
+      when KrikriJinja::CondExprUndefined then "Undefined"
+      when KrikriJinja::Undefined         then "UndefinedMarker"
+      when KrikriJinja::MacroCallable     then "Macro"
+      when KrikriJinja::LoopObject        then "LoopContext"
+      when KrikriJinja::BoundMethod       then LazyMethods.type_name(raw)
+      when KrikriJinja::SimpleCallable    then raw.name
+      when JinjaDateTime::Date            then "date"
+      when JinjaDateTime::DateTime        then "datetime"
+      when JinjaDateTime::TimeDelta       then "timedelta"
+      else                                     raw.class.name.split("::").last
       end
     end
 
@@ -986,12 +1008,8 @@ module Krikri
         unless boolean.raw.is_a?(Bool)
           detail = default_boolean_failure(boolean.raw)
           plugin_name = default_plugin_name(name)
-          record : String? = nil
-          unless boolean.raw.is_a?(KrikriJinja::Undefined)
-            json_boolean = KrikriJinja.to_json_any(boolean)
-            unless json_boolean.raw.nil?
-              record = "#{detail}\nOrigin: <unknown>\n\n#{python_str_value(json_boolean)}"
-            end
+          record : String? = default_boolean_context(boolean).try do |shown|
+            "#{detail}\nOrigin: <unknown>\n\n#{shown}"
           end
           raise Krikri::FilterPluginTemplateError.new(
             PluginFailure.message("filter", plugin_name, detail), detail, record)
@@ -1024,6 +1042,25 @@ module Krikri
     private def self.default_boolean_failure(raw) : String
       return "The 'boolean' argument must be of type 'bool'." if raw.is_a?(KrikriJinja::Undefined)
       "The 'boolean' argument must be of type 'bool', not '#{py_raw_type_name(raw)}'."
+    end
+
+    # The offending value's Python str() for the Origin context, or nil when
+    # there is none: boxed values bypass the JSON conversion so their Python
+    # spelling (range(0, 2), b'...', datetime text) is shown instead of
+    # failing the conversion itself.
+    private def self.default_boolean_context(boolean : KrikriJinja::AnyValue) : String?
+      case boolean.raw
+      when KrikriJinja::Undefined
+        nil
+      when KrikriJinja::RangeValue, KrikriJinja::BytesValue, KrikriJinja::TupleValue,
+           KrikriJinja::MacroCallable, KrikriJinja::LoopObject, KrikriJinja::BoundMethod,
+           KrikriJinja::SimpleCallable, JinjaDateTime::Date, JinjaDateTime::DateTime,
+           JinjaDateTime::TimeDelta
+        KrikriJinja.stringify(boolean)
+      else
+        json_boolean = KrikriJinja.to_json_any(boolean)
+        json_boolean.raw.nil? ? nil : python_str_value(json_boolean)
+      end
     end
 
     # str.split's own TypeError/ValueError surface wrapped the way

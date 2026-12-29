@@ -166,6 +166,23 @@ describe Krikri::KrikriJinjaFilters do
     render("{{ 'kept' | default('x', true) }}").must_equal("kept")
   end
 
+  it "names boxed value types in the default boolean error like Python" do
+    # Real's validate_arg_type calls native_type_name, so a boxed value in
+    # the boolean slot reports its Python type (live-verified vs 2.21.6,
+    # issue #3650).
+    {
+      "{{ missing | default('x', range(2)) }}"                                                                      => "range",
+      "{{ missing | default('x', '<b>' | safe) }}"                                                                  => "Markup",
+      "{{ missing | default('x', 'abc'.encode()) }}"                                                                => "bytes",
+      "{{ missing | default('x', '2024-01-01 01:02:03' | to_datetime) }}"                                           => "datetime",
+      "{{ missing | default('x', ('2024-01-02 00:00:00' | to_datetime) - ('2024-01-01 00:00:00' | to_datetime)) }}" => "timedelta",
+    }.each do |template, type_name|
+      ex = assert_raises(KrikriJinja::TemplateError) { render(template) }
+      ex.raw_message.must_equal("The filter plugin 'ansible.builtin.default' failed: " \
+                                "The 'boolean' argument must be of type 'bool', not '#{type_name}'.")
+    end
+  end
+
   it "set filters treat a dict operand as its keys" do
     # ansible_facts.packages is a dict keyed by package name; Python's
     # set() over a dict iterates its keys, so a dict operand subtracts
