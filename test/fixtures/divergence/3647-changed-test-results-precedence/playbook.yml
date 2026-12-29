@@ -1,0 +1,7 @@
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: changed test precedence over results scan
+      debug:
+        msg: "present={{ {'changed': false, 'results': [{'changed': true}]} is changed }} absent={{ {'results': [{'changed': true}]} is changed }}"
