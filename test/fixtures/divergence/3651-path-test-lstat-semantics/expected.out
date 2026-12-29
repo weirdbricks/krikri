@@ -1,0 +1,215 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [none is link] ************************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The test plugin 'ansible.builtin.link' failed: lstat: path should be string, bytes or os.PathLike, not NoneType
+
+Task failed.
+Origin: <WORK>/playbook.yml:5:7
+
+3   gather_facts: false
+4   tasks:
+5     - name: none is link
+        ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:7:7
+
+5     - name: none is link
+6       ignore_errors: true
+7       debug:
+        ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The test plugin 'ansible.builtin.link' failed: lstat: path should be string, bytes or os.PathLike, not NoneType
+Origin: <WORK>/playbook.yml:8:14
+
+6       ignore_errors: true
+7       debug:
+8         msg: "{{ none is link }}"
+               ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The test plugin 'ansible.builtin.link' failed: lstat: path should be string, bytes or os.PathLike, not NoneType"}
+...ignoring
+
+TASK [int is link] *************************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The test plugin 'ansible.builtin.link' failed: lstat: path should be string, bytes or os.PathLike, not int
+
+Task failed.
+Origin: <WORK>/playbook.yml:10:7
+
+ 8         msg: "{{ none is link }}"
+ 9
+10     - name: int is link
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:12:7
+
+10     - name: int is link
+11       ignore_errors: true
+12       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The test plugin 'ansible.builtin.link' failed: lstat: path should be string, bytes or os.PathLike, not int
+Origin: <WORK>/playbook.yml:13:14
+
+11       ignore_errors: true
+12       debug:
+13         msg: "{{ 5 is link }}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The test plugin 'ansible.builtin.link' failed: lstat: path should be string, bytes or os.PathLike, not int"}
+...ignoring
+
+TASK [none is link_exists] *****************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The test plugin 'ansible.builtin.link_exists' failed: lstat: path should be string, bytes or os.PathLike, not NoneType
+
+Task failed.
+Origin: <WORK>/playbook.yml:15:7
+
+13         msg: "{{ 5 is link }}"
+14
+15     - name: none is link_exists
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:17:7
+
+15     - name: none is link_exists
+16       ignore_errors: true
+17       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The test plugin 'ansible.builtin.link_exists' failed: lstat: path should be string, bytes or os.PathLike, not NoneType
+Origin: <WORK>/playbook.yml:18:14
+
+16       ignore_errors: true
+17       debug:
+18         msg: "{{ none is link_exists }}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The test plugin 'ansible.builtin.link_exists' failed: lstat: path should be string, bytes or os.PathLike, not NoneType"}
+...ignoring
+
+TASK [none is mount] ***********************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The test plugin 'ansible.builtin.mount' failed: lstat: path should be string, bytes or os.PathLike, not NoneType
+
+Task failed.
+Origin: <WORK>/playbook.yml:20:7
+
+18         msg: "{{ none is link_exists }}"
+19
+20     - name: none is mount
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:22:7
+
+20     - name: none is mount
+21       ignore_errors: true
+22       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The test plugin 'ansible.builtin.mount' failed: lstat: path should be string, bytes or os.PathLike, not NoneType
+Origin: <WORK>/playbook.yml:23:14
+
+21       ignore_errors: true
+22       debug:
+23         msg: "{{ none is mount }}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The test plugin 'ansible.builtin.mount' failed: lstat: path should be string, bytes or os.PathLike, not NoneType"}
+...ignoring
+
+TASK [int is mount] ************************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The test plugin 'ansible.builtin.mount' failed: lstat: path should be string, bytes or os.PathLike, not int
+
+Task failed.
+Origin: <WORK>/playbook.yml:25:7
+
+23         msg: "{{ none is mount }}"
+24
+25     - name: int is mount
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:27:7
+
+25     - name: int is mount
+26       ignore_errors: true
+27       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The test plugin 'ansible.builtin.mount' failed: lstat: path should be string, bytes or os.PathLike, not int
+Origin: <WORK>/playbook.yml:28:14
+
+26       ignore_errors: true
+27       debug:
+28         msg: "{{ 5 is mount }}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The test plugin 'ansible.builtin.mount' failed: lstat: path should be string, bytes or os.PathLike, not int"}
+...ignoring
+
+TASK [none is same_file missing arg] *******************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The test plugin 'ansible.builtin.same_file' failed: samefile() missing 1 required positional argument: 'f2'
+
+Task failed.
+Origin: <WORK>/playbook.yml:30:7
+
+28         msg: "{{ 5 is mount }}"
+29
+30     - name: none is same_file missing arg
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:32:7
+
+30     - name: none is same_file missing arg
+31       ignore_errors: true
+32       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The test plugin 'ansible.builtin.same_file' failed: samefile() missing 1 required positional argument: 'f2'
+Origin: <WORK>/playbook.yml:33:14
+
+31       ignore_errors: true
+32       debug:
+33         msg: "{{ none is same_file }}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The test plugin 'ansible.builtin.same_file' failed: samefile() missing 1 required positional argument: 'f2'"}
+...ignoring
+
+TASK [int is same_file] ********************************************************
+ok: [localhost] => {
+    "msg": false
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=7    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=6   
+
