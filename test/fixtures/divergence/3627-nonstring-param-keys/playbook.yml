@@ -1,0 +1,32 @@
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: bool key
+      debug:
+        true: x
+      ignore_errors: true
+    - name: int key
+      debug:
+        1: x
+      ignore_errors: true
+    - name: date key
+      debug:
+        2026-03-10: x
+      ignore_errors: true
+    - name: float key
+      debug:
+        1.5: x
+      ignore_errors: true
+    - name: null key
+      debug:
+        ~: x
+      ignore_errors: true
+    - name: datetime key
+      debug:
+        2026-03-10 01:02:03: x
+      ignore_errors: true
+    - name: assert bool key
+      assert:
+        true: x
+      ignore_errors: true

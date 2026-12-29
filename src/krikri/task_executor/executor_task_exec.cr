@@ -5144,7 +5144,10 @@ module Krikri
       become_flags : String? = task.become_kw.flags,
       become_method : String? = task.become_kw.method,
     ) : String
-      final_params = params.dup
+      # Module-side consumers see JSON-stringified YAML keys; the key's
+      # native tagged type only matters to controller-side validation and
+      # task-args finalization (issue #3627).
+      final_params = Krikri.demote_non_string_param_keys(params).dup
       plugin_config_base_params(task, vars_context, final_params)
 
       # Spec seam (never set by real playbooks): specs that drive the
@@ -6336,6 +6339,20 @@ module Krikri
     # argspec_validation_result's failure-result construction, moved
     # verbatim out of it (issue #3445).
     private def argspec_build_failure_phase(task : Task, params : Hash(String, String), action_level_only : Bool, failure : ArgspecValidator::Failure) : JSON::Any
+      if failure.key_join_crash? || failure.serialization_crash?
+        # Both are uncaught controller-side Python exceptions (issue
+        # #3627): their fatal msg carries the "Task failed: " brief while
+        # the [ERROR] block shows the bare detail under the task Origin.
+        detail = failure.msg
+        result = {} of String => JSON::Any
+        result["changed"] = JSON::Any.new(false) unless failure.omit_changed?
+        result["failed"] = JSON::Any.new(true)
+        result["msg"] = JSON::Any.new("Task failed: #{detail}")
+        result["_ansible_error_detail"] = JSON::Any.new(detail)
+        result["_ansible_action_level"] = JSON::Any.new(true)
+        built = JSON.parse(result.to_json)
+        return Krikri.mark_raised_action_exception(built)
+      end
       # Ansible's fail_json shape for an argument-spec rejection: the
       # module's own kwargs lead (a copy module's always-present diff:[],
       # then failed+msg), then the controller backfills changed and

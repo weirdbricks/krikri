@@ -1,0 +1,10 @@
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: whole-template k=v token
+      debug: "{{ 'msg=fromvar' }}"
+      ignore_errors: true
+    - name: whole-template quoted key
+      debug: "{{ 'msg' }}=x"
+      ignore_errors: true

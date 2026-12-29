@@ -311,6 +311,14 @@ module Krikri
       if key == "_jinja_block_args"
         return {key, value}
       end
+      # The whole-args template string must also reach expand_templated_args
+      # UNRENDERED: that method renders it once through the native
+      # structured evaluator so the resolved value's type, not an
+      # incidental JSON-looking rendering, decides whether it is a dict
+      # (issue #3627).
+      if key == "_templated_args"
+        return {key, value}
+      end
       # assert's `that:` is the one module argument Ansible does NOT
       # pre-render: its action plugin compiles each item as a raw
       # EXPRESSION (that's why `that: [a.b >= {{ x }}]` reaches
@@ -1167,21 +1175,32 @@ module Krikri
         raise UndefinedVariableError.new("Task args must resolve to a 'dict' not '#{contributed ? "str" : "NoneType"}'.")
       end
       return params unless raw
-      rendered = raw.strip
+      text = raw.strip
       expanded = params.dup
-      json = begin
-        JSON.parse(rendered)
-      rescue JSON::ParseException | ArgumentError
-        nil
+      # Ansible's TaskArgsFinalizer resolves the whole-template string
+      # layer to its native container before requiring a dict; the
+      # resolved VALUE's type decides, so a string that merely looks like
+      # JSON/int/bool is still a str and a string dict literal is not a
+      # dict (issue #3627).
+      resolved = if single_template_span?(text)
+                   inner = VarSubstitutor.whole_span_expression(text)
+                   node = VariableSubstitutor::JinjaRenderer.parse_verbatim_expression(inner)
+                   if dict = node.as?(KrikriJinja::Nodes::DictExprNode)
+                     VariableSubstitutor::JinjaRenderer.evaluate_dict_expression_node(dict, inner, substitutor.vars)
+                   else
+                     substitutor.evaluate_structured_strict(inner)
+                   end
+                 else
+                   VariableSubstitutor::JinjaRenderer.evaluate_template_native(text, substitutor.vars, strict: true)
+                 end
+      return params if resolved.try(&.as_s?) == Krikri::OMIT_SENTINEL
+      hash = resolved.try(&.as_h?)
+      unless hash
+        type_name = resolved ? Krikri.python_type_name(resolved) : "NoneType"
+        raise UndefinedVariableError.new("Task args must resolve to a 'dict' not '#{type_name}'.")
       end
-      if json && json.as_h?
-        json.as_h.each do |key, value|
-          expanded[key] = value.as_s? ? value.as_s : value.to_json
-        end
-      else
-        kv, leftover = PlaybookParser.parse_inline_kv_params_public(rendered)
-        kv.each { |key, value| expanded[key] = value }
-        expanded["_raw_params"] = leftover if leftover
+      hash.each do |key, value|
+        expanded[key] = value.as_s? ? value.as_s : value.to_json
       end
       expanded
     end

@@ -284,6 +284,64 @@ module Krikri
     key_text.size > 10 ? "datetime" : "date" # a time part (even 'T00:00:00') pushes past the 10-char date
   end
 
+  # The Python type name the tagged YAML key crashes with in the two
+  # failure shapes issue #3627 names: TaskArgsChainTemplar's mixed-key
+  # sort ("'<' not supported between instances of '_AnsibleTaggedStr'
+  # and '<this>'") and ArgumentSpecValidator's unsupported-params join
+  # ("sequence item 0: expected str instance, <this> found"). The
+  # controller keeps the loader's datatags: bools stay plain bool, None
+  # is NoneType, and int/float/date/datetime are _AnsibleTagged* classes.
+  def self.key_crash_type_name(native : JSON::Any) : String
+    case raw = native.raw
+    when Nil          then "NoneType"
+    when Bool         then "bool"
+    when Int64, Int32 then "_AnsibleTaggedInt"
+    when Float64      then "_AnsibleTaggedFloat"
+    when String
+      if date_type = varname_key_date_type(raw)
+        date_type == "date" ? "_AnsibleTaggedDate" : "_AnsibleTaggedDateTime"
+      elsif bigint_digits(raw)
+        "_AnsibleTaggedInt"
+      else
+        "str"
+      end
+    else "str"
+    end
+  end
+
+  # The controller-side tagged type of a marked date/datetime YAML key,
+  # or nil for every other key. A module's arguments are JSON-serialized
+  # before dispatch, and a date/datetime mapping key is not JSON-key
+  # serializable while the other scalar keys are (issue #3627).
+  def self.marked_date_key_type(key : String) : String?
+    return nil unless key.starts_with?(VARNAME_KEY_TYPE_PREFIX)
+    native = varname_key_native(key) || return nil
+    text = native.as_s? || return nil
+    date_type = varname_key_date_type(text) || return nil
+    date_type == "date" ? "_AnsibleTaggedDate" : "_AnsibleTaggedDateTime"
+  end
+
+  # The text a marked non-string key takes when it reaches a module-side
+  # consumer (the plugin wire, module argspec validation, invocation):
+  # Python json.dumps stringifies bool/int/float keys and writes a None
+  # key as "null", which is why the module sees `true`/`1`/`null`.
+  def self.module_param_key_text(key : String) : String
+    return key unless key.starts_with?(VARNAME_KEY_TYPE_PREFIX)
+    native = varname_key_native(key)
+    return "null" if native && native.raw.nil?
+    varname_key_text(key)
+  end
+
+  # Demotes every VARNAME_KEY_TYPE_PREFIX-marked key to the text a
+  # module-side consumer sees (see #module_param_key_text). Returns the
+  # same hash when no key is marked.
+  def self.demote_non_string_param_keys(params : Hash(String, String)) : Hash(String, String)
+    return params unless params.each_key.any? { |key| key.starts_with?(VARNAME_KEY_TYPE_PREFIX) }
+    params.each_with_object(Hash(String, String).new) do |(key, value), demoted|
+      demoted[module_param_key_text(key)] = value
+    end
+  end
+
   # Separator + JSON payload suffix on set_stats' `data` param value (see
   # VARNAME_KEY_TYPE_PREFIX): the `data` mapping's OWN keys are what
   # set_stats' action validates (its `for (k, v) in data.items()` loop),
@@ -504,20 +562,18 @@ module Krikri
   # the spec checks (and every other executor-side consumer) see exactly
   # the text they always did. Returns the same hash object when nothing is
   # marked (the common case - no copying).
-  def self.strip_non_string_param_markers(params : Hash(String, String)) : Hash(String, String)
+  def self.strip_non_string_param_markers(params : Hash(String, String), demote_keys : Bool = false) : Hash(String, String)
     value_marked = params.each_value.any? do |v|
       v.starts_with?(LIST_PARAM_PREFIX) || v.includes?(NON_STRING_PARAM_PREFIX) || v.includes?(NON_STRING_MEMBER_PREFIX) || v.includes?(QUOTED_STRING_PARAM_PREFIX)
     end
     key_marked = params.each_key.any? { |k| k.starts_with?(VARNAME_KEY_TYPE_PREFIX) }
     return params unless value_marked || key_marked
     stripped = value_marked ? params.transform_values { |value| strip_non_string_markers_in_value(value) } : params
-    return stripped unless key_marked
-    # A VARNAME_KEY_TYPE_PREFIX key demotes to its plain wire text (see
-    # the prefix's comment): consumers that never ask for the native key
-    # type see exactly the stringified key they always did.
-    stripped.each_with_object(Hash(String, String).new) do |(key, value), demoted|
-      demoted[varname_key_text(key)] = value
-    end
+    # Keys survive by default: controller-side validation needs the native
+    # key type to reproduce Ansible's Python join/sort crashes (issue
+    # #3627), and only module-side consumers ask for the stringified text.
+    return stripped unless demote_keys && key_marked
+    demote_non_string_param_keys(stripped)
   end
 
   # Demotes every non-string marker in ONE param value: a whole-value

@@ -3849,6 +3849,9 @@ module Krikri
           return {task, substituted_params, substituted_env, keyword_failure_json(error, task)}
         end
         task = resolve_templated_action(task, substitutor) if resolve_action
+        if error = task_args_mixed_key_error(task)
+          raise error
+        end
         args_failure, args_extra = resolve_templated_args(task, substitutor)
         if failed = args_failure
           return {task, substituted_params, substituted_env, failed}
@@ -3865,6 +3868,25 @@ module Krikri
         return {task, substituted_params, substituted_env, failed}
       end
       {task, substituted_params, substituted_env, nil}
+    end
+
+    # TaskArgsChainTemplar.as_dict sorts the union of the task's arg
+    # layers; a string key mixed with a non-string one raises CPython's
+    # "'<' not supported..." TypeError before any values templated or any
+    # action/module validation runs (issue #3627).
+    private def task_args_mixed_key_error(task : Task) : TaskArgsKeySortError?
+      string_key = false
+      nonstring_key : String? = nil
+      task.params.each_key do |key|
+        if key.starts_with?(Krikri::VARNAME_KEY_TYPE_PREFIX)
+          nonstring_key ||= key
+        else
+          string_key = true
+        end
+      end
+      return nil unless string_key && (key = nonstring_key)
+      native = Krikri.varname_key_native(key) || return nil
+      TaskArgsKeySortError.new("'<' not supported between instances of '_AnsibleTaggedStr' and '#{Krikri.key_crash_type_name(native)}'")
     end
 
     private record PreArgKeywordState,

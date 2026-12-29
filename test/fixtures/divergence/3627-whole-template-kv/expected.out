@@ -1,0 +1,30 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [whole-template k=v token] ************************************************
+[ERROR]: Task failed: Unsupported parameters for (debug) module: {{ 'msg. Supported parameters include: msg, var, verbosity.
+Origin: <WORK>/playbook.yml:5:7
+
+3   gather_facts: false
+4   tasks:
+5     - name: whole-template k=v token
+        ^ column 7
+
+fatal: [localhost]: FAILED! => {"msg": "Unsupported parameters for (debug) module: {{ 'msg. Supported parameters include: msg, var, verbosity."}
+...ignoring
+
+TASK [whole-template quoted key] ***********************************************
+[ERROR]: Task failed: Unsupported parameters for (debug) module: {{ 'msg' }}. Supported parameters include: msg, var, verbosity.
+Origin: <WORK>/playbook.yml:8:7
+
+6       debug: "{{ 'msg=fromvar' }}"
+7       ignore_errors: true
+8     - name: whole-template quoted key
+        ^ column 7
+
+fatal: [localhost]: FAILED! => {"msg": "Unsupported parameters for (debug) module: {{ 'msg' }}. Supported parameters include: msg, var, verbosity."}
+...ignoring
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=2    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=2   
+

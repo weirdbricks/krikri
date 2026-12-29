@@ -99,8 +99,19 @@ module Krikri
       # crash result never passes through fail_json's remove_values or
       # carries the bootstrap's param deprecations.
       getter? module_crash : Bool
+      # An uncaught Python TypeError escaping the action plugin's own
+      # ArgumentSpecValidator (its unsupported-params join over native
+      # non-string keys, issue #3627): real wraps the task as
+      # "Task failed: <detail>" and the [ERROR] block is one collapsed
+      # segment at the task's Origin.
+      getter? key_join_crash : Bool
+      # Real's controller-side module-argument serialization failure for
+      # a non-JSON-serializable mapping key (issue #3627), msg already the
+      # bare "Failed to serialize arguments..." detail.
+      getter? serialization_crash : Bool
 
-      def initialize(@msg, @action_level = false, @omit_changed = false, @module_crash = false)
+      def initialize(@msg, @action_level = false, @omit_changed = false, @module_crash = false,
+                     @key_join_crash = false, @serialization_crash = false)
       end
     end
 
@@ -531,6 +542,12 @@ module Krikri
         return SpecOutcome.new(failure, false)
       end
 
+      # A date/datetime YAML key is not JSON-serializable when the module
+      # args are sent to the target, which fails before the module's own
+      # argspec validation runs (issue #3627). Capture its tagged type
+      # before prepare_module_params demotes the key markers.
+      marked_date_type = first_marked_date_key_type(params)
+
       # Custom callable spec types (assert's str_or_list_of_str) reject a
       # natively-typed scalar where the demoted wire text would pass -
       # capture the markers (alias-resolved to the canonical option name)
@@ -561,11 +578,47 @@ module Krikri
       print_name, entry, spec_owner = resolve_entry(action_name, module_name, entry, params, vars_context)
       return SpecOutcome.new(nil, false) unless entry
 
+      if !(entry["action_level"]?.try(&.as_bool?) || false) &&
+         (date_type = marked_date_type)
+        return SpecOutcome.new(Failure.new(
+          "Failed to serialize arguments for the '#{action_name}' module: Key of type '#{date_type}' is not JSON serializable by the 'module_legacy_c2m' profile.",
+          serialization_crash: true), false)
+      end
+
       params = strip_service_unused_params(module_name, spec_owner, params)
       if module_name == "ansible.builtin.package"
         params = params.reject { |key, _| key == "use" }
       end
       SpecOutcome.new(validate_spec_entry_tail(action_name, print_name, entry, spec_owner, params, non_string_natives, non_string_lists, task_environment, user_supplied_keys), false)
+    end
+
+    # The tagged type of the first date/datetime YAML mapping key in
+    # *params*, or nil (issue #3627).
+    private def first_marked_date_key_type(params : Hash(String, String)) : String?
+      params.each_key do |key|
+        next unless key.starts_with?(Krikri::VARNAME_KEY_TYPE_PREFIX)
+        if date_type = Krikri.marked_date_key_type(key)
+          return date_type
+        end
+      end
+      nil
+    end
+
+    # Controller-side action validation's unsupported-params join over a
+    # native non-string key raises Python's TypeError before any spec
+    # error is returned: "sequence item 0: expected str instance, X
+    # found" (issue #3627). Only the action-plugin entries validate
+    # controller-side; module-side validation receives JSON-stringified
+    # keys instead.
+    private def marked_key_join_failure(params : Hash(String, String), entry : JSON::Any) : Failure?
+      key = params.each_key.find { |k| k.starts_with?(Krikri::VARNAME_KEY_TYPE_PREFIX) }
+      return nil unless key
+      native = Krikri.varname_key_native(key)
+      type_name = native ? Krikri.key_crash_type_name(native) : "str"
+      Failure.new("sequence item 0: expected str instance, #{type_name} found",
+        action_level: true,
+        omit_changed: result_keys_msg_only?(entry),
+        key_join_crash: true)
     end
 
     # What the action-plugin checks that run BEFORE module argument
@@ -743,7 +796,7 @@ module Krikri
         end
       end
 
-      Krikri.strip_non_string_param_markers(params)
+      Krikri.strip_non_string_param_markers(params, demote_keys: !(entry["action_level"]?.try(&.as_bool?) || false))
     end
 
     # assemble's controller-side action plugin, which either swallows the
@@ -1136,6 +1189,9 @@ module Krikri
       task_environment : Hash(String, String)? = nil,
       user_supplied_keys : Set(String)? = nil,
     ) : Failure?
+      if entry["action_level"]?.try(&.as_bool?) && (join_failure = marked_key_join_failure(params, entry))
+        return join_failure
+      end
       if supported = entry["supported"]?.try(&.as_a?)
         return virtual_supported_failure(print_name, entry, params, supported, user_supplied_keys)
       end
@@ -1333,7 +1389,7 @@ module Krikri
           value
         end
       end
-      params = Krikri.strip_non_string_param_markers(params)
+      params = Krikri.demote_non_string_param_keys(Krikri.strip_non_string_param_markers(params))
       options = entry["options"]?.try(&.as_h?) || return nil
       return nil if options.empty?
       provided, _unsupported = collect_provided(params, options, consumed_keys(entry), alias_map_for(entry, options))
