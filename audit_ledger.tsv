@@ -535,7 +535,7 @@ src/krikri/rsync_upload.cr	engine	-	pending	-	-	-	-	-
 src/krikri/run_options.cr	engine	-	pending	-	-	-	-	-
 src/krikri/runtime_plugin_registry.cr	engine	-	pending	-	-	-	-	-
 src/krikri/serial_batches.cr	engine	-	pending	-	-	-	-	-
-src/krikri/shell.cr	engine	-	pending	-	-	-	-	-
+src/krikri/shell.cr	engine	-	findings	0.9.4293	78f812e484	54e1418d9d85bcf075cc0e67ea62e035f32efaa3eb47526edd2894cbfe4777fd	#3726,#3727,#3728,#3729	4 findings: shlex dquote escapes, malformed quoting, Unicode whitespace, quote safe-set divergence
 src/krikri/shell_env_state.cr	engine	-	pending	-	-	-	-	-
 src/krikri/shell_type_setting.cr	engine	-	pending	-	-	-	-	-
 src/krikri/spawn_error.cr	engine	-	pending	-	-	-	-	-
