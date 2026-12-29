@@ -1,0 +1,7 @@
+- hosts: dead
+  gather_facts: false
+  vars:
+    ansible_control_path: "{{ playbook_dir }}/mycp"
+  tasks:
+    - name: control path comes from ansible_control_path
+      command: echo hi

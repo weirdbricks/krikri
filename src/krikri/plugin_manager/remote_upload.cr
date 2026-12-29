@@ -154,7 +154,7 @@ module Krikri
           # local/not-found skips so `-e ansible_connection=local` and
           # `-e ansible_connection=amazon.aws.aws_ssm` take effect here,
           # where no TaskExecutor vars context exists yet.
-          conn = ConnectionSettings.resolve_play(host, play.vars)
+          conn = ConnectionSettings.resolve_play(host, play.vars, playbook_dir)
           next if conn.connection_type.try { |name| ConnectionTypes.local?(name) }
           next if local_connection?(host, host.vars, playbook_dir)
           # The play's own `connection: local` keyword routes every task
@@ -374,6 +374,13 @@ module Krikri
             # the binary fails its own task with the same message via the
             # typed rescues on every dispatch path - the only case ansible
             # itself reports.
+            next
+          end
+          if ex.is_a?(SSHControllerError)
+            # Controller-side error (password+strict host key, bad
+            # ControlPersist, broken pipe): ansible FAILS the task with
+            # that message, never marks the host UNREACHABLE. Leave the
+            # host in and let the per-task dispatch report it.
             next
           end
           if ex.is_a?(SshCommandNotExecutableError)

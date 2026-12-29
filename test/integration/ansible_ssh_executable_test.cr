@@ -55,6 +55,33 @@ describe "ansible_ssh_executable (issue #1483)" do
     text.includes?("connect to host").must_equal(false, text)
   end
 
+  # Issue #3617: _ssh_retry catches controller exceptions (not just 255)
+  # and narrates them at -vv before retrying. A missing ssh binary with
+  # ansible_ssh_retries=1 must make a second attempt and print the caught
+  # exception line, then still fail the task with the controller error.
+  it "retries a controller spawn exception under ansible_ssh_retries" do
+    dir = PluginSpecHelper.tmp_path("ssh-retry-exception-#{Random::Secure.hex(4)}")
+    Dir.mkdir_p(dir)
+    inventory = File.join(dir, "inv.ini")
+    File.write(inventory,
+      "target ansible_connection=ssh ansible_host=192.0.2.1 ansible_user=root " \
+      "ansible_ssh_executable=/nonexistent/ssh ansible_ssh_retries=1\n")
+    playbook = File.join(dir, "pb.yml")
+    File.write(playbook, <<-YAML)
+      - hosts: all
+        gather_facts: false
+        tasks:
+          - raw: echo hi
+      YAML
+    output = IO::Memory.new
+    status = Process.run(BINARY, ["-vv", "-i", inventory, playbook],
+      output: output, error: output, chdir: dir)
+    text = output.to_s
+    status.exit_code.must_equal(2, text)
+    text.includes?("ssh_retry: attempt: 1, caught exception(Unable to execute ssh command line on a controller: [Errno 2] No such file or directory: b'/nonexistent/ssh') from cmd (").must_equal(true, text)
+    text.includes?("unreachable=0    failed=1").must_equal(true, text)
+  end
+
   # Issue #1683: when the binary ansible_ssh_executable names cannot be
   # executed at all, ansible's ssh connection plugin reports a CONTROLLER
   # error - AnsibleError("Unable to execute ssh command line on a

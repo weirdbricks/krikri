@@ -1,0 +1,5 @@
+- hosts: dead
+  gather_facts: false
+  tasks:
+    - name: an ssh that rejects ControlPersist is a controller error
+      command: echo hi

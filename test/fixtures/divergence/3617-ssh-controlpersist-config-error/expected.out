@@ -1,0 +1,17 @@
+
+PLAY [dead] ********************************************************************
+
+TASK [an ssh that rejects ControlPersist is a controller error] ****************
+[ERROR]: Task failed: using -c ssh on certain older ssh versions may not support ControlPersist, set ANSIBLE_SSH_ARGS="" (or ssh_args in [ssh_connection] section of the config file) before running again
+Origin: <WORK>/playbook.yml:4:7
+
+2   gather_facts: false
+3   tasks:
+4     - name: an ssh that rejects ControlPersist is a controller error
+        ^ column 7
+
+fatal: [dead]: FAILED! => {"changed": false, "msg": "Task failed: using -c ssh on certain older ssh versions may not support ControlPersist, set ANSIBLE_SSH_ARGS=\"\" (or ssh_args in [ssh_connection] section of the config file) before running again"}
+
+PLAY RECAP *********************************************************************
+dead                       : ok=0    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+

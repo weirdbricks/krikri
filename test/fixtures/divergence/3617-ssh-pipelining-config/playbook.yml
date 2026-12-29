@@ -1,0 +1,5 @@
+- hosts: dead
+  gather_facts: false
+  tasks:
+    - name: unreachable lead follows [defaults] pipelining
+      command: echo hi

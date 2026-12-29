@@ -1,0 +1,21 @@
+
+PLAY [dead] ********************************************************************
+
+TASK [ssh argv comes from the variable option layers] **************************
+[ERROR]: Task failed: Failed to connect to the host via ssh: ssh: connect to host 127.0.0.1 port 1: Connection refused
+ARG:KrikriArg=1
+ARG:ConnectTimeout=10
+ARG:KrikriCommon=2
+ARG:KrikriExtra=3
+Origin: <WORK>/playbook.yml:8:7
+
+6     ansible_ssh_extra_args: "-o KrikriExtra=3"
+7   tasks:
+8     - name: ssh argv comes from the variable option layers
+        ^ column 7
+
+fatal: [dead]: UNREACHABLE! => {"changed": false, "msg": "Task failed: Failed to connect to the host via ssh: ssh: connect to host 127.0.0.1 port 1: Connection refused\nARG:KrikriArg=1\nARG:ConnectTimeout=10\nARG:KrikriCommon=2\nARG:KrikriExtra=3", "unreachable": true}
+
+PLAY RECAP *********************************************************************
+dead                       : ok=0    changed=0    unreachable=1    failed=0    skipped=0    rescued=0    ignored=0   
+

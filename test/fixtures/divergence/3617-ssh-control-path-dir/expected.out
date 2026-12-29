@@ -1,0 +1,18 @@
+
+PLAY [dead] ********************************************************************
+
+TASK [control path directory comes from ansible_control_path_dir] **************
+[ERROR]: Task failed: Failed to connect to the host via ssh: ssh: connect to host 127.0.0.1 port 1: Connection refused
+ARG:ControlPath="<WORK>/cp/dbb37ab1ee"
+Origin: <WORK>/playbook.yml:6:7
+
+4     ansible_control_path_dir: "{{ playbook_dir }}/cp"
+5   tasks:
+6     - name: control path directory comes from ansible_control_path_dir
+        ^ column 7
+
+fatal: [dead]: UNREACHABLE! => {"changed": false, "msg": "Task failed: Failed to connect to the host via ssh: ssh: connect to host 127.0.0.1 port 1: Connection refused\nARG:ControlPath=\"<WORK>/cp/dbb37ab1ee\"", "unreachable": true}
+
+PLAY RECAP *********************************************************************
+dead                       : ok=0    changed=0    unreachable=1    failed=0    skipped=0    rescued=0    ignored=0   
+

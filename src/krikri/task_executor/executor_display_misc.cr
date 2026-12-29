@@ -1716,6 +1716,8 @@ module Krikri
         return PluginManager.staging_refusal_unreachable_result(ex, vars, exec_host)
       rescue ex : SSHManager::TransferFailureError
         return PluginManager.transfer_failure_result(ex, vars, exec_host)
+      rescue ex : SSHControllerError
+        return JSON.parse({"changed" => false, "failed" => true, "msg" => ex.task_failure_msg, "_ansible_no_module_executed" => true}.to_json)
       rescue ex : SshCommandNotExecutableError
         # Same controller-error shape execute_remote_plugin returns: an
         # un-spawnable ssh command line FAILS the task (exit 2), it is

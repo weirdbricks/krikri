@@ -382,6 +382,98 @@ module Krikri
       nil
     end
 
+    # ssh.py's `ssh_executable` option: ANSIBLE_SSH_EXECUTABLE env, then
+    # [ssh_connection] ssh_executable. The per-host ansible_ssh_executable
+    # variable outranks both and is resolved in ConnectionSettings.
+    def self.ssh_executable : String?
+      if from_env = ENV["ANSIBLE_SSH_EXECUTABLE"]?.presence
+        return from_env
+      end
+      if from_ini = get("ssh_connection", "ssh_executable").presence
+        return unquote(from_ini)
+      end
+      nil
+    end
+
+    # The ssh/scp option env and ini layers for the argument lists. The
+    # per-task/per-host ansible_ssh_* variables outrank these and are
+    # resolved in ConnectionSettings; CLI flags are applied by the argv
+    # builders. An empty value is unset, like the other string settings.
+    def self.ssh_common_args : String?
+      ENV["ANSIBLE_SSH_COMMON_ARGS"]?.presence ||
+        get("ssh_connection", "ssh_common_args").presence.try { |value| unquote(value) }
+    end
+
+    def self.ssh_extra_args : String?
+      ENV["ANSIBLE_SSH_EXTRA_ARGS"]?.presence ||
+        get("ssh_connection", "ssh_extra_args").presence.try { |value| unquote(value) }
+    end
+
+    def self.scp_extra_args : String?
+      ENV["ANSIBLE_SCP_EXTRA_ARGS"]?.presence ||
+        get("ssh_connection", "scp_extra_args").presence.try { |value| unquote(value) }
+    end
+
+    def self.scp_executable : String?
+      ENV["ANSIBLE_SCP_EXECUTABLE"]?.presence ||
+        get("ssh_connection", "scp_executable").presence.try { |value| unquote(value) }
+    end
+
+    # ssh.py's control_path/control_path_dir option env and ini layers.
+    # The ansible_control_path/ansible_control_path_dir variables outrank
+    # both and are resolved in ConnectionSettings; SSHManager resolves the
+    # directory path (~ and relative-to-invocation-dir expansion) and
+    # creates it 0700 like ansible's makedirs_safe.
+    def self.control_path : String?
+      ENV["ANSIBLE_SSH_CONTROL_PATH"]?.presence ||
+        get("ssh_connection", "control_path").presence.try { |value| unquote(value) }
+    end
+
+    def self.control_path_dir : String?
+      ENV["ANSIBLE_SSH_CONTROL_PATH_DIR"]?.presence ||
+        get("ssh_connection", "control_path_dir").presence.try { |value| unquote(value) }
+    end
+
+    # ssh.py's `use_tty` option: ANSIBLE_SSH_USETTY, then
+    # [ssh_connection] usetty. nil = unset (the option's own True default
+    # applies unless the ansible_ssh_use_tty variable says otherwise).
+    def self.ssh_use_tty : Bool?
+      if from_env = ENV["ANSIBLE_SSH_USETTY"]?
+        return boolean(from_env)
+      end
+      if from_ini = get("ssh_connection", "usetty")
+        return boolean(from_ini)
+      end
+      nil
+    end
+
+    # The ssh plugin's `pipelining` option ini layer: [defaults],
+    # [connection] and [ssh_connection] are listed in that order and
+    # ConfigManager._loop_entries keeps the LAST entry found, so
+    # [ssh_connection] outranks [connection], which outranks [defaults].
+    # Env and vars layers are resolved by SSHUnreachableMsg.
+    def self.pipelining : Bool?
+      raw = get("ssh_connection", "pipelining") ||
+            get("connection", "pipelining") ||
+            get("defaults", "pipelining")
+      raw ? boolean(raw) : nil
+    end
+
+    # DEFAULT_TIMEOUT: ANSIBLE_TIMEOUT env (an empty value counts as
+    # unset) or [defaults] timeout. This is the ssh plugin's effective
+    # ConnectTimeout fallback below the ansible_ssh_timeout/ansible_timeout
+    # variables and an explicit -T/--timeout. The ssh_connection timeout
+    # ini key is ignored by ansible-core 2.21.6 because PlayContext's
+    # timeout keyword preempts the plugin's env/ini layers (live-verified),
+    # so it is deliberately not read here.
+    def self.timeout : Int32?
+      if from_env = ENV["ANSIBLE_TIMEOUT"]?
+        body = from_env.strip
+        return body.to_i? unless body.empty?
+      end
+      get("defaults", "timeout").try(&.strip).try(&.to_i?)
+    end
+
     # ssh.py's reconnection_retries connection option, env and ini layers:
     # ANSIBLE_SSH_RETRIES, or the `retries` key under [connection] or
     # [ssh_connection] (ConfigManager._loop_entries keeps the LAST listed

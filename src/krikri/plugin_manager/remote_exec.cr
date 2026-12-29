@@ -43,6 +43,8 @@ module Krikri
       staging_refusal_unreachable_result(ex, vars, host)
     rescue ex : SSHManager::TransferFailureError
       transfer_failure_result(ex, vars, host)
+    rescue ex : SSHControllerError
+      ssh_controller_error_result(ex)
     rescue ex : SshCommandNotExecutableError
       # Ansible books an un-spawnable ssh command line (the
       # ansible_ssh_executable binary is missing or not executable) as a
@@ -118,6 +120,8 @@ module Krikri
       conn = ConnectionSettings.resolve(host, vars)
       begin
         task_end_cleanup_failure_result(result, task_end_remote_cleanup(conn))
+      rescue ex : SSHControllerError
+        ssh_controller_error_result(ex)
       rescue ex : SshCommandNotExecutableError
         # The cleanup exec spawns the same ssh command line the task's
         # dispatch did: an un-spawnable ssh executable fails here exactly

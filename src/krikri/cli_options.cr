@@ -14,6 +14,12 @@ module Krikri
     # default is 10, which is what this engine hardcoded before.
     class_property timeout : Int32 = 10
 
+    # Whether -T/--timeout was actually passed. Kept alongside #timeout
+    # so the ssh timeout ladder can fall through to ANSIBLE_TIMEOUT /
+    # [defaults] timeout when the user did not pass the flag (ansible's
+    # own CLIARGS timeout only preempts those when present).
+    class_property cli_timeout : Int32? = nil
+
     # --ssh-common-args / --ssh-extra-args, appended verbatim to every
     # ssh invocation; --scp-extra-args likewise to every `scp` one.
     #

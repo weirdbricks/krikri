@@ -36,6 +36,12 @@ module Krikri
       "Task failed: Unable to execute ssh command line on a controller: #{errno_detail}"
     end
 
+    # The exception's single-line str() ansible's _ssh_retry prints in its
+    # -vv "caught exception(...)" narration.
+    def retry_text : String
+      "Unable to execute ssh command line on a controller: #{errno_detail}"
+    end
+
     # Builds the error from a local spawn failure of *path*: the errno
     # comes off the exception itself (Crystal's Process.new raises
     # File::NotFoundError with the OS error attached).
@@ -84,6 +90,23 @@ module Krikri
 
     private def self.errno_string(errno : Int32) : String
       STRERROR[errno]? || "Unknown error #{errno}"
+    end
+  end
+
+  # A controller-side failure ansible's ssh connection plugin raises as
+  # AnsibleError out of _bare_run, so the task FAILS (recap failed=1,
+  # exit 2) instead of being booked UNREACHABLE: a password configured
+  # while host-key checking is enabled (the host key could not be
+  # verified), an ssh that cannot parse the ControlPersist option, or the
+  # ControlPersist broken-pipe condition. The executor's "Task failed: "
+  # wrap is in #task_failure_msg, matching real's display.
+  class SSHControllerError < Exception
+    def task_failure_msg : String
+      "Task failed: #{message}"
+    end
+
+    def retry_text : String
+      message.to_s
     end
   end
 

@@ -59,17 +59,18 @@ describe "ssh common args reach every transport argv (issue #2)" do
     argv.includes?("ServerAliveInterval=15").must_equal(true)
   end
 
-  it "carries them in the scp argv the plugin upload falls back to" do
+  it "carries scp_common_args but not ssh_extra_args in the scp argv" do
     conn = Krikri::ConnectionSettings.resolve(issue_host, issue_host.vars)
     argv = Krikri::SSHManager.scp_argv(
       "/tmp/.krikri-playbook-ssh/cp", conn.identity_file, conn.port,
-      conn.user, conn.conn_host, ["/local/plugins/command", "#{conn.user}@#{conn.conn_host}:/var/tmp/p/command"],
+      conn.user, conn.conn_host, ["/local/plugins/command", "[#{conn.conn_host}]:/var/tmp/p/command"],
       recursive: false, connect_timeout: true, password: nil,
-      extra_options: conn.ssh_extra_options
+      extra_options: conn.scp_extra_options
     )
     argv.first.must_equal("scp")
     assert_carries_identities_only(argv, "scp_argv")
-    argv.includes?("ServerAliveInterval=15").must_equal(true)
+    # ansible_ssh_extra_args is ssh-only; real scp gets ansible_scp_extra_args.
+    argv.includes?("ServerAliveInterval=15").must_equal(false)
   end
 
   it "carries them in the ssh options the in-process rsync upload prefers" do

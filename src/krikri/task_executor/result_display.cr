@@ -2421,6 +2421,20 @@ module Krikri
         end
         return
       end
+      # The ssh plugin's own controller-side AnsibleErrors (a password with
+      # strict host-key checking, an ssh rejecting ControlPersist, or the
+      # ControlPersist broken-pipe condition) are raised inside _bare_run
+      # and collapse to one "Task failed: <message>" segment over the task
+      # Origin - no "Module failed." middle.
+      if msg.starts_with?("Task failed: Using a SSH password instead of a key is not possible") ||
+         msg.starts_with?("Task failed: using -c ssh on certain older ssh versions") ||
+         msg.starts_with?("Task failed: Data could not be sent because of ControlPersist broken pipe: ")
+        if origin = error_origin_context(source_task)
+          ErrorBlock.emit(ErrorBlock::Node.new("Task failed.", source_context: origin)
+            .with_chain(ErrorBlock::DIRECT_CAUSE, true, ErrorBlock::Node.new(msg["Task failed: ".size..])))
+        end
+        return
+      end
       # A templated `timeout:` that resolved to a non-integer (the
       # executor's task_timeout_conversion_failure): the brief is real's
       # exact wording; the chain is a best-effort two-link approximation

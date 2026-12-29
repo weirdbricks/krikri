@@ -72,6 +72,15 @@ module Krikri
       }.to_json)
     end
 
+    private def self.ssh_controller_error_result(ex : SSHControllerError) : JSON::Any
+      JSON.parse({
+        "changed"                     => false,
+        "failed"                      => true,
+        "msg"                         => ex.task_failure_msg,
+        "_ansible_no_module_executed" => true,
+      }.to_json)
+    end
+
     # The budget every dispatch path below works from: nil when no
     # deadline applies (see #task_timeout_applies?), so a raw 0/negative
     # from a caller bypassing the executor's validation cannot leak

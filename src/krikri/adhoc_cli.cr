@@ -136,7 +136,9 @@ module Krikri::AdhocCli
         end
 
         parser.on("-T SECONDS", "--timeout=SECONDS", "Connection timeout in seconds (default 10), applied to ssh as ConnectTimeout; aws_ssm connections take their timeout from ansible_aws_ssm_timeout instead") do |tval|
-          Krikri::CliOptions.timeout = tval.to_i? || 10
+          timeout = tval.to_i? || 10
+          Krikri::CliOptions.cli_timeout = timeout
+          Krikri::CliOptions.timeout = timeout
         end
 
         parser.on("--ssh-common-args=ARGS", "Extra arguments appended to every ssh and scp invocation") do |aval|

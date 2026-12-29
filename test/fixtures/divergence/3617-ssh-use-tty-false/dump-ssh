@@ -1,0 +1,8 @@
+#!/bin/sh
+echo "ssh: connect to host 127.0.0.1 port 1: Connection refused" >&2
+for a in "$@"; do
+  case "$a" in
+    -tt) echo "ARG:-tt" >&2 ;;
+  esac
+done
+exit 255

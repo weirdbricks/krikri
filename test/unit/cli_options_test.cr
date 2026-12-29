@@ -20,6 +20,7 @@ describe Krikri::CliOptions do
     Krikri::CliOptions.ssh_common_args = nil
     Krikri::CliOptions.ssh_extra_args = nil
     Krikri::CliOptions.scp_extra_args = nil
+    Krikri::CliOptions.cli_timeout = nil
   end
 
   describe ".extra_scp_args" do

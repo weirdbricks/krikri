@@ -56,27 +56,43 @@ module Krikri
     }
 
     # Initialize - ensure the control directory exists and is safe to use.
-    # Called from every SSH operation; the directory only needs creating
-    # once, so the Dir.exists? stat is guarded by a flag.
-    @@control_dir_ready = false
+    # Called from every SSH operation; each directory only needs creating
+    # once, so the Dir.exists? stat is guarded by a per-directory flag.
+    @@control_dirs_ready = Set(String).new
 
     def self.init : Nil
-      return if @@control_dir_ready
-      Dir.mkdir_p(@@control_path_dir) unless Dir.exists?(@@control_path_dir)
-      # Control sockets live here; the directory must never be
-      # group/world-readable (0700 also blocks another local user
-      # pre-creating it to hijack the sockets). Both this chmod and the
-      # ownership check below run even when the directory already existed,
-      # so a pre-existing wrong directory is never used unverified.
-      File.chmod(@@control_path_dir, 0o700)
-      # Close the mkdir->chmod window: verify the directory is actually
-      # ours and not a foreign-owned dir planted (or left) at this
-      # predictable path. Better to hard-fail than multiplex over sockets
-      # a third party can read.
-      if File.info(@@control_path_dir).owner_id != LibC.getuid.to_s
-        raise "SSH control path dir #{@@control_path_dir} is not owned by the current user - refusing to use it"
+      init_control_dir(@@control_path_dir)
+    end
+
+    # Ensure *dir* exists, is owner-only (0700) and belongs to this user,
+    # the same checks the default ~/.ansible/cp directory has always had.
+    # ansible_control_path_dir/env/ini can move the directory, so the
+    # check is per path rather than a single module flag.
+    def self.init_control_dir(dir : String) : Nil
+      return if @@control_dirs_ready.includes?(dir)
+      existed = Dir.exists?(dir)
+      Dir.mkdir_p(dir) unless existed
+      # ansible's makedirs_safe only touches a directory it creates; the
+      # default ~/.ansible/cp keeps krikri's stricter hardening for a
+      # pre-existing directory too (0700 + ownership check).
+      if !existed
+        File.chmod(dir, 0o700)
+      elsif dir == @@control_path_dir
+        # Control sockets live here; the directory must never be
+        # group/world-readable (0700 also blocks another local user
+        # pre-creating it to hijack the sockets). Both this chmod and the
+        # ownership check below run even when the directory already existed,
+        # so a pre-existing wrong directory is never used unverified.
+        File.chmod(dir, 0o700)
+        # Close the mkdir->chmod window: verify the directory is actually
+        # ours and not a foreign-owned dir planted (or left) at this
+        # predictable path. Better to hard-fail than multiplex over sockets
+        # a third party can read.
+        if File.info(dir).owner_id != LibC.getuid.to_s
+          raise "SSH control path dir #{dir} is not owned by the current user - refusing to use it"
+        end
       end
-      @@control_dir_ready = true
+      @@control_dirs_ready.add(dir)
     end
 
     # --- connection password (sshpass) support ---------------------------
@@ -392,13 +408,31 @@ module Krikri
     private def self.with_ssh_retries(host : String, retries : Int32, ssh_cmd : Array(String), & : -> NamedTuple(exit_code: Int32, stdout: String, stderr: String)) : NamedTuple(exit_code: Int32, stdout: String, stderr: String)
       total = ssh_retry_attempts(retries)
       attempt = 1
-      result = yield
-      while attempt < total && retriable_connection_failure?(result[:exit_code], result[:stderr], result[:stdout])
-        wait_before_ssh_retry(host, attempt, ssh_cmd)
-        result = yield
-        attempt += 1
+      loop do
+        result = begin
+          yield
+        rescue ex : SshCommandNotExecutableError
+          raise ex if attempt >= total
+          pause = ssh_retry_pause(attempt - 1)
+          narrate_ssh_retry_exception(host, attempt, ssh_cmd, pause, ex.retry_text)
+          sleep(pause.seconds) if pause > 0
+          attempt += 1
+          next
+        rescue ex : SSHControllerError
+          raise ex if attempt >= total
+          pause = ssh_retry_pause(attempt - 1)
+          narrate_ssh_retry_exception(host, attempt, ssh_cmd, pause, ex.retry_text)
+          sleep(pause.seconds) if pause > 0
+          attempt += 1
+          next
+        end
+        while attempt < total && retriable_connection_failure?(result[:exit_code], result[:stderr], result[:stdout])
+          wait_before_ssh_retry(host, attempt, ssh_cmd)
+          result = yield
+          attempt += 1
+        end
+        return result
       end
-      result
     end
 
     private def self.ssh_retry_attempts(retries : Int32) : Int32
@@ -433,6 +467,14 @@ module Krikri
     private def self.narrate_ssh_retry(host : String, attempt : Int32, ssh_cmd : Array(String), pause : Int32) : Nil
       return unless RunOptions.verbosity >= 2
       puts "<#{host}> ssh_retry: attempt: #{attempt}, ssh return code is 255. cmd (#{python_argv_repr(ssh_cmd)}...), pausing for #{pause} seconds"
+    end
+
+    # _ssh_retry's exception branch: it catches any AnsibleError (a spawn
+    # failure, a controller-side ssh error) and retries it like a 255,
+    # narrating the exception's str() at -vv.
+    private def self.narrate_ssh_retry_exception(host : String, attempt : Int32, ssh_cmd : Array(String), pause : Int32, detail : String) : Nil
+      return unless RunOptions.verbosity >= 2
+      puts "<#{host}> ssh_retry: attempt: #{attempt}, caught exception(#{detail}) from cmd (#{python_argv_repr(ssh_cmd)}...), pausing for #{pause} seconds"
     end
 
     # The argv as real's `"%s..." % to_text(list_of_bytes)` renders it: a
@@ -519,7 +561,7 @@ module Krikri
       # tmpdir cleanup exec uses this - a ride-along on a pooled master whose
       # remote end died mid-task would answer from the stale local pipe and
       # mask exactly the host death it exists to detect (issue #400).
-      control_path = fresh_connection ? "none" : get_control_path(host, user, port, connection_sig(identity_file, extra_args, password, ssh_executable), connection_option_user(user, connection))
+      control_path = fresh_connection ? "none" : get_control_path(host, user, port, connection_sig(identity_file, extra_args, password, ssh_executable), connection_option_user(user, connection), connection)
 
       # Pass the command through the configured shell executable so the
       # remote side interprets operators like ||, &&, |, > exactly as
@@ -531,7 +573,8 @@ module Krikri
       shell = resolved_shell_executable(connection, shell_executable)
       wrapped_command = wrap_command ? wrap_remote_command(command, shell) : command
 
-      ssh_cmd = ssh_argv(control_path, identity_file, port, connection_option_user(user, connection), host, [wrapped_command], password, extra_options: extra_args, ssh_executable: ssh_executable, host_key_checking: host_key_checking_for(host, user, port, connection), caller_args: caller_args)
+      host_key_setting = host_key_checking_for(host, user, port, connection)
+      ssh_cmd = ssh_argv(control_path, identity_file, port, connection_option_user(user, connection), host, [wrapped_command], password, extra_options: extra_args, ssh_executable: ssh_executable, host_key_checking: host_key_setting, caller_args: caller_args, timeout: connection.try(&.timeout), ssh_args: connection.try(&.ssh_args))
 
       # One transport attempt. Real's retry decorator re-runs the whole
       # command, so each attempt starts from empty output buffers rather
@@ -566,9 +609,13 @@ module Krikri
         end
       }
       retries = retries_for(connection)
-      TimingProfile.measure("transport.ssh_exec", "transport") do
+      result = TimingProfile.measure("transport.ssh_exec", "transport") do
         with_ssh_retries(host, retries, ssh_cmd, &run_once)
       end
+      if err = controller_error_for(result, password, host_key_setting)
+        raise err
+      end
+      result
     end
 
     # Ansible's ssh plugin gives ssh a local pty on stdin for every command
@@ -663,10 +710,11 @@ module Krikri
       @@stats["commands_executed"] += 1
 
       password = password_for(host, user, port)
-      control_path = get_control_path(host, user, port, connection_sig(identity_file, extra_args, password, ssh_executable), connection_option_user(user, connection))
+      control_path = get_control_path(host, user, port, connection_sig(identity_file, extra_args, password, ssh_executable), connection_option_user(user, connection), connection)
 
       shell = resolved_shell_executable(connection, shell_executable)
-      ssh_cmd = ssh_argv(control_path, identity_file, port, connection_option_user(user, connection), host, [shell, "-s"], password, extra_options: extra_args, ssh_executable: ssh_executable, host_key_checking: host_key_checking_for(host, user, port, connection))
+      host_key_setting = host_key_checking_for(host, user, port, connection)
+      ssh_cmd = ssh_argv(control_path, identity_file, port, connection_option_user(user, connection), host, [shell, "-s"], password, extra_options: extra_args, ssh_executable: ssh_executable, host_key_checking: host_key_setting, timeout: connection.try(&.timeout), ssh_args: connection.try(&.ssh_args))
 
       # One transport attempt; each retry gets a fresh pair of buffers and
       # re-feeds the script over its own stdin, exactly like real's retried
@@ -722,9 +770,13 @@ module Krikri
         end
       }
       retries = retries_for(connection)
-      TimingProfile.measure("transport.ssh_script", "transport") do
+      result = TimingProfile.measure("transport.ssh_script", "transport") do
         with_ssh_retries(host, retries, ssh_cmd, &run_once)
       end
+      if err = controller_error_for(result, password, host_key_setting)
+        raise err
+      end
+      result
     end
 
     # Persistent remote executor's controller half: keeps ONE
@@ -1114,7 +1166,7 @@ module Krikri
     # WHY: this dial mirrors real ansible's exec_command and makes the
     # same 1 + reconnection_retries attempts (issue #2880).
     private def self.spawn_daemon(host : String, user : String, port : Int32?, remote_binary_path : String, identity_file : String?, become_user : String? = nil, become_password : String? = nil, extra_args : Array(String) = [] of String, sig : String = "", ssh_executable : String? = nil, term : String? = nil, connection : ConnectionSettings? = nil, shell_executable : String? = nil) : Process
-      control_path = get_control_path(host, user, port, sig, connection_option_user(user, connection))
+      control_path = get_control_path(host, user, port, sig, connection_option_user(user, connection), connection)
       password = password_for(host, user, port)
       shell = resolved_shell_executable(connection, shell_executable)
 
@@ -1136,7 +1188,7 @@ module Krikri
 
       ssh_cmd = ssh_argv(control_path, identity_file, port, connection_option_user(user, connection), host,
         [daemon_remote_command(remote_binary_path, become_user, sudo_needs_password, term, shell)], password, extra_options: extra_args, ssh_executable: ssh_executable,
-        host_key_checking: host_key_checking_for(host, user, port, connection))
+        host_key_checking: host_key_checking_for(host, user, port, connection), timeout: connection.try(&.timeout), ssh_args: connection.try(&.ssh_args))
 
       retries = retries_for(connection)
       total = ssh_retry_attempts(retries)
@@ -1457,16 +1509,18 @@ module Krikri
       end
 
       password = password_for(host, user, port)
-      control_path = get_control_path(host, user, port, connection_sig(identity_file, extra_args, password, ssh_executable), connection_option_user(user, connection))
+      control_path = get_control_path(host, user, port, connection_sig(identity_file, extra_args, password, ssh_executable), connection_option_user(user, connection), connection)
+      host_key_setting = host_key_checking_for(host, user, port, connection)
+      scp_extra = connection.try(&.scp_extra_options) || extra_args
 
       # Use scp with ControlMaster to reuse SSH connection
       scp_cmd = scp_argv(control_path, identity_file, port, connection_option_user(user, connection), host,
-        [local_path, "#{host}:#{remote_path}"], recursive: recursive, connect_timeout: true, password: password, extra_options: extra_args, ssh_executable: ssh_executable,
-        host_key_checking: host_key_checking_for(host, user, port, connection))
+        [local_path, scp_remote_target(host, remote_path)], recursive: recursive, connect_timeout: true, password: password, extra_options: scp_extra, ssh_executable: ssh_executable,
+        host_key_checking: host_key_setting, scp_executable: connection.try(&.scp_executable), timeout: connection.try(&.timeout), ssh_args: connection.try(&.ssh_args))
 
       # Real's put_file rides the same _ssh_retry wrapper as its execs, so a
       # refused dial is retried here too (issue #2880).
-      scp_transfer(scp_cmd, password, "transport.scp_upload", local_path, remote_path, ssh_executable, host, connection)
+      scp_transfer(scp_cmd, password, "transport.scp_upload", local_path, remote_path, ssh_executable, host, connection, host_key_setting)
 
       # Set permissions if different from default. Pass `mode: nil` to
       # suppress this entirely when the caller is uploading a batch of
@@ -1502,15 +1556,17 @@ module Krikri
       @@stats["files_downloaded"] += 1
 
       password = password_for(host, user, port)
-      control_path = get_control_path(host, user, port, connection_sig(identity_file, extra_args, password, ssh_executable), connection_option_user(user, connection))
+      control_path = get_control_path(host, user, port, connection_sig(identity_file, extra_args, password, ssh_executable), connection_option_user(user, connection), connection)
+      host_key_setting = host_key_checking_for(host, user, port, connection)
+      scp_extra = connection.try(&.scp_extra_options) || extra_args
 
       # Use scp with ControlMaster to reuse SSH connection
       scp_cmd = scp_argv(control_path, identity_file, port, connection_option_user(user, connection), host,
-        ["#{host}:#{remote_path}", local_path], recursive: false, connect_timeout: false, password: password, extra_options: extra_args, ssh_executable: ssh_executable,
-        host_key_checking: host_key_checking_for(host, user, port, connection))
+        [scp_remote_target(host, remote_path), local_path], recursive: false, connect_timeout: false, password: password, extra_options: scp_extra, ssh_executable: ssh_executable,
+        host_key_checking: host_key_setting, scp_executable: connection.try(&.scp_executable), timeout: connection.try(&.timeout), ssh_args: connection.try(&.ssh_args))
 
       # Same _ssh_retry wrapper real puts around fetch_file (issue #2880).
-      scp_transfer(scp_cmd, password, "transport.scp_download", remote_path, local_path, ssh_executable, host, connection)
+      scp_transfer(scp_cmd, password, "transport.scp_download", remote_path, local_path, ssh_executable, host, connection, host_key_setting)
     end
 
     # One scp attempt at the transfer (upload or download), from spawn to
@@ -1546,11 +1602,21 @@ module Krikri
     # its transfer failure (issue #3595).
     private def self.scp_transfer(scp_cmd : Array(String), password : String?, profile_name : String,
                                   in_path : String, out_path : String, ssh_executable : String?, host : String,
-                                  connection : ConnectionSettings?) : Nil
+                                  connection : ConnectionSettings?, host_key_setting : Bool? = nil) : Nil
       result = with_ssh_retries(host, retries_for(connection), scp_cmd) do
         run_scp_once(scp_cmd, password, profile_name)
       end
+      if err = controller_error_for(result, password, host_key_setting)
+        raise err
+      end
       raise_transfer_failure(in_path, out_path, result, ssh_executable) unless result[:exit_code] == 0
+    end
+
+    # ansible's ssh.py wraps every scp host in square brackets (IPv4 and
+    # hostnames too, IPv6 needs it) and shell-quotes the remote path.
+    # Public as a spec seam.
+    def self.scp_remote_target(host : String, path : String) : String
+      "[#{host}]:#{Shell.quote_arg(path)}"
     end
 
     # Raises the failure for a nonzero scp transfer, turning a relayed
@@ -1590,7 +1656,7 @@ module Krikri
     # Memoized per (host, user, port, options signature, remote user) - the
     # sha1 digest and path never change for the same key, and every transport
     # call on a host would otherwise recompute them.
-    @@control_path_cache = Hash({String, String, Int32?, String, String?}, String).new
+    @@control_path_cache = Hash({String, String, Int32?, String, String?, String, String?}, String).new
 
     # Every ControlPath ever opened per (host, user, port), so the
     # connection-teardown path (reset_connection) can
@@ -1629,16 +1695,34 @@ module Krikri
     # where a nil port or remote user formats as Python's "None". *user*
     # stays the real identity for bookkeeping; *identity_user* is the
     # connection's remote_user option for the hash.
-    private def self.get_control_path(host : String, user : String, port : Int32?, sig : String, identity_user : String?) : String
-      cache_key = {host, user, port, sig, identity_user}
+    private def self.get_control_path(host : String, user : String, port : Int32?, sig : String, identity_user : String?, connection : ConnectionSettings? = nil) : String
+      configured_dir = connection.try(&.control_path_dir)
+      dir = configured_dir ? resolve_control_dir(configured_dir) : @@control_path_dir
+      configured_path = connection.try(&.control_path)
+      cache_key = {host, user, port, sig, identity_user, dir, configured_path}
       @@control_path_cache.fetch(cache_key) do
-        pstring = "#{host}-#{port.nil? ? "None" : port.to_s}-#{identity_user.nil? ? "None" : identity_user}"
-        digest = OpenSSL::Digest.new("SHA1")
-        digest.update(pstring)
-        control_path = "#{@@control_path_dir}/#{digest.final.hexstring[0, 10]}"
+        init_control_dir(dir)
+        control_path = if configured_path && !configured_path.empty?
+                         # ansible's ssh.py formats control_path with
+                         # `self.control_path % dict(directory=cpdir)`: only
+                         # the %(directory)s placeholder is substituted.
+                         configured_path.gsub("%(directory)s", dir)
+                       else
+                         pstring = "#{host}-#{port.nil? ? "None" : port.to_s}-#{identity_user.nil? ? "None" : identity_user}"
+                         digest = OpenSSL::Digest.new("SHA1")
+                         digest.update(pstring)
+                         "#{dir}/#{digest.final.hexstring[0, 10]}"
+                       end
         (@@control_paths[{host, user, port}] ||= Set(String).new).add(control_path)
         @@control_path_cache[cache_key] = control_path
       end
+    end
+
+    # ansible's ssh.py runs unfrackpath(control_path_dir): `~` and relative
+    # paths resolve against the invocation directory.
+    private def self.resolve_control_dir(value : String) : String
+      expanded = expand_user_path(value)
+      expanded.starts_with?('/') ? expanded : File.expand_path(expanded, AnsibleConfig.base_dir)
     end
 
     # StrictHostKeyChecking value for every ssh/rsync invocation in this
@@ -1740,12 +1824,40 @@ module Krikri
       ["-o", %(User="#{user}")]
     end
 
-    private def self.effective_ssh_args : Array(String)
-      if configured = AnsibleConfig.ssh_args
+    private def self.effective_ssh_args(override : String? = nil) : Array(String)
+      configured = override.presence || AnsibleConfig.ssh_args
+      if configured
         ConnectionSettings.split_ssh_args(configured)
       else
         ["-C", "-o", "ControlMaster=auto", "-o", "ControlPersist=60s"]
       end
+    end
+
+    # The ssh plugin's ConnectTimeout fallback when no connection-level
+    # timeout was passed (unit tests / bare SSHManager calls).
+    private def self.default_connect_timeout : Int32
+      CliOptions.cli_timeout || AnsibleConfig.timeout || CliOptions.timeout
+    end
+
+    # ansible's ssh.py _bare_run controller-side errors: a configured
+    # password plus host-key checking enabled can never verify the key, and
+    # old ssh builds either reject ControlPersist or break the pipe. All
+    # three raise AnsibleError -> a FAILED task, not UNREACHABLE.
+    private def self.controller_error_for(result : NamedTuple(exit_code: Int32, stdout: String, stderr: String),
+                                          password : String?, host_key_setting : Bool?) : SSHControllerError?
+      stderr = result[:stderr]
+      if password && !host_key_checking_disabled?(host_key_setting) &&
+         (stderr.includes?("Host key verification failed") || stderr.includes?("read_passphrase: can't open /dev/tty"))
+        return SSHControllerError.new("Using a SSH password instead of a key is not possible because Host Key checking is enabled. Please add this host's fingerprint to your known_hosts file to manage this host.")
+      end
+      if result[:exit_code] != 0 &&
+         (stderr.includes?("Bad configuration option: ControlPersist") || stderr.includes?("unknown configuration option: ControlPersist"))
+        return SSHControllerError.new("using -c ssh on certain older ssh versions may not support ControlPersist, set ANSIBLE_SSH_ARGS=\"\" (or ssh_args in [ssh_connection] section of the config file) before running again")
+      end
+      if result[:exit_code] == 255 && stderr.includes?("mux_client_hello_exchange: write packet: Broken pipe")
+        return SSHControllerError.new("Data could not be sent because of ControlPersist broken pipe: #{stderr}")
+      end
+      nil
     end
 
     # ansible ssh.py's _persistence_controls scan: an explicit
@@ -1855,15 +1967,17 @@ module Krikri
       ssh_executable : String? = nil,
       host_key_checking : Bool? = nil,
       caller_args : Array(String) = [] of String,
+      timeout : Int32? = nil,
+      ssh_args : String? = nil,
     ) : Array(String)
       args = sshpass_prefix(password) + [ssh_executable || "ssh"]
-      args += effective_ssh_args
+      args += effective_ssh_args(ssh_args)
       args += strict_host_key_args(host_key_checking)
       args += port_option(port)
       args += identity_option(identity_file)
       args += no_password_auth_args(password)
       args += user_option(user)
-      args += ["-o", "ConnectTimeout=#{CliOptions.timeout}"]
+      args += ["-o", "ConnectTimeout=#{timeout || default_connect_timeout}"]
       args += CliOptions.extra_ssh_args + extra_options
       args += persistence_control_args(args, control_path)
       args += askpass_args
@@ -1894,16 +2008,23 @@ module Krikri
       extra_options : Array(String) = [] of String,
       ssh_executable : String? = nil,
       host_key_checking : Bool? = nil,
+      scp_executable : String? = nil,
+      timeout : Int32? = nil,
+      ssh_args : String? = nil,
     ) : Array(String)
-      args = sshpass_prefix(password) + ["scp"]
-      args += (ssh_executable ? ["-S", ssh_executable] : [] of String)
-      args += effective_ssh_args
+      args = sshpass_prefix(password) + [scp_executable || "scp"]
+      # ansible's ssh.py runs the scp_executable binary (default scp) and
+      # never passes ansible_ssh_executable to it. Keep the -S fallback
+      # only when no explicit scp_executable was configured, preserving
+      # krikri's wrapper routing for ansible_ssh_executable-only setups.
+      args += (ssh_executable && scp_executable.nil? ? ["-S", ssh_executable] : [] of String)
+      args += effective_ssh_args(ssh_args)
       args += strict_host_key_args(host_key_checking)
       args += port_option(port)
       args += identity_option(identity_file)
       args += no_password_auth_args(password)
       args += user_option(user)
-      args += ["-o", "ConnectTimeout=#{CliOptions.timeout}"] if connect_timeout
+      args += ["-o", "ConnectTimeout=#{timeout || default_connect_timeout}"] if connect_timeout
       args += CliOptions.extra_scp_args + extra_options
       args += persistence_control_args(args, control_path)
       args += askpass_args
