@@ -52,4 +52,17 @@ module Krikri
       wrapped
     end
   end
+
+  # TaskArgsChainTemplar's key sort dies when the task args mapping mixes
+  # a string key with a non-string YAML key (issue #3627): Python raises
+  # "'<' not supported between instances of '_AnsibleTaggedStr' and
+  # '<type>'". Carried as a finalization failure so the task fails with
+  # real's two-link Origin chain.
+  class TaskArgsKeySortError < UndefinedVariableError
+    getter detail : String
+
+    def initialize(@detail : String)
+      super(@detail)
+    end
+  end
 end

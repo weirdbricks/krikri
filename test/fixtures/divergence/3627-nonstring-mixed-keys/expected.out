@@ -1,0 +1,78 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [mixed bool and string key] ***********************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: '<' not supported between instances of '_AnsibleTaggedStr' and 'bool'
+
+Task failed.
+Origin: <WORK>/playbook.yml:5:7
+
+3   gather_facts: false
+4   tasks:
+5     - name: mixed bool and string key
+        ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed: '<' not supported between instances of '_AnsibleTaggedStr' and 'bool'
+Origin: <WORK>/playbook.yml:6:7
+
+4   tasks:
+5     - name: mixed bool and string key
+6       debug:
+        ^ column 7
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: '<' not supported between instances of '_AnsibleTaggedStr' and 'bool'"}
+...ignoring
+
+TASK [mixed int and string key file] *******************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.file' failed: '<' not supported between instances of '_AnsibleTaggedStr' and '_AnsibleTaggedInt'
+
+Task failed.
+Origin: <WORK>/playbook.yml:10:7
+
+ 8         msg: hi
+ 9       ignore_errors: true
+10     - name: mixed int and string key file
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.file' failed: '<' not supported between instances of '_AnsibleTaggedStr' and '_AnsibleTaggedInt'
+Origin: <WORK>/playbook.yml:11:7
+
+ 9       ignore_errors: true
+10     - name: mixed int and string key file
+11       file:
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Finalization of task args for 'ansible.builtin.file' failed: '<' not supported between instances of '_AnsibleTaggedStr' and '_AnsibleTaggedInt'"}
+...ignoring
+
+TASK [mixed bool after string key] *********************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: '<' not supported between instances of '_AnsibleTaggedStr' and 'bool'
+
+Task failed.
+Origin: <WORK>/playbook.yml:15:7
+
+13         path: /nonexistent-3627
+14       ignore_errors: true
+15     - name: mixed bool after string key
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed: '<' not supported between instances of '_AnsibleTaggedStr' and 'bool'
+Origin: <WORK>/playbook.yml:16:7
+
+14       ignore_errors: true
+15     - name: mixed bool after string key
+16       debug:
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: '<' not supported between instances of '_AnsibleTaggedStr' and 'bool'"}
+...ignoring
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=3    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=3   
+

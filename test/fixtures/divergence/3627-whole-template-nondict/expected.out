@@ -1,0 +1,369 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [whole-template string result] ********************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Task args must resolve to a 'dict' not 'str'.
+
+Task failed.
+Origin: <WORK>/playbook.yml:9:7
+
+7       msg: fromdict
+8   tasks:
+9     - name: whole-template string result
+        ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:10:7
+
+ 8   tasks:
+ 9     - name: whole-template string result
+10       debug: "{{ 'hello world' }}"
+         ^ column 7
+
+<<< caused by >>>
+
+Task args must resolve to a 'dict' not 'str'.
+Origin: <WORK>/playbook.yml:10:14
+
+ 8   tasks:
+ 9     - name: whole-template string result
+10       debug: "{{ 'hello world' }}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Task args must resolve to a 'dict' not 'str'."}
+...ignoring
+
+TASK [whole-template var string result] ****************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Task args must resolve to a 'dict' not 'str'.
+
+Task failed.
+Origin: <WORK>/playbook.yml:12:7
+
+10       debug: "{{ 'hello world' }}"
+11       ignore_errors: true
+12     - name: whole-template var string result
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:13:7
+
+11       ignore_errors: true
+12     - name: whole-template var string result
+13       debug: "{{ v }}"
+         ^ column 7
+
+<<< caused by >>>
+
+Task args must resolve to a 'dict' not 'str'.
+Origin: <WORK>/playbook.yml:13:14
+
+11       ignore_errors: true
+12     - name: whole-template var string result
+13       debug: "{{ v }}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Task args must resolve to a 'dict' not 'str'."}
+...ignoring
+
+TASK [whole-template JSON-looking string result] *******************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Task args must resolve to a 'dict' not 'str'.
+
+Task failed.
+Origin: <WORK>/playbook.yml:15:7
+
+13       debug: "{{ v }}"
+14       ignore_errors: true
+15     - name: whole-template JSON-looking string result
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:16:7
+
+14       ignore_errors: true
+15     - name: whole-template JSON-looking string result
+16       debug: "{{ {'msg': 'hi'} | to_json }}"
+         ^ column 7
+
+<<< caused by >>>
+
+Task args must resolve to a 'dict' not 'str'.
+Origin: <WORK>/playbook.yml:16:14
+
+14       ignore_errors: true
+15     - name: whole-template JSON-looking string result
+16       debug: "{{ {'msg': 'hi'} | to_json }}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Task args must resolve to a 'dict' not 'str'."}
+...ignoring
+
+TASK [whole-template numeric-looking string result] ****************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Task args must resolve to a 'dict' not 'str'.
+
+Task failed.
+Origin: <WORK>/playbook.yml:18:7
+
+16       debug: "{{ {'msg': 'hi'} | to_json }}"
+17       ignore_errors: true
+18     - name: whole-template numeric-looking string result
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:19:7
+
+17       ignore_errors: true
+18     - name: whole-template numeric-looking string result
+19       debug: "{{ '42' }}"
+         ^ column 7
+
+<<< caused by >>>
+
+Task args must resolve to a 'dict' not 'str'.
+Origin: <WORK>/playbook.yml:19:14
+
+17       ignore_errors: true
+18     - name: whole-template numeric-looking string result
+19       debug: "{{ '42' }}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Task args must resolve to a 'dict' not 'str'."}
+...ignoring
+
+TASK [whole-template bool result] **********************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Task args must resolve to a 'dict' not 'bool'.
+
+Task failed.
+Origin: <WORK>/playbook.yml:21:7
+
+19       debug: "{{ '42' }}"
+20       ignore_errors: true
+21     - name: whole-template bool result
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:22:7
+
+20       ignore_errors: true
+21     - name: whole-template bool result
+22       debug: "{{ true }}"
+         ^ column 7
+
+<<< caused by >>>
+
+Task args must resolve to a 'dict' not 'bool'.
+Origin: <WORK>/playbook.yml:22:14
+
+20       ignore_errors: true
+21     - name: whole-template bool result
+22       debug: "{{ true }}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Task args must resolve to a 'dict' not 'bool'."}
+...ignoring
+
+TASK [whole-template none result] **********************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Task args must resolve to a 'dict' not 'NoneType'.
+
+Task failed.
+Origin: <WORK>/playbook.yml:24:7
+
+22       debug: "{{ true }}"
+23       ignore_errors: true
+24     - name: whole-template none result
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:25:7
+
+23       ignore_errors: true
+24     - name: whole-template none result
+25       debug: "{{ none }}"
+         ^ column 7
+
+<<< caused by >>>
+
+Task args must resolve to a 'dict' not 'NoneType'.
+Origin: <WORK>/playbook.yml:25:14
+
+23       ignore_errors: true
+24     - name: whole-template none result
+25       debug: "{{ none }}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Task args must resolve to a 'dict' not 'NoneType'."}
+...ignoring
+
+TASK [whole-template multi-span string result] *********************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Task args must resolve to a 'dict' not 'str'.
+
+Task failed.
+Origin: <WORK>/playbook.yml:27:7
+
+25       debug: "{{ none }}"
+26       ignore_errors: true
+27     - name: whole-template multi-span string result
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:28:7
+
+26       ignore_errors: true
+27     - name: whole-template multi-span string result
+28       debug: "{{ 'a' }}{{ 'b' }}"
+         ^ column 7
+
+<<< caused by >>>
+
+Task args must resolve to a 'dict' not 'str'.
+Origin: <WORK>/playbook.yml:28:14
+
+26       ignore_errors: true
+27     - name: whole-template multi-span string result
+28       debug: "{{ 'a' }}{{ 'b' }}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Task args must resolve to a 'dict' not 'str'."}
+...ignoring
+
+TASK [whole-template var dict result] ******************************************
+ok: [localhost] => {
+    "msg": "fromdict"
+}
+
+TASK [whole-template dict loop item] *******************************************
+ok: [localhost] => (item={'msg': 'fromdict'}) => {
+    "msg": "fromdict"
+}
+
+TASK [whole-template string loop item] *****************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Task args must resolve to a 'dict' not 'str'.
+
+Task failed.
+Origin: <WORK>/playbook.yml:37:7
+
+35       loop:
+36         - msg: fromdict
+37     - name: whole-template string loop item
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:38:7
+
+36         - msg: fromdict
+37     - name: whole-template string loop item
+38       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Task args must resolve to a 'dict' not 'str'.
+Origin: <WORK>/playbook.yml:39:9
+
+37     - name: whole-template string loop item
+38       debug:
+39         "{{ item }}"
+           ^ column 9
+
+failed: [localhost] (item=msg=k=v-works) => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Task args must resolve to a 'dict' not 'str'."}
+fatal: [localhost]: FAILED! => {"msg": "One or more items failed"}
+...ignoring
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=10   changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=8   
+
+[WARNING]: Using a template for task args is unsafe in some situations (see https://docs.ansible.com/ansible/devel/reference_appendices/faq.html#argsplat-unsafe).
+Origin: <WORK>/playbook.yml:10:14
+
+ 8   tasks:
+ 9     - name: whole-template string result
+10       debug: "{{ 'hello world' }}"
+                ^ column 14
+
+[WARNING]: Using a template for task args is unsafe in some situations (see https://docs.ansible.com/ansible/devel/reference_appendices/faq.html#argsplat-unsafe).
+Origin: <WORK>/playbook.yml:13:14
+
+11       ignore_errors: true
+12     - name: whole-template var string result
+13       debug: "{{ v }}"
+                ^ column 14
+
+[WARNING]: Using a template for task args is unsafe in some situations (see https://docs.ansible.com/ansible/devel/reference_appendices/faq.html#argsplat-unsafe).
+Origin: <WORK>/playbook.yml:16:14
+
+14       ignore_errors: true
+15     - name: whole-template JSON-looking string result
+16       debug: "{{ {'msg': 'hi'} | to_json }}"
+                ^ column 14
+
+[WARNING]: Using a template for task args is unsafe in some situations (see https://docs.ansible.com/ansible/devel/reference_appendices/faq.html#argsplat-unsafe).
+Origin: <WORK>/playbook.yml:19:14
+
+17       ignore_errors: true
+18     - name: whole-template numeric-looking string result
+19       debug: "{{ '42' }}"
+                ^ column 14
+
+[WARNING]: Using a template for task args is unsafe in some situations (see https://docs.ansible.com/ansible/devel/reference_appendices/faq.html#argsplat-unsafe).
+Origin: <WORK>/playbook.yml:22:14
+
+20       ignore_errors: true
+21     - name: whole-template bool result
+22       debug: "{{ true }}"
+                ^ column 14
+
+[WARNING]: Using a template for task args is unsafe in some situations (see https://docs.ansible.com/ansible/devel/reference_appendices/faq.html#argsplat-unsafe).
+Origin: <WORK>/playbook.yml:25:14
+
+23       ignore_errors: true
+24     - name: whole-template none result
+25       debug: "{{ none }}"
+                ^ column 14
+
+[WARNING]: Using a template for task args is unsafe in some situations (see https://docs.ansible.com/ansible/devel/reference_appendices/faq.html#argsplat-unsafe).
+Origin: <WORK>/playbook.yml:28:14
+
+26       ignore_errors: true
+27     - name: whole-template multi-span string result
+28       debug: "{{ 'a' }}{{ 'b' }}"
+                ^ column 14
+
+[WARNING]: Using a template for task args is unsafe in some situations (see https://docs.ansible.com/ansible/devel/reference_appendices/faq.html#argsplat-unsafe).
+Origin: <WORK>/playbook.yml:31:14
+
+29       ignore_errors: true
+30     - name: whole-template var dict result
+31       debug: "{{ d }}"
+                ^ column 14
+
+[WARNING]: Using a template for task args is unsafe in some situations (see https://docs.ansible.com/ansible/devel/reference_appendices/faq.html#argsplat-unsafe).
+Origin: <WORK>/playbook.yml:34:9
+
+32     - name: whole-template dict loop item
+33       debug:
+34         "{{ item }}"
+           ^ column 9
+
+[WARNING]: Using a template for task args is unsafe in some situations (see https://docs.ansible.com/ansible/devel/reference_appendices/faq.html#argsplat-unsafe).
+Origin: <WORK>/playbook.yml:39:9
+
+37     - name: whole-template string loop item
+38       debug:
+39         "{{ item }}"
+           ^ column 9
+

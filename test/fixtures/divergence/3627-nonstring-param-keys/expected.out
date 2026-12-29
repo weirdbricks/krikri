@@ -1,0 +1,90 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [bool key] ****************************************************************
+[ERROR]: Task failed: sequence item 0: expected str instance, bool found
+Origin: <WORK>/playbook.yml:5:7
+
+3   gather_facts: false
+4   tasks:
+5     - name: bool key
+        ^ column 7
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: sequence item 0: expected str instance, bool found"}
+...ignoring
+
+TASK [int key] *****************************************************************
+[ERROR]: Task failed: sequence item 0: expected str instance, _AnsibleTaggedInt found
+Origin: <WORK>/playbook.yml:9:7
+
+7         true: x
+8       ignore_errors: true
+9     - name: int key
+        ^ column 7
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: sequence item 0: expected str instance, _AnsibleTaggedInt found"}
+...ignoring
+
+TASK [date key] ****************************************************************
+[ERROR]: Task failed: sequence item 0: expected str instance, _AnsibleTaggedDate found
+Origin: <WORK>/playbook.yml:13:7
+
+11         1: x
+12       ignore_errors: true
+13     - name: date key
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: sequence item 0: expected str instance, _AnsibleTaggedDate found"}
+...ignoring
+
+TASK [float key] ***************************************************************
+[ERROR]: Task failed: sequence item 0: expected str instance, _AnsibleTaggedFloat found
+Origin: <WORK>/playbook.yml:17:7
+
+15         2026-03-10: x
+16       ignore_errors: true
+17     - name: float key
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: sequence item 0: expected str instance, _AnsibleTaggedFloat found"}
+...ignoring
+
+TASK [null key] ****************************************************************
+[ERROR]: Task failed: sequence item 0: expected str instance, NoneType found
+Origin: <WORK>/playbook.yml:21:7
+
+19         1.5: x
+20       ignore_errors: true
+21     - name: null key
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: sequence item 0: expected str instance, NoneType found"}
+...ignoring
+
+TASK [datetime key] ************************************************************
+[ERROR]: Task failed: sequence item 0: expected str instance, _AnsibleTaggedDateTime found
+Origin: <WORK>/playbook.yml:25:7
+
+23         ~: x
+24       ignore_errors: true
+25     - name: datetime key
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: sequence item 0: expected str instance, _AnsibleTaggedDateTime found"}
+...ignoring
+
+TASK [assert bool key] *********************************************************
+[ERROR]: Task failed: sequence item 0: expected str instance, bool found
+Origin: <WORK>/playbook.yml:29:7
+
+27         2026-03-10 01:02:03: x
+28       ignore_errors: true
+29     - name: assert bool key
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: sequence item 0: expected str instance, bool found"}
+...ignoring
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=7    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=7   
+

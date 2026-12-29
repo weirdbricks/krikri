@@ -213,11 +213,24 @@ module Krikri
 
     # The value token's position for a free-form module call: on the module
     # key's own line, just past `<module>:` (Ansible's origin for `_raw_params`).
+    # When the scalar sits on its own line under the bare module key (nothing
+    # follows the colon), Ansible's origin is that value line's first character
+    # (issue #3627: `debug:` then `"{{ item }}"` reports column 9).
     private def free_form_value_position(lines : Array(String), module_idx : Int32, module_name : String) : {Int32, Int32}?
       return nil unless module_idx >= 0 && module_idx < lines.size
       line = lines[module_idx]
       colon = module_key_colon_on_line(line, module_name)
       return nil unless colon
+      if block_value_only_after_colon?(line[(colon + 1)..])
+        key_indent = line.size - line.lstrip.size
+        next_idx = ((module_idx + 1)...lines.size).find do |idx|
+          !lines[idx].strip.empty? && (lines[idx].size - lines[idx].lstrip.size) > key_indent
+        end
+        if next_idx
+          next_line = lines[next_idx]
+          return {next_idx, next_line.size - next_line.lstrip.size + 1}
+        end
+      end
       {module_idx, value_column(line, colon + 1)}
     end
 

@@ -198,7 +198,8 @@ module Krikri
     # exactly this (see #native_param).
     private def build_host_vars(port : Int64? = nil) : Hash(String, JSON::Any)
       host_vars = Hash(String, JSON::Any).new
-      @params.each do |key, value|
+      @params.each do |raw_key, value|
+        key = Krikri.module_param_key_text(raw_key)
         next if SPECIAL_PARAMS.includes?(key)
         # Only free-form raw params and real Ansible's reserved `_ansible_*`
         # namespace are engine-injected; any other key (even `_verbosity` or

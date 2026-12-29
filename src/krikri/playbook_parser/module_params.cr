@@ -413,17 +413,15 @@ module Krikri
     end
 
     # The wire key for one module param (see the VARNAME_KEY_TYPE_PREFIX
-    # comment in param_sentinels.cr, issue #2673): set_fact's arg keys are
-    # fact names real validates with validate_variable_name, so a
-    # non-string YAML key keeps its native type behind the marker;
-    # set_stats' own arg keys (data/per_host/aggregate) are option names,
-    # validated by its argspec instead, so they stay plain - the keys
-    # set_stats validates are the sub-keys INSIDE `data:`, recorded by
-    # #stats_data_key_types_json. Every other module's keys stay plain
-    # stringified, exactly as before.
-    private def self.param_wire_key(key : YAML::Any, module_short : String) : String
+    # comment in param_sentinels.cr, issue #2673): Ansible's loader keeps
+    # YAML keys' native tagged types. Task-args finalization crashes when a
+    # string key is mixed with a non-string one, controller-side action
+    # validation's unsupported-params join dies on a non-string key
+    # (issue #3627), and set_fact/set_stats validate non-string fact names
+    # with that type named; so every module's non-string key keeps its
+    # native type behind the marker. The string keys stay plain text.
+    private def self.param_wire_key(key : YAML::Any) : String
       text = key.to_s
-      return text unless module_short == "set_fact"
       case raw = key.raw
       when String
         # A too-wide integer literal arrives as a bigint-sentinel STRING
@@ -918,18 +916,11 @@ module Krikri
 
       if yaml.as_h?
         yaml.as_h.each do |key, value|
-          # The wire key for this param (issue #2673): for the two
-          # action plugins whose arg keys real validates as variable
-          # names (set_fact's fact names, set_stats' `data:` sub-keys -
-          # the latter ride the `data` param's native JSON payload, see
-          # #stats_data_key_types_json), a non-string YAML key keeps its
-          # native type behind VARNAME_KEY_TYPE_PREFIX so the plugin's
-          # validate_variable_name refusal can name it ('1' of type
-          # 'int', 'True' of type 'bool', ...). Every other module keeps
-          # the plain stringified key it always had: real's arg
-          # finalization sorts keys across types and crashes
-          # nondeterministically there, a shape no validate call names.
-          param_key = param_wire_key(key, module_short)
+          # Keep every non-string YAML key's native type behind the marker
+          # (see #param_wire_key): task-args finalization, controller-side
+          # argspec validation and set_fact/set_stats key refusal all key
+          # off it (issues #2673, #3627).
+          param_key = param_wire_key(key)
           params[param_key] =
             module_param_wire(module_short, key.to_s, value) ||
               generic_param_wire(module_name, key.to_s, value)
@@ -945,20 +936,17 @@ module Krikri
           params["cmd"] = cmd
           special.each { |key, value| params[key] = value }
         else
-          # A whole-`{{ }}` string arg is Ansible's whole-template shape: stash
-          # under _templated_args for run-time resolution. Tested as written
-          # (unstripped), as Ansible's is_possibly_all_template does; the raw
-          # command family was already handled by the branch above.
-          if possibly_all_template?(yaml.as_s)
-            params["_templated_args"] = yaml.as_s.strip
-            # Ansible only warns when its parse_kv split of the UNRENDERED
-            # string leaves free-form text: `set_fact: "{{ k }}={{ 'a b' }}"`
-            # is one key=value token and silent, while `debug: "{{ d }}"`
-            # leaves "{{ d }}" and warns. Decided here, not in the executor,
-            # because by then the value has been rendered and its spaces
-            # can split a key=value token into a bare word.
-            params["_argsplat_warn"] = "1" if parse_inline_kv_params(yaml.as_s)[1]
-          else
+          # Ansible's ModuleArgsParser runs parse_kv on the raw unrendered
+          # string at parse time for non-freeform modules, scanning for the
+          # first unescaped `=` regardless of quote/Jinja context. So a
+          # template string containing `=` is split into ordinary k=v params
+          # (never whole-args finalization) even when it is one whole `{{ }}`
+          # span (issue #3627: `debug: "{{ 'msg=fromvar' }}"` fails as the
+          # key `{{ 'msg`).
+          stripped_once = strip_line_continuation_tokens(yaml.as_s)
+          shell_tokens = split_shell_like(stripped_once)
+          kv_params, raw_leftover = parse_inline_kv_params_tokens(shell_tokens)
+          unless possibly_all_template?(yaml.as_s)
             # Starts+ends with any Jinja delimiters also warns as a whole-template
             # (live-verified vs 2.19.11) but deliberately does not widen _templated_args;
             # this marker only drives the executor's argsplat warning.
@@ -969,8 +957,6 @@ module Krikri
             # split_args and finalizes as dict-or-error (issue #149): flagged here, the
             # executor re-renders and fails through Ansible's finalizer. Quoted/both-ends
             # delimiters stay on their existing paths.
-            stripped_once = strip_line_continuation_tokens(yaml.as_s)
-            shell_tokens = split_shell_like(stripped_once)
             if !starts_and_ends_with_jinja_delimiters?(yaml.as_s) &&
                shell_tokens.any? { |token, _| token.starts_with?("{%") }
               # The raw text rides along (every plugin's validation ignores
@@ -978,12 +964,8 @@ module Krikri
               # string the way Ansible's finalizer does.
               params["_jinja_block_args"] = yaml.as_s.strip
             end
-            # Ansible's parse_kv only puts "_raw_params" in the result when
-            # the string actually contained tokens with no "=" (leftover
-            # free-form text); a fully key=value string produces NO
-            # "_raw_params" at all (round-found: apt rejected it as
-            # "Unsupported parameters ...: _raw_params").
-            kv_params, raw_leftover = parse_inline_kv_params_tokens(shell_tokens)
+          end
+          if !kv_params.empty?
             # Free-form `set_fact: a=5` k=v values: a literal value is a
             # plain STRING in ansible-core (live-verified vs 2.19.11), so it
             # gets the same NATIVE_TYPED_PREFIX str-preservation as the dict
@@ -1003,6 +985,26 @@ module Krikri
             else
               kv_params.each { |key, value| params[key] = value }
             end
+            # Ansible's parse_kv only puts "_raw_params" in the result when
+            # the string actually contained tokens with no "=" (leftover
+            # free-form text); a fully key=value string produces NO
+            # "_raw_params" at all (round-found: apt rejected it as
+            # "Unsupported parameters ...: _raw_params").
+            params["_raw_params"] = raw_leftover if raw_leftover
+          elsif possibly_all_template?(yaml.as_s)
+            # Only a whole-`{{ }}` string whose raw parse_kv leaves NO k=v
+            # entries is Ansible's whole-template args layer: stash under
+            # _templated_args for run-time resolution. Tested as written
+            # (unstripped), as Ansible's is_possibly_all_template does.
+            params["_templated_args"] = yaml.as_s.strip
+            # Ansible only warns when its parse_kv split of the UNRENDERED
+            # string leaves free-form text: `set_fact: "{{ k }}={{ 'a b' }}"`
+            # is one key=value token and silent, while `debug: "{{ d }}"`
+            # leaves "{{ d }}" and warns. Decided here, not in the executor,
+            # because by then the value has been rendered and its spaces
+            # can split a key=value token into a bare word.
+            params["_argsplat_warn"] = "1" if raw_leftover
+          else
             params["_raw_params"] = raw_leftover if raw_leftover
           end
         end

@@ -1,0 +1,42 @@
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    v: "msg=hi"
+    d:
+      msg: fromdict
+  tasks:
+    - name: whole-template string result
+      debug: "{{ 'hello world' }}"
+      ignore_errors: true
+    - name: whole-template var string result
+      debug: "{{ v }}"
+      ignore_errors: true
+    - name: whole-template JSON-looking string result
+      debug: "{{ {'msg': 'hi'} | to_json }}"
+      ignore_errors: true
+    - name: whole-template numeric-looking string result
+      debug: "{{ '42' }}"
+      ignore_errors: true
+    - name: whole-template bool result
+      debug: "{{ true }}"
+      ignore_errors: true
+    - name: whole-template none result
+      debug: "{{ none }}"
+      ignore_errors: true
+    - name: whole-template multi-span string result
+      debug: "{{ 'a' }}{{ 'b' }}"
+      ignore_errors: true
+    - name: whole-template var dict result
+      debug: "{{ d }}"
+    - name: whole-template dict loop item
+      debug:
+        "{{ item }}"
+      loop:
+        - msg: fromdict
+    - name: whole-template string loop item
+      debug:
+        "{{ item }}"
+      loop:
+        - "msg=k=v-works"
+      ignore_errors: true

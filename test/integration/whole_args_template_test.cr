@@ -43,7 +43,7 @@ describe "whole-args template (`module: \"{{ item }}\"`)" do
     FileUtils.rm_rf(src_dir) if src_dir
   end
 
-  it "expands a string-valued loop item via free-form k=v parsing" do
+  it "rejects a string-valued loop item that does not resolve to a dict" do
     src_dir = File.tempname("whole-args-template-kv")
     Dir.mkdir_p(src_dir)
     File.write(File.join(src_dir, "pb.yml"), <<-YAML)
@@ -62,8 +62,9 @@ describe "whole-args template (`module: \"{{ item }}\"`)" do
     status = Process.run(BINARY, ["-i", INVENTORY, File.join(src_dir, "pb.yml")],
       output: output, error: output, chdir: src_dir)
     text = output.to_s
-    status.success?.must_equal(true, text)
-    text.must_include("k=v-works")
+    status.success?.must_equal(false, text)
+    text.must_include("Finalization of task args for 'ansible.builtin.debug' failed")
+    text.must_include("Task args must resolve to a 'dict' not 'str'.")
   ensure
     FileUtils.rm_rf(src_dir) if src_dir
   end

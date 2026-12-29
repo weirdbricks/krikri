@@ -1,0 +1,19 @@
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: mixed bool and string key
+      debug:
+        true: x
+        msg: hi
+      ignore_errors: true
+    - name: mixed int and string key file
+      file:
+        1: x
+        path: /nonexistent-3627
+      ignore_errors: true
+    - name: mixed bool after string key
+      debug:
+        msg: hi
+        true: x
+      ignore_errors: true

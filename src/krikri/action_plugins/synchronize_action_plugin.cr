@@ -304,7 +304,7 @@ module Krikri
       # execute_action opts synchronize out of the strip); demote so every
       # downstream reader - bool validation, argv building, module
       # dispatch - sees the plain strings it always did.
-      @params = Krikri.strip_non_string_param_markers(@params)
+      @params = Krikri.demote_non_string_param_keys(Krikri.strip_non_string_param_markers(@params, demote_keys: true))
       # ansible.posix's action plugin always puts the task var
       # ansible_rsync_path (or the bare name) into the module's
       # _local_rsync_path, and the module resolves/runs THAT binary.

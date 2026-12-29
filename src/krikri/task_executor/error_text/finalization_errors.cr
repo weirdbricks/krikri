@@ -252,6 +252,9 @@ module Krikri
 
       lines = cached_file_lines(path)
       msg = ex.message || ""
+      if ex.is_a?(TaskArgsKeySortError)
+        return task_args_key_sort_block(task, ex, path, lines)
+      end
       free_form = free_form_raw_command?(task)
       # A directive call's chain shape does NOT depend on the module being a
       # raw-command one: any `local_action: <module> <args>` whose args fail
@@ -403,6 +406,30 @@ module Krikri
       # task-unique, so a looped task's failing items display the chain
       # once) - applied by the caller at print time.
       ErrorBlock.collapse_positionless(text)
+    end
+
+    # TaskArgsChainTemplar's mixed-key sort TypeError (issue #3627): the
+    # wrapper ("Finalization ... failed: '<' not supported...") carries
+    # the full inner message in the caused-by link, and the task/module
+    # origins collapse to one segment when the module key is the task's
+    # own start line (`- debug:` with no name).
+    private def task_args_key_sort_block(task : Task, ex : TaskArgsKeySortError, path : String, lines : Array(String)) : String?
+      module_name = finalization_module_name(task)
+      return nil unless pos = finalization_module_position(lines, task, module_name, false)
+      name_idx, name_col, _named, module_idx, module_col, two_level = pos
+      wrapped = "Finalization of task args for '#{module_name}' failed: #{ex.detail}"
+      if two_level
+        return "[ERROR]: Task failed: #{wrapped}\n" + origin_context_block(path, lines, module_idx + 1, module_col) + "\n"
+      end
+      String.build do |io|
+        io << "[ERROR]: Task failed: " << wrapped << "\n"
+        io << "\nTask failed.\n"
+        io << origin_context_block(path, lines, name_idx + 1, name_col)
+        io << "\n<<< caused by >>>\n\n"
+        io << wrapped << "\n"
+        io << origin_context_block(path, lines, module_idx + 1, module_col)
+        io << "\n"
+      end
     end
 
     # The task-arg finalization chain for an ad-hoc CLI task (issue #3624):

@@ -22,6 +22,11 @@ module Krikri
       # include_vars's other args live under 'file' in krikri, but the
       # free-form path Ansible reports as '_raw_params' (issue #230).
       msg = msg.sub("Error while resolving value for 'file':", "Error while resolving value for '_raw_params':") if free_form_include_vars?(task)
+      # The mixed-key sort crash's own wrapper already IS the middle
+      # "Finalization ... failed: <detail>" wording (issue #3627).
+      if ex.is_a?(TaskArgsKeySortError)
+        return "Task failed: Finalization of task args for '#{finalization_module_name(task)}' failed: #{msg}"
+      end
 
       "Task failed: Finalization of task args for '#{finalization_module_name(task)}' failed: #{msg}"
     end
