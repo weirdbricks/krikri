@@ -721,7 +721,7 @@ module Krikri
     private def self.yaml_vars_hash(yaml : YAML::Any?) : Hash(String, JSON::Any)
       result = Hash(String, JSON::Any).new
       if hash = yaml.try(&.as_h?)
-        hash.each { |key, value| result[key.to_s] = Vault.maybe_decrypt_json(Vault.yaml_value_to_json(value, typed_keys: true)) }
+        hash.each { |key, value| result[key.to_s] = Vault.maybe_decrypt_json(Vault.yaml_value_to_json(value, typed_keys: true, time_mode: :marker)) }
       end
       result
     end

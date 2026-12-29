@@ -461,7 +461,7 @@ module Krikri
       if vars_yaml = hash["vars"]?.try(&.as_h?)
         vars_yaml.each do |key, value|
           key_str = key.to_s
-          entry_vars[key_str] = Vault.maybe_decrypt_json(Vault.yaml_value_to_json(value, typed_keys: true))
+          entry_vars[key_str] = Vault.maybe_decrypt_json(Vault.yaml_value_to_json(value, typed_keys: true, time_mode: :marker))
           if origin = entry_var_origin(origin_file, source_map, path_prefix, key_str, "vars")
             origins[key_str] = origin
           end
@@ -488,7 +488,7 @@ module Krikri
       hash.each do |key, value|
         key_str = key.to_s
         next if reserved.includes?(key_str)
-        entry_params[key_str] = Vault.maybe_decrypt_json(Vault.yaml_value_to_json(value, typed_keys: true))
+        entry_params[key_str] = Vault.maybe_decrypt_json(Vault.yaml_value_to_json(value, typed_keys: true, time_mode: :marker))
         if origin = entry_var_origin(origin_file, source_map, path_prefix, key_str, nil)
           origins[key_str] = origin
         end
@@ -2072,7 +2072,7 @@ module Krikri
         end
       end
       if hash = yaml.as_h?
-        hash.each { |key, value| result[key.to_s] = Vault.maybe_decrypt_json(Vault.yaml_value_to_json(value, typed_keys: true)) }
+        hash.each { |key, value| result[key.to_s] = Vault.maybe_decrypt_json(Vault.yaml_value_to_json(value, typed_keys: true, time_mode: :marker)) }
       elsif items = yaml.as_a?
         # ansible accepts a list of mappings as a vars file, merged in
         # order (the same shape PlaybookParser.check_vars_file_node
@@ -2080,7 +2080,7 @@ module Krikri
         items.each do |item|
           next if item.raw.nil?
           break unless item.raw.is_a?(Hash)
-          item.as_h.each { |key, value| result[key.to_s] = Vault.maybe_decrypt_json(Vault.yaml_value_to_json(value, typed_keys: true)) }
+          item.as_h.each { |key, value| result[key.to_s] = Vault.maybe_decrypt_json(Vault.yaml_value_to_json(value, typed_keys: true, time_mode: :marker)) }
         end
       end
 

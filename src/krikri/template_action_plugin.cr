@@ -1,6 +1,8 @@
 require "json"
 require "krikri-jinja/krikri_jinja"
 require "./krikri_jinja_filters"
+require "./jinja_datetime"
+require "./param_sentinels"
 require "./needle_lookup"
 require "./jinja_host_context"
 require "./template_search_path_loader"
@@ -2106,6 +2108,14 @@ module Krikri
         raw.each { |key, item| converted[key] = engine_scope_value(item) }
         KrikriJinja::AnyValue.new(converted)
       when String
+        # The template action's variable scope sees the same temporal wire
+        # markers as ordinary renders (issue #3626): decode them to the
+        # native date/datetime host object before falling back to JSON.
+        if info = Krikri.temporal_wire_info(raw)
+          if host = JinjaDateTime.host_value(info[:kind], info[:iso])
+            return host
+          end
+        end
         if message = Krikri.undefined_leaf_message?(raw)
           undefined = KrikriJinja::StrictUndefined.new(nil, chainable: true)
           undefined.hint = message

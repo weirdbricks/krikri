@@ -1,4 +1,5 @@
 require "json"
+require "yaml"
 require "colorize"
 require "../keyword_message"
 require "../host"
@@ -14,6 +15,7 @@ require "../shell_type_setting"
 require "../variable_substitutor/filter_core"
 require "../argspec_validator"
 require "../difflib"
+require "../python_yaml_time"
 # copy's controller-side src-miss wording and its AnsibleActionFail wrapper
 # shape are owned by NeedleLookup, like the not-found text itself.
 require "../needle_lookup"
@@ -2845,7 +2847,11 @@ module Krikri
                   if (key_origin = mapping_key_origin(source_task, scan_text))
                     ErrorBlock::Node.new(inner, source_context: key_origin, help_text: help)
                   else
-                    ErrorBlock::Node.new(inner)
+                    # An unlocated key still keeps Ansible's fixed help
+                    # paragraph on the cause segment (issue #3626): a Node
+                    # with help_text and no source_context joins it to the
+                    # cause line rather than dropping it.
+                    ErrorBlock::Node.new(inner, help_text: help)
                   end
                 end
         ErrorBlock.emit(root.with_chain(ErrorBlock::DIRECT_CAUSE, true, cause))
@@ -3511,6 +3517,68 @@ module Krikri
         next unless before.strip.empty? || before.rstrip.ends_with?('{') || before.rstrip.ends_with?(',')
         return ErrorBlock.origin_context(path, idx + 1, at + 1)
       end
+      # A YAML date/datetime key's wire text is Python's normalized
+      # str()/iso form ("2026-03-10", "2026-03-10 05:00:00"), which can
+      # differ from the source spelling (`2026-03-10T05:00:00:`) - and a
+      # set_stats :iso key is the 'T' form even for a space-separated
+      # source token (issue #3626). Fall back to a date/time-aware scan
+      # when the key itself is date-shaped.
+      if key.matches?(/\A\d{4}-\d{2}-\d{2}/)
+        return date_mapping_key_origin(path, lines, task.source_line - 1, key)
+      end
+      nil
+    end
+
+    # Best-effort date/datetime mapping-key Origin scan (issue #3626):
+    # locate a date/datetime-like token at a valid key position (same
+    # whitespace/flow-mapping rule as the exact scan above), normalize it
+    # by parsing YAML, and accept it only when it names the same Time as
+    # *key*. A token that does not parse or does not match is skipped, so
+    # a wrong position is never returned.
+    private def self.date_mapping_key_origin(path : String, lines : Array(String), start_idx : Int32, key : String) : String?
+      token_re = /\d{4}-\d{2}-\d{2}(?:[Tt ]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?)?/
+      key_time = parse_yaml_time_token(key)
+      ((start_idx)...lines.size).each do |idx|
+        line = lines[idx]
+        offset = 0
+        while offset < line.size
+          match = token_re.match(line, offset) || break
+          at = match.begin(0)
+          token = match[0]
+          offset = match.end(0)
+          after = line[match.end(0)..]
+          # A mapping key is followed by ':'; a quoted date key puts the
+          # colon after its closing quote. Require that same shape here.
+          after = after[1..] if after.starts_with?('"') || after.starts_with?('\'')
+          next unless after.starts_with?(':') || after.lstrip.starts_with?(':')
+          before = line[0...at]
+          # A quoted key's Origin points at its opening quote (same as the
+          # exact scan above); strip it from the before-text used for the
+          # key-position check and remember it for the returned column.
+          origin_at = at
+          if before.ends_with?('"') || before.ends_with?('\'')
+            origin_at = before.size - 1
+            before = before[0...-1]
+          end
+          next unless before.strip.empty? || before.rstrip.ends_with?('{') || before.rstrip.ends_with?(',')
+          candidate = parse_yaml_time_token(token)
+          next unless candidate
+          if Krikri.python_yaml_time_text(candidate) == key ||
+             Krikri.python_yaml_time_iso_text(candidate) == key ||
+             (key_time && Krikri.python_yaml_time_text(candidate) == Krikri.python_yaml_time_text(key_time))
+            return ErrorBlock.origin_context(path, idx + 1, origin_at + 1)
+          end
+        end
+      end
+      nil
+    end
+
+    # Parse one YAML timestamp candidate into a Time for comparing normalized
+    # spellings (nil for anything that does not parse as a YAML timestamp).
+    private def self.parse_yaml_time_token(text : String) : Time?
+      parsed = YAML.parse("k: #{text}")
+      parsed["k"]?.try(&.raw).as?(Time)
+    rescue
       nil
     end
 

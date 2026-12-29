@@ -1,0 +1,138 @@
+
+PLAY [date/datetime facts and keys #3626] **************************************
+
+TASK [Set_fact date/datetime literals #3626] ***********************************
+ok: [localhost]
+
+TASK [Debug type_debug of date/datetime facts #3626] ***************************
+ok: [localhost] => {
+    "msg": "date / datetime / datetime"
+}
+
+TASK [Debug mixed text of datetime fact #3626] *********************************
+ok: [localhost] => {
+    "msg": "pre 2026-03-10 01:02:03 post"
+}
+
+TASK [Debug whole span datetime fact #3626] ************************************
+ok: [localhost] => {
+    "msg": "2026-03-10T01:02:03"
+}
+
+TASK [Debug var datetime fact #3626] *******************************************
+ok: [localhost] => {
+    "f_dt": "2026-03-10T01:02:03"
+}
+
+TASK [Debug to_json of date/datetime facts #3626] ******************************
+ok: [localhost] => {
+    "msg": "[\"2026-03-10\", \"2026-03-10T01:02:03\", \"2026-03-10T01:02:03+00:00\"]"
+}
+
+TASK [Set_fact date key #3626] *************************************************
+[ERROR]: Task failed: Invalid variable name of type 'date'.
+
+Task failed.
+Origin: <WORK>/playbook.yml:29:7
+
+27       ansible.builtin.debug:
+28         msg: "{{ [f_date, f_dt, f_tz] | to_json }}"
+29     - name: 'Set_fact date key #3626'
+         ^ column 7
+
+<<< caused by >>>
+
+Invalid variable name of type 'date'.
+Origin: <WORK>/playbook.yml:30:34
+
+28         msg: "{{ [f_date, f_dt, f_tz] | to_json }}"
+29     - name: 'Set_fact date key #3626'
+30       ansible.builtin.set_fact: {2026-03-10: value}
+                                    ^ column 34
+
+Variable names must be strings starting with a letter or underscore character, and contain only letters, numbers and underscores.
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Invalid variable name of type 'date'."}
+...ignoring
+
+TASK [Set_fact datetime key #3626] *********************************************
+[ERROR]: Task failed: Invalid variable name of type 'datetime'.
+
+Task failed.
+Origin: <WORK>/playbook.yml:32:7
+
+30       ansible.builtin.set_fact: {2026-03-10: value}
+31       ignore_errors: true
+32     - name: 'Set_fact datetime key #3626'
+         ^ column 7
+
+<<< caused by >>>
+
+Invalid variable name of type 'datetime'.
+Origin: <WORK>/playbook.yml:33:34
+
+31       ignore_errors: true
+32     - name: 'Set_fact datetime key #3626'
+33       ansible.builtin.set_fact: {2026-03-10 01:02:03: value}
+                                    ^ column 34
+
+Variable names must be strings starting with a letter or underscore character, and contain only letters, numbers and underscores.
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Invalid variable name of type 'datetime'."}
+...ignoring
+
+TASK [Set_stats date data key #3626] *******************************************
+[ERROR]: Task failed: Invalid variable name of type 'date'.
+
+Task failed.
+Origin: <WORK>/playbook.yml:35:7
+
+33       ansible.builtin.set_fact: {2026-03-10 01:02:03: value}
+34       ignore_errors: true
+35     - name: 'Set_stats date data key #3626'
+         ^ column 7
+
+<<< caused by >>>
+
+Invalid variable name of type 'date'.
+Origin: <WORK>/playbook.yml:37:16
+
+35     - name: 'Set_stats date data key #3626'
+36       ansible.builtin.set_stats:
+37         data: {2026-03-10: value}
+                  ^ column 16
+
+Variable names must be strings starting with a letter or underscore character, and contain only letters, numbers and underscores.
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Invalid variable name of type 'date'."}
+...ignoring
+
+TASK [Set_stats datetime data key #3626] ***************************************
+[ERROR]: Task failed: Invalid variable name of type 'datetime'.
+
+Task failed.
+Origin: <WORK>/playbook.yml:39:7
+
+37         data: {2026-03-10: value}
+38       ignore_errors: true
+39     - name: 'Set_stats datetime data key #3626'
+         ^ column 7
+
+<<< caused by >>>
+
+Invalid variable name of type 'datetime'.
+Origin: <WORK>/playbook.yml:41:16
+
+39     - name: 'Set_stats datetime data key #3626'
+40       ansible.builtin.set_stats:
+41         data: {2026-03-10 01:02:03: value}
+                  ^ column 16
+
+Variable names must be strings starting with a letter or underscore character, and contain only letters, numbers and underscores.
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Invalid variable name of type 'datetime'."}
+...ignoring
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=10   changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=4   
+

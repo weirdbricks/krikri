@@ -1,0 +1,44 @@
+# Hand-written for issue #3626 (YAML timestamp/date scalar parameters).
+# See NOTES.md.
+---
+- name: 'YAML timestamp/date parameters #3626'
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    v_date: 2026-03-10
+    v_dt: 2026-03-10 01:02:03
+    v_tz: 2026-03-10T01:02:03+00:00
+  tasks:
+    - name: 'Debug literal naive timestamp #3626'
+      ansible.builtin.debug:
+        msg: 2026-03-10 01:02:03
+    - name: 'Debug literal aware UTC timestamp #3626'
+      ansible.builtin.debug:
+        msg: 2026-03-10T01:02:03+00:00
+    - name: 'Debug literal date #3626'
+      ansible.builtin.debug:
+        msg: 2026-03-10
+    - name: 'Debug container with timestamp and date leaves #3626'
+      ansible.builtin.debug:
+        msg:
+          when: 2026-03-10 01:02:03
+          day: 2026-03-10
+    - name: 'Debug list with timestamp and date leaves #3626'
+      ansible.builtin.debug:
+        msg:
+          - 2026-03-10 01:02:03
+          - 2026-03-10T01:02:03+00:00
+          - 2026-03-10
+    - name: 'Debug type_debug of vars #3626'
+      ansible.builtin.debug:
+        msg: "{{ v_date | type_debug }} / {{ v_dt | type_debug }} / {{ v_tz | type_debug }}"
+    - name: 'Debug mixed text of vars #3626'
+      ansible.builtin.debug:
+        msg: "{{ v_date }} / {{ v_dt }} / {{ v_tz }}"
+    - name: 'Debug whole span var #3626'
+      ansible.builtin.debug:
+        msg: "{{ v_dt }}"
+    - name: 'Debug to_json of vars #3626'
+      ansible.builtin.debug:
+        msg: "{{ [v_date, v_dt, v_tz] | to_json }}"

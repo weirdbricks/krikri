@@ -254,7 +254,7 @@ module Krikri
       task.include_apply_templated_keywords = layer_templated_keywords(Hash(String, String).new, args)
       if vars_yaml = args["vars"]?.try(&.as_h?)
         vars = Hash(String, JSON::Any).new
-        vars_yaml.each { |key, value| vars[key.to_s] = Vault.maybe_decrypt_json(Vault.yaml_value_to_json(value, typed_keys: true)) }
+        vars_yaml.each { |key, value| vars[key.to_s] = Vault.maybe_decrypt_json(Vault.yaml_value_to_json(value, typed_keys: true, time_mode: :marker)) }
         task.include_apply_vars = vars
       end
       task.include_apply_when = args["when"]?.try { |v| optional_condition_to_string(v) }
@@ -280,7 +280,7 @@ module Krikri
     private def self.include_vars_value(task_hash : Hash(YAML::Any, YAML::Any)) : Hash(String, JSON::Any)?
       return nil unless vars_yaml = task_hash["vars"]?.try(&.as_h?)
       vars = Hash(String, JSON::Any).new
-      vars_yaml.each { |key, value| vars[key.to_s] = Vault.maybe_decrypt_json(Vault.yaml_value_to_json(value, typed_keys: true)) }
+      vars_yaml.each { |key, value| vars[key.to_s] = Vault.maybe_decrypt_json(Vault.yaml_value_to_json(value, typed_keys: true, time_mode: :marker)) }
       vars
     end
 

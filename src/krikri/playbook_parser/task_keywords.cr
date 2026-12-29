@@ -451,7 +451,7 @@ module Krikri
       if vars_yaml = task_hash["vars"]?.try(&.as_h?)
         validate_variable_mapping_names(vars_yaml, source_file, source_map, "#{keyword_prefix}/vars")
         vars = Hash(String, JSON::Any).new
-        vars_yaml.each { |key, value| vars[key.to_s] = Vault.maybe_decrypt_json(Vault.yaml_value_to_json(value, typed_keys: true)) }
+        vars_yaml.each { |key, value| vars[key.to_s] = Vault.maybe_decrypt_json(Vault.yaml_value_to_json(value, typed_keys: true, time_mode: :marker)) }
         task.vars = vars
       end
 

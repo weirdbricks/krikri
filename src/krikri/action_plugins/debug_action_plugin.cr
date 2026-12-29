@@ -428,6 +428,10 @@ module Krikri
       # not a quoted string. Only the unresolvable case is a string.
       # Ansible's registered debug var: result runs the VARIABLE-NAME key,
       # failed, changed (live-verified vs 2.19.11 via `{{ r | to_json }}`).
+      # A stored date/datetime marker must render as JSON isoformat here
+      # (real's debug var result holds the Python object, which the result
+      # encoder serializes ISO), never the raw wire marker (issue #3626).
+      rendered = Krikri.temporal_json_display(rendered) if rendered
       extra = {
         "_ansible_verbose_always" => JSON::Any.new(true),
         var_name                  => rendered,

@@ -1984,6 +1984,10 @@ module Krikri
       # the refusal text is real's, and the marker keys travel on the
       # result for ResultDisplay's cause segment (bool/None keys print
       # `Origin: <unknown>` there, exactly as set_fact's do).
+      # Both the `data` JSON keys and the DATA_KEY_TYPES_SUFFIX payload are
+      # keyed by the Python iso text for a YAML Time sub-key (issue #3626),
+      # so the lookup below still matches; ResultDisplay locates the key's
+      # Origin with its date-aware fallback from that same key text.
       key_types = (raw_data = params["data"]?) ? Krikri.data_key_types(raw_data) : nil
       data.as_h.each do |key, value|
         if native = key_types.try(&.[key]?)
