@@ -66,7 +66,7 @@ module Krikri
       # and the callback result's msg-only dump.
 
       required_verbosity = verbosity_level(@params["verbosity"]?)
-      current_verbosity = @params["_verbosity"]?.try(&.to_i?) || 0
+      current_verbosity = @verbosity
 
       if current_verbosity < required_verbosity
         # Ansible's registered result for a verbosity-skipped debug

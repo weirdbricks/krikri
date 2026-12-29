@@ -21,7 +21,7 @@ module Krikri
     # Jinja's JINJA_KEYWORDS denylist below.
     JINJA_KEYWORD_KEYS = {"True", "False", "None", "true", "false", "none", "not"}
 
-    def execute : ActionResult # ameba:disable Metrics/CyclomaticComplexity
+    def execute : ActionResult
       # Ansible's set_fact action plugin pops `cacheable` and runs it
       # through convert_bool.boolean() with strict=True BEFORE anything
       # else - a value that is not one of Ansible's booleans fails the
@@ -70,8 +70,8 @@ module Krikri
       # so the demoted-text sort below is the only order a mixed
       # valid+invalid set of DIFFERENT native types can reach, and it
       # matches real's for the homogeneous sets real can actually sort.
-      source_file = @params["_krikri_setfact_source_file"]?
-      source_line = @params["_krikri_setfact_source_line"]?.try(&.to_i?) || 0
+      source_file = @source_file
+      source_line = @source_line
       raw_fact_keys = @params.keys.reject { |key| control_param?(Krikri.varname_key_text(key)) }
       entries = [] of FactEntry
       raw_fact_keys.sort.each do |key|
@@ -282,13 +282,12 @@ module Krikri
       !JINJA_KEYWORD_KEYS.includes?(key)
     end
 
-    # execute_action injects its own engine-wire keys into every action
-    # plugin's params (Ansible's _task.args never sees them); they are not
-    # user facts and must not satisfy Ansible's no-key/value-pairs check
-    # either.
+    # execute_action injects its own `_ansible_*` engine keys into every
+    # action plugin's params (Ansible's _task.args never sees them); they
+    # are not user facts and must not satisfy Ansible's no-key/value-pairs
+    # check either.
     private def control_param?(key : String) : Bool
-      CONTROL_PARAMS.includes?(key) || key == "_verbosity" || key == "_ansible_check_mode" ||
-        key == "_krikri_setfact_source_file" || key == "_krikri_setfact_source_line"
+      CONTROL_PARAMS.includes?(key) || key == "_ansible_check_mode"
     end
 
     private def coerce(value : String) : JSON::Any

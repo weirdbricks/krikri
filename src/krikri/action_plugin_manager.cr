@@ -139,23 +139,24 @@ module Krikri
     # modules that validate their own args against the real spec
     # (synchronize) print it in the Unsupported-parameters message like
     # real does; nil only from contexts without a task (tests).
-    def self.execute_action( # ameba:disable Metrics/CyclomaticComplexity
-module_name : String,
-                            params : Hash(String, String),
-                            vars : Hash(String, JSON::Any),
-                            host : Host,
-                            inventory : Inventory? = nil,
-                            task_host : Host? = nil,
-                            check_mode : Bool = false,
-                            deadline : Time::Instant? = nil,
-                            action_name : String? = nil,
-                            task_source_file : String? = nil,
-                            task_source_line : Int32 = 0,
-                            task_raw_params : Hash(String, String)? = nil,
-                            become : Bool = false,
-                            become_user : String? = nil,
-                            diff_mode : Bool = false,
-                            async_seconds : Int32? = nil,) : ActionResult
+    def self.execute_action(
+      module_name : String,
+      params : Hash(String, String),
+      vars : Hash(String, JSON::Any),
+      host : Host,
+      inventory : Inventory? = nil,
+      task_host : Host? = nil,
+      check_mode : Bool = false,
+      deadline : Time::Instant? = nil,
+      action_name : String? = nil,
+      task_source_file : String? = nil,
+      task_source_line : Int32 = 0,
+      task_raw_params : Hash(String, String)? = nil,
+      become : Bool = false,
+      become_user : String? = nil,
+      diff_mode : Bool = false,
+      async_seconds : Int32? = nil,
+    ) : ActionResult
       # Get action plugin class
       plugin_class = ACTION_PLUGINS[module_name]?
       unless plugin_class
@@ -215,33 +216,23 @@ module_name : String,
         params = Krikri.strip_quoted_string_markers(params)
       end
 
-      # debug:'s own verbosity: gate (DebugActionPlugin) reads this back
-      # out - previously never set on THIS path (only build_plugin_config's
-      # remote-dispatch path set it, which the normal debug:/assert:/...
-      # task-execution flow never reaches anymore now that they're
-      # controller-only action plugins - see CONTROLLER_ONLY_MODULES's
-      # own comment). A role's `debug: ... verbosity: N` always compared
-      # against a hardcoded 0 regardless of real -v/-vv/-vvv flags.
-      # Sourced from vars (ansible_verbosity, already set by the
-      # executor's own build_vars_context) rather than adding a new
-      # parameter to this method and every one of its 3 call sites.
-      params = params.dup
-      params["_verbosity"] = (vars["ansible_verbosity"]?.try(&.as_i64?) || 0_i64).to_s
+      # debug:'s own verbosity: gate (DebugActionPlugin) reads the
+      # executor's verbosity as a constructor argument (see below) rather
+      # than a params key: only the `_ansible_` prefix is reserved by real
+      # Ansible, so a user fact/host var named `_verbosity` must survive
+      # untouched (issue #3629). The value comes from vars
+      # (ansible_verbosity, already set by the executor's own
+      # build_vars_context), matching the CLI -v level even for a role's
+      # `debug: ... verbosity: N` task.
+      verbosity = (vars["ansible_verbosity"]?.try(&.as_i64?) || 0_i64).to_i32
       # Same pattern for the task's resolved check mode - the
       # controller-only plugins never go through build_plugin_config's
       # own check_mode injection, so synchronize (whose check-mode
       # behavior IS the rsync --dry-run flag, Ansible module's own shape)
-      # reads it back from here.
+      # reads it back from here. This key is in real Ansible's reserved
+      # `_ansible_` namespace, so it cannot collide with user task args.
+      params = params.dup
       params["_ansible_check_mode"] = check_mode.to_s
-      # set_fact templates its keys inside the action plugin (real
-      # set_fact.py's templar.template(k)), so the plugin needs the task's
-      # source position for the invalid/undefined key's Origin chain.
-      if module_name == "ansible.builtin.set_fact" || module_name == "set_fact"
-        if task_source_file
-          params["_krikri_setfact_source_file"] = task_source_file
-        end
-        params["_krikri_setfact_source_line"] = task_source_line.to_s if task_source_line > 0
-      end
 
       # Execute action on controller. debug:'s `var:` is resolved inside
       # the plugin (real's action/debug.py evaluates it through the
@@ -274,7 +265,13 @@ module_name : String,
       # dispatched module. It travels as a constructor argument rather
       # than a param: some action plugins (set_fact) turn every leftover
       # param into data, so injecting an engine-only key would leak it.
-      action_plugin = plugin_class.new(params, vars, host, inventory, task_host, deadline, action_name, become, become_user, diff_mode)
+      # verbosity and the task's source position travel the same way
+      # because their old param names collided with legitimate user args
+      # (issue #3629): set_fact templates its keys inside the action
+      # plugin (real set_fact.py's templar.template(k)), so it needs the
+      # task's source position for the invalid/undefined key's Origin
+      # chain.
+      action_plugin = plugin_class.new(params, vars, host, inventory, task_host, deadline, action_name, become, become_user, diff_mode, verbosity, task_source_file, task_source_line)
 
       # Check if should run
       unless action_plugin.should_run?
