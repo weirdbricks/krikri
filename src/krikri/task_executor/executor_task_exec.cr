@@ -1872,7 +1872,7 @@ module Krikri
       if key == Krikri::NONE_SENTINEL
         return {literal_crash_result("'NoneType' object has no attribute 'replace'"), nil}
       end
-      if native = Krikri.non_string_scalar(key)
+      if native = Krikri.non_string_native_scalar(key)
         return {literal_attribute_crash_result(native, "replace"), nil}
       end
       marked_parents : Array(String)? = nil
@@ -4874,7 +4874,7 @@ module Krikri
       # fails `Task failed: unterminated character set at position 0`);
       # PythonPattern carries Python's parser wording for it.
       if (raw = params["regexp"]?) && raw != Krikri::NONE_SENTINEL &&
-         Krikri.non_string_scalar(raw)
+         Krikri.non_string_native_scalar(raw)
         return literal_crash_result("first argument must be string or compiled pattern")
       end
 
@@ -4946,7 +4946,7 @@ module Krikri
     # has no Crystal equivalent) - with both broken, real names the
     # regexp, krikri the delimiter.
     private def assemble_delimiter_literal_crash(params : Hash(String, String), src : String) : JSON::Any?
-      return nil unless native = Krikri.non_string_scalar(params["delimiter"]?)
+      return nil unless native = Krikri.non_string_native_scalar(params["delimiter"]?)
       return nil unless Krikri.python_param_truthy?(params["delimiter"]?)
       ignore_hidden = params["ignore_hidden"]?
       ignore_hidden = "" if ignore_hidden == Krikri::NONE_SENTINEL
@@ -4969,14 +4969,14 @@ module Krikri
     private def assemble_delimiter_escape_crash(params : Hash(String, String), src : String) : JSON::Any?
       delim = params["delimiter"]?
       return nil unless delim && delim != Krikri::NONE_SENTINEL
-      return nil if Krikri.non_string_scalar(delim)
+      return nil if Krikri.non_string_native_scalar(delim)
       return nil if delim.empty?
       ignore_hidden = params["ignore_hidden"]?
       ignore_hidden = "" if ignore_hidden == Krikri::NONE_SENTINEL
       ignore_hidden_truthy = Krikri.python_param_truthy?(ignore_hidden)
       regexp_raw = params["regexp"]?
       regexp = nil
-      if regexp_raw && regexp_raw != Krikri::NONE_SENTINEL && !Krikri.non_string_scalar(regexp_raw)
+      if regexp_raw && regexp_raw != Krikri::NONE_SENTINEL && !Krikri.non_string_native_scalar(regexp_raw)
         regexp = compile_assemble_regexp(Krikri::PythonPattern.scan(regexp_raw).translated)
       end
       fragments = Dir.children(src).sort.count do |name|
@@ -5658,17 +5658,17 @@ module Krikri
       return nil unless task.module_name == "ansible.builtin.copy"
       if copy_content_given?(params)
         if Krikri.python_param_truthy?(params["dest"]?) &&
-           (native = Krikri.non_string_scalar(params["dest"]?))
+           (native = Krikri.non_string_native_scalar(params["dest"]?))
           return literal_attribute_crash_result(native, "endswith")
         end
         return nil
       end
       return nil if remote_src_param?(params)
-      if (native = Krikri.non_string_scalar(params["src"]?))
+      if (native = Krikri.non_string_native_scalar(params["src"]?))
         return literal_attribute_crash_result(native, "endswith")
       end
       if Krikri.python_param_truthy?(params["dest"]?) &&
-         (native = Krikri.non_string_scalar(params["dest"]?)) &&
+         (native = Krikri.non_string_native_scalar(params["dest"]?)) &&
          (src = params["src"]?) && !src.empty? && Dir.exists?(src)
         return literal_attribute_crash_result(native, "endswith")
       end
@@ -5697,7 +5697,7 @@ module Krikri
       return nil unless task.module_name == "ansible.builtin.copy"
       return nil if remote_src_param?(params)
       return nil unless Krikri.python_param_truthy?(params["dest"]?)
-      return nil unless native = Krikri.non_string_scalar(params["dest"]?)
+      return nil unless native = Krikri.non_string_native_scalar(params["dest"]?)
       literal_attribute_crash_result(native, "startswith")
     end
 
@@ -5726,7 +5726,7 @@ module Krikri
       return nil unless assemble_action_local_path?(params)
       dest = params["dest"]?
       return nil if dest.nil? || dest == Krikri::NONE_SENTINEL
-      return nil unless native = Krikri.non_string_scalar(dest)
+      return nil unless native = Krikri.non_string_native_scalar(dest)
       literal_attribute_crash_result(native, "startswith")
     end
 
@@ -5830,13 +5830,13 @@ module Krikri
       if task.module_name == "ansible.builtin.unarchive"
         return nil unless params.has_key?("src") && params.has_key?("dest")
         return nil if params.has_key?("copy") && params.has_key?("remote_src")
-        if ansible_boolean_param?(params["creates"]?) && (native = Krikri.non_string_scalar(params["creates"]?))
+        if ansible_boolean_param?(params["creates"]?) && (native = Krikri.non_string_native_scalar(params["creates"]?))
           return literal_attribute_crash_result(native, "startswith")
         end
-        if native = Krikri.non_string_scalar(params["dest"]?)
+        if native = Krikri.non_string_native_scalar(params["dest"]?)
           return literal_attribute_crash_result(native, "startswith")
         end
-        if native = Krikri.non_string_scalar(params["src"]?)
+        if native = Krikri.non_string_native_scalar(params["src"]?)
           # copy: (deprecated) is mutually exclusive with remote_src; when
           # only copy: is given it sets remote_src to `not boolean(copy)`.
           # A truthy effective remote_src skips the local branch entirely,
@@ -5854,7 +5854,7 @@ module Krikri
       if task.module_name == "ansible.builtin.assemble"
         return nil unless params.has_key?("src") && params.has_key?("dest")
         return nil unless assemble_action_local_path?(params)
-        if native = Krikri.non_string_scalar(params["src"]?)
+        if native = Krikri.non_string_native_scalar(params["src"]?)
           if Krikri.python_param_truthy?(params["src"]?)
             return literal_attribute_crash_result(native, "split")
           end
@@ -6617,7 +6617,7 @@ module Krikri
       return false if copy_content_given?(params)
       src = params["src"]?
       dest = params["dest"]?
-      return false unless src && dest && Krikri.non_string_scalar(src).nil? && Krikri.non_string_scalar(dest).nil?
+      return false unless src && dest && Krikri.non_string_native_scalar(src).nil? && Krikri.non_string_native_scalar(dest).nil?
       # Both probes must never RAISE: a controller path the invoking user
       # cannot read (dest like /root/... on a non-root controller, EACCES
       # up the path) makes Crystal's File.file? throw instead of returning
@@ -6642,7 +6642,7 @@ module Krikri
       force = params["force"]?
       return false if force.nil? || Krikri.lenient_boolean_true?(force)
       dest = params["dest"]?
-      return false unless dest && Krikri.non_string_scalar(dest).nil?
+      return false unless dest && Krikri.non_string_native_scalar(dest).nil?
       readable_file?(dest)
     end
 

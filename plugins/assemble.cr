@@ -189,7 +189,7 @@ module Krikri
       end
 
       if changed && !check_mode
-        result = write_assembled(dest, content, existing)
+        result = write_assembled(dest, content, existing, delegated)
         return result if result.is_a?(PluginResult)
         backup_file = result
       end
@@ -489,10 +489,12 @@ module Krikri
     # ("Could not replace ..."); a relative filename under Python's dirname
     # b''/'.' takes the creating branch after the rename, where
     # os.stat(os.path.dirname(b_dest)) fails (issue #3444 tracks the '.'
-    # versus bare-name distinction). An existing dest is replaced atomically:
+    # versus bare-name distinction) on the module path only - the
+    # remote_src:false branch delegates to the copy module, whose write
+    # accepts a bare name. An existing dest is replaced atomically:
     # staged next to it with the dest's mode/owner and renamed over it, so a
     # symlink dest becomes a regular file like AnsibleModule.atomic_move.
-    private def write_assembled(dest : String, content : String, existing : String?) : PluginResult | String
+    private def write_assembled(dest : String, content : String, existing : String?, delegated : Bool) : PluginResult | String
       # backup_local stamps LOCAL time (same as copy/template's backups)
       backup_file = ""
       if existing && true?(@params["backup"]?)
@@ -507,7 +509,7 @@ module Krikri
       # the write), while dirname('./out.txt') is '.' (stats fine) -
       # Crystal's File.dirname returns '.' for both, so the bare-name
       # case is told apart by the basename check (issue #3444).
-      bare_dest = dest_dir == "." && dest == File.basename(dest)
+      bare_dest = !delegated && dest_dir == "." && dest == File.basename(dest)
       unless Dir.exists?(dest_dir)
         # The rename fails ENOENT (not one of atomic_move's workaround
         # errnos) and the module dies with the chained errno text. The temp

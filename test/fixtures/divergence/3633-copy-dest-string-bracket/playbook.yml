@@ -1,0 +1,11 @@
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    textvar: "[]"
+  tasks:
+    - name: copy with string-bracket dest
+      copy:
+        src: /etc/hostname
+        dest: "{{ textvar }}"
+      ignore_errors: true

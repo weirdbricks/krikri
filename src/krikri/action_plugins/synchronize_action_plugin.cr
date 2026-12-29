@@ -118,8 +118,8 @@ module Krikri
     # dest and pull src. The crash precedes AnsibleModule setup, so it
     # beats a bad bool/mode param too - exactly real's ordering.
     private def munging_literal_type_failure : ActionResult?
-      src_native = Krikri.non_string_scalar(@params["src"]?)
-      dest_native = Krikri.non_string_scalar(@params["dest"]?)
+      src_native = Krikri.non_string_native_scalar(@params["src"]?)
+      dest_native = Krikri.non_string_native_scalar(@params["dest"]?)
       dest_is_local = dest_is_local_for_munging?
       # Real's munging reads the RAW mode (`get('mode', 'push') == 'pull'`,
       # case-sensitive) before the module's choices validation ever runs.
