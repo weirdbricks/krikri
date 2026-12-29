@@ -382,7 +382,7 @@ module Krikri
       if vars_yaml = yaml["vars"]?.try(&.as_h?)
         validate_variable_mapping_names(vars_yaml, source_file, source_map, "#{index}/vars")
         vars_yaml.each do |key, value|
-          play.vars[key.to_s] = Vault.maybe_decrypt_json(Vault.yaml_value_to_json(value, typed_keys: true))
+          play.vars[key.to_s] = Vault.maybe_decrypt_json(Vault.yaml_value_to_json(value, typed_keys: true, time_mode: :marker))
           if source_map && source_file && (pos = source_map.at?("#{index}/vars/#{key}"))
             play.var_origins[key.to_s] = FileVarOrigin.new(File.expand_path(source_file), pos[0], pos[1])
           end

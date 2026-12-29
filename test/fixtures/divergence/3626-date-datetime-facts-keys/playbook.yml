@@ -1,0 +1,42 @@
+# Hand-written for issue #3626 (date/datetime set_fact values and
+# date/datetime set_fact/set_stats mapping keys). See NOTES.md.
+---
+- name: 'date/datetime facts and keys #3626'
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: 'Set_fact date/datetime literals #3626'
+      ansible.builtin.set_fact:
+        f_date: 2026-03-10
+        f_dt: 2026-03-10 01:02:03
+        f_tz: 2026-03-10T01:02:03+00:00
+    - name: 'Debug type_debug of date/datetime facts #3626'
+      ansible.builtin.debug:
+        msg: "{{ f_date | type_debug }} / {{ f_dt | type_debug }} / {{ f_tz | type_debug }}"
+    - name: 'Debug mixed text of datetime fact #3626'
+      ansible.builtin.debug:
+        msg: "pre {{ f_dt }} post"
+    - name: 'Debug whole span datetime fact #3626'
+      ansible.builtin.debug:
+        msg: "{{ f_dt }}"
+    - name: 'Debug var datetime fact #3626'
+      ansible.builtin.debug:
+        var: f_dt
+    - name: 'Debug to_json of date/datetime facts #3626'
+      ansible.builtin.debug:
+        msg: "{{ [f_date, f_dt, f_tz] | to_json }}"
+    - name: 'Set_fact date key #3626'
+      ansible.builtin.set_fact: {2026-03-10: value}
+      ignore_errors: true
+    - name: 'Set_fact datetime key #3626'
+      ansible.builtin.set_fact: {2026-03-10 01:02:03: value}
+      ignore_errors: true
+    - name: 'Set_stats date data key #3626'
+      ansible.builtin.set_stats:
+        data: {2026-03-10: value}
+      ignore_errors: true
+    - name: 'Set_stats datetime data key #3626'
+      ansible.builtin.set_stats:
+        data: {2026-03-10 01:02:03: value}
+      ignore_errors: true

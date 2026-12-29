@@ -21,6 +21,90 @@ module Krikri
     SHORT_DAYS   = %w[mon tue wed thu fri sat sun]
     LONG_DAYS    = %w[monday tuesday wednesday thursday friday saturday sunday]
 
+    # A date: the UTC-midnight Time named by a YAML bare date (issue #3626).
+    # Python's datetime.date has no time-of-day or zone; wrapping the
+    # midnight Time lets the existing weekday/strftime helpers apply while
+    # str/isoformat/repr/JSON all stay date-only.
+    class Date < KrikriJinja::HostObject
+      getter time : Time
+
+      def initialize(@time : Time)
+      end
+
+      def to_s(io : IO) : Nil
+        io << @time.to_s("%Y-%m-%d")
+      end
+
+      def to_text : String
+        String.build { |io| to_s(io) }
+      end
+
+      def isoformat : String
+        to_text
+      end
+
+      def repr : String
+        "datetime.date(#{@time.year}, #{@time.month}, #{@time.day})"
+      end
+
+      # datetime.date JSON-serializes through its ISO "YYYY-MM-DD" text
+      # (same as its str()).
+      def to_json_any : JSON::Any
+        JSON::Any.new(to_text)
+      end
+
+      def python_type_name : String
+        "datetime.date"
+      end
+
+      def get_attr(name : String) : AnyValue?
+        case name
+        when "year"       then AnyValue.new(@time.year.to_i64)
+        when "month"      then AnyValue.new(@time.month.to_i64)
+        when "day"        then AnyValue.new(@time.day.to_i64)
+        when "weekday"    then method(name) { |_args| AnyValue.new((@time.day_of_week.value - 1).to_i64) }
+        when "isoweekday" then method(name) { |_args| AnyValue.new(@time.day_of_week.value.to_i64) }
+        when "isoformat"  then method(name) { |_args| AnyValue.new(isoformat) }
+        when "strftime"
+          method(name) do |args|
+            AnyValue.new(JinjaDateTime.strftime(@time, JinjaDateTime.text(args[0]? || AnyValue.new("")), nil))
+          end
+        end
+      end
+
+      def binary_op(op : String, other : AnyValue, reflected : Bool) : AnyValue?
+        case {op, other.raw}
+        when {"-", Date}
+          return nil if reflected
+          other_date = other.raw.as(Date)
+          AnyValue.new(TimeDelta.new(JinjaDateTime.micros_between(other_date.time, @time)))
+        when {"+", TimeDelta}
+          # CPython's date.__add__ uses only the timedelta's normalized days
+          # field (hours/microseconds are ignored for date arithmetic).
+          AnyValue.new(Date.new(@time + Time::Span.new(days: other.raw.as(TimeDelta).days)))
+        when {"-", TimeDelta}
+          return nil if reflected
+          AnyValue.new(Date.new(@time - Time::Span.new(days: other.raw.as(TimeDelta).days)))
+        end
+      end
+
+      def compare(other : AnyValue) : Int32?
+        other.raw.as?(Date).try { |date| date_cmp(date) }
+      end
+
+      private def date_cmp(other : Date) : Int32
+        cmp = @time.year <=> other.time.year
+        return cmp if cmp != 0
+        cmp = @time.month <=> other.time.month
+        return cmp if cmp != 0
+        @time.day <=> other.time.day
+      end
+
+      private def method(name : String, &block : Array(AnyValue) -> AnyValue) : AnyValue
+        AnyValue.new(KrikriJinja::SimpleCallable.new(name) { |args, _kwargs, _ctx| block.call(args) })
+      end
+    end
+
     # A datetime: wall-clock fields with an optional fixed UTC offset.
     # Naive datetimes have `offset_seconds == nil` and hold their wall
     # clock in UTC; aware ones (parsed `%z`) carry their location's offset.
@@ -33,6 +117,10 @@ module Krikri
 
       def aware? : Bool
         !@offset_seconds.nil?
+      end
+
+      def python_type_name : String
+        "datetime.datetime"
       end
 
       def to_s(io : IO) : Nil
@@ -247,6 +335,71 @@ module Krikri
       private def delta(micros : Int64) : AnyValue
         AnyValue.new(TimeDelta.new(micros))
       end
+    end
+
+    # Parse a Python date ISO string ("YYYY-MM-DD") into a Date. Raises
+    # ArgumentError on malformed or impossible dates; host_value turns that
+    # into nil so a malformed marker is never a template crash.
+    def self.date_from_iso(iso : String) : Date
+      match = /\A(\d{4})-(\d{2})-(\d{2})\z/.match(iso) ||
+              raise ArgumentError.new("Invalid date: #{iso}")
+      Date.new(Time.utc(match[1].to_i, match[2].to_i, match[3].to_i))
+    end
+
+    # Parse an isoformat datetime ("YYYY-MM-DDTHH:MM:SS[.ffffff][±HH:MM]")
+    # back into the host DateTime, preserving both the wall clock and the
+    # aware/naive distinction: a naive value holds its wall clock in UTC
+    # with offset_seconds nil, an aware one carries its fixed offset
+    # (offset 0 stays aware via offset_seconds 0).
+    def self.datetime_from_iso(iso : String) : DateTime
+      match = /\A(\d{4})-(\d{2})-(\d{2})[Tt](\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,6}))?(Z|[+-]\d{2}:\d{2})?\z/.match(iso) ||
+              raise ArgumentError.new("Invalid datetime: #{iso}")
+      year = match[1].to_i
+      month = match[2].to_i
+      day = match[3].to_i
+      hour = match[4].to_i
+      minute = match[5].to_i
+      second = match[6].to_i
+      microsecond = if fraction = match[7]?
+                      fraction.ljust(6, '0')[0, 6].to_i
+                    else
+                      0
+                    end
+      offset : Int32? = nil
+      if zone = match[8]?
+        if zone == "Z"
+          offset = 0
+        else
+          sign = zone[0] == '-' ? -1 : 1
+          hours = zone[1, 2].to_i
+          minutes = zone[4, 2].to_i
+          parsed_offset = sign * (hours * 3600 + minutes * 60)
+          if parsed_offset.abs >= 86_400
+            raise ArgumentError.new("Invalid timezone offset: #{zone}")
+          end
+          offset = parsed_offset
+        end
+      end
+      location = if off = offset
+                   off == 0 ? Time::Location::UTC : Time::Location.fixed(off)
+                 else
+                   Time::Location::UTC
+                 end
+      time = Time.local(year, month, day, hour, minute, second,
+        nanosecond: microsecond * 1000, location: location)
+      DateTime.new(time, offset)
+    end
+
+    # Turn a temporal wire marker's kind+iso payload back into its native
+    # host object (issue #3626), or nil when the kind/iso is unrecognized.
+    def self.host_value(kind : String, iso : String) : KrikriJinja::AnyValue?
+      if kind == "date"
+        AnyValue.new(date_from_iso(iso))
+      elsif kind == "datetime"
+        AnyValue.new(datetime_from_iso(iso))
+      end
+    rescue ArgumentError | Time::Error
+      nil
     end
 
     @@str_output_depth = {} of Fiber => Int32

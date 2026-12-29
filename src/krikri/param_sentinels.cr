@@ -6,6 +6,7 @@
 # without dragging the whole substitutor (the Jinja engine and all) into every
 # plugin binary or base_plugin into the main executable.
 require "base64"
+require "./python_yaml_time"
 
 module Krikri
   # Sentinel a rendered param value is compared against to detect
@@ -432,6 +433,63 @@ module Krikri
     nil
   end
 
+  # A YAML date/datetime crossing the strings-only wire as a native host
+  # object marker (issue #3626). Unlike DATETIME_WIRE_PREFIX's older
+  # payload it carries the kind, so "date" and "datetime" stay distinct
+  # all the way from a YAML scalar to its Python type/str/isoformat/repr.
+  # The payload keys are JSON so a marker never collides with user text.
+  def self.temporal_wire_marker(kind : String, iso : String, text : String, py_repr : String) : String
+    DATETIME_WIRE_PREFIX + {"kind" => kind, "iso" => iso, "text" => text, "repr" => py_repr}.to_json
+  end
+
+  # The marker for a parsed YAML Time scalar: its Python kind, isoformat,
+  # str() and repr() travel together (issue #3626).
+  def self.temporal_wire_marker_for_time(time : Time) : String
+    temporal_wire_marker(
+      Krikri.python_yaml_time_kind(time),
+      Krikri.python_yaml_time_iso_text(time),
+      Krikri.python_yaml_time_text(time),
+      Krikri.python_yaml_time_repr(time))
+  end
+
+  # The parsed temporal marker, or nil for any other string. A legacy
+  # datetime_wire_marker payload (no kind) defaults to "datetime" so the
+  # older action-plugin pre-check markers keep working unchanged.
+  def self.temporal_wire_info(value : String?) : NamedTuple(kind: String, iso: String, text: String, py_repr: String)?
+    return nil unless value && value.starts_with?(DATETIME_WIRE_PREFIX)
+    parsed = JSON.parse(value[DATETIME_WIRE_PREFIX.size..])
+    hash = parsed.as_h? || return nil
+    kind = hash["kind"]?.try(&.as_s?) || "datetime"
+    iso = hash["iso"]?.try(&.as_s?) || return nil
+    text = hash["text"]?.try(&.as_s?) || iso
+    py_repr = hash["repr"]?.try(&.as_s?) || text
+    {kind: kind, iso: iso, text: text, py_repr: py_repr}
+  rescue JSON::ParseException
+    nil
+  end
+
+  # A stored variable/result JSON tree can still carry temporal wire
+  # markers (a set_fact fact, a registered result); any consumer that dumps
+  # the JSON directly instead of decoding into Jinja host objects renders a
+  # date/datetime the way Ansible's JSON encoder does - isoformat (issue
+  # #3626). Recurses so nested fact/result members stay typed too.
+  def self.temporal_json_display(value : JSON::Any) : JSON::Any
+    case raw = value.raw
+    when String
+      if info = temporal_wire_info(raw)
+        JSON::Any.new(info[:iso])
+      else
+        value
+      end
+    when Array
+      JSON::Any.new(raw.map { |item| temporal_json_display(item) })
+    when Hash
+      JSON::Any.new(raw.transform_values { |item| temporal_json_display(item) })
+    else
+      value
+    end
+  end
+
   # The str/path options whose ACTION plugin inspects the raw argument
   # before its module's argspec runs (issue #3628): copy/assemble/
   # unarchive/fetch/synchronize/group_by/add_host. A native container or
@@ -527,7 +585,7 @@ module Krikri
     when Nil          then ""
     when Hash, Array  then encode_native_wire_json(native)
     when String
-      datetime_wire_info(native.as_s).try(&.[:text]) || native.as_s
+      temporal_wire_info(native.as_s).try(&.[:text]) || native.as_s
     else native.to_s
     end
   end
@@ -970,7 +1028,11 @@ module Krikri
     when Hash         then "_AnsibleTaggedDict"
     when Array        then "_AnsibleTaggedList"
     when String
-      datetime_wire_info(native.as_s) ? "_AnsibleTaggedDateTime" : "str"
+      if info = temporal_wire_info(native.as_s)
+        info[:kind] == "date" ? "_AnsibleTaggedDate" : "_AnsibleTaggedDateTime"
+      else
+        "str"
+      end
     else "str"
     end
   end
@@ -988,7 +1050,11 @@ module Krikri
     when Hash         then "_AnsibleTaggedDict"
     when Array        then "_AnsibleTaggedList"
     when String
-      datetime_wire_info(native.as_s) ? "_AnsibleTaggedDateTime" : native.raw.class.to_s
+      if info = temporal_wire_info(native.as_s)
+        info[:kind] == "date" ? "_AnsibleTaggedDate" : "_AnsibleTaggedDateTime"
+      else
+        native.raw.class.to_s
+      end
     else native.raw.class.to_s
     end
   end

@@ -400,8 +400,12 @@ module Krikri
     # their text, and encode_native_wire_json rewrites non-finite floats to
     # the sentinel string every plugin-side decoder restores - JSON::Any's
     # own to_json raises "Infinity not allowed in JSON" on them.
-    private def self.native_wire_json(value : YAML::Any, typed_keys : Bool = false) : String
-      Krikri.encode_native_wire_json(Vault.yaml_value_to_json(value, typed_keys: typed_keys))
+    # *time_mode* selects how a YAML Time scalar serializes (issue #3626):
+    # :iso (the default) is Python's isoformat() as module args JSON
+    # serialization renders it (`AnsibleJSONEncoder`), while :marker keeps
+    # the native date/datetime marker for nested values in stored facts.
+    private def self.native_wire_json(value : YAML::Any, typed_keys : Bool = false, time_mode : Symbol = :iso) : String
+      Krikri.encode_native_wire_json(Vault.yaml_value_to_json(value, typed_keys: typed_keys, time_mode: time_mode))
     end
 
     # Whether a scalar string parses as a JSON object/array - the shape
@@ -440,7 +444,10 @@ module Krikri
         # A YAML date/datetime key: no JSON form, so the payload is its
         # ISO text as a JSON string and the type name ('date' vs
         # 'datetime') is re-derived from that text at the refusal site.
-        Krikri.varname_key_marked(text, JSON::Any.new(Krikri.python_yaml_time_text(raw)))
+        # The wire text is Python str()'s normalized form (not Crystal
+        # Time#to_s "... UTC"), so the cause-Origin scan and message
+        # markers see the spelling Python produces (issue #3626).
+        Krikri.varname_key_marked(Krikri.python_yaml_time_text(raw), JSON::Any.new(Krikri.python_yaml_time_iso_text(raw)))
       when Int64, Int32, Float64, Bool, Nil
         Krikri.varname_key_marked(text, JSON::Any.new(raw))
       else
@@ -463,12 +470,16 @@ module Krikri
         case raw = key.raw
         when String then next
         when Time
-          payload[key.to_s] = JSON.parse({"$time" => Krikri.python_yaml_time_text(raw)}.to_json)
+          # Keyed by the same Python iso text Vault's :iso Time-key mapping
+          # writes into the `data` JSON document, and the payload records
+          # that ISO text too (issue #3626).
+          iso = Krikri.python_yaml_time_iso_text(raw)
+          payload[iso] = JSON.parse({"$time" => iso}.to_json)
         when Int64, Int32, Float64, Bool, Nil
           payload[key.to_s] = JSON::Any.new(raw)
         else
           begin
-            payload[key.to_s] = Vault.yaml_value_to_json(key)
+            payload[key.to_s] = Vault.yaml_value_to_json(key, time_mode: :iso)
           rescue
             next
           end
@@ -594,6 +605,14 @@ module Krikri
     # Applies the table/strategy dispatch for one module parameter, returning
     # the wire text or nil when no module-specific strategy claims the value.
     private def self.module_param_wire(module_short : String, key_text : String, value : YAML::Any) : String?
+      # copy's `content` option is written verbatim by the copy action plugin,
+      # so a literal YAML timestamp keeps Python str(Time)'s space-separated
+      # form ("2026-03-10 01:02:03"), unlike the ISO form module args JSON
+      # serialization gives every other datetime (live-verified vs 2.21.6,
+      # issue #3626).
+      if module_short == "copy" && key_text == "content" && value.raw.is_a?(Time)
+        return Krikri.python_yaml_time_text(value.as_time)
+      end
       if strategy = PARAM_WIRE_DISPATCH[{module_short, key_text}]?
         wire = apply_param_wire_strategy(strategy, value)
         return wire if wire
@@ -636,14 +655,16 @@ module Krikri
         # Ansible keeps. Templated WHOLE values are never marked here - the
         # executor's whole-span structural evaluation owns their type.
         if value.as_a? || value.as_h? || value.raw.nil?
-          Krikri::NATIVE_TYPED_PREFIX + Krikri.encode_native_wire_json(Vault.yaml_value_to_json(value))
+          Krikri::NATIVE_TYPED_PREFIX + Krikri.encode_native_wire_json(Vault.yaml_value_to_json(value, time_mode: :iso))
         end
       when ParamWireStrategy::SetFact
         # Literal list/dict set_fact values JSON-encode so SetFactPlugin#coerce keeps
         # them containers/scalars by type (a comma-join fuses a list into a string).
         # Nested keys keep Python types (issue #2801); typed_keys avoids to_json crashes.
         if value.as_a? || value.as_h?
-          native_wire_json(value, typed_keys: true)
+          # Nested YAML dates/datetimes stay native markers in stored facts
+          # (issue #3626), so the variable/Jinja layer sees a date/datetime.
+          native_wire_json(value, typed_keys: true, time_mode: :marker)
         elsif fact_literal_scalar?(value)
           # Literal scalar set_fact values keep their YAML type via NATIVE_TYPED_PREFIX
           # JSON ("5" str vs 5 int vs 0644 octal 420 vs yes bool; live-verified vs
@@ -666,7 +687,7 @@ module Krikri
           # templates intact; substitute_task_params renders them per-leaf
           # before the action plugin decodes the container. Templated
           # WHOLE values are never marked here.
-          Krikri::NATIVE_TYPED_PREFIX + Krikri.encode_native_wire_json(Vault.yaml_value_to_json(value))
+          Krikri::NATIVE_TYPED_PREFIX + Krikri.encode_native_wire_json(Vault.yaml_value_to_json(value, time_mode: :iso))
         end
       when ParamWireStrategy::NonStringHashOrArray
         # A YAML mapping/list under a container-aware option rides
@@ -699,7 +720,7 @@ module Krikri
         # types recorded in the suffix (issue #2673); the recursive
         # converter avoids to_json crashing on a bool/null sub-key.
         if value.as_h?
-          Krikri::NATIVE_TYPED_PREFIX + Krikri.encode_native_wire_json(Vault.yaml_value_to_json(value)) + Krikri::DATA_KEY_TYPES_SUFFIX + stats_data_key_types_json(value)
+          Krikri::NATIVE_TYPED_PREFIX + Krikri.encode_native_wire_json(Vault.yaml_value_to_json(value, time_mode: :iso)) + Krikri::DATA_KEY_TYPES_SUFFIX + stats_data_key_types_json(value)
         end
       when ParamWireStrategy::MysqlDbName
         # `name:` is `type='list', elements='str'` in Ansible's mysql_db
@@ -1082,7 +1103,7 @@ module Krikri
     # YAML shape Crystal's own conversion cannot put into JSON::Any (it is
     # already a string on the params wire) simply goes untyped.
     private def self.native_param_json(value : YAML::Any) : JSON::Any
-      Vault.yaml_value_to_json(value)
+      Vault.yaml_value_to_json(value, time_mode: :iso)
     rescue
       JSON::Any.new(value.to_s)
     end
@@ -1242,7 +1263,7 @@ module Krikri
       case raw = value.raw
       when String
         !(raw.includes?("{{") || raw.includes?("{%") || raw.includes?("{#"))
-      when Int64, Int32, Float64, Bool, Nil
+      when Int64, Int32, Float64, Bool, Nil, Time
         true
       else
         false
@@ -1264,6 +1285,11 @@ module Krikri
                Krikri.encode_native_wire_json(JSON::Any.new(raw))
              when Bool
                raw.to_s
+             when Time
+               # A literal YAML timestamp becomes the temporal wire marker
+               # string, which the variable/Jinja layer decodes back into a
+               # native date/datetime host object (issue #3626).
+               Krikri.temporal_wire_marker_for_time(raw).to_json
              else
                "null"
              end
@@ -1329,11 +1355,12 @@ module Krikri
         native_wire_json(yaml)
       when Time
         # A bare date/time scalar param (`lookup_url: 2026-03-10`) reaches
-        # the strings-only wire through this fallback - YAML::Any#to_s
-        # renders Time as Crystal's "2026-03-10 00:00:00 UTC", Python
-        # str(date)/str(datetime) reads "2026-03-10"/"2026-03-10 00:00:00"
-        # (see python_yaml_time.cr).
-        Krikri.python_yaml_time_text(yaml.as_time)
+        # the strings-only wire through this fallback. Module args are
+        # JSON-serialized via AnsibleJSONEncoder, whose isoformat() renders
+        # a datetime as "2026-03-10T00:00:00" (issue #3626) - copy's
+        # `content` option is the one place that keeps Python str()'s
+        # space form, special-cased in module_param_wire above.
+        Krikri.python_yaml_time_iso_text(yaml.as_time)
       else
         yaml.to_s
       end

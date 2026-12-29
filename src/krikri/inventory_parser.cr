@@ -1863,8 +1863,8 @@ module Krikri
               seed_entry_port(host, entry_port) if entry_port
               if host_vars_hash = host_vars.as_h?
                 host_vars_hash.each do |key, value|
-                  key_text = Vault.yaml_key_text(key, typed_keys: true)
-                  host.vars[key_text] = Vault.maybe_decrypt_json(Vault.yaml_value_to_json(value, typed_keys: true))
+                  key_text = Vault.yaml_key_text(key, typed_keys: true, time_mode: :marker)
+                  host.vars[key_text] = Vault.maybe_decrypt_json(Vault.yaml_value_to_json(value, typed_keys: true, time_mode: :marker))
                   if origin_path && source_map && (pos = source_map.at?("#{prefix}/hosts/#{host_key}/#{key}"))
                     host.var_origins[key_text] = FileVarOrigin.new(File.expand_path(origin_path), pos[0], pos[1])
                   end
@@ -1878,8 +1878,8 @@ module Krikri
 
         if vars_yaml = group_data[YAML::Any.new("vars")]?.try(&.as_h?)
           vars_yaml.each do |key, value|
-            key_text = Vault.yaml_key_text(key, typed_keys: true)
-            consumed = group.set_variable(key_text, Vault.maybe_decrypt_json(Vault.yaml_value_to_json(value, typed_keys: true)))
+            key_text = Vault.yaml_key_text(key, typed_keys: true, time_mode: :marker)
+            consumed = group.set_variable(key_text, Vault.maybe_decrypt_json(Vault.yaml_value_to_json(value, typed_keys: true, time_mode: :marker)))
             if !consumed && origin_path && source_map && (pos = source_map.at?("#{prefix}/vars/#{key}"))
               group.var_origins[key_text] = FileVarOrigin.new(File.expand_path(origin_path), pos[0], pos[1])
             end
@@ -1905,7 +1905,7 @@ module Krikri
           end
           vars_data.each do |var_key, var_value|
             var_name = require_inventory_name(var_key, format)
-            consumed = group.set_variable(var_name, Vault.maybe_decrypt_json(Vault.yaml_value_to_json(var_value, typed_keys: true)))
+            consumed = group.set_variable(var_name, Vault.maybe_decrypt_json(Vault.yaml_value_to_json(var_value, typed_keys: true, time_mode: :marker)))
             apply_toml_var_origin(group, var_name, origin_path) unless consumed
           end
         when "children"
@@ -1935,7 +1935,7 @@ module Krikri
               seed_entry_port(host, entry_port) if entry_port
               vars_data.each do |var_key, var_value|
                 var_name = require_inventory_name(var_key, format)
-                host.vars[var_name] = Vault.maybe_decrypt_json(Vault.yaml_value_to_json(var_value, typed_keys: true))
+                host.vars[var_name] = Vault.maybe_decrypt_json(Vault.yaml_value_to_json(var_value, typed_keys: true, time_mode: :marker))
                 apply_toml_var_origin(host, var_name, origin_path)
                 sync_inventory_host_var(host, var_name, var_value)
               end
@@ -2473,8 +2473,8 @@ module Krikri
           origins = Hash(String, VarOrigin).new
           source_map = YamlSourceMap.scan(text)
           hash.each do |key, value|
-            key_str = Vault.yaml_key_text(key, typed_keys: true)
-            parsed[key_str] = Vault.maybe_decrypt_json(Vault.yaml_value_to_json(value, typed_keys: true))
+            key_str = Vault.yaml_key_text(key, typed_keys: true, time_mode: :marker)
+            parsed[key_str] = Vault.maybe_decrypt_json(Vault.yaml_value_to_json(value, typed_keys: true, time_mode: :marker))
             if pos = source_map.at?(key.to_s)
               origins[key_str] = FileVarOrigin.new(File.expand_path(path), pos[0], pos[1])
             end

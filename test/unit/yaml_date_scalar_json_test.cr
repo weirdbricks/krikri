@@ -40,6 +40,41 @@ describe "Krikri.python_yaml_time_text" do
     time = YAML.parse("a: 2026-03-10 10:30:45.123")["a"].as_time
     Krikri.python_yaml_time_text(time).must_equal("2026-03-10 10:30:45.123000")
   end
+
+  # Issue #3626: an explicit +00:00 unquoted timestamp is a tz-aware
+  # datetime in PyYAML, so str() keeps the "+00:00" suffix. Crystal parses
+  # it with offset 0 just like a naive midnight scalar, so the date-only
+  # fast path must not swallow it.
+  it "renders an explicit +00:00 aware datetime with its +00:00 suffix" do
+    time = YAML.parse("a: 2026-03-10T01:02:03+00:00")["a"].as_time
+    Krikri.python_yaml_time_text(time).must_equal("2026-03-10 01:02:03+00:00")
+  end
+end
+
+# Issue #3626: a raw YAML date/datetime scalar handed to a module parameter
+# (or nested in a container leaf) is JSON-encoded by real ansible-core's
+# AnsibleJSONEncoder as ISO-8601 with the 'T' separator, unlike the Python
+# str() form a templated render produces. These specs pin that iso text.
+describe "Krikri.python_yaml_time_iso_text" do
+  it "renders a naive datetime with the ISO 'T' separator" do
+    time = YAML.parse("a: 2026-03-10 01:02:03")["a"].as_time
+    Krikri.python_yaml_time_iso_text(time).must_equal("2026-03-10T01:02:03")
+  end
+
+  it "renders a date-only scalar as its date text" do
+    time = YAML.parse("a: 2026-03-10")["a"].as_time
+    Krikri.python_yaml_time_iso_text(time).must_equal("2026-03-10")
+  end
+
+  it "renders an explicit +00:00 aware datetime with its +00:00 suffix" do
+    time = YAML.parse("a: 2026-03-10T01:02:03+00:00")["a"].as_time
+    Krikri.python_yaml_time_iso_text(time).must_equal("2026-03-10T01:02:03+00:00")
+  end
+
+  it "renders a negative-UTC-offset datetime with its -05:00 suffix" do
+    time = YAML.parse("a: 2026-03-10 10:30:45-05:00")["a"].as_time
+    Krikri.python_yaml_time_iso_text(time).must_equal("2026-03-10T10:30:45-05:00")
+  end
 end
 
 describe "YAML::Any#to_json Python date scalar parity" do

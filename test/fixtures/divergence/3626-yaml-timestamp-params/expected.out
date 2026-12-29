@@ -1,0 +1,58 @@
+
+PLAY [YAML timestamp/date parameters #3626] ************************************
+
+TASK [Debug literal naive timestamp #3626] *************************************
+ok: [localhost] => {
+    "msg": "2026-03-10T01:02:03"
+}
+
+TASK [Debug literal aware UTC timestamp #3626] *********************************
+ok: [localhost] => {
+    "msg": "2026-03-10T01:02:03+00:00"
+}
+
+TASK [Debug literal date #3626] ************************************************
+ok: [localhost] => {
+    "msg": "2026-03-10"
+}
+
+TASK [Debug container with timestamp and date leaves #3626] ********************
+ok: [localhost] => {
+    "msg": {
+        "day": "2026-03-10",
+        "when": "2026-03-10T01:02:03"
+    }
+}
+
+TASK [Debug list with timestamp and date leaves #3626] *************************
+ok: [localhost] => {
+    "msg": [
+        "2026-03-10T01:02:03",
+        "2026-03-10T01:02:03+00:00",
+        "2026-03-10"
+    ]
+}
+
+TASK [Debug type_debug of vars #3626] ******************************************
+ok: [localhost] => {
+    "msg": "date / datetime / datetime"
+}
+
+TASK [Debug mixed text of vars #3626] ******************************************
+ok: [localhost] => {
+    "msg": "2026-03-10 / 2026-03-10 01:02:03 / 2026-03-10 01:02:03+00:00"
+}
+
+TASK [Debug whole span var #3626] **********************************************
+ok: [localhost] => {
+    "msg": "2026-03-10T01:02:03"
+}
+
+TASK [Debug to_json of vars #3626] *********************************************
+ok: [localhost] => {
+    "msg": "[\"2026-03-10\", \"2026-03-10T01:02:03\", \"2026-03-10T01:02:03+00:00\"]"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=9    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+

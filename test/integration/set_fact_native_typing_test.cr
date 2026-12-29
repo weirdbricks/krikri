@@ -425,3 +425,37 @@ describe "set_fact keeps a Jinja string expression a string (2.19 native typing)
     output.must_include(%(V=[\\"a\\", \\"b\\"]))
   end
 end
+
+describe "set_fact keeps YAML date/datetime literals native (issue #3626)" do
+  it "matches Ansible's date/datetime type_debug, str text, whole-span and JSON" do
+    # Live-verified vs ansible-playbook 2.21.6 (same playbook in divergence
+    # corpus case 3626-date-datetime-facts-keys): unquoted YAML date and
+    # datetime literals stay Python date/datetime facts. type_debug names
+    # them date/datetime, mixed text renders str(datetime), a whole-span
+    # template and to_json use the ISO 'T' form.
+    status, output = run_playbook(<<-YAML)
+      - hosts: localhost
+        connection: local
+        gather_facts: false
+        tasks:
+          - set_fact:
+              f_date: 2026-03-10
+              f_dt: 2026-03-10 01:02:03
+              f_tz: 2026-03-10T01:02:03+00:00
+          - debug:
+              msg: "{{ f_date | type_debug }} / {{ f_dt | type_debug }} / {{ f_tz | type_debug }}"
+          - debug:
+              msg: "pre {{ f_dt }} post"
+          - debug:
+              msg: "{{ f_dt }}"
+          - debug:
+              msg: "{{ [f_date, f_dt, f_tz] | to_json }}"
+      YAML
+
+    status.success?.must_equal(true)
+    output.must_include(%("msg": "date / datetime / datetime"))
+    output.must_include(%("msg": "pre 2026-03-10 01:02:03 post"))
+    output.must_include(%("msg": "2026-03-10T01:02:03"))
+    output.must_include(%("msg": "[\\"2026-03-10\\", \\"2026-03-10T01:02:03\\", \\"2026-03-10T01:02:03+00:00\\"]"))
+  end
+end

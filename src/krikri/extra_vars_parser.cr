@@ -143,7 +143,7 @@ module Krikri
         # A YAML extra-vars file's nested mapping keys keep their Python
         # types, the same variable semantics every other vars source has
         # (issue #2801); the top-level names stay text.
-        result[key.to_s] = Vault.maybe_decrypt_json(Vault.yaml_value_to_json(value, typed_keys: true))
+        result[key.to_s] = Vault.maybe_decrypt_json(Vault.yaml_value_to_json(value, typed_keys: true, time_mode: :marker))
       end
       result
     end

@@ -228,3 +228,48 @@ describe "set_fact non-string keys name their YAML type (issue #2673)" do
     output.must_include(%("{{ 1 }}": 2))
   end
 end
+
+describe "set_fact/set_stats date/datetime keys point their cause at the key (issue #3626)" do
+  # Live-verified vs ansible-core 2.21.6 (divergence corpus case
+  # 3626-date-datetime-facts-keys): a YAML date/datetime mapping key in
+  # set_fact or set_stats data names its type with no quoted display
+  # ("Invalid variable name of type 'date'."), and like int/float the
+  # loader tags the key with an Origin, so the second block segment points
+  # at the key's own position and carries the variable-name help text.
+  it "names date and datetime keys and points the caused-by Origin at the key" do
+    status, output = run_playbook(<<-YAML)
+      - hosts: localhost
+        connection: local
+        gather_facts: false
+        tasks:
+          - name: sf date key
+            set_fact: {2026-03-10: value}
+            ignore_errors: true
+          - name: sf datetime key
+            set_fact: {2026-03-10 01:02:03: value}
+            ignore_errors: true
+          - name: ss date key
+            set_stats:
+              data: {2026-03-10: value}
+            ignore_errors: true
+          - name: ss datetime key
+            set_stats:
+              data: {2026-03-10 01:02:03: value}
+            ignore_errors: true
+      YAML
+
+    status.success?.must_equal(true)
+    output.must_include("[ERROR]: Task failed: Invalid variable name of type 'date'.")
+    output.must_include("[ERROR]: Task failed: Invalid variable name of type 'datetime'.")
+    output.must_include("<<< caused by >>>")
+    output.must_include("Invalid variable name of type 'date'.\nOrigin:")
+    output.must_include("Invalid variable name of type 'datetime'.\nOrigin:")
+    output.must_include("Variable names must be strings starting with a letter or underscore character, and contain only letters, numbers and underscores.")
+    # the key-level Origin excerpt shows the offending key line itself
+    output.must_include("set_fact: {2026-03-10: value}")
+    output.must_include("set_fact: {2026-03-10 01:02:03: value}")
+    output.must_include("data: {2026-03-10: value}")
+    output.must_include("data: {2026-03-10 01:02:03: value}")
+    output.wont_include("Invalid variable name '2026-03-10'")
+  end
+end

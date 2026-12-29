@@ -1833,7 +1833,14 @@ module Krikri
         when Hash  then "dict"
           # A BIGINT_SENTINEL_PREFIX-marked string IS an integer (too wide for
           # Int64) - type_debug reports Python's type name, `int`.
-        when String  then Krikri.bigint_digits(raw) ? "int" : "str"
+        when String
+          # A stored temporal wire marker is a native date/datetime value,
+          # not a str (issue #3626).
+          if info = Krikri.temporal_wire_info(raw)
+            info[:kind]
+          else
+            Krikri.bigint_digits(raw) ? "int" : "str"
+          end
         when Int64   then "int"
         when Float64 then "float"
         when Bool    then "bool"
@@ -1914,7 +1921,13 @@ module Krikri
         when Nil
           "None"
         when String
-          raw
+          # Python str() of a temporal value is its text form (the
+          # space-separated datetime, ISO date), not the wire marker JSON.
+          if info = Krikri.temporal_wire_info(raw)
+            info[:text]
+          else
+            raw
+          end
         when Bool
           raw ? "True" : "False"
         when Int64, Int32
@@ -2420,7 +2433,12 @@ module Krikri
       # Python repr() of a scalar key for rekey_on_member's duplicate error.
       private def self.python_repr_value(value : JSON::Any) : String
         case raw = value.raw
-        when String      then PythonRepr.string(raw)
+        when String
+          if info = Krikri.temporal_wire_info(raw)
+            info[:py_repr]
+          else
+            PythonRepr.string(raw)
+          end
         when Nil         then "None"
         when Bool        then raw ? "True" : "False"
         when Int64       then raw.to_s

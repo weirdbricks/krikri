@@ -410,7 +410,11 @@ module Krikri
                        render_debug_msg_container(substitutor, msg_container)
                      else
                        if (native_containers || native_msg_param || set_stats_data_param || uri_body_param || copy_content_param) && whole_single_span
-                         copy_content_param ? native_typed_str_value(substitutor, stripped_value) : native_typed_value(substitutor, stripped_value)
+                         # Only set_fact's native_containers path keeps a
+                         # templated date/datetime's native type across the
+                         # wire (issue #3626); debug/assert/uri/copy keep
+                         # their existing string/JSON behavior.
+                         copy_content_param ? native_typed_str_value(substitutor, stripped_value) : native_typed_value(substitutor, stripped_value, tag_datetime: native_containers)
                        end
                      end
       unless native_typed
@@ -425,7 +429,7 @@ module Krikri
         # Only whole-single-span leaves are natively typed here; any
         # other templated leaf (mixed text, block tags) falls back to
         # the flat substitution, which owns those shapes.
-        native_typed = native_containers ? native_typed_container_value(substitutor, stripped_value) : nil
+        native_typed = native_containers ? native_typed_container_value(substitutor, stripped_value, tag_datetime: true) : nil
       end
       # set_stats' parse-time literal mapping rides the same
       # NATIVE_TYPED_PREFIX marker, so its templated leaves get the

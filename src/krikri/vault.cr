@@ -4,6 +4,7 @@ require "json"
 require "yaml"
 require "krikri-jinja/krikri_jinja"
 require "./ansible_config"
+require "./python_yaml_time"
 
 module Krikri
   # Vault - Ansible Vault (AES256) encrypt/decrypt.
@@ -253,16 +254,33 @@ module Krikri
     # dict2items reports the int and to_yaml dumps it bare. Variable values
     # ask for that; module arguments keep plain strings, the same JSON text
     # json.dumps writes for a non-string key.
-    def self.yaml_value_to_json(value : YAML::Any, typed_keys : Bool = false) : JSON::Any
+    #
+    # *time_mode* selects the text a YAML Time scalar becomes (issue #3626):
+    # :text keeps Python str(date)/str(datetime) (the default, matching the
+    # YAML::Any#to_json override); :iso is datetime.isoformat(), which
+    # AnsibleJSONEncoder writes when a raw YAML date/time becomes a module
+    # argument; :marker carries the native host object marker so a stored
+    # variable/fact keeps its Python date/datetime type into the Jinja
+    # layer. Recurses through Hash/Array so nested leaves get the same mode.
+    def self.yaml_value_to_json(value : YAML::Any, typed_keys : Bool = false, time_mode : Symbol = :text) : JSON::Any
       case raw = value.raw
       when Hash
         result = Hash(String, JSON::Any).new
         raw.each do |k, v|
-          result[yaml_key_text(k, typed_keys)] = yaml_value_to_json(v, typed_keys)
+          result[yaml_key_text(k, typed_keys, time_mode)] = yaml_value_to_json(v, typed_keys, time_mode)
         end
         JSON::Any.new(result)
       when Array
-        JSON::Any.new(raw.map { |item| yaml_value_to_json(item, typed_keys) })
+        JSON::Any.new(raw.map { |item| yaml_value_to_json(item, typed_keys, time_mode) })
+      when Time
+        case time_mode
+        when :marker
+          JSON::Any.new(Krikri.temporal_wire_marker_for_time(raw))
+        when :iso
+          JSON::Any.new(Krikri.python_yaml_time_iso_text(raw))
+        else
+          JSON::Any.new(Krikri.python_yaml_time_text(raw))
+        end
       when Float64
         # Crystal's Float64#to_json raises JSON::Error for NaN/infinite
         # floats ("Infinity not allowed in JSON"), which aborted the whole
@@ -299,7 +317,18 @@ module Krikri
     # no Python JSON key form here and keep their previous text. Public
     # because the from_yaml filter loads documents into the same variable
     # world and must type their keys the same way.
-    def self.yaml_key_text(key : YAML::Any, typed_keys : Bool) : String
+    def self.yaml_key_text(key : YAML::Any, typed_keys : Bool, time_mode : Symbol = :text) : String
+      # A YAML date/datetime mapping key (issue #3626): :iso uses the ISO
+      # 'T' text module args JSON serialization writes, :marker uses Python
+      # str(date)/str(datetime) for stored variable keys, and :text keeps
+      # the historical Crystal key.to_s stringification.
+      if time_mode != :text && (raw = key.raw).is_a?(Time)
+        time = raw.as(Time)
+        case time_mode
+        when :iso    then return Krikri.python_yaml_time_iso_text(time)
+        when :marker then return Krikri.python_yaml_time_text(time)
+        end
+      end
       return stringify_yaml_key(key) unless typed_keys
       scalar = case raw = key.raw
                when Nil     then JSON::Any.new(nil)

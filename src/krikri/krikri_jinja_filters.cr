@@ -844,6 +844,7 @@ module Krikri
       when KrikriJinja::BoundMethod        then LazyMethods.type_name(raw)
       when KrikriJinja::RangeValue         then "range"
       when KrikriJinja::SimpleCallable     then raw.name
+      when JinjaDateTime::Date             then "date"
       when JinjaDateTime::DateTime         then "datetime"
       when JinjaDateTime::TimeDelta        then "timedelta"
       when String
@@ -1239,6 +1240,9 @@ module Krikri
     # tagless profile's own refusal.
     private def self.json_serialization_value(value : KrikriJinja::AnyValue, plugin_name : String? = nil) : JSON::Any
       case raw = value.raw
+      when JinjaDateTime::Date
+        # datetime.date JSON serializes as its ISO "YYYY-MM-DD" (issue #3626).
+        JSON::Any.new(raw.isoformat)
       when JinjaDateTime::DateTime
         JSON::Any.new(raw.isoformat)
       when JinjaDateTime::TimeDelta
@@ -1266,6 +1270,9 @@ module Krikri
     # unlike its JSON isoformat.
     private def self.yaml_representation_value(value : KrikriJinja::AnyValue) : JSON::Any
       case raw = value.raw
+      when JinjaDateTime::Date
+        # YAML dumps datetime.date via str(), the same "YYYY-MM-DD" text.
+        JSON::Any.new(raw.to_text)
       when JinjaDateTime::DateTime
         JSON::Any.new(raw.to_text)
       when Array

@@ -956,6 +956,7 @@ module Krikri
     when "Int64"       then "_AnsibleTaggedInt"
     when "Float64"     then "_AnsibleTaggedFloat"
     when "BigIntValue" then "int"
+    when "Date"        then "datetime.date"
     when "DateTime"    then "datetime.datetime"
     when "TimeDelta"   then "datetime.timedelta"
     end
@@ -3657,7 +3658,8 @@ module Krikri
       # of carrier: its consumer must see Undefined, not JSON null.
       private def self.boxed_span_value(value : KrikriJinja::AnyValue) : KrikriJinja::AnyValue?
         case value.raw
-        when KrikriJinja::Markup, KrikriJinja::TupleValue, KrikriJinja::RangeValue, KrikriJinja::CondExprUndefined then value
+        when KrikriJinja::Markup, KrikriJinja::TupleValue, KrikriJinja::RangeValue, KrikriJinja::CondExprUndefined,
+             JinjaDateTime::Date, JinjaDateTime::DateTime then value
         end
       end
 

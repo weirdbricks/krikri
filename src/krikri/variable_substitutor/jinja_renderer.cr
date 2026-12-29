@@ -13,6 +13,8 @@ require "../krikri_jinja_filters"
 require "../unknown_filter"
 require "../ansible_value_tags"
 require "../lookup_replay"
+require "../param_sentinels"
+require "../jinja_datetime"
 
 module Krikri
   # A container member whose own template bottoms out at an unset name
@@ -449,6 +451,15 @@ module Krikri
       def self.engine_value_from_json(value : JSON::Any) : KrikriJinja::AnyValue
         case raw = value.raw
         when String
+          # A YAML-parsed date/datetime stored in the variable/fact JSON as
+          # its temporal wire marker (issue #3626) is a native Python
+          # datetime.date/datetime, not a str: decode it back to the host
+          # object so str/isoformat/repr/type_debug all see the real type.
+          if info = Krikri.temporal_wire_info(raw)
+            if host = JinjaDateTime.host_value(info[:kind], info[:iso])
+              return host
+            end
+          end
           if info = VarSubstitutor.deferred_leaf_info(raw)
             KrikriJinja.note_miss
             if VarSubstitutor.marker_eval_active?

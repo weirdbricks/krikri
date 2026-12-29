@@ -150,8 +150,18 @@ module Krikri
       if raw.is_a?(String) && raw == OMIT_SENTINEL
         return omit_as_sentinel ? OMIT_SENTINEL : nil
       end
-      wire_value = if tag_datetime && (dt = typed_native.try(&.raw).as?(JinjaDateTime::DateTime))
-                     JSON::Any.new(Krikri.datetime_wire_marker(dt.isoformat, dt.to_text, dt.repr))
+      # A native date/datetime on a set_fact value keeps its Python type
+      # across the strings-only wire as a temporal marker (issue #3626),
+      # kind-aware so date and datetime stay distinct.
+      wire_value = if tag_datetime
+                     case typed = typed_native.try(&.raw)
+                     when JinjaDateTime::Date
+                       JSON::Any.new(Krikri.temporal_wire_marker("date", typed.isoformat, typed.to_text, typed.repr))
+                     when JinjaDateTime::DateTime
+                       JSON::Any.new(Krikri.temporal_wire_marker("datetime", typed.isoformat, typed.to_text, typed.repr))
+                     else
+                       native_value
+                     end
                    else
                      native_value
                    end
@@ -253,9 +263,10 @@ module Krikri
         return nil
       end
       if native.raw.is_a?(String)
-        # A tagged datetime for an action-plugin pre-check keeps its type
-        # marker instead of collapsing into its ISO text (issue #3628).
-        if preserve && Krikri.datetime_wire_info(native.as_s)
+        # A tagged date/datetime for an action-plugin pre-check keeps its
+        # type marker instead of collapsing into its ISO text (issue #3628,
+        # kind-aware for date markers since #3626).
+        if preserve && Krikri.temporal_wire_info(native.as_s)
           return Krikri::NON_STRING_PARAM_PREFIX + payload
         end
         # A whole-span template rendering to a JSON-looking string (e.g.
@@ -477,14 +488,15 @@ module Krikri
     # container, so the leaf is elided the same way the engine's own
     # containers elide it.
     private def native_typed_container_value(substitutor : VarSubstitutor, stripped_value : String,
-                                             render_keys : Bool = false) : String?
+                                             render_keys : Bool = false,
+                                             tag_datetime : Bool = false) : String?
       return nil unless stripped_value.starts_with?('{') || stripped_value.starts_with?('[')
       parsed = begin
         JSON.parse(stripped_value)
       rescue JSON::ParseException
         return nil
       end
-      typed = rewrite_native_json_leaves(substitutor, parsed, render_keys)
+      typed = rewrite_native_json_leaves(substitutor, parsed, render_keys, tag_datetime)
       return nil unless typed
       Krikri::NATIVE_TYPED_PREFIX + Krikri.encode_native_wire_json(typed)
     end
@@ -556,7 +568,8 @@ module Krikri
     end
 
     private def rewrite_native_json_leaves(substitutor : VarSubstitutor, node : JSON::Any,
-                                           render_keys : Bool = false) : JSON::Any?
+                                           render_keys : Bool = false,
+                                           tag_datetime : Bool = false) : JSON::Any?
       case raw = node.raw
       when String
         # A container leaf the author tagged `!unsafe` stays verbatim, and
@@ -566,7 +579,7 @@ module Krikri
         # native type (issue #2908).
         return JSON::Any.new(raw) if UnsafeValues.verbatim?(raw)
         if VariableSubstitutor::Rerender.whole_span_top_level?(raw)
-          typed = native_typed_value(substitutor, raw.strip, omit_as_sentinel: true)
+          typed = native_typed_value(substitutor, raw.strip, omit_as_sentinel: true, tag_datetime: tag_datetime)
           return JSON::Any.new(OMIT_SENTINEL) if typed == OMIT_SENTINEL
           return nil unless typed && typed.starts_with?(Krikri::NATIVE_TYPED_PREFIX)
           begin
@@ -617,7 +630,7 @@ module Krikri
       when Array
         items = [] of JSON::Any
         raw.each do |item|
-          typed = rewrite_native_json_leaves(substitutor, item)
+          typed = rewrite_native_json_leaves(substitutor, item, tag_datetime: tag_datetime)
           return nil unless typed
           items << typed
         end
@@ -626,7 +639,7 @@ module Krikri
         result = JSON::Any.new(Hash(String, JSON::Any).new)
         hash = result.as_h
         raw.each do |key, value|
-          typed = rewrite_native_json_leaves(substitutor, value)
+          typed = rewrite_native_json_leaves(substitutor, value, tag_datetime: tag_datetime)
           return nil unless typed
           out_key = render_keys ? substitutor.substitute(key.to_s, strict: true) : key.to_s
           hash[out_key] = typed
