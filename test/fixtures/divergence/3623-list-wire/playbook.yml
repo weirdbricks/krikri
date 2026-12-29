@@ -1,0 +1,21 @@
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    x_true: "true"
+    x_comma: "a,b"
+  tasks:
+    - name: flat list argument members
+      argprobe:
+        vlans: ['a,b', 1]
+        vals: ['true', 1]
+        strs: ['x,y', 'z']
+        ints: ['5', 1]
+        single: ['a,b']
+        templated: ["{{ x_true }}", "{{ x_comma }}", 1]
+        omitted: ["a", "{{ omit }}"]
+        nested: [['p,q', 'r']]
+      register: r
+    - name: show received args
+      ansible.builtin.debug:
+        msg: "{{ r.out }}"

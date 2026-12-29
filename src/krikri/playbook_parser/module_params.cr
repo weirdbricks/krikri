@@ -870,13 +870,14 @@ module Krikri
         # member natively typed under the whole-value marker (group_by,
         # add_host groups); the executor templates its leaves one by one.
         Krikri::NON_STRING_PARAM_PREFIX + native_wire_json(value)
-      elsif (list = value.as_a?)
-        # A literal non-empty YAML list without dict members - the generic
-        # comma-joined wire form every list param already travels as.
-        # Non-string scalar members keep their YAML type under the member
-        # marker; every demotion site reduces them back to the member text
-        # stringify_value always produced.
-        list.map { |item| marked_list_member(item) }.join(",")
+      elsif value.as_a?
+        # A literal non-empty flat scalar YAML list rides the lossless list
+        # marker: a JSON array of its typed members, so comma-containing
+        # string members and string members that look like ints/bools/JSON
+        # keep their boundaries and types (issue #3623). BasePlugin still
+        # demotes it to the legacy comma-joined text the plugins' own
+        # split(',') readers expect.
+        Krikri::LIST_PARAM_PREFIX + native_wire_json(value)
       elsif key_text.in?({"mode", "directory_mode"}) && (raw = value.raw).is_a?(Int64 | Int32) && mode_octal_rescue_applies?(module_name, key_text)
         # `mode: 0770` (unquoted) is ambiguous YAML: Crystal resolves it to
         # decimal 504, and file.cr's octal parser would corrupt it a second
@@ -1038,15 +1039,16 @@ module Krikri
     private def self.literal_param(value : YAML::Any, wire : String) : LiteralParam?
       case raw = value.raw
       when Array
-        # A list with dict/nested-list members travels as JSON text (the
-        # parse-time branch above), so the wire keeps every member's type;
-        # only an all-scalar list is comma-joined and needs a member record.
+        # Every list shape now rides a lossless JSON wire (the parse-time
+        # branches above), so only a TEMPLATED list needs the container flag
+        # (its leaves render in the executor) - any other list's native
+        # value is its parse-time record.
         if raw.any? { |item| item.raw.is_a?(Hash) || item.raw.is_a?(Array) }
           return LiteralParam.new(wire, container: true) if templated_value?(value)
           return LiteralParam.new(wire, value: native_param_json(value))
         end
         if templated_value?(value)
-          return LiteralParam.new(wire, members: raw.map { |item| marked_list_member(item) })
+          return LiteralParam.new(wire, container: true)
         end
         LiteralParam.new(wire, value: native_param_json(value))
       when Hash

@@ -950,6 +950,24 @@ module Krikri
            (stripped_value.includes?("{{") || stripped_value.includes?("{%") || stripped_value.includes?("{#"))
           return {true, Krikri::NON_STRING_PARAM_PREFIX + render_json_container_leaves(substitutor, container).to_json, native_typed, false}
         end
+        # A literal flat list now rides LIST_PARAM_PREFIX as a JSON array
+        # (issue #3623). Ansible templates such a list element by element:
+        # a whole-span member keeps its native type, a comma-containing
+        # string member stays one element, and an omit member drops out.
+        # Rendering the JSON text as one template would paste values into
+        # the JSON unescaped and lose list structure; render leaves and
+        # re-encode under the same marker.
+        if !native_typed && (list = Krikri.list_param_members(stripped_value)) &&
+           (stripped_value.includes?("{{") || stripped_value.includes?("{%") || stripped_value.includes?("{#"))
+          rendered = render_json_container_leaves(substitutor, JSON::Any.new(list))
+          wire = if rendered.as_a?.try(&.empty?)
+                   "[]"
+                 else
+                   Krikri::LIST_PARAM_PREFIX + Krikri.encode_native_wire_json(rendered)
+                 end
+          VarSubstitutor.raise_undecryptable_vault! if wire.includes?("$ANSIBLE_VAULT")
+          return {true, wire, native_typed, false}
+        end
         generic, block_tag_has_output = task_param_generic_substitution(key, value, substitutor, native_containers, module_name, stripped_value, whole_single_span, native_typed, native_msg_param, set_stats_data_param, ini_values_param)
         {false, generic, native_typed, block_tag_has_output}
       rescue e : UndefinedVariableError

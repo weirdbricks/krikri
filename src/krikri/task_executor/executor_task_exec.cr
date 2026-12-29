@@ -1879,7 +1879,14 @@ module Krikri
         if parents_raw == Krikri::NONE_SENTINEL
           return {literal_crash_result("'NoneType' object is not iterable"), nil}
         end
-        if native = Krikri.non_string_scalar(parents_raw)
+        if items = Krikri.list_param_members(parents_raw)
+          items.each do |item|
+            unless item.as_s?
+              return {literal_crash_result("'#{Krikri.python_value_type_name(item)}' object has no attribute 'replace'"), nil}
+            end
+          end
+          marked_parents = items.map(&.as_s)
+        elsif native = Krikri.non_string_scalar(parents_raw)
           # A marked LIST literal (a list with dict/nested-list members
           # rides NON_STRING_PARAM_PREFIX as one JSON array - issue #2882)
           # is iterated by real's comprehension like any other list: a
@@ -1937,7 +1944,13 @@ module Krikri
       # (`group_names`/`groups` report it that way) while the registered
       # result says `web-grp-tier` (live-verified vs 2.21.6).
       add_group_name = key.gsub(' ', '-')
-      explicit_parents = marked_parents || params["parents"]?.try(&.split(",").map(&.strip).reject(&.empty?))
+      explicit_parents = marked_parents || params["parents"]?.try do |raw|
+        if members = Krikri.list_param_members(raw)
+          members.map { |item| item.as_s? || Krikri.python_str_scalar(item) }
+        else
+          raw.split(",").map(&.strip).reject(&.empty?)
+        end
+      end
       parent_names = (explicit_parents || ["all"]).map(&.gsub(' ', '-'))
 
       {add_group_name, parent_names}
@@ -5485,6 +5498,9 @@ module Krikri
       if native = Krikri.non_string_scalar(value)
         return native
       end
+      if members = Krikri.list_param_members(value)
+        return JSON::Any.new(members)
+      end
       if members = Krikri.non_string_list_members(value)
         return JSON::Any.new(members)
       end
@@ -5547,6 +5563,9 @@ module Krikri
     # handed a plugin the marker verbatim instead of the dict it names
     # (issue #1758's `a_dict_tmpl` reaching the plugin as text).
     private def json_container_param(value : String) : JSON::Any?
+      if members = Krikri.list_param_members(value)
+        return JSON::Any.new(members)
+      end
       if native = Krikri.non_string_scalar(value)
         return native if native.raw.is_a?(Hash) || native.raw.is_a?(Array)
       end
@@ -6049,6 +6068,8 @@ module Krikri
         end
       elsif native = Krikri.non_string_scalar(raw)
         native
+      elsif members = Krikri.list_param_members(raw)
+        JSON::Any.new(members)
       elsif task.literal_params.try(&.["parallel"]?)
         # A literal container/scalar the playbook wrote keeps its YAML
         # type in LiteralParam, but the flat wire comma-joins a scalar
@@ -6089,6 +6110,8 @@ module Krikri
       params.each do |key, value|
         native[key] = if value == Krikri::NONE_SENTINEL
                         JSON::Any.new(nil)
+                      elsif members = Krikri.list_param_members(value)
+                        JSON::Any.new(members)
                       elsif parsed = Krikri.native_typed_scalar(value) || Krikri.non_string_scalar(value)
                         parsed
                       else
@@ -6114,6 +6137,14 @@ module Krikri
     # looks like a list - the same JSON-decode ambiguity the add_host
     # plugin's own parse_group_names already accepts).
     private def list_member_attribute_crash(raw : String, attribute : String) : String?
+      if members = Krikri.list_param_members(raw)
+        members.each do |item|
+          unless item.as_s?
+            return "'#{Krikri.python_value_type_name(item)}' object has no attribute '#{attribute}'"
+          end
+        end
+        return nil
+      end
       parsed = begin
         raw.starts_with?('[') ? JSON.parse(raw) : nil
       rescue JSON::ParseException

@@ -474,6 +474,19 @@ describe Krikri::PythonModuleRunner do
     argv.must_equal(["r=5,1"])
   end
 
+  # Issue #3623: a literal flat list rides LIST_PARAM_PREFIX as a typed JSON
+  # array - string members stay strings (even "true"/"5" spellings) and
+  # comma-containing members stay whole.
+  it "decodes a lossless list marker into a typed array" do
+    marker = Krikri::LIST_PARAM_PREFIX + JSON.parse(%(["a,b", "true", 1])).to_json
+    args = JSON.parse(Krikri::PythonModuleRunner.build_module_args(
+      {"r" => marker}, check_mode: false, module_name: "argmod"))
+    arr = args["r"].as_a
+    arr[0].as_s.must_equal("a,b")
+    arr[1].as_s.must_equal("true")
+    arr[2].as_i.must_equal(1)
+  end
+
   # Integers wider than Int64 (issue #695): a container arg holding a
   # wide int must keep it (as a bigint marker the args serialization
   # unquotes into bare digits), not degrade the whole arg to a string -

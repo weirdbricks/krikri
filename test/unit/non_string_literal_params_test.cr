@@ -37,6 +37,15 @@ describe "non-string YAML literal param marker" do
     Krikri.strip_non_string_param_markers(unmarked).must_equal(unmarked)
   end
 
+  it "round-trips a lossless list marker and demotes it to the legacy comma text" do
+    marked = Krikri::LIST_PARAM_PREFIX + Krikri.encode_native_wire_json(JSON.parse(%(["a,b", 1, "true"])))
+    Krikri.list_param_members(marked).try(&.map { |item| item.as_s? || item.raw }).must_equal(["a,b", 1, "true"])
+    Krikri.non_string_list_members(marked).try(&.map { |item| item.as_s? || item.raw }).must_equal(["a,b", 1, "true"])
+    Krikri.strip_non_string_param_markers({"k" => marked})["k"].must_equal("a,b,1,true")
+    restored = Krikri.restore_native_param_values(JSON.parse({"k" => marked}.to_json))
+    restored.try { |value| value.as_h["k"].as_a.map { |item| item.as_s? || item.raw } }.must_equal(["a,b", 1, "true"])
+  end
+
   it "applies Python truthiness to marked scalars and empty strings" do
     Krikri.python_param_truthy?(Krikri::NON_STRING_PARAM_PREFIX + "false").must_equal(false)
     Krikri.python_param_truthy?(Krikri::NON_STRING_PARAM_PREFIX + "0").must_equal(false)
