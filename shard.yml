@@ -43,7 +43,7 @@ dependencies:
     tag: v0.2.0
   openrsync-crystal-core:
     github: weirdbricks/openrsync-crystal-core
-    version: 0.8.1
+    version: 0.8.2
   openrsync-crystal-ssh:
     github: weirdbricks/openrsync-crystal-ssh
     tag: v0.1.3
