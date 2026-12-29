@@ -664,6 +664,23 @@ module Krikri
       raise_plugin_failure("filter", "ansible.builtin.subelements", detail, chained: chained)
     end
 
+    # The Python exception text the filter's dynamic `values[subelement]`
+    # raises and which `raise AnsibleTypeError(...) from ex` renders inline
+    # after the filter's message (issue #3614, live-verified vs 2.21.6):
+    # indexing a list/str with a string key names the index type, while a
+    # scalar/None operand is not subscriptable at all.
+    private def self.subelements_subscript_error(value : JSON::Any) : String
+      case raw = value.raw
+      when Array
+        "list indices must be integers or slices, not str"
+      when String
+        return "'int' object is not subscriptable" if Krikri.bigint_digits(raw)
+        "string indices must be integers, not 'str'"
+      else
+        "'#{py_type_name(value)}' object is not subscriptable"
+      end
+    end
+
     # Shared-engine twin of #ensure_python_test, for the `{{ }}` expression
     # path: the test is registered once on the process-wide default engine,
     # so it must resolve the rendering scope's plugin sources and variables
@@ -3234,7 +3251,7 @@ module Krikri
             subelement = field
             hash = values.as_h? ||
                    subelements_failure(
-                     "the key #{field} should point to a dictionary, got '#{values.raw.is_a?(Hash) || values.raw.is_a?(Array) ? ResultDisplay.python_repr(values) : py_str(values)}'")
+                     "the key #{field} should point to a dictionary, got '#{values.raw.is_a?(Hash) || values.raw.is_a?(Array) ? ResultDisplay.python_repr(values) : py_str(values)}': #{subelements_subscript_error(values)}")
             if hash.has_key?(field)
               values = hash[field]
             elsif skip_missing

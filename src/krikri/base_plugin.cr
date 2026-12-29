@@ -395,10 +395,11 @@ module Krikri
     # NONE_SENTINEL for why this needs bookkeeping at all.
     @null_params = Set(String).new
 
-    # Params the parser marked as non-string YAML scalar literals (see
-    # NON_STRING_PARAM_PREFIX): key -> the decoded native value
-    # (Int64/Float64/Bool). @params itself holds the demoted plain string,
-    # so plugins that never ask see exactly the text they always did.
+    # Params seen as native non-string values (see NON_STRING_PARAM_PREFIX
+    # and whole-span native templating): key -> the decoded JSON::Any
+    # (Int64/Float64/Bool, or a native container/raw-wire value). @params
+    # itself holds the demoted plain string, so plugins that never ask see
+    # exactly the text they always did.
     @non_string_params = Hash(String, JSON::Any).new
 
     # Params the parser comma-joined from a YAML list whose members were
@@ -650,11 +651,23 @@ module Krikri
     # again. Empty when the task carried no `environment:`.
     @task_env_saved = Hash(String, String?).new
 
+    # Whether the task carries no_log: true, consumed from the executor's
+    # `_krikri_no_log` engine marker (see TaskExecutor#substitute_task_params)
+    # so action_plugin_diff_entry can apply _get_diff_data's masking.
+    @task_no_log = false
+
+    protected def task_no_log? : Bool
+      @task_no_log
+    end
+
     def initialize(@config : JSON::Any)
       @host = Host.from_json(@config["host"])
 
       if params_json = @config["params"]?
         if params_hash = params_json.as_h?
+          if marker = params_hash.delete("_krikri_no_log")
+            @task_no_log = marker.as_s? == "1"
+          end
           demotions = [] of {String, JSON::Any}
           params_hash.each do |key, value|
             if (text = value.as_s?) && (quoted = Krikri.quoted_string_scalar(text))
@@ -1112,15 +1125,15 @@ module Krikri
       result
     end
 
-    # Same as #run, but returns the JSON result as a String instead of
-    # printing it - the piece #run itself needs, and also what the
-    # persistent daemon dispatch (see plugin_daemon.cr) needs: a daemon
-    # serves many requests over one long-lived process, so it can never
-    # rely on #run's "print to the real STDOUT" behavior - each response
-    # has to be framed and written by the daemon loop itself, not by the
-    # plugin. Behavior-preserving split: #run is now a one-line wrapper
-    # around this, so every existing one-shot call site (every plugin's
-    # own driver trailer) is unaffected.
+    # Runs the plugin under the task environment overlay and module-tmpdir
+    # cleanup and returns the JSON result as a String instead of printing
+    # it - the piece #run itself needs, and also what the persistent daemon
+    # dispatch (see plugin_daemon.cr) needs: a daemon serves many requests
+    # over one long-lived process, so it can never rely on #run's "print to
+    # the real STDOUT" behavior - each response has to be framed and written
+    # by the daemon loop itself, not by the plugin. #run stays a thin
+    # configure-log/stdio wrapper around this, so every existing one-shot
+    # call site (each plugin's own driver trailer) is unaffected.
     def run_and_capture : String
       with_task_environment_overlay(
         ->(ex : ArgumentError) { finalized_environment_overlay_failure_json(ex) }) do
@@ -1315,11 +1328,11 @@ module Krikri
     end
 
     # timeout: overrides SSHManager's own default per-call process
-    # timeout (SSHManager::DEFAULT_EXEC_TIMEOUT_SECONDS, 3600s) - unused
-    # by every existing caller (all happy with that default), added for
-    # wait_for_connection: (see plugins/wait_for_connection.cr), whose
-    # whole job is retrying a short, bounded connection probe rather
-    # than waiting the normal hour-long ceiling on each attempt.
+    # timeout (SSHManager::DEFAULT_EXEC_TIMEOUT_SECONDS, 3600s). Callers
+    # that need a bounded probe set it explicitly: wait_for_connection:
+    # (plugins/wait_for_connection.cr, retrying a short connection probe
+    # rather than waiting the normal hour-long ceiling) and the
+    # apt_key/rpm_key lock-retry wrappers (which forward their own bound).
     #
     # extra_env carries an environment overlay for THIS command only, on
     # top of the task's `environment:` - the equivalent of AnsibleModule's
@@ -2249,14 +2262,17 @@ module Krikri
 
     # Ansible's ActionBase#_get_diff_data, the single-entry dict an action
     # plugin reports for a file it staged on the controller (copy's src, a
-    # rendered template, assemble's assembled fragments). Key order is
-    # _get_diff_data's own assignment order: before, before_header,
-    # after_header, after. `before_header` is the dest ONLY when the dest
-    # could be slurped - a dest that did not exist gets a bare `before`,
-    # which the callback prints as `--- before` with no path - and a NUL
-    # byte in the dest's first 8192 bytes (file.py's execute_diff_peek) or
-    # a side past max_diff_size replaces that side with its skip marker
-    # instead of content (live-verified vs ansible-core 2.21.6).
+    # rendered template, assemble's assembled fragments). For an existing
+    # dest the insertion order is before_header, before, after_header, after
+    # (an absent dest emits just `before: ""` first; a binary/larger side
+    # replaces its content keys with the matching dst_binary/src_binary/
+    # dst_larger/src_larger marker). `before_header` is the dest ONLY when
+    # the dest could be slurped, and a NUL byte in the dest's first 8192
+    # bytes (file.py's execute_diff_peek) or a side past max_diff_size
+    # replaces that side with its skip marker instead of content
+    # (live-verified vs ansible-core 2.21.6). With no_log: true, the same
+    # trailing assignment as _get_diff_data replaces before/after content
+    # (headers stay) with "" / the "Diff output has been hidden" note.
     protected def action_plugin_diff_entry(before_content : String, after_content : String, dest : String, after_header : String) : JSON::Any
       entry = {} of String => JSON::Any
       if File.exists?(dest)
@@ -2279,6 +2295,15 @@ module Krikri
       else
         entry["after_header"] = JSON::Any.new(after_header)
         entry["after"] = JSON::Any.new(after_content)
+      end
+
+      # ActionBase#_get_diff_data's trailing no_log mask: only the content
+      # sides are replaced (headers stay), and only when the key was present.
+      if task_no_log?
+        entry["before"] = JSON::Any.new("") if entry.has_key?("before")
+        if entry.has_key?("after")
+          entry["after"] = JSON::Any.new(" [[ Diff output has been hidden because 'no_log: true' was specified for this result ]]\n")
+        end
       end
 
       JSON::Any.new(entry)

@@ -1,0 +1,8 @@
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: null src must fail the action guard
+      synchronize:
+        src: null
+        dest: "{{ playbook_dir }}/sync-dest"

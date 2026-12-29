@@ -1889,11 +1889,32 @@ module Krikri
       template_origin : Bool = false,
       cause_text : String? = nil,
     ) : NoReturn
+      cause_text ||= plugin_failure_cause(ex)
       raise WhenEvaluationError.new(
         "Task failed: #{WHEN_EXPRESSION_FAILED_PREFIX}#{ConditionalEvaluator.conditional_failure_detail(ex, when_condition, render_phase: render_phase, template_origin: template_origin)}",
         cause_text,
         detail_kind: WhenEvaluationError.detail_kind_for(ex) || WhenEvaluationError::DetailKind::Other,
         undefined_name: WhenEvaluationError.undefined_name_for(ex))
+    end
+
+    # The separate cause record a filter/test/lookup plugin failure carries
+    # into a conditional chain: structured records win (comment's Origin
+    # block, rekey_on_member's offending item), else the shared wrapper split
+    # decides whether the detail is an underlying Python exception.
+    private def plugin_failure_cause(ex : Exception) : String?
+      case ex
+      when Krikri::FilterPluginError
+        ex.cause_record || PluginFailure.split_chain(ex.message.to_s)[1]
+      when Krikri::TestPluginError
+        ex.cause_text || PluginFailure.split_chain(ex.message.to_s)[1]
+      when Krikri::FilterPluginTemplateError
+        detail = PluginFailure.executed_filter_detail(ex.raw_message) || ex.raw_message.sub(/\Aline \d+: /, "")
+        ex.cause_record || PluginFailure.split_chain(detail)[1]
+      when Krikri::LookupPluginError
+        ex.cause_record
+      when VariableSubstitutor::FilterEngine::FilterFailureError
+        PluginFailure.split_chain(ex.message.to_s)[1]
+      end
     end
 
     private def evaluate_when(when_condition : String, vars_context : Hash(String, JSON::Any), host : Host, substitutor : VarSubstitutor? = nil, task : Task? = nil) : Bool
@@ -2041,6 +2062,14 @@ module Krikri
           # (`when: "{{ missing + 1 }}"` -> "Error while evaluating
           # conditional: 'missing' is undefined").
           raise_when_evaluation_error(when_condition, ex, render_phase: true)
+        rescue ex : Krikri::FilterPluginError
+          raise_when_evaluation_error(when_condition, ex, render_phase: true,
+            cause_text: plugin_failure_cause(ex))
+        rescue ex : Krikri::FilterPluginTemplateError
+          detail = PluginFailure.executed_filter_detail(ex.raw_message) || ex.raw_message.sub(/\Aline \d+: /, "")
+          converted = Krikri::FilterPluginError.new(detail, ex.cause_text, plugin_failure_cause(ex))
+          raise_when_evaluation_error(when_condition, converted, render_phase: true,
+            cause_text: plugin_failure_cause(ex))
         rescue ex : Krikri::TestPluginError
           # A TEST plugin's runtime failure while RENDERING an all-template
           # clause is the same conditional-evaluation failure class as the
@@ -2055,7 +2084,8 @@ module Krikri
           # and inside an include_tasks: file it degraded into a per-task
           # "Failed to load included tasks: ..." failure (ctorgalson.vim,
           # issue #2392).
-          raise_when_evaluation_error(when_condition, ex, render_phase: true, cause_text: ex.cause_text)
+          raise_when_evaluation_error(when_condition, ex, render_phase: true,
+            cause_text: plugin_failure_cause(ex))
         end
 
         # Real re-runs the empty check on an all-template clause's render
@@ -2159,7 +2189,8 @@ module Krikri
           # against 2.19.11 for the mandatory twin). A cause whose exception
           # carried an `obj` rides along as an extra chain record; every
           # other filter cause ends the chain at the wrapper (issue #2487).
-          raise_when_evaluation_error(when_condition, ex, cause_text: ex.cause_record)
+          raise_when_evaluation_error(when_condition, ex,
+            cause_text: plugin_failure_cause(ex))
         rescue ex : Krikri::TestPluginError
           # A TEST plugin's runtime failure (the version test's own
           # validation errors: unknown kwargs, strict/version_type
@@ -2169,7 +2200,8 @@ module Krikri
           # failed: " prefix and no conditional wrapper (live-verified
           # against 2.19.11 for the kwargs matrix, round 5210000
           # follow-up: bodsch.icingaweb2's strict=True).
-          raise_when_evaluation_error(when_condition, ex, cause_text: ex.cause_text)
+          raise_when_evaluation_error(when_condition, ex,
+            cause_text: plugin_failure_cause(ex))
         rescue ex
           # An operand TypeError that killed a VARIABLE's own value - reached
           # because the clause read it - is a failed TEMPLATE render in real,
@@ -6508,6 +6540,11 @@ module Krikri
       # carry the entry), unlike the module-side `_ansible_core_deprecations`
       # removed-param deprecations the wrapper drops on a crash.
       hash["deprecations"] = JSON::Any.new([entry] of JSON::Any)
+      # The console block was already emitted at task-load time by
+      # parse_tasks; mark the leading entry as covered so ResultDisplay's
+      # module-result deprecation walk does not print it a second time.
+      covered = hash["_ansible_controller_deprecations"]?.try(&.as_i?) || 0
+      hash["_ansible_controller_deprecations"] = JSON::Any.new((covered + 1).to_i64)
       JSON::Any.new(hash)
     end
 
@@ -6520,6 +6557,11 @@ module Krikri
     # rescue can store it verbatim instead of re-wrapping it with the
     # unbraced form's own wording.
     class ChangedFailedWhenRenderSyntaxError < Exception
+      getter cause_text : String?
+
+      def initialize(message : String, @cause_text : String? = nil)
+        super(message)
+      end
     end
 
     # The {{ }}-wrapped form of a changed_when:/failed_when: compiles its
@@ -6558,7 +6600,11 @@ module Krikri
         # conditional-evaluation wording), so changed_when:/failed_when: and
         # when: cannot drift apart on a new failure class.
         raise ChangedFailedWhenRenderSyntaxError.new(
-          ConditionalEvaluator.conditional_failure_detail(e, clause, render_phase: true))
+          ConditionalEvaluator.conditional_failure_detail(e, clause, render_phase: true),
+          plugin_failure_cause(e))
+      rescue e : Krikri::FilterPluginTemplateError
+        detail = PluginFailure.executed_filter_detail(e.raw_message) || e.raw_message.sub(/\Aline \d+: /, "")
+        raise ChangedFailedWhenRenderSyntaxError.new(detail, plugin_failure_cause(e))
       end
     end
 
@@ -6656,7 +6702,7 @@ module Krikri
     # a /bin/false command task with a raising failed_when registers the
     # module's own msg plus
     # failed_when_suppressed_exception: "(traceback unavailable)").
-    private def record_conditional_clause_failure(hash : Hash(String, JSON::Any), task : Task, clause_key : String, raw : String?, host : Host, module_failed : Bool, detail : String, defer_block : Bool = false) : Nil
+    private def record_conditional_clause_failure(hash : Hash(String, JSON::Any), task : Task, clause_key : String, raw : String?, host : Host, module_failed : Bool, detail : String, defer_block : Bool = false, cause_text : String? = nil) : Nil
       # A loop item's block belongs right before its own result line, after
       # the earlier items' lines, so it waits for the display path too. A
       # retried item keeps the inline emission.
@@ -6682,11 +6728,11 @@ module Krikri
         # same deferred-block marker an arg-finalization failure uses so the
         # display path prints this chain under this member's own banner, and
         # only if the play actually reaches it (issue #1764).
-        if text = conditional_clause_error_block_text(task, clause_key, raw, segment, detail)
+        if text = conditional_clause_error_block_text(task, clause_key, raw, segment, detail, cause_text)
           hash["_ansible_finalization_error_block"] = JSON::Any.new(text)
         end
       else
-        emit_conditional_clause_error_block(task, clause_key, raw, segment, detail)
+        emit_conditional_clause_error_block(task, clause_key, raw, segment, detail, cause_text)
       end
       # The block above is the whole display for this failure - keep
       # ResultDisplay's generic "Action failed."/"Module failed." chain
@@ -6731,8 +6777,21 @@ module Krikri
       module_failed : Bool,
       defer_block : Bool,
     ) : Bool?
+      if ConditionalEvaluator.empty_conditional?(clause)
+        hash["failed"] = JSON::Any.new(true)
+        hash["#{clause_key}_result"] = JSON::Any.new(ConditionalEvaluator::EMPTY_CONDITIONAL_MESSAGE)
+        record_conditional_clause_failure(hash, task, clause_key, clause, host, module_failed,
+          ConditionalEvaluator::EMPTY_CONDITIONAL_MESSAGE, defer_block)
+        return nil
+      end
       if ConditionalEvaluator.untrusted_conditional?(clause_key, clause, eval_context)
         raise ConditionalEvaluator::UntrustedExpressionError.new(ConditionalEvaluator::UNTRUSTED_EXPRESSION_MESSAGE)
+      end
+      if delimiter = ConditionalEvaluator.template_delimiter_error(clause)
+        raise ChangedFailedWhenRenderSyntaxError.new(delimiter)
+      end
+      if syntax = ConditionalEvaluator.compile_error(clause)
+        raise ChangedFailedWhenRenderSyntaxError.new(syntax)
       end
       pending_delimiters_deprecation = conditional_delimiters_deprecation_text(task, clause, clause_key, eval_context)
       with_conditional_param_site(task, clause_key, clause) do
@@ -6743,11 +6802,16 @@ module Krikri
           ConditionalEvaluator.evaluate(rendered_condition, eval_context, strict: true, raise_undefined: true)
         end
       end
-    rescue e : ConditionalEvaluator::ConditionalBooleanError | ConditionalEvaluator::UndefinedVariableError | ConditionalEvaluator::UntrustedExpressionError | Krikri::ExpressionFailure | VariableSubstitutor::FilterEngine::UnknownFilterError | ChangedFailedWhenRenderSyntaxError | RenderExpressionError
+    rescue e : ConditionalEvaluator::ConditionalBooleanError | ConditionalEvaluator::UndefinedVariableError | ConditionalEvaluator::UntrustedExpressionError | Krikri::ExpressionFailure | Krikri::FilterPluginTemplateError | VariableSubstitutor::FilterEngine::UnknownFilterError | VariableSubstitutor::UnknownTestError | ChangedFailedWhenRenderSyntaxError | RenderExpressionError
       hash["failed"] = JSON::Any.new(true)
-      detail = changed_failed_when_error_text(task, clause_key, clause, host, e)
+      detail = if e.is_a?(Krikri::FilterPluginTemplateError)
+                 PluginFailure.executed_filter_detail(e.raw_message) || e.raw_message.sub(/\Aline \d+: /, "")
+               else
+                 changed_failed_when_error_text(task, clause_key, clause, host, e)
+               end
       hash["#{clause_key}_result"] = JSON::Any.new(detail)
-      record_conditional_clause_failure(hash, task, clause_key, clause, host, module_failed, detail, defer_block)
+      cause = e.is_a?(ChangedFailedWhenRenderSyntaxError) ? e.cause_text : plugin_failure_cause(e)
+      record_conditional_clause_failure(hash, task, clause_key, clause, host, module_failed, detail, defer_block, cause)
       nil
     end
 

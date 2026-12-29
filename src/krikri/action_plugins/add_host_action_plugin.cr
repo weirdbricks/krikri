@@ -34,9 +34,10 @@ module Krikri
     SPECIAL_PARAMS = {"name", "hostname", "groupname", "groups"}
 
     # Python's two port patterns from ansible/parsing/utils/addresses.py:
-    # a bracketed expression (the only way to give an IPv6 address a port)
-    # and a bare one. Both are greedy over everything but a ':', so
-    # "a:b:22" never matches either.
+    # a bracketed expression (the only way to give an IPv6 address a port,
+    # so it allows colons inside the brackets) and a bare one (whose host
+    # part excludes ':' outside brackets, so "a:b:22" never matches the
+    # bare pattern and the bracketed one only matches with brackets).
     HOSTPORT_BRACKETED = /\A\[(.+)\]:([0-9]+)\z/
     HOSTPORT_PATTERN   = /\A((?:[^:\[\]]|\[[^\]]*\])*):([0-9]+)\z/
 
@@ -73,6 +74,16 @@ module Krikri
       inventory = @inventory
       unless inventory
         return ActionResult.failure("add_host: no inventory available in this context")
+      end
+
+      # Real add_host pops `_raw_params` first and requires a Mapping there:
+      # free-form string tokens without '=' reach the action as that raw
+      # string and fail AnsibleActionFail with the tagged-str type name.
+      if raw = @params["_raw_params"]?
+        unless raw.empty?
+          return ActionResult.action_failure(
+            "Invalid raw parameters passed, requires a dictionary/mapping got a  <class 'ansible.module_utils._internal._datatag._AnsibleTaggedStr'>")
+        end
       end
 
       # Ansible's action raises AnsibleActionFail BEFORE anything else when
@@ -192,7 +203,7 @@ module Krikri
         # The executor injects control params (_verbosity, _ansible_*) into
         # every action's params; Ansible's host_vars loop only sees the task's
         # own args, so these must not become host variables.
-        next if key == "_verbosity" || key.starts_with?("_ansible_")
+        next if key == "_verbosity" || key == "_raw_params" || key.starts_with?("_ansible_") || key.starts_with?("_krikri_")
         host_vars[key] = native_param(value)
       end
       # A `host:port` name re-adds its port as a host var, exactly where
@@ -215,8 +226,18 @@ module Krikri
     # rendered text - stays the string Ansible would also produce there.
     private def native_param(value : String) : JSON::Any
       return JSON::Any.new(nil) if value == Krikri::NONE_SENTINEL
-      Krikri.non_string_scalar(value) ||
-        Krikri.non_string_member_scalar(value) ||
+      if scalar = Krikri.non_string_scalar(value)
+        return scalar
+      end
+      # The parser comma-joins list params whose members include non-string
+      # scalars (`lst: [a, 1, true]`) with NON_STRING_MEMBER_PREFIX markers.
+      # Decode the members back into a real list with their native types;
+      # calling only the scalar member helper leaked the marker text into
+      # the host var / registered result.
+      if members = Krikri.non_string_list_members(value)
+        return JSON::Any.new(members)
+      end
+      Krikri.non_string_member_scalar(value) ||
         JSON::Any.new(value)
     end
 

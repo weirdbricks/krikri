@@ -1,0 +1,14 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [copy diff with no_log masks the registered content] **********************
+changed: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "d1diff=[{\"before_header\": \"<WORK>/dest.txt\", \"before\": \"\", \"after_header\": \"<WORK>/src.txt\", \"after\": \" [[ Diff output has been hidden because 'no_log: true' was specified for this result ]]\\n\"}]"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=2    changed=1    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+

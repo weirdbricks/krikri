@@ -27,6 +27,7 @@ require "../module_utils_deprecations"
 require "../plugin_helpers/file_attrs"
 require "../plugin_helpers/module_crash_wording"
 require "./error_block"
+require "../plugin_failure"
 require "../conditional_undefined_cause"
 require "../flow_sequence_source"
 # The become-failure key-rejection below reads the shared become message
@@ -349,9 +350,10 @@ module Krikri
                     "invocation", "warnings", "deprecations",
                     "ansible_loop_var", "ansible_index_var", "ansible_loop")
                 elsif RunOptions.verbosity >= 3
-                  # `deprecations` is popped before the dump at every
-                  # verbosity (2.21's _handle_warnings), so it never shows.
-                  top.reject("skipped", "skipped_reason", "failed", "deprecations")
+                  # `warnings` and `deprecations` are popped before the dump
+                  # at every verbosity (2.21's _handle_warnings), so they
+                  # never show even when invocation/diff are kept at -vvv.
+                  top.reject("skipped", "skipped_reason", "failed", "warnings", "deprecations")
                 else
                   top.reject("skipped", "skipped_reason", "failed", "invocation", "warnings", "deprecations")
                 end
@@ -370,8 +372,8 @@ module Krikri
     # failed_modules payloads keep theirs, live-verified vs 2.21.6).
     def self.gather_fatal_dump(result : JSON::Any) : String
       if top = result.as_h?
-        top = top.reject("deprecations")
-        top = top.reject("warnings", "invocation") if Krikri::RunOptions.verbosity < 3
+        top = top.reject("deprecations", "warnings")
+        top = top.reject("invocation") if Krikri::RunOptions.verbosity < 3
         result = JSON::Any.new(top)
       end
       dump_suffix(clean_for_display(result))
@@ -465,6 +467,12 @@ module Krikri
           end
         end
         next if discovery_notes.any? { |note| note.starts_with?(text) }
+        # debug's `var:` result now carries the real registered `warnings`
+        # entries, while the console block with its Origin is printed by
+        # emit_debug_template_error_warning / emit_debug_omit_warning just
+        # below in display_result_measured. Skip printing those bare
+        # marker duplicates here (the result keeps the list for register).
+        next if debug_marker_warning?(result, module_name, text)
         visible_index += 1
         # A field-conversion warning (the async_status job-file
         # conversions) prints its full block: the one-line text, the
@@ -499,6 +507,27 @@ module Krikri
         emit_display_warning(text)
       end
       true
+    end
+
+    # Whether *text* is one of the bare warning strings debug's action puts
+    # in a var: result's registered `warnings` list and ResultDisplay's
+    # own marker-driven emitters render with their Origin blocks.
+    private def self.debug_marker_warning?(result : JSON::Any, module_name : String?, text : String) : Bool
+      debug_result = !!(result["_ansible_debug_var_errors"]? || result["_ansible_debug_var_omitted"]?)
+      if !debug_result && (name = module_name)
+        debug_result = name.ends_with?("debug")
+      end
+      if !debug_result
+        if results = result["results"]?.try(&.as_a?)
+          debug_result = results.any? do |entry|
+            hash = entry.as_h?
+            hash ? (hash.has_key?("_ansible_debug_var_errors") || hash.has_key?("_ansible_debug_var_omitted")) : false
+          end
+        end
+      end
+      return false unless debug_result
+      text.starts_with?("Encountered ") ||
+        text.starts_with?("The result of the `var` expression could not be omitted")
     end
 
     # The full display block for one field-conversion warning: the
@@ -542,20 +571,39 @@ module Krikri
     # TaskExecutor._populate_item_label catches every template error there
     # and only WARNS, keeping the raw loop value as that item's label, so
     # the task itself still runs and fails or not on its own merits (2.19
-    # failed the item instead). The block is the message plus the label
-    # VALUE token's Origin - live-verified against 2.21.6, where the
-    # message dedups across items while each distinct error still prints
-    # (issue #2413: veselahouba.docker_container's
+    # failed the item instead). The warning is Display.error_as_warning:
+    # the head line folds the full exception text onto the label message,
+    # then the second record (the wrapper, at the label VALUE token's
+    # Origin) and, for a plugin failure that chained an underlying Python
+    # cause, a third Origin-less `<<< caused by >>>` record - live-verified
+    # against 2.21.6 (issue #2413: veselahouba.docker_container's
     # `label: "{{ instance.name }}"` over the {} that with_items: of the
-    # empty `docker_containers: {}` produces).
-    def self.emit_loop_label_failure_warning(path : String?, source_line : Int32, label : String, detail : String) : Nil
-      line = "[WARNING]: Failed to template loop_control label: #{detail}"
-      claim_dedupe(@@warned_texts, line) do
-        emit_warning_stderr(line.colorize(:light_magenta).to_s)
-        if origin = param_value_origin(path, source_line, "label", text: label)
-          origin.each_line { |origin_line| emit_warning_stderr(origin_line.chomp) }
+    # empty `docker_containers: {}` produces; and the filter/test wrapper
+    # forms for #3614). The formatted message is the run-wide dedupe key,
+    # as Display formats and dedupes the whole multi-line warning.
+    def self.emit_loop_label_failure_warning(path : String?, source_line : Int32, label : String, detail : String, cause : String? = nil) : Nil
+      origin = param_value_origin(path, source_line, "label", text: label)
+      wrapper, split_cause = PluginFailure.split_chain(detail)
+      cause_text = split_cause || cause
+      cause_text = nil if cause_text && (cause_text.empty? || cause_text == detail)
+      event = ErrorBlock::Node.new("Failed to template loop_control label.", source_context: origin)
+      if cause_text
+        if split_cause.nil?
+          if detail.ends_with?(": #{cause_text}")
+            wrapper = detail[0, detail.size - cause_text.size - 2].rstrip(". ") + "."
+          else
+            wrapper = detail
+          end
         end
-        emit_warning_stderr("")
+        child = ErrorBlock::Node.new(wrapper)
+        child.with_chain(ErrorBlock::DIRECT_CAUSE, true, ErrorBlock::Node.new(cause_text, source_context: ""))
+        event.with_chain(ErrorBlock::DIRECT_CAUSE, true, child)
+      else
+        event.with_chain(ErrorBlock::DIRECT_CAUSE, true, ErrorBlock::Node.new(detail))
+      end
+      text = "[WARNING]: " + ErrorBlock.format_event(event)
+      claim_dedupe(@@warned_texts, text) do
+        replay_captured_warning(text.colorize(:light_magenta).to_s)
       end
     end
 
@@ -828,6 +876,121 @@ module Krikri
     def self.emit_core_deprecation(text : String) : Nil
       line = "[DEPRECATION WARNING]: #{text}"
       emit_or_defer_deprecation(@@deprecation_texts, line, [line.colorize(:light_magenta).to_s])
+    end
+
+    # Emit module-reported `deprecations` entries from a task result the
+    # way real's CallbackBase._handle_warnings walks result.deprecations:
+    # each entry is formatted to Display's console sentence (msg + the
+    # removal sentence derived from deprecator/collection/version/date) and
+    # routed through the shared core-deprecation emitter (disable hint,
+    # run-wide dedupe, capture/defer ordering). Entries already represented
+    # by the `_ansible_core_deprecations` / `_ansible_job_deprecations`
+    # console markers or by the leading controller-side entries are skipped,
+    # and an uncaught module crash shows nothing (Ansible's crash wrapper
+    # rebuilds the result without its collected deprecations).
+    private def self.emit_result_deprecation_entries(result : JSON::Any) : Nil
+      return if module_crash_result?(result)
+      entries = result["deprecations"]?.try(&.as_a?) || return
+      # Leading controller-side entries were already rendered (with their
+      # Origin blocks) by the task capture window; the `_ansible_core_*` /
+      # `_ansible_job_deprecations` markers cover the module-result entries
+      # their console texts were built from, in the same order. Only
+      # entries beyond those counts are module-reported deprecations that
+      # no console marker/message path emitted yet.
+      skip = (result["_ansible_controller_deprecations"]?.try(&.as_i?) || 0).to_i32
+      core_count = result["_ansible_core_deprecations"]?.try(&.as_a?).try(&.size) || 0
+      job_count = result["_ansible_job_deprecations"]?.try(&.as_a?).try(&.size) || 0
+      covered = skip + core_count + job_count
+      entries.each_with_index do |entry, idx|
+        next if idx < covered
+        text = if (raw = entry.as_s?)
+                 raw
+               elsif (hash = entry.as_h?)
+                 deprecation_entry_console_text(hash)
+               else
+                 entry.to_s
+               end
+        next if text.nil? || text.empty?
+        emit_core_deprecation(text)
+      end
+    end
+
+    # One result `deprecations` dict -> ansible-core 2.21's Display console
+    # sentence (the same wording the module Python shim builds: msg + the
+    # removal sentence naming the deprecator/collection/version/date + any
+    # help_text).
+    private def self.deprecation_entry_console_text(entry : Hash(String, JSON::Any)) : String
+      msg = entry["msg"]?.try(&.as_s?) || entry.to_s
+      version = entry["version"]?.try(&.as_s?)
+      date = entry["date"]?.try(&.as_s?)
+      help_text = entry["help_text"]?.try(&.as_s?)
+      collection_name = entry["collection_name"]?.try(&.as_s?)
+      resolved_name : String? = nil
+      plugin_type : String? = nil
+      if dep = entry["deprecator"]?.try(&.as_h?)
+        resolved_name = dep["resolved_name"]?.try(&.as_s?)
+        plugin_type = dep["type"]?.try(&.as_s?)
+      elsif collection_name
+        resolved_name = collection_name
+      end
+      plug = plugin_type
+      collection = if plug.nil? || plug.empty?
+                     resolved_name
+                   elsif resolved_name == "ansible.builtin"
+                     "ansible.builtin"
+                   else
+                     parts = (resolved_name || "").split('.')
+                     parts.size > 2 ? parts[0, 2].join('.') : nil
+                   end
+      plugin_fragment = if plug.nil? || plug.empty?
+                          ""
+                        elsif resolved_name == "ansible.builtin"
+                          type_name = plug == "module" ? "module" : "#{plug} plugin"
+                          "the #{type_name} API"
+                        else
+                          parts = (resolved_name || "").split('.')
+                          plugin_name = parts.last? || ""
+                          type_name = plug == "module" ? "module" : "#{plug} plugin"
+                          "#{type_name} #{python_repr_string(plugin_name)}"
+                        end
+      plugin_fragment = "#{plugin_fragment} in" if collection && !plugin_fragment.empty?
+      collection_fragment = if collection == "ansible.builtin"
+                              "ansible-core"
+                            elsif collection
+                              "collection #{python_repr_string(collection)}"
+                            else
+                              ""
+                            end
+      when_fragment = if collection.nil?
+                        "in the future"
+                      elsif date && !date.empty?
+                        "in a release after #{date}"
+                      elsif version && !version.empty?
+                        "version #{version}"
+                      else
+                        "in a future release"
+                      end
+      from_fragment = (!plugin_fragment.empty? || !collection_fragment.empty?) ? "from" : ""
+      removal = "This feature will be removed"
+      [from_fragment, plugin_fragment, collection_fragment, when_fragment].each do |part|
+        removal += " #{part}" unless part.empty?
+      end
+      removal += "."
+      text = deprecation_join_sentences(msg, removal)
+      if help_text && !help_text.empty?
+        text = deprecation_join_sentences(text, help_text)
+      end
+      text
+    end
+
+    private def self.deprecation_join_sentences(first : String, second : String) : String
+      left = first.strip
+      right = second.strip
+      left += "." unless left.empty? || left.ends_with?('!') || left.ends_with?('?') || left.ends_with?('.')
+      right += "." unless right.empty? || right.ends_with?('!') || right.ends_with?('?') || right.ends_with?('.')
+      return left if right.empty?
+      return right if left.empty?
+      "#{left} #{right}"
     end
 
     # A core deprecation carrying ansible-core 2.21's Origin block: the
@@ -1433,6 +1596,12 @@ module Krikri
       hash = result.as_h? || return result
       existing = hash["deprecations"]?.try(&.as_a?) || [] of JSON::Any
       hash["deprecations"] = JSON::Any.new(entries + existing)
+      # Record how many LEADING entries are controller-side blocks whose
+      # console form the task's capture window already displays (with their
+      # Origin blocks). The result dump emitter skips these so a controller
+      # deprecation is not printed a second time without its Origin.
+      count = hash["_ansible_controller_deprecations"]?.try(&.as_i?) || 0
+      hash["_ansible_controller_deprecations"] = JSON::Any.new((count + entries.size).to_i64)
       result
     end
 
@@ -1751,6 +1920,11 @@ module Krikri
           text = deprecation.as_s? || deprecation.to_s
           emit_core_deprecation(text)
         end
+        # Module-reported `deprecations` entries that are not already
+        # represented by the console markers above (e.g. a plugin's own
+        # structured entry without a marker) print here, in result order,
+        # through the same disable-hint/dedupe funnel.
+        emit_result_deprecation_entries(result)
       end
 
       # Console lines a controller-side action plugin produced ITSELF
@@ -1780,17 +1954,19 @@ module Krikri
         return
       end
 
-      # Ansible's callback (CallbackBase._dump_results) drops these top-level
-      # keys before any dump at verbosity < 3: `warnings`/`deprecations` are
-      # only ever shown as their own [WARNING] lines, `invocation` is hidden
-      # unless -vvv (getent-style results carry one for `register`). At -vvv
-      # and above Ansible keeps all of them inside the dumps.
-      #
-      # `deprecations` alone is popped at EVERY verbosity - 2.21's
-      # CallbackBase._handle_warnings pops it (and `warnings`) off the result
-      # before the dump, which is why a -vvv dump of a task whose when: read
-      # a fact shows the block and no result key (live-verified vs 2.21.6),
-      # while the REGISTERED value keeps it.
+      # Ansible's callback makes these top-level keys its own display
+      # surface, independent of verbosity:
+      #   * CallbackBase._handle_warnings pops `warnings` and `deprecations`
+      #     off the result before _dump_results, so they NEVER appear in a
+      #     result dump at any verbosity (the console [WARNING] /
+      #     [DEPRECATION WARNING] lines are their only rendering, while
+      #     `register:` keeps them). `_ansible_core_deprecations` and
+      #     `_ansible_pause_console` are engine-internal mirrors, stripped
+      #     here once consumed.
+      #   * `invocation` is hidden unless -vvv (getent-style results carry
+      #     one for `register`), and `diff` is removed only below -vvv
+      #     (clean_for_display gates that on verbosity). At -vvv Ansible
+      #     keeps `invocation` and `diff` in the dump.
       #
       # Ansible's become failure is a plain {changed, msg} dump; the
       # `_connection_failure` marker only exists to keep failed_when: from
@@ -1800,11 +1976,11 @@ module Krikri
          top["msg"]?.try(&.as_s?) == "Task failed: #{BecomeMessages::CHOWN_FAILURE}")
         result = JSON::Any.new(top.reject("_connection_failure"))
       end
-      if (top = result.as_h?) && top.has_key?("deprecations")
-        result = JSON::Any.new(top.reject("deprecations"))
+      if (top = result.as_h?) && (top.has_key?("deprecations") || top.has_key?("warnings"))
+        result = JSON::Any.new(top.reject("deprecations", "warnings"))
       end
-      if Krikri::RunOptions.verbosity < 3 && (top = result.as_h?) && (top.has_key?("warnings") || top.has_key?("invocation") || top.has_key?("_ansible_core_deprecations") || top.has_key?("_ansible_pause_console"))
-        result = JSON::Any.new(top.reject("warnings", "invocation", "_ansible_core_deprecations", "_ansible_pause_console"))
+      if Krikri::RunOptions.verbosity < 3 && (top = result.as_h?) && (top.has_key?("invocation") || top.has_key?("_ansible_core_deprecations") || top.has_key?("_ansible_pause_console"))
+        result = JSON::Any.new(top.reject("invocation", "_ansible_core_deprecations", "_ansible_pause_console"))
       end
 
       # no_log: the result dump is censored before any other branch below
@@ -1834,15 +2010,21 @@ module Krikri
             emit_no_log_keyword_blocks(source_task, result, msg, loop_item)
             # Every result but debug:'s keeps a "changed" key here
             # (live-verified vs 2.21.6, issues #2922 and #2970).
+            censored = Hash(String, JSON::Any).new
+            censored["censored"] = JSON::Any.new(NO_LOG_CENSORED_MESSAGE)
             changed_field = keyword_failure_changed_field(source_task)
-            puts "fatal: [#{host_label}]: FAILED! => {\"censored\": \"#{NO_LOG_CENSORED_MESSAGE}\"#{changed_field}}".colorize(:red)
+            censored["changed"] = JSON::Any.new(false) unless changed_field.empty?
+            puts "fatal: [#{host_label}]: FAILED! => #{dump_suffix(JSON::Any.new(censored))}".colorize(:red)
             puts "...ignoring".colorize(:red) if ignore_errors
             return
           end
           emit_task_error_block(source_task, result, msg, loop_item)
           # A censored result has no msg, so debug:'s clean drops "changed".
-          changed_field = (module_name || source_task.try(&.module_name)).try(&.ends_with?("debug")) ? "" : ", \"changed\": #{changed}"
-          puts "fatal: [#{host_label}]: FAILED! => {\"censored\": \"#{NO_LOG_CENSORED_MESSAGE}\"#{changed_field}}".colorize(:red)
+          debug_task = (module_name || source_task.try(&.module_name)).try(&.ends_with?("debug")) == true
+          censored = Hash(String, JSON::Any).new
+          censored["censored"] = JSON::Any.new(NO_LOG_CENSORED_MESSAGE)
+          censored["changed"] = JSON::Any.new(changed) unless debug_task
+          puts "fatal: [#{host_label}]: FAILED! => #{dump_suffix(JSON::Any.new(censored))}".colorize(:red)
           puts "...ignoring".colorize(:red) if ignore_errors
           return
         end
@@ -1868,7 +2050,10 @@ module Krikri
           changed_field = keyword_failure ? keyword_failure_changed_field(source_task) : ", \"changed\": #{changed}"
           # A censored result has no msg, so debug:'s clean drops "changed".
           changed_field = "" if module_name.try(&.ends_with?("debug"))
-          puts "failed: [#{host_label}] (item=(censored due to no_log)) => {\"censored\": \"#{NO_LOG_CENSORED_MESSAGE}\"#{changed_field}}".colorize(:red)
+          censored = Hash(String, JSON::Any).new
+          censored["censored"] = JSON::Any.new(NO_LOG_CENSORED_MESSAGE)
+          censored["changed"] = JSON::Any.new(changed) unless changed_field.empty?
+          puts "failed: [#{host_label}] (item=(censored due to no_log)) => #{dump_suffix(JSON::Any.new(censored))}".colorize(:red)
           return
         end
         suffix_only = item_label ? " => (item=(censored due to no_log))" : ""
@@ -2328,7 +2513,9 @@ module Krikri
          msg.starts_with?("Task failed: #{ConditionalEvaluator::EMPTY_CONDITIONAL_MESSAGE}") ||
          msg.starts_with?("Task failed: Conditional expressions must be strings."))
         if emit_assert_that_chain(source_task, msg["Task failed: ".size..], idx.to_i, loop_item,
-             result["_ansible_that_cause_origin"]?.try(&.as_s?)) &&
+             result["_ansible_that_cause_origin"]?.try(&.as_s?),
+             result["_ansible_that_cause_override"]?.try(&.as_s?),
+             result["_ansible_that_nil"]?.try(&.as_bool?) == true) &&
            msg.starts_with?("Task failed: Conditional result")
           puts "Broken conditionals can be temporarily allowed with the `ALLOW_BROKEN_CONDITIONALS` configuration option."
           puts ""
@@ -2976,10 +3163,12 @@ module Krikri
       ", \"changed\": false"
     end
 
-    private def self.emit_assert_that_chain(task : Task, inner : String, index : Int32, loop_item : JSON::Any? = nil, value_cause_origin : String? = nil) : Bool
+    private def self.emit_assert_that_chain(task : Task, inner : String, index : Int32, loop_item : JSON::Any? = nil,
+                                            value_cause_origin : String? = nil, cause_override : String? = nil,
+                                            nil_cause : Bool = false) : Bool
       task_origin = error_origin_context(task)
       item_origin = assert_that_origin(task, index)
-      return false unless task_origin && item_origin
+      return false unless task_origin && (item_origin || cause_override || nil_cause)
 
       # A missing name the condition's own source text does NOT spell out
       # was reached through a failing VALUE (bcoca.tidy's `that:
@@ -2996,15 +3185,29 @@ module Krikri
       # _ansible_that_cause_origin (issue #2417).
       mid_msg = inner
       leaf = nil
-      if (raw_that = assert_that_raw_text(task, index)) &&
-         (missing = ConditionalUndefinedCause.missing_name(inner, raw_that)) &&
-         (leaf_origin = failing_loop_item_origin(task, missing, loop_item) || value_cause_origin)
+      # A test/filter plugin that wrapped an underlying Python exception
+      # chains one more Origin-less record after the wrapper stanza (hash's
+      # hashlib ValueError, version's comparison failure, ...), the same
+      # split the when:/arg-finalization/template surfaces share through
+      # PluginFailure.
+      wrapper, plugin_cause = PluginFailure.split_chain(inner)
+      if plugin_cause
+        mid_msg = wrapper
+        leaf = ErrorBlock::Node.new(plugin_cause, source_context: "")
+      elsif (raw_that = assert_that_raw_text(task, index)) &&
+            (missing = ConditionalUndefinedCause.missing_name(inner, raw_that)) &&
+            (leaf_origin = failing_loop_item_origin(task, missing, loop_item) || value_cause_origin)
         mid_msg = ConditionalUndefinedCause::BARE_MIDDLE
         leaf = ErrorBlock::Node.new(ConditionalUndefinedCause.record(missing), source_context: leaf_origin)
       end
 
       root = ErrorBlock::Node.new("Task failed.", source_context: task_origin)
-      cause = ErrorBlock::Node.new(mid_msg, source_context: item_origin,
+      cause_origin = if nil_cause
+                       nil
+                     else
+                       cause_override || item_origin
+                     end
+      cause = ErrorBlock::Node.new(mid_msg, source_context: cause_origin,
         help_text: inner == UNTRUSTED_EXPRESSION_MESSAGE ? UNTRUSTED_EXPRESSION_HELP : nil)
       # The empty-conditional and must-be-strings classes carry the
       # ALLOW_BROKEN_CONDITIONALS hint as the cause record's help text:
@@ -4722,12 +4925,11 @@ module Krikri
           # `failed`/`skipped` only leave the TOP-level result (a registered
           # skipped result printed via debug var: keeps its nested `skipped`)
           next if top_level && (key == "failed" || key == "skipped" || key == "exception")
-          # Ansible's callback POPS `diff` out of every result before dumping
-          # (it renders as the diff section only, and only in diff mode) -
-          # status-line dumps must never carry it. Registered variables
-          # keep their `diff` key (a check-mode template result registers
-          # "diff": []), and those go through debug_clean_result instead.
-          next if top_level && key == "diff"
+          # Ansible's callback _dump_results removes `diff` below -vvv
+          # (it renders as the diff section only, and only in diff mode);
+          # at -vvv and above the dump KEEPS the diff key (live-verified
+          # vs 2.21.6). Registered variables keep their `diff` regardless.
+          next if top_level && key == "diff" && Krikri::RunOptions.verbosity < 3
           next if key.starts_with?("_ansible_")
           cleaned[key] = clean_for_display(v, false)
         end
@@ -4914,12 +5116,15 @@ module Krikri
       if (larger = diff["src_larger"]?.try(&.as_i64?))
         puts "diff skipped: source file size is greater than #{larger}"
       end
-      # Content diff (copy, template)
-      if diff["before"]? && diff["after"]? && diff["before"].as_s? && diff["after"].as_s?
-        display_content_diff(diff)
-        # Attribute diff (file)
-      elsif diff["before"]?.try(&.as_h?) && diff["after"]?.try(&.as_h?)
-        display_attribute_diff(diff)
+      # Content/attribute diff: _get_diff normalizes each side
+      # independently - None becomes the empty string, a Mapping is
+      # pretty-serialized, a string stays itself - and renders the unified
+      # diff whenever BOTH keys exist, even if one side was null or the
+      # two sides have different JSON shapes.
+      if (hash = diff.as_h?) && hash.has_key?("before") && hash.has_key?("after")
+        before = diff_side_text(hash["before"])
+        after = diff_side_text(hash["after"])
+        display_content_sides(before, after, diff)
       end
       # A module that builds its own diff text (apt, sefcontext) hands it
       # back under "prepared"; Ansible's callback appends that string
@@ -4936,55 +5141,54 @@ module Krikri
       end
     end
 
-    # Display content diff (for file content changes)
-    def self.display_content_diff(diff : JSON::Any) : Nil
-      before = diff["before"].as_s
-      after = diff["after"].as_s
-      # Ansible's callback prefixes the stored headers itself
-      # ("before: %s" / "after: %s"), falling back to the bare words when
-      # the dict carries no header key at all (copy onto an absent dest).
-      before_header = diff["before_header"]?.try(&.as_s?)
-      after_header = diff["after_header"]?.try(&.as_s?)
+    # One side of _get_diff's before/after pair: None -> "", Mapping ->
+    # json.dumps(sort_keys=True, indent=4)+newline, String unchanged.
+    private def self.diff_side_text(value : JSON::Any) : String
+      case raw = value.raw
+      when Nil                     then ""
+      when Hash(String, JSON::Any) then python_pretty_json(value)
+      when String                  then raw
+      else                              value.to_s
+      end
+    end
 
-      # Ansible's callback takes the ---/+++ headers from difflib's
-      # unified_diff itself, which yields no lines at all when the two
-      # sides are identical - so an empty diff payload (e.g. lineinfile's
-      # state=absent no-match wire result, whose content entry carries
-      # headers but empty before/after) renders nothing, headers
-      # included. Verified against 2.19.11 --diff (issue #691).
+    # Display content/attribute diff from already-normalized sides. The
+    # ---/+++ headers come from the dict's header keys when PRESENT (even a
+    # null header stringifies as None, like Python's "%s" % None); absent
+    # keys fall back to the bare words.
+    private def self.display_content_sides(before : String, after : String, diff : JSON::Any) : Nil
+      # difflib's unified_diff yields no lines when the two sides are
+      # identical - an empty diff payload (e.g. lineinfile's state=absent
+      # no-match wire result, whose content entry carries headers but
+      # empty before/after) renders nothing, headers included.
       return if before == after
-
+      hash = diff.as_h?
+      before_header = header_text(diff, hash, "before_header")
+      after_header = header_text(diff, hash, "after_header")
       puts "--- #{before_header ? "before: #{before_header}" : "before"}".colorize(:red).bold
       puts "+++ #{after_header ? "after: #{after_header}" : "after"}".colorize(:green).bold
-
       show_unified_diff(before, after)
       puts ""
     end
 
-    # Display attribute diff (for file attributes like mode, owner).
-    # Ansible's callback renders a DICT diff exactly like a content diff:
-    # both sides are pretty-printed as sorted 4-space-indented JSON and
-    # fed through the unified differ (live-verified vs 2.19.11 --diff:
-    # `--- before` / `+++ after` / `@@ -1,5 +1,5 @@` with the JSON lines
-    # as +/-/context), not a per-key `- key: value` listing.
+    private def self.header_text(diff : JSON::Any, hash : Hash(String, JSON::Any)?, key : String) : String?
+      return nil unless hash && hash.has_key?(key)
+      value = diff[key]?
+      return "None" if value.nil? || value.raw.nil?
+      value.as_s? || python_repr(value)
+    end
+
+    # Display content diff (for file content changes)
+    def self.display_content_diff(diff : JSON::Any) : Nil
+      display_content_sides(diff_side_text(diff["before"]), diff_side_text(diff["after"]), diff)
+    end
+
+    # Display attribute diff (for file attributes like mode, owner): the
+    # mapping sides are pretty-serialized by diff_side_text just like
+    # _get_diff's _serialize_diff does, then rendered through the same
+    # unified differ.
     def self.display_attribute_diff(diff : JSON::Any) : Nil
-      before = python_pretty_json(diff["before"])
-      after = python_pretty_json(diff["after"])
-
-      # difflib's unified_diff yields no lines when the two sides are
-      # identical, and the callback only prints when at least one diff
-      # line was produced - so an attribute diff whose entries all
-      # cancelled out (e.g. a change carried by something the diff
-      # setters don't record) prints nothing, headers included.
-      return if before == after
-
-      before_header = diff["before_header"]?.try(&.as_s?)
-      after_header = diff["after_header"]?.try(&.as_s?)
-      puts "--- #{before_header ? "before: #{before_header}" : "before"}".colorize(:red).bold
-      puts "+++ #{after_header ? "after: #{after_header}" : "after"}".colorize(:green).bold
-
-      show_unified_diff(before, after)
-      puts ""
+      display_content_sides(diff_side_text(diff["before"]), diff_side_text(diff["after"]), diff)
     end
 
     # Python's json.dumps(obj, sort_keys=True, indent=4) plus the
@@ -5285,7 +5489,7 @@ module Krikri
         # json.dumps stringifies a non-string dict key before sorting, so a
         # marked key orders and prints by its Python text (issue #2801).
         pairs = raw.to_a.sort_by { |(k, _)| Krikri.key_marker_str(k) || k }
-        "{#{pairs.map { |k, v| %("#{Krikri.key_marker_str(k) || k}": #{python_json_value(v)}) }.join(", ")}}"
+        "{#{pairs.map { |k, v| "#{(Krikri.key_marker_str(k) || k).to_json}: #{python_json_value(v)}" }.join(", ")}}"
       when Array(JSON::Any)
         "[#{raw.map { |item| python_json_value(item) }.join(", ")}]"
       when Nil
@@ -5355,12 +5559,14 @@ module Krikri
       # implements the aggregate handlers).
       return if item_label
 
-      # Same verbosity<3 top-level strip the default display applies
-      # before any dump (invocation hidden unless -vvv, warnings/
-      # deprecations shown as their own stderr lines instead) - the real
-      # _dump_results abridges the same keys.
-      if Krikri::RunOptions.verbosity < 3 && (top = result.as_h?) && (top.has_key?("warnings") || top.has_key?("invocation") || top.has_key?("deprecations") || top.has_key?("_ansible_core_deprecations") || top.has_key?("_ansible_pause_console"))
-        result = JSON::Any.new(top.reject("warnings", "invocation", "deprecations", "_ansible_core_deprecations", "_ansible_pause_console"))
+      # Same top-level strip the default display applies before any dump:
+      # warnings/deprecations are always popped (their console lines are
+      # the only rendering), while invocation is hidden unless -vvv.
+      if (top = result.as_h?) && (top.has_key?("warnings") || top.has_key?("deprecations"))
+        result = JSON::Any.new(top.reject("warnings", "deprecations"))
+      end
+      if Krikri::RunOptions.verbosity < 3 && (top = result.as_h?) && (top.has_key?("invocation") || top.has_key?("_ansible_core_deprecations") || top.has_key?("_ansible_pause_console"))
+        result = JSON::Any.new(top.reject("invocation", "_ansible_core_deprecations", "_ansible_pause_console"))
       end
 
       # no_log is a display-layer security control here too: the raw

@@ -1,0 +1,29 @@
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    bools: [true, true]
+    ints: [1, 2]
+    dictv: {a: 1}
+    emptyv: ""
+  tasks:
+    - name: item template bool list
+      assert:
+        that: ["{{ bools }}"]
+      ignore_errors: true
+    - name: item template int list
+      assert:
+        that: ["{{ ints }}"]
+      ignore_errors: true
+    - name: whole template dict
+      assert:
+        that: "{{ dictv }}"
+      ignore_errors: true
+    - name: whole template empty string
+      assert:
+        that: "{{ emptyv }}"
+      ignore_errors: true
+    - name: whole template int list
+      assert:
+        that: "{{ ints }}"
+      ignore_errors: true

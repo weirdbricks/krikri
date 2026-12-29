@@ -2145,7 +2145,13 @@ module Krikri
           return rendered if rendered
         rescue ex : UndefinedVariableError | VariableSubstitutor::TemplateSyntaxError | ExpressionFailure | VariableSubstitutor::FilterEngine::FilterFailureError
           if warn
-            ResultDisplay.emit_loop_label_failure_warning(task.source_file, task.source_line, label, ex.message || label)
+            detail = ex.message || label
+            cause = if ex.is_a?(Krikri::FilterPluginError) ||
+                       ex.is_a?(Krikri::FilterPluginTemplateError) ||
+                       ex.is_a?(Krikri::TestPluginError)
+                      ex.cause_text
+                    end
+            ResultDisplay.emit_loop_label_failure_warning(task.source_file, task.source_line, label, detail, cause)
           end
         end
       end

@@ -5114,10 +5114,17 @@ module Krikri
     end
 
     # Rewrites a controller-side module's relative src: (copy:, template:,
-    # assemble:, ansible.posix.synchronize) to the absolute path real's
-    # lookup resolves it to.
+    # assemble:) to the absolute path real's lookup resolves it to.
     private def resolve_role_relative_src(task : Task, params : Hash(String, String)) : Hash(String, String)
       src = params["src"]?
+      # synchronize resolves its own local endpoint paths (the ansible.posix
+      # action plugin's _get_absolute_path) after its src/dest guard, so the
+      # executor must leave its params raw: a None src stays NONE_SENTINEL
+      # for the action plugin's `src is None or dest is None` check, and
+      # relative/empty strings are resolved by the plugin itself.
+      if task.module_name == "ansible.posix.synchronize" || task.module_name == "synchronize"
+        return params
+      end
       # A None src (`src:` with no value - the parser wires literal nulls
       # as NONE_SENTINEL, same as a whole-span null template) behaves like
       # the empty string always did here - the module's own required-
@@ -5125,21 +5132,10 @@ module Krikri
       src = "" if src == Krikri::NONE_SENTINEL
       return params if src.nil? || src.starts_with?('/')
 
-      # The remote-path guard matters ONLY for synchronize - pull mode's
-      # src: (and an explicit user@host:path anywhere) is an rsync remote
-      # spec, not a controller-relative path - but a ':' in a copy:/
-      # template: src is meaningless anyway, so the guard is
-      # unconditional.
+      # The remote-path guard keeps pull-mode-style remote specs out of the
+      # role-relative chain (a ':' in a copy:/template: src is meaningless
+      # anyway, so the guard is unconditional).
       return params if src.includes?(':') || src.starts_with?("rsync://")
-
-      # synchronize resolves a relative src: through a chain of its own
-      # (the ansible.posix action plugin's _get_absolute_path) and,
-      # unlike copy:/template:/assemble:, always hands its module an
-      # ABSOLUTE path - even when nothing on that chain exists. See
-      # synchronize_absolute_src.
-      if task.module_name == "ansible.posix.synchronize"
-        return rewrite_src_absolute(params, src, synchronize_absolute_src(task, src))
-      end
 
       subdir = case task.module_name
                when "ansible.builtin.copy"     then "files"
@@ -5240,32 +5236,6 @@ module Krikri
         end
       end
       nil
-    end
-
-    # The path real's synchronize action plugin hands its module for a
-    # relative src:, walking _get_absolute_path's own list: path_dwim_relative
-    # searches <role>/files/<src> whether or not the role ships a files/
-    # dir, then <role>/<src> (the ROLE ROOT), then the loader basedir's
-    # files/<src>, and returns the LAST entry - path_dwim(src), i.e.
-    # <playbook dir>/<src> - when nothing on the list exists. That miss is
-    # what tinyblargon.docker_deploy's "Copy the deployment" hits (`src:
-    # "docker-deploy/"` in a role with no files/ dir): real's failing rsync
-    # `cmd` names "<playbook dir>/docker-deploy/", where leaving the src
-    # relative named the bare "docker-deploy/". A playbook-level (non-role)
-    # task gets the same list minus the role entries.
-    private def synchronize_absolute_src(task : Task, src : String) : String
-      if role_dir = task.role_files_dir
-        candidate = File.join(role_dir, src)
-        return candidate if File.exists?(candidate)
-      end
-      if role_root = task.role_path
-        candidate = File.join(role_root, src)
-        return candidate if File.exists?(candidate)
-      end
-      basedir = File.expand_path(@playbook_dir)
-      files_candidate = File.join(basedir, "files", src)
-      return files_candidate if File.exists?(files_candidate)
-      File.join(basedir, src)
     end
 
     # copy.cr runs on the *target* host (uploaded there like every other

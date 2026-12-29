@@ -45,8 +45,9 @@ module Krikri
   # toggles, checksum, compress, delete, dirs, existing_only, recursive,
   # links, copy_links, perms, times, owner, group, rsync_opts, rsync_path,
   # rsync_timeout, partial, verify_host, private_key, link_dest,
-  # delay_updates, set_remote_user); role-relative src: dwim (handled
-  # executor-side in resolve_role_relative_src, before this runs).
+  # delay_updates, set_remote_user); local-end relative paths are resolved
+  # here the way the real action plugin's _get_absolute_path does (role
+  # files/root then playbook basedir), after the src/dest None guard.
   # Idempotency comes from rsync itself - see SynchronizeRsync's
   # changed-detection comment.
   #
@@ -111,8 +112,8 @@ module Krikri
     # raises AttributeError ("'_AnsibleTaggedInt' object has no attribute
     # 'startswith'") on the remote-qualified end. Which end takes which
     # call follows the same dest_is_local/mode split as the munging itself
-    # (live-verified vs 2.19.11 across the push/pull x src/dest x
-    # local/ssh matrix): dest_is_local munges BOTH ends through
+    # (live-verified vs 2.21.6 + ansible.posix 2.2.2 across the push/pull
+    # x src/dest x local/ssh matrix): dest_is_local munges BOTH ends through
     # _get_absolute_path (always the TypeError), push remote-qualifies
     # dest and pull src. The crash precedes AnsibleModule setup, so it
     # beats a bad bool/mode param too - exactly real's ordering.
@@ -198,7 +199,7 @@ module Krikri
       # the markers - see munging_literal_type_failure); a null that
       # arrived through the executor's param finalization instead rides
       # the bare NONE_SENTINEL the wire uses for a natively-None value.
-      if !src_param || !dest_param || src_param.empty? || dest_param.empty? ||
+      if !src_param || !dest_param ||
          marked_null_param?(src_param) || marked_null_param?(dest_param) ||
          src_param == Krikri::NONE_SENTINEL || dest_param == Krikri::NONE_SENTINEL
         # Real returns this dict straight from the action plugin, so its
@@ -224,7 +225,7 @@ module Krikri
     # parameters.py), as a final failed result; nil when valid. The
     # string-view params are what the plugin binaries'
     # validate_bool_params! also sees. Live-verified against
-    # ansible-core 2.19.11 + ansible.posix 2.1.0.
+    # ansible-core 2.21.6 + ansible.posix 2.2.2.
     private def module_setup_validation_result : ActionResult?
       begin
         validate_bool_params_in!(@params.map { |key, value| {key, JSON::Any.new(value)} }.to_h)
@@ -257,7 +258,11 @@ module Krikri
       # real option names (_substitute_controller_bogus, checksum_bogus,
       # existin_gonly, moed) ran the whole rsync on this engine while real
       # failed the task in module setup (issue #744).
-      if failure = ArgspecValidator.validate(@action_name || "ansible.posix.synchronize",
+      # Real's validate_argument_spec names the loaded plugin's _load_name
+      # (`ansible.posix.synchronize`) in Unsupported-parameters failures, not
+      # the task's written spelling (a bare `synchronize:` still prints the
+      # resolved FQCN in 2.21.6 + ansible.posix 2.2.2).
+      if failure = ArgspecValidator.validate("ansible.posix.synchronize",
            "ansible.posix.synchronize", @params, @vars)
         return ActionResult.final(Krikri.mark_failed_key_order(ActionResult.plugin_result_json(
           false, true, failure.msg,
@@ -268,8 +273,8 @@ module Krikri
     end
 
     def execute : ActionResult
-      # Real's ordering, live-verified against ansible-core 2.19.11 +
-      # ansible.posix 2.1.0: the ACTION plugin's src/dest check runs
+      # Real's ordering, live-verified against ansible-core 2.21.6 +
+      # ansible.posix 2.2.2: the ACTION plugin's src/dest check runs
       # first (synchronize.py's `src is None or dest is None` return),
       # then the path-munging whose _get_absolute_path /
       # _format_rsync_rsh_target touches crash on a non-string literal
@@ -319,9 +324,31 @@ module Krikri
     # Everything after the module-level validation: transport selection and
     # the argv/exec tail. Kept out of #execute so the validation ladder stays
     # readable (and within the lint complexity budget).
-    private def run_rsync(src : String, dest : String, use_ssh_args : Bool) : ActionResult
+    private def run_rsync(src : String, dest : String, use_ssh_args : Bool) : ActionResult # ameba:disable Metrics/CyclomaticComplexity
       raw_mode = @params["mode"]?
       mode = (raw_mode || "push").downcase
+
+      # Real's action plugin resolves each LOCAL end through
+      # _get_absolute_path after its src/dest None guard: both ends when
+      # rsync runs locally (same host / own-host delegate), otherwise only
+      # the mode-dependent local end (push's src, pull's dest). Null never
+      # reaches here (invalid_params_result), while an empty or relative
+      # string resolves against the role/playbook lookup chain.
+      both_local = if task_host = @task_host
+                     @host.name == task_host.name || @host.name == task_host.connection_host
+                   else
+                     local_connection?
+                   end
+      if both_local
+        src = get_absolute_path(src)
+        dest = get_absolute_path(dest)
+      elsif mode == "pull"
+        dest = get_absolute_path(dest)
+      else
+        src = get_absolute_path(src)
+      end
+      @params["src"] = src
+      @params["dest"] = dest
 
       # The rsync rsh key resolves through the same ConnectionSettings
       # ladder as the adjacent password lookup - both key spellings,
@@ -371,7 +398,7 @@ module Krikri
       # qualifies the mode-dependent OTHER end from the TASK host's own
       # connection details - rsync then dials that host over its own ssh
       # (rsh), not over any connection plugin. Verified live against
-      # ansible-core 2.19 + ansible.posix: a task host with
+      # ansible-core 2.21.6 + ansible.posix 2.2.2: a task host with
       # ansible_connection=local still gets qualified ("target:/path",
       # no user prefix unless ansible_user is set on the task host's
       # vars) and rsync fails with its own hostname-resolution error
@@ -765,6 +792,43 @@ module Krikri
 
     private def connection_host : String
       @host.connection_host
+    end
+
+    # ansible.posix's ActionModule#_get_absolute_path: a path containing ':'
+    # or starting with '/' is already a remote/absolute path and is returned
+    # untouched. Otherwise the loader's path_dwim_relative chain is walked
+    # (<role>/files/<path>, then <role>/<path>, then <basedir>/files/<path>,
+    # then <basedir>/<path> on a total miss), preserving the user's trailing
+    # '/' signal. The task's role_path/playbook_dir ride in @vars.
+    private def get_absolute_path(path : String) : String # ameba:disable Metrics/CyclomaticComplexity
+      return path if path.includes?(':') || path.starts_with?('/')
+      original = path
+      resolved : String? = nil
+      if role_path = @vars["role_path"]?.try(&.as_s?)
+        files_candidate = File.join(role_path, "files", path)
+        if File.exists?(files_candidate)
+          resolved = files_candidate
+        else
+          root_candidate = File.join(role_path, path)
+          resolved = root_candidate if File.exists?(root_candidate)
+        end
+      end
+      unless resolved
+        if basedir = @vars["playbook_dir"]?.try(&.as_s?)
+          base = File.expand_path(basedir)
+          files_candidate = File.join(base, "files", path)
+          resolved = if File.exists?(files_candidate)
+                       files_candidate
+                     else
+                       File.join(base, path)
+                     end
+        else
+          resolved = path
+        end
+      end
+      expanded = File.expand_path(resolved || path)
+      expanded = expanded == "/" ? expanded : expanded.rstrip('/')
+      original.ends_with?('/') && !expanded.ends_with?('/') ? expanded + "/" : expanded
     end
 
     # set_remote_user: true (default) puts user@ on the remote path -

@@ -1,0 +1,31 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [native list host vars] ***************************************************
+changed: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "a1={\"changed\": true, \"failed\": false, \"add_host\": {\"host_name\": \"h3614\", \"groups\": [], \"host_vars\": {\"flags\": [true], \"lst\": [\"a\", 1, true], \"nums\": [1, 2]}}}"
+}
+
+TASK [raw scalar must fail as invalid raw parameters] **************************
+[ERROR]: Task failed: Invalid raw parameters passed, requires a dictionary/mapping got a  <class 'ansible.module_utils._internal._datatag._AnsibleTaggedStr'>
+Origin: <WORK>/playbook.yml:14:7
+
+12     - debug:
+13         msg: "a1={{ a1 | to_json }}"
+14     - name: raw scalar must fail as invalid raw parameters
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Invalid raw parameters passed, requires a dictionary/mapping got a  <class 'ansible.module_utils._internal._datatag._AnsibleTaggedStr'>"}
+...ignoring
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "a2={\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"Invalid raw parameters passed, requires a dictionary/mapping got a  <class 'ansible.module_utils._internal._datatag._AnsibleTaggedStr'>\"}"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=4    changed=1    unreachable=0    failed=0    skipped=0    rescued=0    ignored=1   
+

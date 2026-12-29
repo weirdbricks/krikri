@@ -1,0 +1,38 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [looped assert failure] ***************************************************
+[ERROR]: Task failed: Action failed: Assertion failed
+Origin: <WORK>/playbook.yml:5:7
+
+3   gather_facts: false
+4   tasks:
+5     - name: looped assert failure
+        ^ column 7
+
+failed: [localhost] (item=a) => {
+    "ansible_loop_var": "item",
+    "assertion": false,
+    "changed": false,
+    "evaluated_to": false,
+    "item": "a",
+    "msg": "Assertion failed"
+}
+failed: [localhost] (item=b) => {
+    "ansible_loop_var": "item",
+    "assertion": false,
+    "changed": false,
+    "evaluated_to": false,
+    "item": "b",
+    "msg": "Assertion failed"
+}
+...ignoring
+
+TASK [show first item] *********************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"Assertion failed\", \"ansible_loop_var\": \"item\", \"item\": \"a\", \"evaluated_to\": false, \"assertion\": false}"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=2    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=1   
+

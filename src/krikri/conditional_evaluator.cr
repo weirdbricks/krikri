@@ -218,6 +218,8 @@ module Krikri
            Krikri::TestPluginError,
            Krikri::LookupPluginError
         ex.message.to_s
+      when Krikri::FilterPluginTemplateError
+        ex.raw_message
       when PythonLookupRunner::LookupError, Krikri::PipeLookupError, Krikri::FirstFoundLookupError
         message = ex.message.to_s
         message.starts_with?("The lookup plugin '") ? message : "#{CONDITIONAL_EVALUATION_PREFIX}#{message}"
@@ -226,10 +228,17 @@ module Krikri
         message.starts_with?("The filter plugin '") ? message : "#{CONDITIONAL_EVALUATION_PREFIX}#{message}"
       when VariableSubstitutor::FilterEngine::UnknownFilterError,
            VariableSubstitutor::UnknownTestError
-        if render_phase
-          TemplateSyntaxErrorText.wrap(ex.message.to_s)
+        message = ex.message.to_s
+        # A filter/test name passed to a filter argument (map/select/...) is
+        # reported by the OUTER filter plugin's wrapper, not as a compile-time
+        # "No filter named" syntax error. Keep any already-wrapped message
+        # bare instead of reclassifying it.
+        if message.starts_with?("The filter plugin '") || message.starts_with?("The test plugin '")
+          message
+        elsif render_phase
+          TemplateSyntaxErrorText.wrap(message)
         else
-          expression_syntax_error(ex.message.to_s, clause)
+          expression_syntax_error(message, clause)
         end
       when RenderExpressionError
         message = ex.message.to_s.lchop(Krikri::EXPRESSION_RENDER_PREFIX)
@@ -3052,7 +3061,9 @@ module Krikri
     def self.compile_time_name_error?(condition : String, vars : Hash(String, JSON::Any)) : Bool
       validate_compile_time_names(condition, vars)
       false
-    rescue VariableSubstitutor::FilterEngine::UnknownFilterError | VariableSubstitutor::UnknownTestError
+    rescue ex : VariableSubstitutor::FilterEngine::UnknownFilterError | VariableSubstitutor::UnknownTestError
+      message = ex.message.to_s
+      raise ex if message.starts_with?("The filter plugin '") || message.starts_with?("The test plugin '")
       true
     end
 

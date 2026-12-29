@@ -1,0 +1,24 @@
+# issue #3614: the subelements filter's dynamic values[subelement] subscript
+# raises a Python TypeError whose text ansible renders inline after the
+# "the key <key> should point to a dictionary" message. Both the list-element
+# (list indices must be integers or slices, not str) and scalar-element
+# ('<type>' object is not subscriptable) shapes, through debug msg: and when:.
+- name: subelements non-dict and scalar element messages
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: subelements list element in debug
+      debug:
+        msg: "{{ [[{'a':1}], 'b'] | subelements('a') }}"
+      ignore_errors: true
+
+    - name: subelements scalar element in debug
+      debug:
+        msg: "{{ [1, 'b'] | subelements('a') }}"
+      ignore_errors: true
+
+    - name: subelements list element in when
+      debug:
+        msg: hi
+      when: "[[1], 'b'] | subelements('a')"
+      ignore_errors: true

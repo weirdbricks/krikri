@@ -223,12 +223,10 @@ module Krikri
     #   E (the "Error while resolving value for 'key': ..." inner error)
     #   Origin: f.yml:7:23           <- the param's value token
     #
-    # The parser doesn't track per-task source positions reliably enough to
-    # point straight at the param, so each level is located by scanning the
-    # task's OWN source file (the playbook for playbook tasks, the role or
-    # included tasks file otherwise - ansible-core prints the block with
-    # the task's defining file either way, live-captured on a role task);
-    # when the task can't be located there, no block is printed.
+    # The parser tracks the task's start line/column and the YAML source map
+    # locates the module/param nodes, but the fallback line scanners still
+    # resolve prose-level shapes; when the task cannot be located no block
+    # is printed.
     private def emit_finalization_error_block(task : Task, ex : UndefinedVariableError, host : Host) : Nil
       if text = finalization_error_block_text(task, ex, host)
         TaskExecutor.emit_finalization_error_chain(text)
@@ -403,8 +401,7 @@ module Krikri
       ErrorBlock.collapse_positionless(text)
     end
 
-    # finalization_error_block_text's module-position resolution
-    # (issue #3295 leftover): extracted verbatim. Returns
+    # finalization_error_block_text's module-position resolution. Returns
     # {name_idx, name_col, named, module_idx, module_col, two_level}
     # or nil when no position resolves (the caller returns nil).
     private def finalization_module_position(lines : Array(String), task : Task, module_name : String, free_form_directive : Bool) : {Int32, Int32, Bool, Int32, Int32, Bool}?
@@ -463,8 +460,7 @@ module Krikri
       {name_idx, name_col, named, module_idx, module_col, two_level}
     end
 
-    # finalization_error_block_text's chain-stanza shortening
-    # (issue #3295 leftover): extracted verbatim. Returns the
+    # finalization_error_block_text's chain-stanza shortening. Returns the
     # possibly-shortened {l2, l3} and the chain stanza.
     private def finalization_chain_stanza(task : Task, ex : UndefinedVariableError, host : Host, msg : String, l2 : String, l3 : String, module_name : String, free_form_directive : Bool, vars_context : Hash(String, JSON::Any)?) : {String, String, String?}
       # When the fourth chained stanza is emitted, the third level's text

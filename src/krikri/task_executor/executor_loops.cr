@@ -1491,7 +1491,8 @@ module Krikri
       message = ex.message.to_s
       if message.starts_with?("The filter plugin '") || message.starts_with?("The test plugin '") ||
          message.starts_with?("The lookup plugin '")
-        raise LoopLookupError.new(message, origin_known: true)
+        raise LoopLookupError.new(message, origin_known: true,
+          cause_text: PluginFailure.split_chain(message)[1])
       end
       raise WhenEvaluationError.new(message)
     rescue ex : VariableSubstitutor::FilterEngine::UnknownFilterError | VariableSubstitutor::UnknownTestError
@@ -1521,10 +1522,16 @@ module Krikri
       msg = ex.raw_message.sub(/\Aline \d+: /, "")
       if msg.starts_with?("The filter plugin '") || msg.starts_with?("The test plugin '") ||
          msg.starts_with?("The lookup plugin '")
-        raise LoopLookupError.new(msg, origin_known: true)
+        cause = if ex.is_a?(Krikri::FilterPluginTemplateError)
+                  ex.cause_record || PluginFailure.split_chain(msg)[1]
+                else
+                  PluginFailure.split_chain(msg)[1]
+                end
+        raise LoopLookupError.new(msg, origin_known: true, cause_text: cause)
       end
       if detail = PluginFailure.executed_filter_detail(msg)
-        raise LoopLookupError.new(detail, origin_known: true)
+        cause = ex.is_a?(Krikri::FilterPluginTemplateError) ? ex.cause_record || PluginFailure.split_chain(detail)[1] : PluginFailure.split_chain(detail)[1]
+        raise LoopLookupError.new(detail, origin_known: true, cause_text: cause)
       end
       if ex.kind == KrikriJinja::ErrorKind::Undefined
         if failure = Krikri.chain_failure_failure(msg, vars_context)
@@ -1541,7 +1548,18 @@ module Krikri
       # Its Origin is the loop keyword's VALUE token (origin_known: true,
       # issues #12 and #774), unlike the with_first_found: keyword's
       # bodyless Origin: <unknown> shape.
-      raise LoopLookupError.new(ex.message || "lookup failed", origin_known: true)
+      msg = ex.message || "lookup failed"
+      cause = case ex
+              when Krikri::FilterPluginError
+                ex.cause_record || PluginFailure.split_chain(msg)[1]
+              when Krikri::TestPluginError
+                ex.cause_text || PluginFailure.split_chain(msg)[1]
+              when Krikri::LookupPluginError
+                ex.cause_record
+              else
+                PluginFailure.split_chain(msg)[1]
+              end
+      raise LoopLookupError.new(msg, origin_known: true, cause_text: cause)
     rescue ex : UndefinedVariableError
       # Real templates delegate_to: before when:, so a failing delegate
       # render fails the task even behind a False when:; an empty render
@@ -1705,12 +1723,17 @@ module Krikri
 
                String.build do |io|
                  io << "[ERROR]: " << msg << "\n"
-                 if load_failure = LookupLoadFailure.split(msg)
+                 if plugin_cause = ex.cause_text
+                   wrapper = PluginFailure.wrapper_without_detail(msg, plugin_cause)
+                   io << "\n" << wrapper << "\n"
+                 elsif load_failure = LookupLoadFailure.split(msg)
                    io << "\n" << load_failure[0] << "\n"
                  end
                  io << origin_context_block(path, lines, pos[0] + 1, pos[1])
                  io << "\n"
-                 if load_failure
+                 if plugin_cause
+                   io << "<<< caused by >>>\n\n" << plugin_cause << "\n\n"
+                 elsif load_failure
                    io << "<<< caused by >>>\n\n" << load_failure[1] << "\n\n"
                  end
                end
@@ -2620,7 +2643,18 @@ module Krikri
       return nil unless msg.starts_with?("The lookup plugin '") ||
                         msg.starts_with?("The filter plugin '") ||
                         msg.starts_with?("The test plugin '")
-      LoopLookupError.new(msg, origin_known: !loop_source_is_lookup_keyword?(task))
+      cause = if ex.is_a?(Krikri::FilterPluginError)
+                ex.cause_record || PluginFailure.split_chain(msg)[1]
+              elsif ex.is_a?(Krikri::TestPluginError)
+                ex.cause_text || PluginFailure.split_chain(msg)[1]
+              elsif ex.is_a?(Krikri::FilterPluginTemplateError)
+                ex.cause_record || PluginFailure.split_chain(msg)[1]
+              elsif ex.is_a?(Krikri::LookupPluginError)
+                ex.cause_record
+              else
+                PluginFailure.split_chain(msg)[1]
+              end
+      LoopLookupError.new(msg, origin_known: !loop_source_is_lookup_keyword?(task), cause_text: cause)
     end
 
     # Whether the task's loop list comes from a legacy `with_<lookup>:`
@@ -4625,6 +4659,9 @@ module Krikri
             substitutor = VarSubstitutor.new(vars: vars_context, host_name: host.name)
             until_render_phase = false
             begin
+              if ConditionalEvaluator.empty_conditional?(condition)
+                raise ConditionalEvaluator::TemplateDelimiterError.new(ConditionalEvaluator::EMPTY_CONDITIONAL_MESSAGE)
+              end
               if ConditionalEvaluator.untrusted_conditional?("until", condition, vars_context)
                 raise ConditionalEvaluator::UntrustedExpressionError.new(ConditionalEvaluator::UNTRUSTED_EXPRESSION_MESSAGE)
               end
@@ -4657,7 +4694,7 @@ module Krikri
                 end
               end
               break if condition_met
-            rescue ex : VariableSubstitutor::FilterEngine::UnknownFilterError | VariableSubstitutor::UnknownTestError | UndefinedVariableError | ConditionalEvaluator::UndefinedVariableError | ConditionalEvaluator::ConditionalBooleanError | ConditionalEvaluator::OrderingTypeError | ConditionalEvaluator::UntrustedExpressionError | RenderExpressionError | Krikri::ExpressionFailure
+            rescue ex : VariableSubstitutor::FilterEngine::UnknownFilterError | VariableSubstitutor::UnknownTestError | UndefinedVariableError | ConditionalEvaluator::UndefinedVariableError | ConditionalEvaluator::ConditionalBooleanError | ConditionalEvaluator::OrderingTypeError | ConditionalEvaluator::UntrustedExpressionError | ConditionalEvaluator::TemplateDelimiterError | RenderExpressionError | Krikri::ExpressionFailure
               # An ansible-compiled until: condition fails the WHOLE task the
               # first time it raises: one fatal "Task failed: An 'until'
               # expression failed: <detail>" after the first attempt's run,
@@ -4670,8 +4707,9 @@ module Krikri
               # pinned at the until: value token, the position real reports
               # for it (issue #318).
               until_error = until_expression_failure(ex, task, host, condition, until_render_phase)
-              emit_when_error_chain(task, until_error, host, clause_key: "until", clause_raw: condition)
-              failed_result = when_error_result(WhenEvaluationError.new(until_error), task, host, clause_key: "until", clause_raw: condition)
+              cause_text = plugin_failure_cause(ex)
+              emit_when_error_chain(task, until_error, host, clause_key: "until", clause_raw: condition, cause_text: cause_text)
+              failed_result = when_error_result(WhenEvaluationError.new(until_error, cause_text), task, host, clause_key: "until", clause_raw: condition)
               if register_name && !register_name.empty?
                 register_result(host, register_name, failed_result)
                 vars_context[register_name] = @registered_vars[host.name][register_name]

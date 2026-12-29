@@ -1,0 +1,117 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [var undefined] ***********************************************************
+ok: [localhost] => {
+    "nosuch": "<< error 1 - 'nosuch' is undefined >>"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "w1={\"changed\": false, \"failed\": false, \"warnings\": [\"Encountered 1 template error.\\nerror 1 - 'nosuch' is undefined\"], \"nosuch\": \"<< error 1 - 'nosuch' is undefined >>\"}"
+}
+
+TASK [var omit] ****************************************************************
+ok: [localhost] => {
+    "omit": "<<Omit>>"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "w2={\"changed\": false, \"failed\": false, \"warnings\": [\"The result of the `var` expression could not be omitted; a placeholder was used instead.\"], \"omit\": \"<<Omit>>\"}"
+}
+
+TASK [var expression list] *****************************************************
+ok: [localhost] => {
+    "[u1, u2]": [
+        "<< error 1 - 'u1' is undefined >>",
+        "<< error 2 - 'u2' is undefined >>"
+    ]
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "w3={\"changed\": false, \"failed\": false, \"warnings\": [\"Encountered 2 template errors.\\nerror 1 - 'u1' is undefined\\nerror 2 - 'u2' is undefined\"], \"[u1, u2]\": [\"<< error 1 - 'u1' is undefined >>\", \"<< error 2 - 'u2' is undefined >>\"]}"
+}
+
+TASK [var lazy map] ************************************************************
+ok: [localhost] => {
+    "lmap": {
+        "a": "<< error 1 - 'u1' is undefined >>",
+        "b": "<< error 2 - 'u2' is undefined >>"
+    }
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "w4={\"changed\": false, \"failed\": false, \"warnings\": [\"Encountered 1 template error.\\nerror 1 - 'u1' is undefined\", \"Encountered 1 template error.\\nerror 2 - 'u2' is undefined\"], \"lmap\": {\"a\": \"<< error 1 - 'u1' is undefined >>\", \"b\": \"<< error 2 - 'u2' is undefined >>\"}}"
+}
+
+TASK [loop undefined] **********************************************************
+ok: [localhost] => (item=nosuchA) => {
+    "item": "nosuchA",
+    "nosuchA": "<< error 1 - 'nosuchA' is undefined >>"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "w5={\"changed\": false, \"failed\": false, \"warnings\": [\"Encountered 1 template error.\\nerror 1 - 'nosuchA' is undefined\"], \"msg\": \"All items completed\", \"results\": [{\"changed\": false, \"failed\": false, \"warnings\": [\"Encountered 1 template error.\\nerror 1 - 'nosuchA' is undefined\"], \"ansible_loop_var\": \"item\", \"item\": \"nosuchA\", \"nosuchA\": \"<< error 1 - 'nosuchA' is undefined >>\"}]}"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=10   changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+
+[WARNING]: Encountered 1 template error.
+error 1 - 'nosuch' is undefined
+Origin: <WORK>/playbook.yml:11:14
+
+ 9     - name: var undefined
+10       debug:
+11         var: nosuch
+                ^ column 14
+
+[WARNING]: The result of the `var` expression could not be omitted; a placeholder was used instead.
+Origin: <WORK>/playbook.yml:17:14
+
+15     - name: var omit
+16       debug:
+17         var: omit
+                ^ column 14
+
+[WARNING]: Encountered 2 template errors.
+error 1 - 'u1' is undefined
+error 2 - 'u2' is undefined
+Origin: <WORK>/playbook.yml:23:14
+
+21     - name: var expression list
+22       debug:
+23         var: "[u1, u2]"
+                ^ column 14
+
+[WARNING]: Encountered 1 template error.
+error 1 - 'u1' is undefined
+Origin: <WORK>/playbook.yml:6:10
+
+4   vars:
+5     lmap:
+6       a: "{{ u1 }}"
+           ^ column 10
+
+[WARNING]: Encountered 1 template error.
+error 2 - 'u2' is undefined
+Origin: <WORK>/playbook.yml:7:10
+
+5     lmap:
+6       a: "{{ u1 }}"
+7       b: "{{ u2 }}"
+           ^ column 10
+
+[WARNING]: Encountered 1 template error.
+error 1 - 'nosuchA' is undefined
+Origin: <WORK>/playbook.yml:37:11
+
+35         var: "{{ item }}"
+36       loop:
+37         - nosuchA
+             ^ column 11
+

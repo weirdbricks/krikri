@@ -1,0 +1,40 @@
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    lmap:
+      a: "{{ u1 }}"
+      b: "{{ u2 }}"
+  tasks:
+    - name: var undefined
+      debug:
+        var: nosuch
+      register: w1
+    - debug:
+        msg: "w1={{ w1 | to_json }}"
+    - name: var omit
+      debug:
+        var: omit
+      register: w2
+    - debug:
+        msg: "w2={{ w2 | to_json }}"
+    - name: var expression list
+      debug:
+        var: "[u1, u2]"
+      register: w3
+    - debug:
+        msg: "w3={{ w3 | to_json }}"
+    - name: var lazy map
+      debug:
+        var: lmap
+      register: w4
+    - debug:
+        msg: "w4={{ w4 | to_json }}"
+    - name: loop undefined
+      debug:
+        var: "{{ item }}"
+      loop:
+        - nosuchA
+      register: w5
+    - debug:
+        msg: "w5={{ w5 | to_json }}"

@@ -641,23 +641,41 @@ module Krikri
           elsif inner_name = parse_filter_args(filter_args)[0]?
             inner_args = split_top_level_args(filter_args)[1..].join(", ")
             inner_expr = inner_args.empty? ? inner_name : "#{inner_name}(#{inner_args})"
-            JSON::Any.new(as_array(value).map { |item| apply(item, inner_expr) })
+            JSON::Any.new(as_array(value).map do |item|
+              begin
+                apply(item, inner_expr)
+              rescue ex : FilterFailureError
+                # A filter that RAN and failed keeps its own failure wording
+                # ("No first item, ...", the inner filter's plugin wrapper),
+                # never map's wrapper - live-verified vs 2.21.6.
+                raise ex
+              rescue ex : UnknownFilterError | UnknownTestError
+                cause = ex.message.to_s
+                # A filter/test name passed to map() is resolved at runtime
+                # by Jinja, so an unknown inner name is the OUTER map filter's
+                # failure ("The filter plugin 'ansible.builtin.map' failed:
+                # No filter named 'nosuchf'."). Letting the inner error escape
+                # made ConditionalEvaluator classify it as a plain "Syntax
+                # error in expression" for a when: clause.
+                raise Krikri::FilterPluginError.new(
+                  PluginFailure.message("filter", "ansible.builtin.map", cause), cause)
+              end
+            end)
           else
             value
           end
         when "select"
-          apply_select(value, filter_args, false)
+          apply_select(value, filter_args, false, "select")
         when "reject"
-          apply_select(value, filter_args, true)
+          apply_select(value, filter_args, true, "reject")
         when "selectattr"
           # selectattr('mount', 'equalto', mount.path) - dev-sec
           # os_hardening's own way of picking a single ansible_facts.mounts
           # entry out by its `mount` field, then chained into `| list |
-          # first`. Only equalto/eq/ne/defined/undefined are implemented -
-          # every test this codebase's roles/specs actually use - an
-          # unrecognized test name falls back to a `defined` check rather
-          # than silently passing every item through unfiltered.
-          apply_selectattr(value, filter_args, false)
+          # first`. An unknown explicit test name is validated by the
+          # select-family helpers and reported as the filter plugin's own
+          # failure, matching real Jinja's runtime resolution.
+          apply_selectattr(value, filter_args, false, "selectattr")
         when "rejectattr"
           # rejectattr('stat.exists') - the inverse of selectattr, with
           # the same argument shape, but its own no-test-given default
@@ -678,7 +696,7 @@ module Krikri
           # way - rejectattr was entirely unrecognized before, so the
           # when: hard-failed and the task was always skipped, even when
           # every stat'd file genuinely existed.
-          apply_selectattr(value, filter_args, true)
+          apply_selectattr(value, filter_args, true, "rejectattr")
         when "to_datetime"
           # to_datetime('%b %d, %Y') - dev-sec os_hardening's own
           # password-ageing verification parses `chage -l`'s date output

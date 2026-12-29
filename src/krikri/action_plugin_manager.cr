@@ -139,24 +139,23 @@ module Krikri
     # modules that validate their own args against the real spec
     # (synchronize) print it in the Unsupported-parameters message like
     # real does; nil only from contexts without a task (tests).
-    def self.execute_action(
-      module_name : String,
-      params : Hash(String, String),
-      vars : Hash(String, JSON::Any),
-      host : Host,
-      inventory : Inventory? = nil,
-      task_host : Host? = nil,
-      check_mode : Bool = false,
-      deadline : Time::Instant? = nil,
-      action_name : String? = nil,
-      task_source_file : String? = nil,
-      task_source_line : Int32 = 0,
-      task_raw_params : Hash(String, String)? = nil,
-      become : Bool = false,
-      become_user : String? = nil,
-      diff_mode : Bool = false,
-      async_seconds : Int32? = nil,
-    ) : ActionResult
+    def self.execute_action( # ameba:disable Metrics/CyclomaticComplexity
+module_name : String,
+                            params : Hash(String, String),
+                            vars : Hash(String, JSON::Any),
+                            host : Host,
+                            inventory : Inventory? = nil,
+                            task_host : Host? = nil,
+                            check_mode : Bool = false,
+                            deadline : Time::Instant? = nil,
+                            action_name : String? = nil,
+                            task_source_file : String? = nil,
+                            task_source_line : Int32 = 0,
+                            task_raw_params : Hash(String, String)? = nil,
+                            become : Bool = false,
+                            become_user : String? = nil,
+                            diff_mode : Bool = false,
+                            async_seconds : Int32? = nil,) : ActionResult
       # Get action plugin class
       plugin_class = ACTION_PLUGINS[module_name]?
       unless plugin_class
@@ -207,6 +206,9 @@ module Krikri
       # reads each fact key's native YAML type behind
       # VARNAME_KEY_TYPE_PREFIX - the demotion would erase both before
       # validate_variable_name's refusal could name the key's type.
+      # For the opt-out modules only QUOTED_STRING_PARAM_PREFIX markers are
+      # demoted here (`strip_quoted_string_markers`); the NON_STRING_* and
+      # key-type markers stay intact for the plugin's own native readers.
       unless MARKER_KEPT_MODULES.includes?(module_name)
         params = Krikri.strip_non_string_param_markers(params)
       else
@@ -231,6 +233,15 @@ module Krikri
       # behavior IS the rsync --dry-run flag, Ansible module's own shape)
       # reads it back from here.
       params["_ansible_check_mode"] = check_mode.to_s
+      # set_fact templates its keys inside the action plugin (real
+      # set_fact.py's templar.template(k)), so the plugin needs the task's
+      # source position for the invalid/undefined key's Origin chain.
+      if module_name == "ansible.builtin.set_fact" || module_name == "set_fact"
+        if task_source_file
+          params["_krikri_setfact_source_file"] = task_source_file
+        end
+        params["_krikri_setfact_source_line"] = task_source_line.to_s if task_source_line > 0
+      end
 
       # Execute action on controller. debug:'s `var:` is resolved inside
       # the plugin (real's action/debug.py evaluates it through the

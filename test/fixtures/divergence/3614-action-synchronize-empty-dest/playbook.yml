@@ -1,0 +1,9 @@
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: empty dest is not None and must proceed to rsync
+      synchronize:
+        src: /nonexistent-audit3614-src
+        dest: ""
+      ignore_errors: true

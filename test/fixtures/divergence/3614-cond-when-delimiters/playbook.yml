@@ -1,0 +1,15 @@
+---
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: changed_when delimiters
+      debug:
+        msg: hi
+      changed_when: "{{ false }} == false"
+      ignore_errors: true
+    - name: failed_when delimiters
+      debug:
+        msg: hi
+      failed_when: "{{ false }} == false"
+      ignore_errors: true

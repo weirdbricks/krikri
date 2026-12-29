@@ -1,0 +1,9 @@
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: unsupported parameter names the resolved plugin FQCN
+      synchronize:
+        src: "{{ playbook_dir }}/src"
+        dest: "{{ playbook_dir }}/dest"
+        moed: bogus

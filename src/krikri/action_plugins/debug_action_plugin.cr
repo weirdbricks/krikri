@@ -432,6 +432,10 @@ module Krikri
         "_ansible_verbose_always" => JSON::Any.new(true),
         var_name                  => rendered,
       }
+      marker_warning_list = marker_warnings
+      unless marker_warning_list.empty?
+        extra["warnings"] = JSON::Any.new(marker_warning_list.map { |warning| JSON::Any.new(warning) })
+      end
       extra["_ansible_debug_var_errors"] = JSON::Any.new(@leaf_errors.map do |(error_msg, error_origin)|
         origin_json = error_origin ? JSON::Any.new(error_origin) : JSON::Any.new(nil)
         JSON::Any.new({"msg" => JSON::Any.new(error_msg), "origin" => origin_json})
@@ -454,6 +458,7 @@ module Krikri
         "_ansible_verbose_always"    => JSON::Any.new(true),
         var_name                     => JSON::Any.new("<<Omit>>"),
         "_ansible_debug_var_omitted" => JSON::Any.new(true),
+        "warnings"                   => JSON::Any.new([JSON::Any.new(OMIT_WARNING)]),
       }
       if origin = VarSubstitutor.current_deprecation_origin("omit")
         extra["_ansible_debug_var_omit_origin"] = JSON::Any.new(origin)
@@ -491,6 +496,7 @@ module Krikri
       extra = {
         "_ansible_verbose_always" => JSON::Any.new(true),
         var_name                  => JSON::Any.new("<< error 1 - #{undefined_msg} >>"),
+        "warnings"                => JSON::Any.new([JSON::Any.new("Encountered 1 template error.\nerror 1 - #{undefined_msg}")]),
       }
       # Real evaluates the FINALIZED argument, so an unresolvable expression
       # it produces carries that value's own Origin: `var: "{{ foo }}"` with
@@ -843,6 +849,34 @@ module Krikri
       rescue Krikri::UndefinedVariableError
         nil
       end
+    end
+
+    # Real debug's result `warnings` entries (action/debug.py calls
+    # replacing_behavior.emit_warnings / display.warning for the Omit
+    # placeholder): one aggregated string per consecutive same-Origin group,
+    # matching the callback's console blocks while the registered result
+    # keeps the list. Console rendering stays in ResultDisplay.
+    OMIT_WARNING = "The result of the `var` expression could not be omitted; a placeholder was used instead."
+
+    private def marker_warnings : Array(String)
+      warnings = [] of String
+      start = 0
+      while start < @leaf_errors.size
+        stop = start
+        while stop + 1 < @leaf_errors.size && @leaf_errors[stop + 1][1] == @leaf_errors[start][1]
+          stop += 1
+        end
+        count = stop - start + 1
+        block = String.build do |io|
+          io << "Encountered " << count << " template error" << (count == 1 ? "" : "s") << "."
+          (start..stop).each do |idx|
+            io << "\nerror " << (idx + 1) << " - " << @leaf_errors[idx][0]
+          end
+        end
+        warnings << block
+        start = stop + 1
+      end
+      warnings
     end
 
     private def result_json(changed : Bool, failed : Bool, msg : String, extra : Hash(String, JSON::Any) = Hash(String, JSON::Any).new, key_order : Array(String)? = nil, include_empty_msg : Bool = false) : JSON::Any

@@ -1,0 +1,58 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [changed_when unknown test] ***********************************************
+[ERROR]: Task failed: Action failed: A 'changed_when' expression failed: Syntax error in expression: No test named 'nosuchtest'.
+
+Task failed: Action failed.
+Origin: <WORK>/playbook.yml:6:7
+
+4   gather_facts: false
+5   tasks:
+6     - name: changed_when unknown test
+        ^ column 7
+
+<<< caused by >>>
+
+A 'changed_when' expression failed: Syntax error in expression: No test named 'nosuchtest'.
+Origin: <WORK>/playbook.yml:9:21
+
+7       debug:
+8         msg: hi
+9       changed_when: "1 is nosuchtest"
+                      ^ column 21
+
+fatal: [localhost]: FAILED! => {
+    "msg": "hi"
+}
+...ignoring
+
+TASK [failed_when unknown test] ************************************************
+[ERROR]: Task failed: Action failed: A 'failed_when' expression failed: Syntax error in expression: No test named 'nosuchtest'.
+
+Task failed: Action failed.
+Origin: <WORK>/playbook.yml:11:7
+
+ 9       changed_when: "1 is nosuchtest"
+10       ignore_errors: true
+11     - name: failed_when unknown test
+         ^ column 7
+
+<<< caused by >>>
+
+A 'failed_when' expression failed: Syntax error in expression: No test named 'nosuchtest'.
+Origin: <WORK>/playbook.yml:14:20
+
+12       debug:
+13         msg: hi
+14       failed_when: "1 is nosuchtest"
+                      ^ column 20
+
+fatal: [localhost]: FAILED! => {
+    "msg": "hi"
+}
+...ignoring
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=2    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=2   
+

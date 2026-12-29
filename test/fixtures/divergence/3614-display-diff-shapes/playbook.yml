@@ -1,0 +1,13 @@
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: before nil
+      diffmod:
+        kind: before_nil
+    - name: after nil
+      diffmod:
+        kind: after_nil
+    - name: mixed mapping and string
+      diffmod:
+        kind: mixed

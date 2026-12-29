@@ -1,0 +1,216 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [when hash chain] *********************************************************
+[ERROR]: Task failed: A 'when' expression failed: The filter plugin 'ansible.builtin.hash' failed: unsupported hash type nosuch
+
+Task failed.
+Origin: <WORK>/playbook.yml:6:7
+
+4   gather_facts: false
+5   tasks:
+6     - name: when hash chain
+        ^ column 7
+
+<<< caused by >>>
+
+A 'when' expression failed: The filter plugin 'ansible.builtin.hash' failed.
+Origin: <WORK>/playbook.yml:9:13
+
+7       debug:
+8         msg: hi
+9       when: "'x' | hash('nosuch')"
+              ^ column 13
+
+<<< caused by >>>
+
+unsupported hash type nosuch
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: A 'when' expression failed: The filter plugin 'ansible.builtin.hash' failed: unsupported hash type nosuch"}
+...ignoring
+
+TASK [when reverse chain] ******************************************************
+[ERROR]: Task failed: A 'when' expression failed: The filter plugin 'ansible.builtin.reverse' failed: argument must be iterable: 'int' object is not iterable
+
+Task failed.
+Origin: <WORK>/playbook.yml:11:7
+
+ 9       when: "'x' | hash('nosuch')"
+10       ignore_errors: true
+11     - name: when reverse chain
+         ^ column 7
+
+<<< caused by >>>
+
+A 'when' expression failed: The filter plugin 'ansible.builtin.reverse' failed: argument must be iterable
+Origin: <WORK>/playbook.yml:14:13
+
+12       debug:
+13         msg: hi
+14       when: "{{ 3 | reverse }}"
+               ^ column 13
+
+<<< caused by >>>
+
+'int' object is not iterable
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: A 'when' expression failed: The filter plugin 'ansible.builtin.reverse' failed: argument must be iterable: 'int' object is not iterable"}
+...ignoring
+
+TASK [when comment origin chain] ***********************************************
+[ERROR]: Task failed: A 'when' expression failed: The filter plugin 'ansible.builtin.comment' failed: Invalid style 'bogus'.
+
+Task failed.
+Origin: <WORK>/playbook.yml:16:7
+
+14       when: "{{ 3 | reverse }}"
+15       ignore_errors: true
+16     - name: when comment origin chain
+         ^ column 7
+
+<<< caused by >>>
+
+A 'when' expression failed: The filter plugin 'ansible.builtin.comment' failed.
+Origin: <WORK>/playbook.yml:19:13
+
+17       debug:
+18         msg: hi
+19       when: "'x' | comment('bogus')"
+               ^ column 13
+
+<<< caused by >>>
+
+Invalid style 'bogus'.
+Origin: <unknown>
+
+bogus
+
+Available styles: plain, erlang, c, cblock, xml
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: A 'when' expression failed: The filter plugin 'ansible.builtin.comment' failed: Invalid style 'bogus'."}
+...ignoring
+
+TASK [changed_when hash chain] *************************************************
+[ERROR]: Task failed: Action failed: A 'changed_when' expression failed: The filter plugin 'ansible.builtin.hash' failed: unsupported hash type nosuch
+
+Task failed: Action failed.
+Origin: <WORK>/playbook.yml:21:7
+
+19       when: "'x' | comment('bogus')"
+20       ignore_errors: true
+21     - name: changed_when hash chain
+         ^ column 7
+
+<<< caused by >>>
+
+A 'changed_when' expression failed: The filter plugin 'ansible.builtin.hash' failed.
+Origin: <WORK>/playbook.yml:24:21
+
+22       debug:
+23         msg: hi
+24       changed_when: "'x' | hash('nosuch')"
+                       ^ column 21
+
+<<< caused by >>>
+
+unsupported hash type nosuch
+
+fatal: [localhost]: FAILED! => {
+    "msg": "hi"
+}
+...ignoring
+
+TASK [failed_when items2dict chain] ********************************************
+[ERROR]: Task failed: Action failed: A 'failed_when' expression failed: The filter plugin 'ansible.builtin.items2dict' failed: items2dict requires a list of dictionaries, got [1] instead.
+
+Task failed: Action failed.
+Origin: <WORK>/playbook.yml:26:7
+
+24       changed_when: "'x' | hash('nosuch')"
+25       ignore_errors: true
+26     - name: failed_when items2dict chain
+         ^ column 7
+
+<<< caused by >>>
+
+A 'failed_when' expression failed: The filter plugin 'ansible.builtin.items2dict' failed.
+Origin: <WORK>/playbook.yml:29:20
+
+27       debug:
+28         msg: hi
+29       failed_when: "[1] | items2dict"
+                      ^ column 20
+
+<<< caused by >>>
+
+items2dict requires a list of dictionaries, got [1] instead.
+
+fatal: [localhost]: FAILED! => {
+    "msg": "hi"
+}
+...ignoring
+
+TASK [until hash chain] ********************************************************
+[ERROR]: Task failed: An 'until' expression failed: The filter plugin 'ansible.builtin.hash' failed: unsupported hash type nosuch
+
+Task failed.
+Origin: <WORK>/playbook.yml:31:7
+
+29       failed_when: "[1] | items2dict"
+30       ignore_errors: true
+31     - name: until hash chain
+         ^ column 7
+
+<<< caused by >>>
+
+An 'until' expression failed: The filter plugin 'ansible.builtin.hash' failed.
+Origin: <WORK>/playbook.yml:34:14
+
+32       debug:
+33         msg: hi
+34       until: "'x' | hash('nosuch')"
+                ^ column 14
+
+<<< caused by >>>
+
+unsupported hash type nosuch
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: An 'until' expression failed: The filter plugin 'ansible.builtin.hash' failed: unsupported hash type nosuch"}
+...ignoring
+
+TASK [until comment chain] *****************************************************
+[ERROR]: Task failed: An 'until' expression failed: The filter plugin 'ansible.builtin.comment' failed: Invalid style 'bogus'.
+
+Task failed.
+Origin: <WORK>/playbook.yml:38:7
+
+36       delay: 0
+37       ignore_errors: true
+38     - name: until comment chain
+         ^ column 7
+
+<<< caused by >>>
+
+An 'until' expression failed: The filter plugin 'ansible.builtin.comment' failed.
+Origin: <WORK>/playbook.yml:41:14
+
+39       debug:
+40         msg: hi
+41       until: "'x' | comment('bogus')"
+                ^ column 14
+
+<<< caused by >>>
+
+Invalid style 'bogus'.
+Origin: <unknown>
+
+bogus
+
+Available styles: plain, erlang, c, cblock, xml
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: An 'until' expression failed: The filter plugin 'ansible.builtin.comment' failed: Invalid style 'bogus'."}
+...ignoring
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=7    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=7   
+

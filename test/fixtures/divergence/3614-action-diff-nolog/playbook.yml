@@ -1,0 +1,12 @@
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: copy diff with no_log masks the registered content
+      copy:
+        src: "{{ playbook_dir }}/src.txt"
+        dest: "{{ playbook_dir }}/dest.txt"
+      no_log: true
+      register: d1
+    - debug:
+        msg: "d1diff={{ d1.diff | to_json }}"

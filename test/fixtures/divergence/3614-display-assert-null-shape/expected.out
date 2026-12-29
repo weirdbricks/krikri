@@ -1,0 +1,60 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [null item] ***************************************************************
+[ERROR]: Task failed: Empty conditional expressions are not allowed.
+
+Task failed.
+Origin: <WORK>/playbook.yml:5:7
+
+3   gather_facts: false
+4   tasks:
+5     - name: null item
+        ^ column 7
+
+<<< caused by >>>
+
+Empty conditional expressions are not allowed. Broken conditionals can be temporarily allowed with the `ALLOW_BROKEN_CONDITIONALS` configuration option.
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Empty conditional expressions are not allowed."}
+...ignoring
+
+TASK [empty that value] ********************************************************
+[ERROR]: Task failed: Empty conditional expressions are not allowed.
+
+Task failed.
+Origin: <WORK>/playbook.yml:9:7
+
+7         that: [null]
+8       ignore_errors: true
+9     - name: empty that value
+        ^ column 7
+
+<<< caused by >>>
+
+Empty conditional expressions are not allowed. Broken conditionals can be temporarily allowed with the `ALLOW_BROKEN_CONDITIONALS` configuration option.
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Empty conditional expressions are not allowed."}
+...ignoring
+
+TASK [whole template none] *****************************************************
+[ERROR]: Task failed: Empty conditional expressions are not allowed.
+
+Task failed.
+Origin: <WORK>/playbook.yml:13:7
+
+11         that:
+12       ignore_errors: true
+13     - name: whole template none
+         ^ column 7
+
+<<< caused by >>>
+
+Empty conditional expressions are not allowed. Broken conditionals can be temporarily allowed with the `ALLOW_BROKEN_CONDITIONALS` configuration option.
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Empty conditional expressions are not allowed."}
+...ignoring
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=3    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=3   
+

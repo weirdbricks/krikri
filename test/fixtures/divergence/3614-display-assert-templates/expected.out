@@ -1,0 +1,161 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [item template bool list] *************************************************
+[ERROR]: Task failed: Conditional result (True) was derived from value of type 'list' at '<WORK>/playbook.yml:5:12'. Conditionals must have a boolean result.
+
+Task failed.
+Origin: <WORK>/playbook.yml:10:7
+
+ 8     emptyv: ""
+ 9   tasks:
+10     - name: item template bool list
+         ^ column 7
+
+<<< caused by >>>
+
+Conditional result (True) was derived from value of type 'list' at '<WORK>/playbook.yml:5:12'. Conditionals must have a boolean result.
+Origin: <WORK>/playbook.yml:12:16
+
+10     - name: item template bool list
+11       assert:
+12         that: ["{{ bools }}"]
+                  ^ column 16
+
+Broken conditionals can be temporarily allowed with the `ALLOW_BROKEN_CONDITIONALS` configuration option.
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Conditional result (True) was derived from value of type 'list' at '<WORK>/playbook.yml:5:12'. Conditionals must have a boolean result."}
+...ignoring
+
+TASK [item template int list] **************************************************
+[ERROR]: Task failed: Conditional result (True) was derived from value of type 'list' at '<WORK>/playbook.yml:6:11'. Conditionals must have a boolean result.
+
+Task failed.
+Origin: <WORK>/playbook.yml:14:7
+
+12         that: ["{{ bools }}"]
+13       ignore_errors: true
+14     - name: item template int list
+         ^ column 7
+
+<<< caused by >>>
+
+Conditional result (True) was derived from value of type 'list' at '<WORK>/playbook.yml:6:11'. Conditionals must have a boolean result.
+Origin: <WORK>/playbook.yml:16:16
+
+14     - name: item template int list
+15       assert:
+16         that: ["{{ ints }}"]
+                  ^ column 16
+
+Broken conditionals can be temporarily allowed with the `ALLOW_BROKEN_CONDITIONALS` configuration option.
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Conditional result (True) was derived from value of type 'list' at '<WORK>/playbook.yml:6:11'. Conditionals must have a boolean result."}
+...ignoring
+
+TASK [whole template dict] *****************************************************
+[ERROR]: Task failed: Conditional result (True) was derived from value of type 'dict' at '<WORK>/playbook.yml:7:12'. Conditionals must have a boolean result.
+
+Task failed.
+Origin: <WORK>/playbook.yml:18:7
+
+16         that: ["{{ ints }}"]
+17       ignore_errors: true
+18     - name: whole template dict
+         ^ column 7
+
+<<< caused by >>>
+
+Conditional result (True) was derived from value of type 'dict' at '<WORK>/playbook.yml:7:12'. Conditionals must have a boolean result.
+Origin: <WORK>/playbook.yml:20:15
+
+18     - name: whole template dict
+19       assert:
+20         that: "{{ dictv }}"
+                 ^ column 15
+
+Broken conditionals can be temporarily allowed with the `ALLOW_BROKEN_CONDITIONALS` configuration option.
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Conditional result (True) was derived from value of type 'dict' at '<WORK>/playbook.yml:7:12'. Conditionals must have a boolean result."}
+...ignoring
+
+TASK [whole template empty string] *********************************************
+[ERROR]: Task failed: Empty conditional expressions are not allowed.
+
+Task failed.
+Origin: <WORK>/playbook.yml:22:7
+
+20         that: "{{ dictv }}"
+21       ignore_errors: true
+22     - name: whole template empty string
+         ^ column 7
+
+<<< caused by >>>
+
+Empty conditional expressions are not allowed.
+Origin: <WORK>/playbook.yml:8:13
+
+6     ints: [1, 2]
+7     dictv: {a: 1}
+8     emptyv: ""
+              ^ column 13
+
+Broken conditionals can be temporarily allowed with the `ALLOW_BROKEN_CONDITIONALS` configuration option.
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Empty conditional expressions are not allowed."}
+...ignoring
+
+TASK [whole template int list] *************************************************
+[ERROR]: Task failed: Conditional expressions must be strings.
+
+Task failed.
+Origin: <WORK>/playbook.yml:26:7
+
+24         that: "{{ emptyv }}"
+25       ignore_errors: true
+26     - name: whole template int list
+         ^ column 7
+
+<<< caused by >>>
+
+Conditional expressions must be strings.
+Origin: <WORK>/playbook.yml:6:12
+
+4   vars:
+5     bools: [true, true]
+6     ints: [1, 2]
+             ^ column 12
+
+Broken conditionals can be temporarily allowed with the `ALLOW_BROKEN_CONDITIONALS` configuration option.
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Conditional expressions must be strings."}
+...ignoring
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=5    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=5   
+
+[WARNING]: Deprecation warnings can be disabled by setting `deprecation_warnings=False` in ansible.cfg.
+[DEPRECATION WARNING]: Conditionals should not be surrounded by templating delimiters such as {{ }} or {% %}. This feature will be removed from ansible-core version 2.23.
+Origin: <WORK>/playbook.yml:12:16
+
+10     - name: item template bool list
+11       assert:
+12         that: ["{{ bools }}"]
+                  ^ column 16
+
+[DEPRECATION WARNING]: Conditionals should not be surrounded by templating delimiters such as {{ }} or {% %}. This feature will be removed from ansible-core version 2.23.
+Origin: <WORK>/playbook.yml:16:16
+
+14     - name: item template int list
+15       assert:
+16         that: ["{{ ints }}"]
+                  ^ column 16
+
+[DEPRECATION WARNING]: Conditionals should not be surrounded by templating delimiters such as {{ }} or {% %}. This feature will be removed from ansible-core version 2.23.
+Origin: <WORK>/playbook.yml:20:15
+
+18     - name: whole template dict
+19       assert:
+20         that: "{{ dictv }}"
+                 ^ column 15
+

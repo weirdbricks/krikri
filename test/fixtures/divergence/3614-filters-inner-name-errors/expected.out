@@ -1,0 +1,126 @@
+
+PLAY [inner filter and test name failures] *************************************
+
+TASK [map unknown inner filter] ************************************************
+[ERROR]: Task failed: A 'when' expression failed: The filter plugin 'ansible.builtin.map' failed: No filter named 'nosuchf'.
+
+Task failed.
+Origin: <WORK>/playbook.yml:10:7
+
+ 8   gather_facts: false
+ 9   tasks:
+10     - name: map unknown inner filter
+         ^ column 7
+
+<<< caused by >>>
+
+A 'when' expression failed: The filter plugin 'ansible.builtin.map' failed: No filter named 'nosuchf'.
+Origin: <WORK>/playbook.yml:13:13
+
+11       debug:
+12         msg: hi
+13       when: "[1] | map('nosuchf')"
+               ^ column 13
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: A 'when' expression failed: The filter plugin 'ansible.builtin.map' failed: No filter named 'nosuchf'."}
+...ignoring
+
+TASK [select unknown inner test] ***********************************************
+[ERROR]: Task failed: A 'when' expression failed: The filter plugin 'ansible.builtin.select' failed: No test named 'nosucht'.
+
+Task failed.
+Origin: <WORK>/playbook.yml:16:7
+
+14       ignore_errors: true
+15
+16     - name: select unknown inner test
+         ^ column 7
+
+<<< caused by >>>
+
+A 'when' expression failed: The filter plugin 'ansible.builtin.select' failed: No test named 'nosucht'.
+Origin: <WORK>/playbook.yml:19:13
+
+17       debug:
+18         msg: hi
+19       when: "[1] | select('nosucht')"
+               ^ column 13
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: A 'when' expression failed: The filter plugin 'ansible.builtin.select' failed: No test named 'nosucht'."}
+...ignoring
+
+TASK [reject unknown inner test] ***********************************************
+[ERROR]: Task failed: A 'when' expression failed: The filter plugin 'ansible.builtin.reject' failed: No test named 'nosucht'.
+
+Task failed.
+Origin: <WORK>/playbook.yml:22:7
+
+20       ignore_errors: true
+21
+22     - name: reject unknown inner test
+         ^ column 7
+
+<<< caused by >>>
+
+A 'when' expression failed: The filter plugin 'ansible.builtin.reject' failed: No test named 'nosucht'.
+Origin: <WORK>/playbook.yml:25:13
+
+23       debug:
+24         msg: hi
+25       when: "[1] | reject('nosucht')"
+               ^ column 13
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: A 'when' expression failed: The filter plugin 'ansible.builtin.reject' failed: No test named 'nosucht'."}
+...ignoring
+
+TASK [selectattr unknown inner test] *******************************************
+[ERROR]: Task failed: A 'when' expression failed: The filter plugin 'ansible.builtin.selectattr' failed: No test named 'nosucht'.
+
+Task failed.
+Origin: <WORK>/playbook.yml:28:7
+
+26       ignore_errors: true
+27
+28     - name: selectattr unknown inner test
+         ^ column 7
+
+<<< caused by >>>
+
+A 'when' expression failed: The filter plugin 'ansible.builtin.selectattr' failed: No test named 'nosucht'.
+Origin: <WORK>/playbook.yml:31:13
+
+29       debug:
+30         msg: hi
+31       when: "[{'a':1}] | selectattr('a', 'nosucht')"
+               ^ column 13
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: A 'when' expression failed: The filter plugin 'ansible.builtin.selectattr' failed: No test named 'nosucht'."}
+...ignoring
+
+TASK [rejectattr unknown inner test] *******************************************
+[ERROR]: Task failed: A 'when' expression failed: The filter plugin 'ansible.builtin.rejectattr' failed: No test named 'nosucht'.
+
+Task failed.
+Origin: <WORK>/playbook.yml:34:7
+
+32       ignore_errors: true
+33
+34     - name: rejectattr unknown inner test
+         ^ column 7
+
+<<< caused by >>>
+
+A 'when' expression failed: The filter plugin 'ansible.builtin.rejectattr' failed: No test named 'nosucht'.
+Origin: <WORK>/playbook.yml:37:13
+
+35       debug:
+36         msg: hi
+37       when: "[{'a':1}] | rejectattr('a', 'nosucht')"
+               ^ column 13
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: A 'when' expression failed: The filter plugin 'ansible.builtin.rejectattr' failed: No test named 'nosucht'."}
+...ignoring
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=5    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=5   
+

@@ -401,7 +401,7 @@ module Krikri
         # while a bare bool item is a real bool whose false form reports
         # assertion: false); a plain string item stays bare text, so a
         # quoted "123"/"false" keeps the string shape real keeps.
-        conditions = value.as_a?.try(&.map { |item| marked_list_member(item) }) ||
+        conditions = value.as_a?.try(&.map { |item| assert_that_list_member(item) }) ||
                      [value.raw.is_a?(String) ? stringify_value(value) : Krikri::NON_STRING_MEMBER_PREFIX + value.to_json]
         conditions.to_json
       when ParamWireStrategy::AssertMessage
@@ -996,15 +996,29 @@ module Krikri
       Krikri::NATIVE_TYPED_PREFIX + json
     end
 
-    # One member of a parser comma-joined list param: non-string scalars
-    # (ints/floats/bools/nils) ride the NON_STRING_PARAM_PREFIX marker so
-    # their YAML type survives the strings-only wire (see the list branch
-    # in #parse_module_params); everything else stringifies exactly as
-    # before.
+    # One member of assert's `that:` LIST wire. Every member rides the
+    # non-string member marker - even a plain string, encoded as a JSON
+    # string - so the action plugin can tell `that: ["{{ var }}"]` (a list
+    # item whose whole-template value keeps its type) apart from a bare
+    # top-level `that: "{{ var }}"` (which real's finalize_task_arg may
+    # resolve to a list before validation). The plugin decodes the marked
+    # scalar back to its native value, so a plain string is still evaluated
+    # as an expression.
+    private def self.assert_that_list_member(item : YAML::Any) : String
+      Krikri::NON_STRING_MEMBER_PREFIX + item.to_json
+    end
+
+    # One member of a parser comma-joined list param: every non-string YAML
+    # value (scalars, sequences AND mappings) rides the
+    # NON_STRING_MEMBER_PREFIX marker so its native type survives the
+    # strings-only wire (see the list branch in #parse_module_params). A
+    # plain string stays bare text - a string that merely looks like a JSON
+    # container must remain an expression to the receiving plugin.
     private def self.marked_list_member(item : YAML::Any) : String
-      case item.raw
-      when Int64, Int32, Float64, Bool, Nil then Krikri::NON_STRING_MEMBER_PREFIX + item.to_json
-      else                                       stringify_value(item)
+      if item.raw.is_a?(String)
+        stringify_value(item)
+      else
+        Krikri::NON_STRING_MEMBER_PREFIX + item.to_json
       end
     end
 

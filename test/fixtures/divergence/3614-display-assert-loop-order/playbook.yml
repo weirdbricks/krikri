@@ -1,0 +1,13 @@
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: looped assert failure
+      assert:
+        that: [false]
+      loop: [a, b]
+      ignore_errors: true
+      register: r
+    - name: show first item
+      debug:
+        msg: "{{ r.results[0] | to_json }}"

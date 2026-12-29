@@ -1,0 +1,13 @@
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: nested list item
+      assert:
+        that:
+          - [[1, 2]]
+      ignore_errors: true
+    - name: json-looking string item
+      assert:
+        that: ["[1, 2]"]
+      ignore_errors: true

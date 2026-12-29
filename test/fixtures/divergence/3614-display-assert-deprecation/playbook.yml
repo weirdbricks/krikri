@@ -1,0 +1,21 @@
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    bools: [true, true]
+    conds: ["1 == 1", "2 == 2"]
+  tasks:
+    - name: whole template bool list
+      assert:
+        that: "{{ bools }}"
+    - name: whole template condition list
+      assert:
+        that: "{{ conds }}"
+    - name: whole template none
+      assert:
+        that: "{{ none }}"
+      ignore_errors: true
+    - name: item template list still warns
+      assert:
+        that: ["{{ bools }}"]
+      ignore_errors: true

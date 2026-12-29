@@ -560,54 +560,78 @@ module Krikri
     # type. When nothing can be located reliably, the msg is returned
     # undecorated - never guessed at.
     private def decorate_assert_that_origin(task : Task, result : JSON::Any, host : Host) : JSON::Any
-      return result unless (raw = result["_ansible_that_raw"]?.try(&.as_s?)) &&
-                           (msg = result["msg"]?.try(&.as_s?)) &&
-                           msg.starts_with?("Task failed: Conditional result") &&
-                           !msg.includes?(" at '") && !msg.includes?(" at \"")
-
-      item = raw.strip.gsub(/\A["']|["']\z/, "")
-      context : Hash(String, JSON::Any)? = nil
-      context_for = ->(h : Host) : Hash(String, JSON::Any) do
-        if existing = context
-          existing
-        else
-          built = build_vars_context(task, h)
-          context = built
-          built
+      hash = result.as_h? || return result
+      # A whole-template value's cause Origin is the VALUE's defining site,
+      # not the `that:` token: `{{ emptyv }}` pins the empty string at
+      # emptyv's declaration, and a top-level whole-template LIST
+      # replacement's non-string item pins that sequence element's token.
+      # This runs here because only the executor's origin pass has the host
+      # and the author-defined var layers; the display layer later reads the
+      # resolved block off _ansible_that_cause_override.
+      override = if expr = hash["_ansible_that_cause_expr"]?.try(&.as_s?)
+                   resolve_assert_that_cause_override(task, host, result, expr)
+                 end
+      out = result
+      if (raw = hash["_ansible_that_raw"]?.try(&.as_s?)) &&
+         (msg = hash["msg"]?.try(&.as_s?)) &&
+         msg.starts_with?("Task failed: Conditional result") &&
+         !msg.includes?(" at '") && !msg.includes?(" at \"")
+        source_item = raw.strip.gsub(/\A["']|["']\z/, "")
+        # A whole-template `that:` item (`{{ intv }}`, `{{ dictv }}`) keeps
+        # the lineage of the value its expression resolves, just like a
+        # bare `when: "{{ var }}"`: unwrap the single span before the
+        # variable-origin branches, while the source token remains the
+        # fallback for a compound expression.
+        item = whole_span_template_expression(source_item) || source_item
+        context : Hash(String, JSON::Any)? = nil
+        context_for = ->(h : Host) : Hash(String, JSON::Any) do
+          if existing = context
+            existing
+          else
+            built = build_vars_context(task, h)
+            context = built
+            built
+          end
+        end
+        decorated : String? = nil
+        if (parts = plain_path_operand_parts(item)) &&
+           (leaf = dotted_leaf_origin(task, host, parts, context_for.call(host))) &&
+           leaf.is_a?(FileVarOrigin) && leaf.column > 0
+          decorated = with_origin_clause(msg, "'#{leaf.path}:#{leaf.line}:#{leaf.column}'")
+        elsif (name = default_pass_through_variable(task, host, item, context_for)) &&
+              (origin = var_origin_for(task, host, name, runtime_marker: true)) &&
+              (clause_body = assert_that_origin_clause(task, origin, item))
+          decorated = with_origin_clause(msg, clause_body)
+        elsif (deciding = deciding_bare_operand(task, host, item, context_for)) &&
+              (origin = var_origin_for(task, host, deciding, runtime_marker: true)) &&
+              (clause_body = assert_that_origin_clause(task, origin, item))
+          decorated = with_origin_clause(msg, clause_body)
+        elsif item.matches?(/\A[A-Za-z_][A-Za-z0-9_]*\z/)
+          # A bare identifier (and its single-template lineage chain):
+          # decorate_conditional_value_origin's bare branch already renders
+          # every origin shape, the runtime fallback included.
+          candidate = decorate_conditional_value_origin(task, msg, host,
+            operand: item, clause_key: "that", clause_raw: source_item, vars: context_for.call(host))
+          decorated = candidate != msg ? candidate : nil
+        elsif (tok = when_token_position(task, "that", source_item))
+          # Any other compound has no single defining var: real labels the
+          # failing that: item's own token (live-verified vs 2.19.11:
+          # `that: [flag ~ 'suffix']` with play var flag: '' reports the
+          # item line, exactly like when:'s own compound rule).
+          decorated = with_origin_clause(msg, "'#{tok[0]}:#{tok[1]}:#{tok[2]}'")
+        end
+        if decorated && decorated != msg
+          updated = out.as_h.dup
+          updated["msg"] = JSON::Any.new(decorated)
+          out = JSON::Any.new(updated)
         end
       end
-      decorated : String? = nil
-      if (parts = plain_path_operand_parts(item)) &&
-         (leaf = dotted_leaf_origin(task, host, parts, context_for.call(host))) &&
-         leaf.is_a?(FileVarOrigin) && leaf.column > 0
-        decorated = with_origin_clause(msg, "'#{leaf.path}:#{leaf.line}:#{leaf.column}'")
-      elsif (name = default_pass_through_variable(task, host, item, context_for)) &&
-            (origin = var_origin_for(task, host, name, runtime_marker: true)) &&
-            (clause_body = assert_that_origin_clause(task, origin, item))
-        decorated = with_origin_clause(msg, clause_body)
-      elsif (deciding = deciding_bare_operand(task, host, item, context_for)) &&
-            (origin = var_origin_for(task, host, deciding, runtime_marker: true)) &&
-            (clause_body = assert_that_origin_clause(task, origin, item))
-        decorated = with_origin_clause(msg, clause_body)
-      elsif item.matches?(/\A[A-Za-z_][A-Za-z0-9_]*\z/)
-        # A bare identifier (and its single-template lineage chain):
-        # decorate_conditional_value_origin's bare branch already renders
-        # every origin shape, the runtime fallback included.
-        candidate = decorate_conditional_value_origin(task, msg, host,
-          operand: item, clause_key: "that", clause_raw: item, vars: context_for.call(host))
-        decorated = candidate != msg ? candidate : nil
-      elsif (tok = when_token_position(task, "that", item))
-        # Any other compound has no single defining var: real labels the
-        # failing that: item's own token (live-verified vs 2.19.11:
-        # `that: [flag ~ 'suffix']` with play var flag: '' reports the
-        # item line, exactly like when:'s own compound rule).
-        decorated = with_origin_clause(msg, "'#{tok[0]}:#{tok[1]}:#{tok[2]}'")
+      if override
+        updated = out.as_h.dup
+        updated["_ansible_that_cause_override"] = JSON::Any.new(override)
+        out = JSON::Any.new(updated)
       end
-      return result unless decorated && decorated != msg
-
-      hash = result.as_h.dup
-      hash["msg"] = JSON::Any.new(decorated)
-      JSON::Any.new(hash)
+      out
     end
 
     # assert:'s that: chain prints the same bare missing-name record a when:
@@ -618,6 +642,11 @@ module Krikri
     # the chain builder picks up), resolved through the same
     # conditional_undefined_cause_origin the when: chain uses (issue #2417).
     private def attach_assert_that_cause_origin(task : Task, result : JSON::Any) : JSON::Any
+      # A native-null/None conditional has no Origin of its own: real's
+      # SourceContext.from_value(None) drops the cause Origin block (the
+      # empty-conditional help folds onto the cause line instead), even
+      # when the item itself came from a located `that:` token.
+      return result if result["_ansible_that_nil"]?.try(&.as_bool?) == true
       index = result["_ansible_that_index"]?.try(&.as_i64?) || return result
       msg = result["msg"]?.try(&.as_s?) || return result
       inner = strip_task_failed_prefix(msg)
@@ -628,6 +657,43 @@ module Krikri
       hash["_ansible_that_cause_origin"] = JSON::Any.new(
         ErrorBlock.origin_context(origin.path, origin.line, origin.column))
       JSON::Any.new(hash)
+    end
+
+    # The defining-site Origin block for a whole-template assert that:
+    # value carried as _ansible_that_cause_expr (plus an optional sequence
+    # index for a top-level whole-template list replacement). Only a plain
+    # variable / dotted path with a file origin can be placed; anything
+    # else returns nil so the caller keeps the failing item's own token.
+    private def resolve_assert_that_cause_override(task : Task, host : Host, result : JSON::Any, expr : String) : String?
+      trimmed = expr.strip
+      if inner = whole_span_template_expression(trimmed)
+        trimmed = inner
+      end
+      parts = plain_path_operand_parts(trimmed) ||
+              (trimmed.matches?(/\A[A-Za-z_][A-Za-z0-9_]*\z/) ? [trimmed] : nil)
+      return nil unless parts
+      origin = var_origin_for(task, host, parts[0])
+      return nil unless origin.is_a?(FileVarOrigin) && origin.column > 0 && File.file?(origin.path)
+      path_parts = parts[1..].dup
+      index = result["_ansible_that_cause_index"]?.try(&.as_i64?)
+      if index
+        path_parts << index.to_s
+      end
+      map = cached_yaml_source_map(origin.path)
+      pos : YamlSourceMap::Pos? = if path_parts.empty?
+        {origin.line, origin.column}
+      else
+        descend_yaml_source_map(map, origin.line, origin.column, path_parts)
+      end
+      if pos.nil? && index && path_parts.size == 1
+        suffix = "#{parts.join("/")}/#{index}"
+        matches = map.all_suffix_at?(suffix)
+        pos = matches.first if matches.size == 1
+      end
+      return nil unless pos
+      ErrorBlock.origin_context(origin.path, pos[0], pos[1])
+    rescue
+      nil
     end
 
     # The quoted " at ..." clause body for a resolved VarOrigin on the

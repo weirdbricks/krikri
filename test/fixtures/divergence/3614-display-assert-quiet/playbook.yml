@@ -1,0 +1,16 @@
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: quiet y
+      assert:
+        that: [true]
+        quiet: y
+    - name: quiet t
+      assert:
+        that: [true]
+        quiet: t
+    - name: quiet true
+      assert:
+        that: [true]
+        quiet: true

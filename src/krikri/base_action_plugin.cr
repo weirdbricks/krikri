@@ -3,15 +3,15 @@ require "./inventory_parser"
 require "./debug_messages"
 
 module Krikri
-  # ansible-core 2.19.11's REGISTERED key order for a FAILED
-  # action-level result, live-verified per action with `{{ r | to_json }}`
-  # under `ignore_errors: true` (Ansible's registered dict keeps the module
-  # action's own insertion order - these orders genuinely differ per
-  # action, so each builder picks its own). The order travels with the
-  # result as the private `_ansible_key_order` marker key (stripped at
-  # register, like every other `_ansible_*` key) and is applied by
-  # TaskExecutor#register_result, which is also where the missing
-  # `exception: "(traceback unavailable)"` key is backfilled.
+  # The REGISTERED key order for a FAILED action-level result's non-lead
+  # keys, live-verified per action with `{{ r | to_json }}` under
+  # `ignore_errors: true` (each action's own insertion order differs, so
+  # each builder picks its own). The order travels with the result as the
+  # private `_ansible_key_order` marker key (stripped at register, like
+  # every other `_ansible_*` key) and is applied by TaskExecutor#register_result
+  # ahead of 2.21's ResultShape lead-field normalization; it is what orders
+  # action extras such as assert's evaluated_to/assertion and timeout's
+  # timedout.
   FAILED_KEY_ORDER_DEFAULT = ["failed", "msg", "changed", "exception"]
   # A task EXCEPTION raised out of an action plugin before any module ran
   # (gather_facts' unresolvable fact module): real's registered dict keeps
@@ -388,14 +388,11 @@ module Krikri
     end
 
     # The result shape for a CONDITIONAL-EVALUATION failure (assert:'s
-    # that: hitting an undefined reference or a non-bool result).
-    # ansible-core 2.19.11 (live-verified: `assert: that: undef_var == 1`
-    # with register:) registers changed=false+failed=true+msg and dumps
-    # the fatal line as {"changed": false, "msg": "Task failed: ..."} -
-    # the same shape as the when:/ path's when_error_result; an older
-    # 2.19 build showed a changed-less registered var, but 2.19.11 is
-    # the parity target. An ordinary failing assertion still registers
-    # changed: false alongside via plugin_result_json.
+    # that: hitting an undefined reference or a non-bool result):
+    # changed=false+failed=true+msg, dumped as {"changed": false, "msg":
+    # "Task failed: ..."} - the same shape as when_error_result. An ordinary
+    # failing assertion still registers changed: false alongside via
+    # plugin_result_json.
     def self.conditional_error_result_json(msg : String) : JSON::Any
       h = Hash(String, JSON::Any).new
       h["changed"] = JSON::Any.new(false)

@@ -1,0 +1,58 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [nested list item] ********************************************************
+[ERROR]: Task failed: Conditional expressions must be strings.
+
+Task failed.
+Origin: <WORK>/playbook.yml:5:7
+
+3   gather_facts: false
+4   tasks:
+5     - name: nested list item
+        ^ column 7
+
+<<< caused by >>>
+
+Conditional expressions must be strings.
+Origin: <WORK>/playbook.yml:8:13
+
+6       assert:
+7         that:
+8           - [[1, 2]]
+              ^ column 13
+
+Broken conditionals can be temporarily allowed with the `ALLOW_BROKEN_CONDITIONALS` configuration option.
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Conditional expressions must be strings."}
+...ignoring
+
+TASK [json-looking string item] ************************************************
+[ERROR]: Task failed: Conditional result (True) was derived from value of type 'list' at '<WORK>/playbook.yml:12:16'. Conditionals must have a boolean result.
+
+Task failed.
+Origin: <WORK>/playbook.yml:10:7
+
+ 8           - [[1, 2]]
+ 9       ignore_errors: true
+10     - name: json-looking string item
+         ^ column 7
+
+<<< caused by >>>
+
+Conditional result (True) was derived from value of type 'list' at '<WORK>/playbook.yml:12:16'. Conditionals must have a boolean result.
+Origin: <WORK>/playbook.yml:12:16
+
+10     - name: json-looking string item
+11       assert:
+12         that: ["[1, 2]"]
+                  ^ column 16
+
+Broken conditionals can be temporarily allowed with the `ALLOW_BROKEN_CONDITIONALS` configuration option.
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Conditional result (True) was derived from value of type 'list' at '<WORK>/playbook.yml:12:16'. Conditionals must have a boolean result."}
+...ignoring
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=2    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=2   
+

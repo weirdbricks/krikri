@@ -1,0 +1,20 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [empty dest is not None and must proceed to rsync] ************************
+[ERROR]: Task failed: Module failed: rsync: [sender] link_stat "/nonexistent-audit3614-src" failed: No such file or directory (2)
+rsync error: some files/attrs were not transferred (see previous errors) (code 23) at main.c(1394) [sender=3.5.0]
+
+Origin: <WORK>/playbook.yml:5:7
+
+3   gather_facts: false
+4   tasks:
+5     - name: empty dest is not None and must proceed to rsync
+        ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "cmd": "/usr/bin/rsync --delay-updates -F --compress --archive --out-format='<<CHANGED>>%i %n%L' /nonexistent-audit3614-src <WORK>", "msg": "rsync: [sender] link_stat \"/nonexistent-audit3614-src\" failed: No such file or directory (2)\nrsync error: some files/attrs were not transferred (see previous errors) (code 23) at main.c(1394) [sender=3.5.0]\n", "rc": 23}
+...ignoring
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=1    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=1   
+

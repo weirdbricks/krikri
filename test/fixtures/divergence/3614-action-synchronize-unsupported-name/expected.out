@@ -1,0 +1,17 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [unsupported parameter names the resolved plugin FQCN] ********************
+[ERROR]: Task failed: Module failed: Unsupported parameters for (ansible.posix.synchronize) module: moed. Supported parameters include: _local_rsync_password, _local_rsync_path, _ssh_args, _substitute_controller, archive, checksum, compress, copy_links, delay_updates, delete, dest, dest_port, dirs, existing_only, group, link_dest, links, mode, owner, partial, perms, private_key, recursive, rsync_opts, rsync_path, rsync_timeout, set_remote_user, src, ssh_connection_multiplexing, times, use_ssh_args, verify_host.
+Origin: <WORK>/playbook.yml:5:7
+
+3   gather_facts: false
+4   tasks:
+5     - name: unsupported parameter names the resolved plugin FQCN
+        ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Unsupported parameters for (ansible.posix.synchronize) module: moed. Supported parameters include: _local_rsync_password, _local_rsync_path, _ssh_args, _substitute_controller, archive, checksum, compress, copy_links, delay_updates, delete, dest, dest_port, dirs, existing_only, group, link_dest, links, mode, owner, partial, perms, private_key, recursive, rsync_opts, rsync_path, rsync_timeout, set_remote_user, src, ssh_connection_multiplexing, times, use_ssh_args, verify_host."}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=0    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+

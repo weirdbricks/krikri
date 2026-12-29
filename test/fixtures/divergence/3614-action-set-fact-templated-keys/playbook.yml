@@ -1,0 +1,17 @@
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: templated valid key
+      set_fact:
+        "{{ 'dyn_' ~ 'key' }}": 1
+    - debug:
+        msg: "dyn={{ dyn_key }}"
+    - name: templated invalid key
+      set_fact:
+        "{{ 'bad-name' }}": 1
+      ignore_errors: true
+    - name: templated undefined key
+      set_fact:
+        "{{ nosuch }}": 1
+      ignore_errors: true

@@ -1,0 +1,34 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [before nil] **************************************************************
+--- before: /tmp/a
++++ after: /tmp/a
+@@ -0,0 +1 @@
++new
+
+changed: [localhost]
+
+TASK [after nil] ***************************************************************
+--- before: /tmp/a
++++ after: /tmp/a
+@@ -1 +0,0 @@
+-old
+
+changed: [localhost]
+
+TASK [mixed mapping and string] ************************************************
+--- before: b
++++ after: a
+@@ -1,3 +1 @@
+-{
+-    "a": 1
+-}
++text
+\ No newline at end of file
+
+changed: [localhost]
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=3    changed=3    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+

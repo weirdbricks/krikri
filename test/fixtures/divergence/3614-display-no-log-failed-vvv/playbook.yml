@@ -1,0 +1,15 @@
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: assert fail nolog
+      assert:
+        that: [false]
+      no_log: true
+      ignore_errors: true
+    - name: assert fail nolog loop
+      assert:
+        that: [false]
+      loop: [a, b]
+      no_log: true
+      ignore_errors: true

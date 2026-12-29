@@ -15,10 +15,10 @@ module Krikri
     end
 
     # Whether a WhenEvaluationError message is a conditional-EVALUATION
-    # failure (the only shape ansible-core 2.19.11 decorates with
-    # the two-level [ERROR] chain block and the "Task failed: "-prefixed
-    # {"msg": ...} fatal JSON). Var-render failures ("Failed to render
-    # task vars") keep their pre-existing display shape.
+    # failure (the shape ansible-core decorates with the two-level [ERROR]
+    # chain block and the "Task failed: "-prefixed {"msg": ...} fatal JSON).
+    # Var-render failures ("Failed to render task vars") keep their
+    # pre-existing display shape.
     private def conditional_evaluation_failure?(msg : String) : Bool
       conditional_evaluation_failure_inner?(conditional_failure_inner(msg))
     end
@@ -208,9 +208,10 @@ module Krikri
     #
     # A non-boolean conditional result adds one help-text line after the
     # block (Ansible's ALLOW_BROKEN_CONDITIONALS hint). Best-effort origin:
-    # the parser doesn't track per-task source positions, so the task is
-    # located by its `- name:` line (same approach as
-    # emit_finalization_error_block); when either origin can't be located
+    # the parser records only the task's stamped start line/column, not
+    # every keyword token, so the `- name:` line and caused-by clause are
+    # located by scanning the task's own source file (falling back to the
+    # stamped position); when either origin can't be located
     # (role/include-sourced task, folded when: list), no block is printed.
     # clause_key/clause_raw name the conditional clause the chain's
     # caused-by Origin pins: the when: shape by default, and the until:
@@ -312,10 +313,9 @@ module Krikri
       puts text
     end
 
-    # emit_when_error_chain's cause-stanza branch (issue #3295):
-    # extracted verbatim - the elsif ORDER is the behavior (plugin
-    # cause_text, then the non-boolean/empty/type/trust shortening,
-    # then the undefined-through-var-value record, then the two
+    # emit_when_error_chain's cause-stanza branch: branch order is behavior
+    # (plugin cause_text, lookup-load failure, non-boolean/empty/type/trust
+    # shortening, undefined-through-var-value record, then the two
     # dict-subscript miss shapes). Returns {mid, cause_stanza}.
     private def when_error_cause_stanza(task : Task, host : Host?, inner : String, clause_label : String, cause_path : String, cause_lines : Array(String), key_idx : Int32, key_col : Int32, raw : String, cause_text : String?) : {String?, String?}
       mid : String? = nil
@@ -324,8 +324,11 @@ module Krikri
         # A filter/test PLUGIN's failure whose own error summary carries a
         # cause: 2.21 renders the plugin wrapper as the middle link and the
         # cause as its own record (live-verified vs 2.21.6 - the version
-        # test's "Version comparison failed: ...").
-        wrapper = inner.sub(/ failed: .*\z/m, " failed.")
+        # test's "Version comparison failed: ..."). Reverse keeps the
+        # shortened detail on that middle link; the chained alphabet
+        # shortens to bare "failed." (split_chain owns both shapes).
+        wrapper, split_cause = PluginFailure.split_chain(inner)
+        wrapper = inner.sub(/ failed: .*\z/m, " failed.") if split_cause.nil?
         mid = "#{clause_label}#{wrapper}"
         # The cause record carries no Origin of its own (live-verified vs
         # 2.21.6: the block ends at the cause text, then a blank line).
@@ -454,8 +457,8 @@ module Krikri
     # class ("Conditional result (...) ...") shortens the caused-by line to
     # its clause label and adds the detail as a third record - exactly the
     # shortening the when: chain applies (both live-verified vs 2.21.6).
-    private def emit_conditional_clause_error_block(task : Task, clause_key : String, raw : String?, segment : String, detail : String) : Nil
-      return unless text = conditional_clause_error_block_text(task, clause_key, raw, segment, detail)
+    private def emit_conditional_clause_error_block(task : Task, clause_key : String, raw : String?, segment : String, detail : String, cause_text : String? = nil) : Nil
+      return unless text = conditional_clause_error_block_text(task, clause_key, raw, segment, detail, cause_text)
       ErrorBlock.emit_rendered(text)
     end
 
@@ -469,7 +472,7 @@ module Krikri
     # result and invented one real never shows (jgkim.dotfiles, issue
     # 1764). Returns nil when the task's source can't be located - no
     # block either way, same as the inline path.
-    private def conditional_clause_error_block_text(task : Task, clause_key : String, raw : String?, segment : String, detail : String) : String?
+    private def conditional_clause_error_block_text(task : Task, clause_key : String, raw : String?, segment : String, detail : String, cause_text : String? = nil) : String?
       path = task.source_file || @playbook_file
       return unless path && File.file?(path)
 
@@ -485,8 +488,32 @@ module Krikri
       end
 
       label = ConditionalEvaluator.conditional_clause_label(clause_key)
+      if cause_text
+        # A plugin cause chain is built the same way emit_when_error_chain
+        # builds it: the header keeps the full wrapper detail, the middle
+        # caused-by stanza is the wrapper without its detail, and the third
+        # record is the chained cause. ErrorBlock's tree header would fold
+        # the cause leaf into the header too, so render this shape directly.
+        wrapper = PluginFailure.wrapper_without_detail(detail, cause_text)
+        return String.build do |io|
+          io << "[ERROR]: Task failed: #{segment} failed: #{label}: #{detail}\n"
+          io << "\nTask failed: #{segment} failed.\n"
+          io << origin_context_block(path, lines, name_idx + 1, name_col)
+          io << "\n<<< caused by >>>\n\n"
+          io << "#{label}: #{wrapper}\n"
+          if origin = clause_origin
+            io << origin << "\n\n"
+          else
+            io << "\n"
+          end
+          io << "<<< caused by >>>\n\n"
+          io << cause_text << "\n\n"
+        end
+      end
       trust_refusal = detail == ConditionalEvaluator::UNTRUSTED_EXPRESSION_MESSAGE
-      short = detail.starts_with?("Conditional result (") || trust_refusal
+      short = detail.starts_with?("Conditional result (") || trust_refusal ||
+              detail == ConditionalEvaluator::EMPTY_CONDITIONAL_MESSAGE ||
+              detail == ConditionalEvaluator::NON_STRING_CONDITIONAL_MESSAGE
       cause = ErrorBlock::Node.new(short ? "#{label}." : "#{label}: #{detail}", source_context: clause_origin)
       if trust_refusal
         # The trust refusal prints its own help paragraph instead of the

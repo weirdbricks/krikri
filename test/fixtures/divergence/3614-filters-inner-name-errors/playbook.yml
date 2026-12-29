@@ -1,0 +1,38 @@
+# issue #3614: map/select/reject/selectattr/rejectattr resolve their inner
+# filter/test name at runtime; an unknown name fails the OUTER filter plugin
+# ("The filter plugin 'ansible.builtin.<name>' failed: No ... named '...'.")
+# rather than being misclassified as a compile-time "Syntax error in
+# expression" or silently passing the unfiltered list through.
+- name: inner filter and test name failures
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: map unknown inner filter
+      debug:
+        msg: hi
+      when: "[1] | map('nosuchf')"
+      ignore_errors: true
+
+    - name: select unknown inner test
+      debug:
+        msg: hi
+      when: "[1] | select('nosucht')"
+      ignore_errors: true
+
+    - name: reject unknown inner test
+      debug:
+        msg: hi
+      when: "[1] | reject('nosucht')"
+      ignore_errors: true
+
+    - name: selectattr unknown inner test
+      debug:
+        msg: hi
+      when: "[{'a':1}] | selectattr('a', 'nosucht')"
+      ignore_errors: true
+
+    - name: rejectattr unknown inner test
+      debug:
+        msg: hi
+      when: "[{'a':1}] | rejectattr('a', 'nosucht')"
+      ignore_errors: true

@@ -61,7 +61,8 @@ module Krikri
       cause.starts_with?("Version comparison failed: ") ||
         cause.starts_with?("Invalid version type (") ||
         cause.starts_with?("unsupported hash type ") ||
-        cause.starts_with?("Invalid value for epoch value (")
+        cause.starts_with?("Invalid value for epoch value (") ||
+        cause.starts_with?("items2dict requires a list of dictionaries")
     end
 
     JSON_QUERY_PREFIX = "JMESPathError in json_query filter plugin:\n"
@@ -92,11 +93,17 @@ module Krikri
     # FilterPluginTemplateError carries (comment's help text, rekey_on_member's
     # offending item) instead of losing it in a plain-message round trip.
     def self.filter_plugin_error(error : KrikriJinja::TemplateError, detail : String) : Krikri::FilterPluginError
+      cause_text = detail.sub(/\AThe filter plugin '[^']+' failed: /m, "")
+      cause_record : String? = nil
       if error.is_a?(Krikri::FilterPluginTemplateError)
-        return Krikri::FilterPluginError.new(detail, error.cause_text, error.cause_record)
+        cause_text = error.cause_text
+        cause_record = error.cause_record
       end
-      cause = detail.sub(/\AThe filter plugin '[^']+' failed: /m, "")
-      Krikri::FilterPluginError.new(detail, cause)
+      if cause_record.nil?
+        _, split_cause = split_chain(detail)
+        cause_record = split_cause if split_cause
+      end
+      Krikri::FilterPluginError.new(detail, cause_text, cause_record)
     end
 
     # Splits a wrapper's full text into the stanza real prints as its
@@ -118,6 +125,17 @@ module Krikri
       end
       return {text, nil} unless chained_cause?(cause)
       {"#{match[1]}.", cause}
+    end
+
+    # The wrapper stanza a chained plugin failure prints as its middle record:
+    # reverse keeps its shorter detail ("argument must be iterable"), while
+    # directly-raised details in the chained alphabet (hash, strftime,
+    # items2dict, comment's structured record) shorten to bare "failed.".
+    def self.wrapper_without_detail(message : String, cause : String?) : String
+      return message unless cause
+      wrapper, split_cause = split_chain(message)
+      return wrapper if split_cause
+      message.sub(/ failed: .*\z/m, " failed.")
     end
 
     # A filter plugin that RAN and raised, recovered from the engine's

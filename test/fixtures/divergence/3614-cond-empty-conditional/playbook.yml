@@ -1,0 +1,22 @@
+---
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: changed_when empty
+      debug:
+        msg: hi
+      changed_when: ""
+      ignore_errors: true
+    - name: failed_when whitespace
+      debug:
+        msg: hi
+      failed_when: "   "
+      ignore_errors: true
+    - name: until empty
+      debug:
+        msg: hi
+      until: ""
+      retries: 1
+      delay: 0
+      ignore_errors: true

@@ -846,20 +846,17 @@ module Krikri
         return {from_idx, value_column(module_line, colon_idx + 1)}
       end
       # k=v args that START on the module line and fold onto deeper lines
-      # (strategy 4) is tried BEFORE the empty-module-value fold
-      # (strategy 3): that relative order is load-bearing - see the
-      # retained strategy-3 comment in locate_param_key_position.
-      # k=v args that START on the module line and fold onto deeper lines
       # beneath it (`get_url: url=http://h/x.tgz` / `               dest=` /
       # `               sha256sum={{ ruby_checksum }}`): YAML folds those
       # lines into the same ONE plain scalar, so the string-args layer sees
       # a single string anchored on the module line and, exactly like the
       # same-line k=v case above (issue #237) and the empty-module-value
-      # fold above (issue #311), the string carries the Origin: real 2.19
-      # names the innermost Origin at the string's start ON the module line
-      # even for a key that lives two lines lower (issue #336,
-      # live-captured: sha256sum undefined reports the column just after
-      # `get_url: `, not the module key's column, not the `sha256sum=` line).
+      # fold above (issue #311), the string carries the Origin: real names
+      # the innermost Origin at the string's start ON the module line even
+      # for a key that lives two lines lower (issue #336, live-captured:
+      # sha256sum undefined reports the column just after `get_url: `, not
+      # the module key's column, not the `sha256sum=` line). This strategy
+      # runs before the empty-module-value fold above (load-bearing order).
       # The scan ends where the fold can end: a task marker, a blank line,
       # or a line at or above the module key's own column (dash list
       # markers included, which is YAML's own plain-scalar fold boundary).

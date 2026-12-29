@@ -1,0 +1,10 @@
+No config file found; using defaults
+
+PLAY [localhost] ***************************************************************
+
+TASK [result key with quote] ***************************************************
+changed: [localhost] => {"a\"b": 1, "c\\d": 2, "changed": true}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=1    changed=1    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+

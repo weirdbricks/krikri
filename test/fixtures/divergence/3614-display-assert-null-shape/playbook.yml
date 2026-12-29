@@ -1,0 +1,16 @@
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: null item
+      assert:
+        that: [null]
+      ignore_errors: true
+    - name: empty that value
+      assert:
+        that:
+      ignore_errors: true
+    - name: whole template none
+      assert:
+        that: "{{ none }}"
+      ignore_errors: true

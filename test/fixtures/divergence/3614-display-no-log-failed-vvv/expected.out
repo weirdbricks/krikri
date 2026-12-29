@@ -1,0 +1,62 @@
+ansible-playbook [core 2.21.6]
+  config file = None
+  configured module search path = ['<WORK>/home/.ansible/plugins/modules', '/usr/share/ansible/plugins/modules']
+  ansible python module location = <ANSIBLE_ENV>
+  ansible collection location = <WORK>/home/.ansible/collections:/usr/share/ansible/collections
+  executable location = <ANSIBLE_ENV>
+  python version = 3.13.5 (main, Aug 10 2026, 12:06:59) [GCC 14.2.0] (/usr/bin/python3)
+  jinja version = 3.1.6
+  pyyaml version = <ANSIBLE_ENV>
+No config file found; using defaults
+host_list declined parsing <WORK>/inventory.ini as it did not pass its verify_file() method
+script declined parsing <WORK>/inventory.ini as it did not pass its verify_file() method
+auto declined parsing <WORK>/inventory.ini as it did not pass its verify_file() method
+yaml declined parsing <WORK>/inventory.ini as it did not pass its verify_file() method
+Parsed <WORK>/inventory.ini inventory source with ini plugin
+Skipping callback 'minimal', as we already have a stdout callback.
+Skipping callback 'oneline', as we already have a stdout callback.
+
+PLAYBOOK: playbook.yml *********************************************************
+1 plays in playbook.yml
+
+PLAY [localhost] ***************************************************************
+
+TASK [assert fail nolog] *******************************************************
+task path: <WORK>/playbook.yml:5
+[ERROR]: Task failed: Action failed: Assertion failed
+Origin: <WORK>/playbook.yml:5:7
+
+3   gather_facts: false
+4   tasks:
+5     - name: assert fail nolog
+        ^ column 7
+
+fatal: [localhost]: FAILED! => {
+    "censored": "the output has been hidden due to the fact that 'no_log: true' was specified for this result",
+    "changed": false
+}
+...ignoring
+
+TASK [assert fail nolog loop] **************************************************
+task path: <WORK>/playbook.yml:10
+[ERROR]: Task failed: Action failed: Assertion failed
+Origin: <WORK>/playbook.yml:10:7
+
+ 8       no_log: true
+ 9       ignore_errors: true
+10     - name: assert fail nolog loop
+         ^ column 7
+
+failed: [localhost] (item=(censored due to no_log)) => {
+    "censored": "the output has been hidden due to the fact that 'no_log: true' was specified for this result",
+    "changed": false
+}
+failed: [localhost] (item=(censored due to no_log)) => {
+    "censored": "the output has been hidden due to the fact that 'no_log: true' was specified for this result",
+    "changed": false
+}
+...ignoring
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=2    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=2   
+

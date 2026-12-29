@@ -1,0 +1,98 @@
+
+PLAY [subelements non-dict and scalar element messages] ************************
+
+TASK [subelements list element in debug] ***************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.subelements' failed: the key a should point to a dictionary, got '[{'a': 1}]': list indices must be integers or slices, not str
+
+Task failed.
+Origin: <WORK>/playbook.yml:10:7
+
+ 8   gather_facts: false
+ 9   tasks:
+10     - name: subelements list element in debug
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:11:7
+
+ 9   tasks:
+10     - name: subelements list element in debug
+11       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The filter plugin 'ansible.builtin.subelements' failed: the key a should point to a dictionary, got '[{'a': 1}]': list indices must be integers or slices, not str
+Origin: <WORK>/playbook.yml:12:14
+
+10     - name: subelements list element in debug
+11       debug:
+12         msg: "{{ [[{'a':1}], 'b'] | subelements('a') }}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.subelements' failed: the key a should point to a dictionary, got '[{'a': 1}]': list indices must be integers or slices, not str"}
+...ignoring
+
+TASK [subelements scalar element in debug] *************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.subelements' failed: the key a should point to a dictionary, got '1': 'int' object is not subscriptable
+
+Task failed.
+Origin: <WORK>/playbook.yml:15:7
+
+13       ignore_errors: true
+14
+15     - name: subelements scalar element in debug
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:16:7
+
+14
+15     - name: subelements scalar element in debug
+16       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The filter plugin 'ansible.builtin.subelements' failed: the key a should point to a dictionary, got '1': 'int' object is not subscriptable
+Origin: <WORK>/playbook.yml:17:14
+
+15     - name: subelements scalar element in debug
+16       debug:
+17         msg: "{{ [1, 'b'] | subelements('a') }}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.subelements' failed: the key a should point to a dictionary, got '1': 'int' object is not subscriptable"}
+...ignoring
+
+TASK [subelements list element in when] ****************************************
+[ERROR]: Task failed: A 'when' expression failed: The filter plugin 'ansible.builtin.subelements' failed: the key a should point to a dictionary, got '[1]': list indices must be integers or slices, not str
+
+Task failed.
+Origin: <WORK>/playbook.yml:20:7
+
+18       ignore_errors: true
+19
+20     - name: subelements list element in when
+         ^ column 7
+
+<<< caused by >>>
+
+A 'when' expression failed: The filter plugin 'ansible.builtin.subelements' failed: the key a should point to a dictionary, got '[1]': list indices must be integers or slices, not str
+Origin: <WORK>/playbook.yml:23:13
+
+21       debug:
+22         msg: hi
+23       when: "[[1], 'b'] | subelements('a')"
+               ^ column 13
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: A 'when' expression failed: The filter plugin 'ansible.builtin.subelements' failed: the key a should point to a dictionary, got '[1]': list indices must be integers or slices, not str"}
+...ignoring
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=3    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=3   
+

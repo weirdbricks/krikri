@@ -139,6 +139,11 @@ module Krikri
         return
       end
       return unless value
+      # Real's _normalize_and_evaluate_conditional runs
+      # _strip_conditional_handle_empty BEFORE the conditional-as-template
+      # deprecation: a None/empty whole-template result raises the broken
+      # conditional wording and never warns.
+      return if value.raw.nil?
       return if value.as_s?
 
       text = if pos = origin_pos
@@ -165,12 +170,29 @@ module Krikri
     # unsubstituted), so the per-item raw condition is parseable here.
     private def emit_assert_that_deprecations(task : Task, substituted_params : Hash(String, String), action_result : ActionResult, vars_context : Hash(String, JSON::Any)) : Nil
       return unless task.module_name == "ansible.builtin.assert"
+      # A top-level whole-template `that: "{{ list }}"` is resolved by real's
+      # finalize_task_arg BEFORE conditional normalization: the original
+      # delimiters never reach _normalize_and_evaluate_conditional, so no
+      # templating-delimiters deprecation is emitted for that template.
+      return if action_result.final_result.try(&.as_h["_ansible_that_whole_list"]?.try(&.as_bool?)) == true
       raw = substituted_params["that"]?
       return unless raw
-      conditions = begin
+      wire_conditions = begin
         Array(String).from_json(raw)
       rescue JSON::ParseException | TypeCastError | ArgumentError
         return
+      end
+      # module_params marks every member of a `that:` LIST wire with
+      # NON_STRING_MEMBER_PREFIX+JSON (even strings) so the action plugin
+      # can preserve list-vs-bare-string provenance; unwrap the marker back
+      # to the real condition text here before scanning/evaluating it for
+      # the delimiters deprecation.
+      conditions = wire_conditions.map do |text|
+        if scalar = Krikri.non_string_member_scalar(text)
+          scalar.as_s? || ""
+        else
+          text
+        end
       end
       evaluated = action_result.final_result.try(&.as_h["_ansible_that_evaluated"]?.try(&.as_i?)) || conditions.size
       (0...Math.min(evaluated, conditions.size)).each do |idx|
@@ -513,9 +535,10 @@ module Krikri
     # (column at the value's first character, quote included), or - for
     # the folded list form - the list ITEM line whose content matches the
     # raw conditional (real points each list item's origin at its own
-    # line). Best-effort: the parser doesn't track per-task source
-    # positions, so the task is located by its `- name:` line (same
-    # approach as locate_name_line's callers).
+    # line). Best-effort: the keyword/value position is located by scanning
+    # the task's own source file from its stamped start position (mid-line
+    # shapes use the YAML source map); when it cannot be found no Origin
+    # is printed.
     private def locate_conditional_origin(task : Task, lines : Array(String), name_idx : Int32, key : String, raw : String) : {Int32, Int32}?
       if inline = mid_line_keyword_value(task, key, raw)
         return inline

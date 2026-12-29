@@ -1,0 +1,64 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [templated valid key] *****************************************************
+ok: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "dyn=1"
+}
+
+TASK [templated invalid key] ***************************************************
+[ERROR]: Task failed: Invalid variable name 'bad-name'.
+
+Task failed.
+Origin: <WORK>/playbook.yml:10:7
+
+ 8     - debug:
+ 9         msg: "dyn={{ dyn_key }}"
+10     - name: templated invalid key
+         ^ column 7
+
+<<< caused by >>>
+
+Invalid variable name 'bad-name'.
+Origin: <WORK>/playbook.yml:12:9
+
+10     - name: templated invalid key
+11       set_fact:
+12         "{{ 'bad-name' }}": 1
+           ^ column 9
+
+Variable names must be strings starting with a letter or underscore character, and contain only letters, numbers and underscores.
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Invalid variable name 'bad-name'."}
+...ignoring
+
+TASK [templated undefined key] *************************************************
+[ERROR]: Task failed: 'nosuch' is undefined
+
+Task failed.
+Origin: <WORK>/playbook.yml:14:7
+
+12         "{{ 'bad-name' }}": 1
+13       ignore_errors: true
+14     - name: templated undefined key
+         ^ column 7
+
+<<< caused by >>>
+
+'nosuch' is undefined
+Origin: <WORK>/playbook.yml:16:9
+
+14     - name: templated undefined key
+15       set_fact:
+16         "{{ nosuch }}": 1
+           ^ column 9
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: 'nosuch' is undefined"}
+...ignoring
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=4    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=2   
+

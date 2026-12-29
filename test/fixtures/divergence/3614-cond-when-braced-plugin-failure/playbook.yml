@@ -1,0 +1,13 @@
+---
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: braced when plugin failure
+      debug:
+        msg: hi
+      when: "{{ [1] | items2dict }}"
+      ignore_errors: true
+    - name: after task
+      debug:
+        msg: after

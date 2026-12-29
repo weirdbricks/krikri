@@ -165,7 +165,47 @@ module Krikri
         end
       end
       result.each { |key, value| ordered[key] = value unless ordered.has_key?(key) }
+      # The copy/template/assemble diff builders need the task's no_log to mask
+      # registered diff before/after exactly as ActionBase._get_diff_data does.
+      # Task args carry no such key, so inject an engine-internal marker the
+      # BasePlugin side consumes and removes before any module arg inspection.
+      if task && diff_building_module?(module_name) && resolve_task_no_log(task, substitutor.vars)
+        ordered["_krikri_no_log"] = "1"
+      end
+      # add_host's raw free-form string token (`add_host: foo`) rides
+      # `_raw_params`; the executor's add_host_literal_type_failure hook runs
+      # before the action plugin and would short-circuit on the absent name
+      # with its "name, host or hostname needs to be provided" result instead
+      # of letting AddHostActionPlugin raise real's invalid-raw-parameters
+      # failure. A placeholder name keeps that hook out of the way; the
+      # action plugin checks `_raw_params` first and fails with the real
+      # message before reading any name.
+      if task && add_host_module?(module_name) && (raw = ordered["_raw_params"]?) && !raw.empty?
+        unless ordered.has_key?("name") || ordered.has_key?("hostname") || ordered.has_key?("host")
+          ordered["name"] = raw
+        end
+      end
       ordered
+    end
+
+    private def add_host_module?(module_name : String?) : Bool
+      return false unless module_name
+      {"add_host"}.includes?(module_name.split('.').last)
+    end
+
+    # Whether *module_name* is one of the modules whose native plugin builds
+    # an action-plugin diff through BasePlugin#action_plugin_diff_entry.
+    private def diff_building_module?(module_name : String?) : Bool
+      return false unless module_name
+      {"copy", "template", "assemble"}.includes?(module_name.split('.').last)
+    end
+
+    # Whether a param KEY carries template syntax. set_fact keys are templated
+    # inside the action plugin (like real set_fact.py's templar.template(k)),
+    # not by task-arg finalization, so strict undefined-key failures and the
+    # invalid-key cause Origin are produced there.
+    private def key_has_template_marker?(key : String) : Bool
+      key.includes?("{{") || key.includes?("{%") || key.includes?("{#")
     end
 
     # substitute_task_params' per-(module, key) finalizer (issue
@@ -243,7 +283,15 @@ module Krikri
 
       rendered_key = task_param_rendered_key(key, substitutor, native_containers)
       task_param_record_fact_tags(value, substitutor, rendered_key, native_containers)
-      {rendered_key, substituted_value}
+      # set_fact keys containing templates stay raw for SetFactActionPlugin to
+      # render strictly (see key_has_template_marker?); every other key keeps
+      # its rendered/marked wire spelling.
+      param_key = if native_containers && !key.starts_with?(Krikri::VARNAME_KEY_TYPE_PREFIX) && key_has_template_marker?(key)
+                    key
+                  else
+                    rendered_key
+                  end
+      {param_key, substituted_value}
     end
 
     # substitute_one_task_param's per-(module, key) dispatch table

@@ -1,0 +1,12 @@
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: version test failure
+      assert:
+        that: "'9.3.0' is version('x.y.z', '>=')"
+      ignore_errors: true
+    - name: hash filter failure
+      assert:
+        that: "'x' | hash('sha999') == 'y'"
+      ignore_errors: true

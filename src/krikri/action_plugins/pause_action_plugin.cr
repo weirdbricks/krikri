@@ -12,7 +12,7 @@ module Krikri
   #
   # krikri has no interactive TTY/prompt model, so it never blocks on
   # stdin - which matches Ansible's own non-interactive behavior
-  # (verified against ansible-core 2.14: with closed stdin and no
+  # (verified against ansible-core 2.21.6: with closed stdin and no
   # duration, real pause warns "Not waiting for response to prompt as
   # stdin is not interactive" and continues immediately, ok). The
   # prompt text is display-only in Ansible: the result's stdout is
@@ -20,10 +20,11 @@ module Krikri
   # elapsed wall-clock time (rounded to 2 decimals, minutes-unit divided
   # by 60), never the requested amount and never the prompt text.
   #
-  # Ansible 2.19 semantics behavior matched to the Ansible module:
+  # Ansible 2.21.6 semantics behavior matched to the action plugin:
   # - seconds/minutes are `{'type': int}`-validated BEFORE anything
-  #   happens: float values truncate (1.5 -> 1), non-numerics fail the
-  #   task (failed=True, no wait, no crash).
+  #   happens: native float values truncate (int(1.5) -> 1), a quoted
+  #   non-integer string ("1.5") is rejected by the spec check, and
+  #   non-numerics fail the task (failed=True, no wait, no crash).
   # - a computed duration below 1 second is clamped up to 1 (so
   #   `minutes: 0` still waits ~1 second, and its elapsed-based stdout
   #   reads "Paused for 0.02 minutes", not "0.0").
@@ -82,7 +83,7 @@ module Krikri
 
       # The task's own `timeout:` deadline expired during the wait - real's
       # alarm fires mid-sleep and unwinds the action with the task-timeout
-      # failure (live-verified vs 2.19.11: `pause: seconds: 30, timeout: 2`
+      # failure (live-verified vs 2.21.6: `pause: seconds: 30, timeout: 2`
       # still shows the "Pausing for 30 seconds" line, then the standard
       # [ERROR] block + fatal). The console lines were already built above;
       # they ride the marker result so the executor's conversion keeps
@@ -132,7 +133,8 @@ module Krikri
     end
 
     # seconds/minutes are `{'type': int}`-validated BEFORE anything
-    # happens (float values truncate, non-numerics fail the task), and
+    # happens (native floats truncate, quoted non-integer strings and other
+    # non-numerics fail the task), and
     # the two are mutually exclusive. Returns the {wait, unit} pair, or
     # the failure ActionResult for the exclusive/invalid cases.
     private def parse_duration : {Int64?, String} | ActionResult

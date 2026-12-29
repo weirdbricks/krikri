@@ -1,0 +1,15 @@
+---
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: changed_when unknown test
+      debug:
+        msg: hi
+      changed_when: "1 is nosuchtest"
+      ignore_errors: true
+    - name: failed_when unknown test
+      debug:
+        msg: hi
+      failed_when: "1 is nosuchtest"
+      ignore_errors: true

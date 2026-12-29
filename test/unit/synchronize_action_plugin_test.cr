@@ -173,9 +173,9 @@ describe "SynchronizeActionPlugin argument validation" do
     json.as_h.keys.first(3).must_equal(["failed", "msg", "changed"])
   end
 
-  # The message names the module AS WRITTEN in the task, like real (a
-  # bare `synchronize:` does not dress up as the resolved FQCN).
-  it "prints the as-written module spelling in the Unsupported-parameters message" do
+  # Real's validate_argument_spec names the loaded plugin's _load_name
+  # (`ansible.posix.synchronize`), even when the task wrote the bare spelling.
+  it "prints the resolved FQCN in the Unsupported-parameters message" do
     result = run_delegate_sync("localhost", {
       "src"            => "/tmp/sync-spec-src/",
       "dest"           => "/tmp/sync-spec-dest/",
@@ -183,7 +183,7 @@ describe "SynchronizeActionPlugin argument validation" do
     }, action_name: "synchronize")
 
     json = result.final_result || raise "expected a final result"
-    json.as_h["msg"].as_s.must_match(/\AUnsupported parameters for \(synchronize\) module: checksum_bogus\./)
+    json.as_h["msg"].as_s.must_match(/\AUnsupported parameters for \(ansible\.posix\.synchronize\) module: checksum_bogus\./)
   end
 
   it "reports the bool and mode failures ahead of the unsupported-parameter check" do

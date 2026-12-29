@@ -1,0 +1,19 @@
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: native list host vars
+      add_host:
+        name: h3614
+        lst: [a, 1, true]
+        nums: [1, 2]
+        flags: [true]
+      register: a1
+    - debug:
+        msg: "a1={{ a1 | to_json }}"
+    - name: raw scalar must fail as invalid raw parameters
+      add_host: foo
+      ignore_errors: true
+      register: a2
+    - debug:
+        msg: "a2={{ a2 | to_json }}"

@@ -177,8 +177,8 @@ module Krikri
       getter body_message : String?
       getter cause_message : String?
 
-      def initialize(message : String, @origin_known = false, @body_message : String? = nil, @cause_message : String? = nil)
-        super(message)
+      def initialize(message : String, @origin_known = false, @body_message : String? = nil, @cause_message : String? = nil, cause_text : String? = nil)
+        super(message, cause_text)
       end
     end
 

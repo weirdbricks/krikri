@@ -1,0 +1,25 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [label hash filter failure] ***********************************************
+ok: [localhost] => (item={'name': 'abc'}) => {
+    "msg": "hi"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=1    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+
+[WARNING]: Failed to template loop_control label: The filter plugin 'ansible.builtin.hash' failed: unsupported hash type sha999
+
+Failed to template loop_control label: The filter plugin 'ansible.builtin.hash' failed.
+Origin: <WORK>/playbook.yml:11:16
+
+ 9         - name: abc
+10       loop_control:
+11         label: "{{ item.name | hash('sha999') }}"
+                  ^ column 16
+
+<<< caused by >>>
+
+unsupported hash type sha999
+

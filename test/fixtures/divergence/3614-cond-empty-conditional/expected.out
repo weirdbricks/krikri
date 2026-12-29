@@ -1,0 +1,118 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [changed_when empty] ******************************************************
+[ERROR]: Task failed: Action failed: A 'changed_when' expression failed: Empty conditional expressions are not allowed.
+
+Task failed: Action failed.
+Origin: <WORK>/playbook.yml:6:7
+
+4   gather_facts: false
+5   tasks:
+6     - name: changed_when empty
+        ^ column 7
+
+<<< caused by >>>
+
+A 'changed_when' expression failed.
+Origin: <WORK>/playbook.yml:9:21
+
+7       debug:
+8         msg: hi
+9       changed_when: ""
+                      ^ column 21
+
+<<< caused by >>>
+
+Empty conditional expressions are not allowed.
+Origin: <WORK>/playbook.yml:9:21
+
+7       debug:
+8         msg: hi
+9       changed_when: ""
+                      ^ column 21
+
+Broken conditionals can be temporarily allowed with the `ALLOW_BROKEN_CONDITIONALS` configuration option.
+
+fatal: [localhost]: FAILED! => {
+    "msg": "hi"
+}
+...ignoring
+
+TASK [failed_when whitespace] **************************************************
+[ERROR]: Task failed: Action failed: A 'failed_when' expression failed: Empty conditional expressions are not allowed.
+
+Task failed: Action failed.
+Origin: <WORK>/playbook.yml:11:7
+
+ 9       changed_when: ""
+10       ignore_errors: true
+11     - name: failed_when whitespace
+         ^ column 7
+
+<<< caused by >>>
+
+A 'failed_when' expression failed.
+Origin: <WORK>/playbook.yml:14:20
+
+12       debug:
+13         msg: hi
+14       failed_when: "   "
+                      ^ column 20
+
+<<< caused by >>>
+
+Empty conditional expressions are not allowed.
+Origin: <WORK>/playbook.yml:14:20
+
+12       debug:
+13         msg: hi
+14       failed_when: "   "
+                      ^ column 20
+
+Broken conditionals can be temporarily allowed with the `ALLOW_BROKEN_CONDITIONALS` configuration option.
+
+fatal: [localhost]: FAILED! => {
+    "msg": "hi"
+}
+...ignoring
+
+TASK [until empty] *************************************************************
+[ERROR]: Task failed: An 'until' expression failed: Empty conditional expressions are not allowed.
+
+Task failed.
+Origin: <WORK>/playbook.yml:16:7
+
+14       failed_when: "   "
+15       ignore_errors: true
+16     - name: until empty
+         ^ column 7
+
+<<< caused by >>>
+
+An 'until' expression failed.
+Origin: <WORK>/playbook.yml:19:14
+
+17       debug:
+18         msg: hi
+19       until: ""
+                ^ column 14
+
+<<< caused by >>>
+
+Empty conditional expressions are not allowed.
+Origin: <WORK>/playbook.yml:19:14
+
+17       debug:
+18         msg: hi
+19       until: ""
+                ^ column 14
+
+Broken conditionals can be temporarily allowed with the `ALLOW_BROKEN_CONDITIONALS` configuration option.
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: An 'until' expression failed: Empty conditional expressions are not allowed."}
+...ignoring
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=3    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=3   
+

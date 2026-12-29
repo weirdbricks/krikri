@@ -1,0 +1,11 @@
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: label hash filter failure
+      debug:
+        msg: hi
+      loop:
+        - name: abc
+      loop_control:
+        label: "{{ item.name | hash('sha999') }}"

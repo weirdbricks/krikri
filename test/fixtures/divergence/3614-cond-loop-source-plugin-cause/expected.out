@@ -1,0 +1,77 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [loop hash chain] *********************************************************
+[ERROR]: The filter plugin 'ansible.builtin.hash' failed: unsupported hash type nosuch
+
+The filter plugin 'ansible.builtin.hash' failed.
+Origin: <WORK>/playbook.yml:9:13
+
+7       debug:
+8         msg: "{{ item }}"
+9       loop: "{{ [1] | map('hash', 'nosuch') }}"
+              ^ column 13
+
+<<< caused by >>>
+
+unsupported hash type nosuch
+
+fatal: [localhost]: FAILED! => {"msg": "The filter plugin 'ansible.builtin.hash' failed: unsupported hash type nosuch"}
+...ignoring
+
+TASK [loop items2dict chain] ***************************************************
+[ERROR]: The filter plugin 'ansible.builtin.items2dict' failed: items2dict requires a list of dictionaries, got [1] instead.
+
+The filter plugin 'ansible.builtin.items2dict' failed.
+Origin: <WORK>/playbook.yml:14:13
+
+12       debug:
+13         msg: "{{ item }}"
+14       loop: "{{ [1] | items2dict }}"
+               ^ column 13
+
+<<< caused by >>>
+
+items2dict requires a list of dictionaries, got [1] instead.
+
+fatal: [localhost]: FAILED! => {"msg": "The filter plugin 'ansible.builtin.items2dict' failed: items2dict requires a list of dictionaries, got [1] instead."}
+...ignoring
+
+TASK [loop comment origin chain] ***********************************************
+[ERROR]: The filter plugin 'ansible.builtin.comment' failed: Invalid style 'bogus'.
+
+The filter plugin 'ansible.builtin.comment' failed.
+Origin: <WORK>/playbook.yml:19:13
+
+17       debug:
+18         msg: "{{ item }}"
+19       loop: "{{ ['x'] | map('comment', 'bogus') }}"
+               ^ column 13
+
+<<< caused by >>>
+
+Invalid style 'bogus'.
+Origin: <unknown>
+
+bogus
+
+Available styles: plain, erlang, c, cblock, xml
+
+fatal: [localhost]: FAILED! => {"msg": "The filter plugin 'ansible.builtin.comment' failed: Invalid style 'bogus'."}
+...ignoring
+
+TASK [loop direct plugin failure] **********************************************
+[ERROR]: The filter plugin 'ansible.builtin.b64decode' failed: Incorrect padding
+Origin: <WORK>/playbook.yml:24:13
+
+22       debug:
+23         msg: "{{ item }}"
+24       loop: "{{ ['abc'] | map('b64decode') }}"
+               ^ column 13
+
+fatal: [localhost]: FAILED! => {"msg": "The filter plugin 'ansible.builtin.b64decode' failed: Incorrect padding"}
+...ignoring
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=4    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=4   
+

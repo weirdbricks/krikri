@@ -17,13 +17,33 @@ module Krikri
       # bare-port) - reject's passthrough meant the list was never
       # actually filtered, so the assert failed regardless of whether
       # the address was valid.
-      private def apply_select(value : JSON::Any, args : String, invert : Bool) : JSON::Any
+      private def apply_select(value : JSON::Any, args : String, invert : Bool, filter_name : String) : JSON::Any
         parts = split_top_level_args(args)
-        test = parts[0]?.try { |part| resolve_default_expression(part) }.try(&.as_s?) || "truthy"
+        explicit_test = parts[0]?.try { |part| resolve_default_expression(part) }.try(&.as_s?)
+        validate_select_test!(explicit_test, filter_name) if explicit_test
+        test = explicit_test || "truthy"
         compare_value = parts[1]?.try { |part| resolve_default_expression(part) }
 
         filtered = as_array(value).select { |item| item_matches_test?(item, test, compare_value) != invert }
         JSON::Any.new(filtered)
+      end
+
+      # map/select/reject/selectattr/rejectattr resolve an inner plugin name at
+      # RUNTIME. In real Jinja the filter itself raises that failure, so
+      # ansible wraps it as the OUTER filter plugin's failure:
+      # "The filter plugin 'ansible.builtin.select' failed: No test named 'x'."
+      # Hand-rolled validation here used to let an unknown test fall through
+      # to the defined-presence default, silently keeping every item.
+      private def validate_select_test!(test : String, filter_name : String) : Nil
+        return if known_select_test_name?(test)
+        cause = "No test named '#{test}'."
+        raise Krikri::FilterPluginError.new(
+          PluginFailure.message("filter", "ansible.builtin.#{filter_name}", cause), cause)
+      end
+
+      private def known_select_test_name?(name : String) : Bool
+        collection_member = name.count('.') >= 2 ? name.rpartition('.')[2] : name
+        KrikriJinja.default_known_test?(name) || KrikriJinja.default_known_test?(collection_member)
       end
 
       private def item_matches_test?(item : JSON::Any, test : String, compare_value : JSON::Any?) : Bool
@@ -49,13 +69,14 @@ module Krikri
         end
       end
 
-      private def apply_selectattr(value : JSON::Any, args : String, invert : Bool) : JSON::Any
+      private def apply_selectattr(value : JSON::Any, args : String, invert : Bool, filter_name : String) : JSON::Any
         parts = split_top_level_args(args)
         attr = parts[0]?.try { |part| resolve_default_expression(part) }.try(&.as_s?)
         return value unless attr
 
-        test = parts[1]?.try { |part| resolve_default_expression(part) }.try(&.as_s?) ||
-               (invert ? "truthy" : "defined")
+        explicit_test = parts[1]?.try { |part| resolve_default_expression(part) }.try(&.as_s?)
+        validate_select_test!(explicit_test, filter_name) if explicit_test
+        test = explicit_test || (invert ? "truthy" : "defined")
         compare_value = parts[2]?.try { |part| resolve_default_expression(part) }
         filtered = as_array(value).select { |item| selectattr_matches?(item, attr, test, compare_value) != invert }
         JSON::Any.new(filtered)

@@ -1,0 +1,39 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [braced when plugin failure] **********************************************
+[ERROR]: Task failed: A 'when' expression failed: The filter plugin 'ansible.builtin.items2dict' failed: items2dict requires a list of dictionaries, got [1] instead.
+
+Task failed.
+Origin: <WORK>/playbook.yml:6:7
+
+4   gather_facts: false
+5   tasks:
+6     - name: braced when plugin failure
+        ^ column 7
+
+<<< caused by >>>
+
+A 'when' expression failed: The filter plugin 'ansible.builtin.items2dict' failed.
+Origin: <WORK>/playbook.yml:9:13
+
+7       debug:
+8         msg: hi
+9       when: "{{ [1] | items2dict }}"
+              ^ column 13
+
+<<< caused by >>>
+
+items2dict requires a list of dictionaries, got [1] instead.
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: A 'when' expression failed: The filter plugin 'ansible.builtin.items2dict' failed: items2dict requires a list of dictionaries, got [1] instead."}
+...ignoring
+
+TASK [after task] **************************************************************
+ok: [localhost] => {
+    "msg": "after"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=2    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=1   
+

@@ -1,0 +1,25 @@
+---
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: loop hash chain
+      debug:
+        msg: "{{ item }}"
+      loop: "{{ [1] | map('hash', 'nosuch') }}"
+      ignore_errors: true
+    - name: loop items2dict chain
+      debug:
+        msg: "{{ item }}"
+      loop: "{{ [1] | items2dict }}"
+      ignore_errors: true
+    - name: loop comment origin chain
+      debug:
+        msg: "{{ item }}"
+      loop: "{{ ['x'] | map('comment', 'bogus') }}"
+      ignore_errors: true
+    - name: loop direct plugin failure
+      debug:
+        msg: "{{ item }}"
+      loop: "{{ ['abc'] | map('b64decode') }}"
+      ignore_errors: true

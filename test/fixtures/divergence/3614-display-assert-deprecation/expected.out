@@ -1,0 +1,71 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [whole template bool list] ************************************************
+ok: [localhost] => {
+    "changed": false,
+    "msg": "All assertions passed"
+}
+
+TASK [whole template condition list] *******************************************
+ok: [localhost] => {
+    "changed": false,
+    "msg": "All assertions passed"
+}
+
+TASK [whole template none] *****************************************************
+[ERROR]: Task failed: Empty conditional expressions are not allowed.
+
+Task failed.
+Origin: <WORK>/playbook.yml:14:7
+
+12       assert:
+13         that: "{{ conds }}"
+14     - name: whole template none
+         ^ column 7
+
+<<< caused by >>>
+
+Empty conditional expressions are not allowed. Broken conditionals can be temporarily allowed with the `ALLOW_BROKEN_CONDITIONALS` configuration option.
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Empty conditional expressions are not allowed."}
+...ignoring
+
+TASK [item template list still warns] ******************************************
+[ERROR]: Task failed: Conditional result (True) was derived from value of type 'list' at '<WORK>/playbook.yml:5:12'. Conditionals must have a boolean result.
+
+Task failed.
+Origin: <WORK>/playbook.yml:18:7
+
+16         that: "{{ none }}"
+17       ignore_errors: true
+18     - name: item template list still warns
+         ^ column 7
+
+<<< caused by >>>
+
+Conditional result (True) was derived from value of type 'list' at '<WORK>/playbook.yml:5:12'. Conditionals must have a boolean result.
+Origin: <WORK>/playbook.yml:20:16
+
+18     - name: item template list still warns
+19       assert:
+20         that: ["{{ bools }}"]
+                  ^ column 16
+
+Broken conditionals can be temporarily allowed with the `ALLOW_BROKEN_CONDITIONALS` configuration option.
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Conditional result (True) was derived from value of type 'list' at '<WORK>/playbook.yml:5:12'. Conditionals must have a boolean result."}
+...ignoring
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=4    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=2   
+
+[WARNING]: Deprecation warnings can be disabled by setting `deprecation_warnings=False` in ansible.cfg.
+[DEPRECATION WARNING]: Conditionals should not be surrounded by templating delimiters such as {{ }} or {% %}. This feature will be removed from ansible-core version 2.23.
+Origin: <WORK>/playbook.yml:20:16
+
+18     - name: item template list still warns
+19       assert:
+20         that: ["{{ bools }}"]
+                  ^ column 16
+

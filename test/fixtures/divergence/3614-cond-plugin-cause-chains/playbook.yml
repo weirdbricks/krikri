@@ -1,0 +1,44 @@
+---
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: when hash chain
+      debug:
+        msg: hi
+      when: "'x' | hash('nosuch')"
+      ignore_errors: true
+    - name: when reverse chain
+      debug:
+        msg: hi
+      when: "{{ 3 | reverse }}"
+      ignore_errors: true
+    - name: when comment origin chain
+      debug:
+        msg: hi
+      when: "'x' | comment('bogus')"
+      ignore_errors: true
+    - name: changed_when hash chain
+      debug:
+        msg: hi
+      changed_when: "'x' | hash('nosuch')"
+      ignore_errors: true
+    - name: failed_when items2dict chain
+      debug:
+        msg: hi
+      failed_when: "[1] | items2dict"
+      ignore_errors: true
+    - name: until hash chain
+      debug:
+        msg: hi
+      until: "'x' | hash('nosuch')"
+      retries: 1
+      delay: 0
+      ignore_errors: true
+    - name: until comment chain
+      debug:
+        msg: hi
+      until: "'x' | comment('bogus')"
+      retries: 1
+      delay: 0
+      ignore_errors: true
