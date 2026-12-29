@@ -267,7 +267,7 @@ src/krikri/jinja_host_context.cr	engine	-	pending	-	-	-	-	-
 src/krikri/jinja_syntax_text.cr	engine	-	pending	-	-	-	-	-
 src/krikri/jmespath.cr	engine	-	pending	-	-	-	-	-
 src/krikri/keyword_message.cr	engine	-	pending	-	-	-	-	-
-src/krikri/krikri_jinja_filters.cr	engine	-	pending	-	-	-	-	-
+src/krikri/krikri_jinja_filters.cr	engine	-	findings	0.9.4293	1fd61998a5	d9dcc0ce513f1a28d21af6d5f4a3a4cab7a4c8004a1e55c4b967685187ded781	#3641,#3642,#3643,#3644,#3645,#3646,#3647,#3648,#3649,#3650,#3651,#3652,#3653,#3654,#3655,#3656,#3657,#3658,#3659,#3660,#3661,#3662,#3663,#3664,#3665,#3666,#3667,#3668,#3669,#3670,#3671,#3672,#3673,#3674,#3675,#3676,#3677	36 parity divergences + 1 quality finding; see issues #3641-#3677
 src/krikri/krikri_jinja_lookups.cr	engine	-	pending	-	-	-	-	-
 src/krikri/local_executor.cr	engine	-	pending	-	-	-	-	-
 src/krikri/local_plugin_daemon.cr	engine	-	pending	-	-	-	-	-
