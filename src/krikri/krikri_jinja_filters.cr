@@ -1332,12 +1332,43 @@ module Krikri
       )
     end
 
-    # A registered async/connection result's integer-or-bool flag.
-    def self.async_field_truthy?(value : JSON::Any, field : String) : Bool
-      case raw = value.as_h?.try(&.[field]?).try(&.raw)
-      when Bool         then raw
-      when Int64, Int32 then raw != 0
-      else                   false
+    # ansible's async/connection result tests (plugins/test/core.py) require a
+    # MutableMapping and raise "The '<name>' test expects a dictionary" for
+    # anything else. `timedout` also demands a truthy nested `period` (a
+    # truthy non-mapping `timedout` crashes with Python's missing-`get`
+    # error), while `started`/`finished` warn on a non-async result and answer
+    # True when their key is absent.
+    def self.async_result_test(test_name : String, value : JSON::Any) : Bool
+      hash = value.as_h?
+      unless hash
+        detail_name = test_name == "reachable" ? "unreachable" : test_name
+        raise KrikriJinja::TemplateError.new(
+          PluginFailure.message("test", "ansible.builtin.#{test_name}",
+            "The '#{detail_name}' test expects a dictionary"), 0)
+      end
+      case test_name
+      when "reachable"
+        !async_result_test("unreachable", value)
+      when "timedout"
+        timedout = hash["timedout"]?
+        return false unless timedout && py_truthy(timedout)
+        period_holder = timedout.as_h?
+        unless period_holder
+          raise KrikriJinja::TemplateError.new(
+            PluginFailure.message("test", "ansible.builtin.timedout",
+              "'#{py_type_name(timedout)}' object has no attribute 'get'"), 0)
+        end
+        (period = period_holder["period"]?) ? py_truthy(period) : false
+      when "started", "finished"
+        if flag = hash[test_name]?
+          py_truthy(flag)
+        else
+          ResultDisplay.emit_display_warning(
+            "The '#{test_name}' test expects an async task, but a non-async task was tested")
+          true
+        end
+      else
+        (flag = hash["unreachable"]?) ? py_truthy(flag) : false
       end
     end
 
@@ -1701,10 +1732,9 @@ module Krikri
         end
       end
 
-      {"started", "timedout", "unreachable"}.each do |test_name|
-        KrikriJinjaFilters.register_json_test(test_name) { |value, _args, _kwargs| async_field_truthy?(value, test_name) }
+      {"started", "timedout", "unreachable", "reachable"}.each do |test_name|
+        KrikriJinjaFilters.register_json_test(test_name) { |value, _args, _kwargs| async_result_test(test_name, value) }
       end
-      KrikriJinjaFilters.register_json_test("reachable") { |value, _args, _kwargs| !async_field_truthy?(value, "unreachable") }
 
       # `abs` is Ansible's path test (os.path.isabs), not a number check:
       # live-verified, `'/etc/x' is abs` is True and `5 is abs` fails the
@@ -3706,7 +3736,7 @@ module Krikri
           # dictionary"). Undefined/missing operands still answer false
           # above (result nil). succeeded calls not failed(result) in
           # ansible-core, so its error names the failed test.
-          if hash.nil? && {"failed", "succeeded", "changed", "skipped"}.includes?(test_name)
+          if hash.nil? && {"failed", "succeeded", "changed", "skipped", "finished"}.includes?(test_name)
             detail_name = test_name == "succeeded" ? "failed" : test_name
             raise KrikriJinja::TemplateError.new(
               PluginFailure.message("test", "ansible.builtin.#{registered_name}",
@@ -3719,7 +3749,7 @@ module Krikri
             # no "succeeded" field of its own.
             !py_truthy(hash["failed"]? || JSON::Any.new(false))
           when "finished"
-            async_field_truthy?(result, "finished")
+            async_result_test("finished", result)
           when "changed"
             # A looped result is changed when any of its items is.
             py_truthy(hash["changed"]? || JSON::Any.new(false)) ||

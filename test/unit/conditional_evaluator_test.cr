@@ -1276,6 +1276,41 @@ describe Krikri::ConditionalEvaluator do
       Krikri::ConditionalEvaluator.evaluate("conn_ok is reachable", v).must_equal(true)
     end
 
+    # issue #3646: mirror plugins/test/core.py's MutableMapping requirement,
+    # nested timedout period, and non-async warning/True for started/finished.
+    it "matches ansible's async and connection result test semantics" do
+      v = Hash(String, JSON::Any).new
+      v["str"] = JSON::Any.new("x")
+      v["job"] = JSON.parse(%({"x": 1}))
+      v["timeout"] = JSON.parse(%({"timedout": {"period": 1}}))
+      v["no_period"] = JSON.parse(%({"timedout": {"period": 0}}))
+      v["bad_timeout"] = JSON.parse(%({"timedout": 1}))
+
+      {"timedout" => "timedout", "started" => "started", "finished" => "finished",
+       "unreachable" => "unreachable", "reachable" => "unreachable"}.each do |test_name, detail|
+        ex = assert_raises(Krikri::TestPluginError) do
+          Krikri::ConditionalEvaluator.evaluate("str is #{test_name}", v)
+        end
+        ex.message.to_s.must_equal("The test plugin 'ansible.builtin.#{test_name}' failed: " \
+                                   "The '#{detail}' test expects a dictionary")
+      end
+      Krikri::ConditionalEvaluator.evaluate("timeout is timedout", v).must_equal(true)
+      Krikri::ConditionalEvaluator.evaluate("no_period is timedout", v).must_equal(false)
+      Krikri::ConditionalEvaluator.evaluate("{'timedout': {'period': 1}} is timedout", v).must_equal(true)
+      ex = assert_raises(Krikri::TestPluginError) do
+        Krikri::ConditionalEvaluator.evaluate("'x' is timedout", v)
+      end
+      ex.message.to_s.must_equal("The test plugin 'ansible.builtin.timedout' failed: The 'timedout' test expects a dictionary")
+      ex = assert_raises(Krikri::TestPluginError) do
+        Krikri::ConditionalEvaluator.evaluate("bad_timeout is timedout", v)
+      end
+      ex.message.to_s.must_equal("The test plugin 'ansible.builtin.timedout' failed: 'int' object has no attribute 'get'")
+      Krikri::ResultDisplay.capture_stderr_warnings do
+        Krikri::ConditionalEvaluator.evaluate("job is started", v).must_equal(true)
+        Krikri::ConditionalEvaluator.evaluate("job is finished", v).must_equal(true)
+      end
+    end
+
     it "evaluates Jinja2 'is [not] <test>' expressions with krikri-jinja" do
       # Jinja2 built-in tests (`divisibleby` and friends) evaluate via
       # krikri-jinja (robertdebock.nomad's odd-count assert).

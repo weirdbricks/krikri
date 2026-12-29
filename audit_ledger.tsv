@@ -267,7 +267,7 @@ src/krikri/jinja_host_context.cr	engine	-	pending	-	-	-	-	-
 src/krikri/jinja_syntax_text.cr	engine	-	pending	-	-	-	-	-
 src/krikri/jmespath.cr	engine	-	pending	-	-	-	-	-
 src/krikri/keyword_message.cr	engine	-	pending	-	-	-	-	-
-src/krikri/krikri_jinja_filters.cr	engine	-	findings	0.9.4293	1fd61998a5	d9dcc0ce513f1a28d21af6d5f4a3a4cab7a4c8004a1e55c4b967685187ded781	#3641,#3642,#3643,#3644,#3645,#3646,#3647,#3648,#3649,#3650,#3651,#3652,#3653,#3654,#3655,#3656,#3657,#3658,#3659,#3660,#3661,#3662,#3663,#3664,#3665,#3666,#3667,#3668,#3669,#3670,#3671,#3672,#3673,#3674,#3675,#3676,#3677	36 parity divergences + 1 quality finding; see issues #3641-#3677
+src/krikri/krikri_jinja_filters.cr	engine	-	stale	0.9.4293	1fd61998a5	d9dcc0ce513f1a28d21af6d5f4a3a4cab7a4c8004a1e55c4b967685187ded781	#3641,#3642,#3643,#3644,#3645,#3646,#3647,#3648,#3649,#3650,#3651,#3652,#3653,#3654,#3655,#3656,#3657,#3658,#3659,#3660,#3661,#3662,#3663,#3664,#3665,#3666,#3667,#3668,#3669,#3670,#3671,#3672,#3673,#3674,#3675,#3676,#3677	36 parity divergences + 1 quality finding; see issues #3641-#3677
 src/krikri/krikri_jinja_lookups.cr	engine	-	pending	-	-	-	-	-
 src/krikri/local_executor.cr	engine	-	pending	-	-	-	-	-
 src/krikri/local_plugin_daemon.cr	engine	-	pending	-	-	-	-	-
@@ -2314,6 +2314,7 @@ test/fixtures/divergence/3630-merge-variables-repr-control/	divergence-case	corp
 test/fixtures/divergence/3630-wire-pymod-invalid-utf8/	divergence-case	corpus:3630-wire-pymod-invalid-utf8	pending	-	-	-	-	-
 test/fixtures/divergence/3631-template-content-required-args/	divergence-case	corpus:3631-template-content-required-args	pending	-	-	-	-	-
 test/fixtures/divergence/3632-float-text-1e15-boundary/	divergence-case	corpus:3632-float-text-1e15-boundary	pending	-	-	-	-	-
+test/fixtures/divergence/3646-async-result-tests-semantics/	divergence-case	corpus:3646-async-result-tests-semantics	pending	-	-	-	-	-
 test/fixtures/divergence/live/cases.txt#1445	divergence-case	corpus:live:1445	pending	-	-	-	-	-
 test/fixtures/divergence/live/cases.txt#1451	divergence-case	corpus:live:1451	pending	-	-	-	-	-
 test/fixtures/divergence/live/cases.txt#1466	divergence-case	corpus:live:1466	pending	-	-	-	-	-
@@ -4223,6 +4224,7 @@ test/integration/divergence_cases/3630-merge-variables-repr-control.cr	divergenc
 test/integration/divergence_cases/3630-wire-pymod-invalid-utf8.cr	divergence-case	corpus:3630-wire-pymod-invalid-utf8	pending	-	-	-	-	-
 test/integration/divergence_cases/3631-template-content-required-args.cr	divergence-case	corpus:3631-template-content-required-args	pending	-	-	-	-	-
 test/integration/divergence_cases/3632-float-text-1e15-boundary.cr	divergence-case	corpus:3632-float-text-1e15-boundary	pending	-	-	-	-	-
+test/integration/divergence_cases/3646-async-result-tests-semantics.cr	divergence-case	corpus:3646-async-result-tests-semantics	pending	-	-	-	-	-
 test/integration/divergence_corpus_test.cr	test-integration	-	pending	-	-	-	-	-
 test/integration/dnf_action_backend_resolution_test.cr	test-integration	-	pending	-	-	-	-	-
 test/integration/dnf_action_level_until_test.cr	test-integration	-	pending	-	-	-	-	-
