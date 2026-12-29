@@ -89,11 +89,42 @@ describe "audit ledger" do
 
   it "builds the audit subcommand's crush invocation" do
     args = AuditLedger.audit_args("/repo", 5, "plugin", nil, nil)
-    args[0, 8].must_equal(["run", "--yolo", "--cwd", "/repo", "--model", "neuralwatt/deepseek-v4.1-flash", "--reasoning-effort", "medium"])
+    args[0, 8].must_equal(["run", "--yolo", "--cwd", "/repo", "--model", "neuralwatt/deepseek-v4.1-flash-flex", "--reasoning-effort", "medium"])
     args.last.includes?("audit-sweep").must_equal(true)
     args.last.includes?("--next 5 --kind plugin").must_equal(true)
     with_model = AuditLedger.audit_args("/repo", 5, nil, "m", "/tmp/audit.log")
     with_model[4, 2].must_equal(["--model", "m"])
     with_model[8, 2].must_equal(["--log-file", "/tmp/audit.log"])
+  end
+
+  it "reports the audit log path" do
+    AuditLedger.audit_log_path("/repo", nil).must_equal("/repo/.crush/logs/crush.log")
+    AuditLedger.audit_log_path("/repo", "/tmp/a.log").must_equal("/tmp/a.log")
+  end
+
+  it "derives a per-unit default audit log file" do
+    root = File.join(Dir.tempdir, "krikri-audit-ledger-#{Process.pid}-#{Random.rand(1_000_000_000)}")
+    begin
+      picked = [AuditLedger::Row.new("src/krikri/shell.cr", "engine", "-", "pending")]
+      path = AuditLedger.default_audit_log_file(root, picked)
+      path.must_equal(File.join(root, ".crush", "logs", "audit", "src", "krikri", "shell.cr.log"))
+      File.directory?(File.dirname(path)).must_equal(true)
+    ensure
+      FileUtils.rm_rf(root)
+    end
+  end
+
+  it "collects issue numbers from the ledger" do
+    root = File.join(Dir.tempdir, "krikri-audit-ledger-#{Process.pid}-#{Random.rand(1_000_000_000)}")
+    FileUtils.mkdir_p(File.join(root, "plugins"))
+    File.write(File.join(root, "plugins", "a.cr"), "one\n")
+    sink = IO::Memory.new
+    begin
+      AuditLedger.cmd_sync(root, io: sink).must_equal(0)
+      AuditLedger.cmd_mark(root, "plugins/a.cr", "findings", "#12, #7,,", "note", io: sink).must_equal(0)
+      AuditLedger.ledger_issue_set(root).to_a.sort.must_equal(["#12", "#7"])
+    ensure
+      FileUtils.rm_rf(root)
+    end
   end
 end

@@ -17,6 +17,7 @@
 # krikri worktree without a sibling checkout or a suite compile.
 
 require "digest/sha256"
+require "file_utils"
 require "json"
 require "option_parser"
 
@@ -51,7 +52,7 @@ module AuditLedger
   }
 
   LIVE_CASES          = "test/fixtures/divergence/live/cases.txt"
-  DEFAULT_AUDIT_MODEL = "neuralwatt/deepseek-v4.1-flash"
+  DEFAULT_AUDIT_MODEL = "neuralwatt/deepseek-v4.1-flash-flex"
 
   record Unit, path : String, kind : String, group : String
   record LiveRow, key : String, line : String
@@ -868,20 +869,54 @@ module AuditLedger
     args
   end
 
-  private def announce_audit_targets(root : String, count : Int32, kind_filter : String?) : Int32?
+  private def select_audit_targets(root : String, count : Int32, kind_filter : String?) : Array(Row)?
     rows, errors = read_ledger(root)
     unless errors.empty?
       errors.each { |e| STDERR.puts "audit_ledger: #{e}" }
-      return 2
+      return nil
     end
-    picked = pick_next(rows, enumerate(root), root, count, kind_filter)
-    if picked.empty?
-      puts "No pending or stale units to audit."
-      return 0
+    pick_next(rows, enumerate(root), root, count, kind_filter)
+  end
+
+  def audit_log_path(root : String, log_file : String?) : String
+    log_file ? File.expand_path(log_file, root) : File.join(root, ".crush", "logs", "crush.log")
+  end
+
+  def default_audit_log_file(root : String, picked : Array(Row)) : String
+    log_file = if picked.size == 1
+                 rel = picked[0].path.chomp("/")
+                 File.join(root, ".crush", "logs", "audit", "#{rel}.log")
+               else
+                 first = File.basename(picked[0].path.chomp("/"))
+                 File.join(root, ".crush", "logs", "audit", "batch-#{picked.size}-#{first}.log")
+               end
+    FileUtils.mkdir_p(File.dirname(log_file))
+    log_file
+  end
+
+  def ledger_issue_set(root : String) : Set(String)
+    issues = Set(String).new
+    rows, errors = read_ledger(root)
+    return issues unless errors.empty?
+    rows.each do |row|
+      next if row.issues == "-"
+      row.issues.split(',').each do |issue|
+        cleaned = issue.strip
+        issues << cleaned unless cleaned.empty? || cleaned == "-"
+      end
     end
-    picked.each { |row| puts "Auditing #{row.path} ..." }
+    issues
+  end
+
+  private def finish_audit(root : String, before : Set(String), status : Int32) : Int32
+    created = (ledger_issue_set(root) - before).size
+    if status == 0
+      puts "Audit Complete - created #{created} issues"
+    else
+      puts "Audit Incomplete (exit #{status}) - created #{created} issues"
+    end
     STDOUT.flush
-    nil
+    status
   end
 
   private def validate_audit(count : Int32, kind_filter : String?) : Bool
@@ -928,20 +963,29 @@ module AuditLedger
     end
     return 2 unless validate_audit(count, kind_filter)
 
+    picked = select_audit_targets(root, count, kind_filter)
+    return 2 unless picked
+    if picked.empty?
+      puts "No pending or stale units to audit."
+      return 0
+    end
+    log_file ||= default_audit_log_file(root, picked)
     args = audit_args(root, count, kind_filter, model, log_file)
     if dry_run
       puts "crush #{args.map { |arg| arg.includes?(' ') ? arg.inspect : arg }.join(' ')}"
       return 0
     end
-    if early = announce_audit_targets(root, count, kind_filter)
-      return early
-    end
-    begin
+    picked.each { |row| puts "Auditing #{row.path} ..." }
+    puts "Log: #{audit_log_path(root, log_file)}"
+    STDOUT.flush
+    before_issues = ledger_issue_set(root)
+    status = begin
       Process.run("crush", args, chdir: root).exit_code
     rescue ex : File::NotFoundError
       STDERR.puts "audit_ledger: cannot run crush (not found in PATH): #{ex.message}"
-      2
+      return 2
     end
+    finish_audit(root, before_issues, status)
   end
 
   def main(argv : Array(String)) : Int32
