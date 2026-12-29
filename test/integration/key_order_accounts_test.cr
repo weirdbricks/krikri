@@ -4,7 +4,7 @@ require "json"
 
 # Registered-result key order (and value shapes) for the user/group/
 # authorized_key/known_hosts plugins, pinned to what REAL ansible-core
-# 2.19.11 (+ ansible.posix 2.2.2) registers - each shape observed through
+# 2.19.11 (+ ansible.posix 2.2.2) originally registered - each shape observed through
 # `{{ r | to_json }}` on a registered task, once in krikri-role-tester
 # round 992000 against a real Ubuntu 22.04 Atlantic host and once replayed
 # probe-by-probe in a local root podman ubuntu:22.04 container (the -v
@@ -301,7 +301,7 @@ describe "authorized_key plugin result key order" do
     ])
   end
 
-  it "fails a garbage key with Ansible's plain fail shape [failed, msg, changed, exception]" do
+  it "fails a garbage key with Ansible's plain module-wire fail shape [failed, msg, changed, exception]" do
     result = PluginSpecHelper.run("authorized_key", {
       "user" => "root", "key" => "not-a-real-ssh-key", "state" => "present",
     })
@@ -411,10 +411,10 @@ describe "user plugin result key order" do
 
   # A create that useradd itself rejects (uid 0 is taken) exercises the
   # fail_json(name=, msg=err, rc=rc) shape: the registered order puts the
-  # kwargs first (name, rc), then failed, msg, changed, exception
-  # (live-verified vs 2.19.11: [name, rc, failed, msg, changed,
+  # module kwargs first (name, rc), then the 2.21.6 field block
+  # (originally captured vs 2.19.11: [name, rc, failed, msg, changed,
   # exception]). Safe on any host: uid 0 always fails, root or not.
-  it "serializes a useradd command failure as [name, rc, failed, msg, changed, exception]" do
+  it "serializes a useradd command failure with the 2.21.6 field block leading the module keys" do
     result = PluginSpecHelper.run("user", {
       "name" => "krikri-kop-uidfail", "uid" => "0",
     })
@@ -469,7 +469,7 @@ describe "group plugin result key order" do
   # [name, failed, msg, changed, exception]). Safe on any host: gid_max
   # below gid_min makes groupadd refuse without creating anything, root
   # or not.
-  it "serializes a groupadd command failure as [name, failed, msg, changed, exception]" do
+  it "serializes a groupadd command failure with the 2.21.6 field block leading the module keys" do
     result = PluginSpecHelper.run("group", {
       "name" => "krikri-kop-gidfail", "gid_max" => "86",
     })

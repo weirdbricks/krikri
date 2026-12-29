@@ -1,8 +1,11 @@
 require "../minitest_helper"
 require "file_utils"
 
-# ansible-core 2.19.11's registered ini_file result key order -
-# live-verified via `{{ r | to_json }}` on registered ini_file: tasks:
+# ini_file module-wire result key order, captured against ansible-core
+# 2.19.11 (the plugin's own exit_json order). Registered results are
+# restacked by ResultShape into 2.21.6's field-led export (changed,
+# failed, warnings/deprecations/ansible_facts, ...); pinned via
+# `{{ r | to_json }}` on ini_file: tasks:
 # changed, diff, msg, path, then backup_file only when a backup was
 # taken, then the add_path_info stat block, failed - identical on
 # create, change, remove and no-op runs. failed: false is backfilled by

@@ -1,8 +1,9 @@
 require "../minitest_helper"
 require "file_utils"
 
-# ansible-core 2.19.11's gather_facts ACTION plugin (live-verified in this
-# repo's output-parity sweep, issue #760):
+# ansible-core 2.21.6's gather_facts ACTION plugin (live-verified; the
+# shapes below were originally captured against 2.19.11 in this repo's
+# output-parity sweep, issue #760, and re-confirmed on 2.21.6):
 #
 # - the action pops `parallel` off the task args -
 #   `task_vars.pop('ansible_facts_parallel', self._task.args.pop('parallel',
@@ -44,7 +45,7 @@ ensure
   FileUtils.rm_rf(async_dir) if async_dir
 end
 
-describe "gather_facts parallel matches Ansible 2.19.11 strict boolean conversion" do
+describe "gather_facts parallel matches Ansible 2.21.6 strict boolean conversion" do
   it "fails a non-boolean parallel string with Ansible's strict message" do
     status, output = run_playbook(<<-YAML)
       - hosts: localhost

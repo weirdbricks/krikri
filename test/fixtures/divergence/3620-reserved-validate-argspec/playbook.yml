@@ -1,0 +1,13 @@
+# Issue #3620: ansible-core 2.21 added `validate_argspec` to the reserved
+# variable names returned by vars/reserved.get_reserved_names(), so a play
+# var of that name warns at load with the key's own Origin block. The pin
+# was still 2.19.11's list and stayed silent.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    validate_argspec: 1
+  tasks:
+    - name: show
+      ansible.builtin.debug:
+        msg: hi

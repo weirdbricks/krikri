@@ -1,8 +1,11 @@
 require "../minitest_helper"
 require "file_utils"
 
-# ansible-core 2.19.11's registered tempfile result key order -
-# live-verified via `{{ r | to_json }}` on registered tempfile: tasks:
+# tempfile module-wire result key order, captured against ansible-core
+# 2.19.11 (the plugin's own exit_json order). Registered results are
+# restacked by ResultShape into 2.21.6's field-led export (changed,
+# failed, warnings/deprecations/ansible_facts, ...); pinned via
+# `{{ r | to_json }}` on tempfile: tasks:
 # changed, path, then the add_path_info stat block, failed - identical
 # for state file and directory (mode 0600/0700 from mktemp itself), and
 # unchanged with explicit path/prefix/suffix. No msg key. failed: false

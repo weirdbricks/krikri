@@ -1,7 +1,8 @@
 module Krikri
   # Emulation of the `ansible.posix.profile_tasks` aggregate callback
-  # (byte-shaped against ansible-core 2.19.11 + ansible.posix 2.1.0,
-  # live-verified): a timestamp line under every TASK / RUNNING HANDLER
+  # (byte-shaped against ansible-core 2.21.6 + ansible.posix 2.2.2;
+  # originally captured on 2.19.11 + ansible.posix 2.1.0): a timestamp line
+  # under every TASK / RUNNING HANDLER
   # banner - `<weekday> <day> <month> <year>  <HH:MM:SS> <tz-offset>
   # (<previous task's wall clock>)       <running total> ******` - and a
   # TASKS RECAP block after PLAY RECAP listing every tracked task sorted
@@ -32,7 +33,8 @@ module Krikri
   #
   # Deliberately not implemented (see KNOWN_MISSING.md): the callback's
   # own config surface (PROFILE_TASKS_TASK_OUTPUT_LIMIT,
-  # PROFILE_TASKS_SORT_ORDER, PROFILE_TASKS_SUMMARY_ONLY) and the -vv+
+  # PROFILE_TASKS_SORT_ORDER, PROFILE_TASKS_SUMMARY_ONLY, and
+  # ansible.posix 2.2's PROFILE_TASKS_DATETIME_FORMAT) and the -vv+
   # per-row `task path:` line.
   module ProfileTasks
     # The real callback's default `task_output_limit`.
@@ -130,7 +132,7 @@ module Krikri
       # The real callback rows off `Display.columns - 9`: a name field
       # padded with dashes to columns-9, then the value right-aligned in
       # 9 columns - a 79-wide row on a non-tty (live-verified off-by-one
-      # against 2.19.11: row_width is columns, NOT columns+1).
+      # against 2.21.6: row_width is columns, NOT columns+1).
       row_width = OutputBanner.columns
       ranked.first(RECAP_ROW_LIMIT).each do |stat|
         left = "#{stat.name} ".ljust(row_width - 9, '-')

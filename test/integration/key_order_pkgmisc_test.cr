@@ -7,8 +7,9 @@ require "../../src/krikri/ssh_manager"
 
 # Registered-result key orders (and spot values) for the round-993004
 # kop_pkg_misc probe family - synchronize, subversion, apache2_module,
-# openssl_csr/openssl_csr_info - pinned to what REAL
-# ansible-core 2.19.11 registered on the real host, captured per probe by
+# openssl_csr/openssl_csr_info - originally captured from what REAL
+# ansible-core 2.19.11 registered on the real host, re-verified for
+# 2.21.6's field-led export, captured per probe by
 # the probe role's `KEYORDER|<probe>|{{ r | to_json }}` debug lines in
 # ~/scratch/krt-results/993004_atlantic_local_kop_pkg_misc/cold_py.out
 # (cold_py = real; the fix that aligned the plugins is commit 7eb185ad).
@@ -113,7 +114,7 @@ describe "kop_pkg_misc round 993004 keyorder: openssl_csr/openssl_csr_info" do
     dump["failed"].as_bool.must_equal(false)
   end
 
-  it "registers openssl_csr_info's query as the 27-key subject-first info shape with failed/changed last" do
+  it "registers openssl_csr_info's query in the 2.21.6 field-led info shape" do
     # Real probe openssl_csr_info_query (27 keys, starts with subject,
     # no leading changed, ends failed, changed - the Ansible module's
     # get_info keys in real order, then the controller backfill).
@@ -198,7 +199,7 @@ describe "kop_pkg_misc round 993004 keyorder: openssl_csr/openssl_csr_info" do
     dumps["exists"]["signature_valid"].as_bool.must_equal(true)
   end
 
-  it "registers openssl_csr_info's missing-file failure as [failed, msg, changed, exception] with Ansible's wording" do
+  it "registers openssl_csr_info's missing-file failure as [changed, failed, warnings, ansible_facts, exception, msg] with Ansible's wording" do
     # Real probe openssl_csr_info_fail (path /var/tmp/kop_nosuch.csr):
     # [failed, msg, changed, exception], msg "Error while reading CSR
     # file from disk: [Errno 2] No such file or directory: '<path>'".
@@ -234,7 +235,7 @@ describe "kop_pkg_misc round 993004 keyorder: openssl_csr/openssl_csr_info" do
 end
 
 describe "kop_pkg_misc round 993004 keyorder: apache2_module failure" do
-  it "registers the a2enmod failure as [rc, stdout, stderr, failed, msg, stdout_lines, stderr_lines, changed, exception]" do
+  it "registers the a2enmod failure with the 2.21.6 field block leading the module keys" do
     # Real probe apache2_module_fail (enable a nonexistent module):
     # Ansible's a2enmod exits 1 with "ERROR: Module <name> does not exist!"
     # on stderr; the registered result carries the command-tool kwargs
@@ -293,7 +294,7 @@ describe "kop_pkg_misc round 993004 keyorder: apache2_module failure" do
 end
 
 describe "kop_pkg_misc round 993004 keyorder: subversion failure" do
-  it "registers the svn checkout failure as [cmd, rc, stdout, stderr, failed, msg, stdout_lines, stderr_lines, changed, exception]" do
+  it "registers the svn checkout failure with the 2.21.6 field block leading the module keys" do
     # Real probe subversion_fail (checkout a nonexistent file:// repo):
     # run_command(check_rc=True)'s own failure shape - cmd/rc/stdout/
     # stderr lead, failed/msg follow, the *_lines splits, then changed

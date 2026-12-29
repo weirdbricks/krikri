@@ -62,7 +62,7 @@ describe "lineinfile plugin" do
     result["msg"].as_s.must_equal("'utf-8' codec can't decode byte 0xff in position 3: invalid start byte")
   end
 
-  it "returns only backup/changed/msg (plus found for absent) like Ansible 2.19.11 - no path/line/state keys" do
+  it "returns only backup/changed/msg (plus found for absent) like Ansible 2.21.6 - no path/line/state keys" do
     path = PluginSpecHelper.tmp_path("lineinfile-return-keys.txt")
     File.write(path, "keep\ndrop\n")
 
@@ -138,7 +138,7 @@ describe "lineinfile plugin" do
     File.read(path).must_equal(after_cold)
   end
 
-  it "matches Ansible's NON-idempotent multi-line replacement byte for byte (regression: the previous span-check made this converge, but ansible-core 2.19.11 grows the file on every run - live-verified: the multi-line value replaces only the first physical line, whose remaining prefix re-matches the regexp on the next run, appending another copy of the non-first lines each time)" do
+  it "matches Ansible's NON-idempotent multi-line replacement byte for byte (regression: the previous span-check made this converge, but ansible-core 2.21.6 grows the file on every run - live-verified: the multi-line value replaces only the first physical line, whose remaining prefix re-matches the regexp on the next run, appending another copy of the non-first lines each time)" do
     path = PluginSpecHelper.tmp_path("lineinfile-multiline-embedded.txt")
     File.delete(path) if File.exists?(path)
     value = "foo\nbar\nbaz\n"
@@ -524,7 +524,7 @@ describe "lineinfile plugin" do
     result["found"].as_i.must_equal(2)
   end
 
-  it "reports an explicit empty-string msg on the wire when nothing changed, like Ansible 2.19.11" do
+  it "reports an explicit empty-string msg on the wire when nothing changed, like Ansible 2.21.6" do
     path = PluginSpecHelper.tmp_path("lineinfile-msg-noop.txt")
     File.write(path, "alpha\n")
 
@@ -591,7 +591,7 @@ describe "lineinfile plugin" do
 
   # In --diff mode the SAME two-entry list carries the real text - the
   # headers stay bare and the content entry leads with before/after
-  # (live-verified vs 2.19.11 and 2.21.6: the callback is what prints
+  # (live-verified vs 2.21.6: the callback is what prints
   # "--- before: <path> (content)").
   it "carries the content text in the diff list's first entry under --diff" do
     path = PluginSpecHelper.tmp_path("lineinfile-diff-mode.txt")
@@ -611,7 +611,7 @@ describe "lineinfile plugin" do
     diff[1].as_h["before_header"].as_s.must_equal("#{path} (file attributes)")
   end
 
-  it "always carries a diff list on the wire (content + file-attributes entries), like Ansible 2.19.11 at -vvv" do
+  it "always carries a diff list on the wire (content + file-attributes entries), like Ansible 2.21.6 at -vvv" do
     path = PluginSpecHelper.tmp_path("lineinfile-wire-diff.txt")
     File.write(path, "alpha\n")
 

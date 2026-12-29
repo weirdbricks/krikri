@@ -7,7 +7,7 @@ require "./python_repr"
 module Krikri
   # include_role:/import_role:'s own boolean keywords (`public:`,
   # `allow_duplicates:`, `rolespec_validate:`, `rescuable:`) are converted to a Python
-  # bool by ansible-core 2.19.11 BEFORE the role itself is
+  # bool by ansible-core 2.21.6 BEFORE the role itself is
   # resolved, and a value that is not a bool at all fails the task with a
   # three-link cause chain:
   #
@@ -32,7 +32,7 @@ module Krikri
   # ansible's own BOOLEANS set (case-insensitive y/yes/on/1/true/t and
   # n/no/off/0/false/f), plus 0/1 and 0.0/1.0 as numbers, plus None;
   # every other number, list and mapping is refused (live-verified vs
-  # 2.19.11: `public: 2` fails, `public: 1` does not).
+  # 2.21.6; originally captured on 2.19.11: `public: 2` fails, `public: 1` does not).
   #
   # Lives in its own file because both the parser (which needs it at
   # parse time, for import_role:) and the task executor (which needs it
@@ -42,8 +42,8 @@ module Krikri
     # Ansible's own conversion order - public is converted before
     # allow_duplicates, which is converted before rolespec_validate, which
     # is converted before rescuable
-    # (live-verified vs 2.19.11 for the first three, vs 2.21.6 for
-    # rescuable: a task with both rolespec_validate and rescuable
+    # (live-verified vs 2.21.6; originally captured on 2.19.11 for the
+    # first three, with rescuable re-verified on 2.21.6: a task with both rolespec_validate and rescuable
     # unconvertible reports `rolespec_validate`).
     KEYWORDS = %w[public allow_duplicates rolespec_validate rescuable]
 

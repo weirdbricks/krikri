@@ -1,8 +1,11 @@
 require "../minitest_helper"
 require "file_utils"
 
-# ansible-core 2.19.11's registered assemble result key order -
-# live-verified via `{{ r | to_json }}` on registered assemble: tasks:
+# assemble module-wire result key order, captured against ansible-core
+# 2.19.11 (the plugin's own exit_json order). Registered results are
+# restacked by ResultShape into 2.21.6's field-led export (changed,
+# failed, warnings/deprecations/ansible_facts, ...); pinned via
+# `{{ r | to_json }}` on assemble: tasks:
 # src, dest, checksum, md5sum, then backup_file only when a backup was
 # taken, then changed, msg, the stat block, failed - IDENTICAL on
 # changed and unchanged runs (the checksums ride the no-op result

@@ -5,8 +5,8 @@ require "./param_sentinels"
 module Krikri
   # Byte-exact ports of the two serializers behind ansible's to_json /
   # to_nice_json / to_yaml / to_nice_yaml filters: Python's json.dumps and
-  # PyYAML's yaml.dump (AnsibleDumper, allow_unicode=True). Verified against
-  # ansible-core 2.19.11 output for scalars, nested collections, quoting
+  # PyYAML's yaml.dump (AnsibleDumper, allow_unicode=True). Originally
+  # verified against ansible-core 2.19.11 output for scalars, nested collections, quoting
   # edge cases, flow/block selection and 80-column wrapping.
   module PyDump
     # ---- json.dumps -----------------------------------------------------

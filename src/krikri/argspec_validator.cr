@@ -61,7 +61,7 @@ module Krikri
     # and boolean(remote_src, strict=False) is not True - falsy spellings,
     # invalid spellings ('timjjr'), explicit None and non-1 native numbers
     # all land here (see Krikri.lenient_boolean_true? for the exact
-    # predicate, live-verified vs 2.19.11). An ABSENT remote_src takes the
+    # predicate, live-verified vs 2.21.6). An ABSENT remote_src takes the
     # module branch (the action's default is the string 'yes').
     private def assemble_action_local_path?(params : Hash(String, String)) : Bool
       return false unless params.has_key?("remote_src")
@@ -432,7 +432,7 @@ module Krikri
         # AnsibleActionFail, raised before the module (and its argspec
         # validation) ever runs, so real renders the collapsed action-level
         # chain, not the generic "Module failed." one (live-verified vs
-        # 2.19.11). The module's own copy of the check (truthy remote_src)
+        # 2.21.6). The module's own copy of the check (truthy remote_src)
         # words it differently ("failed to parse body as form-multipart:
         # Mapping is required, ..."), so the prefix match cannot swallow it.
         msg.starts_with?("body must be mapping, cannot be type ")
@@ -490,7 +490,7 @@ module Krikri
       # action-plugin-level failure, a skip or an unreachable never run
       # the module, so they print nothing; and an uncaught module
       # exception drops it - Ansible's crash wrapper builds its result
-      # without the collected deprecations (all live-verified vs 2.19.11
+      # without the collected deprecations (all live-verified vs 2.21.6
       # with openssl_pkcs12's maciter_size). Module-level failures emit
       # right here (the module has "run" - bootstrap and all - and
       # fail_json'd); a passing validation defers to the module's actual
@@ -641,7 +641,7 @@ module Krikri
     # TRUTHINESS checks, not key-presence checks: a non-string YAML
     # literal that is falsy (false, 0, 0.0 - the parser marks those, see
     # NON_STRING_PARAM_PREFIX) or an empty string counts as "not
-    # provided" exactly like a missing key (live-verified vs 2.19.11:
+    # provided" exactly like a missing key (live-verified vs 2.21.6:
     # `dest: false`/`dest: 0`/`dest: ""` all fail "dest is required",
     # `src: 0` with no content fails "src (or content) is required",
     # while `src: 0` WITH content runs the content path - the falsy src
@@ -649,7 +649,7 @@ module Krikri
     # check on top of that (`not source and content is None`), so an
     # explicitly null `content:` counts as not provided too - unlike an
     # empty string, which is a legitimate whole-file value - and must
-    # reach "src (or content) is required" (live-verified vs 2.19.11:
+    # reach "src (or content) is required" (live-verified vs 2.21.6:
     # `content: "{{ nullvar }}"` with a null var fails while
     # `content: "{{ emptystring }}"` writes the empty file; issue #20).
     # assemble's own check is a None check instead:
@@ -767,7 +767,7 @@ module Krikri
       # _create_remote_copy_args, which drops the two action-only keys
       # `content` and `decrypt` (copy.py:47-49) - `decrypt` is not in the
       # copy spec at all, so a template or copy task that sets it is never
-      # rejected for it (live-verified vs 2.19.11: `decrypt: notabool`
+      # rejected for it (live-verified vs 2.21.6: `decrypt: notabool`
       # plus a typo'd option reports the typo, not decrypt).
       if module_name == "ansible.builtin.copy"
         params = params.reject { |key, _| key == "content" || key == "decrypt" }
@@ -781,14 +781,14 @@ module Krikri
       # same before it even delegates) - so the copy module never sees a
       # non-boolean `follow`: an invalid spelling is simply False and can
       # never fail the task, not even when a typo'd option is present
-      # alongside it (live-verified vs 2.19.11: template with
+      # alongside it (live-verified vs 2.21.6: template with
       # `follow: hcsjhk` plus `gropu` fails with copy's
       # Unsupported-parameters error, and a wrong-typed `backup:` alongside
       # a bad `follow` reports the backup bool error). copy's own action
       # plugin only takes that path when remote_src is FALSY under the very
       # same boolean(strict=False) (copy.py:422) - a truthy one hands the
       # raw args to the module, where a bad `follow` DOES fail the spec
-      # (live-verified vs 2.19.11).
+      # (live-verified vs 2.21.6).
       if module_name == "ansible.builtin.template" ||
          (module_name == "ansible.builtin.copy" && !Krikri.lenient_boolean_true?(params["remote_src"]?))
         if follow = params["follow"]?
@@ -813,7 +813,7 @@ module Krikri
     # ignore_hidden/decrypt) - so the module-level argument validation
     # that rejects anything is COPY's spec, not assemble's: the message
     # names (ansible.legacy.copy) and lists copy's own supported
-    # parameters (live-verified vs 2.19.11: a typo'd
+    # parameters (live-verified vs 2.21.6: a typo'd
     # ignoer_hidden/mode_bogus fails through copy's spec, not
     # assemble's). The branch predicate is NOT boolean(remote_src,
     # strict=False), not a falsy-spelling list: an INVALID spelling
@@ -873,7 +873,7 @@ module Krikri
     #     CONTROLLER (_find_needle) and staged to the target; a file that
     #     isn't there fails with _find_needle's own message, which is why
     #     that one - and only that one - carries a "Task failed: " prefix
-    #     INSIDE msg (live-verified vs 2.19.11: the fatal dump shows
+    #     INSIDE msg (live-verified vs 2.21.6: the fatal dump shows
     #     {"msg": "Task failed: Could not find or access '...' on the
     #     Ansible Controller.\nIf you are using a module and expect the
     #     file to exist on the remote, see the remote_src option"}, while
@@ -890,7 +890,7 @@ module Krikri
     #     plugins/uri.cr). Ansible sees the TEMPLATED args here, so every
     #     non-bool scalar/container reports its _AnsibleTagged* subclass
     #     name while a bool stays plain `bool` (live-verified vs
-    #     2.19.11 across NoneType/bool/str/int/float/list).
+    #     2.21.6 across NoneType/bool/str/int/float/list).
     #
     # The staging itself stays unimplemented for a genuinely remote target
     # (and so does its transfer-failure message, which embeds the
@@ -1028,14 +1028,14 @@ module Krikri
     # Its own order: the string-typed option coercion, then the state
     # check, then src/dest, then newline_sequence - all before the copy
     # module ever sees the args. `state` is a None check, so a `state:`
-    # with no value passes (live-verified vs 2.19.11: `state: present`
+    # with no value passes (live-verified vs 2.21.6: `state: present`
     # plus a typo'd option reports the state error, and copy's
     # unsupported-parameter error never gets to run).
     #
     # The content escape only covers a GIVEN content: real template.py
     # never reads `content` at all (its check is `source is None or dest
     # is None`), so an explicitly null `content:` must not satisfy it -
-    # live-verified vs 2.19.11: `template:` with a null `content:` and no
+    # live-verified vs 2.21.6: `template:` with a null `content:` and no
     # src fails "src and dest are required" while the post-action pass's
     # injected rendered content (which may itself render empty, but is
     # then a real "", not a null) keeps falling through to the spec
@@ -2235,7 +2235,7 @@ module Krikri
     # ansible_service_mgr when it is "auto"). A use: value with no
     # spec-table entry of its own (openrc, upstart, ...) falls back to
     # the generic module behind the delegating action, whose spec is the
-    # delegating entry's own. Live-verified vs ansible-core 2.19.11:
+    # delegating entry's own. Live-verified vs ansible-core 2.21.6:
     # `service: {use: service, force: true}` fails with "Unsupported
     # parameters for (ansible.legacy.service) module: force. Supported
     # parameters include: arguments, enabled, name, pattern, runlevel,
@@ -2450,7 +2450,7 @@ module Krikri
         # walk (Ansible's check_type_list runs the element checker inline),
         # so uri's status_code element failure is part of the types pass
         # and beats any later option's type error and every choices check
-        # (live-verified vs 2.19.11).
+        # (live-verified vs 2.21.6).
         error = elements_type_error(name, spec, raw, non_string_natives[name]?, non_string_lists[name]?)
         return error if error
       end
@@ -3005,7 +3005,7 @@ module Krikri
     # repr in the "we were unable to convert to <name>" slot and its
     # TypeError text behind it. A None value is skipped by the validator
     # itself (neither required nor defaulted), so a bare `var:` never
-    # fails (live-verified vs 2.19.11: var: 5 / var: true / var: [a, b]).
+    # fails (live-verified vs 2.21.6: var: 5 / var: true / var: [a, b]).
     private def plain_string_native?(native : JSON::Any?) : Bool
       return false unless native
       raw = native.raw
@@ -3105,7 +3105,7 @@ module Krikri
     # here (str/path/raw elements coerce leniently), so only those two
     # are mirrored. The first failing element's error wins, wrapped as
     # "Elements value for option ..." instead of "argument ..." (live-
-    # verified vs 2.19.11: uri status_code [200, abc] / [1.5] / [null] /
+    # verified vs 2.21.6: uri status_code [200, abc] / [1.5] / [null] /
     # [[1]]; openssl_csr subject_ordered [str, str] against
     # elements=dict - which beats required_together, both being
     # AnsibleModule init checks).

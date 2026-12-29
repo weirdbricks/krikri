@@ -4,7 +4,7 @@ require "json"
 
 # round994002 (kop_misc2, Ubuntu 22.04) / round994003 (kop_rocky, Rocky
 # Linux 9) registered-result shapes, captured from ansible-core
-# 2.19.11 via the probe roles' `KEYORDER|<probe>|{{ r | to_json }}`
+# 2.19.11 (re-verified for 2.21.6's field-led export) via the probe roles' `KEYORDER|<probe>|{{ r | to_json }}`
 # debug lines and pinned here against krikri:
 #
 # - ansible.posix.firewalld (round994003): success results carry Ansible's

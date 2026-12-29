@@ -101,8 +101,10 @@ module Krikri
       # unconditional (see ResultDisplay's empty-msg branch).
       return debug_var(var_name) if var_name
 
-      # Ansible's registered debug msg result runs msg, failed, changed
-      # (live-verified vs 2.19.11 via `{{ r | to_json }}`), and an
+      # This action's own wire result runs msg, failed, changed (the
+      # insertion order originally captured vs 2.19.11), which 2.21's
+      # ResultShape field-led restack exports as changed, failed, msg on
+      # register (live-verified vs 2.21.6 via `{{ r | to_json }}`); an
       # explicitly empty msg stays in that dict (`"msg": ""`) - its
       # exit_json emits the msg key even when the caller passed "" - so the
       # empty key must reach the dump, both for the loop-item and the
@@ -426,8 +428,10 @@ module Krikri
       # stays `true`, an int `0`, an object nested) - live-verified
       # 2026-09-24: `debug: var=r.changed` prints `"r.changed": true`,
       # not a quoted string. Only the unresolvable case is a string.
-      # Ansible's registered debug var: result runs the VARIABLE-NAME key,
-      # failed, changed (live-verified vs 2.19.11 via `{{ r | to_json }}`).
+      # The action's own wire debug var: result runs the VARIABLE-NAME
+      # key, failed, changed (originally captured vs 2.19.11); 2.21's
+      # ResultShape field-led restack exports changed, failed, ... then
+      # the variable-name key on register (live-verified vs 2.21.6).
       # A stored date/datetime marker must render as JSON isoformat here
       # (real's debug var result holds the Python object, which the result
       # encoder serializes ISO), never the raw wire marker (issue #3626).
@@ -492,8 +496,8 @@ module Krikri
       "#{Krikri::EXPRESSION_RENDER_PREFIX}#{detail}"
     end
 
-    # An unresolvable `var:` still SUCCEEDS, carrying 2.19.11's inline error
-    # marker under the raw var text (older releases printed "VARIABLE IS
+    # An unresolvable `var:` still SUCCEEDS, carrying the inline error
+    # marker under the raw var text (2.21.6, live-verified; older releases printed "VARIABLE IS
     # NOT DEFINED!"). The marker's origin/excerpt warning block is emitted
     # later by ResultDisplay off this text.
     private def undefined_var_result(var_name : String, undefined_msg : String) : ActionResult

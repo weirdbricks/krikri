@@ -1,8 +1,11 @@
 require "../minitest_helper"
 require "file_utils"
 
-# ansible-core 2.19.11's registered lineinfile result key orders -
-# live-verified via `{{ r | to_json }}` on registered lineinfile: tasks.
+# lineinfile module-wire result key order, captured against ansible-core
+# 2.19.11 (the plugin's own exit_json order). Registered results are
+# restacked by ResultShape into 2.21.6's field-led export (changed,
+# failed, warnings/deprecations/ansible_facts, ...); pinned via
+# `{{ r | to_json }}` on lineinfile: tasks.
 # state=present runs changed, msg, backup, diff, failed - backup: ""
 # even when no backup was taken and msg: "" on an already-correct
 # re-run; state=absent leads with a `found` count right after changed:

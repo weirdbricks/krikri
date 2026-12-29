@@ -132,8 +132,10 @@ module Krikri
       if cacheable
         extra["_ansible_facts_cacheable"] = JSON::Any.new(true)
       end
-      # Ansible's registered set_fact result runs ansible_facts, failed,
-      # changed (live-verified vs 2.19.11 via `{{ r | to_json }}`).
+      # This action's own wire result runs ansible_facts, failed,
+      # changed (originally captured vs 2.19.11), which 2.21's ResultShape
+      # field-led restack exports as changed, failed, ansible_facts on
+      # register (live-verified vs 2.21.6).
       ActionResult.final(ActionResult.plugin_result_json(false, false, "", extra,
         key_order: ["ansible_facts", "failed", "changed"]))
     end

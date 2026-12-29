@@ -16,11 +16,11 @@ end
 
 # A failure raised BEFORE any module runs (param templating, when:
 # evaluation, loop-source resolution) registers changed=false in
-# ansible-core 2.19.11: the fatal line dumps {"changed": false, "msg":
+# ansible-core 2.21.6: the fatal line dumps {"changed": false, "msg":
 # "Task failed: ..."} and the registered var reads back .changed as
-# False (live-verified against ansible-playbook 2.19.11 for all
-# three shapes below). An older 2.19 build showed a changed-less shape;
-# 2.19.11 is the parity target.
+# False (live-verified against ansible-playbook 2.21.6 for all
+# three shapes below; originally captured on 2.19.11, whose older
+# builds showed a changed-less shape).
 describe "pre-module failure registered result shape" do
   it "fail msg with an undefined variable registers changed=false" do
     status, output = run_playbook(<<-YAML)

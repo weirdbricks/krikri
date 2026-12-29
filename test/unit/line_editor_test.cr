@@ -156,7 +156,7 @@ describe LineEditor do
       changed.must_equal(true)
     end
 
-    it "keeps Ansible's NON-idempotent multi-line replacement: the value re-matches its own first physical line and the file grows every run (live-verified against ansible-core 2.19.11 - the previous krikri span-check made this converge, diverging from real)" do
+    it "keeps Ansible's NON-idempotent multi-line replacement: the value re-matches its own first physical line and the file grows every run (live-verified against ansible-core 2.21.6 - the previous krikri span-check made this converge, diverging from real)" do
       value = "foo\nbar\nbaz\n"
       lines, changed, _msg = LineEditor.ensure_present(["foo\n", "bar\n", "baz\n", "\n"], value, "^foo", nil, nil, nil, false, false)
       lines.must_equal(["#{value}", "bar\n", "baz\n", "\n"])

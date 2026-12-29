@@ -6,8 +6,10 @@ require "file_utils"
 # strategy actually reaches the task (ansible's VariableManager.get_vars):
 # "[WARNING]: Found variable using reserved name 'X'." + an Origin block
 # naming the var key's own position, one blank line after each block.
-# Byte-for-byte vs ansible-playbook 2.19.11 (pr.yml-shape probes via
-# scripts/output_parity.sh).
+# Originally byte-for-byte vs ansible-playbook 2.19.11 (pr.yml-shape
+# probes via scripts/output_parity.sh); the 2.21 addition of the
+# `validate_argspec` reserved name is pinned in divergence case
+# 3620-reserved-validate-argspec.
 private PROJECT_ROOT = File.expand_path("../..", __DIR__)
 private BINARY       = File.join(PROJECT_ROOT, "bin", "krikri-playbook")
 private INVENTORY    = File.join(PROJECT_ROOT, "test", "fixtures", "inventory-explicit-localhost.ini")
@@ -38,6 +40,26 @@ describe "reserved variable name warning" do
     text.must_include("Origin: #{playbook}:9:9")
     # exactly one Origin block per warning, blank line after each
     text.scan("Found variable using reserved name").size.must_equal(2)
+  ensure
+    File.delete(playbook) if playbook && File.exists?(playbook)
+  end
+
+  it "warns for the 2.21 reserved name validate_argspec at load" do
+    playbook = File.tempname("reserved-validate-argspec", ".yml")
+    File.write(playbook, <<-YAML)
+      - hosts: localhost
+        gather_facts: false
+        vars:
+          validate_argspec: 1
+        tasks:
+          - debug: msg="hi"
+      YAML
+    output = IO::Memory.new
+    Process.run(BINARY, ["-i", INVENTORY, playbook], output: output, error: output)
+    text = output.to_s
+
+    text.must_include("[WARNING]: Found variable using reserved name 'validate_argspec'.")
+    text.must_include("Origin: #{playbook}:4:5")
   ensure
     File.delete(playbook) if playbook && File.exists?(playbook)
   end

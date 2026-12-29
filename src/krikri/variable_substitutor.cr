@@ -331,9 +331,10 @@ module Krikri
 
   # A Python list-method call's runtime failure ("'z' is not in list",
   # "pop from empty list", ...) surfacing through a STRICT render: real
-  # 2.19.11 words the when:-side failure "Task failed: Error rendering
-  # expression: <msg>" (probed 2026-10-10: `when: lst.index('z') == 1`)
-  # and the task-NAME marker shows the bare message. Separate from
+  # 2.21.6 words the when:-side failure "Task failed: A 'when' expression
+  # failed: Error rendering expression: <msg>" (2.19.11 printed it bare;
+  # live-verified vs 2.21.6 on `when: lst.index('z') == 1`) and the
+  # task-NAME marker shows the bare message. Separate from
   # UndefinedVariableError so the boundaries can prefix it differently.
   class RenderExpressionError < Exception
     # The token whose failure the expression rendered (see
@@ -351,7 +352,8 @@ module Krikri
   # (resolve_plus_operand, strict mode) when an operand is genuinely
   # undefined, a defined-null (None), the `omit` sentinel, or a container
   # on the wrong side of a concatenation - every class Ansible's
-  # own templating hard-fails the task on (live-verified against 2.19.11:
+  # own templating hard-fails the task on (live-verified against 2.21.6;
+  # originally captured on 2.19.11:
   # `unsupported operand type(s) for +: 'NoneType' and 'str'`,
   # `can only concatenate list (not "int") to list`, `'missing_var' is
   # undefined`, `_OmitType` operand). Subclasses UndefinedVariableError so
@@ -361,13 +363,14 @@ module Krikri
   # re-raise its OWN verdict through the conservative validation gate
   # (which swallows every OTHER internal raise as "cannot validate").
   class PlusMinusOperandError < UndefinedVariableError
-    # Real ansible-core 2.19.11 wraps an operator TypeError ("unsupported
+    # Real ansible-core 2.21.6 wraps an operator TypeError ("unsupported
     # operand type(s) for +: 'NoneType' and 'str'", "can only concatenate
     # str (not \"NoneType\") to str", "bad operand type for unary -") as
-    # "Error rendering template: <msg>" everywhere it surfaces, but leaves
-    # a genuinely undefined NAME bare ("'x' is undefined"). The same class
-    # carries both shapes, so the display sites ask this instead of
-    # guessing from the call path.
+    # "Error rendering template: <msg>" (or, on a when: side, "A 'when'
+    # expression failed: Error rendering expression: <msg>") everywhere it
+    # surfaces, but leaves a genuinely undefined NAME bare ("'x' is
+    # undefined"). The same class carries both shapes, so the display
+    # sites ask this instead of guessing from the call path.
     def operand_type_failure? : Bool
       self.class.operand_type_message?(message.to_s)
     end
@@ -408,8 +411,9 @@ module Krikri
     # and Int64" TemplateError) when the expression falls through to the
     # engine - e.g. the `+` sits inside a dict literal handed to a filter
     # (sansible.aws_volume's `tags: "{{ ... | combine({...}) }}"`). Real
-    # ansible-core 2.19.11 words that failure in Python's TypeError shape,
-    # so translate the engine's raw message onto a PlusMinusOperandError
+    # ansible-core 2.21.6 words that failure in Python's TypeError shape
+    # (live-verified; originally captured on 2.19.11), so translate the
+    # engine's raw message onto a PlusMinusOperandError
     # when the shape is recognized; nil leaves the engine's own wording
     # alone rather than guessing (string/list concatenation uses a
     # different Python message that is not verified here).

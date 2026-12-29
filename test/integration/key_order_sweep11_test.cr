@@ -3,17 +3,19 @@ require "../minitest_helper"
 require "json"
 
 # Registered-result key order (and the shape of the values behind it) for
-# the RPM-family plugins, pinned to what REAL ansible-core 2.19.11
-# registers - each shape observed through `{{ r | to_json }}` on a
+# the RPM-family plugins, originally captured against REAL ansible-core
+# 2.19.11 - each shape observed through `{{ r | to_json }}` on a
 # registered task inside a real Fedora 41 container, one FRESH container
 # per engine so real and krikri started from byte-identical host state
 # (the -v dump sorts alphabetically, so the order is only observable
 # programmatically - see key_order_sweep_test.cr for the general method).
 #
-# `ansible_facts` and `warnings` appear in Ansible's registered result too
-# (the interpreter-discovery warning and the fact the controller merges
-# in) but have no krikri equivalent, so every expectation below starts at
-# the first module-owned key.
+# WARNING: these assertions still pin the pre-2.21 module-owned order
+# and need a re-capture against the 2.21.6 target's field-led export
+# (changed, failed, warnings/deprecations/ansible_facts, ...); the specs
+# skip unless the local Fedora container image is present. The old
+# header's claim that ansible_facts/warnings have no krikri equivalent
+# is obsolete - ResultShape.normalize_registered! now emits them.
 #
 # The plugins need a real rpm/dnf host, so every spec here runs the
 # compiled binary inside the throwaway fedora image (read-only bind

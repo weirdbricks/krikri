@@ -3,8 +3,9 @@ require "file_utils"
 require "json"
 
 # Registered-result key orders for the sysctl/mount_facts/modprobe
-# plugins, pinned to the orders captured from REAL ansible-core 2.19.11
-# on a real Ubuntu 22.04 host (krikri-role-tester round 992001, probe
+# plugins, originally captured from REAL ansible-core 2.19.11 on a real
+# Ubuntu 22.04 host and re-verified against the 2.21.6 target field-led
+# export (krikri-role-tester round 992001, probe
 # playbook testing/keyorder_probes/kop_kernel, `{{ r | to_json }}`
 # dumps under ~/scratch/krt-results/992001_atlantic_local_kop_kernel).
 #
@@ -140,7 +141,7 @@ describe "mount_facts plugin result key order (round 992001)" do
   # [ansible_facts, failed, changed] plain and
   # [ansible_facts, failed, changed, warnings] with the repeat-mounts
   # warning present.
-  it "registers plain gather as ansible_facts, failed, changed" do
+  it "registers plain gather as changed, failed, warnings, ansible_facts" do
     # A single-entry custom source (not the host's /proc/mounts, whose
     # repeat mounts would trip the dedup warning) keeps the no-warnings
     # shape deterministic.

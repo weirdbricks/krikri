@@ -12,8 +12,9 @@ require "digest/md5"
 # key_order_sweep_test.cr for the general method).
 #
 # Real references are the cold_py.out capture of the probe role
-# (testing/keyorder_probes/kop_misc2) run by ansible-core 2.19.11 on a
-# fresh Ubuntu 22.04 host:
+# (testing/keyorder_probes/kop_misc2) originally run by ansible-core
+# 2.19.11 on a fresh Ubuntu 22.04 host; the assertions below follow
+# 2.21.6's field-led registered export:
 # - community.docker.current_container_facts: ansible_facts, failed,
 #   changed (exit_json(ansible_facts=...) with no changed);
 # - community.libvirt.virt_net command results: exit_json(**{command:
@@ -106,7 +107,7 @@ describe "round 994002 kop_misc2 registered key order" do
       end
     end
 
-    it "registers ansible_facts, failed, changed" do
+    it "registers changed, failed, warnings, ansible_facts" do
       value = run_registered_value(registered_dump_play(<<-YAML))
         - name: gather container facts
           community.docker.current_container_facts:
@@ -139,7 +140,7 @@ describe "round 994002 kop_misc2 registered key order" do
     # block, ahead of every module key (the round's 2.19.11 capture
     # predates that shim - the same re-capture issue #992 made for
     # sysctl; re-verified against ansible-core 2.21.6 real).
-    it "registers undefine, failed, changed with no changed on the wire" do
+    it "registers the 2.21.6 field block then undefine (no changed on the wire)" do
       shim_dir = PluginSpecHelper.tmp_path("kop-virsh-shim")
       Dir.mkdir_p(shim_dir)
       shim = File.join(shim_dir, "virsh")

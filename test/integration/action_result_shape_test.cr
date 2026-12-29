@@ -1,9 +1,10 @@
 require "../minitest_helper"
 
-# Registered-result shapes of controller-side actions, live-verified against
-# ansible-core 2.19.11 by dumping `{{ r | to_json }}` from real and krikri
-# runs and comparing the full console output (byte-identical for the raw
-# failure/check-mode cases):
+# Registered-result shapes of controller-side actions, originally
+# live-verified against ansible-core 2.19.11 and re-verified against the
+# 2.21.6 target by dumping `{{ r | to_json }}` from real and krikri runs
+# and comparing the full console output (byte-identical for the raw
+# failure/check-mode cases; assertions follow 2.21's field-led export):
 #
 #   group_by - exactly {changed, add_group, parent_groups, failed}: ONE group
 #              name (spaces become `-`, never split on commas), parents
@@ -77,7 +78,7 @@ describe "group_by result shape" do
 end
 
 describe "raw result shape" do
-  it "registers a success as rc, stdout, stdout_lines, stderr, stderr_lines, changed, failed" do
+  it "registers a success as changed, failed, then rc, stdout, stdout_lines, stderr, stderr_lines" do
     result = registered_dump(<<-T)
       - ansible.builtin.raw: echo out; echo err >&2
         register: r
@@ -87,7 +88,7 @@ describe "raw result shape" do
     result["changed"].as_bool.must_equal(true)
   end
 
-  it "registers a non-zero rc with msg and exception after failed" do
+  it "registers a non-zero rc with exception and msg after the field block" do
     result = registered_dump(<<-T)
       - ansible.builtin.raw: exit 3
         register: r
@@ -118,7 +119,7 @@ describe "raw result shape" do
   # name) is not a parameter its action plugin reads, and a raw task whose
   # args carry no command source at all still RUNS when `executable:` is
   # set - the empty command `<executable> -c ''` exits 0 and reports plain
-  # changed (live-verified vs 2.19.11), where the shell spec krikri used to
+  # changed (live-verified vs 2.21.6), where the shell spec krikri used to
   # validate raw against fails "one of the following is required" (issue
   # #766's kpg raw-happy family).
   it "runs an executable-only raw task with no command source as the empty command" do
@@ -158,7 +159,7 @@ describe "raw result shape" do
     result["failed"].as_bool.must_equal(true)
   end
 
-  it "skips under check mode with the bare skipped, failed, changed shape" do
+  it "skips under check mode with the changed, failed, skipped shape" do
     result = registered_dump(<<-T)
       - ansible.builtin.raw: echo hi
         register: r
@@ -172,7 +173,7 @@ describe "raw result shape" do
 end
 
 describe "add_host result shape" do
-  it "registers changed, add_host, failed with only the task's own args as host_vars" do
+  it "registers changed, failed, add_host with only the task's own args as host_vars" do
     result = registered_dump(<<-T)
       - ansible.builtin.add_host:
           name: krikri-shape-host

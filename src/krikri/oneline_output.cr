@@ -1,6 +1,7 @@
 module Krikri
-  # Emulation of ansible-core's `oneline` stdout callback (2.19.11,
-  # live-verified byte shapes) for krikri-playbook runs, enabled by
+  # Emulation of ansible-core's `oneline` stdout callback (2.21.6,
+  # live-verified byte shapes; originally captured on 2.19.11 and
+  # re-verified on 2.21.6) for krikri-playbook runs, enabled by
   # `ANSIBLE_STDOUT_CALLBACK=oneline` (or the `ansible.builtin.oneline`
   # FQCN) or the krikri-only `-o` / `--one-line` / `--krikri-oneline`
   # flags.
@@ -19,7 +20,7 @@ module Krikri
   # - stderr output (warnings, deprecations) is callback-independent and
   #   keeps printing, including oneline's own startup deprecation.
   #
-  # Line shapes (live-captured from 2.19.11):
+  # Line shapes (live-verified against 2.21.6):
   # - `host | CHANGED | rc=0 | (stdout) hi` - command-family results
   #   (MODULE_NO_JSON: command, shell, raw, win_command, win_shell; an
   #   async job id forces the dict shape instead). Empty stdout leaves a
@@ -30,13 +31,13 @@ module Krikri
   #   tagged `_ansible_verbose_always` (debug/assert), which yields the
   #   4-space-indent dump with newlines stripped.
   # - `host | FAILED | rc=2 | (stdout) ...` + `host | FAILED! => {json}` -
-  #   a failed command-family result prints BOTH lines (2.19 tags module
-  #   failures with an exception); other failures print
+  #   a failed command-family result prints BOTH lines; an action/module
+  #   failure tagged with an exception (e.g. `fail:`) prints
   #   `An exception occurred during task execution. To see the full
   #   traceback, use -vvv. The error was: <last exception line>` first,
   #   then the FAILED! dump. An exception-less failed result still prints
   #   the exception line with the `(traceback unavailable)` placeholder
-  #   2.19 synthesizes.
+  #   2.21 synthesizes.
   # - `host | SKIPPED`, `host | UNREACHABLE!: <msg>`.
   #
   # The per-result rendering half lives in task_executor/result_display.cr
@@ -83,9 +84,10 @@ module Krikri
     end
 
     # The real callback's exception-branch line: the LAST line of the
-    # (stripped) exception text after the fixed prefix. 2.19 tags every
-    # module-failure result with an exception - `(traceback unavailable)`
-    # when there is no real traceback.
+    # (stripped) exception text after the fixed prefix. 2.21 keeps the
+    # controller's exception (the `(traceback unavailable)` placeholder
+    # when there is no real traceback) on the failures that carry one -
+    # live-verified vs 2.21.6 on `fail:`.
     def self.exception_line(exception_text : String) : String
       stripped = exception_text.strip
       last_line = stripped.lines.last? || stripped
