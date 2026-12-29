@@ -1030,19 +1030,16 @@ module Krikri
   #
   # Each caller supplies its own plugin's presence answers, because the
   # checks differ: copy tests Python TRUTHINESS (so false/0/"" are absent
-  # too) and only reaches its dest half once src/content is given,
-  # template skips its src/dest half entirely when a content: was given
-  # (its own check never reads content), and the rest are
-  # `source is None or dest is None` None checks over both args.
+  # too) and only reaches its dest half once src/content is given, and the
+  # rest are `source is None or dest is None` None checks over both args
+  # (template.py never reads content at all).
   def self.action_required_src_dest_message(module_name : String, src_present : Bool, dest_present : Bool, content_present : Bool = false) : String?
     case module_name
     when "ansible.builtin.copy"
       copy_required_args_message(src_present, dest_present, content_present)
     when "ansible.builtin.unarchive"
       none_required_args_message("src (or content) and dest are required", src_present, dest_present)
-    when "ansible.builtin.template"
-      template_required_args_message(src_present, dest_present, content_present)
-    when "ansible.builtin.assemble", "ansible.builtin.fetch"
+    when "ansible.builtin.template", "ansible.builtin.assemble", "ansible.builtin.fetch"
       none_required_args_message("src and dest are required", src_present, dest_present)
     end
   end
@@ -1054,16 +1051,10 @@ module Krikri
     nil
   end
 
-  # template.py checks only `source is None or dest is None` and never
-  # reads content: a given content: skips the check (the delegated copy
-  # action's own check then applies).
-  private def self.template_required_args_message(src_present : Bool, dest_present : Bool, content_present : Bool) : String?
-    return nil if content_present
-    none_required_args_message("src and dest are required", src_present, dest_present)
-  end
-
-  # The `source is None or dest is None` plugins (assemble.py,
-  # unarchive.py, fetch.py), which only differ in wording.
+  # The `source is None or dest is None` plugins (template.py,
+  # assemble.py, unarchive.py, fetch.py), which only differ in wording.
+  # template.py never reads content at all, so a content: with no src is
+  # still the action-level "src and dest are required" failure.
   private def self.none_required_args_message(msg : String, src_present : Bool, dest_present : Bool) : String?
     src_present && dest_present ? nil : msg
   end

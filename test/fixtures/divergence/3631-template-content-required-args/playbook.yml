@@ -1,0 +1,8 @@
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: template with content and dest
+      template:
+        content: "hello"
+        dest: /tmp/out2.txt

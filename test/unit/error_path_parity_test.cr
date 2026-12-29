@@ -255,9 +255,9 @@ describe "error-path parity with Ansible (fuzzer findings)" do
 
   it "the action plugins' required src/dest wording is one shared decision" do
     # copy's check is Python truthiness and reports its src half first;
-    # template skips its src/dest half when a content: was given; every
-    # other plugin's is `source is None or dest is None` (live-verified vs
-    # ansible-core 2.21.6).
+    # every other plugin's is `source is None or dest is None`, template
+    # included (it never reads content) (live-verified vs ansible-core
+    # 2.21.6).
     Krikri.action_required_src_dest_message("ansible.builtin.copy", false, false)
       .must_equal("src (or content) is required")
     Krikri.action_required_src_dest_message("ansible.builtin.copy", true, false)
@@ -273,6 +273,8 @@ describe "error-path parity with Ansible (fuzzer findings)" do
     Krikri.action_required_src_dest_message("ansible.builtin.template", false, false)
       .must_equal("src and dest are required")
     Krikri.action_required_src_dest_message("ansible.builtin.template", false, false, content_present: true)
+      .must_equal("src and dest are required")
+    Krikri.action_required_src_dest_message("ansible.builtin.template", true, true, content_present: true)
       .must_be_nil
     Krikri.action_required_src_dest_message("ansible.builtin.unarchive", true, false)
       .must_equal("src (or content) and dest are required")

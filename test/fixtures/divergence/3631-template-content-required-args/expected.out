@@ -1,0 +1,17 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [template with content and dest] ******************************************
+[ERROR]: Task failed: src and dest are required
+Origin: <WORK>/playbook.yml:5:7
+
+3   gather_facts: false
+4   tasks:
+5     - name: template with content and dest
+        ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "src and dest are required"}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=0    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+
