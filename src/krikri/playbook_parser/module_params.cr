@@ -375,6 +375,9 @@ module Krikri
       return nil unless value.as_a? || value.as_h?
       spec_type = ArgspecValidator.option_type(module_name, option) || return nil
       if SCALAR_CONVERTING_OPTION_TYPES.includes?(spec_type)
+        if Krikri.action_precheck_native_option?(module_name, option)
+          return Krikri::NON_STRING_PARAM_PREFIX + native_wire_json(value)
+        end
         return RoleBoolKeywords.python_repr(value)
       end
       if SCALAR_NATIVE_CONTAINER_OPTION_TYPES.includes?(spec_type)

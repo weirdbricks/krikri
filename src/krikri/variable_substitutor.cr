@@ -7419,20 +7419,29 @@ module Krikri
     # unchanged; the strict probe re-evaluates only when a miss signal
     # appeared, and only its verdict can raise.
     def evaluate_structured_strict(expr : String) : JSON::Any?
+      evaluate_structured_strict_typed(expr)[1]
+    end
+
+    def evaluate_structured_strict_typed(expr : String) : Tuple(KrikriJinja::AnyValue?, JSON::Any?)
       with_re_rendered_value(expr) do
-        evaluate_structured_strict_body(expr)
+        evaluate_structured_strict_typed_body(expr)
       end
     end
 
-    private def evaluate_structured_strict_body(expr : String) : JSON::Any?
+    private def evaluate_structured_strict_typed_body(expr : String) : Tuple(KrikriJinja::AnyValue?, JSON::Any?)
       mark = LookupReplay.mark
       signal_before = KrikriJinja.miss_count
       self.class.enter_deferred_leaf_scope(expr)
-      value = self.class.with_strict_span do
+      typed = nil.as(KrikriJinja::AnyValue?)
+      value = nil.as(JSON::Any?)
+      self.class.with_strict_span do
         begin
-          VariableSubstitutor::ExpressionEvaluator.new(@vars).evaluate_structured(expr)
+          if pair = VariableSubstitutor::ExpressionEvaluator.new(@vars).evaluate_structured_typed(expr)
+            typed = pair[0]
+            value = pair[1]
+          end
         rescue e : VariableSubstitutor::FilterEngine::ExtractMissError
-          extract_miss_tolerant_value(expr) || raise e
+          value = extract_miss_tolerant_value(expr) || raise e
         rescue e : KrikriJinja::TemplateError
           failure = if mark && (replay = LookupReplay.current)
                       f = nil.as(Krikri::StrictUndefinedFailure?)
@@ -7486,7 +7495,7 @@ module Krikri
       if (leak = self.class.deferred_leaf_leak_info(value.try(&.to_s) || "", expr))
         raise UndefinedVariableError.new(leak[0], leak[1])
       end
-      value
+      {typed, value}
     ensure
       self.class.exit_deferred_leaf_scope
     end

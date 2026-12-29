@@ -22,6 +22,35 @@ module Krikri
     # (see execute's demotion loop).
     NATIVE_PARAM_KEYS = ["src", "dest", "output_encoding"]
 
+    # template.py's ensure_type(value, 'string') option list, checked before
+    # any src lookup or rendering runs.
+    STRING_OPTIONS = {"src", "dest", "state", "newline_sequence",
+                      "variable_start_string", "variable_end_string",
+                      "block_start_string", "block_end_string",
+                      "comment_start_string", "comment_end_string"}
+
+    # ensure_type(value, 'string') accepts bool/int/float (converted with
+    # str()) and str, and raises ValueError for any other native type with
+    # the value's Python repr (issue #3628).
+    private def ensure_type_string_failure : ActionResult?
+      STRING_OPTIONS.each do |key|
+        value = @params[key]?
+        next unless value
+        native = Krikri.non_string_scalar(value)
+        next unless native
+        detail = case raw = native.raw
+                 when String
+                   if dt = Krikri.datetime_wire_info(raw)
+                     "Invalid value provided for 'string': #{dt[:py_repr]}"
+                   end
+                 when Array, Hash
+                   "Invalid value provided for 'string': #{Krikri::ResultDisplay.python_repr(native)}"
+                 end
+        return ActionResult.crash_failure(detail) if detail
+      end
+      nil
+    end
+
     @render_error : String? = nil
 
     # Set alongside @render_error when the render failed with the engine's
@@ -169,6 +198,9 @@ module Krikri
     end
 
     def execute : ActionResult
+      if failure = ensure_type_string_failure
+        return failure
+      end
       # The parser's non-string-literal markers (NON_STRING_PARAM_PREFIX)
       # arrive intact here (execute_action deliberately exempts template:)
       # because the src/dest/output_encoding conversions need the native
