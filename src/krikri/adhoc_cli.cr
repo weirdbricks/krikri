@@ -14,6 +14,7 @@ require "./vault"
 require "./vault_cli"
 require "./vault_secrets"
 require "./task_executor"
+require "./ansible_install"
 
 # The ad-hoc CLI (`krikri`, the `ansible` counterpart) as a method, so it
 # can run from two entry points: krikri.cr (its own binary, still buildable)
@@ -23,6 +24,14 @@ require "./task_executor"
 # former top-level script, unchanged apart from indentation; its requires stay
 # in krikri.cr (a subset of krikri-playbook.cr's).
 module Krikri::AdhocCli
+  # ansible-core's _ACTION_ALL_INCLUDE_ROLE_TASKS: the generated ad-hoc task
+  # dict omits async_val/poll for these (cli/adhoc.py _play_ds, issue #3624).
+  ADHOC_INCLUDE_ROLE_TASKS = {
+    "include_role", "include_tasks",
+    "ansible.builtin.include_role", "ansible.builtin.include_tasks",
+    "ansible.legacy.include_role", "ansible.legacy.include_tasks",
+  }
+
   def self.run : Nil # ameba:disable Metrics/CyclomaticComplexity
     Krikri::ColorMode.apply
 
@@ -433,12 +442,11 @@ module Krikri::AdhocCli
     # --task-timeout: Ansible enforces a per-task wall-clock timeout.
     # This engine has no task-level enforcement point yet, so the flag is
     # accepted (and parses/validates as an integer) but not enforced.
-    _ = task_timeout
+    # Kept for the generated ad-hoc task dict's Origin repr (issue #3624).
     # -P/--poll only matters alongside -B; this engine's async support runs
     # the module detached and polls the job to completion internally (see
     # TaskExecutor's async handling), so the interval itself is not
     # configurable - the flag is accepted for command-line parity.
-    _ = poll_interval
 
     Krikri::ResultDisplay.adhoc_oneline = true if one_line
     Krikri::ResultDisplay.adhoc_tree_dir = tree_dir if tree_dir
@@ -470,7 +478,29 @@ module Krikri::AdhocCli
     # lets it through and execute_raw_direct reads `cmd`.
     raw_action = Krikri::PlaybookParser::RAW_ACTION_MODULES.includes?(module_name)
     task.module_args_string_form = true if raw_action
-    task.params = Krikri::PlaybookParser.parse_adhoc_params(resolved_module, module_args)
+    begin
+      params, literal_params, repr_args = Krikri::PlaybookParser.parse_adhoc_args(resolved_module, module_args)
+    rescue ex : Krikri::PlaybookParser::AdhocJsonParseError
+      emit_adhoc_json_parse_error(ex.message || "Invalid JSON")
+      exit 250
+    end
+    task.params = params
+    task.literal_params = literal_params if literal_params
+    task.adhoc_module_spelling = module_name
+    task.adhoc_args = repr_args
+    task_timeout_value = task_timeout.try(&.to_i64) || 0_i64
+    effective_poll = poll_interval > 0 ? poll_interval : 15
+    include_async = !ADHOC_INCLUDE_ROLE_TASKS.includes?(module_name) &&
+                    (background_seconds != 0 || effective_poll != 0)
+    adhoc_task_dict = Hash(String, JSON::Any).new
+    adhoc_task_dict["action"] = JSON::Any.new(module_name)
+    adhoc_task_dict["args"] = JSON::Any.new(repr_args)
+    adhoc_task_dict["timeout"] = JSON::Any.new(task_timeout_value)
+    if include_async
+      adhoc_task_dict["async_val"] = JSON::Any.new(background_seconds.to_i64)
+      adhoc_task_dict["poll"] = JSON::Any.new(effective_poll.to_i64)
+    end
+    task.adhoc_task_repr = Krikri::ResultDisplay.python_repr(JSON::Any.new(adhoc_task_dict))
     task.become_kw.value = become
     task.become_kw.user = become_user
     # -B/--background: real ad-hoc mode turns this into `async: SECONDS` on
@@ -547,5 +577,62 @@ module Krikri::AdhocCli
     any_failed = executor.results.values.any? { |host_stats| (host_stats["failed"]? || 0) > 0 }
     exit(4) if any_unreachable
     exit(any_failed ? 2 : 0)
+  end
+
+  # Real's uncaught json.loads failure in AdHocCLI._play_ds prints this
+  # Unexpected Exception traceback on stderr and exits 250 (issue #3624).
+  private def self.emit_adhoc_json_parse_error(detail : String) : Nil
+    pkg = Krikri::AnsibleInstall.package_path
+    stdlib = Krikri::AnsibleInstall.stdlib_path
+    event = "Unexpected Exception, this is probably a bug: #{detail}"
+    kind = if detail.starts_with?("Extra data")
+             :extra
+           elsif detail.starts_with?("Expecting value")
+             :value
+           else
+             :scan
+           end
+    text = String.build do |io|
+      io << "[ERROR]: " << event << "\n\n"
+      io << "Traceback (most recent call last):\n"
+      io << "  File \"#{pkg}/cli/__init__.py\", line 663, in cli_executor\n"
+      io << "    exit_code = cli.run()\n"
+      io << "  File \"#{pkg}/cli/adhoc.py\", line 157, in run\n"
+      io << "    play_ds = self._play_ds(pattern, context.CLIARGS['seconds'], context.CLIARGS['poll_interval'])\n"
+      io << "  File \"#{pkg}/cli/adhoc.py\", line 83, in _play_ds\n"
+      io << "    module_args = json.loads(module_args_raw, cls=_legacy.Decoder)\n"
+      io << "  File \"#{stdlib}/json/__init__.py\", line 359, in loads\n"
+      io << "    return cls(**kw).decode(s)\n"
+      io << "           ~~~~~~~~~~~~~~~~^^^\n"
+      if kind == :extra
+        io << "  File \"#{stdlib}/json/decoder.py\", line 348, in decode\n"
+        io << "    raise JSONDecodeError(\"Extra data\", s, end)\n"
+      else
+        io << "  File \"#{stdlib}/json/decoder.py\", line 345, in decode\n"
+        io << "    obj, end = self.raw_decode(s, idx=_w(s, 0).end())\n"
+        io << "               ~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^\n"
+        io << "  File \"#{pkg}/_internal/_json/_profiles/_legacy.py\", line 189, in raw_decode\n"
+        io << "    return super().raw_decode(s, idx)\n"
+        io << "           ~~~~~~~~~~~~~~~~~~^^^^^^^^\n"
+        io << "  File \"#{pkg}/module_utils/_internal/_json/_profiles/__init__.py\", line 352, in raw_decode\n"
+        io << "    obj, end = super().raw_decode(s, idx)\n"
+        io << "               ~~~~~~~~~~~~~~~~~~^^^^^^^^\n"
+        if kind == :value
+          io << "  File \"#{stdlib}/json/decoder.py\", line 363, in raw_decode\n"
+          io << "    raise JSONDecodeError(\"Expecting value\", s, err.value) from None\n"
+        else
+          io << "  File \"#{stdlib}/json/decoder.py\", line 361, in raw_decode\n"
+          io << "    obj, end = self.scan_once(s, idx)\n"
+          io << "               ~~~~~~~~~~~~~~^^^^^^^^\n"
+        end
+      end
+      io << "json.decoder.JSONDecodeError: " << detail << "\n\n"
+      io << "The above exception was the direct cause of the following exception:\n\n"
+      io << "Traceback (most recent call last):\n"
+      io << "  File \"#{pkg}/cli/__init__.py\", line 672, in cli_executor\n"
+      io << "    raise AnsibleError(\"Unexpected Exception, this is probably a bug.\") from ex\n"
+      io << "ansible.errors.AnsibleError: " << event << "\n\n"
+    end
+    STDERR.print text
   end
 end

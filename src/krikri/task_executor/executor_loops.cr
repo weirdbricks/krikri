@@ -4974,7 +4974,7 @@ module Krikri
       # (issue #2471).
       ignore_errors = resolve_failure_ignore_errors(task, result, vars_context)
       if @adhoc
-        ResultDisplay.display_adhoc_result(host, result, @diff_mode, module_name: task.module_name)
+        ResultDisplay.display_adhoc_result(host, result, @diff_mode, module_name: task.module_name, source_task: task)
       else
         # Same delegate marker as the plain execute path (see
         # executor_task_exec's display_result call): this until:/retries:

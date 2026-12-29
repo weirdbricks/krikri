@@ -262,6 +262,19 @@ module Krikri
     property source_file : String? = nil
     property source_line : Int32 = 0
     property source_col : Int32 = 0
+    # Ad-hoc CLI task provenance (bin/krikri): real tags its synthesized task
+    # dict with Origin(<adhoc '<module>' task>) and renders the dict as the
+    # [ERROR] Origin body, while the module name and args carry
+    # Origin(<CLI option '-m'/'-a'>) instead of a playbook source position
+    # (issue #3624). nil for every playbook task.
+    property adhoc_module_spelling : String? = nil
+    property adhoc_task_repr : String? = nil
+    property adhoc_args : Hash(String, JSON::Any)? = nil
+
+    def adhoc_cli? : Bool
+      !@adhoc_module_spelling.nil?
+    end
+
     # ansible emits a task-level reserved-name warning from
     # VariableManager.get_vars - once the strategy actually reaches the
     # task, not while the playbook loads (issue #473: a load-time print

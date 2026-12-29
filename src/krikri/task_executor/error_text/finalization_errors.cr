@@ -244,6 +244,9 @@ module Krikri
     # chain stanza needs them to evaluate EXPR the way the loop would
     # (issue #505); nil keeps the text-only reachability seed.
     private def finalization_error_block_text(task : Task, ex : UndefinedVariableError, host : Host, vars_context : Hash(String, JSON::Any)? = nil) : String?
+      if task.adhoc_cli?
+        return adhoc_finalization_error_block_text(task, ex)
+      end
       path = task.source_file || @playbook_file
       return nil unless path && File.file?(path)
 
@@ -400,6 +403,43 @@ module Krikri
       # task-unique, so a looped task's failing items display the chain
       # once) - applied by the caller at print time.
       ErrorBlock.collapse_positionless(text)
+    end
+
+    # The task-arg finalization chain for an ad-hoc CLI task (issue #3624):
+    # real tags the synthesized task Origin(<adhoc '<module>' task>) with the
+    # task-dict repr, the module name Origin(<CLI option '-m'>), and the
+    # failing decoded arg Origin(<CLI option '-a'>).
+    private def adhoc_finalization_error_block_text(task : Task, ex : UndefinedVariableError) : String?
+      spelling = task.adhoc_module_spelling
+      return nil unless spelling
+      module_name = finalization_module_name(task)
+      msg = ex.message || ""
+      if msg.includes?("Error while resolving value for 'cmd':") &&
+         !task.params.has_key?("_raw_params") && task.params.has_key?("cmd")
+        msg = msg.sub("Error while resolving value for 'cmd':", "Error while resolving value for '_raw_params':")
+      end
+      l1 = "Task failed: Finalization of task args for '#{module_name}' failed: #{msg}"
+      l2 = "Finalization of task args for '#{module_name}' failed."
+      value_text = nil.as(String?)
+      if key = msg.match(/\AError while resolving value for '([^']+)':/).try(&.[1])
+        if args = task.adhoc_args
+          raw_value = args[key]? || (key == "_raw_params" ? args["cmd"]? : nil) || (key == "cmd" ? args["_raw_params"]? : nil)
+          value_text = ResultDisplay.adhoc_value_text(raw_value) if raw_value
+        end
+      end
+      value_text ||= ""
+      String.build do |io|
+        io << "[ERROR]: " << l1 << "\n"
+        io << "\nTask failed.\n"
+        io << ResultDisplay.description_origin_context("<adhoc #{ResultDisplay.python_repr_string(spelling)} task>", task.adhoc_task_repr) << "\n"
+        io << "\n<<< caused by >>>\n\n"
+        io << l2 << "\n"
+        io << ResultDisplay.description_origin_context("<CLI option '-m'>", spelling) << "\n"
+        io << "\n<<< caused by >>>\n\n"
+        io << msg << "\n"
+        io << ResultDisplay.description_origin_context("<CLI option '-a'>", value_text) << "\n"
+        io << "\n"
+      end
     end
 
     # finalization_error_block_text's module-position resolution. Returns

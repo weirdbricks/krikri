@@ -2,21 +2,51 @@ require "../playbook_parser"
 
 module Krikri
   class PlaybookParser
-    # Parses an ad-hoc `-a` string: a valid JSON-object string is used directly
-    # (nested types kept); anything else falls through to the playbook bare-string
-    # rules (command family verbatim + specials, others free-form k=v) - invalid
-    # JSON is NOT errored (live-verified vs 2.19.11). The JSON path is the only
-    # way dict-shaped args (argv/responses/namespaces) reach ad-hoc runs.
-    def self.parse_adhoc_params(module_name : String, raw_args : String) : Hash(String, String)
-      params = Hash(String, String).new
-      return params if raw_args.empty?
+    # Raised for a `-a` string that passes real's brace test (`startswith('{')`
+    # and `endswith('}')`) but is not valid JSON: ansible's json.loads
+    # raises an uncaught JSONDecodeError there (issue #3624).
+    class AdhocJsonParseError < Exception
+    end
 
-      stripped = raw_args.strip
-      json_object = stripped.starts_with?("{") ? (JSON.parse(stripped) rescue nil).try(&.as_h?) : nil
-      if json_object
-        json_object.each do |key, value|
-          params[key] = stringify_json_scalar(value)
+    # Parses an ad-hoc `-a` string into the same wire #parse_module_params
+    # builds for a playbook task's YAML args, so native JSON types and
+    # containers survive the strings-only wire (issue #3624). A JSON object
+    # is detected the way ansible-core 2.21.6's AdHocCLI._play_ds does:
+    # literal startswith('{') and endswith('}') on the UNSTRIPPED string,
+    # with `{}` falsy and therefore falling through to parse_kv. The second
+    # return value is the args mapping real puts in the generated task dict
+    # (the ad-hoc [ERROR] Origin body and `<CLI option '-a'>` values).
+    def self.parse_adhoc_args(module_name : String, raw_args : String) : {Hash(String, String), Hash(String, LiteralParam)?, Hash(String, JSON::Any)}
+      params = Hash(String, String).new
+      repr_args = Hash(String, JSON::Any).new
+      return {params, nil, repr_args} if raw_args.empty?
+
+      json_object = nil.as(Hash(String, JSON::Any)?)
+      if raw_args.starts_with?("{") && raw_args.ends_with?("}")
+        parsed = begin
+          Krikri::BigJson.parse(raw_args)
+        rescue ex : JSON::ParseException | OverflowError
+          detail = ex.is_a?(JSON::ParseException) ? python_json_error_detail(raw_args, ex) : (ex.message || "Invalid JSON")
+          raise AdhocJsonParseError.new(detail)
         end
+        if hash = parsed.as_h?
+          json_object = hash unless hash.empty?
+        end
+      end
+
+      literal_params = nil.as(Hash(String, LiteralParam)?)
+      json_path = !json_object.nil?
+      if json_object
+        yaml_value = yaml_from_json(JSON::Any.new(json_object))
+        yaml_hash = yaml_value.as_h
+        module_short = module_name.rpartition('.')[2]
+        yaml_hash.each do |key, value|
+          key_text = key.to_s
+          params[key_text] = module_param_wire(module_short, key_text, value) ||
+                             generic_param_wire(module_name, key_text, value)
+        end
+        literal_params = literal_param_values(yaml_value, params)
+        json_object.each { |k, v| repr_args[k] = v }
       elsif RAW_COMMAND_MODULES.includes?(module_name)
         # Ad-hoc `-a` strings go through the same mod_args → parse_kv →
         # split_args path as playbook task free-form strings in
@@ -28,14 +58,25 @@ module Krikri
         # when the string is empty (`-m command -a 'creates=/x'`), so the
         # required_one_of gate sees no command source at all.
         params["cmd"] = cmd unless cmd.empty?
-        special.each { |key, value| params[key] = value }
+        special.each do |key, value|
+          params[key] = value
+          repr_args[key] = JSON::Any.new(value)
+        end
+        repr_args["_raw_params"] = JSON::Any.new(cmd) unless cmd.empty?
       else
         # Same "_raw_params" rule as the playbook-task string branch of
         # #parse_module_params below: only when leftover non-kv tokens
         # exist, never for a fully key=value string.
         kv_params, raw_leftover = parse_inline_kv_params(raw_args)
-        kv_params.each { |key, value| params[key] = value }
-        params["_raw_params"] = raw_leftover if raw_leftover
+        kv_params.each do |key, value|
+          params[key] = value
+          repr_args[key] = JSON::Any.new(value)
+        end
+        if raw_leftover
+          params["_raw_params"] = raw_leftover
+          repr_raw = raw_args.ends_with?(' ') && raw_leftover.empty? == false ? "#{raw_leftover} " : raw_leftover
+          repr_args["_raw_params"] = JSON::Any.new(repr_raw)
+        end
       end
 
       # `that=<condition>` on an ad-hoc `-a` string is a single bare
@@ -46,31 +87,201 @@ module Krikri
       # this, `ansible host -m assert -a 'that="1 == 1"'` crashed outright
       # (Array(String).from_json on a bare "1 == 1" - "Expected
       # BeginArray but was Int"). The JSON-object path above already
-      # leaves a list-valued `that` as a JSON array, so only a
-      # string-valued one needs wrapping here.
-      if module_name.rpartition('.')[2] == "assert" && (that = params["that"]?) && !that.starts_with?("[")
+      # leaves a list-valued `that` as a JSON array through AssertThat, so
+      # only a string-valued one needs wrapping here.
+      if !json_path && module_name.rpartition('.')[2] == "assert" && (that = params["that"]?) && !that.starts_with?("[")
         params["that"] = [that].to_json
       end
 
-      params
+      {params, literal_params, repr_args}
     end
 
-    # Stringifies one value of a JSON-object `-a` string for the
-    # String-valued #parse_adhoc_params map, mirroring
-    # #stringify_value's scalar semantics (every plugin reads String
-    # values off task.params): scalars become their Python text form
-    # (null -> "", bools -> True/False) and dicts/lists are JSON-encoded -
-    # the convention the playbook-side set_fact:/assert:/mysql_query
-    # handling uses, which each plugin's own JSON.parse/leading-bracket
-    # decoding expects (expect's `responses:`, command's `argv:`).
-    private def self.stringify_json_scalar(value : JSON::Any) : String
-      case value.raw
-      when String  then value.as_s
-      when Int64   then value.as_i64.to_s
-      when Float64 then Krikri.python_float_text(value.as_f)
-      when Bool    then python_bool_text(value.as_bool)
-      when Nil     then ""
-      else              value.to_json
+    # Python json.JSONDecodeError's wording for a Crystal parse failure: the
+    # detail string real's uncaught json.loads prints in its Unexpected
+    # Exception traceback (issue #3624).
+    private def self.python_json_error_detail(raw : String, ex : JSON::ParseException) : String
+      chars = raw.chars
+      if ex.message.try(&.starts_with?("Unterminated string"))
+        if pos = json_unterminated_string_start(chars)
+          line, col = json_line_col(chars, pos)
+          return "Unterminated string starting at: line #{line} column #{col} (char #{pos})"
+        end
+      end
+      line = ex.line_number
+      col = ex.column_number
+      pos = json_char_index(chars, line, col)
+      ch = chars[pos]?
+      prev_idx = json_prev_nonspace(chars, pos - 1)
+      if ch && (ch == '}' || ch == ']') && prev_idx && chars[prev_idx] == ','
+        comma_pos = prev_idx
+        l, c = json_line_col(chars, comma_pos)
+        kind = ch == '}' ? "object" : "array"
+        return "Illegal trailing comma before end of #{kind}: line #{l} column #{c} (char #{comma_pos})"
+      end
+      if pos > 0
+        prefix = chars[0...pos].join
+        begin
+          JSON.parse(prefix)
+          return "Extra data: line #{line} column #{col} (char #{pos})"
+        rescue
+        end
+      end
+      before = chars[0...pos].join.rstrip
+      prev = before[-1]?
+      container = json_enclosing_container(chars, pos)
+      if ch && (prev_idx = json_prev_nonspace(chars, pos - 1)) &&
+         (chars[prev_idx].letter? || ('0'..'9').includes?(chars[prev_idx]))
+        tok_start = prev_idx
+        while tok_start > 0 && (chars[tok_start - 1].letter? || ('0'..'9').includes?(chars[tok_start - 1]) || chars[tok_start - 1] == '.' || chars[tok_start - 1] == '_')
+          tok_start -= 1
+        end
+        token = chars[tok_start..prev_idx].join
+        unless token.in?("true", "false", "null", "NaN", "Infinity", "-Infinity") || token.match(/\A-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?\z/)
+          l, c = json_line_col(chars, tok_start)
+          return "Expecting value: line #{l} column #{c} (char #{tok_start})"
+        end
+      end
+      message = if prev == ':'
+                  "Expecting value"
+                elsif prev == '{' || prev == ','
+                  container == '{' ? "Expecting property name enclosed in double quotes" : "Expecting value"
+                elsif prev == '"' && json_string_was_object_key?(chars, pos)
+                  "Expecting ':' delimiter"
+                elsif container == '{' || container == '['
+                  "Expecting ',' delimiter"
+                else
+                  "Expecting value"
+                end
+      "#{message}: line #{line} column #{col} (char #{pos})"
+    end
+
+    private def self.json_unterminated_string_start(chars : Array(Char)) : Int32?
+      in_string = false
+      escaped = false
+      start = 0
+      chars.each_with_index do |char, char_index|
+        if in_string
+          if escaped
+            escaped = false
+          elsif char == '\\'
+            escaped = true
+          elsif char == '"'
+            in_string = false
+          end
+        elsif char == '"'
+          in_string = true
+          start = char_index
+        end
+      end
+      in_string ? start : nil
+    end
+
+    private def self.json_char_index(chars : Array(Char), line : Int32, col : Int32) : Int32
+      l = 1
+      c = 1
+      chars.each_with_index do |char, char_index|
+        return char_index if l == line && c == col
+        if char == '\n'
+          l += 1
+          c = 1
+        else
+          c += 1
+        end
+      end
+      chars.size
+    end
+
+    private def self.json_line_col(chars : Array(Char), pos : Int32) : {Int32, Int32}
+      line = 1
+      col = 1
+      pos.times do |i|
+        if chars[i] == '\n'
+          line += 1
+          col = 1
+        else
+          col += 1
+        end
+      end
+      {line, col}
+    end
+
+    private def self.json_prev_nonspace(chars : Array(Char), index : Int32) : Int32?
+      i = index
+      while i >= 0
+        return i unless chars[i].whitespace?
+        i -= 1
+      end
+      nil
+    end
+
+    private def self.json_enclosing_container(chars : Array(Char), pos : Int32) : Char?
+      stack = [] of Char
+      in_string = false
+      escaped = false
+      pos.times do |i|
+        ch = chars[i]
+        if in_string
+          if escaped
+            escaped = false
+          elsif ch == '\\'
+            escaped = true
+          elsif ch == '"'
+            in_string = false
+          end
+          next
+        end
+        case ch
+        when '"'
+          in_string = true
+        when '{', '['
+          stack << ch
+        when '}', ']'
+          stack.pop?
+        end
+      end
+      stack.last?
+    end
+
+    # Whether the string literal immediately before *pos* is an object key
+    # (preceded by `{` or `,` rather than `:` or `[`).
+    private def self.json_string_was_object_key?(chars : Array(Char), pos : Int32) : Bool
+      i = pos - 1
+      while i >= 0 && chars[i].whitespace?
+        i -= 1
+      end
+      return false unless i >= 0 && chars[i] == '"'
+      i -= 1
+      while i >= 0
+        ch = chars[i]
+        if ch == '"'
+          before = json_prev_nonspace(chars, i - 1)
+          return before ? (chars[before] == '{' || chars[before] == ',') : true
+        end
+        i -= 1
+      end
+      false
+    end
+
+    def self.parse_adhoc_params(module_name : String, raw_args : String) : Hash(String, String)
+      parse_adhoc_args(module_name, raw_args)[0]
+    end
+
+    # JSON -> YAML::Any so the playbook parser's module_param_wire strategies
+    # and literal_param_values can be reused for ad-hoc JSON args (issue #3624).
+    private def self.yaml_from_json(value : JSON::Any) : YAML::Any
+      case raw = value.raw
+      when Hash(String, JSON::Any)
+        hash = Hash(YAML::Any, YAML::Any).new
+        raw.each { |k, v| hash[YAML::Any.new(k)] = yaml_from_json(v) }
+        YAML::Any.new(hash)
+      when Array(JSON::Any)
+        YAML::Any.new(raw.map { |item| yaml_from_json(item) })
+      when Nil
+        YAML::Any.new(nil)
+      when Bool, Int64, Float64, String
+        YAML::Any.new(raw)
+      else
+        YAML::Any.new(raw.as_s)
       end
     end
 

@@ -299,7 +299,7 @@ describe "krikri ad-hoc CLI" do
       _, output = run_adhoc(["localhost", "-i", INVENTORY, "-c", "local", "-m", "command", "-a", "false"],
         env: {"ANSIBLE_FORCE_COLOR" => "1"})
 
-      output.must_include("\e[0;31mlocalhost | FAILED! | rc=1 >>\e[0m\n")
+      output.must_include("\e[0;31mlocalhost | FAILED | rc=1 >>\e[0m\n")
     end
 
     it "stays plain when piped without ANSIBLE_FORCE_COLOR" do
@@ -350,6 +350,124 @@ describe "krikri ad-hoc CLI" do
       status.success?.must_equal(false)
       output.must_include("FAILED")
       output.wont_include("Hello world!")
+    end
+
+    # Issue #3624: ad-hoc JSON values must reach the module with their
+    # native JSON type (not the old stringified "True"/""/JSON text),
+    # and the JSON-object detection must be ansible's own.
+    it "preserves native JSON types in debug results" do
+      _, output = run_adhoc(["localhost", "-i", INVENTORY, "-c", "local", "-m", "debug", "-a", %({"msg": true})])
+      output.must_equal("localhost | SUCCESS => {\n    \"msg\": true\n}\n")
+
+      _, output = run_adhoc(["localhost", "-i", INVENTORY, "-c", "local", "-m", "debug", "-a", %({"msg": 1e-07})])
+      output.must_equal("localhost | SUCCESS => {\n    \"msg\": 1e-07\n}\n")
+
+      _, output = run_adhoc(["localhost", "-i", INVENTORY, "-c", "local", "-m", "debug", "-a", %({"msg": null})])
+      output.must_equal("localhost | SUCCESS => {}\n")
+
+      _, output = run_adhoc(["localhost", "-i", INVENTORY, "-c", "local", "-m", "debug", "-a", %({"msg": [1, "a"]})])
+      output.must_equal("localhost | SUCCESS => {\n    \"msg\": [\n        1,\n        \"a\"\n    ]\n}\n")
+    end
+
+    it "preserves native JSON types through set_fact" do
+      status, output = run_adhoc(["localhost", "-i", INVENTORY, "-c", "local", "-m", "set_fact",
+                                  "-a", %({"x": true, "s": "5", "nil": null, "arr": [1, "a"]})])
+
+      status.success?.must_equal(true)
+      output.must_include(%("x": true))
+      output.must_include(%("s": "5"))
+      output.must_include(%("nil": null))
+      output.must_include(%("arr": [\n            1,\n            "a"\n        ]))
+    end
+
+    it "uses ansible's literal brace detection on -a" do
+      # Leading whitespace disables the JSON-object path; parse_kv makes
+      # the whole string `_raw_params`, which debug refuses.
+      status, output = run_adhoc(["localhost", "-i", INVENTORY, "-c", "local", "-m", "debug", "-a", %( {"msg":"hi"})])
+      status.exit_code.must_equal(2)
+      output.must_include("[ERROR]: Task failed: Action 'ansible.builtin.debug' does not support raw params.")
+      output.must_include("Origin: <adhoc 'debug' task>")
+      output.must_include(%({'_raw_params': '{"msg":"hi"}'}))
+      output.must_include("Origin: <CLI option '-m'>\n\ndebug")
+
+      # Trailing whitespace is kept in the task dict's _raw_params repr.
+      status, output = run_adhoc(["localhost", "-i", INVENTORY, "-c", "local", "-m", "debug", "-a", %({"msg":"hi"} )])
+      status.exit_code.must_equal(2)
+      output.must_include(%({'_raw_params': '{"msg":"hi"} '}))
+
+      # `{}` is falsy in adhoc.py and falls through to parse_kv as a raw
+      # param instead of running debug's default message.
+      status, output = run_adhoc(["localhost", "-i", INVENTORY, "-c", "local", "-m", "debug", "-a", "{}"])
+      status.exit_code.must_equal(2)
+      output.must_include(%({'_raw_params': '{}'}))
+      output.wont_include("Hello world!")
+
+      # Valid JSON followed by trailing text is not the JSON-object path.
+      status, output = run_adhoc(["localhost", "-i", INVENTORY, "-c", "local", "-m", "debug", "-a", %({"msg": "hi"} x)])
+      status.exit_code.must_equal(2)
+      output.must_include(%({'_raw_params': '{"msg": "hi"} x'}))
+    end
+
+    it "reports invalid brace-delimited JSON as an Unexpected Exception rc 250" do
+      status, output = run_adhoc(["localhost", "-i", INVENTORY, "-c", "local", "-m", "debug", "-a", "{bad}"])
+
+      status.exit_code.must_equal(250)
+      output.must_include("[ERROR]: Unexpected Exception, this is probably a bug: Expecting property name enclosed in double quotes: line 1 column 2 (char 1)")
+      output.must_include("json.decoder.JSONDecodeError: Expecting property name enclosed in double quotes: line 1 column 2 (char 1)")
+      output.must_include("ansible.errors.AnsibleError: Unexpected Exception, this is probably a bug: Expecting property name enclosed in double quotes: line 1 column 2 (char 1)")
+      output.wont_include("SUCCESS")
+    end
+
+    it "reports non-string assert conditions and arg-finalization Origins like ansible" do
+      status, output = run_adhoc(["localhost", "-i", INVENTORY, "-c", "local", "-m", "assert", "-a", %({"that": 123})])
+      status.exit_code.must_equal(2)
+      output.must_include("[ERROR]: Task failed: Conditional expressions must be strings.")
+      output.must_include("Origin: <adhoc 'assert' task>")
+      output.must_include("Origin: <CLI option '-a'>\n\n123")
+      output.must_include("Broken conditionals can be temporarily allowed with the `ALLOW_BROKEN_CONDITIONALS` configuration option.")
+
+      status, output = run_adhoc(["localhost", "-i", INVENTORY, "-c", "local", "-m", "debug", "-a", %({"msg": "{{ undefvar }}"})])
+      status.exit_code.must_equal(2)
+      output.must_include("[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': 'undefvar' is undefined")
+      output.must_include("Origin: <adhoc 'debug' task>")
+      output.must_include("Origin: <CLI option '-m'>\n\ndebug")
+      output.must_include("Origin: <CLI option '-a'>\n\n{{ undefvar }}")
+    end
+
+    it "renders debug var warnings with the CLI option Origin and no result warnings key" do
+      status, output = run_adhoc(["localhost", "-i", INVENTORY, "-c", "local", "-m", "debug", "-a", %({"var": "undefvar"})])
+
+      status.success?.must_equal(true)
+      output.must_include("[WARNING]: Encountered 1 template error.\nerror 1 - 'undefvar' is undefined\nOrigin: <CLI option '-a'>\n\nundefvar")
+      output.must_include("localhost | SUCCESS => {\n    \"undefvar\": \"<< error 1 - 'undefvar' is undefined >>\"\n}\n")
+      output.wont_include("\"warnings\"")
+    end
+
+    it "renders command failures with the minimal callback's FAILED caption and msg" do
+      status, output = run_adhoc(["localhost", "-i", INVENTORY, "-c", "local", "-m", "command", "-a", "false"])
+
+      status.exit_code.must_equal(2)
+      output.must_include("[ERROR]: Task failed: Module failed: The command exited with a non-zero return code.")
+      output.must_include(%({'_raw_params': 'false'}))
+      output.must_include("localhost | FAILED | rc=1 >>\nThe command exited with a non-zero return code.\n")
+      output.wont_include("FAILED!")
+
+      status, output = run_adhoc(["localhost", "-i", INVENTORY, "-c", "local", "-m", "command", "-a", "echo hi"])
+      status.success?.must_equal(true)
+      output.must_equal("localhost | CHANGED | rc=0 >>\nhi\n")
+    end
+
+    it "keeps oneline failure shapes: command line plus FAILED! dump, and exception line for other actions" do
+      status, output = run_adhoc(["localhost", "-i", INVENTORY, "-o", "-m", "command", "-a", "false"])
+      status.exit_code.must_equal(2)
+      output.must_include("localhost | FAILED | rc=1 | (stdout) \n")
+      output.must_include("localhost | FAILED! => {")
+      output.wont_include("[ERROR]: Task failed:")
+
+      status, output = run_adhoc(["localhost", "-i", INVENTORY, "-o", "-m", "debug", "-a", "hello"])
+      status.exit_code.must_equal(2)
+      output.must_include("An exception occurred during task execution. To see the full traceback, use -vvv. The error was: (traceback unavailable)")
+      output.wont_include("[ERROR]: Task failed:")
     end
   end
 end

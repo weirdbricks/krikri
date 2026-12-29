@@ -2933,6 +2933,9 @@ module Krikri
     # captured value Origin, else the loop item's own list element, else
     # the `var:` argument's value token.
     private def self.debug_var_warning_origin(task : Task, preferred_origin : String?, loop_item : JSON::Any?) : String?
+      if task.adhoc_cli?
+        return preferred_origin || task_param_value_origin(task, "var")
+      end
       path = task.source_file
       return nil unless path && task.source_line > 0 && File.file?(path)
       lines = File.read_lines(path)
@@ -3323,6 +3326,19 @@ module Krikri
     # scalar's own line/column, found by scanning the task's source lines
     # (the parser tracks per-task, not per-list-item, positions).
     private def self.assert_that_origin(task : Task, index : Int32) : String?
+      if task.adhoc_cli?
+        args = task.adhoc_args
+        return nil unless args
+        that = args["that"]?
+        return nil unless that
+        item = if arr = that.as_a?
+                 arr[index]?
+               elsif index == 0
+                 that
+               end
+        return nil unless item
+        return description_origin_context("<CLI option '-a'>", adhoc_value_text(item))
+      end
       path = task.source_file
       return nil unless path && task.source_line > 0 && File.file?(path)
 
@@ -3469,6 +3485,9 @@ module Krikri
     # merge_ansible_facts, outside this result-dump path) can reuse the same
     # per-key Origin scan.
     def self.mapping_key_origin(task : Task, key : String) : String?
+      if task.adhoc_cli?
+        return description_origin_context("<unknown>", key)
+      end
       path = task.source_file
       return nil unless path && task.source_line > 0 && File.file?(path)
 
@@ -3534,6 +3553,12 @@ module Krikri
     # (the evaluator, which can't name Task at all - see
     # VarSubstitutor#current_task_param), use param_value_origin.
     def self.task_param_value_origin(task : Task, key : String) : String?
+      if task.adhoc_cli?
+        if value = task.adhoc_args.try(&.[key]?)
+          return description_origin_context("<CLI option '-a'>", adhoc_value_text(value))
+        end
+        return nil
+      end
       param_value_origin(task.source_file, task.source_line, key)
     end
 
@@ -4236,9 +4261,33 @@ module Krikri
     # prints before an unreachable host's fatal line - that report lives
     # outside ResultDisplay's result-dump path.
     def self.error_origin_context(task : Task) : String?
+      if spelling = task.adhoc_module_spelling
+        return description_origin_context("<adhoc #{python_repr_string(spelling)} task>", task.adhoc_task_repr)
+      end
       path = task.source_file
       return nil unless path && task.source_line > 0
       ErrorBlock.origin_context(path, task.source_line, task.source_col > 0 ? task.source_col : nil)
+    end
+
+    # Ansible's SourceContext.from_value for a value with an Origin but no
+    # source path (ad-hoc CLI task/option values): `Origin: <description>`, a
+    # blank line, then the value's str() shortened to 120 columns.
+    def self.description_origin_context(description : String, value : String? = nil) : String
+      return "Origin: #{description}" if value.nil?
+      "Origin: #{description}\n\n#{shorten_event_source(value)}"
+    end
+
+    # Python str() of a JSON value for an Origin body (SourceContext.from_value
+    # calls str(value), not repr: strings print unquoted).
+    def self.adhoc_value_text(value : JSON::Any) : String
+      case raw = value.raw
+      when String       then raw
+      when Nil          then "None"
+      when Bool         then raw ? "True" : "False"
+      when Int64, Int32 then raw.to_s
+      when Float64      then Krikri::PyDump.py_float_str(raw)
+      else                   python_repr(value)
+      end
     end
 
     # The controller's invalid-UTF8 refusal text (ansible-core 2.21's
@@ -4778,12 +4827,20 @@ module Krikri
     # through untouched, matching ansible's own nocolor path.
     private def self.adhoc_display(buffer : String, color_code : String) : Nil
       unless Colorize.enabled?
-        print buffer
+        print(buffer.ends_with?('\n') ? buffer : "#{buffer}\n")
         return
       end
       body = buffer.ends_with?('\n') ? buffer.chomp('\n') : buffer
       wrapped = body.split('\n').map { |line| "\e[#{color_code}m#{line}\e[0m" }.join("\n")
       print wrapped + "\n"
+    end
+
+    # ansible's C.MODULE_NO_JSON (the command family), which the minimal
+    # callback renders through `_command_generic_msg` instead of a JSON dump.
+    private def self.adhoc_command_action?(module_name : String?) : Bool
+      short = module_name.try(&.split('.').last)
+      return false unless short
+      {"command", "raw", "shell", "script", "win_command", "win_shell"}.includes?(short)
     end
 
     # Returns {state word, SGR color code} for an ad-hoc result, mirroring
@@ -4803,10 +4860,23 @@ module Krikri
       end
     end
 
-    def self.display_adhoc_result(host : Host, result : JSON::Any, diff_mode : Bool = false, module_name : String? = nil) : Nil
+    def self.display_adhoc_result(host : Host, result : JSON::Any, diff_mode : Bool = false, module_name : String? = nil, source_task : Task? = nil) : Nil
       changed = Krikri.result_changed_flag(result)
       failed = Krikri.result_failed_flag(result)
       unreachable = result["unreachable"]?.try(&.as_bool) || false
+
+      if task = source_task
+        emit_debug_template_error_warning(task, result)
+        emit_debug_omit_warning(task, result)
+        emit_result_warnings(result, module_name)
+        if failed && !unreachable && !adhoc_oneline? && !Krikri::Oneline.enabled?
+          msg = result["msg"]?.try { |raw| raw.as_s? || python_repr(raw) } || ""
+          emit_task_error_block(task, result, msg)
+        end
+        if (top = result.as_h?) && (top.has_key?("deprecations") || top.has_key?("warnings"))
+          result = JSON::Any.new(top.reject("deprecations", "warnings"))
+        end
+      end
 
       state, color_code = adhoc_state_and_color(changed, failed, unreachable)
 
@@ -4814,31 +4884,29 @@ module Krikri
 
       rc = result["rc"]?.try(&.as_i?)
       stdout = result["stdout"]?.try(&.as_s?)
+      command_shape = adhoc_command_action?(module_name) &&
+                      result.as_h?.try(&.has_key?("module_stderr")) != true
       if adhoc_oneline?
-        if rc && stdout
-          escaped = stdout.gsub('\n', "\\n").gsub('\r', "\\r")
-          buffer = String.build do |str|
-            str << "#{connection_host} | #{state} | rc=#{rc} | (stdout) #{escaped}"
-            if (stderr = result["stderr"]?.try(&.as_s?)) && !stderr.empty?
-              str << " | (stderr) #{stderr.gsub('\n', "\\n").gsub('\r', "\\r")}"
-            end
-          end
-          adhoc_display(buffer, color_code)
-        else
-          adhoc_display("#{connection_host} | #{state} => #{adhoc_result_json(result, module_name, oneline: true)}", color_code)
-        end
-      elsif rc && stdout
-        # Same shape as ansible's minimal callback `_command_generic_msg`:
-        # header line, then raw stdout, then stderr - all one buffer, one
-        # color (Ansible does NOT color stderr separately here).
+        Krikri::Oneline.display_result(host, result, module_name: module_name)
+      elsif command_shape && !(failed && result.as_h?.try(&.has_key?("ansible_job_id")) == true)
+        # ansible minimal.py `_command_generic_msg`: header, raw stdout,
+        # stderr and msg in one colored buffer, with "FAILED" (no bang) as
+        # the failed caption (issue #3624).
+        caption = if failed
+                    "FAILED"
+                  elsif changed
+                    "CHANGED"
+                  else
+                    "SUCCESS"
+                  end
         buffer = String.build do |str|
-          str << "#{connection_host} | #{state} | rc=#{rc} >>\n"
-          str << stdout
-          if (stderr = result["stderr"]?.try(&.as_s?)) && !stderr.empty?
-            str << stderr
-          end
+          str << "#{connection_host} | #{caption} | rc=#{rc || -1} >>\n"
+          str << (stdout || "")
+          str << (result["stderr"]?.try(&.as_s?) || "")
+          str << (result["msg"]?.try(&.as_s?) || "")
+          str << "\n"
         end
-        adhoc_display("#{buffer}\n", color_code)
+        adhoc_display(buffer, color_code)
       else
         adhoc_display("#{connection_host} | #{state} => #{adhoc_result_json(result, module_name)}", color_code)
       end
@@ -4888,6 +4956,11 @@ module Krikri
       unreachable = result["unreachable"]?.try(&.as_bool) || false
       verbose_always = result["_ansible_verbose_always"]?.try(&.as_bool) || false
       cleaned = clean_for_display(result)
+      if failed && (h = cleaned.as_h?) && !h.has_key?("changed") &&
+         (changed = result["_ansible_register_changed"]?)
+        h["changed"] = changed
+        cleaned = JSON::Any.new(h)
+      end
 
       if oneline
         # Real oneline.py dumps with indent=0: Python's json.dumps then
@@ -4900,9 +4973,11 @@ module Krikri
       else
         # Real minimal.py dumps with indent=4 (both the SUCCESS and the
         # FAILED! branches), not Crystal's 2-space default - and applies
-        # its debug _clean_results pop-to-msg for a successful debug task.
-        if !failed && !unreachable && module_name.try(&.ends_with?("debug")) && cleaned["msg"]?
-          cleaned = JSON::Any.new({"msg" => cleaned["msg"]})
+        # its debug _clean_results for a successful debug task (issue
+        # #3624: the no-msg/var: shape keeps only the var key, the
+        # null-msg shape dumps `{}`).
+        if !failed && !unreachable && module_name.try(&.ends_with?("debug"))
+          cleaned = debug_clean_result(result)
         end
         dump_pretty(cleaned)
       end

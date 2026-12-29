@@ -1297,6 +1297,21 @@ module Krikri
     end
 
     private def emit_import_playbook_raw_params_block(task : Task, detail : String) : Bool
+      if spelling = task.adhoc_module_spelling
+        return false if ResultDisplay.adhoc_oneline? || Krikri::Oneline.enabled?
+        text = String.build do |io|
+          io << "[ERROR]: Task failed: " << detail << "\n"
+          io << "\nTask failed.\n"
+          io << ResultDisplay.description_origin_context("<adhoc #{ResultDisplay.python_repr_string(spelling)} task>", task.adhoc_task_repr) << "\n"
+          io << "\n<<< caused by >>>\n\n"
+          io << detail << "\n"
+          io << ResultDisplay.description_origin_context("<CLI option '-m'>", spelling) << "\n"
+          io << "\n"
+        end
+        return false unless @@import_playbook_raw_params_blocks_seen.add?(text)
+        puts text
+        return true
+      end
       return false unless (task_pos = task_origin_position(task))
       path = task_pos[:path]
       lines = task_pos[:lines]
@@ -2627,7 +2642,7 @@ module Krikri
       # fatal/failed line, where Ansible puts it.
       TaskExecutor.flush_deferred_finalization_error_block(result)
       if @adhoc
-        ResultDisplay.display_adhoc_result(host, result, @diff_mode, module_name: task.module_name)
+        ResultDisplay.display_adhoc_result(host, result, @diff_mode, module_name: task.module_name, source_task: task)
         debug_if_requested(task, host, result)
       else
         # Ansible's debugger runs from the strategy AFTER the result went

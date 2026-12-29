@@ -119,9 +119,9 @@ describe "ad-hoc result-dict shape (real-Ansible parity)" do
       Krikri::ResultDisplay.adhoc_result_json(result, "debug").must_equal(%({\n    "msg": "hello"\n}))
     end
 
-    it "keeps non-msg keys for a debug-looking success only when no msg is present" do
+    it "dumps a debug success with no msg as an empty object (real _clean_results hides changed)" do
       result = JSON.parse(%({"changed": false, "failed": false}))
-      Krikri::ResultDisplay.adhoc_result_json(result, "ansible.builtin.debug").must_equal(%({\n    "changed": false\n}))
+      Krikri::ResultDisplay.adhoc_result_json(result, "ansible.builtin.debug").must_equal("{}")
     end
 
     it "dumps a FAILED! result without failed: true (2.19 strips it for every callback)" do

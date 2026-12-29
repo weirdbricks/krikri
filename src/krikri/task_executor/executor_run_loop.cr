@@ -989,7 +989,6 @@ module Krikri
           @meta_flush_pending = false
           run_handlers
         end
-        puts "" if @adhoc
       end
     end
 
@@ -6026,9 +6025,15 @@ module Krikri
           # module), a whole-value container template back into a real
           # container, everything else stays a string.
           typed_text = bigint_typed_param_text(task, key, value, vars_context)
-          args[key] = Krikri.non_string_scalar(value) || Krikri.non_string_scalar(typed_text) ||
-                      PythonModuleRunner.typed_member_list(typed_text) ||
-                      PythonModuleRunner.typed_value(typed_text)
+          args[key] = if value == Krikri::NONE_SENTINEL
+                        JSON::Any.new(nil)
+                      elsif quoted = Krikri.quoted_string_scalar(typed_text)
+                        JSON::Any.new(quoted)
+                      else
+                        Krikri.non_string_scalar(value) || Krikri.non_string_scalar(typed_text) ||
+                          PythonModuleRunner.typed_member_list(typed_text) ||
+                          PythonModuleRunner.typed_value(typed_text)
+                      end
         end
         # The effective connection the executor already resolved into the
         # magic var (inventory value, or this task's own connection:

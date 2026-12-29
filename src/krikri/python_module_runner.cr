@@ -847,7 +847,9 @@ module Krikri
         # decodes straight to its native JSON value - exactly what
         # typed_value would re-infer from the demoted text, so a role
         # module sees the same typed arg either way.
-        if native = Krikri.non_string_scalar(value)
+        if value == Krikri::NONE_SENTINEL
+          args[key] = JSON::Any.new(nil)
+        elsif native = Krikri.non_string_scalar(value)
           args[key] = native
         elsif quoted = Krikri.quoted_string_scalar(value)
           args[key] = JSON::Any.new(quoted)
