@@ -29,7 +29,7 @@ module Krikri
     # The failed result for a task-arg finalization failure: `debug` (which
     # templates its own msg inside the action plugin) fails with no `changed`
     # key; every other module - action-only ones like fail/assert/set_fact
-    # included - carries changed: false. Live-verified vs 2.19.11 for
+    # included - carries changed: false. Originally live-verified vs 2.19.11 for
     # set_fact/assert/add_host/group_by/include_vars/pause/stat/ping/debug.
     private def finalization_failure_json(ex : Exception, task : Task) : JSON::Any
       h = Hash(String, JSON::Any).new
@@ -43,7 +43,7 @@ module Krikri
         h["changed"] = JSON::Any.new(false)
       else
         # Ansible's debug fatal DUMP carries msg alone, but the REGISTERED
-        # result does carry changed: false (live-verified vs 2.19.11:
+        # result does carry changed: false (originally live-verified vs 2.19.11:
         # `debug: msg: "{{ undefined }}" | ignore_errors | register` ->
         # {"failed": true, "exception": ..., "msg": ..., "changed":
         # false}) - so the key is dropped for the dump and backfilled at
@@ -277,7 +277,7 @@ module Krikri
         if col >= line.size
           # Block-form keyword (`become_user:` alone on its line, the
           # quoted value on the next): Ansible's origin is the VALUE
-          # node's own line/column (live-verified vs 2.19.11 on issue
+          # node's own line/column (originally live-verified vs 2.19.11 on issue
           # 420's ansible-role.nodejs `become_user:` shape), not the
           # key line. A next line that is not indented deeper than the
           # key's own column is the following sibling key, not this
@@ -309,7 +309,7 @@ module Krikri
     # defaults/main.yml:31:18, we printed the become value's own
     # tasks/main.yml:8:11). The lineage follows a stored value that is
     # itself a single-variable template to its innermost source
-    # (live-verified vs 2.19.11: `user_ref: "{{ user_name }}"` behind
+    # (originally live-verified vs 2.19.11: `user_ref: "{{ user_name }}"` behind
     # `become: "{{ user_ref }}"` labels user_name's own line), while a
     # value the expression DERIVED (`{{ user_name | upper }}`) has no
     # lineage and stays at the keyword token (also live-verified). The

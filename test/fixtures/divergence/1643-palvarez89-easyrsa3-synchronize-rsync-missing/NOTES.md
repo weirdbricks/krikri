@@ -41,7 +41,10 @@ Four adaptations keep the transcript about THIS divergence:
 - `env.txt` pins `PATH` to a directory that does not exist, so no rsync binary
   is found - exactly the state the round's host was in. This is what the
   divergence is about: `get_bin_path`'s failure quotes the directories it
-  searched, so the captured PATH must not be the developer's own.
+  searched, so the captured PATH must not be the developer's own. It also
+  puts `collections/` on `ANSIBLE_COLLECTIONS_PATH`: that tree is the
+  ansible.posix 2.1.0 action + module pair whose import deprecations the
+  round's transcript carries (2.2.x migrated them away).
 
 `roles/palvarez89.easy_rsa3/` is the role tree the round ran, so the real YAML
 is in the case even though `playbook.yml` only runs the one divergent task.

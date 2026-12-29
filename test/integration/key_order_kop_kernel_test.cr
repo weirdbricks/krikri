@@ -42,14 +42,12 @@ describe "sysctl plugin result key order (round 992001)" do
   # module.exit_json(changed=result.changed) (sysctl.py:416) - so the
   # registered result is the bare changed plus the controller-backfilled
   # failed: false, and nothing else of the module's own (no name/
-  # sysctl_file echo, no msg). ansible-core then appends the module's
-  # collected deprecations: the module imports `to_native` from the
-  # deprecated ansible.module_utils._text shim, so every run registers
-  # one entry after failed (re-captured against ansible-core 2.21.6, see
-  # issue #992; the round-992001 capture predates that shim). All three
-  # probe shapes - set (changed), idempotent rerun, check mode - register
-  # [changed, failed, deprecations].
-  it "registers a fresh set as changed, failed, deprecations" do
+  # sysctl_file echo, no msg). ansible.posix 2.2.2 imports to_native from
+  # the non-deprecated common.text.converters path, so no deprecations
+  # ride the result (issue #3619). All three probe shapes - set (changed),
+  # idempotent rerun, check mode - register [changed, failed, warnings,
+  # ansible_facts].
+  it "registers a fresh set as changed, failed, warnings, ansible_facts" do
     conf = unique_tmp("kop-sysctl.conf")
 
     keys = run_registered_dump(<<-YAML)
@@ -73,10 +71,10 @@ describe "sysctl plugin result key order (round 992001)" do
               dest: KRIKRI_DUMP_PATH
     YAML
 
-    keys.must_equal(["changed", "failed", "warnings", "deprecations", "ansible_facts"])
+    keys.must_equal(["changed", "failed", "warnings", "ansible_facts"])
   end
 
-  it "registers an idempotent rerun as changed, failed, deprecations" do
+  it "registers an idempotent rerun as changed, failed, warnings, ansible_facts" do
     conf = unique_tmp("kop-sysctl-idem.conf")
     File.write(conf, "vm.swappiness=10\n")
 
@@ -101,10 +99,10 @@ describe "sysctl plugin result key order (round 992001)" do
               dest: KRIKRI_DUMP_PATH
     YAML
 
-    keys.must_equal(["changed", "failed", "warnings", "deprecations", "ansible_facts"])
+    keys.must_equal(["changed", "failed", "warnings", "ansible_facts"])
   end
 
-  it "registers a check-mode set as changed, failed, deprecations" do
+  it "registers a check-mode set as changed, failed, warnings, ansible_facts" do
     conf = unique_tmp("kop-sysctl-check.conf")
     File.write(conf, "vm.swappiness=10\n")
 
@@ -130,7 +128,7 @@ describe "sysctl plugin result key order (round 992001)" do
               dest: KRIKRI_DUMP_PATH
     YAML
 
-    keys.must_equal(["changed", "failed", "warnings", "deprecations", "ansible_facts"])
+    keys.must_equal(["changed", "failed", "warnings", "ansible_facts"])
   end
 end
 

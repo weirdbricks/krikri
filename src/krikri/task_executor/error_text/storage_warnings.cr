@@ -2,9 +2,10 @@ require "../executor_vars_context"
 
 module Krikri
   class TaskExecutor
-    # ansible-core 2.19.11 warns whenever a groupby result (a
+    # ansible-core warns whenever a groupby result (a
     # GroupTuple namedtuple) lands in variable storage - task-arg
-    # finalization and set_fact values both count (live-verified); the
+    # finalization and set_fact values both count (originally live-verified
+    # vs 2.19.11); the
     # warning is "[WARNING]: Type 'GroupTuple' is unsupported in variable
     # storage, converting to 'list'." with an Origin block at the param
     # KEY's own position, deduplicated like Ansible's Display dedup.
@@ -48,8 +49,9 @@ module Krikri
     # Dedup set for the Markup storage warning (see #warn_markup_storage).
     @@markup_storage_warnings = Set(String).new
 
-    # ansible-core 2.19.11 warns when task-arg finalization stores a value
-    # still tagged as a jinja2 Markup (a str subclass):
+    # ansible-core warns when task-arg finalization stores a value
+    # still tagged as a jinja2 Markup (a str subclass; originally
+    # live-verified vs 2.19.11):
     # "[WARNING]: Type 'Markup' is unsupported in variable storage,
     # converting to 'str'." with an Origin at the param's value token,
     # deduped per loop. The producing vs soft_str-preserving filters live in

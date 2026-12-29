@@ -7,7 +7,7 @@ module Krikri
     # value starts AND ends with Jinja delimiters is first templated AS A
     # WHOLE; when that whole-template result is a non-string, Ansible emits
     # one [DEPRECATION WARNING] ... Origin block naming the conditional's
-    # own YAML origin (live-captured 2.19.11). A string result is instead
+    # own YAML origin (originally live-captured on 2.19.11). A string result is instead
     # used as an expression with NO warning (the `{{ cexpr }}` indirection
     # case), and a value that merely starts/ends with delimiters while
     # carrying operator text between spans (`{{ a }} and {{ b }}`)
@@ -37,14 +37,14 @@ module Krikri
     DELIMITERS_DEPRECATION_HEADER = ConditionalEvaluator::DELIMITERS_DEPRECATION_HEADER
     # Real 2.19's delimiters deprecation ends with a blank line after the
     # Origin block's caret line, the same trailing-blank shape the #722
-    # constant-template warning's footer carries (byte-compared vs
-    # 2.19.11, issue #786 - antmelekhin.mysqld_exporter's 1-byte recap
+    # constant-template warning's footer carries (historically byte-compared
+    # vs 2.19.11, issue #786 - antmelekhin.mysqld_exporter's 1-byte recap
     # diff).
     DELIMITERS_DEPRECATION_FOOTER = "\n"
     # Real 2.19's constant-template warning on conditionals is a plain
     # [WARNING], not a deprecation: no disable-hint line, and after the
     # Origin block it carries an inline-expression hint and a trailing
-    # blank line (byte-compared vs 2.19.11, issue #722).
+    # blank line (historically byte-compared vs 2.19.11, issue #722).
     JINJA_CONST_TEMPLATE_WARNING_HEADER = "[WARNING]: Jinja constant strings should not contain embedded templates. This feature will be disabled by default in ansible-core 2.23.\n"
     JINJA_CONST_TEMPLATE_WARNING_FOOTER = "\nUse inline expressions, for example: `when: \"{{ a_var }}\" == 42` becomes `when: a_var == 42`\n\n"
 
@@ -625,7 +625,7 @@ module Krikri
           # ("need_update.changed\nor need_update | failed", AAbouZaid.yourls
           # issue #817): no "- " item lines exist, so the item scan above
           # returns without a match and the whole [ERROR] chain used to be
-          # silently skipped. Real 2.19.11 still prints the chain there,
+          # silently skipped. Real 2.19.11 printed the chain there,
           # pinning the caused-by Origin on the scalar's FIRST line at its
           # own indent (the folded expression's start column), so collect
           # the continuation lines (deeper than the key, still inside this

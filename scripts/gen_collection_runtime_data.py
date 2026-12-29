@@ -41,6 +41,11 @@ Usage:
   python3 scripts/gen_collection_runtime_data.py             # rewrite the file
   python3 scripts/gen_collection_runtime_data.py --check     # verify it (exit 1 on drift)
   python3 scripts/gen_collection_runtime_data.py --ansible-pkg DIR
+  python3 scripts/gen_collection_runtime_data.py --repin ansible.posix=2.2.2
+
+--repin selects an explicit installed release for one collection (repeatable),
+overriding the baked-version preference for that run; it fails if that release
+is not present in the capture environment.
 """
 import base64
 import glob
@@ -327,7 +332,7 @@ def baked_collection_versions():
             if entry.get("version")}
 
 
-def collection_dirs(preferred=None):
+def collection_dirs(preferred=None, repins=None):
     """'ns.coll' => existing directories, FIRST copy first (real's loader
     reads only that one)."""
     dirs = {}
@@ -355,6 +360,19 @@ def collection_dirs(preferred=None):
         matching = [copy for copy in copies if manifest_version(copy) == release]
         if matching:
             dirs[fq] = matching + [copy for copy in copies if copy not in matching]
+    # An explicit --repin wins over the baked-version preference, and a pin
+    # that matches nothing installed fails loudly instead of silently
+    # regenerating the old release.
+    for fq, release in (repins or {}).items():
+        copies = dirs.get(fq)
+        if not copies:
+            sys.exit("cannot repin %s to %s: collection is not in the capture environment" % (fq, release))
+        matching = [copy for copy in copies if manifest_version(copy) == release]
+        if not matching:
+            available = sorted({manifest_version(copy) or "unknown" for copy in copies})
+            sys.exit("cannot repin %s to %s: installed releases are %s" %
+                     (fq, release, ", ".join(available)))
+        dirs[fq] = matching + [copy for copy in copies if copy not in matching]
     return dirs
 
 
@@ -492,8 +510,11 @@ def plugin_paths(coll_dir):
     out = []
     for kind in ("modules", "action", "lookup"):
         base = os.path.join(coll_dir, "plugins", kind)
-        for root, _dirs, files in os.walk(base):
+        for root, dirs, files in os.walk(base):
+            dirs[:] = sorted(d for d in dirs if d != "__pycache__")
             for name in files:
+                if name.endswith(MODULE_IGNORE_EXTS):
+                    continue
                 full = os.path.join(root, name)
                 rel = os.path.relpath(full, coll_dir).replace(os.sep, "/")
                 out.append(rel)
@@ -928,8 +949,8 @@ def chain_provides_lookup(resolver, fqcn, seen):
     return False
 
 
-def collect(pkg, ansible_version, preferred=None):
-    dirs = collection_dirs(preferred)
+def collect(pkg, ansible_version, preferred=None, repins=None):
+    dirs = collection_dirs(preferred, repins)
     resolver = Resolver(pkg, dirs)
     module_names = krikri_modules()
 
@@ -1159,15 +1180,40 @@ def decode_blob(source):
     return parse_records(gzip.decompress(base64.b64decode(re.sub(r"\s", "", blobs[0]))).decode())
 
 
+def parse_repins(args):
+    repins = {}
+    index = 0
+    while index < len(args):
+        arg = args[index]
+        value = None
+        if arg == "--repin":
+            if index + 1 >= len(args):
+                sys.exit("--repin requires ns.collection=version")
+            value = args[index + 1]
+            index += 2
+        elif arg.startswith("--repin="):
+            value = arg.split("=", 1)[1]
+            index += 1
+        else:
+            index += 1
+            continue
+        fq, separator, release = value.partition("=")
+        if separator != "=" or "." not in fq or not release:
+            sys.exit("bad --repin %r: expected ns.collection=version" % (value,))
+        repins[fq] = release
+    return repins
+
+
 def main():
     args = sys.argv[1:]
     check = "--check" in args
+    repins = parse_repins(args)
     pkg = None
     if "--ansible-pkg" in args:
         pkg = args[args.index("--ansible-pkg") + 1]
     pkg = pkg or discover_package()
     version = package_version(pkg)
-    data = collect(pkg, version, baked_collection_versions())
+    data = collect(pkg, version, baked_collection_versions(), repins)
 
     if check:
         if not os.path.isfile(OUT):

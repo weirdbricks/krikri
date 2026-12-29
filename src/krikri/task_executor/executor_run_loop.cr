@@ -4047,7 +4047,7 @@ module Krikri
       # and the inventory.add_host name crash (result-processing stage,
       # which aborts the whole run) - see add_host_literal_type_failure.
       # Same hook as execute_task_once's own, for the batched path.
-      if violation = add_host_literal_type_failure(task, substituted_params)
+      if violation = add_host_literal_type_failure(task, substituted_params, host, vars_context, substitutor)
         return apply_batch_build_changed_failed_when(task, violation, vars_context, host)
       end
 
@@ -4112,7 +4112,10 @@ module Krikri
         # ActionResult#final_result's own comment). No module upload/
         # dispatch of any kind, batched or not.
         if final = action_result.final_result
-          return apply_batch_build_changed_failed_when(task, final, vars_context, host)
+          # Same deferred discovery stamp the batched argspec-violation path
+          # uses below: batch-build computes this before the group's earlier
+          # members run, so stamp in task position.
+          return apply_batch_build_changed_failed_when(task, defer_interpreter_discovery_stamp(final), vars_context, host)
         end
 
         substituted_params = action_result.modified_params || substituted_params
@@ -5011,7 +5014,7 @@ module Krikri
       # Ansible's add_host: the groups failure (action stage) and the
       # inventory.add_host name crash (result-processing stage, which
       # aborts the whole run) - see add_host_literal_type_failure.
-      if violation = add_host_literal_type_failure(task, substituted_params)
+      if violation = add_host_literal_type_failure(task, substituted_params, host, vars_context, substitutor)
         return apply_changed_failed_when(task, violation, vars_context, host)
       end
 
@@ -5104,6 +5107,7 @@ module Krikri
           if timeout_with_console = action_plugin_timeout_result(final, task_timeout)
             return timeout_with_console
           end
+          final = stamp_interpreter_discovery(task, host, exec_host, vars_context, final)
           return apply_changed_failed_when(task, final, vars_context, host)
         end
 

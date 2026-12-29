@@ -36,8 +36,8 @@ module Krikri
       puts text
     end
 
-    # The [ERROR]: chain block real 2.19.11 prints for a non-looped
-    # delegate_to: templating failure (live-verified vs 2.19.11, issue
+    # The [ERROR]: chain block real 2.19.11 printed for a non-looped
+    # delegate_to: templating failure (originally live-verified vs 2.19.11, issue
     # 661, wittdennis.kubernetes_node_uncordon): "Task failed." plus the
     # task name's Origin, then the raw inner message again with its
     # caused-by Origin at the defining var's value when the delegate_to:
@@ -60,7 +60,7 @@ module Krikri
       # delegate_to: template reaches a var whose own value references
       # that name, real ansible points the cause at that DEFINING var's
       # value (the line where the var is defined, caret at the value's
-      # opening quote), not at the delegate_to: token (live-verified vs
+      # opening quote), not at the delegate_to: token (originally live-verified vs
       # 2.19.x, issue #609) - the same chain resolution the loop error
       # path uses. A bare `delegate_to: "{{ undefined_var }}"` has no
       # defining var to find, so the cause stays on the delegate_to:
@@ -84,8 +84,8 @@ module Krikri
     # The delegate_to: value's own YAML origin, reusing
     # locate_conditional_origin's next-task-bounded scan for the keyword
     # line. The caret stays on the value token itself - the opening quote
-    # of a quoted template - which is where real 2.19.11 points it
-    # (live-verified vs 2.19.11, issue #661, delegate_to: "{{ ... }}").
+    # of a quoted template - which is where real 2.19.11 pointed it
+    # (originally live-verified vs 2.19.11, issue #661, delegate_to: "{{ ... }}").
     private def locate_delegate_to_line(task : Task, lines : Array(String), name_idx : Int32, raw : String) : {Int32, Int32}?
       locate_conditional_origin(task, lines, name_idx, "delegate_to", raw)
     end
@@ -94,7 +94,7 @@ module Krikri
     # seed undef_chain_var_origin's reachability scan from - but ansible
     # still templates the items in document order and stops at the FIRST
     # failing one, and that item's caused-by Origin is the defining value
-    # of the var it references (live-verified vs 2.19.11, issue #592,
+    # of the var it references (originally live-verified vs 2.19.11, issue #592,
     # opencore.keystores). Seeding the scan with each template-bearing
     # item's own text makes the first non-nil origin the first failing
     # item's defining var; items without `{{` (plain literals) and items
@@ -140,8 +140,8 @@ module Krikri
       end
     end
 
-    # The `[ERROR]:` chain block real 2.19.11 prints on stdout for a
-    # loop-source / loop-item templating failure (live-captured):
+    # The `[ERROR]:` chain block real 2.19.11 printed on stdout for a
+    # loop-source / loop-item templating failure (originally live-captured):
     #
     #   [ERROR]: Task failed: 'nosuch' is undefined
     #
@@ -190,7 +190,7 @@ module Krikri
           # An UNDEFINED loop source (`loop: "{{ wordpress_sites }}"`) has
           # no defining var for undef_chain_var_origin to find - but real
           # still pins the cause stanza's Origin at the loop keyword's
-          # VALUE token, the reference site itself (live-verified vs
+          # VALUE token, the reference site itself (originally live-verified vs
           # 2.19.11: `loop: "{{ wordpress_sites }}"` reports the loop
           # line/column with the usual excerpt+caret, issue #12,
           # armov.zabbix_agent2_lit_trellis_custom). Without this the
@@ -204,9 +204,9 @@ module Krikri
             (origin = value_failure_var_origin(task, inner.to_s))
         # An empty-string subscript key fails inside the loop source's
         # variable (`zk_hosts_list: '{{ groups[zk_inventory_group] ... }}'`
-        # consumed by `loop: '{{ zk_hosts_list }}'`); real 2.19.11 points
+        # consumed by `loop: '{{ zk_hosts_list }}'`); real 2.19.11 pointed
         # the cause stanza at that variable's defining value, not at the
-        # loop keyword (live-verified, issue #319).
+        # loop keyword (originally live-verified, issue #319).
         cause_context = origin_context_for_file(origin)
       elsif inner.to_s.starts_with?("'#{Krikri::LAZY_TEMPLATE_DICT_TYPE} object' has no attribute") &&
             task_has_loop_source?(task) &&
@@ -215,9 +215,9 @@ module Krikri
         # source (`with_items: "{{ groups[tinc_boot_entry_group] }}"` with
         # the group-name var defaulting to '' - reddec.tinc_boot, issue
         # 808) has no defining var for value_failure_var_origin to find,
-        # so the #319 branch above declines; real 2.19.11 then pins the
+        # so the #319 branch above declines; real 2.19.11 then pinned the
         # cause stanza at the loop keyword's VALUE token like any other
-        # unresolvable loop source (live-verified vs 2.19.11).
+        # unresolvable loop source (originally live-verified vs 2.19.11).
         cause_context = origin_context_block(path, lines, pos[0] + 1, pos[1])
       elsif inner.to_s.matches?(/\Aobject of type '[^']+' has no attribute .+\z/) &&
             task_has_loop_source?(task)
@@ -254,7 +254,7 @@ module Krikri
         # A loop source that IS defined but has the wrong shape (`loop:
         # "{{ sensu_backend.namespaces }}"` with sensu_backend a dict)
         # gets the same loop-VALUE-token Origin on its cause stanza as
-        # the undefined case above - live-verified vs 2.19.11, issue
+        # the undefined case above - originally live-verified vs 2.19.11, issue
         # 239. No `missing:` name: there is no undefined variable for
         # the element-narrowing to key on.
         cause_context = origin_context_block(path, lines, pos[0] + 1, pos[1])

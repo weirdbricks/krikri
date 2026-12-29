@@ -353,17 +353,16 @@ end
 describe "kop_pkg_misc round 993004 keyorder: synchronize (delegate_to same host)" do
   @sync_tmp : String? = nil
 
-  # ansible.posix.synchronize's MODULE payload imports to_bytes/to_native
-  # from the deprecated ansible.module_utils._text path (synchronize.py:371),
-  # so a run against ansible-core 2.21 registers both entries - and, per
-  # 2.21's UnifiedTaskResult export, in the leading field block ahead of
-  # every key the module emitted (issue #1000, live-verified vs 2.21.6).
-  it "registers the push as [changed, failed, deprecations, msg, rc, cmd, stdout_lines]" do
+  # ansible.posix 2.2.2's synchronize payload imports to_bytes/to_native from
+  # the non-deprecated common.text.converters path, so an unpinned run
+  # against ansible-core 2.21.6 registers no deprecations entries; the first
+  # synchronize task also carries the interpreter-discovery warning (issue #3619).
+  it "registers the push as [changed, failed, msg, rc, cmd, stdout_lines]" do
     skip("no rsync binary") unless tool_available?("rsync")
 
     dump = run_synchronize_probes["push"]
 
-    dump.as_h.keys.must_equal(["changed", "failed", "deprecations", "msg", "rc", "cmd", "stdout_lines"])
+    dump.as_h.keys.must_equal(["changed", "failed", "warnings", "msg", "rc", "cmd", "stdout_lines"])
     dump["changed"].as_bool.must_equal(true)
     # Ansible's msg is `out.replace(changed_marker, '')`: the raw rsync
     # stdout INCLUDING its trailing newline (round 995004: real msg ends
@@ -402,7 +401,7 @@ describe "kop_pkg_misc round 993004 keyorder: synchronize (delegate_to same host
 
     dump = run_synchronize_probes["exists"]
 
-    dump.as_h.keys.must_equal(["changed", "failed", "deprecations", "msg", "rc", "cmd", "stdout_lines"])
+    dump.as_h.keys.must_equal(["changed", "failed", "msg", "rc", "cmd", "stdout_lines"])
     dump["changed"].as_bool.must_equal(false)
     dump["msg"].as_s.must_equal("")
     dump["stdout_lines"].as_a.must_be_empty
@@ -413,7 +412,7 @@ describe "kop_pkg_misc round 993004 keyorder: synchronize (delegate_to same host
 
     dump = run_synchronize_probes["check"]
 
-    dump.as_h.keys.must_equal(["changed", "failed", "deprecations", "msg", "rc", "cmd", "stdout_lines"])
+    dump.as_h.keys.must_equal(["changed", "failed", "msg", "rc", "cmd", "stdout_lines"])
     dump["changed"].as_bool.must_equal(false)
     # Real synchronize.py appends --dry-run right after --compress/
     # --timeout and BEFORE --archive (round 995004 synchronize_check).
@@ -421,12 +420,12 @@ describe "kop_pkg_misc round 993004 keyorder: synchronize (delegate_to same host
     dump["cmd"].as_s.wont_include("--compress --archive --dry-run")
   end
 
-  it "registers the missing-source failure as [changed, failed, deprecations, exception, msg, rc, cmd]" do
+  it "registers the missing-source failure as [changed, failed, exception, msg, rc, cmd]" do
     skip("no rsync binary") unless tool_available?("rsync")
 
     dump = run_synchronize_probes["fail"]
 
-    dump.as_h.keys.must_equal(["changed", "failed", "deprecations", "exception", "msg", "rc", "cmd"])
+    dump.as_h.keys.must_equal(["changed", "failed", "exception", "msg", "rc", "cmd"])
     dump["rc"].as_i.must_equal(23)
     dump["msg"].as_s.must_include("No such file or directory")
     dump["changed"].as_bool.must_equal(false)

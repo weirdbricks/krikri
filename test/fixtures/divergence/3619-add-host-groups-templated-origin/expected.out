@@ -1,0 +1,171 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [play var groups origin] **************************************************
+[ERROR]: Task failed: Groups must be specified as a list.
+
+Task failed.
+Origin: <WORK>/playbook.yml:12:7
+
+10       a: 1
+11   tasks:
+12     - name: play var groups origin
+         ^ column 7
+
+<<< caused by >>>
+
+Groups must be specified as a list.
+Origin: <WORK>/playbook.yml:5:15
+
+3   gather_facts: false
+4   vars:
+5     mygroups: 42
+                ^ column 15
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Groups must be specified as a list."}
+...ignoring
+
+TASK [nested chain groups origin] **********************************************
+[ERROR]: Task failed: Groups must be specified as a list.
+
+Task failed.
+Origin: <WORK>/playbook.yml:17:7
+
+15         groups: "{{ mygroups }}"
+16       ignore_errors: true
+17     - name: nested chain groups origin
+         ^ column 7
+
+<<< caused by >>>
+
+Groups must be specified as a list.
+Origin: <WORK>/playbook.yml:8:15
+
+6     cfg:
+7       groups:
+8         deep: 43
+                ^ column 15
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Groups must be specified as a list."}
+...ignoring
+
+TASK [task var groups origin] **************************************************
+[ERROR]: Task failed: Groups must be specified as a list.
+
+Task failed.
+Origin: <WORK>/playbook.yml:22:7
+
+20         groups: "{{ cfg.groups.deep }}"
+21       ignore_errors: true
+22     - name: task var groups origin
+         ^ column 7
+
+<<< caused by >>>
+
+Groups must be specified as a list.
+Origin: <WORK>/playbook.yml:24:13
+
+22     - name: task var groups origin
+23       vars:
+24         tg: 44
+               ^ column 13
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Groups must be specified as a list."}
+...ignoring
+
+TASK [mapping groups origin] ***************************************************
+[ERROR]: Task failed: Groups must be specified as a list.
+
+Task failed.
+Origin: <WORK>/playbook.yml:29:7
+
+27         groups: "{{ tg }}"
+28       ignore_errors: true
+29     - name: mapping groups origin
+         ^ column 7
+
+<<< caused by >>>
+
+Groups must be specified as a list.
+Origin: <WORK>/playbook.yml:10:7
+
+ 8         deep: 43
+ 9     group_map:
+10       a: 1
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Groups must be specified as a list."}
+...ignoring
+
+TASK [extra var groups origin] *************************************************
+[ERROR]: Task failed: Groups must be specified as a list.
+
+Task failed.
+Origin: <WORK>/playbook.yml:34:7
+
+32         groups: "{{ group_map }}"
+33       ignore_errors: true
+34     - name: extra var groups origin
+         ^ column 7
+
+<<< caused by >>>
+
+Groups must be specified as a list.
+Origin: <CLI option '-e'>
+
+46
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Groups must be specified as a list."}
+...ignoring
+
+TASK [filtered groups keeps task arg origin] ***********************************
+[ERROR]: Task failed: Groups must be specified as a list.
+
+Task failed.
+Origin: <WORK>/playbook.yml:39:7
+
+37         groups: "{{ eg }}"
+38       ignore_errors: true
+39     - name: filtered groups keeps task arg origin
+         ^ column 7
+
+<<< caused by >>>
+
+Groups must be specified as a list.
+Origin: <WORK>/playbook.yml:42:17
+
+40       add_host:
+41         name: h3619f
+42         groups: "{{ mygroups | int }}"
+                   ^ column 17
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Groups must be specified as a list."}
+...ignoring
+
+TASK [literal groups keeps task arg origin] ************************************
+[ERROR]: Task failed: Groups must be specified as a list.
+
+Task failed.
+Origin: <WORK>/playbook.yml:44:7
+
+42         groups: "{{ mygroups | int }}"
+43       ignore_errors: true
+44     - name: literal groups keeps task arg origin
+         ^ column 7
+
+<<< caused by >>>
+
+Groups must be specified as a list.
+Origin: <WORK>/playbook.yml:47:17
+
+45       add_host:
+46         name: h3619g
+47         groups: 45
+                   ^ column 17
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Groups must be specified as a list."}
+...ignoring
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=7    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=7   
+

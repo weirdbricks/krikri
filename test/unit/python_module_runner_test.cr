@@ -1362,10 +1362,145 @@ describe Krikri::PythonModuleRunner do
         "msg"             => "widget is old",
         "collection_name" => "ansible.legacy",
         "version"         => "2.30",
+        "deprecator"      => {"resolved_name" => "ansible.legacy.deprecate_spec", "type" => "module"},
       }.to_json),
     ])
     parsed["_ansible_core_deprecations"].as_a.map(&.as_s).must_equal([
       "widget is old. This feature will be removed from module 'deprecate_spec' in collection 'ansible.legacy' version 2.30. Use widget2.",
+    ])
+  end
+
+  it "shim normalizes exit_json deprecations kwarg into real result entries and console texts (issue #3619)" do
+    skip_unless_python3
+    status_ok, parsed, err = run_shim_module("krikri_dep_test.py",
+      "from ansible.module_utils.basic import AnsibleModule\n" \
+      "module = AnsibleModule(argument_spec={})\n" \
+      "module.exit_json(changed=False, deprecations=[\n" \
+      "  {'msg': 'custom module dep one', 'version': '9.9', 'collection_name': 'acme.demo'},\n" \
+      "  {'msg': 'custom module dep two', 'version': '8.8'},\n" \
+      "  'plain string dep',\n" \
+      "])\n",
+      %({"ANSIBLE_MODULE_ARGS": {}}),
+      keep_err: true)
+    status_ok.must_equal(true)
+    err.to_s.must_equal("")
+    parsed["deprecations"].as_a.must_equal([
+      JSON.parse({
+        "msg"             => "Passing `deprecations` to `exit_json` or `fail_json` is deprecated.",
+        "collection_name" => "ansible.builtin",
+        "version"         => "2.23",
+        "deprecator"      => {"resolved_name" => "ansible.builtin", "type" => nil},
+      }.to_json),
+      JSON.parse({
+        "msg"             => "custom module dep one",
+        "collection_name" => "acme.demo",
+        "version"         => "9.9",
+        "deprecator"      => {"resolved_name" => "acme.demo", "type" => nil},
+      }.to_json),
+      JSON.parse({
+        "msg"             => "custom module dep two",
+        "collection_name" => "ansible.legacy",
+        "version"         => "8.8",
+        "deprecator"      => {"resolved_name" => "ansible.legacy.krikri_dep_test", "type" => "module"},
+      }.to_json),
+      JSON.parse({
+        "msg"             => "plain string dep",
+        "collection_name" => "ansible.legacy",
+        "version"         => nil,
+        "deprecator"      => {"resolved_name" => "ansible.legacy.krikri_dep_test", "type" => "module"},
+      }.to_json),
+    ])
+    parsed["deprecations"].as_a.each do |entry|
+      entry.as_h.keys.must_equal(%w[msg collection_name version deprecator])
+    end
+    parsed["_ansible_core_deprecations"].as_a.map(&.as_s).must_equal([
+      "Passing `deprecations` to `exit_json` or `fail_json` is deprecated. " \
+      "This feature will be removed from ansible-core version 2.23. Use `AnsibleModule.deprecate` instead.",
+      "custom module dep one. This feature will be removed from collection 'acme.demo' version 9.9.",
+      "custom module dep two. This feature will be removed from module 'krikri_dep_test' in collection 'ansible.legacy' version 8.8.",
+      "plain string dep. This feature will be removed from module 'krikri_dep_test' in collection 'ansible.legacy' in a future release.",
+    ])
+  end
+
+  it "shim normalizes fail_json deprecations kwarg the same way" do
+    skip_unless_python3
+    status_ok, parsed, err = run_shim_module("fail_deprecations_spec.py",
+      "from ansible.module_utils.basic import AnsibleModule\n" \
+      "module = AnsibleModule(argument_spec={})\n" \
+      "module.fail_json(msg='boom', deprecations=[{'msg': 'failed dep', 'version': '7.7'}])\n",
+      %({"ANSIBLE_MODULE_ARGS": {}}),
+      keep_err: true)
+    status_ok.must_equal(false)
+    err.to_s.must_equal("")
+    parsed["failed"].as_bool.must_equal(true)
+    parsed["msg"].as_s.must_equal("boom")
+    parsed["deprecations"].as_a.must_equal([
+      JSON.parse({
+        "msg"             => "Passing `deprecations` to `exit_json` or `fail_json` is deprecated.",
+        "collection_name" => "ansible.builtin",
+        "version"         => "2.23",
+        "deprecator"      => {"resolved_name" => "ansible.builtin", "type" => nil},
+      }.to_json),
+      JSON.parse({
+        "msg"             => "failed dep",
+        "collection_name" => "ansible.legacy",
+        "version"         => "7.7",
+        "deprecator"      => {"resolved_name" => "ansible.legacy.fail_deprecations_spec", "type" => "module"},
+      }.to_json),
+    ])
+    parsed["_ansible_core_deprecations"].as_a.map(&.as_s).must_equal([
+      "Passing `deprecations` to `exit_json` or `fail_json` is deprecated. " \
+      "This feature will be removed from ansible-core version 2.23. Use `AnsibleModule.deprecate` instead.",
+      "failed dep. This feature will be removed from module 'fail_deprecations_spec' in collection 'ansible.legacy' version 7.7.",
+    ])
+  end
+
+  it "shim still deprecates the deprecations kwarg when given an empty list" do
+    skip_unless_python3
+    status_ok, parsed, err = run_shim_module("empty_deprecations_spec.py",
+      "from ansible.module_utils.basic import AnsibleModule\n" \
+      "module = AnsibleModule(argument_spec={})\n" \
+      "module.exit_json(changed=False, deprecations=[])\n",
+      %({"ANSIBLE_MODULE_ARGS": {}}),
+      keep_err: true)
+    status_ok.must_equal(true)
+    err.to_s.must_equal("")
+    parsed["deprecations"].as_a.must_equal([
+      JSON.parse({
+        "msg"             => "Passing `deprecations` to `exit_json` or `fail_json` is deprecated.",
+        "collection_name" => "ansible.builtin",
+        "version"         => "2.23",
+        "deprecator"      => {"resolved_name" => "ansible.builtin", "type" => nil},
+      }.to_json),
+    ])
+    parsed["_ansible_core_deprecations"].as_a.map(&.as_s).must_equal([
+      "Passing `deprecations` to `exit_json` or `fail_json` is deprecated. " \
+      "This feature will be removed from ansible-core version 2.23. Use `AnsibleModule.deprecate` instead.",
+    ])
+  end
+
+  it "shim deprecates the exit_json warnings kwarg and keeps the warnings list" do
+    skip_unless_python3
+    status_ok, parsed, err = run_shim_module("warnings_deprecation_spec.py",
+      "from ansible.module_utils.basic import AnsibleModule\n" \
+      "module = AnsibleModule(argument_spec={})\n" \
+      "module.exit_json(changed=False, warnings=['legacy warning one', 'legacy warning two'])\n",
+      %({"ANSIBLE_MODULE_ARGS": {}}),
+      keep_err: true)
+    status_ok.must_equal(true)
+    err.to_s.must_equal("")
+    parsed["warnings"].as_a.map(&.as_s).must_equal(["legacy warning one", "legacy warning two"])
+    parsed["deprecations"].as_a.must_equal([
+      JSON.parse({
+        "msg"             => "Passing `warnings` to `exit_json` or `fail_json` is deprecated.",
+        "collection_name" => "ansible.builtin",
+        "version"         => "2.23",
+        "deprecator"      => {"resolved_name" => "ansible.builtin", "type" => nil},
+      }.to_json),
+    ])
+    parsed["_ansible_core_deprecations"].as_a.map(&.as_s).must_equal([
+      "Passing `warnings` to `exit_json` or `fail_json` is deprecated. " \
+      "This feature will be removed from ansible-core version 2.23. Use `AnsibleModule.warn` instead.",
     ])
   end
 
@@ -1402,11 +1537,13 @@ describe Krikri::PythonModuleRunner do
         "msg"             => "Importing 'to_bytes' from 'ansible.module_utils._text' is deprecated.",
         "collection_name" => "ansible.builtin",
         "version"         => "2.24",
+        "deprecator"      => {"resolved_name" => "ansible.builtin", "type" => nil},
       }.to_json),
       JSON.parse({
         "msg"             => "Importing 'to_native' from 'ansible.module_utils._text' is deprecated.",
         "collection_name" => "ansible.builtin",
         "version"         => "2.24",
+        "deprecator"      => {"resolved_name" => "ansible.builtin", "type" => nil},
       }.to_json),
     ])
     # Real prints these on the controller, not from the module's own stderr.
@@ -1442,6 +1579,7 @@ describe Krikri::PythonModuleRunner do
         "msg"             => "The `ansible.module_utils.common._collections_compat` module is deprecated.",
         "collection_name" => "ansible.builtin",
         "version"         => "2.24",
+        "deprecator"      => {"resolved_name" => "ansible.builtin", "type" => nil},
       }.to_json),
     ])
   end

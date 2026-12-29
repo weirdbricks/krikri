@@ -15,7 +15,7 @@ this issue.
 ## Corpus fit
 
 `state: present` only edits the fstab, so the case replays in-process; `fstab:
-./fstab` writes inside the case's own scratch directory. `envcoll/` +
+./fstab` writes inside the case's own scratch directory. `collections/` +
 `env.txt` pin ansible.posix 2.1.0 (the release the round resolved).
 
 `expected.out` is real ansible-core 2.21.6's transcript, captured with

@@ -92,11 +92,11 @@ corpus harness runs every engine from the case's own scratch copy, which
 both engines resolve it against (a `{{ playbook_dir }}` form does NOT work
 here: krikri leaves an inventory-level templated interpreter unrendered).
 `env.txt` pins `PYTHONHASHSEED=0` (the order this case records is only
-reproducible under it) and points `ANSIBLE_COLLECTIONS_PATH` at the pinned
-ansible.posix install.
+reproducible under it).
 
 `expected.out` was captured with `bin/krikri-capture-case` from real
-ansible-core 2.21.6 + ansible.posix 2.1.0.
+ansible-core 2.21.6 + ansible.posix 2.2.2 (the collection resolved from the
+capture tool's pinned site-packages).
 
 ## Residual
 

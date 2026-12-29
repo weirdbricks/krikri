@@ -99,9 +99,89 @@ module Krikri
       scrub_module_exception!(hash)
 
       hash["warnings"] = warnings if warnings
-      hash["deprecations"] = deprecations if deprecations
+      if deprecations
+        hash["deprecations"] = normalize_deprecation_entries(deprecations)
+      end
 
       JSON::Any.new(hash)
+    end
+
+    # Ansible's controller converts every non-DeprecationSummary wire
+    # `deprecations` entry through _convert_deprecations, then projects each
+    # through deprecation_summary: msg first, collection_name, version (or
+    # date), and the serialized deprecator last. A wire entry that names only
+    # a collection gets that collection as its deprecator; one with neither
+    # collection_name nor deprecator projects both as null. Entries that
+    # already carry a valid deprecator (native plugins, or the module shim's
+    # normalized result entries) pass through unchanged, so re-normalizing is
+    # idempotent.
+    private def self.normalize_deprecation_entries(value : JSON::Any) : JSON::Any
+      list = value.as_a? || return value
+      JSON::Any.new(list.map { |entry| normalize_deprecation_entry(entry) })
+    end
+
+    private def self.normalize_deprecation_entry(entry : JSON::Any) : JSON::Any
+      hash = entry.as_h? || return entry
+      msg = hash["msg"]? || return entry
+      collection, deprecator = project_deprecator(hash)
+
+      projected = Hash(String, JSON::Any).new
+      projected["msg"] = msg
+      projected["collection_name"] = collection ? JSON::Any.new(collection) : JSON::Any.new(nil)
+      if date = truthy_date(hash["date"]?)
+        projected["date"] = date
+      else
+        projected["version"] = hash["version"]? || JSON::Any.new(nil)
+      end
+      projected["deprecator"] = deprecator || JSON::Any.new(nil)
+      JSON::Any.new(projected)
+    end
+
+    private def self.project_deprecator(hash : Hash(String, JSON::Any)) : {String?, JSON::Any?}
+      existing = existing_valid_deprecator(hash["deprecator"]?)
+      raw_collection = hash["collection_name"]?
+      collection_val = raw_collection.try(&.as_s?)
+      collection_present = hash.has_key?("collection_name")
+
+      if existing
+        collection = if collection_present && collection_val && !collection_val.empty?
+                       collection_val
+                     else
+                       deprecator_collection_name(existing)
+                     end
+        return {collection, existing}
+      end
+
+      if collection_present && collection_val && !collection_val.empty?
+        deprecator = JSON::Any.new({
+          "resolved_name" => JSON::Any.new(collection_val),
+          "type"          => JSON::Any.new(nil),
+        })
+        return {collection_val, deprecator}
+      end
+
+      {nil, nil}
+    end
+
+    private def self.truthy_date(value : JSON::Any?) : JSON::Any?
+      text = value.try(&.as_s?)
+      return nil if text.nil? || text.empty?
+      value
+    end
+
+    private def self.existing_valid_deprecator(value : JSON::Any?) : JSON::Any?
+      hash = value.try(&.as_h?) || return nil
+      return nil unless hash.has_key?("resolved_name") || hash.has_key?("type")
+      value
+    end
+
+    private def self.deprecator_collection_name(deprecator : JSON::Any) : String?
+      hash = deprecator.as_h?
+      return nil unless hash
+      resolved = hash["resolved_name"]?.try(&.as_s?)
+      return nil if resolved.nil? || resolved.empty?
+      parts = resolved.split('.')
+      parts[0, parts.size < 2 ? parts.size : 2].join('.')
     end
 
     # A module's caught exception, as ansible-core 2.21 registers it.

@@ -42,7 +42,7 @@ module Krikri
       # `when: nullvar` (or a compound `users_group is defined and
       # users_group` with a null `users_group:`) is labeled
       # `at '<unknown>'` - no file position, unlike every other tested
-      # type (issue #342, live-verified 2.19).
+      # type (issue #342, originally live-verified 2.19).
       if msg.includes?("was derived from value of type 'NoneType'")
         return with_origin_clause(msg, "'<unknown>'")
       end
@@ -77,7 +77,7 @@ module Krikri
       # ITEM FIELD's own value, so ansible 2.19's data lineage labels the
       # strict failure with where THAT value was defined: the item's
       # `<key>:` value token inside the task's literal inline loop: list
-      # (live-verified vs 2.19.11: two failing items report their OWN
+      # (originally live-verified vs 2.19.11: two failing items report their OWN
       # item's `when:` value token - play.yml:20:17 and 23:17 - not the
       # task's when: token the compound branch below gives). Only a
       # literal inline list has per-item source positions to locate; a
@@ -128,14 +128,14 @@ module Krikri
           return with_origin_clause(msg, "'#{origin.path}:#{origin.line}:#{origin.column}'")
         when TextVarOrigin
           # Real's CLI-extra-var lineage: `at "<CLI option '-e'>"` -
-          # double quotes, no position (live-verified 2.19.11).
+          # double quotes, no position (originally live-verified 2.19.11).
           return msg.sub(/was derived from value of type '([a-zA-Z]+)'/) do
             "was derived from value of type '#{$1}' at \"#{origin.label}\""
           end
         when RuntimeVarOrigin
           # Registered result or gathered fact: real's lineage labels
-          # the conditional's own when: token position (live-verified
-          # 2.19.11). Same failing-clause fallback as the compound branch
+          # the conditional's own when: token position (originally
+          # live-verified 2.19.11). Same failing-clause fallback as the compound branch
           # above: a when: LIST caller passes no clause_raw, and the
           # joined when_condition string matches no list item (issue
           # 547).
@@ -170,7 +170,7 @@ module Krikri
       # template: inputs.conf.j2` behind `var | default(false)` was
       # labeled defaults/main.yml:21:33 by real and tasks/main.yml:54:9
       # by us). An EMPTY-string value keeps that lineage too: real
-      # 2.19.11 labels `gitlab_version: ""` (role default) behind
+      # 2.19.11 labeled `gitlab_version: ""` (role default) behind
       # `when: gitlab_version | default(false)` with the default's own
       # value position, not the when: token (issue #877, JonasPammer.
       # gitlab - we printed tasks/main.yml:38:9 where real printed
@@ -209,7 +209,7 @@ module Krikri
       # An and/or chain returns one operand's own value, so real labels
       # the error with that operand variable's defining origin
       # (`nvm_dir and not nvm_profile` with both "" -> nvm_dir's play-var
-      # position, live-verified 2.19.11).
+      # position, originally live-verified 2.19.11).
       if (h = host) && (deciding = deciding_bare_operand(task, h, raw, context_for))
         return decorate_conditional_value_origin(task, msg, h, deciding, clause_key, clause_raw, vars: context_for.call(h))
       end
@@ -291,7 +291,7 @@ module Krikri
     # `gitlab_cond: "{{ gitlab_flag }}"` and `when: gitlab_cond`, real
     # labels the error with the INNERMOST source value's defining position
     # (where gitlab_flag's literal was written), not the templated var's
-    # own line - live-verified vs 2.19.11 (issue #151). The `| default(...)`
+    # own line - originally live-verified vs 2.19.11 (issue #151). The `| default(...)`
     # spelling chains the same way, and a test of a LEAF of such a value
     # (`rsync_server_paths.dirs.log.path` behind a role default
     # `rsync_server_paths: "{{ _rsync_server_paths }}"`, issue #2445) lands
@@ -615,7 +615,7 @@ module Krikri
           decorated = candidate != msg ? candidate : nil
         elsif (tok = when_token_position(task, "that", source_item))
           # Any other compound has no single defining var: real labels the
-          # failing that: item's own token (live-verified vs 2.19.11:
+          # failing that: item's own token (originally live-verified vs 2.19.11:
           # `that: [flag ~ 'suffix']` with play var flag: '' reports the
           # item line, exactly like when:'s own compound rule).
           decorated = with_origin_clause(msg, "'#{tok[0]}:#{tok[1]}:#{tok[2]}'")
@@ -898,7 +898,7 @@ module Krikri
 
     # The when: value token's own position in the task's source file -
     # the position real's data lineage reports for a RUNTIME-sourced
-    # value (registered result, gathered fact; live-verified 2.19.11).
+    # value (registered result, gathered fact; originally live-verified 2.19.11).
     # Same best-effort name-line location emit_when_error_chain uses.
     # changed_when:/failed_when: reuse this same locator (issue #262):
     # their strict non-boolean errors are lineage-labeled with the
@@ -957,7 +957,7 @@ module Krikri
     # The failing loop item's `<key>:` value token position in the task's
     # own literal inline loop: list - the position ansible 2.19's data
     # lineage reports for a `when: item.<key>` strict-conditional failure
-    # (the tested value's defining site, live-verified vs 2.19.11: the
+    # (the tested value's defining site, originally live-verified vs 2.19.11: the
     # item's `when: sslpath | dirname == ''` VALUE start, e.g. 20:17).
     # Best-effort like the other locators: only a literal inline list
     # (loop_kw.literal_kind set by the parser) with the item entries in

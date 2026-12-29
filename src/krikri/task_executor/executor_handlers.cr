@@ -1545,7 +1545,7 @@ module Krikri
       when "ansible.builtin.set_stats"
         return finish_handler_result(handler, host, vars_context, execute_set_stats(substituted_params, host, vars_context))
       end
-      if violation = add_host_literal_type_failure(handler, substituted_params)
+      if violation = add_host_literal_type_failure(handler, substituted_params, host, vars_context, substitutor)
         return finish_handler_result(handler, host, vars_context, violation)
       end
 
@@ -1694,6 +1694,7 @@ module Krikri
           if timeout_with_console = action_plugin_timeout_result(final, handler_timeout)
             return timeout_with_console
           end
+          final = stamp_interpreter_discovery(handler, host, exec_host, vars_context, final)
           result = finish_handler_result(handler, host, vars_context, final)
           display_handler_module_skip(handler, host, vars_context, result)
           return result

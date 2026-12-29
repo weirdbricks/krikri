@@ -21,4 +21,8 @@ the dict at all. `user: root` is the issue's own value (the module requires
 change to the single file.
 
 `expected.out` was captured from real ansible-core 2.21.6 with
-`bin/krikri-capture-case`, from this directory.
+`bin/krikri-capture-case`, from this directory. `collections/` +
+`env.txt` pin ansible.posix 2.1.0 (the issue round's release): 2.2.2
+unconditionally chowns the keyfile to `user` (`root`), which fails as a
+non-root capture user, and its module payload no longer carries the
+`to_native` import deprecation the round's transcript shows.

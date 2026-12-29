@@ -59,7 +59,7 @@ live-verified against ansible-core 2.21.6 + ansible.posix 2.1.0:
 
 The whole shape replays in-process (`reload: false` + `sysctl_set: false`
 keep the live kernel untouched; only the case's own `sysctl.conf`
-changes). `envcoll/` + `env.txt` pin ansible.posix 2.1.0, the release the
+changes). `collections/` + `env.txt` pin ansible.posix 2.1.0, the release the
 round resolved and krikri pins - the box's site-packages copy is 2.2.x,
 which imports `to_native` from `common.text.converters` and carries none
 of the 2.1.x import deprecations this transcript pins.

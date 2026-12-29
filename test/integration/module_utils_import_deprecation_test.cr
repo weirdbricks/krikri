@@ -20,7 +20,7 @@ describe "deprecated ansible.module_utils import warnings from native plugins" d
     # (mount.py:229) before any validation runs, so a fail_json exit
     # carries them too - the same place krikri's plugin binary lands when
     # the args are missing.
-    result = PluginSpecHelper.run("mount", {} of String => String)
+    result = PluginSpecHelper.run("mount", {} of String => String, collection_version: "2.1.0")
 
     result["failed"].as_bool.must_equal(true)
     result["_ansible_core_deprecations"].as_a.map(&.as_s).must_equal([
@@ -50,7 +50,7 @@ describe "deprecated ansible.module_utils import warnings from native plugins" d
   it "carries acl's single to_native import deprecation" do
     # acl.py:150 imports to_native alone, so the console answers exactly
     # one line for it.
-    result = PluginSpecHelper.run("acl", {} of String => String)
+    result = PluginSpecHelper.run("acl", {} of String => String, collection_version: "2.1.0")
 
     result["_ansible_core_deprecations"].as_a.map(&.as_s).must_equal([
       "Importing 'to_native' from 'ansible.module_utils._text' is deprecated. " \
@@ -171,7 +171,8 @@ describe "deprecated ansible.module_utils import warnings from native plugins" d
     File.write(File.join(modules, "mount.py"),
       "from ansible.module_utils.common.text.converters import to_bytes, to_native\n")
 
-    result = PluginSpecHelper.run("mount", {} of String => String, env: {"ANSIBLE_COLLECTIONS_PATH" => root})
+    result = PluginSpecHelper.run("mount", {} of String => String, env: {"ANSIBLE_COLLECTIONS_PATH" => root},
+      collection_version: "2.1.0")
 
     result["failed"].as_bool.must_equal(true)
     result["_ansible_core_deprecations"].as_a.size.must_equal(2)
@@ -189,30 +190,39 @@ end
 # scan changes nothing.
 describe "module_utils import deprecations come from the baked payload capture" do
   it "carries ansible.posix 2.1.x mount's to_bytes/to_native pair" do
-    Krikri::ModuleUtilsDeprecations.text_import_deprecation_symbols("ansible.posix.mount").must_equal(["to_bytes", "to_native"])
+    # The baked 2.2.2 capture records no import events for posix, so an older
+    # explicitly pinned release falls through to the modeled tables.
+    Krikri::ModuleUtilsDeprecations.text_import_deprecation_symbols("ansible.posix.mount", "2.1.0").must_equal(["to_bytes", "to_native"])
     # The bare spelling resolves onto the same capture.
-    Krikri::ModuleUtilsDeprecations.text_import_deprecation_symbols("mount").must_equal(["to_bytes", "to_native"])
+    Krikri::ModuleUtilsDeprecations.text_import_deprecation_symbols("mount", "2.1.0").must_equal(["to_bytes", "to_native"])
     # The engine's own FQCN goes through the builtin-runtime redirect first.
-    Krikri::ModuleUtilsDeprecations.text_import_deprecation_symbols("ansible.builtin.mount").must_equal(["to_bytes", "to_native"])
-    Krikri::ModuleUtilsDeprecations.text_import_deprecation_result_entries("ansible.posix.mount").size.must_equal(2)
-    symbols = Krikri::ModuleUtilsDeprecations.text_import_deprecation_symbols("ansible.posix.mount")
+    Krikri::ModuleUtilsDeprecations.text_import_deprecation_symbols("ansible.builtin.mount", "2.1.0").must_equal(["to_bytes", "to_native"])
+    Krikri::ModuleUtilsDeprecations.text_import_deprecation_result_entries("ansible.posix.mount", "2.1.0").size.must_equal(2)
+    symbols = Krikri::ModuleUtilsDeprecations.text_import_deprecation_symbols("ansible.posix.mount", "2.1.0")
     Krikri::ModuleUtilsDeprecations.text_import_deprecation_texts(symbols).must_equal(
-      Krikri::ModuleUtilsDeprecations.text_import_deprecation_texts("ansible.posix.mount"))
+      Krikri::ModuleUtilsDeprecations.text_import_deprecation_texts("ansible.posix.mount", "2.1.0"))
     Krikri::ModuleUtilsDeprecations.text_import_deprecation_result_entries(symbols).must_equal(
-      Krikri::ModuleUtilsDeprecations.text_import_deprecation_result_entries("ansible.posix.mount"))
+      Krikri::ModuleUtilsDeprecations.text_import_deprecation_result_entries("ansible.posix.mount", "2.1.0"))
+    # The baked 2.2.2 release itself models nothing.
+    Krikri::ModuleUtilsDeprecations.text_import_deprecation_symbols("ansible.posix.mount", "2.2.2").must_equal([] of String)
+    Krikri::ModuleUtilsDeprecations.text_import_deprecation_symbols("ansible.posix.mount").must_equal([] of String)
   end
 
-  it "carries the action plugin's lines in import order from the capture" do
-    Krikri::ModuleUtilsDeprecations.action_plugin_text_import_deprecation_texts("synchronize").must_equal([
+  it "carries the action plugin's 2.1 lines from the modeled fallback when the 2.2 capture is empty" do
+    Krikri::ModuleUtilsDeprecations.action_plugin_text_import_deprecation_texts("synchronize", "2.1.0").must_equal([
       "Importing 'to_text' from 'ansible.module_utils._text' is deprecated. " \
       "This feature will be removed from ansible-core version 2.24. " \
       "Use ansible.module_utils.common.text.converters instead.",
       Krikri::ModuleUtilsDeprecations::COLLECTIONS_COMPAT_DEPRECATION_TEXT,
     ])
+    # Unknown version still counts as the older line; 2.2.2 emits nothing.
+    Krikri::ModuleUtilsDeprecations.action_plugin_text_import_deprecation_texts("synchronize").size.must_equal(2)
+    Krikri::ModuleUtilsDeprecations.action_plugin_text_import_deprecation_texts("ansible.posix.synchronize", "2.2.2")
+      .must_equal([] of String)
   end
 
   it "carries the action plugin's deprecated ansible.errors import ahead of its _text one (issue #1198)" do
-    Krikri::ModuleUtilsDeprecations.action_plugin_text_import_deprecation_texts("patch").must_equal([
+    Krikri::ModuleUtilsDeprecations.action_plugin_text_import_deprecation_texts("patch", "2.1.0").must_equal([
       "Importing '_AnsibleActionDone' is deprecated. " \
       "This feature will be removed from ansible-core version 2.23. " \
       "Return directly from action plugins instead.",
@@ -220,6 +230,9 @@ describe "module_utils import deprecations come from the baked payload capture" 
       "This feature will be removed from ansible-core version 2.24. " \
       "Use ansible.module_utils.common.text.converters instead.",
     ])
+    Krikri::ModuleUtilsDeprecations.action_plugin_text_import_deprecation_texts("patch").size.must_equal(2)
+    Krikri::ModuleUtilsDeprecations.action_plugin_text_import_deprecation_texts("ansible.posix.patch", "2.2.2")
+      .must_equal([] of String)
   end
 
   it "carries containers.podman's module_utils chain pair through the capture (issue #1156)" do
@@ -326,14 +339,16 @@ describe "module_utils import deprecations come from the baked payload capture" 
   end
 
   it "does not vary with ANSIBLE_COLLECTIONS_PATH (the old installed-payload scan is gone)" do
-    # A fixture tree that carries a MIGRATED ansible.posix mount (no
-    # _text import) and a _collections_compat-importing community.docker:
-    # under the old code both changed the answer. Nothing may move now.
+    # A fixture tree that carries a _text-importing ansible.posix mount
+    # and a _collections_compat-importing community.docker: under the old
+    # installed-payload scan both changed the answer. The baked 2.2.2
+    # capture already migrated posix, so the decoy must not inject a
+    # deprecation now either.
     root = PluginSpecHelper.tmp_path("module-utils-decoy-fixture")
     posix_modules = File.join(root, "ansible_collections", "ansible", "posix", "plugins", "modules")
     FileUtils.mkdir_p(posix_modules)
     File.write(File.join(posix_modules, "mount.py"),
-      "from ansible.module_utils.common.text.converters import to_bytes, to_native\n")
+      "from ansible.module_utils._text import to_bytes, to_native\n")
     docker_utils = File.join(root, "ansible_collections", "community", "docker", "plugins")
     FileUtils.mkdir_p(File.join(docker_utils, "modules"))
     FileUtils.mkdir_p(File.join(docker_utils, "module_utils"))
@@ -346,7 +361,7 @@ describe "module_utils import deprecations come from the baked payload capture" 
       ENV["ANSIBLE_COLLECTIONS_PATH"] = root
       Krikri::CollectionIndex.reset!
       Krikri::ModuleUtilsDeprecations.text_import_deprecation_symbols("ansible.posix.mount")
-        .must_equal(["to_bytes", "to_native"])
+        .must_equal([] of String)
       Krikri::ModuleUtilsDeprecations.text_import_deprecation_symbols("community.docker.docker_container")
         .must_equal([] of String)
     ensure
@@ -360,6 +375,16 @@ private PROJECT_ROOT = File.expand_path("../..", __DIR__)
 private BINARY       = File.join(PROJECT_ROOT, "bin", "krikri-playbook")
 private INVENTORY    = File.join(PROJECT_ROOT, "test", "fixtures", "inventory-explicit-localhost.ini")
 
+# A playbook-adjacent collection tree whose MANIFEST.json pins the release
+# krikri models for that play input (real's loader gives this tree precedence
+# over any controller install).
+private def pin_posix_tree(root : String, version : String) : Nil
+  posix = File.join(root, "collections", "ansible_collections", "ansible", "posix")
+  Dir.mkdir_p(posix)
+  File.write(File.join(posix, "MANIFEST.json"),
+    %({"collection_info": {"namespace": "ansible", "name": "posix", "version": "#{version}"}}))
+end
+
 # The same warnings end-to-end, where their position in the output is what
 # matters: ansible loads a controller-side ACTION plugin lazily, right
 # before that task's banner (a `when:`-skipped synchronize still warns
@@ -368,6 +393,7 @@ private INVENTORY    = File.join(PROJECT_ROOT, "test", "fixtures", "inventory-ex
 describe "deprecated ansible.module_utils import warnings in play output" do
   it "prints synchronize's action-plugin imports before its own payload's imports, once per line" do
     root = PluginSpecHelper.tmp_path("module-utils-import-deprecation")
+    pin_posix_tree(root, "2.1.0")
     Dir.mkdir_p(File.join(root, "src"))
     Dir.mkdir_p(File.join(root, "dest"))
     File.write(File.join(root, "src", "payload.txt"), "hello\n")
@@ -442,6 +468,7 @@ describe "deprecated ansible.module_utils import warnings in play output" do
   it "prints only the action plugin's imports when synchronize fails before running its module" do
     root = PluginSpecHelper.tmp_path("module-utils-import-deprecation-missing-dest")
     Dir.mkdir_p(root)
+    pin_posix_tree(root, "2.1.0")
     playbook = File.join(root, "sync.yml")
     File.write(playbook, <<-YAML)
       - hosts: localhost
@@ -483,6 +510,7 @@ describe "deprecated ansible.module_utils import warnings in play output" do
   it "warns about a block-nested action plugin's imports when the block is skipped" do
     root = PluginSpecHelper.tmp_path("module-utils-import-deprecation-block")
     Dir.mkdir_p(root)
+    pin_posix_tree(root, "2.1.0")
     playbook = File.join(root, "nested.yml")
     File.write(playbook, <<-YAML)
       - hosts: localhost
@@ -517,6 +545,42 @@ describe "deprecated ansible.module_utils import warnings in play output" do
     err.scan(action_text).size.must_equal(1)
     out.must_include("TASK [sync inside a skipped block]")
     out.must_include("skipping: [localhost]")
+  end
+
+  # Issue #3619: the baked ansible.posix release is 2.2.2, whose action and
+  # module payloads migrated off the deprecated module_utils imports. An
+  # unpinned synchronize task must therefore print no deprecation block and
+  # register no deprecation entries.
+  it "emits no synchronize import deprecations at the baked 2.2.2 release" do
+    root = PluginSpecHelper.tmp_path("module-utils-import-deprecation-2.2")
+    Dir.mkdir_p(File.join(root, "src"))
+    Dir.mkdir_p(File.join(root, "dest"))
+    File.write(File.join(root, "src", "payload.txt"), "hello\n")
+    playbook = File.join(root, "sync.yml")
+    File.write(playbook, <<-YAML)
+      - hosts: localhost
+        gather_facts: false
+        connection: local
+        tasks:
+          - name: sync one
+            ansible.posix.synchronize:
+              src: #{root}/src/
+              dest: #{root}/dest/
+            register: r1
+          - name: dump
+            debug:
+              msg: "{{ r1.deprecations | default([]) | length }}"
+      YAML
+
+    stdout = IO::Memory.new
+    stderr = IO::Memory.new
+    status = Process.run(BINARY, ["-i", INVENTORY, playbook], output: stdout, error: stderr)
+    err = stderr.to_s
+
+    status.success?.must_equal(true)
+    err.wont_include("DEPRECATION")
+    err.wont_include("Deprecation warnings can be disabled")
+    stdout.to_s.must_match(/"msg":\s+0\b/)
   end
 end
 

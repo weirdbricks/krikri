@@ -1,0 +1,27 @@
+# Issue #3619: an unpinned ansible.posix.synchronize task resolves the
+# installed 2.2.x collection, whose action plugin and module payload no longer
+# import the deprecated ansible.module_utils._text / _collections_compat paths.
+# Real ansible-core 2.21.6 + ansible.posix 2.2.2 prints no deprecation block
+# and registers no deprecations.
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: Seed the source and destination trees
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: directory
+      loop:
+        - "{{ playbook_dir }}/src"
+        - "{{ playbook_dir }}/dest"
+    - name: Seed one source file
+      ansible.builtin.copy:
+        dest: "{{ playbook_dir }}/src/a.txt"
+        content: "alpha\n"
+    - name: Synchronize with the unpinned collection release
+      ansible.posix.synchronize:
+        src: "{{ playbook_dir }}/src/"
+        dest: "{{ playbook_dir }}/dest/"
+      register: sync
+    - name: Report the registered deprecations count
+      ansible.builtin.debug:
+        msg: "{{ sync.deprecations | default([]) | length }}"

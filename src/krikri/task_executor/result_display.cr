@@ -2617,7 +2617,7 @@ module Krikri
       # value's own Origin, producing the two-segment block with the
       # brief "Task failed: <msg>." header line.
       if (fail_param = result["_ansible_fail_param"]?.try(&.as_s?)) &&
-         (param_origin = task_param_value_origin(source_task, fail_param))
+         (param_origin = result["_ansible_fail_param_origin"]?.try(&.as_s?) || task_param_value_origin(source_task, fail_param))
         root = ErrorBlock::Node.new("Task failed.", source_context: origin)
         cause = ErrorBlock::Node.new(msg, source_context: param_origin)
         ErrorBlock.emit(root.with_chain(ErrorBlock::DIRECT_CAUSE, true, cause))

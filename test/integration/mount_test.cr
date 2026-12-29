@@ -121,7 +121,8 @@ describe "mount plugin" do
   it "fails with a clear message when src/fstype are missing for state: present" do
     fstab = fresh_fstab("missing-src.fstab")
 
-    result = PluginSpecHelper.run("mount", {"path" => "/mnt/x", "state" => "present", "fstab" => fstab})
+    result = PluginSpecHelper.run("mount", {"path" => "/mnt/x", "state" => "present", "fstab" => fstab},
+      collection_version: "2.1.0")
 
     result["failed"].as_bool.must_equal(true)
     result["msg"].as_s.must_include("src")
@@ -171,7 +172,7 @@ describe "mount plugin" do
 
     result = PluginSpecHelper.run("mount", {
       "path" => "/mnt/dep", "src" => "/dev/sdb1", "fstype" => "ext4", "state" => "present", "fstab" => fstab,
-    })
+    }, collection_version: "2.1.0")
 
     result["changed"].as_bool.must_equal(true)
     result["deprecations"].as_a.map(&.["msg"].as_s).must_equal([
@@ -191,7 +192,7 @@ describe "mount plugin" do
 
     result = PluginSpecHelper.run("mount", {
       "path" => "/mnt/dep-entry", "src" => "/dev/sdb1", "fstype" => "ext4", "state" => "present", "fstab" => fstab,
-    })
+    }, collection_version: "2.1.0")
 
     entry = result["deprecations"].as_a.last
     entry.as_h.keys.must_equal(["msg", "collection_name", "version", "deprecator"])
@@ -207,7 +208,8 @@ describe "mount plugin" do
   it "carries only the module's import deprecations on a failed result too" do
     fstab = fresh_fstab("deprecation-fail.fstab")
 
-    result = PluginSpecHelper.run("mount", {"path" => "/mnt/x", "state" => "present", "fstab" => fstab})
+    result = PluginSpecHelper.run("mount", {"path" => "/mnt/x", "state" => "present", "fstab" => fstab},
+      collection_version: "2.1.0")
 
     result["failed"].as_bool.must_equal(true)
     result["deprecations"].as_a.map(&.["msg"].as_s).must_equal([

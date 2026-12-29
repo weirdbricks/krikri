@@ -32,16 +32,29 @@ private INVENTORY    = File.join(PROJECT_ROOT, "test", "fixtures", "inventory-ex
 # Same harness as key_order_sweep_test.cr (distinct name so the files
 # can coexist in the generated minitest entrypoint): runs a playbook,
 # then returns the dumped registered result's key order.
-private def run_registered_dump12(yaml : String) : JSON::Any
+# Same harness as key_order_sweep_test.cr (distinct name so the files
+# can coexist in the generated minitest entrypoint): runs a playbook,
+# then returns the dumped registered result's key order. An explicit
+# posix_version pins a playbook-adjacent ansible.posix MANIFEST.json so a
+# spec can ask for the 2.1.x deprecation-bearing result shape.
+private def run_registered_dump12(yaml : String, posix_version : String? = nil) : JSON::Any
   dump = PluginSpecHelper.tmp_path("key-order-dump12.json")
-  playbook = File.tempname("key-order-sweep12", ".yml")
+  root = PluginSpecHelper.tmp_path("key-order-sweep12-#{Random::Secure.hex(4)}")
+  FileUtils.mkdir_p(root)
+  playbook = File.join(root, "playbook.yml")
+  if version = posix_version
+    posix = File.join(root, "collections", "ansible_collections", "ansible", "posix")
+    FileUtils.mkdir_p(posix)
+    File.write(File.join(posix, "MANIFEST.json"),
+      %({"collection_info": {"namespace": "ansible", "name": "posix", "version": "#{version}"}}))
+  end
   File.write(playbook, yaml.gsub("KRIKRI_DUMP_PATH", dump))
   output = IO::Memory.new
   status = Process.run(BINARY, ["-i", INVENTORY, playbook], output: output, error: output)
   status.success?.must_equal(true)
   JSON.parse(File.read(dump))
 ensure
-  File.delete(playbook) if playbook && File.exists?(playbook)
+  FileUtils.rm_rf(root) if root
 end
 
 private def lvm_tool_available?(name : String) : Bool
@@ -235,7 +248,7 @@ describe "storage plugin registered key order (round 992003 kop_storage)" do
   it "mount success registers [changed, failed, deprecations, name, ..., fstype]" do
     fstab = PluginSpecHelper.tmp_path("mount-keyorder.fstab")
 
-    keys = run_registered_dump12(<<-YAML)
+    keys = run_registered_dump12(<<-YAML, "2.1.0")
       - hosts: localhost
         connection: local
         gather_facts: false
@@ -274,7 +287,7 @@ describe "storage plugin registered key order (round 992003 kop_storage)" do
     fstab = PluginSpecHelper.tmp_path("mount-unmounted-keyorder.fstab")
     File.write(fstab, "tmpfs /var/tmp/kop-mnt-keyorder2 tmpfs defaults 0 0\n")
 
-    keys = run_registered_dump12(<<-YAML)
+    keys = run_registered_dump12(<<-YAML, "2.1.0")
       - hosts: localhost
         connection: local
         gather_facts: false

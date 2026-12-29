@@ -45,12 +45,12 @@ Two adaptations beyond localhost:
 - the task's `fstab:` writes `./fstab` in the case's own scratch directory:
   the real task writes `/etc/fstab`, which a replay running as the developer
   cannot open;
-- `env.txt` puts `envcoll/` on `ANSIBLE_COLLECTIONS_PATH`: the round resolved
+- `env.txt` puts `collections/` on `ANSIBLE_COLLECTIONS_PATH`: the round resolved
   ansible.posix 2.1.x, whose mount.py imports `to_bytes`/`to_native` from the
   deprecated `ansible.module_utils._text` and passes its `warnings` list to
   `exit_json`, so the recording has to pin that release's module line (the
   box's own controller now holds a 2.2.x one that prints neither deprecation).
-  `envcoll/` carries just that release's MANIFEST.json, meta/runtime.yml and
+  `collections/` carries just that release's MANIFEST.json, meta/runtime.yml and
   the module plus the module_utils file it imports.
 
 `expected.out` is real ansible-core 2.21.6's transcript, captured with

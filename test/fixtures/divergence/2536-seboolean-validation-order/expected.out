@@ -15,7 +15,7 @@ fatal: [localhost]: FAILED! => {"changed": false, "msg": "Failed to import the r
 
 TASK [dump gate] ***************************************************************
 ok: [localhost] => {
-    "msg": "{\"changed\": false, \"failed\": true, \"deprecations\": [{\"msg\": \"Importing 'to_text' from 'ansible.module_utils._text' is deprecated.\", \"collection_name\": \"ansible.builtin\", \"version\": \"2.24\", \"deprecator\": {\"resolved_name\": \"ansible.builtin\", \"type\": null}}], \"exception\": \"(traceback unavailable)\", \"msg\": \"Failed to import the required Python library (libsemanage-python or python3-libsemanage) on <HOST>'s Python /usr/bin/python3. Please read the module documentation and install it in the appropriate location. If the required library is installed, but Ansible is using the wrong Python interpreter, please consult the documentation on ansible_python_interpreter\"}"
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"Failed to import the required Python library (libsemanage-python or python3-libsemanage) on <HOST>'s Python /usr/bin/python3. Please read the module documentation and install it in the appropriate location. If the required library is installed, but Ansible is using the wrong Python interpreter, please consult the documentation on ansible_python_interpreter\"}"
 }
 
 TASK [missing state] ***********************************************************
@@ -32,7 +32,7 @@ fatal: [localhost]: FAILED! => {"changed": false, "msg": "missing required argum
 
 TASK [dump missing state] ******************************************************
 ok: [localhost] => {
-    "msg": "{\"changed\": false, \"failed\": true, \"deprecations\": [{\"msg\": \"Importing 'to_text' from 'ansible.module_utils._text' is deprecated.\", \"collection_name\": \"ansible.builtin\", \"version\": \"2.24\", \"deprecator\": {\"resolved_name\": \"ansible.builtin\", \"type\": null}}], \"exception\": \"(traceback unavailable)\", \"msg\": \"missing required arguments: state\"}"
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"missing required arguments: state\"}"
 }
 
 TASK [missing both] ************************************************************
@@ -49,7 +49,7 @@ fatal: [localhost]: FAILED! => {"changed": false, "msg": "missing required argum
 
 TASK [dump missing both] *******************************************************
 ok: [localhost] => {
-    "msg": "{\"changed\": false, \"failed\": true, \"deprecations\": [{\"msg\": \"Importing 'to_text' from 'ansible.module_utils._text' is deprecated.\", \"collection_name\": \"ansible.builtin\", \"version\": \"2.24\", \"deprecator\": {\"resolved_name\": \"ansible.builtin\", \"type\": null}}], \"exception\": \"(traceback unavailable)\", \"msg\": \"missing required arguments: name, state\"}"
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"missing required arguments: name, state\"}"
 }
 
 TASK [bad state beats the library gate] ****************************************
@@ -102,7 +102,7 @@ fatal: [localhost]: FAILED! => {"changed": false, "msg": "argument 'persistent' 
 
 TASK [dump dict persistent] ****************************************************
 ok: [localhost] => {
-    "msg": "{\"changed\": false, \"failed\": true, \"deprecations\": [{\"msg\": \"Importing 'to_text' from 'ansible.module_utils._text' is deprecated.\", \"collection_name\": \"ansible.builtin\", \"version\": \"2.24\", \"deprecator\": {\"resolved_name\": \"ansible.builtin\", \"type\": null}}], \"exception\": \"(traceback unavailable)\", \"msg\": \"argument 'persistent' is of type dict and we were unable to convert to bool: <class 'dict'> cannot be converted to a bool\"}"
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"argument 'persistent' is of type dict and we were unable to convert to bool: <class 'dict'> cannot be converted to a bool\"}"
 }
 
 TASK [null state] **************************************************************
@@ -119,7 +119,7 @@ fatal: [localhost]: FAILED! => {"changed": false, "msg": "argument 'state' is of
 
 TASK [dump null state] *********************************************************
 ok: [localhost] => {
-    "msg": "{\"changed\": false, \"failed\": true, \"deprecations\": [{\"msg\": \"Importing 'to_text' from 'ansible.module_utils._text' is deprecated.\", \"collection_name\": \"ansible.builtin\", \"version\": \"2.24\", \"deprecator\": {\"resolved_name\": \"ansible.builtin\", \"type\": null}}], \"exception\": \"(traceback unavailable)\", \"msg\": \"argument 'state' is of type NoneType and we were unable to convert to bool: <class 'NoneType'> cannot be converted to a bool\"}"
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"argument 'state' is of type NoneType and we were unable to convert to bool: <class 'NoneType'> cannot be converted to a bool\"}"
 }
 
 TASK [unsupported param] *******************************************************
@@ -136,7 +136,7 @@ fatal: [localhost]: FAILED! => {"changed": false, "msg": "Unsupported parameters
 
 TASK [dump unsupported] ********************************************************
 ok: [localhost] => {
-    "msg": "{\"changed\": false, \"failed\": true, \"deprecations\": [{\"msg\": \"Importing 'to_text' from 'ansible.module_utils._text' is deprecated.\", \"collection_name\": \"ansible.builtin\", \"version\": \"2.24\", \"deprecator\": {\"resolved_name\": \"ansible.builtin\", \"type\": null}}], \"exception\": \"(traceback unavailable)\", \"msg\": \"Unsupported parameters for (ansible.posix.seboolean) module: bogus_param. Supported parameters include: ignore_selinux_state, name, persistent, state.\"}"
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"Unsupported parameters for (ansible.posix.seboolean) module: bogus_param. Supported parameters include: ignore_selinux_state, name, persistent, state.\"}"
 }
 
 PLAY RECAP *********************************************************************

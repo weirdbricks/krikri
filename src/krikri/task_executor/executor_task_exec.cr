@@ -5645,15 +5645,26 @@ module Krikri
     # the un-prefixed fatal msg plus the two-segment [ERROR] block whose
     # cause carries the failing param VALUE's own Origin
     # (emit_task_error_block's _ansible_fail_param branch).
-    private def groups_must_be_a_list_failure(group_key : String) : JSON::Any
-      Krikri.mark_raised_action_exception(Krikri.mark_failed_key_order(JSON.parse({
+    private def groups_must_be_a_list_failure(group_key : String, param_origin : String? = nil) : JSON::Any
+      result = JSON.parse({
         "changed"               => false,
         "failed"                => true,
         "msg"                   => "Groups must be specified as a list.",
         "_ansible_action_level" => true,
         "_ansible_error_detail" => "Groups must be specified as a list.",
         "_ansible_fail_param"   => group_key,
-      }.to_json), FAILED_KEY_ORDER_MSG_FIRST))
+      }.to_json)
+      if param_origin
+        result.as_h["_ansible_fail_param_origin"] = JSON::Any.new(param_origin)
+      end
+      Krikri.mark_raised_action_exception(Krikri.mark_failed_key_order(result, FAILED_KEY_ORDER_MSG_FIRST))
+    end
+
+    private def add_host_groups_failure(task : Task, host : Host, key : String, native : JSON::Any?, vars_context : Hash(String, JSON::Any), substitutor : VarSubstitutor) : JSON::Any
+      origin = if raw_arg = task.params[key]?
+                 templated_value_lineage_origin_block(task, host, raw_arg, "", vars_context, substitutor, rendered_native: native)
+               end
+      groups_must_be_a_list_failure(key, origin)
     end
 
     # Whether *raw* is a JSON mapping with no keys - the wire form
@@ -5813,7 +5824,7 @@ module Krikri
     #   fails inside inventory's add_dynamic_host - again a task failure,
     #   with "Task failed: Invalid empty host name provided:", the bare
     #   colon carrying no trailing space (live-verified byte-for-byte).
-    private def add_host_literal_type_failure(task : Task, params : Hash(String, String)) : JSON::Any?
+    private def add_host_literal_type_failure(task : Task, params : Hash(String, String), host : Host, vars_context : Hash(String, JSON::Any), substitutor : VarSubstitutor) : JSON::Any?
       return nil unless task.module_name == "ansible.builtin.add_host" || task.module_name == "add_host"
 
       effective_name : String? = nil
@@ -5860,9 +5871,9 @@ module Krikri
           when Hash
             # An empty mapping is falsy and skips the block; a non-empty
             # one is neither list nor str (live-verified vs 2.21.6).
-            return groups_must_be_a_list_failure(key) unless native.as_h.empty?
+            return add_host_groups_failure(task, host, key, native, vars_context, substitutor) unless native.as_h.empty?
           when Nil, Bool, Int64, Float64
-            return groups_must_be_a_list_failure(key) if Krikri.python_param_truthy?(raw)
+            return add_host_groups_failure(task, host, key, native, vars_context, substitutor) if Krikri.python_param_truthy?(raw)
           end
           # A marked STRING is a real str: comma-split, never a type error.
         elsif raw.starts_with?('{')

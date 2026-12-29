@@ -270,7 +270,7 @@ module Krikri
         next unless stripped.starts_with?("- ")
         # YAML lets whitespace sit between a key and its colon, and ansible
         # still Origins the task level at the `name` key's first character
-        # (`- name : foo` -> column 3, live-captured 2.19.11 on
+        # (`- name : foo` -> column 3, originally live-captured on 2.19.11 for
         # infOpen.archive-files, issue #1362). Matching only `name:` made
         # such a task look nameless, demoting it to the two-level block.
         # YAML keys may be quoted (`- "name": "x"` - JSON-style playbooks,
@@ -476,7 +476,7 @@ module Krikri
     # whose stripped text starts with the invoked or FQCN-stripped module
     # name); column is the key's first character. Whitespace before the
     # colon is YAML-legal and keeps the key the module key (`cron :` ->
-    # Origin at the key, live-captured 2.19.11, issue #1362).
+    # Origin at the key, originally live-captured on 2.19.11, issue #1362).
     private def locate_module_key_line(lines : Array(String), from_idx : Int32, module_name : String) : {Int32, Int32}?
       short = module_name.split(".").last
       names = "(?:#{Regex.escape(module_name)}|#{Regex.escape(short)})"
@@ -499,7 +499,7 @@ module Krikri
     # a `module:` key, so no task line starts with the module name and
     # locate_module_key_line finds nothing (cans.ssh-authorize's
     # `local_action:` / `    module: stat`) - which used to drop the whole
-    # [ERROR] chain. Real 2.19.11 still prints the chain for this shape and
+    # [ERROR] chain. Real 2.19.11 printed the chain for this shape and
     # points the middle Origin at the `module:` value's first token
     # (tasks/main.yml:4:13, live-captured) - the value-token position
     # locate_param_key_position already returns for a block-style param.
@@ -524,9 +524,10 @@ module Krikri
     # module-key line of its own: the module name opens the directive's
     # value. Ansible's chain still prints for this shape and points BOTH
     # the middle and the innermost Origin at that module token (deveth0.pct's
-    # `local_action: shell ssh ...`, tasks/main.yml:4:17, live-captured
-    # 2.19.11, issue #814). A nameless task carries its `- ` sequence marker
-    # on the same line (`- local_action: git ...`), which the value position
+    # `local_action: shell ssh ...`, tasks/main.yml:4:17, originally
+    # live-captured on 2.19.11, issue #814). A nameless task carries its
+    # `- ` sequence marker on the same line (`- local_action: git ...`),
+    # which the value position
     # starts past (issue #1792, live-verified vs 2.21.6).
     private def directive_free_form_module_position(lines : Array(String), from_idx : Int32, short : String) : {Int32, Int32}?
       ((from_idx + 1)...lines.size).each do |idx|
@@ -635,7 +636,7 @@ module Krikri
       # 237) - every key inside it carries the STRING's origin: the first
       # non-space char of the first following non-blank line (issue #311,
       # s2ansible.deluser: with `delete_user` undefined, ansible-core
-      # 2.19.11 puts the innermost Origin at 4:5 with the caret under
+      # 2.19.11 put the innermost Origin at 4:5 with the caret under
       # `name=`, not at the module key's 3:3). A `key:` first line opens a
       # block-style mapping, which is a different shape: that scan below
       # must keep winning and pointing at the mapping's own value.
@@ -822,7 +823,7 @@ module Krikri
       module_line = lines[from_idx]
       # A param key that is the module's own name (`ovirt_auth:` under
       # `ovirt_auth:`, issue #599) matches this needle ON the module line
-      # itself, but ansible-core 2.19.11 still points the innermost Origin
+      # itself, but ansible-core 2.19.11 pointed the innermost Origin
       # at that param's VALUE token on its own line there - so a same-line
       # hit only counts after the module key's colon, i.e. only for real
       # flow-style args on the module line, not the module key echoing its

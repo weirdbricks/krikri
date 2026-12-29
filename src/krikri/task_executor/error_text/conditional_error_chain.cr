@@ -194,18 +194,22 @@ module Krikri
     end
 
     # The two-level [ERROR] chain Ansible prints on stdout BEFORE the fatal
-    # line for a failing `when:` (live-captured 2.19.11):
+    # line for a failing `when:` (live-verified vs 2.21.6):
     #
-    #   [ERROR]: Task failed: <inner error>
+    #   [ERROR]: Task failed: A 'when' expression failed: <inner error>
     #
     #   Task failed.
     #   Origin: f.yml:4:7            <- the task's `name` key
     #
     #   <<< caused by >>>
     #
-    #   <inner error>
+    #   A 'when' expression failed: <inner error>
     #   Origin: f.yml:7:13           <- the `when:` value token
     #
+    # The "A 'when' expression failed: " clause label prefixes both the
+    # [ERROR] line and the caused-by stanza from 2.21 on; 2.19.11 printed
+    # the bare inner error in both places (see split_conditional_clause_label).
+
     # A non-boolean conditional result adds one help-text line after the
     # block (Ansible's ALLOW_BROKEN_CONDITIONALS hint). Best-effort origin:
     # the parser records only the task's stamped start line/column, not
@@ -265,7 +269,7 @@ module Krikri
         key_col = declared[3]
       end
 
-      # The THIRD chain record real 2.19.11 adds when the conditional's
+      # The THIRD chain record real 2.19.11 added when the conditional's
       # missing reference was reached through a failing VAR VALUE (a
       # lazily-stored list's item, issue #218: `docker_users: ["{{
       # sudoer }}"]` under `when: docker_users`): the middle link shortens
@@ -292,8 +296,9 @@ module Krikri
         end
         # Real prints the ALLOW_BROKEN_CONDITIONALS hint after the chain
         # for every conditional failure EXCEPT the compile/runtime
-        # wording classes that don't get it (live-verified vs 2.19.11: an
-        # undefined reference, a "Syntax error in expression:"
+        # wording classes that don't get it (live-verified vs 2.19.11, with
+        # undefined-reference and non-bool "Conditional result" re-confirmed
+        # on 2.21.6: an undefined reference, a "Syntax error in expression:"
         # filter/test-name failure, and a filter/test plugin's runtime
         # failure (issue #247) all end the block at the Origin; the
         # non-bool "Conditional result" failure carries the hint).
@@ -376,16 +381,16 @@ module Krikri
       elsif (m = inner.match(/\AError while evaluating conditional: ('#{Regex.escape(Krikri::LAZY_TEMPLATE_DICT_TYPE)} object' has no attribute '')\z/)) &&
             (origin = value_failure_var_origin(task, m[1], reachable_from: raw, host: host))
         # Empty-key `groups[...]` miss inside a var the when: reads: the
-        # same shortened middle link and var-definition cause (live-verified
-        # 2.19.11, issue #319) - clause-labelled as above.
+        # same shortened middle link and var-definition cause (originally
+        # live-verified 2.19.11, issue #319) - clause-labelled as above.
         mid = "#{clause_label}Error while evaluating conditional."
         cause_stanza = "#{m[1]}\n" +
                        origin_context_for_file(origin)
       elsif (m = inner.match(/\AError while evaluating conditional: (object of type '[^']+' has no attribute '[^']+')\z/)) &&
             (origin = value_failure_var_origin(task, m[1], reachable_from: raw, host: host))
         # A non-empty dict-subscript miss inside a var the when: reads gets
-        # the SAME third record real 2.19.11 adds for the empty-key miss
-        # above - live-verified 2.19.11 on a role default
+        # the SAME third record real 2.19.11 added for the empty-key miss
+        # above - originally live-verified 2.19.11 on a role default
         # `galera_mysql_first_node: "{{ groups[galera_cluster_nodes_group][0] }}"`
         # under `when: inventory_hostname == galera_mysql_first_node` with
         # no such group: the templar's dict-typed rewording ("object of

@@ -25,7 +25,7 @@ different, already-fixed divergence - see the issue thread).
 
 `state: present` only edits the fstab, so the case replays in-process; `fstab:
 ./fstab` writes inside the case's own scratch directory instead of
-/etc/fstab. `envcoll/` + `env.txt` pin ansible.posix 2.1.0 (the release the
+/etc/fstab. `collections/` + `env.txt` pin ansible.posix 2.1.0 (the release the
 round resolved) because its mount.py passes `warnings` to `exit_json`, which
 is what the two `[DEPRECATION WARNING]` families in the transcript come from.
 

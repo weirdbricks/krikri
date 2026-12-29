@@ -14,7 +14,7 @@ module Krikri
     # runtime_marker (used only by the conditional-value origin
     # decoration): the runtime layers report RuntimeVarOrigin instead of
     # nil - real's data lineage for those values labels the conditional
-    # error with the when: token itself (live-verified 2.19.11), which
+    # error with the when: token itself (originally live-verified 2.19.11), which
     # the caller resolves from the marker - and a set_fact value rides
     # its recorded @set_fact_origins entry. The name-template warning
     # callers keep the default (nil), so their behavior is untouched.
@@ -29,8 +29,8 @@ module Krikri
       # baseA, in its own merge order: play vars, inventory host vars,
       # registered results, then facts fill-only. The ORIGIN follows
       # ansible's precedence, where play vars outrank inventory host vars:
-      # with both defined, real labels the play var's line (live-verified
-      # 2.19.11). baseA's value merge lets the host var overwrite the play
+      # with both defined, real labels the play var's line (originally
+      # live-verified 2.19.11). baseA's value merge lets the host var overwrite the play
       # var's value, which is a separate divergence and not a precedence
       # claim made here.
       if @play_vars.has_key?(name)
@@ -80,7 +80,7 @@ module Krikri
       # final words; their values are never raw templates with a
       # knowable file origin - EXCEPT an include_vars: file's values
       # (real points the Origin at the included file's own value line,
-      # live-verified vs 2.19.11) and an `-e @file` value (origin: the
+      # originally live-verified vs 2.19.11) and an `-e @file` value (origin: the
       # file's value position).
       if base_context_b_for(host).has_key?(name)
         # A set_fact value carries its own origin (the value token in the
@@ -144,7 +144,7 @@ module Krikri
     # name that is a pure variable-access chain (`{{ lib_map[role] }}`)
     # fails role resolution with the FINAL accessed scalar's own Origin -
     # the mapped value's position in the defining file, not the include
-    # task's (live-verified vs 2.19.11, vbotka.rsnapshot's
+    # task's (originally live-verified vs 2.19.11, vbotka.rsnapshot's
     # `{{ rsnapshot_ansible_lib[ansible_role_name] }}`). A name whose
     # value a filter or operator DERIVED (`{{ lib_name | upper }}`) drops
     # the tag, and real falls back to the name value's own task-file
@@ -152,12 +152,13 @@ module Krikri
     # this cannot attribute (non-chain expression, a base variable with no
     # file origin, a chain that does not reproduce the rendered name)
     # returns nil and the caller keeps that fallback. Never raises.
-    private def templated_value_lineage_origin(task : Task, host : Host, raw_name : String, rendered_name : String, vars_context : Hash(String, JSON::Any), substitutor : VarSubstitutor) : {String, Int32, Int32}?
+    private def templated_value_lineage(task : Task, host : Host, raw_name : String, rendered_name : String, vars_context : Hash(String, JSON::Any), substitutor : VarSubstitutor, rendered_native : JSON::Any? = nil) : {VarOrigin, Array(String), JSON::Any}?
       return nil unless (match = raw_name.match(/\A\{\{(.*)\}\}\z/m))
       chain = ValueOriginChain.parse?(match[1]) || return nil
 
       base_origin = var_origin_for(task, host, chain.base)
-      return nil unless base_origin.is_a?(FileVarOrigin) && base_origin.column > 0
+      return nil unless base_origin.is_a?(FileVarOrigin) || base_origin.is_a?(TextVarOrigin)
+      return nil if base_origin.is_a?(FileVarOrigin) && base_origin.column <= 0
       value = vars_context[chain.base]? || return nil
 
       # Resolve every dynamic subscript first - the value walk and the
@@ -186,7 +187,18 @@ module Krikri
           return nil
         end
       end
-      return nil unless value.as_s? == rendered_name
+      if rendered_native
+        return nil unless value == rendered_native
+      else
+        return nil unless value.as_s? == rendered_name
+      end
+      {base_origin, components, value}
+    end
+
+    private def templated_value_lineage_origin(task : Task, host : Host, raw_name : String, rendered_name : String, vars_context : Hash(String, JSON::Any), substitutor : VarSubstitutor, rendered_native : JSON::Any? = nil) : {String, Int32, Int32}?
+      lineage = templated_value_lineage(task, host, raw_name, rendered_name, vars_context, substitutor, rendered_native) || return nil
+      base_origin, components, _value = lineage
+      return nil unless base_origin.is_a?(FileVarOrigin)
 
       # The base origin's position locates the base value node in its own
       # file's source map; the chain then descends key-by-key to the
@@ -202,6 +214,25 @@ module Krikri
       # An origin label must never turn a role-not-found failure into a
       # crash - any surprise (templating quirk, unexpected value shape)
       # just leaves the caller on its existing fallback.
+      nil
+    end
+
+    private def templated_value_lineage_origin_block(task : Task, host : Host, raw_name : String, rendered_name : String, vars_context : Hash(String, JSON::Any), substitutor : VarSubstitutor, rendered_native : JSON::Any? = nil) : String?
+      lineage = templated_value_lineage(task, host, raw_name, rendered_name, vars_context, substitutor, rendered_native) || return nil
+      base_origin, components, value = lineage
+      if base_origin.is_a?(FileVarOrigin)
+        begin
+          map = cached_yaml_source_map(base_origin.path)
+        rescue File::Error | ArgumentError
+          return nil
+        end
+        pos = descend_yaml_source_map(map, base_origin.line, base_origin.column, components) || return nil
+        ErrorBlock.origin_context(base_origin.path, pos[0], pos[1])
+      elsif base_origin.is_a?(TextVarOrigin)
+        text = value.as_s? || ResultDisplay.python_repr(value)
+        var_origin_block(TextVarOrigin.new(base_origin.label, text)).chomp
+      end
+    rescue
       nil
     end
   end

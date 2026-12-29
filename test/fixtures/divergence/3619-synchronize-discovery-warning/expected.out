@@ -1,0 +1,35 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [bad bool fails module setup after interpreter discovery] *****************
+[ERROR]: Task failed: Module failed: argument 'dirs' is of type str and we were unable to convert to bool: The value 'ylazyy' is not a valid boolean. Valid booleans include: '0', '1', 'f', 'false', 'n', 'no', 'off', 'on', 't', 'true', 'y', 'yes', 0, 1
+Origin: <WORK>/playbook.yml:5:7
+
+3   gather_facts: false
+4   tasks:
+5     - name: bad bool fails module setup after interpreter discovery
+        ^ column 7
+
+fatal: [localhost]: FAILED! => {"ansible_facts": {"discovered_interpreter_python": "/usr/bin/python3.13"}, "changed": false, "msg": "argument 'dirs' is of type str and we were unable to convert to bool: The value 'ylazyy' is not a valid boolean. Valid booleans include: '0', '1', 'f', 'false', 'n', 'no', 'off', 'on', 't', 'true', 'y', 'yes', 0, 1"}
+...ignoring
+
+TASK [report the registered result] ********************************************
+ok: [localhost] => {
+    "r": {
+        "ansible_facts": {
+            "discovered_interpreter_python": "/usr/bin/python3.13"
+        },
+        "changed": false,
+        "exception": "(traceback unavailable)",
+        "failed": true,
+        "msg": "argument 'dirs' is of type str and we were unable to convert to bool: The value 'ylazyy' is not a valid boolean. Valid booleans include: '0', '1', 'f', 'false', 'n', 'no', 'off', 'on', 't', 'true', 'y', 'yes', 0, 1",
+        "warnings": [
+            "Host 'localhost' is using the discovered Python interpreter at '/usr/bin/python3.13', but future installation of another Python interpreter could cause a different interpreter to be discovered."
+        ]
+    }
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=2    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=1   
+
+[WARNING]: Host 'localhost' is using the discovered Python interpreter at '/usr/bin/python3.13', but future installation of another Python interpreter could cause a different interpreter to be discovered. See https://docs.ansible.com/ansible-core/2.21/reference_appendices/interpreter_discovery.html for more information.

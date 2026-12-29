@@ -817,14 +817,14 @@ krikri aims for byte-for-byte identical stdout/stderr/exit code to `ansible-play
     the collection is installed, issue #499).
   - **Version-gated behavior uses the pinned snapshot, not the controller's collections.** The
     plugin wire's `collection_version` and the 2.1.x-vs-2.2.x deprecation gate follow the captured
-    release (ansible.posix 2.1.0, community.docker 5.2.1, amazon.aws 11.5.1, containers.podman
+    release (ansible.posix 2.2.2, community.docker 5.2.1, amazon.aws 11.5.1, containers.podman
     1.17.0, ...), except when the play ships a playbook-adjacent
     `collections/ansible_collections/<ns>/<coll>` tree: its MANIFEST.json release wins, matching
     real's loader precedence for that play input. A controller whose release differs gets the
-    pinned line's behavior: e.g. real against an ansible.posix 2.2.x tree prints no mount import
-    deprecations, while krikri keeps printing the captured 2.1.0 pair. Same class as the
-    argument-spec snapshot limitation below; the collections installed on the machine no longer
-    smooth it over.
+    pinned line's behavior: e.g. real against an ansible.posix 2.1.x tree prints the mount import
+    deprecations, while krikri keeps the captured 2.2.2 release's silent behavior. Same class as
+    the argument-spec snapshot limitation below; the collections installed on the machine no
+    longer smooth it over.
   - **Counterfeited Python traceback frames use the captured install path.** They are spelled from
     this interpreter's `sysconfig` purelib plus `AnsibleInstall::CAPTURED_PACKAGE`, never from a
     discovered `ansible` package directory, so a virtualenv or distro install path no longer shows

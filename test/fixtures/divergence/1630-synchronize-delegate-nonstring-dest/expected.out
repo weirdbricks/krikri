@@ -23,6 +23,3 @@ failed: [target -> target2] (item=/opt/kpg-fixtures/rich.j2) => {"ansible_loop_v
 PLAY RECAP *********************************************************************
 target                     : ok=1    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=1   
 
-[WARNING]: Deprecation warnings can be disabled by setting `deprecation_warnings=False` in ansible.cfg.
-[DEPRECATION WARNING]: Importing 'to_text' from 'ansible.module_utils._text' is deprecated. This feature will be removed from ansible-core version 2.24. Use ansible.module_utils.common.text.converters instead.
-[DEPRECATION WARNING]: The `ansible.module_utils.common._collections_compat` module is deprecated. This feature will be removed from ansible-core version 2.24. Use `collections.abc` from the Python standard library instead.

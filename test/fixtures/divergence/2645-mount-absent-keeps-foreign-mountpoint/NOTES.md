@@ -25,7 +25,7 @@ umount instead. Found in the mount review for this issue.
 
 `/dev/shm` is a tmpfs mount point on every Linux replay host, and the case's
 own empty `./fstab` is what makes it "foreign", so no privileged operation is
-needed: ansible short-circuits before any umount. `envcoll/` + `env.txt` pin
+needed: ansible short-circuits before any umount. `collections/` + `env.txt` pin
 ansible.posix 2.1.0.
 
 `expected.out` is real ansible-core 2.21.6's transcript, captured with

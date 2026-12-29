@@ -32,10 +32,8 @@ in-process corpus case can offer).
 localhost; every task registers and dumps its result so the transcript
 pins both the [ERROR] chain and the registered shape. `expected.out` was
 captured from real ansible-core 2.21.6 via `bin/krikri-capture-case`
-with the capture environment pinned in `env.txt` (the 2.1.0 collection
-tree real resolves here still imports `to_text` from the deprecated
-`_text` path, exactly the release krikri's baked pin models; the
-user-site-packages 2.2.2 tree would silently drop those lines). The
+with the user-site-packages ansible.posix 2.2.2 tree (no deprecated
+`_text` import, so the registered dumps carry no deprecations). The
 int/float `state:` shapes and the registered dumps of the
 valid-booleans tasks are left to the plain regression specs: the former
 ride the engine-wide native-scalar wire gap above, the latter carry the

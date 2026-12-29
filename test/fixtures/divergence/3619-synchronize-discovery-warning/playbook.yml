@@ -1,0 +1,14 @@
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: bad bool fails module setup after interpreter discovery
+      synchronize:
+        src: "{{ playbook_dir }}/src"
+        dest: "{{ playbook_dir }}/dest"
+        dirs: ylazyy
+      ignore_errors: true
+      register: r
+    - name: report the registered result
+      debug:
+        var: r

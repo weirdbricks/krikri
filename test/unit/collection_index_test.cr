@@ -191,7 +191,7 @@ describe Krikri::CollectionIndex do
       Krikri::CollectionIndex.bare_lookup_resolves?("thing_lookup").must_equal(false)
       # ... and the collections krikri DOES know still answer the same.
       Krikri::CollectionIndex.reference_resolves?("community.general.ufw")[:resolves].must_equal(true)
-      Krikri::CollectionIndex.module_provider_version("ansible.posix.mount").must_equal("2.1.0")
+      Krikri::CollectionIndex.module_provider_version("ansible.posix.mount").must_equal("2.2.2")
     ensure
       prev_paths ? (ENV["ANSIBLE_COLLECTIONS_PATH"] = prev_paths) : ENV.delete("ANSIBLE_COLLECTIONS_PATH")
       Krikri::CollectionIndex.reset!
@@ -253,9 +253,9 @@ describe Krikri::CollectionIndex do
 
   it "pins a supported module's resolved collection release" do
     Krikri::CollectionIndex.module_provider_collection("ansible.posix.mount").must_equal("ansible.posix")
-    Krikri::CollectionIndex.module_provider_version("ansible.posix.mount").must_equal("2.1.0")
+    Krikri::CollectionIndex.module_provider_version("ansible.posix.mount").must_equal("2.2.2")
     # The bare spelling follows the builtin-runtime redirect.
-    Krikri::CollectionIndex.module_provider_version("mount").must_equal("2.1.0")
+    Krikri::CollectionIndex.module_provider_version("mount").must_equal("2.2.2")
     Krikri::CollectionIndex.module_provider_version("community.docker.docker_container").must_equal("5.2.1")
     Krikri::CollectionIndex.module_provider_version("community.general.ufw").must_equal("12.5.0")
     # amazon.aws's captured pin is the release whose task output this engine

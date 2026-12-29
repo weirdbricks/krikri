@@ -8,6 +8,15 @@ private PROJECT_ROOT = File.expand_path("../..", __DIR__)
 private BINARY       = File.join(PROJECT_ROOT, "bin", "krikri-playbook")
 private INVENTORY    = File.join(PROJECT_ROOT, "test", "fixtures", "inventory-explicit-localhost.ini")
 
+# Pin a playbook-adjacent ansible.posix release (MANIFEST.json is all krikri's
+# version resolution reads; real's loader gives this tree precedence too).
+private def pin_posix_release(root : String, version : String) : Nil
+  posix = File.join(root, "collections", "ansible_collections", "ansible", "posix")
+  FileUtils.mkdir_p(posix)
+  File.write(File.join(posix, "MANIFEST.json"),
+    %({"collection_info": {"namespace": "ansible", "name": "posix", "version": "#{version}"}}))
+end
+
 # ansible.posix 2.1.x's mount.py passes its `warnings` list to the module's
 # exit_json call on every success (args always carries warnings=[]), so
 # ansible-core's _return_formatted deprecates the kwarg and real prints
@@ -38,7 +47,10 @@ describe "ansible.posix.mount's exit_json warnings deprecation display" do
   it "prints the import deprecations and the exit_json warnings deprecation for two successful mount tasks" do
     fstab = PluginSpecHelper.tmp_path("mount-warnings-deprecation.fstab")
     File.delete(fstab) if File.exists?(fstab)
-    playbook = File.tempname("mount-warnings-deprecation", ".yml")
+    root = PluginSpecHelper.tmp_path("mount-warnings-deprecation")
+    FileUtils.mkdir_p(root)
+    pin_posix_release(root, "2.1.0")
+    playbook = File.join(root, "repro.yml")
     File.write(playbook, <<-YAML)
       - name: repro
         hosts: localhost
@@ -81,7 +93,10 @@ describe "ansible.posix.mount's exit_json warnings deprecation display" do
   end
 
   it "prints only the module's import deprecations when every mount task fails" do
-    playbook = File.tempname("mount-deprecation-fail", ".yml")
+    root = PluginSpecHelper.tmp_path("mount-deprecation-fail")
+    FileUtils.mkdir_p(root)
+    pin_posix_release(root, "2.1.0")
+    playbook = File.join(root, "repro.yml")
     File.write(playbook, <<-YAML)
       - name: repro
         hosts: localhost
@@ -111,28 +126,25 @@ describe "ansible.posix.mount's exit_json warnings deprecation display" do
     File.delete(playbook) if playbook && File.exists?(playbook)
   end
 
-  # The 2.1.x-vs-2.2.x split (issue #1060) now follows krikri's PINNED
-  # capture (ansible.posix 2.1.0), not whatever posix release this
-  # controller has: a planted 2.2.x tree must not silence the lines. Real
-  # against a 2.2.x tree prints none (its mount.py warns through
-  # AnsibleModule.warn and imports to_bytes/to_native from
-  # `common.text.converters`), so a controller that really runs 2.2.x is a
-  # known parity gap on that release line - the accepted cost of not
-  # reading the controller's collections (see KNOWN_MISSING.md). What
-  # this spec pins is that the output does NOT vary with the planted tree.
-  it "prints the pinned 2.1.x deprecation lines even when the controller's own posix tree is 2.2.x" do
-    root = PluginSpecHelper.tmp_path("posix-2.2.x-tree")
+  # The 2.1.x-vs-2.2.x split (issue #1060) follows krikri's PINNED capture
+  # (ansible.posix 2.2.2), not whatever posix release this controller has:
+  # a planted 2.1.x tree must not make the finished default release warn.
+  # The 2.1 lines are still emitted when the PLAY itself ships a
+  # playbook-adjacent 2.1 tree (the previous tests, and issue #3619's
+  # version-aware fallback).
+  it "stays silent at the pinned 2.2.2 release even when the controller's own posix tree is 2.1.x" do
+    root = PluginSpecHelper.tmp_path("posix-2.1.x-tree")
     posix = File.join(root, "ansible_collections", "ansible", "posix")
     FileUtils.mkdir_p(File.join(posix, "plugins", "modules"))
     File.write(File.join(posix, "MANIFEST.json"),
-      %({"collection_info": {"namespace": "ansible", "name": "posix", "version": "2.2.2"}}))
-    # The FQCN only has to RESOLVE for the playbook to load - krikri
-    # runs its own native mount plugin, never this file.
+      %({"collection_info": {"namespace": "ansible", "name": "posix", "version": "2.1.0"}}))
     File.write(File.join(posix, "plugins", "modules", "mount.py"), "# fixture module\n")
 
     fstab = PluginSpecHelper.tmp_path("mount-release-2.2.fstab")
     File.delete(fstab) if File.exists?(fstab)
-    playbook = File.tempname("mount-release-2.2", ".yml")
+    playbook_root = PluginSpecHelper.tmp_path("mount-release-2.2")
+    FileUtils.mkdir_p(playbook_root)
+    playbook = File.join(playbook_root, "repro.yml")
     File.write(playbook, <<-YAML)
       - name: repro
         hosts: localhost
@@ -153,13 +165,11 @@ describe "ansible.posix.mount's exit_json warnings deprecation display" do
 
     err = stderr.to_s
     MOUNT_UTILS_TEXT_LINES.each do |line|
-      err.scan("[DEPRECATION WARNING]: #{line}").size.must_equal(1)
+      err.wont_include("[DEPRECATION WARNING]: #{line}")
     end
-    err.must_include("[WARNING]: Deprecation warnings can be disabled")
-    stdout.to_s.wont_include("DEPRECATION")
+    err.wont_include("[WARNING]: Deprecation warnings can be disabled")
+    err.wont_include("[DEPRECATION WARNING]: #{MOUNT_WARNINGS_DEPRECATION_LINE}")
     stdout.to_s.must_include("ok=1")
     status.success?.must_equal(true)
-  ensure
-    File.delete(playbook) if playbook && File.exists?(playbook)
   end
 end

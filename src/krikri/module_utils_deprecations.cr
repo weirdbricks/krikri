@@ -118,21 +118,23 @@ module Krikri
       "iam_user_info"       => {11, 3, 0},
     }
 
-    # ansible.posix's synchronize ACTION plugin imports to_text from the
-    # deprecated `_text` path and MutableSequence from the deprecated
-    # `_collections_compat` one (plugins/action/synchronize.py:25-26 in
-    # 2.1.x), so real prints both lines when it loads that plugin on the
-    # controller. Real loads action plugins lazily, immediately before the
-    # task's own banner - a `when:` false synchronize still warns there,
-    # live-verified against 2.21.6 - and, unlike the module payload's
-    # imports, these leave NO entry on the registered result (a synchronize
-    # result registers only the module's to_bytes/to_native pair). The
-    # fallback for controllers with no installed collection file, keyed by
-    # the bare trailing segment for the same reason as the module table
-    # above; 2.2.x's action plugin migrated both imports (to
-    # collections.abc and common.text.converters) and warns nothing.
-    ACTION_PLUGIN_TEXT_IMPORT_DEPRECATIONS = {
-      "synchronize" => ["to_text"],
+    # ansible.posix's synchronize ACTION plugin (2.1.x) imports to_text from
+    # the deprecated `_text` path and MutableSequence from the deprecated
+    # `_collections_compat` one (plugins/action/synchronize.py:25-26), so
+    # real prints both lines when it loads that plugin on the controller.
+    # Real loads action plugins lazily, immediately before the task's own
+    # banner - a `when:` false synchronize still warns there, live-verified
+    # against 2.21.6 - and, unlike the module payload's imports, these leave
+    # NO entry on the registered result (a synchronize result registers only
+    # the module's to_bytes/to_native pair). patch's action plugin adds
+    # _AnsibleActionDone from ansible.errors ahead of to_native from _text
+    # (issue #1198). 2.2.x migrated all of them, so the baked action
+    # inventory is empty; this hand table answers whenever the resolved
+    # release is still an older line (or unknown, which counts as older),
+    # keyed by the bare trailing segment like the module table above.
+    ACTION_PLUGIN_FALLBACK_EVENTS = {
+      "synchronize" => [{"text", "to_text"}, {"compat", ""}],
+      "patch"       => [{"errors", "_AnsibleActionDone"}, {"text", "to_native"}],
     }
 
     # The ansible-core module_utils files the payload of each catalogued
@@ -437,19 +439,18 @@ module Krikri
       return [] of String unless name
       return [] of String unless deprecated_text_imports?(name, collection_version)
       if events = captured_action_events(name)
-        return events.map do |kind, symbol|
-          case kind
-          when "text"   then text_import_deprecation_text(symbol)
-          when "errors" then errors_import_deprecation_text(symbol)
-          else               COLLECTIONS_COMPAT_DEPRECATION_TEXT
-          end
-        end
+        return events.map { |kind, symbol| action_plugin_event_text(kind, symbol) } unless events.empty?
       end
-      symbols = ACTION_PLUGIN_TEXT_IMPORT_DEPRECATIONS[name.split(".").last?]? || return [] of String
-      texts = symbols.map { |symbol| text_import_deprecation_text(symbol) }
-      # The one catalogued action plugin imports _collections_compat beside
-      # _text (synchronize.py:26), in that order.
-      texts + [COLLECTIONS_COMPAT_DEPRECATION_TEXT]
+      fallback = ACTION_PLUGIN_FALLBACK_EVENTS[name.split(".").last?]? || return [] of String
+      fallback.map { |kind, symbol| action_plugin_event_text(kind, symbol) }
+    end
+
+    private def self.action_plugin_event_text(kind : String, symbol : String) : String
+      case kind
+      when "text"   then text_import_deprecation_text(symbol)
+      when "errors" then errors_import_deprecation_text(symbol)
+      else               COLLECTIONS_COMPAT_DEPRECATION_TEXT
+      end
     end
 
     # The deprecated-import texts real prints for one task's module when

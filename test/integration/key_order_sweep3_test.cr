@@ -305,10 +305,10 @@ describe "acl plugin result key order" do
     })
 
     result["changed"].as_bool.must_equal(false)
-    # acl.py:150 imports to_native from the deprecated
-    # ansible.module_utils._text path, so the controller appends that import
-    # deprecation after the module's own keys (issue #1000).
-    result.as_h.keys.must_equal(["changed", "msg", "acl", "deprecations", "_ansible_core_deprecations"])
+    # ansible.posix 2.2.2's acl imports to_native from the non-deprecated
+    # common.text.converters path, so no import deprecation is appended
+    # (issue #3619).
+    result.as_h.keys.must_equal(["changed", "msg", "acl"])
   ensure
     File.delete(target) if target && File.exists?(target)
   end

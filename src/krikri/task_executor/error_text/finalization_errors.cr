@@ -32,8 +32,9 @@ module Krikri
 
     # Free-form include_vars carries its path as Ansible's `_raw_params` too
     # (`include_vars: "{{ undefined }}"` -> "Error while resolving value for
-    # '_raw_params': 'undefined' is undefined", live-captured 2.19.11), but
-    # the task's module name is the engine-internal `_include_vars`, which
+    # '_raw_params': 'undefined' is undefined", originally live-captured
+    # on 2.19.11), but the task's module name is the engine-internal
+    # `_include_vars`, which
     # free_form_call?'s as-written short-name match never finds in the
     # playbook source.
     private def free_form_include_vars?(task : Task) : Bool
@@ -202,10 +203,10 @@ module Krikri
       CollectionIndex.builtin_module_redirect(as_written) || as_written
     end
 
-    # The `[ERROR]:` chain block ansible-core 2.19.11 prints on
+    # The `[ERROR]:` chain block ansible-core 2.19.11 printed on
     # stdout BEFORE the fatal: line for a task-arg undefined failure
-    # (live-captured; three levels, each with its own Origin at the
-    # playbook YAML and "<<< caused by >>>" between them):
+    # (originally live-captured; three levels, each with its own Origin
+    # at the playbook YAML and "<<< caused by >>>" between them):
     #
     #   [ERROR]: Task failed: Finalization of task args for 'M' failed: E
     #
@@ -273,7 +274,7 @@ module Krikri
       # A free-form directive's middle stanza keeps the FULL message: its
       # value is templated as one string to split the module name off, so
       # ansible's chain has no separate per-key cause level to shorten it
-      # to "failed." (deveth0.pct, live-captured 2.19.11, issue #814) -
+      # to "failed." (deveth0.pct, originally live-captured on 2.19.11, issue #814) -
       # unlike a plain free-form call, where the failing key's own
       # resolution is a distinct level.
       l2 = free_form_directive ? "Finalization of task args for '#{module_name}' failed: #{msg}" : "Finalization of task args for '#{module_name}' failed."
@@ -289,7 +290,7 @@ module Krikri
       # Free-form include_tasks: has no locatable `_raw_params:` key in the
       # source - its value sits on the module key's own line, where
       # free_form_value_position's after-the-colon scan finds it
-      # (live-verified vs 2.19.11: `include_tasks: "{{ state }}.yml"` ->
+      # (originally live-verified vs 2.19.11: `include_tasks: "{{ state }}.yml"` ->
       # innermost Origin column 38, the value token's quote).
       # Dict-form include_tasks raises the same '_raw_params' message even
       # though its value sits on the later `file:` line (issue #202,
@@ -299,14 +300,14 @@ module Krikri
       # Free-form include_vars reaches this block through its own 'file'
       # wrapping (issue #230), and its `_raw_params` value sits on the
       # module key's line exactly like the free-form include_tasks shapes
-      # below - only here free_form_value_position locates it (live-
-      # captured 2.19.11: `include_vars: "{{ include_vars }}"` -> column
+      # below - only here free_form_value_position locates it (originally
+      # live-captured 2.19.11: `include_vars: "{{ include_vars }}"` -> column
       # 17, the value token's quote).
       # The whole-string 'Task args must resolve to a dict' failure is
       # raised by Ansible with obj=the string args layer itself, so its
       # innermost Origin points at the value's first character on the
-      # module key's line, not the module key (live-captured 2.19.11:
-      # `pip: name=supervisor ...` -> 10:12) - the position
+      # module key's line, not the module key (originally live-captured
+      # 2.19.11: `pip: name=supervisor ...` -> 10:12) - the position
       # free_form_value_position already finds.
       dict_args_failure = msg.starts_with?("Task args must resolve to a 'dict'")
       include_tasks = ["include_tasks", Task::INCLUDE_TASKS_MODULE].includes?(task.module_name)
@@ -318,7 +319,7 @@ module Krikri
       # (`creates={{ x }}` on the command line) carries the string's own
       # start position, while a key coming from the `args:` dict
       # (`chdir: "{{ app_path }}"`) carries its own value line (issue
-      # 409, amritsingh.eye, live-captured 2.19.11).
+      # 409, amritsingh.eye, originally live-captured 2.19.11).
       err_key = (m = msg.match(/\AError while resolving value for '([^']+)':/m)) ? m[1] : nil
       raw_params_failure = dict_args_failure ||
                            (free_form && (err_key.nil? || err_key == "_raw_params" || err_key == "cmd")) ||
@@ -352,7 +353,7 @@ module Krikri
 
       # When the fourth chained stanza is emitted, the third level's text
       # shortens to the prefix alone - the inner message moves entirely
-      # into the chained stanza (live-verified p12 vs 2.19.11). A
+      # into the chained stanza (originally live-verified p12 vs 2.19.11). A
       # template-lookup miss already owns its fourth stanza (above), so
       # the var-definition scan must not claim it.
       l2, l3, chain_stanza = finalization_chain_stanza(task, ex, host, msg, l2, l3, module_name, free_form_directive, vars_context)
@@ -385,7 +386,7 @@ module Krikri
         end
         # A free-form directive's middle stanza already carries the full
         # message, so ansible's chain ends there - no third level at all
-        # (deveth0.pct, live-captured 2.19.11, issue #814).
+        # (deveth0.pct, originally live-captured on 2.19.11, issue #814).
         unless free_form_directive
           io << "\n<<< caused by >>>\n\n"
           io << l3 << "\n"
@@ -465,7 +466,7 @@ module Krikri
     private def finalization_chain_stanza(task : Task, ex : UndefinedVariableError, host : Host, msg : String, l2 : String, l3 : String, module_name : String, free_form_directive : Bool, vars_context : Hash(String, JSON::Any)?) : {String, String, String?}
       # When the fourth chained stanza is emitted, the third level's text
       # shortens to the prefix alone - the inner message moves entirely
-      # into the chained stanza (live-verified p12 vs 2.19.11). A
+      # into the chained stanza (originally live-verified p12 vs 2.19.11). A
       # template-lookup miss already owns its fourth stanza (above), so
       # the var-definition scan must not claim it.
       chain_stanza = (ex.template_origin || ex.recursion_origin) ? nil : chain_value_failure_stanza(task, msg, host, vars_context)
@@ -488,7 +489,7 @@ module Krikri
     # shortened l3 plus the mapping positions/stanza.
     private def finalization_mapping_split(ex : UndefinedVariableError, msg : String, l3 : String, lines : Array(String), path : String, module_idx : Int32, chain_stanza : String?, template_miss_cause : String?, storage_cause : String?, inline_value : {Int32, Int32}?) : {String, {Int32, Int32}?, String?}
       # A block-style MAPPING or LIST param chains one level DEEPER still
-      # (ansible-core 2.19.11 live-captured on issue #265,
+      # (originally live-captured on ansible-core 2.19.11, issue #265,
       # opichon.mysql-backup's docker_container env, and issue #323,
       # s2ansible.zabbix_host's local_action zabbix_host host_groups):
       # the params stanza shortens to "Error while resolving value for
@@ -505,7 +506,7 @@ module Krikri
       # this one does not.
       #
       # Any failure carrying a template origin splits the same way, not
-      # just the plain-undefined message (issue #803, live-captured
+      # just the plain-undefined message (issue #803, originally live-captured
       # 2.19.11: an attribute miss, "Syntax error in template: ..." and
       # "Error rendering template: ..." all shorten the params stanza and
       # append the inner message as a fourth link). What DOESN'T split
@@ -539,8 +540,8 @@ module Krikri
               (fp = flow_container_value_failure_origin(lines, module_idx, param_key, ex.span, inline_value))
           # A FLOW-style container splits the same way, but stanza 3
           # keeps the flow value's own position (already param_idx/
-          # param_col) and only the fourth link is new (live-captured
-          # 2.19.11).
+          # param_col) and only the fourth link is new (originally
+          # live-captured 2.19.11).
           l3 = "Error while resolving value for '#{param_key}'."
           mapping_val_stanza = inner_msg + "\n" +
                                origin_context_block(path, lines, fp[0] + 1, fp[1])
@@ -689,7 +690,7 @@ module Krikri
 
       # The undecryptable-vault case splits the same way, and its
       # innermost stanza gets its own Origin at the vault variable's
-      # DEFINITION (live-captured 2.19.11; see vault_value_failure_origin
+      # DEFINITION (originally live-captured on 2.19.11; see vault_value_failure_origin
       # for the exactly-one-match rule) - when that definition can't be
       # located unambiguously the three-level block keeps the full
       # message instead, never a mislabeled Origin.
@@ -834,7 +835,7 @@ module Krikri
       chain_origin_stanza(origin, detail)
     end
 
-    # The fourth chain stanza real 2.19.11 appends when the arg's
+    # The fourth chain stanza real 2.19.11 appended when the arg's
     # undefined failure came from a VARIABLE'S OWN template value
     # bottoming out at a missing name (`badvar: "{{ undefined_deep }}"`
     # consumed by `msg: "{{ 'a' ~ badvar ~ 'b' }}"`, live-verified p12
@@ -858,7 +859,7 @@ module Krikri
       m = msg.match(/\A(Error while resolving value for '([^']+)': )'([A-Za-z_][A-Za-z0-9_]*)' is undefined\z/)
       unless m
         # Same fourth stanza for an empty-key `groups[...]` miss inside the
-        # arg's variable (live-verified 2.19.11, issue #319): the bare
+        # arg's variable (originally live-verified 2.19.11, issue #319): the bare
         # lazy-dict message with Origin at the variable's definition.
         lazy = msg.match(/\AError while resolving value for '([^']+)': ('#{Regex.escape(Krikri::LAZY_TEMPLATE_DICT_TYPE)} object' has no attribute '')\z/)
         if lazy
@@ -880,7 +881,7 @@ module Krikri
           return value_failure_chain_stanza(task, dict_attr[1], dict_attr[2], host: host, first_leaf: true)
         end
         # Same fourth stanza for indexing an empty play/role/set_fact
-        # LIST variable (live-verified 2.19.11, issue #582): ansible
+        # LIST variable (originally live-verified 2.19.11, issue #582): ansible
         # wraps those in its lazy template list, so the bare innermost
         # message carries that type name, with Origin at the defining
         # value's first character - the same mechanism the nested
@@ -891,10 +892,10 @@ module Krikri
         # key), not the "_raw_params" the message names - without that seed
         # the reachability filter never narrows, so sibling defaults that
         # index the same empty list look ambiguous and no Origin is shown
-        # (live-verified 2.19.11, issue #582: a role's four path defaults).
+        # (originally live-verified 2.19.11, issue #582: a role's four path defaults).
         return value_failure_chain_stanza(task, lazy_list[1], lazy_list[2], raw_params_fallback: true)
       end
-      # Real 2.19.11 only follows the vars actually reachable from the
+      # Real 2.19.11 only followed the vars actually reachable from the
       # failing arg (issue #36: other layers failing with the same
       # message but unreachable from this param don't suppress the
       # stanza) - pass the param's raw text as the reachability seed.

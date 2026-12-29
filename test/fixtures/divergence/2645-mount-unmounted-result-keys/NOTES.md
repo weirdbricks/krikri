@@ -16,7 +16,7 @@ for this issue.
 
 The path is not mounted, so `state: unmounted` only probes the mount table and
 the case replays in-process. `fstab: ./fstab` writes inside the case's own
-scratch directory. `envcoll/` + `env.txt` pin ansible.posix 2.1.0.
+scratch directory. `collections/` + `env.txt` pin ansible.posix 2.1.0.
 
 `expected.out` is real ansible-core 2.21.6's transcript, captured with
 `bin/krikri-capture-case test/fixtures/divergence/2645-mount-unmounted-result-keys`.

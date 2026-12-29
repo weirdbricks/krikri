@@ -1,0 +1,19 @@
+
+PLAY [local] *******************************************************************
+
+TASK [Custom module with exit_json deprecations] *******************************
+ok: [localhost]
+
+TASK [Show registered deprecations] ********************************************
+ok: [localhost] => {
+    "msg": "[{\"msg\": \"Passing `deprecations` to `exit_json` or `fail_json` is deprecated.\", \"collection_name\": \"ansible.builtin\", \"version\": \"2.23\", \"deprecator\": {\"resolved_name\": \"ansible.builtin\", \"type\": null}}, {\"msg\": \"custom module dep one\", \"collection_name\": \"acme.demo\", \"version\": \"9.9\", \"deprecator\": {\"resolved_name\": \"acme.demo\", \"type\": null}}, {\"msg\": \"custom module dep two\", \"collection_name\": \"ansible.legacy\", \"version\": \"8.8\", \"deprecator\": {\"resolved_name\": \"ansible.legacy.krikri_dep_test\", \"type\": \"module\"}}, {\"msg\": \"plain string dep\", \"collection_name\": \"ansible.legacy\", \"version\": null, \"deprecator\": {\"resolved_name\": \"ansible.legacy.krikri_dep_test\", \"type\": \"module\"}}]"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=2    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+
+[WARNING]: Deprecation warnings can be disabled by setting `deprecation_warnings=False` in ansible.cfg.
+[DEPRECATION WARNING]: Passing `deprecations` to `exit_json` or `fail_json` is deprecated. This feature will be removed from ansible-core version 2.23. Use `AnsibleModule.deprecate` instead.
+[DEPRECATION WARNING]: custom module dep one. This feature will be removed from collection 'acme.demo' version 9.9.
+[DEPRECATION WARNING]: custom module dep two. This feature will be removed from module 'krikri_dep_test' in collection 'ansible.legacy' version 8.8.
+[DEPRECATION WARNING]: plain string dep. This feature will be removed from module 'krikri_dep_test' in collection 'ansible.legacy' in a future release.

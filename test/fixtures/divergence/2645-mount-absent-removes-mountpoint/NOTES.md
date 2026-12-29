@@ -25,7 +25,7 @@ review for this issue.
 
 Nothing is mounted here, so the whole flow replays in-process; `fstab:
 ./fstab` and the mount point both live in the case's own scratch directory.
-`envcoll/` + `env.txt` pin ansible.posix 2.1.0.
+`collections/` + `env.txt` pin ansible.posix 2.1.0.
 
 `expected.out` is real ansible-core 2.21.6's transcript, captured with
 `bin/krikri-capture-case test/fixtures/divergence/2645-mount-absent-removes-mountpoint`.

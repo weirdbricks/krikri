@@ -226,6 +226,11 @@ module Krikri
     # string-view params are what the plugin binaries'
     # validate_bool_params! also sees. Live-verified against
     # ansible-core 2.21.6 + ansible.posix 2.2.2.
+    # These setup-validation failures mirror real's AnsibleModule setup,
+    # which runs INSIDE the module process AFTER interpreter discovery on
+    # the module host - so unlike the src/dest and SSM guards above they
+    # carry no `_ansible_module_never_ran`, and the executor stamps their
+    # discovery fact/warning like any other module result.
     private def module_setup_validation_result : ActionResult?
       begin
         validate_bool_params_in!(@params.map { |key, value| {key, JSON::Any.new(value)} }.to_h)

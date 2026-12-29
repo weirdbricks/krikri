@@ -77,3 +77,60 @@ describe "hostvars extra vars and discovery nesting (issue #2680)" do
     displays.must_equal(msgs)
   end
 end
+
+# Issue #3619 unit pins: synchronize is a controller-side action plugin here,
+# but real's action still builds an AnsibleModule payload so discovery runs
+# for a local connection or a delegate_to: shape - while a plain remote SSH
+# target's local-connection swap resolves ansible_playbook_python and
+# discovers nothing. Action-level guards that answer before the module runs
+# (`_ansible_module_never_ran`) never reach discovery either.
+describe "synchronize interpreter discovery stamp (issue #3619)" do
+  it "stamps synchronize on a local-connection host" do
+    skip "host has no python in Ansible's fallback list" unless Krikri::FactsGatherer.discover_python_interpreter[1]
+    host = Krikri::Host.new("localhost")
+    host.vars["ansible_connection"] = JSON::Any.new("local")
+    executor = Krikri::TaskExecutor.new([host], [] of Krikri::Task)
+    task = Krikri::Task.new("sync", "ansible.posix.synchronize")
+    vars_context = {
+      "ansible_connection" => JSON::Any.new("local"),
+      "inventory_hostname" => JSON::Any.new("localhost"),
+    }
+    result = JSON.parse(%({"changed": false, "failed": true, "msg": "bad bool"}))
+    stamped = executor.spec_stamp(task, host, host, vars_context, result)
+    interp = Krikri::FactsGatherer.discover_python_interpreter[0]
+    stamped["ansible_facts"].as_h["discovered_interpreter_python"].as_s.must_equal(interp)
+    stamped["warnings"].as_a.map(&.as_s).first.must_include("Host 'localhost' is using the discovered Python interpreter")
+  end
+
+  it "does not stamp synchronize on a plain remote SSH host without delegate_to" do
+    host = Krikri::Host.new("remotehost")
+    host.vars["ansible_connection"] = JSON::Any.new("ssh")
+    executor = Krikri::TaskExecutor.new([host], [] of Krikri::Task)
+    task = Krikri::Task.new("sync", "ansible.posix.synchronize")
+    vars_context = {
+      "ansible_connection" => JSON::Any.new("ssh"),
+      "inventory_hostname" => JSON::Any.new("remotehost"),
+    }
+    result = JSON.parse(%({"changed": false, "failed": true, "msg": "bad bool"}))
+    stamped = executor.spec_stamp(task, host, host, vars_context, result)
+    stamped["ansible_facts"]?.must_be_nil
+    stamped["warnings"]?.must_be_nil
+    stamped["msg"].as_s.must_equal("bad bool")
+  end
+
+  it "leaves an _ansible_module_never_ran result untouched even on a local host" do
+    host = Krikri::Host.new("localhost")
+    host.vars["ansible_connection"] = JSON::Any.new("local")
+    executor = Krikri::TaskExecutor.new([host], [] of Krikri::Task)
+    task = Krikri::Task.new("sync", "ansible.posix.synchronize")
+    vars_context = {
+      "ansible_connection" => JSON::Any.new("local"),
+      "inventory_hostname" => JSON::Any.new("localhost"),
+    }
+    result = JSON.parse(%({"changed": false, "failed": true, "msg": "synchronize requires both src and dest parameters are set", "_ansible_module_never_ran": true}))
+    stamped = executor.spec_stamp(task, host, host, vars_context, result)
+    stamped["ansible_facts"]?.must_be_nil
+    stamped["warnings"]?.must_be_nil
+    stamped["_ansible_module_never_ran"].as_bool.must_equal(true)
+  end
+end

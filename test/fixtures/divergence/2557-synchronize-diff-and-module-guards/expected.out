@@ -42,26 +42,6 @@ ok: [localhost] => {
     "idempotent": {
         "changed": false,
         "cmd": "/usr/bin/rsync --delay-updates -F --compress --archive --out-format='<<CHANGED>>%i %n%L' <WORK>/src/ <WORK>/dest/",
-        "deprecations": [
-            {
-                "collection_name": "ansible.builtin",
-                "deprecator": {
-                    "resolved_name": "ansible.builtin",
-                    "type": null
-                },
-                "msg": "Importing 'to_bytes' from 'ansible.module_utils._text' is deprecated.",
-                "version": "2.24"
-            },
-            {
-                "collection_name": "ansible.builtin",
-                "deprecator": {
-                    "resolved_name": "ansible.builtin",
-                    "type": null
-                },
-                "msg": "Importing 'to_native' from 'ansible.module_utils._text' is deprecated.",
-                "version": "2.24"
-            }
-        ],
         "diff": {
             "prepared": ""
         },
@@ -88,26 +68,6 @@ TASK [Report the both-remote refusal] ******************************************
 ok: [localhost] => {
     "both_remote": {
         "changed": false,
-        "deprecations": [
-            {
-                "collection_name": "ansible.builtin",
-                "deprecator": {
-                    "resolved_name": "ansible.builtin",
-                    "type": null
-                },
-                "msg": "Importing 'to_bytes' from 'ansible.module_utils._text' is deprecated.",
-                "version": "2.24"
-            },
-            {
-                "collection_name": "ansible.builtin",
-                "deprecator": {
-                    "resolved_name": "ansible.builtin",
-                    "type": null
-                },
-                "msg": "Importing 'to_native' from 'ansible.module_utils._text' is deprecated.",
-                "version": "2.24"
-            }
-        ],
         "exception": "(traceback unavailable)",
         "failed": true,
         "msg": "either src or dest must be a localhost",
@@ -131,26 +91,6 @@ TASK [Report the recursion refusal] ********************************************
 ok: [localhost] => {
     "recursion": {
         "changed": false,
-        "deprecations": [
-            {
-                "collection_name": "ansible.builtin",
-                "deprecator": {
-                    "resolved_name": "ansible.builtin",
-                    "type": null
-                },
-                "msg": "Importing 'to_bytes' from 'ansible.module_utils._text' is deprecated.",
-                "version": "2.24"
-            },
-            {
-                "collection_name": "ansible.builtin",
-                "deprecator": {
-                    "resolved_name": "ansible.builtin",
-                    "type": null
-                },
-                "msg": "Importing 'to_native' from 'ansible.module_utils._text' is deprecated.",
-                "version": "2.24"
-            }
-        ],
         "exception": "(traceback unavailable)",
         "failed": true,
         "msg": "Hardlinking into a subdirectory of the source would cause recursion. <WORK>/dest and <WORK>/dest/"
@@ -160,8 +100,3 @@ ok: [localhost] => {
 PLAY RECAP *********************************************************************
 localhost                  : ok=9    changed=3    unreachable=0    failed=0    skipped=0    rescued=0    ignored=2   
 
-[WARNING]: Deprecation warnings can be disabled by setting `deprecation_warnings=False` in ansible.cfg.
-[DEPRECATION WARNING]: Importing 'to_text' from 'ansible.module_utils._text' is deprecated. This feature will be removed from ansible-core version 2.24. Use ansible.module_utils.common.text.converters instead.
-[DEPRECATION WARNING]: The `ansible.module_utils.common._collections_compat` module is deprecated. This feature will be removed from ansible-core version 2.24. Use `collections.abc` from the Python standard library instead.
-[DEPRECATION WARNING]: Importing 'to_bytes' from 'ansible.module_utils._text' is deprecated. This feature will be removed from ansible-core version 2.24. Use ansible.module_utils.common.text.converters instead.
-[DEPRECATION WARNING]: Importing 'to_native' from 'ansible.module_utils._text' is deprecated. This feature will be removed from ansible-core version 2.24. Use ansible.module_utils.common.text.converters instead.

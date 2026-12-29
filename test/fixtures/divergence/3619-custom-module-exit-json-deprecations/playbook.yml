@@ -1,0 +1,11 @@
+---
+- hosts: local
+  gather_facts: false
+  tasks:
+    - name: Custom module with exit_json deprecations
+      krikri_dep_test:
+      register: r
+
+    - name: Show registered deprecations
+      ansible.builtin.debug:
+        msg: "{{ r.deprecations | to_json }}"

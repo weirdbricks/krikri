@@ -6,8 +6,8 @@ module Krikri
   # container access - the templated result of a pure chain still carries
   # the FINAL accessed scalar's origin. Anything that DERIVES a new value
   # (`| upper`, `~`, arithmetic, a filter chain) drops the tag, and real
-  # falls back to the templating site's own position (live-verified vs
-  # 2.19.11: all three shapes probed for an include_role role-name that
+  # falls back to the templating site's own position (originally
+  # live-verified vs 2.19.11: all three shapes probed for an include_role role-name that
   # fails role resolution - see TaskExecutor#templated_value_lineage_origin).
   class ValueOriginChain
     # :key = mapping-key access, :index = sequence-index access, :dynamic

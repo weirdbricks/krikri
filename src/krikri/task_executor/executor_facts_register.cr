@@ -962,7 +962,7 @@ module Krikri
     # `delegate_facts: true`, while the warning rides every decorated result.
     # Setup/gather_facts carry both from the gatherer, so are untouched.
     private def stamp_interpreter_discovery(task : Task, host : Host, exec_host : Host, vars_context : Hash(String, JSON::Any), result : JSON::Any, async_wrapped : Bool = false) : JSON::Any
-      return result unless interpreter_discovery_applies?(task, vars_context)
+      return result unless interpreter_discovery_applies?(task, host, exec_host, vars_context)
       # Discovery only happens once a module reaches the target. A
       # connection-level failure (PluginManager's `_connection_failure`),
       # an unspawnable `ansible_ssh_executable`
@@ -973,6 +973,10 @@ module Krikri
         return result if hash["_connection_failure"]?.try(&.as_bool?) == true
         return result if hash["_ansible_no_module_executed"]?.try(&.as_bool?) == true
         return result if hash["unreachable"]?.try(&.as_bool?) == true
+        # An action-level guard that answers before invoking the module at
+        # all (synchronize's src/dest check, SSM refusals) never reaches
+        # interpreter discovery in real either, so leave it unstamped.
+        return result if hash["_ansible_module_never_ran"]?.try(&.as_bool?) == true
       end
       # A polled async result is the async_status action's own dict: real
       # keeps the warning there but never nests the fact in it, while the
@@ -1089,10 +1093,22 @@ module Krikri
       stamp_interpreter_discovery(task, host, exec_host, vars_context, JSON::Any.new(hash))
     end
 
-    private def interpreter_discovery_applies?(task : Task, vars_context : Hash(String, JSON::Any)) : Bool
+    private def interpreter_discovery_applies?(task : Task, host : Host, exec_host : Host, vars_context : Hash(String, JSON::Any)) : Bool
       name = (task.action_name || task.module_name).split(".").last
       return false if name.in?("raw", "script", "setup", "gather_facts", "debug", "assert", "fail", "pause", "set_fact", "set_stats", "group_by", "add_host", "reboot")
-      return false if ActionPluginManager.skips_module_dispatch?(task.module_name)
+      # synchronize is a controller-side action plugin here, but real's
+      # action still builds an AnsibleModule payload so discovery runs on
+      # the module host. Its plain remote-SSH shape swaps in a local
+      # connection with _remote_is_local=True, which resolves
+      # ansible_playbook_python and discovers nothing; only a local
+      # connection or a delegate_to: shape discovers.
+      if ActionPluginManager.skips_module_dispatch?(task.module_name)
+        return false unless name == "synchronize"
+      end
+      if name == "synchronize" && task.delegate_to.nil? &&
+         !PluginManager.local_connection?(exec_host, vars_context, context_first: true)
+        return false
+      end
       return false if PluginManager.controller_only?(task.module_name)
       # A module with no plugin whose source this engine still runs - a
       # `library/<name>.py` through PythonModuleRunner, or the import gate

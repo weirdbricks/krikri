@@ -75,8 +75,8 @@ module Krikri
     # Stanza 3 and 4's Origins for a template-origin failure under a
     # block-style MAPPING or LIST param: stanza 3's Origin is the block's
     # FIRST entry line, column = indent+1 (a mapping's first key -
-    # ansible-core 2.19.11 live-captured on issue #265's failing
-    # docker_container env - or a list's dash itself, live-captured on
+    # originally captured on ansible-core 2.19.11 for issue #265's failing
+    # docker_container env - or a list's dash itself, captured on
     # issue #323's host_groups at main.yml:11:9), and stanza 4's is the
     # failing value token's first character (quote included - the column
     # formula locate_param_key_position applies, so aligning whitespace
@@ -154,8 +154,8 @@ module Krikri
         # mapping entry's). A dash item that is itself a mapping
         # (`- key: "{{ x }}"`) takes its own key's colon, and the same
         # rule applies to entries nested deeper under a mapping key or a
-        # list item - exactly where ansible-core 2.19.11 puts the
-        # fourth-stanza Origin for a nested container (live-captured).
+        # list item - exactly where ansible-core 2.19.11 put the
+        # fourth-stanza Origin for a nested container (originally live-captured).
         colon = entry_value_colon(line, dash_item ? indent + 1 : 0)
         value_start = colon ? colon + 1 : (dash_item ? indent + 2 : nil)
         if vs = value_start
@@ -243,7 +243,7 @@ module Krikri
 
     # Stanza 4's Origin for a FLOW-style container param (`K: { ... }` /
     # `K: [ ... ]`, single-line or YAML multi-line): ansible-core
-    # 2.19.11 splits these into the same four links (live-captured;
+    # 2.19.11 split these into the same four links (originally live-captured;
     # issue #803's block shape is only the common case), with stanza 3
     # keeping the flow value's own first character (the param's own
     # position) and stanza 4 at the failing element's value token - the
@@ -355,7 +355,7 @@ module Krikri
     # neighbouring MYSQL_PASSWORDS line must not take its place). Block
     # tags matter for a container entry like `b: "{% if var %}x{% endif
     # %}"`, whose undefined failure ansible also chains one level deeper
-    # with the value token's Origin (live-captured 2.19.11).
+    # with the value token's Origin (originally live-captured on 2.19.11).
     private def template_span_refs_var?(line : String, var : String) : Bool
       return false unless line.includes?("{{") || line.includes?("{%")
       word = /\b#{Regex.escape(var)}\b/
@@ -375,9 +375,9 @@ module Krikri
     # The unique var-layer DEFINITION whose templated own value (a plain
     # `{{ }}` string or a full Jinja template with `{%`/`{#` tags) strictly
     # fails with "'#{missing}' is undefined" - the Origin real
-    # 2.19.11 points an [ERROR] chain's variable-templating link at when
+    # 2.19.11 pointed an [ERROR] chain's variable-templating link at when
     # the missing name is reached through such a var (`server_ip: "{{
-    # bind_addr }}"` consumed by template:- live-captured). Shared with
+    # bind_addr }}"` consumed by template:- originally live-captured). Shared with
     # chain_value_failure_stanza (the task-arg finalization chain's
     # fourth stanza): same layer merge, same exactly-one-match
     # protection - ambiguous or lineage-less definitions (extra vars,
@@ -433,7 +433,7 @@ module Krikri
     # ambiguous or lineage-less definitions (extra vars, inventory)
     # yield nil so no origin ever gets mislabeled.
     # REACHABLE_FROM: the failing param's raw text, when the caller knows
-    # it - real 2.19.11 resolves a chain's Origin through the vars the
+    # it - real 2.19.11 resolved a chain's Origin through the vars the
     # failing arg actually references, transitively, so sibling vars
     # failing with the SAME message but unreachable from that arg don't
     # make the origin ambiguous (issue #36: a role default
@@ -464,7 +464,7 @@ module Krikri
       # which no var layer carries - without it the re-render fails on
       # `'groups' is undefined` instead and never reproduces the message.
       # The same applies to the NON-empty subscript miss on the same magic
-      # var: `groups` is always defined in real ansible (2.19.11), so
+      # var: `groups` is always defined in real ansible, so
       # injecting it only lets the exactly-one-match scan below see the
       # actual dict-miss failure rather than a spurious undefined.
       # A plain "'x' is undefined" needs it for the same reason: a
@@ -535,7 +535,7 @@ module Krikri
           # Block-tag values qualify too (issue #418,
           # andrewrothstein.openjdk's openjdk_install_subdir mixes `{{ }}`
           # spans with a `{% if openjdk_app == "jre" %}` tag and bottoms
-          # out at 'openjdk_app' is undefined - real 2.19.11 still points
+          # out at 'openjdk_app' is undefined - real 2.19.11 still pointed
           # the chain's inner Origin at that definition). The pre-filter
           # only keeps the strict re-render off non-templated text; the
           # exact-message match below, not this gate, is what keeps a
@@ -778,7 +778,7 @@ module Krikri
     # The source position of the unique string leaf inside a container
     # var's value whose strict render fails with EXACTLY *message* - the
     # leaf's own mark in the defining file's YAML source map (an item of
-    # a list, a dict value), the position real 2.19.11's lineage points
+    # a list, a dict value), the position real 2.19.11's lineage pointed
     # the innermost chain stanza at for a failure reached through the
     # container. nil on zero failing leaves - or, without FIRST_LEAF, on
     # multiple ones - or when the file's source map has no unambiguous
@@ -867,9 +867,9 @@ module Krikri
 
     # The unique var-layer DEFINITION whose raw value is an encrypted
     # vault blob the supplied secrets cannot open - the Origin real
-    # 2.19.11 points an arg-finalization [ERROR] chain's undecryptable-
+    # 2.19.11 pointed an arg-finalization [ERROR] chain's undecryptable-
     # variable link at, the `!vault` token of the defining vars file
-    # (live-captured). Same layer merge and exactly-one-match protection
+    # (originally live-captured). Same layer merge and exactly-one-match protection
     # as value_failure_var_origin; each candidate blob is probed through
     # the substitutor so a secret that DOES decrypt it drops out, and an
     # ambiguous or lineage-less definition yields nil so no origin gets
@@ -922,9 +922,10 @@ module Krikri
     # action's undefined-variable failure (the crash-shaped one, see
     # ActionResult#crash_failure's *undef_chain*) points its second chain
     # link at the failing VALUE's DEFinition (`server_ip: "{{ bind_addr
-    # }}"`) rather than the template file, exactly matching real
-    # 2.19.11's chain for the same playbook. nil = leave the crash shape's
-    # template-file default in place (no unique origin to show).
+    # }}"`) rather than the template file, exactly matching real's chain
+    # for the same playbook (originally captured on 2.19.11). nil = leave
+    # the crash shape's template-file default in place (no unique origin
+    # to show).
     # REACHABLE_FROM: the failing template's own source text when the caller
     # knows it, so the definition scan only considers vars that template can
     # actually reach (see value_failure_var_origin).
@@ -995,7 +996,7 @@ module Krikri
     # supplied *name* failed with: ansible-core compiles the variable when
     # the template reads it, so the same uncaught TemplateAssertionError
     # chain shape as the {% do %} case points its inner Origin at that
-    # definition (live-verified vs 2.19.11, issue #709 - vars/main.yml's
+    # definition (originally live-verified vs 2.19.11, issue #709 - vars/main.yml's
     # `x | version_compare('9','>=')`, the caret at the value token). Same
     # layered merge and exactly-one-match protection as do_tag_var_origin.
     # Many role vars can carry the same filter name; ansible names the one
@@ -1116,7 +1117,7 @@ module Krikri
     # role default read through `{{ motd_content }}` in the template file,
     # so the walk marked the value as a chain-undefined leaf carrying that
     # message and the engine raised it on consumption - and real 2.19.11
-    # points the chain's "caused by" Origin at that value's DEFINITION
+    # pointed the chain's "caused by" Origin at that value's DEFINITION
     # (defaults/main.yml:14:15, caret at the value token), not the
     # template file the undefined-chain fallback keeps. The template
     # file's own source seeds the reachability filter, so a miss that

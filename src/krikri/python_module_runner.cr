@@ -1403,19 +1403,23 @@ module Krikri
               #   kwargs['deprecations'] = deprecations` - the module's
               # collected deprecations ride the result, which is where
               # ansible's controller prints them from (and what a
-              # registered result carries). The console text of each rides
+              # registered result carries). The result entries carry the
+              # serialized deprecator too, not just the public
+              # deprecation_as_dict shape. The console text of each rides
               # the engine-internal marker the display prints before the
               # status line.
               try:
                   from ansible.module_utils.common.warnings import (
-                      get_deprecation_messages, get_deprecation_console_texts)
-                  self._deprecations = list(get_deprecation_messages())
+                      get_deprecation_result_entries, get_deprecation_console_texts)
+                  self._deprecations = list(get_deprecation_result_entries())
                   self._deprecation_console_texts = list(get_deprecation_console_texts())
               except Exception:
                   pass
 
           def warn(self, message):
-              self._warnings.append(str(message))
+              text = str(message)
+              if text not in self._warnings:
+                  self._warnings.append(text)
 
           def deprecate(self, msg, version=None, date=None, collection_name=None, *, deprecator=None, help_text=None, obj=None):
               # Real AnsibleModule.deprecate records a structured
@@ -1535,7 +1539,57 @@ module Krikri
               # for stdout/stderr whenever those keys exist (empty list
               # for an empty string), and appends failed/msg after the
               # caller's kwargs.
+              #
+              # Passing `warnings` / `deprecations` to exit_json/fail_json
+              # itself deprecates them (2.23 removal), then folds their
+              # items through warn()/deprecate() so the result carries the
+              # normalized full entries (msg, collection_name, version|date,
+              # deprecator) and the collected warnings list, exactly as
+              # basic.py's _return_formatted does.
+              had_warnings_kwarg = 'warnings' in kwargs
+              if had_warnings_kwarg:
+                  self.deprecate(
+                      msg='Passing `warnings` to `exit_json` or `fail_json` is deprecated.',
+                      version='2.23',
+                      deprecator={'resolved_name': 'ansible.builtin', 'type': None},
+                      help_text='Use `AnsibleModule.warn` instead.',
+                  )
+                  passed_warnings = kwargs['warnings']
+                  if isinstance(passed_warnings, list):
+                      for w in passed_warnings:
+                          self.warn(w)
+                  else:
+                      self.warn(passed_warnings)
               self._pull_global_warnings()
+              if self._warnings:
+                  kwargs['warnings'] = list(self._warnings)
+              elif had_warnings_kwarg:
+                  kwargs['warnings'] = []
+
+              if 'deprecations' in kwargs:
+                  self.deprecate(
+                      msg='Passing `deprecations` to `exit_json` or `fail_json` is deprecated.',
+                      version='2.23',
+                      deprecator={'resolved_name': 'ansible.builtin', 'type': None},
+                      help_text='Use `AnsibleModule.deprecate` instead.',
+                  )
+                  passed_deprecations = kwargs['deprecations']
+                  if isinstance(passed_deprecations, list):
+                      for d in passed_deprecations:
+                          if isinstance(d, (collections.abc.KeysView, collections.abc.Sequence)) and len(d) == 2:
+                              self.deprecate(msg=d[0], version=d[1])
+                          elif isinstance(d, collections.abc.Mapping):
+                              self.deprecate(
+                                  msg=d['msg'],
+                                  version=d.get('version'),
+                                  date=d.get('date'),
+                                  collection_name=d.get('collection_name'),
+                              )
+                          else:
+                              self.deprecate(msg=d)
+                  else:
+                      self.deprecate(msg=passed_deprecations)
+
               self._pull_global_deprecations()
               result = dict(kwargs)
               if self._inject_invocation:
@@ -1553,7 +1607,9 @@ module Krikri
               else:
                   result.setdefault('changed', False)
               if self._warnings:
-                  result['warnings'] = self._warnings
+                  result['warnings'] = list(self._warnings)
+              elif had_warnings_kwarg:
+                  result['warnings'] = []
               if self._deprecations:
                   result['deprecations'] = self._deprecations
                   result['_ansible_core_deprecations'] = self._deprecation_console_texts
@@ -2562,7 +2618,20 @@ module Krikri
               record['date'] = date
           else:
               record['version'] = version
+          # The module result serializes each DeprecationSummary with its
+          # resolved PluginInfo last (deprecation_summary's transform),
+          # while the public get_deprecation_messages() view omits it.
+          record['deprecator'] = {'resolved_name': resolved_name, 'type': plugin_type}
           _global_deprecations[text] = record
+
+
+      def _public_deprecation_record(record):
+          public = {'msg': record['msg'], 'collection_name': record['collection_name']}
+          if 'date' in record:
+              public['date'] = record['date']
+          else:
+              public['version'] = record.get('version')
+          return public
 
 
       def get_warning_messages():
@@ -2570,7 +2639,11 @@ module Krikri
 
 
       def get_deprecation_messages():
-          return tuple(dict(record) for record in _global_deprecations.values())
+          return tuple(_public_deprecation_record(record) for record in _global_deprecations.values())
+
+
+      def get_deprecation_result_entries():
+          return [dict(record) for record in _global_deprecations.values()]
 
 
       def get_deprecation_console_texts():
@@ -2582,7 +2655,7 @@ module Krikri
 
 
       def get_deprecations():
-          return [dict(record) for record in _global_deprecations.values()]
+          return [_public_deprecation_record(record) for record in _global_deprecations.values()]
       PYTHON
 
     # Parses the module's stdout into its result JSON: Ansible modules

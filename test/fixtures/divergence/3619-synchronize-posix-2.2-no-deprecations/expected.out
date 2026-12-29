@@ -1,0 +1,21 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [Seed the source and destination trees] ***********************************
+changed: [localhost] => (item=<WORK>/src)
+changed: [localhost] => (item=<WORK>/dest)
+
+TASK [Seed one source file] ****************************************************
+changed: [localhost]
+
+TASK [Synchronize with the unpinned collection release] ************************
+changed: [localhost]
+
+TASK [Report the registered deprecations count] ********************************
+ok: [localhost] => {
+    "msg": 0
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=4    changed=3    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+

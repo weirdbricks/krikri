@@ -1,0 +1,48 @@
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    mygroups: 42
+    cfg:
+      groups:
+        deep: 43
+    group_map:
+      a: 1
+  tasks:
+    - name: play var groups origin
+      add_host:
+        name: h3619a
+        groups: "{{ mygroups }}"
+      ignore_errors: true
+    - name: nested chain groups origin
+      add_host:
+        name: h3619b
+        groups: "{{ cfg.groups.deep }}"
+      ignore_errors: true
+    - name: task var groups origin
+      vars:
+        tg: 44
+      add_host:
+        name: h3619c
+        groups: "{{ tg }}"
+      ignore_errors: true
+    - name: mapping groups origin
+      add_host:
+        name: h3619d
+        groups: "{{ group_map }}"
+      ignore_errors: true
+    - name: extra var groups origin
+      add_host:
+        name: h3619e
+        groups: "{{ eg }}"
+      ignore_errors: true
+    - name: filtered groups keeps task arg origin
+      add_host:
+        name: h3619f
+        groups: "{{ mygroups | int }}"
+      ignore_errors: true
+    - name: literal groups keeps task arg origin
+      add_host:
+        name: h3619g
+        groups: 45
+      ignore_errors: true

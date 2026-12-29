@@ -504,6 +504,13 @@ describe "firewalld_info's warnings and deprecations display order" do
       "",
     ].join("\n"))
 
+    # Pin the 2.1.x release whose result carries both the ignored-zones
+    # warning and the two deprecations this display-order spec checks.
+    posix = File.join(stub, "collections", "ansible_collections", "ansible", "posix")
+    Dir.mkdir_p(posix)
+    File.write(File.join(posix, "MANIFEST.json"),
+      %({"collection_info": {"namespace": "ansible", "name": "posix", "version": "2.1.0"}}))
+
     playbook = File.join(stub, "repro.yml")
     File.write(playbook, <<-YAML)
       - hosts: localhost
