@@ -302,7 +302,7 @@ src/krikri/oneline_output.cr	engine	-	pending	-	-	-	-	-
 src/krikri/onepassword_lookup.cr	engine	-	pending	-	-	-	-	-
 src/krikri/output_banner.cr	engine	-	pending	-	-	-	-	-
 src/krikri/own_process_group.cr	engine	-	pending	-	-	-	-	-
-src/krikri/param_sentinels.cr	engine	-	pending	-	-	-	-	-
+src/krikri/param_sentinels.cr	engine	-	findings	0.9.4293	82dfe40530	2bfdfec89804c3f2ba9906b61caea63644fe1b2acfd9a631f669f4557cef6544	#3631,#3632,#3633,#3634,#3635,#3636,#3637	omit/None wire core parity-clean vs pinned 2.21.6; findings: template content skip, float 1e15 text, "String" type name, int() unicode digits, stale ""->[] claim, NUL escape gap, doc drift
 src/krikri/passwords.cr	engine	-	pending	-	-	-	-	-
 src/krikri/play_keywords.cr	engine	-	pending	-	-	-	-	-
 src/krikri/playbook_deadline.cr	engine	-	pending	-	-	-	-	-
