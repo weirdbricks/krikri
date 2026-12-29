@@ -109,7 +109,7 @@ module Krikri
       return false unless captured[:status].success?
       answer = captured[:stdout].lines.reverse_each.find { |line| !line.blank? }
       return false unless answer
-      parsed = (Krikri::BigJson.parse(answer) rescue nil)
+      parsed = (Krikri::BigJson.parse(answer, escape_user_strings: true) rescue nil)
       hash = parsed.try(&.as_h?)
       return false unless hash
       hash["ok"]?.try(&.as_bool?) == true && hash["local"]?.try(&.as_bool?) == true

@@ -1,0 +1,41 @@
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    v_omit: "__crystal_ansible_omit__"
+    v_none: "__crystal_ansible_none__"
+    v_mixed: "pre__crystal_ansible_omit__post"
+  tasks:
+    - name: literal omit sentinel text
+      debug:
+        msg: "__crystal_ansible_omit__"
+
+    - name: literal none sentinel text
+      debug:
+        msg: "__crystal_ansible_none__"
+
+    - name: templated omit and none sentinel text
+      debug:
+        msg: "a={{ v_omit }} b={{ v_none }} c={{ v_mixed }}"
+
+    - name: set facts holding sentinel text
+      set_fact:
+        fact_omit: "{{ v_omit }}"
+        fact_none: "{{ v_none }}"
+
+    - name: show facts holding sentinel text
+      debug:
+        msg: "f1={{ fact_omit }} f2={{ fact_none }}"
+
+    - name: copy content holding sentinel text
+      copy:
+        dest: "{{ playbook_dir }}/omit.txt"
+        content: "one={{ v_omit }} two={{ v_none }} three={{ v_mixed }}"
+
+    - name: read sentinel file back
+      command: cat "{{ playbook_dir }}/omit.txt"
+      register: r
+
+    - name: show sentinel file content
+      debug:
+        msg: "{{ r.stdout }}"

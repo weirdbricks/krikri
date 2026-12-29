@@ -23,7 +23,7 @@ module Krikri
   # wrapper request so a custom filter's `omit` argument can become the
   # object ansible-core 2.19+ passes (`_OmitType`, issue #2282), and that
   # runner is a leaf file the substitutor itself requires.
-  OMIT_SENTINEL = "__crystal_ansible_omit__"
+  OMIT_SENTINEL = "\u{E000}omit:"
 
   # The null/None counterpart to OMIT_SENTINEL (above).
   # The param wire between the executor and a plugin binary is
@@ -38,7 +38,234 @@ module Krikri
   # null bookkeeping entry) so every plugin that never asks about it
   # stays behavior-identical, and only plugins that mirror a real
   # module's argspec consult BasePlugin#explicit_null_param?.
-  NONE_SENTINEL = "__crystal_ansible_none__"
+  NONE_SENTINEL = "\u{E000}none:"
+
+  # --- User-text wire escaping (issue #3622) -----------------------------
+  #
+  # Every in-band wire marker in this file uses the private-use character
+  # U+E000 (and U+E001/U+E002 as payload separators). User-authored text
+  # can contain those characters too, so before user data enters a marker-
+  # bearing wire it is escaped: each U+E000/U+E001/U+E002/NUL becomes a
+  # fixed three-character escape token. Escape tokens are disjoint from
+  # every marker prefix (they are the pair U+E000 U+E000 followed by an
+  # ASCII tag), and are restored to the original bytes only at the final
+  # decoding boundary (plugin demotion, display, file/module output).
+  #
+  # The two plain-ASCII sentinels were moved into this same namespace so a
+  # literal string equal to the old __crystal_ansible_omit__/none text can
+  # no longer collide with them at all.
+  USER_ESCAPE_E000 = "\u{E000}\u{E000}0"
+  USER_ESCAPE_E001 = "\u{E000}\u{E000}1"
+  USER_ESCAPE_E002 = "\u{E000}\u{E000}2"
+  USER_ESCAPE_NUL  = "\u{E000}\u{E000}N"
+
+  # Plugin-internal marker prefixes. A plugin process writes these into its
+  # result JSON (its own engine-generated bigint/nonfinite values); the
+  # controller's BigJson parser translates them to the single-U+E000 wire
+  # markers AFTER escaping every raw user string, so a module returning the
+  # literal text "\uE000bigint:123" is never rewritten.
+  PLUGIN_BIGINT_SENTINEL_PREFIX = "\u{E000}\u{E001}bigint:"
+  PLUGIN_NONFINITE_FLOAT_PREFIX = "\u{E000}\u{E001}nonfinite:"
+
+  def self.plugin_bigint_sentinel(digits : String) : String
+    PLUGIN_BIGINT_SENTINEL_PREFIX + digits
+  end
+
+  # YAML/TOML parsers hand unquoted wide integers back as a marker string
+  # (yaml_bigint.cr / toml_parser.cr). While a user document is being
+  # parsed through YamlUserData, they emit this intermediate prefix so
+  # escape_tree can distinguish a genuine wide-int literal from a user
+  # quoted string that merely spells the bigint sentinel; escape_tree
+  # converts it to BIGINT_SENTINEL_PREFIX after escaping user strings.
+  YAML_BIGINT_SENTINEL_PREFIX = "\u{E000}\u{E001}yamlbigint:"
+
+  @@yaml_marker_fibers = Hash(UInt64, Int32).new
+  @@yaml_marker_mutex = Mutex.new
+
+  def self.with_yaml_bigint_marker(&)
+    fiber_id = Fiber.current.object_id
+    @@yaml_marker_mutex.synchronize { @@yaml_marker_fibers[fiber_id] = (@@yaml_marker_fibers[fiber_id]? || 0) + 1 }
+    begin
+      yield
+    ensure
+      @@yaml_marker_mutex.synchronize do
+        count = (@@yaml_marker_fibers[fiber_id]? || 1) - 1
+        if count <= 0
+          @@yaml_marker_fibers.delete(fiber_id)
+        else
+          @@yaml_marker_fibers[fiber_id] = count
+        end
+      end
+    end
+  end
+
+  def self.yaml_bigint_marker_active? : Bool
+    fiber_id = Fiber.current.object_id
+    @@yaml_marker_mutex.synchronize { @@yaml_marker_fibers.has_key?(fiber_id) }
+  end
+
+  def self.yaml_bigint_marker(digits : String) : String
+    if yaml_bigint_marker_active?
+      YAML_BIGINT_SENTINEL_PREFIX + digits
+    else
+      bigint_sentinel(digits)
+    end
+  end
+
+  # Escapes every marker-namespace character in user-origin text. Only
+  # strings that actually contain one of those characters change.
+  def self.escape_user_markers(text : String) : String
+    return text unless text.includes?('\u{E000}') || text.includes?('\u{E001}') ||
+                       text.includes?('\u{E002}') || text.includes?('\u{0}')
+    String.build(text.size) do |io|
+      text.each_char do |char|
+        case char
+        when '\u{E000}' then io << USER_ESCAPE_E000
+        when '\u{E001}' then io << USER_ESCAPE_E001
+        when '\u{E002}' then io << USER_ESCAPE_E002
+        when '\u{0}'    then io << USER_ESCAPE_NUL
+        else                 io << char
+        end
+      end
+    end
+  end
+
+  # Escapes newly decoded marker characters in a string-literal result
+  # while preserving tokens that were already escaped on the template wire
+  # (a literal escape such as "\uE000" inside an expression resolves to a
+  # real marker character here, not through the YAML escape pass).
+  def self.escape_decoded_user_text(text : String) : String
+    return text unless text.includes?('\u{E000}') || text.includes?('\u{E001}') ||
+                       text.includes?('\u{E002}')
+    chars = text.chars
+    String.build(text.size) do |io|
+      i = 0
+      size = chars.size
+      while i < size
+        if i + 2 < size && chars[i] == '\u{E000}' && chars[i + 1] == '\u{E000}' &&
+           chars[i + 2].in?('0', '1', '2', 'N')
+          io << chars[i] << chars[i + 1] << chars[i + 2]
+          i += 3
+          next
+        end
+        case ch = chars[i]
+        when '\u{E000}' then io << USER_ESCAPE_E000
+        when '\u{E001}' then io << USER_ESCAPE_E001
+        when '\u{E002}' then io << USER_ESCAPE_E002
+        else                 io << ch
+        end
+        i += 1
+      end
+    end
+  end
+
+  # Restores escape tokens to their original characters. Applied once at
+  # the final wire/display boundary; user text that literally contained an
+  # escape-token spelling was itself escaped on entry, so one pass is
+  # exact.
+  def self.unescape_user_markers(text : String) : String
+    return text unless text.includes?("\u{E000}\u{E000}")
+    chars = text.chars
+    String.build(text.size) do |io|
+      i = 0
+      size = chars.size
+      while i < size
+        if i + 2 < size && chars[i] == '\u{E000}' && chars[i + 1] == '\u{E000}'
+          case chars[i + 2]
+          when '0'
+            io << '\u{E000}'
+            i += 3
+            next
+          when '1'
+            io << '\u{E001}'
+            i += 3
+            next
+          when '2'
+            io << '\u{E002}'
+            i += 3
+            next
+          when 'N'
+            io << '\u{0}'
+            i += 3
+            next
+          end
+        end
+        io << chars[i]
+        i += 1
+      end
+    end
+  end
+
+  # Recursively escapes user text in a JSON tree (values and object keys)
+  # for an external input boundary that produces JSON directly rather than
+  # through the YAML loader (INI inventory values, TOML documents, ...).
+  def self.escape_user_markers_json(value : JSON::Any) : JSON::Any
+    case raw = value.raw
+    when String
+      JSON::Any.new(escape_user_markers(raw))
+    when Array
+      JSON::Any.new(raw.map { |item| escape_user_markers_json(item) })
+    when Hash
+      h = Hash(String, JSON::Any).new(initial_capacity: raw.size)
+      raw.each { |k, v| h[escape_user_markers(k)] = escape_user_markers_json(v) }
+      JSON::Any.new(h)
+    else
+      value
+    end
+  end
+
+  # Source-text spellings of a key that YAML/Python would have escaped
+  # (\uXXXX lowercase and uppercase) for origin line scans.
+  def self.yaml_escape_source_forms(text : String) : Array(String)
+    lower = String.build do |io|
+      text.each_char do |char|
+        if char.ord > 0x7e
+          if char.ord <= 0xffff
+            io << "\\u" << char.ord.to_s(16).rjust(4, '0')
+          else
+            io << "\\U" << char.ord.to_s(16).rjust(8, '0')
+          end
+        else
+          io << char
+        end
+      end
+    end
+    upper = String.build do |io|
+      text.each_char do |char|
+        if char.ord > 0x7e
+          if char.ord <= 0xffff
+            io << "\\u" << char.ord.to_s(16).upcase.rjust(4, '0')
+          else
+            io << "\\U" << char.ord.to_s(16).upcase.rjust(8, '0')
+          end
+        else
+          io << char
+        end
+      end
+    end
+    forms = [] of String
+    forms << lower if lower != text
+    forms << upper if upper != text && upper != lower
+    forms
+  end
+
+  # Recursively unescapes user text in a JSON tree (values and object keys)
+  # for a display/plugin boundary. Returns a new tree; the input is not
+  # mutated.
+  def self.unescape_user_markers_json(value : JSON::Any) : JSON::Any
+    case raw = value.raw
+    when String
+      JSON::Any.new(unescape_user_markers(raw))
+    when Array
+      JSON::Any.new(raw.map { |item| unescape_user_markers_json(item) })
+    when Hash
+      h = Hash(String, JSON::Any).new(initial_capacity: raw.size)
+      raw.each { |k, v| h[unescape_user_markers(k)] = unescape_user_markers_json(v) }
+      JSON::Any.new(h)
+    else
+      value
+    end
+  end
 
   # Prefix marking a param value as the JSON encoding of the
   # expression's NATIVELY-TYPED result, not substituted display text
@@ -52,9 +279,10 @@ module Krikri
   # Jinja string expression stays a str even when it looks like a number,
   # so string-shape coercion turning `{{ '8.9' }}` into the float 8.9
   # makes a later str-to-str version comparison never match. The control
-  # character makes a false positive on a *literal*
-  # (non-templated) set_fact value - which still takes the legacy
-  # string-shape coercion below - effectively impossible.
+  # character namespaces the wire, and user values containing it are
+  # escaped at ingress (issue #3622), so a *literal* (non-templated)
+  # set_fact value - which still takes the legacy string-shape coercion
+  # below - cannot be mistaken for the marker.
   NATIVE_TYPED_PREFIX = "\u{E000}native:"
 
   # Prefix marking a module-arg value as a NON-STRING YAML scalar literal -
@@ -77,8 +305,9 @@ module Krikri
   # plugin that never asks changes behavior) and records the native value
   # for the plugins that mirror Ansible's type-checking - query it with
   # BasePlugin#non_string_param. Like NATIVE_TYPED_PREFIX, the leading
-  # private-use control character makes a false positive on real user data
-  # effectively impossible.
+  # private-use control character namespaces this wire, and user values
+  # containing it are escaped at ingress (issue #3622), so real user data
+  # cannot be mistaken for the marker.
   #
   # The marker's other producer is the executor, for a WHOLE-SPAN template
   # (`name: "{{ 42 }}"`, `anchors: "{{ an_int_var }}"`): ansible-core's
@@ -166,8 +395,9 @@ module Krikri
   # encode/parse round trip - including the remote transport's own - is
   # lossless), and BasePlugin demotes it back to the exact original bytes
   # when the plugin process parses its config. Like the other prefixes,
-  # the leading private-use control character makes a false positive on
-  # real user data effectively impossible.
+  # the leading private-use control character namespaces the wire, and
+  # user values containing it are escaped at ingress (issue #3622), so
+  # real user data cannot be mistaken for the marker.
   BINARY_WIRE_PREFIX = "\u{E000}binary:"
 
   # Prefix marking a param KEY (set_fact/set_stats args only) whose YAML
@@ -1100,8 +1330,9 @@ module Krikri
   # here because the plugin binaries (which also emit wide integers, and
   # mark them with this prefix before BasePlugin's wire rewrite unquotes
   # them) link neither that shard nor the jinja engine. The private-use
-  # control character makes a false positive on real string data
-  # effectively impossible.
+  # control character namespaces the wire, and user values containing it
+  # are escaped at ingress (issue #3622), so real string data cannot be
+  # mistaken for the marker.
   BIGINT_SENTINEL_PREFIX = "\u{E000}bigint:"
 
   # The decimal digits a BIGINT_SENTINEL_PREFIX-marked string carries
@@ -1109,8 +1340,14 @@ module Krikri
   # occurrence with a non-integer payload (only possible via hostile
   # string data, never via the parse boundary) is not a bigint.
   def self.bigint_digits(text : String?) : String?
-    return nil unless text && text.starts_with?(BIGINT_SENTINEL_PREFIX)
-    digits = text[BIGINT_SENTINEL_PREFIX.size..]
+    return nil unless text
+    digits = if text.starts_with?(BIGINT_SENTINEL_PREFIX)
+               text[BIGINT_SENTINEL_PREFIX.size..]
+             elsif text.starts_with?(PLUGIN_BIGINT_SENTINEL_PREFIX)
+               text[PLUGIN_BIGINT_SENTINEL_PREFIX.size..]
+             else
+               return nil
+             end
     digits.matches?(/\A-?(0|[1-9]\d*)\z/) ? digits : nil
   end
 

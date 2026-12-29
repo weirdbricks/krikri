@@ -315,7 +315,7 @@ describe "sudoers plugin" do
     `rm -rf #{dir}`
     Dir.mkdir_p(dir)
 
-    result = PluginSpecHelper.run("sudoers", {"name" => "rule", "user" => "testu", "commands" => "__crystal_ansible_none__", "sudoers_path" => dir, "validation" => "absent"})
+    result = PluginSpecHelper.run("sudoers", {"name" => "rule", "user" => "testu", "commands" => Krikri::NONE_SENTINEL, "sudoers_path" => dir, "validation" => "absent"})
 
     result["failed"].as_bool.must_equal(true)
     result["msg"].as_s.must_equal("can only join an iterable")

@@ -24,7 +24,7 @@ module Krikri
       json_object = nil.as(Hash(String, JSON::Any)?)
       if raw_args.starts_with?("{") && raw_args.ends_with?("}")
         parsed = begin
-          Krikri::BigJson.parse(raw_args)
+          Krikri::BigJson.parse(raw_args, escape_user_strings: true)
         rescue ex : JSON::ParseException | OverflowError
           detail = ex.is_a?(JSON::ParseException) ? python_json_error_detail(raw_args, ex) : (ex.message || "Invalid JSON")
           raise AdhocJsonParseError.new(detail)

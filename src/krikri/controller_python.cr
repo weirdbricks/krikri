@@ -209,7 +209,7 @@ module Krikri
       return false unless captured[:status].success?
       line = captured[:stdout].lines.reject(&.blank?).last?
       return false unless line
-      parsed = (Krikri::BigJson.parse(line) rescue return false)
+      parsed = (Krikri::BigJson.parse(line, escape_user_strings: true) rescue return false)
       ansible_unavailable?(parsed)
     end
 

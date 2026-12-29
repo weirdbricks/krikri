@@ -1,0 +1,22 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [custom module returning literal marker strings] **************************
+ok: [localhost]
+
+TASK [show custom module result fields] ****************************************
+ok: [localhost] => {
+    "msg": "big=bigint:123 inf=nonfinite:Infinity none=__crystal_ansible_none__ omit=__crystal_ansible_omit__"
+}
+
+TASK [command returns literal marker strings] **********************************
+changed: [localhost]
+
+TASK [show command output] *****************************************************
+ok: [localhost] => {
+    "msg": "bigint:123 nonfinite:Infinity __crystal_ansible_omit__ __crystal_ansible_none__"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=4    changed=1    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+

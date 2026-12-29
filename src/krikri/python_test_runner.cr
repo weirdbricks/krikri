@@ -264,7 +264,7 @@ module Krikri
 
       # BigJson, not JSON.parse: a test result with an integer wider
       # than Int64 made plain JSON.parse raise "Invalid Int64".
-      parsed = (Krikri::BigJson.parse(captured[:stdout]) rescue nil)
+      parsed = (Krikri::BigJson.parse(captured[:stdout], escape_user_strings: true) rescue nil)
       return nil unless parsed && parsed.as_h?
       # The import's controller-context deprecations (see
       # ControllerPython#stderr_deprecations) are on stderr only and ride

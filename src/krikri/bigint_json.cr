@@ -30,8 +30,54 @@ module Krikri
   # identical errors (the rewrite only ever ADDS quoting around digits),
   # so the callers' rescue paths keep working unchanged.
   module BigJson
-    def self.parse(text : String) : JSON::Any
-      Krikri.restore_nonfinite_json(JSON.parse(quote_wide_ints(text)))
+    # Parses JSON from an external producer (module/plugin stdout, a
+    # user-supplied JSON document). With *escape_user_strings* (the
+    # controller's default for plugin/module results) every raw string
+    # value has marker-namespace characters escaped (issue #3622), while
+    # the double-U+E000 plugin markers written by a krikri plugin process
+    # are translated to their single-U+E000 wire form. *plugin_markers*
+    # leaves the plugin markers as-is and skips user escaping - used by a
+    # plugin process parsing its Python module's stdout, whose raw strings
+    # will be escaped once by the controller's own parse of the plugin
+    # result.
+    def self.parse(text : String, escape_user_strings : Bool = false,
+                   plugin_markers : Bool = false) : JSON::Any
+      parsed = JSON.parse(quote_wide_ints(text))
+      if escape_user_strings || !plugin_markers
+        parsed = finalize_marker_strings(parsed, escape_user_strings, plugin_markers)
+      end
+      plugin_markers ? parsed : Krikri.restore_nonfinite_json(parsed)
+    end
+
+    private def self.finalize_marker_strings(value : JSON::Any, escape_user_strings : Bool,
+                                             plugin_markers : Bool) : JSON::Any
+      case raw = value.raw
+      when String
+        if raw.starts_with?(Krikri::PLUGIN_BIGINT_SENTINEL_PREFIX)
+          return JSON::Any.new(raw) if plugin_markers
+          digits = raw[Krikri::PLUGIN_BIGINT_SENTINEL_PREFIX.size..]
+          return JSON::Any.new(Krikri::BIGINT_SENTINEL_PREFIX + digits) if digits.matches?(/\A-?(?:0|[1-9]\d*)\z/)
+        elsif raw.starts_with?(Krikri::PLUGIN_NONFINITE_FLOAT_PREFIX)
+          return JSON::Any.new(raw) if plugin_markers
+          return JSON::Any.new(Krikri::NONFINITE_FLOAT_PREFIX + raw[Krikri::PLUGIN_NONFINITE_FLOAT_PREFIX.size..])
+        end
+        escape_user_strings ? JSON::Any.new(Krikri.escape_user_markers(raw)) : value
+      when Array
+        JSON::Any.new(raw.map { |item| finalize_marker_strings(item, escape_user_strings, plugin_markers) })
+      when Hash
+        h = Hash(String, JSON::Any).new(initial_capacity: raw.size)
+        raw.each do |k, v|
+          out_key = if escape_user_strings && !k.includes?('\u{0}')
+                      Krikri.escape_user_markers(k)
+                    else
+                      k
+                    end
+          h[out_key] = finalize_marker_strings(v, escape_user_strings, plugin_markers)
+        end
+        JSON::Any.new(h)
+      else
+        value
+      end
     end
 
     # An integer literal wider than 18 digits MIGHT exceed Int64
@@ -89,7 +135,7 @@ module Krikri
             # \uE000 escaped, same as the bigint sentinel below: the
             # tree string decodes to NONFINITE_FLOAT_PREFIX + the
             # constant's own spelling.
-            out_io << "\"\\uE000nonfinite:" << text[i...constant_end] << '"'
+            out_io << "\"\\uE000\\uE001nonfinite:" << text[i...constant_end] << '"'
             i = constant_end
             next
           end
@@ -153,7 +199,7 @@ module Krikri
         # \uE000 escaped: JSON.parse decodes it back to the marker char,
         # and the escape keeps the rewrite's own output independent of
         # how a transport handles raw non-ASCII bytes.
-        out_io << '"' << "\\uE000bigint:" << digits << '"'
+        out_io << '"' << "\\uE000\\uE001bigint:" << digits << '"'
       end
       i
     end

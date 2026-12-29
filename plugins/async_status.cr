@@ -219,11 +219,11 @@ module Krikri
       case raw = value.raw
       when Float64
         if raw.nan?
-          JSON::Any.new("#{Krikri::NONFINITE_FLOAT_PREFIX}NaN")
+          JSON::Any.new("#{Krikri::PLUGIN_NONFINITE_FLOAT_PREFIX}NaN")
         elsif raw.infinite? == 1
-          JSON::Any.new("#{Krikri::NONFINITE_FLOAT_PREFIX}Infinity")
+          JSON::Any.new("#{Krikri::PLUGIN_NONFINITE_FLOAT_PREFIX}Infinity")
         elsif raw.infinite? == -1
-          JSON::Any.new("#{Krikri::NONFINITE_FLOAT_PREFIX}-Infinity")
+          JSON::Any.new("#{Krikri::PLUGIN_NONFINITE_FLOAT_PREFIX}-Infinity")
         else
           value
         end
@@ -365,7 +365,7 @@ module Krikri
       if parsed = signed.to_i64?
         JSON::Any.new(parsed)
       else
-        JSON::Any.new(Krikri.bigint_sentinel(signed))
+        JSON::Any.new(Krikri.plugin_bigint_sentinel(signed))
       end
     end
 

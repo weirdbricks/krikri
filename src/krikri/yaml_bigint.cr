@@ -33,7 +33,7 @@ module YAML::Schema::Core
     if string.matches?(/\A[-+]?\d[\d_]*\z/) && !string.matches?(/\A[-+]?0\d/)
       digits = string.delete('_')
       digits = digits[1..] if digits.starts_with?('+')
-      return Krikri.bigint_sentinel(digits)
+      return Krikri.yaml_bigint_marker(digits)
     end
     parse_finite_float?(string)
   end
@@ -137,6 +137,6 @@ module YAML::Schema::Core
     magnitude = magnitude[prefix_size..]
     value = BigInt.new(magnitude, base)
     value = -value if negative
-    Krikri.bigint_sentinel(value.to_s)
+    Krikri.yaml_bigint_marker(value.to_s)
   end
 end

@@ -1,0 +1,7 @@
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: set fact key containing marker prefix
+      set_fact:
+        "\uE000varnamekey:7\uE001k": markerkeyval

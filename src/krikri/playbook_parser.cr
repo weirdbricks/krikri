@@ -26,6 +26,7 @@ require "./run_options"
 require "./action_groups"
 require "./collection_index"
 require "./runtime_plugin_registry"
+require "./yaml_user_data"
 
 module Krikri
   # Parser for Ansible YAML playbooks
@@ -160,7 +161,7 @@ module Krikri
         if (memo = parse_memo) && (cached = memo.parsed_playbooks[expanded]?) && cached[0] == content
           cached[1]
         else
-          parsed = YAML.parse(content)
+          parsed = Krikri::YamlUserData.parse(content)
           memo.parsed_playbooks[expanded] = {content, parsed} if memo
           parsed
         end

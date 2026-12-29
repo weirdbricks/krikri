@@ -1,4 +1,5 @@
 require "../playbook_parser"
+require "../yaml_user_data"
 
 module Krikri
   class PlaybookParser
@@ -936,7 +937,7 @@ module Krikri
       end
       UnsafeValues.mark_yaml_text(text, path)
       begin
-        {YAML.parse(text), YamlSourceMap.scan(text)}
+        {Krikri::YamlUserData.parse(text), YamlSourceMap.scan(text)}
       rescue ex : YAML::ParseException
         raise YamlSyntaxError.new(path, text, ex)
       end

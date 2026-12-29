@@ -1,0 +1,40 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [literal omit sentinel text] **********************************************
+ok: [localhost] => {
+    "msg": "__crystal_ansible_omit__"
+}
+
+TASK [literal none sentinel text] **********************************************
+ok: [localhost] => {
+    "msg": "__crystal_ansible_none__"
+}
+
+TASK [templated omit and none sentinel text] ***********************************
+ok: [localhost] => {
+    "msg": "a=__crystal_ansible_omit__ b=__crystal_ansible_none__ c=pre__crystal_ansible_omit__post"
+}
+
+TASK [set facts holding sentinel text] *****************************************
+ok: [localhost]
+
+TASK [show facts holding sentinel text] ****************************************
+ok: [localhost] => {
+    "msg": "f1=__crystal_ansible_omit__ f2=__crystal_ansible_none__"
+}
+
+TASK [copy content holding sentinel text] **************************************
+changed: [localhost]
+
+TASK [read sentinel file back] *************************************************
+changed: [localhost]
+
+TASK [show sentinel file content] **********************************************
+ok: [localhost] => {
+    "msg": "one=__crystal_ansible_omit__ two=__crystal_ansible_none__ three=pre__crystal_ansible_omit__post"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=8    changed=2    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+

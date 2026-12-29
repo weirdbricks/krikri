@@ -453,7 +453,7 @@ describe "community.general.xml plugin" do
     it "still fails when value is an explicit null with attribute (required_by)" do
       # The wire carries an explicit null as JSON null or NONE_SENTINEL -
       # both mean Python None, which required_by rejects.
-      raw_values = [JSON::Any.new(nil), JSON::Any.new("__crystal_ansible_none__")]
+      raw_values = [JSON::Any.new(nil), JSON::Any.new(Krikri::NONE_SENTINEL)]
       raw_values.each do |raw_value|
         params = JSON.parse(%({"xmlstring": "<a><b/></a>", "xpath": "/a/b", "attribute": "x", "value": #{raw_value.to_json}}))
         result = run_xml(params)
@@ -466,7 +466,7 @@ describe "community.general.xml plugin" do
       # check_required_by ignores a None trigger (`parameters[key] is
       # None`), so a null `attribute:` demands no value: - only a given
       # one does, and the task goes on to run the action.
-      raw_values = [JSON::Any.new(nil), JSON::Any.new("__crystal_ansible_none__")]
+      raw_values = [JSON::Any.new(nil), JSON::Any.new(Krikri::NONE_SENTINEL)]
       raw_values.each do |raw_value|
         params = JSON.parse(%({"xmlstring": "<a><b/></a>", "xpath": "/a/b", "attribute": #{raw_value.to_json}}))
         result = run_xml(params)

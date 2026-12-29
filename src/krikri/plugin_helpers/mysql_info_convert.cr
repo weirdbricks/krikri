@@ -40,7 +40,7 @@ module Krikri
         if value = digits.to_i64?
           JSON::Any.new(value)
         else
-          JSON::Any.new(Krikri.bigint_sentinel(digits))
+          JSON::Any.new(Krikri.plugin_bigint_sentinel(digits))
         end
       end
 

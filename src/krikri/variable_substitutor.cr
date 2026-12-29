@@ -39,15 +39,16 @@ module Krikri
   # `can only concatenate list (not "UndefinedMarker") to list` instead
   # of naming NoneType. Same role as OMIT_SENTINEL: a unique marker the
   # combine step must fail on rather than silently string-concatenate.
-  UNDEFINED_MARKER_SENTINEL = "__crystal_ansible_undefined_marker__"
+  UNDEFINED_MARKER_SENTINEL = "\u{E000}undefmarker:"
 
   # Marker a chain-undefined templated leaf rides inside the template
   # action plugin's variable scope ("'bind_addr' is undefined" wrapped in
   # private-use control characters, see JinjaRenderer#rerender_string_value).
-  # Both characters are the same private-use code points the param-wire
-  # sentinels (param_sentinels.cr) already rely on to be unrepresentable in
-  # real playbook content, so the scope conversion in TemplateActionPlugin
-  # decodes the marker without ever mistaking authored text for one.
+  # Both characters use the same marker namespace as the param-wire
+  # sentinels (param_sentinels.cr); authored text containing them is escaped
+  # at ingress (issue #3622), so the scope conversion in
+  # TemplateActionPlugin decodes the marker without mistaking user text for
+  # one.
   UNDEFINED_LEAF_MARKER_OPEN  = "\u{E000}undefleaf:"
   UNDEFINED_LEAF_MARKER_CLOSE = "\u{E001}"
 

@@ -423,7 +423,7 @@ module Krikri
       # DICT first (a `field=` naming one of the field's own keys), then
       # label, then id - optionally scoped to a section's label/id.
       private def parse_field_v2(data_json : String, field_name : String, section_title : String?) : JSON::Any
-        data = BigJson.parse(data_json)
+        data = BigJson.parse(data_json, escape_user_strings: true)
         wanted = field_name.downcase
         fields = data["fields"]?.try(&.as_a?) || [] of JSON::Any
         fields.each do |field|
@@ -462,7 +462,7 @@ module Krikri
       # details-level key hit wins BEFORE the fields/sections walk (which
       # only runs when no section was requested).
       private def parse_field_v1(data_json : String, field_name : String, section_title : String?) : JSON::Any
-        data = BigJson.parse(data_json)
+        data = BigJson.parse(data_json, escape_user_strings: true)
         details = data["details"]?.try(&.as_h?) || {} of String => JSON::Any
         if section_title.nil?
           if direct = details[field_name]?

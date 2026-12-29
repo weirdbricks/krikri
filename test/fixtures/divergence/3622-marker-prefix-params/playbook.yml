@@ -1,0 +1,30 @@
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    v_nonstring: "\uE000nonstring:7"
+    v_quoted: "\uE000quoted:\"abc\""
+    v_native: "\uE000native:\"x\""
+    v_bigint: "\uE000bigint:123"
+    v_nonfinite: "\uE000nonfinite:Infinity"
+  tasks:
+    - name: literal marker strings direct
+      debug:
+        msg: "direct=\uE000nonstring:7 quoted=\uE000quoted:\"abc\" list=\uE000list:[1]"
+
+    - name: templated vars holding marker strings
+      debug:
+        msg: "a={{ v_nonstring }} b={{ v_quoted }} c={{ v_native }} d={{ v_bigint }} e={{ v_nonfinite }}"
+
+    - name: marker-like content in copy
+      copy:
+        dest: "{{ playbook_dir }}/out.txt"
+        content: "one=__crystal_ansible_omit__ two=__crystal_ansible_none__ three=\uE000nonstring:7 four={{ v_nonstring }} five={{ v_quoted }}"
+
+    - name: read copy content back
+      command: cat "{{ playbook_dir }}/out.txt"
+      register: r
+
+    - name: show copied content
+      debug:
+        msg: "{{ r.stdout }}"

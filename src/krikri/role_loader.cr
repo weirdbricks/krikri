@@ -6,6 +6,7 @@ require "./playbook_parser"
 require "./vault"
 require "./ansible_config"
 require "./role_not_found_message"
+require "./yaml_user_data"
 
 module Krikri
   # RoleLoader - resolves and loads roles: entries for a play.
@@ -63,7 +64,7 @@ module Krikri
         # degraded to "Warning: Failed to parse play N" + "No valid plays
         # found" (rc=1) - ansible prints neither.
         begin
-          @@parsed_yaml_cache[path] = YAML.parse(text)
+          @@parsed_yaml_cache[path] = Krikri::YamlUserData.parse(text)
         rescue ex : YAML::ParseException
           raise YamlSyntaxError.new(path, text, ex)
         end

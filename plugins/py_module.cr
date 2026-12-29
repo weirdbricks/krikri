@@ -355,7 +355,7 @@ module Krikri
         return refusal
       end
 
-      if parsed = PythonModuleRunner.parse_module_output(out_text)
+      if parsed = PythonModuleRunner.parse_module_output(out_text, plugin_markers: true)
         result_hash = parsed.as_h
         changed = result_hash["changed"]?.try(&.as_bool?) || false
         failed = result_hash["failed"]?.try(&.as_bool?) || false

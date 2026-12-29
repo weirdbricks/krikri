@@ -5,6 +5,7 @@ require "./ansible_splitter"
 require "./unsafe_values"
 require "./var_origin"
 require "./vault"
+require "./yaml_user_data"
 
 module Krikri
   # `-e` / `--extra-vars`, Ansible's highest-precedence variable
@@ -127,7 +128,7 @@ module Krikri
     private def self.from_structured(text : String, source : String? = nil) : Hash(String, JSON::Any)
       parsed = begin
         UnsafeValues.mark_yaml_text(text, source)
-        YAML.parse(text)
+        Krikri::YamlUserData.parse(text)
       rescue ex
         raise Error.new("could not parse extra-vars#{source ? " from #{source}" : ""}: #{ex.message}")
       end

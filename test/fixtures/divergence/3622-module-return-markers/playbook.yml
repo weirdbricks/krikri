@@ -1,0 +1,19 @@
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: custom module returning literal marker strings
+      emit_markers:
+      register: m
+
+    - name: show custom module result fields
+      debug:
+        msg: "big={{ m.big }} inf={{ m.inf }} none={{ m.none }} omit={{ m.omit }}"
+
+    - name: command returns literal marker strings
+      command: printf '\uE000bigint:123 \uE000nonfinite:Infinity __crystal_ansible_omit__ __crystal_ansible_none__'
+      register: c
+
+    - name: show command output
+      debug:
+        msg: "{{ c.stdout }}"

@@ -8,6 +8,7 @@ require "./controller_python"
 require "./python_vars_runner"
 require "./toml_parser"
 require "./ansible_config"
+require "./yaml_user_data"
 
 module Krikri
   # Real InventoryManager refuses a malformed host-pattern regex with this
@@ -760,7 +761,7 @@ module Krikri
       return {nil, nil} unless enabled.includes?("auto") || enabled.includes?("constructed")
       text = File.read(source)
       doc = begin
-        YAML.parse(text)
+        Krikri::YamlUserData.parse(text)
       rescue YAML::ParseException | YAML::Error
         nil
       end
@@ -968,7 +969,7 @@ module Krikri
 
     private def self.load_yaml_document(source : String, yaml_preload : {YAML::Any, YamlSourceMap?}?) : YAML::Any
       return yaml_preload[0] if yaml_preload
-      YAML.parse(File.read(source))
+      Krikri::YamlUserData.parse(File.read(source))
     end
 
     # `auto` hands a YAML source to the plugin its top-level `plugin:` key
@@ -1072,7 +1073,7 @@ module Krikri
         if is_yaml_source
           text = File.read(source)
           doc = begin
-            YAML.parse(text)
+            Krikri::YamlUserData.parse(text)
           rescue YAML::ParseException | YAML::Error
             nil
           end
@@ -1692,7 +1693,7 @@ module Krikri
     def self.parse_yaml(path : String, playbook_dir : String? = nil, defer_vars : Bool = false) : Inventory
       text = File.read(path)
       UnsafeValues.mark_yaml_text(text, path)
-      parse_yaml(path, YAML.parse(text), playbook_dir, YamlSourceMap.scan(text), defer_vars)
+      parse_yaml(path, Krikri::YamlUserData.parse(text), playbook_dir, YamlSourceMap.scan(text), defer_vars)
     rescue ex : YAML::ParseException | YAML::Error
       raise "Invalid YAML in inventory file: #{ex.message}"
     end
@@ -1766,7 +1767,7 @@ module Krikri
       # Real's plugin error wraps the decoder failure without its detail,
       # and its `repr` of the path is the single-quoted form.
       data = begin
-        TomlParser.parse(File.read(path))
+        Krikri.with_yaml_bigint_marker { Krikri::YamlUserData.escape_tree(TomlParser.parse(File.read(path))) }
       rescue TomlParser::Error
         raise "TOML file '#{path}' is invalid."
       end
@@ -2466,7 +2467,7 @@ module Krikri
       entry = begin
         text = Vault.maybe_decrypt(File.read(path))
         UnsafeValues.mark_yaml_text(text, path)
-        yaml = YAML.parse(text)
+        yaml = Krikri::YamlUserData.parse(text)
         hash = yaml.as_h?
         if hash
           parsed = Hash(String, JSON::Any).new
@@ -2914,9 +2915,9 @@ module Krikri
       # text: a value that is no literal stays exactly what the file
       # wrote, comment and all (`z=foo # bar` is the string "foo # bar").
       if parsed = PythonLiteralParser.parse(strip_python_comment(value))
-        return parsed
+        return Krikri.escape_user_markers_json(parsed)
       end
-      JSON::Any.new(value)
+      JSON::Any.new(Krikri.escape_user_markers(value))
     end
 
     # Everything after the first `#` that is not inside a quoted string,

@@ -33,7 +33,7 @@ module Krikri
       end
 
       begin
-        normalize_module_result(BigJson.parse(stdout))
+        normalize_module_result(BigJson.parse(stdout, escape_user_strings: true))
       rescue JSON::ParseException
         JSON.parse({
           "changed"             => false,
