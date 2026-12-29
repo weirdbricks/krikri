@@ -543,6 +543,42 @@ describe "Krikri::KrikriJinjaFilters Ansible tests and remaining filters" do
     render("{{ certs | community.crypto.split_pem | length }}", {"certs" => JSON::Any.new(bundle)}).must_equal("2")
   end
 
+  # issue #3654: community.crypto.openssl_privatekey_info's Python filter
+  # accepts positional passphrase/return_private_key_data and rejects the
+  # wrong option types with the collection's own messages (live-verified vs
+  # community.crypto 3.1.1 on ansible-core 2.21.6).
+  it "openssl_privatekey_info binds positional options and validates their types" do
+    assert_raises_message(KrikriJinja::TemplateError,
+      "The filter plugin 'community.crypto.openssl_privatekey_info' failed: The passphrase option must be a text type, not <class 'int'>") do
+      render("{{ 'x' | community.crypto.openssl_privatekey_info(passphrase=1) }}")
+    end
+    assert_raises_message(KrikriJinja::TemplateError,
+      "The filter plugin 'community.crypto.openssl_privatekey_info' failed: The return_private_key_data option must be a boolean, not <class 'str'>") do
+      render("{{ 'x' | community.crypto.openssl_privatekey_info(return_private_key_data='yes') }}")
+    end
+    assert_raises_message(KrikriJinja::TemplateError,
+      "The filter plugin 'community.crypto.openssl_privatekey_info' failed: The community.crypto.openssl_privatekey_info input must be a text type, not <class 'int'>") do
+      render("{{ 1 | community.crypto.openssl_privatekey_info }}")
+    end
+    assert_raises_message(KrikriJinja::TemplateError,
+      "The filter plugin 'community.crypto.openssl_privatekey_info' failed: openssl_privatekey_info_filter() got an unexpected keyword argument 'foo'") do
+      render("{{ 'x' | community.crypto.openssl_privatekey_info(foo=1) }}")
+    end
+    assert_raises_message(KrikriJinja::TemplateError,
+      "The filter plugin 'community.crypto.openssl_privatekey_info' failed: openssl_privatekey_info_filter() got multiple values for argument 'passphrase'") do
+      render("{{ 'x' | community.crypto.openssl_privatekey_info('a', passphrase='b') }}")
+    end
+    assert_raises_message(KrikriJinja::TemplateError,
+      "The filter plugin 'community.crypto.openssl_privatekey_info' failed: openssl_privatekey_info_filter() takes from 1 to 3 positional arguments but 4 were given") do
+      render("{{ 'x' | community.crypto.openssl_privatekey_info('a', true, 'c') }}")
+    end
+    key_b64 = File.read(File.expand_path("../fixtures/divergence/3147-openssl-privatekey-info/fixtures/rsa_enc.b64", __DIR__))
+    info = render("{{ key | b64decode | community.crypto.openssl_privatekey_info('s3cret', true) | to_json }}",
+      {"key" => JSON::Any.new(key_b64)})
+    info.must_include(%("type": "RSA"))
+    info.must_include(%("private_data":))
+  end
+
   # issue #2724: Python's str.split(sep, maxsplit), live-verified against
   # ansible-playbook 2.21.6.
   it "split treats an explicit separator literally and honours maxsplit" do

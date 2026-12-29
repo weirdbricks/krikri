@@ -1,0 +1,74 @@
+
+PLAY [local] *******************************************************************
+
+TASK [openssl_privatekey_info rejects non-text passphrase] *********************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'community.crypto.openssl_privatekey_info' failed: The passphrase option must be a text type, not <class 'int'>
+
+Task failed.
+Origin: <WORK>/playbook.yml:4:7
+
+2   gather_facts: false
+3   tasks:
+4     - name: openssl_privatekey_info rejects non-text passphrase
+        ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:5:7
+
+3   tasks:
+4     - name: openssl_privatekey_info rejects non-text passphrase
+5       ansible.builtin.debug:
+        ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The filter plugin 'community.crypto.openssl_privatekey_info' failed: The passphrase option must be a text type, not <class 'int'>
+Origin: <WORK>/playbook.yml:6:14
+
+4     - name: openssl_privatekey_info rejects non-text passphrase
+5       ansible.builtin.debug:
+6         msg: "{{ 'x' | community.crypto.openssl_privatekey_info(passphrase=1) }}"
+               ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'community.crypto.openssl_privatekey_info' failed: The passphrase option must be a text type, not <class 'int'>"}
+...ignoring
+
+TASK [openssl_privatekey_info rejects non-boolean return flag] *****************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'community.crypto.openssl_privatekey_info' failed: The return_private_key_data option must be a boolean, not <class 'str'>
+
+Task failed.
+Origin: <WORK>/playbook.yml:9:7
+
+7       ignore_errors: true
+8
+9     - name: openssl_privatekey_info rejects non-boolean return flag
+        ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:10:7
+
+ 8
+ 9     - name: openssl_privatekey_info rejects non-boolean return flag
+10       ansible.builtin.debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The filter plugin 'community.crypto.openssl_privatekey_info' failed: The return_private_key_data option must be a boolean, not <class 'str'>
+Origin: <WORK>/playbook.yml:11:14
+
+ 9     - name: openssl_privatekey_info rejects non-boolean return flag
+10       ansible.builtin.debug:
+11         msg: "{{ 'x' | community.crypto.openssl_privatekey_info(return_private_key_data='yes') }}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'community.crypto.openssl_privatekey_info' failed: The return_private_key_data option must be a boolean, not <class 'str'>"}
+...ignoring
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=2    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=2   
+

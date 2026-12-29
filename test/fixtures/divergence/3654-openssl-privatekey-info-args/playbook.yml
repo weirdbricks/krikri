@@ -1,0 +1,12 @@
+- hosts: local
+  gather_facts: false
+  tasks:
+    - name: openssl_privatekey_info rejects non-text passphrase
+      ansible.builtin.debug:
+        msg: "{{ 'x' | community.crypto.openssl_privatekey_info(passphrase=1) }}"
+      ignore_errors: true
+
+    - name: openssl_privatekey_info rejects non-boolean return flag
+      ansible.builtin.debug:
+        msg: "{{ 'x' | community.crypto.openssl_privatekey_info(return_private_key_data='yes') }}"
+      ignore_errors: true
