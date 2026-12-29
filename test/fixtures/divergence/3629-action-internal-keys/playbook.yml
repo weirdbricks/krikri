@@ -1,0 +1,24 @@
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: set fact with user-supplied internal keys
+      set_fact:
+        _verbosity: userverb
+        _krikri_setfact_source_file: userfile
+        normal_fact: ok
+
+    - name: show set_fact values including internal keys
+      debug:
+        msg: "verb={{ _verbosity }} src={{ _krikri_setfact_source_file }} normal={{ normal_fact }}"
+
+    - name: add host with internal key and regular var
+      add_host:
+        name: newhost
+        groups: grp
+        _verbosity: hv
+        foo: bar
+
+    - name: show hostvars for added host including internal key
+      debug:
+        msg: "verb={{ hostvars['newhost']['_verbosity'] }} foo={{ hostvars['newhost']['foo'] }}"

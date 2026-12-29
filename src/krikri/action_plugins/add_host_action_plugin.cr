@@ -200,10 +200,10 @@ module Krikri
       host_vars = Hash(String, JSON::Any).new
       @params.each do |key, value|
         next if SPECIAL_PARAMS.includes?(key)
-        # The executor injects control params (_verbosity, _ansible_*) into
-        # every action's params; Ansible's host_vars loop only sees the task's
-        # own args, so these must not become host variables.
-        next if key == "_verbosity" || key == "_raw_params" || key.starts_with?("_ansible_") || key.starts_with?("_krikri_")
+        # Only free-form raw params and real Ansible's reserved `_ansible_*`
+        # namespace are engine-injected; any other key (even `_verbosity` or
+        # `_krikri_*`) is a user-supplied host var and must survive.
+        next if key == "_raw_params" || key.starts_with?("_ansible_")
         host_vars[key] = native_param(value)
       end
       # A `host:port` name re-adds its port as a host var, exactly where

@@ -160,7 +160,15 @@ module Krikri
     # reads it (its module-side `module._diff` result branch).
     getter? diff_mode : Bool
 
-    def initialize(@params : Hash(String, String), @vars : Hash(String, JSON::Any), @host : Host, @inventory : Inventory? = nil, @task_host : Host? = nil, @deadline : Time::Instant? = nil, @action_name : String? = nil, @become : Bool = false, @become_user : String? = nil, @diff_mode : Bool = false)
+    # Engine metadata handed over out-of-band from ActionPluginManager so
+    # it never collides with user task args: only the `_ansible_` prefix is
+    # reserved by real Ansible, while `_verbosity`/`_krikri_*` are ordinary
+    # user-supplied fact/host-var names.
+    getter verbosity : Int32
+    getter source_file : String?
+    getter source_line : Int32
+
+    def initialize(@params : Hash(String, String), @vars : Hash(String, JSON::Any), @host : Host, @inventory : Inventory? = nil, @task_host : Host? = nil, @deadline : Time::Instant? = nil, @action_name : String? = nil, @become : Bool = false, @become_user : String? = nil, @diff_mode : Bool = false, @verbosity : Int32 = 0, @source_file : String? = nil, @source_line : Int32 = 0)
     end
 
     # Execute action on controller

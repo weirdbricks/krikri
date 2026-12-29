@@ -1,0 +1,22 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [set fact with user-supplied internal keys] *******************************
+ok: [localhost]
+
+TASK [show set_fact values including internal keys] ****************************
+ok: [localhost] => {
+    "msg": "verb=userverb src=userfile normal=ok"
+}
+
+TASK [add host with internal key and regular var] ******************************
+changed: [localhost]
+
+TASK [show hostvars for added host including internal key] *********************
+ok: [localhost] => {
+    "msg": "verb=hv foo=bar"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=4    changed=1    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+
