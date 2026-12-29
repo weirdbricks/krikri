@@ -506,6 +506,12 @@ describe "Krikri::KrikriJinjaFilters Ansible tests and remaining filters" do
     ex.message.to_s.must_include("The filter plugin 'ansible.builtin.split' failed: empty separator")
   end
 
+  # issue #3648: Python's int() rejects an explicit None maxsplit.
+  it "split raises TypeError for an explicit None maxsplit" do
+    ex = assert_raises(KrikriJinja::TemplateError) { render("{{ 'a|b' | split('|', none) }}") }
+    ex.message.to_s.must_include("The filter plugin 'ansible.builtin.split' failed: 'NoneType' object cannot be interpreted as an integer")
+  end
+
   # issue #2725: formatters.bytes_to_human / human_to_bytes.
   it "human_readable matches bytes_to_human's two-decimal, suffix-only isbits form" do
     render("{{ 100 | human_readable }}").must_equal("100.00 Bytes")

@@ -675,6 +675,11 @@ describe Krikri::VariableSubstitutor::FilterEngine do
     engine.apply(s("a b"), "split(none)").as_a.map(&.as_s).must_equal(["a", "b"])
   end
 
+  # Issue #3648: Python's int() rejects an explicit None maxsplit.
+  it "split raises TypeError for an explicit None maxsplit" do
+    assert_raises_message(Krikri::VariableSubstitutor::FilterEngine::FilterFailureError, "'NoneType' object cannot be interpreted as an integer") { engine.apply(s("a|b"), "split('|', none)") }
+  end
+
   it "raises Python's TypeError wording for first/last on a non-iterable, like join" do
     # Issue #2441: a --check run of andrewrothstein.miniconda failed real
     # ansible on `installed_conda_version.stdout | regex_search(...) |
