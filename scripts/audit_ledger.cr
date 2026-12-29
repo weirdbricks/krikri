@@ -10,6 +10,8 @@
 #   bin/audit_ledger --stale                # show stale rows + git delta
 #   bin/audit_ledger --report [--json]      # per-kind coverage summary
 #   bin/audit_ledger --check                # gate: exit 1 when out of sync
+#   bin/audit_ledger audit [N] [--kind K] [--model M] [--dry-run]
+#                                           # run the audit-sweep skill via crush run
 #
 # Stdlib-only Crystal (no shards), so it builds small and runs from every
 # krikri worktree without a sibling checkout or a suite compile.
@@ -48,7 +50,8 @@ module AuditLedger
     "src/krikri/plugin_helpers/python_codecs.cr",
   }
 
-  LIVE_CASES = "test/fixtures/divergence/live/cases.txt"
+  LIVE_CASES          = "test/fixtures/divergence/live/cases.txt"
+  DEFAULT_AUDIT_MODEL = "neuralwatt/deepseek-v4.1-flash"
 
   record Unit, path : String, kind : String, group : String
   record LiveRow, key : String, line : String
@@ -539,14 +542,7 @@ module AuditLedger
     true
   end
 
-  def cmd_next(root : String, count : Int32, kind_filter : String?) : Int32
-    return 2 unless validate_next(count, kind_filter)
-    rows, errors = read_ledger(root)
-    unless errors.empty?
-      errors.each { |e| STDERR.puts "audit_ledger: #{e}" }
-      return 2
-    end
-    units = enumerate(root)
+  def pick_next(rows : Array(Row), units : Array(Unit), root : String, count : Int32, kind_filter : String?) : Array(Row)
     unit_by_path = {} of String => Unit
     units.each { |unit| unit_by_path[unit.path] = unit }
 
@@ -554,7 +550,7 @@ module AuditLedger
     pending = pending.select { |row| row.kind == kind_filter } if kind_filter
 
     remaining = count
-    emitted = 0
+    picked = [] of Row
     KIND_ORDER.each do |kind|
       break if remaining <= 0
       candidates = pending.select { |row| row.kind == kind && unit_by_path.has_key?(row.path) }
@@ -570,13 +566,23 @@ module AuditLedger
         comp
       end
       scored.first(remaining).each do |entry|
-        row = entry[:row]
-        puts "#{row.path}\t#{row.kind}\t#{row.group}"
-        emitted += 1
+        picked << entry[:row]
         remaining -= 1
       end
     end
-    emitted == 0 ? 1 : 0
+    picked
+  end
+
+  def cmd_next(root : String, count : Int32, kind_filter : String?) : Int32
+    return 2 unless validate_next(count, kind_filter)
+    rows, errors = read_ledger(root)
+    unless errors.empty?
+      errors.each { |e| STDERR.puts "audit_ledger: #{e}" }
+      return 2
+    end
+    picked = pick_next(rows, enumerate(root), root, count, kind_filter)
+    picked.each { |row| puts "#{row.path}\t#{row.kind}\t#{row.group}" }
+    picked.empty? ? 1 : 0
   end
 
   def cmd_mark(root : String, path : String, status : String, issues : String?, note : String?, io : IO = STDOUT) : Int32
@@ -789,7 +795,7 @@ module AuditLedger
     force = false
 
     parser = OptionParser.new do |option_parser|
-      option_parser.banner = "Usage: audit_ledger [options]"
+      option_parser.banner = "Usage: audit_ledger [options]\n       audit_ledger audit [N] [--kind K] [--model M] [--dry-run]"
       option_parser.on("--sync", "Add pending rows for new files; demote drifted audited rows to stale") do
         action = conflict(action, "sync")
       end
@@ -827,7 +833,96 @@ module AuditLedger
     Options.new(action, next_count, kind_filter, mark_path, status, issues, note, as_json, show_help, force, parser.to_s)
   end
 
+  def audit_prompt(count : Int32, kind_filter : String?) : String
+    scope = kind_filter ? " (#{kind_filter} kind only)" : ""
+    kind_flag = kind_filter ? " --kind #{kind_filter}" : ""
+    "Read .claude/skills/audit-sweep/SKILL.md and AUDIT.md, then run one audit-sweep batch for the next #{count} units#{scope}: first run bin/audit_ledger --next #{count}#{kind_flag}. Follow the skill's read-only subagent review, central confirmation against real ansible-core 2.21.6, issue filing, --mark, and one commit per batch. Do not fix findings in this run."
+  end
+
+  def audit_args(root : String, count : Int32, kind_filter : String?, model : String?) : Array(String)
+    args = ["run", "--yolo", "--cwd", root, "--model", model || DEFAULT_AUDIT_MODEL, "--reasoning-effort", "medium"]
+    args << audit_prompt(count, kind_filter)
+    args
+  end
+
+  private def announce_audit_targets(root : String, count : Int32, kind_filter : String?) : Int32?
+    rows, errors = read_ledger(root)
+    unless errors.empty?
+      errors.each { |e| STDERR.puts "audit_ledger: #{e}" }
+      return 2
+    end
+    picked = pick_next(rows, enumerate(root), root, count, kind_filter)
+    if picked.empty?
+      puts "No pending or stale units to audit."
+      return 0
+    end
+    picked.each { |row| puts "Auditing #{row.path} ..." }
+    STDOUT.flush
+    nil
+  end
+
+  private def validate_audit(count : Int32, kind_filter : String?) : Bool
+    if count <= 0
+      STDERR.puts "audit_ledger: audit count must be a positive integer"
+      return false
+    end
+    if kind_filter && !KINDS.includes?(kind_filter)
+      STDERR.puts "audit_ledger: unknown kind #{kind_filter.inspect}"
+      return false
+    end
+    true
+  end
+
+  def cmd_audit(argv : Array(String), root : String) : Int32
+    count = 12
+    positional = [] of String
+    kind_filter : String? = nil
+    model : String? = nil
+    dry_run = false
+    show_help = false
+    parser = OptionParser.new do |option_parser|
+      option_parser.banner = "Usage: audit_ledger audit [N] [--kind K] [--model M] [--dry-run]"
+      option_parser.on("--kind K", "Restrict the batch to one kind") { |value| kind_filter = value }
+      option_parser.on("--model M", "Model passed to crush run (default #{DEFAULT_AUDIT_MODEL})") { |value| model = value }
+      option_parser.on("--dry-run", "Print the crush command without running it") { dry_run = true }
+      option_parser.on("-h", "--help", "Show this help") { show_help = true }
+      option_parser.unknown_args { |args| positional.concat(args) }
+    end
+    parser.parse(argv)
+    if show_help
+      puts parser
+      return 0
+    end
+    unless positional.empty?
+      parsed = positional.size == 1 ? positional[0].to_i? : nil
+      if parsed.nil?
+        STDERR.puts "audit_ledger: audit takes one positive integer count (got #{positional.join(" ")})"
+        return 2
+      end
+      count = parsed
+    end
+    return 2 unless validate_audit(count, kind_filter)
+
+    args = audit_args(root, count, kind_filter, model)
+    if dry_run
+      puts "crush #{args.map { |arg| arg.includes?(' ') ? arg.inspect : arg }.join(' ')}"
+      return 0
+    end
+    if early = announce_audit_targets(root, count, kind_filter)
+      return early
+    end
+    begin
+      Process.run("crush", args, chdir: root).exit_code
+    rescue ex : File::NotFoundError
+      STDERR.puts "audit_ledger: cannot run crush (not found in PATH): #{ex.message}"
+      2
+    end
+  end
+
   def main(argv : Array(String)) : Int32
+    if argv.first? == "audit"
+      return cmd_audit(argv[1..], resolve_root)
+    end
     options = parse_options(argv)
     if options.show_help || options.action.nil?
       puts options.usage

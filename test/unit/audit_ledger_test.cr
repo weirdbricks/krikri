@@ -86,4 +86,13 @@ describe "audit ledger" do
       FileUtils.rm_rf(root)
     end
   end
+
+  it "builds the audit subcommand's crush invocation" do
+    args = AuditLedger.audit_args("/repo", 5, "plugin", nil)
+    args[0, 8].must_equal(["run", "--yolo", "--cwd", "/repo", "--model", "neuralwatt/deepseek-v4.1-flash", "--reasoning-effort", "medium"])
+    args.last.includes?("audit-sweep").must_equal(true)
+    args.last.includes?("--next 5 --kind plugin").must_equal(true)
+    with_model = AuditLedger.audit_args("/repo", 5, nil, "m")
+    with_model[4, 2].must_equal(["--model", "m"])
+  end
 end

@@ -23,6 +23,9 @@ built by `./build.sh`. A sweep audits and files issues — it **never fixes**;
 
 ## 1. Pick the batch
 
+`bin/audit_ledger audit [N] [--kind K]` launches this whole skill in a fresh
+`crush run`; the manual equivalent starts here:
+
 ```bash
 bin/audit_ledger --next 12
 bin/audit_ledger --next 12 --kind plugin   # when focusing a kind/phase

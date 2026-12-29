@@ -95,7 +95,8 @@ scripts/db_tests.sh                 # live PostgreSQL/MySQL suites against throw
 scripts/deps_audit.sh               # pinned shard versions vs newest upstream tags;
                                      #   --check exits 1 when a tag/version pin is behind
 bin/audit_ledger --report           # audit coverage ledger (AUDIT.md): per-kind coverage,
-                                     #   --next N [--kind K], --stale, --check, --sync, --mark
+                                     #   --next N [--kind K], --stale, --check, --sync, --mark,
+                                     #   audit [N] (runs the audit-sweep skill through crush run)
 bin/audit_argspec_gaps              # plugin ranking by untouched data/argspecs.json options
 python3 scripts/gen_builtin_runtime_data.py --check
                                      # baked ansible-core name/redirect tables vs the
