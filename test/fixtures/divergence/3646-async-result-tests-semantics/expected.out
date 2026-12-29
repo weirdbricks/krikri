@@ -1,0 +1,169 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [timedout expects a dictionary] *******************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The test plugin 'ansible.builtin.timedout' failed: The 'timedout' test expects a dictionary
+
+Task failed.
+Origin: <WORK>/playbook.yml:5:7
+
+3   gather_facts: false
+4   tasks:
+5     - name: timedout expects a dictionary
+        ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:7:7
+
+5     - name: timedout expects a dictionary
+6       ignore_errors: true
+7       debug:
+        ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The test plugin 'ansible.builtin.timedout' failed: The 'timedout' test expects a dictionary
+Origin: <WORK>/playbook.yml:8:14
+
+6       ignore_errors: true
+7       debug:
+8         msg: "{{ 'x' is timedout }}"
+               ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The test plugin 'ansible.builtin.timedout' failed: The 'timedout' test expects a dictionary"}
+...ignoring
+
+TASK [timedout with a period] **************************************************
+ok: [localhost] => {
+    "msg": true
+}
+
+TASK [timedout without get attribute] ******************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The test plugin 'ansible.builtin.timedout' failed: 'int' object has no attribute 'get'
+
+Task failed.
+Origin: <WORK>/playbook.yml:14:7
+
+12         msg: "{{ {'timedout': {'period': 1}} is timedout }}"
+13
+14     - name: timedout without get attribute
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:16:7
+
+14     - name: timedout without get attribute
+15       ignore_errors: true
+16       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The test plugin 'ansible.builtin.timedout' failed: 'int' object has no attribute 'get'
+Origin: <WORK>/playbook.yml:17:14
+
+15       ignore_errors: true
+16       debug:
+17         msg: "{{ {'timedout': 1} is timedout }}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The test plugin 'ansible.builtin.timedout' failed: 'int' object has no attribute 'get'"}
+...ignoring
+
+TASK [started expects a dictionary] ********************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The test plugin 'ansible.builtin.started' failed: The 'started' test expects a dictionary
+
+Task failed.
+Origin: <WORK>/playbook.yml:19:7
+
+17         msg: "{{ {'timedout': 1} is timedout }}"
+18
+19     - name: started expects a dictionary
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:21:7
+
+19     - name: started expects a dictionary
+20       ignore_errors: true
+21       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The test plugin 'ansible.builtin.started' failed: The 'started' test expects a dictionary
+Origin: <WORK>/playbook.yml:22:14
+
+20       ignore_errors: true
+21       debug:
+22         msg: "{{ 'x' is started }}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The test plugin 'ansible.builtin.started' failed: The 'started' test expects a dictionary"}
+...ignoring
+
+TASK [started on a non-async result] *******************************************
+ok: [localhost] => {
+    "msg": true
+}
+
+TASK [finished on a non-async result] ******************************************
+ok: [localhost] => {
+    "msg": true
+}
+
+TASK [unreachable expects a dictionary] ****************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The test plugin 'ansible.builtin.unreachable' failed: The 'unreachable' test expects a dictionary
+
+Task failed.
+Origin: <WORK>/playbook.yml:32:7
+
+30         msg: "{{ {'x': 1} is finished }}"
+31
+32     - name: unreachable expects a dictionary
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:34:7
+
+32     - name: unreachable expects a dictionary
+33       ignore_errors: true
+34       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The test plugin 'ansible.builtin.unreachable' failed: The 'unreachable' test expects a dictionary
+Origin: <WORK>/playbook.yml:35:14
+
+33       ignore_errors: true
+34       debug:
+35         msg: "{{ 'x' is unreachable }}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The test plugin 'ansible.builtin.unreachable' failed: The 'unreachable' test expects a dictionary"}
+...ignoring
+
+TASK [started in a when condition on a non-async result] ***********************
+ok: [localhost] => {
+    "msg": "when-started"
+}
+
+TASK [finished in a when condition on a non-async result] **********************
+ok: [localhost] => {
+    "msg": "when-finished"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=9    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=4   
+
+[WARNING]: The 'started' test expects an async task, but a non-async task was tested
+[WARNING]: The 'finished' test expects an async task, but a non-async task was tested

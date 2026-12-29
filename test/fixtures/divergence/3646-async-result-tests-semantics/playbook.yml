@@ -1,0 +1,49 @@
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: timedout expects a dictionary
+      ignore_errors: true
+      debug:
+        msg: "{{ 'x' is timedout }}"
+
+    - name: timedout with a period
+      debug:
+        msg: "{{ {'timedout': {'period': 1}} is timedout }}"
+
+    - name: timedout without get attribute
+      ignore_errors: true
+      debug:
+        msg: "{{ {'timedout': 1} is timedout }}"
+
+    - name: started expects a dictionary
+      ignore_errors: true
+      debug:
+        msg: "{{ 'x' is started }}"
+
+    - name: started on a non-async result
+      debug:
+        msg: "{{ {'x': 1} is started }}"
+
+    - name: finished on a non-async result
+      debug:
+        msg: "{{ {'x': 1} is finished }}"
+
+    - name: unreachable expects a dictionary
+      ignore_errors: true
+      debug:
+        msg: "{{ 'x' is unreachable }}"
+
+    - name: started in a when condition on a non-async result
+      debug:
+        msg: "when-started"
+      vars:
+        job: {x: 1}
+      when: job is started
+
+    - name: finished in a when condition on a non-async result
+      debug:
+        msg: "when-finished"
+      vars:
+        job: {x: 1}
+      when: job is finished

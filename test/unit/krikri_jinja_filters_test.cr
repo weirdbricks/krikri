@@ -590,4 +590,27 @@ describe "Krikri::KrikriJinjaFilters Ansible tests and remaining filters" do
     ex = assert_raises(KrikriJinja::TemplateError) { render("{{ 9999999999999999999999 | comment }}") }
     ex.message.to_s.must_include("The filter plugin 'ansible.builtin.comment' failed: 'int' object has no attribute 'replace'")
   end
+
+  # issue #3646: plugins/test/core.py requires a MutableMapping, needs a
+  # truthy nested period for timedout, and warns/returns True for a missing
+  # started/finished key on a non-async result.
+  it "matches ansible's async and connection result test semantics" do
+    {"timedout" => "timedout", "started" => "started", "finished" => "finished",
+     "unreachable" => "unreachable", "reachable" => "unreachable"}.each do |test_name, detail|
+      ex = assert_raises(KrikriJinja::TemplateError) { render("{{ 'x' is #{test_name} }}") }
+      ex.raw_message.must_equal("The test plugin 'ansible.builtin.#{test_name}' failed: " \
+                                "The '#{detail}' test expects a dictionary")
+    end
+    render("{{ {'timedout': {'period': 1}} is timedout }}").must_equal("True")
+    render("{{ {'timedout': {'period': 0}} is timedout }}").must_equal("False")
+    render("{{ {'timedout': {}} is timedout }}").must_equal("False")
+    ex = assert_raises(KrikriJinja::TemplateError) { render("{{ {'timedout': 1} is timedout }}") }
+    ex.raw_message.must_equal("The test plugin 'ansible.builtin.timedout' failed: 'int' object has no attribute 'get'")
+    render("{{ {'started': 'yes'} is started }}").must_equal("True")
+    render("{{ {'finished': 0} is finished }}").must_equal("False")
+    Krikri::ResultDisplay.capture_stderr_warnings do
+      render("{{ {'x': 1} is started }}").must_equal("True")
+      render("{{ {'x': 1} is finished }}").must_equal("True")
+    end
+  end
 end

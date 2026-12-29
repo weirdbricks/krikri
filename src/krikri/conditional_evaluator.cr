@@ -22,6 +22,7 @@ require "./vault"
 require "./timing_profile"
 require "./debug_messages"
 require "./unicode_names_data"
+require "./task_executor/result_display"
 
 module Krikri
   # ConditionalEvaluator - Evaluates Ansible when: conditions
@@ -1527,24 +1528,24 @@ module Krikri
         return matches_urn?(vars, var_name)
       end
 
-      # Async-result tests read INTEGER 0/1 fields, not JSON bools - unlike
-      # #result_field's `.as_bool?`. "reachable" inverts the same `unreachable`
-      # field; there is no separate "reachable" field.
+      # Async-result tests require a MutableMapping result (raising "The
+      # '<name>' test expects a dictionary" otherwise) and read Python
+      # truthiness, not just integer 0/1 - see async_result_test?.
       {"started", "finished", "timedout", "unreachable"}.each do |test_name|
         if condition.includes?(" is not #{test_name}")
           var_name = condition.gsub(" is not #{test_name}", "").strip
-          return !async_field_truthy?(vars, var_name, test_name)
+          return !async_result_test?(vars, var_name, test_name)
         elsif condition.includes?(" is #{test_name}")
           var_name = condition.gsub(" is #{test_name}", "").strip
-          return async_field_truthy?(vars, var_name, test_name)
+          return async_result_test?(vars, var_name, test_name)
         end
       end
       if condition.includes?(" is not reachable")
         var_name = condition.gsub(" is not reachable", "").strip
-        return async_field_truthy?(vars, var_name, "unreachable")
+        return !async_result_test?(vars, var_name, "reachable")
       elsif condition.includes?(" is reachable")
         var_name = condition.gsub(" is reachable", "").strip
-        return !async_field_truthy?(vars, var_name, "unreachable")
+        return async_result_test?(vars, var_name, "reachable")
       end
 
       # Jinja2 regex tests: match() anchors at the START only (re.match, not
@@ -3040,18 +3041,52 @@ module Krikri
       KrikriJinjaFilters.uri_test("urn", value, nil)
     end
 
-    # async fields are INTEGER 0/1 (async_status shape), not JSON bool:
-    # truthy for `true` or any non-zero number (Python truthiness).
-    private def self.async_field_truthy?(vars : Hash(String, JSON::Any), var_name : String, field : String) : Bool
-      result = vars[var_name]?
+    # ansible's async/connection result tests (plugins/test/core.py): the
+    # operand must be a mapping (else "The '<name>' test expects a
+    # dictionary"), `timedout` needs a truthy nested `period` (a truthy
+    # non-mapping crashes with Python's missing-`get` error), and
+    # started/finished warn on a non-async result and answer True when their
+    # key is absent. "reachable" is `not unreachable(result)`.
+    private def self.async_result_test?(vars : Hash(String, JSON::Any), var_name : String, test_name : String) : Bool
+      result =
+        if expression_operand?(var_name)
+          structured_operand_value(vars, var_name)
+        elsif var_name.includes?(".") || var_name.includes?("[")
+          VariableSubstitutor::VariableLookup.new(vars, decode_escapes: true).resolve(var_name)
+        else
+          vars[var_name]?
+        end
       return false unless result
-      field_value = result[field]?
-      return false unless field_value
-
-      case raw = field_value.raw
-      when Bool  then raw
-      when Int64 then raw != 0
-      else            false
+      hash = result.as_h?
+      unless hash
+        detail_name = test_name == "reachable" ? "unreachable" : test_name
+        text = PluginFailure.message("test", "ansible.builtin.#{test_name}",
+          "The '#{detail_name}' test expects a dictionary")
+        raise TestPluginError.new(text, nil)
+      end
+      case test_name
+      when "reachable"
+        !async_result_test?(vars, var_name, "unreachable")
+      when "timedout"
+        timedout = hash["timedout"]?
+        return false unless timedout && KrikriJinjaFilters.py_truthy(timedout)
+        period_holder = timedout.as_h?
+        unless period_holder
+          text = PluginFailure.message("test", "ansible.builtin.timedout",
+            "'#{KrikriJinjaFilters.py_type_name(timedout)}' object has no attribute 'get'")
+          raise TestPluginError.new(text, nil)
+        end
+        (period = period_holder["period"]?) ? KrikriJinjaFilters.py_truthy(period) : false
+      when "started", "finished"
+        if flag = hash[test_name]?
+          KrikriJinjaFilters.py_truthy(flag)
+        else
+          ResultDisplay.emit_display_warning(
+            "The '#{test_name}' test expects an async task, but a non-async task was tested")
+          true
+        end
+      else
+        (flag = hash["unreachable"]?) ? KrikriJinjaFilters.py_truthy(flag) : false
       end
     end
 
