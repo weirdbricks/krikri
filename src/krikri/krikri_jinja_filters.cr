@@ -1160,7 +1160,9 @@ module Krikri
     end
 
     # dict2items' key_name/value_name become dict keys in real; Python's
-    # json encoder stringifies a non-string key (True -> "true").
+    # json encoder stringifies a scalar non-string key (True -> "true").
+    # Lists/dicts are unhashable, so building the result dict raises
+    # TypeError naming the lazy container class (issue #3652).
     private def self.mapping_field_name(arg : JSON::Any) : String
       case raw = arg.raw
       when String  then Krikri.bigint_digits(raw) || raw
@@ -1168,7 +1170,11 @@ module Krikri
       when Int64   then raw.to_s
       when Float64 then PyDump.py_float_str(raw)
       when Nil     then "null"
-      else              py_str(arg)
+      when Array, Hash
+        raise KrikriJinja::TemplateError.new(
+          PluginFailure.message("filter", "ansible.builtin.dict2items",
+            "unhashable type: '#{lazy_container_simple_name(arg)}'"), 0)
+      else py_str(arg)
       end
     end
 
