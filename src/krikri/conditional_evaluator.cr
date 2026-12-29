@@ -75,8 +75,9 @@ module Krikri
   # a validation error stays on the wrapper line (cause_text nil).
   class TestPluginError < ExpressionFailure
     getter cause_text : String?
+    getter cause_record : String?
 
-    def initialize(message : String, @cause_text : String? = nil)
+    def initialize(message : String, @cause_text : String? = nil, @cause_record : String? = nil)
       super(message)
     end
 

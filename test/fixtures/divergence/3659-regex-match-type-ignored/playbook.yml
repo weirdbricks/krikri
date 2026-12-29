@@ -1,0 +1,15 @@
+- hosts: local
+  gather_facts: false
+  tasks:
+    - name: regex honors fullmatch match_type
+      ansible.builtin.debug:
+        msg: "{{ 'abc' is regex('b', match_type='fullmatch') }}"
+
+    - name: regex rejects an unknown match_type
+      ansible.builtin.debug:
+        msg: "{{ 'abc' is regex('b', match_type='bogus') }}"
+      ignore_errors: true
+
+    - name: regex honors match match_type
+      ansible.builtin.debug:
+        msg: "{{ 'abc' is regex('b', match_type='match') }}"

@@ -1905,7 +1905,7 @@ module Krikri
       when Krikri::FilterPluginError
         ex.cause_record || PluginFailure.split_chain(ex.message.to_s)[1]
       when Krikri::TestPluginError
-        ex.cause_text || PluginFailure.split_chain(ex.message.to_s)[1]
+        ex.cause_record || ex.cause_text || PluginFailure.split_chain(ex.message.to_s)[1]
       when Krikri::FilterPluginTemplateError
         detail = PluginFailure.executed_filter_detail(ex.raw_message) || ex.raw_message.sub(/\Aline \d+: /, "")
         ex.cause_record || PluginFailure.split_chain(detail)[1]

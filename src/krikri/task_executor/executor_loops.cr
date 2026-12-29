@@ -1553,7 +1553,7 @@ module Krikri
               when Krikri::FilterPluginError
                 ex.cause_record || PluginFailure.split_chain(msg)[1]
               when Krikri::TestPluginError
-                ex.cause_text || PluginFailure.split_chain(msg)[1]
+                ex.cause_record || ex.cause_text || PluginFailure.split_chain(msg)[1]
               when Krikri::LookupPluginError
                 ex.cause_record
               else
@@ -2646,7 +2646,7 @@ module Krikri
       cause = if ex.is_a?(Krikri::FilterPluginError)
                 ex.cause_record || PluginFailure.split_chain(msg)[1]
               elsif ex.is_a?(Krikri::TestPluginError)
-                ex.cause_text || PluginFailure.split_chain(msg)[1]
+                ex.cause_record || ex.cause_text || PluginFailure.split_chain(msg)[1]
               elsif ex.is_a?(Krikri::FilterPluginTemplateError)
                 ex.cause_record || PluginFailure.split_chain(msg)[1]
               elsif ex.is_a?(Krikri::LookupPluginError)

@@ -401,6 +401,21 @@ describe "Krikri::KrikriJinjaFilters Ansible tests and remaining filters" do
     render("{{ ['a', 'Port 1'] | select('search', '^Port ') | list }}").must_equal("['Port 1']")
   end
 
+  it "honors regex match_type and rejects invalid values" do
+    render("{{ 'abc' is regex('b', match_type='fullmatch') }}").must_equal("False")
+    render("{{ 'abc' is regex('abc', match_type='fullmatch') }}").must_equal("True")
+    render("{{ 'abc' is regex('b', match_type='match') }}").must_equal("False")
+    render("{{ 'abc' is regex('abc', match_type='match') }}").must_equal("True")
+    render("{{ 'abc' is regex('b', false, false, 'fullmatch') }}").must_equal("False")
+    render("{{ 'abc' is regex('b') }}").must_equal("True")
+    ex = assert_raises(KrikriJinja::TemplateError) do
+      render("{{ 'abc' is regex('b', match_type='bogus') }}")
+    end
+    ex.message.to_s.must_include(
+      "The test plugin 'ansible.builtin.regex' failed: Invalid match_type specified. Expected one of: search, match, fullmatch."
+    )
+  end
+
   it "treats abs as the path test" do
     render("{{ '/etc/x' is abs }} {{ 'x' is abs }}").must_equal("True False")
   end

@@ -1,0 +1,57 @@
+
+PLAY [local] *******************************************************************
+
+TASK [regex honors fullmatch match_type] ***************************************
+ok: [localhost] => {
+    "msg": false
+}
+
+TASK [regex rejects an unknown match_type] *************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The test plugin 'ansible.builtin.regex' failed: Invalid match_type specified. Expected one of: search, match, fullmatch.
+
+Task failed.
+Origin: <WORK>/playbook.yml:8:7
+
+6         msg: "{{ 'abc' is regex('b', match_type='fullmatch') }}"
+7
+8     - name: regex rejects an unknown match_type
+        ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:9:7
+
+7
+8     - name: regex rejects an unknown match_type
+9       ansible.builtin.debug:
+        ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The test plugin 'ansible.builtin.regex' failed.
+Origin: <WORK>/playbook.yml:10:14
+
+ 8     - name: regex rejects an unknown match_type
+ 9       ansible.builtin.debug:
+10         msg: "{{ 'abc' is regex('b', match_type='bogus') }}"
+                ^ column 14
+
+<<< caused by >>>
+
+Invalid match_type specified. Expected one of: search, match, fullmatch.
+Origin: <unknown>
+
+bogus
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The test plugin 'ansible.builtin.regex' failed: Invalid match_type specified. Expected one of: search, match, fullmatch."}
+...ignoring
+
+TASK [regex honors match match_type] *******************************************
+ok: [localhost] => {
+    "msg": false
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=3    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=1   
+
