@@ -212,7 +212,7 @@ src/krikri/attribute_miss_wording.cr	engine	-	pending	-	-	-	-	-
 src/krikri/aws_profile_credentials.cr	engine	-	pending	-	-	-	-	-
 src/krikri/aws_secret_lookup.cr	engine	-	pending	-	-	-	-	-
 src/krikri/base_action_plugin.cr	engine	-	pending	-	-	-	-	-
-src/krikri/base_plugin.cr	engine	-	pending	-	-	-	-	-
+src/krikri/base_plugin.cr	engine	-	findings	0.9.4293	57062b9fa5	4f03d47ba9d6d05ca4bbe5cc31a248cae688775a1dae983a9469bff3efbd3c3f	#3746,#3747,#3748,#3749,#3750,#3751,#3752,#3753,#3754,#3755,#3756,#3757,#3758,#3759,#3760,#3761	11 divergences (symbolic X dir, attributes = diff, bool strip, staged_src_echo remote_tmp, owner chown failures, chdir errno, bytes repr, shake_*, remote_tmp makedirs, lsattr sbin, preserved special mode bits), 5 audit findings (atomic_move atomicity/errno ladder, remote_exec chdir SSH, dead quoted branch, quoted alias metadata, remote_file_exists semantics)
 src/krikri/batch_script.cr	engine	-	pending	-	-	-	-	-
 src/krikri/become_messages.cr	engine	-	pending	-	-	-	-	-
 src/krikri/bigint_json.cr	engine	-	pending	-	-	-	-	-
