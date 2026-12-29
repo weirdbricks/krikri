@@ -1196,17 +1196,17 @@ module Krikri
                                   chained : Bool = false) : NoReturn
       message = PluginFailure.message(kind, name, detail)
       strict = Krikri::VarSubstitutor.strict_span_active? || Krikri::VarSubstitutor.conditional_eval_active?
-      if kind == "test"
-        if strict
-          raise Krikri::TestPluginError.new(message)
-        end
-        raise KrikriJinja::TemplateError.new(message, 0)
-      end
       record = if chained
                  detail
                elsif offending || help_text
                  PluginFailure.value_record(detail, offending, help_text)
                end
+      if kind == "test"
+        if strict
+          raise Krikri::TestPluginError.new(message, nil, record)
+        end
+        raise KrikriJinja::TemplateError.new(message, 0)
+      end
       origin = offending ? "Origin: <unknown>\n\n#{offending}" : nil
       text = cause_text || detail
       # The engine re-raises TemplateError subclasses untouched but wraps any
@@ -1590,6 +1590,22 @@ module Krikri
       end
     end
 
+    # Ansible's regex test validates match_type before stringifying the value
+    # and raises with the rejected value as the SourceContext obj; `regex`
+    # defaults to search while the `search` and `match` tests fix their mode.
+    private def self.regex_match_type(args : Array(KrikriJinja::AnyValue),
+                                      kwargs : Hash(String, KrikriJinja::AnyValue)) : String
+      value = args[3]? || kwargs["match_type"]?
+      return "search" unless value
+      if (name = value.raw.as?(String)) && (name == "search" || name == "match" || name == "fullmatch")
+        return name
+      end
+      offending = ResultDisplay.shorten_event_source(python_str_value(jsonify_deferred(value)))
+      raise_plugin_failure("test", "ansible.builtin.regex",
+        "Invalid match_type specified. Expected one of: search, match, fullmatch.",
+        offending: offending)
+    end
+
     # Ansible's own tests (ansible.builtin), which Jinja2 does not ship.
     def self.register_tests : Nil
       KrikriJinja.register_default_test("divisibleby") do |raw_value, raw_args, raw_kwargs, _ctx|
@@ -1708,8 +1724,9 @@ module Krikri
         end
       end
 
-      # `regex`/`search` match anywhere, `match` anchors at the start
-      # (Python's re.search / re.match).
+      # `search` and `regex` match anywhere by default, `match` anchors at the
+      # start, and `regex(match_type='fullmatch')` requires the whole subject
+      # (Python's re.search / re.match / re.fullmatch).
       {"regex", "search", "match"}.each do |test_name|
         # Native (not JSON-level): str() of the operands consumes a deferred
         # lazy-container leaf, whose strict marker must raise its missing-name
@@ -1718,6 +1735,7 @@ module Krikri
         KrikriJinja.register_default_test(test_name) do |value, args, kwargs, _ctx|
           pattern = args[0]? || kwargs["pattern"]?
           pattern_text = pattern ? KrikriJinja.stringify(pattern) : ""
+          match_type = test_name == "regex" ? regex_match_type(args, kwargs) : test_name
           options = Regex::Options::None
           options |= Regex::Options::IGNORE_CASE if (args[1]? || kwargs["ignorecase"]?).try { |flag| py_truthy(jsonify_deferred(flag)) }
           # Python's re.M (what Ansible's test kwargs build) only moves
@@ -1725,10 +1743,14 @@ module Krikri
           # Regex::Options::MULTILINE maps to PCRE MULTILINE|DOTALL (Ruby
           # semantics), so MULTILINE_ONLY is the Python-equivalent here.
           options |= Regex::Options::MULTILINE_ONLY if (args[2]? || kwargs["multiline"]?).try { |flag| py_truthy(jsonify_deferred(flag)) }
-          # re.match only ever anchors the START of the subject, even under
-          # re.M - an outer `^` would become "any line start" once the
-          # multiline flag is set, so this wrap has to be `\A`.
-          pattern_text = "\\A(?:#{pattern_text})" if test_name == "match"
+          # re.match and re.fullmatch anchor at the START of the subject, even
+          # under re.M - an outer `^` would become "any line start" once the
+          # multiline flag is set, so the wrap has to be `\A`; fullmatch also
+          # anchors the absolute end with `\z`.
+          case match_type
+          when "match"     then pattern_text = "\\A(?:#{pattern_text})"
+          when "fullmatch" then pattern_text = "\\A(?:#{pattern_text})\\z"
+          end
           !!(KrikriJinja.stringify(value) =~ VariableSubstitutor::FilterEngine.cached_regex(pattern_text, options))
         end
       end

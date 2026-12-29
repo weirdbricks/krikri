@@ -19,6 +19,8 @@ module Krikri
       # see FilterPluginCauseError and finalization_error_block_text.
       err = if cause.is_a?(Krikri::FilterPluginError) && (record = cause.cause_record)
               FilterPluginCauseError.new(message, record)
+            elsif (test = cause.as?(Krikri::TestPluginError)) && (record = test.cause_record)
+              TestPluginCauseError.new(message, record)
             elsif (lookup = cause.as?(Krikri::PythonLookupRunner::LookupError)) && (record = lookup.cause_record)
               # An ini `type` rejection chains the option error; see
               # LookupPluginCauseError.

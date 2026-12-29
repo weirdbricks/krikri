@@ -124,6 +124,17 @@ module Krikri
     end
   end
 
+  # A TEST plugin failure whose exception carried an offending value as its
+  # `obj` (regex's rejected match_type): the chain ends with that Origin
+  # record, same as FilterPluginCauseError.
+  class TestPluginCauseError < UndefinedVariableError
+    getter cause_record : String
+
+    def initialize(message : String, @cause_record : String)
+      super(message)
+    end
+  end
+
   # A LOOKUP plugin failure whose wrapped exception ansible's chain shows
   # as its own innermost stanza: ini's rejected `type` value raises the
   # option error from set_option, so real's msg keeps only the first

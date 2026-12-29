@@ -62,7 +62,8 @@ module Krikri
         cause.starts_with?("Invalid version type (") ||
         cause.starts_with?("unsupported hash type ") ||
         cause.starts_with?("Invalid value for epoch value (") ||
-        cause.starts_with?("items2dict requires a list of dictionaries")
+        cause.starts_with?("items2dict requires a list of dictionaries") ||
+        cause.starts_with?("Invalid match_type specified. ")
     end
 
     JSON_QUERY_PREFIX = "JMESPathError in json_query filter plugin:\n"

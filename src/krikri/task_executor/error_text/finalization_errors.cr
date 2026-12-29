@@ -678,7 +678,7 @@ module Krikri
       plugin_cause = nil
       if (m = msg.match(test_plugin_pattern)) && !m[2].empty? && PluginFailure.chained_cause?(m[2])
         l3 = m[1] + "."
-        plugin_cause = m[2]
+        plugin_cause = ex.is_a?(TestPluginCauseError) ? ex.cause_record : m[2]
       end
       if plugin_cause.nil? && (m = msg.match(filter_plugin_pattern))
         if inner = PluginFailure.argument_must_be_iterable_cause(m[2])
