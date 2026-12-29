@@ -91,6 +91,16 @@ describe "non-string YAML literal param marker" do
     Krikri.python_scalar_type_name(JSON::Any.new(true)).must_equal("bool")
   end
 
+  it "renders Python str() spellings for non-integral floats in [1e15, 1e16)" do
+    # Python keeps plain decimal up to 1e16; Crystal's to_s switches to
+    # e-notation at 1e15 (repr(1234567890123456.7) == "1234567890123456.8").
+    Krikri.python_float_text(1234567890123456.7).must_equal("1234567890123456.8")
+    Krikri.python_float_text(-1234567890123456.7).must_equal("-1234567890123456.8")
+    Krikri.python_float_text(1e15).must_equal("1000000000000000.0")
+    Krikri.python_float_text(1e16).must_equal("1e+16")
+    Krikri.python_float_text(1e-07).must_equal("1e-07")
+  end
+
   it "renders Python str() spellings for bools (True/False, not YAML true/false)" do
     Krikri.python_str_scalar(JSON::Any.new(true)).must_equal("True")
     Krikri.python_str_scalar(JSON::Any.new(false)).must_equal("False")

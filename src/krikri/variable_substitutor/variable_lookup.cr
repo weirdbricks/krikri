@@ -11,7 +11,7 @@ module Krikri
     # "inf"/"-inf"/"nan" (Crystal's Float64#to_s says "Infinity"/"NaN")
     # and finite values use Python's repr spelling (issue #2857).
     def self.py_float_str(value : Float64) : String
-      KrikriJinja.format_float(value)
+      Krikri.python_float_text(value)
     end
 
     # VariableLookup - Handles all forms of variable access
