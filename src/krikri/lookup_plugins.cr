@@ -8,6 +8,7 @@ require "c/pwd"
 require "c/sys/stat"
 require "c/unistd"
 require "./ansible_config"
+require "./python_repr"
 require "./local_tmp"
 require "./py_random"
 require "./plugin_helpers/crypt_hash"
@@ -329,9 +330,7 @@ module Krikri
     # Python's repr() of a str, which ensure_type's error message quotes the
     # value with: single quotes unless the value holds one and no double quote.
     private def self.python_str_repr(text : String) : String
-      quote = text.includes?('\'') && !text.includes?('"') ? '"' : '\''
-      body = text.gsub("\\", "\\\\").gsub("\n", "\\n").gsub("\r", "\\r").gsub("\t", "\\t")
-      "#{quote}#{body.gsub(quote.to_s, "\\#{quote}")}#{quote}"
+      Krikri::PythonRepr.string(text)
     end
 
     # ansible-core's own config label (config/manager.py's _get_config_label):

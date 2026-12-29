@@ -1,0 +1,8 @@
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: float underscores
+      debug: {msg: "{{ '1_000' | float }} {{ '1_0.5' | float }}"}
+    - name: int invalid base fallback
+      debug: {msg: "{{ '10' | int(base=1) }} {{ '1_0' | int(base=1) }}"}

@@ -1,6 +1,8 @@
 require "json"
 require "krikri-jinja/krikri_jinja"
 require "./attribute_miss_wording"
+require "./filter_signatures"
+require "./python_repr"
 require "./no_else_undefined"
 require "./plugin_failure"
 require "./variable_substitutor/filter_core"
@@ -1105,21 +1107,7 @@ module Krikri
     # Python's `str()` of a JSON value, for tests that read their operand as
     # text (path and pattern tests).
     def self.py_str(value : JSON::Any) : String
-      case raw = value.raw
-      when String
-        # A BIGINT_SENTINEL_PREFIX-marked string is an integer too wide for
-        # Int64 (issue #699); Python str(int) is the bare decimal digits, and
-        # real's string/hash filters (to_uuid, md5, sha1, quote, b64encode,
-        # human_to_bytes, checksum, ...) pass the int through str()/to_text()
-        # before hashing or quoting it (issue #3041).
-        Krikri.bigint_digits(raw) || raw
-      when Nil          then "None"
-      when Bool         then raw ? "True" : "False"
-      when Int64, Int32 then raw.to_s
-      when Float64      then Krikri::PyDump.py_float_str(raw)
-      when Array, Hash  then ResultDisplay.python_repr(value)
-      else                   value.to_json
-      end
+      PythonRepr.str(value)
     end
 
     # Python's str() of an offending value for a SourceContext Origin record:
@@ -2396,22 +2384,9 @@ module Krikri
       # Environment.getitem. krikri-jinja's builtin emitted plain lists and
       # looked attributes up literally (issue #2730).
       KrikriJinja.default_engine.register_filter("groupby") do |value, args, kwargs, context|
-        if unknown = kwargs.keys.find { |key| !{"attribute", "default", "case_sensitive"}.includes?(key) }
+        if detail = FilterSignatures.error(FilterSignatures::GROUPBY, args.size, kwargs.keys)
           raise KrikriJinja::TemplateError.new(
-            PluginFailure.message("filter", "ansible.builtin.groupby",
-              "sync_do_groupby() got an unexpected keyword argument '#{unknown}'"), 0)
-        end
-        if args.size > 3
-          raise KrikriJinja::TemplateError.new(
-            PluginFailure.message("filter", "ansible.builtin.groupby",
-              "sync_do_groupby() takes from 3 to 5 positional arguments but #{args.size + 2} were given"), 0)
-        end
-        {"attribute" => 0, "default" => 1, "case_sensitive" => 2}.each do |name, position|
-          if args[position]? && kwargs[name]?
-            raise KrikriJinja::TemplateError.new(
-              PluginFailure.message("filter", "ansible.builtin.groupby",
-                "sync_do_groupby() got multiple values for argument '#{name}'"), 0)
-          end
+            PluginFailure.message("filter", "ansible.builtin.groupby", detail), 0)
         end
         attribute = args[0]? || kwargs["attribute"]?
         unless attribute
@@ -2534,26 +2509,7 @@ module Krikri
         # alike report "The filter plugin 'ansible.builtin.ternary' failed:
         # ternary() missing 1 required positional argument: 'false_val'"
         # (issue #2771, live-verified vs 2.21.6).
-        if unknown = kwargs.keys.find { |key| !{"true_val", "false_val", "none_val"}.includes?(key) }
-          detail = "ternary() got an unexpected keyword argument '#{unknown}'"
-          raise KrikriJinja::TemplateError.new(
-            PluginFailure.message("filter", "ansible.builtin.ternary", detail), 0)
-        end
-        if args.size > 3
-          detail = "ternary() takes from 3 to 4 positional arguments but #{args.size + 1} were given"
-          raise KrikriJinja::TemplateError.new(
-            PluginFailure.message("filter", "ansible.builtin.ternary", detail), 0)
-        end
-        missing = [] of String
-        {"true_val", "false_val"}.each_with_index do |name, index|
-          missing << "'#{name}'" if args.size <= index && !kwargs.has_key?(name)
-        end
-        unless missing.empty?
-          detail = if missing.size == 1
-                     "ternary() missing 1 required positional argument: #{missing[0]}"
-                   else
-                     "ternary() missing 2 required positional arguments: #{missing[0]} and #{missing[1]}"
-                   end
+        if detail = FilterSignatures.error(FilterSignatures::TERNARY, args.size, kwargs.keys)
           raise KrikriJinja::TemplateError.new(
             PluginFailure.message("filter", "ansible.builtin.ternary", detail), 0)
         end
@@ -2974,8 +2930,7 @@ module Krikri
       # fails - lenient re-templating paths rely on unresolvable values
       # staying unresolvable.
       KrikriJinja.register_default_filter("mandatory") do |value, args, kwargs, _ctx|
-        if args.size > 1
-          detail = "mandatory() takes from 1 to 2 positional arguments but #{args.size + 1} were given"
+        if detail = FilterSignatures.error(FilterSignatures::MANDATORY, args.size, kwargs.keys)
           raise KrikriJinja::TemplateError.new(
             PluginFailure.message("filter", "ansible.builtin.mandatory", detail), 0)
         end
@@ -3172,11 +3127,14 @@ module Krikri
        "max"   => "No aggregated item, sequence was empty."}.each do |filter_name, empty_hint|
         builtin = KrikriJinja.default_engine.filters[filter_name]
         KrikriJinja.register_default_filter(filter_name) do |value, args, kwargs, ctx|
-          empty = case raw = value.raw
-                  when Array  then raw.empty?
-                  when String then raw.empty?
-                  when Hash   then raw.empty?
-                  else             false
+          empty = if items = KrikriJinja.sequence_items(value)
+                    items.empty?
+                  else
+                    case raw = value.raw
+                    when String then raw.empty?
+                    when Hash   then raw.empty?
+                    else             false
+                    end
                   end
           if empty
             undefined = KrikriJinja::StrictUndefined.new(nil, chainable: true)
@@ -3403,23 +3361,17 @@ module Krikri
 
       {"zip" => false, "zip_longest" => true}.each do |filter_name, longest|
         KrikriJinjaFilters.register_json_filter(filter_name) do |value, args, kwargs|
-          if filter_name == "zip"
-            if unknown = kwargs.keys.first?
-              raise_plugin_failure("filter", "ansible.builtin.zip",
-                "zip() got an unexpected keyword argument '#{unknown}'")
-            end
-          elsif unknown = kwargs.keys.find { |key| key != "fillvalue" }
-            raise_plugin_failure("filter", "ansible.builtin.zip_longest",
-              "zip_longest() got an unexpected keyword argument '#{unknown}'")
+          sig = filter_name == "zip" ? FilterSignatures::ZIP : FilterSignatures::ZIP_LONGEST
+          if detail = FilterSignatures.error(sig, args.size, kwargs.keys)
+            raise_plugin_failure("filter", "ansible.builtin.#{filter_name}", detail)
           end
           VariableSubstitutor::FilterCore.zip([value] + args, longest, kwargs["fillvalue"]? || JSON::Any.new(nil))
         end
       end
 
       KrikriJinjaFilters.register_json_filter("product") do |value, args, kwargs|
-        if unknown = kwargs.keys.find { |key| key != "repeat" }
-          raise_plugin_failure("filter", "ansible.builtin.product",
-            "product() got an unexpected keyword argument '#{unknown}'")
+        if detail = FilterSignatures.error(FilterSignatures::PRODUCT, args.size, kwargs.keys)
+          raise_plugin_failure("filter", "ansible.builtin.product", detail)
         end
         VariableSubstitutor::FilterCore.product([value] + args)
       end

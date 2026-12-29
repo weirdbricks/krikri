@@ -178,22 +178,16 @@ module Krikri
       KrikriJinja.to_json_any(value)
     end
 
-    private def self.list(value : AnyValue) : Array(AnyValue)
-      case raw = value.raw
-      when Array then raw
-      else            [] of AnyValue
-      end
-    end
-
     # One lookup TERM as Python iterates it for together/nested: a list
     # yields its elements, a string one element per CHARACTER, a dict its
     # keys (zip_longest/product take the term itself, never a listified
     # copy). A non-iterable term fails like real instead of silently
     # contributing zero columns (issue #2753).
     private def self.iterable_term(value : AnyValue, plugin : String) : Array(AnyValue)
+      if items = KrikriJinja.sequence_items(value)
+        return items
+      end
       case raw = value.raw
-      when Array                   then raw
-      when KrikriJinja::TupleValue then raw.items
       when KrikriJinja::BigIntValue
         raise Krikri::PythonLookupRunner::LookupError.new(
           "The lookup plugin '#{plugin}' failed: '_AnsibleTaggedInt' object is not iterable"
@@ -218,21 +212,15 @@ module Krikri
     # one level only (unlike the `flattened` lookup's recursive flatten), so
     # a list nested inside a member survives.
     private def self.flatten_product_row(row : Array(AnyValue)) : Array(AnyValue)
-      row.flat_map do |item|
-        case raw = item.raw
-        when Array                   then raw
-        when KrikriJinja::TupleValue then raw.items
-        else                              [item]
-        end
-      end
+      row.flat_map { |item| KrikriJinja.sequence_items(item) || [item] }
     end
 
     # One engine-scope list variable as the strings real's fileglob hands
     # path_dwim_relative_stack (ansible_search_path).
     private def self.scope_string_list(ctx : KrikriJinja::Context, name : String) : Array(String)
-      raw = ctx[name].raw
-      return [] of String unless raw.is_a?(Array(AnyValue))
-      raw.compact_map { |entry| entry.raw.as?(String) }
+      items = KrikriJinja.sequence_items(ctx[name])
+      return [] of String unless items
+      items.compact_map { |entry| entry.raw.as?(String) }
     end
 
     # The `__name__` of the Python type a term would have: what
@@ -973,13 +961,7 @@ module Krikri
         # every plugin (comma-join for lookup(), list for query()).
         lookup_sequence(terms, query_mode, kwargs)
       when "items"
-        lookup_sequence(terms.flat_map do |term|
-          case raw = term.raw
-          when Array                   then raw
-          when KrikriJinja::TupleValue then raw.items
-          else                              [term]
-          end
-        end, query_mode, kwargs)
+        lookup_sequence(terms.flat_map { |term| KrikriJinja.sequence_items(term) || [term] }, query_mode, kwargs)
       when "flattened"
         items = flatten(terms)
         # flattened's result goes through _invoke_lookup's convention
@@ -1048,13 +1030,7 @@ module Krikri
       when "indexed_items"
         # LookupBase._flatten is ONE level: list/tuple terms have their
         # elements spliced, nested lists stay as items.
-        items = terms.flat_map do |term|
-          case raw = term.raw
-          when Array                   then raw
-          when KrikriJinja::TupleValue then raw.items
-          else                              [term]
-          end
-        end
+        items = terms.flat_map { |term| KrikriJinja.sequence_items(term) || [term] }
         lookup_sequence(items.map_with_index { |item, i| AnyValue.new([AnyValue.new(i.to_i64), item]) },
           query_mode, kwargs)
       when "random_choice"
@@ -1281,7 +1257,17 @@ module Krikri
     end
 
     private def self.flatten(terms : Array(AnyValue)) : Array(AnyValue)
-      terms.flat_map { |term| term.raw.is_a?(Array) ? flatten(list(term)) : [term] }
+      # The flattened lookup deep-flattens JSON list terms only; real
+      # ansible-core leaves a tuple term as one item here (issue #3618
+      # corpus 3618-lookup-tuple-terms), unlike items/indexed_items/cartesian
+      # which treat it as a sequence (KrikriJinja.sequence_items).
+      terms.flat_map do |term|
+        if raw = term.raw.as?(Array)
+          flatten(raw)
+        else
+          [term]
+        end
+      end
     end
 
     private def self.lookup_template(ctx : KrikriJinja::Context, path : String,
@@ -1553,8 +1539,10 @@ module Krikri
           [rendered], "files", ",;", "',;'",
           ->(item : String) { first_found_value_origin(item, ctx) })
         add_first_found_candidates(ctx, role_path, filelist, state.paths, candidates)
-      when Array
-        raw.each { |item| collect_first_found_term(ctx, item, role_path, state, candidates) }
+      when Array, KrikriJinja::TupleValue
+        (KrikriJinja.sequence_items(term) || [] of AnyValue).each do |item|
+          collect_first_found_term(ctx, item, role_path, state, candidates)
+        end
       else
         # A term real's _process_terms rejects ("Invalid term supplied").
         raise Krikri::PythonLookupRunner::LookupError.new(
@@ -1593,15 +1581,15 @@ module Krikri
     end
 
     private def self.first_found_check_defined!(value : AnyValue) : Nil
-      case raw = value.raw
-      when KrikriJinja::Undefined
-        first_found_undefined!(value)
-      when Array
-        raw.each { |item| first_found_check_defined!(item) }
-      when KrikriJinja::TupleValue
-        raw.items.each { |item| first_found_check_defined!(item) }
-      when Hash
-        raw.each_value { |item| first_found_check_defined!(item) }
+      if items = KrikriJinja.sequence_items(value)
+        items.each { |item| first_found_check_defined!(item) }
+      else
+        case raw = value.raw
+        when KrikriJinja::Undefined
+          first_found_undefined!(value)
+        when Hash
+          raw.each_value { |item| first_found_check_defined!(item) }
+        end
       end
     end
 
@@ -1658,11 +1646,7 @@ module Krikri
       cartesian_rows = cartesian_lists.reduce([[] of AnyValue]) do |acc, cartesian_list|
         acc.flat_map do |cartesian_row|
           cartesian_list.flat_map do |item|
-            spread = case item.raw
-                     when Array                   then item.raw.as(Array)
-                     when KrikriJinja::TupleValue then item.raw.as(KrikriJinja::TupleValue).items
-                     else                              [item]
-                     end
+            spread = KrikriJinja.sequence_items(item) || [item]
             [cartesian_row + spread]
           end
         end
@@ -1676,11 +1660,10 @@ module Krikri
     # than iterating its characters, and every other scalar wraps as a
     # single-element list.
     private def self.lookup_cartesian_term(term : AnyValue) : Array(AnyValue)
+      if items = KrikriJinja.sequence_items(term)
+        return items
+      end
       case raw = term.raw
-      when Array
-        raw
-      when KrikriJinja::TupleValue
-        raw.items
       when Hash
         raw.keys.map { |key| AnyValue.new(key) }
       when String

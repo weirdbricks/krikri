@@ -96,6 +96,12 @@ describe "community.general cartesian lookup" do
     end
   end
 
+  it "treats tuple literals like lists in the items/cartesian lookups" do
+    KrikriJinja.render("{{ query('items', (1, 2)) }}", {} of String => JSON::Any).must_equal("[1, 2]")
+    KrikriJinja.render("{{ query('cartesian', (1, 2), (3, 4)) }}", {} of String => JSON::Any).must_equal(
+      "[[1, 3], [1, 4], [2, 3], [2, 4]]")
+  end
+
   it "spreads nested-list elements one level into each row" do
     # LookupBase._flatten runs over each product tuple: nested list/tuple
     # elements extend into the row (one level), scalars append

@@ -1,4 +1,5 @@
 require "json"
+require "../python_repr"
 require "../unsafe_values"
 require "./expression_evaluator"
 require "./quote_scan_state"
@@ -1151,33 +1152,7 @@ module Krikri
       # when it contains both (verified against Ansible's output
       # for all three shapes).
       def python_repr(value : JSON::Any) : String
-        case raw = value.raw
-        when String
-          # A BIGINT_SENTINEL_PREFIX-marked string IS an integer too wide
-          # for Int64 - Python's repr of an int is the bare digits.
-          Krikri.bigint_digits(raw) || python_repr_string(raw)
-        when Bool
-          raw ? "True" : "False"
-        when Nil
-          # Only INSIDE a container: a bare `{{ none_var }}` renders as
-          # empty text in Ansible, which #format_value handles.
-          "None"
-        when Array
-          "[" + raw.map { |item| python_repr(item) }.join(", ") + "]"
-        when Hash
-          # A marked key is a Python scalar that the string-keyed JSON model
-          # had to encode; repr prints it bare, not quoted (issues #2770,
-          # #2801).
-          "{" + raw.map { |key, item| "#{hash_key_repr(key)}: #{python_repr(item)}" }.join(", ") + "}"
-        else
-          format_value(value)
-        end
-      end
-
-      # One dict key's repr: marked integer keys bare, everything else as a
-      # Python string literal.
-      private def hash_key_repr(key : String) : String
-        Krikri.key_marker_repr(key) || Krikri.bigint_digits(key) || python_repr_string(key)
+        Krikri::PythonRepr.repr(value)
       end
 
       # Python's str repr escapes control characters (\n/\r/\t, \xNN for

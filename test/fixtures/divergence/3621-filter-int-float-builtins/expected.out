@@ -1,0 +1,16 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [float underscores] *******************************************************
+ok: [localhost] => {
+    "msg": "1000.0 10.5"
+}
+
+TASK [int invalid base fallback] ***********************************************
+ok: [localhost] => {
+    "msg": "10 10"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=2    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+

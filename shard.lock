@@ -38,7 +38,7 @@ shards:
 
   krikri-jinja:
     git: https://github.com/weirdbricks/krikri-jinja.git
-    version: 1.4.4+git.commit.c68d854330d2ce18c91311a7d9c65132d45ab78b
+    version: 1.5.0+git.commit.b68d87572dc97cce44d6a7675e62ae628589625d
 
   krikri-xml:
     git: https://github.com/weirdbricks/krikri-xml.git
