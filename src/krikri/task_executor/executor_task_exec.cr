@@ -6315,7 +6315,7 @@ module Krikri
     # verbatim out of it (issue #3445). Returns the surviving failure.
     private def argspec_filter_phase(task : Task, params : Hash(String, String), vars_context : Hash(String, JSON::Any), action_level_only : Bool, check_mode : Bool, task_environment : Hash(String, String)?) : ArgspecValidator::Failure?
       action_name = task.action_name || task.module_name
-      failure = ArgspecValidator.validate(action_name, task.module_name, params, vars_context, task_environment, task.args_supplied_keys)
+      failure = ArgspecValidator.validate(action_name, task.module_name, params, vars_context, task_environment, task.args_supplied_keys, module_level_only: !action_level_only)
       return nil unless failure
       # The pre-action hook (action_level_only) takes only the
       # action-plugin-level failures; the post-action hook takes only

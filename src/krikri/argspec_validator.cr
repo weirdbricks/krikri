@@ -473,13 +473,14 @@ module Krikri
       vars_context : Hash(String, JSON::Any),
       task_environment : Hash(String, String)? = nil,
       user_supplied_keys : Set(String)? = nil,
+      module_level_only : Bool = false,
     ) : Failure?
       entry = table[module_name]?
       return nil unless entry
       return nil if entry["no_validate"]?
       return nil if FACTS_MODULE_NAMES.includes?(module_name)
 
-      outcome = validate_spec_entry(action_name, module_name, entry, params, vars_context, task_environment, user_supplied_keys)
+      outcome = validate_spec_entry(action_name, module_name, entry, params, vars_context, task_environment, user_supplied_keys, module_level_only)
 
       # A removed_in_version-marked param the task passed deprecates at
       # the Ansible module's own bootstrap (_handle_params). The warning
@@ -537,6 +538,7 @@ module Krikri
       vars_context : Hash(String, JSON::Any),
       task_environment : Hash(String, String)? = nil,
       user_supplied_keys : Set(String)? = nil,
+      module_level_only : Bool = false,
     ) : SpecOutcome
       if failure = action_plugin_required_params(module_name, params)
         return SpecOutcome.new(failure, false)
@@ -561,8 +563,14 @@ module Krikri
       return SpecOutcome.new(outcome.failure, false) if outcome.failure
       return SpecOutcome.new(nil, true) if outcome.defer?
 
-      if failure = action_plugin_option_failures(module_name, params, non_string_natives, non_string_lists)
-        return SpecOutcome.new(failure, false)
+      # The post-action pass validates the params the action plugin rewrote
+      # (template removes src and injects rendered content), so re-running
+      # its original-arg option checks there would mask the module-level
+      # spec checks (issue #3631).
+      unless module_level_only
+        if failure = action_plugin_option_failures(module_name, params, non_string_natives, non_string_lists)
+          return SpecOutcome.new(failure, false)
+        end
       end
 
       # unarchive's action plugin checks that dest is an existing directory
@@ -1032,14 +1040,11 @@ module Krikri
     # plus a typo'd option reports the state error, and copy's
     # unsupported-parameter error never gets to run).
     #
-    # The content escape only covers a GIVEN content: real template.py
-    # never reads `content` at all (its check is `source is None or dest
-    # is None`), so an explicitly null `content:` must not satisfy it -
-    # live-verified vs 2.21.6: `template:` with a null `content:` and no
-    # src fails "src and dest are required" while the post-action pass's
-    # injected rendered content (which may itself render empty, but is
-    # then a real "", not a null) keeps falling through to the spec
-    # checks.
+    # real template.py never reads `content` at all (its check is
+    # `source is None or dest is None`), so any content: without src fails
+    # "src and dest are required" - null or not (live-verified vs 2.21.6,
+    # issue #3631); the post-action pass skips these original-arg checks
+    # to reach the spec checks on the injected rendered content.
     private def template_action_failure(params : Hash(String, String)) : Failure?
       # `source is None or dest is None` in template.py, so an explicitly
       # null src:/dest: counts as absent (live-verified vs 2.21.6: both
@@ -1048,8 +1053,7 @@ module Krikri
       # Krikri.action_required_src_dest_message).
       if msg = Krikri.action_required_src_dest_message("ansible.builtin.template",
            src_present: provided_param?(params, "src"),
-           dest_present: provided_param?(params, "dest"),
-           content_present: provided_param?(params, "content"))
+           dest_present: provided_param?(params, "dest"))
         return Failure.new(msg, true)
       end
       if provided_param?(params, "state")

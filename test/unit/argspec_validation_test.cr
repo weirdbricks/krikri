@@ -38,8 +38,9 @@ describe Krikri::ArgspecValidator do
     vars_context : Hash(String, JSON::Any) = vars,
     task_environment : Hash(String, String)? = nil,
     user_supplied_keys : Set(String)? = nil,
+    module_level_only : Bool = false,
   ) : Failure?
-    Krikri::ArgspecValidator.validate(action_name, module_name, params, vars_context, task_environment, user_supplied_keys)
+    Krikri::ArgspecValidator.validate(action_name, module_name, params, vars_context, task_environment, user_supplied_keys, module_level_only)
   end
 
   it "rejects an unknown option with Ansible's exact lineinfile wording (bare spelling)" do
@@ -1070,7 +1071,8 @@ describe Krikri::ArgspecValidator do
     # pre-action pass with the ORIGINAL params still enforces presence.
     failure = validate(
       "template", "ansible.builtin.template",
-      {"dest" => "/tmp/x", "content" => "rendered\n", "outupt_encoding" => "utf-8"}, vars)
+      {"dest" => "/tmp/x", "content" => "rendered\n", "outupt_encoding" => "utf-8"}, vars,
+      module_level_only: true)
     failure.as(Failure).msg.must_equal(
       "Unsupported parameters for (ansible.legacy.copy) module: outupt_encoding. #{COPY_SUPPORTED_PARAMS}")
     failure.as(Failure).action_level?.must_equal(false)
@@ -1078,6 +1080,17 @@ describe Krikri::ArgspecValidator do
     failure = validate(
       "template", "ansible.builtin.template",
       {"dest" => "/tmp/x", "ownre" => "root", "src_bogus" => "t.j2", "trim_blocks_bogus" => "true"}, vars)
+    failure.as(Failure).msg.must_equal("src and dest are required")
+    failure.as(Failure).action_level?.must_equal(true)
+  end
+
+  it "reports template's src and dest are required when content is present without src" do
+    # template.py never reads content at all: its required check is
+    # `source is None or dest is None`, so content: does not satisfy it
+    # (live-verified vs 2.21.6, issue #3631).
+    failure = validate(
+      "template", "ansible.builtin.template",
+      {"content" => "hello", "dest" => "/tmp/x"}, vars)
     failure.as(Failure).msg.must_equal("src and dest are required")
     failure.as(Failure).action_level?.must_equal(true)
   end

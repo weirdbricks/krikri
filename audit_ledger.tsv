@@ -2312,6 +2312,7 @@ test/fixtures/divergence/3630-lookup-first-found-query-split/	divergence-case	co
 test/fixtures/divergence/3630-lookup-template-unvault-vault-errors/	divergence-case	corpus:3630-lookup-template-unvault-vault-errors	pending	-	-	-	-	-
 test/fixtures/divergence/3630-merge-variables-repr-control/	divergence-case	corpus:3630-merge-variables-repr-control	pending	-	-	-	-	-
 test/fixtures/divergence/3630-wire-pymod-invalid-utf8/	divergence-case	corpus:3630-wire-pymod-invalid-utf8	pending	-	-	-	-	-
+test/fixtures/divergence/3631-template-content-required-args/	divergence-case	corpus:3631-template-content-required-args	pending	-	-	-	-	-
 test/fixtures/divergence/3632-float-text-1e15-boundary/	divergence-case	corpus:3632-float-text-1e15-boundary	pending	-	-	-	-	-
 test/fixtures/divergence/live/cases.txt#1445	divergence-case	corpus:live:1445	pending	-	-	-	-	-
 test/fixtures/divergence/live/cases.txt#1451	divergence-case	corpus:live:1451	pending	-	-	-	-	-
@@ -4220,6 +4221,7 @@ test/integration/divergence_cases/3630-lookup-first-found-query-split.cr	diverge
 test/integration/divergence_cases/3630-lookup-template-unvault-vault-errors.cr	divergence-case	corpus:3630-lookup-template-unvault-vault-errors	pending	-	-	-	-	-
 test/integration/divergence_cases/3630-merge-variables-repr-control.cr	divergence-case	corpus:3630-merge-variables-repr-control	pending	-	-	-	-	-
 test/integration/divergence_cases/3630-wire-pymod-invalid-utf8.cr	divergence-case	corpus:3630-wire-pymod-invalid-utf8	pending	-	-	-	-	-
+test/integration/divergence_cases/3631-template-content-required-args.cr	divergence-case	corpus:3631-template-content-required-args	pending	-	-	-	-	-
 test/integration/divergence_cases/3632-float-text-1e15-boundary.cr	divergence-case	corpus:3632-float-text-1e15-boundary	pending	-	-	-	-	-
 test/integration/divergence_corpus_test.cr	test-integration	-	pending	-	-	-	-	-
 test/integration/dnf_action_backend_resolution_test.cr	test-integration	-	pending	-	-	-	-	-
