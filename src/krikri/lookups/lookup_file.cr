@@ -1,4 +1,5 @@
 require "json"
+require "../python_repr"
 require "../plugin_helpers/ansible_splitlines"
 require "./fileglob_resolver"
 require "../template_lookup_recursion"
@@ -459,13 +460,7 @@ module Krikri
       # render as their repr (str(list) is repr(list) in Python), a bool
       # as True/False and a missing value as None.
       private def lookup_python_str(value : JSON::Any) : String
-        case raw = value.raw
-        when Nil         then "None"
-        when Bool        then raw ? "True" : "False"
-        when Array, Hash then @lookup.python_repr(value)
-        when String      then raw
-        else                  raw.to_s
-        end
+        Krikri::PythonRepr.str(value)
       end
 
       # `type(term)` as dict.py interpolates it. A lookup term reaches a

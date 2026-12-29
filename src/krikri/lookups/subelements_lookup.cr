@@ -1,5 +1,6 @@
 require "json"
 require "../task_executor/result_display"
+require "../python_repr"
 
 module Krikri
   # ansible-core's subelements lookup (`ansible/plugins/lookup/subelements.py`),
@@ -171,7 +172,7 @@ module Krikri
 
     # Python's str(): a string is unquoted, every container uses repr().
     private def self.python_str(value : JSON::Any) : String
-      value.raw.as?(String) || ResultDisplay.python_repr(value)
+      Krikri::PythonRepr.str(value)
     end
   end
 end

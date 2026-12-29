@@ -204,7 +204,7 @@ module Krikri
         when Bool
           JSON::Any.new(raw ? 1_i64 : 0_i64)
         when String
-          do_int_string(raw, base) || do_int_float(raw.to_f64?) || default
+          do_int_string(raw, base) || do_int_float(KrikriJinja.parse_python_float(raw)) || default
         else
           default
         end
@@ -222,13 +222,18 @@ module Krikri
       # matches *base* (or base 0 asks the prefix to decide), underscores
       # allowed between digits (PEP 515), and arbitrary precision.
       private def do_int_string(text : String, base : Int64) : JSON::Any?
-        return unless base == 0 || (2..36).includes?(base)
         body = text.strip
         return if body.empty?
-        if spelled = do_int_spelling(body, base)
-          return do_int_in_base(spelled[0], spelled[1])
+        if base == 0 || (2..36).includes?(base)
+          if spelled = do_int_spelling(body, base)
+            return do_int_in_base(spelled[0], spelled[1])
+          end
         end
-        f = body.to_f64?
+        # An invalid base makes Python's int(str, base) raise ValueError,
+        # which Jinja's do_int catches and answers with int(float(value)) -
+        # `'10' | int(base=1)` is 10, not the default. PEP 515 underscores
+        # are accepted by the float fallback too.
+        f = KrikriJinja.parse_python_float(body)
         return unless f
         return if f.nan? || f.infinite?
         JSON::Any.new(f.to_i64)

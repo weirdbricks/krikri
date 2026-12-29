@@ -2,6 +2,7 @@ require "json"
 require "yaml"
 require "./keyword_message"
 require "./py_dump"
+require "./python_repr"
 
 module Krikri
   # include_role:/import_role:'s own boolean keywords (`public:`,
@@ -153,24 +154,13 @@ module Krikri
     # a string is quoted (with its quotes escaped), a container is
     # rendered with Python's spacing, scalars bare.
     def self.python_repr(value : YAML::Any) : String
-      case raw = value.raw
-      when Nil     then "None"
-      when Bool    then raw ? "True" : "False"
-      when Int64   then raw.to_s
-      when Float64 then Krikri::PyDump.py_float_str(raw)
-      when String  then python_repr_string(raw)
-      when Array(YAML::Any)
-        "[" + raw.map { |item| python_repr(item) }.join(", ") + "]"
-      when Hash(YAML::Any, YAML::Any)
-        "{" + raw.map { |key, item| "#{python_repr_string(key.to_s)}: #{python_repr(item)}" }.join(", ") + "}"
-      else raw.to_s
-      end
+      PythonRepr.repr(value)
     end
 
     # Python escapes control characters in repr, so a raw newline in a
     # container member cannot leak into the one-line failure text.
     def self.python_repr_string(raw : String) : String
-      ResultDisplay.python_repr_string(raw)
+      PythonRepr.string(raw)
     end
   end
 end

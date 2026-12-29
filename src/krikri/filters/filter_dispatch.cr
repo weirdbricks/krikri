@@ -1,4 +1,5 @@
 require "json"
+require "../filter_signatures"
 require "../param_sentinels"
 require "../plugin_failure"
 require "../unknown_filter"
@@ -405,12 +406,7 @@ module Krikri
           # `[checksum, filename]` pair before `reverse` swaps it into
           # `[filename, checksum]` for `dict()`.
           positional, kwargs = split_positional_and_kwargs(filter_args, any_kwarg: true)
-          if unknown = kwargs.keys.find { |key| !{"levels", "skip_nulls"}.includes?(key) }
-            raise "flatten() got an unexpected keyword argument '#{unknown}'"
-          end
-          if positional.size > 2
-            raise "flatten() takes from 1 to 3 positional arguments but #{positional.size + 1} were given"
-          end
+          FilterSignatures.check!(FilterSignatures::FLATTEN, positional.size, kwargs.keys)
           levels = kwargs["levels"]? || positional[0]?
           skip_nulls_arg = kwargs["skip_nulls"]? || positional[1]?
           skip_nulls = skip_nulls_arg ? truthy?(skip_nulls_arg) : true
@@ -556,7 +552,7 @@ module Krikri
             when Float64
               JSON::Any.new(raw)
             else
-              JSON::Any.new(as_string(value).to_f64? || 0.0)
+              JSON::Any.new(KrikriJinja.parse_python_float(as_string(value)) || 0.0)
             end
           end
         when "string"
@@ -1108,26 +1104,14 @@ module Krikri
           # prefixed version then built a download URL with a doubled
           # "v" ("vv1.12.1"), which doesn't exist as a real release.
           positional_raw, kwargs = split_filter_args_with_kwargs(filter_args)
-          if positional_raw.size > 6
-            raise "regex_replace() takes from 1 to 7 positional arguments but #{positional_raw.size + 1} were given"
-          end
+          FilterSignatures.check!(FilterSignatures::REGEX_REPLACE, positional_raw.size, kwargs.keys)
           values = {} of String => JSON::Any
           slot_names = ["pattern", "replacement", "ignorecase", "multiline", "count", "mandatory_count"]
           slot_names.each_with_index do |name, idx|
-            has_positional = idx < positional_raw.size
-            has_keyword = kwargs.has_key?(name)
-            if has_positional && has_keyword
-              raise "regex_replace() got multiple values for argument '#{name}'"
-            end
-            if has_keyword
+            if kwargs.has_key?(name)
               values[name] = kwargs[name]
-            elsif has_positional
+            elsif idx < positional_raw.size
               values[name] = resolve_expression(positional_raw[idx])
-            end
-          end
-          kwargs.each_key do |key|
-            unless slot_names.includes?(key)
-              raise "regex_replace() got an unexpected keyword argument '#{key}'"
             end
           end
           pattern = values["pattern"]?.try { |arg| as_string(arg) } || ""
@@ -1250,17 +1234,7 @@ module Krikri
           # sort_keys and ensure_ascii all reach the dump (issue #2732;
           # `{'a': [1, 2]} | to_json(indent=2)` is multi-line in 2.21.6).
           positional, kwargs = split_positional_and_kwargs(filter_args, any_kwarg: true)
-          json_dumps_kwargs = ["skipkeys", "ensure_ascii", "check_circular", "allow_nan",
-                               "cls", "indent", "separators", "default", "sort_keys"]
-          wrapper_kwargs = ["profile", "vault_to_text", "preprocess_unsafe"]
-          kwargs.each_key do |key|
-            unless json_dumps_kwargs.includes?(key) || wrapper_kwargs.includes?(key)
-              raise "JSONEncoder.__init__() got an unexpected keyword argument '#{key}'"
-            end
-          end
-          if positional.size > 1
-            raise "to_json() takes from 1 to 2 positional arguments but #{positional.size + 1} were given"
-          end
+          FilterSignatures.check!(FilterSignatures::TO_JSON, positional.size, kwargs.keys)
           indent_string : String? = nil
           if indent_arg = kwargs["indent"]?
             indent_string = case raw = indent_arg.raw
@@ -1521,13 +1495,8 @@ module Krikri
           # `zip_longest([3], '-')` zips three lists with null padding, it
           # never sets the fill).
           positional, kwargs = split_positional_and_kwargs(filter_args, any_kwarg: true)
-          kwargs.each_key do |key|
-            if filter_name == "zip"
-              raise "zip() got an unexpected keyword argument '#{key}'"
-            elsif key != "fillvalue"
-              raise "zip_longest() got an unexpected keyword argument '#{key}'"
-            end
-          end
+          signature = filter_name == "zip" ? FilterSignatures::ZIP : FilterSignatures::ZIP_LONGEST
+          FilterSignatures.check!(signature, positional.size, kwargs.keys)
           delegate_to_jinja_filter(filter_name, value, kwargs, positional)
         when "product"
           # product(*others) - Ansible filter, Python's own
@@ -1538,11 +1507,7 @@ module Krikri
           # via #delegate_to_jinja_filter, same all-positional N-way shape
           # as zip above.
           positional, kwargs = split_positional_and_kwargs(filter_args, any_kwarg: true)
-          kwargs.each_key do |key|
-            unless key == "repeat"
-              raise "product() got an unexpected keyword argument '#{key}'"
-            end
-          end
+          FilterSignatures.check!(FilterSignatures::PRODUCT, positional.size, kwargs.keys)
           delegate_to_jinja_filter("product", value, kwargs.reject("repeat"), positional)
         when "escape", "e"
           # jinja2's escape() (alias e) - Ansible renders its result as HTML
@@ -1974,11 +1939,12 @@ module Krikri
               positional_raw << stripped
             end
           end
-          if unknown = kwargs_raw.keys.find { |key| !{"true_val", "false_val", "none_val"}.includes?(key) }
-            raise "ternary() got an unexpected keyword argument '#{unknown}'"
-          end
-          if positional_raw.size > 3
-            raise "ternary() takes from 3 to 4 positional arguments but #{positional_raw.size + 1} were given"
+          if detail = FilterSignatures.error(FilterSignatures::TERNARY, positional_raw.size, kwargs_raw.keys)
+            if detail.starts_with?("ternary() missing ")
+              raise KrikriJinja::TemplateError.new(
+                PluginFailure.message("filter", "ansible.builtin.ternary", detail), 0)
+            end
+            raise detail
           end
           varargs = positional_raw.map do |arg|
             arg == "omit" ? JSON::Any.new(OMIT_SENTINEL) : resolve_expression(arg)

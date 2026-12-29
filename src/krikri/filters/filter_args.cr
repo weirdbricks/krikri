@@ -1,4 +1,5 @@
 require "json"
+require "krikri-jinja/krikri_jinja"
 require "../task_executor/result_display"
 require "../variable_substitutor/quote_scan_state"
 
@@ -706,80 +707,8 @@ module Krikri
       # "\d" substring instead of a digit run, and never matched real
       # host:port text like "0.0.0.0:9100" - `reject(...)` silently
       # rejected nothing.
-      private def unescape_string_literal(text : String) : String # ameba:disable Metrics/CyclomaticComplexity
-        String.build do |io|
-          i = 0
-          while i < text.size
-            if text[i] == '\\' && i + 1 < text.size
-              case escape = text[i + 1]
-              when '\\'
-                io << '\\'
-                i += 2
-              when '\''
-                io << '\''
-                i += 2
-              when '"'
-                io << '"'
-                i += 2
-              when 'n'
-                io << '\n'
-                i += 2
-              when 't'
-                io << '\t'
-                i += 2
-              when 'r'
-                io << '\r'
-                i += 2
-              when 'b'
-                io << '\b'
-                i += 2
-              when 'f'
-                io << '\f'
-                i += 2
-              when 'v'
-                io << '\v'
-                i += 2
-              when 'a'
-                io << '\a'
-                i += 2
-              when 'x'
-                if (digits = text[i + 2, 2]?) && digits.size == 2 && digits.each_char.all?(&.hex?)
-                  io << digits.to_i(16).unsafe_chr
-                  i += 4
-                else
-                  io << text[i] << escape
-                  i += 2
-                end
-              when 'u'
-                if (digits = text[i + 2, 4]?) && digits.size == 4 && digits.each_char.all?(&.hex?)
-                  code = digits.to_i(16)
-                  i += 6
-                  # A JSON-encoded supplementary character is a surrogate
-                  # pair of two \uXXXX escapes.
-                  if code >= 0xD800 && code <= 0xDBFF && text[i]? == '\\' && text[i + 1]? == 'u'
-                    if (low_digits = text[i + 2, 4]?) && low_digits.size == 4 && low_digits.each_char.all?(&.hex?)
-                      low = low_digits.to_i(16)
-                      if low >= 0xDC00 && low <= 0xDFFF
-                        code = 0x10000 + ((code - 0xD800) << 10) + (low - 0xDC00)
-                        i += 6
-                      end
-                    end
-                  end
-                  io << code.to_i32.unsafe_chr if code <= Char::MAX_CODEPOINT
-                else
-                  io << text[i] << escape
-                  i += 2
-                end
-              else
-                io << text[i] << escape
-                i += 2
-              end
-            else
-              io << text[i]
-              i += 1
-            end
-          end
-        end
+      private def unescape_string_literal(text : String) : String
+        KrikriJinja.decode_string_escapes(text, strict: false, combine_surrogates: true)
       end
 
       # Parses `name='value'`/`name="value"` out of a filter's argument

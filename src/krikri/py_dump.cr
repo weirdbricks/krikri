@@ -1,4 +1,5 @@
 require "json"
+require "krikri-jinja/krikri_jinja"
 require "./param_sentinels"
 
 module Krikri
@@ -157,32 +158,15 @@ module Krikri
     def self.py_float_repr(value : Float64) : String
       return "NaN" if value.nan?
       return (value > 0 ? "Infinity" : "-Infinity") if value.infinite?
-      return "-0.0" if value.zero? && (1.0 / value) < 0
-      if value == value.trunc && value.abs < 1e16
-        "#{value.trunc.to_i64}.0"
-      else
-        text = value.to_s
-        if e_pos = text.index('e')
-          mantissa = text[0...e_pos]
-          mantissa = mantissa.sub(/\.0\z/, "").sub(/\.\z/, "")
-          exponent = text[(e_pos + 1)..]
-          sign = exponent.starts_with?('-') ? "-" : "+"
-          digits = exponent.lstrip("+-").rjust(2, '0')
-          "#{mantissa}e#{sign}#{digits}"
-        else
-          text
-        end
-      end
+      # Finite floats use the engine's canonical Python repr spelling.
+      KrikriJinja.format_float(value)
     end
 
     # Python repr(float) in its str() spelling: identical to
     # py_float_repr except that str()/repr() name the non-finite values
     # lower-case ("inf", "nan"), which json.dumps never does.
     def self.py_float_str(value : Float64) : String
-      return "inf" if value.infinite? == 1
-      return "-inf" if value.infinite? == -1
-      return "nan" if value.nan?
-      py_float_repr(value)
+      KrikriJinja.format_float(value)
     end
 
     # ---- yaml.dump ------------------------------------------------------

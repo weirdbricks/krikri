@@ -5565,34 +5565,12 @@ module Krikri
     # lists) - distinct from the JSON dump used for the result object, which
     # stays lower-case true/false.
     def self.python_repr(value : JSON::Any) : String
-      case raw = value.raw
-      when Hash(String, JSON::Any)
+      if raw = value.raw.as?(Hash(String, JSON::Any))
         if rendered = plugin_info_marker_repr(raw)
           return rendered
         end
-        # A marked key is a Python scalar the string-keyed model had to
-        # encode - repr prints it bare (1, True, None), not quoted
-        # (issues #2770, #2801).
-        inner = raw.map { |k, v| "#{Krikri.key_marker_repr(k) || Krikri.bigint_digits(k) || python_repr_string(k)}: #{python_repr(v)}" }.join(", ")
-        "{#{inner}}"
-      when Array(JSON::Any)
-        "[" + raw.map { |v| python_repr(v) }.join(", ") + "]"
-      when Nil
-        "None"
-      when Bool
-        raw ? "True" : "False"
-      when Float64
-        # repr(1e-5) is "1e-05", not Crystal's "1.0e-5" (issue #2857).
-        Krikri::PyDump.py_float_str(raw)
-      when Int64, Int32
-        raw.to_s
-      when String
-        # A BIGINT_SENTINEL_PREFIX-marked string IS an integer too wide
-        # for Int64 - Python's repr of an int is the bare digits.
-        Krikri.bigint_digits(raw) || python_repr_string(Krikri.unescape_user_markers(raw))
-      else
-        python_repr_string(raw.as(String))
       end
+      PythonRepr.repr(value)
     end
 
     private def self.plugin_info_marker_repr(raw : Hash(String, JSON::Any)) : String?

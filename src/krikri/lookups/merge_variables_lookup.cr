@@ -341,25 +341,8 @@ module Krikri
     # hold, so the message quotes the value the way real formats it ('0',
     # 'abc', 'True', 'None'). Nested values are str()'d as part of a container,
     # where Python quotes strings with repr().
-    private def self.python_str(value : JSON::Any, nested : Bool = false) : String
-      case raw = value.raw
-      when Hash
-        "{" + raw.map { |key, sub| "#{python_str(JSON::Any.new(key), nested: true)}: #{python_str(sub, nested: true)}" }.join(", ") + "}"
-      when Array
-        "[" + raw.map { |sub| python_str(sub, nested: true) }.join(", ") + "]"
-      when String
-        nested ? python_repr_string(raw) : raw
-      when Nil  then "None"
-      when Bool then raw ? "True" : "False"
-      else           raw.to_s
-      end
-    end
-
-    private def self.python_repr_string(text : String) : String
-      # CPython repr() escapes control characters as \xNN, not raw bytes;
-      # the shared helper is the one every other engine message uses
-      # (issue #3630).
-      Krikri::PythonRepr.string(text)
+    private def self.python_str(value : JSON::Any) : String
+      Krikri::PythonRepr.str(value)
     end
 
     private def self.matches?(name : String, pattern_type : String, patterns : Array(String)) : Bool

@@ -1,5 +1,8 @@
 require "json"
 require "../yaml_user_data"
+require "krikri-jinja/krikri_jinja"
+require "../filter_signatures"
+require "../python_repr"
 require "../attribute_miss_wording"
 require "../bigint_json"
 require "../param_sentinels"
@@ -48,37 +51,11 @@ module Krikri
 
       # Python's re accepts \uXXXX / \UXXXXXXXX escapes in a str pattern
       # (ansible-core 2.21.6 renders `"\u00e9"` as the literal escape text,
-      # which Python re then interprets), while PCRE2 rejects \u. Translate
-      # them to PCRE2's \x{...} spelling, leaving escaped backslashes
-      # (`\\u...`) untouched so a literal backslash + u still matches.
-      private def self.pcre_pattern(pattern : String) : String # ameba:disable Metrics/CyclomaticComplexity
-        return pattern unless pattern.includes?("\\u") || pattern.includes?("\\U")
-        chars = pattern.chars
-        String.build do |io|
-          i = 0
-          while i < chars.size
-            char = chars[i]
-            if char == '\\' && i + 1 < chars.size
-              next_char = chars[i + 1]
-              if next_char == '\\'
-                io << "\\\\"
-                i += 2
-              elsif next_char == 'u' && (digits = chars[i + 2, 4]?) && digits.size == 4 && digits.all?(&.hex?)
-                io << "\\x{" << digits.join << "}"
-                i += 6
-              elsif next_char == 'U' && (digits = chars[i + 2, 8]?) && digits.size == 8 && digits.all?(&.hex?)
-                io << "\\x{" << digits.join << "}"
-                i += 10
-              else
-                io << char << next_char
-                i += 2
-              end
-            else
-              io << char
-              i += 1
-            end
-          end
-        end
+      # which Python re then interprets), while PCRE2 rejects \u. The
+      # translation to PCRE2's \x{...} spelling is shared with the engine's
+      # lexer/filter helpers (KrikriJinja.python_regex_pattern).
+      private def self.pcre_pattern(pattern : String) : String
+        KrikriJinja.python_regex_pattern(pattern)
       end
 
       def self.cached_regex(pattern : String, options : Regex::Options = Regex::Options::None) : Regex
@@ -874,18 +851,8 @@ module Krikri
       # `a` and the caller's explicit arguments start at `b`.
       def self.set_second_arg(filter_name : String, args : Array(JSON::Any),
                               kwargs : Hash(String, JSON::Any)) : JSON::Any
-        if args.empty? && !kwargs.has_key?("b")
-          raise "#{filter_name}() missing 1 required positional argument: 'b'"
-        end
-        if args.size > 1
-          raise "#{filter_name}() takes 3 positional arguments but #{args.size + 2} were given"
-        end
-        if args.size == 1 && kwargs.has_key?("b")
-          raise "#{filter_name}() got multiple values for argument 'b'"
-        end
-        kwargs.each_key do |key|
-          raise "#{filter_name}() got an unexpected keyword argument '#{key}'" unless key == "b"
-        end
+        sig = Krikri::FilterSignatures.operation_signature(filter_name)
+        Krikri::FilterSignatures.check!(sig, args.size, kwargs.keys)
         if arg = args[0]?
           arg
         else
@@ -1918,28 +1885,7 @@ module Krikri
       # substitution uses it (and containers render Python's repr, e.g.
       # "{'a': 1}", never this engine's JSON text).
       def self.py_str(value : JSON::Any) : String
-        case raw = value.raw
-        when Nil
-          "None"
-        when String
-          # Python str() of a temporal value is its text form (the
-          # space-separated datetime, ISO date), not the wire marker JSON.
-          if info = Krikri.temporal_wire_info(raw)
-            info[:text]
-          else
-            raw
-          end
-        when Bool
-          raw ? "True" : "False"
-        when Int64, Int32
-          raw.to_s
-        when Float64
-          Krikri::PyDump.py_float_str(raw)
-        when Array, Hash
-          ResultDisplay.python_repr(value)
-        else
-          raw.to_s
-        end
+        Krikri::PythonRepr.str(value)
       end
 
       # extract(container, morekeys=None) - Ansible's own filter,
