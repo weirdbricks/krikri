@@ -1,0 +1,17 @@
+---
+- name: dict2items unhashable key_name and value_name
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: list key_name
+      debug:
+        msg: "{{ {'a': 1} | dict2items(key_name=[1]) }}"
+      ignore_errors: true
+    - name: dict key_name
+      debug:
+        msg: "{{ {'a': 1} | dict2items(key_name={'x': 1}) }}"
+      ignore_errors: true
+    - name: list value_name
+      debug:
+        msg: "{{ {'a': 1} | dict2items(value_name=[2]) }}"
+      ignore_errors: true

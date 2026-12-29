@@ -345,6 +345,27 @@ describe Krikri::KrikriJinjaFilters do
       .must_equal(%({"1": "x"}))
   end
 
+  it "raises when dict2items key_name or value_name is unhashable" do
+    ex = assert_raises(KrikriJinja::TemplateError) do
+      render("{{ {'a': 1} | dict2items(key_name=[1]) }}")
+    end
+    ex.raw_message.must_equal(
+      "The filter plugin 'ansible.builtin.dict2items' failed: unhashable type: '_AnsibleLazyTemplateList'"
+    )
+    ex = assert_raises(KrikriJinja::TemplateError) do
+      render("{{ {'a': 1} | dict2items(key_name={'x': 1}) }}")
+    end
+    ex.raw_message.must_equal(
+      "The filter plugin 'ansible.builtin.dict2items' failed: unhashable type: '_AnsibleLazyTemplateDict'"
+    )
+    ex = assert_raises(KrikriJinja::TemplateError) do
+      render("{{ {'a': 1} | dict2items(value_name=[2]) }}")
+    end
+    ex.raw_message.must_equal(
+      "The filter plugin 'ansible.builtin.dict2items' failed: unhashable type: '_AnsibleLazyTemplateList'"
+    )
+  end
+
   it "round-trips a regex pattern that contains a double quote through the FilterEngine delegate" do
     # This bridge hands each resolved argument back to FilterEngine as JSON,
     # so a pattern holding a double quote arrives escaped (`"...\"..."`).
