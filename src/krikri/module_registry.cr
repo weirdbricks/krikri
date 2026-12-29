@@ -104,7 +104,7 @@ module Krikri
       # `semanage fcontext` (plugins/sefcontext.cr).
       "community.general.sefcontext",
       # xml: xpath-based XML file editor (plugins/xml.cr). Bare `xml:`
-      # resolves via MODULE_SEARCH_COLLECTIONS.
+      # resolves only inside a `collections:` scope.
       "community.general.xml",
       "ansible.builtin.deb822_repository",
       "ansible.posix.mount",
@@ -221,8 +221,7 @@ module Krikri
       "ansible.builtin.lvol",
       "community.general.lvol",
       # parted and lvg: disk partition and LVM volume-group management.
-      # community.general is in MODULE_SEARCH_COLLECTIONS, so bare spellings
-      # resolve. See plugins/parted.cr and plugins/lvg.cr.
+      # See plugins/parted.cr and plugins/lvg.cr.
       "community.general.parted",
       "community.general.lvg",
       # snap (issue #1775): Ubuntu's package manager; supports check mode and
@@ -365,9 +364,8 @@ module Krikri
       # amazon.aws EC2 cluster sharing plugin_helpers/ec2_api.cr: ec2_key,
       # ec2_security_group, ec2_instance (plugin_helpers/ec2_instance.cr) and
       # the read-only lookups ec2_vpc_subnet_info/ec2_vpc_net_info/
-      # ec2_ami_info (plugin_helpers/ec2_info.cr). Bare names are listed
-      # alongside FQCNs because roles write `ec2_key:` unqualified and
-      # amazon.aws is not in MODULE_SEARCH_COLLECTIONS.
+      # ec2_ami_info (plugin_helpers/ec2_info.cr). Bare spellings reach these
+      # through ansible-core's builtin-runtime redirects.
       "amazon.aws.ec2_key",
       "amazon.aws.ec2_security_group",
       "amazon.aws.ec2_instance",
@@ -388,26 +386,10 @@ module Krikri
       "ansible.builtin.py_module",
     }
 
-    # Collections a bare (non-FQCN) module name resolves against, in
-    # Ansible's default search order. None of AVAILABLE_PLUGINS' short names
-    # collide across these collections, so order matters only for
-    # documentation, not correctness.
-    MODULE_SEARCH_COLLECTIONS = [
-      "ansible.builtin", "ansible.legacy", "ansible.posix",
-      "community.general", "community.docker", "community.mysql", "community.postgresql",
-      # community.crypto: roles write bare short names
-      # (`openssl_privatekey:`, `openssl_csr:`, ...), which Ansible resolves
-      # via collection aliasing.
-      "community.crypto",
-      # containers.podman (issue #2197): bare `podman_image:` and siblings
-      # resolve against the collection; without this entry the resolver never
-      # tries the `containers.podman.` prefix.
-      "containers.podman",
-      # community.rabbitmq (issue #3190): bare `rabbitmq_plugin:` resolves
-      # onto community.rabbitmq.rabbitmq_plugin; without this entry the
-      # resolver never tries the `community.rabbitmq.` prefix.
-      "community.rabbitmq",
-    ]
+    # Krikri-only extension modules invoked by a bare name. Real's loader
+    # refuses bare names with no builtin-runtime redirect, but these have no
+    # Ansible spelling at all; the bare name is their documented entry point.
+    BARE_EXTENSION_MODULES = Set{"json_file"}
 
     # Modules whose bare-string task arg is a raw command line, not
     # free-form key=value params - see the yaml.as_s? branch of
@@ -442,7 +424,7 @@ module Krikri
     # exact same module, not merely a similarly-named one. `systemd_service`
     # is ansible-core 2.12's "correct" name; `systemd` remains a working
     # alias and both resolve to the same plugin binary. Checked before the
-    # AVAILABLE_PLUGINS/MODULE_SEARCH_COLLECTIONS lookups below.
+    # AVAILABLE_PLUGINS/legacy/redirect lookups below.
     MODULE_ALIASES = {
       "systemd_service"                 => "ansible.builtin.systemd",
       "ansible.builtin.systemd_service" => "ansible.builtin.systemd",
@@ -492,7 +474,8 @@ module Krikri
       # that redirect lives in the collection's meta/runtime.yml, which the
       # baked collection table carries no redirect for (see
       # REMOVED_MODULE_TOMBSTONES). The bare spellings need no entries -
-      # community.docker is in MODULE_SEARCH_COLLECTIONS.
+      # ansible-core's builtin runtime redirects docker_container onto
+      # community.docker.
       "community.general.docker_container"    => "community.docker.docker_container",
       "community.general.docker_image"        => "community.docker.docker_image",
       "community.general.docker_network"      => "community.docker.docker_network",
@@ -521,9 +504,10 @@ module Krikri
     # version). Real resolves a task's module at load time and
     # record_deprecation warns once per distinct message per run; every task
     # result also carries the `deprecations` entry (TaskExecutor's
-    # DeferredWarningContext). Bare spellings resolve through
-    # MODULE_SEARCH_COLLECTIONS and warn with the RESOLVED FQCN (amazon.aws
-    # excepted - see redirect_deprecation_lookup's explicit prefix).
+    # DeferredWarningContext). Bare spellings warn with the RESOLVED FQCN when
+    # a builtin-runtime redirect or the task's `collections:` scope reaches
+    # the collection (amazon.aws excepted - see redirect_deprecation_lookup's
+    # explicit prefix).
     #
     # Only deprecations observable in krikri's own runs belong here, even
     # for unsupported modules: community.mysql's redirect to ansible.mysql.*
@@ -565,14 +549,15 @@ module Krikri
       "ansible.builtin.apt_key"        => {warning_text: "Use deb822_repository instead.", collection: "ansible.builtin", version: "2.25"},
     }
 
+    alias RedirectDeprecation = {String, NamedTuple(warning_text: String, collection: String, version: String)}
+
     # The table entry for a module name, together with the FQCN the warning
     # must carry: an as-written FQCN matches directly, a bare spelling is
-    # qualified through MODULE_SEARCH_COLLECTIONS (real's loader resolves the
-    # bare name the same way before record_deprecation fires). The
-    # qualification matters only for names krikri does not implement natively
-    # (proxmox_kvm, mysql_replication/mysql_role): task.module_name keeps the
-    # as-written bare name when resolve_module_name comes up empty.
-    private def self.redirect_deprecation_lookup(name : String) : {String, NamedTuple(warning_text: String, collection: String, version: String)}?
+    # qualified through a builtin-runtime redirect, the task's `collections:`
+    # scope, or the explicit amazon.aws prefix. Real's loader only reaches a
+    # collection from a bare name that way before record_deprecation fires;
+    # a name it refuses outright (bare `mysql_role:`) warns not at all.
+    private def self.redirect_deprecation_lookup(name : String, collections : Array(String)? = nil) : RedirectDeprecation?
       # The bare apt_key entry is keyed as-written (real echoes "apt_key"),
       # so it must win before the qualification below.
       if entry = REDIRECT_DEPRECATIONS[name]?
@@ -591,20 +576,42 @@ module Krikri
         # deprecation at the hop whose routing entry carries it.
         return redirect_deprecation_at_hop(name)
       end
-      MODULE_SEARCH_COLLECTIONS.each do |collection|
+      redirect_deprecation_bare_lookup(name, collections)
+    end
+
+    private def self.redirect_deprecation_bare_lookup(name : String, collections : Array(String)?) : RedirectDeprecation?
+      redirect_deprecation_first_hop_lookup(name) ||
+        redirect_deprecation_at_hop(name) ||
+        redirect_deprecation_scoped_lookup(name, collections) ||
+        redirect_deprecation_aws_lookup(name)
+    end
+
+    # A bare name whose builtin-runtime hop lands on a deprecated collection
+    # module warns with that hop's FQCN even when the target collection
+    # redirects further (`mysql_info` -> community.mysql.mysql_info ->
+    # ansible.mysql.mysql_info); real records the warning at the first hop.
+    private def self.redirect_deprecation_first_hop_lookup(name : String) : RedirectDeprecation?
+      target = CollectionIndex.builtin_module_redirect(name) ||
+               CollectionIndex.builtin_action_redirect(name) || return nil
+      if entry = REDIRECT_DEPRECATIONS[target]?
+        return {target, entry}
+      end
+      nil
+    end
+
+    private def self.redirect_deprecation_scoped_lookup(name : String, collections : Array(String)?) : RedirectDeprecation?
+      return nil unless collections
+      collections.each do |collection|
         qualified = "#{collection}.#{name}"
         if entry = REDIRECT_DEPRECATIONS[qualified]?
           return {qualified, entry}
         end
       end
-      # A bare name whose redirect chain visits a table entry warns with
-      # that hop, like real's loader (bare `digital_ocean:` hops onto
-      # community.digitalocean.digital_ocean; issue #2253).
-      if hit = redirect_deprecation_at_hop(name)
-        return hit
-      end
-      # amazon.aws is deliberately not in MODULE_SEARCH_COLLECTIONS, so a bare
-      # AWS name reaches the table through this explicit prefix (issue #865).
+      nil
+    end
+
+    # Bare AWS names reach the table through this explicit prefix (issue #865).
+    private def self.redirect_deprecation_aws_lookup(name : String) : RedirectDeprecation?
       qualified = "amazon.aws.#{name}"
       if entry = REDIRECT_DEPRECATIONS[qualified]?
         return {qualified, entry}
@@ -626,8 +633,8 @@ module Krikri
     # real kept the YAML tag on the name (as-written FQCN -> positioned
     # Origin; bare/ansible.legacy -> position-less `Origin: <unknown>`,
     # issue #973).
-    def self.redirect_deprecation_fqcn(name : String) : String?
-      if lookup = redirect_deprecation_lookup(name)
+    def self.redirect_deprecation_fqcn(name : String, collections : Array(String)? = nil) : String?
+      if lookup = redirect_deprecation_lookup(name, collections)
         lookup[0]
       end
     end
@@ -636,8 +643,8 @@ module Krikri
     # for one of the deprecations above: the loader's warning_text after the
     # "has been deprecated." stem, followed by Display's removal-version tail.
     # nil for every other name.
-    def self.redirect_deprecation_text(name : String) : String?
-      fqcn, entry = redirect_deprecation_lookup(name) || return nil
+    def self.redirect_deprecation_text(name : String, collections : Array(String)? = nil) : String?
+      fqcn, entry = redirect_deprecation_lookup(name, collections) || return nil
       # Display joins the loader's msg onto its removal tail through
       # join_sentences, terminating an unpunctuated msg with a period before
       # the tail. The result entry below keeps the loader's unpunctuated msg.
@@ -653,8 +660,8 @@ module Krikri
     # The `deprecations` result entry real attaches to every executed task
     # result for a deprecated module (live-verified: msg carries NO removal
     # tail; only the console line does). nil for every other name.
-    def self.redirect_deprecation_result_entry(name : String) : JSON::Any?
-      fqcn, entry = redirect_deprecation_lookup(name) || return nil
+    def self.redirect_deprecation_result_entry(name : String, collections : Array(String)? = nil) : JSON::Any?
+      fqcn, entry = redirect_deprecation_lookup(name, collections) || return nil
       JSON.parse({
         "msg"             => "#{fqcn} has been deprecated. #{entry[:warning_text]}",
         "collection_name" => entry[:collection],

@@ -309,7 +309,7 @@ module Krikri
 
     # Resolves a module key to its AVAILABLE_PLUGINS entry: FQCN/pseudo unchanged,
     # else collections: scope first (external module/file/action plugin; issues
-    # #1757/#2816/#2821), then MODULE_SEARCH_COLLECTIONS / builtin redirect. nil if none.
+    # #1757/#2816/#2821), then legacy paths / builtin-runtime redirect. nil if none.
     def self.resolve_module_name(raw : String, collections : Array(String)? = nil,
                                  collection_root : String? = nil) : String?
       if collections && !raw.includes?('.')
@@ -323,66 +323,80 @@ module Krikri
         end
       end
       return MODULE_ALIASES[raw] if MODULE_ALIASES.has_key?(raw)
-      return raw if AVAILABLE_PLUGINS.includes?(raw)
+      return raw if raw.includes?('.') && AVAILABLE_PLUGINS.includes?(raw)
       # An external module plugin (issue #1755) is registered, not compiled
       # in: resolving it here is the whole of "registration" - the task is
       # left with a real module name, so `Task#unavailable_module` is never
       # set and the task is dispatched rather than skipped.
       return raw if RuntimePluginRegistry.registered?(raw)
 
-      # ansible.legacy.<leaf> is the pre-collections lookup (legacy paths + builtin
-      # redirect), never a collection FQCN. Unresolved leaves take the unavailable
-      # flow, whose py runner finds library/<leaf> (issue #2791).
-      if leaf = legacy_namespace_leaf(raw)
-        if target = legacy_builtin_target(leaf)
+      if raw.includes?('.')
+        # ansible.legacy.<leaf> is the pre-collections lookup (legacy paths + builtin
+        # redirect), never a collection FQCN. Unresolved leaves take the unavailable
+        # flow, whose py runner finds library/<leaf> (issue #2791).
+        if leaf = legacy_namespace_leaf(raw)
+          if target = legacy_builtin_target(leaf)
+            return target
+          end
+        end
+
+        # A spelling ansible-core's own ansible_builtin_runtime.yml redirects
+        # onto a module that moved out of ansible-core: real's loader chases
+        # that hop and RUNS the target module, so the task must not be dropped
+        # as an unavailable plugin. One shared lookup over the baked redirect
+        # table, instead of a hand-copied MODULE_ALIASES pair per moved module
+        # (issue #2341, darkwizard242.serverspec's `ansible.builtin.gem:`).
+        if target = builtin_runtime_redirect_target(raw)
           return target
         end
-      end
 
-      # A spelling ansible-core's own ansible_builtin_runtime.yml redirects
-      # onto a module that moved out of ansible-core: real's loader chases
-      # that hop and RUNS the target module, so the task must not be dropped
-      # as an unavailable plugin. One shared lookup over the baked redirect
-      # table, instead of a hand-copied MODULE_ALIASES pair per moved module
-      # (issue #2341, darkwizard242.serverspec's `ansible.builtin.gem:`).
-      if target = builtin_runtime_redirect_target(raw)
-        return target
-      end
-
-      if collections
-        collections.each do |collection|
-          qualified = "#{collection}.#{raw}"
-          return qualified if RuntimePluginRegistry.registered?(qualified)
+        if collections
+          collections.each do |collection|
+            qualified = "#{collection}.#{raw}"
+            return qualified if RuntimePluginRegistry.registered?(qualified)
+          end
         end
+
+        # Real chases a module's FULL redirect chain - ansible-core's own
+        # runtime routing and then the target collection's plugin_routing -
+        # before loading anything, so a bare name like `ec2_group:`
+        # (amazon.aws.ec2_group -> amazon.aws.ec2_security_group) runs the
+        # target module this engine implements (issue #3226).
+        if target = redirect_chain_plugin_target(raw)
+          return target
+        end
+
+        # An FQCR with subdir segments runs the RESOURCE module of that
+        # collection, not a module named after the whole dotted leaf: real
+        # executes plugins/modules/<resource>.py for
+        # `ns.coll.subdir.resource`, so it maps onto this engine's own
+        # plugin for the same `ns.coll.<resource>` name. Only when krikri's
+        # captured collection tree really resolves it (see
+        # CollectionIndex.fqcr_subdir_resolves?) - a subdir or resource the
+        # captured release lacks is not something real would run either, and
+        # this engine must not invent a module for it.
+        if canonical = collection_subdir_module_name(raw)
+          return canonical if AVAILABLE_PLUGINS.includes?(canonical)
+        end
+
+        return nil
       end
 
-      MODULE_SEARCH_COLLECTIONS.each do |collection|
-        qualified = "#{collection}.#{raw}"
-        return qualified if AVAILABLE_PLUGINS.includes?(qualified)
+      # A bare name only searches legacy paths and the last-ditch
+      # ansible.builtin.<leaf> builtin-runtime redirect: real's default
+      # `collections:` list is empty, so its loader never scans an unscoped
+      # collection (loader.py's collection-candidate branch is skipped).
+      return raw if BARE_EXTENSION_MODULES.includes?(raw)
+      # A registered bare spelling that does have a builtin-runtime redirect
+      # keeps its as-written name in module result wording, which is the name
+      # real passes the module as _name; a non-redirected bare entry such as
+      # yum_versionlock must refuse instead of resolving.
+      if AVAILABLE_PLUGINS.includes?(raw) && builtin_redirected_bare_name?(raw)
+        return raw
       end
-
-      # Real chases a module's FULL redirect chain - ansible-core's own
-      # runtime routing and then the target collection's plugin_routing -
-      # before loading anything, so a bare name like `ec2_group:`
-      # (amazon.aws.ec2_group -> amazon.aws.ec2_security_group) runs the
-      # target module this engine implements (issue #3226).
-      if target = redirect_chain_plugin_target(raw)
+      if target = legacy_builtin_target(raw)
         return target
       end
-
-      # An FQCR with subdir segments runs the RESOURCE module of that
-      # collection, not a module named after the whole dotted leaf: real
-      # executes plugins/modules/<resource>.py for
-      # `ns.coll.subdir.resource`, so it maps onto this engine's own
-      # plugin for the same `ns.coll.<resource>` name. Only when krikri's
-      # captured collection tree really resolves it (see
-      # CollectionIndex.fqcr_subdir_resolves?) - a subdir or resource the
-      # captured release lacks is not something real would run either, and
-      # this engine must not invent a module for it.
-      if canonical = collection_subdir_module_name(raw)
-        return canonical if AVAILABLE_PLUGINS.includes?(canonical)
-      end
-
       nil
     end
 
@@ -480,9 +494,14 @@ module Krikri
       File.join(collections_tree_root(root), parts[0], parts[1])
     end
 
+    private def self.builtin_redirected_bare_name?(name : String) : Bool
+      !CollectionIndex.builtin_module_redirect(name).nil? ||
+        !CollectionIndex.builtin_action_redirect(name).nil?
+    end
+
     # The builtin-runtime redirect target for ansible.builtin./ansible.legacy. names
-    # (or nil). Bare names try MODULE_SEARCH_COLLECTIONS first (bare yum: stays
-    # native); qualified spellings reach a plugin only through this hop.
+    # (or nil). A bare name reaches the same hop through legacy_builtin_target
+    # (bare yum: stays native); qualified spellings reach a plugin only through this hop.
     private def self.builtin_runtime_redirect_target(raw : String) : String?
       parts = raw.split('.')
       return nil unless parts.size >= 3 && parts[0] == "ansible"
@@ -498,6 +517,7 @@ module Krikri
     private def self.redirect_chain_plugin_target(raw : String) : String?
       target = CollectionIndex.module_redirect_chain(raw)
       return nil if target == raw
+      target = MODULE_ALIASES[target] if MODULE_ALIASES.has_key?(target)
       return target if AVAILABLE_PLUGINS.includes?(target) || RuntimePluginRegistry.registered?(target)
       nil
     end

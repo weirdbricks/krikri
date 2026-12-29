@@ -326,9 +326,8 @@ describe "community.mysql unsupported-module redirect deprecation" do
 
   it "warns with the resolved community.mysql FQCN for the bare mysql_replication spelling" do
     # The bare unsupported spelling stays bare in task.module_name
-    # (resolve_module_name comes up empty), so this exercises
-    # MODULE_SEARCH_COLLECTIONS' qualification in
-    # redirect_deprecation_lookup.
+    # (resolve_module_name comes up empty), so this exercises the
+    # builtin-runtime redirect qualification in redirect_deprecation_lookup.
     success, output = run_play([
       "    - name: bare replication",
       "      mysql_replication:",
@@ -348,11 +347,16 @@ describe "community.mysql unsupported-module redirect deprecation" do
         "community.mysql.#{module_name} has been deprecated. " \
         "Use ansible.mysql.#{module_name} instead. " \
         "This feature will be removed from collection 'community.mysql' version 6.0.0.")
-      # The bare spelling must resolve to the same entry through
-      # MODULE_SEARCH_COLLECTIONS, despite the module being
-      # unimplemented.
-      Krikri::PlaybookParser.redirect_deprecation_text(module_name).must_equal(
-        Krikri::PlaybookParser.redirect_deprecation_text("community.mysql.#{module_name}"))
+      # A bare name with a builtin-runtime redirect resolves to the same
+      # entry despite the module being unimplemented.
+      if module_name == "mysql_replication"
+        Krikri::PlaybookParser.redirect_deprecation_text(module_name).must_equal(
+          Krikri::PlaybookParser.redirect_deprecation_text("community.mysql.#{module_name}"))
+      else
+        # mysql_role has no builtin-runtime redirect: real refuses the bare
+        # spelling outright and prints no deprecation warning (issue #3639).
+        Krikri::PlaybookParser.redirect_deprecation_text(module_name).must_be_nil
+      end
       entry = Krikri::PlaybookParser.redirect_deprecation_result_entry("community.mysql.#{module_name}")
       flunk("no deprecations result entry for #{module_name}") unless entry
       entry = entry.not_nil!

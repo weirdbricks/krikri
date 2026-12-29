@@ -3138,13 +3138,12 @@ describe Krikri::PlaybookParser do
   end
 
   describe "module name resolution" do
-    # Bare community.crypto short names (openssl_privatekey:,
-    # openssl_csr:, ...) resolve through MODULE_SEARCH_COLLECTIONS onto the
-    # native community.crypto plugins, whether or not the controller has
-    # the collection installed; the controller collection-set refusal only
-    # fires for names krikri genuinely cannot run.
+    # Bare community.crypto short names with a builtin-runtime redirect
+    # (openssl_privatekey:, openssl_csr:, ...) resolve onto the native
+    # community.crypto plugins; x509_certificate has no such redirect and is
+    # refused outside a collections: scope (issue #3639).
     describe "community.crypto short names" do
-      {% for short_name in %w[openssl_privatekey openssl_csr x509_certificate openssl_pkcs12 openssh_keypair] %}
+      {% for short_name in %w[openssl_privatekey openssl_csr openssl_pkcs12 openssh_keypair] %}
         {% cname = "resolves bare `" + short_name.id.stringify + ":` to community.crypto." + short_name.id.stringify %}
         it {{ cname }} do
           task = single_task(<<-YAML)
@@ -3155,6 +3154,36 @@ describe Krikri::PlaybookParser do
           task.module_name.must_equal("community.crypto.{{short_name.id}}")
         end
       {% end %}
+
+      it "refuses bare `x509_certificate:` without a collections: scope (no builtin-runtime redirect)" do
+        assert_raises_message(Krikri::UnresolvedModuleError,
+          "couldn't resolve module/action 'x509_certificate'. " \
+          "This often indicates a misspelling, missing collection, or incorrect module path.") do
+          Krikri::PlaybookParser.parse_string(<<-YAML)
+            - hosts: all
+              tasks:
+                - name: t
+                  x509_certificate:
+                    path: /tmp/x
+            YAML
+        end
+      end
+
+      it "refuses other bare collection short names lacking a builtin-runtime redirect" do
+        %w[podman_container yum_versionlock sudoers mysql_role].each do |name|
+          assert_raises_message(Krikri::UnresolvedModuleError,
+            "couldn't resolve module/action '#{name}'. " \
+            "This often indicates a misspelling, missing collection, or incorrect module path.") do
+            Krikri::PlaybookParser.parse_string("- hosts: all\n  tasks:\n    - name: t\n      #{name}:\n        x: 1\n")
+          end
+        end
+      end
+
+      it "does not warn a bare name real refuses outright but warns when scoped" do
+        Krikri::PlaybookParser.redirect_deprecation_fqcn("mysql_role").must_be_nil
+        Krikri::PlaybookParser.redirect_deprecation_fqcn("mysql_role", ["community.mysql"])
+          .must_equal("community.mysql.mysql_role")
+      end
 
       it "resolves bare x509_certificate through the play's collections: keyword" do
         task = Krikri::PlaybookParser.parse_string(<<-YAML
@@ -3271,9 +3300,8 @@ describe Krikri::PlaybookParser do
       end
     end
 
-    # The other collections already in MODULE_SEARCH_COLLECTIONS
-    # (ansible.builtin/legacy/posix, community.general/docker/
-    # mysql/postgresql) are regression-tested alongside the new one.
+    # Bare names still resolve through ansible-core's builtin-runtime
+    # redirects (apt_key is a native builtin, docker_container a redirect).
     describe "other collection short names (regression)" do
       it "resolves bare `apt_key:` to ansible.builtin.apt_key" do
         task = single_task(<<-YAML)
@@ -3295,8 +3323,7 @@ describe Krikri::PlaybookParser do
     end
 
     # issue #3190: community.rabbitmq.rabbitmq_plugin is redirected to
-    # from bare `rabbitmq_plugin:` via the builtin runtime; include it in
-    # MODULE_SEARCH_COLLECTIONS.
+    # from bare `rabbitmq_plugin:` via the builtin runtime.
     describe "community.rabbitmq short names (issue #3190)" do
       it "resolves bare `rabbitmq_plugin:` to community.rabbitmq.rabbitmq_plugin" do
         task = single_task(<<-YAML)

@@ -24,8 +24,21 @@ describe "openssl_certificate_info alias" do
       .must_equal("community.crypto.x509_certificate_info")
   end
 
-  it "resolves the bare canonical spelling through collection search" do
-    Krikri::PlaybookParser.resolve_module_name("x509_certificate_info")
-      .must_equal("community.crypto.x509_certificate_info")
+  it "refuses the bare canonical spelling like real (no builtin-runtime redirect, #3639)" do
+    # Real 2.21.6 refuses the bare community.crypto canonical name outright -
+    # its loader only reaches a collection from a bare name through a
+    # builtin-runtime redirect, and x509_certificate_info has none there
+    # (only the deprecated openssl_certificate_info spelling does).
+    assert_raises_message(Krikri::UnresolvedModuleError,
+      "couldn't resolve module/action 'x509_certificate_info'. " \
+      "This often indicates a misspelling, missing collection, or incorrect module path.") do
+      Krikri::PlaybookParser.parse_string(<<-YAML)
+        - hosts: all
+          tasks:
+            - name: t
+              x509_certificate_info:
+                path: /tmp/x
+        YAML
+    end
   end
 end
