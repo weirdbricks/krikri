@@ -3625,9 +3625,7 @@ module Krikri
         # `{{ true | ternary(lookup('file', <missing>), 'B') }}`: real
         # fails on the lookup, the fallback printed "B" (issue #2240).
         if detail = Krikri::LookupPluginError.executed_detail(ex.message)
-          error = Krikri::LookupPluginError.new(detail)
-          error.cause_record = Krikri::MergeVariablesLookup.config_cause_record(detail)
-          raise error
+          raise Krikri::LookupPluginError.from_engine_error(detail)
         end
         # A consumed MISS the engine raised while a filter ran (groupby's
         # missing group key, issue #2730) is real ansible's own failure, not

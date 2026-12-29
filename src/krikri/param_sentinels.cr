@@ -821,24 +821,39 @@ module Krikri
     detail ? "#{message}: #{detail}" : message
   end
 
+  # Python truthiness of a native JSON value: false/0/0.0/None, empty
+  # strings/containers falsy, everything else truthy. The ONE definition
+  # shared by the executor-side wire check and BasePlugin's per-param
+  # view (issue #3630: the two used to disagree on marked containers and
+  # marked None).
+  def self.python_native_truthy?(native : JSON::Any) : Bool
+    case raw = native.raw
+    when Bool         then raw
+    when Int64, Int32 then raw != 0
+    when Float64      then raw != 0.0
+    when Nil          then false
+    when String       then !raw.empty?
+    when Hash         then !native.as_h.empty?
+    when Array        then !native.as_a.empty?
+    else                   true
+    end
+  end
+
   # Python truthiness of a task-param value, native-type aware: a marked
-  # non-string literal carries its own truthiness (false/0/0.0 are falsy
-  # exactly like in Python), a nil/absent param is falsy, and a plain
-  # string is falsy only when empty - matching Python's bool("") without
-  # changing what any existing plugin saw (they got the same "" before).
+  # non-string literal (or lossless list) carries its own truthiness
+  # (false/0/0.0, None, and empty containers are falsy exactly like in
+  # Python), a nil/absent param is falsy, and a plain string is falsy
+  # only when empty - matching Python's bool("") without changing what
+  # any existing plugin saw (they got the same "" before).
   def self.python_param_truthy?(value : String?) : Bool
     return false if value.nil? || value.empty?
     if native = non_string_scalar(value)
-      case native.raw
-      when Bool    then native.as_bool
-      when Int64   then native.as_i64 != 0
-      when Float64 then native.as_f != 0.0
-      when Nil     then false
-      else              true
-      end
-    else
-      true
+      return python_native_truthy?(native)
     end
+    if members = list_param_members(value)
+      return !members.empty?
+    end
+    true
   end
 
   # Python's int() over one action-plugin argument, as ansible-core's

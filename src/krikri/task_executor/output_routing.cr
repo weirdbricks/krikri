@@ -113,18 +113,14 @@ module Krikri
     #
     # Both shapes reach this point: a raw invalid byte (a controller string
     # krikri built from bytes) and SurrogateEscape's twin for one (the wire
-    # form plugin results and template content use). One "?" per byte,
-    # because CPython's surrogateescape resyncs one byte at a time and each
-    # surrogate is its own encoding error.
+    # form plugin results and template content use). Real's custom
+    # encoding error handler returns `('?', exception.end)`, and CPython's
+    # UTF-8 encoder reports the MAXIMAL consecutive run of unpaired
+    # surrogates as one UnicodeEncodeError - so `abc\xff\xfe def`
+    # displays as `abc? def`, not `abc?? def` (issue #3630, live-verified
+    # vs ansible-core 2.21.6).
     def self.scrub_undecodable(text : String) : String
-      text = scrub_invalid_utf8(text)
-      return text unless text.matches?(TWIN_RANGE)
-      report_non_utf8
-      text.gsub(TWIN_RANGE, '?')
-    end
-
-    def self.scrub_invalid_utf8(text : String) : String
-      return text if text.valid_encoding?
+      return text if text.valid_encoding? && !text.matches?(TWIN_RANGE)
       report_non_utf8
 
       bytes = text.to_slice
@@ -132,14 +128,51 @@ module Krikri
         index = 0
         while index < bytes.size
           if length = SurrogateEscape.valid_sequence_length(bytes, index)
-            io.write(bytes[index, length])
-            index += length
+            if twin_at?(bytes, index, length)
+              io << '?'
+              index = skip_undecodable_run(bytes, index + length)
+            else
+              io.write(bytes[index, length])
+              index += length
+            end
           else
             io << '?'
-            index += 1
+            index = skip_undecodable_run(bytes, index + 1)
           end
         end
       end
+    end
+
+    def self.scrub_invalid_utf8(text : String) : String
+      return text if text.valid_encoding?
+      scrub_undecodable(text)
+    end
+
+    # Whether the valid UTF-8 sequence at *index* is SurrogateEscape's
+    # private-use twin (U+F780..U+F7FF), which the display layer renders
+    # as "?" just like a raw invalid byte.
+    private def self.twin_at?(bytes : Bytes, index : Int32, length : Int32) : Bool
+      return false unless length == 3
+      codepoint = ((bytes[index].to_i32 & 0x0F) << 12) |
+                  ((bytes[index + 1].to_i32 & 0x3F) << 6) |
+                  (bytes[index + 2].to_i32 & 0x3F)
+      codepoint >= SurrogateEscape::TWIN_BASE &&
+        codepoint <= SurrogateEscape::TWIN_BASE + 0x7F
+    end
+
+    # Skips the rest of one contiguous undecodable run: consecutive raw
+    # invalid bytes and/or twin characters are one CPython encode error.
+    private def self.skip_undecodable_run(bytes : Bytes, index : Int32) : Int32
+      while index < bytes.size
+        length = SurrogateEscape.valid_sequence_length(bytes, index)
+        if length
+          break unless twin_at?(bytes, index, length)
+          index += length
+        else
+          index += 1
+        end
+      end
+      index
     end
 
     # Real's encoding error handler sits under every console write, not

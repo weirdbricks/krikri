@@ -422,9 +422,7 @@ module Krikri
 
       private def raise_strict_lookup_term_error(ex : KrikriJinja::TemplateError, expr : String) : Nil
         if detail = Krikri::LookupPluginError.executed_detail(ex.message)
-          error = Krikri::LookupPluginError.new(detail)
-          error.cause_record = Krikri::MergeVariablesLookup.config_cause_record(detail)
-          raise error
+          raise Krikri::LookupPluginError.from_engine_error(detail)
         end
         if detail = Krikri::PluginFailure.executed_filter_detail(ex.raw_message)
           raise Krikri::PluginFailure.filter_plugin_error(ex, detail)

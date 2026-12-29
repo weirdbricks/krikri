@@ -1,0 +1,16 @@
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: template vault error
+      debug:
+        msg: "{{ lookup('template', 'secret.txt') }}"
+      ignore_errors: true
+    - name: template vault error filtered
+      debug:
+        msg: "{{ lookup('template', 'secret.txt') | length }}"
+      ignore_errors: true
+    - name: unvault vault error
+      debug:
+        msg: "{{ lookup('unvault', 'secret.txt') }}"
+      ignore_errors: true

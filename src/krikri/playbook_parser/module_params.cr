@@ -298,6 +298,7 @@ module Krikri
       volumes_from device_cgroup_rules env_file sysctls storage_opts etc_hosts
       log_options log_opt mounts networks device_read_bps device_write_bps
       device_read_iops device_write_iops device_requests
+      comparisons healthcheck pull
     ]
     # containers.podman.podman_container's list-typed options (plus the raw
     # `command:`) keep their YAML list shape under the whole-value literal
@@ -315,6 +316,8 @@ module Krikri
       preserve_fd publish published published_ports quadlet_options requires
       secrets security_opt uidmap ulimit ulimits unsetenv volume volumes
       volumes_from
+      annotation blkio_weight_device cgroup_conf env env_merge etc_hosts
+      add_hosts generate_systemd label labels log_opt log_options sysctl tmpfs
     ]
 
     # The docker_container list wire: a list whose members are all
@@ -1219,7 +1222,9 @@ module Krikri
       when String
         yaml.as_s
       when Bool
-        yaml.as_bool.to_s
+        # Python str(bool) spelling ("True"/"False"), matching
+        # stringify_value and non_string_param_text (issue #3630).
+        python_bool_text(yaml.as_bool)
       when Int64, Int32
         # as_i64, not as_i: Int32 overflow silently dropped whole tasks (uid: 2147483659,
         # robertdebock.cve_2018_19788); YAML integers are not 32-bit bounded.

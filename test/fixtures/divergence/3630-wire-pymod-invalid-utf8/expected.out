@@ -1,0 +1,62 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [module exit surrogate msg] ***********************************************
+[ERROR]: Task failed: Refusing to deserialize an invalid UTF8 string value: 'utf-8' codec can't encode character '\udcff' in position 3: surrogates not allowed
+
+Task failed.
+Origin: <WORK>/playbook.yml:5:7
+
+3   gather_facts: false
+4   tasks:
+5     - name: module exit surrogate msg
+        ^ column 7
+
+<<< caused by >>>
+
+Refusing to deserialize an invalid UTF8 string value: 'utf-8' codec can't encode character '\udcff' in position 3: surrogates not allowed This check can be disabled with the `MODULE_STRICT_UTF8_RESPONSE` setting.
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Refusing to deserialize an invalid UTF8 string value: 'utf-8' codec can't encode character '\\udcff' in position 3: surrogates not allowed"}
+...ignoring
+
+TASK [show exit refusal] *******************************************************
+ok: [localhost] => {
+    "r1": {
+        "changed": false,
+        "exception": "(traceback unavailable)",
+        "failed": true,
+        "msg": "Task failed: Refusing to deserialize an invalid UTF8 string value: 'utf-8' codec can't encode character '\\udcff' in position 3: surrogates not allowed"
+    }
+}
+
+TASK [module fail surrogate msg] ***********************************************
+[ERROR]: Task failed: Refusing to deserialize an invalid UTF8 string value: 'utf-8' codec can't encode characters in position 3-4: surrogates not allowed
+
+Task failed.
+Origin: <WORK>/playbook.yml:12:7
+
+10       debug:
+11         var: r1
+12     - name: module fail surrogate msg
+         ^ column 7
+
+<<< caused by >>>
+
+Refusing to deserialize an invalid UTF8 string value: 'utf-8' codec can't encode characters in position 3-4: surrogates not allowed This check can be disabled with the `MODULE_STRICT_UTF8_RESPONSE` setting.
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Refusing to deserialize an invalid UTF8 string value: 'utf-8' codec can't encode characters in position 3-4: surrogates not allowed"}
+...ignoring
+
+TASK [show fail refusal] *******************************************************
+ok: [localhost] => {
+    "r2": {
+        "changed": false,
+        "exception": "(traceback unavailable)",
+        "failed": true,
+        "msg": "Task failed: Refusing to deserialize an invalid UTF8 string value: 'utf-8' codec can't encode characters in position 3-4: surrogates not allowed"
+    }
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=4    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=2   
+

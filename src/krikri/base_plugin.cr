@@ -545,27 +545,18 @@ module Krikri
       end
     end
 
-    # Python truthiness of one param, native-type aware: a marked
-    # non-string literal carries its own truthiness (false/0/0.0 and an
-    # empty mapping/list are falsy exactly like in Python), anything else
-    # is truthy unless it is absent or the empty string. Distinct from
-    # Krikri.python_param_truthy? because the demoted @params value has
-    # already lost the marker - the native value is consulted from
-    # @non_string_params instead.
+    # Python truthiness of one param, native-type aware: the demoted
+    # @params value has already lost its marker, so the native value is
+    # consulted from @non_string_params through the ONE shared definition
+    # the executor-side Krikri.python_param_truthy? also uses (issue
+    # #3630: the two copies disagreed on empty marked containers and
+    # marked None).
     protected def python_param_truthy?(key : String) : Bool
       if native = @non_string_params[key]?
-        case native.raw
-        when Bool    then native.as_bool
-        when Int64   then native.as_i64 != 0
-        when Float64 then native.as_f != 0.0
-        when Hash    then !native.as_h.empty?
-        when Array   then !native.as_a.empty?
-        else              true
-        end
-      else
-        value = @params[key]?
-        !value.nil? && !value.empty?
+        return Krikri.python_native_truthy?(native)
       end
+      value = @params[key]?
+      !value.nil? && !value.empty?
     end
 
     # module_utils get_bin_path(required=True) failure text: the module

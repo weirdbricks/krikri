@@ -1761,7 +1761,7 @@ module Krikri
       # have to attribute one fiber-wide evaluation sequence to individual
       # hosts.
       condition = false_condition_override || @last_false_condition
-      false_condition = condition == "false" ? JSON::Any.new(false) : JSON::Any.new(condition || "")
+      false_condition = (condition == "false" || condition == "False") ? JSON::Any.new(false) : JSON::Any.new(condition || "")
       skipped_result = {
         "changed"         => JSON::Any.new(false),
         "skipped"         => JSON::Any.new(true),

@@ -46,16 +46,43 @@ describe "non-string YAML literal param marker" do
     restored.try { |value| value.as_h["k"].as_a.map { |item| item.as_s? || item.raw } }.must_equal(["a,b", 1, "true"])
   end
 
-  it "applies Python truthiness to marked scalars and empty strings" do
-    Krikri.python_param_truthy?(Krikri::NON_STRING_PARAM_PREFIX + "false").must_equal(false)
-    Krikri.python_param_truthy?(Krikri::NON_STRING_PARAM_PREFIX + "0").must_equal(false)
-    Krikri.python_param_truthy?(Krikri::NON_STRING_PARAM_PREFIX + "0.0").must_equal(false)
-    Krikri.python_param_truthy?(Krikri::NON_STRING_PARAM_PREFIX + "true").must_equal(true)
-    Krikri.python_param_truthy?(Krikri::NON_STRING_PARAM_PREFIX + "89").must_equal(true)
-    Krikri.python_param_truthy?(Krikri::NON_STRING_PARAM_PREFIX + "1.5").must_equal(true)
+  it "applies Python truthiness to marked scalars, containers, None and empty strings" do
+    prefix = Krikri::NON_STRING_PARAM_PREFIX
+    Krikri.python_param_truthy?(prefix + "false").must_equal(false)
+    Krikri.python_param_truthy?(prefix + "0").must_equal(false)
+    Krikri.python_param_truthy?(prefix + "0.0").must_equal(false)
+    Krikri.python_param_truthy?(prefix + "true").must_equal(true)
+    Krikri.python_param_truthy?(prefix + "89").must_equal(true)
+    Krikri.python_param_truthy?(prefix + "1.5").must_equal(true)
+    Krikri.python_param_truthy?(prefix + "null").must_equal(false)
+    Krikri.python_param_truthy?(prefix + "{}").must_equal(false)
+    Krikri.python_param_truthy?(prefix + "[]").must_equal(false)
+    Krikri.python_param_truthy?(prefix + %({"a":1})).must_equal(true)
+    Krikri.python_param_truthy?(prefix + "[1]").must_equal(true)
+    Krikri.python_param_truthy?(Krikri::LIST_PARAM_PREFIX + "[]").must_equal(false)
+    Krikri.python_param_truthy?(Krikri::LIST_PARAM_PREFIX + %(["a"])).must_equal(true)
     Krikri.python_param_truthy?("").must_equal(false)
     Krikri.python_param_truthy?("0").must_equal(true)
     Krikri.python_param_truthy?(nil).must_equal(false)
+
+    # Shared native-value truthiness (also used by BasePlugin's param helper).
+    Krikri.python_native_truthy?(JSON::Any.new(nil)).must_equal(false)
+    Krikri.python_native_truthy?(JSON::Any.new(false)).must_equal(false)
+    Krikri.python_native_truthy?(JSON::Any.new(0_i64)).must_equal(false)
+    Krikri.python_native_truthy?(JSON::Any.new(0.0)).must_equal(false)
+    Krikri.python_native_truthy?(JSON::Any.new("")).must_equal(false)
+    Krikri.python_native_truthy?(JSON.parse("{}")).must_equal(false)
+    Krikri.python_native_truthy?(JSON.parse("[]")).must_equal(false)
+    Krikri.python_native_truthy?(JSON::Any.new(true)).must_equal(true)
+    Krikri.python_native_truthy?(JSON::Any.new("false")).must_equal(true)
+    Krikri.python_native_truthy?(JSON.parse("{\"a\":1}")).must_equal(true)
+    Krikri.python_native_truthy?(JSON.parse("[1]")).must_equal(true)
+  end
+
+  it "renders Bool as Python True/False and Nil as empty for list-param text" do
+    Krikri.non_string_param_text(JSON::Any.new(true)).must_equal("True")
+    Krikri.non_string_param_text(JSON::Any.new(false)).must_equal("False")
+    Krikri.non_string_param_text(JSON::Any.new(nil)).must_equal("")
   end
 
   it "names the Python types Ansible's crashes report for tagged literals" do

@@ -4260,7 +4260,7 @@ module Krikri
       # The bare literal `false` stays a bool, exactly as in the non-looped
       # shape (register_skip_result): a false_condition is the EXPRESSION
       # real echoes, and `false` was a bool before it was ever a string.
-      false_condition = condition == "false" ? JSON::Any.new(false) : JSON::Any.new(condition || "")
+      false_condition = (condition == "false" || condition == "False") ? JSON::Any.new(false) : JSON::Any.new(condition || "")
       entry = {
         "changed" => JSON::Any.new(false),
         "skipped" => JSON::Any.new(true),

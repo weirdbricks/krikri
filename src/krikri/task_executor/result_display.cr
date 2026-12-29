@@ -111,9 +111,9 @@ module Krikri
     # written text keeps its string form.
     private def self.when_value_json(text : String) : JSON::Any
       case text
-      when "false" then JSON::Any.new(false)
-      when "true"  then JSON::Any.new(true)
-      else              JSON::Any.new(text)
+      when "false", "False" then JSON::Any.new(false)
+      when "true", "True"   then JSON::Any.new(true)
+      else                       JSON::Any.new(text)
       end
     end
 

@@ -754,7 +754,7 @@ module Krikri
     # register shape plus the loop bindings (live-verified vs 2.19.11).
     private def include_loop_skip_entry(task : Task, host : Host, item : JSON::Any, idx : Int32) : JSON::Any
       condition = @last_false_condition
-      false_condition = condition == "false" ? JSON::Any.new(false) : JSON::Any.new(condition || "")
+      false_condition = (condition == "false" || condition == "False") ? JSON::Any.new(false) : JSON::Any.new(condition || "")
       entry = {
         "changed"         => JSON::Any.new(false),
         "skipped"         => JSON::Any.new(true),

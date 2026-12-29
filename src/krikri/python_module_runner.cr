@@ -2666,7 +2666,11 @@ module Krikri
     # object parse succeeds.
     def parse_module_output(stdout : String) : JSON::Any?
       idx = stdout.size
-      while pos = stdout.rindex('{', idx - 1)
+      # Guard idx > 0: rindex(char, -1) counts from the END of the string,
+      # so a failed parse of a JSON object starting at offset 0 re-found
+      # the same '{' forever (issue #3630: a module result with a lone
+      # surrogate escape hung py_module instead of failing).
+      while idx > 0 && (pos = stdout.rindex('{', idx - 1))
         # BigJson, not JSON.parse: a module can print an integer wider
         # than Int64 (Python ints are unbounded), which plain JSON.parse
         # turns into an "Invalid Int64" raise - the whole result silently
@@ -2681,6 +2685,7 @@ module Krikri
         if parsed
           return parsed if parsed.as_h?
         end
+        break if pos == 0
         idx = pos
       end
       nil
