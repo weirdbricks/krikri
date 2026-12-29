@@ -1,0 +1,48 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [flat list argument members] **********************************************
+ok: [localhost]
+
+TASK [show received args] ******************************************************
+ok: [localhost] => {
+    "msg": {
+        "ints": [
+            "5",
+            1
+        ],
+        "nested": [
+            [
+                "p,q",
+                "r"
+            ]
+        ],
+        "omitted": [
+            "a"
+        ],
+        "single": [
+            "a,b"
+        ],
+        "strs": [
+            "x,y",
+            "z"
+        ],
+        "templated": [
+            "true",
+            "a,b",
+            1
+        ],
+        "vals": [
+            "true",
+            1
+        ],
+        "vlans": [
+            "a,b",
+            1
+        ]
+    }
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=2    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+

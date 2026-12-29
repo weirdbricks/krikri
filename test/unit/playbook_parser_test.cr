@@ -355,7 +355,7 @@ describe Krikri::PlaybookParser do
         YAML
 
       task = playbook.plays[0].tasks[0]
-      task.params["name"].must_equal("a,b")
+      task.params["name"].must_equal(Krikri::LIST_PARAM_PREFIX + %(["a","b"]))
       task = playbook.plays[0].tasks[1]
       task.params["argv"].must_equal(%(["echo","hi"]))
       # `creates:` is a path, so a list there is real's str() text.
@@ -3607,10 +3607,10 @@ describe Krikri::PlaybookParser do
   end
 
   describe "module param encoding" do
-    # A plain list (Ansible's `type: list, elements: str`) stays
-    # comma-joined - the format every existing plugin's list params
-    # already expect (ports:, volumes:, includepkgs:, ...).
-    it "comma-joins a plain scalar list param" do
+    # A plain list (Ansible's `type: list, elements: str`) rides the
+    # lossless list marker as a JSON array (issue #3623); plugins still
+    # see its legacy comma-joined plain text after demotion.
+    it "encodes a plain scalar list param as a lossless JSON array" do
       task = single_task(<<-YAML)
         - name: t
           ansible.builtin.debug:
@@ -3623,7 +3623,7 @@ describe Krikri::PlaybookParser do
           community.docker.docker_container:
             includepkgs: [foo, bar, baz]
         YAML
-      other_task.params["includepkgs"].must_equal("foo,bar,baz")
+      other_task.params["includepkgs"].must_equal(Krikri::LIST_PARAM_PREFIX + %(["foo","bar","baz"]))
       task.params["msg"].must_equal("{{ item }}")
     end
 

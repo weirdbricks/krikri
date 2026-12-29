@@ -113,6 +113,38 @@ module Krikri
   # plugins (group_by/add_host) tell them apart.
   NON_STRING_MEMBER_PREFIX = "\u{E000}nonmember:"
 
+  # Prefix marking a non-empty flat scalar list literal as the lossless
+  # JSON array of its members (issue #3623). The old comma-joined wire could
+  # not carry a string member containing a comma and let string members
+  # looking like ints/bools/JSON be re-inferred, while an all-string list
+  # was indistinguishable from a plain comma-containing string. The payload
+  # is encode_native_wire_json's array JSON (bigint/non-finite sentinels
+  # included); BasePlugin still demotes it to the legacy comma-joined plain
+  # text so existing plugins keep their split(',') behavior.
+  LIST_PARAM_PREFIX = "\u{E000}list:"
+
+  # The JSON array behind a LIST_PARAM_PREFIX wire value, or nil for any
+  # other shape. Member types stay native (strings stay JSON strings and
+  # are never re-inferred from their text).
+  def self.list_param_value(value : String?) : JSON::Any?
+    return nil unless value && value.starts_with?(LIST_PARAM_PREFIX)
+    decoded = decode_native_wire_json(value[LIST_PARAM_PREFIX.size..])
+    decoded.as_a? ? decoded : nil
+  rescue JSON::ParseException
+    nil
+  end
+
+  def self.list_param_members(value : String?) : Array(JSON::Any)?
+    list_param_value(value).try(&.as_a)
+  end
+
+  # The legacy comma-joined plain text a lossless list marker demotes to on
+  # the plugin wire - the text stringify_value produced for each member
+  # before #3623.
+  def self.list_param_text(members : Array(JSON::Any)) : String
+    members.map { |member| member.as_s? || non_string_param_text(member) }.join(",")
+  end
+
   # Prefix marking a param value whose bytes are NOT valid UTF-8 - binary
   # module-arg data such as a slurp+b64decode'd corosync authkey passed as
   # `copy: content:` (bloxberg.corosync_pacemaker, issue #835). The plugin
@@ -348,17 +380,18 @@ module Krikri
     nil
   end
 
-  # The members of a parser comma-joined list param value, in wire
-  # order: a member the parser marked with NON_STRING_MEMBER_PREFIX (see
-  # that prefix's comment) as its decoded native scalar, every other
-  # member as its own plain text. nil when the value carries no member
-  # marker at all - a plain string, or a whole-value scalar literal
-  # (which rides NON_STRING_PARAM_PREFIX instead and stays
-  # #non_string_scalar's business). The plugin-side counterpart of the
-  # demotion every param-parse site performs: a plugin mirroring a real
-  # module's per-MEMBER type checking can still see the native types
-  # here, since the demoted @params text has lost the markers.
+  # The members of a list param value in wire order: a lossless
+  # LIST_PARAM_PREFIX marker decodes directly (issue #3623), while the
+  # legacy comma-joined form still decodes each NON_STRING_MEMBER_PREFIX
+  # member as its native scalar and every other member as plain text.
+  # nil when the value carries neither marker - a plain string or a
+  # whole-value scalar literal (which rides NON_STRING_PARAM_PREFIX
+  # instead and stays #non_string_scalar's business). Lets a plugin's
+  # per-member type checking see native types after @params demotion.
   def self.non_string_list_members(value : String?) : Array(JSON::Any)?
+    if members = list_param_members(value)
+      return members
+    end
     return nil unless value && value.includes?(NON_STRING_MEMBER_PREFIX)
     value.split(',').map do |part|
       non_string_member_scalar(part) || JSON::Any.new(part)
@@ -434,7 +467,7 @@ module Krikri
     return params unless hash
     marked = hash.each_value.any? do |value|
       text = value.as_s?
-      text && (text.includes?(NON_STRING_PARAM_PREFIX) || text.includes?(NON_STRING_MEMBER_PREFIX) || text.includes?(QUOTED_STRING_PARAM_PREFIX))
+      text && (text.starts_with?(LIST_PARAM_PREFIX) || text.includes?(NON_STRING_PARAM_PREFIX) || text.includes?(NON_STRING_MEMBER_PREFIX) || text.includes?(QUOTED_STRING_PARAM_PREFIX))
     end
     return params unless marked
 
@@ -450,6 +483,9 @@ module Krikri
   private def self.restore_native_param_value(value : JSON::Any) : JSON::Any
     text = value.as_s?
     return value unless text
+    if members = list_param_members(text)
+      return JSON::Any.new(members)
+    end
     if native = non_string_scalar(text)
       return native
     end
@@ -470,7 +506,7 @@ module Krikri
   # marked (the common case - no copying).
   def self.strip_non_string_param_markers(params : Hash(String, String)) : Hash(String, String)
     value_marked = params.each_value.any? do |v|
-      v.includes?(NON_STRING_PARAM_PREFIX) || v.includes?(NON_STRING_MEMBER_PREFIX) || v.includes?(QUOTED_STRING_PARAM_PREFIX)
+      v.starts_with?(LIST_PARAM_PREFIX) || v.includes?(NON_STRING_PARAM_PREFIX) || v.includes?(NON_STRING_MEMBER_PREFIX) || v.includes?(QUOTED_STRING_PARAM_PREFIX)
     end
     key_marked = params.each_key.any? { |k| k.starts_with?(VARNAME_KEY_TYPE_PREFIX) }
     return params unless value_marked || key_marked
@@ -503,6 +539,9 @@ module Krikri
   def self.strip_non_string_markers_in_value(value : String) : String
     if quoted = quoted_string_scalar(value)
       return quoted
+    end
+    if members = list_param_members(value)
+      return list_param_text(members)
     end
     return value unless value.includes?(NON_STRING_PARAM_PREFIX) || value.includes?(NON_STRING_MEMBER_PREFIX)
     if (native = non_string_scalar(value)) || (native = non_string_member_scalar(value))

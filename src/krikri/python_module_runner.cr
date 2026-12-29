@@ -853,6 +853,8 @@ module Krikri
           args[key] = native
         elsif quoted = Krikri.quoted_string_scalar(value)
           args[key] = JSON::Any.new(quoted)
+        elsif members = Krikri.list_param_members(value)
+          args[key] = JSON::Any.new(members)
         elsif members = typed_member_list(value)
           args[key] = members
         else
@@ -885,22 +887,17 @@ module Krikri
         end
     end
 
-    # A parser comma-joined list param carrying NON_STRING_MEMBER_PREFIX-
-    # marked members (see param_sentinels.cr) reconstructs to a real JSON
-    # array here: real Ansible hands a module a YAML list arg as a list
-    # whose members keep their types (live-verified vs 2.19.11 -
-    # `r: ["{{ x }}", 1]` with an int x reaches a role-local module as
-    # [5, 1], r_type "list"), where this engine used to ship the
-    # comma-joined wire TEXT with the sentinel still inside it
-    # (issue #696: the module saw the string "5,\u{E000}nonmember:1").
-    # Marked members decode to their native YAML scalar; unmarked ones
-    # re-infer from text exactly the way typed_value re-infers a whole
-    # value - the engine's established py-module convention. nil when the
-    # value carries no member marker at all: a plain string arg (a list
-    # of only-string members is indistinguishable from one on the
-    # strings-only wire and stays a string, as before) or a whole-value
-    # JSON container, both unchanged.
+    # A parser list param reconstructs to a real JSON array here: a
+    # literal flat list rides LIST_PARAM_PREFIX directly (issue #3623),
+    # and the legacy comma-joined wire carrying NON_STRING_MEMBER_PREFIX-
+    # marked members still decodes member by member (issue #696: real
+    # hands a role-local module `["{{ x }}", 1]` with an int x as
+    # [5, 1], not the sentinel text). nil when the value carries neither
+    # list marker, so a plain string stays a string.
     def typed_member_list(value : String) : JSON::Any?
+      if members = Krikri.list_param_members(value)
+        return JSON::Any.new(members)
+      end
       return nil unless value.includes?(Krikri::NON_STRING_MEMBER_PREFIX)
       members = value.split(',').map do |part|
         native = Krikri.non_string_member_scalar(part) || Krikri.non_string_scalar(part)

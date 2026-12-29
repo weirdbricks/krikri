@@ -283,6 +283,9 @@ module Krikri
     # this only affects the templated form), or the plain text itself.
     private def group_source(raw : String) : JSON::Any
       return JSON::Any.new(nil) if raw == Krikri::NONE_SENTINEL
+      if members = Krikri.list_param_members(raw)
+        return JSON::Any.new(members)
+      end
       if native = Krikri.non_string_scalar(raw) || Krikri.non_string_member_scalar(raw)
         return native
       end

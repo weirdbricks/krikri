@@ -1303,6 +1303,9 @@ module Krikri
     # of its members carried the parser's non-string-scalar member marker;
     # the value unchanged otherwise. See the debug branch in #prepare_module_params.
     private def marked_list_as_json(value : String) : String
+      if members = Krikri.list_param_members(value)
+        return JSON::Any.new(members).to_json
+      end
       return value unless value.includes?(Krikri::NON_STRING_MEMBER_PREFIX)
       members = [] of JSON::Any
       value.split(',').each do |part|
@@ -1320,6 +1323,16 @@ module Krikri
       entry = table[module_name]?
       return nil unless entry
       return nil if entry["no_validate"]? || entry["supported"]? || entry["unsupported_kind"]?
+      # A lossless list marker must survive as its JSON array for
+      # invocation.module_args (issue #3623), even though the spec checks below
+      # work on the demoted legacy text.
+      params = params.transform_values do |value|
+        if members = Krikri.list_param_members(value)
+          JSON::Any.new(members).to_json
+        else
+          value
+        end
+      end
       params = Krikri.strip_non_string_param_markers(params)
       options = entry["options"]?.try(&.as_h?) || return nil
       return nil if options.empty?
@@ -1389,6 +1402,9 @@ module Krikri
     # A list-typed wire value: the JSON form first, then the
     # comma-joined one the demoter produces for a YAML list.
     private def convert_invocation_list(raw : String) : JSON::Any
+      if members = Krikri.list_param_members(raw)
+        return JSON::Any.new(members)
+      end
       parsed = parse_json_or_nil(raw)
       return parsed if parsed && parsed.as_a?
       JSON::Any.new(raw.split(",").map { |part| JSON::Any.new(part.strip) })
@@ -3350,7 +3366,7 @@ module Krikri
       {nil, members}
     end
 
-    private def check_choices(options : Hash(String, JSON::Any), provided : Hash(String, String), non_string_natives : Hash(String, JSON::Any) = {} of String => JSON::Any, non_string_lists : Hash(String, JSON::Any) = {} of String => JSON::Any, order : Array(String)? = nil) : String?
+    private def check_choices(options : Hash(String, JSON::Any), provided : Hash(String, String), non_string_natives : Hash(String, JSON::Any) = {} of String => JSON::Any, non_string_lists : Hash(String, JSON::Any) = {} of String => JSON::Any, order : Array(String)? = nil) : String? # ameba:disable Metrics/CyclomaticComplexity
       ordered_option_pairs(options, order).each do |name, spec|
         raw = provided[name]?
         next unless raw
@@ -3371,7 +3387,9 @@ module Krikri
         # still a str to check_type_str/check_type_list (issue #3138).
         json = native.try(&.raw).is_a?(String) ? nil : parse_json_or_nil(raw)
         members =
-          if arr = json.try(&.as_a?)
+          if arr = non_string_lists[name]?.try(&.as_a?)
+            arr
+          elsif arr = json.try(&.as_a?)
             arr
           elsif spec["type"]?.try(&.as_s?) == "list"
             raw.split(',')

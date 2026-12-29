@@ -424,6 +424,10 @@ module Krikri
       raw = @params["output_encoding"]?
       return {nil, nil} if raw.nil?
       return {"utf-8", nil} if raw.empty? || raw == Krikri::NONE_SENTINEL
+      if members = Krikri.list_param_members(raw)
+        return {"utf-8", nil} if members.empty?
+        return {nil, "encode() argument 'encoding' must be str, not _AnsibleTaggedList"}
+      end
       if native = Krikri.non_string_scalar(raw)
         return {nil, template_encode_crash(native)} if Krikri.python_param_truthy?(raw)
         return {"utf-8", nil}

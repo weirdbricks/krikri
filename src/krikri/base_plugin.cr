@@ -682,6 +682,14 @@ module Krikri
       elsif (text = value.as_s?) && (quoted = Krikri.quoted_string_scalar(text))
         @quoted_string_params << key
         quoted
+      elsif (text = value.as_s?) && (members = Krikri.list_param_members(text))
+        # A literal flat list rides the lossless list marker (issue #3623):
+        # keep the native member types for plugins that ask, and demote to the
+        # legacy comma-joined plain text every plugin's own split(',') saw.
+        list_native = JSON::Any.new(members)
+        @non_string_params[key] = list_native
+        @non_string_member_lists[key] = members
+        Krikri.list_param_text(members)
       elsif (native = Krikri.non_string_scalar(value.as_s?))
         # A parser-marked non-string YAML literal: demote to the same plain
         # string stringify_value always produced (no plugin that never asks

@@ -6029,6 +6029,8 @@ module Krikri
                         JSON::Any.new(nil)
                       elsif quoted = Krikri.quoted_string_scalar(typed_text)
                         JSON::Any.new(quoted)
+                      elsif members = Krikri.list_param_members(typed_text)
+                        JSON::Any.new(members)
                       else
                         Krikri.non_string_scalar(value) || Krikri.non_string_scalar(typed_text) ||
                           PythonModuleRunner.typed_member_list(typed_text) ||
