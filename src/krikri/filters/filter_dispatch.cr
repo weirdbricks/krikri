@@ -327,7 +327,8 @@ module Krikri
           # literal (empty fields survive, an empty separator is a
           # ValueError), no separator / an explicit None splits on
           # whitespace runs, and a non-negative maxsplit keeps the
-          # remainder as the last field (issue #2724). A non-string
+          # remainder as the last field (issue #2724). An explicit None
+          # maxsplit is TypeError, never the default -1. A non-string
           # operand is str.split's own descriptor TypeError.
           positional, kwargs = split_positional_and_kwargs(filter_args, ["sep", "maxsplit"])
           separator_value = kwargs["sep"]? || positional[0]?
@@ -339,7 +340,7 @@ module Krikri
                         raise "must be str or None, not #{split_separator_type_name(separator_value)}"
                       end
           maxsplit_value = kwargs["maxsplit"]? || positional[1]?
-          maxsplit = if maxsplit_value.nil? || maxsplit_value.raw.nil?
+          maxsplit = if maxsplit_value.nil?
                        -1_i64
                      elsif (raw = maxsplit_value.raw).is_a?(Bool)
                        raw ? 1_i64 : 0_i64

@@ -1033,10 +1033,11 @@ module Krikri
         PluginFailure.message("filter", "ansible.builtin.split", detail), 0)
     end
 
+    # Only an omitted maxsplit defaults to -1; an explicit None reaches
+    # Python's int() conversion and raises TypeError (2.21.6).
     private def self.split_maxsplit(value : JSON::Any?) : Int64
       return -1_i64 unless value
       case raw = value.raw
-      when Nil     then -1_i64
       when Bool    then raw ? 1_i64 : 0_i64
       when Int64   then raw
       when String  then raise_split_error("'str' object cannot be interpreted as an integer")
