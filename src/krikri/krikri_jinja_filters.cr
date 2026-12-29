@@ -2025,10 +2025,80 @@ module Krikri
     # Python refuses anything else up front with "The <fqcn> input must be a
     # text type, not <python type>" before it ever looks at the PEM.
     private def self.crypto_filter_text(value : JSON::Any, name : String) : String
-      value.as_s? || raise KrikriJinja::TemplateError.new(
+      if (text = value.as_s?) && !Krikri.bigint_digits(text)
+        return text
+      end
+      raise KrikriJinja::TemplateError.new(
         PluginFailure.message("filter", name,
-          "The #{name} input must be a text type, not <class '#{py_raw_type_name(value.raw)}'>"), 0
+          "The #{name} input must be a text type, not #{python_value_type_repr(value)}"), 0
       )
+    end
+
+    # `type(value)`'s repr in the collection's own type messages: scalars
+    # keep their plain Python class while Jinja hands list/dict values to a
+    # filter as ansible's lazy containers (live-verified vs 2.21.6).
+    private def self.python_value_type_repr(value : JSON::Any) : String
+      name = case value.raw
+             when Array then "ansible._internal._templating._lazy_containers._AnsibleLazyTemplateList"
+             when Hash  then "ansible._internal._templating._lazy_containers._AnsibleLazyTemplateDict"
+             else            py_type_name(value)
+             end
+      "<class '#{name}'>"
+    end
+
+    # community.crypto's filter is a plain Python function
+    # `openssl_privatekey_info_filter(data, passphrase=None,
+    # return_private_key_data=False)`: Jinja's extra positional arguments
+    # bind to passphrase then return_private_key_data, and a call that does
+    # not bind fails with Python's own TypeError before the body runs
+    # (live-verified vs community.crypto 3.1.1).
+    private def self.openssl_privatekey_info_bound_options(args : Array(JSON::Any),
+                                                           kwargs : Hash(String, JSON::Any))
+      binding = "openssl_privatekey_info_filter()"
+      if args.size > 2
+        raise KrikriJinja::TemplateError.new(
+          PluginFailure.message("filter", "community.crypto.openssl_privatekey_info",
+            "#{binding} takes from 1 to 3 positional arguments but #{args.size + 1} were given"), 0)
+      end
+      options = {} of String => JSON::Any
+      options["passphrase"] = args[0] if args.size > 0
+      options["return_private_key_data"] = args[1] if args.size > 1
+      kwargs.each do |key, value|
+        unless key == "passphrase" || key == "return_private_key_data"
+          raise KrikriJinja::TemplateError.new(
+            PluginFailure.message("filter", "community.crypto.openssl_privatekey_info",
+              "#{binding} got an unexpected keyword argument '#{key}'"), 0)
+        end
+        if options.has_key?(key)
+          raise KrikriJinja::TemplateError.new(
+            PluginFailure.message("filter", "community.crypto.openssl_privatekey_info",
+              "#{binding} got multiple values for argument '#{key}'"), 0)
+        end
+        options[key] = value
+      end
+      {options["passphrase"]?, options["return_private_key_data"]?}
+    end
+
+    # The collection validates both options itself, before opening the key,
+    # reporting Python's type() repr (live-verified vs community.crypto
+    # 3.1.1 on ansible-core 2.21.6).
+    private def self.openssl_privatekey_info_passphrase(arg : JSON::Any?) : String?
+      return nil unless arg
+      raw = arg.raw
+      return nil if raw.nil?
+      return raw if raw.is_a?(String) && !Krikri.bigint_digits(raw)
+      raise KrikriJinja::TemplateError.new(
+        PluginFailure.message("filter", "community.crypto.openssl_privatekey_info",
+          "The passphrase option must be a text type, not #{python_value_type_repr(arg)}"), 0)
+    end
+
+    private def self.openssl_privatekey_info_return_flag(arg : JSON::Any?) : Bool
+      return false unless arg
+      raw = arg.raw
+      return raw if raw.is_a?(Bool)
+      raise KrikriJinja::TemplateError.new(
+        PluginFailure.message("filter", "community.crypto.openssl_privatekey_info",
+          "The return_private_key_data option must be a boolean, not #{python_value_type_repr(arg)}"), 0)
     end
 
     # ansible-core 2.21's Jinja2Loader re-runs PluginLoader#__init__ with the
@@ -3981,13 +4051,16 @@ module Krikri
         JSON::Any.new(info)
       end
 
-      KrikriJinjaFilters.register_json_filter("community.crypto.openssl_privatekey_info") do |value, _args, kwargs|
+      KrikriJinjaFilters.register_json_filter("community.crypto.openssl_privatekey_info") do |value, args, kwargs|
         name = "community.crypto.openssl_privatekey_info"
+        passphrase_arg, return_flag_arg = openssl_privatekey_info_bound_options(args, kwargs)
         text = crypto_filter_text(value, name)
+        passphrase = openssl_privatekey_info_passphrase(passphrase_arg)
+        return_private_key_data = openssl_privatekey_info_return_flag(return_flag_arg)
         info = Krikri::CryptoFilterCore.openssl_privatekey_info(
           text,
-          kwargs["passphrase"]?.try(&.as_s?),
-          kwargs["return_private_key_data"]?.try(&.raw) == true
+          passphrase,
+          return_private_key_data
         )
         unless info
           raise KrikriJinja::TemplateError.new(
