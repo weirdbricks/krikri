@@ -10,7 +10,7 @@
 #   bin/audit_ledger --stale                # show stale rows + git delta
 #   bin/audit_ledger --report [--json]      # per-kind coverage summary
 #   bin/audit_ledger --check                # gate: exit 1 when out of sync
-#   bin/audit_ledger audit [N] [--kind K] [--model M] [--dry-run]
+#   bin/audit_ledger audit [N] [--kind K] [--model M] [--log-file FILE] [--dry-run]
 #                                           # run the audit-sweep skill via crush run
 #
 # Stdlib-only Crystal (no shards), so it builds small and runs from every
@@ -861,8 +861,9 @@ module AuditLedger
     "Read .claude/skills/audit-sweep/SKILL.md and AUDIT.md, then run one audit-sweep batch for the next #{count} units#{scope}: first run bin/audit_ledger --next #{count}#{kind_flag}. Follow the skill's read-only subagent review, central confirmation against real ansible-core 2.21.6, issue filing, --mark, and one commit per batch. Do not fix findings in this run."
   end
 
-  def audit_args(root : String, count : Int32, kind_filter : String?, model : String?) : Array(String)
+  def audit_args(root : String, count : Int32, kind_filter : String?, model : String?, log_file : String?) : Array(String)
     args = ["run", "--yolo", "--cwd", root, "--model", model || DEFAULT_AUDIT_MODEL, "--reasoning-effort", "medium"]
+    args.concat(["--log-file", log_file]) if log_file
     args << audit_prompt(count, kind_filter)
     args
   end
@@ -900,12 +901,14 @@ module AuditLedger
     positional = [] of String
     kind_filter : String? = nil
     model : String? = nil
+    log_file : String? = nil
     dry_run = false
     show_help = false
     parser = OptionParser.new do |option_parser|
-      option_parser.banner = "Usage: audit_ledger audit [N] [--kind K] [--model M] [--dry-run]"
+      option_parser.banner = "Usage: audit_ledger audit [N] [--kind K] [--model M] [--log-file FILE] [--dry-run]"
       option_parser.on("--kind K", "Restrict the batch to one kind") { |value| kind_filter = value }
       option_parser.on("--model M", "Model passed to crush run (default #{DEFAULT_AUDIT_MODEL})") { |value| model = value }
+      option_parser.on("--log-file FILE", "Write Crush logs to FILE instead of the default") { |value| log_file = value }
       option_parser.on("--dry-run", "Print the crush command without running it") { dry_run = true }
       option_parser.on("-h", "--help", "Show this help") { show_help = true }
       option_parser.unknown_args { |args| positional.concat(args) }
@@ -925,7 +928,7 @@ module AuditLedger
     end
     return 2 unless validate_audit(count, kind_filter)
 
-    args = audit_args(root, count, kind_filter, model)
+    args = audit_args(root, count, kind_filter, model, log_file)
     if dry_run
       puts "crush #{args.map { |arg| arg.includes?(' ') ? arg.inspect : arg }.join(' ')}"
       return 0

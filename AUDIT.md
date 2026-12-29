@@ -71,11 +71,11 @@ Stdlib-only Crystal, built by `./build.sh`; no compile lock at run time.
   `audit_triage.cr`).
 - `--check` — exit 1 on missing row, dead row, malformed ledger, or an
   `audited`/`findings` row whose hash drifted. Coverage is reported, not gated.
-- `audit [N] [--kind K] [--model M] [--dry-run]` — launch one audit-sweep batch
-  through `crush run --yolo` (default 12 units, model
+- `audit [N] [--kind K] [--model M] [--log-file FILE] [--dry-run]` — launch one
+  audit-sweep batch through `crush run --yolo` (default 12 units, model
   `neuralwatt/deepseek-v4.1-flash`, medium reasoning effort), passing the skill
-  prompt and printing each target as `Auditing <path> ...`; `--dry-run` prints
-  the command without running it.
+  prompt and printing each target as `Auditing <path> ...`; `--log-file` sends
+  Crush's log to FILE, and `--dry-run` prints the command without running it.
 
 `bin/audit_argspec_gaps [--json]` ranks plugins by documented options from
 `data/argspecs.json` that appear nowhere in `plugins/<name>.cr`, and flags
