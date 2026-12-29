@@ -43,10 +43,9 @@ module Krikri
     end
 
     # Python's str()/repr() of a float (non-finite values lowercase
-    # inf/-inf/nan; finite values use Python's repr spelling). Delegates to
-    # the engine's canonical formatter.
+    # inf/-inf/nan; finite values use Python's repr spelling).
     def float(raw : Float64) : String
-      KrikriJinja.py_float_str(raw)
+      Krikri.python_float_text(raw)
     end
 
     # Python's repr() of a JSON value: True/False/None, single-quoted

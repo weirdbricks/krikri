@@ -1,0 +1,11 @@
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: write float text
+      copy:
+        content: 1234567890123456.7
+        dest: "{{ playbook_dir }}/float_out"
+    - name: show
+      debug:
+        msg: "{{ lookup('file', playbook_dir ~ '/float_out') }}"

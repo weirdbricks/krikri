@@ -158,15 +158,14 @@ module Krikri
     def self.py_float_repr(value : Float64) : String
       return "NaN" if value.nan?
       return (value > 0 ? "Infinity" : "-Infinity") if value.infinite?
-      # Finite floats use the engine's canonical Python repr spelling.
-      KrikriJinja.format_float(value)
+      Krikri.python_float_text(value)
     end
 
     # Python repr(float) in its str() spelling: identical to
     # py_float_repr except that str()/repr() name the non-finite values
     # lower-case ("inf", "nan"), which json.dumps never does.
     def self.py_float_str(value : Float64) : String
-      KrikriJinja.format_float(value)
+      Krikri.python_float_text(value)
     end
 
     # ---- yaml.dump ------------------------------------------------------

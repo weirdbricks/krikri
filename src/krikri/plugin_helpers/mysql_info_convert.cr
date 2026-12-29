@@ -120,20 +120,8 @@ module Krikri
         end
       end
 
-      # Python's float str(): Crystal spells exponents "1.0e+20" where
-      # Python drops the redundant ".0" and pads the exponent to two
-      # digits.
       def self.python_float_text(value : Float64) : String
-        return "nan" if value.nan?
-        return "inf" if value == Float64::INFINITY
-        return "-inf" if value == -Float64::INFINITY
-
-        text = value.to_s
-        if match = /(\A-?\d+(?:\.\d+)?)e([+-])(\d+)\z/.match(text)
-          mantissa = match[1].ends_with?(".0") ? match[1][0...-2] : match[1]
-          return "#{mantissa}e#{match[2]}#{match[3].rjust(2, '0')}"
-        end
-        text
+        Krikri.python_float_text(value)
       end
     end
   end

@@ -302,7 +302,7 @@ src/krikri/oneline_output.cr	engine	-	pending	-	-	-	-	-
 src/krikri/onepassword_lookup.cr	engine	-	pending	-	-	-	-	-
 src/krikri/output_banner.cr	engine	-	pending	-	-	-	-	-
 src/krikri/own_process_group.cr	engine	-	pending	-	-	-	-	-
-src/krikri/param_sentinels.cr	engine	-	findings	0.9.4293	82dfe40530	2bfdfec89804c3f2ba9906b61caea63644fe1b2acfd9a631f669f4557cef6544	#3631,#3632,#3633,#3634,#3635,#3636,#3637	omit/None wire core parity-clean vs pinned 2.21.6; findings: template content skip, float 1e15 text, "String" type name, int() unicode digits, stale ""->[] claim, NUL escape gap, doc drift
+src/krikri/param_sentinels.cr	engine	-	stale	0.9.4293	82dfe40530	2bfdfec89804c3f2ba9906b61caea63644fe1b2acfd9a631f669f4557cef6544	#3631,#3632,#3633,#3634,#3635,#3636,#3637	omit/None wire core parity-clean vs pinned 2.21.6; findings: template content skip, float 1e15 text, "String" type name, int() unicode digits, stale ""->[] claim, NUL escape gap, doc drift
 src/krikri/passwords.cr	engine	-	pending	-	-	-	-	-
 src/krikri/play_keywords.cr	engine	-	pending	-	-	-	-	-
 src/krikri/playbook_deadline.cr	engine	-	pending	-	-	-	-	-
@@ -620,7 +620,7 @@ src/krikri/variable_substitutor/jinja_var_resolver.cr	engine	engine:variable_sub
 src/krikri/variable_substitutor/quote_scan_state.cr	engine	engine:variable_substitutor	audited	0.9.4293	2de9d00544	586dfcf18e2bcee37fa5ac84d4025b2953525ec4ffc56039dc8fe93ce3392604	-	clean: audited with variable_substitutor group; no confirmed findings
 src/krikri/variable_substitutor/templated_origin_span.cr	engine	engine:variable_substitutor	audited	0.9.4293	2de9d00544	aa8c6cbae1c67d030173a3e067fe3496bd4482efcbc46f4f360c1c7f73fd99c9	-	clean: audited with variable_substitutor group; no confirmed findings
 src/krikri/variable_substitutor/undefined.cr	engine	engine:variable_substitutor	audited	0.9.4293	2de9d00544	8ffd0791ee4b357f7c2efbaca4f68ef6038765c1214bf83f50a8651ca2f1ae02	-	clean: audited with variable_substitutor group; no confirmed findings
-src/krikri/variable_substitutor/variable_lookup.cr	engine	engine:variable_substitutor	findings	0.9.4293	2de9d00544	131345ad9f07a3936ff5983a0f8c2074ceb6a3519690eb50024d881345e32f9f	#3714,#3715,#3716	quality: split_dotted_parts scanner, bare rescues swallow plugin/recursion, dead python_repr_string
+src/krikri/variable_substitutor/variable_lookup.cr	engine	engine:variable_substitutor	stale	0.9.4293	2de9d00544	131345ad9f07a3936ff5983a0f8c2074ceb6a3519690eb50024d881345e32f9f	#3714,#3715,#3716	quality: split_dotted_parts scanner, bare rescues swallow plugin/recursion, dead python_repr_string
 src/krikri/vars_prompt.cr	engine	-	pending	-	-	-	-	-
 src/krikri/vault.cr	engine	-	pending	-	-	-	-	-
 src/krikri/vault_cli.cr	engine	-	pending	-	-	-	-	-
@@ -2312,6 +2312,7 @@ test/fixtures/divergence/3630-lookup-first-found-query-split/	divergence-case	co
 test/fixtures/divergence/3630-lookup-template-unvault-vault-errors/	divergence-case	corpus:3630-lookup-template-unvault-vault-errors	pending	-	-	-	-	-
 test/fixtures/divergence/3630-merge-variables-repr-control/	divergence-case	corpus:3630-merge-variables-repr-control	pending	-	-	-	-	-
 test/fixtures/divergence/3630-wire-pymod-invalid-utf8/	divergence-case	corpus:3630-wire-pymod-invalid-utf8	pending	-	-	-	-	-
+test/fixtures/divergence/3632-float-text-1e15-boundary/	divergence-case	corpus:3632-float-text-1e15-boundary	pending	-	-	-	-	-
 test/fixtures/divergence/live/cases.txt#1445	divergence-case	corpus:live:1445	pending	-	-	-	-	-
 test/fixtures/divergence/live/cases.txt#1451	divergence-case	corpus:live:1451	pending	-	-	-	-	-
 test/fixtures/divergence/live/cases.txt#1466	divergence-case	corpus:live:1466	pending	-	-	-	-	-
@@ -4219,6 +4220,7 @@ test/integration/divergence_cases/3630-lookup-first-found-query-split.cr	diverge
 test/integration/divergence_cases/3630-lookup-template-unvault-vault-errors.cr	divergence-case	corpus:3630-lookup-template-unvault-vault-errors	pending	-	-	-	-	-
 test/integration/divergence_cases/3630-merge-variables-repr-control.cr	divergence-case	corpus:3630-merge-variables-repr-control	pending	-	-	-	-	-
 test/integration/divergence_cases/3630-wire-pymod-invalid-utf8.cr	divergence-case	corpus:3630-wire-pymod-invalid-utf8	pending	-	-	-	-	-
+test/integration/divergence_cases/3632-float-text-1e15-boundary.cr	divergence-case	corpus:3632-float-text-1e15-boundary	pending	-	-	-	-	-
 test/integration/divergence_corpus_test.cr	test-integration	-	pending	-	-	-	-	-
 test/integration/dnf_action_backend_resolution_test.cr	test-integration	-	pending	-	-	-	-	-
 test/integration/dnf_action_level_until_test.cr	test-integration	-	pending	-	-	-	-	-

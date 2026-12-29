@@ -823,7 +823,9 @@ module Krikri
   # Python str(float): repr's shortest round-trip spelling, with str()'s
   # lower-case names for the non-finite values and repr's two-digit signed
   # exponent. Shared by param demotion and the plugin-side Python-message
-  # formatters.
+  # formatters. Python stays in plain decimal up to 1e16 (e.g.
+  # repr(1234567890123456.7) == "1234567890123456.8"), where Crystal's
+  # Float64#to_s already switched to e-notation at 1e15.
   def self.python_float_text(value : Float64) : String
     return "inf" if value.infinite? == 1
     return "-inf" if value.infinite? == -1
@@ -834,15 +836,42 @@ module Krikri
     else
       text = value.to_s
       if e_pos = text.index('e')
-        mantissa = text[0...e_pos].sub(/\.0\z/, "").sub(/\.\z/, "")
-        exponent = text[(e_pos + 1)..]
-        sign = exponent.starts_with?('-') ? "-" : "+"
-        digits = exponent.lstrip("+-").rjust(2, '0')
-        "#{mantissa}e#{sign}#{digits}"
+        if value.abs >= 1e-4 && value.abs < 1e16
+          decimal_float_text(text, e_pos)
+        else
+          scientific_float_text(text, e_pos)
+        end
       else
         text
       end
     end
+  end
+
+  private def self.decimal_float_text(text : String, e_pos : Int32) : String
+    mantissa = text[0...e_pos]
+    exponent = text[(e_pos + 1)..].to_i
+    negative = mantissa.starts_with?('-')
+    mantissa = mantissa[1..] if negative
+    int_part, _, frac_part = mantissa.partition('.')
+    digits = int_part + frac_part
+    point = int_part.size + exponent
+    expanded =
+      if point <= 0
+        "0.#{"0" * -point}#{digits}"
+      elsif point >= digits.size
+        "#{digits}#{"0" * (point - digits.size)}.0"
+      else
+        "#{digits[0...point]}.#{digits[point..]}"
+      end
+    negative ? "-#{expanded}" : expanded
+  end
+
+  private def self.scientific_float_text(text : String, e_pos : Int32) : String
+    mantissa = text[0...e_pos].sub(/\.0\z/, "").sub(/\.\z/, "")
+    exponent = text[(e_pos + 1)..]
+    sign = exponent.starts_with?('-') ? "-" : "+"
+    digits = exponent.lstrip("+-").rjust(2, '0')
+    "#{mantissa}e#{sign}#{digits}"
   end
 
   # The plugin-side view of BasePlugin#initialize's param parse, for the

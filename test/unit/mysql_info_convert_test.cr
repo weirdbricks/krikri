@@ -91,6 +91,7 @@ describe "mysql_info Python text renderings" do
     CONVERT.python_float_text(0.5).must_equal("0.5")
     CONVERT.python_float_text(0.0).must_equal("0.0")
     CONVERT.python_float_text(1e20).must_equal("1e+20")
+    CONVERT.python_float_text(1234567890123456.7).must_equal("1234567890123456.8")
     CONVERT.python_float_text(Float64::INFINITY).must_equal("inf")
   end
 end

@@ -26,4 +26,10 @@ describe Krikri::PyDump do
     Krikri::PyDump.yaml(JSON::Any.new(nil)).must_equal("null\n")
     Krikri::PyDump.yaml(JSON::Any.new("x")).must_equal("x\n")
   end
+
+  it "writes floats in Python str() spelling across the 1e15 boundary" do
+    Krikri::PyDump.py_float_repr(1234567890123456.7).must_equal("1234567890123456.8")
+    Krikri::PyDump.py_float_str(1234567890123456.7).must_equal("1234567890123456.8")
+    Krikri::PyDump.json(JSON::Any.new(1234567890123456.7)).must_equal("1234567890123456.8")
+  end
 end
