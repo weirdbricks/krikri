@@ -4512,15 +4512,16 @@ module Krikri
       raw_cmd = cmd.strip
       parts = begin
         PluginHelpers::ScriptCommandLine.split(raw_cmd)
-      rescue PluginHelpers::ScriptCommandLine::NoClosingQuotation
+      rescue ex : Shell::ShlexError
         # Python's shlex.split raises ValueError inside the action plugin,
         # so real reports it as an uncaught controller exception rather
         # than a loader lookup failure (issue #2559).
+        detail = ex.message.to_s
         return Krikri.mark_raised_action_exception(Krikri.mark_failed_key_order(JSON.parse({
           "changed"               => false,
           "failed"                => true,
-          "msg"                   => "Task failed: No closing quotation",
-          "_ansible_error_detail" => "No closing quotation",
+          "msg"                   => "Task failed: #{detail}",
+          "_ansible_error_detail" => detail,
           "_ansible_action_level" => true,
         }.to_json), FAILED_KEY_ORDER_MSG_FIRST))
       end

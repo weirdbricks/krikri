@@ -535,7 +535,7 @@ src/krikri/rsync_upload.cr	engine	-	pending	-	-	-	-	-
 src/krikri/run_options.cr	engine	-	pending	-	-	-	-	-
 src/krikri/runtime_plugin_registry.cr	engine	-	pending	-	-	-	-	-
 src/krikri/serial_batches.cr	engine	-	pending	-	-	-	-	-
-src/krikri/shell.cr	engine	-	findings	0.9.4293	78f812e484	54e1418d9d85bcf075cc0e67ea62e035f32efaa3eb47526edd2894cbfe4777fd	#3726,#3727,#3728,#3729	4 findings: shlex dquote escapes, malformed quoting, Unicode whitespace, quote safe-set divergence
+src/krikri/shell.cr	engine	-	stale	0.9.4293	78f812e484	54e1418d9d85bcf075cc0e67ea62e035f32efaa3eb47526edd2894cbfe4777fd	#3726,#3727,#3728,#3729	4 findings: shlex dquote escapes, malformed quoting, Unicode whitespace, quote safe-set divergence
 src/krikri/shell_env_state.cr	engine	-	pending	-	-	-	-	-
 src/krikri/shell_type_setting.cr	engine	-	pending	-	-	-	-	-
 src/krikri/spawn_error.cr	engine	-	pending	-	-	-	-	-
@@ -2344,6 +2344,7 @@ test/fixtures/divergence/3693-human-to-bytes-empty-unit/	divergence-case	corpus:
 test/fixtures/divergence/3694-relpath-relative-and-empty/	divergence-case	corpus:3694-relpath-relative-and-empty	pending	-	-	-	-	-
 test/fixtures/divergence/3698-environment-global-os-environ-leak/	divergence-case	corpus:3698-environment-global-os-environ-leak	pending	-	-	-	-	-
 test/fixtures/divergence/3702-read-paths-fqcn-object-only-test/	divergence-case	corpus:3702-read-paths-fqcn-object-only-test	pending	-	-	-	-	-
+test/fixtures/divergence/3727-script-trailing-backslash/	divergence-case	corpus:3727-script-trailing-backslash	pending	-	-	-	-	-
 test/fixtures/divergence/3733-template-environment-os-environ-leak/	divergence-case	corpus:3733-template-environment-os-environ-leak	pending	-	-	-	-	-
 test/fixtures/divergence/3739-template-empty-newline-sequence/	divergence-case	corpus:3739-template-empty-newline-sequence	pending	-	-	-	-	-
 test/fixtures/divergence/3740-template-output-encoding-encode/	divergence-case	corpus:3740-template-output-encoding-encode	pending	-	-	-	-	-
@@ -4302,6 +4303,7 @@ test/integration/divergence_cases/3693-human-to-bytes-empty-unit.cr	divergence-c
 test/integration/divergence_cases/3694-relpath-relative-and-empty.cr	divergence-case	corpus:3694-relpath-relative-and-empty	pending	-	-	-	-	-
 test/integration/divergence_cases/3698-environment-global-os-environ-leak.cr	divergence-case	corpus:3698-environment-global-os-environ-leak	pending	-	-	-	-	-
 test/integration/divergence_cases/3702-read-paths-fqcn-object-only-test.cr	divergence-case	corpus:3702-read-paths-fqcn-object-only-test	pending	-	-	-	-	-
+test/integration/divergence_cases/3727-script-trailing-backslash.cr	divergence-case	corpus:3727-script-trailing-backslash	pending	-	-	-	-	-
 test/integration/divergence_cases/3733-template-environment-os-environ-leak.cr	divergence-case	corpus:3733-template-environment-os-environ-leak	pending	-	-	-	-	-
 test/integration/divergence_cases/3739-template-empty-newline-sequence.cr	divergence-case	corpus:3739-template-empty-newline-sequence	pending	-	-	-	-	-
 test/integration/divergence_cases/3740-template-output-encoding-encode.cr	divergence-case	corpus:3740-template-output-encoding-encode	pending	-	-	-	-	-

@@ -1,0 +1,9 @@
+# Real ansible's script action shlex-splits its command line and raises
+# Python's ValueError for malformed quoting (issue #3727).
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: trailing backslash
+      script: "files/hello.sh\\"
+      ignore_errors: true

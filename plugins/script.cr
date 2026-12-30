@@ -49,11 +49,11 @@ module Krikri
       raw_cmd = cmd.strip
       parts = begin
         PluginHelpers::ScriptCommandLine.split(raw_cmd)
-      rescue PluginHelpers::ScriptCommandLine::NoClosingQuotation
+      rescue ex : Shell::ShlexError
         # The executor answers this before the plugin runs on a playbook
         # path; a direct dispatch keeps real's wording rather than running
         # a half-parsed command (issue #2559).
-        return PluginResult.new(changed: false, failed: true, msg: "No closing quotation")
+        return PluginResult.new(changed: false, failed: true, msg: ex.message.to_s)
       end
       script_path = parts[0]?
       return PluginResult.new(changed: false, failed: true, msg: "one of the following is required: _raw_params, cmd") if script_path.nil? || script_path.empty?
@@ -274,7 +274,7 @@ module Krikri
       raw_cmd = (@params["cmd"]? || @params["_raw_params"]? || "").strip
       script_path = begin
         PluginHelpers::ScriptCommandLine.split(raw_cmd).first?
-      rescue PluginHelpers::ScriptCommandLine::NoClosingQuotation
+      rescue Shell::ShlexError
         nil
       end
       remote_exec("rm -f #{shell_quote(script_path)}") if script_path

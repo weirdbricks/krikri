@@ -38,6 +38,12 @@ module Krikri
       single_quote(str)
     end
 
+    # Python's shlex.split raises ValueError for malformed quoting, which
+    # Ansible actions/modules surface as "No closing quotation" or "No
+    # escaped character" instead of silently dropping the bad tail.
+    class ShlexError < Exception
+    end
+
     # Python `shlex.split` in posix mode, the way Ansible modules
     # turn a multi-argument string param (e.g. podman_image's
     # pull_extra_args) into argv elements: whitespace-separated tokens,
@@ -83,34 +89,42 @@ module Krikri
 
     private def self.consume_single_quoted(chars : Array(Char), start : Int, current : IO::Memory) : Int
       i = start + 1
-      while i < chars.size && chars[i] != '\''
+      while i < chars.size
+        if chars[i] == '\''
+          return i + 1
+        end
         current << chars[i]
         i += 1
       end
-      i + 1
+      raise ShlexError.new("No closing quotation")
     end
 
     private def self.consume_double_quoted(chars : Array(Char), start : Int, current : IO::Memory) : Int
       i = start + 1
-      while i < chars.size && chars[i] != '"'
-        if chars[i] == '\\' && i + 1 < chars.size && "\\\"`$".includes?(chars[i + 1])
-          current << chars[i + 1]
+      while i < chars.size
+        if chars[i] == '"'
+          return i + 1
+        elsif chars[i] == '\\'
+          raise ShlexError.new("No escaped character") if i + 1 >= chars.size
+          if "\\\"`$".includes?(chars[i + 1])
+            current << chars[i + 1]
+          else
+            current << chars[i]
+            current << chars[i + 1]
+          end
           i += 2
         else
           current << chars[i]
           i += 1
         end
       end
-      i + 1
+      raise ShlexError.new("No closing quotation")
     end
 
     private def self.consume_escape(chars : Array(Char), start : Int, current : IO::Memory) : Int
-      if start + 1 < chars.size
-        current << chars[start + 1]
-        start + 2
-      else
-        start + 1
-      end
+      raise ShlexError.new("No escaped character") if start + 1 >= chars.size
+      current << chars[start + 1]
+      start + 2
     end
   end
 end

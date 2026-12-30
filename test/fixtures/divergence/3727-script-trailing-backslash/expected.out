@@ -1,0 +1,18 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [trailing backslash] ******************************************************
+[ERROR]: Task failed: No escaped character
+Origin: <WORK>/playbook.yml:7:7
+
+5   gather_facts: false
+6   tasks:
+7     - name: trailing backslash
+        ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: No escaped character"}
+...ignoring
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=1    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=1   
+
