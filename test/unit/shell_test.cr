@@ -107,8 +107,11 @@ describe Krikri::Shell do
       Krikri::Shell.shlex_split("--creds 'my user'").must_equal(["--creds", "my user"])
     end
 
-    it "honors double-quote backslash escapes for backslash, quote, backtick, dollar" do
-      Krikri::Shell.shlex_split(%q(a "b\"c\$d`e")).must_equal(["a", "b\"c$d`e"])
+    it "honors double-quote backslash escapes only for backslash and quote" do
+      Krikri::Shell.shlex_split(%q(a "b\"c\$d`e")).must_equal(["a", "b\"c\\$d`e"])
+      Krikri::Shell.shlex_split(%q("b\"c\$d`e")).must_equal(["b\"c\\$d`e"])
+      Krikri::Shell.shlex_split(%q("a\$b")).must_equal(["a\\$b"])
+      Krikri::Shell.shlex_split(%q("a\\b")).must_equal(["a\\b"])
     end
 
     it "backslash outside quotes escapes the next character" do

@@ -48,7 +48,8 @@ module Krikri
     # turn a multi-argument string param (e.g. podman_image's
     # pull_extra_args) into argv elements: whitespace-separated tokens,
     # single-quoted runs literal, double-quoted runs honoring backslash
-    # escapes for \ " ` $ and newline, backslash outside quotes escaping
+    # escapes only for \\ and " (like POSIX shlex, which keeps a backslash
+    # before $, ` and newline literal), backslash outside quotes escaping
     # the next character. Each returned token is one argv element, ready
     # to be shell-quoted individually for embedding in a command string.
     def self.shlex_split(s : String) : Array(String)
@@ -113,7 +114,7 @@ module Krikri
           return i + 1
         elsif chars[i] == '\\'
           raise ShlexError.new("No escaped character") if i + 1 >= chars.size
-          if "\\\"`$".includes?(chars[i + 1])
+          if "\\\"".includes?(chars[i + 1])
             current << chars[i + 1]
           else
             current << chars[i]
