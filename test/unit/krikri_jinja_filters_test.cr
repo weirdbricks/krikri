@@ -766,4 +766,16 @@ describe "Krikri::KrikriJinjaFilters Ansible tests and remaining filters" do
       render("{{ {'x': 1} is finished }}").must_equal("True")
     end
   end
+
+  # issue #3763: copy is defined in Python on the tagged base classes, not the
+  # lazy wrappers, so real prints a bound method named after that base.
+  it "reports copy on lazy containers as a tagged-base bound method" do
+    render("{{ ['a', 'b'] | attr('copy') | string }}")
+      .must_equal("<bound method _AnsibleTaggedList.copy of ['a', 'b']>")
+    render("{{ ['a', 'b'] | attr('copy') | type_debug }}").must_equal("method")
+    render("{{ {'a': 1} | attr('copy') | string }}")
+      .must_equal("<bound method _AnsibleTaggedDict.copy of {'a': 1}>")
+    render("{{ {'a': 1} | attr('copy') | type_debug }}").must_equal("method")
+    render("{{ ['a'] | list | attr('copy') | type_debug }}").must_equal("method")
+  end
 end
