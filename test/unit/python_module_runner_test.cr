@@ -1147,6 +1147,45 @@ describe Krikri::PythonModuleRunner do
     parsed["msg"].as_s.must_include("missing required arguments")
   end
 
+  it "shim wraps elements conversion failures as Elements value for option like real basic.py" do
+    skip_unless_python3
+    # Real _validate_elements reports each element failure on its own, naming
+    # the element's type and the elements type; the shim's shared outer try
+    # named the outer list option and type instead (issue #3635).
+    [
+      {"\"\"", "dict", "Elements value for option 'x' is of type str and we were unable to convert to dict: dictionary requested, could not parse JSON or key=value"},
+      {"[\"abc\"]", "dict", "Elements value for option 'x' is of type str and we were unable to convert to dict: dictionary requested, could not parse JSON or key=value"},
+      {"[1]", "dict", "Elements value for option 'x' is of type int and we were unable to convert to dict: <class 'int'> cannot be converted to a dict"},
+      {"\"\"", "int", "Elements value for option 'x' is of type str and we were unable to convert to int: \"''\" cannot be converted to an int"},
+      {"[1.5]", "int", "Elements value for option 'x' is of type float and we were unable to convert to int: \"1.5\" cannot be converted to an int"},
+    ].each do |value_json, elements, message|
+      ok, parsed, _err = run_shim_module("shim_elements_probe.py",
+        "from ansible.module_utils.basic import AnsibleModule\n" \
+        "module = AnsibleModule(argument_spec={'x': {'type': 'list', 'elements': '#{elements}'}})\n" \
+        "module.exit_json(changed=False)\n",
+        %({"ANSIBLE_MODULE_ARGS": {"x": #{value_json}}}))
+      ok.must_equal(false)
+      parsed["msg"].as_s.must_equal(message)
+    end
+
+    ok, parsed, _err = run_shim_module("shim_elements_probe.py",
+      "from ansible.module_utils.basic import AnsibleModule\n" \
+      "module = AnsibleModule(argument_spec={'x': {'type': 'list', 'elements': 'bool'}})\n" \
+      "module.exit_json(changed=False)\n",
+      %({"ANSIBLE_MODULE_ARGS": {"x": ""}}))
+    ok.must_equal(false)
+    parsed["msg"].as_s.must_include(
+      "Elements value for option 'x' is of type str and we were unable to convert to bool: The value '' is not a valid boolean.")
+
+    ok, parsed, _err = run_shim_module("shim_elements_probe.py",
+      "from ansible.module_utils.basic import AnsibleModule\n" \
+      "module = AnsibleModule(argument_spec={'x': {'type': 'list', 'elements': 'str'}})\n" \
+      "module.exit_json(changed=False, x=module.params['x'])\n",
+      %({"ANSIBLE_MODULE_ARGS": {"x": ""}}))
+    ok.must_equal(true)
+    parsed["x"].as_a.map(&.as_s).must_equal([""])
+  end
+
   it "shim rejects an unknown parameter with real's unsupported-parameters message" do
     skip_unless_python3
     # issue #2710: real AnsibleModule fails the module on a key outside the
