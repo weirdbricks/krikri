@@ -1,0 +1,14 @@
+# Issue #3742: template must leave sentinel-shaped variable bytes untouched.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    x: "\uE000\uE000N"
+  tasks:
+    - name: template marker value
+      ansible.builtin.template:
+        src: t.j2
+        dest: "{{ playbook_dir }}/out.txt"
+    - ansible.builtin.command: "od -An -tx1 {{ playbook_dir }}/out.txt"
+      register: od
+    - ansible.builtin.debug: var=od.stdout

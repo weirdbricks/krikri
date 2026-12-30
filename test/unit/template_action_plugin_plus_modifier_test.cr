@@ -175,6 +175,29 @@ describe Krikri::TemplateActionPlugin do
     FileUtils.rm_rf(dir) if dir
   end
 
+  # Issue #3742: the rendered content stays escaped until BasePlugin's one
+  # wire-boundary unescape; unescaping here corrupted sentinel-shaped values.
+  it "leaves sentinel-shaped variable and verbatim template text for the single wire unescape" do
+    dir = PluginSpecHelper.tmp_path("template-marker-unescape")
+    Dir.mkdir_p(dir)
+    raw = "\u{E000}\u{E000}N"
+    {"var.j2" => "{{ x }}\n", "verbatim.txt" => "#{raw}\n"}.each do |name, body|
+      path = File.join(dir, name)
+      File.write(path, body)
+      plugin = Krikri::TemplateActionPlugin.new(
+        {"src" => path, "dest" => File.join(dir, "#{name}.out")} of String => String,
+        {"x" => JSON::Any.new(Krikri.escape_user_markers(raw))} of String => JSON::Any,
+        Krikri::Host.new("testhost")
+      )
+      result = plugin.execute
+      result.success?.must_equal(true)
+      content = result.modified_params.not_nil!["content"]
+      Krikri.unescape_user_markers(content).must_equal("#{raw}\n")
+    end
+  ensure
+    FileUtils.rm_rf(dir) if dir
+  end
+
   # Real ansible words an out-of-range subscript on a plain list/tuple as
   # "object of type '<type>' has no attribute <index>" (live-verified vs
   # 2.21.6, including the filter-produced list `.split()[2]` used by

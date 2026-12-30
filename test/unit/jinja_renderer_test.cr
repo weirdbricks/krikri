@@ -663,6 +663,22 @@ describe Krikri::VariableSubstitutor::JinjaRenderer do
     renderer.render(%({{ lookup('template', '#{path}') }})).must_equal("value is computed\n")
   end
 
+  # Issue #3742: the template lookup keeps sentinel-shaped bytes in both the
+  # looked-up file's literal text and variable values for the caller's one
+  # display/wire unescape.
+  it "keeps sentinel-shaped literal and variable bytes in lookup('template') output" do
+    path = PluginSpecHelper.tmp_path("jinja_lookup_template_marker_test.j2")
+    Dir.mkdir_p(File.dirname(path))
+    raw = "\u{E000}\u{E000}N"
+    File.write(path, "lit:#{raw}\nvar:{{ x }}\n")
+
+    v = Hash(String, JSON::Any).new
+    v["x"] = JSON::Any.new(Krikri.escape_user_markers(raw))
+    renderer = Krikri::VariableSubstitutor::JinjaRenderer.new(v)
+    rendered = renderer.render(%({{ lookup('template', '#{path}') }}))
+    Krikri.unescape_user_markers(rendered).must_equal("lit:#{raw}\nvar:#{raw}\n")
+  end
+
   # ansible-core's template lookup renders through its strict-undefined
   # engine, so a file reading a variable nothing defines fails the task
   # (issue #1512) instead of rendering the empty value.

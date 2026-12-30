@@ -1305,6 +1305,10 @@ module Krikri
       # and the header overlay wins for keys it names, matching ansible's
       # TemplateOverrides._extract_template_overrides on top of kwargs.
       directive_options, content = LookupPlugins.extract_template_directive(content)
+      # Escape marker-namespace characters in the looked-up source so the
+      # caller's one wire/display unescape restores them verbatim; without it
+      # literal sentinel bytes in the file would decode into control chars.
+      content = Krikri.escape_user_markers(content)
       lexer_options = template_lexer_options(kwargs, directive_options)
       template_vars = kwargs["template_vars"]?.try(&.raw.as?(Hash(String, AnyValue))) || {} of String => AnyValue
       extra = template_metadata_vars(ctx, path, resolved)
