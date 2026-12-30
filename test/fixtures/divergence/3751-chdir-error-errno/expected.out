@@ -1,0 +1,17 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [command] *****************************************************************
+[ERROR]: Task failed: Module failed: Unable to change directory before execution: [Errno 20] Not a directory: b'<WORK>/priv.pem/sub'
+Origin: <WORK>/playbook.yml:5:7
+
+3   gather_facts: false
+4   tasks:
+5     - command: {cmd: pwd, chdir: "{{ playbook_dir }}/priv.pem/sub"}
+        ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "cmd": ["pwd"], "delta": null, "end": null, "msg": "Unable to change directory before execution.", "start": null, "stderr": "", "stderr_lines": [], "stdout": "", "stdout_lines": []}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=0    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+
