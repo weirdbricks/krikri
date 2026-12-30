@@ -630,10 +630,31 @@ module Krikri
     # filename reaches the message: single-quoted unless the path contains a
     # single quote (and no double quote), where CPython switches to double
     # quotes - `command: chdir: [/tmp]` renders the converted str arg as
-    # b"['/tmp']" (live-verified vs 2.21.6).
+    # b"['/tmp']" (live-verified vs 2.21.6). Backslashes, control bytes and
+    # non-ASCII bytes are escaped the way bytes_repr does in CPython
+    # (live-verified: chdir '/tmp/a\b' renders b'/tmp/a\\b').
     protected def python_bytes_repr(path : String) : String
       quote = path.includes?('\'') && !path.includes?('"') ? '"' : '\''
-      "b#{quote}#{path}#{quote}"
+      String.build do |io|
+        io << 'b' << quote
+        path.each_byte do |byte|
+          char = byte.unsafe_chr
+          case char
+          when quote then io << '\\' << char
+          when '\\'  then io << "\\\\"
+          when '\n'  then io << "\\n"
+          when '\r'  then io << "\\r"
+          when '\t'  then io << "\\t"
+          else
+            if byte < 0x20 || byte >= 0x7f
+              io << "\\x" << byte.to_s(16).rjust(2, '0')
+            else
+              io << char
+            end
+          end
+        end
+        io << quote
+      end
     end
 
     # The task's chdir: as Ansible sees it. Ansible gates EVERY chdir: use on
