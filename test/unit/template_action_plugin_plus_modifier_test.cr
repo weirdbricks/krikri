@@ -293,4 +293,53 @@ describe Krikri::TemplateActionPlugin do
   ensure
     FileUtils.rm_rf(dir) if dir
   end
+
+  # Issue #3734: DataLoader.get_text_file_contents decrypts a vault-armored
+  # template source before the UTF-8 decode, so a vaulted t.j2 renders its
+  # plaintext instead of copying the $ANSIBLE_VAULT armor to dest.
+  it "decrypts a vault-armored template source before rendering" do
+    with_vault do
+      dir = PluginSpecHelper.tmp_path("vaulted-template")
+      Dir.mkdir_p(dir)
+      path = File.join(dir, "t.j2")
+      File.write(path, Krikri::Vault.encrypt("secret={{ x }}\n", "spec-vault-pass"))
+      Krikri::Vault.password = "spec-vault-pass"
+
+      plugin = Krikri::TemplateActionPlugin.new(
+        {"src" => path, "dest" => File.join(dir, "out.txt")} of String => String,
+        {"x" => JSON::Any.new("DECRYPTED")} of String => JSON::Any,
+        Krikri::Host.new("testhost")
+      )
+      result = plugin.execute
+
+      result.success?.must_equal(true)
+      result.modified_params.not_nil!["content"].must_equal("secret=DECRYPTED\n")
+    ensure
+      FileUtils.rm_rf(dir) if dir
+    end
+  end
+
+  # Real's vault decrypt failure inside the template action unwinds as a task
+  # crash naming the template file as its cause Origin (live-verified 2.21.6).
+  it "reports a vault decrypt failure with the template file as Origin" do
+    with_vault do
+      dir = PluginSpecHelper.tmp_path("vaulted-template-no-secret")
+      Dir.mkdir_p(dir)
+      path = File.join(dir, "t.j2")
+      File.write(path, Krikri::Vault.encrypt("secret={{ x }}\n", "spec-vault-pass"))
+
+      plugin = Krikri::TemplateActionPlugin.new(
+        {"src" => path, "dest" => File.join(dir, "out.txt")} of String => String,
+        {} of String => JSON::Any,
+        Krikri::Host.new("testhost")
+      )
+      result = plugin.execute
+
+      result.success?.must_equal(false)
+      result.error_detail?.must_equal("Attempting to decrypt but no vault secrets found.")
+      result.error_origin?.must_equal(path)
+    ensure
+      FileUtils.rm_rf(dir) if dir
+    end
+  end
 end

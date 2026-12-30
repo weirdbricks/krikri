@@ -8,6 +8,7 @@ require "./jinja_host_context"
 require "./template_search_path_loader"
 require "./surrogate_escape"
 require "./base_action_plugin"
+require "./vault"
 require "./local_tmp"
 require "./template_syntax_error_text"
 require "./template_render_failure"
@@ -312,6 +313,20 @@ module Krikri
           return ActionResult.crash_failure(detail)
         end
         return ActionResult.failure("Failed to read template file: #{ex.message}", raised_exception: true)
+      end
+
+      # DataLoader.get_text_file_contents decrypts a vault-armored source
+      # (_decrypt_if_vault_data) before decoding it, so reading the raw file
+      # copied the $ANSIBLE_VAULT armor to dest instead of the plaintext. A
+      # decryption failure is an uncaught task crash whose caused-by Origin
+      # is the template file (live-verified against 2.21.6).
+      raw_content = String.new(template_bytes)
+      if raw_content.starts_with?("$ANSIBLE_VAULT;") && Krikri::Vault.encrypted?(raw_content)
+        begin
+          template_bytes = Krikri::Vault.maybe_decrypt(raw_content).to_slice
+        rescue ex : Krikri::Vault::Error
+          return ActionResult.crash_failure(Krikri::Vault.decrypt_failure_message(ex), origin: src)
+        end
       end
 
       # A source that is not valid UTF-8 is not a failure in real: its
