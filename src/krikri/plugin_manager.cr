@@ -92,12 +92,7 @@ module Krikri
     def self.transfer_failure_result(ex : SSHManager::TransferFailureError, vars : Hash(String, JSON::Any)?, host : Host) : JSON::Any
       if ex.connection_failure?
         detail = ex.message.to_s.strip
-        JSON.parse({
-          "changed"     => false,
-          "msg"         => SSHUnreachableMsg.unreachable_msg(detail, vars, host),
-          "stderr"      => detail,
-          "unreachable" => true,
-        }.to_json)
+        transport_unreachable_result(detail, vars, host)
       else
         JSON.parse({
           "changed" => false,
@@ -105,6 +100,19 @@ module Krikri
           "msg"     => ex.task_failure_msg,
         }.to_json)
       end
+    end
+
+    # Ansible's executor wraps every action exception in AnsibleTaskError, so
+    # the result it books (the one register:/failed_when: reads) carries the
+    # "Task failed: " prefix; the console path recomposes its own block from
+    # stderr instead of using this msg.
+    def self.transport_unreachable_result(detail : String, vars : Hash(String, JSON::Any)?, host : Host) : JSON::Any
+      JSON.parse({
+        "changed"     => false,
+        "msg"         => "Task failed: #{SSHUnreachableMsg.unreachable_msg(detail, vars, host)}",
+        "stderr"      => detail,
+        "unreachable" => true,
+      }.to_json)
     end
 
     # Whether *plugin_name* is an externally supplied module plugin (issue
