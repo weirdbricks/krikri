@@ -20,8 +20,25 @@ describe Krikri::VariableSubstitutor::JinjaVarResolver do
   end
 
   it "supplies omit only when no real variable has that name" do
-    resolver_for({} of String => JSON::Any).resolve("omit").try(&.raw).must_equal(Krikri::OMIT_SENTINEL)
+    omit = resolver_for({} of String => JSON::Any).resolve("omit").try(&.raw)
+    omit.must_be_instance_of(Krikri::OmitValue)
+    omit.as(Krikri::OmitValue).python_type_name.must_equal("_OmitType")
+    omit.as(Krikri::OmitValue).to_json_any.raw.must_equal(Krikri::OMIT_SENTINEL)
     resolver_for({"omit" => JSON::Any.new("mine")}).resolve("omit").try(&.raw).must_equal("mine")
+  end
+
+  it "treats omit as Ansible's _OmitType object rather than a sentinel string" do
+    # ansible-core 2.21.6: `'a' ~ omit` renders "a<<Omit>>" (str of the
+    # object), `'a' + omit` raises TypeError, and a bare output node still
+    # drops out of a rendered template.
+    renderer = Krikri::VariableSubstitutor::JinjaRenderer.new({} of String => JSON::Any)
+    renderer.render!("{% set x = 'a' ~ omit %}{{ x }}").must_equal("a<<Omit>>")
+    renderer.render!("{{ omit | string }}").must_equal("<<Omit>>")
+    renderer.render!("{{ omit == omit }}").must_equal("True")
+    error = assert_raises(KrikriJinja::TemplateError) do
+      renderer.render!("{{ 'a' + omit }}")
+    end
+    error.raw_message.must_equal(%(can only concatenate str (not "_OmitType") to str))
   end
 
   it "leaves unknown names to the engine" do

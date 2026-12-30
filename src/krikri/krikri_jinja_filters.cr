@@ -22,6 +22,7 @@ require "./vault"
 require "./task_executor/result_display"
 require "./krikri_jinja_lookups"
 require "./jinja_datetime"
+require "./variable_substitutor/omit_value"
 
 module Krikri
   # Jinja2 3.x's do_groupby yields _GroupTuple namedtuples: each pair
@@ -1948,6 +1949,7 @@ module Krikri
       case raw = value.raw
       when UndefFunction           then raise FunctionStorageError.new(raw.repr)
       when Nil                     then KrikriJinja::AnyValue.new("")
+      when OmitValue               then KrikriJinja::AnyValue.new(Krikri::OMIT_SENTINEL)
       when GroupTupleValue         then value
       when KrikriJinja::TupleValue then KrikriJinja::AnyValue.new(raw.items.map { |item| tuples_to_lists(item) })
       when Array, Hash             then tuples_to_lists(value)
@@ -1959,9 +1961,12 @@ module Krikri
       case raw = value.raw
       when GroupTupleValue         then value
       when KrikriJinja::TupleValue then KrikriJinja::AnyValue.new(raw.items.map { |item| tuples_to_lists(item) })
-      when Array                   then KrikriJinja::AnyValue.new(raw.map { |item| tuples_to_lists(item) })
-      when Hash                    then KrikriJinja::AnyValue.new(raw.transform_values { |item| tuples_to_lists(item) })
-      else                              value
+      when Array                   then KrikriJinja::AnyValue.new(raw.reject { |item| item.raw.is_a?(OmitValue) }.map { |item| tuples_to_lists(item) })
+      when Hash
+        kept = {} of String => KrikriJinja::AnyValue
+        raw.each { |key, item| kept[key] = tuples_to_lists(item) unless item.raw.is_a?(OmitValue) }
+        KrikriJinja::AnyValue.new(kept)
+      else value
       end
     end
 
@@ -2363,9 +2368,9 @@ module Krikri
       end
       # ansible-core exposes `omit` as a Jinja GLOBAL in every templating
       # context, so a `.j2` template file's `val != omit` / `x | default(omit)`
-      # resolves. Registered as the same sentinel every other path compares
-      # against, and derive_engine copies it into derived engines.
-      KrikriJinja.default_engine.register_global("omit", Krikri::OMIT_SENTINEL)
+      # resolves. Registered as the real `_OmitType` object (issue #3699),
+      # and derive_engine copies it into derived engines.
+      KrikriJinja.default_engine.register_global("omit", KrikriJinja::AnyValue.new(Krikri::OmitValue::INSTANCE))
       # range() consumes integer arguments, so an undefined marker argument
       # reports the missing name (real's marker trips in int conversion)
       # instead of an internal-class TypeError; the base CondExprUndefined

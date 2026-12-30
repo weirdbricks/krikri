@@ -477,6 +477,7 @@ module Krikri
       when "Array", "list"           then "list"
       when "Hash", "dict"            then "dict"
       when "tuple"                   then "tuple"
+      when "_OmitType"               then "_OmitType"
       end
     end
   end

@@ -9,6 +9,7 @@ require "../jinja_host_context"
 require "../template_search_path_loader"
 require "../engine_plugin_argument_error"
 require "./jinja_var_resolver"
+require "./omit_value"
 require "../krikri_jinja_filters"
 require "../unknown_filter"
 require "../ansible_value_tags"
@@ -426,6 +427,7 @@ module Krikri
       def self.engine_value_from_json(value : JSON::Any) : KrikriJinja::AnyValue
         case raw = value.raw
         when String
+          return KrikriJinja::AnyValue.new(Krikri::OmitValue::INSTANCE) if raw == Krikri::OMIT_SENTINEL
           # A YAML-parsed date/datetime stored in the variable/fact JSON as
           # its temporal wire marker (issue #3626) is a native Python
           # datetime.date/datetime, not a str: decode it back to the host
