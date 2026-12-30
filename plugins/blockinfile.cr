@@ -372,6 +372,9 @@ module Krikri
         rescue File::Error
           nil
         end
+        # chown clears setuid/setgid; restore the full mode as
+        # Ansible's chown-then-copystat order does.
+        File.chmod(temp_file, staging_temp_mode(path, 0o666, apply_task_mode: false))
       end
 
       # Ansible's atomic_move resolves a symlink dest to its TARGET

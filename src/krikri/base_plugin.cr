@@ -1696,8 +1696,11 @@ module Krikri
       end
 
       dest_mode = begin
-        if preserve_dest_mode && !File.symlink?(dest) && (info = File.info?(dest, follow_symlinks: false))
-          info.permissions.value.to_i32
+        # shutil.copystat preserves the full st_mode, special bits included,
+        # so an overwrite keeps e.g. a 4755 dest at 4755; Crystal's
+        # File::Info#permissions only carries the 0o777 bits.
+        if preserve_dest_mode && !File.symlink?(dest)
+          lstat_mode_bits(dest)
         end
       rescue File::Error
         # Stat itself failed (broken dest?) - fall through to the

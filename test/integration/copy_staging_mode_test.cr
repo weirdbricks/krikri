@@ -40,6 +40,12 @@ private def write_probe_script(dir : String, probe : String) : String
   script
 end
 
+private def special_mode_bits(path : String) : Int32
+  stat = uninitialized LibC::Stat
+  LibC.lstat(path, pointerof(stat)).must_equal(0)
+  (stat.st_mode & 0o7777).to_i32
+end
+
 describe "copy: staging temp never holds content wider than its final mode" do
   it "stages content with mode: 0600 at 0600 while the validate: command runs" do
     with_temp_dir do |dir|
@@ -101,6 +107,24 @@ describe "copy: staging temp never holds content wider than its final mode" do
       # That copy happens after validate: ran, which still sees the umask
       # default it saw before.
       File.read(probe).strip.must_equal("644")
+    end
+  end
+
+  it "preserves an existing dest's setuid, setgid and sticky bits" do
+    with_temp_dir do |dir|
+      {"4755" => 0o4755, "2755" => 0o2755, "1755" => 0o1755}.each do |label, bits|
+        dest = File.join(dir, "special-#{label}.conf")
+        File.write(dest, "old\n")
+        File.chmod(dest, bits)
+
+        result = PluginSpecHelper.run("copy", {
+          "content" => "new\n",
+          "dest"    => dest,
+        })
+
+        result["changed"].as_bool.must_equal(true)
+        special_mode_bits(dest).must_equal(bits)
+      end
     end
   end
 end

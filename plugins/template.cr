@@ -576,12 +576,15 @@ module Krikri
         # observed real case), real crashes the whole MODULE rather than
         # reporting the failure locally; final_rename_crash_result below
         # mirrors that.
-        begin
-          if !File.symlink?(dest) && (info = File.info?(dest, follow_symlinks: false))
+        if !File.symlink?(dest) && (info = File.info?(dest, follow_symlinks: false))
+          begin
             File.chown(temp_file, uid: info.owner_id.to_i, gid: info.group_id.to_i)
+          rescue File::Error
+            # Best-effort: non-root can't chown.
           end
-        rescue File::Error
-          # Best-effort: non-root can't chown.
+          # chown clears setuid/setgid; restore the full mode as
+          # Ansible's chown-then-copystat order does.
+          File.chmod(temp_file, staging_temp_mode(dest, 0o666))
         end
 
         # atomic_move's context capture, read BEFORE the move: the staged

@@ -1124,6 +1124,9 @@ module Krikri
           rescue File::Error
             nil
           end
+          # chown clears setuid/setgid; restore the full mode as
+          # Ansible's chown-then-copystat order does.
+          File.chmod(temp_file, staging_mode)
         end
 
         secontext = prewrite_selinux_context(dest)

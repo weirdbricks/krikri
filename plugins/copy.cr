@@ -1313,7 +1313,9 @@ module Krikri
             # Best-effort like atomic_move's EPERM-only tolerance: non-root
             # can't chown, and the rename still lands correct-mode content.
           end
-          File.chmod(path, info.permissions.value.to_i32)
+          if bits = lstat_mode_bits(dest)
+            File.chmod(path, bits)
+          end
         end
       rescue File::Error
         # Stat/chmod failed (broken dest?) - proceed without preservation.
@@ -1714,12 +1716,13 @@ module Krikri
         # settled to a read-only mode before the write cannot be opened by
         # its own non-root owner.
         File.write(temp_file, content, perm: 0o600)
-        File.chmod(temp_file, staging_temp_mode(dest, 0o666, preserve_dest_mode: keep_dest_attrs, src_mode: src_mode))
 
         # Ownership of an existing dest is still reconciled onto the temp
         # before the rename - but only in atomic_move's keep_dest_attrs
         # branch; a remote_src copy keeps the mode and owner its own
-        # staging gave it.
+        # staging gave it. chown must precede chmod: Linux clears setuid/
+        # setgid on chown, and Ansible's atomic_move chowns before copystat's
+        # mode copy for that reason.
         if keep_dest_attrs
           begin
             if !File.symlink?(dest) && (info = File.info?(dest, follow_symlinks: false))
@@ -1735,6 +1738,7 @@ module Krikri
             # ownership preservation.
           end
         end
+        File.chmod(temp_file, staging_temp_mode(dest, 0o666, preserve_dest_mode: keep_dest_attrs, src_mode: src_mode))
       rescue ex
         return {failure: PluginResult.new(changed: false, failed: true, msg: "Failed to write temporary file: #{ex.message}"), staged: nil}
       end

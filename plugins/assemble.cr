@@ -563,6 +563,9 @@ module Krikri
           # tolerates the EPERM here.
           nil
         end
+        # chown clears setuid/setgid; restore the full mode as Ansible's
+        # chown-then-copystat order does.
+        File.chmod(temp_file, mode)
       end
       begin
         File.rename(temp_file, dest)
