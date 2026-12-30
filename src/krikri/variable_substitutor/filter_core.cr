@@ -936,13 +936,18 @@ module Krikri
 
       private def self.parse_urlsplit_port(text : String) : Int64?
         return nil if text.empty?
-
-        port = text.to_i64? ||
-               raise ArgumentError.new("Port could not be cast to integer value as '#{text}'")
-        unless 0_i64 <= port <= 65_535_i64
+        # CPython validates isascii()/isdigit() before int(), so a sign or
+        # whitespace is a cast failure while only digit strings reach the
+        # range check (arbitrary precision, so huge digits are out of range).
+        unless text.each_char.all? { |char| char.ascii_number? }
+          raise ArgumentError.new("Port could not be cast to integer value as '#{text}'")
+        end
+        significant = text.lstrip('0')
+        return 0_i64 if significant.empty?
+        if significant.size > 5 || (significant.size == 5 && significant > "65535")
           raise ArgumentError.new("Port out of range 0-65535")
         end
-        port
+        significant.to_i64
       end
 
       # commonpath() - mirrors Python's os.path.commonpath: the longest
