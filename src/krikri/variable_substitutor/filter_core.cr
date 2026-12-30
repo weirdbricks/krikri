@@ -1013,30 +1013,52 @@ module Krikri
         char.ascii_alphanumeric? || char == '_'
       end
 
+      # Names hashlib.new accepts through its Python builtin fallback (or
+      # OpenSSL's own underscore aliases that Crystal's EVP_get_digestbyname
+      # does not resolve): CPython tries _hashlib.new first and then
+      # __get_builtin_constructor for these names (issue #3689).
+      private HASH_DIGEST_ALIASES = {
+        "blake2b"    => "BLAKE2b512",
+        "blake2s"    => "BLAKE2s256",
+        "sha3_224"   => "SHA3-224",
+        "sha3_256"   => "SHA3-256",
+        "sha3_384"   => "SHA3-384",
+        "sha3_512"   => "SHA3-512",
+        "sha512_224" => "SHA512-224",
+        "SHA512_224" => "SHA512-224",
+        "sha512_256" => "SHA512-256",
+        "SHA512_256" => "SHA512-256",
+        "shake_128"  => "SHAKE128",
+        "shake_256"  => "SHAKE256",
+      }
+
       # hash(algorithm='sha1') - wraps Python's hashlib.new(). Defaults to
-      # sha1. An unknown algorithm raises hashlib's own ValueError text,
-      # which keeps the spelling it was handed (`hash('NOPE')` reports
-      # 'NOPE') - live-verified vs 2.21.6 (issue #2771).
-      def self.hash(s : String, algorithm : String = "sha1") : String # ameba:disable Metrics/CyclomaticComplexity
-        openssl_name = case algorithm.downcase
-                       when "md5"                      then "MD5"
-                       when "sha1"                     then "SHA1"
-                       when "sha224"                   then "SHA224"
-                       when "sha256"                   then "SHA256"
-                       when "sha384"                   then "SHA384"
-                       when "sha512"                   then "SHA512"
-                       when "sha3_224"                 then "SHA3-224"
-                       when "sha3_256"                 then "SHA3-256"
-                       when "sha3_384"                 then "SHA3-384"
-                       when "sha3_512"                 then "SHA3-512"
-                       when "sha512_224", "sha512-224" then "SHA512-224"
-                       when "sha512_256", "sha512-256" then "SHA512-256"
-                       when "blake2b"                  then "BLAKE2b512"
-                       when "blake2s"                  then "BLAKE2s256"
-                       else
-                         raise "unsupported hash type #{algorithm}"
-                       end
-        digest(s, openssl_name)
+      # sha1. Ansible calls hashlib.new(algorithm) and hexdigest(), so the
+      # accepted surface is OpenSSL's digest table plus hashlib's builtin
+      # fallbacks, not a short hard-coded list (issue #3689). An unknown
+      # algorithm raises hashlib's own ValueError text, which keeps the
+      # spelling it was handed (`hash('NOPE')` reports 'NOPE') -
+      # live-verified vs 2.21.6 (issue #2771).
+      def self.hash(s : String, algorithm : String = "sha1") : String
+        name = HASH_DIGEST_ALIASES[algorithm]? || algorithm
+        d = begin
+          OpenSSL::Digest.new(name)
+        rescue OpenSSL::Error
+          raise "unsupported hash type #{algorithm}"
+        end
+        # hashlib.new accepts XOF digests, but Ansible calls hexdigest()
+        # with no length argument, which Python's shake objects reject
+        # (live-verified vs 2.21.6).
+        if shake_algorithm?(algorithm)
+          raise "hexdigest() missing required argument 'length' (pos 1)"
+        end
+        d.update(s)
+        d.final.hexstring
+      end
+
+      private def self.shake_algorithm?(algorithm : String) : Bool
+        name = algorithm.downcase.delete("-_")
+        name == "shake128" || name == "shake256"
       end
 
       # checksum() - always sha1 (Ansible's own hard-coded
