@@ -16,4 +16,17 @@ describe "Krikri::VarSubstitutor::FilterCore.to_uuid namespace" do
     dns = "6ba7b810-9dad-11d1-80b4-00c04fd430c8"
     VariableSubstitutor::FilterCore.to_uuid("config", dns).must_equal("cfba30b9-539e-5ea9-ae35-13d14fbbc589")
   end
+
+  it "accepts brace-wrapped and arbitrarily dashed namespaces like Python uuid.UUID" do
+    expected = "66b2f013-1baa-5313-9c8c-e6f1182e0e90"
+    VariableSubstitutor::FilterCore.to_uuid("x", "{361E6D51-FAEC-444A-9079-341386DA8E2E}").must_equal(expected)
+    VariableSubstitutor::FilterCore.to_uuid("x", "36-1E6D51-FAEC-444A-9079-341386DA8E2E").must_equal(expected)
+  end
+
+  it "rejects a malformed namespace with Ansible's wording" do
+    assert_raises_message(Exception,
+      "Invalid value 'not-a-uuid' for 'namespace': badly formed hexadecimal UUID string") do
+      VariableSubstitutor::FilterCore.to_uuid("x", "not-a-uuid")
+    end
+  end
 end
