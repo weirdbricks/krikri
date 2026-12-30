@@ -106,4 +106,34 @@ describe "template:'s {% include %} resolves against the role's templates/ root,
   ensure
     FileUtils.rm_rf(src_dir) if src_dir
   end
+
+  it "exposes the appended basedir and template directory in the template's ansible_search_path" do
+    # Real's template action extends task_vars['ansible_search_path'] in
+    # place with the loader basedir and the resolved template's directory
+    # before copying task_vars for the render, so the template itself sees
+    # both appended entries (and the duplicates a play task already has).
+    src_dir = File.tempname("template-search-path-vars")
+    Dir.mkdir_p(File.join(src_dir, "templates"))
+    File.write(File.join(src_dir, "templates", "m.j2"), "{{ ansible_search_path | join(\",\") }}")
+    playbook = File.join(src_dir, "playbook.yml")
+    File.write(playbook, <<-YAML)
+      - hosts: localhost
+        connection: local
+        gather_facts: false
+        tasks:
+          - name: template search path
+            ansible.builtin.template:
+              src: m.j2
+              dest: #{File.join(src_dir, "out.txt")}
+      YAML
+
+    output = IO::Memory.new
+    status = Process.run(BINARY, ["-i", INVENTORY, playbook], output: output, error: output, chdir: src_dir)
+
+    status.success?.must_equal(true, output.to_s)
+    expected = [src_dir, src_dir, File.join(src_dir, "templates")].join(",")
+    File.read(File.join(src_dir, "out.txt")).must_equal(expected)
+  ensure
+    FileUtils.rm_rf(src_dir) if src_dir
+  end
 end

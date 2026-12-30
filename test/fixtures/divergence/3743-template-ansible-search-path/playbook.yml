@@ -1,0 +1,11 @@
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: template search path
+      ansible.builtin.template:
+        src: m.j2
+        dest: out.txt
+    - ansible.builtin.command: cat out.txt
+      register: cat
+    - ansible.builtin.debug: var=cat.stdout
