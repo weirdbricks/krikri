@@ -508,7 +508,7 @@ module Krikri
           mod, flags = parsed
           if attr_flags != flags || mod == '-'
             before["attributes"] = JSON::Any.new(attr_flags)
-            after["attributes"] = JSON::Any.new(mod == '=' ? flags : "#{mod}#{flags}")
+            after["attributes"] = JSON::Any.new("#{mod}#{flags}")
           end
         end
       end
