@@ -591,7 +591,7 @@ src/krikri/task_executor/vars_context/param_substitution.cr	executor	engine:vars
 src/krikri/task_executor/vars_context/task_errors.cr	executor	engine:vars_context	pending	-	-	-	-	-
 src/krikri/task_executor/vars_context/task_var_rendering.cr	executor	engine:vars_context	pending	-	-	-	-	-
 src/krikri/task_lister.cr	engine	-	pending	-	-	-	-	-
-src/krikri/template_action_plugin.cr	engine	-	findings	0.9.4293	9694017c33	52f5ffbeefa77192a21ca561a67ac604bca216d2c9f9dae2ac0de06574a97c24	#3730,#3731,#3732,#3733,#3734,#3735,#3736,#3737,#3738,#3739,#3740,#3741,#3742,#3743,#3744,#3745	16 findings: content+src, mode preserve, metadata vars, environment ENV leak, vault decrypt, read error, empty src, #jinja2 header, newline_sequence x2, output_encoding, boolean parse, marker unescape, search path, duplicated helpers, stale comments; content+missing src covered by #3631
+src/krikri/template_action_plugin.cr	engine	-	stale	0.9.4293	9694017c33	52f5ffbeefa77192a21ca561a67ac604bca216d2c9f9dae2ac0de06574a97c24	#3730,#3731,#3732,#3733,#3734,#3735,#3736,#3737,#3738,#3739,#3740,#3741,#3742,#3743,#3744,#3745	16 findings: content+src, mode preserve, metadata vars, environment ENV leak, vault decrypt, read error, empty src, #jinja2 header, newline_sequence x2, output_encoding, boolean parse, marker unescape, search path, duplicated helpers, stale comments; content+missing src covered by #3631
 src/krikri/template_do_scanner.cr	engine	-	pending	-	-	-	-	-
 src/krikri/template_lookup_recursion.cr	engine	-	pending	-	-	-	-	-
 src/krikri/template_render_failure.cr	engine	-	pending	-	-	-	-	-
@@ -2336,6 +2336,7 @@ test/fixtures/divergence/3690-to-uuid-brace-namespace/	divergence-case	corpus:36
 test/fixtures/divergence/3691-set-filter-noniterable-wording/	divergence-case	corpus:3691-set-filter-noniterable-wording	pending	-	-	-	-	-
 test/fixtures/divergence/3692-set-filter-bool-int-equality/	divergence-case	corpus:3692-set-filter-bool-int-equality	pending	-	-	-	-	-
 test/fixtures/divergence/3693-human-to-bytes-empty-unit/	divergence-case	corpus:3693-human-to-bytes-empty-unit	pending	-	-	-	-	-
+test/fixtures/divergence/3733-template-environment-os-environ-leak/	divergence-case	corpus:3733-template-environment-os-environ-leak	pending	-	-	-	-	-
 test/fixtures/divergence/live/cases.txt#1445	divergence-case	corpus:live:1445	pending	-	-	-	-	-
 test/fixtures/divergence/live/cases.txt#1451	divergence-case	corpus:live:1451	pending	-	-	-	-	-
 test/fixtures/divergence/live/cases.txt#1466	divergence-case	corpus:live:1466	pending	-	-	-	-	-
@@ -4267,6 +4268,7 @@ test/integration/divergence_cases/3690-to-uuid-brace-namespace.cr	divergence-cas
 test/integration/divergence_cases/3691-set-filter-noniterable-wording.cr	divergence-case	corpus:3691-set-filter-noniterable-wording	pending	-	-	-	-	-
 test/integration/divergence_cases/3692-set-filter-bool-int-equality.cr	divergence-case	corpus:3692-set-filter-bool-int-equality	pending	-	-	-	-	-
 test/integration/divergence_cases/3693-human-to-bytes-empty-unit.cr	divergence-case	corpus:3693-human-to-bytes-empty-unit	pending	-	-	-	-	-
+test/integration/divergence_cases/3733-template-environment-os-environ-leak.cr	divergence-case	corpus:3733-template-environment-os-environ-leak	pending	-	-	-	-	-
 test/integration/divergence_corpus_test.cr	test-integration	-	pending	-	-	-	-	-
 test/integration/dnf_action_backend_resolution_test.cr	test-integration	-	pending	-	-	-	-	-
 test/integration/dnf_action_level_until_test.cr	test-integration	-	pending	-	-	-	-	-
@@ -4784,6 +4786,7 @@ test/integration/template_destpath_magic_var_test.cr	test-integration	-	pending	
 test/integration/template_diff_staged_src_header_test.cr	test-integration	-	pending	-	-	-	-	-
 test/integration/template_empty_macro_none_test.cr	test-integration	-	pending	-	-	-	-	-
 test/integration/template_empty_render_newline_test.cr	test-integration	-	pending	-	-	-	-	-
+test/integration/template_environment_magic_var_test.cr	test-integration	-	pending	-	-	-	-	-
 test/integration/template_follow_action_plugin_test.cr	test-integration	-	pending	-	-	-	-	-
 test/integration/template_for_loop_null_iteration_test.cr	test-integration	-	pending	-	-	-	-	-
 test/integration/template_for_loop_undefined_iteration_test.cr	test-integration	-	pending	-	-	-	-	-
