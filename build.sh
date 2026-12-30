@@ -196,7 +196,7 @@ while [[ $# -gt 0 ]]; do
             echo "  --clean    Remove build artifacts"
             echo ""
             echo "Environment:"
-            echo "  BUILD_PARALLELISM  Max concurrent crystal builds (default: min(nproc, 8))"
+            echo "  BUILD_PARALLELISM  Max concurrent crystal builds (default: nproc on EC2, else min(nproc, 8))"
             echo "  CRYSTAL_EXTRA_FLAGS  Extra compiler flags appended to every crystal build"
             echo "                     (e.g. -Duse_pcre2 -Duse_libyaml -Duse_iconv for the fork)"
             echo "  CRYSTAL_CACHE_DIR  Base dir for the per-target compiler caches"
@@ -469,15 +469,19 @@ REQUESTED_FLAVOR="$BUILD_MODE-$STATIC_WORD"
 # binary and the standalone plugins are mutually independent
 # `crystal build` invocations, so stale ones run concurrently - but
 # each release-mode compiler process peaks well over 1GB of RSS, so
-# the default is min(nproc, 8) rather than raw nproc: a big dev box
-# still saturates its cores on the handful of builds that exist here,
-# while a memory-tight CI runner must not be handed unbounded
-# parallelism. Override with BUILD_PARALLELISM=<N>.
+# the default outside EC2 is min(nproc, 8) rather than raw nproc: a big
+# dev box still saturates its cores on the handful of builds that exist
+# here, while a memory-tight CI runner must not be handed unbounded
+# parallelism. On EC2 (the workers have the RAM for it), use all cores.
+# Override with BUILD_PARALLELISM=<N>.
 if [ -n "$BUILD_PARALLELISM" ]; then
     PARALLEL_JOBS="$BUILD_PARALLELISM"
 else
     PARALLEL_JOBS=$(nproc 2>/dev/null || echo 4)
-    [ "$PARALLEL_JOBS" -gt 8 ] && PARALLEL_JOBS=8
+    if ! (command -v ec2-metadata >/dev/null 2>&1 &&
+          timeout 2 ec2-metadata --instance-id >/dev/null 2>&1); then
+        [ "$PARALLEL_JOBS" -gt 8 ] && PARALLEL_JOBS=8
+    fi
 fi
 
 # Persistent per-target compiler cache dirs, kept warm ACROSS runs.
