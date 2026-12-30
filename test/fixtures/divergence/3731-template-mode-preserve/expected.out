@@ -1,0 +1,23 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [Create the templates directory] ******************************************
+changed: [localhost]
+
+TASK [Create the secret template with mode 0600] *******************************
+changed: [localhost]
+
+TASK [template mode preserve] **************************************************
+changed: [localhost]
+
+TASK [ansible.builtin.stat] ****************************************************
+ok: [localhost]
+
+TASK [ansible.builtin.debug] ***************************************************
+ok: [localhost] => {
+    "msg": "mode=0600"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=5    changed=3    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+

@@ -2350,6 +2350,7 @@ test/fixtures/divergence/3702-read-paths-fqcn-object-only-test/	divergence-case	
 test/fixtures/divergence/3727-script-trailing-backslash/	divergence-case	corpus:3727-script-trailing-backslash	pending	-	-	-	-	-
 test/fixtures/divergence/3728-shlex-unicode-whitespace/	divergence-case	corpus:3728-shlex-unicode-whitespace	pending	-	-	-	-	-
 test/fixtures/divergence/3730-template-src-content-mutually-exclusive/	divergence-case	corpus:3730-template-src-content-mutually-exclusive	pending	-	-	-	-	-
+test/fixtures/divergence/3731-template-mode-preserve/	divergence-case	corpus:3731-template-mode-preserve	pending	-	-	-	-	-
 test/fixtures/divergence/3733-template-environment-os-environ-leak/	divergence-case	corpus:3733-template-environment-os-environ-leak	pending	-	-	-	-	-
 test/fixtures/divergence/3734-template-vault-decryption/	divergence-case	corpus:3734-template-vault-decryption	pending	-	-	-	-	-
 test/fixtures/divergence/3735-template-read-error-wording/	divergence-case	corpus:3735-template-read-error-wording	pending	-	-	-	-	-
@@ -4317,6 +4318,7 @@ test/integration/divergence_cases/3702-read-paths-fqcn-object-only-test.cr	diver
 test/integration/divergence_cases/3727-script-trailing-backslash.cr	divergence-case	corpus:3727-script-trailing-backslash	pending	-	-	-	-	-
 test/integration/divergence_cases/3728-shlex-unicode-whitespace.cr	divergence-case	corpus:3728-shlex-unicode-whitespace	pending	-	-	-	-	-
 test/integration/divergence_cases/3730-template-src-content-mutually-exclusive.cr	divergence-case	corpus:3730-template-src-content-mutually-exclusive	pending	-	-	-	-	-
+test/integration/divergence_cases/3731-template-mode-preserve.cr	divergence-case	corpus:3731-template-mode-preserve	pending	-	-	-	-	-
 test/integration/divergence_cases/3733-template-environment-os-environ-leak.cr	divergence-case	corpus:3733-template-environment-os-environ-leak	pending	-	-	-	-	-
 test/integration/divergence_cases/3734-template-vault-decryption.cr	divergence-case	corpus:3734-template-vault-decryption	pending	-	-	-	-	-
 test/integration/divergence_cases/3735-template-read-error-wording.cr	divergence-case	corpus:3735-template-read-error-wording	pending	-	-	-	-	-
