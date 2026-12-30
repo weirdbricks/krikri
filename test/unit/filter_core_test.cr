@@ -27,6 +27,13 @@ describe Krikri::VariableSubstitutor::FilterCore do
     ex.message.must_equal("'<' not supported between instances of 'int' and 'str'")
   end
 
+  # issue #3685: CPython lowercases only the text before an IPv6 zone
+  # identifier, leaving the zone's case untouched.
+  it "urlsplit preserves an IPv6 zone identifier's case" do
+    Krikri::VariableSubstitutor::FilterCore.urlsplit("http://[FE80::1%tESt]/", "hostname")
+      .as_s.must_equal("fe80::1%tESt")
+  end
+
   it "regex_replace substitutes every match with backreferences" do
     Krikri::VariableSubstitutor::FilterCore.regex_replace("v1.12.1", "^v?([0-9.]+)$", "\\1")
       .must_equal("1.12.1")

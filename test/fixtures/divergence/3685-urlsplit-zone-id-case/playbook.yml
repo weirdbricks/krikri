@@ -1,0 +1,7 @@
+# Issue #3685: urlsplit lowercases IPv6 zone identifiers
+
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - debug:
+        msg: "{{ 'http://[fe80::1%tESt]/' | urlsplit('hostname') | to_json }}"

@@ -2334,6 +2334,7 @@ test/fixtures/divergence/3681-literal-array-slice-fallback/	divergence-case	corp
 test/fixtures/divergence/3682-realpath-dangling-symlink/	divergence-case	corpus:3682-realpath-dangling-symlink	pending	-	-	-	-	-
 test/fixtures/divergence/3683-urlsplit-preprocessing/	divergence-case	corpus:3683-urlsplit-preprocessing	pending	-	-	-	-	-
 test/fixtures/divergence/3684-urlsplit-bracketed-host-validation/	divergence-case	corpus:3684-urlsplit-bracketed-host-validation	pending	-	-	-	-	-
+test/fixtures/divergence/3685-urlsplit-zone-id-case/	divergence-case	corpus:3685-urlsplit-zone-id-case	pending	-	-	-	-	-
 test/fixtures/divergence/3686-urlsplit-port-sign-parsing/	divergence-case	corpus:3686-urlsplit-port-sign-parsing	pending	-	-	-	-	-
 test/fixtures/divergence/3689-hash-missing-hashlib-algorithms/	divergence-case	corpus:3689-hash-missing-hashlib-algorithms	pending	-	-	-	-	-
 test/fixtures/divergence/3690-to-uuid-brace-namespace/	divergence-case	corpus:3690-to-uuid-brace-namespace	pending	-	-	-	-	-
@@ -4291,6 +4292,7 @@ test/integration/divergence_cases/3681-literal-array-slice-fallback.cr	divergenc
 test/integration/divergence_cases/3682-realpath-dangling-symlink.cr	divergence-case	corpus:3682-realpath-dangling-symlink	pending	-	-	-	-	-
 test/integration/divergence_cases/3683-urlsplit-preprocessing.cr	divergence-case	corpus:3683-urlsplit-preprocessing	pending	-	-	-	-	-
 test/integration/divergence_cases/3684-urlsplit-bracketed-host-validation.cr	divergence-case	corpus:3684-urlsplit-bracketed-host-validation	pending	-	-	-	-	-
+test/integration/divergence_cases/3685-urlsplit-zone-id-case.cr	divergence-case	corpus:3685-urlsplit-zone-id-case	pending	-	-	-	-	-
 test/integration/divergence_cases/3686-urlsplit-port-sign-parsing.cr	divergence-case	corpus:3686-urlsplit-port-sign-parsing	pending	-	-	-	-	-
 test/integration/divergence_cases/3689-hash-missing-hashlib-algorithms.cr	divergence-case	corpus:3689-hash-missing-hashlib-algorithms	pending	-	-	-	-	-
 test/integration/divergence_cases/3690-to-uuid-brace-namespace.cr	divergence-case	corpus:3690-to-uuid-brace-namespace	pending	-	-	-	-	-
