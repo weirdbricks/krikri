@@ -1,0 +1,35 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [template with header delimiter overrides] ********************************
+changed: [localhost]
+
+TASK [cat rendered delimiters] *************************************************
+changed: [localhost]
+
+TASK [show rendered delimiters] ************************************************
+ok: [localhost] => {
+    "rendered.stdout": "XVAL"
+}
+
+TASK [template with unknown header key] ****************************************
+[ERROR]: Task failed: Syntax error in template: Invalid '#jinja2:' override key 'bogus'.
+
+Task failed.
+Origin: <WORK>/playbook.yml:18:7
+
+16       ansible.builtin.debug:
+17         var: rendered.stdout
+18     - name: template with unknown header key
+         ^ column 7
+
+<<< caused by >>>
+
+Syntax error in template: Invalid '#jinja2:' override key 'bogus'.
+Origin: <WORK>/templates/bogus.j2
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Syntax error in template: Invalid '#jinja2:' override key 'bogus'."}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=3    changed=2    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+

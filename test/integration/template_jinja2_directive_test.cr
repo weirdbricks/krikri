@@ -21,17 +21,18 @@ private PROJECT_ROOT = File.expand_path("../..", __DIR__)
 private BINARY       = File.join(PROJECT_ROOT, "bin", "krikri-playbook")
 private INVENTORY    = File.join(PROJECT_ROOT, "test", "fixtures", "inventory-explicit-localhost.ini")
 
-private def run_directive_playbook(header_line : String)
+private def run_directive_source(source : String)
   src = File.tempname("directive-src", ".j2")
   dest = File.tempname("directive-dest")
   playbook = File.tempname("directive", ".yml")
-  File.write(src, "#{header_line}\nhello {{ greeting }}\n")
+  File.write(src, source)
   File.write(playbook, <<-YAML)
     - hosts: localhost
       connection: local
       gather_facts: false
       vars:
         greeting: hi
+        x: XVAL
       tasks:
         - name: Copy config file
           ansible.builtin.template:
@@ -41,11 +42,17 @@ private def run_directive_playbook(header_line : String)
 
   output = IO::Memory.new
   status = Process.run(BINARY, ["-i", INVENTORY, playbook], output: output, error: output)
-  {status, output.to_s}
+  dest_content = File.exists?(dest) ? File.read(dest) : ""
+  {status, output.to_s, dest_content}
 ensure
   File.delete(playbook) if playbook && File.exists?(playbook)
   File.delete(src) if src && File.exists?(src)
   File.delete(dest) if dest && File.exists?(dest)
+end
+
+private def run_directive_playbook(header_line : String)
+  status, output, _ = run_directive_source("#{header_line}\nhello {{ greeting }}\n")
+  {status, output}
 end
 
 describe "template #jinja2: directive value validation" do
@@ -89,5 +96,55 @@ describe "template #jinja2: directive value validation" do
 
     status.exit_code.must_equal(0)
     output.wont_include("TemplateOverrides")
+  end
+
+  it "applies delimiter overrides from the header" do
+    status, output, dest = run_directive_source(%(#jinja2:variable_start_string:"[%",variable_end_string:"%]"\n[% x %]\n))
+
+    status.exit_code.must_equal(0)
+    output.wont_include("TemplateOverrides")
+    dest.must_equal("XVAL\n")
+  end
+
+  it "fails an unknown override key" do
+    status, output = run_directive_playbook("#jinja2: bogus: 1")
+
+    status.exit_code.must_equal(2)
+    output.must_include("Task failed: Syntax error in template: Invalid '#jinja2:' override key 'bogus'.")
+  end
+
+  it "fails a header with no trailing newline" do
+    status, output, _ = run_directive_source("#jinja2: trim_blocks: True")
+
+    status.exit_code.must_equal(2)
+    output.must_include("Task failed: Syntax error in template: Missing newline after '#jinja2:' override.")
+  end
+
+  it "fails an empty override pair" do
+    status, output = run_directive_playbook("#jinja2: trim_blocks: True, ")
+
+    status.exit_code.must_equal(2)
+    output.must_include("Task failed: Syntax error in template: Empty '#jinja2:' override pair not allowed.")
+  end
+
+  it "fails an override pair missing its separator" do
+    status, output = run_directive_playbook("#jinja2: trim_blocks")
+
+    status.exit_code.must_equal(2)
+    output.must_include("Task failed: Syntax error in template: Missing key-value separator `:` in '#jinja2:' override pair ' trim_blocks'.")
+  end
+
+  it "fails a wrong-typed string override" do
+    status, output = run_directive_playbook("#jinja2: variable_start_string: 1")
+
+    status.exit_code.must_equal(2)
+    output.must_include("Task failed: Syntax error in template: TemplateOverrides.variable_start_string must be <class 'str'> instead of <class 'int'>")
+  end
+
+  it "fails an invalid newline_sequence override" do
+    status, output = run_directive_playbook(%(#jinja2: newline_sequence: "x"))
+
+    status.exit_code.must_equal(2)
+    output.must_include("Task failed: Syntax error in template: TemplateOverrides.newline_sequence must be one of ('\\n', '\\r\\n', '\\r') instead of 'x'")
   end
 end
