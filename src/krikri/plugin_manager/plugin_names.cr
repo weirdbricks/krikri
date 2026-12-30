@@ -50,6 +50,12 @@ module Krikri
       # Controller-only plugins rebuild their own SSH connection and run
       # remote commands through the same shell executable (issue #3048).
       "ansible_shell_executable",
+      # The shell plugin's remote_tmp option decides where copy/template
+      # stage their source and where module tmpdirs live; the target-side
+      # binary cannot read the controller's ANSIBLE_REMOTE_TMP/ansible.cfg,
+      # so the executor resolves those tiers and ships the value here
+      # (issue #3749).
+      "ansible_remote_tmp",
       "playbook_dir", "ansible_pkg_mgr",
       # The interpreter keys the mysql_* plugins' driver gate probes with
       # (mysql_connection.cr): a task pinning ansible_python_interpreter

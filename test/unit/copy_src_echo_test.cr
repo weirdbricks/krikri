@@ -55,6 +55,20 @@ describe "copy content src echo in Ansible's staged shape" do
     end
   end
 
+  it "echoes the staged path under a configured ansible_remote_tmp" do
+    with_temp_dir do |dir|
+      dest = File.join(dir, "current.txt")
+      remote_tmp = File.join(dir, "custom-remote-tmp")
+
+      result = PluginSpecHelper.run("copy", {"content" => "blocked\n", "dest" => dest},
+        vars: {"ansible_remote_tmp" => remote_tmp})
+
+      result["failed"]?.try(&.as_bool).wont_equal(true)
+      result["src"].as_s.must_match(
+        /\A#{Regex.escape(remote_tmp)}\/ansible-tmp-\d+\.\d+-\d+-\d+\/\.source\.txt\z/)
+    end
+  end
+
   it "echoes the same shape on the content force:false no-op path" do
     with_temp_dir do |dir|
       dest = File.join(dir, "current")

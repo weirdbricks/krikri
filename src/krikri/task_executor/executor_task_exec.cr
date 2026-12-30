@@ -5421,6 +5421,17 @@ module Krikri
           pruned["ansible_python_interpreter"] = JSON::Any.new(setting)
         end
       end
+      # The shell plugin's remote_tmp option has the same controller-side
+      # env/ini sources (ANSIBLE_REMOTE_TMP / [defaults] remote_tmp), but the
+      # target plugin binary cannot see the controller's environment or
+      # ansible.cfg; the ansible_remote_tmp var outranks both, so fall back
+      # to the configured value only when the play did not pin one (issue
+      # #3749).
+      unless vars_context.has_key?("ansible_remote_tmp")
+        if setting = AnsibleConfig.remote_tmp_setting
+          pruned["ansible_remote_tmp"] = JSON::Any.new(setting)
+        end
+      end
       # The dnf-family backend resolution and its result-fact
       # attach mirror the dnf ACTION plugin's own
       # `ansible_facts.pkg_mgr` resolve - the NESTED spelling

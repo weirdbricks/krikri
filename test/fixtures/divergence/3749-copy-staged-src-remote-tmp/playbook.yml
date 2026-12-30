@@ -1,0 +1,13 @@
+---
+# Issue #3749: copy's registered src echoes the shell plugin's configured
+# remote_tmp (here ANSIBLE_REMOTE_TMP via env.txt), not a hardcoded
+# ~/.ansible/tmp. The dest lives in the case's own scratch directory so a
+# replay writes nothing outside it; the task is otherwise the issue's repro.
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - copy:
+        content: "hello\n"
+        dest: "{{ playbook_dir }}/staged.txt"
+      register: r
+    - debug: {var: r.src}

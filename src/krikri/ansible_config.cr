@@ -609,6 +609,24 @@ module Krikri
       get("defaults", "interpreter_python").try(&.strip)
     end
 
+    # The shell plugin's remote_tmp option, from the controller-side sources
+    # the shell plugin's option definition lists: ANSIBLE_REMOTE_TMP or
+    # ANSIBLE_REMOTE_TEMP (ConfigManager walks the list in order and keeps
+    # the last present name, so ANSIBLE_REMOTE_TMP wins when both are set),
+    # then [defaults] remote_tmp. The ansible_remote_tmp var outranks both
+    # and is resolved by the task's vars before this fallback; nil here means
+    # only the option's ~/.ansible/tmp default applies (left unexpanded so
+    # the target-side expansion gets it, issue #3749).
+    def self.remote_tmp_setting : String?
+      if ENV.has_key?("ANSIBLE_REMOTE_TMP")
+        return ENV["ANSIBLE_REMOTE_TMP"]
+      end
+      if ENV.has_key?("ANSIBLE_REMOTE_TEMP")
+        return ENV["ANSIBLE_REMOTE_TEMP"]
+      end
+      get("defaults", "remote_tmp")
+    end
+
     # The vault settings ansible-core reads from its configuration as well
     # as from the command line (base.yml's DEFAULT_VAULT_*). An env var is
     # consulted whenever it is PRESENT, empty included, and outranks the
