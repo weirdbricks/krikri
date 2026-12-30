@@ -1,0 +1,19 @@
+
+PLAY [local] *******************************************************************
+
+TASK [scalar ternary branch with a side-effecting lookup renders once] *********
+ok: [localhost] => {
+    "msg": "prefix "
+}
+
+TASK [surface the lookup execution count] **************************************
+changed: [localhost]
+
+TASK [ansible.builtin.debug] ***************************************************
+ok: [localhost] => {
+    "msg": "1 <WORK>/count.txt"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=3    changed=1    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+

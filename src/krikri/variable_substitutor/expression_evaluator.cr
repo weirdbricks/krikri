@@ -255,12 +255,15 @@ module Krikri
       # roles (`{{ '+ent' if
       # vault_enterprise }}{{ '.hsm' if vault_enterprise_hsm }}` suffix
       # concatenation must NOT grow a literal "undefined" text).
+      #
+      # Formats the value from the ONE evaluation above for every shape -
+      # a second render_via_jinja_text pass re-ran the whole expression, so
+      # a chosen branch calling a side-effecting lookup (`lookup('pipe',
+      # ...)`) ran the command twice instead of Ansible's once.
       private def render_via_jinja_container_safe(expr : String, undefined_sentinel : Bool = true) : String
         value = render_via_jinja_value(expr)
-        raw = value.try(&.raw)
-        return @lookup.format_value(value.not_nil!) if raw.is_a?(Array) || raw.is_a?(Hash)
-        return "undefined" if value.nil? && undefined_sentinel
-        render_via_jinja_text(expr)
+        return undefined_sentinel ? "undefined" : "" if value.nil?
+        @lookup.format_value(value)
       end
 
       # Parses a rendered operand back into structured data, falling
