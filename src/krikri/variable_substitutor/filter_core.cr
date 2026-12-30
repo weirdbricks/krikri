@@ -887,7 +887,8 @@ module Krikri
       # The SplitResult._hostinfo/#username/#password reads over one
       # netloc: userinfo is everything before the LAST '@', the host and port
       # split on the FIRST ':' (or after ']' for a bracketed IPv6 host), and
-      # an empty host is None.
+      # an empty host is None. An IPv6 zone identifier after '%' keeps its
+      # case, as CPython's SplitResult.hostname does.
       private def self.parse_urlsplit_netloc(netloc : String) : {String?, Int64?, String?, String?}
         return {nil, nil, nil, nil} if netloc.empty?
 
@@ -920,7 +921,14 @@ module Krikri
                else
                  hostport
                end
-        {host.empty? ? nil : host.downcase, port, username, password}
+        hostname = if host.empty?
+                     nil
+                   elsif percent = host.index('%')
+                     "#{host[0...percent].downcase}#{host[percent..]}"
+                   else
+                     host.downcase
+                   end
+        {hostname, port, username, password}
       end
 
       private def self.split_url_scheme(text : String) : {String, String}
