@@ -2889,17 +2889,40 @@ module Krikri
       end
     end
 
+    # lsattr(1) resolved the way Ansible's get_bin_path('lsattr', False)
+    # does (PATH plus the sbin dirs), or nil when the host does not have
+    # it. Issue #3755: reading the flags through a bare `lsattr` missed a
+    # binary installed only under /sbin, /usr/sbin or /usr/local/sbin -
+    # the same lookup basic.py performs for chattr on the write side.
+    @lsattr_binary_probed = false
+    @lsattr_path : String? = nil
+
+    protected def lsattr_binary : String?
+      return @lsattr_path if @lsattr_binary_probed
+      @lsattr_path = find_required_binary("lsattr")
+      @lsattr_binary_probed = true
+      @lsattr_path
+    end
+
     # The file's current chattr flags as Ansible reads them: `lsattr -d`'s
     # first field with the dash-padding stripped ("--------------e-------"
     # -> "e"). An lsattr failure (missing binary, filesystem without
-    # support) is EMPTY flags, not an error - get_file_attributes swallows
-    # it; the chattr call is what surfaces a real failure later.
-    protected def current_attr_flags(path : String) : String
-      result = remote_exec("lsattr -d #{shell_single_quote(path)}")
-      return "" unless result[:exit_code] == 0
+    # support) leaves get_file_attributes' output empty, so basic.py's
+    # `existing.get('attr_flags')` records a JSON null, never "" - the
+    # chattr call is what surfaces a real failure later.
+    protected def current_attr_flags(path : String) : String?
+      lsattr = lsattr_binary || return nil
+      result = remote_exec("#{shell_single_quote(lsattr)} -d #{shell_single_quote(path)}")
+      return nil unless result[:exit_code] == 0
       fields = result[:stdout].strip.split
-      return "" if fields.empty?
+      return nil if fields.empty?
       fields[0].delete('-').strip
+    end
+
+    # basic.py's set_attributes_if_different compares existing.get('attr_flags', '')
+    # against the requested flags, with '-' always forcing a change.
+    protected def attr_flags_differ?(existing : String?, flags : String, mod : Char) : Bool
+      (existing || "") != flags || mod == '-'
     end
 
     # chattr(1) resolved the way Ansible's get_bin_path('chattr') does, or
@@ -2934,7 +2957,7 @@ module Krikri
       mod, flags = parsed
       return false if flags.empty?
       return false unless chattr_binary
-      current_attr_flags(path) != flags || mod == '-'
+      attr_flags_differ?(current_attr_flags(path), flags, mod)
     end
 
     # Ansible records one diff entry per attribute that actually changes,
@@ -3099,9 +3122,9 @@ module Krikri
       return unless chattr_binary
 
       current = current_attr_flags(path)
-      return unless current != flags || mod == '-'
+      return unless attr_flags_differ?(current, flags, mod)
 
-      before["attributes"] = JSON::Any.new(current)
+      before["attributes"] = current.nil? ? JSON::Any.new(nil) : JSON::Any.new(current)
       after["attributes"] = JSON::Any.new("#{mod}#{flags}")
     end
 

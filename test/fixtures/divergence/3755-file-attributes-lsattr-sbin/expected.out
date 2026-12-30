@@ -1,0 +1,35 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [ansible.builtin.file] ****************************************************
+changed: [localhost]
+
+TASK [ansible.builtin.file] ****************************************************
+--- before
++++ after
+@@ -1,4 +1,4 @@
+ {
+-    "attributes": null,
++    "attributes": "=i",
+     "path": "<WORK>/attr"
+ }
+
+changed: [localhost]
+
+TASK [ansible.builtin.debug] ***************************************************
+ok: [localhost] => {
+    "attrres.diff": {
+        "after": {
+            "attributes": "=i",
+            "path": "<WORK>/attr"
+        },
+        "before": {
+            "attributes": null,
+            "path": "<WORK>/attr"
+        }
+    }
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=3    changed=2    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+

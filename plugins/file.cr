@@ -2419,21 +2419,6 @@ module Krikri
       end
     end
 
-    # The file's current chattr flags as Ansible reads them:
-    # `lsattr -d <path>` output's first whitespace field with the
-    # dash-padding stripped (e.g. "--------------e-------" -> "e").
-    # Ansible (get_file_attributes) treats an lsattr failure
-    # (missing binary, unsupported filesystem like tmpfs) as empty flags
-    # rather than an error - the chattr call itself is what surfaces
-    # those as task failures later, not the read.
-    private def current_attr_flags(path : String) : String
-      result = remote_exec("lsattr -d #{shell_single_quote(path)}")
-      return "" unless result[:exit_code] == 0
-      fields = result[:stdout].strip.split
-      return "" if fields.empty?
-      fields[0].delete('-').strip
-    end
-
     # Whether the attr:/attributes: param reports changed, mirroring
     # Ansible's set_attributes_if_different exactly: changed when the
     # current lsattr flag string differs from the requested flag letters
@@ -2454,7 +2439,7 @@ module Krikri
       mod, flags = parsed
       return false if flags.empty?
       return false unless chattr_binary
-      current_attr_flags(path) != flags || mod == '-'
+      (current_attr_flags(path) || "") != flags || mod == '-'
     end
 
     # Applies the attr:/attributes: param via the real chattr binary and
@@ -2469,7 +2454,7 @@ module Krikri
       return unless parsed
       mod, flags = parsed
       return if flags.empty?
-      return unless current_attr_flags(path) != flags || mod == '-'
+      return unless (current_attr_flags(path) || "") != flags || mod == '-'
       chattr = chattr_binary || return
 
       result = remote_exec("#{shell_single_quote(chattr)} #{mod}#{flags} #{shell_single_quote(path)}")
@@ -3176,7 +3161,8 @@ module Krikri
       mod, flags = parsed
       return unless attr_changed?(path)
 
-      before["attributes"] = JSON::Any.new(current_attr_flags(path))
+      current = current_attr_flags(path)
+      before["attributes"] = current.nil? ? JSON::Any.new(nil) : JSON::Any.new(current)
       after["attributes"] = JSON::Any.new("#{mod}#{flags}")
     end
 

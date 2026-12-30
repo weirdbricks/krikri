@@ -619,26 +619,13 @@ module Krikri
       end
     end
 
-    # The file's current chattr flags as Ansible reads them:
-    # `lsattr -d <path>` output's first whitespace field with the
-    # dash-padding stripped. An lsattr failure (missing binary,
-    # unsupported filesystem like tmpfs) is empty flags, not an error -
-    # the chattr call is what surfaces those as task failures later.
-    private def current_attr_flags(path : String) : String
-      result = remote_exec("lsattr -d #{shell_single_quote(path)}")
-      return "" unless result[:exit_code] == 0
-      fields = result[:stdout].strip.split
-      return "" if fields.empty?
-      fields[0].delete('-').strip
-    end
-
     private def attr_changed?(path : String) : Bool
       parsed = attr_args
       return false unless parsed
       mod, flags = parsed
       return false if flags.empty?
       return false unless chattr_binary
-      current_attr_flags(path) != flags || mod == '-'
+      (current_attr_flags(path) || "") != flags || mod == '-'
     end
 
     # Applies the attributes: param via the real chattr binary and fails
@@ -695,7 +682,7 @@ module Krikri
     # `info` is the file's state BEFORE the attribute pass, `secontext`
     # and `attr_flags` its still-pending SELinux context change and
     # current chattr flags at the same moment.
-    private def attributes_diff_entry(path : String, info : File::Info?, secontext : {Array(String), Array(String)}?, attr_flags : String) : JSON::Any
+    private def attributes_diff_entry(path : String, info : File::Info?, secontext : {Array(String), Array(String)}?, attr_flags : String?) : JSON::Any
       before = {} of String => JSON::Any
       after = {} of String => JSON::Any
       if current_and_desired = secontext
@@ -728,8 +715,8 @@ module Krikri
         end
         if parsed = attr_args
           mod, flags = parsed
-          if attr_flags != flags || mod == '-'
-            before["attributes"] = JSON::Any.new(attr_flags)
+          if (attr_flags || "") != flags || mod == '-'
+            before["attributes"] = attr_flags.nil? ? JSON::Any.new(nil) : JSON::Any.new(attr_flags)
             after["attributes"] = JSON::Any.new("#{mod}#{flags}")
           end
         end
