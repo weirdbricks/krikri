@@ -559,6 +559,9 @@ describe Krikri::VariableSubstitutor::FilterCore do
       assert_raises_message(ArgumentError, "Value is not a valid string (expect MB or M)") do
         core.human_to_bytes("12Mb")
       end
+      assert_raises_message(ArgumentError, "string index out of range") do
+        core.human_to_bytes("1", "")
+      end
     end
 
     it "human_to_bytes is the inverse of human_readable" do

@@ -1878,6 +1878,11 @@ module Krikri
       # name (`kilobyte`/`megabyte`); everything else raises the same
       # ValueError text.
       private def self.human_to_bytes_bits(unit : String, isbits : Bool, text : String) : Int32
+        # Python's unit[0] raises IndexError on an empty default_unit; real's
+        # mathstuff wrapper reports it as "can't interpret the input: string
+        # index out of range".
+        raise ArgumentError.new("string index out of range") if unit.empty?
+
         range_key = unit[0].upcase.to_s
         bits = HUMAN_TO_BYTES_RANGES[range_key]? ||
                raise ArgumentError.new(
