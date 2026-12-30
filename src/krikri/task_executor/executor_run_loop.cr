@@ -666,6 +666,27 @@ module Krikri
       end
     end
 
+    # Ansible's TaskExecutor builds the task result from the
+    # AnsibleConnectionFailure itself before the strategy registers it:
+    # unreachable=True, failed omitted (so UnifiedTaskResult exports
+    # failed: false), plus the exception placeholder and "Task failed: ..."
+    # msg. The eager pre-upload pass books the unreachable without running
+    # execute_task, so it has to build and register that same result here
+    # (issue #3771).
+    private def register_unreachable_result(task : Task, host : Host, msg : String) : Nil
+      register_name = task.register
+      return unless register_name
+      return if register_name.empty?
+      result = JSON.parse({
+        "changed"     => false,
+        "exception"   => "(traceback unavailable)",
+        "failed"      => false,
+        "msg"         => msg,
+        "unreachable" => true,
+      }.to_json)
+      register_result(host, register_name, result)
+    end
+
     # Emits Ansible's UNREACHABLE! line for *host* and books it as
     # either ignored (ignore_unreachable:) or unreachable, halting the
     # host in the latter case.
@@ -776,7 +797,9 @@ module Krikri
           end
           pending_probe_output << {probe_capture, held}
 
-          report_unreachable(task, host, @unreachable_ssh_errors[host.name]?, no_log: resolve_task_no_log(task, build_vars_context(task, host)), emit: false)
+          no_log = resolve_task_no_log(task, build_vars_context(task, host))
+          unreachable_msg = report_unreachable(task, host, @unreachable_ssh_errors[host.name]?, no_log: no_log, emit: false)
+          register_unreachable_result(task, host, unreachable_msg)
           pending_unreachable << host
           pending_unreachable_names << host.name
           ignored_unreachable << host if task.ignore_unreachable?

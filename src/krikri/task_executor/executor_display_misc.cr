@@ -28,7 +28,7 @@ module Krikri
     # (su's become handshake names its own reason and collected streams);
     # every ssh-shaped unreachable leaves it nil and gets the
     # "Failed to connect to the host via ssh: ..." lead derived below.
-    private def report_unreachable(task : Task?, host : Host, ssh_error : String? = nil, no_log : Bool = false, emit : Bool = true, delegate_target : String? = nil, delegate_host : Host? = nil, ignore : Bool = false, msg_override : String? = nil) : Nil
+    private def report_unreachable(task : Task?, host : Host, ssh_error : String? = nil, no_log : Bool = false, emit : Bool = true, delegate_target : String? = nil, delegate_host : Host? = nil, ignore : Bool = false, msg_override : String? = nil) : String
       ignored = ignore || task.try(&.ignore_unreachable?) == true
       # A delegated task's transport failure is reported against the host
       # ansible actually dialled: its msg embeds the DELEGATE's connection
@@ -117,6 +117,7 @@ module Krikri
         stats["unreachable"] += 1
         @halted_hosts << host.name
       end
+      msg
     end
 
     # Buffered unreachable reports from report_unreachable(emit: false).
