@@ -1651,6 +1651,18 @@ module Krikri
         end
       end
 
+      # Carries whether real's Display walks this TypeError as a chained
+      # cause: the comprehension/unique fallback raises a fresh exception the
+      # plugin wrapper wraps with `from`, while union's `a + b` fails directly
+      # inside its `except TypeError` handler when the left operand is None.
+      class SetOperandError < Exception
+        getter? chained : Bool
+
+        def initialize(message : String, @chained : Bool)
+          super(message)
+        end
+      end
+
       # A Python set() over a dict iterates its keys (`x in d` checks
       # the keys too), so Ansible's set filters treat a dict operand as
       # its key list - e.g. ansible_facts.packages is a dict keyed by
@@ -1660,26 +1672,68 @@ module Krikri
       # scalar raises Python's TypeError wording instead of silently
       # becoming an empty set (which used to make set filters no-ops).
       def self.to_set_items(value : JSON::Any) : Array(JSON::Any)
+        if items = iterable_set_items(value)
+          return items
+        end
+        raise "argument of type '#{operand_type_name(value)}' is not iterable"
+      end
+
+      # Real's set filters try Python's set() operation first and fall back
+      # to a comprehension (`for x in a`) or, for union, to `unique(a + b)`.
+      # Those fallbacks decide the TypeError wording for a non-iterable
+      # operand: iterating the left operand says "'T' object is not
+      # iterable", while a non-iterable right operand fails the membership
+      # test with "argument of type 'T' is not iterable" (issue #3691).
+      # Union's fallback concatenates instead, so a non-list left operand
+      # leaves NotImplemented for unique to iterate (None fails the `+`
+      # itself), and a non-list right operand is Python's list concatenation
+      # error.
+      def self.set_operand_items(filter_name : String, value : JSON::Any,
+                                 first : Bool) : Array(JSON::Any)
+        if items = iterable_set_items(value)
+          return items
+        end
+        type_name = operand_type_name(value)
+        chained = true
+        message = if filter_name == "union"
+                    if first
+                      if type_name == "NoneType"
+                        chained = false
+                        "unsupported operand type(s) for +: 'NoneType' and '_AnsibleLazyTemplateList'"
+                      else
+                        "'NotImplementedType' object is not iterable"
+                      end
+                    else
+                      %(can only concatenate list (not "#{type_name}") to list)
+                    end
+                  elsif first
+                    "'#{type_name}' object is not iterable"
+                  else
+                    "argument of type '#{type_name}' is not iterable"
+                  end
+        raise SetOperandError.new(message, chained)
+      end
+
+      private def self.iterable_set_items(value : JSON::Any) : Array(JSON::Any)?
         case raw = value.raw
         when Array
           raw
         when Hash
           dict_key_items(raw)
         when String
-          if Krikri.bigint_digits(raw)
-            raise "argument of type 'int' is not iterable"
-          end
+          return nil if Krikri.bigint_digits(raw)
           raw.chars.map { |char| JSON::Any.new(char.to_s) }
-        when Nil
-          raise "argument of type 'NoneType' is not iterable"
-        when Bool
-          raise "argument of type 'bool' is not iterable"
-        when Int64, Int32
-          raise "argument of type 'int' is not iterable"
-        when Float64
-          raise "argument of type 'float' is not iterable"
-        else
-          raise "argument of type '#{raw.class}' is not iterable"
+        end
+      end
+
+      private def self.operand_type_name(value : JSON::Any) : String
+        case raw = value.raw
+        when Nil          then "NoneType"
+        when Bool         then "bool"
+        when Int64, Int32 then "int"
+        when Float64      then "float"
+        when String       then Krikri.bigint_digits(raw) ? "int" : "str"
+        else                   raw.class.to_s
         end
       end
 

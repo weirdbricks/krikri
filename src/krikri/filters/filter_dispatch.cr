@@ -44,6 +44,10 @@ module Krikri
         # covers FilterFailureError, so an already-wrapped failure re-raises
         # unchanged instead of gaining a second prefix.
         raise ex
+      rescue ex : VariableSubstitutor::FilterCore::SetOperandError
+        detail = ex.message || "filter failed"
+        message = PluginFailure.message("filter", filter_plugin_display_name(filter_expr), detail)
+        raise Krikri::FilterPluginError.new(message, detail, ex.chained? ? detail : nil)
       rescue ex : Exception
         message = ex.message || "filter failed"
         raise ex if message.starts_with?("The filter plugin '")
@@ -1424,13 +1428,7 @@ module Krikri
           # union.
           positional, kwargs = split_positional_and_kwargs(filter_args, any_kwarg: true)
           other = FilterCore.set_second_arg("union", positional, kwargs)
-          if value.raw.nil?
-            raise "unsupported operand type(s) for +: 'NoneType' and '_AnsibleLazyTemplateList'"
-          end
-          if other.raw.nil?
-            raise %(can only concatenate list (not "NoneType") to list)
-          end
-          JSON::Any.new(FilterCore.union(FilterCore.to_set_items(value), FilterCore.to_set_items(other)))
+          JSON::Any.new(FilterCore.union(FilterCore.set_operand_items("union", value, true), FilterCore.set_operand_items("union", other, false)))
         when "path_join"
           # path_join(list) - Ansible filter: joins a list of path
           # components with os.path.join semantics (an absolute
@@ -1666,7 +1664,7 @@ module Krikri
           # in exactly one of value/other, not both.
           positional, kwargs = split_positional_and_kwargs(filter_args, any_kwarg: true)
           other = FilterCore.set_second_arg("symmetric_difference", positional, kwargs)
-          JSON::Any.new(FilterCore.symmetric_difference(FilterCore.to_set_items(value), FilterCore.to_set_items(other)))
+          JSON::Any.new(FilterCore.symmetric_difference(FilterCore.set_operand_items("symmetric_difference", value, true), FilterCore.set_operand_items("symmetric_difference", other, false)))
         when "combinations"
           # combinations(n) - Ansible filter, Python's own
           # itertools.combinations(value, n): every n-length combination
@@ -1970,7 +1968,7 @@ module Krikri
           # correctness bug and a multi-hour hang, not just wrong data.
           positional, kwargs = split_positional_and_kwargs(filter_args, any_kwarg: true)
           other = FilterCore.set_second_arg("intersect", positional, kwargs)
-          JSON::Any.new(FilterCore.intersect(FilterCore.to_set_items(value), FilterCore.to_set_items(other)))
+          JSON::Any.new(FilterCore.intersect(FilterCore.set_operand_items("intersect", value, true), FilterCore.set_operand_items("intersect", other, false)))
         when "difference"
           # difference(other) - Ansible's own filter: elements of
           # *value* that do NOT appear in *other*, deduplicated, order
@@ -1988,7 +1986,7 @@ module Krikri
           # required-facts guard pattern.
           positional, kwargs = split_positional_and_kwargs(filter_args, any_kwarg: true)
           other = FilterCore.set_second_arg("difference", positional, kwargs)
-          JSON::Any.new(FilterCore.difference(FilterCore.to_set_items(value), FilterCore.to_set_items(other)))
+          JSON::Any.new(FilterCore.difference(FilterCore.set_operand_items("difference", value, true), FilterCore.set_operand_items("difference", other, false)))
           # No BARE ansible.utils name is in this when-list: they are
           # collection filters, not core, so they fall through to
           # krikri's unknown-filter failure like ansible-core does (issues

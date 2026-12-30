@@ -3200,8 +3200,8 @@ module Krikri
         KrikriJinjaFilters.register_json_filter(filter_name) do |value, args, kwargs|
           begin
             other = VariableSubstitutor::FilterCore.set_second_arg(filter_name, args, kwargs)
-            left = VariableSubstitutor::FilterCore.to_set_items(value)
-            right = VariableSubstitutor::FilterCore.to_set_items(other)
+            left = VariableSubstitutor::FilterCore.set_operand_items(filter_name, value, true)
+            right = VariableSubstitutor::FilterCore.set_operand_items(filter_name, other, false)
             result = case filter_name
                      when "union"      then VariableSubstitutor::FilterCore.union(left, right)
                      when "intersect"  then VariableSubstitutor::FilterCore.intersect(left, right)
@@ -3211,6 +3211,9 @@ module Krikri
             JSON::Any.new(result)
           rescue ex : KrikriJinja::TemplateError
             raise ex
+          rescue ex : VariableSubstitutor::FilterCore::SetOperandError
+            raise_plugin_failure("filter", "ansible.builtin.#{filter_name}",
+              ex.message || "filter failed", chained: ex.chained?)
           rescue ex
             raise_plugin_failure("filter", "ansible.builtin.#{filter_name}", ex.message || "filter failed")
           end

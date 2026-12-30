@@ -1,0 +1,62 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [debug] *******************************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.difference' failed: 'int' object is not iterable
+
+Task failed: Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:4:7
+
+2   gather_facts: false
+3   tasks:
+4     - debug:
+        ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The filter plugin 'ansible.builtin.difference' failed.
+Origin: <WORK>/playbook.yml:5:14
+
+3   tasks:
+4     - debug:
+5         msg: "{{ 5 | difference([1]) }}"
+               ^ column 14
+
+<<< caused by >>>
+
+'int' object is not iterable
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.difference' failed: 'int' object is not iterable"}
+...ignoring
+
+TASK [debug] *******************************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.union' failed: 'NotImplementedType' object is not iterable
+
+Task failed: Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:7:7
+
+5         msg: "{{ 5 | difference([1]) }}"
+6       ignore_errors: true
+7     - debug:
+        ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The filter plugin 'ansible.builtin.union' failed.
+Origin: <WORK>/playbook.yml:8:14
+
+6       ignore_errors: true
+7     - debug:
+8         msg: "{{ 5 | union([1]) }}"
+               ^ column 14
+
+<<< caused by >>>
+
+'NotImplementedType' object is not iterable
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.union' failed: 'NotImplementedType' object is not iterable"}
+...ignoring
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=2    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=2   
+

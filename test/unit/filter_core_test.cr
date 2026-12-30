@@ -454,6 +454,22 @@ describe Krikri::VariableSubstitutor::FilterCore do
       core.difference(list.as_a, other.as_a).map(&.to_json).must_equal([JSON.parse(%({"n": 2})).to_json])
     end
 
+    it "words non-iterable set operands like real's set-filter fallbacks" do
+      int = JSON.parse("5")
+      assert_raises_message(Exception, "'int' object is not iterable") do
+        core.set_operand_items("difference", int, true)
+      end
+      assert_raises_message(Exception, "argument of type 'int' is not iterable") do
+        core.set_operand_items("difference", int, false)
+      end
+      assert_raises_message(Exception, "'NotImplementedType' object is not iterable") do
+        core.set_operand_items("union", int, true)
+      end
+      assert_raises_message(Exception, %(can only concatenate list (not "int") to list)) do
+        core.set_operand_items("union", int, false)
+      end
+    end
+
     it "set filters treat a dict operand as its keys" do
       packages = JSON.parse(%({"podman": ["5.0"], "podman-plugins": ["5.0"]}))
       core.to_set_items(packages).map(&.as_s).must_equal(["podman", "podman-plugins"])
