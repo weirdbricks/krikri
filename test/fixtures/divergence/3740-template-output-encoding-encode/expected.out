@@ -1,0 +1,17 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [template ascii encoding] *************************************************
+[ERROR]: Task failed: 'ascii' codec can't encode character '\xe9' in position 1: ordinal not in range(128)
+Origin: <WORK>/playbook.yml:5:7
+
+3   gather_facts: false
+4   tasks:
+5     - name: template ascii encoding
+        ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: 'ascii' codec can't encode character '\\xe9' in position 1: ordinal not in range(128)"}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=0    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+

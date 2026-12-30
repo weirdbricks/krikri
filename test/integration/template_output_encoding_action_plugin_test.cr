@@ -17,10 +17,10 @@ private INVENTORY    = File.join(PROJECT_ROOT, "test", "fixtures", "inventory-ex
 # instead silently the default (Ansible's `or 'utf-8'`) and deploys. All
 # live-verified vs 2.19.11. The playbooks live in the per-test scratch dir;
 # dests are under it too.
-private def template_probe(name : String, task_body : String, args : Array(String) = [] of String) : {String, String}
+private def template_probe(name : String, task_body : String, args : Array(String) = [] of String, content : String = "hello\n") : {String, String}
   src = PluginSpecHelper.tmp_path("#{name}.j2")
   dest = PluginSpecHelper.tmp_path("#{name}-out.txt")
-  File.write(src, "hello\n")
+  File.write(src, content)
   File.delete(dest) if File.exists?(dest)
 
   playbook = PluginSpecHelper.tmp_path("#{name}.yml")
@@ -131,5 +131,13 @@ describe "template: output_encoding is encoded by the action plugin" do
 
     out.must_include("[ERROR]: Task failed: unknown encoding: nosuchcodec")
     out.must_include("\"msg\": \"Task failed: unknown encoding: nosuchcodec\"")
+  end
+
+  it "reports Python's UnicodeEncodeError for text the codec cannot encode" do
+    out, _ = template_probe("enc-ascii-unencodable", "output_encoding: ascii\n", content: "héllo\n")
+
+    out.must_include("[ERROR]: Task failed: 'ascii' codec can't encode character '\\xe9' in position 1: ordinal not in range(128)")
+    out.must_include("\"msg\": \"Task failed: 'ascii' codec can't encode character '\\\\xe9' in position 1: ordinal not in range(128)\"")
+    out.wont_include("unknown encoding")
   end
 end

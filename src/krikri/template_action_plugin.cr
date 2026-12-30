@@ -13,6 +13,8 @@ require "./template_syntax_error_text"
 require "./template_render_failure"
 require "./unknown_filter"
 require "./engine_plugin_argument_error"
+require "./plugin_helpers/python_codecs"
+require "./plugin_helpers/text_file_io"
 
 module Krikri
   # Template Action Plugin
@@ -409,8 +411,17 @@ module Krikri
       if encode_crash
         return ActionResult.crash_failure(encode_crash)
       end
-      if output_encoding && !known_output_encoding?(output_encoding)
-        return ActionResult.crash_failure("unknown encoding: #{output_encoding}")
+      if output_encoding
+        unless known_output_encoding?(output_encoding)
+          return ActionResult.crash_failure("unknown encoding: #{output_encoding}")
+        end
+        # Real encodes the rendered text right here, so a valid codec that
+        # cannot represent a character fails the action plugin with Python's
+        # UnicodeEncodeError wording (surrogate_or_strict), before copy runs.
+        if PythonCodecs.known?(output_encoding)
+          _, encode_error = PluginHelpers::TextFileIO.encode(rendered_content, output_encoding)
+          return ActionResult.crash_failure(encode_error) if encode_error
+        end
       end
 
       # Modify params to send rendered CONTENT to remote instead of template path
