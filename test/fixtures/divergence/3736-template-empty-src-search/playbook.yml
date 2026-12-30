@@ -1,0 +1,8 @@
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: template empty src
+      ansible.builtin.template:
+        src: ""
+        dest: out.txt

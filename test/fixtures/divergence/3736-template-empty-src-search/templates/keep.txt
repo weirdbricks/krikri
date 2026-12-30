@@ -1,0 +1,1 @@
+Placeholder so the templates/ directory exists beside the playbook.

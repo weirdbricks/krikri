@@ -1,0 +1,17 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [template empty src] ******************************************************
+[ERROR]: Task failed: An error occurred while trying to read the file '<WORK>/templates': [Errno 21] Is a directory: '<WORK>/templates'
+Origin: <WORK>/playbook.yml:5:7
+
+3   gather_facts: false
+4   tasks:
+5     - name: template empty src
+        ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: An error occurred while trying to read the file '<WORK>/templates': [Errno 21] Is a directory: '<WORK>/templates'"}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=0    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+

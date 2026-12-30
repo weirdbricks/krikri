@@ -151,4 +151,35 @@ describe "template with a directory src" do
       File.chmod(src, 0o644)
     end
   end
+
+  # Issue #3736: a literal empty src still builds Ansible's candidate list
+  # (only the absolute-path branch is skipped), so with a templates/ dir
+  # beside the playbook it resolves to that directory and fails the read
+  # with [Errno 21] instead of a not-found error.
+  it "dwims a literal empty src to the playbook's templates dir when it exists" do
+    dir = PluginSpecHelper.tmp_path("tpl_src_empty_literal")
+    Dir.mkdir_p(File.join(dir, "templates"))
+    dest = File.join(dir, "out.txt")
+    playbook = File.join(dir, "pb.yml")
+    File.write(playbook, <<-YAML)
+      - hosts: localhost
+        gather_facts: false
+        tasks:
+          - name: template empty src
+            ansible.builtin.template:
+              src: ""
+              dest: #{dest}
+      YAML
+
+    output = IO::Memory.new
+    status = Process.run(BINARY, ["-i", INVENTORY, playbook], output: output, error: output, chdir: dir)
+
+    status.success?.must_equal(false)
+    text = output.to_s
+    msg = "An error occurred while trying to read the file '#{dir}/templates': [Errno 21] Is a directory: '#{dir}/templates'"
+    text.must_include("[ERROR]: Task failed: #{msg}\nOrigin: #{playbook}:4:7")
+    text.must_include(%("msg": "Task failed: #{msg}"))
+    text.wont_include("Could not find or access ''")
+    text.wont_include("#{dir}/templates/'")
+  end
 end

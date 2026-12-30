@@ -272,13 +272,6 @@ module Krikri
         return ActionResult.failure("Missing required parameter: src", raised_exception: true)
       end
 
-      # An EMPTY src skips Ansible's search entirely (its `source and ...`
-      # branch never runs, so no candidate list is built) and fails with
-      # the bare not-found wording.
-      if src.empty?
-        return ActionResult.failure(Krikri::NeedleLookup.not_found_message(src, [] of String), raised_exception: true)
-      end
-
       # A non-string YAML literal src (`src: true`) is coerced through
       # Python str() by Ansible's action plugin before the search - bools
       # render as "True"/"False" (live-verified: real searches for a file
@@ -2694,7 +2687,7 @@ module Krikri
     private def resolve_controller_src(src : String) : {String?, Array(String)}
       if src.starts_with?('/') || src.starts_with?("~")
         lookup = Krikri::NeedleLookup.resolve([] of String, Dir.current, "templates", src)
-        return {lookup.resolved, [] of String}
+        return {normalize_resolved_src(lookup.resolved), [] of String}
       end
 
       playbook_dir = @vars["playbook_dir"]?.try(&.as_s?)
@@ -2702,7 +2695,16 @@ module Krikri
 
       stack = raw_search_stack(playbook_dir)
       lookup = Krikri::NeedleLookup.resolve(stack, File.expand_path(playbook_dir), "templates", src)
-      {lookup.resolved, lookup.candidates}
+      {normalize_resolved_src(lookup.resolved), lookup.candidates}
+    end
+
+    # Ansible's loader reads through path_dwim, whose unfrackpath normpaths
+    # the resolved path and drops a trailing separator. An empty src dwims
+    # to an existing directory (<basedir>/templates/ or <basedir>/), so the
+    # read error names it without that slash.
+    private def normalize_resolved_src(path : String?) : String?
+      return nil unless path
+      path == "/" ? path : path.rstrip('/')
     end
 
     # The raw dwim search stack reconstructed from ansible_search_path
