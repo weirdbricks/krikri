@@ -220,6 +220,27 @@ describe "version_compare test alias" do
     output.must_include("Version comparison failed: invalid semantic version '1.2'")
   end
 
+  it "accepts a single trailing newline in strict and semver versions" do
+    status, output = run_playbook(<<-YAML)
+      - hosts: localhost
+        connection: local
+        gather_facts: false
+        vars:
+          v: "1.0\\n"
+          w: "1.2.3\\n"
+        tasks:
+          - debug: {msg: "STRICT-NEWLINE-TRUE"}
+            when: "v is version('1.0', '==', strict=true)"
+          - debug: {msg: "SEMVER-NEWLINE-TRUE"}
+            when: "w is version('1.2.3', '==', version_type='semver')"
+      YAML
+
+    status.success?.must_equal(true)
+    output.must_include("STRICT-NEWLINE-TRUE")
+    output.must_include("SEMVER-NEWLINE-TRUE")
+    output.must_include("failed=0")
+  end
+
   # Verified against ansible-playbook 2.19: a version test on an UNDEFINED
   # variable inside a template span reports the missing variable by name, not
   # the test's empty-input wording - "{{ dirsrv_package_version is

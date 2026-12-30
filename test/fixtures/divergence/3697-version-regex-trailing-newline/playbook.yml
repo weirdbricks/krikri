@@ -1,0 +1,10 @@
+- hosts: localhost
+  gather_facts: false
+  vars:
+    v: "1.0\n"
+    w: "1.2.3\n"
+  tasks:
+    - debug:
+        msg: "{{ v is version('1.0', '==', strict=true) }}"
+    - debug:
+        msg: "{{ w is version('1.2.3', '==', version_type='semver') }}"
