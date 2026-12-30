@@ -2802,8 +2802,9 @@ module Krikri
       # pre-release tag of 'a'/'b' + number that sorts BEFORE the same
       # version without one ('1.0b1' < '1.0'). Only lowercase a/b are
       # legal tags ('1.0rc1' is invalid), and anything not matching the
-      # shape fails the task with real's ValueError text.
-      STRICT_VERSION_RE = /\A(\d+)\.(\d+)(?:\.(\d+))?(?:([ab])(\d+))?\z/
+      # shape fails the task with real's ValueError text. Python's `$`
+      # accepts a single trailing newline, so `'1.0\n'` parses in real.
+      STRICT_VERSION_RE = /\A(\d+)\.(\d+)(?:\.(\d+))?(?:([ab])(\d+))?$/
 
       def self.strict_version_cmp(a : String, b : String) : Int32 # ameba:disable Metrics/CyclomaticComplexity
         parse_strict = ->(s : String) do
@@ -2840,8 +2841,9 @@ module Krikri
       # (?-imsx:...) - NON-capturing - so the three core components get
       # explicit capture groups here rather than relying on interpolation
       # numbering (the interpolated variant silently renumbered every
-      # group, making m[1] the prerelease text).
-      SEMVER_RE = /\A((?:0|[1-9]\d*))\.((?:0|[1-9]\d*))\.((?:0|[1-9]\d*))(?:-((?:(?:0|[1-9]\d*)|\d*[a-zA-Z-][0-9a-zA-Z-]*)(?:\.(?:(?:0|[1-9]\d*)|\d*[a-zA-Z-][0-9a-zA-Z-]*))*))?(?:\+([0-9a-zA-Z-]+(?:\.[0-9a-zA-Z-]+)*))?\z/
+      # group, making m[1] the prerelease text). As with StrictVersion above,
+      # Python's `$` lets one trailing newline through (`'1.2.3\n'` parses).
+      SEMVER_RE = /\A((?:0|[1-9]\d*))\.((?:0|[1-9]\d*))\.((?:0|[1-9]\d*))(?:-((?:(?:0|[1-9]\d*)|\d*[a-zA-Z-][0-9a-zA-Z-]*)(?:\.(?:(?:0|[1-9]\d*)|\d*[a-zA-Z-][0-9a-zA-Z-]*))*))?(?:\+([0-9a-zA-Z-]+(?:\.[0-9a-zA-Z-]+)*))?$/
 
       def self.semver_cmp(a : String, b : String) : Int32 # ameba:disable Metrics/CyclomaticComplexity
         parse_semver = ->(s : String) do
