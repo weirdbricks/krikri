@@ -125,6 +125,38 @@ describe Krikri::VariableSubstitutor::JinjaRenderer do
     File.exists?(side).must_equal(false)
   end
 
+  it "reads a lazy container as an object in truthiness positions without rendering its members (issue #3701)" do
+    cond_side = PluginSpecHelper.tmp_path("issue3701_cond_test")
+    not_side = PluginSpecHelper.tmp_path("issue3701_not_operand")
+    and_side = PluginSpecHelper.tmp_path("issue3701_and_left")
+    value_side = PluginSpecHelper.tmp_path("issue3701_value_branch")
+    v = Hash(String, JSON::Any).new
+    v["a"] = JSON::Any.new("aa")
+    v["d_cond"] = JSON.parse(%({"a": "ok", "b": "{{ lookup('pipe', 'touch #{cond_side}') }}"}))
+    v["d_not"] = JSON.parse(%({"a": "ok", "b": "{{ lookup('pipe', 'touch #{not_side}') }}"}))
+    v["d_and"] = JSON.parse(%({"a": "ok", "b": "{{ lookup('pipe', 'touch #{and_side}') }}"}))
+    v["d_value"] = JSON.parse(%({"a": "ok", "b": "{{ lookup('pipe', 'touch #{value_side}') }}"}))
+    str_side = PluginSpecHelper.tmp_path("issue3701_string_test")
+    v["s_test"] = JSON::Any.new("{{ lookup('pipe', 'touch #{str_side} && echo truthy') }}")
+    renderer = Krikri::VariableSubstitutor::JinjaRenderer.new(v)
+
+    rendered = renderer.render(
+      "{{ (a | upper) if d_cond else 'x' }}|{{ not d_not }}|{{ d_and and 'y' }}|{{ d_value if true else 'x' }}|" \
+      "{{ 'y' if s_test else 'n' }}")
+    rendered.starts_with?("AA|False|y|").must_equal(true)
+    rendered.ends_with?("|y").must_equal(true)
+    File.exists?(cond_side).must_equal(false)
+    File.exists?(not_side).must_equal(false)
+    File.exists?(and_side).must_equal(false)
+    # The conditional's chosen branch IS the value the expression yields, so
+    # real renders its members (unlike every truthiness position above).
+    File.exists?(value_side).must_equal(true)
+    # A lazy STRING still has its own template run to answer truthiness -
+    # that read is real's first fact access (issues #2193, #2368) - unlike
+    # the containers above, whose members truthiness never touches.
+    File.exists?(str_side).must_equal(true)
+  end
+
   it "renders the member chosen by a dynamic subscript key under a default filter (issue #3168)" do
     v = Hash(String, JSON::Any).new
     v["version"] = JSON::Any.new("7.2")

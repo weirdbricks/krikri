@@ -2349,6 +2349,7 @@ test/fixtures/divergence/3696-rekey-on-member-unhashable-key/	divergence-case	co
 test/fixtures/divergence/3697-version-regex-trailing-newline/	divergence-case	corpus:3697-version-regex-trailing-newline	pending	-	-	-	-	-
 test/fixtures/divergence/3698-environment-global-os-environ-leak/	divergence-case	corpus:3698-environment-global-os-environ-leak	pending	-	-	-	-	-
 test/fixtures/divergence/3700-read-paths-with-scope-skips-truthiness/	divergence-case	corpus:3700-read-paths-with-scope-skips-truthiness	pending	-	-	-	-	-
+test/fixtures/divergence/3701-read-paths-truthiness-not-object-only/	divergence-case	corpus:3701-read-paths-truthiness-not-object-only	pending	-	-	-	-	-
 test/fixtures/divergence/3702-read-paths-fqcn-object-only-test/	divergence-case	corpus:3702-read-paths-fqcn-object-only-test	pending	-	-	-	-	-
 test/fixtures/divergence/3703-comparison-nan-ordering/	divergence-case	corpus:3703-comparison-nan-ordering	pending	-	-	-	-	-
 test/fixtures/divergence/3727-script-trailing-backslash/	divergence-case	corpus:3727-script-trailing-backslash	pending	-	-	-	-	-
@@ -4328,6 +4329,7 @@ test/integration/divergence_cases/3696-rekey-on-member-unhashable-key.cr	diverge
 test/integration/divergence_cases/3697-version-regex-trailing-newline.cr	divergence-case	corpus:3697-version-regex-trailing-newline	pending	-	-	-	-	-
 test/integration/divergence_cases/3698-environment-global-os-environ-leak.cr	divergence-case	corpus:3698-environment-global-os-environ-leak	pending	-	-	-	-	-
 test/integration/divergence_cases/3700-read-paths-with-scope-skips-truthiness.cr	divergence-case	corpus:3700-read-paths-with-scope-skips-truthiness	pending	-	-	-	-	-
+test/integration/divergence_cases/3701-read-paths-truthiness-not-object-only.cr	divergence-case	corpus:3701-read-paths-truthiness-not-object-only	pending	-	-	-	-	-
 test/integration/divergence_cases/3702-read-paths-fqcn-object-only-test.cr	divergence-case	corpus:3702-read-paths-fqcn-object-only-test	pending	-	-	-	-	-
 test/integration/divergence_cases/3703-comparison-nan-ordering.cr	divergence-case	corpus:3703-comparison-nan-ordering	pending	-	-	-	-	-
 test/integration/divergence_cases/3727-script-trailing-backslash.cr	divergence-case	corpus:3727-script-trailing-backslash	pending	-	-	-	-	-
