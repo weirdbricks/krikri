@@ -309,6 +309,13 @@ describe Krikri::CollectionIndex do
     Krikri::CollectionIndex.module_redirect_chain("authorized_key").must_equal("ansible.posix.authorized_key")
   end
 
+  it "lists every intermediate hop of a redirect chain" do
+    Krikri::CollectionIndex.module_redirect_hops("ansible.builtin.mysql_db").must_equal(
+      ["ansible.builtin.mysql_db", "community.mysql.mysql_db", "ansible.mysql.mysql_db"])
+    Krikri::CollectionIndex.module_redirect_hops("community.general.ufw").must_equal(
+      ["community.general.ufw"])
+  end
+
   it "follows the builtin-runtime action redirect when no module redirect exists" do
     # ansible-core 2.21.6 has no modules/yum.py; yum resolves through the
     # action routing to the dnf action plugin, so the task-args finalization

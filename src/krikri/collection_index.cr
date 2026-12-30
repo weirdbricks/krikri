@@ -452,15 +452,24 @@ module Krikri
     # intermediate FQCN, live-verified vs 2.19.11 for both the bare and the
     # FQCN spelling).
     def self.module_redirect_chain(name : String) : String
-      current = name
+      module_redirect_hops(name).last
+    end
+
+    # Every name the redirect chase visits, starting with `name` itself and
+    # ending at module_redirect_chain(name). Real's loader records a
+    # plugin_routing deprecation at whichever hop carries it, not only at the
+    # chain end (issue #3638: community.mysql.mysql_db deprecates itself and
+    # then redirects on to ansible.mysql.mysql_db).
+    def self.module_redirect_hops(name : String) : Array(String)
+      hops = [name]
       seen = Set{name}
       while seen.size <= MAX_REDIRECT_HOPS
-        target = redirect_target(current) || break
+        target = redirect_target(hops.last) || break
         break if seen.includes?(target)
         seen << target
-        current = target
+        hops << target
       end
-      current
+      hops
     end
 
     # One hop of the chain for `current`: the redirect entry that matches

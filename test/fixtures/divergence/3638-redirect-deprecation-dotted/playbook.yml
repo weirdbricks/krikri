@@ -1,0 +1,10 @@
+---
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: t1
+      ansible.builtin.mysql_db:
+        state: absent
+        name: nope
+      ignore_errors: true
+      when: false
