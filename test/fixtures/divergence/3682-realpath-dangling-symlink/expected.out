@@ -1,0 +1,15 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [Create a dangling symlink] ***********************************************
+changed: [localhost]
+
+TASK [Resolve a path through the dangling symlink] *****************************
+ok: [localhost] => {
+    "msg": "/nonexistent_target/foo"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=2    changed=1    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+
+[WARNING]: Cannot set fs attributes on a non-existent symlink target. follow should be set to False to avoid this.
