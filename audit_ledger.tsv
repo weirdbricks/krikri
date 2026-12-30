@@ -2355,6 +2355,7 @@ test/fixtures/divergence/3733-template-environment-os-environ-leak/	divergence-c
 test/fixtures/divergence/3734-template-vault-decryption/	divergence-case	corpus:3734-template-vault-decryption	pending	-	-	-	-	-
 test/fixtures/divergence/3735-template-read-error-wording/	divergence-case	corpus:3735-template-read-error-wording	pending	-	-	-	-	-
 test/fixtures/divergence/3736-template-empty-src-search/	divergence-case	corpus:3736-template-empty-src-search	pending	-	-	-	-	-
+test/fixtures/divergence/3738-template-newline-sequence-source-only/	divergence-case	corpus:3738-template-newline-sequence-source-only	pending	-	-	-	-	-
 test/fixtures/divergence/3739-template-empty-newline-sequence/	divergence-case	corpus:3739-template-empty-newline-sequence	pending	-	-	-	-	-
 test/fixtures/divergence/3740-template-output-encoding-encode/	divergence-case	corpus:3740-template-output-encoding-encode	pending	-	-	-	-	-
 test/fixtures/divergence/3741-template-boolean-parsing/	divergence-case	corpus:3741-template-boolean-parsing	pending	-	-	-	-	-
@@ -4323,6 +4324,7 @@ test/integration/divergence_cases/3733-template-environment-os-environ-leak.cr	d
 test/integration/divergence_cases/3734-template-vault-decryption.cr	divergence-case	corpus:3734-template-vault-decryption	pending	-	-	-	-	-
 test/integration/divergence_cases/3735-template-read-error-wording.cr	divergence-case	corpus:3735-template-read-error-wording	pending	-	-	-	-	-
 test/integration/divergence_cases/3736-template-empty-src-search.cr	divergence-case	corpus:3736-template-empty-src-search	pending	-	-	-	-	-
+test/integration/divergence_cases/3738-template-newline-sequence-source-only.cr	divergence-case	corpus:3738-template-newline-sequence-source-only	pending	-	-	-	-	-
 test/integration/divergence_cases/3739-template-empty-newline-sequence.cr	divergence-case	corpus:3739-template-empty-newline-sequence	pending	-	-	-	-	-
 test/integration/divergence_cases/3740-template-output-encoding-encode.cr	divergence-case	corpus:3740-template-output-encoding-encode	pending	-	-	-	-	-
 test/integration/divergence_cases/3741-template-boolean-parsing.cr	divergence-case	corpus:3741-template-boolean-parsing	pending	-	-	-	-	-

@@ -198,6 +198,32 @@ describe "template plugin param coverage" do
       delete_files(src, dest, playbook)
     end
 
+    it "keeps variable-value newlines while converting template-source newlines (issue #3738)" do
+      src = tmp_path("nl_var.j2")
+      dest = tmp_path("nl_var.out")
+      File.write(src, "{{ v }}\n")
+      playbook = File.tempname("template-newline-var-spec", ".yml")
+      File.write(playbook, <<-YAML)
+        - hosts: localhost
+          connection: local
+          gather_facts: false
+          vars:
+            v: "a\\nb"
+          tasks:
+            - name: render
+              ansible.builtin.template:
+                src: #{src}
+                dest: #{dest}
+                newline_sequence: "\\r\\n"
+        YAML
+
+      run_playbook(playbook)
+
+      File.read(dest).must_equal("a\nb\r\n")
+    ensure
+      delete_files(src, dest, playbook)
+    end
+
     it "leaves a source with no template syntax untouched (issue #1072)" do
       # Verified against ansible-core 2.21.6 (issue #1072): a source with
       # neither a `#jinja2:` header nor a variable/block/comment marker is
