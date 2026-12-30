@@ -342,4 +342,27 @@ describe Krikri::TemplateActionPlugin do
       FileUtils.rm_rf(dir) if dir
     end
   end
+
+  # Real ansible's template action resolves `mode: preserve` from the
+  # controller template source's own os.stat mode before handing it to the
+  # copy path; the literal word would otherwise reach the module's mode
+  # parser and leave the destination at its creation mode.
+  it "resolves mode: preserve from the controller template source" do
+    dir = PluginSpecHelper.tmp_path("preserve-source-mode")
+    Dir.mkdir_p(dir)
+    path = File.join(dir, "secret.j2")
+    File.write(path, "token\n")
+    File.chmod(path, 0o600)
+    plugin = Krikri::TemplateActionPlugin.new(
+      {"src" => path, "dest" => File.join(dir, "out.txt"), "mode" => "preserve"} of String => String,
+      {} of String => JSON::Any,
+      Krikri::Host.new("testhost")
+    )
+    result = plugin.execute
+
+    result.success?.must_equal(true)
+    result.modified_params.not_nil!["mode"].must_equal("0600")
+  ensure
+    FileUtils.rm_rf(dir) if dir
+  end
 end

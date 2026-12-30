@@ -1,0 +1,27 @@
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: Create the templates directory
+      ansible.builtin.file:
+        path: templates
+        state: directory
+        mode: '0755'
+
+    - name: Create the secret template with mode 0600
+      ansible.builtin.copy:
+        content: "secret\n"
+        dest: templates/secret.j2
+        mode: '0600'
+
+    - name: template mode preserve
+      ansible.builtin.template:
+        src: secret.j2
+        dest: out.txt
+        mode: preserve
+
+    - ansible.builtin.stat: path=out.txt
+      register: st
+
+    - ansible.builtin.debug:
+        msg: "mode={{ st.stat.mode }}"

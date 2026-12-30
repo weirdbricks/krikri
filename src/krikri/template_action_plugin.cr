@@ -292,6 +292,20 @@ module Krikri
       end
       src = resolved_src
 
+      # Ansible's template action plugin resolves `mode: preserve` against
+      # the CONTROLLER template source before handing the task to copy:
+      # `'0%03o' % stat.S_IMODE(os.stat(source).st_mode)` (template.py:
+      # 97-99). Forwarding the literal "preserve" leaves the module's mode
+      # parser unable to match it, so a 0600 secret template lands at the
+      # creation mode (0666 & ~umask) instead of the source's own bits.
+      if @params["mode"]? == "preserve"
+        stat = uninitialized LibC::Stat
+        if LibC.stat(src, pointerof(stat)) == 0
+          bits = (stat.st_mode & 0o7777).to_i32
+          @params["mode"] = "0#{bits.to_s(8).rjust(3, '0')}"
+        end
+      end
+
       # Read template content
       begin
         template_bytes = File.open(src, "rb", &.getb_to_end)
