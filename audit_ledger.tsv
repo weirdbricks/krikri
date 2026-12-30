@@ -2345,6 +2345,7 @@ test/fixtures/divergence/3733-template-environment-os-environ-leak/	divergence-c
 test/fixtures/divergence/3739-template-empty-newline-sequence/	divergence-case	corpus:3739-template-empty-newline-sequence	pending	-	-	-	-	-
 test/fixtures/divergence/3740-template-output-encoding-encode/	divergence-case	corpus:3740-template-output-encoding-encode	pending	-	-	-	-	-
 test/fixtures/divergence/3743-template-ansible-search-path/	divergence-case	corpus:3743-template-ansible-search-path	pending	-	-	-	-	-
+test/fixtures/divergence/3746-file-symbolic-x-directory/	divergence-case	corpus:3746-file-symbolic-x-directory	pending	-	-	-	-	-
 test/fixtures/divergence/3747-file-attributes-diff-equals/	divergence-case	corpus:3747-file-attributes-diff-equals	pending	-	-	-	-	-
 test/fixtures/divergence/3771-ignore-unreachable-register-preupload/	divergence-case	corpus:3771-ignore-unreachable-register-preupload	pending	-	-	-	-	-
 test/fixtures/divergence/live/cases.txt#1445	divergence-case	corpus:live:1445	pending	-	-	-	-	-
@@ -4288,6 +4289,7 @@ test/integration/divergence_cases/3733-template-environment-os-environ-leak.cr	d
 test/integration/divergence_cases/3739-template-empty-newline-sequence.cr	divergence-case	corpus:3739-template-empty-newline-sequence	pending	-	-	-	-	-
 test/integration/divergence_cases/3740-template-output-encoding-encode.cr	divergence-case	corpus:3740-template-output-encoding-encode	pending	-	-	-	-	-
 test/integration/divergence_cases/3743-template-ansible-search-path.cr	divergence-case	corpus:3743-template-ansible-search-path	pending	-	-	-	-	-
+test/integration/divergence_cases/3746-file-symbolic-x-directory.cr	divergence-case	corpus:3746-file-symbolic-x-directory	pending	-	-	-	-	-
 test/integration/divergence_cases/3747-file-attributes-diff-equals.cr	divergence-case	corpus:3747-file-attributes-diff-equals	pending	-	-	-	-	-
 test/integration/divergence_cases/3771-ignore-unreachable-register-preupload.cr	divergence-case	corpus:3771-ignore-unreachable-register-preupload	pending	-	-	-	-	-
 test/integration/divergence_corpus_test.cr	test-integration	-	pending	-	-	-	-	-

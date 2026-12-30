@@ -1,0 +1,18 @@
+# The issue's repro, with only the path adapted to the case's scratch tree.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - ansible.builtin.file:
+        path: "{{ playbook_dir }}/xdir"
+        state: directory
+        mode: "0400"
+    - ansible.builtin.file:
+        path: "{{ playbook_dir }}/xdir"
+        state: directory
+        mode: "u=rwX,g=rX,o=rX"
+    - ansible.builtin.stat:
+        path: "{{ playbook_dir }}/xdir"
+      register: st
+    - ansible.builtin.debug:
+        var: st.stat.mode
