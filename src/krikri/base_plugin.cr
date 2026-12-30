@@ -1907,6 +1907,8 @@ module Krikri
       "blake2b"  => "BLAKE2B512",
     }
 
+    SHAKE_ALGORITHMS = %w[shake_128 shake_256]
+
     SHAKE_HEXDIGEST_ERROR = "hexdigest() missing required argument 'length' (pos 1)"
 
     # Native file checksum (no `md5sum`/`sha256sum` subprocess spawn) -
@@ -1930,9 +1932,10 @@ module Krikri
     protected def native_checksum(path : String, algorithm : String) : String
       # The map is the exact-name gate as well as the OpenSSL spelling:
       # a name with no entry is precisely the one basic.py's dict has
-      # no entry for. shake_* is checked first because it HAS a dict
-      # entry on real but no OpenSSL spelling here.
-      raise UnknownHashAlgorithmError.new(SHAKE_HEXDIGEST_ERROR) if algorithm.starts_with?("shake_")
+      # no entry for. Only the exact shake_128/shake_256 names are in
+      # that dict, so any other shake_* name falls through to the
+      # unknown-algorithm failure rather than the SHAKE hexdigest crash.
+      raise UnknownHashAlgorithmError.new(SHAKE_HEXDIGEST_ERROR) if SHAKE_ALGORITHMS.includes?(algorithm)
       openssl_name = HASH_OPENSSL_NAMES[algorithm]? ||
                      raise UnknownHashAlgorithmError.new(unknown_hash_algorithm_message(path, algorithm))
 
