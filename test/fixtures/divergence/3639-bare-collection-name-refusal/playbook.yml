@@ -1,0 +1,7 @@
+---
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: t1
+      x509_certificate:
+        path: /tmp/x.pem

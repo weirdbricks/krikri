@@ -747,7 +747,7 @@ module Krikri
           spelling, excerpt = builtin_deprecation_details(module_name, task_collections)
           module_deprecation_spelling = spelling
           positionless_excerpt = excerpt
-        elsif deprecation_fqcn = redirect_deprecation_fqcn(module_name)
+        elsif deprecation_fqcn = redirect_deprecation_fqcn(module_name, task_collections)
           deprecated = true
           module_deprecation_spelling = deprecation_fqcn
           if deprecation_fqcn != module_name
