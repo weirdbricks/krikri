@@ -1,0 +1,19 @@
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: download a local file so the module resolves remote tmp
+      ansible.builtin.get_url:
+        url: "file://{{ playbook_dir }}/payload.txt"
+        dest: "{{ playbook_dir }}/out.txt"
+        force: true
+    - name: inspect the created remote tmp directory modes
+      ansible.builtin.stat:
+        path: "{{ playbook_dir }}/home/.ansible{{ item }}"
+      loop:
+        - ""
+        - "/tmp"
+      register: modes
+    - name: show remote tmp directory modes
+      ansible.builtin.debug:
+        msg: "{{ modes.results | map(attribute='stat.mode') | list }}"
