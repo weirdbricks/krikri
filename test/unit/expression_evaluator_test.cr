@@ -1034,6 +1034,22 @@ describe Krikri::VariableSubstitutor::ExpressionEvaluator do
     evaluator.evaluate(%(lookup('template', '#{path}'))).must_equal("value is computed\n")
   end
 
+  # Issue #3742: the hand-rolled template lookup keeps sentinel-shaped bytes
+  # in both the looked-up file's literal text and variable values for the
+  # caller's one display/wire unescape.
+  it "keeps sentinel-shaped literal and variable bytes in hand-rolled lookup('template') output" do
+    path = PluginSpecHelper.tmp_path("lookup_template_marker_test.j2")
+    Dir.mkdir_p(File.dirname(path))
+    raw = "\u{E000}\u{E000}N"
+    File.write(path, "lit:#{raw}\nvar:{{ x }}\n")
+
+    v = Hash(String, JSON::Any).new
+    v["x"] = JSON::Any.new(Krikri.escape_user_markers(raw))
+    evaluator = Krikri::VariableSubstitutor::ExpressionEvaluator.new(v)
+    rendered = evaluator.evaluate(%(lookup('template', '#{path}')))
+    Krikri.unescape_user_markers(rendered).must_equal("lit:#{raw}\nvar:#{raw}\n")
+  end
+
   # ansible-core's template lookup renders through its strict-undefined
   # engine, so a file reading a variable nothing defines fails the task
   # ('<var>' is undefined, issue #1512) instead of rendering an empty

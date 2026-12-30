@@ -2365,6 +2365,7 @@ test/fixtures/divergence/3738-template-newline-sequence-source-only/	divergence-
 test/fixtures/divergence/3739-template-empty-newline-sequence/	divergence-case	corpus:3739-template-empty-newline-sequence	pending	-	-	-	-	-
 test/fixtures/divergence/3740-template-output-encoding-encode/	divergence-case	corpus:3740-template-output-encoding-encode	pending	-	-	-	-	-
 test/fixtures/divergence/3741-template-boolean-parsing/	divergence-case	corpus:3741-template-boolean-parsing	pending	-	-	-	-	-
+test/fixtures/divergence/3742-template-marker-unescape/	divergence-case	corpus:3742-template-marker-unescape	pending	-	-	-	-	-
 test/fixtures/divergence/3743-template-ansible-search-path/	divergence-case	corpus:3743-template-ansible-search-path	pending	-	-	-	-	-
 test/fixtures/divergence/3746-file-symbolic-x-directory/	divergence-case	corpus:3746-file-symbolic-x-directory	pending	-	-	-	-	-
 test/fixtures/divergence/3747-file-attributes-diff-equals/	divergence-case	corpus:3747-file-attributes-diff-equals	pending	-	-	-	-	-
@@ -4345,6 +4346,7 @@ test/integration/divergence_cases/3738-template-newline-sequence-source-only.cr	
 test/integration/divergence_cases/3739-template-empty-newline-sequence.cr	divergence-case	corpus:3739-template-empty-newline-sequence	pending	-	-	-	-	-
 test/integration/divergence_cases/3740-template-output-encoding-encode.cr	divergence-case	corpus:3740-template-output-encoding-encode	pending	-	-	-	-	-
 test/integration/divergence_cases/3741-template-boolean-parsing.cr	divergence-case	corpus:3741-template-boolean-parsing	pending	-	-	-	-	-
+test/integration/divergence_cases/3742-template-marker-unescape.cr	divergence-case	corpus:3742-template-marker-unescape	pending	-	-	-	-	-
 test/integration/divergence_cases/3743-template-ansible-search-path.cr	divergence-case	corpus:3743-template-ansible-search-path	pending	-	-	-	-	-
 test/integration/divergence_cases/3746-file-symbolic-x-directory.cr	divergence-case	corpus:3746-file-symbolic-x-directory	pending	-	-	-	-	-
 test/integration/divergence_cases/3747-file-attributes-diff-equals.cr	divergence-case	corpus:3747-file-attributes-diff-equals	pending	-	-	-	-	-

@@ -362,6 +362,14 @@ module Krikri
         template_content = Krikri::SurrogateEscape.decode(template_bytes)
       end
 
+      # Both branches carry user file bytes into the plugin param wire, where
+      # BasePlugin's one unescape pass restores marker-namespace characters.
+      # Escaping here (source and verbatim alike) and leaving the tokens in
+      # place keeps that single pass exact; unescaping the rendered output
+      # here would turn a variable value's own sentinel bytes into control
+      # characters.
+      template_content = Krikri.escape_user_markers(template_content)
+
       # Render template on CONTROLLER. A source with no delimiter marker at
       # all is never compiled by real: its templating engine's
       # is_possibly_template gate hands the string back object-for-object,
@@ -377,13 +385,12 @@ module Krikri
       effective_newline_sequence = directive_newline_sequence_peek(template_content) || newline_sequence
       protect_newlines = would_render && effective_newline_sequence != "\n"
       rendered_content = if would_render
-                           source = Krikri.escape_user_markers(template_content)
+                           source = template_content
                            source = escape_newline_mark(source) if protect_newlines
                            render_template(source, src, protect_newlines)
                          else
                            template_content
                          end
-      rendered_content = Krikri.unescape_user_markers(rendered_content) if rendered_content
       unless rendered_content
         # Every shape a failed render takes - which crash wording, which
         # Origin its caused-by stanza points at, whether the executor must

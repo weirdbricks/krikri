@@ -6689,10 +6689,14 @@ module Krikri
         # twin-escaped string's own bytes report an SHA1 no file has
         # (live-verified vs 2.21.6: a binary template rejected by the
         # copy spec, issue #1619).
+        # The content still carries the param wire's escape tokens for
+        # marker-namespace characters (NUL included); real hashes the actual
+        # deployed bytes, so restore them before hashing.
+        real_content = Krikri.unescape_user_markers(content)
         if params["_template_surrogate_escape"]?.presence
-          return Digest::SHA1.hexdigest(Krikri::SurrogateEscape.encode(content))
+          return Digest::SHA1.hexdigest(Krikri::SurrogateEscape.encode(real_content))
         end
-        return Digest::SHA1.hexdigest(content)
+        return Digest::SHA1.hexdigest(real_content)
       end
       # A truthy remote_src (in whatever spelling, marked literal
       # included) means the action plugin handed the task to the module

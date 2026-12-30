@@ -240,6 +240,11 @@ module Krikri
           # `#jinja2: lstrip_blocks: True`), which saw that line
           # prepended to the real JSON and raised "invalid JSON input".
           directive_options, template_content = LookupPlugins.extract_template_directive(template_content)
+          # Escape marker-namespace characters in the looked-up source so the
+          # caller's one wire/display unescape restores them verbatim; without
+          # it literal sentinel bytes in the file would decode into control
+          # chars.
+          template_content = Krikri.escape_user_markers(template_content)
 
           # Lookup kwargs (variable/comment delimiters, trim_blocks) and a
           # leading #jinja2: header override the render's LexerOptions exactly
