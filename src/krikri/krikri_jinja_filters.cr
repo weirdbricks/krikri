@@ -3556,7 +3556,14 @@ module Krikri
                   next value
                 end
         if seed && !seed.raw.nil?
-          rng = (int_seed = seed.raw.as?(Int64)) ? PyRandom.new(int_seed) : PyRandom.new(py_str(seed))
+          # Python's bool subclasses int, so Random(True) seeds with 1
+          # rather than the string "True" (which hashes differently).
+          rng = case raw_seed = seed.raw
+                when Int64                    then PyRandom.new(raw_seed)
+                when Bool                     then PyRandom.new(raw_seed ? 1_i64 : 0_i64)
+                when KrikriJinja::BigIntValue then PyRandom.new(BigInt.new(raw_seed.value))
+                else                               PyRandom.new(py_str(seed))
+                end
           (items.size - 1).downto(1) do |i|
             j = rng.randbelow(i + 1)
             items[i], items[j] = items[j], items[i]
