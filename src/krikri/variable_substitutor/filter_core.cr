@@ -2553,9 +2553,9 @@ module Krikri
         when Nil
           raise "#{function}() can only be used on numbers: must be real number, not NoneType"
         when Array
-          raise "#{function}() can only be used on numbers: must be real number, not list"
+          raise "#{function}() can only be used on numbers: must be real number, not _AnsibleLazyTemplateList"
         when Hash
-          raise "#{function}() can only be used on numbers: must be real number, not dict"
+          raise "#{function}() can only be used on numbers: must be real number, not _AnsibleLazyTemplateDict"
         else
           raise "#{function}() can only be used on numbers: must be real number, not #{raw.class}"
         end
