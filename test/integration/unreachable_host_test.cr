@@ -236,4 +236,46 @@ describe "ignore_unreachable:" do
       FileUtils.rm_rf(dir) if Dir.exists?(dir)
     end
   end
+
+  # The eager pre-upload pass books an unreachable host before execute_task
+  # runs; ansible's TaskExecutor builds the result from
+  # AnsibleConnectionFailure and the strategy registers it even when
+  # ignore_unreachable: keeps the host in the play. The pre-upload booking
+  # skipped the register, so a later debug saw the variable undefined
+  # (issue #3771).
+  it "registers the result of an ignored pre-upload unreachable" do
+    dir = File.tempname("ignore-unreachable-register")
+    Dir.mkdir_p(dir)
+    File.write(File.join(dir, "inv.ini"),
+      "bogus ansible_connection=ssh ansible_host=127.0.0.1 ansible_port=1 ansible_user=foo ansible_python_interpreter=/usr/bin/python3\n")
+    File.write(File.join(dir, "pb.yml"), <<-YAML)
+      - hosts: all
+        gather_facts: false
+        tasks:
+          - name: unreachable but tolerated
+            ansible.builtin.ping:
+            ignore_unreachable: true
+            register: r
+          - name: show
+            ansible.builtin.debug:
+              var: r
+      YAML
+
+    begin
+      stdout_io = IO::Memory.new
+      status = Process.run(BINARY, ["-i", "inv.ini", "-T", "5", "pb.yml"],
+        output: stdout_io, error: stdout_io, chdir: dir)
+      output = stdout_io.to_s
+
+      status.exit_code.must_equal(0)
+      output.wont_include("'r' is undefined")
+      output.must_include(%("changed": false))
+      output.must_include(%("exception": "(traceback unavailable)"))
+      output.must_include(%("failed": false))
+      output.must_include(%("unreachable": true))
+      output.must_include("Task failed: Failed to connect to the host via ssh:")
+    ensure
+      FileUtils.rm_rf(dir) if Dir.exists?(dir)
+    end
+  end
 end
