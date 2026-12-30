@@ -681,6 +681,7 @@ module Krikri
       # path/query/fragment empty strings), and the dict is built in the
       # order dir() returns SplitResult's attributes.
       def self.urlsplit(text : String, component : String? = nil, alias_name : String = "urlsplit") : JSON::Any
+        text = preprocess_urlsplit_text(text)
         scheme, rest = split_url_scheme(text)
         netloc, rest = split_url_netloc(rest)
         validate_urlsplit_brackets(netloc)
@@ -702,6 +703,19 @@ module Krikri
 
         values[component]? ||
           raise ArgumentError.new("#{alias_name}: unknown URL component: #{component}")
+      end
+
+      # CPython's urllib.parse.urlsplit lstrips leading C0 controls and spaces
+      # and removes every tab, CR and LF before parsing, so real ansible
+      # parses ` http://x/y` and `ht\ttp://x` as scheme "http".
+      private def self.preprocess_urlsplit_text(text : String) : String
+        first = 0
+        text.each_char do |char|
+          break if char.ord > 0x20
+          first += 1
+        end
+        stripped = first < text.size ? text[first..] : ""
+        stripped.gsub(/[\t\r\n]/, "")
       end
 
       # urlsplit's "//" netloc: everything after the scheme up to the first

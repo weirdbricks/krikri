@@ -2327,6 +2327,7 @@ test/fixtures/divergence/3654-openssl-privatekey-info-args/	divergence-case	corp
 test/fixtures/divergence/3659-regex-match-type-ignored/	divergence-case	corpus:3659-regex-match-type-ignored	pending	-	-	-	-	-
 test/fixtures/divergence/3680-lookup-chained-method-json-retag/	divergence-case	corpus:3680-lookup-chained-method-json-retag	pending	-	-	-	-	-
 test/fixtures/divergence/3682-realpath-dangling-symlink/	divergence-case	corpus:3682-realpath-dangling-symlink	pending	-	-	-	-	-
+test/fixtures/divergence/3683-urlsplit-preprocessing/	divergence-case	corpus:3683-urlsplit-preprocessing	pending	-	-	-	-	-
 test/fixtures/divergence/live/cases.txt#1445	divergence-case	corpus:live:1445	pending	-	-	-	-	-
 test/fixtures/divergence/live/cases.txt#1451	divergence-case	corpus:live:1451	pending	-	-	-	-	-
 test/fixtures/divergence/live/cases.txt#1466	divergence-case	corpus:live:1466	pending	-	-	-	-	-
@@ -4249,6 +4250,7 @@ test/integration/divergence_cases/3654-openssl-privatekey-info-args.cr	divergenc
 test/integration/divergence_cases/3659-regex-match-type-ignored.cr	divergence-case	corpus:3659-regex-match-type-ignored	pending	-	-	-	-	-
 test/integration/divergence_cases/3680-lookup-chained-method-json-retag.cr	divergence-case	corpus:3680-lookup-chained-method-json-retag	pending	-	-	-	-	-
 test/integration/divergence_cases/3682-realpath-dangling-symlink.cr	divergence-case	corpus:3682-realpath-dangling-symlink	pending	-	-	-	-	-
+test/integration/divergence_cases/3683-urlsplit-preprocessing.cr	divergence-case	corpus:3683-urlsplit-preprocessing	pending	-	-	-	-	-
 test/integration/divergence_corpus_test.cr	test-integration	-	pending	-	-	-	-	-
 test/integration/dnf_action_backend_resolution_test.cr	test-integration	-	pending	-	-	-	-	-
 test/integration/dnf_action_level_until_test.cr	test-integration	-	pending	-	-	-	-	-

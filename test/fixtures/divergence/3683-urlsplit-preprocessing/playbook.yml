@@ -1,0 +1,10 @@
+- hosts: local
+  gather_facts: false
+  tasks:
+    - name: urlsplit lstrips leading space
+      debug:
+        msg: "{{ ' http://x/y' | urlsplit('scheme') | to_json }}"
+
+    - name: urlsplit removes embedded tab
+      debug:
+        msg: "{{ 'ht\ttp://x' | urlsplit('scheme') | to_json }}"
