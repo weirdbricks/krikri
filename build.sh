@@ -45,33 +45,6 @@ TLS_BACKEND_FLAG=""
 # about itself. A leftover stamp from a pre-self-report build is removed
 # at the end of a successful build.
 
-# binary_linkage: print "yes" if the given ELF binary is statically
-# linked, "no" if dynamically linked, "" if file(1) is unavailable or
-# its output is unrecognized. Callers must treat "" as "can't tell -
-# trust the self-report", never as a mismatch on its own.
-binary_linkage() {
-    command -v file &> /dev/null || { echo ""; return; }
-    local out
-    out=$(file -b "$1" 2>/dev/null) || { echo ""; return; }
-    case "$out" in
-        *"statically linked"*|*"static-pie linked"*) echo "yes" ;;
-        *"dynamically linked"*) echo "no" ;;
-        *) echo "" ;;
-    esac
-}
-
-# binary_build_flavor: the debug/release mode the given binary was
-# compiled as, from its own --version output (Krikri.version_info's
-# `Build: release|debug` line). The mtime checks below only ever answer
-# "is this binary older than its sources", so switching BUILD_MODE with
-# no source edits looked "up to date" and silently kept serving the OLD
-# flavor's binary; the binary's own report is the ground truth for what
-# it was actually compiled as.
-binary_build_flavor() {
-    local binary="$1"
-    "$binary" --version 2>/dev/null | awk '/^Build: /{print $2; exit}'
-}
-
 # binary_build_details: the given binary's full build provenance as one
 # compact JSON line (version, commit, flavor, linkage, TLS backend,
 # compiler tag, extra flags). Empty when the binary is missing, predates
@@ -95,6 +68,18 @@ binary_build_details() {
 # whose values never contain quotes, so a sed extract is exact.
 detail_field() {
     printf '%s' "$2" | sed -n "s/.*\"$1\":\"\([^\"]*\)\".*/\1/p"
+}
+
+# binary_flavor: the debug/release mode the given binary was compiled
+# as, from its own --build-details self-report. Empty (unverifiable)
+# when the binary is missing or predates the flag, which the callers
+# treat as a mismatch. The mtime checks below only ever answer "is this
+# binary older than its sources", so switching BUILD_MODE with no source
+# edits looked "up to date" and silently kept serving the OLD flavor's
+# binary; the binary's own report is the ground truth for what it was
+# actually compiled as.
+binary_flavor() {
+    detail_field flavor "$(binary_build_details "$1")"
 }
 
 # GNU vs BSD coreutils/binutils: macOS ships BSD stat/strip, which take
@@ -299,17 +284,18 @@ if [ "$STATIC_PODMAN" = true ]; then
     STATIC_CACHE_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/krikri-static"
     mkdir -p "$STATIC_CACHE_DIR"
     # The inner run is always a static release build. If bin/ currently
-    # holds non-static binaries (self-reported flavor/linkage different,
-    # or a pre-self-report binary whose --version flavor or file(1)
-    # linkage says dynamic), the inner mtime checks would wrongly call
-    # them up to date - pass --force so everything is relinked statically.
+    # holds anything else (self-reported flavor/linkage different, or a
+    # binary that does not self-report at all), the inner mtime checks
+    # would wrongly call them up to date - pass --force so everything is
+    # relinked statically.
     INNER_ARGS="--release --static"
     [ -n "$TLS_BACKEND_FLAG" ] && INNER_ARGS="$INNER_ARGS $TLS_BACKEND_FLAG"
     PODMAN_MAIN="$OUTPUT_DIR/krikri-playbook"
     podman_details=$(binary_build_details "$PODMAN_MAIN")
     if [ "$FORCE" = true ] \
-        || { [ -n "$podman_details" ] && { [ "$(detail_field flavor "$podman_details")" != "release" ] || [ "$(detail_field linkage "$podman_details")" != "static" ]; }; } \
-        || { [ -z "$podman_details" ] && { [ "$(binary_build_flavor "$PODMAN_MAIN")" != "release" ] || [ "$(binary_linkage "$PODMAN_MAIN")" = "no" ]; }; }; then
+        || [ -z "$podman_details" ] \
+        || [ "$(detail_field flavor "$podman_details")" != "release" ] \
+        || [ "$(detail_field linkage "$podman_details")" != "static" ]; then
         INNER_ARGS="$INNER_ARGS --force"
     fi
     PODMAN_IMAGE="docker.io/crystallang/crystal:1.22.3-alpine"
@@ -478,13 +464,11 @@ if [ "$STATIC" = false ] && [ "$IS_DARWIN" = false ] && [ -f "scripts/fmod_compa
     BUILD_FLAGS="$BUILD_FLAGS $LINK_SHIM_ARGS"
 fi
 
-# The linkage this run asks for, compared against the main binary's
-# self-reported `linkage` field (see binary_build_details above).
+# The linkage this run asks for, compared against each binary's
+# self-reported `linkage` field.
 STATIC_WORD="dynamic"
-WANT_STATIC_LINKAGE="no"
 if [ "$STATIC" = true ]; then
     STATIC_WORD="static"
-    WANT_STATIC_LINKAGE="yes"
 fi
 
 # Parallel build cap. The three main executables, the fat plugin
@@ -687,27 +671,27 @@ MAIN_BUILDS=()
 # timestamps, so switching BUILD_MODE (debug <-> --release) with no
 # source edits looked "up to date" and silently kept serving the OLD
 # flavor's binary - `./build.sh --release` right after a debug build
-# was a no-op that still printed success. Each binary's own `--version`
-# (via Krikri.version_info's `Build: release|debug` line) is the one
-# ground truth for what it was actually compiled as, so check it
-# directly instead of trying to infer it from mtimes.
+# was a no-op that still printed success. Each binary's own
+# `--build-details` self-report is the one ground truth for what it was
+# actually compiled as, so check it directly instead of trying to
+# infer it from mtimes.
 MAIN_BINARY="$OUTPUT_DIR/krikri-playbook"
 MAIN_SOURCE="krikri-playbook.cr"
 
-# Self-report/linkage staleness (replaces the deprecated .build-stamp
-# file): the mtime checks below only answer "is this binary older than
-# its sources", and the per-binary --version check only covers the
-# debug/release mode - neither notices that bin/ was last LINKED or
-# FLAGGED differently from what this run asks for. Found live: bin/
-# held dynamic glibc-2.41 binaries, `./build.sh --release --static` in
-# an Alpine container reported success while rebuilding nothing, and
-# those dynamic binaries were then uploaded to Ubuntu 22.04 hosts where
-# they failed with "GLIBC_2.38 not found". The main binary's own
-# `--build-details` (its compile-time provenance: flavor, requested
-# linkage, TLS backend, compiler identity, extra flags) is compared
-# against what this run asks for; any mismatch (or file(1) disagreeing
-# about the main binary's actual linkage) rebuilds EVERYTHING - one
-# binary from another build means they all are. --force skips the
+# Self-report staleness (replaces the deprecated .build-stamp file):
+# the mtime checks below only answer "is this binary older than its
+# sources", and the per-binary self-report only covers the debug/release
+# mode - neither notices that bin/ was last LINKED or FLAGGED differently
+# from what this run asks for. Found live: bin/ held dynamic glibc-2.41
+# binaries, `./build.sh --release --static` in an Alpine container
+# reported success while rebuilding nothing, and those dynamic binaries
+# were then uploaded to Ubuntu 22.04 hosts where they failed with
+# "GLIBC_2.38 not found". The main binary's own `--build-details` (its
+# compile-time provenance: flavor, requested linkage, TLS backend,
+# compiler identity, extra flags) is compared against what this run asks
+# for; any mismatch - or a binary that cannot self-report at all -
+# rebuilds EVERYTHING: one binary from another build means they all
+# are, and an unverifiable binary is not trusted. --force skips the
 # checks entirely.
 FORCE_ALL=false
 REBUILD_REASON=""
@@ -716,22 +700,14 @@ if [ "$FORCE" = true ]; then
     REBUILD_REASON="--force requested"
 else
     details=$(binary_build_details "$MAIN_BINARY")
-    linkage=$(binary_linkage "$MAIN_BINARY")
     requested_tls="default"
     case "$TLS_BACKEND_FLAG" in
         -Duse_beryl)   requested_tls="beryl" ;;
         -Duse_openssl) requested_tls="openssl" ;;
     esac
     if [ -z "$details" ]; then
-        # Binary predates --build-details (or bin/ is empty): fall back to
-        # what it can still tell us - the --version flavor line and
-        # file(1) linkage - the same trust level the old no-stamp
-        # backfill path had. A mode mismatch is left to the per-binary
-        # --version checks below.
-        if [ -n "$linkage" ] && [ "$linkage" != "$WANT_STATIC_LINKAGE" ]; then
-            FORCE_ALL=true
-            REBUILD_REASON="binaries are ${linkage}-linked but $STATIC_WORD was requested"
-        fi
+        FORCE_ALL=true
+        REBUILD_REASON="bin/krikri-playbook does not self-report its build (missing or predates --build-details)"
     elif [ "$(detail_field flavor "$details")" != "$BUILD_MODE" ]; then
         FORCE_ALL=true
         REBUILD_REASON="bin/ was built as '$(detail_field flavor "$details")', '$BUILD_MODE' requested"
@@ -747,9 +723,6 @@ else
     elif [ "$(detail_field extra_flags "$details")" != "${CRYSTAL_EXTRA_FLAGS:-}" ]; then
         FORCE_ALL=true
         REBUILD_REASON="bin/ was built with CRYSTAL_EXTRA_FLAGS='$(detail_field extra_flags "$details")', '${CRYSTAL_EXTRA_FLAGS:-}' requested"
-    elif [ -n "$linkage" ] && [ "$linkage" != "$WANT_STATIC_LINKAGE" ]; then
-        FORCE_ALL=true
-        REBUILD_REASON="binaries are ${linkage}-linked but $STATIC_WORD was requested"
     fi
 fi
 if [ "$FORCE_ALL" = true ]; then
@@ -787,8 +760,6 @@ elif find data -newer "$MAIN_BINARY" -print -quit | grep -q .; then
     # same "up to date", stale-binary no-op above then hides it
     # (found live while restoring a dropped module's spec entry,
     # issue #2641).
-    NEEDS_BUILD=true
-elif [ -n "$(binary_build_flavor "$MAIN_BINARY")" ] && [ "$(binary_build_flavor "$MAIN_BINARY")" != "$BUILD_MODE" ]; then
     NEEDS_BUILD=true
 fi
 
@@ -840,7 +811,9 @@ elif find data -newer "$LINT_BINARY" -print -quit | grep -q .; then
     # src/krikri_lint/arg_specs.cr embeds data/argspecs.json the same way
     # (see the main binary's data/ check above).
     NEEDS_BUILD=true
-elif [ -n "$(binary_build_flavor "$LINT_BINARY")" ] && [ "$(binary_build_flavor "$LINT_BINARY")" != "$BUILD_MODE" ]; then
+elif [ "$(binary_flavor "$LINT_BINARY")" != "$BUILD_MODE" ]; then
+    # Empty self-report (unverifiable) counts as a mismatch, same as
+    # the FORCE_ALL policy for the main binary.
     NEEDS_BUILD=true
 fi
 
@@ -1003,7 +976,9 @@ if [ "$BUILD_FUZZ" = true ]; then
         NEEDS_BUILD=true
     elif [ -d lib ] && find lib -name '*.cr' -newer "$FUZZ_BINARY" -print -quit | grep -q .; then
         NEEDS_BUILD=true
-    elif [ -n "$(binary_build_flavor "$FUZZ_BINARY")" ] && [ "$(binary_build_flavor "$FUZZ_BINARY")" != "$BUILD_MODE" ]; then
+    elif [ "$(binary_flavor "$FUZZ_BINARY")" != "$BUILD_MODE" ]; then
+        # Empty self-report (unverifiable) counts as a mismatch, same
+        # as the FORCE_ALL policy for the main binary.
         NEEDS_BUILD=true
     fi
 

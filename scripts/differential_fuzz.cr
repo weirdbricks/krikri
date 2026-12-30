@@ -11,6 +11,7 @@
 
 require "option_parser"
 require "colorize"
+require "../src/krikri/version"
 require "../src/krikri/differential_fuzz/generator"
 require "../src/krikri/differential_fuzz/runner"
 
@@ -36,6 +37,10 @@ module Krikri::DifferentialFuzz
       parser.on("--max-depth N", "expression tree depth budget (default 4)") { |v| max_depth = v.to_i }
       parser.on("--shrink", "minimize each disagreement to a smaller reproducer") { shrink = true }
       parser.on("--strict", "report triaged known differences as findings too") { strict = true }
+      parser.on("--build-details", "print this binary's build provenance (version, commit, build flags) as JSON and exit") do
+        puts Krikri.build_details_json
+        exit 0
+      end
       parser.on("-h", "--help", "show help") do
         puts parser
         help = true

@@ -122,6 +122,14 @@ module Krikri::Lint
       parser.on("--version", "Show version and exit") do
         show_version = true
       end
+
+      # The self-report build.sh reads back on its next run (see
+      # Krikri.build_details_json): what commit and flags this very
+      # binary was built with, as JSON.
+      parser.on("--build-details", "Print this binary's build provenance (version, commit, build flags) as JSON and exit") do
+        puts Krikri.build_details_json
+        exit 0
+      end
       parser.on("-h", "--help", "Show help") do
         puts parser
         exit 0
