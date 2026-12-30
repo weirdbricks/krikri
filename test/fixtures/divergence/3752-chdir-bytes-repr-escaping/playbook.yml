@@ -1,0 +1,4 @@
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - command: {cmd: pwd, chdir: '/tmp/a\b'}
