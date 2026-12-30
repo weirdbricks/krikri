@@ -280,6 +280,17 @@ module Krikri
         end
       end
 
+      # A scalar lookup() hands its plugin's text verbatim to a chained
+      # Python method (ansible applies .upper() to the string "true", never
+      # to a JSON bool), while a list-form lookup() (wantlist=True/query())
+      # keeps its structured sequence. #evaluate_lookup marks the latter, so
+      # only then may the rendered text be parsed back as JSON.
+      private def lookup_result_value(lookup_rendered : String) : JSON::Any
+        return JSON::Any.new(lookup_rendered) unless @lookup_list_form
+        @lookup_list_form = false
+        parse_rendered(lookup_rendered)
+      end
+
       # #evaluate, but formatting a CONTAINER result the way Ansible
       # renders one into final text - Python's `repr` (`['a', 'b']`),
       # not this codebase's internal JSON-compact form (`["a","b"]`).
@@ -923,7 +934,7 @@ module Krikri
         # `.method()` call consumes the value just as strictly in ansible
         # (an attribute/method access on an undefined value raises there).
         enforce_strict_lookup_undefined
-        result = parse_rendered(lookup_rendered)
+        result = lookup_result_value(lookup_rendered)
         result = @lookup.apply_method_suffix(result, suffix) || result
         result.raw.is_a?(String) ? result.as_s : result.to_json
       end
@@ -1908,9 +1919,9 @@ module Krikri
         # The hand-rolled fallback below only knows numeric modulo and
         # would rewrite them as an unsupported-operand TypeError instead.
         if ops.includes?("%") && (e.raw_message.includes?("format") ||
-                                   e.raw_message.includes?("arguments") ||
-                                   e.raw_message.includes?("printf") ||
-                                   e.raw_message.includes?("%"))
+           e.raw_message.includes?("arguments") ||
+           e.raw_message.includes?("printf") ||
+           e.raw_message.includes?("%"))
           message = e.raw_message
           if message == "%d format: a number is required"
             operand_type = "str"
@@ -4024,7 +4035,7 @@ module Krikri
         return nil unless close_idx = matching_close_paren_index(var_expr, 6)
 
         lookup_rendered = evaluate_lookup(var_expr[7...close_idx])
-        result = parse_rendered(lookup_rendered)
+        result = lookup_result_value(lookup_rendered)
         suffix = var_expr[(close_idx + 1)..]
         result = @lookup.apply_method_suffix(result, suffix) || result unless suffix.empty?
         result

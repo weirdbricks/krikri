@@ -1,0 +1,20 @@
+# A scalar lookup returns verbatim text; a chained Python method applies to
+# that string, so JSON-looking text like "true" must not be re-typed first
+# (issue #3680).
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: env lookup chained upper
+      ansible.builtin.debug:
+        msg: "{{ lookup('env', 'AUDIT_FOO').upper() }}"
+    - name: file lookup chained upper
+      ansible.builtin.debug:
+        msg: "{{ lookup('ansible.builtin.file', 'truefile.txt').upper() }}"
+    - name: env lookup chained upper in a condition
+      ansible.builtin.debug:
+        msg: conditional-true
+      when: lookup('env', 'AUDIT_FOO').upper() == 'TRUE'
+    - name: file lookup chained upper in a condition
+      ansible.builtin.debug:
+        msg: conditional-true
+      when: lookup('ansible.builtin.file', 'truefile.txt').upper() == 'TRUE'
