@@ -434,6 +434,19 @@ describe "Krikri::KrikriJinjaFilters Ansible tests and remaining filters" do
     render("{{ 4 | root }}").must_equal("2.0")
   end
 
+  # Python's math.pow raises OverflowError past the float range and `1.0 / 0`
+  # raises ZeroDivisionError; real ansible lets both propagate (issue #3770).
+  it "raises for root overflow and a zero base" do
+    assert_raises_message(KrikriJinja::TemplateError,
+      "The filter plugin 'ansible.builtin.root' failed: math range error") do
+      render("{{ 1e200 | root(0.5) }}")
+    end
+    assert_raises_message(KrikriJinja::TemplateError,
+      "The filter plugin 'ansible.builtin.root' failed: float division by zero") do
+      render("{{ 4 | root(0) }}")
+    end
+  end
+
   # Jinja2's make_attrgetter turns an all-digit attribute into an integer
   # index, so `zip | selectattr('0', ...)` reads each pair's first element.
   # Without that, buluma.zabbix_repository's GPG colon-listing parse kept

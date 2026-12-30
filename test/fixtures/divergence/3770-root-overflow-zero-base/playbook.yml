@@ -1,0 +1,12 @@
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: root overflow
+      debug:
+        msg: "{{ 1e200 | root(0.5) | to_json }}"
+      ignore_errors: true
+    - name: root zero base
+      debug:
+        msg: "{{ 4 | root(0) | to_json }}"
+      ignore_errors: true
