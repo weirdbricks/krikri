@@ -1,0 +1,20 @@
+
+PLAY [local] *******************************************************************
+
+TASK [make the template unreadable] ********************************************
+changed: [localhost]
+
+TASK [template unreadable] *****************************************************
+[ERROR]: Task failed: An error occurred while trying to read the file '<WORK>/templates/noread.j2': [Errno 13] Permission denied: '<WORK>/templates/noread.j2'
+Origin: <WORK>/playbook.yml:14:7
+
+12         mode: "0000"
+13
+14     - name: template unreadable
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: An error occurred while trying to read the file '<WORK>/templates/noread.j2': [Errno 13] Permission denied: '<WORK>/templates/noread.j2'"}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=1    changed=1    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+
