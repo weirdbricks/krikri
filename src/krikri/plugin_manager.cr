@@ -240,18 +240,11 @@ module Krikri
       false
     end
 
-    # Get the actual hostname to connect to (checks ansible_host
-    # variable). Public - TaskExecutor's batch path needs this to know
-    # which host to run the batch script against, same as the
-    # non-batched remote path above.
+    # Get the actual hostname to connect to. Public - TaskExecutor's batch
+    # path needs this to know which host to run the batch script against,
+    # same as the non-batched remote path above.
     def self.get_connection_host(host : Host, vars : Hash(String, JSON::Any)) : String
-      # ansible_host (the connection target) wins over the inventory name.
-      if ansible_host = vars["ansible_host"]?
-        return ansible_host.as_s
-      end
-
-      # Fall back to inventory hostname
-      host.name
+      ConnectionSettings.connection_host(host, vars)
     end
 
     # Spec seams (the repo's *_for_spec convention) for the arch-aware
