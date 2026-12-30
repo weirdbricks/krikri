@@ -589,10 +589,15 @@ module Krikri
     # scheme, and "url" requires a non-empty netloc or a `file` scheme.
     # *schemes* is the optional first argument (Python's `in` check).
     def self.uri_test(name : String, value : JSON::Any, schemes : JSON::Any?) : Bool
+      # urlparse's _decode_args coerces any falsy non-string operand (0, 0.0,
+      # false, empty list/dict) to '', so ansible-core accepts all of them
+      # as a `uri`; truthy non-strings still fail the decode and are false.
       text = case raw = value.raw
              when Nil    then ""
              when String then raw
-             else             return false
+             else
+               return false if py_truthy(value)
+               ""
              end
       parsed = uri_test_parse(text)
       return false unless parsed

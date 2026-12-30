@@ -1,0 +1,11 @@
+- hosts: local
+  gather_facts: false
+  tasks:
+    - name: uri accepts falsy non-string operands
+      ansible.builtin.debug:
+        msg:
+          - "{{ 0 is uri }}"
+          - "{{ 0.0 is uri }}"
+          - "{{ false is uri }}"
+          - "{{ [] is uri }}"
+          - "{{ {} is uri }}"
