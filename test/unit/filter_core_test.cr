@@ -87,6 +87,21 @@ describe Krikri::VariableSubstitutor::FilterCore do
     core.normpath("").must_equal(".")
   end
 
+  # issue #3682: os.path.realpath is non-strict, so it still follows a symlink
+  # whose target does not exist instead of leaving the link name in place.
+  it "realpath follows dangling symlinks" do
+    core = Krikri::VariableSubstitutor::FilterCore
+    dir = PluginSpecHelper.tmp_path("filter-core-realpath-dangling")
+    Dir.mkdir_p(dir)
+    absolute_link = File.join(dir, "absolute_link")
+    File.symlink("/nonexistent_target", absolute_link)
+    core.realpath("#{absolute_link}/foo").must_equal("/nonexistent_target/foo")
+
+    relative_link = File.join(dir, "relative_link")
+    File.symlink("missing_dir/target", relative_link)
+    core.realpath("#{dir}/relative_link/foo").must_equal("#{dir}/missing_dir/target/foo")
+  end
+
   it "splitext splits root and extension Python-style" do
     core = Krikri::VariableSubstitutor::FilterCore
     core.splitext("/etc/nginx/nginx.conf").must_equal({"/etc/nginx/nginx", ".conf"})

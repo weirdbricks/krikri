@@ -462,40 +462,53 @@ module Krikri
       end
 
       # realpath() - ansible's realpath is os.path.realpath, which is
-      # NON-strict: only the part of the path that exists is resolved (and
-      # its symlinks followed), while a missing tail is appended lexically.
-      # Crystal's File.realpath refuses a missing final component, so the
-      # existing prefix is resolved here and the rest walked normpath-style.
+      # NON-strict: it follows symlinks even when their target does not exist
+      # (a dangling link still resolves to its target), and any missing tail
+      # is appended lexically. Crystal's File.realpath refuses a missing
+      # component, so the whole path is walked component by component.
       def self.realpath(path : String) : String
         return Dir.current if path.empty?
-        absolute = path.starts_with?('/') ? path : File.join(Dir.current, path)
-        parts = absolute.split('/').reject(&.empty?)
-        residual = [] of String
+        parts = if path.starts_with?('/')
+                  path.split('/').reject(&.empty?)
+                else
+                  (Dir.current.split('/') + path.split('/')).reject(&.empty?)
+                end
+        resolved = [] of String
+        queue = parts
+        links_followed = 0
 
-        until parts.empty?
-          candidate = "/#{parts.join("/")}"
-          if File.exists?(candidate)
-            resolved = File.realpath(candidate)
-            residual.each { |part| resolved = realpath_step(resolved, part) }
-            return resolved
+        until queue.empty?
+          part = queue.shift
+          case part
+          when "."
+            next
+          when ".."
+            resolved.pop unless resolved.empty?
+            next
           end
-          residual.unshift(parts.pop)
+
+          candidate = "/#{(resolved + [part]).join("/")}"
+          if links_followed < 40 && (target = symlink_target(candidate))
+            links_followed += 1
+            resolved.clear if target.starts_with?('/')
+            target.split('/').reverse_each do |target_part|
+              queue.unshift(target_part) unless target_part.empty?
+            end
+            next
+          end
+          resolved << part
         end
 
-        resolved = "/"
-        residual.each { |part| resolved = realpath_step(resolved, part) }
-        resolved
+        resolved.empty? ? "/" : "/#{resolved.join("/")}"
       end
 
-      # One lexical step for a path component that does not exist yet (the
-      # non-strict realpath tail): `.` stays put, `..` climbs, anything else
-      # appends.
-      private def self.realpath_step(resolved : String, part : String) : String
-        case part
-        when "."  then resolved
-        when ".." then File.dirname(resolved)
-        else           File.join(resolved, part)
-        end
+      # The link target when *path* is itself a symlink (checked with lstat, so
+      # a dangling link is still seen), else nil.
+      private def self.symlink_target(path : String) : String?
+        return nil unless File.symlink?(path)
+        File.readlink(path)
+      rescue File::Error
+        nil
       end
 
       # One os.path.normpath step for *part* against the accumulated

@@ -1,0 +1,14 @@
+# Issue #3682: os.path.realpath is non-strict and resolves a symlink even
+# when its target does not exist (a dangling link still points somewhere).
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: Create a dangling symlink
+      ansible.builtin.file:
+        src: /nonexistent_target
+        dest: "{{ playbook_dir }}/link"
+        state: link
+        force: true
+    - name: Resolve a path through the dangling symlink
+      ansible.builtin.debug:
+        msg: "{{ (playbook_dir + '/link/foo') | realpath }}"
