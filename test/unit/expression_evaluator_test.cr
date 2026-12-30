@@ -1827,6 +1827,22 @@ describe Krikri::VariableSubstitutor::ExpressionEvaluator do
     evaluator.evaluate("missing_a if bool_false else missing_b").must_equal("undefined")
   end
 
+  it "evaluates a scalar ternary branch once so a side-effecting lookup runs once" do
+    # Real ansible-core 2.21.6 runs the chosen branch's pipe lookup once;
+    # the old scalar ternary path rendered the expression through
+    # render_via_jinja_value (container check) and then again through
+    # render_via_jinja_text for the scalar result, running it twice
+    # (issue #3678).
+    dir = PluginSpecHelper.tmp_path("ternary_side_effect_spec")
+    Dir.mkdir_p(dir)
+    path = File.join(dir, "count")
+    v = Hash(String, JSON::Any).new
+    v["bool_true"] = JSON::Any.new(true)
+    evaluator = Krikri::VariableSubstitutor::ExpressionEvaluator.new(v)
+    evaluator.evaluate(%(lookup('pipe', 'printf x >> #{path}; echo done') if bool_true else 'y')).must_equal("done")
+    File.read(path).lines.size.must_equal(1)
+  end
+
   it "resolves a ternary whose chosen branch is a filter chain producing an Array, as JSON not Python-repr" do
     # Real bug found via RedHatOfficial.rhel8_pci_dss's own "Set
     # gpgcheck=1 for each yum repo" loop source: `loop: "{{

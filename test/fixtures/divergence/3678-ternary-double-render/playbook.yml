@@ -1,0 +1,13 @@
+- hosts: local
+  gather_facts: false
+  tasks:
+    - name: scalar ternary branch with a side-effecting lookup renders once
+      ansible.builtin.debug:
+        msg: "prefix {{ lookup('pipe', 'echo x >> ' ~ playbook_dir ~ '/count.txt') if true else 'y' }}"
+
+    - name: surface the lookup execution count
+      ansible.builtin.command: wc -l {{ playbook_dir }}/count.txt
+      register: lookup_count
+
+    - ansible.builtin.debug:
+        msg: "{{ lookup_count.stdout }}"
