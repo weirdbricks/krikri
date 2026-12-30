@@ -1,0 +1,16 @@
+
+PLAY [local] *******************************************************************
+
+TASK [urlsplit lstrips leading space] ******************************************
+ok: [localhost] => {
+    "msg": "\"http\""
+}
+
+TASK [urlsplit removes embedded tab] *******************************************
+ok: [localhost] => {
+    "msg": "\"http\""
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=2    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+

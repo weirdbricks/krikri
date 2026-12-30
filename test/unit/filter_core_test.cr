@@ -126,6 +126,14 @@ describe Krikri::VariableSubstitutor::FilterCore do
     core.win_dirname("x\\y\\").must_equal("x\\y")
   end
 
+  it "urlsplit strips leading C0 controls and spaces and removes tab/CR/LF" do
+    core = Krikri::VariableSubstitutor::FilterCore
+    core.urlsplit(" http://x/y", "scheme").as_s.must_equal("http")
+    core.urlsplit("\u0001\t http://x/y", "scheme").as_s.must_equal("http")
+    core.urlsplit("ht\ttp://x", "scheme").as_s.must_equal("http")
+    core.urlsplit("h\rt\ntp://x:80/y", "netloc").as_s.must_equal("x:80")
+  end
+
   it "commonpath finds the longest shared SEGMENT prefix" do
     core = Krikri::VariableSubstitutor::FilterCore
     core.commonpath(["/var/log/nginx", "/var/log/redis"]).must_equal("/var/log")
