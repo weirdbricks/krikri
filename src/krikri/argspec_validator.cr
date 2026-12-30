@@ -1878,7 +1878,7 @@ module Krikri
     end
 
     private def sub_convert_string_to_int(value : JSON::Any, raw : String) : JSON::Any
-      s = raw.strip
+      s = Krikri.python_decimal_text(raw)
       begin
         bd = BigDecimal.new(s)
         if bd == BigDecimal.new(bd.to_big_i)
@@ -3329,7 +3329,7 @@ module Krikri
       # Int64, so it IS a Python int: real has no width and converts it
       # (issue #1979).
       return true if Krikri.bigint_digits(raw)
-      s = raw.strip
+      s = Krikri.python_decimal_text(raw)
       return false if decimal_infinity?(s) || decimal_nan?(s)
       begin
         bd = BigDecimal.new(s)
@@ -3343,12 +3343,12 @@ module Krikri
     # OverflowError, which check_type_int does NOT catch - the exception
     # escapes the validator and becomes the module's own failure text.
     private def decimal_infinity?(raw : String) : Bool
-      s = raw.strip.downcase
+      s = Krikri.python_decimal_text(raw).downcase
       s == "inf" || s == "infinity" || s == "+inf" || s == "+infinity" || s == "-inf" || s == "-infinity"
     end
 
     private def decimal_nan?(raw : String) : Bool
-      s = raw.strip.downcase
+      s = Krikri.python_decimal_text(raw).downcase
       s == "nan" || s == "snan" || s == "+nan" || s == "-nan" || s == "+snan" || s == "-snan"
     end
 
@@ -3356,7 +3356,7 @@ module Krikri
     # optional surrounding whitespace and sign, digits with single
     # underscores only BETWEEN digits. No decimal point, exponent, or hex.
     private def python_int_string?(raw : String) : Bool
-      s = raw.strip
+      s = Krikri.python_int_text(raw)
       return false if s.empty?
       body = s
       if body.starts_with?('+') || body.starts_with?('-')

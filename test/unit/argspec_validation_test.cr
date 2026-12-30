@@ -317,6 +317,21 @@ describe Krikri::ArgspecValidator do
     ).must_be_nil
   end
 
+  it "accepts Unicode decimal digits and whitespace for int options" do
+    {"١٢", "\u00a0١٢\u00a0", "１２", "१२", "+١_٢"}.each do |port|
+      validate(
+        "wait_for", "ansible.builtin.wait_for", {"port" => port, "timeout" => "1"}, vars
+      ).must_be_nil
+    end
+    failure = validate(
+      "wait_for", "ansible.builtin.wait_for", {"port" => "²", "timeout" => "1"}, vars
+    )
+    failure.wont_be_nil
+    failure.as(Failure).msg.must_equal(
+      "argument 'port' is of type str and we were unable to convert to int: " \
+      "\"'²'\" cannot be converted to an int")
+  end
+
   # check_type_int converts with decimal.Decimal, so a native float with no
   # significant decimal part converts (3306.0 -> 3306) and only a fractional
   # one fails (issue #1978). A YAML int past Int64 arrives marked, not

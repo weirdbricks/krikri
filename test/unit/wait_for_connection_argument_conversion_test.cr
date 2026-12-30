@@ -30,6 +30,20 @@ describe "wait_for_connection Python int() argument conversion" do
     end
   end
 
+  it "accepts Unicode decimal digits and whitespace like CPython int()" do
+    {"١٢" => 12_i128, "\u00a01\u00a0" => 1_i128, "１２" => 12_i128,
+     "१२" => 12_i128, "+١_٢" => 12_i128, "-١٢" => -12_i128}.each do |text, expected|
+      Krikri.python_int_arg(text, 0).must_equal({expected, nil})
+    end
+    # U+001C..1F are str.isspace() but not int() whitespace, and category No
+    # digits (superscript two) are not decimal digits.
+    {"\u001c1\u001c", "²"}.each do |text|
+      value, error = Krikri.python_int_arg(text, 0)
+      value.must_be_nil
+      error.must_equal("invalid literal for int() with base 10: '#{text}'")
+    end
+  end
+
   it "reports int()'s TypeError for null and container values" do
     Krikri.python_int_arg(Krikri::NONE_SENTINEL, 0).must_equal(
       {nil, "int() argument must be a string, a bytes-like object or a real number, not 'NoneType'"})

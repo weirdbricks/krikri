@@ -1,0 +1,13 @@
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: wait_for unicode-digit port
+      wait_for:
+        port: '١٢'
+        timeout: 1
+      register: r
+      ignore_errors: true
+    - name: show
+      debug:
+        msg: "{{ r.msg | default(r) }}"

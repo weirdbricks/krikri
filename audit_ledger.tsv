@@ -2315,6 +2315,7 @@ test/fixtures/divergence/3630-wire-pymod-invalid-utf8/	divergence-case	corpus:36
 test/fixtures/divergence/3631-template-content-required-args/	divergence-case	corpus:3631-template-content-required-args	pending	-	-	-	-	-
 test/fixtures/divergence/3632-float-text-1e15-boundary/	divergence-case	corpus:3632-float-text-1e15-boundary	pending	-	-	-	-	-
 test/fixtures/divergence/3633-copy-dest-string-bracket/	divergence-case	corpus:3633-copy-dest-string-bracket	pending	-	-	-	-	-
+test/fixtures/divergence/3634-int-unicode-digits/	divergence-case	corpus:3634-int-unicode-digits	pending	-	-	-	-	-
 test/fixtures/divergence/3635-elements-dict-empty-string/	divergence-case	corpus:3635-elements-dict-empty-string	pending	-	-	-	-	-
 test/fixtures/divergence/3638-redirect-deprecation-dotted/	divergence-case	corpus:3638-redirect-deprecation-dotted	pending	-	-	-	-	-
 test/fixtures/divergence/3639-bare-collection-name-refusal/	divergence-case	corpus:3639-bare-collection-name-refusal	pending	-	-	-	-	-
@@ -4249,6 +4250,7 @@ test/integration/divergence_cases/3630-wire-pymod-invalid-utf8.cr	divergence-cas
 test/integration/divergence_cases/3631-template-content-required-args.cr	divergence-case	corpus:3631-template-content-required-args	pending	-	-	-	-	-
 test/integration/divergence_cases/3632-float-text-1e15-boundary.cr	divergence-case	corpus:3632-float-text-1e15-boundary	pending	-	-	-	-	-
 test/integration/divergence_cases/3633-copy-dest-string-bracket.cr	divergence-case	corpus:3633-copy-dest-string-bracket	pending	-	-	-	-	-
+test/integration/divergence_cases/3634-int-unicode-digits.cr	divergence-case	corpus:3634-int-unicode-digits	pending	-	-	-	-	-
 test/integration/divergence_cases/3635-elements-dict-empty-string.cr	divergence-case	corpus:3635-elements-dict-empty-string	pending	-	-	-	-	-
 test/integration/divergence_cases/3638-redirect-deprecation-dotted.cr	divergence-case	corpus:3638-redirect-deprecation-dotted	pending	-	-	-	-	-
 test/integration/divergence_cases/3639-bare-collection-name-refusal.cr	divergence-case	corpus:3639-bare-collection-name-refusal	pending	-	-	-	-	-

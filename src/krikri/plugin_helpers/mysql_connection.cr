@@ -812,7 +812,7 @@ module Krikri
         if digits = Krikri.bigint_digits(raw)
           return BigInt.new(digits)
         end
-        bd = BigDecimal.new(raw.strip)
+        bd = BigDecimal.new(Krikri.python_decimal_text(raw))
         value = bd.to_big_i
         bd == BigDecimal.new(value) ? value : nil
       rescue InvalidBigDecimalException

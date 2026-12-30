@@ -867,7 +867,7 @@ module Krikri
         # below too).
         value = begin
           digits ? BigInt.new(digits) : begin
-            bd = BigDecimal.new(port.strip)
+            bd = BigDecimal.new(Krikri.python_decimal_text(port))
             parsed = bd.to_big_i
             bd == BigDecimal.new(parsed) ? parsed : nil
           end
@@ -893,7 +893,7 @@ module Krikri
       # executor-side type check let through.
       private def self.integer_port_text(raw : String?) : String?
         return nil unless raw
-        bd = BigDecimal.new(raw.strip)
+        bd = BigDecimal.new(Krikri.python_decimal_text(raw))
         digits = bd.to_big_i
         bd == BigDecimal.new(digits) ? digits.to_s : raw
       rescue

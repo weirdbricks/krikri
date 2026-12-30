@@ -177,6 +177,14 @@ describe "ArgumentSpecValidation" do
     ])
   end
 
+  it "accepts Unicode decimal digits and whitespace for int options" do
+    validation_errors(%({"n": {"type": "int", "choices": [12]}}), %({"n": "١٢"})).must_be_empty
+    validation_errors(%({"n": {"type": "int"}}), %({"n": "\u00a0١٢\u00a0"})).must_be_empty
+    validation_errors(%({"n": {"type": "int"}}), %({"n": "１２"})).must_be_empty
+    validation_errors(%({"n": {"type": "int"}}), %({"n": "\\u001c12\\u001c"})).must_be_empty
+    validation_errors(%({"n": {"type": "int"}}), %({"n": "²"})).wont_be_empty
+  end
+
   it "runs the sub-spec mutually_exclusive/required_* groups" do
     validation_errors(
       %({"d": {"type": "dict", "options": {"a": {"type": "str"}, "b": {"type": "str"}}, "mutually_exclusive": [["a", "b"]]}}),
