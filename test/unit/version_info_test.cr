@@ -1,4 +1,5 @@
 require "../minitest_helper"
+require "json"
 require "../../src/krikri/version"
 
 # `--version` now lists every runtime shard with its pinned version,
@@ -212,5 +213,33 @@ describe Krikri.version_info do
     end
     info.must_match(/\n  pg: \d+\.\d+\.\d+\n/)
     info.wont_match(/pg: [^\n]*fork/)
+  end
+end
+
+describe "Krikri.build_details_json" do
+  it "emits one JSON object with every build-provenance field" do
+    parsed = JSON.parse(Krikri.build_details_json)
+    keys = parsed.as_h.keys
+    %w[version commit flavor linkage tls crystal compiler_tag extra_flags].each do |key|
+      keys.must_include(key)
+    end
+    parsed["version"].as_s.must_equal(Krikri::VERSION)
+    parsed["crystal"].as_s.must_equal(Crystal::VERSION)
+    parsed["flavor"].as_s.must_equal(Krikri::BUILD_FLAVOR)
+  end
+
+  it "reports linkage and TLS backend from the compile-time flags, never blank" do
+    parsed = JSON.parse(Krikri.build_details_json)
+    parsed["linkage"].as_s.must_match(/^(static|dynamic)$/)
+    parsed["tls"].as_s.must_match(/^(beryl|openssl|default)$/)
+    parsed["commit"].as_s.wont_be_empty
+    parsed["compiler_tag"].as_s.wont_be_empty
+  end
+
+  it "bakes the commit build.sh passes, unknown when nothing was passed" do
+    # The suite's own compiles never set KRIKRI_BUILD_COMMIT, so the
+    # constant is either the env-baked value or the "unknown" fallback -
+    # never blank.
+    Krikri::BUILD_COMMIT.wont_be_empty
   end
 end

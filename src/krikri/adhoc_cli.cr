@@ -256,6 +256,14 @@ module Krikri::AdhocCli
           exit
         end
 
+        # The self-report build.sh reads back on its next run (see
+        # Krikri.build_details_json): what commit and flags this very
+        # binary was built with, as JSON.
+        parser.on("--build-details", "Print this binary's build provenance (version, commit, build flags) as JSON and exit") do
+          puts Krikri.build_details_json
+          exit
+        end
+
         parser.on("-h", "--help", "Show this help") do
           puts parser
           puts ""

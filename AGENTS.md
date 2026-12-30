@@ -300,10 +300,13 @@ fork; a clear compile error otherwise), while `-Duse_openssl` forces OpenSSL
 (including on a Beryl-default fork). `./build.sh --openssl|--beryl` passes the
 flags; the fork also needs
 `CRYSTAL_EXTRA_FLAGS="-Duse_pcre2 -Duse_libyaml -Duse_iconv"`.
-`build.sh` keys both `.build-stamp` and the per-target caches on
-`CRYSTAL_COMPILER_TAG` (resolved compiler path, full `--version`, exec/library
-paths), so swapping stock/Beryl/OpenSSL builds forces a rebuild instead of
-reusing the previous compiler's output. Beryl is TLS
+`build.sh` keys the per-target caches on `CRYSTAL_COMPILER_TAG` (resolved
+compiler path, full `--version`, exec/library paths) and bakes it into the
+binaries at compile time - `krikri-playbook --build-details` answers the
+commit, flavor, linkage, TLS backend and flags a binary was built with as
+JSON, which replaced the old deprecated `bin/.build-stamp` sidecar (bin/ is
+its own stamp) - so swapping stock/Beryl/OpenSSL builds forces a rebuild
+instead of reusing the previous compiler's output. Beryl is TLS
 1.3 only, so OpenSSL cipher strings only map TLS 1.3 suites and Beryl has no
 TLS 1.2 renegotiation toggle. `src/krikri/plugin_helpers/docker_client.cr`
 carries a temporary override for `weirdbricks/krikri-docker#1`

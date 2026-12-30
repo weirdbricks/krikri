@@ -1,8 +1,9 @@
 require "yaml"
+require "json"
 require "colorize"
 
 module Krikri
-  VERSION = "0.9.4357"
+  VERSION = "0.9.4358"
 
   # The ansible-core release krikri's output is verified against, byte for
   # byte (see README "Compatibility target"). Also the value of the
@@ -16,6 +17,29 @@ module Krikri
   # krikri-role-tester warn when a round launches on one, instead of
   # silently publishing inflated per-role timings.
   BUILD_FLAVOR = {{ flag?(:release) ? "release" : "debug" }}
+
+  # Requested linkage, straight from the compiler's own --static flag:
+  # Crystal defines `static` for --static builds on every build path, so
+  # unlike the env-baked fields below this needs nothing passed through
+  # build.sh to stay accurate.
+  BUILD_LINKAGE = {{ flag?(:static) ? "static" : "dynamic" }}
+
+  # TLS backend selection, from the -Duse_beryl/-Duse_openssl defines
+  # (see AGENTS.md's TLS section): "beryl"/"openssl" when forced,
+  # "default" when the compiler's own default is used.
+  BUILD_TLS_BACKEND = {{ flag?(:use_beryl) ? "beryl" : (flag?(:use_openssl) ? "openssl" : "default") }}
+
+  # Build provenance baked in by build.sh through the environment of
+  # `crystal build`, answered by `--build-details`
+  # (Krikri.build_details_json). The mtime-skip build cannot read its
+  # flags back out of a binary's timestamps, so the binary carries them
+  # itself - this replaced the old bin/.build-stamp sidecar, which could
+  # be absent or drift out of sync with bin/. Anything build.sh didn't
+  # pass (a manual `crystal build`, the minitest suite's own compiles)
+  # embeds nil and reports "unknown".
+  BUILD_COMMIT       = {{ env("KRIKRI_BUILD_COMMIT") }} || "unknown"
+  BUILD_COMPILER_TAG = {{ env("KRIKRI_BUILD_COMPILER_TAG") }} || "unknown"
+  BUILD_EXTRA_FLAGS  = {{ env("KRIKRI_BUILD_EXTRA_FLAGS") }} || ""
 
   # Baked into the binary at compile time (never read from disk at
   # runtime - a deployed binary has no shard.lock beside it), the same
@@ -195,5 +219,26 @@ module Krikri
         str << '\n'
       end
     end.chomp('\n')
+  end
+
+  # `krikri --build-details`: this binary's build provenance as one
+  # compact JSON line - version, commit, build flavor, requested linkage,
+  # TLS backend, compiler identity and the extra flags it was built with.
+  # build.sh reads it back on the next run to decide whether bin/ was
+  # built the way the new run asks for (the deprecated .build-stamp's
+  # job), and anything auditing a deployed binary can read it without
+  # parsing --version prose. Field names are load-bearing: build.sh's
+  # detail_field extracts them by exact "key":"value" match.
+  def self.build_details_json : String
+    {
+      "version"      => VERSION,
+      "commit"       => BUILD_COMMIT,
+      "flavor"       => BUILD_FLAVOR,
+      "linkage"      => BUILD_LINKAGE,
+      "tls"          => BUILD_TLS_BACKEND,
+      "crystal"      => Crystal::VERSION,
+      "compiler_tag" => BUILD_COMPILER_TAG,
+      "extra_flags"  => BUILD_EXTRA_FLAGS,
+    }.to_json
   end
 end

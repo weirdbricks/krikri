@@ -820,6 +820,14 @@ module Krikri
             exit
           end
 
+          # The self-report build.sh reads back on its next run (see
+          # Krikri.build_details_json): what commit and flags this very
+          # binary was built with, as JSON.
+          parser.on("--build-details", "Print this binary's build provenance (version, commit, build flags) as JSON and exit") do
+            puts Krikri.build_details_json
+            exit
+          end
+
           # The supported-module listing krikri-playbook-generator's scope
           # rotation is sourced from: the registry is the single source of truth,
           # so the generator cannot drift from what this engine actually

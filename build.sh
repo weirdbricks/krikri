@@ -37,16 +37,18 @@ STATIC_PODMAN=false
 BUILD_FUZZ=false
 TLS_BACKEND_FLAG=""
 
-# Stamp file recording what the binaries in $OUTPUT_DIR were last built
-# as (build mode + static/dynamic linkage + crystal version) - see the
-# binary_linkage/stamp comments below for why mtime checks alone can't
-# answer "was this binary linked the way this run asks for".
-STAMP_FILE="$OUTPUT_DIR/.build-stamp"
+# Build provenance self-report: the binaries record how they were built
+# at compile time and answer it via `--build-details` (see
+# Krikri.build_details_json in src/krikri/version.cr). This replaces the
+# old bin/.build-stamp sidecar, which is deprecated: a file can be
+# absent, stale or edited apart from bin/, while the binary cannot lie
+# about itself. A leftover stamp from a pre-self-report build is removed
+# at the end of a successful build.
 
 # binary_linkage: print "yes" if the given ELF binary is statically
 # linked, "no" if dynamically linked, "" if file(1) is unavailable or
 # its output is unrecognized. Callers must treat "" as "can't tell -
-# trust the stamp", never as a mismatch on its own.
+# trust the self-report", never as a mismatch on its own.
 binary_linkage() {
     command -v file &> /dev/null || { echo ""; return; }
     local out
@@ -58,23 +60,41 @@ binary_linkage() {
     esac
 }
 
-# stamp_flavor: the flavor= line of the stamp file (empty if absent).
-stamp_flavor() {
-    sed -n 's/^flavor=//p' "$STAMP_FILE" 2>/dev/null
+# binary_build_flavor: the debug/release mode the given binary was
+# compiled as, from its own --version output (Krikri.version_info's
+# `Build: release|debug` line). The mtime checks below only ever answer
+# "is this binary older than its sources", so switching BUILD_MODE with
+# no source edits looked "up to date" and silently kept serving the OLD
+# flavor's binary; the binary's own report is the ground truth for what
+# it was actually compiled as.
+binary_build_flavor() {
+    local binary="$1"
+    "$binary" --version 2>/dev/null | awk '/^Build: /{print $2; exit}'
 }
 
-# write_stamp: record the flavor, compiler identity and compile-time flag
-# selection this run leaves bin/ in. Called only on fully successful builds
-# (and for the no-stamp backfill) - every failure path exits before it, so a
-# partially rebuilt bin/ never poisons the stamp.
-write_stamp() {
-    {
-        echo "flavor=$REQUESTED_FLAVOR"
-        echo "crystal=$CRYSTAL_VERSION_TAG"
-        echo "compiler=$CRYSTAL_COMPILER_TAG"
-        echo "tls=${TLS_BACKEND_FLAG:-default}"
-        echo "extra=${CRYSTAL_EXTRA_FLAGS:-}"
-    } > "$STAMP_FILE"
+# binary_build_details: the given binary's full build provenance as one
+# compact JSON line (version, commit, flavor, linkage, TLS backend,
+# compiler tag, extra flags). Empty when the binary is missing, predates
+# the flag, or refuses to run - callers must treat empty as "can't
+# tell", never as a mismatch on its own. A pre-self-report binary
+# answers `--build-details` with OptionParser's "Error: Invalid option"
+# on STDOUT (the CLI's invalid-option rescue prints there), so only
+# output that actually starts a JSON object counts as a self-report.
+binary_build_details() {
+    local binary="$1" out
+    [ -x "$binary" ] || return 0
+    out=$("$binary" --build-details 2>/dev/null || true)
+    case "$out" in
+        "{"*) printf '%s' "$out" ;;
+        *) return 0 ;;
+    esac
+}
+
+# detail_field: one string field out of a build-details JSON line. The
+# JSON is emitted by Krikri.build_details_json as a single compact line
+# whose values never contain quotes, so a sed extract is exact.
+detail_field() {
+    printf '%s' "$2" | sed -n "s/.*\"$1\":\"\([^\"]*\)\".*/\1/p"
 }
 
 # GNU vs BSD coreutils/binutils: macOS ships BSD stat/strip, which take
@@ -279,15 +299,17 @@ if [ "$STATIC_PODMAN" = true ]; then
     STATIC_CACHE_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/krikri-static"
     mkdir -p "$STATIC_CACHE_DIR"
     # The inner run is always a static release build. If bin/ currently
-    # holds non-static binaries (stamp absent, stamp flavor different, or
-    # file(1) disagreeing with the stamp), the inner mtime checks would
-    # wrongly call them up to date - pass --force so everything is
-    # relinked statically.
+    # holds non-static binaries (self-reported flavor/linkage different,
+    # or a pre-self-report binary whose --version flavor or file(1)
+    # linkage says dynamic), the inner mtime checks would wrongly call
+    # them up to date - pass --force so everything is relinked statically.
     INNER_ARGS="--release --static"
     [ -n "$TLS_BACKEND_FLAG" ] && INNER_ARGS="$INNER_ARGS $TLS_BACKEND_FLAG"
+    PODMAN_MAIN="$OUTPUT_DIR/krikri-playbook"
+    podman_details=$(binary_build_details "$PODMAN_MAIN")
     if [ "$FORCE" = true ] \
-        || [ "$(stamp_flavor)" != "release-static" ] \
-        || { [ "$(binary_linkage "$OUTPUT_DIR/krikri-playbook")" = "no" ]; }; then
+        || { [ -n "$podman_details" ] && { [ "$(detail_field flavor "$podman_details")" != "release" ] || [ "$(detail_field linkage "$podman_details")" != "static" ]; }; } \
+        || { [ -z "$podman_details" ] && { [ "$(binary_build_flavor "$PODMAN_MAIN")" != "release" ] || [ "$(binary_linkage "$PODMAN_MAIN")" = "no" ]; }; }; then
         INNER_ARGS="$INNER_ARGS --force"
     fi
     PODMAN_IMAGE="docker.io/crystallang/crystal:1.22.3-alpine"
@@ -456,14 +478,14 @@ if [ "$STATIC" = false ] && [ "$IS_DARWIN" = false ] && [ -f "scripts/fmod_compa
     BUILD_FLAGS="$BUILD_FLAGS $LINK_SHIM_ARGS"
 fi
 
-# The flavor this run asks for, as recorded in the stamp file.
+# The linkage this run asks for, compared against the main binary's
+# self-reported `linkage` field (see binary_build_details above).
 STATIC_WORD="dynamic"
 WANT_STATIC_LINKAGE="no"
 if [ "$STATIC" = true ]; then
     STATIC_WORD="static"
     WANT_STATIC_LINKAGE="yes"
 fi
-REQUESTED_FLAVOR="$BUILD_MODE-$STATIC_WORD"
 
 # Parallel build cap. The three main executables, the fat plugin
 # binary and the standalone plugins are mutually independent
@@ -530,6 +552,23 @@ if [ -n "$TLS_BACKEND_FLAG" ] || [ -n "${CRYSTAL_EXTRA_FLAGS:-}" ]; then
 fi
 CACHE_DIR_ROOT="$CACHE_PARENT/$BUILD_MODE${STATIC:+-static}${CRYSTAL_VERSION_TAG:+-crystal-$CRYSTAL_VERSION_TAG}$FLAGS_TAG-compiler-$CRYSTAL_COMPILER_TAG"
 mkdir -p "$CACHE_DIR_ROOT"
+
+# Compile-time build provenance, baked into every binary that requires
+# src/krikri/version.cr and read back on the next run via
+# `krikri-playbook --build-details` (bin/ is its own stamp; see the
+# self-report comment block at the top of this script). The commit gets a
+# -dirty suffix when the worktree has local changes, so a binary built
+# from uncommitted edits says so.
+KRIKRI_BUILD_COMMIT=""
+if git rev-parse --git-dir >/dev/null 2>&1; then
+    KRIKRI_BUILD_COMMIT=$(git rev-parse HEAD 2>/dev/null || true)
+    if [ -n "$KRIKRI_BUILD_COMMIT" ] && [ -n "$(git status --porcelain 2>/dev/null)" ]; then
+        KRIKRI_BUILD_COMMIT="$KRIKRI_BUILD_COMMIT-dirty"
+    fi
+fi
+export KRIKRI_BUILD_COMMIT
+export KRIKRI_BUILD_COMPILER_TAG="$CRYSTAL_COMPILER_TAG"
+export KRIKRI_BUILD_EXTRA_FLAGS="${CRYSTAL_EXTRA_FLAGS:-}"
 
 # Shared scratch dir for the whole run: per-build failure output is
 # recorded here (one file per build) for the parent to report once the
@@ -652,74 +691,65 @@ MAIN_BUILDS=()
 # (via Krikri.version_info's `Build: release|debug` line) is the one
 # ground truth for what it was actually compiled as, so check it
 # directly instead of trying to infer it from mtimes.
-binary_build_flavor() {
-    local binary="$1"
-    "$binary" --version 2>/dev/null | awk '/^Build: /{print $2; exit}'
-}
-
 MAIN_BINARY="$OUTPUT_DIR/krikri-playbook"
 MAIN_SOURCE="krikri-playbook.cr"
 
-# Stamp/linkage staleness: the mtime checks below only answer "is this
-# binary older than its sources", and the per-binary --version check
-# only covers the debug/release mode - neither notices that bin/ was
-# last LINKED differently from what this run asks for. Found live:
-# bin/ held dynamic glibc-2.41 binaries, `./build.sh --release --static`
-# in an Alpine container reported success while rebuilding nothing, and
+# Self-report/linkage staleness (replaces the deprecated .build-stamp
+# file): the mtime checks below only answer "is this binary older than
+# its sources", and the per-binary --version check only covers the
+# debug/release mode - neither notices that bin/ was last LINKED or
+# FLAGGED differently from what this run asks for. Found live: bin/
+# held dynamic glibc-2.41 binaries, `./build.sh --release --static` in
+# an Alpine container reported success while rebuilding nothing, and
 # those dynamic binaries were then uploaded to Ubuntu 22.04 hosts where
-# they failed with "GLIBC_2.38 not found". The stamp file records the
-# flavor of the last successful build; when it differs from the
-# requested one (or file(1) disagrees with it about the main binary's
-# linkage), EVERYTHING is rebuilt - a stale flavor on one binary means
-# they all come from the other build. --force skips the checks entirely.
+# they failed with "GLIBC_2.38 not found". The main binary's own
+# `--build-details` (its compile-time provenance: flavor, requested
+# linkage, TLS backend, compiler identity, extra flags) is compared
+# against what this run asks for; any mismatch (or file(1) disagreeing
+# about the main binary's actual linkage) rebuilds EVERYTHING - one
+# binary from another build means they all are. --force skips the
+# checks entirely.
 FORCE_ALL=false
 REBUILD_REASON=""
 if [ "$FORCE" = true ]; then
     FORCE_ALL=true
     REBUILD_REASON="--force requested"
-elif [ ! -f "$STAMP_FILE" ]; then
-    if [ -f "$MAIN_BINARY" ] && [ "$(binary_build_flavor "$MAIN_BINARY")" = "$BUILD_MODE" ]; then
-        # First run after the stamp check existed, but the main binary
-        # already agrees with the requested mode: reconstruct the stamp
-        # from the binary instead of forcing a one-time full rebuild.
-        # Linkage comes from file(1); if file(1) can't tell, trust the
-        # (absent) stamp's silence and don't rebuild either.
-        linkage=$(binary_linkage "$MAIN_BINARY")
-        if [ -z "$linkage" ] || [ "$linkage" = "$WANT_STATIC_LINKAGE" ]; then
-            write_stamp
-        else
-            FORCE_ALL=true
-            REBUILD_REASON="no stamp and bin/ is ${linkage}-linked, $STATIC_WORD was requested"
-        fi
-    fi
-    # No stamp and no matching main binary: nothing to preserve - the
-    # per-binary checks below build everything, and the stamp is only
-    # written on a fully successful build.
 else
-    stamp=$(stamp_flavor)
-    stamp_compiler=$(sed -n 's/^compiler=//p' "$STAMP_FILE" 2>/dev/null)
-    stamp_tls=$(sed -n 's/^tls=//p' "$STAMP_FILE" 2>/dev/null)
-    stamp_extra=$(sed -n 's/^extra=//p' "$STAMP_FILE" 2>/dev/null)
-    requested_tls="${TLS_BACKEND_FLAG:-default}"
-    requested_extra="${CRYSTAL_EXTRA_FLAGS:-}"
-    if [ "$stamp" != "$REQUESTED_FLAVOR" ]; then
-        FORCE_ALL=true
-        REBUILD_REASON="bin/ was built as '$stamp', '$REQUESTED_FLAVOR' requested"
-    elif [ "${stamp_compiler:-}" != "$CRYSTAL_COMPILER_TAG" ]; then
-        FORCE_ALL=true
-        REBUILD_REASON="bin/ was built with compiler '${stamp_compiler:-unknown}', current compiler is '$CRYSTAL_COMPILER_TAG' ($CRYSTAL_VERSION_TAG)"
-    elif [ "${stamp_tls:-default}" != "$requested_tls" ]; then
-        FORCE_ALL=true
-        REBUILD_REASON="bin/ was built with TLS '${stamp_tls:-default}', '$requested_tls' requested"
-    elif [ "${stamp_extra:-}" != "$requested_extra" ]; then
-        FORCE_ALL=true
-        REBUILD_REASON="bin/ was built with CRYSTAL_EXTRA_FLAGS='${stamp_extra:-}', '$requested_extra' requested"
-    else
-        linkage=$(binary_linkage "$MAIN_BINARY")
+    details=$(binary_build_details "$MAIN_BINARY")
+    linkage=$(binary_linkage "$MAIN_BINARY")
+    requested_tls="default"
+    case "$TLS_BACKEND_FLAG" in
+        -Duse_beryl)   requested_tls="beryl" ;;
+        -Duse_openssl) requested_tls="openssl" ;;
+    esac
+    if [ -z "$details" ]; then
+        # Binary predates --build-details (or bin/ is empty): fall back to
+        # what it can still tell us - the --version flavor line and
+        # file(1) linkage - the same trust level the old no-stamp
+        # backfill path had. A mode mismatch is left to the per-binary
+        # --version checks below.
         if [ -n "$linkage" ] && [ "$linkage" != "$WANT_STATIC_LINKAGE" ]; then
             FORCE_ALL=true
             REBUILD_REASON="binaries are ${linkage}-linked but $STATIC_WORD was requested"
         fi
+    elif [ "$(detail_field flavor "$details")" != "$BUILD_MODE" ]; then
+        FORCE_ALL=true
+        REBUILD_REASON="bin/ was built as '$(detail_field flavor "$details")', '$BUILD_MODE' requested"
+    elif [ "$(detail_field linkage "$details")" != "$STATIC_WORD" ]; then
+        FORCE_ALL=true
+        REBUILD_REASON="bin/ was built $(detail_field linkage "$details")-linked, $STATIC_WORD was requested"
+    elif [ "$(detail_field tls "$details")" != "$requested_tls" ]; then
+        FORCE_ALL=true
+        REBUILD_REASON="bin/ was built with TLS '$(detail_field tls "$details")', '$requested_tls' requested"
+    elif [ "$(detail_field compiler_tag "$details")" != "$CRYSTAL_COMPILER_TAG" ]; then
+        FORCE_ALL=true
+        REBUILD_REASON="bin/ was built with compiler '$(detail_field compiler_tag "$details")', current compiler is '$CRYSTAL_COMPILER_TAG' ($CRYSTAL_VERSION_TAG)"
+    elif [ "$(detail_field extra_flags "$details")" != "${CRYSTAL_EXTRA_FLAGS:-}" ]; then
+        FORCE_ALL=true
+        REBUILD_REASON="bin/ was built with CRYSTAL_EXTRA_FLAGS='$(detail_field extra_flags "$details")', '${CRYSTAL_EXTRA_FLAGS:-}' requested"
+    elif [ -n "$linkage" ] && [ "$linkage" != "$WANT_STATIC_LINKAGE" ]; then
+        FORCE_ALL=true
+        REBUILD_REASON="binaries are ${linkage}-linked but $STATIC_WORD was requested"
     fi
 fi
 if [ "$FORCE_ALL" = true ]; then
@@ -1515,10 +1545,12 @@ else
 fi
 echo ""
 
-# Record the flavor this run left bin/ in - see the stamp/linkage
-# comment above the main-executable staleness checks. Only reached on
-# a fully successful build; every failure path exits before this.
-write_stamp
+# The .build-stamp sidecar is deprecated - build provenance now lives in
+# the binaries themselves (`krikri-playbook --build-details`, baked in
+# at compile time). Remove a leftover stamp from a pre-self-report build
+# so bin/ carries no stale metadata. Only reached on a fully successful
+# build, like the stamp write it replaces.
+rm -f "$OUTPUT_DIR/.build-stamp"
 
 # Summary
 echo -e "${BLUE}╔════════════════════════════════════════╗${NC}"
