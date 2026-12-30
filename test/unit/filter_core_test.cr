@@ -168,6 +168,14 @@ describe Krikri::VariableSubstitutor::FilterCore do
     ex.message.to_s.must_equal("Port out of range 0-65535")
   end
 
+  it "commonpath drops dot segments like posixpath" do
+    core = Krikri::VariableSubstitutor::FilterCore
+    core.commonpath(["/a/b", "/a/./b"]).must_equal("/a/b")
+    core.commonpath(["./a/b", "a/b"]).must_equal("a/b")
+    core.commonpath(["/a/./b/../c", "/a/b/../c"]).must_equal("/a/b/../c")
+    core.commonpath([".", "./a"]).must_equal("")
+  end
+
   it "path_join resets on absolute components" do
     core = Krikri::VariableSubstitutor::FilterCore
     core.path_join(["a", "b", "c"]).must_equal("a/b/c")
