@@ -2344,6 +2344,7 @@ test/fixtures/divergence/3691-set-filter-noniterable-wording/	divergence-case	co
 test/fixtures/divergence/3692-set-filter-bool-int-equality/	divergence-case	corpus:3692-set-filter-bool-int-equality	pending	-	-	-	-	-
 test/fixtures/divergence/3693-human-to-bytes-empty-unit/	divergence-case	corpus:3693-human-to-bytes-empty-unit	pending	-	-	-	-	-
 test/fixtures/divergence/3694-relpath-relative-and-empty/	divergence-case	corpus:3694-relpath-relative-and-empty	pending	-	-	-	-	-
+test/fixtures/divergence/3695-pow-float-overflow/	divergence-case	corpus:3695-pow-float-overflow	pending	-	-	-	-	-
 test/fixtures/divergence/3696-rekey-on-member-unhashable-key/	divergence-case	corpus:3696-rekey-on-member-unhashable-key	pending	-	-	-	-	-
 test/fixtures/divergence/3697-version-regex-trailing-newline/	divergence-case	corpus:3697-version-regex-trailing-newline	pending	-	-	-	-	-
 test/fixtures/divergence/3698-environment-global-os-environ-leak/	divergence-case	corpus:3698-environment-global-os-environ-leak	pending	-	-	-	-	-
@@ -4315,6 +4316,7 @@ test/integration/divergence_cases/3691-set-filter-noniterable-wording.cr	diverge
 test/integration/divergence_cases/3692-set-filter-bool-int-equality.cr	divergence-case	corpus:3692-set-filter-bool-int-equality	pending	-	-	-	-	-
 test/integration/divergence_cases/3693-human-to-bytes-empty-unit.cr	divergence-case	corpus:3693-human-to-bytes-empty-unit	pending	-	-	-	-	-
 test/integration/divergence_cases/3694-relpath-relative-and-empty.cr	divergence-case	corpus:3694-relpath-relative-and-empty	pending	-	-	-	-	-
+test/integration/divergence_cases/3695-pow-float-overflow.cr	divergence-case	corpus:3695-pow-float-overflow	pending	-	-	-	-	-
 test/integration/divergence_cases/3696-rekey-on-member-unhashable-key.cr	divergence-case	corpus:3696-rekey-on-member-unhashable-key	pending	-	-	-	-	-
 test/integration/divergence_cases/3697-version-regex-trailing-newline.cr	divergence-case	corpus:3697-version-regex-trailing-newline	pending	-	-	-	-	-
 test/integration/divergence_cases/3698-environment-global-os-environ-leak.cr	divergence-case	corpus:3698-environment-global-os-environ-leak	pending	-	-	-	-	-

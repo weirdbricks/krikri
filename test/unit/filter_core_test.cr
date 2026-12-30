@@ -7,6 +7,21 @@ require "../../src/krikri/variable_substitutor/filter_core"
 # drifted: the Jinja engine copy used Crystal's native gsub backref expansion,
 # the engine copy a hand-rolled `\\d` substitution).
 describe Krikri::VariableSubstitutor::FilterCore do
+  # issue #3695: CPython's math.pow raises OverflowError (ansible's "math
+  # range error") when the result overflows, where Crystal returns Infinity.
+  it "pow raises math range error on float overflow" do
+    core = Krikri::VariableSubstitutor::FilterCore
+    ex = assert_raises(Exception) do
+      core.pow(JSON::Any.new(10_i64), JSON::Any.new(1000_i64))
+    end
+    ex.message.must_equal("math range error")
+    assert_raises_message(Exception, "math range error") do
+      core.pow(JSON::Any.new(-10.0), JSON::Any.new(1001_i64))
+    end
+    core.pow(JSON::Any.new(2_i64), JSON::Any.new(10_i64)).must_equal(1024.0)
+    core.pow(JSON::Any.new(10_i64), JSON::Any.new(-1000_i64)).must_equal(0.0)
+  end
+
   # issue #3556: LooseVersion.parse keeps unmatched spans as string
   # components (Python's re.split capturing group), so a leading control
   # character, newline, uppercase letter or space meets the leading int of
