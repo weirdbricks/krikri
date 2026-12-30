@@ -1,0 +1,11 @@
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: relpath with relative input and absolute start
+      debug:
+        msg: "{{ 'a' | relpath('/b') | to_json }}"
+
+    - name: relpath with empty path
+      debug:
+        msg: "{{ '' | relpath('x') | to_json }}"
+      ignore_errors: true

@@ -1,0 +1,45 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [relpath with relative input and absolute start] **************************
+ok: [localhost] => {
+    "msg": "\"..<WORK>/a\""
+}
+
+TASK [relpath with empty path] *************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.relpath' failed: no path specified
+
+Task failed.
+Origin: <WORK>/playbook.yml:8:7
+
+6         msg: "{{ 'a' | relpath('/b') | to_json }}"
+7
+8     - name: relpath with empty path
+        ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:9:7
+
+7
+8     - name: relpath with empty path
+9       debug:
+        ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The filter plugin 'ansible.builtin.relpath' failed: no path specified
+Origin: <WORK>/playbook.yml:10:14
+
+ 8     - name: relpath with empty path
+ 9       debug:
+10         msg: "{{ '' | relpath('x') | to_json }}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.relpath' failed: no path specified"}
+...ignoring
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=2    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=1   
+
