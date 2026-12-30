@@ -490,7 +490,7 @@ src/krikri/plugin_helpers/zfs_commands.cr	helper	module:zfs	pending	-	-	-	-	-
 src/krikri/plugin_helpers/zypper_package.cr	helper	module:zypper	pending	-	-	-	-	-
 src/krikri/plugin_helpers/zypper_repository.cr	helper	module:zypper_repository	pending	-	-	-	-	-
 src/krikri/plugin_load_warning.cr	engine	-	pending	-	-	-	-	-
-src/krikri/plugin_manager.cr	engine	-	findings	0.9.4293	84304f5fa9	74254560422fb8f77de0d13dacec29eaf0e9ed36ed89a787a0a22d54f50b753b	#3720,#3721,#3722,#3723,#3724,#3725	get_connection_host ignores ansible_ssh_host; unreachable msg lacks Task failed prefix; stale comment; clear_cache skips staged_local_plugins; duplicated unreachable builder; staging refusal uses ssh wording
+src/krikri/plugin_manager.cr	engine	-	stale	0.9.4293	84304f5fa9	74254560422fb8f77de0d13dacec29eaf0e9ed36ed89a787a0a22d54f50b753b	#3720,#3721,#3722,#3723,#3724,#3725	get_connection_host ignores ansible_ssh_host; unreachable msg lacks Task failed prefix; stale comment; clear_cache skips staged_local_plugins; duplicated unreachable builder; staging refusal uses ssh wording
 src/krikri/plugin_manager/become_helpers.cr	engine	engine:plugin_manager	pending	-	-	-	-	-
 src/krikri/plugin_manager/daemon_dispatch.cr	engine	engine:plugin_manager	pending	-	-	-	-	-
 src/krikri/plugin_manager/execute_dispatch.cr	engine	engine:plugin_manager	pending	-	-	-	-	-
@@ -2501,6 +2501,7 @@ test/fixtures/divergence/live/cases.txt#3234	divergence-case	corpus:live:3234	pe
 test/fixtures/divergence/live/cases.txt#3512	divergence-case	corpus:live:3512	pending	-	-	-	-	-
 test/fixtures/divergence/live/cases.txt#3617	divergence-case	corpus:live:3617	pending	-	-	-	-	-
 test/fixtures/divergence/live/cases.txt#3630	divergence-case	corpus:live:3630	pending	-	-	-	-	-
+test/fixtures/divergence/live/cases.txt#3720	divergence-case	corpus:live:3720	pending	-	-	-	-	-
 test/integration/action_failure_console_test.cr	test-integration	-	pending	-	-	-	-	-
 test/integration/action_failure_key_order_test.cr	test-integration	-	pending	-	-	-	-	-
 test/integration/action_mapping_deprecation_test.cr	test-integration	-	pending	-	-	-	-	-

@@ -250,9 +250,7 @@ module Krikri
                       host.user || cli_remote_user || configured_remote_user
       user = explicit_user || default_connection_user
       port = connection_port(vars, host)
-      conn_host = tiered_var(vars, host, "ansible_ssh_host") ||
-                  tiered_var(vars, host, "ansible_host") ||
-                  host.name
+      conn_host = connection_host(host, vars)
       # The identity ladder is ansible's ssh.py private_key_file option
       # exactly: both variable spellings (its vars list is
       # [ansible_private_key_file, ansible_ssh_private_key_file] and the
@@ -421,6 +419,16 @@ module Krikri
         (alias_key ? string_var(vars, alias_key) : nil) ||
         string_var(host.vars, key) ||
         (alias_key ? string_var(host.vars, alias_key) : nil)
+    end
+
+    # ansible-core's ssh plugin declares its host option vars as
+    # [inventory_hostname, ansible_host, ansible_ssh_host] and the config
+    # manager keeps the LAST entry found, so ansible_ssh_host outranks
+    # ansible_host (issue #3720).
+    def self.connection_host(host : Host, vars : Hash(String, JSON::Any)?) : String
+      tiered_var(vars, host, "ansible_ssh_host") ||
+        tiered_var(vars, host, "ansible_host") ||
+        host.name
     end
 
     # The play-level view of a host's connection: play vars outrank

@@ -361,3 +361,43 @@ describe "Krikri::PluginManager.local_plugin_env" do
     end
   end
 end
+
+# Issue #3720: ansible-core's ssh plugin lists its host option vars as
+# [inventory_hostname, ansible_host, ansible_ssh_host] and keeps the LAST
+# entry found, so ansible_ssh_host outranks ansible_host and a null/non-string
+# value must fall through instead of crashing the reboot dial.
+describe "Krikri::PluginManager.get_connection_host" do
+  it "prefers ansible_ssh_host over ansible_host" do
+    host = Krikri::Host.new("h1")
+    host.vars["ansible_host"] = JSON::Any.new("192.0.2.1")
+    host.vars["ansible_ssh_host"] = JSON::Any.new("127.0.0.1")
+    Krikri::PluginManager.get_connection_host(host, host.vars).must_equal("127.0.0.1")
+  end
+
+  it "uses ansible_host when ansible_ssh_host is absent" do
+    host = Krikri::Host.new("h1")
+    host.vars["ansible_host"] = JSON::Any.new("192.0.2.1")
+    Krikri::PluginManager.get_connection_host(host, host.vars).must_equal("192.0.2.1")
+  end
+
+  it "falls back past a null, integer or empty ansible_host" do
+    host = Krikri::Host.new("h1")
+    host.vars["ansible_ssh_host"] = JSON::Any.new("127.0.0.1")
+    host.vars["ansible_host"] = JSON::Any.new(nil)
+    Krikri::PluginManager.get_connection_host(host, host.vars).must_equal("127.0.0.1")
+
+    host.vars["ansible_host"] = JSON::Any.new(12345_i64)
+    Krikri::PluginManager.get_connection_host(host, host.vars).must_equal("127.0.0.1")
+
+    host.vars["ansible_ssh_host"] = JSON::Any.new("")
+    host.vars["ansible_host"] = JSON::Any.new(nil)
+    Krikri::PluginManager.get_connection_host(host, host.vars).must_equal("h1")
+  end
+
+  it "reads host.vars when the passed context has no connection host" do
+    host = Krikri::Host.new("h1")
+    host.vars["ansible_host"] = JSON::Any.new("192.0.2.1")
+    host.vars["ansible_ssh_host"] = JSON::Any.new("127.0.0.1")
+    Krikri::PluginManager.get_connection_host(host, Hash(String, JSON::Any).new).must_equal("127.0.0.1")
+  end
+end
