@@ -1353,6 +1353,17 @@ describe Krikri::VariableSubstitutor::FilterEngine do
     engine.apply(s("/a/b/c"), "relpath(start='/a')").as_s.must_equal("b/c")
   end
 
+  it "relpath absolutizes both sides against the cwd and rejects an empty path" do
+    cwd_parts = Path[Dir.current].to_s.split('/').reject(&.empty?)
+    engine.apply(s("a"), "relpath('/')").as_s.must_equal((cwd_parts + ["a"]).join("/"))
+    absolute_path = (cwd_parts + ["a", "b"]).join("/")
+    engine.apply(s("/#{absolute_path}"), "relpath('x')").as_s.must_equal("../a/b")
+    assert_raises_message(KrikriJinja::TemplateError,
+      "The filter plugin 'ansible.builtin.relpath' failed: no path specified") do
+      engine.apply(s(""), "relpath('x')")
+    end
+  end
+
   it "commonpath finds the longest common directory prefix" do
     engine.apply(JSON.parse(%(["/a/b/c", "/a/b/d", "/a/be"])), "commonpath").as_s.must_equal("/a")
   end

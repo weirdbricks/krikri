@@ -2374,8 +2374,27 @@ module Krikri
         JSON::Any.new(rows.map { |row| JSON::Any.new(row) })
       end
 
+      # relpath(path, start='.') mirrors Python's os.path.relpath, which
+      # rejects an empty path outright and resolves either side against the
+      # cwd before comparing, so a relative path can climb out of an absolute
+      # start (Crystal's Path#relative_to just returns self for mixed forms).
       def self.relpath(path : String, start : String = ".") : String
-        Path[path].relative_to(Path[start]).to_s
+        raise "no path specified" if path.empty?
+        path_parts = absolute_path_parts(path)
+        start_parts = absolute_path_parts(start)
+        shared = 0
+        limit = Math.min(path_parts.size, start_parts.size)
+        while shared < limit && path_parts[shared] == start_parts[shared]
+          shared += 1
+        end
+        parts = Array(String).new(start_parts.size - shared, "..")
+        path_parts.skip(shared).each { |part| parts << part }
+        parts.empty? ? "." : parts.join("/")
+      end
+
+      private def self.absolute_path_parts(path : String) : Array(String)
+        absolute = path.starts_with?('/') ? path : File.join(Dir.current, path)
+        normpath(absolute).split('/').reject(&.empty?)
       end
 
       def self.log(value : JSON::Any, base : JSON::Any? = nil) : Float64
