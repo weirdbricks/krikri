@@ -20,19 +20,11 @@ require "../shell"
 module Krikri
   module PluginHelpers
     module ScriptCommandLine
-      # Python shlex.split raises ValueError("No closing quotation") for an
-      # unterminated quote, which real's action lets escape as a controller
-      # exception ("Task failed: No closing quotation"). Shell.shlex_split
-      # tolerates it, so detect it first.
-      class NoClosingQuotation < Exception
-        def initialize
-          super("No closing quotation")
-        end
-      end
-
       # Path plus arguments as argv tokens, Python shlex.split posix mode.
+      # Malformed quoting raises Shell::ShlexError with shlex's own ValueError
+      # text, which real's action lets escape as a controller exception
+      # ("Task failed: No closing quotation" / "No escaped character").
       def self.split(raw : String) : Array(String)
-        reject_unbalanced_quotes(raw)
         Shell.shlex_split(raw)
       end
 
@@ -42,32 +34,6 @@ module Krikri
       def self.replace_path(raw : String, path_token : String, replacement : String) : String
         return raw if path_token.empty?
         raw.gsub(path_token) { replacement }
-      end
-
-      private def self.reject_unbalanced_quotes(raw : String) : Nil
-        in_single = false
-        in_double = false
-        escaped = false
-        raw.each_char do |char|
-          if escaped
-            escaped = false
-          elsif in_single
-            in_single = false if char == '\''
-          elsif in_double
-            if char == '\\'
-              escaped = true
-            elsif char == '"'
-              in_double = false
-            end
-          elsif char == '\''
-            in_single = true
-          elsif char == '"'
-            in_double = true
-          elsif char == '\\'
-            escaped = true
-          end
-        end
-        raise NoClosingQuotation.new if in_single || in_double
       end
     end
   end

@@ -116,5 +116,16 @@ describe Krikri::Shell do
       Process.new("/bin/bash", ["-c", "printf '%s\\n' #{quoted}"], output: stdout).wait
       stdout.to_s.split("\n").reject(&.empty?).must_equal(tokens)
     end
+
+    it "raises shlex's ValueError text on malformed quoting" do
+      {"files/hello.sh\\" => "No escaped character",
+       "a \"b\\"          => "No escaped character",
+       "a 'b"             => "No closing quotation",
+       "a \"b"            => "No closing quotation",
+      }.each do |input, expected|
+        ex = assert_raises(Krikri::Shell::ShlexError) { Krikri::Shell.shlex_split(input) }
+        ex.message.must_equal(expected)
+      end
+    end
   end
 end

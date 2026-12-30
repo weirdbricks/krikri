@@ -69,8 +69,18 @@ module Krikri
           failure = Krikri::PluginResult.module_crash(format_error)
           return {ok: false, rc: 1, stdout: "", stderr: "", exec_failure: failure}
         end
-        argv = Shell.shlex_split(formatted).map do |word|
-          expand_user_and_vars(word, environment)
+        argv = begin
+          Shell.shlex_split(formatted).map do |word|
+            expand_user_and_vars(word, environment)
+          end
+        rescue ex : Shell::ShlexError
+          # run_command shlex-splits its string before spawning; shlex's
+          # ValueError makes the module's top-level handler fail_json with
+          # "Invalid command syntax in run_command" and the shlex text as
+          # the exception (live-verified against ansible-core 2.21.6).
+          failure = Krikri::PluginResult.new(changed: false, failed: true, msg: "Invalid command syntax in run_command")
+          failure.extra["exception"] = JSON::Any.new(ex.message.to_s)
+          return {ok: false, rc: 1, stdout: "", stderr: "", exec_failure: failure}
         end
         exe = argv.first?
         unless exe
