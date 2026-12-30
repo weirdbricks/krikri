@@ -1,0 +1,30 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [quoted dollar backslash] *************************************************
+[ERROR]: Task failed: Could not find or access 'files/b\$c.sh'
+Searched in:
+	<WORK>/files/b\$c.sh
+	<WORK>/files/b\$c.sh on the Ansible Controller.
+
+Task failed.
+Origin: <WORK>/playbook.yml:6:7
+
+4   gather_facts: false
+5   tasks:
+6     - name: quoted dollar backslash
+        ^ column 7
+
+<<< caused by >>>
+
+Could not find or access 'files/b\$c.sh'
+Searched in:
+	<WORK>/files/b\$c.sh
+	<WORK>/files/b\$c.sh on the Ansible Controller.
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Could not find or access 'files/b\\$c.sh'\nSearched in:\n\t<WORK>/files/b\\$c.sh\n\t<WORK>/files/b\\$c.sh on the Ansible Controller."}
+...ignoring
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=1    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=1   
+

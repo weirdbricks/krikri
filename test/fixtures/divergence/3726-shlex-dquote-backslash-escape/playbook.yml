@@ -1,0 +1,8 @@
+---
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: quoted dollar backslash
+      script: 'files/"b\$c.sh"'
+      ignore_errors: true
