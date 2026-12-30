@@ -1,0 +1,18 @@
+- hosts: localhost
+  gather_facts: false
+  vars:
+    a: aa
+    d:
+      a: ok
+      b: "{{ lookup('pipe', 'echo gap > ' ~ playbook_dir ~ '/hit1') }}"
+  tasks:
+    - name: truthiness tests the lazy container without rendering its members
+      debug:
+        msg: "{{ lookup('template', 'lazy_scope.j2') | trim }}"
+    - name: report whether the unread member's lookup ran
+      shell: "test -e {{ playbook_dir }}/hit1 && echo present || echo absent"
+      register: marker
+      changed_when: false
+    - name: show marker
+      debug:
+        var: marker.stdout
