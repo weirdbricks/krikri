@@ -1,0 +1,13 @@
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    x: DECRYPTED
+  tasks:
+    - name: template vaulted src
+      ansible.builtin.template:
+        src: templates/t.j2
+        dest: out.txt
+    - ansible.builtin.command: cat out.txt
+      register: cat
+    - ansible.builtin.debug: var=cat.stdout
