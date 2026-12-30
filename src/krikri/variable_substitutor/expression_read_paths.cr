@@ -859,7 +859,7 @@ module Krikri
       private def object_only_test?(node : KrikriJinja::Nodes::ExprNode, outer : Array(String)?) : Bool
         return false unless outer.try(&.empty?)
         test = node.as?(KrikriJinja::Nodes::TestNode) || return false
-        OBJECT_ONLY_TESTS.includes?(test.name) && test.target.is_a?(KrikriJinja::Nodes::NameNode)
+        OBJECT_ONLY_TESTS.includes?(test.name.split('.').last) && test.target.is_a?(KrikriJinja::Nodes::NameNode)
       end
 
       # Records *node*'s target as read as an OBJECT: no member of the

@@ -1,0 +1,9 @@
+- hosts: localhost
+  gather_facts: false
+  vars:
+    p:
+      a: ok
+      b: "{{ lookup('pipe', 'echo gap > /tmp/krikri-issue-3702/fqcn_hit') }}"
+  tasks:
+    - debug:
+        msg: "{{ lookup('template', playbook_dir + '/templates/lazy_fqcn.j2') | trim }}"

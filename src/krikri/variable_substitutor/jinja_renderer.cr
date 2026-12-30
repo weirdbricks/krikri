@@ -52,25 +52,6 @@ module Krikri
   end
 
   module VariableSubstitutor
-    # Raised for an unknown `is <test>` TEST name - the test-side sibling
-    # of FilterEngine::UnknownFilterError. Jinja2/ansible-core
-    # validates test names against the registered test set at template
-    # COMPILE time and refuses the task with "No test named 'x'." (a
-    # TemplateAssertionError, verified against ansible-core 2.19 via
-    # sunfoxcz.dkim's own `dkim_domains is not list` - there is a `list`
-    # FILTER and an `is iterable` test, but no `is list` TEST).
-    class UnknownTestError < Exception
-      include TemplatedOriginSpan
-
-      # The unresolved test name, when the raise site knows it
-      # structurally (see UndefinedVariableError#blamed_name, #3476).
-      property blamed_name : String?
-
-      def initialize(message : String, @blamed_name : String? = nil)
-        super(message)
-      end
-    end
-
     # Renders and evaluates task-param Jinja (`{{ }}` and `{% %}`) on the
     # shared krikri-jinja engine, against a lazily prepared variable scope
     # (JinjaVarResolver).
