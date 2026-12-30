@@ -1,0 +1,16 @@
+# Issue #3733: the template action must not expose the controller process's
+# environment as the `environment` template variable.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: template env
+      ansible.builtin.template:
+        src: e.j2
+        dest: "{{ playbook_dir }}/out.txt"
+    - name: cat rendered
+      ansible.builtin.command: cat "{{ playbook_dir }}/out.txt"
+      register: cat
+    - name: show
+      ansible.builtin.debug:
+        var: cat.stdout

@@ -2414,12 +2414,14 @@ module Krikri
       vars["template_path"] = JSON::Any.new(template_path)
       vars["template_fullpath"] = JSON::Any.new(File.expand_path(template_path))
       vars["template_run_date"] = JSON::Any.new(Time.utc.to_s("%Y-%m-%d %H:%M:%S UTC"))
-      vars["environment"] = JSON::Any.new(ENV.to_h.transform_values { |value| JSON::Any.new(value) })
+      # Real's template action never injects the controller os.environ as
+      # `environment`; @vars already carries the task's environment keyword
+      # magic value (issue #3733).
       vars["template_destpath"] = JSON::Any.new(@params["dest"]) if @params["dest"]?
       vars["vars"] = JSON::Any.new(vars.dup)
       return TemplateRenderScope.new(vars, vars) if unread_names.empty?
       {"inventory_hostname", "ansible_host", "ansible_managed", "template_host",
-       "template_path", "template_fullpath", "template_run_date", "environment",
+       "template_path", "template_fullpath", "template_run_date",
        "template_destpath"}.each do |key|
         if value = vars[key]?
           engine_vars[key] = value
