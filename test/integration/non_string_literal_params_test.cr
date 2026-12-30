@@ -49,6 +49,24 @@ describe "non-string YAML literal module args (copy/fetch/template)" do
     Dir.children(scratch).reject { |file| file == "play.yml" }.must_equal([] of String)
   end
 
+  # issue #3633: a whole-span template whose structured result is the string
+  # "[]" rides NON_STRING_PARAM_PREFIX but is still a Python str, so copy
+  # treats it as an ordinary relative destination path instead of crashing.
+  it "copy accepts a whole-span string '[]' dest" do
+    output, scratch = run_playbook(<<-YAML)
+          - name: copy with string-bracket dest
+            copy:
+              src: #{__DIR__}/../minitest_helper.cr
+              dest: "{{ textvar }}"
+            vars:
+              textvar: "[]"
+    YAML
+
+    output.must_include("changed: [localhost]")
+    output.wont_include("has no attribute")
+    File.read(File.join(scratch, "[]")).must_equal(File.read(File.join(__DIR__, "../minitest_helper.cr")))
+  end
+
   # Ansible's copy.py hands the whole task to the copy MODULE the moment
   # remote_src is truthy (the `elif remote_src:` branch), so the
   # controller-side path is never walked: the module's own argspec

@@ -647,6 +647,19 @@ module Krikri
     nil
   end
 
+  # The native value behind a NON_STRING_PARAM_PREFIX marker when it is a
+  # real non-string Python value. A plain Python str can ride the same
+  # marker (a whole-span template's "[]" or a JSON-looking quoted string),
+  # but it still has str's methods and is not iterable as a non-string
+  # literal, so action-plugin crash checks must not fire on it.
+  def self.non_string_native_scalar(value : String?) : JSON::Any?
+    native = non_string_scalar(value)
+    return nil unless native
+    raw = native.raw
+    return nil if raw.is_a?(String) && !temporal_wire_info(raw)
+    native
+  end
+
   def self.datetime_wire_marker(iso : String, text : String, py_repr : String) : String
     DATETIME_WIRE_PREFIX + {"iso" => iso, "text" => text, "repr" => py_repr}.to_json
   end
@@ -1274,6 +1287,7 @@ module Krikri
     when Nil          then "NoneType"
     when Hash         then "dict"
     when Array        then "list"
+    when String       then "str"
     else                   native.raw.class.to_s
     end
   end
@@ -1318,7 +1332,7 @@ module Krikri
       if info = temporal_wire_info(native.as_s)
         info[:kind] == "date" ? "_AnsibleTaggedDate" : "_AnsibleTaggedDateTime"
       else
-        native.raw.class.to_s
+        "str"
       end
     else native.raw.class.to_s
     end

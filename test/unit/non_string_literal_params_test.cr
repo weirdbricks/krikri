@@ -89,6 +89,19 @@ describe "non-string YAML literal param marker" do
     Krikri.python_scalar_type_name(JSON::Any.new(89_i64)).must_equal("_AnsibleTaggedInt")
     Krikri.python_scalar_type_name(JSON::Any.new(1.5)).must_equal("_AnsibleTaggedFloat")
     Krikri.python_scalar_type_name(JSON::Any.new(true)).must_equal("bool")
+    Krikri.python_scalar_type_name(JSON::Any.new("[]")).must_equal("str")
+    Krikri.python_join_type_name(JSON::Any.new("[]")).must_equal("str")
+  end
+
+  # issue #3633: a whole-span template rendering the STRING "[]" also rides
+  # NON_STRING_PARAM_PREFIX (so it stays distinct from an empty list on the
+  # wire), but it is still a Python str and must not trigger non-string
+  # literal crashes.
+  it "separates a marked string from a native non-string literal" do
+    string_marked = Krikri::NON_STRING_PARAM_PREFIX + "[]".to_json
+    Krikri.non_string_scalar(string_marked).try(&.as_s?).must_equal("[]")
+    Krikri.non_string_native_scalar(string_marked).must_be_nil
+    Krikri.non_string_native_scalar(Krikri::NON_STRING_PARAM_PREFIX + "89").try(&.as_i64).must_equal(89)
   end
 
   it "renders Python str() spellings for non-integral floats in [1e15, 1e16)" do

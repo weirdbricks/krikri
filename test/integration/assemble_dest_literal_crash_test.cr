@@ -65,4 +65,38 @@ describe "assemble: non-string dest crash ordering" do
   ensure
     File.delete(playbook) if playbook && File.exists?(playbook)
   end
+
+  # issue #3633: the same marked-string handling applies to assemble's
+  # action-plugin dest expand, so a whole-span string "[]" dest succeeds.
+  it "accepts a whole-span string '[]' dest" do
+    fragments = PluginSpecHelper.tmp_path("assemble-bracket-frags")
+    FileUtils.rm_rf(fragments)
+    Dir.mkdir_p(fragments)
+    File.write(File.join(fragments, "a"), "frag\n")
+    scratch = PluginSpecHelper.tmp_path("assemble-bracket-cwd")
+    FileUtils.mkdir_p(scratch)
+    playbook = File.join(scratch, "play.yml")
+    File.write(playbook, <<-YAML)
+      - hosts: localhost
+        connection: local
+        gather_facts: false
+        vars:
+          textvar: "[]"
+        tasks:
+          - name: assemble with string-bracket dest
+            assemble:
+              src: #{fragments}
+              dest: "{{ textvar }}"
+              remote_src: "false"
+    YAML
+    output = IO::Memory.new
+    Process.run(BINARY, ["-i", INVENTORY, playbook], output: output, error: output, chdir: scratch)
+
+    out = output.to_s
+    out.must_include("changed: [localhost]")
+    out.wont_include("has no attribute")
+    File.read(File.join(scratch, "[]")).must_equal("frag\n")
+  ensure
+    File.delete(playbook) if playbook && File.exists?(playbook)
+  end
 end
