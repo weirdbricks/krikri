@@ -1,0 +1,24 @@
+# Issue #3756: overwriting an existing destination must preserve the full
+# st_mode, including setuid/setgid/sticky bits (Ansible's atomic_move calls
+# shutil.copystat). The seed task recreates the pre-existing 4755 destination;
+# the stat/debug pair surfaces the final host state in the transcript.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: Seed the setuid destination
+      ansible.builtin.shell:
+        cmd: printf 'oldcontent\n' > {{ playbook_dir }}/dest.txt && chmod 4755 {{ playbook_dir }}/dest.txt
+      changed_when: false
+    - name: Copy over the setuid destination
+      ansible.builtin.copy:
+        content: "newcontent\n"
+        dest: '{{ playbook_dir }}/dest.txt'
+    - name: Observe the destination mode
+      ansible.builtin.command:
+        cmd: stat -c %a {{ playbook_dir }}/dest.txt
+      register: dest_mode
+      changed_when: false
+    - name: Report the destination mode
+      ansible.builtin.debug:
+        msg: 'dest.txt mode {{ dest_mode.stdout }}'
