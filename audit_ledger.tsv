@@ -616,7 +616,8 @@ src/krikri/variable_substitutor/filter_core.cr	engine	engine:variable_substituto
 src/krikri/variable_substitutor/filter_engine.cr	engine	engine:variable_substitutor	audited	0.9.4293	2de9d00544	6f3ea70f8b59358280030538b8c8ff11d4794f0837335494aa286b368bb8bc92	-	clean: audited with variable_substitutor group; no confirmed findings
 src/krikri/variable_substitutor/hostvars_context.cr	engine	engine:variable_substitutor	findings	0.9.4293	2de9d00544	8a5f95ed3dcd2e82771f36c230732b9a5a4bf5c06d2a45d1a162d727557c6e93	#3719	quality: broad rescue in resolve_key_expr swallows evaluator errors
 src/krikri/variable_substitutor/jinja_renderer.cr	engine	engine:variable_substitutor	stale	0.9.4293	2de9d00544	8f9dd8366acafb6fa11c75f60114974028b35b3ed0b8301bb7f97006c277414b	#3698,#3708,#3709,#3710	environment global exposes controller os.environ; quality: unused _defer_unresolved, bare rescue, captured_chunks comment drift
-src/krikri/variable_substitutor/jinja_var_resolver.cr	engine	engine:variable_substitutor	findings	0.9.4293	2de9d00544	ef2e5071f2f4c3695e2637bfc23c56066f712ad1d73347b0f598290c01da445b	#3699	omit is plain string sentinel, not Omit object (tilde/concat diverge)
+src/krikri/variable_substitutor/jinja_var_resolver.cr	engine	engine:variable_substitutor	stale	0.9.4293	2de9d00544	ef2e5071f2f4c3695e2637bfc23c56066f712ad1d73347b0f598290c01da445b	#3699	omit is plain string sentinel, not Omit object (tilde/concat diverge)
+src/krikri/variable_substitutor/omit_value.cr	engine	engine:variable_substitutor	pending	-	-	-	-	-
 src/krikri/variable_substitutor/quote_scan_state.cr	engine	engine:variable_substitutor	audited	0.9.4293	2de9d00544	586dfcf18e2bcee37fa5ac84d4025b2953525ec4ffc56039dc8fe93ce3392604	-	clean: audited with variable_substitutor group; no confirmed findings
 src/krikri/variable_substitutor/templated_origin_span.cr	engine	engine:variable_substitutor	audited	0.9.4293	2de9d00544	aa8c6cbae1c67d030173a3e067fe3496bd4482efcbc46f4f360c1c7f73fd99c9	-	clean: audited with variable_substitutor group; no confirmed findings
 src/krikri/variable_substitutor/undefined.cr	engine	engine:variable_substitutor	audited	0.9.4293	2de9d00544	8ffd0791ee4b357f7c2efbaca4f68ef6038765c1214bf83f50a8651ca2f1ae02	-	clean: audited with variable_substitutor group; no confirmed findings
@@ -2348,6 +2349,7 @@ test/fixtures/divergence/3695-pow-float-overflow/	divergence-case	corpus:3695-po
 test/fixtures/divergence/3696-rekey-on-member-unhashable-key/	divergence-case	corpus:3696-rekey-on-member-unhashable-key	pending	-	-	-	-	-
 test/fixtures/divergence/3697-version-regex-trailing-newline/	divergence-case	corpus:3697-version-regex-trailing-newline	pending	-	-	-	-	-
 test/fixtures/divergence/3698-environment-global-os-environ-leak/	divergence-case	corpus:3698-environment-global-os-environ-leak	pending	-	-	-	-	-
+test/fixtures/divergence/3699-omit-sentinel-string-not-object/	divergence-case	corpus:3699-omit-sentinel-string-not-object	pending	-	-	-	-	-
 test/fixtures/divergence/3700-read-paths-with-scope-skips-truthiness/	divergence-case	corpus:3700-read-paths-with-scope-skips-truthiness	pending	-	-	-	-	-
 test/fixtures/divergence/3701-read-paths-truthiness-not-object-only/	divergence-case	corpus:3701-read-paths-truthiness-not-object-only	pending	-	-	-	-	-
 test/fixtures/divergence/3702-read-paths-fqcn-object-only-test/	divergence-case	corpus:3702-read-paths-fqcn-object-only-test	pending	-	-	-	-	-
@@ -4331,6 +4333,7 @@ test/integration/divergence_cases/3695-pow-float-overflow.cr	divergence-case	cor
 test/integration/divergence_cases/3696-rekey-on-member-unhashable-key.cr	divergence-case	corpus:3696-rekey-on-member-unhashable-key	pending	-	-	-	-	-
 test/integration/divergence_cases/3697-version-regex-trailing-newline.cr	divergence-case	corpus:3697-version-regex-trailing-newline	pending	-	-	-	-	-
 test/integration/divergence_cases/3698-environment-global-os-environ-leak.cr	divergence-case	corpus:3698-environment-global-os-environ-leak	pending	-	-	-	-	-
+test/integration/divergence_cases/3699-omit-sentinel-string-not-object.cr	divergence-case	corpus:3699-omit-sentinel-string-not-object	pending	-	-	-	-	-
 test/integration/divergence_cases/3700-read-paths-with-scope-skips-truthiness.cr	divergence-case	corpus:3700-read-paths-with-scope-skips-truthiness	pending	-	-	-	-	-
 test/integration/divergence_cases/3701-read-paths-truthiness-not-object-only.cr	divergence-case	corpus:3701-read-paths-truthiness-not-object-only	pending	-	-	-	-	-
 test/integration/divergence_cases/3702-read-paths-fqcn-object-only-test.cr	divergence-case	corpus:3702-read-paths-fqcn-object-only-test	pending	-	-	-	-	-

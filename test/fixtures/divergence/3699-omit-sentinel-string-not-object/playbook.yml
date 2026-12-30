@@ -1,0 +1,11 @@
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - template:
+        src: omit.j2
+        dest: "{{ playbook_dir }}/omit.out"
+    - debug:
+        msg: "{{ lookup('file', playbook_dir + '/omit.out') }}"
+    - debug:
+        msg: "{{ 'a' + omit }}"
+      ignore_errors: true

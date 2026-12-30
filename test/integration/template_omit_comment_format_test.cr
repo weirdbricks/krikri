@@ -55,6 +55,15 @@ describe "a .j2 template rendered through the template action plugin" do
     dest.must_equal("[AB]\n")
   end
 
+  it "decodes a stored omit sentinel into the template scope's omit object" do
+    status, output, dest = render_template(
+      "{{ v == omit }}|[{{ v }}]|[{{ [1, v, 3] }}]\n",
+      "vars:\n    v: \"{{ nope | default(omit) }}\"",
+    )
+    status.success?.must_equal(true, output)
+    dest.must_equal("True|[]|[[1, 3]]\n")
+  end
+
   it "closes a comment at the first #} whatever its body reads" do
     status, output, dest = render_template(<<-TPL)
       {#

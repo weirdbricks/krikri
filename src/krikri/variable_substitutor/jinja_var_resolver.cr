@@ -1,6 +1,7 @@
 require "json"
 require "krikri-jinja/krikri_jinja"
 require "./jinja_renderer"
+require "./omit_value"
 require "../ansible_value_tags"
 
 module Krikri
@@ -142,7 +143,7 @@ module Krikri
                   VarSubstitutor.flush_pending_var_deprecations(name) unless JinjaVarResolver.materializing_vars?
                   convert(name)
                 elsif name == "omit"
-                  KrikriJinja::AnyValue.new(Krikri::OMIT_SENTINEL)
+                  KrikriJinja::AnyValue.new(Krikri::OmitValue::INSTANCE)
                 end
         @cache[name] = value if value && !(name == "vars" && @vars_dict_key_only)
         value

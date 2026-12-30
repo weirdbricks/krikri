@@ -1,6 +1,7 @@
 require "json"
 require "krikri-jinja/krikri_jinja"
 require "./krikri_jinja_filters"
+require "./variable_substitutor/omit_value"
 require "./jinja_datetime"
 require "./param_sentinels"
 require "./needle_lookup"
@@ -2309,6 +2310,10 @@ module Krikri
         raw.each { |key, item| converted[key] = engine_scope_value(item) }
         KrikriJinja::AnyValue.new(converted)
       when String
+        # The template action's variable scope sees the same _OmitType
+        # object ordinary renders do, not the internal sentinel string
+        # that marks an omitted whole-value param (issue #3699).
+        return KrikriJinja::AnyValue.new(Krikri::OmitValue::INSTANCE) if raw == Krikri::OMIT_SENTINEL
         # The template action's variable scope sees the same temporal wire
         # markers as ordinary renders (issue #3626): decode them to the
         # native date/datetime host object before falling back to JSON.
