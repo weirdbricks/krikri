@@ -1,0 +1,18 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [validate nbsp whitespace] ************************************************
+[ERROR]: Task failed: Module failed: failed to validate
+Origin: <WORK>/playbook.yml:5:7
+
+3   gather_facts: false
+4   tasks:
+5     - name: validate nbsp whitespace
+        ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "checksum": "f572d396fae9206628714fb2ce00f72e94f2258f", "exit_status": 1, "msg": "failed to validate", "stderr": "ARGC:2 ARG1:a b\n", "stderr_lines": ["ARGC:2 ARG1:a b"], "stdout": "", "stdout_lines": []}
+...ignoring
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=1    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=1   
+

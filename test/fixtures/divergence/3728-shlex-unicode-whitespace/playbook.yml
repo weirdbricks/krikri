@@ -1,0 +1,10 @@
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: validate nbsp whitespace
+      copy:
+        src: src.txt
+        dest: "{{ playbook_dir }}/validate-nbsp-out.txt"
+        validate: "sh -c 'printf \"ARGC:%%s ARG1:%%s\\n\" \"$#\" \"$1\" >&2; exit 1' x a b %s"
+      ignore_errors: true
