@@ -1,0 +1,23 @@
+
+PLAY [h1] **********************************************************************
+
+TASK [t1] **********************************************************************
+[ERROR]: Task failed: Failed to connect to the host via ssh: ssh: connect to host 127.0.0.1 port 1: Connection refused
+Origin: <WORK>/playbook.yml:4:7
+
+2   gather_facts: false
+3   tasks:
+4     - name: t1
+        ^ column 7
+
+fatal: [h1]: UNREACHABLE! => {"changed": false, "msg": "Task failed: Failed to connect to the host via ssh: ssh: connect to host 127.0.0.1 port 1: Connection refused", "unreachable": true}
+...ignoring
+
+TASK [show] ********************************************************************
+ok: [h1] => {
+    "msg": "Task failed: Failed to connect to the host via ssh: ssh: connect to host 127.0.0.1 port 1: Connection refused"
+}
+
+PLAY RECAP *********************************************************************
+h1                         : ok=2    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=1   
+

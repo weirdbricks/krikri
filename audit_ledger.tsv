@@ -2352,6 +2352,7 @@ test/fixtures/divergence/3700-read-paths-with-scope-skips-truthiness/	divergence
 test/fixtures/divergence/3701-read-paths-truthiness-not-object-only/	divergence-case	corpus:3701-read-paths-truthiness-not-object-only	pending	-	-	-	-	-
 test/fixtures/divergence/3702-read-paths-fqcn-object-only-test/	divergence-case	corpus:3702-read-paths-fqcn-object-only-test	pending	-	-	-	-	-
 test/fixtures/divergence/3703-comparison-nan-ordering/	divergence-case	corpus:3703-comparison-nan-ordering	pending	-	-	-	-	-
+test/fixtures/divergence/3721-unreachable-register-msg-prefix/	divergence-case	corpus:3721-unreachable-register-msg-prefix	pending	-	-	-	-	-
 test/fixtures/divergence/3726-shlex-dquote-backslash-escape/	divergence-case	corpus:3726-shlex-dquote-backslash-escape	pending	-	-	-	-	-
 test/fixtures/divergence/3727-script-trailing-backslash/	divergence-case	corpus:3727-script-trailing-backslash	pending	-	-	-	-	-
 test/fixtures/divergence/3728-shlex-unicode-whitespace/	divergence-case	corpus:3728-shlex-unicode-whitespace	pending	-	-	-	-	-
@@ -4334,6 +4335,7 @@ test/integration/divergence_cases/3700-read-paths-with-scope-skips-truthiness.cr
 test/integration/divergence_cases/3701-read-paths-truthiness-not-object-only.cr	divergence-case	corpus:3701-read-paths-truthiness-not-object-only	pending	-	-	-	-	-
 test/integration/divergence_cases/3702-read-paths-fqcn-object-only-test.cr	divergence-case	corpus:3702-read-paths-fqcn-object-only-test	pending	-	-	-	-	-
 test/integration/divergence_cases/3703-comparison-nan-ordering.cr	divergence-case	corpus:3703-comparison-nan-ordering	pending	-	-	-	-	-
+test/integration/divergence_cases/3721-unreachable-register-msg-prefix.cr	divergence-case	corpus:3721-unreachable-register-msg-prefix	pending	-	-	-	-	-
 test/integration/divergence_cases/3726-shlex-dquote-backslash-escape.cr	divergence-case	corpus:3726-shlex-dquote-backslash-escape	pending	-	-	-	-	-
 test/integration/divergence_cases/3727-script-trailing-backslash.cr	divergence-case	corpus:3727-script-trailing-backslash	pending	-	-	-	-	-
 test/integration/divergence_cases/3728-shlex-unicode-whitespace.cr	divergence-case	corpus:3728-shlex-unicode-whitespace	pending	-	-	-	-	-
@@ -5522,6 +5524,7 @@ test/unit/plugin_manager_arch_test.cr	test-unit	-	pending	-	-	-	-	-
 test/unit/plugin_manager_delegate_local_test.cr	test-unit	-	pending	-	-	-	-	-
 test/unit/plugin_manager_local_connection_test.cr	test-unit	-	pending	-	-	-	-	-
 test/unit/plugin_manager_timeout_budget_test.cr	test-unit	-	pending	-	-	-	-	-
+test/unit/plugin_manager_unreachable_result_test.cr	test-unit	-	pending	-	-	-	-	-
 test/unit/plugin_result_key_order_test.cr	test-unit	-	pending	-	-	-	-	-
 test/unit/plugin_shared_libraries_test.cr	test-unit	-	pending	-	-	-	-	-
 test/unit/plugin_state_stale_daemon_recovery_test.cr	test-unit	-	pending	-	-	-	-	-

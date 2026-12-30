@@ -68,12 +68,7 @@ module Krikri
       # ansible_ssh_user shows exactly that shape), and the report layer
       # strips this engine's own "Failed to upload ...: " framing from it.
       detail = ex.message.to_s.strip
-      JSON.parse({
-        "changed"     => false,
-        "msg"         => SSHUnreachableMsg.unreachable_msg(detail, vars, host),
-        "stderr"      => detail,
-        "unreachable" => true,
-      }.to_json)
+      transport_unreachable_result(detail, vars, host)
     end
 
     # Ansible's task executor ends EVERY non-async remote module task with a
