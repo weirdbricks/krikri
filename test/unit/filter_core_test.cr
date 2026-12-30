@@ -609,6 +609,28 @@ describe Krikri::VariableSubstitutor::FilterCore do
     end
   end
 
+  # issue #3769: ansible templates task arguments into lazy containers, so
+  # pow/log on a list or dict name that lazy class in the TypeError rather
+  # than the plain Python collection type.
+  describe "real_number container type names" do
+    private def core
+      Krikri::VariableSubstitutor::FilterCore
+    end
+
+    it "names the lazy container for list and dict operands" do
+      list = JSON.parse("[2]")
+      dict = JSON.parse(%({"a": 1}))
+      ex = assert_raises(Exception) { core.pow(list, JSON::Any.new(2_i64)) }
+      ex.message.must_equal("pow() can only be used on numbers: must be real number, not _AnsibleLazyTemplateList")
+      ex = assert_raises(Exception) { core.pow(dict, JSON::Any.new(2_i64)) }
+      ex.message.must_equal("pow() can only be used on numbers: must be real number, not _AnsibleLazyTemplateDict")
+      ex = assert_raises(Exception) { core.log(list) }
+      ex.message.must_equal("log() can only be used on numbers: must be real number, not _AnsibleLazyTemplateList")
+      ex = assert_raises(Exception) { core.log(dict) }
+      ex.message.must_equal("log() can only be used on numbers: must be real number, not _AnsibleLazyTemplateDict")
+    end
+  end
+
   # issue #3684: CPython's urllib.parse calls _check_bracketed_host on a
   # bracketed host, so [abc], an IPv4 literal in brackets and a malformed
   # IPvFuture literal all raise instead of yielding a hostname.
