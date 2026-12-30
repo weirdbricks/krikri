@@ -1,0 +1,26 @@
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: make tree
+      file:
+        path: rtree
+        state: directory
+        mode: "0750"
+    - name: seed child
+      copy:
+        content: "x"
+        dest: rtree/child.txt
+        mode: "0644"
+    - name: recurse with padded bool
+      file:
+        path: rtree
+        state: directory
+        mode: "0750"
+        recurse: " yes "
+    - name: stat child
+      stat:
+        path: rtree/child.txt
+      register: st
+    - name: show mode
+      debug:
+        var: st.stat.mode
