@@ -1186,6 +1186,39 @@ describe Krikri::PythonModuleRunner do
     parsed["x"].as_a.map(&.as_s).must_equal([""])
   end
 
+  it "shim validates nested options on dict and list-of-dict parameters like real basic.py" do
+    skip_unless_python3
+    # Real _validate_sub_spec walks spec['options'] on dict and
+    # list/elements=dict params, enforcing unsupported sub-keys, required
+    # sub-keys, type coercion, choices and deeper nesting (issue #3762).
+    spec = "'x': {'type': 'list', 'elements': 'dict', 'options': {'a': {'type': 'str'}}}"
+    ok, parsed, _err = run_shim_module("shim_sub_spec_probe.py",
+      "from ansible.module_utils.basic import AnsibleModule\n" \
+      "module = AnsibleModule(argument_spec={#{spec}})\n" \
+      "module.exit_json(changed=False, x=module.params['x'])\n",
+      %({"ANSIBLE_MODULE_ARGS": {"x": ["b=1"]}}))
+    ok.must_equal(false)
+    parsed["msg"].as_s.must_equal(
+      "Unsupported parameters for (shim_sub_spec_probe) module: x.b. Supported parameters include: a.")
+
+    required_spec = "'x': {'type': 'list', 'elements': 'dict', 'options': {'a': {'type': 'int', 'required': True}}}"
+    ok, parsed, _err = run_shim_module("shim_sub_spec_probe.py",
+      "from ansible.module_utils.basic import AnsibleModule\n" \
+      "module = AnsibleModule(argument_spec={#{required_spec}})\n" \
+      "module.exit_json(changed=False, x=module.params['x'])\n",
+      %({"ANSIBLE_MODULE_ARGS": {"x": [{}]}}))
+    ok.must_equal(false)
+    parsed["msg"].as_s.must_equal("missing required arguments: a found in x")
+
+    ok, parsed, _err = run_shim_module("shim_sub_spec_probe.py",
+      "from ansible.module_utils.basic import AnsibleModule\n" \
+      "module = AnsibleModule(argument_spec={#{required_spec}})\n" \
+      "module.exit_json(changed=False, x=module.params['x'])\n",
+      %({"ANSIBLE_MODULE_ARGS": {"x": [{"a": "5"}]}}))
+    ok.must_equal(true)
+    parsed["x"].as_a.first["a"].as_i.must_equal(5)
+  end
+
   it "shim rejects an unknown parameter with real's unsupported-parameters message" do
     skip_unless_python3
     # issue #2710: real AnsibleModule fails the module on a key outside the
