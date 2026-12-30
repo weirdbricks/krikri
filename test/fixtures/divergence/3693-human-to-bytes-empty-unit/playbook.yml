@@ -1,0 +1,7 @@
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - debug:
+        msg: "{{ '1' | human_to_bytes(default_unit='') | to_json }}"
+      ignore_errors: true
