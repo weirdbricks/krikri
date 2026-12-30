@@ -3545,8 +3545,22 @@ module Krikri
 
       # `shuffle(seed=None)`: Python's `Random(seed).shuffle`, bit for bit, so
       # a seeded shuffle (os_hardening's per-host password alphabet) gives
-      # the permutation Ansible does.
+      # the permutation Ansible does. Real exposes core.py's
+      # randomize_list(mylist, seed=None) through Python, so CPython refuses
+      # unknown keywords, excess positionals and a duplicate seed (issue #3765).
       KrikriJinjaFilters.register_json_filter("shuffle") do |value, args, kwargs|
+        if unknown = kwargs.keys.find { |key| key != "seed" }
+          raise_plugin_failure("filter", "ansible.builtin.shuffle",
+            "randomize_list() got an unexpected keyword argument '#{unknown}'")
+        end
+        if args.size > 1
+          raise_plugin_failure("filter", "ansible.builtin.shuffle",
+            "randomize_list() takes from 1 to 2 positional arguments but #{args.size + 1} were given")
+        end
+        if !args.empty? && kwargs.has_key?("seed")
+          raise_plugin_failure("filter", "ansible.builtin.shuffle",
+            "randomize_list() got multiple values for argument 'seed'")
+        end
         seed = args[0]? || kwargs["seed"]?
         items = case raw = value.raw
                 when Array
