@@ -470,6 +470,20 @@ describe Krikri::VariableSubstitutor::FilterCore do
       end
     end
 
+    it "set ops use Python equality for bool, int and float" do
+      bools = JSON.parse(%([true])).as_a
+      ints = JSON.parse(%([1])).as_a
+      floats = JSON.parse(%([1.0])).as_a
+      core.union(bools, ints).map(&.raw).must_equal([true])
+      core.union(ints, bools).map(&.raw).must_equal([1])
+      core.union(ints, floats).map(&.raw).must_equal([1])
+      core.intersect(ints, bools).map(&.raw).must_equal([1])
+      core.intersect(bools, floats).map(&.raw).must_equal([true])
+      core.difference(ints, bools).must_equal([] of JSON::Any)
+      core.symmetric_difference(bools, ints).must_equal([] of JSON::Any)
+      core.symmetric_difference(bools, JSON.parse(%([false, 2])).as_a).map(&.raw).must_equal([true, false, 2])
+    end
+
     it "set filters treat a dict operand as its keys" do
       packages = JSON.parse(%({"podman": ["5.0"], "podman-plugins": ["5.0"]}))
       core.to_set_items(packages).map(&.as_s).must_equal(["podman", "podman-plugins"])

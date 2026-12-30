@@ -1750,14 +1750,27 @@ module Krikri
       # PYTHONHASHSEED=0 pins CPython's hash secret (PyHash); any other
       # element type falls back to set semantics preserving first-seen order
       # and deduplicating within each source list (Ansible's own
-      # `_unique_dedupe` approach, not naive concatenation). Equality is by
-      # canonical JSON form so nested dicts/arrays compare structurally.
+      # `_unique_dedupe` approach, not naive concatenation). Equality follows
+      # Python's rules (True == 1, 1 == 1.0, containers structurally), not
+      # canonical JSON, so bool/int/float spellings of one value collapse.
       def self.union(a : Array(JSON::Any), b : Array(JSON::Any)) : Array(JSON::Any)
         # Real: list(set(a) | set(b)).
         if (ka = py_set_keys(a)) && (kb = py_set_keys(b))
           return Krikri::PySet.union(ka, kb).map { |key| JSON::Any.new(key) }
         end
-        (a + b).uniq(&.to_json)
+        python_uniq(a + b)
+      end
+
+      private def self.python_uniq(items : Array(JSON::Any)) : Array(JSON::Any)
+        result = [] of JSON::Any
+        items.each do |item|
+          result << item unless result.any? { |seen| python_equal?(seen, item) }
+        end
+        result
+      end
+
+      private def self.python_in?(items : Array(JSON::Any), target : JSON::Any) : Bool
+        items.any? { |item| python_equal?(item, target) }
       end
 
       # The PySet members `list` maps to, or nil when its order is not
@@ -1786,28 +1799,24 @@ module Krikri
         if (ka = py_set_keys(a)) && (kb = py_set_keys(b))
           return Krikri::PySet.intersect(ka, kb).map { |key| JSON::Any.new(key) }
         end
-        bset = b.to_set
-        a.uniq.select { |item| bset.includes?(item) }
+        python_uniq(a).select { |item| python_in?(b, item) }
       end
 
       def self.difference(a : Array(JSON::Any), b : Array(JSON::Any)) : Array(JSON::Any)
         if (ka = py_set_keys(a)) && (kb = py_set_keys(b))
           return Krikri::PySet.difference(ka, kb).map { |key| JSON::Any.new(key) }
         end
-        bset = b.to_set
-        a.uniq.reject { |item| bset.includes?(item) }
+        python_uniq(a).reject { |item| python_in?(b, item) }
       end
 
       def self.symmetric_difference(a : Array(JSON::Any), b : Array(JSON::Any)) : Array(JSON::Any)
         if (ka = py_set_keys(a)) && (kb = py_set_keys(b))
           return Krikri::PySet.symmetric_difference(ka, kb).map { |key| JSON::Any.new(key) }
         end
-        left = a.uniq(&.to_json)
-        right = b.uniq(&.to_json)
-        left_json = left.map(&.to_json).to_set
-        right_json = right.map(&.to_json).to_set
-        (left.reject { |i| right_json.includes?(i.to_json) } +
-          right.reject { |i| left_json.includes?(i.to_json) })
+        left = python_uniq(a)
+        right = python_uniq(b)
+        left.reject { |item| python_in?(right, item) } +
+          right.reject { |item| python_in?(left, item) }
       end
 
       # The unit ladder ansible-core's formatters.bytes_to_human and
@@ -2215,10 +2224,10 @@ module Krikri
         end
       end
 
-      # Python's `==` on JSON-model values (used by list_merge's
-      # append_rp/prepend_rp `item in other`): bools are ints (True == 1),
-      # ints compare numerically with floats (1 == 1.0), and lists/dicts
-      # compare structurally.
+      # Python's `==` on JSON-model values (used by set filters and
+      # list_merge's append_rp/prepend_rp `item in other`): bools are ints
+      # (True == 1), ints compare numerically with floats (1 == 1.0), and
+      # lists/dicts compare structurally.
       private def self.python_equal?(a : JSON::Any, b : JSON::Any) : Bool # ameba:disable Metrics/CyclomaticComplexity
         case raw_a = a.raw
         when Nil

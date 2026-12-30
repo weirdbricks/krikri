@@ -1,0 +1,6 @@
+- hosts: local
+  gather_facts: false
+  tasks:
+    - name: debug
+      ansible.builtin.debug:
+        msg: "{{ [true] | union([1]) | map('type_debug') | list | to_json }}"
